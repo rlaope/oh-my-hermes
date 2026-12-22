@@ -10,7 +10,8 @@
 // turns it off.
 import type { IDisposable, ILink, Terminal } from "@xterm/xterm";
 import { t } from "../../i18n";
-import { openFileLink, probeFileLink, type FileLinkAct } from "../../lib/fileLinks";
+import { downloadFileLink, openFileLink, probeFileLink, type FileLinkAct } from "../../lib/fileLinks";
+import { phonePage } from "../../app/remote";
 import { hideTermMediaHover, mediaAllowedForAct, openTermMediaViewer, showTermMediaHover } from "../../lib/termMedia";
 import type { CellRow } from "./engine-cell-links";
 import { cellRows, isMacPlatform, linkModifier, tipTop } from "./engine-links";
@@ -22,8 +23,17 @@ export const FILE_PATH_MAX = 1024;
 export const FILE_PROBE_WAIT_MS = 2000;
 /** How long an answer about one path in one terminal's folder stands. */
 export const FILE_PROBE_KEEP_MS = 2000;
-/** Rows of one soft-wrapped line read to find a path in it, above and below the hovered row each. */
-const WRAP_ROWS = 16;
+const MAX_PENDING_PROBES = 2;
+type ProbeResult = FileLinkAct | null | undefined;
+interface ProbeState {
+  active: { key: string; result: Promise<ProbeResult> } | null;
+  pending: number;
+}
+const probes = new WeakMap<HTMLElement, ProbeState>();
+/** Keep the usual 33 rows, allowing for a quoted path of wide characters on narrow terminals. */
+const FILE_WRAP_MIN_ROWS = 33;
+const FILE_WRAP_MAX_ROWS = 128;
+const FILE_WRAP_CELLS = FILE_PATH_MAX * 2 + 64;
 
 /** One path in a line of text: `start`/`end` (end-exclusive) are what the link covers (the path and a `:line:col` or
  *  `(line,col)` after it), `path` is what goes to the shell. */
@@ -129,18 +139,33 @@ export function findFilePaths(text: string): FoundPath[] {
 /** One soft-wrapped line around row `y` (0-based), read through `rowAt`: its text and, for each UTF-16 unit of it, the
  *  cell it is drawn in. */
 export function wrappedLine(rowAt: (y: number) => CellRow | undefined, y: number): { text: string; at: { x: number; y: number }[] } {
+  const here = rowAt(y);
+  const empty = { text: "", at: [] };
+  if (!here) return empty;
+  const limit = Math.min(FILE_WRAP_MAX_ROWS, Math.max(FILE_WRAP_MIN_ROWS, Math.ceil(FILE_WRAP_CELLS / Math.max(1, here.cols.length))));
+  const lines = [here];
   let top = y;
-  for (let k = 0; k < WRAP_ROWS && rowAt(top)?.wrapped; k++) top--;
+  while (lines[lines.length - 1]!.wrapped) {
+    if (top === 0 || lines.length >= limit) return empty;
+    const previous = rowAt(--top);
+    if (!previous) return empty;
+    lines.push(previous);
+  }
+  lines.reverse();
+  for (let r = y + 1; ; r++) {
+    const next = rowAt(r);
+    if (!next?.wrapped) break;
+    if (lines.length >= limit) return empty;
+    lines.push(next);
+  }
   let text = "";
   const at: { x: number; y: number }[] = [];
-  for (let r = top, k = 0; k <= 2 * WRAP_ROWS; r++, k++) {
-    const row = rowAt(r);
-    if (!row || (r > top && !row.wrapped)) break;
+  lines.forEach((row, i) => {
     row.cols.forEach((c, x) => {
-      for (let u = 0; u < c.length; u++) at.push({ x, y: r });
+      for (let u = 0; u < c.length; u++) at.push({ x, y: top + i });
       text += c;
     });
-  }
+  });
   return { text, at };
 }
 
@@ -171,6 +196,43 @@ export function getTermPlace(host: HTMLElement): TermPlace | null {
   return placeOf.get(host)?.() ?? null;
 }
 
+/** Hover and touch share the same deadline. A null answer means no link, undefined means no answer. */
+export async function probeTermFile(host: HTMLElement, place: TermPlace, path: string): Promise<ProbeResult> {
+  const state = probes.get(host) ?? { active: null, pending: 0 };
+  const key = keyOf(place, path);
+  if (state.active) return state.active.key === key ? state.active.result : undefined;
+  if (state.pending >= MAX_PENDING_PROBES) return undefined;
+  probes.set(host, state);
+  state.pending++;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), FILE_PROBE_WAIT_MS)));
+  const answer = probeFileLink(place.pty, path, place.cwd).finally(() => { state.pending--; });
+  const result = Promise.race([answer, late]).catch(() => undefined);
+  state.active = { key, result };
+  try {
+    return await result;
+  } finally {
+    clearTimeout(timer);
+    state.active = null;
+  }
+}
+
+export function filePathAt(term: Terminal, host: HTMLElement, x: number, y: number): { place: TermPlace; path: string } | null {
+  if (!readTermSettings().fileLinks) return null;
+  const place = placeOf.get(host)?.() ?? null;
+  if (!place) return null;
+  const screen = term.element?.querySelector(".xterm-screen")?.getBoundingClientRect();
+  if (!screen || !(screen.width > 0) || !(screen.height > 0)) return null;
+  const col = Math.floor(((x - screen.left) / screen.width) * term.cols);
+  const row = term.buffer.active.viewportY + Math.floor(((y - screen.top) / screen.height) * term.rows);
+  if (col < 0 || col >= term.cols || row < 0) return null;
+  const rows = cellRows(term);
+  const hit = fileLinksAt(rows, row).find(
+    (l) => (row > l.start.y || (row === l.start.y && col >= l.start.x)) && (row < l.end.y || (row === l.end.y && col <= l.end.x)),
+  );
+  return hit ? { place, path: hit.found.path } : null;
+}
+
 /** The shell's answers, by terminal, folder and path, each for FILE_PROBE_KEEP_MS. */
 const answers = new Map<string, { act: FileLinkAct | null; at: number }>();
 const ANSWERS_MAX = 64;
@@ -196,6 +258,10 @@ export function activateFileLink(event: MouseEvent, confirmed: boolean, place: T
   if (open === openFileLink && mediaAllowedForAct(path, act) && readTermSettings().images) {
     hideTermMediaHover();
     openTermMediaViewer(place, path);
+    return true;
+  }
+  if (open === openFileLink && phonePage()) {
+    if (act === "open") void downloadFileLink(place.pty, path, place.cwd);
     return true;
   }
   void open(place.pty, path, place.cwd).catch(() => undefined);

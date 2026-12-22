@@ -12,13 +12,19 @@ import { getSplit, groupOf } from "../splitState";
 import { getTermPanel } from "../../terminal/state";
 import { MAX_PANES, panesOf } from "../../terminal/layout";
 import { TERM_MENU_EVENT, type TermMenuRequest } from "./menu-event";
+import { openExternal } from "../../lib/openExternal";
+import { downloadFileLink } from "../../lib/fileLinks";
+import { phoneNotice } from "../../lib/notifyClick";
 
-type ItemKey = "copy" | "paste" | "selectAll" | "find" | "clear" | "reset" | "splitRight" | "splitDown";
+type ItemKey = "openLink" | "copyLink" | "downloadFile" | "copy" | "paste" | "selectAll" | "find" | "clear" | "reset" | "splitRight" | "splitDown";
 
 type MenuOs = "mac" | "win" | "linux";
 /** The key shown beside an item on this platform ("" for none): macOS, Windows, Linux (engine-input.ts has the keys). */
 function termMenuShortcut(k: ItemKey, os: MenuOs): string {
   const keys: Record<ItemKey, [string, string, string]> = {
+    openLink: ["", "", ""],
+    copyLink: ["", "", ""],
+    downloadFile: ["", "", ""],
     copy: ["⌘C", "Ctrl+C", "Ctrl+Shift+C"],
     paste: ["⌘V", "Ctrl+V", "Ctrl+Shift+V"],
     selectAll: ["⌘A", "Ctrl+Shift+A", "Ctrl+Shift+A"],
@@ -122,22 +128,38 @@ export function TermMenu() {
   const os: MenuOs = isMac() ? "mac" : /^Win/.test(navigator.platform) ? "win" : "linux";
   const to = splitTarget(host);
   const full = !!to && splitFull(to);
+  const link = req.link;
+  const file = req.file;
   const items: { key: ItemKey; label: Key; run: () => void; disabled?: boolean; gap?: boolean }[] = [
+    ...(link
+      ? [
+          { key: "openLink" as const, label: "tmenu.openLink" as Key, run: () => void openExternal(link).catch(() => undefined) },
+          { key: "copyLink" as const, label: "tmenu.copyLink" as Key, run: () => void navigator.clipboard?.writeText(link).catch(() => undefined) },
+        ]
+      : []),
+    ...(file
+      ? [
+          {
+            key: "downloadFile" as const,
+            label: "tmenu.downloadFile" as Key,
+            run: () => {
+              if (!file.current()) return phoneNotice("downloadFailed");
+              void downloadFileLink(file.place.pty, file.path, file.place.cwd);
+            },
+          },
+        ]
+      : []),
     {
       key: "copy",
       label: "tmenu.copy",
+      gap: !!(link || file),
       disabled: !term.hasSelection(),
       run: () => void navigator.clipboard?.writeText(term.getSelection()).catch(() => undefined),
     },
     {
       key: "paste",
       label: "tmenu.paste",
-      run: () =>
-        void Promise.all([navigator.clipboard?.readText(), import("./paste-guard")])
-          .then(([text, m]) => {
-            if (text) m.guardedPaste(term, text);
-          })
-          .catch(() => undefined),
+      run: () => void import("./paste-guard").then((m) => m.pasteClipboard(term)).catch(() => undefined),
     },
     { key: "selectAll", label: "tmenu.selectAll", run: () => term.selectAll() },
     { key: "find", label: "tmenu.find", run: () => req.find(), gap: true },

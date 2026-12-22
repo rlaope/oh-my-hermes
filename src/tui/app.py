@@ -4960,6 +4960,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             return RELAUNCH_AFTER_GATEWAY
         if self.watch_actions is not None and self.watch_actions.working:
             return ""
+        if self.persistent_background is not None or self.split_ready is not None:  # its receipt, and a DAG after it
+            return ""
         if self.slot is not None or self._switching() or self.pager is not None or self.chains_open or any(
                 (self.picker, self.model_picker, self.launch_picker, self.rewind_picker)):
             return ""
@@ -5246,6 +5248,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         """Close the open question and drop the waiting ones without an answer: the gateway that asked is gone."""
         self.waiting_requests.clear()
         self.local_questions.clear()  # a model confirmation is about a switch the old gateway never made
+        self._return_split()
         self.yolo_confirm_id = None
         self.model_confirm_id = ""
         slot = self.slot
@@ -8905,7 +8908,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
 
     def _submit(
         self, text: str, shown: str = "", chips: tuple[tuple[str, str], ...] = (), images: Sequence[Attachment] = (),
-        *, direct: bool = True,
+        *, direct: bool = True, split: bool = True,
     ) -> None:
         """Send what the composer submitted; `shown` is its compact form (paste chips), which the transcript shows.
 
@@ -8925,6 +8928,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         if not seen.startswith(SHELL_PREFIX):
             invocation = parse_slash(seen)
             if invocation is not None:
+                if direct and split and self._ask_split(text, seen, chips, images):
+                    return
                 if invocation.persistent:
                     if not direct:
                         self._give_back(text, images)

@@ -1045,7 +1045,9 @@ def count_metrics() -> tuple[CountMetric, ...]:
             # Story modifiers, a negation, a question and an editing clause stay off the close route (#1789).
             # mobile-pair: a car over Bluetooth and headphones stay off it (+2).
             # A declined start after a slash command or a bare skill name is answered directly.
-            expected=1657,
+            # Page, UI and video phrases with extra words around them stay off visual-qa, frontend and show-reel.
+            # Bare triggers of the two skills ask, and polite forms with more words stay off them (+17).
+            expected=1684,
             # The one reviewed test pin. Every other test compares its payload
             # against build_routing_precision_demo() rather than a literal.
             sites=("tests/test_routing_precision.py",),
@@ -1694,7 +1696,10 @@ def count_metrics() -> tuple[CountMetric, ...]:
             # Whole story-close requests reach the checklist (#1789).
             # mobile-pair: one English and one Korean pairing request reach it (+2).
             # An affirmative loop start and a review task with a startup constraint still dispatch.
-            expected=1522,
+            # Bare page, UI and video requests reach visual-qa, frontend and show-reel, and nine neighbours keep
+            # their owners.
+            # Six polite whole requests keep their skill (+6).
+            expected=1550,
             # The one reviewed test pin. Every other test compares its payload
             # against build_routing_precision_demo() rather than a literal.
             sites=("tests/test_routing_precision.py",),

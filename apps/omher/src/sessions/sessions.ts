@@ -25,9 +25,13 @@
 import { useSyncExternalStore } from "react";
 import type { ITerminalInitOnlyOptions, ITerminalOptions, Terminal } from "@xterm/xterm";
 import type { FitAddon } from "@xterm/addon-fit";
-import { afterOpen, bracketedPaste, CELLS_EVENT, feed, gpuComing, isParked, live, onVisible, PARKING_EVENT, writeSnapshot, type Remake } from "./term/engine";
-import { TERM_INPUT_EVENT } from "./term/paste-guard";
-import { setTermAgent } from "./term/engine-input";
+import { afterOpen, bracketedPaste, CELLS_EVENT, feed, gpuComing, isParked, live, onVisible, PARKING_EVENT, screenRevision, writeSnapshot, type Remake } from "./term/engine";
+import { guardedPaste, saidInto, TERM_INPUT_EVENT } from "./term/paste-guard";
+import { openFindAt, setTermAgent } from "./term/engine-input";
+import { beforeDockKey } from "./term/engine-ime";
+import { keyText, type KeyPress } from "./term/keys";
+import { detectSecretPromptLine } from "./term/secretDetect";
+import { collectSelectLines, type SelectSnapshot } from "./term/selectLines";
 import { setTermPlace } from "./term/engine-file-links";
 import { onCwd, onProgress, onPrompt } from "./term/engine-marks";
 import { applyLook, termOptions } from "./term/look";
@@ -55,7 +59,7 @@ import { folderKey, getStore, notifyEnabled, notifySessionEvent, notifySessionNo
 import { ASK_AGENTS, createAskDebounce, menuKeys, onceOnly, screenAsk, screenMenu, screenPicks, type ScreenAskKind, type ScreenMenu } from "./term/screenAsk";
 import { BOX_AGENTS, boxScreen, inputBox } from "./term/inputBox";
 import { cleanPrompt, createKeyHold, HOLD_MAX_MS, leavesDraft, passiveReport, type FreshFront, type KeyHold, type Look } from "./termDeliver";
-import { keyOrPaste, writePty, type TraceMeta, type Writer } from "./inputTrace";
+import { asSecretInput, keyOrPaste, writePty, type TraceMeta, type Writer } from "./inputTrace";
 import { clearTermAsk, markTermAskUnsent, notifyTermAsk, screenAskOf, setTermAsk, termAsks, type TermAskMenu } from "./termAsks";
 import { agentPollRuns, agentStateOf, needsYou, reportOf, setReport, startAgentStatePoll, STATE_AGENTS, type AgentState } from "./agentState";
 import { endsAtEnter, endsAtPrompt, parseProgramStatus, reportState } from "./term/programStatus";
@@ -195,6 +199,9 @@ interface Term {
    *  and go to the program right after the Enter (or when the hold ends without one, at most HOLD_MAX_MS:
    *  termDeliver.ts `createKeyHold`). */
   keyHold?: KeyHold;
+  inputTarget?: { pty: number; run: number; runKey: object; revision: number };
+  receipt?: (sent: boolean) => void;
+  localChannel?: number;
 }
 
 /** The PTY calls a terminal makes once its program runs. */
@@ -1706,6 +1713,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     t.io = io;
     t.adopted = kept;
     t.hostId = null;
+    t.inputTarget = undefined;
     t.closed = false;
     t.keyed = false;
     t.heard = false;
@@ -2101,6 +2109,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         return;
       }
       t.hostId = hostId;
+      t.inputTarget = { pty: hostId, run, runKey: {}, revision: 0 };
       pty = hostId;
       // the TERMINALS row's mark follows the CLI the shell sees in the foreground (`session-fg`); the shell watches no
       // foreground of a row on another computer
@@ -2308,6 +2317,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         next.term.open(tt.el);
         tt.undo = afterOpen(next.term, tt.el, s, tt.remake);
         applyLook(next.term, th, s);
+        notifyRaw(id, next.term);
         return next.term;
       };
       const wire = (term: Terminal) => {
@@ -2320,7 +2330,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
             tt.rev++;
             tt.draftKey = leavesDraft(d);
           }
-          void writePty(tt.io, tt.hostId, d, traceOf(id, () => (passiveReport(d) ? "report" : keyOrPaste()))).catch(() => undefined);
+          const receipt = tt.receipt;
+          tt.receipt = undefined;
+          void writePty(tt.io, tt.hostId, d, traceOf(id, () => (passiveReport(d) ? "report" : keyOrPaste()))).then(
+            () => receipt?.(true),
+            () => receipt?.(false),
+          );
           // Enter: the turn counts as open for a moment before the CLI says so (agentState.ts ENTER_OPEN_MS)
           if (d === "\r") {
             termActs.patch(id, { enterAt: Date.now() }, true);
@@ -2556,7 +2571,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    *  (`session_shell_in_front`, as typeRestore asks: only the pty id goes out, only that answer comes back); for Claude
    *  Code, Codex or Antigravity, the conversation it holds now, asked as findFgId asks (only the pty id goes out, only
    *  a UUID comes back). Any other program: nothing to ask. Null when the terminal takes no input. Reads only. */
-  const deliverFront = async (id: string): Promise<FreshFront | null> => {
+  const deliverFront = async (id: string, allowLaunchId = false): Promise<FreshFront | null> => {
     const r = rec(id);
     const t = terms.get(id);
     if (!r || !t || t.hostId === null || t.closed || t.held) return null;
@@ -2570,8 +2585,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       );
       return alone === null ? {} : { other: !alone };
     }
+    if (allowLaunchId && !r.fgAgent && agent === r.agent && GIVES_ID.includes(r.agent) && !tracksId(agent) && r.agentSession) {
+      return { conv: r.agentSession };
+    }
     const ask = tracksId(agent) ? askOf(agent) : undefined;
-    if (!ask) return {};
+    if (!ask) return (r.fgAgent ? r.fgSession : r.agentSession) ? { conv: null } : {};
     const got = await ask.call(host, pty).catch(() => null);
     return { conv: isUuid(got) ? got.toLowerCase() : null };
   };
@@ -2757,28 +2775,68 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }, RESTORE_REPORT_MS);
   };
 
+  const observers = new Map<string, Set<(raw: Terminal | null) => void>>();
+  const notifyRaw = (id: string, raw: Terminal | null) => {
+    for (const bind of observers.get(id) ?? []) bind(raw);
+  };
+  const watchRaw = (id: string, bind: (raw: Terminal | null) => (() => void) | void) => {
+    const listeners = observers.get(id) ?? new Set<(raw: Terminal | null) => void>();
+    observers.set(id, listeners);
+    let release: (() => void) | void;
+    const update = (raw: Terminal | null) => {
+      release?.();
+      release = bind(raw);
+    };
+    listeners.add(update);
+    const t = terms.get(id);
+    update(t && !t.closed && !isParked(t.raw) ? t.raw : null);
+    return () => {
+      release?.();
+      listeners.delete(update);
+      if (!listeners.size) observers.delete(id);
+    };
+  };
+
+  /** Saves attachments for a terminal or TermChat message via `session_file_save` and returns saved paths. */
+  const saveFilesForTerminal = async (id: string, files: { name: string; read: () => Promise<Uint8Array> }[]): Promise<string[]> => {
+    const t = terms.get(id);
+    if (t?.held) throw new Error(tr("ss.hasEnded", { agent: id }));
+    const paths: string[] = [];
+    for (const f of files) paths.push(await host.saveFile(id, f.name, await f.read()));
+    return paths;
+  };
+
   /** Files dropped or pasted on session `id`'s terminal: each saved under the session's own folder (the page
    *  never sees a dropped file's own path), then the saved paths typed at the prompt, shell-quoted (a paste when the
    *  program turned bracketed paste on: attach.ts `pathsTyped`). */
-  const dropOnTerminal = async (id: string, files: { name: string; read: () => Promise<Uint8Array> }[], windows: boolean) => {
+  const dropOnTerminal = async (
+    id: string,
+    files: { name: string; read: () => Promise<Uint8Array> }[],
+    windows: boolean,
+    notice: "terminal" | "toolbar" = "terminal",
+  ): Promise<boolean | null> => {
     const t = terms.get(id);
-    if (t?.held) return; // closed, waiting to be undone: nothing is saved or typed
+    if (t?.held) return false; // closed, waiting to be undone: nothing is saved or typed
     // a row on another computer: nothing is saved here and no path of this computer is typed there (rule 68)
     if (isRemote(rec(id))) {
-      if (t) feed(t.term, `\r\n\x1b[2m[${tr("rterm.noFiles")}]\x1b[0m\r\n`);
-      return;
+      if (t && notice === "terminal") feed(t.term, `\r\n\x1b[2m[${tr("rterm.noFiles")}]\x1b[0m\r\n`);
+      return false;
     }
     const paths: string[] = [];
     for (const f of files) {
       try {
         paths.push(shellQuote(await host.saveFile(id, f.name, await f.read()), windows));
       } catch (e) {
-        if (t) feed(t.term, `\r\n\x1b[31m${tr("att.failed", { name: f.name, error: errText(e) })}\x1b[0m\r\n`);
-        return;
+        if (t && notice === "terminal") feed(t.term, `\r\n\x1b[31m${tr("att.failed", { name: f.name, error: errText(e) })}\x1b[0m\r\n`);
+        return false;
       }
     }
     const now = terms.get(id);
-    if (paths.length && now) await typeAt(id, pathsTyped(paths, bracketedPaste(now.raw)));
+    if (paths.length && now) {
+      await typeAt(id, pathsTyped(paths, bracketedPaste(now.raw)));
+      return true;
+    }
+    return false;
   };
 
   const stopChat = async (id: string) => {
@@ -3462,9 +3520,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   // terminals have not been given yet relooks them all (each mount used to re-apply the look and refit every open
   // terminal). The colour set is part of it: omher's own terminal theme follows the set (themes.ts termThemeAsDrawn).
   let looked: string | null = null;
-  const setLook = (mode: "dark" | "light") => {
+  const setLook = (mode: "dark" | "light", narrow = false) => {
     look = mode;
-    const key = `${mode}:${pagePalette()}`;
+    const key = `${mode}:${pagePalette()}:${narrow ? 1 : 0}`;
     if (key === looked) return;
     looked = key;
     relook();
@@ -3565,6 +3623,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     send,
     sendFiles,
     dropOnTerminal,
+    saveFilesForTerminal,
     typeAllowed,
     deliverLook,
     deliverFront,
@@ -3573,6 +3632,136 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     canType: (id: string): boolean => {
       const t = terms.get(id);
       return !!t && t.hostId !== null && !t.closed && !t.held;
+    },
+    sessionForChannel: (pty: number, channel: number): string | undefined => {
+      for (const [sid, t] of terms) {
+        if (t.hostId === pty && t.localChannel === channel) return sid;
+      }
+      return undefined;
+    },
+    inputTarget: (id: string) => {
+      const t = terms.get(id);
+      return t && !t.closed && !t.held ? t.inputTarget : undefined;
+    },
+    secretTarget: (id: string) => {
+      const t = terms.get(id);
+      if (!t?.inputTarget || t.closed || t.held || t.keyHold?.holding() || !t.el.isConnected) return null;
+      const output = screenRevision(t.raw);
+      if (output === null) return null;
+      const b = t.raw.buffer.active;
+      const line = b.getLine(b.baseY + b.cursorY);
+      const text = line?.translateToString(true) ?? "";
+      const prompt = line?.translateToString(true, 0, b.cursorX) === text ? detectSecretPromptLine(text)?.prompt : undefined;
+      return { target: t.inputTarget, output, input: t.rev, prompt };
+    },
+    /** A key of the phone's key row (TermKeys.tsx) typed at session `id`'s terminal as xterm types a key. */
+    pressKey: (id: string, press: KeyPress, delivery?: { shield?: boolean; multiline?: boolean; receipt: (sent: boolean) => void }): boolean => {
+      const t = terms.get(id);
+      if (!t || t.hostId === null || t.closed || t.held || (delivery && t.keyHold?.holding())) return false;
+      const term = t.term;
+      if (!beforeDockKey(term)) return false;
+      saidInto(t.el);
+      if (press.kind === "paste") guardedPaste(term, press.text);
+      else {
+        const payload =
+          delivery?.multiline && press.kind === "text" && bracketedPaste(term)
+            ? `\x1b[200~${press.text.replace(/\r$/, "").replace(/\r/g, "\n")}\x1b[201~\r`
+            : keyText(press, term.modes.applicationCursorKeysMode);
+        const send = () => term.input(payload, true);
+        t.receipt = delivery?.receipt;
+        try {
+          if (delivery?.shield) asSecretInput(send);
+          else send();
+          return !t.receipt;
+        } finally {
+          t.receipt = undefined;
+        }
+      }
+      return true;
+    },
+    /** Scrolls session `id`'s terminal viewport to the bottom. */
+    scrollToBottom: (id: string): void => {
+      const t = terms.get(id);
+      if (!t || t.closed) return;
+      t.term.scrollToBottom();
+    },
+    /** Plain-text snapshot of the currently visible terminal buffer rows. */
+    visibleLines: (id: string): string[] => {
+      const t = terms.get(id);
+      if (!t || t.closed) return [];
+      const b = t.term.buffer.active;
+      const start = Math.max(0, b.viewportY);
+      const out: string[] = [];
+      for (let y = 0; y < t.term.rows; y++) {
+        out.push(b.getLine(start + y)?.translateToString(true) ?? "");
+      }
+      return out;
+    },
+    /** Logical-line snapshot (unwrapped across narrow columns) with optional scrollback context above viewport. */
+    selectLines: (id: string, extraAbove = 0): SelectSnapshot => {
+      const t = terms.get(id);
+      if (!t || t.closed) return { lines: [], moreAbove: 0 };
+      return collectSelectLines(t.term.buffer.active, t.term.rows, extraAbove);
+    },
+    /** Subscribes to throttled terminal buffer writes for session `id` (used for mobile secret prompt detection). */
+    watchScreen: (id: string, onUpdate: (lines: string[]) => void) =>
+      watchRaw(id, (raw) => {
+        if (!raw) {
+          onUpdate([]);
+          return;
+        }
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        const emit = () => {
+          timer = null;
+          const b = raw.buffer.active;
+          const lines: string[] = [];
+          for (let y = 0; y < raw.rows; y++) lines.push(b.getLine(b.baseY + y)?.translateToString(true) ?? "");
+          onUpdate(lines);
+        };
+        const d = raw.onWriteParsed(() => {
+          if (timer === null) timer = setTimeout(emit, 180);
+        });
+        emit();
+        return () => {
+          if (timer !== null) clearTimeout(timer);
+          d.dispose();
+        };
+      }),
+    /** Subscribes to whether session `id`'s terminal viewport is scrolled up away from the bottom. */
+    watchScrollUp: (id: string, onChange: (up: boolean) => void) =>
+      watchRaw(id, (raw) => {
+        if (!raw) {
+          onChange(false);
+          return;
+        }
+        let lastUp: boolean | null = null;
+        const read = () => {
+          const buf = raw.buffer.active;
+          const up = buf.type === "normal" && buf.baseY - buf.viewportY > 2;
+          if (up === lastUp) return;
+          lastUp = up;
+          onChange(up);
+        };
+        read();
+        const d1 = raw.onScroll(read);
+        const d2 = raw.onWriteParsed(read);
+        const d3 = raw.buffer.onBufferChange(read);
+        return () => {
+          d1.dispose();
+          d2.dispose();
+          d3.dispose();
+        };
+      }),
+    /** Opens the in-terminal FindBar for session `id`. */
+    openFind: (id: string): boolean => {
+      const t = terms.get(id);
+      if (!t || t.closed) return false;
+      return openFindAt(t.el);
+    },
+    /** Toggle the conversational chat view (TermChat) on a TERMINALS row. */
+    setTermChat: (id: string, on: boolean) => {
+      const r = rec(id);
+      if (r && isTerminalRec(state.agents, r) && !!r.termChat !== on) patchRec(id, { termChat: on ? true : undefined });
     },
     /** Esc / Stop: the agent's own interrupt. */
     interrupt: (id: string) => input(id, { kind: "interrupt" }).catch(() => undefined),

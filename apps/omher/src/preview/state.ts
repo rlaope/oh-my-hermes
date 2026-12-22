@@ -2,8 +2,14 @@
 // When `Settings › Terminal › Built-in preview & Design Mode` (`term.preview`) is turned off, any open preview closes
 // immediately and its localhost proxy stops.
 import { useSyncExternalStore } from "react";
+import { NARROW_QUERY } from "../app/narrow";
 import { onTermSettings, readTermSettings } from "../sessions/term/settings";
-import { stopPreviewProxy } from "./proxy";
+import { isPhoneWeb } from "./proxy";
+
+function mobilePreviewAllowed(): boolean {
+  if (isPhoneWeb()) return true;
+  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(NARROW_QUERY).matches;
+}
 
 export interface PreviewTarget {
   port: number;
@@ -23,39 +29,33 @@ function ensureSettingsWatch(): void {
   if (watchedSettings) return;
   watchedSettings = true;
   onTermSettings((s) => {
-    if (!s.preview && current) {
+    if (!s.preview && !mobilePreviewAllowed() && current) {
       closePreview();
     }
   });
 }
 
-/** Open (or switch) the built-in localhost split preview. No-op if `term.preview` is off. */
+/** Open (or switch) the built-in localhost split preview. On desktop, no-op if `term.preview` is off; on mobile/phone-web, always available. */
 export function openPreview(port: number, name = "", path = "/"): void {
   ensureSettingsWatch();
-  if (!readTermSettings().preview) return;
+  if (!readTermSettings().preview && !mobilePreviewAllowed()) return;
   if (!Number.isInteger(port) || port < 1 || port > 65_535) return;
   const cleanPath = path.startsWith("/") && !path.startsWith("//") ? path : "/";
-  const prevPort = current?.port;
-  if (prevPort && prevPort !== port) {
-    void stopPreviewProxy(prevPort).catch(() => {});
-  }
   current = { port, name, path: cleanPath };
   notify();
 }
 
 /** Update the current path (or port) inside the open preview. */
 export function navigatePreview(port: number, path: string): void {
-  if (!current || !readTermSettings().preview) return;
+  if (!current || (!readTermSettings().preview && !mobilePreviewAllowed())) return;
   openPreview(port, current.port === port ? current.name : "", path);
 }
 
-/** Close the built-in split preview and stop its proxy. */
+/** Unmounting the preview releases its proxy, even if startup is still pending. */
 export function closePreview(): void {
   if (!current) return;
-  const port = current.port;
   current = null;
   notify();
-  void stopPreviewProxy(port).catch(() => {});
 }
 
 export function getPreview(): PreviewTarget | null {

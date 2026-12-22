@@ -501,7 +501,7 @@
 "name":"img-summary",
 "situation":"Infographic card for meeting notes, a report or PR",
 "terms":{
-"1":"awar claim domain herm prepar prs sourc specific suppli transformation turn without",
+"1":"claim faithful herm prepar prs sourc specific suppli transformation turn without",
 "2":"backdrop background brief bug competitor conversation cron cut digest explain explainer explanation featur feedback multilingual news page photo product pull remov removal request review sum support tool triag vertical",
 "3":"card edit generation issu note research",
 "4":"announcement pictur shareabl thumbnail",
@@ -578,8 +578,8 @@
 },
 {
 "anchors":"accessibility ai animation beautiful broken brutalism component core front frontend generic js land layout library lighthous market motion neobrutalism neobrutalist parallax polish premium react responsiv shadcn slop styl system terminal threej tooltip tui ui ux visual vital wcag webgl",
-"hangul":"고급 급스 깨짐 네오 니메 드러 드럽 디자 딩페 랙스 랜딩 러운 럴랙 럽게 레이 려하 로고 론트 루탈 리즘 마키 메이 반응 부드 브루 스러 스럽 스크 스타 스트 스플 아웃 애니 엔드 연스 오브 응형 이션 이아 이지 일링 자연 자인 차트 크롤 타일 탈리 테마 텍스 트엔 패럴 페이 푸터 프론 플릿 하게 화려 화면",
-"hangul_anchors":"고급 급스 깨짐 네오 니메 드러 드럽 디자 딩페 랙스 랜딩 러운 럴랙 럽게 려하 로고 론트 루탈 리즘 마키 메이 반응 부드 브루 스러 스럽 스타 스플 아웃 애니 엔드 연스 오브 응형 이션 이아 이지 일링 자연 자인 차트 크롤 타일 탈리 테마 텍스 트엔 패럴 페이 푸터 프론 플릿 하게 화려 화면",
+"hangul":"고급 급스 깨짐 네오 니메 드러 드럽 디자 딩페 랙스 랜딩 러운 럴랙 럽게 레이 려하 로고 론트 루탈 리즘 마키 메이 반응 부드 브루 쁘게 스러 스럽 스크 스타 스트 스플 아웃 애니 엔드 연스 예쁘 오브 응형 이션 이아 이지 일링 자연 자인 차트 크롤 타일 탈리 테마 텍스 트엔 패럴 페이 푸터 프론 플릿 하게 화려 화면",
+"hangul_anchors":"고급 급스 깨짐 네오 니메 드러 드럽 디자 딩페 랙스 랜딩 러운 럴랙 럽게 려하 로고 론트 루탈 리즘 마키 메이 반응 부드 브루 쁘게 스러 스럽 스타 스플 아웃 애니 엔드 연스 예쁘 오브 응형 이션 이아 이지 일링 자연 자인 차트 크롤 타일 탈리 테마 텍스 트엔 패럴 페이 푸터 프론 플릿 하게 화려 화면",
 "label":"omh-frontend",
 "name":"frontend",
 "situation":"Building or polishing a web or terminal UI",
@@ -677,8 +677,8 @@
 },
 {
 "anchors":"analyz assuranc broken browser button cjk click clip consol cut dead imag interaction keyboard layout link look mobil navigation network pixel regression render responsiv right screenshot terminal tui ui viewport visual wrong",
-"hangul":"검증 글자 깨짐 레이 렌더 린샷 문제 미널 바꿈 비교 비주 스크 시각 아웃 이아 잘림 주얼 줄바 크린 터미 픽셀 한글 화면",
-"hangul_anchors":"검증 글자 깨짐 렌더 린샷 문제 미널 바꿈 비교 비주 시각 아웃 이아 잘림 주얼 줄바 크린 터미 픽셀 한글 화면",
+"hangul":"가해 검증 글자 깨짐 디자 레이 렌더 린샷 문제 미널 바꿈 비교 비주 스크 시각 아웃 이아 자인 잘림 주얼 줄바 크린 터미 평가 픽셀 한글 화면",
+"hangul_anchors":"가해 검증 글자 깨짐 디자 렌더 린샷 문제 미널 바꿈 비교 비주 시각 아웃 이아 자인 잘림 주얼 줄바 크린 터미 평가 픽셀 한글 화면",
 "label":"omh-visual-qa",
 "name":"visual-qa",
 "situation":"Rendered UI needing a visual verdict",

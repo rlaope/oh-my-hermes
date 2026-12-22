@@ -9,6 +9,7 @@ site-packages layout with and without a stamp, and injected seams for a missing
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 from pathlib import Path
@@ -539,6 +540,22 @@ class GitUnavailableIdentityTests(unittest.TestCase):
 
 
 class CommandPathIdentityTests(unittest.TestCase):
+    def test_no_function_keeps_the_path_search_it_was_imported_with(self) -> None:
+        # `which=shutil.which` as a default is read once, at import. A module first imported while a test
+        # patches `shutil.which` keeps the mock for the rest of the process, and an unrelated test fails.
+        source = Path(__file__).resolve().parents[1] / "src"
+        kept = []
+        for path in sorted(source.rglob("*.py")):
+            text = path.read_text(encoding="utf-8")
+            if "shutil.which" not in text:
+                continue
+            for node in ast.walk(ast.parse(text)):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                    for default in [*node.args.defaults, *node.args.kw_defaults]:
+                        if default is not None and ast.unparse(default) == "shutil.which":
+                            kept.append(f"{path.relative_to(source)}:{node.lineno}")
+        self.assertEqual(kept, [], "take `which=None` and read `shutil.which` inside the function")
+
     def test_an_absolute_argv0_wins_over_the_path_lookup(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()

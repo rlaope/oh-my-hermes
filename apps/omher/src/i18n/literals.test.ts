@@ -27,8 +27,9 @@ const ALLOWED = new Set([
   "/v1/responses",
   "ssh-copy-id",
   "user@host",
-  // protocol names
+  // protocol & unit names
   "SSH",
+  "GB",
   // key names
   "Ctrl+J",
   "Ctrl+.",

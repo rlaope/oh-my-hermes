@@ -68,7 +68,7 @@ class ActualQATests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             video = root / "muted.mp4"
-            subprocess.run([tools["binaries"]["ffmpeg"], "-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=64x64:r=4:d=1", "-c:v", "libx264", str(video)], check=True, timeout=20)
+            subprocess.run([tools["binaries"]["ffmpeg"], "-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=64x64:r=4:d=1", "-c:v", "libx264", str(video)], check=True, timeout=20)
             api = load("qa_check.py")
             report = api["inspect"](video, audio_mode="muted", ffprobe=tools["binaries"]["ffprobe"], ffmpeg=tools["binaries"]["ffmpeg"])
             self.assertEqual(report["verdict"], "PASS", report)

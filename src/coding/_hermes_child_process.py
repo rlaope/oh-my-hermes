@@ -207,7 +207,9 @@ def _terminate_windows_process_tree(
             sent.append(_FORCE_KILL_SIGNAL)
         except OSError:
             pass
-    return tuple(sent), _reap_process(process, max(0.1, grace))
+    # The child is already killed: the grace bounded its chance to exit by itself, not how long a loaded
+    # Windows host takes to signal the handle (CI run 50974533980 needed more than 0.1 s).
+    return tuple(sent), _reap_process(process, max(1.0, grace + 1.0))
 
 
 def _await_group_absent(pid: int, timeout: float) -> bool:

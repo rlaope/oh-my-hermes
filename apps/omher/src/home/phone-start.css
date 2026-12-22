@@ -1,0 +1,352 @@
+/* PhoneStart and General share the install guide. Only Home owns the welcome and connection card. */
+.hm-welcome.ps {
+  justify-content: flex-start;
+  padding-top: 32px;
+  font-size: var(--fs-md);
+}
+.ps h2 {
+  margin: 20px 0 8px;
+  font-weight: 700;
+  line-height: var(--lh-2xl);
+}
+.ps > p {
+  font-size: var(--fs-lg);
+  line-height: var(--lh-lg);
+}
+.ps-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.ps-glyph {
+  flex: none;
+}
+.ps-st-connected,
+.ps-st-other {
+  color: var(--ok-text);
+}
+.ps-st-connecting,
+.ps-st-nobots {
+  color: var(--muted);
+}
+.ps-st-expired {
+  color: var(--needs-text);
+}
+.ps-st-unreachable,
+.ps-st-offline {
+  color: var(--danger-text);
+}
+.ps-host {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+/* Keep the summary in reading order. Give a long address its own line
+   before it squeezes the connection state into the disclosure arrow. */
+.ps .hm-connection summary {
+  min-height: 48px;
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.ps .hm-connection summary .ps-host {
+  flex: 1 1 50%;
+}
+.ps .hm-connection summary .ps-state {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ps-conn-row {
+  padding-block: 12px;
+}
+.ps-conn-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  line-height: var(--lh-sm);
+}
+.ps .ps-help {
+  margin-top: 8px;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  color: var(--body);
+}
+.ps-btn {
+  transition: transform var(--dur-press) var(--ease-out), opacity var(--dur-press) var(--ease-out);
+}
+.ps-btn,
+.ps-switch {
+  -webkit-tap-highlight-color: transparent;
+}
+:is(.home, .ps-settings) button.ps-switch:active {
+  text-decoration-color: currentColor;
+}
+.ps-btn:active {
+  transform: scale(0.98);
+}
+.ps-btn:focus-visible,
+.ps-switch:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+:is(.home, .ps-settings) button.ps-add {
+  display: flex;
+  width: 100%;
+  min-height: 48px;
+  margin-top: 8px;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+.ps-settings {
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+.ps-settings button.ps-add {
+  margin-top: 0;
+  padding: 8px 12px;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+.ps-settings .ps-optional {
+  margin-inline-start: auto;
+}
+.ps-settings .ps-guide {
+  margin-top: 0;
+}
+.ps-optional {
+  font-weight: 400;
+  color: var(--muted);
+}
+.ps-guide {
+  width: 100%;
+  margin-top: 8px;
+  padding: 20px 16px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  animation: ps-in var(--dur-2) var(--ease-out);
+}
+.ps-art {
+  align-self: center;
+  width: 120px;
+  height: 168px;
+  color: var(--muted);
+}
+.ps-art-body {
+  stroke: var(--line-strong);
+  stroke-width: 1.5;
+  fill: var(--bg);
+}
+.ps-art-sheet {
+  fill: var(--raise);
+  stroke: var(--line);
+}
+.ps-art-line {
+  fill: var(--line-strong);
+}
+.ps-art-soft {
+  fill: var(--line);
+}
+.ps-art-strong {
+  fill: var(--ink);
+}
+.ps-art-line-s {
+  stroke: var(--line-strong);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ps-art-dot {
+  fill: var(--line-strong);
+}
+.ps-art-pick {
+  fill: var(--bg);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+.ps-art-mark {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+g.ps-art-mark {
+  fill: var(--accent);
+  stroke: none;
+}
+.ps-ring {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ps-ring var(--dur-pulse) var(--ease-out) 2;
+}
+.ps-guide-h {
+  margin: 0;
+  font-size: var(--fs-lg);
+  line-height: var(--lh-lg);
+  font-weight: 600;
+  color: var(--ink);
+}
+.ps-steps {
+  --step-size: max(24px, var(--lh-md));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: ps-step;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ps-steps li {
+  counter-increment: ps-step;
+  display: grid;
+  grid-template-columns: var(--step-size) minmax(0, 1fr);
+  gap: 10px;
+  font-size: var(--fs-md);
+  line-height: var(--lh-md);
+  color: var(--body);
+}
+.ps-steps li::before {
+  content: counter(ps-step);
+  width: var(--step-size);
+  height: var(--step-size);
+  line-height: var(--lh-xs);
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-full);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+:is(.ps, .ps-settings) .ps-note {
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  color: var(--muted);
+}
+:is(.ps, .ps-settings) .ps-note:empty {
+  display: none;
+}
+.ps-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.ps-address {
+  min-width: 0;
+  flex: 1 1 160px;
+  font-size: var(--fs-md);
+  line-height: var(--lh-md);
+  overflow-wrap: anywhere;
+  user-select: all;
+  color: var(--ink);
+}
+:is(.home, .ps-settings) .ps-quiet {
+  min-height: 44px;
+  padding-inline: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-2);
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--ink);
+  text-decoration: none;
+}
+:is(.home, .ps-settings) .ps-guide a.ps-link[href] {
+  min-height: 44px;
+}
+:is(.ps, .ps-settings) .ps-copy .ps-note {
+  display: block;
+  flex-basis: 100%;
+  min-height: var(--lh-sm);
+}
+:is(.home, .ps-settings) button.ps-switch {
+  align-self: flex-start;
+  min-height: 44px;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--line-strong);
+}
+.ps-pulse {
+  animation: ps-breathe var(--dur-breathe) ease-in-out infinite;
+}
+:is(.ps, .ps-settings):lang(ko) :is(.ps-help, .ps-steps li, .ps-note, .ps-guide-h) {
+  word-break: keep-all;
+}
+/* A magnified short screen can't spare two fixed rows for search and
+   section links. Keep them reachable in the guide's own scroll path. */
+@media (max-width: 360px), (max-height: 480px) {
+  .st:has(.ps-settings .ps-guide) {
+    overflow-y: auto;
+  }
+  .st:has(.ps-settings .ps-guide) > .st-body {
+    flex: none;
+    overflow: visible;
+    padding-inline: 8px;
+  }
+  .ps-settings .ps-guide {
+    padding-inline: 8px;
+  }
+  .ps-steps li {
+    gap: 8px;
+  }
+}
+@keyframes ps-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@keyframes ps-ring {
+  0% {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+  40% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.25);
+  }
+}
+@keyframes ps-breathe {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ps-guide,
+  .ps-pulse {
+    animation: none;
+  }
+  .ps-ring {
+    animation: none;
+    opacity: 1;
+  }
+  .ps-btn,
+  .ps-btn:active {
+    transition: none;
+    transform: none;
+  }
+}

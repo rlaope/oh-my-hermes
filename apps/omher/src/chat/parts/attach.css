@@ -60,6 +60,13 @@
   max-height: min(340px, 60vh);
   overflow-y: auto;
 }
+.att-menu.att-pages {
+  --att-space: calc(100dvh - var(--vv-bottom, 0px) - var(--vv-top, 0px) - env(safe-area-inset-top, 0px) - var(--head-h) - var(--bar-air) - 8px);
+  bottom: min(100% + 6px, max(50px, var(--att-space) - 340px));
+  max-height: clamp(56px, var(--att-space) - 50px, 340px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .att-row {
   width: 100%;
   display: flex;

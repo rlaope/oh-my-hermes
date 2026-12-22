@@ -108,9 +108,10 @@ def default_shell(environ: Mapping[str, str], platform: str | None = None) -> st
 
 def rc_path(
     shell: str, environ: Mapping[str, str], *, platform: str | None = None,
-    which: Callable[[str], str | None] = shutil.which,
+    which: Callable[[str], str | None] | None = None,
 ) -> Path:
     """The rc file a new interactive `shell` reads for this person."""
+    which = shutil.which if which is None else which
     home = home_dir(environ)
     if shell == "zsh":
         return Path(environ.get("ZDOTDIR") or home) / ".zshrc"

@@ -1,6 +1,7 @@
 // Reactive per-composer-key store for Design Mode attached UI element chips.
 // Keeps the composer textarea clean while preserving full element metadata for send.
 import { useSyncExternalStore } from "react";
+import { onTerminalDraftRelease } from "../app/drafts";
 import { activeComposerKey } from "./attachToComposer";
 import type { DesignPickPayload } from "./designPick";
 
@@ -15,6 +16,19 @@ const listeners = new Set<() => void>();
 function emit(): void {
   for (const fn of listeners) fn();
 }
+
+onTerminalDraftRelease(released => {
+  let changed = false;
+  for (const entries of [elementsByKey, focusTickByKey]) {
+    for (const key of entries.keys()) {
+      if (released(key)) {
+        entries.delete(key);
+        changed = true;
+      }
+    }
+  }
+  if (changed) emit();
+});
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);

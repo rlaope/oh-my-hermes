@@ -10,8 +10,11 @@
 //   comes from the row's own process, so no row can learn another row's conversation, in the same folder or not.
 // - none: OpenCode, Kimi Code, Cline, oh-my-pi and OmO make their ids themselves and keep them where omher cannot tell
 //   one terminal's from another's, so they come back paused and Resume starts a new conversation.
-import type { AgentId } from "./agents";
+import { termDraftRoot } from "../app/drafts";
+import { isShell, type AgentId, type SessionRec } from "./agents";
+import { isUuid } from "./fgResume";
 import { RTERM } from "./rterm";
+import { isLinkId } from "./termLink";
 
 /** TERMINALS agents omher starts under a conversation id it makes (`--session-id`, the shell's `TERM_GIVES_ID`). */
 export const GIVES_ID: readonly AgentId[] = ["claude", "gemini", "qwen", "grok", "copilot", "pi"];
@@ -53,3 +56,92 @@ export const TERM_REOPENS: readonly AgentId[] = ["omh"];
  *  another computer does: the same `ssh` attaches to its tmux session there, rule 68). */
 export const termComesBack = (s: { agent: AgentId; agentSession?: string; on?: string }): boolean =>
   TERM_REOPENS.includes(s.agent) || (!!s.agentSession && TERM_CONTINUES.includes(s.agent)) || (s.agent === RTERM && !!s.on);
+
+/** Claude Code's project folder name for a folder: every character that is not a letter or a digit becomes `-`. */
+export const claudeSlug = (cwd: string): string => cwd.replace(/[^A-Za-z0-9]/g, "-");
+
+export type ConvChatAgent =
+  | "claude"
+  | "codex"
+  | "agy"
+  | "omo"
+  | "omh"
+  | "opencode"
+  | "pi"
+  | "omp"
+  | "gemini"
+  | "qwen"
+  | "grok"
+  | "kimi"
+  | "copilot"
+  | "cline"
+  | "dsh";
+
+const EXT_CONV_AGENTS: ReadonlySet<string> = new Set([
+  "claude",
+  "codex",
+  "agy",
+  "omo",
+  "opencode",
+  "pi",
+  "omp",
+  "gemini",
+  "qwen",
+  "grok",
+  "kimi",
+  "copilot",
+  "cline",
+  "dsh",
+]);
+
+export function convChatRef(
+  r: Pick<SessionRec, "agent" | "cwd" | "account" | "agentSession" | "fgAgent" | "fgSession" | "on" | "linkId">,
+  cwd: string = r.cwd,
+): { agent: ConvChatAgent; ref: string; pending?: boolean } | null {
+  if ((r.account && r.account !== "default") || r.agent === RTERM || r.on) return null;
+  if (r.agent === "omh" || (isShell(r.agent) && r.fgAgent === "omh")) return isLinkId(r.linkId) ? { agent: "omh", ref: `omh:${r.linkId}` } : null;
+  const shell = r.agent === "shell";
+  const agent = shell ? r.fgAgent : r.agent;
+  if (!agent || !EXT_CONV_AGENTS.has(agent)) return null;
+  const conv = (shell ? r.fgSession : r.agentSession)?.toLowerCase();
+  if (!isUuid(conv)) {
+    return shell ? null : { agent: agent as ConvChatAgent, ref: `${agent}:pending`, pending: true };
+  }
+  if (agent === "claude") return cwd ? { agent: "claude", ref: `claude:${claudeSlug(cwd)}/${conv}` } : null;
+  return { agent: agent as ConvChatAgent, ref: `${agent}:${conv}` };
+}
+
+function draftOwner(r: SessionRec): string | undefined {
+  const agent = isShell(r.agent) ? r.fgAgent : r.agent;
+  const id = agent === "omh" ? r.linkId : isShell(r.agent) ? r.fgSession : r.agentSession;
+  if (!agent || !id) return;
+  return JSON.stringify([r.account || "default", agent, id]);
+}
+
+/** A terminal can learn its first file after typing starts. Later files must never inherit that text. */
+export function bindTermDraft(r: SessionRec, start = false): SessionRec {
+  const prior = r.termDraft;
+  if (!start && !prior) return r;
+  const owner = draftOwner(r);
+  if (start || !prior) {
+    return { ...r, termDraft: { run: (prior?.run ?? 0) + 1, files: owner ? [owner] : [], slot: 0 } };
+  }
+  const { files, slot } = prior;
+  if (!owner) {
+    if (!files.length || slot === -1) return r;
+    return { ...r, termDraft: { ...prior, slot: -1 } };
+  }
+  if (files[slot] === owner) return r;
+  const index = files.indexOf(owner);
+  return {
+    ...r,
+    termDraft: index >= 0 ? { ...prior, slot: index } : { run: prior.run, files: [...files, owner], slot: files.length },
+  };
+}
+
+/** The key leaves the session store. Keep file IDs and account names out of it. */
+export function termDraftKey(r: SessionRec): string {
+  const base = termDraftRoot(r.id, r.termDraft?.run);
+  const slot = r.termDraft?.slot ?? 0;
+  return slot === 0 ? base : `${base}:file${slot}`;
+}

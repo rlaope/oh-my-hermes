@@ -311,8 +311,51 @@ fn look(path: &Path) -> Option<(PathBuf, Act)> {
     // a file inside an application bundle is part of a program too
     let in_bundle = real.components().any(|c| c.as_os_str().to_string_lossy().to_ascii_lowercase().ends_with(".app"));
     let desktop = desktop_opener(cfg!(target_os = "linux"), std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref());
+    // a remote web server runs headless with no desktop session; a phone there may only download the file
+    let desktop = desktop || crate::remote_web::is_on();
     let act = if !in_bundle && safe && desktop && opens(&name, exec_bit, &pathext, cfg!(windows)) { Act::Open } else { Act::Reveal };
     Some((real, act))
+}
+
+fn allowed_phone_file(real: &Path, roots: &[&Path]) -> bool {
+    if !roots.iter().any(|root| root.parent().is_some() && real.starts_with(root)) {
+        return false;
+    }
+    // `real` is resolved: on macOS `/etc` is a link to `/private/etc`
+    if ["/etc", "/private/etc", "/proc", "/sys"].iter().any(|root| real.starts_with(root)) {
+        return false;
+    }
+    if real.components().any(|c| matches!(c.as_os_str().to_string_lossy().to_ascii_lowercase().as_str(),
+        ".ssh" | ".gnupg" | ".hermes" | ".omher" | ".claude" | ".codex" | ".gemini")) {
+        return false;
+    }
+    for key in ["OMHER_HOME", "HERMES_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME"] {
+        let Some(value) = std::env::var_os(key) else { continue };
+        let dir = Path::new(&value);
+        if dir.is_absolute() && (real.starts_with(dir) || dir.canonicalize().is_ok_and(|p| real.starts_with(p))) {
+            return false;
+        }
+    }
+    true
+}
+
+pub(crate) fn phone_path(
+    sessions: &Sessions, id: u32, text: &str, cwd: Option<&str>, home: Option<&Path>,
+) -> Option<PathBuf> {
+    let (root, current) = sessions.file_folders(id)?;
+    let home = home.and_then(|p| p.canonicalize().ok());
+    let relative = !Path::new(text).is_absolute() && !text.starts_with('~');
+    let base = if relative {
+        let actual = current.as_deref().or(root.as_deref())?;
+        let reported = Path::new(cwd?);
+        if !reported.is_absolute() || reported.canonicalize().ok()? != actual { return None; }
+        Some(actual.to_str()?)
+    } else {
+        None
+    };
+    let real = resolve(text, base, home.as_deref(), cfg!(windows))?.canonicalize().ok()?;
+    let roots: Vec<_> = [root.as_deref(), current.as_deref(), home.as_deref()].into_iter().flatten().collect();
+    allowed_phone_file(&real, &roots).then_some(real)
 }
 
 /// Path `text` as terminal session `id` printed it, its folder `cwd`: the file and what a click does, or `None`. The
@@ -327,9 +370,34 @@ fn decide(sessions: &Sessions, id: u32, text: &str, cwd: Option<&str>) -> Option
     look(&path)
 }
 
+fn decide_phone(sessions: &Sessions, id: u32, text: &str, cwd: Option<&str>) -> Option<(PathBuf, Act)> {
+    let programs = sessions.front_programs(id)?;
+    if reaches_elsewhere(&programs) {
+        return None;
+    }
+    let home = crate::user_home().ok();
+    let path = phone_path(sessions, id, text, cwd, home.as_deref())?;
+    look(&path).filter(|(real, _)| *real == path)
+}
+
 /// Whether path `text` in terminal session `id` is a link now, and what a click on it would do.
 pub fn probe(sessions: &Sessions, id: u32, text: &str, cwd: Option<&str>) -> Option<Act> {
-    decide(sessions, id, text, cwd).map(|(_, act)| act)
+    probe_for(sessions, id, text, cwd, crate::remote_web::is_headless())
+}
+
+pub fn probe_for(sessions: &Sessions, id: u32, text: &str, cwd: Option<&str>, phone: bool) -> Option<Act> {
+    if phone {
+        decide_phone(sessions, id, text, cwd).map(|(_, act)| act)
+    } else {
+        decide(sessions, id, text, cwd).map(|(_, act)| act)
+    }
+}
+
+pub fn resolve_openable(sessions: &Sessions, id: u32, text: &str, cwd: Option<&str>) -> Option<PathBuf> {
+    match decide_phone(sessions, id, text, cwd) {
+        Some((real, Act::Open)) => Some(real),
+        _ => None,
+    }
 }
 
 /// The person's Cmd/Ctrl+click on path `text` in terminal session `id`: every check again, then a regular file is

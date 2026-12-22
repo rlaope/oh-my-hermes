@@ -11,7 +11,7 @@ import { flushScroll } from "../chat/parts/scrollMemory";
 import { getSessions } from "../sessions/sessions";
 import { isShell } from "../sessions/agents";
 import { isFgCli } from "../sessions/fgResume";
-import { allDrafts, loadDrafts, onDraftChange } from "./drafts";
+import { allDrafts, draftText, loadDrafts, onDraftChange } from "./drafts";
 import { buildResume, parseResume, RESUME_KEY, type ResumeSnap, type SavedMsg } from "./resume";
 import { onEndSave, sessionEnding } from "./sessionEnd";
 import { ASK_KEY, askAtBoot, parseAsk, readLastEnd } from "./lastEnd";
@@ -160,7 +160,8 @@ export function bootResume(): void {
   previous = read();
   if (previous) {
     const drafts = previous.drafts;
-    const restoreDrafts = () => loadDrafts(stripSavedHeldFromDrafts(drafts, readSavedHeldQueues()));
+    const flatDrafts = Object.fromEntries(Object.entries(drafts).map(([k, v]) => [k, draftText(v)]));
+    const restoreDrafts = () => loadDrafts(stripSavedHeldFromDrafts(flatDrafts, readSavedHeldQueues()));
     if (modeIsKnown()) restoreDrafts();
     else void modeKnown().then(restoreDrafts);
     // after an unclean end, or a question left for later: the person picks what comes back (restoreAsk.ts)

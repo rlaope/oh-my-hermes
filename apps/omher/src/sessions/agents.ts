@@ -1,11 +1,12 @@
 import { clipTitle, pickTitle, type TitleSource } from "./titles";
 import type { FgCli } from "./fgResume";
 import { t } from "../i18n";
-import { harness, harnessByName } from "../harness/registry";
+import { harness, harnessByName, phoneAgentLabel } from "../harness/registry";
 import { pathKey } from "./folders";
 import { needsYou, stoppedWrong, type AgentState } from "./agentState";
 import { RTERM, type RemoteLink } from "./rterm";
 import type { MovedConv } from "./convMove";
+import { BOX_OR_RULE, filterTuiLine, isTuiNoise } from "./termLiveParse";
 
 // The agent programs a session can run, and the pure helpers the sidebar and the session views share.
 // Two kinds, both decided by the shell (it refuses anything else):
@@ -214,13 +215,15 @@ export const HERMES_LABEL = "Hermes";
 
 /** Hermes is there and `omh` is not: the + menu's oh-my-hermes row opens a Hermes chat named "Hermes", and the app
  *  offers to add oh-my-hermes. False until the look-up answers. */
-export function hermesOnly(agents: AgentInfo[] | null | undefined): boolean {
+export function hermesOnly(agents: readonly AgentInfo[] | null | undefined): boolean {
   return !!agents?.some((a) => a.id === "omh" && a.via === "hermes" && !!a.path);
 }
 
 /** How an agent is named on this computer: "Hermes" for the oh-my-hermes row of a person without `omh`. */
-export function agentLabel(id: AgentId, agents: AgentInfo[] | null | undefined): string {
-  return id === "omh" && hermesOnly(agents) ? HERMES_LABEL : agentDef(id).label;
+export function agentLabel(id: AgentId, agents: readonly AgentInfo[] | null | undefined, narrow = false): string {
+  const plainHermes = id === "omh" && hermesOnly(agents);
+  const label = plainHermes ? HERMES_LABEL : agentDef(id).label;
+  return narrow && !isCustom(id) ? phoneAgentLabel(plainHermes ? "hermes" : id, label) : label;
 }
 
 /** The last folder segment of a macOS/Linux or Windows path: `/a/b/` -> `b`, `C:\\x\\y` -> `y`, `/` -> `/`. */
@@ -305,7 +308,7 @@ export function draftOpen(agent: AgentId, agents: AgentInfo[] | null | undefined
 
 /** Whether a session runs as a chat, a Hermes chat or a terminal: a session opened as a terminal is one whatever
  *  its agent usually does; any other is as its agent opens (the shell's list, else this app's). */
-export function sessionMode(agents: AgentInfo[] | null | undefined, rec: Pick<SessionRec, "agent" | "open">): AgentMode {
+export function sessionMode(agents: readonly AgentInfo[] | null | undefined, rec: Pick<SessionRec, "agent" | "open">): AgentMode {
   if (rec.open === "terminal") return "terminal";
   return agents?.find((a) => a.id === rec.agent)?.mode ?? agentDef(rec.agent).mode;
 }
@@ -326,8 +329,14 @@ export interface SessionRec {
   /** exit code when exited; null after a signal (closed, killed) */
   exitCode?: number | null;
   error?: string;
+  /** A phone must check the server's live rows again before starting another copy. */
+  startUnconfirmed?: true;
   /** What the main column shows: the chat or the terminal. */
   view: "chat" | "terminal";
+  /** A TERMINALS row shown as the chat of its conversation (TermChat). */
+  termChat?: true;
+  /** In-memory only. The first file of this process owns the draft started before it had a name. */
+  termDraft?: { run: number; files: readonly string[]; slot: number };
   /** `terminal` = the person opened it as the agent's own terminal (it has no chat, whatever the agent usually
    *  does). None = as the agent opens. */
   open?: OpenAs;
@@ -377,6 +386,8 @@ export interface SessionRec {
   /** A paused Shell row whose program asked to be started again (Program Resume, OSC 7577): that program's name, as the
    *  shell escaped it. Resume runs it again in its folder, once. Not saved: the shell keeps the record. */
   resumeProgram?: string;
+  /** The exact remote record displayed alongside the program name. */
+  resumeRevision?: string;
   /** ms since epoch of the terminal's last output (throttled), for the row's spinner and age. */
   lastOut?: number;
   /** The last line the terminal shows with text on it (read from its own screen, throttled): the card's second line. */
@@ -425,7 +436,7 @@ export function lastPrintedLine(lines: Pick<readonly string[], "length" | "at">)
     const prompt = SHELL_PROMPT.exec(l);
     if (prompt) l = (prompt[1] ?? "").trim();
     else if (PROMPT_END.test(l)) continue;
-    if (!l || /^[\u2500-\u259f\u2800-\u28ff\s|+\-=_.:>▌❯›•⏺$%#]*$/.test(l)) continue;
+    if (!l || BOX_OR_RULE.test(l) || isTuiNoise(l)) continue;
     return l.length > LAST_LINE_MAX ? `${l.slice(0, LAST_LINE_MAX - 1)}…` : l;
   }
   return "";
@@ -433,12 +444,14 @@ export function lastPrintedLine(lines: Pick<readonly string[], "length" | "at">)
 
 /** A TERMINALS card's second line: the CLI, then what it last printed (else the title it set), when it said anything. */
 export function termActivity(rec: Pick<SessionRec, "agent" | "fgAgent" | "lastLine" | "oscTitle">): { cli: string; line: string } {
-  return { cli: termCli(rec), line: rec.lastLine || rec.oscTitle || "" };
+  const last = rec.lastLine ? filterTuiLine(rec.lastLine) : "";
+  const title = rec.oscTitle ? filterTuiLine(rec.oscTitle) : "";
+  return { cli: termCli(rec), line: last || title };
 }
 
 /** TERMINALS: whether a session is listed there. Only terminal sessions are (the Shell, or an agent opened in its
  *  own terminal); a saved chat-mode session is not listed and opens nowhere (its records stay untouched). */
-export function isTerminalRec(agents: AgentInfo[] | null | undefined, rec: Pick<SessionRec, "agent" | "open" | "status">): boolean {
+export function isTerminalRec(agents: readonly AgentInfo[] | null | undefined, rec: Pick<SessionRec, "agent" | "open" | "status">): boolean {
   if (rec.status === "draft") return false;
   return isShell(rec.agent) || sessionMode(agents, rec) === "terminal";
 }
@@ -546,17 +559,22 @@ export const termMarkAgent = (rec: Pick<SessionRec, "agent" | "fgAgent" | "remot
 
 /** A terminal's name when nothing named it (the person, the agent's own title): the foreground CLI's label (a Shell
  *  running grok reads "Grok"), else its agent's, else "Terminal" (`term.shell`). */
-export function termFallbackName(rec: Pick<SessionRec, "agent" | "fgAgent"> & Partial<Pick<SessionRec, "on" | "onLabel" | "remoteAgent" | "remoteCwd">>, agents: AgentInfo[] | null | undefined): string {
+export function termFallbackName(
+  rec: Pick<SessionRec, "agent" | "fgAgent"> & Partial<Pick<SessionRec, "on" | "onLabel" | "remoteAgent" | "remoteCwd">>,
+  agents: readonly AgentInfo[] | null | undefined,
+  narrow = false,
+): string {
   // a row on another computer: show its requested harness (or remote folder name) when launched with one, else "On <computer>"
   if (rec.agent === RTERM && rec.on) {
-    if (rec.remoteAgent) return agentLabel(rec.remoteAgent, agents);
+    if (rec.remoteAgent) return agentLabel(rec.remoteAgent, agents, narrow);
     return t("rterm.name", { computer: rec.onLabel || rec.on });
   }
   if (rec.fgAgent) {
     const h = harness(harnessByName(rec.fgAgent));
-    return h.id === "generic" ? rec.fgAgent : h.label;
+    if (h.id === "generic") return rec.fgAgent;
+    return narrow ? phoneAgentLabel(h.id, h.label) : h.label;
   }
-  return isShell(rec.agent) ? t("term.shell") : agentLabel(rec.agent, agents);
+  return isShell(rec.agent) ? t("term.shell") : agentLabel(rec.agent, agents, narrow);
 }
 
 /** Generic shell / raw path OSC titles that say nothing more useful than "Terminal". */
@@ -571,14 +589,29 @@ export function termOscTitleLabel(oscTitle: string | undefined, cwd?: string): s
   return clipTitle(raw, 32);
 }
 
+/** Mobile 1-line sidebar label: the active agent CLI's official name (e.g. Claude Code, OmO), or null for plain shells/remote rows so they keep their session title. */
+export function termOfficialName(
+  rec: Pick<SessionRec, "agent" | "fgAgent" | "on" | "onLabel" | "remoteAgent">,
+  agents: readonly AgentInfo[] | null | undefined,
+): string | null {
+  const mark = termMarkAgent(rec);
+  if (!mark) return null;
+  if (rec.fgAgent && !isCustom(mark)) {
+    const h = harness(harnessByName(mark));
+    return h.id === "generic" ? mark : phoneAgentLabel(h.id, h.label);
+  }
+  return agentLabel(mark, rec.agent === RTERM && rec.on ? null : agents, true);
+}
+
 /** Display title for a terminal row or split cell: preserves user/agent/prompt names, and for unnamed bare shells
  *  promotes a meaningful live OSC command title (e.g. `git log`, `vitest`) so splits don't repeat "Terminal". */
 export function termDisplayTitle(
   rec: Pick<SessionRec, "agent" | "fgAgent" | "cwd" | "title" | "agentTitle" | "promptTitle"> & Partial<Pick<SessionRec, "on" | "onLabel" | "remoteAgent" | "remoteCwd">>,
-  agents: AgentInfo[] | null | undefined,
+  agents: readonly AgentInfo[] | null | undefined,
   oscTitle?: string,
+  narrow = false,
 ): { title: string; source: TitleSource; fromOsc: boolean } {
-  const base = pickTitle(rec, termFallbackName(rec, agents));
+  const base = pickTitle(rec, termFallbackName(rec, agents, narrow));
   if (base.source === "folder" && isShell(rec.agent) && !rec.fgAgent) {
     const label = termOscTitleLabel(oscTitle, rec.cwd);
     if (label) return { title: label, source: "folder", fromOsc: true };

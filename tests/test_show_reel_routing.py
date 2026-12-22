@@ -365,6 +365,33 @@ class ShowReelAdmissionTests(unittest.TestCase):
             with self.subTest(message=message):
                 self.assertTrue(show_reel_request_admitted(message))
 
+    def test_a_whole_request_phrase_is_admitted_only_alone(self):
+        # "영상 만들어줘" used to sit in the refusal list below. It went to
+        # `deep-interview`, and the owner-approved 2026-12-22 visual-skills
+        # plan lists that as a defect: the bare request asks for a video, and
+        # the skill itself asks what the video is about. The hint must agree.
+        for message in (
+            "영상 만들어줘", "영상 만들어 주세요", "쇼릴 만들어줘", "make a product demo video",
+            "Please make a video like this reference.", "make a product demo video please", "영상 좀 만들어줘",
+            "영상 하나 만들어주세요", "쇼릴 하나 만들어 줘",
+        ):
+            with self.subTest(message=message):
+                self.assertTrue(show_reel_request_admitted(message))
+                self.assertEqual(route_chat_message(message, source="discord")["selected_skill"], "show-reel")
+                self.assertEqual(awareness_route_hint(message)["primary_workflow"], "show-reel")
+        for message in (
+            "영상 만들어줘라고 했는데 왜 안 해", "버그 재현 영상 만들어줘", "영상 만들어줘서 고마워", "영상 만들어줘?",
+            "쇼릴 만들어줘서 고마워", "이 영상 만들어줘", "make a product demo video of the bug",
+            "make a product demo video for ticket 482", "make a product demo video `KeyError`",
+            "영상 만들어주세요라고 했는데 왜 안 해", "버그 재현 영상 좀 만들어주세요", "영상 만들어주셔서 고마워요",
+            '"영상 만들어주세요" 번역해줘', "make a product demo video of the bug please", "make a video please",
+            "애니메이션 만들어주세요", "make a video like this reference but for the crash", "make a video like this bug report",
+        ):
+            with self.subTest(message=message):
+                self.assertFalse(show_reel_request_admitted(message))
+                self.assertNotEqual(route_chat_message(message, source="discord").get("selected_skill"), "show-reel")
+                self.assertNotEqual(awareness_route_hint(message)["primary_workflow"], "show-reel")
+
     def test_an_idea_video_word_in_another_sense_is_not_admitted(self):
         for message in (
             # A bare generic noun says nothing about what the video shows, and
@@ -372,7 +399,6 @@ class ShowReelAdmissionTests(unittest.TestCase):
             "make a video",
             "make an animation",
             "create a short animation about photosynthesis",
-            "영상 만들어줘",
             "애니메이션 만들어줘",
             "動画を作って",
             # A UI effect inside an app, whatever genre word it carries.

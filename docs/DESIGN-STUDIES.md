@@ -100,11 +100,13 @@ render, certify conformance or judge whether a palette fits a brief.
 Use `--minimal` for an independent attempt without a catalog example. On a
 study, it removes suggested techniques and the optional stress test. The
 task, evidence requests and capability gaps stay visible. On a prompt card
-it leaves inferred styling out of the generation prompt. The existing
-theme and archetype fields remain available as reference metadata. Send
+it leaves the format guidance out of the generation prompt. OMH infers no
+look on either path: an unrequested theme or archetype field reads
+`not_specified`. Send
 only the generation and negative prompts to the chosen renderer. An
 explicit `--poster-archetype` still names the required direction. Both
-paths preserve the supplied copy, format, review obligations and credit.
+paths preserve the supplied copy, format and review obligations. A brand
+mark appears only with `--brand-mark`.
 
 Skills that collect captures or prepare a handoff stay within their own
 roles. A browser trace can record fonts, state and viewport. A judge

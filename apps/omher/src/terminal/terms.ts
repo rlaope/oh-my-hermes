@@ -73,9 +73,17 @@ interface PanelTerm {
   hist?: { touch: () => void; stop: () => void };
   /** waits to type Program Resume's line: hears each output of the shell */
   waiting?: () => void;
+  /** remote-web local channel index when connected through phone.js */
+  localChannel?: number;
 }
 
 const terms = new Map<number, PanelTerm>();
+
+export function paneForChannel(id: number, channel: number): number | undefined {
+  for (const [key, pane] of terms) {
+    if (pane.id === id && pane.localChannel === channel) return key;
+  }
+}
 let look: "dark" | "light" = "dark";
 
 function refit(p: PanelTerm): void {

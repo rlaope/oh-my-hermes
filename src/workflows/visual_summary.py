@@ -5,6 +5,7 @@ import os
 import re
 import secrets
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlparse
@@ -55,6 +56,24 @@ POSTER_ARCHETYPES = (
     "luxury_lookbook",
 )
 POSTER_ARCHETYPE_CHOICES = ("auto",) + POSTER_ARCHETYPES
+# visual_prompt_card/v1 keeps every look field it always had. A look field holds
+# this value (an empty list for `motifs` and `best_for`) until the user names a
+# poster archetype. OMH never derives a look from the words in the copy, so
+# `domain_key` and `visual_theme.label`, which only inference ever filled,
+# always hold it.
+NOT_SPECIFIED = "not_specified"
+# Values older builders inferred from the copy. The builder no longer writes
+# them, but a visual_prompt_card/v1 saved with one is still a valid v1 card.
+_LEGACY_DOMAIN_KEYS = (
+    "security",
+    "commerce",
+    "sports",
+    "fashion",
+    "finance",
+    "developer",
+    "research",
+    "operations",
+)
 CAPABILITY_STATES = ("unknown", "prompt_only", "connected")
 OBSERVATION_TYPES = ("generated_image_observed", "visual_qa_observed", "delivery_observed")
 SUPPORTED_IMAGE_MIME_TYPES = ("image/png", "image/jpeg", "image/webp")
@@ -233,23 +252,6 @@ _FORMAT_BY_KIND = {
     "report_summary": "report_digest_card",
     "release_announcement": "release_announcement_card",
 }
-_POSTER_ARCHETYPE_BY_KIND = {
-    "meeting": "editorial_magazine",
-    "github_pr": "swiss_grid",
-    "issue_feedback": "cinematic_key_art",
-    "research_briefing": "data_infographic",
-    "report_summary": "data_infographic",
-    "release_announcement": "product_ad",
-}
-_POSTER_ARCHETYPE_BY_DOMAIN = {
-    "security": "cinematic_key_art",
-    "commerce": "product_ad",
-    "sports": "sports_event",
-    "fashion": "luxury_lookbook",
-    "finance": "data_infographic",
-    "developer": "technical_brutalist",
-    "research": "editorial_magazine",
-}
 _FORMAT_PROFILES = {
     "meeting_recap_card": {
         "label": "meeting recap visual card",
@@ -336,14 +338,14 @@ _POSTER_ARCHETYPE_PROFILES = {
         "light": "let broad side light model the subject against a low-detail text column",
         "camera": "choose an environmental portrait or documentary still life based on the named subject, keeping the focal detail clear of the gutter",
         "texture_finish": "matte paper with crisp type and a continuous photographic midtone range",
-        "background_behavior": "let the scene feel published and curated while preserving the OMH evidence footer and modules",
+        "background_behavior": "let the scene feel published and curated while preserving the supplied modules",
         "best_for": ("meeting recaps", "research briefs", "strategy notes", "human-readable reports"),
         "avoid": "avoid rigid dashboard grids when the content needs narrative context or editorial pacing",
     },
     "constructivist_photomontage": {
         "label": "Constructivist photomontage",
         "visual_grammar": "diagonal force, layered photo fragments, bold blocks, arrows, stamps, urgency, propaganda-poster energy",
-        "composition_principle": "activate diagonals and overlapping shapes while keeping each OMH content module readable",
+        "composition_principle": "activate diagonals and overlapping shapes while keeping each content module readable",
         "type_treatment": "condensed bold labels, overprinted accents and level text blocks",
         "image_strategy": "cut one subject into large and small repeats along a shared diagonal, leaving a level strip for factual copy",
         "light": "unify fragments by matching black points and using a second ink for direction",
@@ -433,8 +435,12 @@ _POSTER_ARCHETYPE_PROFILES = {
     },
 }
 _SECTION_TEXT_MAX_WORDS = 28
-_GRAPHIC_ARCHETYPES = frozenset({"swiss_grid", "data_infographic", "technical_brutalist", "constructivist_photomontage"})
-_DEFAULT_VISUAL_MARK = "OMH generated"
+_BRAND_MARK = "OMH generated"
+_NEGATIVE_PROMPT = (
+    "Do not invent facts, owners, decisions, test results, approvals, or delivery claims. "
+    "Do not render tiny unreadable paragraphs. Do not hide source uncertainty. "
+    "Do not add logos or platform marks unless the user supplied them."
+)
 _PREMIUM_IMAGE_QUALITY = (
     "Premium image standard: make one subject or comparison recognizable at thumbnail size "
     "and keep every label legible at delivery size."
@@ -443,155 +449,6 @@ _PREMIUM_BACKGROUND_PLATE_RULE = (
     "Background plate requirement: reserve low-detail space for type before placing the subject or plotting marks."
 )
 _PREMIUM_AVOID_STYLE = "Avoid color-swapped templates, generic glass cards and decorative details unrelated to the source."
-_DOMAIN_PROFILES = {
-    "security": {
-        "label": "security operations",
-        "keywords": (
-            "security",
-            "risk",
-            "login",
-            "auth",
-            "mfa",
-            "password",
-            "breach",
-            "injection",
-            "prompt injection",
-            "attack",
-            "threat",
-            "vulnerability",
-            "anomaly",
-            "containment",
-        ),
-        "style_family": "secure systems interface",
-        "background_scene": "security operations center, auth-log streams, access-control grid, terminal diagnostics, shield/lock geometry",
-        "motifs": ("auth log rows", "shield outline", "lock nodes", "red anomaly pulses", "network trace lines"),
-        "palette": "deep graphite, alert red, electric cyan, muted violet, restrained warning highlights",
-        "composition": "layer the content over a controlled security dashboard, with threat lanes and containment checkpoints instead of a generic card stack",
-        "scene_quality": "cinematic security operations room with layered monitor glow, shallow depth, reflected glass, and a dark systems wall behind the content",
-        "background_plate": "photo-real SOC analyst desk, multiple monitor walls, blurred incident map, access-control console, cable shadows, and red/cyan alert spill in the room",
-        "material_texture": "matte graphite panels, translucent terminal glass, LED pixels, cable shadows, red alert bloom, and subtle fingerprint/noise grain",
-        "depth_lighting": "low-key cinematic lighting with screen reflections, volumetric haze, rim-lit shield geometry, and crisp foreground text panels",
-        "camera_treatment": "35mm cinematic close-up, shallow depth of field, anamorphic monitor highlights, realistic reflection falloff, and readable foreground overlays",
-    },
-    "commerce": {
-        "label": "commerce and shopping",
-        "keywords": (
-            "shopping",
-            "checkout",
-            "cart",
-            "coupon",
-            "wishlist",
-            "product",
-            "inventory",
-            "shipping",
-            "payment",
-            "price",
-            "retail",
-            "store",
-            "customer",
-            "purchase",
-        ),
-        "style_family": "retail product system",
-        "background_scene": "product shelf, checkout receipt, cart flow, price tags, package labels, clean storefront interface",
-        "motifs": ("product tiles", "receipt strips", "cart path", "price tags", "package labels"),
-        "palette": "warm off-white, retail green, checkout teal, soft gold, product-photo neutrals",
-        "composition": "make the reading path feel like a product journey from discovery to cart, with receipt and product-card details",
-        "scene_quality": "premium retail product photo set with real checkout counter surfaces, soft product shadows, packaging props, and receipt paper depth",
-        "background_plate": "editorial checkout countertop photo with tactile receipts, folded packaging, product labels, scanner glass, soft shadows, and a warm retail counter glow",
-        "material_texture": "coated paper receipts, satin packaging, soft plastic labels, brushed counter surface, product-card embossing, and gentle studio grain",
-        "depth_lighting": "bright editorial product lighting with softboxes, realistic contact shadows, warm highlights, and clean readable foreground modules",
-        "camera_treatment": "premium product-photography angle, macro paper texture, softbox reflections, shallow prop depth, and clean overlay spacing",
-    },
-    "sports": {
-        "label": "sports field and gear",
-        "keywords": (
-            "sports",
-            "basketball",
-            "running",
-            "runner",
-            "league",
-            "club",
-            "gear",
-            "team",
-            "race",
-            "court",
-            "track",
-            "athlete",
-            "sponsorship",
-            "recovery",
-            "compression",
-            "shoes",
-        ),
-        "style_family": "kinetic sports editorial",
-        "background_scene": "court markings, running-track lanes, jersey fabric, equipment silhouettes, scoreboard rhythm, motion streaks",
-        "motifs": ("court arcs", "track lanes", "scoreboard blocks", "gear silhouettes", "motion arrows"),
-        "palette": "stadium navy, court green, track orange, chalk white, energetic accent colors",
-        "composition": "use diagonal motion, scoreboard callouts, and field/court spatial cues so the card feels athletic rather than corporate",
-        "scene_quality": "sports editorial background with real court or track texture, equipment close-ups, motion blur, sweat/chalk detail, and stadium depth",
-        "background_plate": "real court or running-track surface photographed at ground level, with chalk marks, shoe scuffs, gear close-ups, scoreboard glow, and crowd-depth bokeh",
-        "material_texture": "rubber court grain, jersey knit, scuffed sneaker leather, chalk lines, scoreboard LEDs, and energetic motion streaks",
-        "depth_lighting": "arena-style directional light with crisp shadows, kinetic depth, foreground gear silhouettes, and readable overlay panels",
-        "camera_treatment": "sports editorial low-angle lens, motion blur on background action, sharp foreground callouts, rim light, and energetic diagonal composition",
-    },
-    "fashion": {
-        "label": "fashion editorial",
-        "keywords": (
-            "fashion",
-            "outfit",
-            "lookbook",
-            "runway",
-            "wear",
-            "apparel",
-            "streetwear",
-            "style",
-            "fabric",
-            "garment",
-            "collection",
-            "model",
-            "fit",
-            "sneaker",
-            "jacket",
-        ),
-        "style_family": "editorial lookbook",
-        "background_scene": "fashion editorial set, fabric swatches, runway light, garment tags, magazine spread, outfit annotations",
-        "motifs": ("fabric texture", "lookbook frame", "garment tag", "runway strip", "annotation pins"),
-        "palette": "soft studio white, ink black, muted blush, silver, one seasonal accent",
-        "composition": "treat sections like editorial callouts around a lookbook spread, not like software dashboard cards",
-        "scene_quality": "high-fashion editorial set with real fabric swatches, garment close-ups, magazine paper depth, runway light, and tasteful negative space",
-        "background_plate": "fashion magazine editorial table with layered fabric swatches, garment tags, stitched details, runway-light spill, printed proof sheets, and tactile paper grain",
-        "material_texture": "woven fabric, satin sheen, paper grain, garment tags, stitched seams, soft studio backdrop, and polished metal pins",
-        "depth_lighting": "luxury studio lighting with soft shadows, shallow depth of field, glossy magazine highlights, and quiet readable callouts",
-        "camera_treatment": "editorial still-life lens, shallow focus on textile detail, soft studio falloff, restrained luxury contrast, and magazine-layout negative space",
-    },
-    "finance": {
-        "label": "finance and metrics",
-        "keywords": ("finance", "revenue", "margin", "sales", "growth", "budget", "forecast", "roi", "metric", "kpi", "cost"),
-        "palette": "midnight blue, paper white, measured green, amber warning, steel gray",
-    },
-    "developer": {
-        "label": "developer workflow",
-        "keywords": ("github", "pr", "pull request", "merge", "ci", "test", "code", "deploy", "repo", "review", "branch"),
-        "palette": "dark slate, code blue, success green, review purple, CI amber",
-    },
-    "research": {
-        "label": "research synthesis",
-        "keywords": ("research", "source", "survey", "competitor", "news", "briefing", "scan", "market", "finding", "evidence"),
-        "style_family": "research wall",
-        "background_scene": "source cards, evidence pins, synthesis map, memo paper, citation strips, analyst workspace",
-        "motifs": ("source pins", "citation strips", "synthesis nodes", "briefing memo", "confidence markers"),
-        "palette": "warm paper, ink navy, evidence blue, muted green, caution amber",
-        "composition": "show source-to-insight flow with clear caveats and next-scan space",
-        "scene_quality": "research studio wall with pinned source clippings, paper scans, notebook texture, evidence strings, and analyst desk depth",
-        "background_plate": "analyst research wall and desk with pinned clippings, notebook pages, citation strips, binder clips, scanned paper texture, and layered source piles",
-        "material_texture": "archival paper grain, sticky notes, ink marks, cork board, translucent source cards, binder clips, and citation strips",
-        "depth_lighting": "warm desk-lamp lighting with shallow depth, layered documents, soft shadows, and calm analytical focus",
-        "camera_treatment": "documentary research-desk angle, warm lamp falloff, macro paper detail, soft background pins, and readable synthesis overlays",
-    },
-    "operations": {
-        "label": "operations briefing",
-        "keywords": (),
-    },
-}
 _MIME_BY_SUFFIX = {
     ".png": "image/png",
     ".jpg": "image/jpeg",
@@ -644,11 +501,23 @@ def normalize_source_kind(kind: str) -> str:
     return canonical
 
 
+_SPLIT_TIME = re.compile(
+    r"(?:(?:1[0-9]|2[0-3]|0[0-9]):[0-5][0-9]\b|[0-9]:[0-5][0-9]\s*(?:[ap]\.?m\b.*)?$)", re.IGNORECASE | re.DOTALL
+)
+
+
 def parse_section_arg(value: str) -> dict[str, str]:
-    parts = str(value).split(":")
+    parts = str(value).split(":", 2)
     if len(parts) != 3 or not all(part.strip() for part in parts):
-        raise ValueError("--section must use role:title:text with exactly three colon-separated fields")
+        raise ValueError("--section must use role:title:text with all three fields filled; text may contain colons")
     role, title, text = (part.strip() for part in parts)
+    # A year, a rank or a step number is a fine title. An hour whose own colon was taken as the
+    # separator is not: "10" + "00 start", "9" + "30" or "9" + "30 pm". "1" + "10 teams" is a rank.
+    if _SPLIT_TIME.match(f"{title}:{text}"):
+        raise ValueError(
+            f"--section title is only the number {title}, so a time such as 10:00 was probably split; "
+            "write the title in words and put the time in the text, for example decision:Start:10:00"
+        )
     return {"role": role, "title": title, "image_text": text}
 
 
@@ -662,6 +531,7 @@ def build_visual_prompt_card(
     visual_format: str = "auto",
     poster_archetype: str = "auto",
     minimal: bool = False,
+    brand_mark: bool = False,
     sections: list[dict[str, str]] | None = None,
     source_text: str = "",
     capability_state: str = "unknown",
@@ -695,17 +565,17 @@ def build_visual_prompt_card(
         raise ValueError("provide at least one --section, positional source text, or --from-file input")
 
     resolved_headline = str(headline).strip() or _HEADLINES[source_kind]
-    # Generated headings and missing-input reminders are never subject evidence.
-    domain_profile = _domain_profile_for_card(source_kind, headline, structured_sections, source_excerpt)
-    domain_key = _domain_key_for_profile(domain_profile)
-    resolved_poster_archetype = resolve_poster_archetype(source_kind, poster_archetype, domain_profile=domain_profile)
-    poster_profile = _POSTER_ARCHETYPE_PROFILES[resolved_poster_archetype]
-    theme = _art_direction(domain_key, resolved_poster_archetype)
-    density_rule = (
-        "Visible text may be moderately dense. Use more rows and extend the canvas rather than shrinking text."
-        if resolved_aspect_ratio == "long_scroll"
-        else "Keep the fixed ratio. If copy does not fit, simplify the artwork or request an edited proof before rendering."
-    )
+    resolved_audience = str(audience).strip() or _DEFAULT_AUDIENCE[source_kind]
+    resolved_poster_archetype = resolve_poster_archetype(poster_archetype)
+    archetype_requested = resolved_poster_archetype != NOT_SPECIFIED
+    poster_profile = _public_poster_archetype_profile(resolved_poster_archetype)
+    theme = _art_direction(resolved_poster_archetype)
+    mark = _BRAND_MARK if brand_mark else ""
+    # The canvas rule is all the image model sees. What the operator should do
+    # when copy still does not fit stays on the card.
+    density_rule = _canvas_rule(resolved_aspect_ratio)
+    if resolved_aspect_ratio != "long_scroll":
+        density_rule += " If the copy still does not fit, get shorter copy approved before rendering."
     record = {
         "schema_version": VISUAL_PROMPT_CARD_SCHEMA_VERSION,
         "card_id": "",
@@ -714,11 +584,11 @@ def build_visual_prompt_card(
         "requires_human_or_hermes_review": requires_review,
         "missing_structured_inputs": missing_inputs,
         "source_kind": source_kind,
-        "audience": str(audience).strip() or _DEFAULT_AUDIENCE[source_kind],
+        "audience": resolved_audience,
         "languages": _languages(language),
         "aspect_ratio": resolved_aspect_ratio,
         "visual_format": resolved_format,
-        "domain_key": domain_key,
+        "domain_key": NOT_SPECIFIED,
         "poster_archetype": resolved_poster_archetype,
         "layout": {
             "type": format_profile["layout_type"],
@@ -726,14 +596,12 @@ def build_visual_prompt_card(
             "hierarchy": ", ".join(section["title"] for section in visual_sections),
             "recommended_aspect_ratio": format_profile["default_aspect_ratio"],
             "poster_archetype": resolved_poster_archetype,
-            "brand_mark": _DEFAULT_VISUAL_MARK,
-            "composition_rule": (
-                "Preserve supplied source label, headline, readable section modules, evidence footer and a small OMH generated mark. "
-                "Use the selected poster grammar to group the copy."
-            ),
+            "brand_mark": mark,
+            "composition_rule": "Preserve supplied source label, headline, readable section modules and evidence footer.",
             "poster_archetype_rule": (
-                "Keep source kind, domain scene, and poster archetype separate: source kind controls information structure, "
-                "domain controls subject matter and material world, poster archetype controls the visual grammar."
+                "Source kind controls information structure. The requested poster archetype controls the visual grammar."
+                if archetype_requested else
+                "No poster archetype was requested. The look is left to the image model."
             ),
             "quality_rule": _PREMIUM_IMAGE_QUALITY,
             "background_plate_rule": _PREMIUM_BACKGROUND_PLATE_RULE,
@@ -746,16 +614,18 @@ def build_visual_prompt_card(
             "visual_metaphor": format_profile["visual_metaphor"],
         },
         "visual_theme": theme,
-        "poster_archetype_profile": _public_poster_archetype_profile(resolved_poster_archetype, poster_profile),
+        "poster_archetype_profile": poster_profile,
         "sections": visual_sections,
         "image_text": {
             "headline": resolved_headline,
-            "footer": _DEFAULT_VISUAL_MARK,
+            "footer": mark,
             "evidence_footer": "prepared, not evidence",
         },
         "style_direction": {
-            "mood": f"{theme['style_family']} with {format_profile['theme_direction']}",
-            "domain_key": domain_key,
+            "mood": (
+                f"{theme['style_family']} with {format_profile['theme_direction']}" if archetype_requested else NOT_SPECIFIED
+            ),
+            "domain_key": NOT_SPECIFIED,
             "background": theme["background_scene"],
             "scene_quality": theme["scene_quality"],
             "background_plate": theme["background_plate"],
@@ -775,23 +645,17 @@ def build_visual_prompt_card(
             "avoid_style": _PREMIUM_AVOID_STYLE,
         },
         "generation_prompt": _generation_prompt(
-            source_kind,
+            resolved_audience,
             resolved_headline,
             visual_sections,
             language,
             resolved_aspect_ratio,
             resolved_format,
-            theme,
             resolved_poster_archetype,
-            density_rule,
+            mark,
             minimal=minimal,
-            requested_archetype=poster_archetype,
         ),
-        "negative_prompt": (
-            "Do not invent facts, owners, decisions, test results, approvals, or delivery claims. "
-            "Do not render tiny unreadable paragraphs. Do not hide source uncertainty. "
-            "Do not add logos or platform marks unless the user supplied them."
-        ),
+        "negative_prompt": _NEGATIVE_PROMPT,
         "quality_checks": _quality_checks(),
         "capability_detection": {
             "schema_version": IMAGE_GENERATION_CAPABILITY_SCHEMA_VERSION,
@@ -812,11 +676,8 @@ def build_visual_prompt_card(
         # the copy and explicit constraints travel to the image generator.
         record["style_direction"]["guidance"] = "minimal"
         record["layout"]["composition_rule"] = "Keep supplied text legible and use the supplied dimensions."
-        record["layout"]["poster_archetype_rule"] = (
-            "Use the requested archetype without copying the catalog examples."
-            if poster_archetype != "auto" else
-            "The inferred archetype and theme are metadata only. Compose freely from the brief."
-        )
+        if archetype_requested:
+            record["layout"]["poster_archetype_rule"] = "Use the requested archetype without copying the catalog examples."
     if created_at is not None:
         record["created_at"] = created_at
     record["card_id"] = card_id or new_visual_card_id(source_kind, payload=_visual_card_identity_payload(record))
@@ -839,22 +700,13 @@ def resolve_visual_format(source_kind: str, visual_format: str = "auto") -> str:
     return visual_format
 
 
-def resolve_poster_archetype(
-    source_kind: str,
-    poster_archetype: str = "auto",
-    *,
-    domain_profile: dict[str, Any] | None = None,
-) -> str:
+def resolve_poster_archetype(poster_archetype: str = "auto") -> str:
+    """The archetype the user named, or NOT_SPECIFIED. Never inferred."""
     if poster_archetype not in POSTER_ARCHETYPE_CHOICES:
         raise ValueError(
             f"unsupported poster archetype: {poster_archetype}; expected one of {', '.join(POSTER_ARCHETYPE_CHOICES)}"
         )
-    if poster_archetype != "auto":
-        return poster_archetype
-    domain_key = _domain_key_for_profile(domain_profile) if domain_profile else ""
-    if domain_key in _POSTER_ARCHETYPE_BY_DOMAIN:
-        return _POSTER_ARCHETYPE_BY_DOMAIN[domain_key]
-    return _POSTER_ARCHETYPE_BY_KIND[normalize_source_kind(source_kind)]
+    return NOT_SPECIFIED if poster_archetype == "auto" else poster_archetype
 
 
 def resolve_aspect_ratio(aspect_ratio: str, visual_format: str) -> str:
@@ -903,11 +755,11 @@ def validate_visual_prompt_card(record: dict[str, Any]) -> list[str]:
                 errors.append(f"sections[{index}].max_words must be at least 4")
     if record.get("visual_format") not in VISUAL_FORMATS:
         errors.append(f"visual_format must be one of {', '.join(VISUAL_FORMATS)}")
-    domain_key = str(record.get("domain_key", ""))
-    if domain_key not in _DOMAIN_PROFILES:
-        errors.append(f"domain_key must be one of {', '.join(sorted(_DOMAIN_PROFILES))}")
-    if record.get("poster_archetype") not in POSTER_ARCHETYPES:
-        errors.append(f"poster_archetype must be one of {', '.join(POSTER_ARCHETYPES)}")
+    if record.get("domain_key") not in (NOT_SPECIFIED, *_LEGACY_DOMAIN_KEYS):
+        errors.append(f"domain_key must be {NOT_SPECIFIED} or, on an older card, one of {', '.join(_LEGACY_DOMAIN_KEYS)}")
+    archetype_requested = record.get("poster_archetype") != NOT_SPECIFIED
+    if archetype_requested and record.get("poster_archetype") not in POSTER_ARCHETYPES:
+        errors.append(f"poster_archetype must be {NOT_SPECIFIED} or one of {', '.join(POSTER_ARCHETYPES)}")
     layout = record.get("layout", {})
     allowed_layout_types = {str(profile["layout_type"]) for profile in _FORMAT_PROFILES.values()}
     if not isinstance(layout, dict) or layout.get("type") not in allowed_layout_types:
@@ -939,8 +791,9 @@ def validate_visual_prompt_card(record: dict[str, Any]) -> list[str]:
                 errors.append(f"visual_theme.{field} is required")
         if visual_theme.get("domain_key") != record.get("domain_key"):
             errors.append("visual_theme.domain_key must match domain_key")
-        if not isinstance(visual_theme.get("motifs"), list) or not visual_theme.get("motifs"):
-            errors.append("visual_theme.motifs must be a non-empty list")
+        motifs = visual_theme.get("motifs")
+        if not isinstance(motifs, list) or bool(motifs) != archetype_requested:
+            errors.append("visual_theme.motifs must be a list, non-empty only for a requested poster archetype")
     poster_profile = record.get("poster_archetype_profile")
     if not isinstance(poster_profile, dict):
         errors.append("poster_archetype_profile must be an object")
@@ -961,8 +814,11 @@ def validate_visual_prompt_card(record: dict[str, Any]) -> list[str]:
         ):
             if not str(poster_profile.get(field, "")).strip():
                 errors.append(f"poster_archetype_profile.{field} is required")
-        if not isinstance(poster_profile.get("best_for"), list) or not poster_profile.get("best_for"):
-            errors.append("poster_archetype_profile.best_for must be a non-empty list")
+        best_for = poster_profile.get("best_for")
+        if not isinstance(best_for, list) or bool(best_for) != archetype_requested:
+            errors.append(
+                "poster_archetype_profile.best_for must be a list, non-empty only for a requested poster archetype"
+            )
     style_direction = record.get("style_direction", {})
     if isinstance(style_direction, dict):
         if style_direction.get("domain_key") != record.get("domain_key"):
@@ -1334,86 +1190,30 @@ def _languages(language: str) -> list[str]:
     return [language]
 
 
-def _domain_profile_for_card(
-    source_kind: str,
-    headline: str,
-    sections: list[dict[str, Any]],
-    source_excerpt: str,
-) -> dict[str, Any]:
-    text = " ".join(
-        str(part)
-        for part in (
-            headline,
-            source_excerpt,
-            " ".join(f"{section.get('title', '')} {section.get('image_text', '')}" for section in sections),
+def _art_direction(archetype: str) -> dict[str, Any]:
+    poster = _POSTER_ARCHETYPE_PROFILES.get(archetype)
+    if poster is None:
+        look: dict[str, Any] = dict.fromkeys(
+            (
+                "style_family",
+                "background_scene",
+                "palette",
+                "composition",
+                "scene_quality",
+                "background_plate",
+                "material_texture",
+                "depth_lighting",
+                "camera_treatment",
+            ),
+            NOT_SPECIFIED,
         )
-        if str(part).strip()
-    ).lower()
-    keyword_text = re.sub(r"[_/-]+", " ", text)
-    scores: dict[str, int] = {}
-    for domain, profile in _DOMAIN_PROFILES.items():
-        score = 0
-        for keyword in profile["keywords"]:
-            if keyword and _keyword_matches(keyword, keyword_text):
-                score += 2 if " " in keyword else 1
-        if score:
-            scores[domain] = score
-    if scores:
-        best = max(scores.items(), key=lambda item: (item[1], _domain_tiebreak_rank(item[0], source_kind)))[0]
-        return _DOMAIN_PROFILES[best]
-    fallback_by_kind = {
-        "github_pr": "developer",
-        "research_briefing": "research",
-        "report_summary": "finance",
-        "issue_feedback": "operations",
-        "meeting": "operations",
-        "release_announcement": "operations",
-    }
-    return _DOMAIN_PROFILES[fallback_by_kind.get(source_kind, "operations")]
-
-
-def _keyword_matches(keyword: str, text: str) -> bool:
-    keyword = str(keyword).strip().lower()
-    if not keyword:
-        return False
-    if " " in keyword:
-        return keyword in text
-    return re.search(rf"\b{re.escape(keyword)}\b", text) is not None
-
-
-def _domain_tiebreak_rank(domain: str, source_kind: str) -> int:
-    if source_kind == "github_pr" and domain == "developer":
-        return -1
-    if source_kind == "research_briefing" and domain == "research":
-        return -1
-    return 0
-
-
-def _domain_key_for_profile(profile: dict[str, Any] | None) -> str:
-    if not profile:
-        return ""
-    for domain, candidate in _DOMAIN_PROFILES.items():
-        if candidate is profile or candidate == profile:
-            return domain
-    return ""
-
-
-def _uses_domain_scene(domain_key: str, archetype: str) -> bool:
-    return archetype not in _GRAPHIC_ARCHETYPES and _POSTER_ARCHETYPE_BY_DOMAIN.get(domain_key) == archetype
-
-
-def _art_direction(domain_key: str, archetype: str) -> dict[str, Any]:
-    """A detected subject can suggest props, but cannot override the chosen medium."""
-    profile = _DOMAIN_PROFILES[domain_key]
-    poster = _POSTER_ARCHETYPE_PROFILES[archetype]
-    if not _uses_domain_scene(domain_key, archetype):
-        compatible = _POSTER_ARCHETYPE_BY_DOMAIN.get(domain_key) == archetype
-        profile = {
-            "label": profile["label"],
+        look["motifs"] = []
+    else:
+        look = {
             "style_family": poster["label"],
             "background_scene": poster["background_behavior"],
-            "motifs": (poster["image_strategy"],),
-            "palette": profile["palette"] if compatible else "derive the palette from the supplied subject and keep type distinct",
+            "motifs": [poster["image_strategy"]],
+            "palette": "derive the palette from the supplied subject and keep type distinct",
             "composition": poster["composition_principle"],
             "scene_quality": poster["visual_grammar"],
             "background_plate": poster["image_strategy"],
@@ -1422,118 +1222,161 @@ def _art_direction(domain_key: str, archetype: str) -> dict[str, Any]:
             "camera_treatment": poster["camera"],
         }
     return {
-        "domain_key": domain_key,
-        "label": profile["label"],
-        "style_family": profile["style_family"],
-        "background_scene": profile["background_scene"],
-        "motifs": list(profile["motifs"]),
-        "palette": profile["palette"],
-        "composition": profile["composition"],
-        "scene_quality": profile["scene_quality"],
-        "background_plate": profile["background_plate"],
-        "material_texture": profile["material_texture"],
-        "depth_lighting": profile["depth_lighting"],
-        "camera_treatment": profile["camera_treatment"],
+        "domain_key": NOT_SPECIFIED,
+        "label": NOT_SPECIFIED,
+        **look,
         "avoid_style": _PREMIUM_AVOID_STYLE,
         "format_contract": (
-            "OMH format contract: keep source badge, headline, content modules, evidence footer, and small 'OMH generated' mark stable; "
-            "use supplied labels only and let the selected poster grammar govern the medium and type placement."
+            "Card format contract: keep source badge, headline, content modules and evidence footer stable; "
+            "use supplied labels only and let a requested poster archetype govern the medium and type placement."
         ),
     }
 
 
-def _public_poster_archetype_profile(archetype: str, profile: dict[str, Any]) -> dict[str, Any]:
+def _public_poster_archetype_profile(archetype: str) -> dict[str, Any]:
+    profile = _POSTER_ARCHETYPE_PROFILES.get(archetype, {})
+    fields = (
+        "label",
+        "visual_grammar",
+        "composition_principle",
+        "type_treatment",
+        "image_strategy",
+        "texture_finish",
+        "background_behavior",
+        "avoid",
+    )
     return {
         "schema_version": POSTER_ARCHETYPE_SCHEMA_VERSION,
         "id": archetype,
-        "label": profile["label"],
-        "visual_grammar": profile["visual_grammar"],
-        "composition_principle": profile["composition_principle"],
-        "type_treatment": profile["type_treatment"],
-        "image_strategy": profile["image_strategy"],
-        "texture_finish": profile["texture_finish"],
-        "background_behavior": profile["background_behavior"],
-        "best_for": list(profile["best_for"]),
-        "avoid": profile["avoid"],
+        **{field: profile.get(field, NOT_SPECIFIED) for field in fields},
+        "best_for": list(profile.get("best_for", ())),
     }
 
 
 def _generation_prompt(
-    kind: str,
+    audience: str,
     headline: str,
     sections: list[dict[str, Any]],
     language: str,
     aspect_ratio: str,
     visual_format: str,
-    theme: dict[str, Any],
     archetype: str,
-    density_rule: str,
+    mark: str,
     *,
     minimal: bool,
-    requested_archetype: str,
 ) -> str:
+    """Text for the image model only. Operator steps belong on other card fields."""
+    opening = f"{_opening(aspect_ratio, visual_format)} {audience}. {_language_rule(language)}"
+    copy = [headline, *(f"{section['title']}: {section['image_text']}" for section in sections)]
+    if mark:
+        copy.append(mark)
+    return "\n".join([opening, *_directions(aspect_ratio, visual_format, archetype, mark, minimal=minimal), "", *copy])
+
+
+def _opening(aspect_ratio: str, visual_format: str) -> str:
+    return f"Create a {aspect_ratio} {_FORMAT_PROFILES[visual_format]['label']} for"
+
+
+def _language_rule(language: str) -> str:
+    return f"Use language mode {language}."
+
+
+def _directions(aspect_ratio: str, visual_format: str, archetype: str, mark: str, *, minimal: bool) -> list[str]:
+    """Every prompt line written by OMH alone, with no user text in it."""
     profile = _FORMAT_PROFILES[visual_format]
-    poster = _POSTER_ARCHETYPE_PROFILES[archetype]
-    copy = [
-        "",
-        headline,
-        *(f"{section['title']}: {section['image_text']}" for section in sections),
-        _DEFAULT_VISUAL_MARK,
-    ]
-    if minimal:
-        directions = [f"Create a {aspect_ratio} {profile['label']}. Use language mode {language}."]
-        if requested_archetype != "auto":
-            directions.append(f"Requested direction: {poster['label']}.")
-        return "\n".join([
-            *directions,
-            density_rule,
-            "Choose a composition that serves the content. Typeset only the following lines. "
-            "Preserve every name, number, unit, qualifier and glyph exactly. Keep the final credit small and legible.",
-            *copy,
-        ])
-    directions = [
-        f"Create a {aspect_ratio} {profile['label']} for {kind}. Use language mode {language}.",
-        f"Poster archetype contract ({POSTER_ARCHETYPE_SCHEMA_VERSION}): {poster['label']}.",
-        _aspect_guidance(aspect_ratio),
-        f"Source kind controls information structure. {profile['theme_direction'].capitalize()} and {profile['visual_metaphor']}.",
-        f"Poster visual grammar: {poster['visual_grammar']}.",
-        f"Composition: {poster['composition_principle']}.",
-        f"Typography: {poster['type_treatment']}.",
-        f"Subject: {poster['image_strategy']}.",
-        f"Material and texture direction: {poster['texture_finish']}.",
-        f"Depth and lighting direction: {poster['light']}.",
-        f"Camera and rendering treatment: {poster['camera']}.",
-    ]
-    if _POSTER_ARCHETYPE_BY_DOMAIN.get(theme["domain_key"]) == archetype:
-        directions.append(f"Detected visual domain: {theme['domain_key']} / {theme['label']}.")
-    if _uses_domain_scene(theme["domain_key"], archetype):
+    poster = _POSTER_ARCHETYPE_PROFILES.get(archetype)
+    directions: list[str] = []
+    if poster:
+        directions.append(f"Requested direction: {poster['label']}.")
+    if not minimal:
         directions.extend((
-            f"Choose at most one supporting cue grounded in the copy from {theme['background_scene']}.",
-            f"Premium scene reference, only where relevant: {theme['scene_quality']}.",
-            f"Background plate: {theme['background_plate']} only if it supports the subject.",
+            _aspect_guidance(aspect_ratio),
+            f"{profile['theme_direction'].capitalize()} and {profile['visual_metaphor']}.",
         ))
+    if poster and not minimal:
+        directions.extend((
+            f"Poster visual grammar: {poster['visual_grammar']}.",
+            f"Composition: {poster['composition_principle']}.",
+            f"Typography: {poster['type_treatment']}.",
+            f"Subject: {poster['image_strategy']}.",
+            f"Material and texture direction: {poster['texture_finish']}.",
+            f"Depth and lighting direction: {poster['light']}.",
+            f"Camera and rendering treatment: {poster['camera']}.",
+            "Palette: derive the palette from the supplied subject and keep type distinct.",
+            f"Guardrail: {poster['avoid']}. {_PREMIUM_AVOID_STYLE}",
+            "Show the finished artwork edge to edge. Keep copy on a quiet field with clear margins.",
+            "Use the first title as a source label and the final detail as a footer when appropriate.",
+        ))
+    else:
+        directions.append("Choose the composition, type, color and imagery that serve the content.")
     directions.extend((
-        f"Palette: {theme['palette']}.",
-        f"Guardrail: {poster['avoid']}. {_PREMIUM_AVOID_STYLE}",
-        density_rule,
-        "Show the finished artwork edge to edge. Keep copy on a quiet field with clear margins.",
+        _canvas_rule(aspect_ratio),
         "Only typeset the copy below, preserving every name, number, unit, qualifier and glyph exactly. "
-        "Use the first title as a source label and the final detail as a footer when appropriate. "
-        "Keep the final credit small and legible. Add no other text.",
-        *copy,
+        "Add no other text or invented data.",
     ))
-    return "\n".join(directions)
+    if mark:
+        directions.append("Keep the final credit small and legible.")
+    return directions
+
+
+def contains_card_prompt_text(value: str) -> bool:
+    """Whether text carries wording OMH writes into a card's prompts.
+
+    Compares words only, so case, line breaks, punctuation and Markdown escapes
+    do not matter, and any run of seven OMH words from the generation or
+    negative prompt is enough, so a slice is recognised too. The wording comes
+    from the functions that build the prompt, so the two cannot drift apart.
+
+    The user's own headline, audience or section copy pasted alone is not
+    recognised: it is ordinary text that nothing marks as part of a card.
+    """
+    words = _prompt_words(value)
+    line = f" {' '.join(words)} "
+    runs, short_phrases = _card_prompt_wording()
+    return not runs.isdisjoint(_word_runs(words)) or any(f" {phrase} " in line for phrase in short_phrases)
+
+
+@lru_cache(maxsize=1)
+def _card_prompt_wording() -> tuple[frozenset[tuple[str, ...]], tuple[str, ...]]:
+    texts = [_NEGATIVE_PROMPT]
+    for aspect_ratio in ASPECT_RATIOS:
+        for visual_format in VISUAL_FORMATS:
+            for archetype in (NOT_SPECIFIED, *POSTER_ARCHETYPES):
+                texts.extend(
+                    " ".join(_directions(aspect_ratio, visual_format, archetype, _BRAND_MARK, minimal=minimal))
+                    for minimal in (False, True)
+                )
+    openings = [_opening(aspect_ratio, visual_format) for aspect_ratio in ASPECT_RATIOS for visual_format in VISUAL_FORMATS]
+    short_phrases = [*openings, *(_language_rule(language) for language in LANGUAGE_MODES)]
+    return (
+        frozenset(run for text in texts for run in _word_runs(_prompt_words(text))),
+        tuple(" ".join(_prompt_words(phrase)) for phrase in short_phrases),
+    )
+
+
+def _prompt_words(text: str) -> list[str]:
+    return re.findall(r"[^\W_]+", str(text).lower())
+
+
+def _word_runs(words: list[str], length: int = 7) -> set[tuple[str, ...]]:
+    return {tuple(words[start : start + length]) for start in range(len(words) - length + 1)}
+
+
+def _canvas_rule(aspect_ratio: str) -> str:
+    if aspect_ratio == "long_scroll":
+        return "Visible text may be moderately dense. Use more rows and extend the canvas rather than shrinking text."
+    return "Keep the fixed ratio. If space is tight, simplify the artwork rather than shrinking or cutting the copy."
 
 
 def _aspect_guidance(aspect_ratio: str) -> str:
     if aspect_ratio == "long_scroll":
-        return "Use a long vertical document-style canvas with a repeatable reading rhythm and a clear break between groups."
+        return "Use a long vertical document-style canvas with a clear break between groups."
     if aspect_ratio == "portrait_4_5":
-        return "Use a 4:5 portrait print. Balance one dominant focal area with an offset title and leave the lower edge clear for details."
+        return "Use a 4:5 portrait canvas. Keep all details within the crop."
     if aspect_ratio == "square_1_1":
-        return "Use a 1:1 square. Balance the focal mass against an open corner for the headline and keep all details within the crop."
+        return "Use a 1:1 square canvas. Keep all details within the crop."
     if aspect_ratio == "horizontal_16_9":
-        return "Use a 16:9 landscape. Give the subject and the text different widths and align them on a shared horizontal axis."
+        return "Use a 16:9 landscape canvas. Keep all details within the crop."
     return "Use a 9:16 mobile canvas. Keep the main reading path inside the central safe area, away from top and bottom overlays."
 
 

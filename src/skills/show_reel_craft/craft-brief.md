@@ -8,7 +8,7 @@
 - concept.md template
 - Time and credit estimates
 - Research request prompt
-- Photo collection request prompt
+- Photos of a real person
 
 ## Before asking
 
@@ -157,16 +157,6 @@ Keep all working files inside the <project> folder. Do not use /tmp.
 At the end, briefly report only the file path and the TOP 10.
 ```
 
-## Photo collection request prompt
+## Photos of a real person
 
-Use this when real photos of a person are needed and the user has not provided photos. This step exists so that a person's face is not made with AI.
-
-```
-Collect real photos of <person>, save them to <project>/assets/photos/, and organize them as a table in <project>/research/photos.md.
-Keep all working files inside the <project> folder. Do not use /tmp.
-- Priority: official profile, company press releases > press article photos (og:image) > the person's public social media
-- Fetch the Naver News search result HTML with curl to extract article URLs, then fetch the og:image from the article HTML (set a browser UA and Referer)
-- Open each fetched photo directly with Read and check that it is the person (whether the caption has both the name and title), watermarks, and resolution. Discard people with the same name
-- Table: file name · original URL · article URL · resolution · content (front-facing/stage/event) · quality
-- 8 to 15 photos, long side 800px or more preferred
-```
+Use only photos the user supplied or that carry a licence allowing this use. When none exist, ask the user, with confirmation that the person agreed and that the photos may be used in this film. Do not collect photos from search results, news articles or social media: finding a photo gives no right to use it, and a wrong match shows a stranger. Without approved photos, build the segment from type, objects and the person's own words, and never make the person's face with AI.

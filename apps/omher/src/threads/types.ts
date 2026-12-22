@@ -54,8 +54,8 @@ export type ThreadModel = Pick<ThreadOpenResult, "model" | "provider" | "reasoni
 
 export interface ThreadOps {
   "thread.create": { params: { bot: string; title?: string; cwd?: string; key?: string }; result: ThreadRow & ThreadModel };
-  "thread.list": { params: { bot: string }; result: { threads: ThreadRow[] } };
-  "thread.open": { params: { bot: string; thread: string }; result: ThreadOpenResult };
+  "thread.list": { params: { bot: string; watch_only?: boolean }; result: { threads: ThreadRow[]; watch_only?: true; partial?: boolean } };
+  "thread.open": { params: { bot: string; thread: string; watch_only?: boolean }; result: ThreadOpenResult };
   "thread.remove": { params: { bot: string; thread: string }; result: { thread: string; archived: boolean } };
   /** The PRs the bot named in its answers in this thread, newest first (at most three), with GitHub's word on each
    *  through the person's own `gh` (BOUNDARY rules 21 and 40). `fresh`: the person pressed Refresh. */

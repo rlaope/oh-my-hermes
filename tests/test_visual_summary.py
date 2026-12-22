@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -11,6 +12,8 @@ load_local_package()
 
 from omh.paths import OmhPaths
 from omh.visual_summary import (
+    ASPECT_RATIOS,
+    NOT_SPECIFIED,
     POSTER_ARCHETYPES,
     SOURCE_KINDS,
     build_visual_observation,
@@ -31,14 +34,131 @@ from omh.visual_summary import (
 
 
 class VisualSummaryTests(unittest.TestCase):
-    def test_minimal_prompt_keeps_requested_direction_and_omits_inferred_styling(self) -> None:
+    def test_copy_words_never_choose_the_look(self) -> None:
+        cases = (
+            ("meeting", "Batch jobs keep running longer", "The team will club two queues together"),
+            ("meeting", "New model fit results", "Error fell 4 percent"),
+            ("issue", "Login risk", "Password reset fails on the checkout page"),
+            ("pr", "Merge the repo test code", "Review the deploy branch"),
+        )
+        for kind, headline, text in cases:
+            for minimal in (False, True):
+                with self.subTest(headline=headline, minimal=minimal):
+                    card = build_visual_prompt_card(
+                        kind=kind,
+                        headline=headline,
+                        audience="platform leads",
+                        minimal=minimal,
+                        sections=[{"role": "decision", "title": "Decision", "image_text": text}],
+                    )
+                    prompt = card["generation_prompt"]
+                    self.assertIn("platform leads", prompt)
+                    self.assertTrue(prompt.endswith(f"\n{headline}\nDecision: {text}"))
+                    for word in (
+                        "archetype", "domain", "court", "scoreboard", "lookbook", "palette:", "camera",
+                        "lighting", "not_specified",
+                    ):
+                        self.assertNotIn(word, prompt.lower())
+
+    def test_unrequested_look_fields_are_marked_not_specified(self) -> None:
+        card = build_visual_prompt_card(kind="meeting", headline="Running club", source_text="Team race day moved.")
+        self.assertEqual(card["domain_key"], NOT_SPECIFIED)
+        self.assertEqual(card["poster_archetype"], NOT_SPECIFIED)
+        theme = card["visual_theme"]
+        for field in ("domain_key", "label", "style_family", "background_scene", "palette", "camera_treatment"):
+            self.assertEqual(theme[field], NOT_SPECIFIED)
+        self.assertEqual(theme["motifs"], [])
+        profile = card["poster_archetype_profile"]
+        self.assertEqual((profile["id"], profile["visual_grammar"], profile["best_for"]), (NOT_SPECIFIED, NOT_SPECIFIED, []))
+        self.assertEqual(card["layout"]["poster_archetype"], NOT_SPECIFIED)
+        self.assertEqual(card["style_direction"]["mood"], NOT_SPECIFIED)
+        self.assertEqual(card["style_direction"]["poster_type_treatment"], NOT_SPECIFIED)
+        self.assertEqual(validate_visual_prompt_card(card), [])
+
+    def test_operator_instructions_stay_out_of_the_image_prompt(self) -> None:
+        for ratio in ASPECT_RATIOS:
+            for archetype in ("auto", "swiss_grid"):
+                for minimal in (False, True):
+                    with self.subTest(ratio=ratio, archetype=archetype, minimal=minimal):
+                        card = build_visual_prompt_card(
+                            kind="meeting",
+                            aspect_ratio=ratio,
+                            poster_archetype=archetype,
+                            minimal=minimal,
+                            source_text="First fact.",
+                        )
+                        for phrase in ("proof", "before rendering", "approved", "poster_archetype/v1", "Source kind", "review"):
+                            self.assertNotIn(phrase, card["generation_prompt"])
+        fixed = build_visual_prompt_card(kind="meeting", source_text="First fact.")
+        self.assertIn("shorter copy approved", fixed["layout"]["density_rule"])
+
+    def test_brand_mark_is_added_only_on_request(self) -> None:
+        for archetype in ("auto", "swiss_grid"):
+            for minimal in (False, True):
+                with self.subTest(archetype=archetype, minimal=minimal):
+                    args = {
+                        "kind": "meeting", "headline": "Hours", "poster_archetype": archetype, "minimal": minimal,
+                        "sections": [{"role": "decision", "title": "Hours", "image_text": "Open until 21:00"}],
+                    }
+                    plain = build_visual_prompt_card(**args)
+                    self.assertNotIn("OMH", str({key: plain[key] for key in (
+                        "generation_prompt", "image_text", "layout", "visual_theme", "style_direction", "negative_prompt",
+                    )}))
+                    self.assertEqual((plain["layout"]["brand_mark"], plain["image_text"]["footer"]), ("", ""))
+                    self.assertNotIn("credit", plain["generation_prompt"])
+                    marked = build_visual_prompt_card(**args, brand_mark=True)
+                    self.assertEqual(marked["layout"]["brand_mark"], "OMH generated")
+                    self.assertEqual(marked["image_text"]["footer"], "OMH generated")
+                    self.assertTrue(marked["generation_prompt"].endswith("Open until 21:00\nOMH generated"))
+                    self.assertIn("final credit", marked["generation_prompt"])
+                    self.assertNotEqual(plain["card_digest"], marked["card_digest"])
+
+    def test_a_v1_card_saved_with_an_inferred_look_still_validates(self) -> None:
+        # Written by the builder that still inferred a look from the copy.
+        fixture = Path(__file__).parent / "fixtures" / "visual_prompt_card_v1_with_inferred_look.json"
+        saved = json.loads(fixture.read_text(encoding="utf-8"))
+        self.assertEqual((saved["domain_key"], saved["poster_archetype"]), ("sports", "sports_event"))
+        self.assertEqual(validate_visual_prompt_card(saved), [])
+        self.assertEqual(saved["card_digest"], visual_card_identity_digest(saved))
+        for domain in ("security", "commerce", "fashion", "finance", "developer", "research", "operations", "space_opera"):
+            with self.subTest(domain=domain):
+                card = deepcopy(saved)
+                for holder in (card, card["visual_theme"], card["style_direction"]):
+                    holder["domain_key"] = domain
+                self.assertEqual(len(validate_visual_prompt_card(card)), 1 if domain == "space_opera" else 0)
+
+    def test_section_rejects_a_time_split_into_a_numeric_title(self) -> None:
+        for value in ("decision:10:00 start:go", "decision:10:00 start", "decision:9:30", "decision:9:30 pm start"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "decision:Start:10:00"):
+                parse_section_arg(value)
+        self.assertEqual(parse_section_arg("metric:2026:Revenue grew")["title"], "2026")
+        self.assertEqual(parse_section_arg("metric:2026:12 launches")["title"], "2026")
+        for value, title in (
+            ("metric:2025:Open until 21:00", "2025"),
+            ("rank:1:10 teams qualified", "1"),
+            ("step:1:Doors open 10:00", "1"),
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(parse_section_arg(value)["title"], title)
+
+    def test_section_copy_may_contain_colons(self) -> None:
+        self.assertEqual(
+            parse_section_arg("decision:Date:Saturday 10:00"),
+            {"role": "decision", "title": "Date", "image_text": "Saturday 10:00"},
+        )
+        self.assertEqual(parse_section_arg("link:Docs:https://example.com/a:b")["image_text"], "https://example.com/a:b")
+        for malformed in ("summary:Title", "summary:Title:", ":Title:Text", "summary::Text"):
+            with self.subTest(malformed=malformed), self.assertRaisesRegex(ValueError, "role:title:text"):
+                parse_section_arg(malformed)
+
+    def test_minimal_prompt_names_only_the_requested_direction(self) -> None:
         args = {
             "kind": "report",
             "headline": "Winter league",
             "aspect_ratio": "portrait_4_5",
             "sections": [{"role": "metric", "title": "Basketball", "image_text": "−3.5 °C · 결승 연기"}],
         }
-        full = build_visual_prompt_card(**args)
+        full = build_visual_prompt_card(**args, poster_archetype="editorial_magazine")
         free = build_visual_prompt_card(**args, minimal=True)
         locked = build_visual_prompt_card(**args, minimal=True, poster_archetype=full["poster_archetype"])
         self.assertEqual(len({card["card_digest"] for card in (full, free, locked)}), 3)
@@ -49,9 +169,10 @@ class VisualSummaryTests(unittest.TestCase):
                 self.assertEqual(card[key], full[key])
             prompt = card["generation_prompt"]
             self.assertIn("portrait_4_5", prompt)
-            self.assertTrue(prompt.endswith("Winter league\nBasketball: −3.5 °C · 결승 연기\nOMH generated"))
+            self.assertTrue(prompt.endswith("Winter league\nBasketball: −3.5 °C · 결승 연기"))
             for field in ("composition_principle", "image_strategy", "texture_finish", "visual_grammar"):
                 self.assertNotIn(full["poster_archetype_profile"][field], prompt)
+        self.assertIn(full["poster_archetype_profile"]["visual_grammar"], full["generation_prompt"])
         label = full["poster_archetype_profile"]["label"]
         self.assertNotIn(label, free["generation_prompt"])
         self.assertIn(label, locked["generation_prompt"])
@@ -67,6 +188,7 @@ class VisualSummaryTests(unittest.TestCase):
                 {"role": "risk", "title": "Review focus", "image_text": "Check install claims against tests."},
             ],
             capability_state="connected",
+            poster_archetype="technical_brutalist",
             created_at="2026-06-18T01:13:25Z",
         )
 
@@ -77,26 +199,23 @@ class VisualSummaryTests(unittest.TestCase):
         self.assertFalse(card["requires_human_or_hermes_review"])
         self.assertEqual(card["aspect_ratio"], "square_1_1")
         self.assertEqual(card["visual_format"], "pr_review_infographic")
-        self.assertEqual(card["domain_key"], "developer")
-        self.assertEqual(card["visual_theme"]["domain_key"], "developer")
+        self.assertEqual(card["domain_key"], NOT_SPECIFIED)
+        self.assertEqual(card["visual_theme"]["domain_key"], NOT_SPECIFIED)
         self.assertEqual(card["poster_archetype"], "technical_brutalist")
         self.assertEqual(card["poster_archetype_profile"]["schema_version"], "poster_archetype/v1")
         self.assertEqual(card["poster_archetype_profile"]["id"], "technical_brutalist")
         self.assertEqual(card["layout"]["type"], "pr_review_infographic")
         self.assertEqual(card["layout"]["poster_archetype"], "technical_brutalist")
-        self.assertEqual(card["style_direction"]["domain_key"], "developer")
+        self.assertEqual(card["style_direction"]["domain_key"], NOT_SPECIFIED)
         self.assertEqual(card["style_direction"]["poster_archetype"], "technical_brutalist")
         self.assertIn("Review focus", card["format_profile"]["structure"])
         self.assertEqual(card["layout"]["hierarchy"], "What changed, Review focus")
-        self.assertEqual(card["image_text"]["footer"], "OMH generated")
-        self.assertIn("OMH generated", card["generation_prompt"])
-        self.assertIn("Detected visual domain: developer / developer workflow", card["generation_prompt"])
-        self.assertIn("Poster archetype contract (poster_archetype/v1): Technical brutalist systems poster", card["generation_prompt"])
-        self.assertIn("Source kind controls information structure", card["generation_prompt"])
+        self.assertIn("Requested direction: Technical brutalist systems poster", card["generation_prompt"])
+        self.assertIn("Lead with the change and keep review questions separate", card["generation_prompt"])
         self.assertIn("raw systems panels", card["generation_prompt"])
         self.assertIn("format contract", card["visual_theme"]["format_contract"])
         self.assertIn("Premium image standard", card["layout"]["quality_rule"])
-        self.assertIn("source kind, domain scene, and poster archetype separate", card["layout"]["poster_archetype_rule"])
+        self.assertIn("Source kind controls information structure", card["layout"]["poster_archetype_rule"])
         self.assertIn("Background plate requirement", card["layout"]["background_plate_rule"])
         self.assertIn("Material and texture direction", card["generation_prompt"])
         self.assertIn("Camera and rendering treatment", card["generation_prompt"])
@@ -108,7 +227,6 @@ class VisualSummaryTests(unittest.TestCase):
         self.assertIn("Do not invent facts", card["negative_prompt"])
         self.assertIn("PR review infographic", card["generation_prompt"])
         self.assertIn("hard rules between scopes", card["generation_prompt"])
-        self.assertNotIn("developer desk", card["generation_prompt"])
         self.assertIn("image_generated", card["not_evidence_until_observed"])
         self.assertEqual(validate_visual_prompt_card(card), [])
 
@@ -174,98 +292,13 @@ class VisualSummaryTests(unittest.TestCase):
         self.assertEqual(report["aspect_ratio"], "long_scroll")
         self.assertIn("units, time periods and uncertainty", report["format_profile"]["theme_direction"])
         self.assertIn("long vertical document-style canvas", report["generation_prompt"])
-        self.assertIn("chart only for supplied comparable values", report["generation_prompt"])
-        self.assertIn("start magnitude bars at zero", report["generation_prompt"])
+        self.assertIn("uncertainty beside each measure", report["generation_prompt"])
+        self.assertIn("Add no other text or invented data", report["generation_prompt"])
         self.assertNotIn("glass dashboard", report["generation_prompt"])
         self.assertNotIn("high-fidelity photographic", report["generation_prompt"])
 
-    def test_visual_theme_adapts_to_domain_without_losing_common_format(self) -> None:
-        security = build_visual_prompt_card(
-            kind="issue",
-            headline="Security Risk Triage Card",
-            sections=[
-                {
-                    "role": "signal",
-                    "title": "Signal",
-                    "image_text": "Unusual admin login attempts spiked after a password reset and MFA failure campaign.",
-                }
-            ],
-        )
-        shopping = build_visual_prompt_card(
-            kind="github_pr",
-            headline="Checkout Feature Implementation Review",
-            sections=[
-                {
-                    "role": "summary",
-                    "title": "What changed",
-                    "image_text": "Cart now supports guest checkout, coupon validation, shipping estimates, and product inventory edge cases.",
-                }
-            ],
-        )
-        sports = build_visual_prompt_card(
-            kind="research",
-            headline="Sports Market Research Brief",
-            sections=[
-                {
-                    "role": "finding",
-                    "title": "Key finding",
-                    "image_text": "Youth basketball gear demand clusters around league-day shoes, compression wear, and team bundles.",
-                }
-            ],
-        )
-        fashion = build_visual_prompt_card(
-            kind="report",
-            headline="Fashion Lookbook Launch Digest",
-            sections=[
-                {
-                    "role": "summary",
-                    "title": "Editorial focus",
-                    "image_text": "The new streetwear collection needs outfit annotations, fabric swatches, and runway-ready release copy.",
-                }
-            ],
-        )
-
-        self.assertEqual(security["visual_theme"]["label"], "security operations")
-        self.assertEqual(security["poster_archetype"], "cinematic_key_art")
-        self.assertIn("Cinematic key-art poster", security["generation_prompt"])
-        self.assertIn("security operations center", security["generation_prompt"])
-        self.assertEqual(shopping["visual_theme"]["label"], "commerce and shopping")
-        self.assertEqual(shopping["poster_archetype"], "product_ad")
-        self.assertIn("checkout receipt", shopping["generation_prompt"])
-        self.assertEqual(sports["visual_theme"]["label"], "sports field and gear")
-        self.assertEqual(sports["poster_archetype"], "sports_event")
-        self.assertIn("Sports event poster", sports["generation_prompt"])
-        self.assertIn("court markings", sports["generation_prompt"])
-        self.assertEqual(fashion["visual_theme"]["label"], "fashion editorial")
-        self.assertEqual(fashion["poster_archetype"], "luxury_lookbook")
-        self.assertIn("Luxury lookbook poster", fashion["generation_prompt"])
-        self.assertIn("fashion editorial set", fashion["generation_prompt"])
-
-        for card in (security, shopping, sports, fashion):
-            with self.subTest(card=card["card_id"]):
-                self.assertEqual(card["layout"]["brand_mark"], "OMH generated")
-                self.assertEqual(card["image_text"]["footer"], "OMH generated")
-                self.assertIn("evidence footer", card["layout"]["composition_rule"])
-                self.assertIn("scene_quality", card["visual_theme"])
-                self.assertIn("background_plate", card["visual_theme"])
-                self.assertIn("material_texture", card["visual_theme"])
-                self.assertIn("depth_lighting", card["visual_theme"])
-                self.assertIn("camera_treatment", card["visual_theme"])
-                self.assertIn("poster_archetype_profile", card)
-                self.assertEqual(card["poster_archetype_profile"]["schema_version"], "poster_archetype/v1")
-                self.assertIn("Poster visual grammar", card["generation_prompt"])
-                self.assertIn("color-swapped templates", card["visual_theme"]["avoid_style"])
-                self.assertIn("Premium scene reference", card["generation_prompt"])
-                self.assertIn("Background plate:", card["generation_prompt"])
-                self.assertIn("Material and texture direction", card["generation_prompt"])
-                self.assertIn("Depth and lighting direction", card["generation_prompt"])
-                self.assertIn("Camera and rendering treatment", card["generation_prompt"])
-                self.assertIn("generic glass cards", card["generation_prompt"])
-                self.assertIn("supporting cue grounded in the copy", card["generation_prompt"])
-                self.assertEqual(validate_visual_prompt_card(card), [])
-
-    def test_poster_archetypes_are_explicit_visual_grammar_not_source_or_domain(self) -> None:
-        self.assertEqual(resolve_poster_archetype("research"), "data_infographic")
+    def test_poster_archetypes_are_explicit_visual_grammar_not_source_kind(self) -> None:
+        self.assertEqual(resolve_poster_archetype(), NOT_SPECIFIED)
         for archetype in POSTER_ARCHETYPES:
             with self.subTest(archetype=archetype):
                 card = build_visual_prompt_card(
@@ -282,13 +315,12 @@ class VisualSummaryTests(unittest.TestCase):
                 )
 
                 self.assertEqual(card["source_kind"], "research_briefing")
-                self.assertEqual(card["domain_key"], "research")
-                self.assertEqual(card["visual_theme"]["label"], "research synthesis")
-                self.assertEqual(card["visual_theme"]["domain_key"], "research")
+                self.assertEqual(card["domain_key"], NOT_SPECIFIED)
                 self.assertEqual(card["poster_archetype"], archetype)
                 self.assertEqual(card["poster_archetype_profile"]["id"], archetype)
                 self.assertIn(card["poster_archetype_profile"]["label"], card["generation_prompt"])
-                self.assertIn("Source kind controls information structure", card["generation_prompt"])
+                self.assertIn(card["poster_archetype_profile"]["visual_grammar"], card["generation_prompt"])
+                self.assertNotIn("OMH", card["generation_prompt"])
                 self.assertEqual(validate_visual_prompt_card(card), [])
 
     def test_rejects_invalid_poster_archetype_and_missing_archetype_contract(self) -> None:
@@ -319,32 +351,14 @@ class VisualSummaryTests(unittest.TestCase):
         broken_theme["visual_theme"]["domain_key"] = "security"
         self.assertIn("visual_theme.domain_key must match domain_key", validate_visual_prompt_card(broken_theme))
 
+        broken_lists = deepcopy(card)
+        broken_lists["visual_theme"]["motifs"] = ["court arcs"]
+        broken_lists["poster_archetype_profile"]["best_for"] = ["reports"]
+        self.assertEqual(len(validate_visual_prompt_card(broken_lists)), 2)
+
         broken_style = deepcopy(card)
         broken_style["style_direction"]["poster_archetype"] = "sports_event"
         self.assertIn("style_direction.poster_archetype must match poster_archetype", validate_visual_prompt_card(broken_style))
-
-    def test_visual_prompt_rejects_color_swap_template_quality(self) -> None:
-        card = build_visual_prompt_card(
-            kind="issue",
-            headline="Security Prompt Injection Review",
-            sections=[
-                {
-                    "role": "signal",
-                    "title": "Signal",
-                    "image_text": "A prompt injection attempt tries to leak tool output and bypass authentication controls.",
-                }
-            ],
-        )
-
-        self.assertIn("cinematic security operations room", card["visual_theme"]["scene_quality"])
-        self.assertIn("photo-real SOC analyst desk", card["visual_theme"]["background_plate"])
-        self.assertIn("matte graphite panels", card["visual_theme"]["material_texture"])
-        self.assertIn("screen reflections", card["visual_theme"]["depth_lighting"])
-        self.assertIn("35mm cinematic close-up", card["visual_theme"]["camera_treatment"])
-        self.assertIn("color-swapped templates", card["generation_prompt"])
-        self.assertIn("edge light", card["generation_prompt"])
-        self.assertIn("foreground occluder", card["generation_prompt"])
-        self.assertIn("quiet title field", card["generation_prompt"])
 
     def test_art_direction_changes_the_composition_and_technique_across_all_archetypes(self) -> None:
         techniques = {
@@ -371,33 +385,24 @@ class VisualSummaryTests(unittest.TestCase):
                 prompt = card["generation_prompt"]
                 for cue in cues:
                     self.assertIn(cue, prompt)
-                self.assertEqual(card["domain_key"], "operations")
                 for text in (prompt, str(card["style_direction"]), str(card["visual_theme"])):
                     for unrelated in ("command board", "frosted glass", "release ribbon", "status rails", "update badge"):
                         self.assertNotIn(unrelated, text)
                 self.assertNotIn("Migration note", prompt)
-                self.assertTrue(prompt.endswith("Night Signals\nHall: Northern Lights, Reykjavík\nOMH generated"))
+                self.assertTrue(prompt.endswith("Night Signals\nHall: Northern Lights, Reykjavík"))
                 self.assertEqual(card["card_digest"], visual_card_identity_digest(card))
 
-    def test_override_keeps_subject_without_forcing_an_incompatible_scene(self) -> None:
-        args = {
-            "kind": "report",
-            "headline": "Winter league",
-            "sections": [{"role": "metric", "title": "Basketball", "image_text": "12 games postponed"}],
-        }
-        original = build_visual_prompt_card(**args)
-        self.assertEqual(original["poster_archetype"], "sports_event")
-        self.assertIn("court markings", original["generation_prompt"])
-        for archetype in ("swiss_grid", "data_infographic", "museum_exhibition"):
-            with self.subTest(archetype=archetype):
-                card = build_visual_prompt_card(**args, poster_archetype=archetype)
-                self.assertEqual(card["domain_key"], "sports")
-                self.assertNotEqual(card["card_digest"], original["card_digest"])
-                self.assertIn("Basketball: 12 games postponed", card["generation_prompt"])
-                for text in (card["generation_prompt"], str(card["style_direction"]), str(card["visual_theme"])):
-                    self.assertNotIn("shoe scuffs", text)
-                    self.assertNotIn("court markings", text)
-                    self.assertNotIn("scoreboard glow", text)
+    def test_requested_archetype_ignores_the_words_in_the_copy(self) -> None:
+        def look(headline: str) -> tuple:
+            card = build_visual_prompt_card(
+                kind="report",
+                headline=headline,
+                poster_archetype="sports_event",
+                sections=[{"role": "metric", "title": "Total", "image_text": "12 items"}],
+            )
+            return card["visual_theme"], card["style_direction"], card["generation_prompt"].replace(headline, "")
+
+        self.assertEqual(look("Winter basketball league"), look("Quarterly revenue"))
 
     def test_structured_copy_keeps_late_qualifiers_and_receipt_identity(self) -> None:
         headline = "The full list of dates at which a service change for route 31 begins"
@@ -415,7 +420,7 @@ class VisualSummaryTests(unittest.TestCase):
         self.assertEqual(card["image_text"]["headline"], headline)
         self.assertEqual(card["sections"][0]["image_text"], text)
         self.assertGreaterEqual(card["sections"][0]["max_words"], len(text.split()))
-        self.assertIn(f"{headline}\n{title}: {text}\nOMH generated", card["generation_prompt"])
+        self.assertIn(f"{headline}\n{title}: {text}", card["generation_prompt"])
         self.assertNotEqual(card["card_digest"], card_for(text.replace("−", "+"))["card_digest"])
 
     def test_fixed_ratios_respect_the_crop_and_do_not_extend_the_canvas(self) -> None:
@@ -485,8 +490,6 @@ class VisualSummaryTests(unittest.TestCase):
                 language="fr",
                 sections=[{"role": "summary", "title": "Summary", "image_text": "Text"}],
             )
-        with self.assertRaisesRegex(ValueError, "exactly three"):
-            parse_section_arg("summary:Title:Text:extra")
         with self.assertRaisesRegex(ValueError, "provide at least one"):
             build_visual_prompt_card(kind="meeting")
 

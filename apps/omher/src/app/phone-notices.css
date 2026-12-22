@@ -1,0 +1,43 @@
+.phone-notice {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 4px 12px;
+  background: var(--side);
+  border-bottom: 1px solid var(--line-strong);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
+  color: var(--ink);
+}
+.menu-b ~ .main .phone-notice {
+  padding-left: 48px;
+}
+.phone-notice::before {
+  content: "";
+  flex: none;
+  width: 3px;
+  height: 32px;
+  border-radius: var(--r-1);
+  background: var(--accent);
+}
+.phone-notice [role="status"] {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.main .phone-notice button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+}
+.phone-notice-reload {
+  color: color-mix(in srgb, var(--accent) 80%, var(--ink));
+  font-weight: 600;
+}
+.phone-notice svg {
+  width: 20px;
+  height: 20px;
+}

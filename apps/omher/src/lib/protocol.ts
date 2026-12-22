@@ -1005,12 +1005,21 @@ export interface ClarifyQuestion {
 /** Per-question answers of an interview: the text (or JSON array for multi-select), null = skipped. */
 export type ClarifyAnswers = Record<string, string | null>;
 
+export interface ModelInfo {
+  /** Release date ("YYYY-MM-DD") from Hermes' models.dev cache, when known. */
+  released?: string;
+  /** Display name from Hermes' models.dev cache, when known. */
+  name?: string;
+}
+
 export interface ModelProvider {
   slug: string;
   name: string;
   models: string[];
   /** The provider as a bot's backup chain compares it (Hermes' `normalize_provider`, BOUNDARY rule 71). */
   id?: string;
+  /** Release date and catalog name per model from Hermes' models.dev cache. */
+  info?: Record<string, ModelInfo>;
 }
 
 export interface ModelCurrent {
@@ -1030,6 +1039,7 @@ export interface BotReady {
   model: string;
   error: string;
   unknown?: boolean;
+  limited?: boolean;
 }
 
 export interface ModelOptions {
@@ -1596,13 +1606,17 @@ export interface OpMap {
     result: HermesMachineSet;
   };
   /** Voice (BOUNDARY rule 54): whether this Hermes takes voice, and what the bot's `config.yaml` names for speech. */
-  "voice.info": { params: { bot: string }; result: VoiceInfo };
+  "voice.info": { params: { bot?: string }; result: VoiceInfo };
   /** A recording to the bot's own Hermes (`POST /api/audio/transcribe` on its gateway's loopback listener). Only the
-   *  bot, the bytes and their type go out; the bridge picks the address, the path and the ticket. */
-  "voice.transcribe": { params: { bot: string; data_base64: string; mime: string }; result: { transcript: string; provider: string } };
+   *  bot (or default local bot), the bytes, their type, and optional prompt_hint / tidy go out; the bridge picks the
+   *  address, the path and the ticket. */
+  "voice.transcribe": {
+    params: { bot?: string; data_base64: string; mime: string; prompt_hint?: string; tidy?: boolean };
+    result: { transcript: string; provider: string; tidied?: boolean };
+  };
   /** Part `part` of an answer's text, read by the bot's own Hermes (`POST /api/audio/speak`); the bridge splits the
    *  text, so the page sends the same text with each part number. */
-  "voice.speak": { params: { bot: string; text: string; part: number }; result: VoiceSpeech };
+  "voice.speak": { params: { bot?: string; text: string; part: number }; result: VoiceSpeech };
   /** Realtime voice (BOUNDARY rule 99): mode & GPT-Live readiness (`GET /api/audio/voice-live/status`). */
   "voice.live_status": { params: { bot: string }; result: VoiceLiveStatus };
   /** Exchange WebRTC SDP offer for a GPT-Live SDP answer (`POST /api/audio/voice-live/session`); OpenAI key stays on Hermes. */
@@ -1723,6 +1737,70 @@ export interface OpMap {
     params: { agent?: CliAgent; cwd?: string; since?: number };
     result: { runs: AgentRunSummary[]; agents: Record<CliAgent, CliAgentStatus> };
   };
+  /** Read-only session panel ops for terminal sessions. */
+  "panel.session_terminal": { params: { link?: string; bot?: string; session?: string }; result: { runs: TerminalRun[] } };
+  "panel.session_worktrees": { params: { cwd: string }; result: { worktrees: Worktree[] } };
+  "panel.session_diff": { params: { cwd: string; path: string }; result: WorktreeDiff };
+  /** Read-only extended git diff, commit log, and PR inspection ops. */
+  "panel.diff_ext": {
+    params: { bot: string; path?: string; mode?: DiffExtMode; sha?: string; base?: string; context?: number };
+    result: ExtendedDiffResult;
+  };
+  "panel.git_log": { params: { bot: string; path?: string; limit?: number }; result: GitLogResult };
+  "panel.session_diff_ext": {
+    params: { cwd: string; path?: string; mode?: DiffExtMode; sha?: string; base?: string; context?: number };
+    result: ExtendedDiffResult;
+  };
+  "panel.session_git_log": { params: { cwd: string; path?: string; limit?: number }; result: GitLogResult };
+  "panel.pr_view": { params: { bot?: string; cwd?: string; path?: string }; result: PrViewResult };
+  "panel.pr_check_log": { params: { bot?: string; cwd?: string; path?: string; repo: string; run_id: number }; result: PrCheckLogResult };
+  "panel.pr_threads": { params: { bot?: string; cwd?: string; path?: string }; result: PrThreadsResult };
+  /** Read-only workspace file browser, fuzzy search, and bounded file viewer ops. */
+  "files.tree": {
+    params: { bot?: string; cwd?: string; path?: string; include_hidden?: boolean };
+    result: FilesTreeResult;
+  };
+  "files.search": {
+    params: { bot?: string; cwd?: string; query: string; limit?: number };
+    result: FilesSearchResult;
+  };
+  "files.read": {
+    params: { bot?: string; cwd?: string; path: string; offset?: number; length?: number };
+    result: FilesReadResult;
+  };
+  /** Read-only session DAG runs. */
+  "runs.session_list": { params: { link?: string; bot?: string; session?: string }; result: { runs: AgentRunSummary[] } };
+  "runs.session_get": { params: { link?: string; bot?: string; session?: string; run: string }; result: RunDetail };
+  /** Subscribe/unsubscribe to live incremental `runs.conversation_delta` events for a NodeSession. */
+  "runs.node_session_sub": {
+    params: {
+      sub_id: string;
+      action?: "subscribe" | "unsubscribe";
+      bot?: string;
+      ref?: string;
+      run?: string;
+      node?: string;
+      goal?: string;
+      since?: number;
+      include_thinking?: boolean;
+      poll_s?: number;
+    };
+    result: { subscribed: boolean; sub_id: string; session?: Record<string, unknown> | null; why?: string; executor?: string };
+  };
+  /** Read-only vendor-verified coding agent catalog & PATH/version health check. */
+  "agents.catalog": {
+    params: { refresh?: boolean };
+    result: AgentsCatalogResult;
+  };
+  /** Pending terminal prompt queue stored locally under `~/.omher/term-queue.json`. */
+  "term_queue.list": { params: { session_id?: string }; result: { items: TermQueueItem[] } };
+  "term_queue.add": {
+    params: { session_id: string; text: string; scheduled_at?: number | null };
+    result: { item: TermQueueItem; items: TermQueueItem[] };
+  };
+  "term_queue.cancel": { params: { item_id: string }; result: { removed: boolean; items: TermQueueItem[] } };
+  /** Read-only pure-stdlib host telemetry, optionally forwarded to a connected peer. */
+  "system.telemetry": { params: { peer?: string }; result: SystemTelemetry };
   /** The title a Claude Code or Codex conversation has in the agent's own session files (`""` when none yet). */
   "cli.title": { params: { agent: "claude" | "codex"; session: string; cwd?: string }; result: { title: string; model?: string; started?: number } };
   /** Subscription usage of the CLIs on this machine (from their own session files, ocx pool, or agy usage) and local API-key usage (read-only). */
@@ -1808,6 +1886,7 @@ export interface AccountGroup {
 export type UsageState = "ok" | "near" | "limited" | "stale" | "connected";
 
 export interface UsageWindow {
+  id?: string;
   /** "5 hours", "Weekly", "2d"… */
   label: string;
   /** Only when the source gave one (Codex's session files, omher's own record of what Claude Code reported). */
@@ -1864,6 +1943,12 @@ export interface UsageProvider {
   state: UsageState;
   /** mtime of the file the numbers came from; null when only the CLI was found on PATH. */
   source_mtime: number | null;
+  /** Timestamp when usage was checked (seconds since epoch). */
+  checked_at?: number | null;
+  /** Optional problem code from a usage read. */
+  problem?: string;
+  /** Account label when a usage row belongs to a specific account. */
+  account?: string;
   /** Where this provider's quota came from when multiple sources exist ("local" | "ocx" | "cli"). */
   source?: "local" | "ocx" | "cli";
   /** Quota sources available on this machine for this provider (e.g. ["local", "ocx"]). */
@@ -2027,6 +2112,8 @@ export type ReplyFrame =
 
 interface EventBase {
   bot: string;
+  /** A forwarded event's host at the time its source link accepted it. */
+  peer_host?: string;
   /** Set on events of a folder chat (`folder.open`); absent for the bot's main chat. */
   session?: string;
 }
@@ -2036,6 +2123,15 @@ export type SubagentState = "queued" | "running" | "thinking" | "done" | "failed
 export type AskSubagent = { id: string; name: string };
 
 export type BridgeEvent =
+  | (EventBase & {
+      event: "runs.conversation_delta";
+      sub_id: string;
+      ref: string;
+      seq: number;
+      ops: ConversationDeltaOp[];
+      state?: string | null;
+      model?: string | null;
+    })
   | (EventBase & { event: "turn.start"; admission_key?: string; goal_pending?: boolean })
   /** What Hermes now says of the chat's lost turns (`session.info`'s `pending`): one discarded elsewhere, or a new one. */
   | (EventBase & { event: "chat.lost"; lost: LostTurn[] })
@@ -2354,6 +2450,250 @@ export interface DeviceRespondResult {
   ok: boolean;
   stale?: boolean;
 }
+
+export type WorkspaceGitStatus = "M" | "A" | "D" | "U" | "R" | "?";
+
+export interface WorkspaceFileEntry {
+  name: string;
+  path: string;
+  kind: "file" | "dir" | "symlink";
+  size: number;
+  mtime_ns: number;
+  git_status?: WorkspaceGitStatus;
+}
+
+export interface FilesTreeResult {
+  root: string;
+  path: string;
+  entries: WorkspaceFileEntry[];
+  truncated: boolean;
+  quick_edit_enabled: boolean;
+}
+
+export interface FilesSearchResult {
+  root: string;
+  entries: WorkspaceFileEntry[];
+  truncated: boolean;
+}
+
+export type FilesReadResult =
+  | {
+      kind: "text";
+      path: string;
+      text: string;
+      sha256: string;
+      mtime_ns: number;
+      mtime_ns_exact?: string;
+      version?: string;
+      size: number;
+      mime: string;
+      truncated: boolean;
+      quick_edit_enabled: boolean;
+    }
+  | {
+      kind: "binary";
+      path: string;
+      base64: string;
+      offset: number;
+      length: number;
+      size: number;
+      eof: boolean;
+      mime: string;
+      sha256?: string;
+      version?: string;
+    };
+
+export type DiffExtMode = "working" | "staged" | "commit" | "branch";
+
+export interface ExtendedDiffFile {
+  path: string;
+  status: string;
+  adds: number;
+  dels: number;
+  binary: boolean;
+  is_untracked: boolean;
+  patch: string;
+  content_digest: string;
+}
+
+export interface ExtendedDiffResult {
+  path: string;
+  branch: string;
+  repo: string;
+  mode: DiffExtMode;
+  scope: string;
+  base: string;
+  sha: string;
+  context: number;
+  files: ExtendedDiffFile[];
+  total_adds: number;
+  total_dels: number;
+  patch: string;
+  truncated: boolean;
+}
+
+export interface GitLogCommit {
+  sha: string;
+  short_sha: string;
+  subject: string;
+  author: string;
+  date: string;
+  files_changed: number;
+  adds: number;
+  dels: number;
+}
+
+export interface GitLogResult {
+  path: string;
+  branch: string;
+  repo: string;
+  commits: GitLogCommit[];
+}
+
+export interface PrCheckItem {
+  name: string;
+  status: string;
+  conclusion: string;
+  bucket: "pass" | "fail" | "pending";
+  details_url: string;
+  run_id: number | null;
+}
+
+export interface PrReviewItem {
+  id: string;
+  author: string;
+  state: string;
+  body: string;
+  submitted_at: string;
+}
+
+export interface PrTarget {
+  repo: string;
+  number: number;
+  head_sha: string;
+  base_ref: string;
+  base_sha: string;
+}
+
+export interface PrDetail {
+  repo: string;
+  number: number;
+  title: string;
+  body: string;
+  state: string;
+  url: string;
+  headRefName: string;
+  baseRefName: string;
+  baseRefOid: string;
+  headRefOid: string;
+  mergeable: string;
+  reviewDecision: string;
+  isDraft: boolean;
+  reviews: PrReviewItem[];
+  statusCheckRollup: PrCheckItem[];
+}
+
+export interface PrViewResult {
+  status: "ok" | "no_gh" | "unauthenticated" | "none" | "error";
+  error: string;
+  pr: PrDetail | null;
+}
+
+export interface PrCheckLogResult {
+  run_id: number;
+  log: string;
+  truncated: boolean;
+}
+
+export interface PrThreadItem {
+  id: string;
+  kind: "comment" | "review" | "inline";
+  author: string;
+  body: string;
+  path: string;
+  line: number | null;
+  created_at: string;
+  resolved: boolean;
+}
+
+export interface PrThreadsResult {
+  status: "ok" | "no_gh" | "unauthenticated" | "none" | "error";
+  error: string;
+  target?: PrTarget;
+  threads: PrThreadItem[];
+}
+
+export interface TermQueueItem {
+  id: string;
+  session_id: string;
+  text: string;
+  created_at: number;
+  scheduled_at: number | null;
+}
+
+export interface SystemTelemetry {
+  host: string;
+  peer?: string;
+  label?: string;
+  cpu_percent: number | null;
+  mem_used_bytes: number;
+  mem_total_bytes: number;
+  mem_percent: number | null;
+  load_1m: number | null;
+  load_5m: number | null;
+  load_15m: number | null;
+  uptime_s: number | null;
+  disk_used_bytes: number;
+  disk_total_bytes: number;
+  disk_free_bytes: number;
+  disk_percent: number | null;
+  ts: number;
+}
+
+export interface AgentCatalogCapabilities {
+  transcript: boolean;
+  streaming: boolean;
+  approvals: boolean;
+  model_effort: boolean;
+}
+
+export interface AgentCatalogModelOption {
+  id: string;
+  label: string;
+  detail?: string;
+}
+
+export interface AgentCatalogEntry {
+  id: string;
+  label: string;
+  program: string;
+  tier: "main" | "builtin" | "acp";
+  status: "installed" | "missing" | "error";
+  version: string;
+  path: string;
+  error: string;
+  capabilities: AgentCatalogCapabilities;
+  install: string;
+  docs_url: string;
+  current_model?: string;
+  current_effort?: string;
+  models?: AgentCatalogModelOption[];
+  efforts?: string[];
+  model_source?: string;
+}
+
+export interface AgentsCatalogResult {
+  agents: AgentCatalogEntry[];
+  checked_at: number;
+  cached: boolean;
+}
+
+export type ConversationDeltaOp =
+  | { op: "append_text"; index: number; chunk: string; ts?: number | null }
+  | { op: "update_step"; index: number; result: string; ok: boolean }
+  | { op: "update_child"; index: number; item: Record<string, unknown> }
+  | { op: "append_item"; index: number; item: Record<string, unknown> }
+  | { op: "replace"; items: Record<string, unknown>[] };
 
 /** One file's change in the diff view. `lines` start with `+`, `-`, ` ` or `@@`; `more` lines were not sent. */
 export interface DiffFile {

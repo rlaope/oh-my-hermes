@@ -2,6 +2,9 @@
 // terminal: the look reads it when a terminal is made and again when it changes; the engine reads `gpu`,
 // `scrollback` and `images`. Anything stored that is missing, of the wrong type or out of range falls back to the default.
 
+import { phonePage } from "../../app/remote";
+import { readStored, saveStored } from "../../lib/storage";
+
 export type TermGpu = "auto" | "on" | "off";
 export type TermCursor = "block" | "bar" | "underline";
 /** How far text colours are lifted from the background: `high` is 4.5:1 everywhere, `auto` is 4.5:1 on a light
@@ -73,6 +76,8 @@ export interface TermSettings {
   /** What each terminal showed comes back, dimmed, after omher restarts (kept in `~/.omher/term-history`). Off removes
    *  every kept file at once. */
   keepHistory: boolean;
+  /** A browser shares one clear request across its tabs, including retries after reconnect. */
+  historyThrough?: number;
   /** macOS: Restart to update leaves the TERMINALS rows' programs running; a keeper of omher's own holds their
    *  terminals while omher restarts and the new omher takes them back (keep.rs, rule 69). Off: the restart stops them as
    *  a quit does. On by default. */
@@ -129,6 +134,8 @@ export interface TermSettings {
   vimPaneKeys: boolean;
   /** Draws a subtle 1.5px active focus accent border and 140ms pulse on the focused split pane. On by default. */
   focusBorder: boolean;
+  /** Serialized mobile terminal key bar config (keyBarConfig.ts); null uses defaults. */
+  keyBar: unknown | null;
 }
 
 /** Colour slots a custom theme keeps: the sixteen ANSI ones and the four of the screen. */
@@ -238,7 +245,17 @@ export const TERM_DEFAULTS: TermSettings = {
   autoTileSplit: false,
   vimPaneKeys: false,
   focusBorder: true,
+  keyBar: null,
 };
+
+/** A phone (a window under 700px, app/narrow.ts) starts from the desktop's size on the font's own line: xterm's line
+ *  height multiplies the font's line (JetBrains Mono's is 1.32 of its size), so 1.2 draws 13px text on 20px rows and
+ *  1 on 17px rows, which is the line a row of 13px text has everywhere else on a phone. Six more rows at 360x800.
+ *  A value a person has stored (any change in Settings > Terminal stores them all) is kept as it is. */
+export const TERM_PHONE_DEFAULTS = { lineHeight: 1, themeLight: "tango-dark", themeDark: "tango-dark" } as const;
+const onPhone = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 699px)").matches;
+/** What a terminal starts from in this window. */
+export const termDefaults = (): TermSettings => (onPhone() ? { ...TERM_DEFAULTS, ...TERM_PHONE_DEFAULTS } : TERM_DEFAULTS);
 
 /** A shell id as `shells_available` makes them: a Windows name or `unix:<absolute path>`; anything else is "". */
 export const cleanShellId = (v: unknown): string =>
@@ -277,7 +294,7 @@ export function parseTermSettings(raw: unknown): TermSettings {
     }
   }
   const o = (v && typeof v === "object" && !Array.isArray(v) ? v : {}) as Record<string, unknown>;
-  const d = TERM_DEFAULTS;
+  const d = termDefaults();
   return {
     themeDark: str(o.themeDark, d.themeDark) || d.themeDark,
     themeLight: str(o.themeLight, d.themeLight) || d.themeLight,
@@ -301,6 +318,9 @@ export function parseTermSettings(raw: unknown): TermSettings {
     remoteTerms: bool(o.remoteTerms, d.remoteTerms),
     moveConv: bool(o.moveConv, d.moveConv),
     keepHistory: bool(o.keepHistory, d.keepHistory),
+    ...(typeof o.historyThrough === "number" && Number.isSafeInteger(o.historyThrough) && o.historyThrough > 0 && o.historyThrough < Number.MAX_SAFE_INTEGER
+      ? { historyThrough: o.historyThrough }
+      : {}),
     keepOnUpdate: bool(o.keepOnUpdate, d.keepOnUpdate),
     dimUnfocused: Math.round(num(o.dimUnfocused, TERM_DIM.min, TERM_DIM.max, d.dimUnfocused) * 100) / 100,
     undoClose: TERM_UNDO_CLOSE.includes(o.undoClose as number) ? (o.undoClose as number) : d.undoClose,
@@ -322,34 +342,168 @@ export function parseTermSettings(raw: unknown): TermSettings {
     autoTileSplit: bool(o.autoTileSplit, d.autoTileSplit),
     vimPaneKeys: bool(o.vimPaneKeys, d.vimPaneKeys),
     focusBorder: bool(o.focusBorder, d.focusBorder),
+    keyBar: o.keyBar && typeof o.keyBar === "object" && !Array.isArray(o.keyBar) ? o.keyBar : null,
   };
 }
 
 let current: TermSettings | null = null;
 const listeners = new Set<(s: TermSettings) => void>();
+let status: "saved" | "saving" | "failed" = "saved";
+let pending: Partial<TermSettings> = {};
+let lastRecord: string | null | undefined;
+let lastPhone: boolean | undefined;
+let removed = false;
+let enablingFrom: string | null | undefined;
+const stored = () => readStored(TERM_KEY);
 
-export function readTermSettings(): TermSettings {
-  if (current) return current;
-  let raw: string | null = null;
-  try {
-    raw = typeof localStorage !== "undefined" ? localStorage.getItem(TERM_KEY) : null;
-  } catch {
-    /* no storage */
+export const termSaveStatus = () => status;
+
+function decode(raw: string | null | undefined): TermSettings {
+  let data: unknown;
+  if (raw != null) {
+    try { data = JSON.parse(raw); } catch { data = null; }
   }
-  return (current = parseTermSettings(raw));
+  const settings = parseTermSettings(data);
+  const object = data && typeof data === "object" && !Array.isArray(data) ? data : null;
+  if (raw === undefined || (phonePage() && (removed || (raw !== null && !object)))) {
+    settings.keepHistory = false;
+    settings.programResume = false;
+  } else if (phonePage() && object) {
+    if ("keepHistory" in object && typeof object.keepHistory !== "boolean") settings.keepHistory = false;
+    if ("programResume" in object && typeof object.programResume !== "boolean") settings.programResume = false;
+  }
+  return settings;
 }
 
-/** Change some settings: checked, saved, and handed to every open terminal. */
-export function writeTermSettings(patch: Partial<TermSettings>): TermSettings {
-  const next = parseTermSettings({ ...readTermSettings(), ...patch });
-  current = next;
-  try {
-    if (typeof localStorage !== "undefined") localStorage.setItem(TERM_KEY, JSON.stringify(next));
-  } catch {
-    /* no storage */
+export function readTermSettings(): TermSettings {
+  const phone = onPhone();
+  if (!current || lastPhone !== phone) {
+    lastPhone = phone;
+    lastRecord = stored();
+    const decoded = decode(lastRecord);
+    current = Object.keys(pending).length > 0 ? preview(decoded) : decoded;
   }
-  for (const fn of listeners) fn(next);
+  return current;
+}
+
+function preview(base: TermSettings): TermSettings {
+  const next = parseTermSettings({ ...base, ...pending });
+  if (!base.keepHistory) next.keepHistory = false;
+  if (!base.programResume) next.programResume = false;
   return next;
+}
+
+function publish(next: TermSettings, phase: typeof status) {
+  current = next;
+  status = phase;
+  for (const fn of listeners) fn(next);
+}
+
+function syncRecord(raw: string | null | undefined) {
+  const phone = onPhone();
+  if (current && lastRecord === raw && lastPhone === phone) return;
+  removed = raw === null;
+  const next = decode(raw);
+  if ((next.historyThrough ?? 0) < (current?.historyThrough ?? 0)) {
+    if (next.keepHistory) return;
+    next.historyThrough = current!.historyThrough;
+  }
+  lastRecord = raw;
+  lastPhone = phone;
+  publish(preview(next), status);
+}
+
+if (phonePage()) {
+  const refresh = () => { if (current) syncRecord(stored()); };
+  window.addEventListener("storage", (event) => {
+    if (event.key !== TERM_KEY && event.key !== null) return;
+    syncRecord(event.newValue);
+    if (event.storageArea) refresh();
+  });
+  window.addEventListener("pageshow", refresh);
+  window.addEventListener("omher-relay-restored", refresh, true);
+  if (typeof document !== "undefined") document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") refresh();
+  });
+}
+
+function failed() {
+  if (pending.keepHistory) delete pending.keepHistory;
+  if (pending.programResume) delete pending.programResume;
+  publish(readTermSettings(), "failed");
+}
+
+function commit() {
+  const active = readTermSettings();
+  let base = active;
+  if (phonePage()) {
+    const raw = stored();
+    if (raw === undefined) return failed();
+    if (raw === null && lastRecord != null) removed = true;
+    if (raw !== null) removed = false;
+    base = decode(raw);
+    if ((pending.keepHistory || pending.programResume) && raw !== enablingFrom) {
+      lastRecord = raw;
+      current = preview(base);
+      return failed();
+    }
+  }
+  const next = parseTermSettings({ ...base, ...pending });
+  const through = Math.max(active.historyThrough ?? 0, base.historyThrough ?? 0, next.historyThrough ?? 0);
+  if (through) next.historyThrough = through;
+  const text = JSON.stringify(next);
+  if ((typeof window !== "undefined" || typeof localStorage !== "undefined") && !saveStored(TERM_KEY, text, "localStorage", "custom")) {
+    return failed();
+  }
+  pending = {};
+  lastRecord = text;
+  lastPhone = onPhone();
+  removed = false;
+  publish(next, "saved");
+}
+
+function save() {
+  if (!phonePage()) return commit();
+  const controller = new AbortController();
+  const { signal } = controller;
+  const timeout = setTimeout(() => {
+    controller.abort();
+    failed();
+  }, 1500);
+  const finish = (action: () => void) => {
+    if (signal.aborted) return;
+    clearTimeout(timeout);
+    controller.abort();
+    action();
+  };
+  try {
+    if (!navigator.locks) return finish(failed);
+    void navigator.locks.request(TERM_KEY, { signal }, () => finish(commit)).catch(() => finish(failed));
+  } catch {
+    finish(failed);
+  }
+}
+
+export function retryTermSave() {
+  if (status !== "failed") return;
+  publish(readTermSettings(), "saving");
+  save();
+}
+
+/** Merge only explicit changes into the single record while holding the phone's origin lock. */
+export function writeTermSettings(patch: Partial<TermSettings>): TermSettings {
+  const before = readTermSettings();
+  const queued = status === "saving";
+  pending = { ...pending, ...patch };
+  if (phonePage()) {
+    if (patch.keepHistory || patch.programResume) enablingFrom = lastRecord;
+    if (before.keepHistory && patch.keepHistory === false) {
+      pending.historyThrough = Math.max(Date.now(), (before.historyThrough ?? 0) + 1);
+    }
+    publish(preview(before), "saving");
+  }
+  if (!queued) save();
+  return readTermSettings();
 }
 
 export function onTermSettings(fn: (s: TermSettings) => void): () => void {
@@ -362,4 +516,9 @@ export function onTermSettings(fn: (s: TermSettings) => void): () => void {
 /** Tests: forget what was read. */
 export function resetTermSettings(): void {
   current = null;
+  pending = {};
+  status = "saved";
+  lastRecord = enablingFrom = undefined;
+  lastPhone = undefined;
+  removed = false;
 }

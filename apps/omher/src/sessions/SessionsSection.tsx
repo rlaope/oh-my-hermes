@@ -61,6 +61,7 @@ import { AttachCard, type AttachSeed } from "../peers/AttachCard";
 import { CloudGlyph, selectCloudMachines } from "../peers/CloudMachines";
 import { usePeers } from "../peers/links";
 import { matchesSearch } from "../lib/textMatch";
+import { useNarrow } from "../app/narrow";
 
 /** The Accounts CLI a new session of `agent` signs in as (mirrors `session_cli` in src-tauri/src/accounts.rs). */
 const SESSION_CLI: Partial<Record<AgentId, AccountCli>> = { claude: "claude", codex: "codex", grok: "grok" };
@@ -1158,9 +1159,25 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
 // approval subscriptions here, and take only the values the tree displays from the app store.
 type ListProps = Pick<AppState, "cloud"> & { needle: string; query: string; current: string | null; lang: string };
 const SessionListBody = memo(function SessionListBody({ needle, query, current, lang, cloud }: ListProps) {
+  const narrow = useNarrow();
   const ss = useSessions();
   const sp = useSplit();
   useSplitPrune();
+  const [selectMode, setSelectMode] = useState(false);
+  const [selected, setSelected] = useState<{ id: string; startedAt: number; linkId?: string; title: string; path: string; device: string; active: boolean }[]>([]);
+  const [bulkConfirm, setBulkConfirm] = useState<typeof selected | null>(null);
+  const [changed, setChanged] = useState(false);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const resetSelection = useCallback((stale = false) => {
+    setSelected([]);
+    setBulkConfirm(null);
+    setChanged(stale);
+  }, []);
+  useLayoutEffect(() => resetSelection(), [needle, narrow, resetSelection]);
+  useLayoutEffect(() => {
+    if (bulkConfirm) cancelButton.current?.focus();
+  }, [bulkConfirm]);
   // sessions a bot asks to type into: a collapsed folder's amber dot counts only these waits, never a ring
   const pending = usePendingRequests();
   const asks = useMemo(() => new Set(pending.map((r) => r.sessionId)), [pending]);
@@ -1282,6 +1299,44 @@ const SessionListBody = memo(function SessionListBody({ needle, query, current, 
   const peers = usePeers();
   const remoteDevices = useRemoteDevices();
   const terms = ss.list.filter((r) => isTerminalRec(ss.agents, r));
+  const stillSelected = useCallback(
+    (rows: typeof selected) =>
+      rows.length > 0 &&
+      rows.every((target) => {
+        const live = getSessions().getState().list.find((r) => r.id === target.id);
+        return !!live && live.startedAt === target.startedAt && live.linkId === target.linkId;
+      }),
+    [],
+  );
+  useLayoutEffect(() => {
+    if (!narrow || terms.length < 2) setSelectMode(false);
+    if (selected.length && (terms.length < 2 || !stillSelected(selected))) resetSelection(true);
+  }, [narrow, terms.length, selected, ss.list, stillSelected, resetSelection]);
+  const selectedSet = new Set(selected.map((r) => r.id));
+  const toggleSelected = (rec: SessionRec) => {
+    setBulkConfirm(null);
+    setChanged(false);
+    if (selectedSet.has(rec.id)) {
+      setSelected(selected.filter((r) => r.id !== rec.id));
+      return;
+    }
+    const title = pickTitle(rec, termFallbackName(rec, ss.agents, narrow)).title;
+    const device = isRemote(rec) ? rec.onLabel || rec.on || "" : t("rterm.thisComputer");
+    const path = isRemote(rec) ? rec.remoteCwd || "~" : tildePath(rec.cwd, ss.home);
+    const active = rec.status === "running" || rec.status === "starting";
+    setSelected([...selected, { id: rec.id, startedAt: rec.startedAt, linkId: rec.linkId, title, path, device, active }]);
+  };
+  const cancelClose = () => {
+    setBulkConfirm(null);
+    closeButton.current?.focus();
+  };
+  const executeBulkClose = () => {
+    if (!bulkConfirm || !stillSelected(bulkConfirm)) return resetSelection(true);
+    const ids = bulkConfirm.map((r) => r.id);
+    resetSelection();
+    setSelectMode(false);
+    for (const id of ids) getSessions().close(id);
+  };
   // each row's spinner and age, and a collapsed folder's spinner, follow the terminal's output on their own
   // (termActivity.ts): output never re-renders this list
   // the ages tick while any terminal runs (as one list-wide clock did before)
@@ -1295,7 +1350,7 @@ const SessionListBody = memo(function SessionListBody({ needle, query, current, 
   if (terms.length === 0 && added.length === 0 && !multiDevice) return <SessionStart />;
   // with no search typed every split is one card at the top of its folder (or remote folder, from its first
   // pane's session), above that group's lone terminals, and its sessions are not rows in their groups again
-  const cards = needle ? [] : sp.groups.filter((g) => groupSessions(g).some((id) => terms.some((r) => r.id === id)));
+  const cards = needle || (narrow && selectMode) ? [] : sp.groups.filter((g) => groupSessions(g).some((id) => terms.some((r) => r.id === id)));
   const inCard = new Set(cards.flatMap(groupSessions));
   const cardRecs = (g: (typeof cards)[number]) => groupSessions(g).flatMap((id) => terms.filter((r) => r.id === id));
   const cardFirst = (g: (typeof cards)[number]) => cardRecs(g)[0]!;
@@ -1415,13 +1470,29 @@ const SessionListBody = memo(function SessionListBody({ needle, query, current, 
               );
             })}
           {!shut &&
-            g.rows.map((rec) =>
-              confirm === rec.id ? (
-                confirmRow(rec)
-              ) : (
+            g.rows.map((rec) => {
+              if (confirm === rec.id) return confirmRow(rec);
+              const rowEl = (
                 <TermRow key={rec.id} rec={rec} agents={ss.agents} unseen={ss.unseen[rec.id]} active={current === rec.id} ticking={ticking} lang={lang} onClose={ask} split={splitOf(rec.id)} away={!openSplit || !groupSessions(openSplit).includes(rec.id)} />
-              ),
-            )}
+              );
+              if (!narrow || !selectMode) return rowEl;
+              const rowTitle = pickTitle(rec, termFallbackName(rec, ss.agents, narrow)).title;
+              return (
+                <div key={rec.id} className="ss-mob-check-wrap" data-testid={`session-select-row-${rec.id}`}>
+                  <label className="ss-mob-check-hit">
+                    <input
+                      type="checkbox"
+                      className="ss-mob-check"
+                      aria-label={t("ss.mob.selectRow", { name: rowTitle })}
+                      checked={selectedSet.has(rec.id)}
+                      onChange={() => toggleSelected(rec)}
+                      data-testid={`session-select-check-${rec.id}`}
+                    />
+                  </label>
+                  <div style={{ flex: 1, minWidth: 0 }}>{rowEl}</div>
+                </div>
+              );
+            })}
           {!shut &&
             g.worktrees.map((wt, wi) => {
               const wMine = wtCards[wi];
@@ -1470,6 +1541,72 @@ const SessionListBody = memo(function SessionListBody({ needle, query, current, 
   const localRunning = localTerms.filter((r) => r.status === "running" || r.status === "starting").length;
   return (
     <nav ref={navRef} className="bot-list ss-list" aria-label={t("nav.terminals")} data-testid="session-list">
+      {narrow && terms.length >= 2 && (
+        <div className="ss-mob-bar" data-testid="session-mobile-bar">
+          <div className="ss-mob-group">
+            {selectMode && selected.length > 0 && (
+              <button
+                type="button"
+                className="ss-mob-btn danger"
+                ref={closeButton}
+                onClick={() => (stillSelected(selected) ? setBulkConfirm(selected) : resetSelection(true))}
+                data-testid="session-bulk-close"
+              >
+                {t("ss.mob.closeSelected", { n: selected.length })}
+              </button>
+            )}
+            <button
+              type="button"
+              className={`ss-mob-btn${selectMode ? " on" : ""}`}
+              onClick={() => {
+                setSelectMode((v) => !v);
+                resetSelection();
+              }}
+              data-testid="session-select-toggle"
+            >
+              {selectMode ? t("ss.mob.done") : t("ss.mob.select")}
+            </button>
+          </div>
+        </div>
+      )}
+      {narrow && changed && (
+        <div className="ss-mob-changed" role="status" data-testid="session-bulk-changed">
+          {t("ss.mob.changed")}
+        </div>
+      )}
+      {narrow && bulkConfirm && (
+        <div
+          className="ss-mob-confirm"
+          role="alertdialog"
+          aria-labelledby="ss-mob-question"
+          aria-describedby="ss-mob-targets"
+          data-testid="session-bulk-confirm"
+          onKeyDown={(e) => {
+            if (e.key !== "Escape" || composing(e)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            cancelClose();
+          }}
+        >
+          <span id="ss-mob-question">{t("ss.mob.confirmActive", { n: bulkConfirm.filter((r) => r.active).length })}</span>
+          <ul id="ss-mob-targets" tabIndex={0}>
+            {bulkConfirm.map((r) => (
+              <li key={r.id}>
+                <strong><bdi>{r.title}</bdi></strong> · <bdi>{r.device}</bdi>
+                <div dir="auto">{r.path}</div>
+              </li>
+            ))}
+          </ul>
+          <div className="ss-mob-confirm-acts">
+            <button type="button" className="ss-mob-btn" ref={cancelButton} onClick={cancelClose} data-testid="session-bulk-cancel">
+              {t("ss.cancel")}
+            </button>
+            <button type="button" className="ss-mob-btn danger" onClick={executeBulkClose} data-testid="session-bulk-confirm-yes">
+              {t("ss.mob.confirmClose")}
+            </button>
+          </div>
+        </div>
+      )}
       {needle && groups.length === 0 && remoteGroups.length === 0 && cloudDevices.length === 0 && (
         <div className="bot-empty" data-testid="session-none-match">
           {t("side.noSession", { q: query })}

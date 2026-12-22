@@ -15,6 +15,7 @@ import { holdImeEnter } from "../../lib/ime";
 import { getStore } from "../../state/store";
 import { RegistryBrowser } from "../../sessions/RegistryBrowser";
 import { formOf, onRegistryHand, takeRegistry } from "../../sessions/acpRegistry";
+import { AgentsCatalog } from "../AgentsCatalog";
 
 const TIER: Record<Tier, Key> = { main: "ag.tierMain", acp: "ag.tierAcp", builtin: "ag.tierBuiltin" };
 
@@ -135,6 +136,12 @@ export function AgentsPage() {
           </div>
         ))}
         {ss.agents === null && <div className="st-row ag-empty">{t("ss.lookingAgents")}</div>}
+      </div>
+
+      <div className="st-gh">{t("ag.catalog")}</div>
+      <p className="st-note">{t("ag.catalogHint")}</p>
+      <div className="st-grp">
+        <AgentsCatalog hostAgents={ss.agents} />
       </div>
 
       <div className="st-gh">{t("ag.yours")}</div>

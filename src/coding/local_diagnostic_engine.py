@@ -127,7 +127,7 @@ class GitRevisionReader:
 
 def build_local_diagnostic_engine(
     *,
-    executable_lookup: Callable[[str], str | None] = shutil.which,
+    executable_lookup: Callable[[str], str | None] | None = None,
     allow_unconfined: bool = False,
 ) -> DiagnosticExecutionEngine:
     """Discover allowlisted local providers and build the bounded engine.
@@ -135,12 +135,16 @@ def build_local_diagnostic_engine(
     `allow_unconfined` is the dispatch's `--allow-unconfined`: without it, git
     in a unit worktree that no fence can be proven for is not run (#1999).
     """
+    # `shutil.which` is looked up per call, not bound as the default when this
+    # module is first imported: whatever `shutil.which` was at that moment (a
+    # test's mock, in CI run 50966845444) otherwise stayed the lookup for good.
+    lookup = shutil.which if executable_lookup is None else executable_lookup
     # One fence per unit worktree, shared by the three adapters.
     git = WorkspaceGitFences(allow_unconfined=allow_unconfined)
     executables = {
         provider_id: executable
         for provider_id in SUPPORTED_LOCAL_PROVIDERS
-        if (executable := executable_lookup(provider_id)) is not None
+        if (executable := lookup(provider_id)) is not None
     }
     capabilities = tuple(
         _with_enabled(capability, capability.provider_id in executables)

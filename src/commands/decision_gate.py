@@ -26,16 +26,21 @@ def apply_connector_decision_answer(paths, *, trusted_now: str = "", **raw_paylo
             "receipt": {},
         }
     session = read_wrapper_session(paths, str(payload["wrapper_session_ref"]))
-    if not session or str(session.get("status", "")) == "cancelled":
+    if not session:
         return {"schema_version": "connector_decision_gate_result/v1", "status": "cancelled", "reason_code": "cancelled", "receipt": {}}
     retry = any(receipt.get("event_id") == payload["event_id"] for receipt in read_connector_decision_receipts(paths))
+    # A session another event already declined through this gate is cancelled too: the state of the
+    # session's own gate, not the session status, says whether this event lost the race or arrived late.
     if not retry and (
         record_revision_of(session) != int(payload["wrapper_expected_revision"])
         or str(session.get("status", "")) != "plan_presented"
     ):
         gate = latest_gate_in(read_decision_gates(paths), str(payload["gate_id"]))
-        if str(gate.get("state", "")) == "answered":
+        owns_gate = str(gate.get("subject_ref", "")) == str(payload["wrapper_session_ref"])
+        if owns_gate and str(gate.get("state", "")) == "answered":
             return {"schema_version": "connector_decision_gate_result/v1", "status": "superseded", "reason_code": "superseded", "receipt": {}}
+        if str(session.get("status", "")) == "cancelled":
+            return {"schema_version": "connector_decision_gate_result/v1", "status": "cancelled", "reason_code": "cancelled", "receipt": {}}
         return {"schema_version": "connector_decision_gate_result/v1", "status": "stale_revision", "reason_code": "stale_wrapper_session", "receipt": {}}
     existing = answer_connector_decision_gate(paths, **payload, trusted_now=trusted_now)
     if existing["status"] not in {"applied", "already_applied"}:

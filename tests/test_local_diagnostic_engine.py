@@ -94,6 +94,35 @@ class LocalDiagnosticEngineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not allowlisted"):
             LocalDiagnosticProviderRunner({"shell": "/bin/sh"})
 
+    def test_default_lookup_is_the_path_search_of_the_call_not_of_the_first_import(self) -> None:
+        # CI run 50966845444: a test that patched `shutil.which` happened to be the
+        # first to import this module (through the command tree), the patched mock
+        # became the default lookup, and a later dispatch failed for a pyright that
+        # was never on PATH. Import a fresh copy under such a patch, then build.
+        import importlib
+        import omh.coding as coding_package
+
+        name = "omh.coding.local_diagnostic_engine"
+        original = sys.modules[name]
+        try:
+            del sys.modules[name]
+            with patch("shutil.which", return_value=str(Path(__file__).with_name("no-such-pyright"))):
+                fresh = importlib.import_module(name)
+        finally:
+            sys.modules[name] = original
+            setattr(coding_package, "local_diagnostic_engine", original)
+        searched: list[str] = []
+
+        def nothing_on_path(command: str, *args: object, **kwargs: object) -> None:
+            searched.append(command)
+            return None
+
+        with patch("shutil.which", side_effect=nothing_on_path):
+            engine = fresh.build_local_diagnostic_engine()
+
+        self.assertEqual(searched, list(fresh.SUPPORTED_LOCAL_PROVIDERS))
+        self.assertEqual(engine.runner.executables, {})
+
     def test_running_provider_honors_cancellation_and_cleans_its_worktree(self) -> None:
         class CancelAfterSpawn:
             def __init__(self) -> None:

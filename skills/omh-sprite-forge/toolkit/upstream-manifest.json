@@ -14,30 +14,30 @@
       "classification": "original_omh",
       "copyright": "Copyright (c) 2026 oh-my-hermes contributors",
       "license": "MIT",
-      "local_sha256": "3a4f407c8230da59939c58d819d7b61ff668b0ea47a600b791dbbf08ebe3ead9",
+      "local_sha256": "a411485e7a0840107bc3de1d5b80ac3578ebc889dbe67e550148ffeba33ede2d",
       "modification_notice": "Original OMH helper, synthetic example or guidance; no upstream source copied.",
       "source_path": "src/skills/sprite_forge_toolkit/README.md",
-      "source_sha256": "3a4f407c8230da59939c58d819d7b61ff668b0ea47a600b791dbbf08ebe3ead9",
+      "source_sha256": "a411485e7a0840107bc3de1d5b80ac3578ebc889dbe67e550148ffeba33ede2d",
       "upstream": []
     },
     "examples/layout.json": {
       "classification": "original_omh",
       "copyright": "Copyright (c) 2026 oh-my-hermes contributors",
       "license": "MIT",
-      "local_sha256": "c40e43fbd0ff2d3d36d85265ba8a6b44a3b494d141ba534a2f2e1d9542f0492b",
+      "local_sha256": "a98899876c423892690611517e81c144ae049f18216c5532f3007b3bcfe3a663",
       "modification_notice": "Original OMH helper, synthetic example or guidance; no upstream source copied.",
       "source_path": "src/skills/sprite_forge_toolkit/examples/layout.json",
-      "source_sha256": "c40e43fbd0ff2d3d36d85265ba8a6b44a3b494d141ba534a2f2e1d9542f0492b",
+      "source_sha256": "a98899876c423892690611517e81c144ae049f18216c5532f3007b3bcfe3a663",
       "upstream": []
     },
     "scripts/forge.py": {
       "classification": "original_omh",
       "copyright": "Copyright (c) 2026 oh-my-hermes contributors",
       "license": "MIT",
-      "local_sha256": "0182b5ee6f022f416429fd8c7ef88341432abd75c86272c1136dc468a5190b63",
+      "local_sha256": "24e2d5e215fe556333802306bd6f659239051fbf4387dbf028f25af476ac7295",
       "modification_notice": "Original OMH helper, synthetic example or guidance; no upstream source copied.",
       "source_path": "src/skills/sprite_forge_toolkit/scripts/forge.py",
-      "source_sha256": "0182b5ee6f022f416429fd8c7ef88341432abd75c86272c1136dc468a5190b63",
+      "source_sha256": "24e2d5e215fe556333802306bd6f659239051fbf4387dbf028f25af476ac7295",
       "upstream": []
     }
   },

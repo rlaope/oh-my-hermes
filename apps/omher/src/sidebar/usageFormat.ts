@@ -37,6 +37,19 @@ export function ringLevel(percent: number): "gray" | "amber" | "red" {
   return percent > 90 ? "red" : percent >= 70 ? "amber" : "gray";
 }
 
+/** Semantic gauge level for horizontal usage bars: ok (< 70%), warn (70-89%), high (>= 90%). */
+export function barLevel(percent: number): "ok" | "warn" | "high" {
+  return percent >= 90 ? "high" : percent >= 70 ? "warn" : "ok";
+}
+
+/** Relative timestamp for the last usage check (`checked_at`). */
+export function checkedAtText(checkedAt: number | null | undefined, now: number): string {
+  if (typeof checkedAt !== "number" || !Number.isFinite(checkedAt) || checkedAt <= 0) return "";
+  const age = Math.max(0, Math.floor(now - checkedAt));
+  if (age < 60) return t("use.updatedNow");
+  return t("use.updatedAgo", { t: duration(age) });
+}
+
 /** "1h 47m", "4d 23h", "12m", "<1m". */
 export function duration(seconds: number): string {
   const s = Math.max(0, Math.round(seconds));
@@ -72,6 +85,9 @@ export function limitName(label: string): string {
     return `${group} · ${limitName(sub!)}`;
   }
   if (label === "Weekly") return t("acc.limitWeekly");
+  if (label === "5h") return t("acc.limit5h");
+  if (label === "Other 5h") return t("use.other5h");
+  if (label === "Other Weekly") return t("use.otherWeekly");
   // a model's own weekly window, as the bridge labels it ("Weekly (Opus)")
   const model = /^Weekly \((.+)\)$/.exec(label);
   if (model) return t("acc.limitWeeklyOf", { model: model[1] });
@@ -87,6 +103,29 @@ export function windowRow(p: UsageProvider, w: UsageWindow, now: number): [strin
   if ((w.model ? w.limited === true : p.state === "limited") && pct === "" && typeof w.resets_at === "number") return [name, pct, t("acc.limitedUntil", { when: clock(w.resets_at, now) })];
   if (typeof w.resets_at === "number") return [name, pct, t("use.resetsIn", { t: duration(w.resets_at - now) })];
   return [name, pct, ""];
+}
+
+/** Why a read shows its last good windows, or "" when nothing went wrong. */
+export function problemText(problem?: string): string {
+  if (!problem) return "";
+  switch (problem) {
+    case "token_expired":
+      return t("use.problem.tokenExpired");
+    case "auth_failed":
+      return t("use.problem.authFailed");
+    case "rate_limited":
+      return t("use.problem.rateLimited");
+    case "missing_token":
+      return t("use.problem.missingToken");
+    case "bad_token":
+      return t("use.problem.badToken");
+    case "bad_answer":
+      return t("use.problem.badAnswer");
+    case "fetch_failed":
+      return t("use.problem.fetchFailed");
+    default:
+      return t("use.problem.generic");
+  }
 }
 
 /** The card's one-line state when there is no window to show (or for the header). */
