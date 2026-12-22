@@ -582,8 +582,7 @@ Routing, planning, and delegation have these local surfaces:
    rails, risk domains, and prepared/observed boundaries, so a request like
    "reproduce this Hermes setup on another MacBook" is not collapsed into a
    narrow migration workflow.
-5. Wrapper-native chat orchestration. Plugin `omh_interact` and
-   `omh chat interact` let Discord, Slack, or hosted Hermes wrappers receive
+5. Wrapper-native chat orchestration. `omh chat interact` lets Discord, Slack, or hosted Hermes wrappers receive
    one platform-neutral `chat_interaction/v1` envelope with renderable chat
    copy, state, action buttons, and a thread key.
 6. Wrapper session persistence. `omh chat session` lets wrappers persist
@@ -609,8 +608,8 @@ Routing, planning, and delegation have these local surfaces:
    operators create deterministic `hermes_plan/v1` planning scaffolds under
    `.hermes/plans/` without claiming that execution or review already happened.
 
-`omh_interact` is the plugin-native Hermes-facing entry point for this
-contract, and `omh chat interact` is the CLI/backend equivalent. They compose
+`omh chat interact` is the entry point for this contract (the plugin-native
+`omh_interact` was retired in F7). It composes
 the lower-level surfaces into one response envelope so each Hermes Agent
 surface can share the same orchestration policy. The `chat_response/v1`
 subobject is safe to render directly: it names the state, provides concise

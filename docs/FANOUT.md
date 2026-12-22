@@ -153,7 +153,7 @@ Rules:
 ## Document ranges as units
 
 A long document read is a fanout whose units are ranges, not files.
-`omh_document_plan` (the OMH plugin tool) writes a `document_chunk_plan/v1`
+The document chunk planner (formerly the `omh_document_plan` plugin tool, retired in F7) writes a `document_chunk_plan/v1`
 file with numbered ranges, each carrying a page or character span, an
 estimated size, and the `read_file` window that reaches it. `fanout prepare`
 can take that file instead of a hand-written unit list:

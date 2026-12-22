@@ -420,18 +420,10 @@ def _standalone_sections() -> dict[str, object]:
                 {
                     "name": name,
                     "supported_by_plugin_bundle": True,
-                    "supported_by_wrapper_contract": name
-                    in {
-                        "omh_status",
-                        "omh_hud",
-                        "omh_capabilities",
-                        "omh_context",
-                        "omh_probe",
-                        "omh_recommend",
-                        "omh_interact",
-                    },
-                    "supported_by_cli_backend": name
-                    in {"omh_capabilities", "omh_context", "omh_probe", "omh_recommend", "omh_interact"},
+                    # The same sets as `omh.capabilities.hooks.hook_manifest`; F7 retired the
+                    # other tools these sets used to name.
+                    "supported_by_wrapper_contract": name in {"omh_status"},
+                    "supported_by_cli_backend": name in {"omh_loop"},
                     "cli_backend_surface": _cli_backend_surface(name),
                     "observed_in_this_environment": False,
                 }
@@ -594,16 +586,10 @@ def _standalone_hook_payload_fields(name: str) -> list[str]:
 
 
 def _cli_backend_surface(name: str) -> str:
-    if name == "omh_interact":
-        return "omh chat interact"
-    if name == "omh_capabilities":
-        return "omh capabilities"
-    if name == "omh_context":
-        return "omh context brief"
-    if name == "omh_probe":
-        return "omh probe"
-    if name == "omh_recommend":
-        return "omh recommend"
+    if name == "omh_loop":
+        return "omh loop"
+    if name == "omh_todo":
+        return "omh runtime todo"
     return ""
 
 
