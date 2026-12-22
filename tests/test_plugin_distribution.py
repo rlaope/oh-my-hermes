@@ -1559,8 +1559,13 @@ print(json.dumps(observed, ensure_ascii=False))
             )
             self.assertIsNotNone(empty_first_turn_context)
             self.assertIn("[OMH Awareness]", empty_first_turn_context["context"])
-            self.assertIn("[OMH Route Hint]", empty_first_turn_context["context"])
-            self.assertIn("selected=img-summary", empty_first_turn_context["context"])
+            # F7 stopped injecting the [OMH Route Hint] block. The hook still decides the route, and the
+            # model is still pointed at the image-card skill through the candidate line.
+            self.assertNotIn("[OMH Route Hint]", empty_first_turn_context["context"])
+            self.assertEqual(
+                empty_first_turn_context["omh_context_brief"]["route_hint"]["primary_workflow"], "img-summary"
+            )
+            self.assertIn('skill_view(name="omh-image-cards")', empty_first_turn_context["context"])
             self.assertNotIn("Pattern cards:", empty_first_turn_context["context"])
             self.assertNotIn("make an image summary card for this PR", empty_first_turn_context["context"])
 
@@ -1575,8 +1580,12 @@ print(json.dumps(observed, ensure_ascii=False))
                 mid_session_visual_context["omh_context_brief"]["route_hint"]["primary_workflow"],
                 "img-summary",
             )
-            self.assertIn("selected=img-summary", mid_session_visual_context["context"])
-            self.assertIn("not_evidence_yet=file export", mid_session_visual_context["context"])
+            self.assertEqual(
+                mid_session_visual_context["omh_context_brief"]["route_hint"]["primary_next_action"],
+                "prepare_visual_prompt_card",
+            )
+            self.assertNotIn("[OMH Route Hint]", mid_session_visual_context["context"])
+            self.assertIn('skill_view(name="omh-image-cards")', mid_session_visual_context["context"])
             self.assertNotIn("Pattern cards:", mid_session_visual_context["context"])
             self.assertNotIn("회의록을 세로 요약 이미지 카드로 만들어줘", mid_session_visual_context["context"])
             self.assertNotIn(
@@ -1593,9 +1602,10 @@ print(json.dumps(observed, ensure_ascii=False))
             loop_route_hint = loop_route_context["omh_context_brief"]["route_hint"]
             self.assertEqual(loop_route_hint["primary_workflow"], "ulw-loop")
             self.assertEqual(loop_route_hint["primary_next_action"], "reframe_north_star")
-            self.assertIn("selected=ulw-loop", loop_route_context["context"])
-            self.assertIn("next_action=reframe_north_star", loop_route_context["context"])
-            self.assertNotIn("next_action=assess_loopability", loop_route_context["context"])
+            self.assertNotEqual(loop_route_hint["primary_next_action"], "assess_loopability")
+            # No route text reaches the model for this message on F7 (issues.jsonl: the lexical candidate
+            # line finds no skill for it); the decision above is what the hook still makes.
+            self.assertNotIn("[OMH Route Hint]", loop_route_context["context"])
             self.assertNotIn("Make this a 100k-star OSS", loop_route_context["context"])
 
             mid_session_generic_context = ctx.hooks["pre_llm_call"](
