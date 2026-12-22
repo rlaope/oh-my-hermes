@@ -4,11 +4,7 @@ All notable changes will be documented here.
 
 ## Unreleased
 
-- **omher: a plan's part no longer reads "Running" after its helper ended.** When
-  a helper finished or failed and the bot had not settled that part, the Plans tab
-  kept its clock going for days. The part now says "Stopped early" or "Finished,
-  not checked", and an hour later the plan stops counting as live. A helper Hermes
-  is continuing still reads as running.
+- **Hide turned-off capability families from Hermes' prompt catalog and surface reconcile savings.** `omh capability-policy disable <family> --hide-in-hermes` adds that family's non-core skill names to Hermes' `skills.disabled` in `config.yaml` (non-destructive and update-safe, reversed with `omh capability-policy enable <family> --unhide-in-hermes`), and `omh capability-policy status` plus `omh doctor` show an estimated `<available_skills>` index-savings hint pointing to `omh skill-profile reconcile --to core [--pack ...]` when installed skills exceed the recorded profile or active capability families (#4078, asked by @Sefurio).
 - **Agents, DAG and Persistent show their progress the same way in the TUI.** A
   meter says how much of the work is done, new rows arrive one after another, and
   a blank row sets them off from the info line. Persistent counts down to its
@@ -32,6 +28,11 @@ All notable changes will be documented here.
   reported by @Sefurio).** The SSH connection behind the confirm card stayed up
   until you started another Check or closed the card. It now ends by itself, and
   Connect after that opens a new one.
+- **omher: a plan's part no longer reads "Running" after its helper ended.** When
+  a helper finished or failed and the bot had not settled that part, the Plans tab
+  kept its clock going for days. The part now says "Stopped early" or "Finished,
+  not checked", and an hour later the plan stops counting as live. A helper Hermes
+  is continuing still reads as running.
 - **Program Resume keeps the programs of your other terminals.** When omher
   could not read its resume file, the next program that asked to be restarted
   replaced the whole file. omher now leaves the file alone until it can read it

@@ -8139,6 +8139,11 @@ def _add_top_level_commands(sub) -> None:
     )
     capability_policy_disable.add_argument("family", help="Capability family id, label, or short alias (for example memory).")
     capability_policy_disable.add_argument(
+        "--hide-in-hermes",
+        action="store_true",
+        help="Also add this family's non-core skill names to Hermes config.yaml skills.disabled (non-destructive, update-safe).",
+    )
+    capability_policy_disable.add_argument(
         "--dry-run",
         action="store_true",
         help="Preview the affected workflows without writing the policy.",
@@ -8150,6 +8155,11 @@ def _add_top_level_commands(sub) -> None:
         help="Offer one capability family again.",
     )
     capability_policy_enable.add_argument("family", help="Capability family id, label, or short alias (for example memory).")
+    capability_policy_enable.add_argument(
+        "--unhide-in-hermes",
+        action="store_true",
+        help="Also remove this family's skill names from Hermes config.yaml skills.disabled.",
+    )
     capability_policy_enable.add_argument(
         "--dry-run",
         action="store_true",
