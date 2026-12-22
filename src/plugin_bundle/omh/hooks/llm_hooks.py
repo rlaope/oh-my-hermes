@@ -23,6 +23,7 @@ from ..awareness import (
     route_hint_for_installed_skills,
     route_hint_without_disabled_skills,
     route_hint_without_engine_workflows,
+    SEARCH_HELPER_LOAD_SENTENCE,
     search_helper_hint,
 )
 from ..console_choices import CONSOLE_CHOICES_LINE, console_choices_line
@@ -1181,6 +1182,9 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
         # provenance and failures), so it is kept, on the same turns as main: live review-09 lost it.
         if route_hint_context:
             helper_hint = search_helper_hint(rendered_route_hint, request_message)
+            if helper_hint and not session_can_load_skills(hermes_session_tool_names(kwargs.get("tool_names"))):
+                # No `skill_view` in this session: it cannot load the research skill the line names.
+                helper_hint = helper_hint.replace(SEARCH_HELPER_LOAD_SENTENCE + "Retrieve", "retrieve")
             if helper_hint:
                 context_parts.append(helper_hint)
         brief = payload.get("omh_context_brief")

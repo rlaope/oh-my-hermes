@@ -63,6 +63,16 @@ class SearchHelperLineTests(unittest.TestCase):
             with self.subTest(message=message), TemporaryDirectory() as tmp:
                 self.assertNotIn(HEAD, _context(message, str(Path(tmp) / "o"), f"s-{uuid.uuid4().hex}"))
 
+    def test_a_session_without_skill_view_is_not_told_to_load_a_skill(self) -> None:
+        with TemporaryDirectory() as tmp:
+            result = llm_hooks.pre_llm_call(omh_home=str(Path(tmp) / "o"), user_message=RESEARCH[0], is_first_turn=True,
+                                            platform="cli", session_id=f"s-{uuid.uuid4().hex}",
+                                            tool_names=["terminal", "read_file", "write_file", "web_search"]) or {}
+        context = str(result.get("context", ""))
+        line = next(part for part in context.split("\n") if part.startswith(HEAD))
+        self.assertNotIn("load its research skill", line)
+        self.assertIn("source/read provenance", line)
+
     def test_a_repeated_route_in_one_session_gets_no_second_line(self) -> None:
         with TemporaryDirectory() as tmp:
             home, session = str(Path(tmp) / "o"), f"s-{uuid.uuid4().hex}"
