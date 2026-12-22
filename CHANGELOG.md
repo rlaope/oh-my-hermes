@@ -4,6 +4,10 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Opening the omh-mobile terminal again keeps the newer session (#4056, reported by @Sefurio).**
+  When two opens overlapped, the older one could close the channel the newer one had just
+  opened. An open now closes only a channel opened before it.
+
 ## 6.0.1 - 2026-12-21
 
 - **Follow parallel work from chat.** In Slack, Discord and Telegram, progress
