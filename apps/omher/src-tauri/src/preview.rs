@@ -1496,7 +1496,11 @@ mod tests {
         c.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
         c.write_all(format!("GET /?{TOKEN_QUERY_KEY}={token} HTTP/1.1\r\nHost: 127.0.0.1:{proxy_port}\r\n\r\n").as_bytes()).unwrap();
         let mut got = Vec::new();
-        c.read_to_end(&mut got).unwrap();
+        // Windows may end a finished answer with a reset instead of a close, after its last byte; every caller checks
+        // the bytes themselves, so a page that lost any still fails.
+        if let Err(e) = c.read_to_end(&mut got) {
+            assert_eq!(e.kind(), io::ErrorKind::ConnectionReset, "{e}");
+        }
         proxies.stop_all();
         server.join().unwrap();
         let at = got.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
