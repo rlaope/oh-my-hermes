@@ -14626,6 +14626,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         """The live rows of a subagent's session on screen, and its own working row while it (or a turn continued
         on its watch session) runs: the spinner, `Working…`, its time and output tokens, as main's row reads."""
         now = self.clock()
+        if self.decoder.unfocused_at is not None:
+            view.transcript.end_arrivals()
         lines = view.transcript.live_lines(cols, self.theme, max_rows=self.size[1], now=now if self.motion else None)
         if not lines and view.transcript.taken_any:
             lines = [()]

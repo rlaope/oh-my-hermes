@@ -253,6 +253,10 @@ class DefaultFoldTests(unittest.TestCase):
                               ("Fix /Users/me/web/app/[id]/page.tsx", "Fix /Users/me/web/app/[id]/page.tsx"),
                               ("Fix ~/web/(auth)/login.tsx", "Fix ~/web/(auth)/login.tsx"),
                               ("Clear /tmp/foo-*.log", "Clear /tmp/foo-*.log"),
+                              ("Edit /opt/app/$ENV/conf.yml", "Edit /opt/app/$ENV/conf.yml"),
+                              ("Read /opt/app/:id/x.ts", "Read /opt/app/:id/x.ts"),
+                              ("Read /opt/app/<id>/x.ts", "Read /opt/app/<id>/x.ts"),
+                              ("List /opt/app/, then stop", "List app, then stop"),
                               ("POST /home/users", "POST /home/users"),
                               ("Read /home/me/app/main.py.", "Read main.py."),
                               ("See https://example.com/a/b", "See https://example.com/a/b")):

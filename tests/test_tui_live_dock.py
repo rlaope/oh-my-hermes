@@ -225,8 +225,10 @@ class LaunchTests(unittest.TestCase):
             app.motion = True
             app.decoder.unfocused_at = None if focused else 0.5
             app._on_event(Event("tool.start", SID, CALL))
-            text = "\n".join(lines_text(app._tail(120)))
-            self.assertEqual(all(goal in text for goal in GOALS), not focused)
+            view = SimpleNamespace(transcript=app.transcript, subagent_id="none")  # an agent's own view, the same
+            for draw in (lambda: app._view_tail(view, 120), lambda: app._tail(120)):
+                text = "\n".join(lines_text(draw()))
+                self.assertEqual(all(goal in text for goal in GOALS), not focused)
             self.assertEqual(app.transcript.arriving(now[0]), focused)
             if not focused:  # nor does it type itself in as the focus comes back
                 app.decoder.unfocused_at = None
