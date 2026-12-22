@@ -41,25 +41,8 @@
   "src/tui/launch_card.py::family_members": 1,
   "src/tui/stock_session_projection.py::is_model_only": 1,
   "src/workflows/agent_board.py::_parse_result": 1,
-  "src/workflows/browser_skill_promotion.py::_read_json": 1,
-  "src/workflows/browser_skill_promotion_approval.py::_decode_native_preflight": 1,
-  "src/workflows/browser_skill_promotion_approval.py::_read_json": 1,
-  "src/workflows/domain_intelligence_bounded_json.py::decode_bounded_json_object": 1,
   "src/workflows/loop_observation_input.py::read_loop_observation_json": 1,
   "src/workflows/mcp_tool_name_compatibility.py::_read_snapshot": 1,
-  "src/workflows/permission_rehearsal.py::_rules_defect_count": 1,
-  "src/workflows/permission_rehearsal.py::read_planned_calls": 1,
-  "src/workflows/plugin_catalog_snapshots.py::load_plugin_catalog_snapshot": 1,
-  "src/workflows/plugin_risk_audit.py::_declares_dependencies": 1,
-  "src/workflows/plugin_risk_audit.py::_source_manifest_status": 1,
-  "src/workflows/research_eval_litqa2.py::_read_json": 1,
-  "src/workflows/research_eval_litqa2.py::parse_rows": 1,
-  "src/workflows/research_receipt_check.py::read_citation_ledger": 1,
-  "src/workflows/research_receipt_check.py::read_session_receipts": 1,
-  "src/workflows/skill_promotion_source.py::_read_json": 1,
-  "src/workflows/skill_promotion_source.py::parse_promotion_entry_metadata": 1,
-  "src/workflows/systematic_review.py::_read_json": 1,
-  "src/workflows/systematic_review.py::_read_records": 1,
-  "src/workflows/team.py::read_team": 1
+  "src/workflows/permission_rehearsal.py::read_planned_calls": 1
  }
 }

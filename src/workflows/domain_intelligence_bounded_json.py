@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-from json import JSONDecodeError
 import os
 
 
@@ -27,7 +26,7 @@ def decode_bounded_json_object(
         value = json.loads(raw.decode("utf-8"))
     except RecursionError as exc:
         raise ValueError("artifact_json_depth_exceeded") from exc
-    except (UnicodeDecodeError, JSONDecodeError) as exc:
+    except (UnicodeDecodeError, ValueError) as exc:
         raise ValueError("malformed_json") from exc
     if not isinstance(value, dict):
         raise ValueError("malformed_json")
