@@ -1522,5 +1522,216 @@ class EachSafetyPartIsNeeded(unittest.TestCase):
                 self.assertEqual(self.record(path)["state"], final)
 
 
+def _board(tasks, fail=None):
+    """A stub Hermes board holding `tasks` (id -> namespace); `fail` makes every connection raise it."""
+    import contextlib
+    from _module_patch import patch_module_stubs
+
+    def connect():
+        if fail is not None:
+            raise fail
+        return contextlib.nullcontext(None)
+
+    def archive(conn, task_id, **kw):
+        task = tasks.get(task_id)
+        if task is None or task.status in po._ENDED:
+            return False
+        task.status = "archived"
+        return True
+    kanban_db = types.SimpleNamespace(get_task=lambda conn, task_id: tasks.get(task_id), archive_task=archive,
+                                      list_tasks=lambda conn, **kw: list(tasks.values()))
+    connect_module = types.SimpleNamespace(connect_closing=connect)
+    host = types.ModuleType("hermes_cli")
+    host.kanban_db, host.kanban_db_connect = kanban_db, connect_module
+    return patch_module_stubs({"hermes_cli": host, "hermes_cli.kanban_db": kanban_db,
+                               "hermes_cli.kanban_db_connect": connect_module})
+
+
+_MISSING = object()
+
+
+class StopHasOneBoundaryPerStep(unittest.TestCase):
+    """Second review of 39b407667: stop never raises and never claims a step that failed, whatever is wrong with the
+    record, the board or the scheduler. Each step (marker, record, schedule, attempt) has one boundary."""
+
+    setUp = AstraReviewProbes.setUp  # borrowed, not inherited: the parents' tests must not run twice
+    record = AstraReviewProbes.record
+    board = EachSafetyPartIsNeeded.board
+
+    def running(self, text="keep the counter at least 10"):
+        """An approved outcome whose attempt 1 (card t_1) is running; returns the id, the path and the board."""
+        cid, path = StopNeverFails.approved(self, text)
+        self.counter.write_text("4")
+        with _kanban_host():
+            self.assertEqual(po.cron_tick(str(path))["card"], "t_1")
+        return cid, path, self.tasks(path)
+
+    def tasks(self, path):
+        record = self.record(path)
+        card = record["card"]
+        return {"t_1": types.SimpleNamespace(
+            id="t_1", status="running", created_by="omh-outcome", body=f"x (OMH outcome attempt {card['nonce']})",
+            created_at=int(time.time()), idempotency_key=po._attempt_key(record, card))}
+
+    def stop(self, cid, tasks, cron=None, fail=None, unwritable=()):
+        cron = cron or mock.Mock(return_value={"success": True})
+        real = po.write_text_atomic
+
+        def write(target, text):
+            if Path(target) in unwritable:
+                raise OSError(28, "No space left on device")
+            return real(target, text)
+        with mock.patch.object(po, "_cron", cron), mock.patch.object(po, "write_text_atomic", write), \
+                _board(tasks, fail):
+            return po.stop_outcome(self.home, cid)
+
+    # review 1: Infinity or NaN where the reservation's time goes, with a matching card on the board
+    def test_infinity_or_nan_in_the_reservation_time_never_makes_stop_raise(self):
+        for opened in (float("inf"), float("nan")):
+            with self.subTest(opened=opened):
+                self.setUp()
+                cid, path, tasks = self.running()
+                record = self.record(path)
+                record["card"].update(task=None, opened=opened)
+                path.write_text(json.dumps(record))
+                reply = self.stop(cid, tasks)
+                self.assertIn(f"Outcome {cid} stopped", reply)
+                self.assertNotIn("had not started", reply)
+                self.assertIn("unknown", reply)
+
+    # review 2: the cron tool raises a sqlite error or returns something that is not a dict
+    def test_a_cron_tool_that_raises_or_returns_a_non_dict_never_breaks_stop_or_approval(self):
+        import sqlite3
+        for bad in (sqlite3.OperationalError("cron db locked"), [], None):
+            with self.subTest(bad=repr(bad)):
+                self.setUp()
+                cid, path, tasks = self.running()
+                cron = mock.Mock(side_effect=bad) if isinstance(bad, Exception) else mock.Mock(return_value=bad)
+                reply = self.stop(cid, tasks, cron)
+                self.assertIn("could not remove its schedule", reply)
+                self.assertEqual(tasks["t_1"].status, "archived")
+                self.assertIn("was stopped", reply)
+                card = po.card_for(self.home, "keep the counter at least 10 again", self.spec)
+
+                def during_approval(bad=bad, card=card, **kw):
+                    if kw["action"] == "create":
+                        po.stop(po._dir(self.home) / (card["id"] + ".json"))
+                        return {"success": True, "job_id": "job2"}
+                    if isinstance(bad, Exception):
+                        raise bad
+                    return bad
+                with mock.patch.object(po, "_cron", during_approval):
+                    reply = po.decide(self.home, card["id"], "approve", deliver="local")
+                self.assertIn("could not remove its schedule", reply)
+
+    # review 3: the record is damaged and the stop lands while a check creates attempt 1
+    def test_a_card_created_just_before_a_stop_is_archived_even_when_the_record_is_damaged(self):
+        for damaged in ('{"id": "trunc', "[1, 2]"):
+            with self.subTest(damaged=damaged):
+                self.setUp()
+                cid, path = StopNeverFails.approved(self)
+                archived = self.board([], status="running")
+                real_open = po._open_card
+
+                def open_card(*args, path=path, damaged=damaged):
+                    made = real_open(*args)
+                    path.write_text(damaged)
+                    po._marker(path).write_text("stopped\n")
+                    return made
+                self.counter.write_text("4")
+                with mock.patch.object(po, "_open_card", open_card):
+                    out = po.cron_tick(str(path))
+                archived.assert_called_once()
+                self.assertNotIn("card", out)
+
+    # review 5a: a damaged nonce or card while t_1 runs is unknown, never "had not started"
+    def test_a_damaged_card_in_the_record_is_said_as_unknown(self):
+        for card in ({"task": None, "n": 1, "nonce": 12345}, "broken"):
+            with self.subTest(card=card):
+                self.setUp()
+                cid, path, tasks = self.running()
+                record = self.record(path)
+                record["card"] = card
+                path.write_text(json.dumps(record))
+                reply = self.stop(cid, tasks)
+                self.assertNotIn("had not started", reply)
+                self.assertIn("unknown", reply)
+
+    # review 5b: neither file can be written and the cron tool refuses: no claim that the stop holds
+    def test_nothing_written_and_the_schedule_refused_never_says_the_stop_holds(self):
+        cid, path, tasks = self.running()
+        refused = mock.Mock(return_value={"success": False, "error": "busy"})
+        reply = self.stop(cid, tasks, refused, unwritable=(path, po._marker(path)))
+        self.assertIn("may start again", reply)
+        self.assertIn("could not remove its schedule (busy)", reply)
+        self.assertNotIn("while the stop holds", reply)
+
+    # stop-fix-3 point 1: the record can be read but not written; the running attempt still ends
+    def test_a_record_that_can_be_read_but_not_written_still_ends_the_attempt(self):
+        cid, path, tasks = self.running()
+        reply = self.stop(cid, tasks, unwritable=(path,))
+        self.assertEqual(tasks["t_1"].status, "archived")
+        self.assertIn("Attempt 1 (card t_1) was stopped.", reply)
+        self.assertIn("could not be written (OSError)", reply)
+        self.assertNotIn("could not be read", reply)
+        self.assertTrue(po._marker(path).exists())
+
+    # generated: every JSON type, NaN, Infinity, a huge number and a missing value in every field, every step failing
+    def test_generated_bad_values_with_each_step_failing_never_raise_or_claim_a_failed_step(self):
+        import sqlite3
+        cid, path, tasks = self.running()
+        good = self.record(path)
+        values = {"object": {}, "array": [1], "string": "x", "int": 7, "float": 2.5, "bool": True, "null": None,
+                  "nan": float("nan"), "inf": float("inf"), "huge": 1e308, "negative": -1, "missing": _MISSING}
+        texts = {"intact": json.dumps(good), "array record": "[1, 2]", "truncated": '{"id": "trunc', "null": "null"}
+        for field in ("id", "state", "attempts", "rev", "card", "card.task", "card.n", "card.nonce", "card.opened"):
+            for name, value in values.items():
+                record = json.loads(json.dumps(good))
+                holder, key = (record["card"], field[5:]) if field.startswith("card.") else (record, field)
+                holder.pop(key) if value is _MISSING else holder.__setitem__(key, value)
+                texts[f"{field}={name}"] = json.dumps(record)
+        cron_failures = (mock.Mock(side_effect=sqlite3.OperationalError("locked")), mock.Mock(return_value=[]),
+                         mock.Mock(return_value={"success": False, "error": "busy"}))
+        bad, runs = [], 0
+        for case, text in texts.items():
+            for failing in (None, "marker", "record", "schedule", "board"):
+                runs += 1
+                path.write_text(text)
+                po._marker(path).unlink(missing_ok=True)
+                tasks = self.tasks_from(good)
+                cron = cron_failures[runs % 3] if failing == "schedule" else None
+                unwritable = {"marker": (po._marker(path),), "record": (path,)}.get(failing, ())
+                fail = sqlite3.OperationalError("board locked") if failing == "board" else None
+                try:
+                    reply = self.stop(cid, tasks, cron, fail, unwritable)
+                except Exception as error:  # the property under test: collected, then asserted empty
+                    bad.append((case, failing, f"raised {type(error).__name__}: {error}"))
+                    continue
+                said = lambda phrase: phrase in reply  # noqa: E731
+                ended = tasks["t_1"].status == "archived"
+                checks = {
+                    "names the outcome": reply.startswith(f"Outcome {cid}"),
+                    "schedule claim matches": said("schedule removed") == (failing != "schedule"),
+                    "attempt claim matches": said("was stopped.") == ended,
+                    "never guesses not started": not said("had not started"),
+                    "a running attempt is not left unsaid": ended or not ('"card": {' in text or '"card": "' in text
+                                                                          or '"card": [' in text)
+                    or any(map(said, ("unknown", "still running", "may be running", "no longer on the board"))),
+                    "a failed marker is said": failing != "marker" or said("stop marker"),
+                    "a failed record write is said": failing != "record" or said("record could not be"),
+                    "no claim the stop holds when nothing was written":
+                        not (failing == "marker" and said("could not be read")) or said("may start again"),
+                }
+                bad += [(case, failing, check, reply) for check, ok in checks.items() if not ok]
+        self.assertEqual(runs, len(texts) * 5)
+        self.assertEqual(bad[:5], [], f"{len(bad)} of {runs} runs broke a rule")
+
+    def tasks_from(self, record):
+        card = record["card"]
+        return {"t_1": types.SimpleNamespace(
+            id="t_1", status="running", created_by="omh-outcome", body=f"x (OMH outcome attempt {card['nonce']})",
+            created_at=int(time.time()), idempotency_key=po._attempt_key(record, card))}
+
+
 if __name__ == "__main__":
     unittest.main()
