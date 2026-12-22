@@ -4,7 +4,7 @@
 cache and why the cache went cold for both interactive (human-paced) sessions
 and cron jobs. It reads the active profile's `<HERMES_HOME>/state.db` read-only
 (`mode=ro`) and any observed interactive break metadata under
-`<OMH_HOME>/runtime/cache_breaks/events.jsonl`; it sends no model request,
+`<OMH_HOME>/runtime/cache_breaks/breaks.jsonl`; it sends no model request,
 writes nothing during reporting, and keeps no cache warm.
 
 ```bash

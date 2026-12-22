@@ -39,7 +39,7 @@ STORE_TARGETS = {
     "pr_delivery/": "runtime/pr_delivery/grant-0123456789abcdef.json",
     "kanban_lifecycle/": "runtime/kanban_lifecycle/0123456789abcdef01234567/receipts/t_1a2b3c4d.json",
     "kanban_dag_evidence/": "runtime/kanban_dag_evidence/" + ("a" * 64) + "/obs/suite.json",
-    "cache_breaks/": "runtime/cache_breaks/events.jsonl",
+    "cache_breaks/": "runtime/cache_breaks/breaks.jsonl",
 }
 
 

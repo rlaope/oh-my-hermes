@@ -273,7 +273,7 @@ class PluginCacheBreakObserverTests(unittest.TestCase):
         self.assertEqual(rows[-1]["cause"], "unknown")
         self.assertFalse(rows[-1]["expected"])
 
-        # Privacy check: raw prompt text and secret never appear in events.jsonl.
+        # Privacy check: raw prompt text and secret never appear in breaks.jsonl.
         raw_log = cache_breaks.events_path(self.omh).read_text(encoding="utf-8")
         self.assertNotIn("You are Kami", raw_log)
         self.assertNotIn("sk-secret", raw_log)

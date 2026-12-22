@@ -14,7 +14,7 @@ Hermes fires:
 
 When a human-paced session's ``cache_read_tokens`` drops sharply against its
 previous warm request, this module appends one bounded, metadata-only JSONL row
-to ``<omh_home>/runtime/cache_breaks/events.jsonl``. Only hashes, counts,
+to ``<omh_home>/runtime/cache_breaks/breaks.jsonl``. Only hashes, counts,
 timestamps, model/provider labels, and cause names are stored — never prompt
 text, message content, or tool arguments (#4098).
 """
@@ -37,7 +37,7 @@ from . import runtime_paths
 
 CACHE_BREAK_SCHEMA_VERSION: Final = "omh_cache_break/v1"
 STORE_DIRNAME: Final = "cache_breaks"
-EVENTS_FILENAME: Final = "events.jsonl"
+EVENTS_FILENAME: Final = "breaks.jsonl"
 
 # Reuse Hermes' `CACHE_BREAK_CAUSES` names (`hermes_cli/observability/shared_metrics_contract.py`),
 # plus `unknown` when none of the locally observable signals changed.
