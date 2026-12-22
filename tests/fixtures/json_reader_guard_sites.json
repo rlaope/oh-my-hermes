@@ -14,8 +14,6 @@
   "src/commands/setup.py::_installed_direct_url": 1,
   "src/commands/setup.py::_validated_command_package_launcher": 1,
   "src/commands/toolcall_rules.py::cmd_ops_toolcall_rules_validate": 1,
-  "src/install/curator_ledger.py::_row_writes": 1,
-  "src/install/desktop_themes.py::_owns": 1,
   "src/install/plugin_loader_observation.py::_loader_command": 1,
   "src/install/plugin_loader_observation.py::_parse_observation": 1,
   "src/maintenance/build_identity.py::_archive_ref": 1,

@@ -200,7 +200,7 @@ def _row_writes(line: str, ledger: str) -> list[LedgerWrite] | None:
         return []
     try:
         row = json.loads(line)
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(row, dict):
         return None
