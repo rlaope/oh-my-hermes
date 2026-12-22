@@ -55,9 +55,9 @@ pub fn level_for(prev: Level, free: u64, (warn, crit): (u64, u64)) -> Level {
     if raw >= prev {
         return raw;
     }
-    if free >= warn + MARGIN {
+    if free >= warn.saturating_add(MARGIN) {
         Level::Ok
-    } else if prev == Level::Critical && free >= crit + MARGIN {
+    } else if prev == Level::Critical && free >= crit.saturating_add(MARGIN) {
         Level::Low
     } else {
         prev
@@ -288,6 +288,17 @@ mod tests {
         assert_eq!(level_for(Critical, 7 * GB, L20), Low);
         assert_eq!(level_for(Critical, 21 * GB, L20), Low);
         assert_eq!(level_for(Critical, 22 * GB, L20), Ok);
+    }
+
+    #[test]
+    fn a_huge_warn_value_recovers_to_low() {
+        // past what bytes can count, the warn threshold is u64::MAX (#4069)
+        for gb in [20, 20_000_000_000] {
+            let mut w = Watch::default();
+            assert_eq!(w.step(Some(4 * GB), limits(gb)), Some(Critical));
+            assert_eq!(w.step(Some(10 * GB), limits(gb)), None);
+            assert_eq!((w.level(), w.alerts()), (Low, 1), "{gb}");
+        }
     }
 
     #[test]
