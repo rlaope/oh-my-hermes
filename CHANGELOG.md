@@ -4,6 +4,32 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: a chat whose agent cannot start says so.** When an ACP agent
+  (OpenCode, Gemini CLI and others) failed its handshake or could not open a
+  conversation, a message could wait forever. The turn now ends with the
+  reason, and further messages ask for a Restart (#4058, reported by
+  @Sefurio).
+- **omher: closing a DeepSeek Harness chat is final.** A message still on its
+  way when the chat closed could prepare a new run. It is now refused; Stop
+  still leaves the chat open for the next message (#4059, reported by
+  @Sefurio).
+- **omher: Cancel finds a device command whose id came with spaces around it**
+  (#4060, reported by @Sefurio).
+- **omher: a device command runs even when an unrelated environment variable
+  is not valid text** (#4061, reported by @Sefurio).
+- **omher: Built-in preview shows large pages whole.** An HTML page over
+  16 MiB was cut there and sent as if complete. It now arrives whole, without
+  Design Mode, and a page the server itself cut short no longer looks
+  complete (#4065, reported by @Sefurio).
+- **omher: one bad time zone offset no longer breaks the Tasks list.** The row
+  stays, without a time (#4066, reported by @Sefurio).
+- **omher: Built-in preview skips policy words it does not know**, also when
+  they are not ASCII (#4067, reported by @Sefurio).
+- **omher: the background count of an OmO chat keeps its last value when an
+  update cannot be right** (#4068, reported by @Sefurio).
+- **omher: the disk warning recovers correctly at an extreme warn value**
+  (#4069, reported by @Sefurio).
+
 ## 6.0.1 - 2026-12-21
 
 - **Follow parallel work from chat.** In Slack, Discord and Telegram, progress
