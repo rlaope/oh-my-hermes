@@ -4,6 +4,13 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Agents, DAG and Persistent show their progress the same way in the TUI.** A
+  meter says how much of the work is done, new rows arrive one after another, and
+  a blank row sets them off from the info line. Persistent counts down to its
+  next round.
+- **The TUI's running counts match your session.** With five agents running the
+  wait row said `4 agents`; it now says `+4 agents` beside the first one. The
+  info line no longer adds the tools of other sessions on the machine.
 - **Security reports have a private form.** `SECURITY.md` and the new issue page
   link GitHub's private vulnerability form, which is now on for this repository
   (#4046, asked by @Sefurio).
