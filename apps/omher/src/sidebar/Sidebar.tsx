@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { getRestarts } from "./restart";
 import "./sidebar.css";
 import { getStore, selectAsks, selectSidebarBots, useStore } from "../state/store";
@@ -37,10 +37,13 @@ import { useAutoSplit } from "./autoSplit";
 import { GhDashBar, TasksBar } from "../tasks/TasksBar";
 import { DiskChip } from "./DiskChip";
 import { CpuChip } from "./CpuChip";
+import { TelemetryChip } from "./TelemetryPopover";
+import { AgentInbox } from "./AgentInbox";
 import { PLATFORMS_POLL_MS } from "../platforms/platforms";
 import { matchesSearch, searchKey } from "../lib/textMatch";
 import { getLayoutSnapshot, useLayoutConfig, writeLayout } from "../layout/layoutConfig";
 import { RoomsSection } from "./RoomsSection";
+import { useNarrow } from "../app/narrow";
 
 const sessionBackground = (target: EventTarget) => target instanceof Element && !target.closest(".ss-row, .tg-h, button, input, textarea, select, a, [contenteditable], [role=menu], [role=menuitem]");
 
@@ -67,8 +70,9 @@ function useRevealBot(bot: string | null, thread: string | null, inChat: boolean
   }, [bot, thread, inChat]);
 }
 
-export function Sidebar() {
+export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = {}) {
   const s = useStore();
+  const narrow = useNarrow();
   const [q, setQ] = useState("");
   const search = useRef<HTMLInputElement>(null);
   const [sessionMenu, setSessionMenu] = useState<{ x: number; y: number; focus: HTMLElement } | null>(null);
@@ -122,6 +126,15 @@ export function Sidebar() {
   const botNav = useEdgeFade<HTMLElement>(botList, hiddenBelowLabel);
   // the dock: the bots scrolled out of view at the top of BOTS (none at the top: no dock)
   const above = useBotsAbove(botList);
+  const scroller = useRef<HTMLDivElement>(null);
+  const oneList = (rows: ReactNode) =>
+    narrow ? (
+      <div ref={scroller} className="side-scroll" data-testid="side-scroll">
+        {rows}
+      </div>
+    ) : (
+      rows
+    );
   // BOTS | TERMINALS: auto (each takes what its rows need and they share the rest) or the share the person dragged
   const botSec = useRef<HTMLElement>(null);
   const termSec = useRef<HTMLElement>(null);
@@ -131,14 +144,14 @@ export function Sidebar() {
   const layout = useLayoutConfig();
   const focusTerminals = layout.config.view === "focus-terminals";
   const sidebarHidden = layout.config.sidebar.hidden;
-  const [saTab, setSaTab] = useState<"spaces" | "bots">("spaces");
-  const mode: "classic" | "spaces" | "bots" =
+  const [saTab, setSaTab] = useState<"spaces" | "bots" | "agents">("spaces");
+  const mode: "classic" | "spaces" | "bots" | "agents" =
     !SESSIONS_ENTRY || focusTerminals
       ? "classic"
       : layout.config.sidebar.mode === "spaces-agents"
         ? saTab
         : "classic";
-  const switchMode = useCallback((next: "classic" | "spaces" | "bots") => {
+  const switchMode = useCallback((next: "classic" | "spaces" | "bots" | "agents") => {
     const cur = getLayoutSnapshot().config;
     if (next === "classic") {
       if (cur.sidebar.mode !== "classic") {
@@ -193,10 +206,27 @@ export function Sidebar() {
       inert={sidebarHidden}
     >
       <div className="side-top">
-        <div className="brand">
-          <OmherMark size={20} />
-          {s.ui.look.palette === "hermes" ? <b data-testid="brand-hermes">Oh-My-Hermes</b> : <b>omher</b>}
-        </div>
+        {narrow ? (
+          <button
+            type="button"
+            className="brand"
+            data-detect-ignore="low-contrast gradient-text"
+            data-testid="nav-home"
+            aria-current={s.ui.view === "home" ? "page" : undefined}
+            onClick={() => {
+              if (s.ui.view === "home") window.dispatchEvent(new Event("omher:home-scroll-top"));
+              else s.showHome();
+            }}
+          >
+            <OmherMark size={20} />
+            {s.ui.look.palette === "hermes" ? <b data-testid="brand-hermes">Oh-My-Hermes</b> : <b>omher</b>}
+          </button>
+        ) : (
+          <div className="brand" data-detect-ignore="low-contrast gradient-text">
+            <OmherMark size={20} />
+            {s.ui.look.palette === "hermes" ? <b data-testid="brand-hermes">Oh-My-Hermes</b> : <b>omher</b>}
+          </div>
+        )}
         <div className="side-add">
           <OmhNotice />
           <IconButton
@@ -275,6 +305,16 @@ export function Sidebar() {
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={mode === "agents"}
+            className={`side-mode-btn${mode === "agents" ? " active" : ""}`}
+            onClick={() => switchMode("agents")}
+            data-testid="sidebar-mode-agents"
+          >
+            {t("space.tabAgents")}
+          </button>
+          <button
+            type="button"
             className={`side-rail-btn${layout.config.sidebar.rail ? " active" : ""}`}
             aria-pressed={layout.config.sidebar.rail}
             aria-label={t("space.railToggle")}
@@ -292,8 +332,10 @@ export function Sidebar() {
       <TasksBar />
       <GhDashBar />
       <NeedsStrip asks={asks} prs={failing} />
+      {oneList(
+        <>
       {(mode === "classic" || mode === "bots") && (
-      <section ref={botSec} className={`side-sec${mode === "bots" ? " side-sec-full" : ""}${needle && bots.length === 0 ? " side-sec-fit" : ""}`} data-testid="side-bots" style={mode === "bots" || needle || focusTerminals ? undefined : split.bots}>
+      <section ref={botSec} className={`side-sec${mode === "bots" ? " side-sec-full" : ""}${needle && bots.length === 0 ? " side-sec-fit" : ""}`} data-testid="side-bots" style={mode === "bots" || needle || narrow || focusTerminals ? undefined : split.bots}>
         {/* the overview (working · quiet) sits on the BOTS header's right: it adds no height, so the sidebar's two
             regions keep the sizes their rows give them (autoSplit) */}
         <div className="side-sh side-sh-bots">
@@ -359,13 +401,13 @@ export function Sidebar() {
       </section>
       )}
       {(mode === "classic" || mode === "bots") && !focusTerminals && <RoomsSection needle={needle} onCollapsedChange={setRoomsCollapsed} />}
-      {mode === "classic" && SESSIONS_ENTRY && <SplitDivider share={split.share} onDrag={split.onDrag} onReset={split.reset} onKey={split.onKey} />}
+      {mode === "classic" && SESSIONS_ENTRY && !narrow && <SplitDivider share={split.share} onDrag={split.onDrag} onReset={split.reset} onKey={split.onKey} />}
       {SESSIONS_ENTRY && (mode === "classic" || mode === "spaces") && (
       <section
         ref={termSec}
         className={`side-sec${mode === "spaces" ? " side-sec-full" : ""}`}
         data-testid="side-sessions"
-        style={mode === "spaces" || needle || focusTerminals ? undefined : split.terms}
+        style={mode === "spaces" || needle || narrow || focusTerminals ? undefined : split.terms}
         tabIndex={-1}
         onPointerDown={(e) => {
           // Keep the previous focus available for Escape, before the right press can blur it.
@@ -385,8 +427,16 @@ export function Sidebar() {
         {sessionMenu && <SessionBackgroundMenu at={sessionMenu} onClose={closeSessionMenu} />}
       </section>
       )}
-      {(mode === "classic" || mode === "bots") && <Dock above={needle ? [] : above} work={work} />}
+      {mode === "agents" && (
+      <section className="side-sec side-sec-full" data-testid="side-agents">
+        <AgentInbox needle={needle} />
+      </section>
+      )}
+        </>,
+      )}
+      {!narrow && (mode === "classic" || mode === "bots") && <Dock above={needle ? [] : above} work={work} />}
       <div className="side-foot">
+        {narrow && (mode === "classic" || mode === "bots") && <Dock above={needle ? [] : above} work={work} />}
         {/* little disk space left on the home folder's volume (src/lib/disk.ts); nothing while it is fine */}
         <DiskChip />
         {/* another app keeping a CPU core busy (src/lib/cpu.ts); nothing while none does */}
@@ -438,7 +488,8 @@ export function Sidebar() {
             <GearIcon />
             <span className="vh">{t("nav.settings")}</span>
           </button>
-          <Usage />
+          {!narrow && <Usage />}
+          {narrow && <UpdateButton />}
         </div>
         <AccountsWatcher />
         <div className={`me${inSettings && s.ui.settingsPage === "accounts" ? " on" : ""}`} data-testid="me">
@@ -448,10 +499,12 @@ export function Sidebar() {
             </span>
             <span>{t("nav.you")}</span>
           </button>
-          <UpdateButton />
+          {narrow && <TelemetryChip />}
+          {narrow && <Usage />}
+          {!narrow && <UpdateButton />}
         </div>
       </div>
-      <SidebarResizer />
+      {!narrow && <SidebarResizer />}
     </aside>
   );
 }

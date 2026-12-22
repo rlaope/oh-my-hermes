@@ -1,0 +1,749 @@
+/* A chat on a phone (a window under 700px: app/narrow.ts): a bot's chat, a thread, a session's chat. The desktop's rules
+   stay as they are; this lays the phone's over them, every selector under `.window.narrow`.
+
+   Deference: the answer is the page. No face beside it (the header says who), so a bubble has the column's whole width;
+   12px of air each side, the screen's side padding. Depth: the header and the message bar stand over the messages,
+   which flow under both, so the page has a top and a bottom without a rule drawn across it. Touch: every control
+   reaches 44px, the one filled button is the send (or the stop in its place), a press gives back at once. The message
+   bar is the desktop's one row, and the model stands in the header as it does there.
+   Sizes are the desktop's (DESIGN.md): this file sets a size only where the phone's arrangement needs one. */
+.window.narrow {
+  --ease-press: cubic-bezier(0.23, 1, 0.32, 1);
+  /* the message bar at rest: one 44px row inside a 1px rim (Composer.tsx writes the measured height over this on the
+     pane); 8px of air under it, or the home indicator's inset */
+  --bar-h: 46px;
+  --bar-air: max(8px, env(safe-area-inset-bottom, 0px));
+  --cw-mask: "";
+  --head-h: 48px;
+  --side-pad: 12px;
+  /* phone values the shared rules read, each with the desktop's value as its fallback (so the desktop computes what
+     it did): a code block's room for its copy button, which a phone always shows (the 32px button, 4px in from the
+     edge; copy.css); and text that reads 4.5:1 where the desktop's colour does not: an added-lines count in the green
+     text twin (--ok is 4.36 on the light page), the second line of a chosen model or command row in --body (--muted is
+     4.16 on the row's tint), and a command's hint in --muted (--quiet is 4.21 on the menu) */
+  --pre-pad-end: 36px;
+  --dv-add-ink: var(--ok-text);
+  --chosen-sub: var(--body);
+  --sk-hint-ink: var(--muted);
+}
+
+/* ---- the header: one 48px row, the desktop's (the page's own fill; what scrolls under it is hidden) -------------- */
+.window.narrow .main > .head:has(+ :is(.pane, .ss-termchat-host)),
+.window.narrow .main-primary > .head:has(+ :is(.pane, .ss-termchat-host)) {
+  position: relative;
+  z-index: 6;
+  height: var(--head-h);
+  min-height: var(--head-h);
+  flex-wrap: nowrap;
+  row-gap: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  /* the last button's ring reaches the screen's edge, and its glyph stands near the 12px side padding */
+  padding-right: calc((44px - var(--ctl-sm)) / 2);
+  gap: 4px;
+  background: var(--bg);
+  border-bottom-color: transparent;
+}
+/* Keep chat and terminal-chat composers above the soft keyboard once (direct child avoids double inset on .ss-termchat-host > .pane) */
+.window.narrow .main > :is(.pane:not(.ss-idle), .ss-termchat-host),
+.window.narrow .main-primary > :is(.pane:not(.ss-idle), .ss-termchat-host) {
+  padding-bottom: var(--vv-bottom, 0px);
+}
+.window.narrow .main > .head:has(+ :is(.pane, .ss-termchat-host)) + :is(.pane, .ss-termchat-host),
+.window.narrow .main-primary > .head:has(+ :is(.pane, .ss-termchat-host)) + :is(.pane, .ss-termchat-host) {
+  margin-top: calc(-1 * var(--head-h));
+}
+.window.narrow .main > .head:has(+ :is(.pane, .ss-termchat-host)) > .head-right,
+.window.narrow .main-primary > .head:has(+ :is(.pane, .ss-termchat-host)) > .head-right {
+  flex-wrap: nowrap;
+  /* Reserve the panel button's touch ring. Return the extra space to the title on small screens. */
+  gap: clamp(10px, 4vw - 3px, 20px);
+  max-width: none;
+  flex: none;
+}
+/* where the name and the model do not both fit, the bot's name gives way first (it ends in "…"; Details, one tap on
+   it, shows it whole): the model's words are short and say what answers. Only past 60% of the row does the model's
+   name end in "…" (the menu it opens shows it whole); nothing runs under the chevron */
+.window.narrow .main > .head:has(+ :is(.pane, .ss-termchat-host)) > .head-right:has(> .mp-wrap),
+.window.narrow .main-primary > .head:has(+ :is(.pane, .ss-termchat-host)) > .head-right:has(> .mp-wrap) {
+  flex: 0 0 auto;
+  max-width: 68%;
+}
+/* who: the name is a 44px target; the marks of the places the bot is in are one quiet colour (the brands' own colours
+   are for where they are the subject) */
+.window.narrow .head .who-btn {
+  min-height: 44px;
+  padding: 0 2px;
+  gap: 6px;
+  /* Keep the name on one line beside the menu button, with a full-width touch target. */
+  margin-left: 0;
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 44px;
+}
+.window.narrow .head .who-btn > .head-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: var(--lh-md);
+}
+.window.narrow .head .who-btn > .ew-pd {
+  flex: none;
+  font-size: var(--fs-2xs);
+  color: var(--muted);
+}
+.window.narrow .head > .ssh-mark,
+.window.narrow .head > .ssh-mark .ssh-k {
+  font-size: var(--fs-xs);
+}
+@container chathead (max-width: 410px) {
+  .window.narrow .head > .ssh-mark {
+    min-width: auto;
+    max-width: 24%;
+    padding: 0 4px;
+    flex-shrink: 0;
+  }
+  .window.narrow .main .head > .ssh-mark + .head-right:has(> .mp-wrap) {
+    /* Leave 24% for the badge, 44px for the name and 10px for the gaps. */
+    max-width: calc(76% - 54px);
+  }
+  /* Keep the computer name under SSH and the reasoning level under the model in the same 48px header. */
+  .window.narrow .head > .ssh-mark,
+  .window.narrow .head > .ssh-mark + .head-right .mp:has(.eff) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    text-align: center;
+    gap: 0 3px;
+    min-height: 36px;
+  }
+  .window.narrow .head > .ssh-mark .ssh-l,
+  .window.narrow .head > .ssh-mark + .head-right .mp .eff {
+    grid-area: 2 / 1 / 3 / -1;
+  }
+  .window.narrow .head > .ssh-mark .ssh-sep,
+  .window.narrow .head > .ssh-mark .ssh-st::before,
+  .window.narrow .head > .ssh-mark:has(.ssh-st) .ssh-ic,
+  .window.narrow .head > .ssh-mark + .head-right .mp .sep {
+    display: none;
+  }
+}
+/* the model stands in the header as on the desktop, one press from the chat: its name on one line, and the panel
+   button 10px after it (the model's words are wider than a finger, so its ring reaches no further than its own edge) */
+.window.narrow :is(.head, .cm-bar) .mp-l {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.window.narrow .head .head-right > .mp-wrap {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-right: 0;
+}
+/* the model button is its mark, name and chevron over the header, as the header's icons are: no grey pill, and
+   so half the pill's side padding (the fill it kept clear of shows only under a press) */
+.window.narrow .head .mp {
+  padding: 0 4px;
+  gap: clamp(4px, 3vw - 9px, 7px);
+}
+.window.narrow .head .mp:not(.on, :active),
+.window.narrow .cm-bar .mp:not(.on, :active) {
+  background: none;
+}
+.window.narrow .head .mp:not(.on, :active) .mp-d {
+  outline: 1.5px solid var(--bg);
+  box-shadow: none;
+}
+.window.narrow .head :is(.head-pb, .ss-toggle):active {
+  background: var(--selected);
+  transform: scale(0.97);
+}
+.window.narrow .head :is(.head-pb, .ss-toggle, .who-btn) {
+  transition:
+    background var(--dur-1) var(--ease-out),
+    color var(--dur-1) var(--ease-out),
+    transform var(--dur-1) var(--ease-press);
+}
+.window.narrow .head-pb-dot {
+  top: 9px;
+  right: 9px;
+}
+
+/* ---- the messages: the whole width, the header and the bar over them --------------------------------------------- */
+/* 8px of air under the header, 16px over the message bar, 12px between two messages (--msg-gap: chat.css counts the
+   anchors' and a run's margins from it) */
+.window.narrow .thread {
+  padding: calc(var(--head-h) + 8px) 0 calc(var(--bar-h) + var(--bar-air) + 16px);
+  --msg-gap: 12px;
+  --thread-jump-offset: -8px; /* leave 8px of the 16px below the last message */
+  --msg-state-ink: var(--muted);
+  --msg-state-leading: 1.45;
+  --msg-state-wrap: anywhere;
+  --watch-target: 44px;
+  --watch-label: flex;
+  --watch-space: pre;
+  --watch-limit: 40%;
+  --watch-flex: none;
+  --msg-retry-ink: var(--ink);
+  mask-image: none;
+  overscroll-behavior: contain;
+}
+.window.narrow .thread > * {
+  width: calc(100% - 2 * var(--side-pad));
+}
+/* a day divider is a mark between two messages: it takes their gap and no margin of its own */
+.window.narrow .thread > .day {
+  margin: 0 auto;
+  line-height: var(--lh-2xs);
+}
+/* a notice in its place is a sentence (13px): its own line */
+.window.narrow .thread > .day.note {
+  line-height: var(--lh-xs);
+}
+/* what the Jump to bottom pill and the pinned message are placed against is the scroll area, which runs under the
+   header and the bar */
+.window.narrow .thread .row-user {
+  scroll-margin-top: calc(var(--head-h) + 12px);
+}
+.window.narrow .thread > .now-anchor {
+  width: 100%;
+  top: 0;
+  z-index: 5;
+}
+.window.narrow .now-line {
+  top: -8px;
+  padding: 0 var(--side-pad);
+  border-radius: 0;
+  border-bottom-color: var(--line-soft);
+  background: var(--bg);
+  backdrop-filter: none;
+}
+.window.narrow .now-line::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 -17px 0;
+}
+/* under the live line the pinned bar starts below the line's ring (17px past its 28px), so the line takes a finger at
+   44px; the bar's backing grows up over the ring (--pin-lift) so no message shows between the two, and lets the taps
+   through to the ring */
+.window.narrow .thread:has(> .now-anchor > .now-line) > .tl-anchor-top {
+  top: 37px;
+  --pin-lift: 17px;
+}
+.window.narrow .thread > .tl-anchor-top {
+  --step-inset: 0 0 auto auto;
+  --step-pad: 4px;
+  width: 100%;
+  /* .thread padding-top is calc(var(--head-h) + 8px): -8px pins flush under the header with 0px gap */
+  top: -8px;
+  z-index: 5;
+}
+.window.narrow .thread > .tl-anchor-top:has(.tl-pin)::before {
+  content: "";
+  position: absolute;
+  top: calc(-1 * var(--pin-lift, 0px));
+  left: 0;
+  right: 0;
+  height: calc(44px + var(--pin-lift, 0px));
+  background: var(--bg);
+  border-bottom: 1px solid var(--line-soft);
+  pointer-events: none;
+}
+
+.window.narrow .tl-pin {
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 44px;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 0 var(--side-pad);
+  background: var(--bg);
+}
+.window.narrow .tl-anchor-top:has(.tl-own-nav) > .tl-pin {
+  right: 92px;
+  padding-right: 10px;
+}
+.window.narrow .tl-pin::before {
+  content: "";
+  flex: none;
+  width: 2px;
+  height: 14px;
+  border-radius: var(--r-0);
+  background: color-mix(in srgb, var(--accent) 80%, transparent);
+  margin-right: 8px;
+}
+.window.narrow .tl-pin-t {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  line-height: var(--lh-xs);
+  color: color-mix(in srgb, var(--ink) 84%, var(--muted));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+.window.narrow .tl-pin:active .tl-pin-t {
+  color: var(--ink);
+}
+.window.narrow .tl-own-nav {
+  inset: var(--step-inset, auto 0 0 auto);
+  height: 44px;
+  padding-right: var(--step-pad, 0);
+  /* solid page background with 0px seam against .tl-pin (right: 92px vs width: 93px) */
+  background: var(--bg);
+  display: flex;
+  align-items: center;
+  gap: 0;
+}
+.window.narrow .tl-pin + .tl-own-nav::before {
+  content: "";
+  width: 1px;
+  height: 16px;
+  background: var(--line);
+  margin-right: 2px;
+}
+.window.narrow .thread > .tl-anchor-bottom > .tl-own-nav + .tl-jump {
+  right: 96px;
+  max-width: calc(100% - 96px);
+  min-height: 44px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.window.narrow .tl-own-step {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  /* an icon over the page at rest, as the header's buttons are: a filled 44px square reads as a hard block */
+  border-radius: var(--r-3);
+  background: none;
+  color: color-mix(in srgb, var(--ink) 74%, var(--muted));
+  transition:
+    background var(--dur-1) var(--ease-out),
+    color var(--dur-1) var(--ease-out);
+}
+/* keep full 44x44 touch targets while pulling the two chevrons visually together into a paired stepper */
+.window.narrow .tl-own-step:first-of-type {
+  padding-left: 12px;
+}
+.window.narrow .tl-own-step:last-of-type {
+  padding-right: 12px;
+}
+
+.window.narrow .tl-own-step svg {
+  width: 14px;
+  height: 14px;
+}
+.window.narrow .tl-own-step:active {
+  background: var(--seg-on);
+  color: var(--ink);
+}
+.window.narrow .thread > .tl-anchor-bottom > .tl-jump {
+  bottom: 0;
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 12px;
+}
+
+.window.narrow .msg.a.face,
+.window.narrow .msg.a.typing {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 6px;
+  row-gap: 4px;
+}
+.window.narrow .msg.a.face > span.msg-face {
+  width: 18px;
+  height: 18px;
+  margin-top: 0;
+}
+.window.narrow .msg.a.face > .ui-ring-w,
+.window.narrow .msg.a.typing > .ui-ring-w {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 0;
+  margin-left: 2px;
+}
+/* the bot's name beside its 18px face: the row text's size (the page's), on that size's own line */
+.window.narrow .msg.a.face > .msg-author,
+.window.narrow .msg.a.typing > .msg-author {
+  display: inline-flex;
+  align-items: center;
+  flex: 1 0 calc(100% - 28px);
+  min-width: 0;
+  font-weight: 600;
+  line-height: var(--lh-xs);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.window.narrow .msg.a.face > .msg-face.blank,
+.window.narrow .thread > .row-activity.live-line > .ui-ring-w {
+  display: none;
+}
+.window.narrow .thread > :is(.row-activity, .row-approval, .row-clarify) {
+  padding-left: 0;
+}
+/* The phone puts the author above the text. Align reasoning and quotes with that same edge. */
+.window.narrow .ac-tl .th,
+.window.narrow .msg-quotes.face {
+  margin-left: 0;
+}
+.window.narrow .msg-col {
+  flex: 0 0 100%;
+  width: 100%;
+  min-width: 0;
+}
+.window.narrow .thread > .row-activity.live-line {
+  padding-block: 2px;
+}
+
+/* keyboard.ts removes the inset as soon as the keyboard closes. Keep the 44px
+   actions and their 8px clearance, and spend the remaining space on the reply. */
+:root[style*="--vv-bottom:"] .window.narrow .thread {
+  --msg-gap: 8px;
+  --side-pad: 10px;
+  --chat-link-break: break-all;
+  --chat-list-leading: calc(var(--lh-msg) - 4px);
+  padding-bottom: calc(var(--bar-h) + var(--bar-air) + 8px);
+}
+:where(:root[style*="--vv-bottom:"]) .window.narrow .thread .msg .b {
+  padding: 4px 8px;
+  line-height: calc(var(--lh-msg) - 2px);
+}
+.window.narrow .msg.a .b :is(ul, ol) {
+  gap: max(0px, 2px - var(--vv-bottom, 0px));
+  line-height: var(--chat-list-leading, inherit);
+}
+.window.narrow .msg .b a {
+  word-break: var(--chat-link-break, inherit);
+  overflow-wrap: anywhere;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+  text-decoration-color: color-mix(in srgb, currentColor 38%, transparent);
+}
+/* a diff fence's line (Refractor's `.token.line`) is the code's own text, not a timeline line (chat.css `.line`, a 24px
+   flex row in --muted that put each +/- alone on a line): inline, in the code's font and colours */
+:is(.window.narrow, :root[data-narrow="true"]) .md .token.line {
+  display: inline;
+  font: inherit;
+  color: inherit;
+}
+/* app.css forces the message size on every descendant, including list items.
+   Compact only default prose, never the composer, controls or custom sizes. */
+:root[data-text="small"] .window.narrow :is(.thread, .ac-tl) .msg.a .md
+  :is(p, ul, ol, li, blockquote, p strong, li strong, p em, li em):not(:has(a, button, input), a *, button *) {
+  font-size: var(--fs-xs) !important;
+  line-height: var(--chat-list-leading, var(--lh-sm));
+}
+/* Let a long answer, path or outgoing text wrap within its row. */
+.window.narrow .act[data-state="live"] > .act-h,
+.window.narrow .msg.a .b,
+.window.narrow .msg.u .msg-line > .b {
+  max-width: 100%;
+}
+/* an open answer has no fill to keep its text clear of: no padding, so the text stands 4px under the bot's name
+   (the desktop keeps the 8px so that an open and a filled answer are one height beside its face). The style is
+   written on the page (Settings > Appearance) or on a session's chat inside the window */
+:is([data-bubbles="open"] .window.narrow, .window.narrow [data-bubbles="open"]) .msg.a .b {
+  padding: 0;
+}
+.window.narrow .msg-steer-reply {
+  max-width: 88%;
+}
+/* the dots' bubble is one line of the chat tall, as the desktop's is (the phone's --lh-msg is a length, so the
+   desktop's size x line product has no value here) */
+.window.narrow .msg.a.typing > .b {
+  height: calc(var(--lh-msg) + 2 * var(--bub-py));
+}
+.window.narrow [data-bubbles="open"] .msg.a.typing > .b {
+  height: auto;
+  padding: 8px 12px;
+}
+
+/* the person's last message: the read mark goes under it, at its end (Messages' place), not beside it */
+.window.narrow .msg-line-read {
+  flex-direction: column-reverse;
+  align-items: flex-end;
+  gap: 4px;
+  max-width: 88%;
+  align-self: flex-end;
+}
+.window.narrow .msg-line-read > .msg-side {
+  align-self: flex-end;
+  padding-right: 6px;
+}
+.window.narrow .msg-read {
+  margin: 0;
+}
+
+/* an answer's copy and read-aloud: the desktop's 24 x 22px icons, on a row of their own under the answer (a finger has
+   no hover to bring them out), each glyph at the left of a 44px box that has no fill, the first on the text's left
+   edge. Each takes the finger through a ring that reaches 6px up and 16px down: the column's gap over the row, the
+   row's own margin and 8px of the gap to the next message, so it lies on nothing else that is pressed and never past
+   the column's edge */
+:is(.window.narrow, :root[data-narrow="true"]) .msg .msg-acts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  margin: 0 0 8px;
+}
+/* Session answers may end right above a clipped dialog. Keep the whole target inside the scrollable row. */
+:is(.window.narrow, :root[data-narrow="true"]) .ac-tl .msg .msg-acts {
+  margin-bottom: 2px;
+  --action-height: 44px;
+  --action-ring: 0;
+}
+/* A block of older alerts is one visibility target, not one target per message. */
+/* A phone timeline retains these groups in landscape to preserve feedback. */
+.thread > .watch-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--msg-gap);
+}
+.window.narrow .thread > .watch-page:has(+ .watch-page) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 4800px;
+  overflow-clip-margin: 8px;
+}
+/* Across a page boundary only the last answer's controls need clearance. */
+.window.narrow .thread > .watch-page:has(> .row:last-child .msg-acts) + :is(.row, .watch-page),
+.window.narrow .thread > .watch-page > .row:has(.msg-acts) + .row,
+.window.narrow .thread > .row:has(.msg-acts) + :is(.row, .watch-page) {
+  margin-top: 0;
+}
+:is(.window.narrow, :root[data-narrow="true"]) .msg .msg-acts :is(.msg-copy, .msg-speak) {
+  position: relative;
+  inset: auto;
+  justify-content: flex-start;
+  margin: 0;
+  width: 44px;
+  height: var(--action-height, 22px);
+  min-height: 22px;
+  color: var(--muted);
+  opacity: 1;
+  pointer-events: auto;
+}
+:is(.window.narrow, :root[data-narrow="true"]) .msg .msg-acts :is(.msg-copy, .msg-speak)::before {
+  content: "";
+  position: absolute;
+  inset: var(--action-ring, -6px 0 -16px);
+}
+.window.narrow .msg-prompt {
+  right: 6px;
+  bottom: -26px;
+  margin: 0;
+  width: 44px;
+  height: 28px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+.window.narrow .msg.u:has(> .msg-retry) > .b {
+  max-width: min(84%, 100% - 48px);
+}
+.window.narrow .msg.u:has(> .msg-retry) > .b > .msg-prompt {
+  right: calc(100% + 4px);
+  bottom: 0;
+  height: 44px;
+}
+.window.narrow .msg-prompt.done,
+.window.narrow .msg.u:focus-within .msg-prompt {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: hover) and (pointer: fine) {
+  .window.narrow .msg.u:hover .msg-prompt {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+.window.narrow .msg-line > .msg-prompt,
+.window.narrow .msg-side > .msg-prompt {
+  position: static;
+  width: 36px;
+  height: 28px;
+}
+.window.narrow .msg-side > .msg-prompt {
+  position: absolute;
+  right: 100%;
+  bottom: -4px;
+}
+
+/* Recovery needs a visible copy button before the person touches the message. */
+.window.narrow .msg-line-recovery .msg-side > .msg-prompt {
+  position: static;
+  width: 44px;
+  height: 44px;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* the activity line: the bot's step at the column's whole width, a long path wraps to a second line */
+.window.narrow .act-h {
+  height: auto;
+  min-height: 28px;
+  align-items: flex-start;
+  padding-block: 4px;
+  /* the toggle sizes its head (activity.css), and its -2px start margin left the head 2px narrower than the toggle:
+     at max-width 100% the summary lost its last 2px. The margin is room the toggle may use */
+  max-width: calc(100% + 2px);
+}
+.window.narrow .act-h > :is(.act-ic, .act-chev, .act-el) {
+  margin-top: 2px;
+}
+
+/* ---- the message bar: the desktop's one row (+, the field, the microphone, the send) on the desktop's card -------- */
+.window.narrow .pane > .cw {
+  position: relative;
+  z-index: 5;
+  width: auto;
+  margin: var(--cw-top, calc(-1 * (var(--bar-h) + var(--bar-air)))) var(--side-pad) var(--bar-air);
+}
+/* The one-line thread suggestion must leave room for the last message's
+   file actions. Let the composer observer include it in --bar-h. */
+.window.narrow .pane > .cw > .sk-pop:has(> .sk-thread) {
+  position: relative;
+  bottom: auto;
+  margin-bottom: 6px;
+}
+/* A popover in the header or composer must clear both bars and the menu button. */
+.window.narrow .main > .head:has(.ui-pop),
+.window.narrow .main-primary > .head:has(.ui-pop),
+.window.narrow .pane > .cw:has(.ui-pop) {
+  z-index: 60;
+}
+/* 46px at rest: a 44px row inside the card's rim, and no padding of the card's own. The row's controls are the
+   desktop's 26px, each inside its 44px ring (--ring past each edge): that far from the field and twice that plus 2px
+   from one another, so no ring lies on or against another, and the field keeps 207px at 360 */
+.window.narrow .composer {
+  --ring: calc((44px - var(--ctl-sm)) / 2);
+  padding: 0;
+  gap: 0;
+}
+.window.narrow .composer-row {
+  gap: var(--ring);
+  /* the + has no fill: 4px in, its glyph stands as far from the card's edge as the send's disc does on the right
+     (its ring runs on into the 12px beside the card, where nothing is pressed); the send's ring does the same past
+     the right edge, giving the 2px the microphone and the send need between their rings */
+  padding: 0 calc(var(--ring) - 2px) 0 4px;
+}
+.window.narrow .composer-row > :not(.cm-field) {
+  margin: 0 0 var(--ring);
+}
+/* two controls side by side (the microphone, the send) stand 20px apart, not 18: a ring is 45px (phone-touch.css), so
+   at 44px between centres the send's ring lay 1px over the microphone's; at 46px 1px stays between them */
+.window.narrow .composer-row > :not(.cm-field) + :not(.cm-field) {
+  margin-left: calc(var(--ring) + 2px);
+}
+/* no + before the field (a server sends no file): its text stands on the card's 12px */
+.window.narrow .composer-row > .cm-field:first-child {
+  margin-left: 8px;
+}
+/* the field is a finger tall on one line at every Text size: the chat's own text on its own line, and what is left
+   of 44px above and below it */
+.window.narrow .composer textarea,
+.window.narrow .cm-mirror {
+  min-height: 44px;
+  line-height: var(--lh-msg);
+  padding: calc((44px - var(--lh-msg)) / 2) 0;
+}
+.window.narrow .composer textarea {
+  max-height: 176px;
+}
+.window.narrow .composer textarea::placeholder {
+  color: var(--quiet);
+}
+.window.narrow .composer .att-plus:not([aria-expanded="true"], .on) {
+  border: 0;
+  background: none;
+}
+/* drawn at the small control's 26px, as on the desktop: the phone's 32px floor for a button (app.css) would make the
+   row taller than its rings need */
+.window.narrow .composer :is(.att-plus, .send, .cm-recall) {
+  width: var(--ctl-sm);
+  height: var(--ctl-sm);
+  min-width: var(--ctl-sm);
+  min-height: var(--ctl-sm);
+}
+/* a thread's model (its header has no room for it, and the desktop's thread has none): a strip over the row while the
+   bar has the focus, so the bar is one row at rest and nothing in the row moves when the strip comes */
+.window.narrow .cm-bar {
+  display: none;
+}
+.window.narrow .composer:focus-within > .cm-bar {
+  display: flex;
+  /* Open above the attachments so focusing a chip cannot move it out from under a tap. */
+  order: -1;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--ring);
+}
+.window.narrow .cm-bar .mp {
+  min-height: var(--ctl-sm);
+  height: var(--ctl-sm);
+  padding: 0 6px;
+  color: var(--muted);
+}
+.window.narrow .cm-bar .mp .mp-d {
+  outline: 1.5px solid var(--side);
+  box-shadow: none;
+}
+/* what is said above the row (a reply's reference, a recording, a file) keeps the card's inner padding, which the
+   row does not need: 12px each side, 8px above the first */
+.window.narrow .composer > :not(.composer-row, .cm-bar) {
+  margin-inline: 12px;
+}
+.window.narrow .composer > :first-child:not(.composer-row, .cm-bar) {
+  margin-top: 8px;
+}
+/* a picture opened full size: two fingers pinch it (Media.tsx Lightbox), not the page under it */
+:root[data-narrow="true"] .media-lightbox {
+  touch-action: none;
+}
+/* a subagent's session (Subagents.tsx FanoutCard) opens as a full-screen sheet on <body>, not in a narrow column
+   under its card; its Close-chat button and Back close it */
+:root[data-narrow="true"] .rn-session.full.sa-sheet {
+  inset: 0;
+  z-index: 45;
+  padding: calc(12px + env(safe-area-inset-top, 0px)) 12px calc(16px + env(safe-area-inset-bottom, 0px));
+}
+:root[data-narrow="true"] .sa-sheet .ac {
+  width: 100%;
+  max-width: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .window.narrow .head :is(.head-pb, .ss-toggle, .who-btn, .ew-places),
+  .window.narrow .msg-prompt,
+  .window.narrow .tl-own-step {
+    transition: none;
+  }
+}
+
+/* A recovery message can need two lines between the timeline dividers. */
+.window.narrow .line.sys:not(.sys-fb) {
+  height: auto;
+  min-height: 24px;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  color: var(--muted);
+}
+.window.narrow .line.sys > .line-t {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}

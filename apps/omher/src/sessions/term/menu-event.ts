@@ -12,4 +12,8 @@ export interface TermMenuRequest {
   y: number;
   /** open the terminal's find bar */
   find: () => void;
+  /** a finger's long press held on a web address: the address, which the menu offers to open or copy */
+  link?: string;
+  /** a finger's long press held on an openable file path in remote web mode: offered as Download */
+  file?: { place: { pty: number; cwd: string | null }; path: string; current: () => boolean };
 }

@@ -1,17 +1,22 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useLayoutEffect, useSyncExternalStore, type CSSProperties } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, useLayoutEffect, useSyncExternalStore, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
 import { useLinger } from "./useLinger";
 import "../theme/tokens.css";
 import "../theme/base.css";
 import "../theme/hermes.css";
 import "./app.css";
+import "./phone-panel.css";
+import "./phone-touch.css";
+import "./phone-desktop.css";
 import "../layout/layout.css";
 import { getStore, useStore } from "../state/store";
+import { Region } from "../ui/Region";
 import { MentionContext, type Mentions } from "../chat/parts/Mention";
 import { botResolver } from "../chat/parts/mentions";
 import { slots } from "../features";
 import { Sidebar } from "../sidebar/Sidebar";
 import { SpaceRail, useSpaceJump } from "../sidebar/SpaceRail";
 import { Chat } from "../chat/Chat";
+import { HomePage } from "../home/HomePage";
 import { DetailsFallback } from "./DetailsFallback";
 import { PanelResizer } from "./PanelResizer";
 import { TermMenu } from "../sessions/term/TermMenu";
@@ -32,7 +37,12 @@ import { GotoPicker } from "./GotoPicker";
 import { startPeers } from "../peers/links";
 import { ForwardAsk } from "../peers/ForwardAsk";
 import { DeviceAuthorizeHost } from "../chat/cards/DeviceAuthorizeCard";
-import { useServerMode } from "./remote";
+import { phonePage, useServerMode } from "./remote";
+import { AppNotices } from "./PhoneNotices";
+import { drawerCloses, useNarrow } from "./narrow";
+import { chatCovered, phoneLayers, usePhoneBack } from "./phoneBack";
+import { closeTopOverlay, overlayCount, subscribeOverlays } from "./backLayers";
+import { useViewportPin } from "./keyboard";
 import { startPower } from "../lib/power";
 import { setTerminalCwd, useTermPanel } from "../terminal/state";
 import { RestorePicker } from "./RestorePicker";
@@ -52,8 +62,34 @@ const TerminalPanel = lazy(() => import("../terminal/Panel").then((m) => ({ defa
 // Opt-in Built-in Preview & Design Mode pane (default OFF): loads only when enabled and a local port chip is opened.
 const ChatPreviewPane = lazy(() => import("../preview/ChatPreviewPane"));
 const PreviewPane = lazy(() => import("../preview/PreviewPane").then((m) => ({ default: m.PreviewPane })));
+const MemoHomePage = memo(HomePage);
+
+const EDGE_PX = 24;
+const SWIPE_PX = 60;
+
+export function escapeIsTheirs(target: Element | null): boolean {
+  if (document.querySelector(".ui-pop, .usage-pop-backdrop")) return true;
+  if (!target) return false;
+  if (target instanceof HTMLInputElement && target.value) return true;
+  if (target.closest("[role='menu'], [role='dialog'], [role='alertdialog'], [role='listbox']")) return true;
+  for (let n: Element | null = target; n && n !== document.body; n = n.parentElement) {
+    if (n.matches("[aria-haspopup][aria-expanded='true']") || n.querySelector(":scope > [aria-haspopup][aria-expanded='true']")) return true;
+  }
+  return false;
+}
+
+function ownsSideways(el: Element): boolean {
+  for (let n: Element | null = el; n && n !== document.body; n = n.parentElement) {
+    if (n.matches(".xterm, pre, code, textarea, input")) return true;
+    const ox = getComputedStyle(n).overflowX;
+    if ((ox === "auto" || ox === "scroll") && n.scrollWidth > n.clientWidth) return true;
+  }
+  return false;
+}
 
 export function App() {
+  const narrow = useNarrow();
+  useViewportPin(narrow);
   const s = useStore();
   const layout = useLayoutConfig();
   const remote = useServerMode().mode === "remote";
@@ -69,7 +105,7 @@ export function App() {
   const term = useTermPanel();
   const preview = usePreview();
   const termSettings = useSyncExternalStore(onTermSettings, readTermSettings, readTermSettings);
-  const previewOpen = !!preview && termSettings.preview;
+  const previewOpen = !!preview && (termSettings.preview || narrow || phonePage());
   const focusTerminals = layout.config.view === "focus-terminals";
   useLayoutEffect(() => {
     getStore().actions.setKanbanBoard(layout.config.view === "kanban");
@@ -124,13 +160,94 @@ export function App() {
   // a bot's chat shows its Details and Plans; a SESSIONS chat shows Plans for that session alone
   // on a server (rule 47) a session of this computer has no Plans panel: its agent's records are here, not there
   const onSession = s.ui.view === "session" && !!s.ui.session;
-  const panelOpen = !focusTerminals && s.ui.panelOpen && ((s.ui.view === "chat" && !!bot) || (onSession && !remote));
+  const panelOpen = !focusTerminals && s.ui.panelOpen && ((s.ui.view === "chat" && !!bot) || (onSession && (!remote || phonePage())));
   // maximised in place: the panel takes the chat column's room; the chat stays mounted (draft, scroll, stream)
   const panelMax = panelOpen && !onSession && s.ui.panelMax;
   // the session panel stays mounted while the panel narrows shut, so its content leaves with it (useLinger)
   const panelShown = useLinger(panelOpen, 320);
   const Details = slots.detailsPanel;
-  const close = () => s.togglePanel(false);
+  const close = useCallback(() => getStore().actions.togglePanel(false), []);
+  const [drawer, setDrawer] = useState(false);
+  const shown = `${s.ui.view}|${s.selectedBot}|${s.ui.thread}|${s.ui.session}`;
+  useEffect(() => setDrawer(false), [s.ui.view, s.ui.thread, s.ui.session, narrow]);
+  const lastBot = useRef(s.selectedBot);
+  useEffect(() => {
+    if (lastBot.current !== null) setDrawer(false);
+    lastBot.current = s.selectedBot;
+  }, [s.selectedBot]);
+  const covered = chatCovered(narrow, { panel: panelOpen, max: panelMax, drawer });
+  const overlays = useSyncExternalStore(subscribeOverlays, overlayCount, overlayCount);
+  usePhoneBack(narrow, phoneLayers({ view: s.ui.view, back: s.ui.back, panel: panelOpen, max: panelMax, drawer, overlays }), {
+    overlay: closeTopOverlay,
+    drawer: () => setDrawer(false),
+    max: () => s.setPanelMax(false),
+    panel: () => s.togglePanel(false),
+    page: () => s.closeSettings(),
+    view: () => s.openSession(null),
+  });
+  const sideWrap = useRef<HTMLDivElement>(null);
+  const menuB = useRef<HTMLButtonElement>(null);
+  const maxed = useRef(panelMax);
+  maxed.current = panelMax;
+  useEffect(() => {
+    const wrap = sideWrap.current;
+    if (!drawer) {
+      if (wrap?.contains(document.activeElement)) menuB.current?.focus();
+      return;
+    }
+    wrap?.focus({ preventScroll: true });
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (escapeIsTheirs(e.target as Element | null)) return;
+      setDrawer(false);
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [drawer]);
+  const pressed = useRef<Element | null>(null);
+  const chose = (e: ReactMouseEvent) => {
+    const button = pressed.current;
+    pressed.current = null;
+    const target = e.target as Element;
+    if (narrow && e.detail && button && !button.contains(target)) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (narrow && drawerCloses(target)) setDrawer(false);
+  };
+  useEffect(() => {
+    if (!narrow) return;
+    let from: { x: number; y: number; open: boolean; close: boolean } | null = null;
+    const down = (e: TouchEvent) => {
+      const t0 = e.touches[0];
+      const at = e.target instanceof Element ? e.target : null;
+      if (e.touches.length !== 1 || !at || !t0) {
+        from = null;
+        return;
+      }
+      const onDrawer = !!at.closest("[data-testid='side-wrap'], [data-testid='drawer-scrim']");
+      const open = t0.clientX <= EDGE_PX && !onDrawer && !maxed.current;
+      from = (open || onDrawer) && !ownsSideways(at) ? { x: t0.clientX, y: t0.clientY, open, close: onDrawer } : null;
+    };
+    const up = (e: TouchEvent) => {
+      const t1 = e.changedTouches[0];
+      if (!from || !t1) return;
+      const dx = t1.clientX - from.x;
+      const dy = Math.abs(t1.clientY - from.y);
+      if (Math.abs(dx) >= SWIPE_PX && Math.abs(dx) > dy * 1.5) {
+        if (dx > 0 && from.open) setDrawer(true);
+        if (dx < 0 && from.close) setDrawer(false);
+      }
+      from = null;
+    };
+    window.addEventListener("touchstart", down, { passive: true });
+    window.addEventListener("touchend", up, { passive: true });
+    return () => {
+      window.removeEventListener("touchstart", down);
+      window.removeEventListener("touchend", up);
+    };
+  }, [narrow]);
   const exitFocusTerminals = () => void layout.writeLayout({ ...layout.config, view: "default" });
   const showSidebarAgain = () =>
     void layout.writeLayout({ ...layout.config, sidebar: { ...layout.config.sidebar, hidden: false } });
@@ -139,7 +256,7 @@ export function App() {
   const showKanbanReturn = layout.config.view === "kanban" &&
     ((s.ui.view === "chat" && !s.ui.kanbanBoard) || (s.ui.view === "rooms" && s.ui.roomFromKanban));
   const showFocusBar = focusTerminals && !layout.config.topBar.enabled;
-  const showSidebarEscape = layout.config.sidebar.hidden && !layout.config.topBar.enabled;
+  const showSidebarEscape = !narrow && layout.config.sidebar.hidden && !layout.config.topBar.enabled;
   const winStyle: CSSProperties | undefined = layout.config.accent
     ? ({ "--omher-custom-accent": layout.config.accent } as CSSProperties)
     : undefined;
@@ -147,19 +264,46 @@ export function App() {
   return (
     <MentionContext.Provider value={mentions}>
     <div
-      className={`window${panelOpen ? " panel-open" : ""}${panelMax ? " panel-max" : ""}`}
+      className={`window${panelOpen ? " panel-open" : ""}${panelMax ? " panel-max" : ""}${narrow ? " narrow" : ""}${drawer ? " drawer-open" : ""}`}
       data-testid="window"
       data-layout-view={layout.config.view}
-      data-sidebar-compact={layout.config.sidebar.compact ? "true" : undefined}
+      data-sidebar-compact={!narrow && layout.config.sidebar.compact ? "true" : undefined}
       data-sidebar-hidden={layout.config.sidebar.hidden ? "true" : undefined}
-      data-space-rail={layout.config.sidebar.rail ? "true" : undefined}
+      data-space-rail={!narrow && layout.config.sidebar.rail ? "true" : undefined}
       data-custom-accent={layout.config.accent ? "true" : undefined}
       style={winStyle}
       lang={s.ui.lang}
     >
-      {layout.config.sidebar.rail && <SpaceRail />}
-      <Sidebar />
-      <main className="main" inert={panelMax} aria-hidden={panelMax || undefined}>
+      {narrow && !panelMax && !panelOpen && (
+        <button ref={menuB} type="button" className="menu-b" data-testid="menu" aria-label={t("nav.menu")} aria-expanded={drawer} onClick={() => setDrawer((v) => !v)}>
+          <svg className="ic" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 7h16M4 12h16M4 17h16" />
+          </svg>
+        </button>
+      )}
+      {narrow && drawer && <div className="drawer-scrim" data-testid="drawer-scrim" onClick={() => setDrawer(false)} />}
+      {!narrow && layout.config.sidebar.rail && <SpaceRail />}
+      <div
+        ref={sideWrap}
+        className="side-wrap"
+        tabIndex={narrow ? -1 : undefined}
+        inert={narrow && !drawer}
+        data-testid="side-wrap"
+        onPointerDownCapture={(e) => {
+          pressed.current = narrow && e.pointerType === "touch" ? (e.target as Element).closest("button, [role=button]") : null;
+        }}
+        onPointerCancelCapture={() => {
+          pressed.current = null;
+        }}
+        onClickCapture={chose}
+      >
+        <Region name="sidebar">
+          <Sidebar drawerOpen={drawer} />
+        </Region>
+      </div>
+      <main className="main" inert={covered} aria-hidden={covered || undefined}>
+        <Region name="main" resetKey={shown}>
+        <AppNotices />
         {layout.error && (
           <div className="layout-err-banner" role="alert" data-testid="layout-error-banner">
             <span className="layout-err-text">{t("layout.errBanner", { error: layout.error })}</span>
@@ -211,7 +355,14 @@ export function App() {
                 </button>
               </div>
             )}
-            {s.ui.view === "settings" ? <SettingsView /> : s.ui.view === "automations" ? (
+            {s.ui.view === "home" ? (
+              <MemoHomePage
+                onBoard={() => {
+                  s.showWorkspace();
+                  s.setKanbanBoard(true);
+                }}
+              />
+            ) : s.ui.view === "settings" ? <SettingsView /> : s.ui.view === "automations" ? (
               <AutomationsPage />
             ) : s.ui.view === "plugins" ? (
               <PluginsPage />
@@ -256,6 +407,7 @@ export function App() {
         <DeviceAuthorizeHost />
         {/* after an unclean end: which saved terminals come back (restoreAsk.ts) */}
         <RestorePicker />
+        </Region>
       </main>
       {showSidebarEscape && (
         <div className="layout-escape" data-testid="layout-escape-pill">
@@ -279,6 +431,7 @@ export function App() {
       )}
       {/* inert while closed: the off-screen panel takes no focus and no clicks */}
       <aside className="details" aria-hidden={!panelOpen} inert={!panelOpen} data-testid="details">
+        <Region name="panel" resetKey={shown}>
         <PanelResizer open={panelOpen} tab={onSession ? "runs" : s.ui.chatPreview ? "diff" : s.ui.panelTab} max={panelMax} />
         {s.ui.chatPreview && panelOpen ? (
           <Suspense fallback={null}>
@@ -297,6 +450,7 @@ export function App() {
           ) : (
             <DetailsFallback bot={bot} onClose={close} />
           ))}
+        </Region>
       </aside>
       <GotoPicker />
     </div>

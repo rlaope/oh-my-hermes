@@ -64,8 +64,24 @@ export function DiffNoteBar({ n, open, onToggle, onClear, menu }: { n: number; o
   );
 }
 
-/** The Send to… list: the bot's chat, then the terminals of this worktree (or a line saying there are none). */
-export function DiffSendMenu({ botName, terms, onBot, onTerm, onClose }: { botName: string; terms: TermTarget[]; onBot: () => void; onTerm: (x: TermTarget) => void; onClose: () => void }) {
+/** The Send to… list: the bot's chat (or session draft), then the terminals of this worktree (or a line saying there are none). */
+export function DiffSendMenu({
+  botName,
+  sessionDraftLabel,
+  terms,
+  onBot,
+  onSessionDraft,
+  onTerm,
+  onClose,
+}: {
+  botName?: string;
+  sessionDraftLabel?: string;
+  terms: TermTarget[];
+  onBot?: () => void;
+  onSessionDraft?: () => void;
+  onTerm: (x: TermTarget) => void;
+  onClose: () => void;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -92,9 +108,16 @@ export function DiffSendMenu({ botName, terms, onBot, onTerm, onClose }: { botNa
   };
   return (
     <div ref={ref} className="dc-menu" role="menu" aria-label={t("dc.send")} onKeyDown={move} data-testid="diff-send-menu">
-      <button type="button" role="menuitem" onClick={onBot} data-testid="diff-send-bot">
-        {t("dc.toBot", { bot: botName })}
-      </button>
+      {botName && onBot && (
+        <button type="button" role="menuitem" onClick={onBot} data-testid="diff-send-bot">
+          {t("dc.toBot", { bot: botName })}
+        </button>
+      )}
+      {sessionDraftLabel && onSessionDraft && (
+        <button type="button" role="menuitem" onClick={onSessionDraft} data-testid="diff-send-session-draft">
+          {sessionDraftLabel}
+        </button>
+      )}
       <div className="dc-mh">{t("dc.terms")}</div>
       {terms.length === 0 && <div className="dc-none">{t("dc.noTerms")}</div>}
       {terms.map((x) => (

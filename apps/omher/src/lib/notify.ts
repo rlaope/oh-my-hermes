@@ -5,12 +5,15 @@
 // browser (dev, e2e) through the Web Notification API.
 import type { BridgeEvent } from "./protocol";
 import { t } from "../i18n";
+import { phonePage } from "../app/remote";
+import { phoneNoteData } from "./notifyClick";
 
 export interface Note {
   title: string;
   body: string;
   /** Which bot the notification is about. */
   bot: string;
+  target?: { bot: string; session?: string } | { terminal: string };
   /** Collapse repeats of the same kind for the same bot. */
   tag: string;
 }
@@ -300,7 +303,17 @@ export async function showNote(note: Note, onClick?: () => void, focusOpen = fal
       if (focusOpen && onClick && !windowWatched()) armFocusOpen(onClick);
       return;
     }
-    const n = new Notification(note.title, { body: note.body, tag: note.tag });
+    // a phone's browser (Android Chrome) shows a page's notification only through its service worker
+    const title = phonePage() ? "omher" : note.title;
+    const body = phonePage() ? t("push.privateNote") : note.body;
+    if (phonePage() && typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg?.showNotification) {
+        await reg.showNotification(title, { body, tag: note.tag, data: phoneNoteData(note, onClick) });
+        return;
+      }
+    }
+    const n = new Notification(title, { body, tag: note.tag });
     n.onclick = () => {
       window.focus();
       onClick?.();

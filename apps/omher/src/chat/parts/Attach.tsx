@@ -6,7 +6,10 @@ import type { OutFile, SentFile } from "../../state/store";
 import type { PluginRow } from "../../lib/protocol";
 import { PlugIcon } from "../../pages/icons";
 import { isMac } from "../../app/shortcuts";
-import { PlusIcon } from "../../ui";
+import { useNarrow, usePhone } from "../../app/narrow";
+import { useBackLayer } from "../../app/backLayers";
+import { composing } from "../../lib/ime";
+import { CalendarIcon, PlusIcon } from "../../ui";
 import { attachKind, badgeFor, limitReason, previewKind } from "./attachFiles";
 import { fileSize, mediaKind } from "./mediaLines";
 import { FileRow, gridOf, ImageTile, MissingPicture, SavedPicture } from "./Media";
@@ -16,6 +19,10 @@ export interface Chip extends OutFile {
   id: string;
   /** Why it will not be sent (red chip), or null. */
   reason: string | null;
+  /** Original pasted text when auto-attached as a file, enabling 1-tap "Paste as text" toggle. */
+  longPasteText?: string;
+  /** Line count for long-paste-as-file chips. */
+  longPasteLines?: number;
 }
 
 let chipSeq = 0;
@@ -76,6 +83,7 @@ export function AttachButton({
   plugins,
   onPlugin,
   onManage,
+  onSchedule,
 }: {
   disabled: boolean;
   onFiles: (files: File[]) => void;
@@ -83,12 +91,25 @@ export function AttachButton({
   plugins?: () => Promise<PluginRow[]>;
   onPlugin?: (p: PluginRow) => void;
   onManage?: () => void;
+  onSchedule?: () => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
+  const camera = useRef<HTMLInputElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [sub, setSub] = useState(false);
   const [rows, setRows] = useState<PluginRow[] | null>(null);
+  const phone = usePhone();
+  const narrow = useNarrow();
+  const menu = !!plugins || phone || !!onSchedule;
+  const stacked = narrow && sub;
+  const closeMenu = () => {
+    setOpen(false);
+    wrap.current?.querySelector<HTMLButtonElement>(".att-plus")?.focus();
+  };
+  const closeSub = () => setSub(false);
+  useBackLayer(narrow && open, closeMenu);
+  useBackLayer(open && stacked, closeSub);
   useEffect(() => {
     if (!open) setSub(false);
   }, [open]);
@@ -119,9 +140,11 @@ export function AttachButton({
       if (!wrap.current?.contains(e.target as Node)) setOpen(false);
     };
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !composing(e)) {
         e.preventDefault();
-        setOpen(false);
+        if (stacked) closeSub();
+        else if (narrow) closeMenu();
+        else setOpen(false);
       }
     };
     document.addEventListener("mousedown", down);
@@ -130,7 +153,7 @@ export function AttachButton({
       document.removeEventListener("mousedown", down);
       document.removeEventListener("keydown", key);
     };
-  }, [open]);
+  }, [open, stacked, narrow]);
 
   useEffect(() => {
     if (!open || !plugins) return;
@@ -153,6 +176,10 @@ export function AttachButton({
     setOpen(false);
     input.current?.click();
   };
+  const takePhoto = () => {
+    setOpen(false);
+    camera.current?.click();
+  };
 
   return (
     <div className="att-wrap" ref={wrap}>
@@ -161,31 +188,60 @@ export function AttachButton({
         className="att-plus"
         aria-label={t("att.attach")}
         title={t("att.attach")}
-        aria-haspopup={plugins ? "menu" : undefined}
-        aria-expanded={plugins ? open : undefined}
+        aria-haspopup={menu ? "menu" : undefined}
+        aria-expanded={menu ? open : undefined}
         disabled={disabled}
-        onClick={() => (plugins ? setOpen((o) => !o) : input.current?.click())}
+        onClick={() => (menu ? setOpen((o) => !o) : input.current?.click())}
         data-testid="attach"
       >
         <PlusIcon size={14} />
       </button>
       <input ref={input} type="file" multiple hidden onChange={picked} data-testid="attach-file-input" />
+      {phone && <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={picked} data-testid="attach-camera-input" />}
       {open && (
-        <div className="att-menu" role="menu" data-testid="attach-menu">
-          <button type="button" role="menuitem" className="att-row" onClick={pickFiles} onMouseEnter={() => setSub(false)} data-testid="attach-files">
+        <div className={narrow ? "att-menu att-pages" : "att-menu"} role="menu" data-testid="attach-menu">
+          <button type="button" role="menuitem" className="att-row" hidden={stacked} onClick={pickFiles} onMouseEnter={() => setSub(false)} data-testid="attach-files">
             <span className="att-ic">
               <ClipIcon />
             </span>
             <span className="att-n">{t("att.addFiles")}</span>
-            <kbd>{mod()}O</kbd>
+            {!phone && <kbd>{mod()}O</kbd>}
           </button>
+          {phone && (
+            <button type="button" role="menuitem" className="att-row" hidden={stacked} onClick={takePhoto} onMouseEnter={() => setSub(false)} data-testid="attach-camera">
+              <span className="att-ic">
+                <CameraIcon />
+              </span>
+              <span className="att-n">{t("att.camera")}</span>
+            </button>
+          )}
+          {onSchedule && (
+            <button
+              type="button"
+              role="menuitem"
+              className="att-row"
+              hidden={stacked}
+              data-testid="term-queue-schedule-menu"
+              onClick={() => {
+                closeMenu();
+                onSchedule();
+              }}
+            >
+              <span className="att-ic">
+                <CalendarIcon />
+              </span>
+              <span className="att-n">{t("tq.scheduleBtn")}</span>
+            </button>
+          )}
+          {plugins && (
           <button
             type="button"
             role="menuitem"
             className={`att-row att-more${sub ? " on" : ""}`}
             aria-haspopup="menu"
             aria-expanded={sub}
-            onMouseEnter={() => setSub(true)}
+            hidden={stacked}
+            onMouseEnter={narrow ? undefined : () => setSub(true)}
             onClick={() => setSub(true)}
             onKeyDown={(e) => {
               if (e.key === "ArrowRight" || e.key === "Enter") {
@@ -204,7 +260,8 @@ export function AttachButton({
               ›
             </span>
           </button>
-          {sub && (
+          )}
+          {plugins && sub && (
             <div
               className="att-sub"
               role="menu"
@@ -300,30 +357,56 @@ const ClipIcon = () => (
   </svg>
 );
 
+const CameraIcon = () => (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M4 7h3l2-2h6l2 2h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z" />
+    <circle cx="12" cy="13" r="3.5" />
+  </svg>
+);
+
 /** The attachments above the input, as Codex shows them: a picture or video the person can see is a large square
  *  tile (the picture itself, cropped to fill; × on hover or focus; the name and size as its tooltip), so it reads at
  *  a glance; any other file, and a file that will not be sent (red), stays a one-line chip with its name and size. */
-export function Chips({ chips, onRemove }: { chips: Chip[]; onRemove: (id: string) => void }) {
+export function Chips({
+  chips,
+  onRemove,
+  onPasteAsText,
+}: {
+  chips: Chip[];
+  onRemove: (id: string) => void;
+  onPasteAsText?: (id: string) => void;
+}) {
   if (!chips.length) return null;
   return (
     <div className="att-chips" data-testid="attach-chips">
       {chips.map((c) => {
         const tile = !c.reason && !!c.url && (c.kind === "image" || c.kind === "video");
-        const label = c.reason ? `${c.name} · ${c.reason}` : `${c.name} · ${fileSize(c.size)}`;
+        const chipName = c.longPasteLines ? t("cmp.longPasteChip", { lines: c.longPasteLines }) : c.name;
+        const label = c.reason ? `${chipName} · ${c.reason}` : `${chipName} · ${fileSize(c.size)}`;
         return (
           <div
             key={c.id}
-            className={`att-chip${c.reason ? " bad" : ""}${tile ? " tile" : ""}`}
-            data-testid="attach-chip"
+            className={`att-chip${c.reason ? " bad" : ""}${tile ? " tile" : ""}${c.longPasteText ? " long-paste" : ""}`}
+            data-testid={c.longPasteText ? "long-paste-chip" : "attach-chip"}
             data-name={c.name}
             data-tile={tile || undefined}
             title={label}
           >
             <Thumb chip={c} />
-            <span className={tile ? "att-name att-vh" : "att-name"}>{c.name}</span>
+            <span className={tile ? "att-name att-vh" : "att-name"}>{chipName}</span>
             <span className={tile ? "att-size att-vh" : "att-size"} data-testid="attach-chip-note">
               {c.reason ?? fileSize(c.size)}
             </span>
+            {c.longPasteText && onPasteAsText && (
+              <button
+                type="button"
+                className="att-chip-toggle"
+                onClick={() => onPasteAsText(c.id)}
+                data-testid="paste-as-text-btn"
+              >
+                {t("cmp.pasteAsText")}
+              </button>
+            )}
             <button type="button" className="att-x" aria-label={t("att.removeOf", { name: c.name })} onClick={() => onRemove(c.id)} data-testid="attach-remove">
               ×
             </button>

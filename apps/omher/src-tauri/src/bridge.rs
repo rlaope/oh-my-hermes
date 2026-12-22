@@ -670,6 +670,10 @@ impl Bridge {
         cmd.args(bridge_args(&script))
             .env(BRIDGE_TOKEN_ENV, &token) // never on the argv: `ps` would show it to any process of this user
             .env("PYTHONUTF8", "1") // the bridge's stdio stays UTF-8 on Windows code pages too
+            .env_remove("OMHER_REMOTE_RELAY")
+            .env_remove("OMHER_REMOTE_COEXIST")
+            .env_remove("OMHER_HOST_TOKEN")
+            .env_remove("OMHER_PHONE_TOKEN")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

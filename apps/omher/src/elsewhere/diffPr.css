@@ -1,0 +1,724 @@
+/* Extended diff, changed files and pull request controls. */
+.pn-body:has(.dx-toolbar) .pn-pick {
+  margin-bottom: 2px;
+}
+.pn-body:has(.dx-toolbar) .pn-sec {
+  margin: 4px 0 4px;
+}
+.pn-body:has(.dx-toolbar) .pn-foot {
+  margin-top: 2px;
+}
+
+.dx-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 0;
+}
+
+.dx-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 8px 0;
+  margin: 0 -2px;
+}
+
+.dx-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.dx-modes,
+.dx-controls {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+}
+
+.dx-sep {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  background: var(--line);
+}
+
+.dx-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  gap: 4px;
+  height: 28px;
+  min-height: 0;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--body);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dx-pill.on {
+  border-color: var(--line-strong);
+  background: var(--selected);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+@media (hover: hover) {
+  .dx-pill:hover {
+    background: var(--hover);
+  }
+}
+
+.dx-base-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.dx-base-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+}
+
+.dx-commits {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r);
+  overflow: hidden;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.dx-commit-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 0;
+  border-bottom: 1px solid var(--line-soft);
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.dx-commit-row:last-child {
+  border-bottom: 0;
+}
+
+.dx-commit-row.on {
+  background: var(--selected);
+}
+
+.dx-commit-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-sm);
+}
+
+.dx-commit-sha {
+  font-family: var(--mono);
+  color: var(--accent);
+  font-size: var(--fs-xs);
+  flex-shrink: 0;
+}
+
+.dx-commit-subj {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.dx-commit-meta {
+  display: flex;
+  gap: 8px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+/* The worktree and file selectors share a row. Open the list across both
+   selectors so long paths have the full panel width. */
+.pn-pick:has(> .dx-toc) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px auto;
+  gap: 2px;
+}
+.pn-pick:has(> .dx-toc) .pn-ref {
+  width: 44px;
+  height: 44px;
+}
+.dx-toc {
+  display: contents;
+}
+.dx-toc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  max-width: 46vw;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+.dx-toc-summary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: baseline;
+  gap: 2px 6px;
+  min-width: 0;
+}
+.dx-toc-summary .tf-stats {
+  gap: 4px;
+  min-width: 0;
+}
+.dx-toc-list {
+  grid-column: 1 / -1;
+  max-height: min(38dvh, 20rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.dx-toc-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 4px 10px;
+  border: 0;
+  border-top: 1px solid var(--line-soft);
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.dx-toc-item.viewed {
+  opacity: 0.65;
+}
+
+.dx-toc-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+}
+
+.dx-file-card {
+  margin-bottom: 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r);
+  background: var(--bg);
+  overflow: clip;
+  /* Leave room for focus outlines near the card edge. */
+  overflow-clip-margin: 2px;
+}
+
+.dx-file-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 22px;
+  padding: 1px 8px;
+  background: var(--raise);
+  border-bottom: 1px solid var(--line-soft);
+  font-size: var(--fs-xs);
+}
+
+.dx-file-name {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dx-file-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.dx-viewed-btn {
+  position: relative;
+  height: 22px;
+  min-height: 0;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--body);
+  font-size: var(--fs-2xs);
+  cursor: pointer;
+}
+
+:where(.dx-file-head .dx-file-actions) .dx-viewed-btn::before {
+  content: "";
+  position: absolute;
+  inset: -4px min(0px, calc((100% - 45px) / 2)) -22px;
+}
+
+.dx-viewed-btn:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.dx-viewed-btn.on {
+  border-color: var(--ok);
+  color: var(--ok-text);
+  font-weight: 600;
+}
+
+.dx-patch-wrap {
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+  line-height: 1.15;
+}
+
+.dx-patch-wrap.nowrap .df-l {
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+/* a hunk header sits on --raise, where --quiet reads under 4.5:1 in light */
+.dx-patch-wrap > .df-l.h {
+  color: var(--muted);
+}
+
+.dx-split-table {
+  width: 100%;
+  min-width: 560px;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.dx-split-table td {
+  padding: 1px 6px;
+  vertical-align: top;
+  border-right: 1px solid var(--line-soft);
+}
+
+.dx-split-table td.num {
+  width: 38px;
+  text-align: right;
+  color: var(--quiet);
+  user-select: none;
+}
+
+.dx-split-table td.code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.dx-patch-wrap.nowrap .dx-split-table td.code {
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+.dx-split-table td.a {
+  background: color-mix(in srgb, var(--ok) 15%, transparent);
+}
+
+.dx-split-table td.d {
+  background: color-mix(in srgb, var(--danger) 15%, transparent);
+}
+
+.dx-split-hunk td {
+  background: var(--raise);
+  color: var(--muted);
+  padding: 3px 8px;
+}
+
+/* Turn Changed-Files Summary Bar */
+.tf-bar {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  margin: 6px 12px 0;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r);
+  background: var(--bg);
+  overflow: hidden;
+}
+
+/* lines up with the messages: .thread centres each child with auto side margins (chat.css) */
+.thread > .thread-footer > .tf-bar {
+  margin: 8px auto 0;
+}
+
+/* "+N" on these phone-only rows: the text twin of --ok, 4.5:1 on white and on the rows' tints */
+:is(.tf-stats, .dx-file-actions, .dx-commit-meta) .n-add {
+  color: var(--ok-text);
+}
+
+.tf-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.tf-stats {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+}
+
+.tf-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line-soft);
+}
+
+.tf-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 4px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line-soft);
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.tf-row:last-child {
+  border-bottom: 0;
+}
+
+.tf-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  border-radius: var(--r-1);
+  border: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+}
+
+.tf-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+}
+
+/* Pull Request Tab */
+.pr-root {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 10px 12px 24px;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  font-size: var(--fs-md);
+}
+
+.pr-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pr-title {
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.pr-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  font-size: var(--fs-xs);
+  color: var(--body);
+}
+
+.pr-state {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font-weight: 600;
+  font-size: var(--fs-xs);
+}
+
+.pr-state.open { color: var(--ok-text); }
+.pr-state.merged {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.pr-state.closed { color: var(--danger-text); }
+.pr-state.draft { color: var(--body); }
+
+.pr-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-top: 1px solid var(--line-soft);
+  padding: 10px 0 0;
+}
+
+.pr-sec-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.pr-check-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line-soft);
+}
+
+.pr-check-row:first-of-type {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.pr-check-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pr-check-name {
+  flex: 1 1 6em;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.pr-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.pr-badge.pass { color: var(--ok-text); }
+.pr-badge.fail { color: var(--danger-text); }
+.pr-badge.pending { color: var(--ansi-3); }
+
+.pr-log-box {
+  margin: 0;
+  padding: 8px;
+  border-radius: var(--r-2);
+  border: 1px solid var(--line-soft);
+  background: var(--raise);
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.pr-thread-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 0 8px;
+}
+
+.pr-thread-card + .pr-thread-card {
+  border-top: 1px solid var(--line-soft);
+  padding-top: 8px;
+}
+
+.pr-thread-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  color: var(--body);
+}
+
+.pr-thread-body {
+  margin: 0;
+  font-size: var(--fs-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.pr-merge-box,
+.pr-confirm-target {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pr-merge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.pr-select {
+  max-width: 100%;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: var(--fs-sm);
+}
+
+.pr-confirm-box code {
+  display: block;
+  line-height: var(--lh-sm);
+  color: var(--body);
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+}
+
+.pr-confirm-box {
+  scroll-margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  font-size: var(--fs-sm);
+  border: 1px solid var(--danger);
+  border-radius: var(--r);
+  background: var(--raise);
+}
+
+.pr-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.pr-btn.primary {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.pr-btn.danger {
+  border-color: var(--danger);
+  color: var(--danger-text);
+  font-weight: 600;
+}
+
+.pr-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.pr-notice {
+  padding: 8px 10px;
+  border-radius: var(--r-2);
+  border: 1px solid var(--line-soft);
+  font-size: var(--fs-sm);
+  color: var(--body);
+}
+
+.pr-notice .pr-merge-row,
+.pr-log-box + .pr-btn,
+.pr-btn + .pr-notice {
+  margin-top: 8px;
+}
+
+.pr-notice.bad {
+  border-color: var(--danger);
+  color: var(--danger-text);
+}
+
+.pr-notice.ok {
+  border-color: var(--ok);
+  color: var(--ok-text);
+}

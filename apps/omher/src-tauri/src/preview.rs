@@ -1102,6 +1102,9 @@ pub fn preview_proxy_start(
     parent_origin: Option<String>,
     proxies: tauri::State<'_, Arc<PreviewProxies>>,
 ) -> Result<String, String> {
+    if crate::remote_web::is_headless() {
+        return Err("preview_proxy_start is not available from a phone".into());
+    }
     proxies.start(port, parent_origin)
 }
 
@@ -1111,6 +1114,9 @@ pub fn preview_proxy_stop(
     port: u16,
     proxies: tauri::State<'_, Arc<PreviewProxies>>,
 ) -> Result<(), String> {
+    if crate::remote_web::is_headless() {
+        return Err("preview_proxy_stop is not available from a phone".into());
+    }
     validate_local_port(port)?;
     proxies.stop(port);
     Ok(())

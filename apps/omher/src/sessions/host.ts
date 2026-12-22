@@ -147,6 +147,10 @@ export interface SessionHost extends HistoryHost {
   /** Stop the program of terminal `pty` that holds `port` under `name`, after the person confirmed it (rule 61): the
    *  shell checks again that this process of that terminal holds that port now; `gone` when none does. */
   termPortStop?(pty: number, port: number, name: string): Promise<PortStop>;
+  /** Safely create a linked Git worktree for `repoRoot` on a new `branch` inside sibling `folderName`. */
+  worktreeCreate?(repoRoot: string, branch: string, folderName: string): Promise<{ path: string; branch: string; head: string }>;
+  /** Safely remove a linked Git worktree after explicit confirmation, refusing dirty/root/active/symlink paths. */
+  worktreeRemove?(repoRoot: string, worktreePath: string, confirm: boolean, branch: string, head: string): Promise<void>;
   /** How many asks wait: a Dock / launcher count, or a dot on the Windows taskbar button. 0 clears it. */
   badge(count: number): Promise<void>;
   /** The tray's line (`omher — 2 working · 1 needs you`) and, on macOS, the count beside the tray icon while bots
@@ -364,6 +368,14 @@ export class TauriHost implements SessionHost {
     const { invoke } = await this.core();
     return invoke<PortStop>("term_port_stop", { pty, port, name });
   }
+  async worktreeCreate(repoRoot: string, branch: string, folderName: string) {
+    const { invoke } = await this.core();
+    return invoke<{ path: string; branch: string; head: string }>("worktree_create", { repoRoot, branch, folderName });
+  }
+  async worktreeRemove(repoRoot: string, worktreePath: string, confirm: boolean, branch: string, head: string) {
+    const { invoke } = await this.core();
+    await invoke("worktree_remove", { repoRoot, worktreePath, confirm, branch, head });
+  }
   async badge(count: number) {
     const { invoke } = await this.core();
     await invoke("asks_badge", { count });
@@ -517,7 +529,14 @@ export interface MockCall {
     | "rterm.end"
     | "move.check"
     | "move.send"
-    | "kept.attach";
+    | "kept.attach"
+    | "worktree.create"
+    | "worktree.remove";
+  repoRoot?: string;
+  branch?: string;
+  folderName?: string;
+  worktreePath?: string;
+  head?: string;
   id?: number;
   /** rterm.start / rterm.end: where the row runs and its link id */
   on?: string;
@@ -1290,6 +1309,31 @@ export class MockHost implements SessionHost {
     if (!told || i < 0) return "gone";
     told.splice(i, 1);
     return "stopped";
+  }
+  async worktreeCreate(repoRoot: string, branch: string, folderName: string): Promise<{ path: string; branch: string; head: string }> {
+    const b = branch.trim();
+    const f = folderName.trim();
+    if (!b || b.length > 120 || b.startsWith("-") || b.startsWith("/") || b.endsWith("/") || b.endsWith(".") || b.endsWith(".lock") || b.includes("..") || b.includes("//") || b.includes("@{") || !/^[A-Za-z0-9._/-]+$/.test(b)) {
+      throw new Error("invalid branch name");
+    }
+    if (!f || f.length > 100 || f === "." || f === ".." || f.startsWith("-") || f.startsWith(".") || f.includes("/") || f.includes("\\") || f.includes("..") || !/^[A-Za-z0-9._-]+$/.test(f)) {
+      throw new Error("invalid folder name");
+    }
+    const cleanRoot = repoRoot.replace(/\/+$/, "");
+    const slash = cleanRoot.lastIndexOf("/");
+    const parent = slash > 0 ? cleanRoot.slice(0, slash) : "/tmp";
+    const created = { path: `${parent}/${f}`, branch: b, head: "1".repeat(40) };
+    this.log({ op: "worktree.create", repoRoot, branch: b, folderName: f, path: created.path });
+    return created;
+  }
+  async worktreeRemove(repoRoot: string, worktreePath: string, confirm: boolean, branch: string, head: string): Promise<void> {
+    if (!confirm) throw new Error("worktree removal requires confirmation");
+    const cleanRoot = repoRoot.replace(/\/+$/, "");
+    const cleanWt = worktreePath.replace(/\/+$/, "");
+    if (!cleanWt || cleanWt === cleanRoot) throw new Error("cannot remove the main repository root");
+    const dirtySet = (this.g as { __omherMockDirtyWorktrees?: string[] }).__omherMockDirtyWorktrees ?? [];
+    if (dirtySet.includes(cleanWt)) throw new Error("cannot remove worktree with uncommitted changes");
+    this.log({ op: "worktree.remove", repoRoot, worktreePath: cleanWt, branch, head });
   }
   /** As the shell: the conversation the Antigravity running in pty `id` holds open (`__omherMockAgyOwn[id]`, or
    *  `__omherMockFgOwn[id]` for a Shell row's pty), and nothing once that program ended or is not Antigravity. */

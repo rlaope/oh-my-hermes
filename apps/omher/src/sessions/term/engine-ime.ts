@@ -125,6 +125,19 @@ export class ImeInput {
     this.flush();
     return false;
   }
+
+  beforeDockKey(): boolean {
+    if (this.composing) return false;
+    this.flush();
+    return true;
+  }
+}
+
+const inputs = new WeakMap<Terminal, ImeInput>();
+
+/** A dock button keeps focus, so WebKit has no focusout to commit the held syllable before the key. */
+export function beforeDockKey(term: Terminal): boolean {
+  return inputs.get(term)?.beforeDockKey() ?? true;
 }
 
 /** Put the IME handling in front of xterm's for `term` (open, inside `host`). Returns what undoes it. */
@@ -167,6 +180,7 @@ export function attachIme(term: Terminal, host: HTMLElement): () => void {
     },
     show,
   });
+  inputs.set(term, ime);
   const textarea = () => term.textarea;
   const mine = (e: Event) => e.target === textarea();
   const stop = (e: Event) => {
@@ -205,6 +219,7 @@ export function attachIme(term: Terminal, host: HTMLElement): () => void {
   // syllable just echoed and hid it, then jumped two cells on the next keystroke.
   const follow = term.onRender(() => shown !== null && show(shown));
   return () => {
+    if (inputs.get(term) === ime) inputs.delete(term);
     for (const [type, fn] of on) host.removeEventListener(type, fn, true);
     follow.dispose();
   };

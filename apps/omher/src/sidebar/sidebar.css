@@ -2709,3 +2709,484 @@ body.row-dragging .bot-w .bot-new {
 .search .search-clear { width: 22px; height: 22px; flex: none; color: var(--muted); }
 .search .search-clear:hover { color: var(--ink); }
 .search .search-clear svg { width: 12px; }
+
+/* ---- The phone's drawer (a window under 700px: .window.narrow) -------------------------------------------------- */
+.window.narrow .side-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin-inline: -8px;
+  padding-inline: 8px;
+}
+.window.narrow .side-sec {
+  flex: none;
+  min-height: 0;
+  max-height: none;
+}
+/* the Agents inbox too: its desktop basis 0 fills a sidebar of set height, and in the drawer's content-high section it
+   came out 0px tall, its rows cut to a sliver under GitHub */
+.window.narrow .side-sec > :is(.bot-list, .ss-list, .agent-inbox) {
+  flex: 1 1 auto;
+  overflow: visible;
+}
+.window.narrow .side-top {
+  height: 48px;
+}
+.window.narrow :is(.drawer-x, .tk-bar-ic) {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+.window.narrow button.brand {
+  min-height: 44px !important;
+  transition: transform var(--dur-1) var(--ease-out);
+}
+.window.narrow button.brand:active {
+  transform: scale(0.98);
+}
+.window.narrow .needs-w {
+  margin: 0 0 8px;
+}
+.window.narrow .side-mode {
+  height: auto;
+  min-height: 44px;
+  padding: 2px;
+  margin: 0 0 8px;
+  gap: 3px;
+}
+.window.narrow :is(.side-mode-btn, .side-rail-btn) {
+  height: 44px;
+  min-height: 44px;
+  line-height: 1.2;
+  padding: 0 6px;
+  font-size: var(--fs-xs);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  margin-left: 0;
+}
+.window.narrow .tk-bar {
+  margin: 0 0 4px;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.window.narrow .tk-bar-main {
+  min-width: max-content;
+  min-height: 44px !important;
+  padding: 0 0 0 var(--side-x);
+  font-size: var(--fs-xs);
+  color: var(--body);
+}
+.window.narrow .tk-badge {
+  min-width: 18px;
+  min-height: 16px;
+  margin-inline: 14px;
+  font-size: var(--fs-2xs);
+}
+.window.narrow .tk-bar-src {
+  padding-right: 2px;
+  margin-left: auto;
+  gap: 0;
+}
+.window.narrow :is(.bot, .tk-bar-main, .tk-gh-chip, .th-open, .needs-strip, .row-mi, .ss-plus):active {
+  transform: scale(0.98);
+  background: var(--raise2);
+}
+.window.narrow :is(.bot, .tk-bar-main, .tk-gh-chip, .th-open, .needs-strip, .row-mi, .ss-plus) {
+  transition:
+    background var(--dur-1) var(--ease-out),
+    transform var(--dur-1) var(--ease-out);
+}
+.window.narrow .side-sec + .side-sec {
+  margin-top: 4px;
+  padding-top: 8px;
+}
+.window.narrow :is(.side-sh.side-sh-row, .side-sh.side-sh-bots) {
+  min-height: 44px;
+  height: auto;
+  padding-bottom: 0;
+  align-items: center;
+  font-size: var(--fs-2xs);
+}
+.window.narrow .work-sum {
+  min-height: 44px;
+  margin: 0;
+  padding: 0 8px;
+  font-size: var(--fs-xs);
+  line-height: var(--lh-xs);
+}
+.window.narrow .side-sh-row .ss-add,
+.window.narrow .side-add {
+  align-items: center;
+  gap: 20px;
+}
+.window.narrow .needs-strip {
+  min-height: 44px;
+  height: auto;
+  padding: 4px 10px;
+  background: var(--needs-soft);
+  border-radius: var(--r-3);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--needs) 34%, transparent);
+}
+.window.narrow .needs-w.open .needs-strip {
+  transform: none;
+}
+.window.narrow .bot {
+  min-height: 44px;
+  padding-block: 6px;
+  /* the time, a mark, on its own 16px line inside the name's 18px one: the row's two lines stay 18px at any pixel ratio */
+  --bot-t-lh: var(--lh-2xs);
+}
+.window.narrow .bot > .ui-ring-w,
+.window.narrow .bot > .ui-ring-w > .ui-av {
+  width: 30px !important;
+  height: 30px !important;
+}
+.window.narrow .bot > .ui-ring-w > .ui-ring {
+  width: 37px !important;
+  height: 37px !important;
+}
+.window.narrow .bot-t.wait {
+  color: var(--needs-text, var(--needs));
+  font-weight: 600;
+}
+@media (hover: none) {
+  .window.narrow .bot-more {
+    opacity: 1;
+    top: 5px;
+    right: 12px;
+    z-index: 2;
+  }
+  .window.narrow .bot-w:not(.menu-open) > .bot-more:not(:active) {
+    background: none;
+  }
+  .window.narrow .bot-more::before {
+    content: "";
+    position: absolute;
+    inset: -3px -12px -21px -10px;
+  }
+  .window.narrow .bot-w:has(> .bot .bot-p:empty) > .bot-more {
+    top: 12px;
+  }
+  .window.narrow .bot-w:has(> .bot .bot-p:empty) > .bot-more::before {
+    inset-block: -12px;
+  }
+  .window.narrow .bot-w:is(:has(.bot-more), .can-new) .bot-m {
+    padding-right: 0;
+  }
+  .window.narrow .bot-w:is(:has(.bot-more), .can-new) .bot-r1 {
+    padding-right: 30px;
+  }
+}
+.window.narrow .bot-p {
+  font-size: var(--fs-xs);
+  line-height: var(--lh-xs);
+  color: var(--muted);
+}
+/* the chosen row's time reads in --muted on --active-row, as its subtitle does; a status time keeps its own ink */
+.window.narrow .bot.active .bot-t:not(.wait):not(.done) {
+  color: var(--muted);
+}
+.window.narrow .side .th-title {
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  color: var(--body);
+  text-wrap: pretty;
+}
+.window.narrow .side :is(.th-time, .th-harness) {
+  align-self: start;
+  /* a mark: 12px on a phone (the desktop sets the time at 10.5px) */
+  font-size: var(--fs-2xs);
+}
+.window.narrow .side .th-row:not(.unread) .th-sub {
+  grid-column: 2 / -1;
+}
+.window.narrow .badge {
+  min-width: 16px;
+  height: 16px;
+}
+/* a tab's count is a mark: the phone's 12px on the desktop's line */
+.window.narrow .nav.nav-i .nav-count {
+  font-size: var(--fs-2xs);
+}
+.window.narrow .row-menu {
+  width: 264px;
+  transform-origin: top right;
+  animation: sheet-in var(--dur-2) var(--ease-out) both;
+}
+.window.narrow .row-mi {
+  height: 44px;
+  padding: 0 12px;
+  color: var(--ink);
+}
+.window.narrow .row-mi.two {
+  height: auto;
+  padding: 6px 12px;
+  line-height: var(--lh-xs);
+}
+.window.narrow :is(.row-mi-sub, .upd-line, .uc-problem, .ss-start, .needs-ctx, .needs-opt) {
+  font-size: var(--fs-xs);
+  line-height: var(--lh-xs);
+}
+.window.narrow .row-mi[data-testid="row-remove"] {
+  color: var(--danger);
+}
+.window.narrow .row-mi[aria-disabled] {
+  color: var(--disabled-ink);
+}
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .window.narrow .row-menu {
+    animation: none;
+  }
+  .window.narrow :is(.bot, .tk-bar-main, .th-open, .needs-strip, .row-mi, .ss-plus):active {
+    transform: none;
+  }
+}
+.window.narrow :is(.needs-t, .needs-item .needs-b) {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+.window.narrow .needs-sep {
+  max-width: 100%;
+  vertical-align: bottom;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.window.narrow .needs-q {
+  line-height: var(--lh-xs);
+}
+.window.narrow :is(.tr-line, .tr-cwd) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.window.narrow .ss-list {
+  gap: 2px;
+  padding-bottom: 8px;
+}
+.window.narrow .ss-row.tr .ss-open {
+  grid-template-columns: 10px 18px minmax(0, 1fr);
+  grid-template-rows: auto;
+  column-gap: 8px;
+  row-gap: 0;
+  min-height: 44px;
+  padding: 6px 8px;
+}
+.window.narrow .ss-row.tr .tst {
+  width: 10px;
+  height: 10px;
+  flex: 0 0 10px;
+}
+.window.narrow .ss-row.tr .tst svg {
+  max-width: 10px;
+  max-height: 10px;
+}
+.window.narrow .ss-row.tr .tr-sub {
+  display: none;
+  grid-column: 3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.window.narrow .ss-row.tr.has-ports .ss-open {
+  grid-template-rows: auto auto;
+  padding-right: calc(12px + var(--ports-w, 0px));
+}
+.window.narrow .tr-ports {
+  right: 8px;
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%);
+  height: 18px;
+  gap: 4px;
+  z-index: 2;
+}
+.window.narrow .tr-port {
+  height: 18px;
+  min-width: 38px;
+  justify-content: center;
+  padding: 0 4px;
+}
+.window.narrow .tr-n {
+  padding-right: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: var(--lh-sm);
+}
+.window.narrow .ss-row.tr :is(.ss-more, .ss-x) {
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+}
+.window.narrow .ss-row.tr .ss-x {
+  right: 10px;
+}
+.window.narrow .ss-row.tr .ss-more {
+  right: 56px;
+}
+@media (hover: none) {
+  .window.narrow .bot-new,
+  .window.narrow .ss-row.tr .tr-age {
+    display: none;
+  }
+  .window.narrow .ss-row.tr .ss-open {
+    padding-right: 88px;
+  }
+  .window.narrow .ss-row.tr.has-ports .ss-open {
+    padding-right: calc(104px + var(--ports-w, 0px));
+  }
+  .window.narrow .ss-row.tr .tr-ports {
+    right: 98px;
+  }
+}
+.window.narrow .tg {
+  gap: 2px;
+  padding: 4px 4px 8px;
+  margin-bottom: 6px;
+}
+.window.narrow .tg-h {
+  position: relative;
+  z-index: 2;
+  padding: 0;
+}
+.window.narrow .tg-h.first {
+  margin-top: 8px;
+}
+.window.narrow .tg-open {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 6px;
+  row-gap: 1px;
+  min-height: 44px !important;
+  padding: 2px 44px 2px calc(var(--side-x) - 2px);
+}
+.window.narrow .tg-b {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  min-width: 0;
+}
+.window.narrow .tg-sum {
+  margin-left: auto;
+}
+.window.narrow :is(.tg-plus, .tg-wt-plus, .tg-rfolder-plus) {
+  flex: 0 0 44px;
+  opacity: 1;
+  z-index: 2;
+  top: 0;
+  right: 0;
+  transform: none;
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+}
+.window.narrow .side-sec[data-testid="side-sessions"] {
+  margin-bottom: 8px;
+  padding-bottom: 16px;
+}
+.window.narrow .side-foot {
+  position: relative;
+  padding: 2px 0 0;
+  border-top: 1px solid var(--line-soft);
+}
+.window.narrow .side-foot > .dock {
+  margin: 0;
+  padding: 6px 0 2px;
+  border-top: 0;
+}
+.window.narrow .foot-row {
+  min-height: 44px;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.window.narrow .me {
+  /* The status card anchors to the whole footer so it leaves both rows visible. */
+  margin-top: 0;
+  padding-block: 0;
+  row-gap: 0;
+}
+.window.narrow .foot-row > .upd {
+  margin: 0 -6px 0 auto;
+  /* a mark: the bundle's 12px floor */
+  font-size: var(--fs-2xs);
+  line-height: var(--lh-2xs);
+}
+.window.narrow .me-btn {
+  min-height: 44px;
+}
+.window.narrow .me .usage {
+  position: static;
+  /* 8px past the row's 10px gap: the PC status mark before it keeps the marks' 44px spacing */
+  margin: 0 2px 0 8px;
+  padding: 0;
+  gap: 18px;
+}
+.window.narrow .usage-pop-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 59;
+  background: var(--scrim);
+  pointer-events: auto;
+}
+.window.narrow .usage-more {
+  display: inline-grid;
+  place-items: center;
+  min-width: 26px;
+  height: 26px;
+  color: var(--muted);
+}
+.window.narrow .usage-card {
+  --usage-caret: none;
+  left: 0;
+  right: 0;
+  width: auto;
+  max-width: none;
+  max-height: calc(100dvh - 118px - env(safe-area-inset-bottom, 0px) - env(safe-area-inset-top, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px 12px;
+  z-index: 60;
+}
+.window.narrow .uc-head {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+.window.narrow .uc-acct {
+  margin-left: auto;
+  text-align: right;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.window.narrow .uc-note {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.window.narrow .uc-who {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

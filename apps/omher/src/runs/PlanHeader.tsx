@@ -21,16 +21,20 @@ export function PlanHeader({
   summary,
   run,
   bot,
+  model,
   nowS,
   action,
+  onRequest,
 }: {
   summary: AgentRunSummary;
   /** The run with its nodes, once loaded: the waiting count and whether anything started come from it. */
   run?: (AgentRun & { startsAt?: number }) | null;
-  bot: Bot;
+  bot?: Bot;
+  model?: string;
   nowS: number;
   /** At the right end of the title's row (the panel's full-view button). */
   action?: ReactNode;
+  onRequest?: (text: string) => boolean;
 }) {
   const s = useStore();
   const c = summary.counts;
@@ -46,17 +50,18 @@ export function PlanHeader({
       : t("graph.notStarted")
     : t(`graph.run.${summary.state}`);
   const name = runName(summary.id);
-  const prefill = (text: string) => getStore().actions.prefill(text);
+  const prefill = (text: string) => (onRequest ? onRequest(text) : getStore().actions.prefill(text));
   // what waits on the person in this bot's chat while the plan runs: the newest opens, as from the sidebar's strip
-  const asks = summary.agent || summary.state !== "running" ? [] : selectAsks(s).filter((a) => a.bot === bot.name);
+  const asks = summary.agent || summary.state !== "running" || !bot ? [] : selectAsks(s).filter((a) => a.bot === bot.name);
   const newest = asks.reduce<(typeof asks)[number] | null>((a, b) => (!a || b.ts > a.ts ? b : a), null);
   // who runs it: the bot's own runs name the main agent's model and the effort it thinks at; a CLI session's names
   // the CLI and the folder it ran in
-  const effort = s.chats[bot.name]?.reasoning ?? "";
+  const effort = bot ? s.chats[bot.name]?.reasoning ?? "" : "";
+  const shownModel = bot?.model || model || "";
   const who = summary.agent
     ? [cliName(summary.agent), summary.cwd ? folder(summary.cwd) : ""].filter(Boolean).join(" · ")
-    : bot.model
-      ? [modelName(bot.model), effort && effort !== "none" ? t("graph.effort", { e: effort }) : "", t("graph.main")].filter(Boolean).join(" · ")
+    : shownModel
+      ? [modelName(shownModel), effort && effort !== "none" ? t("graph.effort", { e: effort }) : "", t("graph.main")].filter(Boolean).join(" · ")
       : "";
   // a run its record calls running, quiet for a day: no live dot or word, a muted "no update for 9d"
   const stale = !!summary.stale && summary.state === "running";
@@ -91,7 +96,7 @@ export function PlanHeader({
       </div>
       {who && (
         <div className="ph-who" data-testid="run-plan-where" title={who}>
-          {summary.agent ? <AgentIcon id={summary.agent} size={12} /> : <ModelIcon model={bot.model} provider={bot.provider} size={12} />}
+          {summary.agent ? <AgentIcon id={summary.agent} size={12} /> : <ModelIcon model={shownModel} provider={bot?.provider ?? ""} size={12} />}
           <span className="ph-who-t">{who}</span>
         </div>
       )}

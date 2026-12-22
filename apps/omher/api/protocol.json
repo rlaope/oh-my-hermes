@@ -7,6 +7,10 @@
           "optional": false,
           "type": "string"
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "session": {
           "optional": true,
           "type": "string"
@@ -28,6 +32,10 @@
           "type": "string"
         },
         "cwd": {
+          "optional": true,
+          "type": "string"
+        },
+        "peer_host": {
           "optional": true,
           "type": "string"
         },
@@ -91,6 +99,10 @@
           "optional": false,
           "type": "string"
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "retry": {
           "optional": true,
           "type": "boolean"
@@ -113,6 +125,10 @@
         },
         "delivery_id": {
           "optional": false,
+          "type": "string"
+        },
+        "peer_host": {
+          "optional": true,
           "type": "string"
         },
         "reason": {
@@ -143,6 +159,10 @@
           "optional": false,
           "type": "boolean"
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "session": {
           "optional": true,
           "type": "string"
@@ -156,6 +176,10 @@
           "type": "string"
         },
         "id": {
+          "optional": true,
+          "type": "string"
+        },
+        "peer_host": {
           "optional": true,
           "type": "string"
         },
@@ -187,6 +211,10 @@
           "optional": false,
           "type": "string"
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "running": {
           "optional": false,
           "type": "boolean"
@@ -207,6 +235,10 @@
           "optional": false,
           "type": "string"
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "session": {
           "optional": true,
           "type": "string"
@@ -223,6 +255,10 @@
           "optional": false,
           "type": "string | null"
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "session": {
           "optional": true,
           "type": "string"
@@ -237,6 +273,10 @@
         },
         "error": {
           "optional": false,
+          "type": "string"
+        },
+        "peer_host": {
+          "optional": true,
           "type": "string"
         },
         "question": {
@@ -267,6 +307,10 @@
           "optional": false,
           "type": "string"
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "session": {
           "optional": true,
           "type": "string"
@@ -283,6 +327,10 @@
           "optional": false,
           "type": "LostTurn[]"
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "session": {
           "optional": true,
           "type": "string"
@@ -293,6 +341,10 @@
       "fields": {
         "bot": {
           "optional": false,
+          "type": "string"
+        },
+        "peer_host": {
+          "optional": true,
           "type": "string"
         },
         "previous_target_session_id": {
@@ -326,6 +378,10 @@
         "multi_select": {
           "optional": true,
           "type": "boolean"
+        },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
         },
         "question": {
           "optional": false,
@@ -367,6 +423,10 @@
           "optional": false,
           "type": "string"
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "session": {
           "optional": true,
           "type": "string"
@@ -381,6 +441,10 @@
       "fields": {
         "bot": {
           "optional": false,
+          "type": "string"
+        },
+        "peer_host": {
+          "optional": true,
           "type": "string"
         },
         "segment_id": {
@@ -409,6 +473,10 @@
         },
         "device_id": {
           "optional": false,
+          "type": "string"
+        },
+        "peer_host": {
+          "optional": true,
           "type": "string"
         },
         "request_id": {
@@ -451,6 +519,10 @@
           "optional": false,
           "type": "string"
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "request_id": {
           "optional": false,
           "type": "string"
@@ -491,6 +563,10 @@
           "optional": false,
           "type": "boolean"
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "request_id": {
           "optional": false,
           "type": "string"
@@ -517,6 +593,10 @@
       "fields": {
         "bot": {
           "optional": false,
+          "type": "string"
+        },
+        "peer_host": {
+          "optional": true,
           "type": "string"
         },
         "reason": {
@@ -547,6 +627,10 @@
           "optional": false,
           "type": "string"
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "request_id": {
           "optional": false,
           "type": "string"
@@ -563,6 +647,10 @@
           "optional": false,
           "type": "string"
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "session": {
           "optional": true,
           "type": "string"
@@ -573,6 +661,10 @@
       "fields": {
         "bot": {
           "optional": false,
+          "type": "string"
+        },
+        "peer_host": {
+          "optional": true,
           "type": "string"
         },
         "reason": {
@@ -593,6 +685,10 @@
         },
         "id": {
           "optional": false,
+          "type": "string"
+        },
+        "peer_host": {
+          "optional": true,
           "type": "string"
         },
         "session": {
@@ -623,6 +719,10 @@
           "optional": false,
           "type": "string"
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "session": {
           "optional": true,
           "type": "string"
@@ -639,6 +739,10 @@
           "optional": false,
           "type": "string"
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "session": {
           "optional": true,
           "type": "string"
@@ -653,6 +757,10 @@
         },
         "id": {
           "optional": false,
+          "type": "string"
+        },
+        "peer_host": {
+          "optional": true,
           "type": "string"
         },
         "session": {
@@ -673,6 +781,10 @@
         },
         "model": {
           "optional": false,
+          "type": "string"
+        },
+        "peer_host": {
+          "optional": true,
           "type": "string"
         },
         "provider": {
@@ -723,6 +835,10 @@
           "optional": false,
           "type": "PlanItem[]"
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "session": {
           "optional": true,
           "type": "string"
@@ -733,6 +849,10 @@
       "fields": {
         "bot": {
           "optional": false,
+          "type": "string"
+        },
+        "peer_host": {
+          "optional": true,
           "type": "string"
         },
         "session": {
@@ -753,6 +873,10 @@
         },
         "name": {
           "optional": false,
+          "type": "string"
+        },
+        "peer_host": {
+          "optional": true,
           "type": "string"
         },
         "session": {
@@ -777,6 +901,10 @@
       "fields": {
         "bot": {
           "optional": false,
+          "type": "string"
+        },
+        "peer_host": {
+          "optional": true,
           "type": "string"
         },
         "session": {
@@ -804,6 +932,10 @@
           "type": "number"
         },
         "id": {
+          "optional": true,
+          "type": "string"
+        },
+        "peer_host": {
           "optional": true,
           "type": "string"
         },
@@ -839,6 +971,10 @@
           "optional": false,
           "type": "string"
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "session": {
           "optional": true,
           "type": "string"
@@ -853,6 +989,10 @@
       "fields": {
         "bot": {
           "optional": false,
+          "type": "string"
+        },
+        "peer_host": {
+          "optional": true,
           "type": "string"
         },
         "reason": {
@@ -873,6 +1013,10 @@
       "fields": {
         "bot": {
           "optional": false,
+          "type": "string"
+        },
+        "peer_host": {
+          "optional": true,
           "type": "string"
         },
         "session": {
@@ -896,6 +1040,10 @@
           "type": "string"
         },
         "broadcast_id": {
+          "optional": true,
+          "type": "string"
+        },
+        "peer_host": {
           "optional": true,
           "type": "string"
         },
@@ -931,6 +1079,10 @@
           "optional": false,
           "type": "{ platform: string; place: string } | null"
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "routine_id": {
           "optional": false,
           "type": "string"
@@ -963,6 +1115,10 @@
           "optional": false,
           "type": "string"
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "routine_id": {
           "optional": false,
           "type": "string"
@@ -987,8 +1143,52 @@
           "optional": false,
           "type": "string"
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "session": {
           "optional": true,
+          "type": "string"
+        }
+      }
+    },
+    "runs.conversation_delta": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "model": {
+          "optional": true,
+          "type": "string | null"
+        },
+        "ops": {
+          "optional": false,
+          "type": "ConversationDeltaOp[]"
+        },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
+        "ref": {
+          "optional": false,
+          "type": "string"
+        },
+        "seq": {
+          "optional": false,
+          "type": "number"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "state": {
+          "optional": true,
+          "type": "string | null"
+        },
+        "sub_id": {
+          "optional": false,
           "type": "string"
         }
       }
@@ -997,6 +1197,10 @@
       "fields": {
         "bot": {
           "optional": false,
+          "type": "string"
+        },
+        "peer_host": {
+          "optional": true,
           "type": "string"
         },
         "session": {
@@ -1019,6 +1223,10 @@
           "optional": false,
           "type": "string"
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "session": {
           "optional": true,
           "type": "string"
@@ -1034,6 +1242,10 @@
         "fallback": {
           "optional": true,
           "type": "boolean"
+        },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
         },
         "retry": {
           "optional": true,
@@ -1053,6 +1265,10 @@
       "fields": {
         "bot": {
           "optional": false,
+          "type": "string"
+        },
+        "peer_host": {
+          "optional": true,
           "type": "string"
         },
         "session": {
@@ -1115,6 +1331,10 @@
           "optional": true,
           "type": "string"
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "seconds": {
           "optional": true,
           "type": "number"
@@ -1147,6 +1367,10 @@
           "optional": false,
           "type": "string"
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "session": {
           "optional": true,
           "type": "string"
@@ -1166,6 +1390,10 @@
         "files": {
           "optional": false,
           "type": "DiffFile[]"
+        },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
         },
         "session": {
           "optional": true,
@@ -1203,6 +1431,10 @@
           "optional": false,
           "type": "boolean"
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "session": {
           "optional": true,
           "type": "string"
@@ -1225,6 +1457,10 @@
         },
         "mime": {
           "optional": false,
+          "type": "string"
+        },
+        "peer_host": {
+          "optional": true,
           "type": "string"
         },
         "session": {
@@ -1271,6 +1507,10 @@
           "optional": false,
           "type": "string"
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "session": {
           "optional": true,
           "type": "string"
@@ -1307,6 +1547,10 @@
           "optional": false,
           "type": "\"done\" | \"interrupted\" | \"ended\" | \"error\""
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "quiet": {
           "optional": true,
           "type": "boolean"
@@ -1335,6 +1579,10 @@
           "optional": true,
           "type": "boolean"
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "session": {
           "optional": true,
           "type": "string"
@@ -1351,6 +1599,10 @@
           "optional": false,
           "type": "string"
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "session": {
           "optional": true,
           "type": "string"
@@ -1365,6 +1617,10 @@
       "fields": {
         "bot": {
           "optional": false,
+          "type": "string"
+        },
+        "peer_host": {
+          "optional": true,
           "type": "string"
         },
         "provider": {
@@ -1391,6 +1647,10 @@
           "optional": false,
           "type": "string"
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "session": {
           "optional": true,
           "type": "string"
@@ -1415,6 +1675,10 @@
           "optional": false,
           "type": "string"
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "session": {
           "optional": true,
           "type": "string"
@@ -1431,6 +1695,10 @@
           "optional": false,
           "type": "string"
         },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
         "session": {
           "optional": true,
           "type": "string"
@@ -1445,6 +1713,10 @@
       "fields": {
         "bot": {
           "optional": false,
+          "type": "string"
+        },
+        "peer_host": {
+          "optional": true,
           "type": "string"
         },
         "session": {
@@ -1466,6 +1738,10 @@
         "channels": {
           "optional": false,
           "type": "number"
+        },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
         },
         "sample_rate": {
           "optional": false,
@@ -1623,6 +1899,15 @@
         }
       },
       "result": "AcpRegistryResult"
+    },
+    "agents.catalog": {
+      "params": {
+        "refresh": {
+          "optional": true,
+          "type": "boolean"
+        }
+      },
+      "result": "AgentsCatalogResult"
     },
     "approval.respond": {
       "params": {
@@ -2460,6 +2745,73 @@
       },
       "result": "BackupSet"
     },
+    "files.read": {
+      "params": {
+        "bot": {
+          "optional": true,
+          "type": "string"
+        },
+        "cwd": {
+          "optional": true,
+          "type": "string"
+        },
+        "length": {
+          "optional": true,
+          "type": "number"
+        },
+        "offset": {
+          "optional": true,
+          "type": "number"
+        },
+        "path": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "FilesReadResult"
+    },
+    "files.search": {
+      "params": {
+        "bot": {
+          "optional": true,
+          "type": "string"
+        },
+        "cwd": {
+          "optional": true,
+          "type": "string"
+        },
+        "limit": {
+          "optional": true,
+          "type": "number"
+        },
+        "query": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "FilesSearchResult"
+    },
+    "files.tree": {
+      "params": {
+        "bot": {
+          "optional": true,
+          "type": "string"
+        },
+        "cwd": {
+          "optional": true,
+          "type": "string"
+        },
+        "include_hidden": {
+          "optional": true,
+          "type": "boolean"
+        },
+        "path": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "FilesTreeResult"
+    },
     "folder.close": {
       "params": {
         "bot": {
@@ -2687,6 +3039,52 @@
       },
       "result": "WorktreeDiff"
     },
+    "panel.diff_ext": {
+      "params": {
+        "base": {
+          "optional": true,
+          "type": "string"
+        },
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "context": {
+          "optional": true,
+          "type": "number"
+        },
+        "mode": {
+          "optional": true,
+          "type": "DiffExtMode"
+        },
+        "path": {
+          "optional": true,
+          "type": "string"
+        },
+        "sha": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "ExtendedDiffResult"
+    },
+    "panel.git_log": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "limit": {
+          "optional": true,
+          "type": "number"
+        },
+        "path": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "GitLogResult"
+    },
     "panel.open_pr": {
       "params": {
         "body": {
@@ -2708,6 +3106,65 @@
       },
       "result": "ShipPr"
     },
+    "panel.pr_check_log": {
+      "params": {
+        "bot": {
+          "optional": true,
+          "type": "string"
+        },
+        "cwd": {
+          "optional": true,
+          "type": "string"
+        },
+        "path": {
+          "optional": true,
+          "type": "string"
+        },
+        "repo": {
+          "optional": false,
+          "type": "string"
+        },
+        "run_id": {
+          "optional": false,
+          "type": "number"
+        }
+      },
+      "result": "PrCheckLogResult"
+    },
+    "panel.pr_threads": {
+      "params": {
+        "bot": {
+          "optional": true,
+          "type": "string"
+        },
+        "cwd": {
+          "optional": true,
+          "type": "string"
+        },
+        "path": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "PrThreadsResult"
+    },
+    "panel.pr_view": {
+      "params": {
+        "bot": {
+          "optional": true,
+          "type": "string"
+        },
+        "cwd": {
+          "optional": true,
+          "type": "string"
+        },
+        "path": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "PrViewResult"
+    },
     "panel.push": {
       "params": {
         "bot": {
@@ -2720,6 +3177,91 @@
         }
       },
       "result": "ShipPush"
+    },
+    "panel.session_diff": {
+      "params": {
+        "cwd": {
+          "optional": false,
+          "type": "string"
+        },
+        "path": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "WorktreeDiff"
+    },
+    "panel.session_diff_ext": {
+      "params": {
+        "base": {
+          "optional": true,
+          "type": "string"
+        },
+        "context": {
+          "optional": true,
+          "type": "number"
+        },
+        "cwd": {
+          "optional": false,
+          "type": "string"
+        },
+        "mode": {
+          "optional": true,
+          "type": "DiffExtMode"
+        },
+        "path": {
+          "optional": true,
+          "type": "string"
+        },
+        "sha": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "ExtendedDiffResult"
+    },
+    "panel.session_git_log": {
+      "params": {
+        "cwd": {
+          "optional": false,
+          "type": "string"
+        },
+        "limit": {
+          "optional": true,
+          "type": "number"
+        },
+        "path": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "GitLogResult"
+    },
+    "panel.session_terminal": {
+      "params": {
+        "bot": {
+          "optional": true,
+          "type": "string"
+        },
+        "link": {
+          "optional": true,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "{ runs: TerminalRun[] }"
+    },
+    "panel.session_worktrees": {
+      "params": {
+        "cwd": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ worktrees: Worktree[] }"
     },
     "panel.ship_state": {
       "params": {
@@ -3355,6 +3897,51 @@
       },
       "result": "{ runs: AgentRunSummary[] }"
     },
+    "runs.node_session_sub": {
+      "params": {
+        "action": {
+          "optional": true,
+          "type": "\"subscribe\" | \"unsubscribe\""
+        },
+        "bot": {
+          "optional": true,
+          "type": "string"
+        },
+        "goal": {
+          "optional": true,
+          "type": "string"
+        },
+        "include_thinking": {
+          "optional": true,
+          "type": "boolean"
+        },
+        "node": {
+          "optional": true,
+          "type": "string"
+        },
+        "poll_s": {
+          "optional": true,
+          "type": "number"
+        },
+        "ref": {
+          "optional": true,
+          "type": "string"
+        },
+        "run": {
+          "optional": true,
+          "type": "string"
+        },
+        "since": {
+          "optional": true,
+          "type": "number"
+        },
+        "sub_id": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ subscribed: boolean; sub_id: string; session?: Record<string, unknown> | null; why?: string; executor?: string }"
+    },
     "runs.prs": {
       "params": {
         "bot": {
@@ -3367,6 +3954,44 @@
         }
       },
       "result": "{ prs: Record<string, NodePr> }"
+    },
+    "runs.session_get": {
+      "params": {
+        "bot": {
+          "optional": true,
+          "type": "string"
+        },
+        "link": {
+          "optional": true,
+          "type": "string"
+        },
+        "run": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "RunDetail"
+    },
+    "runs.session_list": {
+      "params": {
+        "bot": {
+          "optional": true,
+          "type": "string"
+        },
+        "link": {
+          "optional": true,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "{ runs: AgentRunSummary[] }"
     },
     "session.context": {
       "params": {
@@ -3476,6 +4101,15 @@
       },
       "result": "{ subagent_id: string; available: boolean; text: string; truncated: boolean }"
     },
+    "system.telemetry": {
+      "params": {
+        "peer": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "SystemTelemetry"
+    },
     "tasks.linear": {
       "params": {
         "bot": {
@@ -3503,6 +4137,41 @@
       },
       "result": "{ state: FolderGitState | null; later?: boolean }"
     },
+    "term_queue.add": {
+      "params": {
+        "scheduled_at": {
+          "optional": true,
+          "type": "number | null"
+        },
+        "session_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "text": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ item: TermQueueItem; items: TermQueueItem[] }"
+    },
+    "term_queue.cancel": {
+      "params": {
+        "item_id": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ removed: boolean; items: TermQueueItem[] }"
+    },
+    "term_queue.list": {
+      "params": {
+        "session_id": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "{ items: TermQueueItem[] }"
+    },
     "updates.component": {
       "params": {
         "component": {
@@ -3528,7 +4197,7 @@
     "voice.info": {
       "params": {
         "bot": {
-          "optional": false,
+          "optional": true,
           "type": "string"
         }
       },
@@ -3597,7 +4266,7 @@
     "voice.speak": {
       "params": {
         "bot": {
-          "optional": false,
+          "optional": true,
           "type": "string"
         },
         "part": {
@@ -3670,7 +4339,7 @@
     "voice.transcribe": {
       "params": {
         "bot": {
-          "optional": false,
+          "optional": true,
           "type": "string"
         },
         "data_base64": {
@@ -3680,9 +4349,17 @@
         "mime": {
           "optional": false,
           "type": "string"
+        },
+        "prompt_hint": {
+          "optional": true,
+          "type": "string"
+        },
+        "tidy": {
+          "optional": true,
+          "type": "boolean"
         }
       },
-      "result": "{ transcript: string; provider: string }"
+      "result": "{ transcript: string; provider: string; tidied?: boolean }"
     },
     "voice.tts.feed": {
       "params": {

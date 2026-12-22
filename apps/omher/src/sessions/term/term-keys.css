@@ -1,0 +1,546 @@
+/* The phone's dock under a terminal (TermKeys.tsx): one 44px row of keys that scrolls sideways, and above it, only
+   while it is in use, the line field. The dock uses app colours independently of the output palette. A key is drawn at the
+   desktop's control height and takes a finger through a transparent ring that fills the row, as every control on a
+   phone does (app/phone-touch.css); 44px wide, so no two rings meet. The row's right edge fades out while there are
+   more keys past it. Only a narrow window draws this dock (SessionView: `narrow &&`), so these rules are the phone's
+   without naming it. */
+.term-dock {
+  --key-face: color-mix(in srgb, var(--ink) 6%, var(--bg));
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border-top: 1px solid var(--line-soft, var(--line));
+}
+/* The line field uses the app's text face for natural-language composition. Its
+   label is the whole 44px of the row, so a finger anywhere on the row lands in the field */
+.term-ime {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 8px;
+}
+.term-ime.multi {
+  height: auto;
+  align-items: flex-end;
+  padding: 4px 8px 8px;
+}
+.term-ime-area {
+  min-height: 76px;
+  max-height: 150px;
+  height: auto;
+  padding: 6px 8px;
+  resize: none;
+  line-height: 1.4;
+}
+.term-ime-expand {
+  position: relative;
+  flex: none;
+  width: var(--ctl-md);
+  height: var(--ctl-md);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: transparent;
+  color: var(--body);
+  display: grid;
+  place-items: center;
+  font-size: var(--fs-sm);
+}
+.term-ime-expand::before,
+.term-ime-mic::before {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+.term-dock .term-ime .term-ime-expand,
+.term-dock .term-ime .term-ime-mic {
+  margin-inline-end: 8px;
+  min-height: 0;
+  min-width: 0;
+}
+.term-ime-mic {
+  position: relative;
+  flex: none;
+  width: var(--ctl-md);
+  height: var(--ctl-md);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: transparent;
+  color: var(--body);
+  display: grid;
+  place-items: center;
+}
+.term-ime-review {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-bottom: 1px solid var(--line-soft, var(--line));
+  color: var(--ink);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.term-ime-review span {
+  flex: 1;
+}
+.term-ime-review button {
+  min-height: 44px;
+  min-width: 44px;
+  max-width: 42%;
+  font-weight: 600;
+}
+.term-ime-review button:first-of-type {
+  color: var(--accent);
+}
+.term-ime-voice {
+  padding: 6px 10px 2px;
+  border-bottom: 1px solid var(--line-soft, var(--line));
+}
+.term-ime[hidden] {
+  display: none;
+}
+.term-ime-l {
+  flex: 1 1 auto;
+  min-width: 0;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+}
+.term-ime-in {
+  width: 100%;
+  height: var(--ctl-md);
+}
+.term-ime-l :is(.term-ime-in, .term-ime-area) {
+  font-family: inherit;
+  background: var(--key-face);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--r-4);
+  padding-inline: 10px;
+}
+.term-ime-l :is(.term-ime-in, .term-ime-area):focus {
+  outline: 2px solid transparent;
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+/* what the dock draws keeps the desktop's control height under its ring: the phone's 32px button floor (app.css) is
+   for a button with no ring of its own, and it takes these three classes to outweigh it */
+.term-dock .term-keybar .term-key,
+.term-dock .term-ime .term-ime-send {
+  min-height: 0;
+}
+.term-dock .term-ime .term-ime-send {
+  min-width: 0;
+}
+.term-ime-send {
+  position: relative;
+  flex: none;
+  width: var(--ctl-md);
+  height: var(--ctl-md);
+  border: 0;
+  border-radius: var(--r-full);
+  background: var(--a1);
+  color: var(--on-accent);
+  display: grid;
+  place-items: center;
+}
+.term-ime-send::before {
+  content: "";
+  position: absolute;
+  inset: -7px;
+}
+.term-jump-bottom {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 8;
+  height: var(--ctl-md);
+  padding: 0 var(--ctl-x-md);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r-full);
+  background: var(--pop);
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  box-shadow: var(--shadow-pop);
+}
+/* the Keyboard key stays at the row's start while the other keys scroll. The row is 44px (and the safe area under
+   it) whatever height a key is drawn at, and cuts every ring at its own edge. It lies over the bottom shell's resize
+   edge (terminal/panel.css: 3px above the panel's top, z-index 6), so with the shell open under the dock a key's ring
+   still reaches the row's whole height */
+.term-keybar {
+  position: relative;
+  z-index: 7;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: calc(44px + env(safe-area-inset-bottom, 0px));
+  padding: 0 0 env(safe-area-inset-bottom, 0px) 8px;
+  overflow: hidden;
+}
+.term-ime-toggle {
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+.term-keys {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 0;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+  overflow-x: auto;
+  overflow-y: hidden;
+  background: inherit;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  /* the row scrolls sideways under a finger; the page does not */
+  touch-action: pan-x;
+  overscroll-behavior: contain;
+}
+/* scrolled to the end: nothing more to hint at */
+.term-keys.end {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.term-keys::-webkit-scrollbar {
+  display: none;
+}
+.term-key {
+  position: relative;
+  flex: none;
+  min-width: 44px;
+  height: var(--ctl-md);
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  background: var(--key-face);
+  color: var(--ink);
+  font-weight: 500;
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  line-height: 1;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background var(--dur-1) var(--ease-out),
+    transform var(--dur-1) var(--ease-out);
+}
+/* the ring: 45px, not 44, as in app/phone-touch.css (a 1px border sits outside the box these offsets measure from) */
+.term-key::before,
+.term-jump-bottom::before {
+  content: "";
+  position: absolute;
+  inset: min(0px, calc((100% - 45px) / 2));
+}
+.term-key.wide {
+  font-family: inherit;
+  padding: 0 14px;
+}
+.term-key:active {
+  background: var(--seg-on);
+  transform: scale(0.94);
+}
+/* One stroke inverts the key. A lock keeps a second, inset outline. */
+.term-key[aria-pressed="true"] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--bg);
+}
+.term-key.locked {
+  box-shadow: inset 0 0 0 2px var(--ink), inset 0 0 0 4px var(--bg);
+  font-weight: 650;
+}
+/* Modal sheets for KeyBarEditor, TerminalSelectOverlay, SecretInputSheet, and TerminalPeek (base classes, zero .narrow look rules) */
+.term-sheet-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: var(--scrim);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 12px 12px max(12px, env(safe-area-inset-bottom, 0px));
+}
+.term-sheet {
+  width: min(520px, 100%);
+  max-height: 82dvh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--r-4);
+  border: 1px solid var(--line);
+  background: var(--pop);
+  color: var(--ink);
+  box-shadow: var(--shadow-modal, var(--shadow-pop));
+}
+.kbe-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.kbe-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.kbe-title {
+  font-weight: 650;
+  font-size: var(--fs-md);
+}
+.kbe-head-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.kbe-hint {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--quiet);
+}
+.kbe-sec {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--quiet);
+}
+.kbe-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow: auto;
+}
+.kbe-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-2);
+}
+.kbe-chip {
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+}
+.kbe-row-acts {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.kbe-mini {
+  min-width: 34px;
+  min-height: 34px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: transparent;
+  color: var(--ink);
+}
+.kbe-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.kbe-preset {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+}
+.kbe-preset.on {
+  opacity: 0.45;
+}
+.kbe-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.kbe-in {
+  width: 100%;
+  min-height: 38px;
+  font-family: var(--mono);
+}
+.kbe-mods {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.kbe-mod {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  font-size: var(--fs-sm);
+}
+.kbe-btn {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--fs-sm);
+}
+.kbe-primary {
+  margin-left: auto;
+  background: var(--a1);
+  border-color: var(--a1);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+.kbe-limit {
+  font-size: var(--fs-xs);
+  color: var(--quiet);
+}
+.term-select-handles {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.term-select-handles .term-select-handle {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-full);
+  background: var(--seg-on);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  touch-action: none;
+}
+.term-select-lines {
+  max-height: 42dvh;
+  overflow: auto;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-2);
+  display: flex;
+  flex-direction: column;
+}
+.term-select-lines .term-select-line {
+  /* The list scrolls. Shrinking a wrapped row paints its text over the next row. */
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 4px 8px;
+  border: 0;
+  border-bottom: 1px solid var(--line-soft);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  text-align: left;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.term-select-line.on {
+  background: var(--selected, var(--seg-on));
+}
+.term-select-ln {
+  flex: none;
+  min-width: 24px;
+  color: var(--quiet);
+  text-align: right;
+  user-select: none;
+}
+.term-select-tx {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.term-select-empty,
+.term-select-notice {
+  font-size: var(--fs-xs);
+  color: var(--quiet);
+}
+.term-select-acts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.term-secret-prompt {
+  padding: 8px 10px;
+  border-radius: var(--r-2);
+  border: 1px solid var(--line-soft);
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  word-break: break-all;
+}
+.term-secret-in {
+  width: 100%;
+  min-height: 44px;
+  font-family: var(--mono);
+}
+.term-peek-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+}
+.term-peek-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 48px;
+  padding: max(8px, env(safe-area-inset-top, 0px)) 12px 8px;
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--bg);
+}
+.term-peek-title {
+  font-weight: 650;
+  font-size: var(--fs-md);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.term-peek-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.term-peek-trigger {
+  flex: none;
+  height: 28px;
+  min-height: 0;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .term-key {
+    transition: none;
+  }
+}

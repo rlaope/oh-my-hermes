@@ -1817,7 +1817,13 @@ class DocPins(unittest.TestCase):
         # 110: an explicit local Bot Chat task lookup through OMH's read-only summary.
         # 111: Room workspace OMH memory rules (list/lineage/approve/reject/pin) and validated named Kanban board read.
         # 112: click-only file and website previews in the chat side panel.
-        self.assertTrue(6 <= len(rules) <= 112, len(rules))
+        # 113: opt-in Remote Web Mode, PWA, CSP nonce, phone_gate (41 Tauri commands), and dual 8-op bridge guard.
+        # 114: self-hosted RFC 8030/8291/8292 Web Push only (zero third-party webhooks).
+        # 115: loopback-only sandboxed Mobile Web Preview reverse proxy with MessageChannel Design Mode.
+        # 116: safe Git worktree create/remove with occupancy locks, and narrow sequential close without close_all.
+        # 117: strictly read-only Workspace Files (flock-leased active-roots + secret block) and Extended Diff/PR.
+        # 118: TermChat, ordered term_queue, agents.catalog, VAD/tidy/browser-speech voice, stdlib telemetry, local cache.
+        self.assertTrue(6 <= len(rules) <= 118, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -2105,7 +2111,7 @@ class ReportAProblemAndTheInputTrace(unittest.TestCase):
         self.assertIn('if (m.by === "key" && kind === "text" && last && last.by === "key" && last.kind === "text"', trace)
         self.assertIn("return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())} ${e.row}", trace)
         self.assertNotIn("getMilliseconds", trace)
-        self.assertIn("  if (state.on) record(meta, data);\n  return io.write(id, data);", trace)
+        self.assertIn("  if (state.on && !shielded) record(meta, data);\n  return io.write(id, data, ...(shielded || claimOutput ? guardedWrite : ordinaryWrite));", trace)
         self.assertIn("  } catch {\n    // the trace never costs a keystroke\n  }", trace)
         # every writer goes through writePty (the page's own test lists them; this pins that it exists)
         test = (UI_SRC / "sessions" / "inputTrace.test.ts").read_text(encoding="utf-8")
@@ -2164,8 +2170,9 @@ class TheOneInstaller(unittest.TestCase):
         # `cmd /c start "" <url>`, each argument separate, no shell string; rule 80).
         # daemon.rs starts omher's own binary as `omher daemon --socket <path>` only when opt-in `~/.omher/agent-cli.json`
         # is enabled (rule 80).
+        # worktrees.rs runs fixed read-only/create/remove git commands with no shell and occupancy locks (rule 116).
         # Terminal sessions start theirs through the PTY's `spawn_command`, not `Command::new`.
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "daemon.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tailscale.rs": 1, "tasks.rs": 1, "user_device.rs": 1})
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "daemon.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tailscale.rs": 1, "tasks.rs": 1, "user_device.rs": 1, "worktrees.rs": 1})
 
     def test_the_install_command_takes_nothing_from_the_page(self) -> None:
         lib = (SHELL_SRC / "lib.rs").read_text(encoding="utf-8")
@@ -2204,13 +2211,14 @@ class LinkChipsFetchNothing(unittest.TestCase):
         import json
 
         capability = json.loads((SHELL.parent / "capabilities" / "default.json").read_text(encoding="utf-8"))
-        self.assertEqual(capability["webviews"], ["main"])
+        # main + opt-in coexist hidden remote-host (rule 113); never any site-preview-* guest webview
+        self.assertEqual(capability["webviews"], ["main", "remote-host"])
         self.assertNotIn("windows", capability)
         self.assertNotIn("remote", capability)
         lib = (SHELL / "lib.rs").read_text(encoding="utf-8")
         self.assertIn(".invoke_handler(web_preview::main_only(", lib)
         guest = (SHELL / "web_preview.rs").read_text(encoding="utf-8")
-        for guard in ('webview_ref().label() == "main" && handler(request)', ".incognito(true)",
+        for guard in ('label == "main" || (crate::remote_web::is_coexist() && label == crate::remote_web::HOST_WINDOW_LABEL)', ".incognito(true)",
                       ".on_navigation(allowed)", "PermissionResponse::Deny", "NewWindowResponse::Deny",
                       ".on_download(|_, _| false)", 'EventTarget::webview("main")', "if allowed(page.url())"):
             self.assertIn(guard, guest)
@@ -2374,8 +2382,8 @@ class LinkChipsFetchNothing(unittest.TestCase):
         term = UI_SRC / "sessions" / "term"
         settings = (term / "settings.ts").read_text(encoding="utf-8")
         self.assertIn('export const TERM_KEY = "omher.term";', settings)
-        self.assertEqual(settings.count("localStorage.getItem("), 1)
-        self.assertEqual(settings.count("localStorage.setItem("), 1)
+        self.assertEqual(settings.count("readStored(TERM_KEY"), 1)
+        self.assertEqual(settings.count("saveStored(TERM_KEY"), 1)
         for path in sorted(term.glob("*.ts")) + sorted(term.glob("*.tsx")):
             if path.name.endswith(".test.ts"):
                 continue
@@ -2975,11 +2983,12 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
                           "[_windows_taskkill(), '/T', '/F', '/PID', str(int(pid))]",  # rule 49, pinned in StopRunEndsTheTreeOnWindows
                           "[gh, 'pr', 'view', str(number), '-R', repo, '--json', 'state,isDraft,mergedAt,url,statusCheckRollup,headRefOid']",
                           "[gh, *argv]",  # rule 93's _ship_gh: `auth status` or `pr create` only
-                          "argv", "argv", "argv", "argv", "argv", "argv", "argv"])  # argv: rule 17's _run_usage_cli (UsageCliQuotaBoundary), rule 29's restart_argv (RestartOneBotOnAPress),
+                          "argv", "argv", "argv", "argv", "argv", "argv", "argv", "argv", "argv"])  # argv: rule 17's _run_usage_cli (UsageCliQuotaBoundary), rule 29's restart_argv (RestartOneBotOnAPress),
         # rule 24's brief_create_argv (`hermes -p <bot> cron create`, pinned in bridge/tests/test_brief_setup.py), rule
         # 41's mcp_argv (AppsThroughTheBotsOwnHermes), rule 43's omh_read_argv over OMH_READS
         # (MessagingPlatformsThroughOmh), rule 62's capped read of the argv _git built (_git_capped,
-        # FolderGitStateIsOneHardenedRead) and rule 74's kanban_argv (KanbanItemsThroughHermesOwnCli)
+        # FolderGitStateIsOneHardenedRead), rule 74's kanban_argv (KanbanItemsThroughHermesOwnCli),
+        # rule 117's read-only _run_gh_capped, and rule 118's allow-listed _probe_agent_version
         for host in ("slack.com/api", "discord.com/api", "api.telegram.org", "hooks.slack.com"):
             self.assertNotIn(host, self.source)
         hermes_send = [fn.name for fn in ast.walk(self.tree) if isinstance(fn, ast.FunctionDef)
@@ -3295,8 +3304,9 @@ class AccountsNeverCarryAToken(unittest.TestCase):
         # session's fixed `ssh` for a TERMINALS row on another computer (rule 68); conv_move.rs runs a moved
         # conversation's check and copy `ssh` (rule 70); daemon.rs starts omher's own binary as `omher daemon`
         # only when opt-in `~/.omher/agent-cli.json` is enabled (rule 80); user_device.rs runs opt-in reverse
-        # `device.exec` commands under Rust-minted grants with safe-env allowlist (rule 92).
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "daemon.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tailscale.rs": 1, "tasks.rs": 1, "user_device.rs": 1})
+        # `device.exec` commands under Rust-minted grants with safe-env allowlist (rule 92); worktrees.rs runs fixed
+        # git worktree commands with occupancy locks and no shell (rule 116).
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "daemon.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tailscale.rs": 1, "tasks.rs": 1, "user_device.rs": 1, "worktrees.rs": 1})
 
 
 
@@ -3681,7 +3691,7 @@ class SessionsStartOnlyAllowListedAgents(unittest.TestCase):
         for path in sorted(SHELL.glob("*.rs")):
             text = path.read_text(encoding="utf-8")
             prod = text.split("#[cfg(test)]", 1)[0]
-            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tailscale.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs", "ports.rs", "forward.rs", "rterm.rs", "keep.rs", "conv_move.rs", "cli.rs", "daemon.rs", "user_device.rs"):
+            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tailscale.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs", "ports.rs", "forward.rs", "rterm.rs", "keep.rs", "conv_move.rs", "cli.rs", "daemon.rs", "user_device.rs", "worktrees.rs"):
                 self.assertNotIn("Command::new", prod, path.name)
             if path.name not in ("sessions.rs", "daemon.rs"):
                 self.assertNotIn("spawn_command", text, path.name)
@@ -4521,11 +4531,12 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         ])
         # the delivery starts only from an answer on the request's own card
         share = (UI_SRC / "sessions" / "termShare.ts").read_text(encoding="utf-8")
-        # (and rule 81's one paste without Enter: the person's own Diff tab comments, never a bot's prompt)
-        self.assertEqual(share.count("deliver.allow("), 3)
+        # (and rule 81's one paste without Enter: the person's own Diff tab comments, plus rule 118's own TermChat send)
+        self.assertEqual(share.count("deliver.allow("), 4)
         self.assertEqual(share.split("const place = (id: string, text: string)", 1)[1].split("\n  };\n", 1)[0].count("deliver.allow(key, id, prompt, bound, { enter: false });"), 1)
         answer = share.split("const answer = async (", 1)[1].split("\n  };\n", 1)[0]
         self.assertEqual(answer.count("deliver.allow("), 2)
+        self.assertEqual(share.count("{ own: true, isCurrent, steer: mode === \"steer\" }"), 1)
         # files go to chat agents only: an oh-my-hermes session's composer has no onSendFiles
         self.assertIn('onSendFiles={takesFiles ? (t, files) => getSessions().sendFiles(rec.id, t, files) : undefined}', self.view)
         self.assertIn("=== \"chat\";", self.view.split("const takesFiles", 1)[1].split("\n", 1)[0])
@@ -4659,7 +4670,9 @@ class RestartOneBotOnAPress(unittest.TestCase):
             rest = rest.replace(ast.get_source_segment(self.src, self.fns[own]), "")
         rest = rest.replace(ast.get_source_segment(self.src, self.fns["_windows_kill_tree"]), "")  # rule 49
         # rule 62: the git read _git built, stopped past its output cap or its time (FolderGitStateIsOneHardenedRead)
-        rest = rest.replace(ast.get_source_segment(self.src, self.fns["_git_capped"]), "")
+        # rule 117/118: bounded read-only _run_gh_capped and allow-listed _probe_agent_version
+        for own in ("_git_capped", "_run_gh_capped", "_probe_agent_version"):
+            rest = rest.replace(ast.get_source_segment(self.src, self.fns[own]), "")
         for word in ("Popen", "os.kill", "send_signal", "killpg", "launchctl", "systemctl", "schtasks", "os.system"):
             self.assertNotIn(word, rest, word)
         self.assertNotIn("Popen", ast.get_source_segment(self.src, self.fns["_stop_run"]))
@@ -5664,7 +5677,7 @@ class HandToBotAddsNoRead(unittest.TestCase):
 
     def test_offered_only_for_a_local_bot_with_one_online(self) -> None:
         panel = (UI_SRC / "elsewhere" / "PanelTabs.tsx").read_text(encoding="utf-8")
-        self.assertIn("const canHand = () => !bot.host && handBots(getStore().getSnapshot().bots).length > 0;", panel)
+        self.assertIn("const canHand = () => !!bot && !bot.host && handBots(getStore().getSnapshot().bots).length > 0;", panel)
         self.assertIn("if (!canHand()) return;", panel)
         # none at all in remote-only mode (rule 47): every bot runs on the server, which cannot read a folder here
         self.assertIn('export const handBots = (bots: Bot[]) => (remoteOnly() ? [] : bots.filter((b) => !b.host && b.status !== "offline"));', self.card)
@@ -8216,7 +8229,7 @@ class VoiceThroughHermesOwnAudioRoutes(unittest.TestCase):
                     read.add(c.args[0].value)
                 if isinstance(c, ast.Subscript) and ast.unparse(c.value) == "p":
                     read.add(ast.unparse(c.slice))
-        self.assertEqual(read, {"bot", "data_base64", "mime", "text", "part"})
+        self.assertEqual(read, {"bot", "data_base64", "mime", "text", "part", "tidy", "prompt_hint"})
         # each op takes its bot through the one helper rule 52's ops use, which checks Hermes' profile id
         for name in self.OPS:
             self.assertIn("bot = self._profile_bot(p)", self._body(name), name)
@@ -8301,7 +8314,7 @@ class VoiceThroughHermesOwnAudioRoutes(unittest.TestCase):
             self.assertIn(f'"{op}": {{ send: "never", key: VOICE,', ops)
         self.assertIn('const VOICE: Key = "voice.offRemote";', ops)
         store = (UI_SRC / "state" / "store.ts").read_text(encoding="utf-8")
-        self.assertIn('voiceTranscribe: (bot, data_base64, mime) => bridge.request("voice.transcribe", { bot, data_base64, mime }),', store)
+        self.assertIn('voiceTranscribe: (bot, data_base64, mime, opts) =>\n      bridge.request("voice.transcribe", {', store)
         self.assertIn('voiceSpeak: (bot, text, part) => bridge.request("voice.speak", { bot, text, part }),', store)
         # the page offers voice only for a bot here: a peer bot and a server show it off with the reason, sending nothing
         for name in ("useVoiceMic.tsx", "ReadAloud.tsx", "useVoiceCall.tsx"):
@@ -8315,7 +8328,7 @@ class VoiceThroughHermesOwnAudioRoutes(unittest.TestCase):
         self.assertIn("k.stream.getTracks().forEach((tr) => tr.stop());", mic)
         self.assertIn('document.addEventListener("visibilitychange", away);', mic)
         self.assertIn('window.addEventListener("pagehide", gone);', mic)
-        for limit in ("export const RECORD_MAX_MS = 3 * 60_000;", "export const RECORD_MAX_BYTES = 20 * 1024 * 1024;"):
+        for limit in ("export const RECORD_MAX_MS = 10 * 60_000;", "export const RECORD_MAX_BYTES = 20 * 1024 * 1024;"):
             self.assertIn(limit, (UI_SRC / "chat" / "voice" / "voice.ts").read_text(encoding="utf-8"))
         # the transcript joins the draft; the composer never sends it on its own
         composer = (UI_SRC / "chat" / "parts" / "Composer.tsx").read_text(encoding="utf-8")
@@ -8323,11 +8336,11 @@ class VoiceThroughHermesOwnAudioRoutes(unittest.TestCase):
         for bad in ("send(", "onSend", "chat.send"):
             self.assertNotIn(bad, insert, bad)
         self.assertIn('document.execCommand?.("insertText", false, put.insert)', insert)
-        # nothing of a recording is kept in the page's storage: only the bots the person said Continue for
+        # nothing of a recording is kept in the page's storage: only first-use consent & browser speech opt-in (rule 118)
         for name in ("voice.ts", "useVoiceMic.tsx", "ReadAloud.tsx", "speech.ts"):
             ui = (UI_SRC / "chat" / "voice" / name).read_text(encoding="utf-8")
             self.assertNotIn("indexedDB", ui, name)
-            self.assertEqual(ui.count("setItem("), 1 if name == "voice.ts" else 0, name)
+            self.assertEqual(ui.count("setItem("), 2 if name == "voice.ts" else 0, name)
 
     def test_the_linux_permission_answer_allows_the_microphone_only(self) -> None:
         voice = (self.SHELL_ROOT / "src" / "voice.rs").read_text(encoding="utf-8")
@@ -8420,8 +8433,8 @@ class TerminalFileLinks(unittest.TestCase):
         self.assertIn("export const FILE_PROBE_WAIT_MS = 2000;", code)
         self.assertIn("export const FILE_PROBE_KEEP_MS = 2000;", code)
         self.assertIn("export const FILE_PATH_MAX = 1024;", code)
-        # asked from the hovered link only; opened only with the modifier, the setting on and a yes from the shell
-        self.assertEqual(code.count("probeFileLink("), 1)
+        # asked from the hovered or touched link only; opened only with the modifier, the setting on and a yes from the shell
+        self.assertEqual(code.count("probeFileLink("), 2)
         self.assertIn("open: typeof openFileLink = openFileLink,", code)
         # asked from the hovered link only (and again for it alone, once an ask that was out settles)
         self.assertEqual(code.count("ask(key, place, l.found.path,"), 1)
@@ -8439,7 +8452,7 @@ class TerminalFileLinks(unittest.TestCase):
         for bad in ("invoke(", "@tauri-apps", "window.open", "fetch(", "localStorage"):
             self.assertNotIn(bad, code, bad)
         host = (UI_SRC / "lib" / "fileLinks.ts").read_text(encoding="utf-8")
-        self.assertEqual(sorted(re.findall(r'invoke(?:<[^>]*>)?\("(\w+)"', host)), ["term_path_open", "term_path_probe"])
+        self.assertEqual(sorted(re.findall(r'invoke(?:<[^>]*>)?\("(\w+)"', host)), ["term_path_open", "term_path_probe", "term_path_read"])
         settings = (UI_SRC / "sessions" / "term" / "settings.ts").read_text(encoding="utf-8")
         self.assertIn("fileLinks: true,", settings)
 
@@ -9778,7 +9791,10 @@ class BuiltInPreviewDesignMode(unittest.TestCase):
         self.assertIn("proxies.stop_all()", lib_rs)
 
         pane_tsx = (ROOT / "apps" / "omher" / "src" / "preview" / "PreviewPane.tsx").read_text(encoding="utf-8")
-        self.assertIn("if (!proxyOrigin || e.origin !== proxyOrigin) return;", pane_tsx)
+        design_pick_ts = (ROOT / "apps" / "omher" / "src" / "preview" / "designPick.ts").read_text(encoding="utf-8")
+        self.assertIn("readDesignFrameMessage(e, frameRef.current?.contentWindow, frameOrigin)", pane_tsx)
+        self.assertIn("if (!frame || e.source !== frame) return null;", design_pick_ts)
+        self.assertIn("if (!frameOrigin || e.origin !== frameOrigin) return null;", design_pick_ts)
         self.assertIn("stopPreviewProxy(target.port)", pane_tsx)
         self.assertIn('"pointercancel"', pane_tsx)
         self.assertNotIn(', "*")', pane_tsx)
@@ -10500,3 +10516,162 @@ class RoomWorkspaceMemoryAndNamedBoardIsRule111(unittest.TestCase):
         ops = (ROOT / "apps" / "omher" / "src" / "lib" / "remoteOps.ts").read_text(encoding="utf-8")
         for op in ("memory.list", "memory.lineage", "memory.approve", "memory.reject", "memory.pin", "bots.kanban_board_named"):
             self.assertIn(f'"{op}"', ops)
+
+
+class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
+    """Rules 113-118: opt-in Remote Web Mode, self-hosted Web Push, loopback Preview proxy,
+    safe Git worktrees, read-only Workspace Files & Extended Diff/PR, and mobile UX / telemetry."""
+
+    RULE_SNIPPETS = (
+        "113. Remote Web Mode is opt-in",
+        "enforces per-request CSP `'nonce-'`",
+        "delete window.__OMHER_PHONE_TOKEN__",
+        "refusing all 41 `PHONE_REFUSED_COMMANDS`",
+        "dual enforcement of 8 `PHONE_REFUSED_OPS`",
+        "114. Self-hosted RFC 8030/8291/8292 Web Push notifications",
+        "No third-party webhook integrations (Slack, Discord, Telegram, ntfy, or generic webhooks) are present.",
+        "115. Mobile Web Preview reverse proxy",
+        'sandbox="allow-scripts allow-forms"',
+        "116. Safe Git worktree creation and removal",
+        "never calls `session_close_all`.",
+        "117. Workspace Files (`files.tree`, `files.search`, `files.read`)",
+        "never expose `files.write`, Quick Edit, or `panel.pr_merge`, and add zero new npm dependencies",
+        "118. `TermChat` (`runs.node_session_sub`, `runs.session_list`, `runs.session_get`",
+        "pure-stdlib `system.telemetry` with zero subprocesses",
+        "`OMHER_USAGE_ONLINE`, `_claude_live`, and `_agy_live` remain absent",
+    )
+
+    EXPECTED_PHONE_BRIDGE_OPS = frozenset({
+        "bots.routes_set",
+        "bots.delete",
+        "computer.toggle",
+        "computer.install",
+        "computer.grant",
+        "machines.set",
+        "device.authorize",
+        "device.exec",
+    })
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.src, cls.tree, cls.fns = _bridge_ast()
+        cls.omher = ROOT / "apps" / "omher"
+        cls.remote = cls.omher / "remote"
+
+    def test_the_doc_states_rules_113_to_118(self) -> None:
+        text = _flat(DOC.read_text(encoding="utf-8"))
+        for snippet in self.RULE_SNIPPETS:
+            self.assertIn(_flat(snippet), text)
+
+    def test_phone_refused_commands_aligned_across_json_wire_and_rust(self) -> None:
+        import json
+
+        phone_local = json.loads((self.remote / "phone-local.json").read_text(encoding="utf-8"))
+        self.assertIsInstance(phone_local, list)
+        self.assertEqual(len(phone_local), len(set(phone_local)))
+
+        wire_src = (self.remote / "wire.js").read_text(encoding="utf-8")
+        m_wire = re.search(r"const PHONE_LOCAL = Object\.freeze\(\[(.*?)\]\);", wire_src, re.S)
+        self.assertIsNotNone(m_wire, "PHONE_LOCAL missing from remote/wire.js")
+        wire_cmds = re.findall(r'"([^"]+)"', m_wire.group(1))
+        self.assertEqual(wire_cmds, phone_local)
+
+        lib_rs = (SHELL / "lib.rs").read_text(encoding="utf-8")
+        m_rust = re.search(r"const PHONE_REFUSED_COMMANDS:\s*\[&str;\s*(\d+)\]\s*=\s*\[(.*?)\];", lib_rs, re.S)
+        self.assertIsNotNone(m_rust, "PHONE_REFUSED_COMMANDS missing from src-tauri/src/lib.rs")
+        rust_cmds = re.findall(r'"([^"]+)"', m_rust.group(2))
+        self.assertEqual(int(m_rust.group(1)), 41)
+        self.assertEqual(len(rust_cmds), 41)
+        self.assertEqual(len(rust_cmds), len(set(rust_cmds)))
+        for cmd in phone_local:
+            if cmd == "bridge_url" or cmd.startswith("plugin:"):
+                continue
+            self.assertIn(cmd, rust_cmds, f"{cmd} missing from Rust PHONE_REFUSED_COMMANDS")
+        self.assertIn("phone_gate(tauri::generate_handler![", lib_rs)
+
+    def test_phone_refused_bridge_ops_aligned_and_fail_closed(self) -> None:
+        server_src = (self.remote / "server.mjs").read_text(encoding="utf-8")
+        m_srv = re.search(r"export const PHONE_REFUSED_BRIDGE_OPS = Object\.freeze\(\[(.*?)\]\);", server_src, re.S)
+        self.assertIsNotNone(m_srv)
+        srv_ops = frozenset(re.findall(r'"([^"]+)"', m_srv.group(1)))
+        self.assertEqual(srv_ops, self.EXPECTED_PHONE_BRIDGE_OPS)
+
+        bridge_ops_node = None
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == "PHONE_REFUSED_OPS" for t in node.targets
+            ):
+                bridge_ops_node = node.value
+                break
+        self.assertIsNotNone(bridge_ops_node, "PHONE_REFUSED_OPS missing from omher_bridge.py")
+        bridge_ops = frozenset(ast.literal_eval(bridge_ops_node.args[0]))
+        self.assertEqual(bridge_ops, self.EXPECTED_PHONE_BRIDGE_OPS)
+
+        is_phone_body = ast.unparse(self.fns["_is_phone_ws"])
+        self.assertIn("except Exception:", is_phone_body)
+        self.assertIn("return True", is_phone_body)
+        handle_body = ast.unparse(self.fns["_handle_frame"])
+        self.assertIn("self._is_phone_ws(ws)", handle_body)
+        self.assertIn("self.PHONE_REFUSED_OPS", handle_body)
+
+    def test_remote_server_security_hardening(self) -> None:
+        server_src = (self.remote / "server.mjs").read_text(encoding="utf-8")
+        relay_src = (self.remote / "relay.mjs").read_text(encoding="utf-8")
+        self.assertIn("'nonce-", server_src)
+        self.assertIn("delete window.__OMHER_PHONE_TOKEN__", (self.remote / "phone.js").read_text(encoding="utf-8"))
+        self.assertIn("cf-connecting-ip", relay_src.lower())
+        self.assertIn("clientKey(req, trustCf)", server_src)
+        self.assertIn('".ssh"', server_src)
+        self.assertIn('".aws"', server_src)
+        for path in self.remote.rglob("*"):
+            if path.is_file() and path.suffix in {".js", ".mjs", ".cjs", ".sh"} and ".test." not in path.name:
+                code_only = "\n".join(
+                    line for line in path.read_text(encoding="utf-8").splitlines()
+                    if not line.lstrip().startswith(("//", "#"))
+                )
+                self.assertNotIn("node:vm", code_only, f"node:vm forbidden in {path}")
+
+    def test_push_is_self_hosted_webpush_only(self) -> None:
+        push_mjs = (self.omher / "remote/push.mjs").read_text(encoding="utf-8")
+        self.assertIn('throw new Error("webhooks_not_supported")', push_mjs)
+        self.assertNotIn("fanOutWebhooks", push_mjs)
+        for rel in ("remote/push.mjs", "src/settings/PushSettings.tsx"):
+            src = (self.omher / rel).read_text(encoding="utf-8").lower()
+            for forbidden in ("slack", "discord", "telegram", "ntfy", "hooks.slack.com", "discord.com/api", "api.telegram.org"):
+                self.assertNotIn(forbidden, src, f"third-party webhook term {forbidden!r} found in {rel}")
+        self.assertNotIn("webhook", (self.omher / "src/settings/PushSettings.tsx").read_text(encoding="utf-8").lower())
+
+    def test_readonly_files_pr_telemetry_and_no_excluded_features_or_deps(self) -> None:
+        import json
+
+        pkg = json.loads((self.omher / "package.json").read_text(encoding="utf-8"))
+        all_deps = set(pkg.get("dependencies", {})) | set(pkg.get("devDependencies", {}))
+        for forbidden_dep in ("katex", "mermaid", "pdfjs-dist"):
+            self.assertNotIn(forbidden_dep, all_deps)
+
+        self.assertEqual(ast.unparse(self.fns["is_quick_edit_enabled"]).strip().splitlines()[-1].strip(), "return False")
+        self.assertIn("_files_is_secret_file", ast.unparse(self.fns["files_read_entry"]))
+        self.assertNotIn("subprocess", ast.unparse(self.fns["read_system_telemetry"]))
+
+        for forbidden_bridge in ("OMHER_USAGE_ONLINE", "_claude_live", "_agy_live", "files_write_text", '"files.write"', "run_pr_merge", '"panel.pr_merge"'):
+            self.assertNotIn(forbidden_bridge, self.src, f"{forbidden_bridge} must stay absent from omher_bridge.py")
+
+        prod_roots = (self.omher / "src", self.remote, SHELL)
+        for root_dir in prod_roots:
+            for path in root_dir.rglob("*"):
+                if not path.is_file() or path.suffix not in {".ts", ".tsx", ".js", ".mjs", ".rs", ".css", ".html", ".json", ".sh"}:
+                    continue
+                if ".test." in path.name:
+                    continue
+                text = path.read_text(encoding="utf-8", errors="ignore")
+                for forbidden in ("user6b0ngdal", "OMHER Mobile", "omher-mobile", "OMHER_USAGE_ONLINE", '"files.write"', '"panel.pr_merge"'):
+                    self.assertNotIn(forbidden, text, f"excluded/fork token {forbidden!r} in {path}")
+
+    def test_worktrees_and_narrow_close_guards(self) -> None:
+        wt_src = (SHELL / "worktrees.rs").read_text(encoding="utf-8")
+        for required in ("session_end::may_start()", "GIT_ALLOW_PROTOCOL", "core.hooksPath=/dev/null", "validate_branch", "validate_folder_name", "FolderUse"):
+            self.assertIn(required, wt_src)
+        se_src = (SHELL / "session_end.rs").read_text(encoding="utf-8")
+        self.assertIn('("worktrees.rs", "run_git", Site::Gated)', se_src)
+        sessions_sec = (self.omher / "src" / "sessions" / "SessionsSection.tsx").read_text(encoding="utf-8")
+        self.assertNotIn("session_close_all", sessions_sec)

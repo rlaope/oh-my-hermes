@@ -11,6 +11,7 @@ import { clippedTitle } from "../ui/clippedTitle";
 // moves the focused pane as its grip does; the header's x closes the focused pane, or the session on its own as its
 // row's x does.
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from "react";
+import "./phone-head.css";
 import { getStore, selectAsks, useStore, type Chat, type OutFile, type Ui } from "../state/store";
 import { useResolvedTheme } from "../app/theme";
 import { Timeline } from "../chat/parts/Timeline";
@@ -27,8 +28,10 @@ import type { Bot } from "../lib/protocol";
 import { AgentMark } from "./AgentMark";
 import { fgName, TermRowMark } from "./TermRowMark";
 import { SessionFace } from "./SessionFace";
-import { agentDef, agentLabel, continues, GONE, isCustom, isGone, STOPS_BACKGROUND, draftOpen, folderChoices, folderName, hermesOnly, missingNote, opensAs, parentPath, sessionMode, termFallbackName, termMarkAgent, terminalNote, termStatus, tildePath, type AgentId, type OpenAs, type SessionRec, type Unseen } from "./agents";
-import { countRender, flowingShown, useTermFace } from "./termActivity";
+import { agentDef, agentLabel, continues, GONE, isCustom, isGone, isShell, STOPS_BACKGROUND, draftOpen, folderChoices, folderName, hermesOnly, missingNote, opensAs, parentPath, sessionMode, termFallbackName, termMarkAgent, terminalNote, termStatus, tildePath, type AgentId, type OpenAs, type SessionRec, type Unseen } from "./agents";
+import { countRender, flowingShown, termActs, useTermFace } from "./termActivity";
+import { TermChat } from "./TermChat";
+import { convChatRef, learns } from "./termConv";
 import { useAgentState } from "./agentState";
 import { usePendingRequests } from "./termShare";
 import { pickTitle } from "./titles";
@@ -36,12 +39,15 @@ import { t as tr, tx, type Key } from "../i18n";
 import { windowWatched } from "../lib/notify";
 import { getSessions, useSessions, type ModelOption, type SessionsState } from "./sessions";
 import { FindBar } from "./term/find-bar";
+import { TermKeys } from "./term/TermKeys";
+import { isTouchPhone, useNarrow } from "../app/narrow";
+import { useKeyboardInset } from "../app/keyboard";
 import { FIND_EVENT, type FindRequest } from "./term/engine-find";
 import { askCloseRow, sessionAccountSuffix } from "./SessionsSection";
 import { isRemote } from "./rterm";
 import { MachineGlyph } from "./RemoteTerm";
 import { PanelToggle } from "../chat/parts/PanelButton";
-import { workingSubagents } from "./SessionPlans";
+import { useSessionRuns, workingSubagents } from "./SessionPlans";
 import { waitingSubs } from "../chat/activity/Subagents";
 import { subagentEnded } from "../state/store";
 import { useAccounts } from "../settings/accounts/useAccounts";
@@ -53,7 +59,7 @@ import { getSplit, groupOf } from "./splitState";
 import { mergePartner, mergeTargetAt, pressToSplit } from "./splitDrag";
 import { isCopyLinkKey, LINK_COPIED_EVENT } from "./termLink";
 import { TermShareCards } from "./TermShareCard";
-import { useServerMode } from "../app/remote";
+import { phonePage, useServerMode } from "../app/remote";
 
 const STATUS: Record<string, Key> = { starting: "ss.starting", running: "ss.running", exited: "ss.ended", failed: "ss.couldNotStart" };
 
@@ -68,7 +74,11 @@ function useTerminalUi() {
   return useSyncExternalStore(store.subscribeView, ui, ui);
 }
 
-function TerminalPane({ rec, splits }: { rec: SessionRec; splits?: boolean }) {
+function StartingDock() {
+  return <div className="term-dock" aria-hidden="true"><div className="term-keybar" /></div>;
+}
+
+function TerminalPane({ rec, splits, aside, noKeys }: { rec: SessionRec; splits?: boolean; aside?: boolean; noKeys?: boolean }) {
   countRender("TerminalPane");
   const ui = useTerminalUi();
   const box = useRef<HTMLDivElement>(null);
@@ -122,28 +132,56 @@ function TerminalPane({ rec, splits }: { rec: SessionRec; splits?: boolean }) {
       if (timer) clearTimeout(timer);
     };
   }, [rec.id]);
+  const [scrolledUp, setScrolledUp] = useState(false);
   useEffect(() => {
     if (!box.current) return;
-    return getSessions().attach(rec.id, box.current, mode);
+    const stopAttach = getSessions().attach(rec.id, box.current, mode);
+    const stopScroll = getSessions().watchScrollUp(rec.id, setScrolledUp);
+    return () => {
+      stopScroll();
+      stopAttach();
+    };
     // re-attach only when the session changes; theme changes go through setLook below
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rec.id]);
   // the colour set too: omher's own terminal theme follows it
   const palette = ui.look.palette;
+  const narrow = useNarrow();
   useEffect(() => {
-    getSessions().setLook(mode);
-  }, [mode, palette]);
+    getSessions().setLook(mode, narrow);
+  }, [mode, palette, narrow]);
+  const dock = !noKeys && narrow && !aside && ui.session === rec.id;
+  const keys = dock && rec.status === "running";
+  const lift = useKeyboardInset(keys);
   return (
-    <div className="term-wrap" ref={wrap} data-testid="terminal" data-session={rec.id}>
-      <div className="term-box" ref={box} />
-      {find && <FindBar req={find} onClose={() => setFind(null)} />}
-      {copied && (
-        <div className="tlink-copied" role="status" data-testid="term-link-copied">
-          {t("tlink.copied")}
-        </div>
-      )}
-      <TermShareCards sessionId={rec.id} title={pickTitle(rec, termFallbackName(rec, getSessions().getState().agents)).title} />
-    </div>
+    <>
+      <div className="term-wrap" ref={wrap} data-testid="terminal" data-session={rec.id}>
+        <div className="term-box" ref={box} />
+        {find && <FindBar req={find} onClose={() => setFind(null)} />}
+        {copied && (
+          <div className="tlink-copied" role="status" data-testid="term-link-copied">
+            {t("tlink.copied")}
+          </div>
+        )}
+        {narrow && !aside && scrolledUp && (
+          <button
+            type="button"
+            className="term-jump-bottom"
+            onClick={() => getSessions().scrollToBottom(rec.id)}
+            data-testid="term-scroll-bottom"
+            aria-label={t("tl.jump")}
+          >
+            <svg className="ic" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M4 6l4 4 4-4" />
+            </svg>
+            <span>{t("tl.jump")}</span>
+          </button>
+        )}
+        {!aside && <TermShareCards sessionId={rec.id} title={pickTitle(rec, termFallbackName(rec, getSessions().getState().agents, narrow)).title} />}
+      </div>
+      {dock && rec.status === "starting" && <StartingDock />}
+      {keys && <TermKeys id={rec.id} wrap={wrap} lift={lift} />}
+    </>
   );
 }
 
@@ -493,7 +531,7 @@ function DraftPane({ rec }: { rec: SessionRec }) {
   // the composer takes the focus once it can be typed in (the folder or the agent list may arrive after it shows)
   const live = ready && !terminal;
   useEffect(() => {
-    if (live) document.querySelector<HTMLTextAreaElement>(`[data-pane="${key}"] [data-testid=composer]`)?.focus();
+    if (live && !isTouchPhone()) document.querySelector<HTMLTextAreaElement>(`[data-pane="${key}"] [data-testid=composer]`)?.focus();
   }, [live, key]);
   return (
     <div className="pane ss-chat ss-draft" data-pane={key} data-testid="session-chat" data-draft="true">
@@ -560,18 +598,20 @@ function Ended({ rec }: { rec: SessionRec }) {
   // an agent that is not signed in: its line says what to run (the command as inline code), and the person's own
   // terminal opens in the folder
   const signin = useSessions().live[rec.id]?.signin;
+  const phone = phonePage();
+  const phoneSignIn = phone && !!signin;
   return (
     <div className="ss-ended" role="status" data-testid="session-ended">
-      <span className="ss-ended-t" title={why || undefined}>
+      <span className={phoneSignIn ? "ss-start-unknown" : "ss-ended-t"} title={why || undefined}>
         {signin ? tx("ss.signedOut", { agent: agentDef(rec.agent).label, cmd: <code>{signin}</code> }) : rec.status === "failed" ? tr("ss.couldNotStart") : tr("ss.ended")}
         {!signin && why ? ` · ${why}` : ""}
       </span>
-      {signin && rec.cwd && (
+      {signin && rec.cwd && !phone && (
         <button type="button" className="ss-restart" onClick={() => void getSessions().openTerminal(rec.id)} data-testid="session-signin-terminal">
           {tr("ss.menu.terminal")}
         </button>
       )}
-      <button type="button" className="ss-restart" onClick={() => void getSessions().restart(rec.id)} title={againTip(rec)} data-testid="session-restart">
+      <button type="button" className={phoneSignIn ? "ss-restart btn" : "ss-restart"} onClick={() => void getSessions().restart(rec.id)} title={againTip(rec)} data-testid="session-restart">
         {tr("ss.restart")}
       </button>
       {/* its CLI could not continue the conversation: a way out when the conversation itself is gone */}
@@ -920,10 +960,18 @@ export function SessionView() {
 type SessionViewProps = { ui: Ui; ss: SessionsState; chatKey: string | null; chat: Chat | undefined; needs: boolean };
 const SessionViewBody = memo(function SessionViewBody({ ui, ss, chatKey, chat: c, needs }: SessionViewProps) {
   countRender("SessionView");
+  const narrow = useNarrow();
   // on a server (rule 47) a session of this computer has no Plans panel (SessionPanel)
   const remote = useServerMode().mode === "remote";
   const sp = useSplit();
   const rec = ss.list.find((r) => r.id === ui.session) ?? null;
+  const sessionModeVal = rec ? sessionMode(ss.agents, rec) : null;
+  const sessionRuns = useSessionRuns(
+    rec && rec.status !== "draft" ? rec : null,
+    0,
+    "",
+    !!rec && rec.status !== "draft" && sessionModeVal === "terminal" && (!remote || phonePage()),
+  );
   // looking at a session sees what its row carried for the person (it rang, it finished): at once when it is opened,
   // and when the window comes back to it
   const shown = rec?.id ?? null;
@@ -1037,6 +1085,13 @@ const SessionViewBody = memo(function SessionViewBody({ ui, ss, chatKey, chat: c
     else if (!closeLone(rec.id)) askCloseRow(rec.id);
   };
   const closeTip = inSplit ? tr("split.closePane", { name }) : tr("ss.closeNamed", { name });
+  // A supported TERMINALS row whose conversation is known can show it as a chat (TermChat):
+  // active locally and in remote web mode (`phonePage()`), never in desktop remote-only mode or inside a split.
+  const chatRef = termHead && !inSplit && (!remote || phonePage()) ? convChatRef(rec, isShell(rec.agent) ? termActs.get(rec.id).cwd || rec.cwd : rec.cwd) : null;
+  const termChatOn = !!chatRef && !!rec.termChat;
+  // A phone can start a draft before the CLI names its first file. Never strand an open chat on resize.
+  const showChatToggle = chatRef && (!chatRef.pending || termChatOn || narrow || phonePage() || !learns(rec.agent));
+  const idle = rec.paused || ((rec.status === "exited" || rec.status === "failed") && !getSessions().hasTerm(rec.id));
   return (
     <>
       <header className={`head${termHead ? " ss-head-term" : ""}${drags ? " ss-head-drag" : ""}`} data-testid="header" data-drag={drags} onPointerDown={termHead ? grab : undefined}>
@@ -1116,13 +1171,26 @@ const SessionViewBody = memo(function SessionViewBody({ ui, ss, chatKey, chat: c
               </button>
             )}
             {showChat && <SessionModel rec={rec} options={ss.models[rec.id]} note={ss.notes[rec.id]} />}
-            {showChat && !remote && <PanelToggle working={workingSubagents(c)} />}
+            {showChat && (!remote || phonePage()) && <PanelToggle working={workingSubagents(c)} />}
           </div>
         )}
         {termHead && (
           <div className="head-right ss-head-right">
+            {showChatToggle && (
+              <button
+                type="button"
+                className={`ss-toggle${termChatOn ? " on" : ""}`}
+                aria-pressed={termChatOn}
+                aria-label={termChatOn ? tr("ss.openTerminal") : tr("ss.termToChat")}
+                title={termChatOn ? tr("ss.openTerminal") : tr("ss.termToChat")}
+                onClick={() => getSessions().setTermChat(rec.id, !termChatOn)}
+                data-testid="session-terminal-toggle"
+              >
+                {termChatOn ? <TerminalIcon /> : <ChatIcon />}
+              </button>
+            )}
             {/* the right panel follows the focused pane: what runs in it (its harness, model, subagents) */}
-            {!remote && <PanelToggle working={0} />}
+            {(!remote || phonePage()) && <PanelToggle working={sessionRuns.working} />}
             <button
               type="button"
               className="ss-toggle"
@@ -1136,7 +1204,27 @@ const SessionViewBody = memo(function SessionViewBody({ ui, ss, chatKey, chat: c
           </div>
         )}
       </header>
-      {mode === "terminal" && !showChat && groupOf(sp.groups, rec.id) ? (
+      {termChatOn && chatRef ? (
+        <div className="ss-termchat-host" data-testid="term-chat-host">
+          <TermChat
+            rec={rec}
+            conv={chatRef}
+            planRun={sessionRuns.planRun}
+            onOpenPlan={() => {
+              const actions = getStore().actions;
+              if (sessionRuns.planRun) actions.openRun(sessionRuns.planRun.id);
+              actions.setPanelTab("runs");
+              actions.togglePanel(true);
+            }}
+          />
+          {/* the program keeps running at its size, out of sight (a restored row also starts here) */}
+          {!idle && (
+            <div className="ss-termchat-hold" aria-hidden="true" inert>
+              <TerminalPane key={`${rec.id}-term-${getSessions().termRun(rec.id)}`} rec={rec} aside />
+            </div>
+          )}
+        </div>
+      ) : mode === "terminal" && !showChat && groupOf(sp.groups, rec.id) ? (
         // a TERMINALS session in a split: every pane shows, each as its session is (running, paused, ended)
         <SplitView main={rec} pane={(r) => <SplitPane rec={r} />} />
       ) : showChat ? (

@@ -194,12 +194,11 @@
 }
 .pv-act.primary {
   border-color: transparent;
-  background: var(--accent-fill);
+  background: var(--g-accent);
   color: var(--on-accent);
 }
 .pv-act.primary:hover {
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  filter: brightness(1.06);
 }
 .pv-pick-note {
   font-size: 11px;
@@ -241,4 +240,58 @@
 }
 .pv-status.err {
   color: var(--danger);
+}
+.pv-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.pv-sandbox-note {
+  flex: none;
+  padding: 6px 12px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  background: var(--side);
+  border-bottom: 1px solid var(--line-soft);
+}
+/* Mobile in-app preview sheet (rendered only when PreviewPane receives narrow=true; desktop >=700px untouched). */
+.pv-pane.pv-mobile {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  width: 100%;
+  min-width: 0;
+  border-left: 0;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.pv-pane.pv-mobile .pv-head {
+  height: auto;
+  min-height: 54px;
+  padding: 6px 10px;
+  gap: 6px;
+}
+.pv-pane.pv-mobile .pv-btn {
+  min-width: 44px;
+  min-height: 44px;
+  font-size: 13px;
+}
+.pv-pane.pv-mobile .pv-btn.design span {
+  display: none;
+}
+.pv-pane.pv-mobile .pv-url {
+  min-height: 36px;
+  font-size: 13px;
+}
+/* the sandbox note is a sentence: its last line never strands a clause's end ("쓸 수 / 있어요") */
+.pv-pane.pv-mobile .pv-sandbox-note {
+  text-wrap: pretty;
+}
+.pv-frame-wrap.pv-phone-width {
+  align-items: center;
+  background: var(--side);
+}
+.pv-frame-wrap.pv-phone-width .pv-frame {
+  max-width: 375px;
+  border-left: 1px solid var(--line-soft);
+  border-right: 1px solid var(--line-soft);
 }

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { releaseTerminalDrafts, termDraftRoot } from "../app/drafts";
 import { resetTermSettings, writeTermSettings } from "../sessions/term/settings";
 import { getStore } from "../state/store";
 import {
@@ -296,6 +297,20 @@ describe("attachedElements reactive store", () => {
   beforeEach(() => {
     clearDesignElements("kami");
     clearDesignElements("other");
+  });
+
+  it("releases a terminal's preview picks even when its text draft was empty", () => {
+    const old = termDraftRoot("s1");
+    const current = termDraftRoot("s1", 2);
+    for (const key of [old, current, "kami"]) attachDesignElement(HERO_CTA, key);
+    releaseTerminalDrafts("s1", 2);
+    expect(getDesignElements(old)).toEqual([]);
+    expect(getDesignFocusTick(old)).toBe(0);
+    expect(getDesignElements(current)).toEqual([HERO_CTA]);
+    removeDesignElement(current, HERO_CTA.selector);
+    releaseTerminalDrafts("s1");
+    expect(getDesignFocusTick(current)).toBe(0);
+    expect(getDesignElements("kami")).toEqual([HERO_CTA]);
   });
 
   it("attaches, deduplicates by selector in place, and bumps focus tick", () => {
