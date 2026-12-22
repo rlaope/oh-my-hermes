@@ -348,7 +348,7 @@ def read_setup_profile_pack(path: str | Path) -> dict[str, Any]:
         raise SetupProfilePackError(f"cannot read setup profile pack: {error}") from error
     try:
         data = json.loads(raw)
-    except json.JSONDecodeError as error:
+    except (ValueError, RecursionError) as error:
         raise SetupProfilePackError(f"setup profile pack is not valid JSON: {error}") from error
     if not isinstance(data, dict):
         raise SetupProfilePackError("setup profile pack must be a JSON object")

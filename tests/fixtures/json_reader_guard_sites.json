@@ -31,7 +31,6 @@
   "src/plugin_bundle/omh/skill_shortlist.py::_index": 1,
   "src/plugin_bundle/omh/tools/capability_tool.py::_load_standalone_capability_families": 1,
   "src/plugin_bundle/omh/work_resume.py::_delegated": 1,
-  "src/profiles/pack.py::read_setup_profile_pack": 1,
   "src/quality/agent_debug_incident.py::read_receipt": 1,
   "src/quality/agent_debug_report.py::_argument_digests": 1,
   "src/quality/agent_debug_report.py::_json_value": 1,
