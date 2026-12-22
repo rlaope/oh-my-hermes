@@ -10234,7 +10234,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
             runtime_config = root / RUNTIME_HOME / RUNTIME_CONFIG_FILES[0]
             runtime_config.parent.mkdir(parents=True)
-            runtime_config.write_text(json.dumps({"models": [{"provider": "anthropic", "model_id": "claude-opus-5-5"}]}), encoding="utf-8")
+            runtime_config.write_text(json.dumps({"models": [{"provider": "anthropic", "model_id": "claude-opus-5-6"}]}), encoding="utf-8")
             event = root / "event.json"
             event.write_text(
                 json.dumps(
@@ -10255,6 +10255,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             route = before["route"]
             self.assertEqual(route["executor"], "hermes")
             self.assertTrue(route["provider"] and route["wire_model"], route)
+            self.assertEqual(route["wire_model"], "claude-opus-5-6")
             self.assertIn("record fresh route-scoped input_modality_document evidence", before["remaining_user_action"])
             scope = {"provider": route["provider"], "wire_model": route["wire_model"], "endpoint_mode": route["endpoint_mode"]}
             self.assertEqual(before["required_representations"][0], {"capability": "input_modality_document", "representation": "raw_media", "modality": "document", **scope})

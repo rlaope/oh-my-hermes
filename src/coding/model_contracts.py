@@ -1132,6 +1132,99 @@ _CLAUDE_OPUS_5_5: Final[dict[str, object]] = {
     "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
 }
 
+# The same standard prices and effort ladder as 5.5, with a different
+# batch output limit, thinking-history checks and retention requirement.
+_CLAUDE_OPUS_5_6: Final[dict[str, object]] = {
+    "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
+    "model_id": "claude-opus-5-6",
+    "reasoning_mode": "thinking",
+    "service_tier": "standard",
+    "family": "claude",
+    "generation": "claude-opus-5.6",
+    "released": "2026-12-21",
+    "rollout": (
+        "available on the Claude API and cloud platforms subject to retention requirements. "
+        "A release is not account-level readiness evidence"
+    ),
+    "served_ids": {
+        "first_party": "claude-opus-5-6",
+        "bedrock": "anthropic.claude-opus-5-6",
+        "bedrock_global": "global.anthropic.claude-opus-5-6",
+        "openrouter": "anthropic/claude-opus-5.6",
+    },
+    "retirement": "not sooner than 2027-12-21",
+    "knowledge_cutoff": "2026-10",
+    "context_window_tokens": 1_000_000,
+    "max_input_tokens": 1_000_000,
+    "max_output_tokens": 128_000,
+    "limits_note": (
+        "The 1M context is the input ceiling. No separate input limit is published. "
+        "The 128K output limit also applies to batches, even with the 300K beta header."
+    ),
+    "reasoning_efforts": ("low", "medium", "high", "xhigh", "max"),
+    "effort_floor": "low",
+    "effort_default": "medium",
+    "unsupported_efforts": {
+        "off": "Adaptive thinking is always on. Disabling it or setting a manual budget returns HTTP 400.",
+        "minimal": "not in the documented ladder",
+    },
+    "tool_calling": {
+        "api": "messages",
+        "note": "Forced `tool_choice` values `any` and `tool` return HTTP 400. Use `auto`.",
+    },
+    "unsupported_parameters": ("thinking.budget_tokens", "temperature", "top_p", "top_k"),
+    "unsupported_parameters_note": "Omit sampling parameters and assistant prefill to avoid HTTP 400.",
+    "runtime_mechanisms": {
+        "preserved_thinking_blocks": "documented_not_observed",
+        "per_message_effort": "documented_not_observed",
+        "fast_mode": "documented_not_observed",
+    },
+    "surface_notes": {
+        "claude_code": (
+            "Use Claude Code 2.1.354 or later for Opus 5.6. The `opus` alias can resolve differently "
+            "depending on gateway availability and region."
+        ),
+    },
+    "documented_traits": (
+        "Effort controls adaptive thinking. Equal effort settings can use different token counts than Opus 5.5.",
+        "Preserve thinking blocks and their preceding messages, tools and system prompt across tool calls. "
+        "Changed prefixes fail validation by default.",
+        "Check the stop reason for schema_enforcement_failed before accepting structured output.",
+    ),
+    "pricing_usd_per_mtok": {
+        "input": 4.0,
+        "cached_input": 0.20,
+        "cache_write_5m": 5.0,
+        "cache_write_1h": 8.0,
+        "output": 20.0,
+        "batch": "input 2.00, output 10.00 on Message Batches",
+        "fast_mode": "input 8.00, output 40.00 on supported Google Cloud deployments",
+    },
+    "data_handling": {
+        "training_use": TRAINING_USE_NOT_RECORDED,
+        "retention": RETENTION_BOUNDED,
+        "note": (
+            "Claude API requests require 30-day retention unless the organization qualifies for zero data "
+            "retention. Anthropic requires permission for training on retained data. Training terms across "
+            "third-party routes are unverified."
+        ),
+        "account_scope": DATA_HANDLING_ACCOUNT_SCOPE,
+    },
+    "sources": (
+        "https://platform.claude.com/docs/en/models/opus-5-6/overview",
+        "https://platform.claude.com/docs/en/models/opus-5-6/whats-new-opus-5-6",
+        "https://platform.claude.com/docs/en/models/opus-5-6/migration-guide",
+        "https://platform.claude.com/docs/en/build-with-claude/effort",
+        "https://platform.claude.com/docs/en/build-with-claude/fast-mode",
+        "https://platform.claude.com/docs/en/build-with-claude/claude-on-amazon-bedrock-legacy",
+        "https://platform.claude.com/docs/en/manage-claude/api-and-data-retention",
+        "https://code.claude.com/docs/en/model-config",
+        "https://openrouter.ai/anthropic",
+    ),
+    "sources_read": "2026-12-22",
+    "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
+}
+
 # Claude Sonnet 5.5, the Opus 5.5 shape one tier down. Adaptive thinking is
 # on by default and `disabled` or a manual budget returns HTTP 400. The API
 # documents one thinking-off mode, `thinking.type=between_tools` at effort
@@ -1246,6 +1339,82 @@ _CLAUDE_SONNET_5_5: Final[dict[str, object]] = {
         "https://www.anthropic.com/claude-haiku-5-5",
     ),
     "sources_read": "2026-10-01",
+    "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
+}
+
+# Sonnet 5.6 no longer accepts the 5.5 between_tools mode and defaults to
+# medium effort. Keep the 5.5 contract intact for explicitly pinned routes.
+_CLAUDE_SONNET_5_6: Final[dict[str, object]] = {
+    "schema_version": MODEL_CONTRACT_SCHEMA_VERSION,
+    "model_id": "claude-sonnet-5-6",
+    "reasoning_mode": "thinking",
+    "service_tier": "standard",
+    "family": "claude",
+    "generation": "claude-sonnet-5.6",
+    "released": "2026-12-21",
+    "rollout": (
+        "available on the Claude API, Claude Platform on AWS, Amazon Bedrock, Google Cloud and "
+        "Microsoft Foundry. A release is not account-level readiness evidence"
+    ),
+    "served_ids": {
+        "first_party": "claude-sonnet-5-6",
+        "bedrock": "anthropic.claude-sonnet-5-6",
+        "bedrock_global": "global.anthropic.claude-sonnet-5-6",
+        "openrouter": "anthropic/claude-sonnet-5.6",
+    },
+    "retirement": "not sooner than 2027-12-21",
+    "knowledge_cutoff": "2026-10",
+    "context_window_tokens": 1_000_000,
+    "max_input_tokens": 1_000_000,
+    "max_output_tokens": 128_000,
+    "limits_note": "1M context and 128K max output. No separate input limit is published.",
+    "reasoning_efforts": ("low", "medium", "high", "xhigh", "max"),
+    "effort_floor": "low",
+    "effort_default": "medium",
+    "unsupported_efforts": {
+        "off": "Thinking is always on. Both `disabled` and Sonnet 5.5's `between_tools` return HTTP 400.",
+        "minimal": "not in the documented ladder",
+    },
+    "tool_calling": {
+        "api": "messages",
+        "note": "Forced `tool_choice` values `any` and `tool` return HTTP 400. Use `auto`.",
+    },
+    "unsupported_parameters": ("thinking.budget_tokens", "temperature", "top_p", "top_k"),
+    "unsupported_parameters_note": "Omit sampling parameters and assistant prefill to avoid HTTP 400.",
+    "runtime_mechanisms": {
+        "preserved_thinking_blocks": "documented_not_observed",
+        "per_message_effort": "documented_not_observed",
+    },
+    "surface_notes": {
+        "claude_code": (
+            "Use Claude Code 2.1.354 or later for Sonnet 5.6. The `sonnet` alias can resolve differently "
+            "depending on gateway availability and region."
+        ),
+    },
+    "documented_traits": (
+        "Adaptive thinking is always on. Start at low effort when migrating from between_tools.",
+        "Keep the full thinking history and the conversation prefix intact across tool calls and model changes.",
+        "Check the stop reason for schema_enforcement_failed before accepting structured output.",
+    ),
+    "pricing_usd_per_mtok": {
+        "input": 2.0,
+        "cached_input": 0.10,
+        "cache_write_5m": 2.5,
+        "cache_write_1h": 4.0,
+        "output": 10.0,
+        "batch": "input 1.00, output 5.00 on Message Batches",
+    },
+    "data_handling": _DATA_HANDLING_NOT_READ,
+    "sources": (
+        "https://platform.claude.com/docs/en/models/sonnet-5-6/overview",
+        "https://platform.claude.com/docs/en/models/sonnet-5-6/whats-new-sonnet-5-6",
+        "https://platform.claude.com/docs/en/models/sonnet-5-6/migration-guide",
+        "https://platform.claude.com/docs/en/build-with-claude/effort",
+        "https://platform.claude.com/docs/en/build-with-claude/claude-on-amazon-bedrock-legacy",
+        "https://code.claude.com/docs/en/model-config",
+        "https://openrouter.ai/anthropic/claude-sonnet-5.6",
+    ),
+    "sources_read": "2026-12-22",
     "claim_boundary": MODEL_CONTRACT_CLAIM_BOUNDARY,
 }
 
@@ -2727,7 +2896,9 @@ MODEL_CONTRACTS: Final[dict[str, Mapping[str, object]]] = {
     "gpt-6-cyber": _GPT_6_CYBER,
     "gpt-6-luna": _GPT_6_LUNA,
     "claude-opus-5-5": _CLAUDE_OPUS_5_5,
+    "claude-opus-5-6": _CLAUDE_OPUS_5_6,
     "claude-sonnet-5-5": _CLAUDE_SONNET_5_5,
+    "claude-sonnet-5-6": _CLAUDE_SONNET_5_6,
     "claude-haiku-5-5": _CLAUDE_HAIKU_5_5,
     "claude-fable-5-1": _CLAUDE_FABLE_5_1,
     "claude-fable-5-2": _CLAUDE_FABLE_5_2,
@@ -2888,6 +3059,23 @@ DECLARED_MODEL_CONTRACT_PROJECTIONS: Final[dict[str, Mapping[str, str]]] = {
         "reasoning_mode": "thinking",
         "service_tier": "standard",
     },
+    # Only documented standard-price spellings. Regional inference profiles
+    # can have different pricing and do not inherit the global rate.
+    "anthropic.claude-opus-5-6": {
+        "contract_model_id": "claude-opus-5-6",
+        "reasoning_mode": "thinking",
+        "service_tier": "standard",
+    },
+    "global.anthropic.claude-opus-5-6": {
+        "contract_model_id": "claude-opus-5-6",
+        "reasoning_mode": "thinking",
+        "service_tier": "standard",
+    },
+    "claude-opus-5.6": {
+        "contract_model_id": "claude-opus-5-6",
+        "reasoning_mode": "thinking",
+        "service_tier": "standard",
+    },
     # Claude Sonnet 5.5's second spellings, on the Opus 5.5 terms above: the
     # Bedrock id is the contract's own `served_ids.bedrock`; the dotted form
     # is OpenRouter's (`anthropic/claude-sonnet-5.5`, listed in the Hermes
@@ -2899,6 +3087,22 @@ DECLARED_MODEL_CONTRACT_PROJECTIONS: Final[dict[str, Mapping[str, str]]] = {
     },
     "claude-sonnet-5.5": {
         "contract_model_id": "claude-sonnet-5-5",
+        "reasoning_mode": "thinking",
+        "service_tier": "standard",
+    },
+    # Standard Bedrock and OpenRouter IDs for Sonnet 5.6.
+    "anthropic.claude-sonnet-5-6": {
+        "contract_model_id": "claude-sonnet-5-6",
+        "reasoning_mode": "thinking",
+        "service_tier": "standard",
+    },
+    "global.anthropic.claude-sonnet-5-6": {
+        "contract_model_id": "claude-sonnet-5-6",
+        "reasoning_mode": "thinking",
+        "service_tier": "standard",
+    },
+    "claude-sonnet-5.6": {
+        "contract_model_id": "claude-sonnet-5-6",
         "reasoning_mode": "thinking",
         "service_tier": "standard",
     },

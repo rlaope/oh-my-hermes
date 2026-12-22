@@ -1304,7 +1304,7 @@ class ReviewCategoryLintTests(unittest.TestCase):
                 lines += [f"        - name: {name}", f"          model: {model}", f"          reasoning_effort: {effort}"]
             return "\n".join(lines) + "\n"
 
-        unserved = options(("sol", "openai/gpt-6.1-sol", "medium"), ("opus", "claude-opus-5-5", "medium"),
+        unserved = options(("sol", "openai/gpt-6.1-sol", "medium"), ("opus", "claude-opus-5-6", "medium"),
                            ("flash", "glm-5.3-flash", "low"))
         served = options(("sol", "openai/gpt-6.1-sol", "medium"), ("sol-x", "openai/gpt-6.1-sol", "xhigh"),
                          ("flash", "glm-5.3-flash", "low"))
@@ -1335,7 +1335,7 @@ class ReviewCategoryLintTests(unittest.TestCase):
 
         # Astra at xhigh is on the `ultrabrain` chain; Kimi K3.1 Pro at xhigh is on `architect` and `forensics`
         # only, and Opus at medium serves only the ladder.
-        unserved = options(("sol", "openai/gpt-6.1-sol", "medium"), ("opus", "claude-opus-5-5", "medium"),
+        unserved = options(("sol", "openai/gpt-6.1-sol", "medium"), ("opus", "claude-opus-5-6", "medium"),
                            ("flash", "glm-5.3-flash", "low"))
         architect_only = options(("sol", "openai/gpt-6.1-sol", "medium"), ("kimi-x", "kimi-k3.1-pro", "xhigh"),
                                  ("flash", "glm-5.3-flash", "low"))

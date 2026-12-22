@@ -115,14 +115,14 @@ RECOMMENDATION_DECISIONS: Final[dict[str, tuple[str, ...]]] = {
         "categories:ultrabrain", "categories:visual-engineering", "role_suggestions:main",
     ),
     "claude-haiku-5-5": ("categories:quick", "categories:simple-work"),
-    "claude-opus-5-5": (
+    "claude-opus-5-6": (
         "categories:architect", "categories:artistry", "categories:capable", "categories:deep",
         "categories:deep-work", "categories:forensics", "categories:google-search",
         "categories:review-deep", "categories:review-wide", "categories:synthesize", "categories:ultrabrain",
         "categories:unspecified-high", "categories:visual-engineering", "categories:writing", "last_resort:any",
         "role_suggestions:main",
     ),
-    "claude-sonnet-5-5": ("categories:unspecified-low", "categories:writing"),
+    "claude-sonnet-5-6": ("categories:unspecified-low", "categories:writing"),
     "deepseek-flash": ("categories:simple-work", "categories:swarm", "categories:unspecified-low"),
     "gemini-3.5-flash-lite": ("categories:quick", "categories:simple-work", "categories:unspecified-low"),
     "gemini-4-argon": (
@@ -204,6 +204,8 @@ RETIREMENT_DECISIONS: Final[dict[str, dict[str, object]]] = {
         # OpenAI released GPT-6.3 Astra on 2026-12-11; it took every GPT-6.2
         # Astra slot and the head of deep-work.
         ("gpt-6.2-astra", "gpt-6.3-astra", "all_shipped_chains", "2026-12-12"),
+        ("claude-opus-5-5", "claude-opus-5-6", "all_shipped_chains", "2026-12-22"),
+        ("claude-sonnet-5-5", "claude-sonnet-5-6", "all_shipped_chains", "2026-12-22"),
     )
 } | {
     # Qwen3-Coder (2025) left its only slot on 2026-10-13 and no Qwen-line
@@ -215,7 +217,7 @@ RETIREMENT_DECISIONS: Final[dict[str, dict[str, object]]] = {
         "successor": "",
         "reason": (
             "Owner retired this line from all_shipped_chains with no same-line successor; "
-            "its slot (writing, second, medium) is now held by claude-sonnet-5-5."
+            "its slot (writing, second, medium) is now held by claude-sonnet-5-6."
         ),
         "scope": "all_shipped_chains",
         "decision_date": "2026-10-13",

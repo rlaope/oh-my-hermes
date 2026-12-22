@@ -58,12 +58,11 @@ class ResearchRoleTests(unittest.TestCase):
         self.assertEqual(shallow["selected_model"], "haiku")
         self.assertEqual(shallow["depth"], "shallow")
         deep = resolve_model_route("claude-code", role="research", requested_depth="deep")
-        # The Claude chain runs Opus 5.5 before Fable 5.1 (owner decision,
-        # 2026-10-13): the pinned id heads it and the `opus` alias is its tail.
-        self.assertEqual(deep["selected_model"], "claude-opus-5-5")
+        # The pinned Opus id heads the Claude chain and the alias remains its tail.
+        self.assertEqual(deep["selected_model"], "claude-opus-5-6")
         self.assertEqual(
             [entry["model_id"] for entry in deep["chain"]][:3],
-            ["claude-opus-5-5", "claude-fable-5-2", "opus"],
+            ["claude-opus-5-6", "claude-fable-5-2", "opus"],
         )
         # `deep` reads the `ultrabrain` category, which is the deepest rung and
         # is reachable only by DECLARING it -- so the escalation to xhigh costs
@@ -937,14 +936,14 @@ class RouteVocabularyPolicyTests(unittest.TestCase):
                 self.assertIn(route["provenance"], MODEL_ROUTE_PROVENANCES)
 
     def test_claude_code_frontier_chain_pins_opus_then_fable_then_the_alias(self) -> None:
-        # Owner decision, 2026-10-13: the pinned Opus 5.5 id heads the Claude
-        # Code frontier chain, Fable 5.1 is the fall-through, and the `opus`
+        # Owner decision, 2026-12-22: the pinned Opus 5.6 id heads the Claude
+        # Code frontier chain, Fable 5.2 is the fall-through, and the `opus`
         # alias is the always-resolving tail. No frontier row leaves its
-        # effort to the CLI any more: Opus 5.5 defaults to `medium`, so an
+        # effort to the CLI any more: Opus 5.6 defaults to `medium`, so an
         # empty effort would run below what the category asks for.
         from omh.coding.model_routing import BUILTIN_CATEGORY_MODELS, CLAUDE_FRONTIER_CHAIN_MODELS
 
-        self.assertEqual(CLAUDE_FRONTIER_CHAIN_MODELS, ("claude-opus-5-5", "claude-fable-5-2", "opus"))
+        self.assertEqual(CLAUDE_FRONTIER_CHAIN_MODELS, ("claude-opus-5-6", "claude-fable-5-2", "opus"))
         claude = BUILTIN_CATEGORY_MODELS["claude-code"]
         expected_efforts = {
             "ultrabrain": "xhigh",

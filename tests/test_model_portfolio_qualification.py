@@ -193,6 +193,8 @@ class PortfolioTests(unittest.TestCase):
             "glm-5.2-ultrafast": ("glm-5.3-flash", "2026-09-11"),
             "deepseek-v3.2": ("deepseek-v4.1-flash", "2026-09-11"),
             "claude-opus-5": ("claude-opus-5-5", "2026-09-23"),
+            "claude-opus-5-5": ("claude-opus-5-6", "2026-12-22"),
+            "claude-sonnet-5-5": ("claude-sonnet-5-6", "2026-12-22"),
             "gpt-5.6-luna": ("gpt-6-luna", "2026-09-23"),
             # GPT-5.6 Sol's 2026-09-11 frontier-slot row (successor
             # gpt-6-astra) was widened, not appended: the table is keyed by id.
@@ -211,7 +213,7 @@ class PortfolioTests(unittest.TestCase):
             "gpt-6.1-sol": ("gpt-6.2-sol", "2026-11-18"),
         }
         rows = rows_for(*successors)
-        self.assertIn("is now held by claude-sonnet-5-5", rows["qwen3-coder"]["decision"]["reason"])
+        self.assertIn("is now held by claude-sonnet-5-6", rows["qwen3-coder"]["decision"]["reason"])
         self.assertIn("no same-line successor", rows["qwen3-coder"]["decision"]["reason"])
         # An empty successor offers no advisory link; a generated row does.
         self.assertIsNone(rows["qwen3-coder"]["superseded_by"])
@@ -237,15 +239,19 @@ class PortfolioTests(unittest.TestCase):
 
     def test_superseded_by_is_an_advisory_link_from_the_retirement_table(self):
         report = build_model_portfolio_qualification(
-            {"models": ["anthropic/claude-opus-5", "claude-opus-5-5", "gpt-5.6-luna",
+            {"models": ["anthropic/claude-opus-5", "claude-opus-5-5", "claude-opus-5-6", "gpt-5.6-luna",
                         "deepseek-v3.2", "deepseek-flash", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-6-sol",
                         "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6-luna-9"]},
-            required_models=["claude-opus-5-5"],
+            required_models=["claude-opus-5-6"],
         )
         rows = {row["requested_model"]: row for row in report["comparison"]["models"]}
         self.assertEqual(rows["anthropic/claude-opus-5"]["superseded_by"], {
             "successor": "claude-opus-5-5", "scope": "all_shipped_chains",
             "decision_date": "2026-09-23", "successor_in_inventory": True, "advisory": True,
+        })
+        self.assertEqual(rows["claude-opus-5-5"]["superseded_by"], {
+            "successor": "claude-opus-5-6", "scope": "all_shipped_chains",
+            "decision_date": "2026-12-22", "successor_in_inventory": True, "advisory": True,
         })
         # Successor absent from this inventory: the link still names it.
         self.assertEqual(rows["gpt-5.6-luna"]["superseded_by"]["successor"], "gpt-6-luna")
@@ -271,7 +277,7 @@ class PortfolioTests(unittest.TestCase):
         })
         # No version-string parsing: the successor and an id that merely
         # sorts later carry no link of their own.
-        self.assertIsNone(rows["claude-opus-5-5"]["superseded_by"])
+        self.assertIsNone(rows["claude-opus-5-6"]["superseded_by"])
         self.assertIsNone(rows["gpt-6.2-sol"]["superseded_by"])
         self.assertIsNone(rows["gpt-6-luna-9"]["superseded_by"])
         # Advisory only: the link neither blocks the report nor fails the command.
@@ -286,6 +292,8 @@ class PortfolioTests(unittest.TestCase):
         retirees = sorted(model for model, decision in RETIREMENT_DECISIONS.items()
                           if decision["scope"] == "all_shipped_chains")
         self.assertIn("claude-opus-5", retirees)
+        self.assertIn("claude-opus-5-5", retirees)
+        self.assertIn("claude-sonnet-5-5", retirees)
         self.assertIn("gpt-5.6-luna", retirees)
         self.assertIn("gpt-5.6-sol", retirees)
         self.assertIn("gpt-5.6-terra", retirees)
