@@ -38,7 +38,6 @@
   "src/skills/show_reel_toolkit/scripts/qa_check.py::inspect": 1,
   "src/surfaces/hermes_sessions.py::_current_model": 1,
   "src/surfaces/menubar_status.py::read_process_overlay_file": 1,
-  "src/surfaces/mobile_pair.py::parse_tailscale_status": 1,
   "src/system/buzz_delivery.py::parse_buzz_delivery_receipt": 1,
   "src/system/local_store.py::read_jsonl_objects": 1,
   "src/tui/attach/gateway_attach.py::_client_env": 1,
