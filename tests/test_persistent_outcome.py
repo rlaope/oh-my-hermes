@@ -2311,5 +2311,86 @@ class TheApprovalSaysWhatReallyHappens(unittest.TestCase):
         self.assertIn("a file could not be used", reply)
 
 
+
+class ABrokenCheckIsSaidOnce(unittest.TestCase):
+    """A sibling's proof (broken_check_is_silent.py): silence means 'in range', so a measurement that keeps failing
+    is said: once at the third failure in a row, not again while it stays broken, again only after it worked in
+    between. A single failure stays quiet, and a stopped outcome says nothing."""
+
+    setUp = AstraReviewProbes.setUp  # borrowed, not inherited: the parents' tests must not run twice
+    outcome = AstraReviewProbes.outcome
+    record = AstraReviewProbes.record
+
+    def said(self, cid, card):
+        command = Path(card["metric"]).read_text().strip()
+        return (f"Outcome {cid} (keep the counter at least 10) cannot be measured: its measuring command `{command}` "
+                f"gave no number in the last 3 checks. Until it gives one, nothing is judged and no attempt starts. "
+                f"To stop watching it, send /persistent unwatch {cid}.")
+
+    def checks(self, path, n):
+        sent = []
+        for _ in range(n):
+            with _kanban_host():
+                out = po.cron_tick(str(path))
+            if out.get("message"):
+                po.handed_over(path)
+            sent.append(out.get("message"))
+        return sent
+
+    def test_the_third_failure_in_a_row_is_said_once_and_again_only_after_it_worked(self):
+        card, path = self.outcome()
+        self.counter.write_text("12")
+        self.assertEqual(self.checks(path, 1), [None])
+        self.counter.write_text("not a number")
+        sent = self.checks(path, 20)
+        self.assertEqual(sent[:2], [None, None])  # one or two failures stay quiet
+        self.assertEqual(sent[2], self.said(card["id"], card))
+        self.assertEqual(sent[3:], [None] * 17)  # no repeat while it stays broken
+        record = self.record(path)
+        self.assertEqual((record["state"], record["last"], record.get("card")), ("active", 12.0, None))
+        self.counter.write_text("12")
+        self.assertEqual(self.checks(path, 1), [None])  # it worked: the count starts again
+        self.counter.write_text("not a number")
+        self.assertEqual(self.checks(path, 3), [None, None, self.said(card["id"], card)])
+
+    def test_failures_with_a_value_between_them_are_not_in_a_row(self):
+        card, path = self.outcome()
+        for _ in range(4):
+            self.counter.write_text("not a number")
+            self.assertEqual(self.checks(path, 2), [None, None])
+            self.counter.write_text("12")
+            self.assertEqual(self.checks(path, 1), [None])
+
+    def test_a_stopped_outcome_whose_check_is_broken_says_nothing(self):
+        card, path = self.outcome()
+        self.counter.write_text("not a number")
+        self.checks(path, 2)
+        with mock.patch.object(po, "_cron", return_value={"success": True}), _kanban_host():
+            po.stop_outcome(self.home, card["id"])
+        self.assertEqual(self.checks(path, 5), [None] * 5)
+        self.assertEqual(self.record(path)["state"], "stopped")
+
+    def test_an_unsent_broken_check_message_is_not_replaced_by_a_later_one(self):
+        card, path = self.outcome("get the counter to at least 10", hold=False)
+        self.counter.write_text("not a number")
+        self.checks(path, 2)
+        with mock.patch.object(po, "_send", lambda path, out: out), _kanban_host():
+            po.cron_tick(str(path))  # the third failure: its tick died before printing
+        self.counter.write_text("12")  # then the goal is met
+        with _kanban_host():
+            message = po.cron_tick(str(path))["message"]
+        command = Path(card["metric"]).read_text().strip()
+        self.assertIn(f"its measuring command `{command}` gave no number", message)
+        self.assertIn("met its goal", message)
+
+    def test_the_broken_check_message_is_plain(self):
+        card, path = self.outcome()
+        self.counter.write_text("not a number")
+        message = self.checks(path, 3)[2]
+        self.assertNotRegex(message, _EXCEPTION_NAME)
+        for token in _RAW_TOKENS:
+            self.assertNotIn(token, message)
+
+
 if __name__ == "__main__":
     unittest.main()

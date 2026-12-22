@@ -134,13 +134,13 @@ class Interleavings:
     """One outcome, one set of actors, every order of their steps."""
 
     def __init__(self, *, counter, max_attempts, open_card=None, actors=("check_a", "check_b", "stop"),
-                 approve=False):
+                 approve=False, broken=False):
         self.sched = Scheduler()
         self.board = Board(self.sched)
         self.home = Path(tempfile.mkdtemp(prefix="omh-interleave-"))
         self.counter = self.home / "counter"
         self.counter.write_text(str(counter))
-        self.open_card, self.names, self.approve = open_card, actors, approve
+        self.open_card, self.names, self.approve, self.broken = open_card, actors, approve, broken
         self.cron_created = False
         self.left_terminal = []
         self.stack = contextlib.ExitStack()
@@ -157,6 +157,9 @@ class Interleavings:
             if open_card:
                 record["card"] = {"task": "t_0", "before": 4.0, "opened": time.time() - 60}
             record["job_id"] = "job1"
+            if broken:  # two failed checks already: either check's failure is the third
+                record["failed_checks"] = 2
+                self.counter.write_text("not a number")
             self.record_text = json.dumps(record, sort_keys=True)
 
     def close(self):
@@ -267,8 +270,11 @@ class Interleavings:
         if len(settled) != len(set(settled)) or record["attempts"] != len(settled):
             bad.append(f"counted wrong: attempts {record['attempts']}, settled {settled}")
         messages = [out.get("message") for out in results.values() if isinstance(out, dict) and out.get("message")]
-        if len(messages) > 1 or len(messages) > len(record.get("wakes", [])):
+        broken = self.broken  # the third failure in a row: its sentence is outside the wake cap
+        if len(messages) > 1 or len(messages) > len(record.get("wakes", [])) + broken:
             bad.append(f"{len(messages)} messages for {len(record.get('wakes', []))} recorded wakes")
+        if broken and "stop" not in results and len(messages) != 1:
+            bad.append(f"broken check said {len(messages)} times: the third failure in a row is said once")
         for task_id, task in self.board.tasks.items():
             if task.status == "archived":
                 continue
@@ -332,6 +338,10 @@ SCENARIOS = {
     "running": dict(counter=4, max_attempts=2, open_card="running"),
     # the approval and the first check
     "approve": dict(counter=4, max_attempts=2, actors=("approve", "check_a"), approve=True),
+    # the measurement keeps failing (two failures so far): either check's failure is the third, said once
+    "broken": dict(counter=12, max_attempts=2, broken=True, actors=("check_a", "check_b")),
+    # the same while the person says stop: the stop holds and nothing is said after it
+    "broken_stop": dict(counter=12, max_attempts=2, broken=True),
 }
 
 
