@@ -1735,5 +1735,86 @@ class StopHasOneBoundaryPerStep(unittest.TestCase):
             created_at=int(time.time()), idempotency_key=po._attempt_key(record, card))}
 
 
+class ThePersonIsTold(unittest.TestCase):
+    """stop-fix-3 points 2 and 3: one plain message for goal met, budget used up, terms or metric changed, and
+    settling failed, with the numbers the person needs; one wake slot per pause; silence while in band."""
+
+    setUp = AstraReviewProbes.setUp  # borrowed, not inherited: the parents' tests must not run twice
+    outcome = AstraReviewProbes.outcome
+    record = AstraReviewProbes.record
+    name = "keep the counter at least 10"
+
+    def test_the_goal_met_by_a_check_is_said_with_the_value_and_what_was_used(self):
+        card, path = self.outcome(hold=False)
+        self.counter.write_text("12")
+        with _kanban_host():
+            out = po.cron_tick(str(path))
+        self.assertEqual(out["message"], f"Outcome {card['id']} ({self.name}) met its goal: 12 (goal at least 10) "
+                                         "after 0 of 3 attempts, no money limit. Checks have ended.")
+
+    def test_the_goal_met_by_an_attempt_is_said_once(self):
+        card, path = self.outcome(hold=False)
+        with _kanban_host():
+            po.cron_tick(str(path))
+        self.counter.write_text("12")
+        with _kanban_host(changed=[str(self.counter)]):
+            out = po.cron_tick(str(path))
+            later = po.cron_tick(str(path))
+        self.assertEqual(out["message"], f"Outcome {card['id']} ({self.name}) met its goal: 12 (goal at least 10) "
+                                         "after 1 of 3 attempts, no money limit. Checks have ended.")
+        self.assertNotIn("message", later)
+
+    def test_a_budget_used_up_is_said(self):
+        card, path = self.outcome(max_attempts=1)
+        with _kanban_host():
+            po.cron_tick(str(path))
+        self.counter.write_text("6")
+        with _kanban_host(changed=[str(self.counter)]):
+            self.assertEqual(po.cron_tick(str(path))["settled"], "keep")
+            out = po.cron_tick(str(path))
+        self.assertEqual(out["message"], f"Outcome {card['id']} ({self.name}) used its budget without meeting the "
+                                         "goal: 6 (goal at least 10) after 1 of 1 attempts, no money limit. Checks "
+                                         "have ended.")
+
+    def test_terms_or_metric_changed_from_outside_is_said(self):
+        card, path = self.outcome()
+        Path(card["metric"]).write_text("echo 99\n")
+        with _kanban_host():
+            out = po.cron_tick(str(path))
+        self.assertEqual(out["message"], f"Outcome {card['id']} ({self.name}) is paused: its frozen file changed "
+                                         "after approval. Nothing is measured or started; approve a new card to "
+                                         "continue.")
+
+    def test_a_settlement_that_failed_is_said(self):
+        card, path = self.outcome()
+        with _kanban_host():
+            po.cron_tick(str(path))
+        with mock.patch.object(po, "measure", side_effect=ValueError("sh did not exit 0")), _kanban_host():
+            out = po.cron_tick(str(path))
+        self.assertEqual(out["message"], f"Outcome {card['id']} ({self.name}) is paused: attempt 1 could not be "
+                                         "judged (ValueError). Nothing else starts.")
+
+    def test_one_pause_takes_one_wake_slot(self):
+        _, path = self.outcome()
+        with _kanban_host():
+            po.cron_tick(str(path))
+        record = self.record(path)
+        record["discards"] = 1  # one worse attempt already counted
+        path.write_text(json.dumps(record))
+        self.counter.write_text("2")
+        with _kanban_host(changed=[str(self.counter)]):
+            out = po.cron_tick(str(path))
+        self.assertEqual(len(self.record(path)["wakes"]), 1)
+        self.assertTrue(out["message"].startswith("metric got worse after attempt 1"))
+
+    def test_in_band_with_nothing_changed_stays_silent(self):
+        _, path = self.outcome()
+        self.counter.write_text("12")
+        with _kanban_host():
+            outs = [po.cron_tick(str(path)) for _ in range(3)]
+        self.assertEqual([("message" in out, out["wakeAgent"]) for out in outs], [(False, False)] * 3)
+        self.assertEqual(self.record(path)["wakes"], [])
+
+
 if __name__ == "__main__":
     unittest.main()
