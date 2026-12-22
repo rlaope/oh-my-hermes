@@ -278,6 +278,27 @@ class CardTests(unittest.TestCase):
         self.assertIn("/resume 20261022_121251_cf45f40d", row)
         self.assertEqual(launch_card("violet", Facts("m", "", ""), paint("violet"), 100, 1, None), [])
 
+    def test_a_narrow_last_session_row_never_cuts_a_slash_command(self) -> None:
+        for width in range(1, 40):
+            with self.subTest(width=width):
+                row, = launch_card("spectrum", self.FACTS, paint("spectrum"), width, 1)
+                self.assertLessEqual(line_width(row), width)
+                if "/" in line_text(row):
+                    self.assertIn("/resume", line_text(row))
+
+    def test_long_session_keys_never_turn_into_partial_resume_commands(self) -> None:
+        facts = Facts("claude-opus-5-6", "high", "local-" + "a" * 64,
+                      last_title="지난 그래픽 작업", last_id="local-" + "b" * 64, last_count=20)
+        for look in LAUNCH_PRESETS:
+            for cols, room in ((80, 25), (104, 3), (120, 26)):
+                with self.subTest(look=look, cols=cols, room=room):
+                    rows = texts(launch_card(look, facts, paint(look), cols, room))
+                    rendered = "\n".join(rows)
+                    self.assertIn(facts.last_title, rendered)
+                    self.assertIn("/resume", rendered)
+                    self.assertNotIn("/resume local-", rendered)
+                    self.assertNotIn(facts.session, rendered)
+
     def test_each_look_has_its_own_layout(self) -> None:
         skills = skill_rows(SKILLS, members=lambda: MEMBERS)
         first = {look: texts(launch_card(look, self.FACTS, paint(look), 120, 30, skills))[0] for look in LAUNCH_PRESETS}
@@ -880,6 +901,34 @@ class SwitchTests(unittest.TestCase):
         self.assertTrue(next(span for span in highlighted if "spectrum" in span.text).style.bold)
         self.assertFalse(next(span for span in other if "violet" in span.text).style.bold)
         self.assertFalse([span for row in rows for span in row if span.style.reverse])
+
+    def test_palette_strips_fit_as_a_unit_and_keep_an_unbroken_margin(self) -> None:
+        from omh.tui.launch_picker import CHIPS, LaunchPicker, PALETTES
+
+        run = Launched()
+        swatches = run.app._launch_swatches()
+        self.assertEqual(set(PALETTES), set(LAUNCH_PRESETS))
+        for cols in (19, 28, 32, 40, 80, 120):
+            picker = LaunchPicker("gold")
+            rows = picker.lines(cols, run.app.theme, 11, swatches)
+            for name, line in zip(LAUNCH_PRESETS, rows[1:], strict=True):
+                with self.subTest(name=name, cols=cols):
+                    self.assertLessEqual(line_width(line), min(cols, 49))
+                    chips = [span.style for span in line for char in span.text if char == "▬"]
+                    self.assertEqual(len(chips), 2 * CHIPS if cols >= 32 else 0)
+                    if chips:
+                        self.assertEqual((chips[0], chips[-1]), (swatches[name][0], swatches[name][-1]))
+                    if cols >= 80:
+                        self.assertIn(PALETTES[name], line_text(line))
+
+    def test_monochrome_rows_keep_palette_names_without_useless_swatches(self) -> None:
+        from omh.tui.launch_picker import LaunchPicker, PALETTES
+
+        run = Launched(env={"NO_COLOR": "1"})
+        rows = LaunchPicker("violet").lines(80, run.app.theme, 11, run.app._launch_swatches())
+        for name, row in zip(LAUNCH_PRESETS, rows[1:], strict=True):
+            self.assertIn(PALETTES[name], line_text(row))
+            self.assertNotIn("▬", line_text(row))
 
     def test_tab_completes_a_look_after_theme(self) -> None:
         run = Launched()

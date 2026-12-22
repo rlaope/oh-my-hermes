@@ -548,10 +548,11 @@ wake pipe on real Windows pipes.
   working directory. A fresh session says under it where the last one is
   (`last session: <title> · /resume <id> reopens it`), unless you have
   already sent something by the time Hermes lists its sessions; the line
-  stays in scrollback like any notice. On a terminal at least as wide as the OH-MY-HERMES block logo
-  (100 columns) and 24 rows tall, the start shows the logo above the banner,
-  each row in the theme's gradient made to read on the terminal's
-  background; `/new` and a switched session do not repeat it, and a full
+  stays in scrollback like any notice. At 24 rows or taller, the start shows a compact OH-MY-HERMES
+  wordmark from 77 columns and the full design from 100 columns. The letters use
+  single-width ASCII cells so the strokes line up even when box characters take two
+  cells. Smaller terminals keep the one-line banner. The logo takes its colours from
+  the current look; `/new` and a switched session do not repeat it, and a full
   redraw shows it again only on top of the whole session. Until the first
   prompt the start fills the screen: the logo and the banner on top, the
   composer and the info line on the bottom rows, the rows between them empty.
@@ -1137,24 +1138,15 @@ wake pipe on real Windows pipes.
   for a window that is not in front: once the terminal has reported focus
   (it answers the TUI's focus reporting) and has it, only the bell rings;
   a terminal that never reports focus gets both, as before.
-- Each launch look has a living wallpaper: the TUI sets the terminal's
-  background to the look's own colour (OSC 11) while it runs and keeps a
-  scene moving in the screen's blank cells, drawn as pixel art in the
-  brand's pixel-aura style: half blocks, two square pixels to a cell (`▀`
-  over a background, `▄`, and a space on a background where both pixels
-  match; nothing else is drawn), solid square tiles that scatter out to
-  single ones, and four-point `+` sparkles that grow and fade. spectrum,
-  the default look, keeps only its background colour and draws no scene,
-  so an idle screen on it writes nothing; moonlit is deep navy with a crescent moon in a
-  pixel halo, soft tile clouds and sparkle stars; sakura a dusky plum with
-  blossom clusters and falling petals; aurora deep teal with ribbons of
-  scattered tiles; ember a dark warm brown with a flame flickering in a
-  warm glow and rising embers; kanagawa-wave deep sumi-ink with rolling ocean
-  swell ribbons and sea spray sparkles; desktop-navy Hermes Desktop's navy with
-  one thin line that runs from blue through red to yellow, as under that app's composer, and a light going along it; gold a sun in a breathing glow; violet
-  pastel jellyfish with pulsing bells; graphite a cloud raining into a
-  rippling puddle. A terminal with a
-  light background gets each look's pale ground instead.
+- The living wallpaper uses each look's background colour while the TUI
+  runs (OSC 11). A light terminal gets a pale version of the same ground.
+  `spectrum` keeps the background still, so an idle screen writes nothing.
+  Other looks draw a small animated scene with two pixels per terminal
+  cell. `moonlit` has a crescent and clouds, `sakura` a flowering branch,
+  `aurora` a ribbon of lights, `ember` a flame, and `kanagawa-wave` a
+  curling wave. `desktop-navy` has a light travelling along the blue,
+  red and yellow line from Hermes Desktop. `gold` has a sun with eight
+  rays, `violet` a jellyfish, and `graphite` a rain cloud.
   The theme is measured against that ground, and every word and mark also
   keeps its floor against the terminal's own background, which the rows
   printed during the session show on after exit. Keeping another look past
@@ -1162,10 +1154,9 @@ wake pipe on real Windows pipes.
   through the `/theme` picker only changes the background, and Esc puts
   the look in use back with nothing printed again. A `/theme light` or
   `/theme dark` that holds the wallpaper off says so and names
-  `/theme auto`. The scene is drawn on blank cells only, never over text
-  or a band: blank rows whole, and on a row with text (the transcript's
-  rows too) its tail, two cells past the text, so the motifs, which keep to
-  the screen's right side, stay in view over a full session. Two costs come
+  `/theme auto`. Each motif moves as a whole to a clear area on the
+  right above the controls. When the space is too small, only the
+  background colour remains. Two costs come
   with that: a selection across several rows copies the glyphs in their
   tails along with the text, and a repaint under a selection may end it on
   terminals that clear a selection when its cells change; `/wallpaper off`
@@ -2281,7 +2272,7 @@ prompt's band, the catch rows and the `[⚚ OMH Native]` badge. Body text, the g
 (running blue, done green, warning amber, failure red) keep the theme's
 colours, so a look never changes what a colour says. The card sits under the banner until your first
 prompt, then stays in scrollback above it. It names the model and effort,
-the new session, the last stored session with its `/resume` id, the first
+the new session, the last stored session, the first
 keys, and the skills Hermes has: OMH's grouped by capability family with
 the ulw lanes on a row of their own, and Hermes' own by category. It fills
 in as Hermes answers. Until Hermes reports the session's skills, the card
@@ -2293,8 +2284,12 @@ report can also mean discovery failed. It does not establish that you have
 no skills installed. A later list updates the live card. After you send
 your first prompt, resizing the terminal preserves the skill information
 that appeared above it.
+The card shortens long new session IDs. If the full `/resume <id>` command
+would crowd out the last session title, it shows `/resume` to open the picker.
 On a short terminal it drops rows, the last ones
-first, never reaching the composer. `/theme` alone opens a picker that
+first, never reaching the composer. The `/theme` picker shows a strip of
+colours and a short palette description where space permits. Press `d` or `?`
+for the full description, including the card layout. The picker
 previews each look on the logo, the card and the chrome as you move (arrow keys, `j`/`k`
 or a click; once the launch has scrolled away, a compact preview above the
 list shows it); Enter keeps the highlighted look, Esc puts the one in use

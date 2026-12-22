@@ -97,9 +97,10 @@ STARTUP_METHODS = [
     "model.options",
 ]
 NO_TERMIOS = terminal_module.termios is None
-# The block logo a start shows above the banner on these 24-row terminals from 100 columns: six rows and a blank.
+# The wide block logo on these 24-row terminals from 100 columns: five rows and a blank.
 LOGO = [line_text(row) for row in banner_logo(default_theme(), None, 100, 24)]
 LOGO_ROWS = len(LOGO)
+COMPACT_LOGO = [line_text(row) for row in banner_logo(default_theme(), None, 80, 24)]
 TURN_CANCELLED = "Turn cancelled before the agent was ready"
 
 
@@ -1173,7 +1174,9 @@ class PromptSlotTests(AppTestCase):
         (resume,) = run.calls("session.resume")
         self.assertEqual(resume["params"], {"session_id": APPROVAL_STORED_ID, "cols": 80})
         self.assertEqual(run.calls("session.create"), [])
-        self.assertTrue(run.terminal.history().startswith(f"⚚ OH-MY-HERMES v{__version__} · resumed {APPROVAL_STORED_ID}"))
+        history = run.terminal.screen.history()
+        self.assertEqual(history[:len(COMPACT_LOGO)], COMPACT_LOGO)
+        self.assertTrue(history[len(COMPACT_LOGO)].startswith(f"⚚ OH-MY-HERMES v{__version__} · resumed {APPROVAL_STORED_ID}"))
         self.assertEqual(json.loads(run.active_session_file.read_text(encoding="utf-8")), {"session_id": APPROVAL_STORED_ID})
 
     def assert_withdrawal_closes_the_slot(self, kind: str, payload: dict, envelope: str = "f05e2691") -> None:
@@ -2001,7 +2004,9 @@ class OpeningTests(AppTestCase):
         self.run_main(run)
         self.assert_clean_run(run)
         self.assertEqual(run.terminal.screen.scrollback, [])
-        self.assertTrue(run.terminal.captures["first"][0].startswith("⚚ OH-MY-HERMES"))
+        first = run.terminal.captures["first"]
+        self.assertEqual(first[:len(COMPACT_LOGO)], COMPACT_LOGO)
+        self.assertTrue(first[len(COMPACT_LOGO)].startswith("⚚ OH-MY-HERMES"))
         writes = "".join(run.terminal.writes)
         self.assertEqual(writes[: len(STARTUP_QUERY + ERASE_SCROLLBACK)], STARTUP_QUERY + ERASE_SCROLLBACK)
         self.assertEqual(writes.count(ERASE_SCROLLBACK), 1)
