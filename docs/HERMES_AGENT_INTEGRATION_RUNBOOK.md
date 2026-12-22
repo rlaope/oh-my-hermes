@@ -206,6 +206,10 @@ While the metric stays in range, nothing is sent. Some limits apply:
 - A crash between creating an attempt card and saving its ID can leave
   that card running after a stop. Check the board for `OMH Outcome` cards
   after a crash.
+- After the goal is met, a limit is used up, or the outcome pauses, its
+  schedule stays until you send `/persistent unwatch <id>` (each of those
+  messages says so). Until then it runs a quick check about once a minute
+  that sends nothing and uses no model.
 - A crash right after a message is printed can send that message twice,
   about two minutes apart. OMH cannot see whether Hermes delivered it; a
   failed delivery shows as the cron job's last delivery error.
