@@ -348,7 +348,7 @@ def annotate_shell_round_end(*, tool_name: object, result: object, session_id: o
         return None
     try:
         parsed: object = json.loads(result)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         parsed = None
     if parsed is not None and (not isinstance(parsed, dict) or SHELL_ROUND_END_KEY in parsed):
         return None

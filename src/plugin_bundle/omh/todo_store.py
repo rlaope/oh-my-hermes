@@ -1282,7 +1282,7 @@ def _read_todo_record(path: Path) -> dict[str, Any] | None:
         if not stat.S_ISREG(opened.st_mode) or opened.st_size > MAX_TODO_RECORD_BYTES:
             return None
         record = json.loads(os.read(descriptor, MAX_TODO_RECORD_BYTES).decode("utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     finally:
         os.close(descriptor)
@@ -1345,7 +1345,7 @@ def _stamped_session_ref(path: Path) -> str:
         if not stat.S_ISREG(opened.st_mode) or opened.st_size > MAX_TODO_RECORD_BYTES:
             return ""
         record = json.loads(os.read(descriptor, MAX_TODO_RECORD_BYTES).decode("utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return ""
     finally:
         os.close(descriptor)

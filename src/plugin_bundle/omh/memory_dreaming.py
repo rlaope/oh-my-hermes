@@ -253,7 +253,7 @@ def read_dreaming_state(omh_home: str | Path, hermes_home: str | Path) -> dict[s
         if path.is_symlink() or not path.is_file():
             return empty_dreaming_state()
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError):
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
         return empty_dreaming_state()
     if not isinstance(data, dict) or data.get("schema_version") != DREAMING_STATE_SCHEMA_VERSION:
         return empty_dreaming_state()
@@ -811,7 +811,7 @@ def read_latest_reflect_report(omh_home: str | Path, hermes_home: str | Path) ->
         if path.is_symlink() or not path.is_file():
             return None
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError):
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
         return None
     if not isinstance(data, dict) or data.get("schema_version") != REFLECT_REPORT_SCHEMA_VERSION:
         return None
@@ -848,7 +848,7 @@ def read_latest_consolidation(
         if path.is_symlink() or not path.is_file():
             return None
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError):
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
         return None
     if not isinstance(data, dict) or data.get("schema_version") != DREAMING_HANDOFF_SCHEMA_VERSION:
         return None

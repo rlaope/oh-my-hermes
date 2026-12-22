@@ -227,7 +227,7 @@ def _read_json(path: Path) -> dict[str, Any] | None:
         if path.stat().st_size > _MAX_RECORD_BYTES:
             return None
         parsed = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, RecursionError):
         return None
     return parsed if isinstance(parsed, dict) else None
 
@@ -612,7 +612,7 @@ def _parse_tool_result_dict(tool_result: object) -> dict[str, Any] | None:
         text = text.split("\n", 1)[1].strip()
     try:
         parsed = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return parsed if isinstance(parsed, dict) else None
 
@@ -670,7 +670,7 @@ def _read_hermes_task_snapshot(
                     cp = json.loads(claimed["payload"])
                     if isinstance(cp, dict) and isinstance(cp.get("source_status"), str):
                         claimed_src = cp["source_status"]
-                except ValueError:
+                except (ValueError, RecursionError):
                     pass
         task["latest_run"] = latest_run
         task["parent_ids"] = parents
@@ -767,7 +767,7 @@ def _resolve_target_run_id(snapshot: Mapping[str, Any], *, explicit_run_id: int 
             meta = json.loads(latest["metadata"])
             if isinstance(meta, dict) and str(meta.get("source_status") or "").strip().lower() == "review":
                 is_review_run = True
-        except ValueError:
+        except (ValueError, RecursionError):
             pass
     rev_run = snapshot.get("review_requested_run_id")
     if is_review_run and isinstance(rev_run, int) and not isinstance(rev_run, bool) and rev_run > 0:
@@ -829,7 +829,7 @@ def _resolve_parent_commit_sha(
                     sha = _clean_sha(meta.get("head_sha") or meta.get("commit_sha"))
                     if sha:
                         return sha
-            except ValueError:
+            except (ValueError, RecursionError):
                 pass
         ws = str(snap.get("workspace_path") or "").strip()
         if ws and Path(ws).is_dir():

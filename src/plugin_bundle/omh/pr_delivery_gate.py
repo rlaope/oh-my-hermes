@@ -1668,7 +1668,7 @@ def _last_output_line(result: object) -> str:
         return ""
     try:
         parsed = json.loads(result)
-    except ValueError:
+    except (ValueError, RecursionError):
         return ""
     if not isinstance(parsed, dict) or parsed.get("exit_code") != 0:
         return ""

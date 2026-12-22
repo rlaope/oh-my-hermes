@@ -761,7 +761,7 @@ def read_document_plan(omh_home: Path, plan_id: str) -> dict[str, Any]:
         raise DocumentPlanError(f"document plan {plan_id} exceeds the plan file size cap")
     try:
         data = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise DocumentPlanError(f"document plan {plan_id} is not valid JSON") from None
     return validate_document_plan(data, expected_plan_id=plan_id)
 

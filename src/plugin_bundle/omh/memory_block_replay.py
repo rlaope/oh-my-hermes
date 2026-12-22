@@ -120,7 +120,7 @@ def _reviews(omh_home: str | Path | None) -> dict[str, dict[str, object]]:
             if path.is_symlink() or not path.is_file():
                 continue
             review = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, ValueError):
+        except (OSError, UnicodeDecodeError, ValueError, RecursionError):
             continue
         if isinstance(review, dict) and isinstance(review.get("review_id"), str):
             result[review["review_id"]] = review
@@ -141,7 +141,7 @@ def _tombstones(omh_home: str | Path | None) -> set[tuple[str, int]]:
             if path.is_symlink() or not path.is_file():
                 continue
             data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, ValueError):
+        except (OSError, UnicodeDecodeError, ValueError, RecursionError):
             continue
         if isinstance(data, dict) and isinstance(data.get("block_id"), str) and isinstance(data.get("revision"), int):
             found.add((data["block_id"], data["revision"]))

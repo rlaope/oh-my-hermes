@@ -165,7 +165,7 @@ def annotate_truncated_read_recovery(
         return None
     try:
         parsed = json.loads(result)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         return None
     if not isinstance(parsed, dict) or TRUNCATED_READ_RECOVERY_KEY in parsed:
         return None

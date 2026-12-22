@@ -408,7 +408,7 @@ def _recorded_skills_dir(home: Path) -> Path | None:
     """The pack the last install wrote, as `<omh_home>/manifest.json` records it."""
     try:
         payload = json.loads((home / "manifest.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     recorded = payload.get("skills_dir") if isinstance(payload, dict) else None
     return Path(recorded) if isinstance(recorded, str) and recorded else None

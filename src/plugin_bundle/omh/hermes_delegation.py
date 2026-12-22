@@ -2874,7 +2874,7 @@ def _read_manifests(live_root: Path, *, now: float) -> list[dict[str, Any]]:
         manifest_path = directory / "manifest.json"
         try:
             raw = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        except (OSError, UnicodeDecodeError, ValueError, RecursionError):
             continue
         if not isinstance(raw, dict):
             continue

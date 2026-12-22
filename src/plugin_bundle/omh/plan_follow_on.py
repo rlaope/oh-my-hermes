@@ -189,7 +189,7 @@ def _arguments(function: Mapping[str, object]) -> Mapping[str, object]:
     if isinstance(arguments, str):
         try:
             arguments = json.loads(arguments)
-        except ValueError:
+        except (ValueError, RecursionError):
             return {}
     return arguments if isinstance(arguments, Mapping) else {}
 

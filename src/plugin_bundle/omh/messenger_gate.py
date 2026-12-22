@@ -419,7 +419,7 @@ def read_mutes(omh_home: Path) -> dict[str, Any]:
     """Muted threads by key; empty for an absent or unreadable file."""
     try:
         data = json.loads(state_path(omh_home).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     if not isinstance(data, dict) or data.get("schema_version") != STATE_SCHEMA_VERSION:
         return {}
@@ -499,7 +499,7 @@ def read_skips(omh_home: Path) -> list[dict[str, Any]]:
     for line in lines[-SKIP_LOG_LIMIT:]:
         try:
             entry = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(entry, dict):
             entries.append(entry)

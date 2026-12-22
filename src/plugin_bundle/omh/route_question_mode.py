@@ -94,7 +94,7 @@ def read_route_question_mode(omh_home: Path | str) -> dict[str, str]:
         return _unknown(MODE_ERROR_TOO_LARGE)
     try:
         document = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         return _unknown(MODE_ERROR_NOT_JSON)
     if not isinstance(document, dict):
         return _unknown(MODE_ERROR_NOT_AN_OBJECT)

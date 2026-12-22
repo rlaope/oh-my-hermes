@@ -650,7 +650,7 @@ def auth_store_provider_ids(text: str, env_names: Iterable[str] = ()) -> list[st
     """
     try:
         raw = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return []
     if not isinstance(raw, dict):
         return []
@@ -739,7 +739,7 @@ def _grant_store_accounts(path: Path) -> dict[str, Any] | None:
         return None
     try:
         data = json.loads(_read_text(path) or "null")
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(data, dict) or not isinstance(data.get("accounts"), dict) or not data["accounts"]:
         return None
