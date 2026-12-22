@@ -20,6 +20,7 @@ from omh.workflows.decision_gate_receipts import answer_connector_decision_gate,
 from omh.wrapper_sessions import (  # noqa: E402
     create_or_resume_wrapper_session,
     open_wrapper_session_decision_gate,
+    record_plan_decision,
 )
 
 _OPENED = "2026-09-07T10:00:00Z"
@@ -219,6 +220,20 @@ class ConnectorDecisionGateTests(unittest.TestCase):
                 self.assertEqual((first["status"], second["status"]), ("applied", "superseded"))
                 self.assertEqual(replay["status"], "already_applied")
                 self.assertEqual(len(read_connector_decision_receipts(paths)), 1)
+
+    def test_given_a_cancelled_session_when_an_event_names_another_answered_gate_then_it_is_cancelled(self) -> None:
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            answered, other_gate = self._started_gate(paths, actor="actor-1")
+            apply_connector_decision_answer(paths, **self._payload(answered, other_gate), trusted_now=_NOW)
+            session = create_or_resume_wrapper_session(paths, "make a plan for the billing migration", source="discord")["session"]
+            record_plan_decision(paths, str(session["session_id"]), "cancel")
+
+            result = apply_connector_decision_answer(
+                paths, **self._payload(session, other_gate, event_id="event-2"), trusted_now=_NOW
+            )
+
+            self.assertEqual((result["status"], result["reason_code"]), ("cancelled", "cancelled"))
 
     def test_given_an_open_wrapper_gate_when_the_public_cli_answers_then_it_returns_a_receipt(self) -> None:
         with TemporaryDirectory() as tmp:
