@@ -38,6 +38,8 @@
 .cp-body .media-img, .cp-body .media-img img, .cp-body video, .cp-body audio { width: 100%; max-width: none; max-height: none; }
 .cp-source { white-space: pre-wrap; user-select: text; font-size: 13px; }
 .cp-site { display: block; width: 100%; flex: 1; min-height: 0; border: none; }
+/* The native child sits above DOM hit targets. Leave the 6px drag handle in app.css clear until maximised. */
+.panel-resizer ~ .cp-pane .cp-site { margin-left: 6px; width: auto; }
 .cp-note { padding: 12px; color: var(--muted); font-size: 12px; }
 @media (prefers-reduced-motion: no-preference) {
   .cp-body { animation: cp-enter var(--dur-panel) ease-out; }

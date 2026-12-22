@@ -77,14 +77,23 @@ export default function ChatPreviewPane({ target, onClose }: { target: ChatPrevi
   const back = target.kind === "web" && target.back;
   const external = () => target.kind === "file" ? openFile(target.path, false) : openLink(current);
   const paneRef = useRef<HTMLDivElement>(null);
+  const closePreview = useCallback(() => {
+    onClose();
+    // Closing removes the current focus target, including when the guest was editing text.
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body && !document.querySelector('[aria-modal="true"]')) {
+        document.querySelector<HTMLElement>('[data-testid="composer"]')?.focus({ preventScroll: true });
+      }
+    });
+  }, [onClose]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector('[aria-modal="true"]') &&
-        paneRef.current?.contains(document.activeElement)) onClose();
+        paneRef.current?.contains(document.activeElement)) closePreview();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [closePreview]);
   return (
     <div ref={paneRef} className="details-in pn-wide cp-pane" data-mode="sidebar" data-testid="chat-preview" aria-label={name}>
       <div className="details-h pn-tabs">
@@ -99,7 +108,7 @@ export default function ChatPreviewPane({ target, onClose }: { target: ChatPrevi
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M14 4h6v6m0-6L10 14m0-9H5v14h14v-5"/></svg>
         </IconButton>
         <PanelMaxButton />
-        <IconButton label={t("pn.close")} onClick={onClose}><CloseIcon /></IconButton>
+        <IconButton label={t("pn.close")} onClick={closePreview}><CloseIcon /></IconButton>
       </div>
       {target.kind === "web" ? <Website key={(reload?.revision ?? 0) + source} url={source} onNavigate={onNavigate} /> : (
         <>

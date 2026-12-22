@@ -316,10 +316,22 @@ test("file name and Open share a sidebar with a file-specific Changes view and i
   await expect(panel.frameLocator("iframe").getByRole("heading")).toHaveText("Documentation");
   expect(requests).toEqual(["https://example.org/docs"]);
   await expect(panel.locator("iframe")).toHaveAttribute("sandbox", "allow-scripts");
+  // The native child uses this same host rectangle and would intercept drags even under a higher DOM z-index.
+  const handle = page.getByTestId("panel-resizer");
+  await expect(handle).toBeVisible();
+  const leftInset = () => panel.locator("iframe").evaluate((site) =>
+    site.getBoundingClientRect().left - site.parentElement!.getBoundingClientRect().left,
+  );
+  expect(await leftInset()).toBeGreaterThanOrEqual((await handle.boundingBox())!.width);
+  await panel.getByTestId("panel-max").click();
+  await expect(handle).toHaveCount(0);
+  expect(await leftInset()).toBe(0);
+  await panel.getByTestId("panel-max").click();
   await panel.getByRole("button", { name: "Back", exact: true }).click();
   await expect(panel.getByRole("heading")).toHaveText("Gateway notes");
   await panel.getByRole("button", { name: /Close/ }).click();
   await expect(panel).toHaveCount(0);
+  await expect(page.getByTestId("composer")).toBeFocused();
   await card.hover();
   await card.getByTestId("media-open").click();
   await expect(panel.getByRole("heading")).toHaveText("Gateway notes");

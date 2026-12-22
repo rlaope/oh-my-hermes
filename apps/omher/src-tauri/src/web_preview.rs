@@ -21,7 +21,9 @@ fn allowed(url: &Url) -> bool {
     if !matches!(url.scheme(), "http" | "https") || !url.username().is_empty() || url.password().is_some() {
         return false;
     }
-    let Some(host) = url.host_str() else { return false };
+    let Some(host) = url.host_str() else {
+        return false;
+    };
     let host = host.trim_end_matches('.');
     match host.trim_matches(['[', ']']).parse::<IpAddr>() {
         Ok(IpAddr::V4(ip)) => {
@@ -43,17 +45,27 @@ pub struct Bounds {
     y: u32,
     width: u32,
     height: u32,
+    #[serde(rename = "viewportHeight")]
+    viewport_height: u32,
 }
 
 impl Bounds {
     fn clipped(&self, area: PhysicalSize<u32>) -> Result<(PhysicalPosition<i32>, PhysicalSize<u32>), String> {
+        // WKWebView can inset the page below the macOS title bar while a native child
+        // starts at the top of the whole view. The inset changes in full screen.
+        let inset = if cfg!(target_os = "macos") {
+            area.height.saturating_sub(self.viewport_height)
+        } else {
+            0
+        };
+        let y = self.y.saturating_add(inset);
         let width = self.width.min(area.width.saturating_sub(self.x));
-        let height = self.height.min(area.height.saturating_sub(self.y));
+        let height = self.height.min(area.height.saturating_sub(y));
         if width == 0 || height == 0 {
             return Err("Outside preview pane".into());
         }
         Ok((
-            PhysicalPosition::new(self.x as i32, self.y as i32),
+            PhysicalPosition::new(self.x as i32, y as i32),
             PhysicalSize::new(width, height),
         ))
     }
@@ -93,7 +105,8 @@ pub async fn web_preview(
         }
         return Ok(());
     }
-    let (position, size) = bounds.clipped(window.inner_size().map_err(|e| e.to_string())?)?;
+    let area = window.inner_size().map_err(|e| e.to_string())?;
+    let (position, size) = bounds.clipped(area)?;
     if let Some(guest) = guest {
         guest
             .set_bounds(tauri::Rect {
@@ -110,6 +123,7 @@ pub async fn web_preview(
         .ok_or("Unsupported site")?;
     close_guests(&webview);
     let builder = WebviewBuilder::new(label, WebviewUrl::External(url))
+        .focused(false)
         .incognito(true)
         .disable_drag_drop_handler()
         .devtools(false)
@@ -163,12 +177,28 @@ mod tests {
     }
 
     #[test]
+    fn child_starts_below_the_header_when_webkit_insets_the_viewport() {
+        let b = Bounds {
+            x: 1774,
+            y: 88,
+            width: 786,
+            height: 1488,
+            viewport_height: 1576,
+        };
+        let (origin, size) = b.clipped(PhysicalSize::new(2560, 1640)).unwrap();
+        assert_eq!(origin.y, if cfg!(target_os = "macos") { 152 } else { 88 });
+        assert_eq!(size.height, 1488);
+        assert_eq!(b.clipped(PhysicalSize::new(2560, 1576)).unwrap().0.y, 88);
+    }
+
+    #[test]
     fn size_is_clipped_to_the_window() {
         let mut b = Bounds {
             x: 650,
             y: 50,
             width: 400,
             height: 800,
+            viewport_height: 600,
         };
         let window = PhysicalSize::new(1000, 600);
         assert_eq!(b.clipped(window).unwrap().1, PhysicalSize::new(350, 550));

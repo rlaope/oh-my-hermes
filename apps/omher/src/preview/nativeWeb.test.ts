@@ -13,7 +13,7 @@ afterEach(() => {
 });
 
 function setup() {
-  const doc = Object.assign(new EventTarget(), { hidden: false, body: {}, elementFromPoint: () => host, querySelector: () => null });
+  const doc = Object.assign(new EventTarget(), { hidden: false, body: {}, elementFromPoint: () => host, querySelector: () => null, querySelectorAll: () => [] as HTMLElement[] });
   const host = {
     closest: () => null, contains: () => true, isConnected: true,
     getBoundingClientRect: () => ({ left: 400, top: 40, right: 910, bottom: 620 }),
@@ -34,7 +34,7 @@ it("sizes in physical pixels and hides without reloading when the window returns
   const close = mountNativeWeb(host, "https://example.org/", error);
   await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
   expect(invoke.mock.calls[0][1]).toMatchObject({
-    url: "https://example.org/", visible: true, bounds: { x: 800, y: 80, width: 1000, height: 1120 },
+    url: "https://example.org/", visible: true, bounds: { x: 800, y: 80, width: 1000, height: 1120, viewportHeight: 1200 },
   });
   for (const hidden of [true, false]) {
     doc.hidden = hidden;
@@ -112,4 +112,24 @@ it("unsubscribes if disposed while the listener is registering", async () => {
   finish();
   await vi.waitFor(() => expect(unlisten).toHaveBeenCalledTimes(1));
   expect(invoke).not.toHaveBeenCalled();
+});
+
+it("hides for a small overlapping menu and resumes the same page when it leaves", async () => {
+  const { host, doc } = setup();
+  let x = 350;
+  doc.querySelectorAll = () => [{
+    contains: () => false,
+    getBoundingClientRect: () => ({ left: x, right: x + 40, width: 40, top: 97, bottom: 121, height: 24 }),
+  } as unknown as HTMLElement];
+  host.contains = (node) => node === host;
+  const close = mountNativeWeb(host, "https://example.org/", vi.fn());
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
+  const { id } = invoke.mock.calls[0][1];
+  for (const next of [477, 350]) {
+    x = next;
+    doc.dispatchEvent(new Event("transitionend"));
+    await vi.waitFor(() => expect(invoke.mock.lastCall?.[1]).toMatchObject({ id, visible: x === 350, url: null }));
+  }
+  close();
+  await vi.waitFor(() => expect(invoke.mock.lastCall?.[1].bounds).toBeNull());
 });

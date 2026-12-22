@@ -1,6 +1,6 @@
 // The OS draws a child webview above the main DOM. Keep its bounds inside the visible
 // pane, hide it for overlays, and serialize open / resize / close across React remounts.
-type Bounds = { x: number; y: number; width: number; height: number };
+type Bounds = { x: number; y: number; width: number; height: number; viewportHeight: number };
 let pending = Promise.resolve();
 let nextId = 0;
 
@@ -12,7 +12,13 @@ function visibleBounds(host: HTMLElement): Bounds | null {
   const right = Math.min(rect.right, window.innerWidth);
   const bottom = Math.min(rect.bottom, window.innerHeight);
   if (right - left < 20 || bottom - top < 20) return null;
-  // A menu can cover part of the pane without being modal.
+  // A small floating menu can fall between all nine sample points.
+  for (const overlay of document.querySelectorAll('[role="menu"], [role="dialog"], [role="listbox"], .ui-pop')) {
+    if (overlay.contains(host) || host.contains(overlay)) continue;
+    const box = overlay.getBoundingClientRect();
+    if (box.width > 0 && box.height > 0 && box.left < right && box.right > left && box.top < bottom && box.bottom > top) return null;
+  }
+  // Check for other surfaces covering the edges or the center.
   for (const x of [left + 8, (left + right) / 2, right - 8]) {
     for (const y of [top + 8, (top + bottom) / 2, bottom - 8]) {
       if (!host.contains(document.elementFromPoint(x, y))) return null;
@@ -21,7 +27,10 @@ function visibleBounds(host: HTMLElement): Bounds | null {
   const scale = window.devicePixelRatio || 1;
   const x = Math.ceil(left * scale);
   const y = Math.ceil(top * scale);
-  return { x, y, width: Math.floor(right * scale) - x, height: Math.floor(bottom * scale) - y };
+  return {
+    x, y, width: Math.floor(right * scale) - x, height: Math.floor(bottom * scale) - y,
+    viewportHeight: Math.round(window.innerHeight * scale),
+  };
 }
 
 export function mountNativeWeb(
@@ -63,7 +72,7 @@ export function mountNativeWeb(
       }
       await invoke("web_preview", {
         id, url: started ? null : url, visible: !!bounds,
-        bounds: bounds ?? { x: 0, y: 0, width: 0, height: 0 },
+        bounds: bounds ?? { x: 0, y: 0, width: 0, height: 0, viewportHeight: 0 },
       });
       started = true;
     }).catch(() => {
