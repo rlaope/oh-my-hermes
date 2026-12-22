@@ -13,7 +13,12 @@ non-`read_only`, non-`fanout` node in the same DAG run has an open attempt.
 With no other writing node out, or for the parent's own session or an unbound
 session, nothing is blocked here. Read-only git commands (`status`, `diff`,
 `log`, `stash list`, `stash show`) and path-limited staging/commits within the
-node's own write scope continue to pass.
+node's own write scope continue to pass, as do `add -A`/`-u`, `clean -f` and
+`reset` when every path they name is inside that scope.
+
+A heredoc body is data, not commands, unless the command also runs a shell,
+`eval`, `source` or an expansion that could execute it. A script, an alias,
+`xargs` input and a command held in a variable are not read.
 """
 
 from __future__ import annotations
@@ -35,6 +40,16 @@ _OPERATOR_RUN: Final = re.compile(r"^[();<>|&\n]+$")
 _ASSIGNMENT: Final = re.compile(r"^([A-Za-z_][A-Za-z_0-9]*)\+?=(.*)$")
 _WINDOWS_EXE: Final = re.compile(r"\.(?:exe|cmd|bat|com)$", re.IGNORECASE)
 _SHELLS: Final = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
+_KEYWORDS: Final = frozenset({"if", "then", "elif", "else", "while", "until", "do", "!", "{"})
+# Any of these in a command may run a heredoc's body, also behind a wrapper this module does not know.
+_BODY_RUNNERS: Final = _SHELLS | {"ash", "csh", "fish", "su", "sudo", "tcsh"}
+# The next piece of shell text outside and inside double quotes, as far as finding a heredoc needs it.
+_BARE_PIECE: Final = re.compile(
+    r"""\\.|'[^']*'|"|\$?\(|\)|<<<|<<(?P<tabs>-?)[ \t]*(?P<word>(?:'[^'\n]*'|"[^"\n]*"|\\.|[^\s'"\\;&|()<>])+)"""
+    r"""|(?P<comment>(?<![^\s;&|()])\#[^\n]*)|.""",
+    re.DOTALL,
+)
+_QUOTED_PIECE: Final = re.compile(r"\\.|\$\(|.", re.DOTALL)
 
 _WRAPPERS: Final[Mapping[str, frozenset[str]]] = {
     "env": frozenset({"-u", "--unset", "-C", "--chdir", "-a", "--argv0"}),
@@ -75,12 +90,12 @@ _COMMIT_VALUE_FLAGS: Final = frozenset({
 })
 _CHECKOUT_VALUE_FLAGS: Final = frozenset({
     "-b", "-B", "--orphan", "--conflict", "--pathspec-from-file", "-U", "--unified",
-    "--inter-hunk-context", "--recurse-submodules", "--track",
+    "--inter-hunk-context",
 })
 _RESTORE_VALUE_FLAGS: Final = frozenset({
-    "-s", "--source", "--conflict", "--pathspec-from-file", "--recurse-submodules",
+    "-s", "--source", "--conflict", "--pathspec-from-file",
 })
-_RESET_VALUE_FLAGS: Final = frozenset({"--pathspec-from-file", "--recurse-submodules"})
+_RESET_VALUE_FLAGS: Final = frozenset({"--pathspec-from-file"})
 _RM_VALUE_FLAGS: Final = frozenset({"--pathspec-from-file"})
 
 _DYNAMIC_OR_BROAD: Final = ("$", "`")
@@ -207,18 +222,71 @@ def _preserve_windows_backslashes(command: str, *, force: bool = False) -> str:
     return "".join(out)
 
 
-def _tokenize(command: str, *, windows_paths: bool | None = None) -> list[str]:
+def _tokenize(command: str, *, windows_paths: bool | None = None, keep_bodies: bool = False) -> list[str]:
     joined = command.replace("\\\r\n", "").replace("\\\n", "")
+    # shlex eats the command-separating newline after a comment, even with
+    # newline punctuation enabled. Strip only real shell comments ourselves.
+    if "#" in joined or "<<" in joined:
+        joined = _shell_text(joined, keep_bodies=keep_bodies)
     use_win = (os.name == "nt") if windows_paths is None else windows_paths
     prepared = _preserve_windows_backslashes(joined, force=use_win)
     lexer = shlex.shlex(prepared, posix=True, punctuation_chars=";&|()\n<>")
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
-    lexer.commenters = "#"
+    lexer.commenters = ""
     try:
         return list(lexer)
     except ValueError:
         return []
+
+
+def _shell_text(command: str, *, keep_bodies: bool) -> str:
+    """Retain command boundaries and unquoted heredoc expansions, skipping literal data."""
+    out: list[str] = []
+    still_open: list[str] = []  # `"` and `(`, innermost last
+    pending: list[re.Match[str]] = []
+    index = 0
+    while index < len(command):
+        quoted = still_open[-1:] == ['"']
+        match = (_QUOTED_PIECE if quoted else _BARE_PIECE).match(command, index)
+        assert match is not None
+        piece = match[0]
+        index = match.end()
+        if not quoted and match["comment"]:
+            continue
+        out.append(piece)
+        if piece == '"' and quoted or piece == ")" and still_open and not quoted:
+            still_open.pop()
+        elif piece in ('"', "$(") or piece == "(" and not quoted:
+            still_open.append(piece[-1])
+        elif not quoted and not keep_bodies and match["word"]:
+            pending.append(match)
+        elif piece == "\n" and not quoted:
+            for opener in pending:
+                delimiter = re.sub(r"['\"\\]", "", opener["word"])
+                tabs = r"\t*" if opener["tabs"] else ""
+                end = re.compile(rf"^{tabs}{re.escape(delimiter)}$", re.MULTILINE).search(command, index)
+                if end is None:
+                    return _shell_text(command, keep_bodies=True)  # Unterminated: judge every line.
+                if delimiter == opener["word"]:
+                    body = command[index:end.start()]
+                    run = re.search(r"\$\(.*\)", body, re.DOTALL)
+                    if run:
+                        out.append(f": {run[0]}\n")
+                    for backtick in re.findall(r"`([^`]*)`", body):
+                        out.append(f": $({backtick})\n")
+                index = end.end() + 1
+            pending = []
+    return "".join(out)
+
+
+def _may_run_heredoc(tokens: list[str]) -> bool:
+    for _control, words in _split_segments(tokens):
+        head = _unwrap_segment(words)[1][:1]
+        if any(_basename(word) in _BODY_RUNNERS for word in words) or any(
+                word in ("eval", "source", ".") or word.startswith(_DYNAMIC_OR_BROAD) for word in head):
+            return True
+    return False
 
 
 def _split_segments(tokens: list[str]) -> list[tuple[str, list[str]]]:
@@ -254,10 +322,13 @@ def _basename(token: str) -> str:
 
 
 def _unwrap_segment(words: list[str]) -> tuple[dict[str, str], list[str]]:
-    """Strip leading env assignments and transparent command wrappers."""
+    """Strip leading shell keywords, env assignments and transparent command wrappers."""
     env_vars: dict[str, str] = {}
     index = 0
     while index < len(words):
+        if words[index] in _KEYWORDS:
+            index += 1
+            continue
         match = _ASSIGNMENT.match(words[index])
         if match:
             env_vars[match.group(1)] = match.group(2)
@@ -345,6 +416,10 @@ def _inspect_command(
     if depth > _MAX_SHELL_DEPTH or "git" not in command.lower():
         return None
     tokens = _tokenize(command)
+    if "<<" in command and _may_run_heredoc(tokens):
+        tokens = _tokenize(command, keep_bodies=True)
+        if not tokens:
+            return "cannot confine a shell-executed heredoc with ambiguous quoting to your scope"
     if not tokens:
         return None
     segment_cwd = start_cwd
@@ -364,8 +439,8 @@ def _inspect_command(
         if exe == "cd":
             segment_cwd = _apply_cd(segment_cwd, cmd_words[1:])
             continue
-        if exe in _SHELLS:
-            nested = _nested_shell_command(cmd_words[1:])
+        if exe in _SHELLS or exe == "eval":
+            nested = " ".join(cmd_words[1:]) if exe == "eval" else _nested_shell_command(cmd_words[1:])
             if nested:
                 reason = _inspect_command(
                     nested,
@@ -511,7 +586,7 @@ def _pathspec_allowed(
         return False
     if any(ch in stripped for ch in _GLOB_CHARS):
         # Allow a wildcard only when its static parent prefix is already inside a scoped directory.
-        static_prefix = re.split(r"[*?\[]", stripped, maxsplit=1)[0].rstrip("/\\")
+        static_prefix = os.path.dirname(re.split(r"[*?\[]", stripped, maxsplit=1)[0])
         if not static_prefix:
             return False
         prefix_target = _comparable(os.path.join(effective_cwd, os.path.expanduser(static_prefix)))
@@ -529,6 +604,20 @@ def _pathspec_allowed(
     if own_scope:
         return _covered(target, own_scope, base)
     return not _covered(target, sibling_scopes, base)
+
+
+def _implicit_pathspecs(operands: list[str], effective_cwd: str) -> list[str]:
+    """Without `--`, do not silently discard a possible path as a revision."""
+    if not operands:
+        return []
+    if not os.path.lexists(os.path.join(effective_cwd, operands[0])):
+        # A lone name can move HEAD. In a list, a missing file may still
+        # be tracked. Require `--` for ambiguous branch names.
+        if len(operands) == 1:
+            return []
+        if re.fullmatch(r"HEAD(?:[~^][0-9]*)*", operands[0]):
+            return operands[1:]
+    return operands
 
 
 def _staged_outside_scope(
@@ -602,9 +691,12 @@ def _inspect_git(
             return "`git reset` mutates the shared checkout from a read-only node"
         if flags & {"--pathspec-from-file", "-p", "--patch"}:
             return "`git reset` with interactive or file-sourced pathspecs cannot be confined to your scope"
-        if saw_dd and after_dd:
+        specs = after_dd
+        if not saw_dd and own_scope:
+            specs = _implicit_pathspecs(before_dd, effective_cwd)
+        if specs:
             bad = [
-                spec for spec in after_dd
+                spec for spec in specs
                 if not _pathspec_allowed(
                     spec, effective_cwd=effective_cwd, base=base, own_scope=own_scope,
                     sibling_scopes=sibling_scopes, read_only=read_only,
@@ -616,11 +708,22 @@ def _inspect_git(
         return "`git reset` without own-scope pathspecs alters the shared index or HEAD"
 
     if subcmd == "clean":
-        flags, _before_dd, _after_dd, _saw_dd = _parse_subcmd_args(sub_args, valued=_CLEAN_VALUE_FLAGS)
+        flags, before_dd, after_dd, _saw_dd = _parse_subcmd_args(sub_args, valued=_CLEAN_VALUE_FLAGS)
         if flags & {"-h", "--help", "-n", "--dry-run"}:
             return None
         if flags & {"-f", "--force", "-i", "--interactive"}:
-            return "`git clean -f` removes untracked files across the shared checkout"
+            specs = [*before_dd, *after_dd]
+            if read_only or not own_scope or not specs or flags & {"-i", "--interactive"}:
+                return "`git clean -f` removes untracked files across the shared checkout"
+            bad = [
+                spec for spec in specs
+                if not _pathspec_allowed(
+                    spec, effective_cwd=effective_cwd, base=base, own_scope=own_scope,
+                    sibling_scopes=sibling_scopes, read_only=read_only,
+                )
+            ]
+            if bad:
+                return f"`git clean -f` touches paths outside your scope ({', '.join(bad[:4])})"
         return None
 
     if subcmd == "switch":
@@ -637,35 +740,11 @@ def _inspect_git(
             return "`git checkout` mutates the shared checkout from a read-only node"
         if flags & {"-b", "-B", "--orphan", "--detach", "--pathspec-from-file", "-p", "--patch"}:
             return "`git checkout` changes the shared branch or whole checkout"
-        if saw_dd:
-            if not after_dd:
-                return "`git checkout --` with no pathspecs targets the shared checkout"
-            bad = [
-                spec for spec in after_dd
-                if not _pathspec_allowed(
-                    spec, effective_cwd=effective_cwd, base=base, own_scope=own_scope,
-                    sibling_scopes=sibling_scopes, read_only=read_only,
-                )
-            ]
-            if bad:
-                return f"`git checkout` touches paths outside your scope ({', '.join(bad[:4])})"
-            return None
-        if not before_dd:
+        specs = after_dd if saw_dd else _implicit_pathspecs(before_dd, effective_cwd)
+        if not specs:
             return "`git checkout` without own-scope pathspecs affects the shared checkout"
-        if len(before_dd) == 1:
-            if _pathspec_allowed(
-                before_dd[0], effective_cwd=effective_cwd, base=base, own_scope=own_scope,
-                sibling_scopes=sibling_scopes, read_only=read_only,
-            ):
-                return None
-            return f"`git checkout {before_dd[0]}` switches branches or touches paths outside your scope"
-        # Two+ operands without `--`: either all pathspecs or `<tree-ish> <pathspecs...>`.
-        tail = before_dd if _pathspec_allowed(
-            before_dd[0], effective_cwd=effective_cwd, base=base, own_scope=own_scope,
-            sibling_scopes=sibling_scopes, read_only=read_only,
-        ) else before_dd[1:]
         bad = [
-            spec for spec in tail
+            spec for spec in specs
             if not _pathspec_allowed(
                 spec, effective_cwd=effective_cwd, base=base, own_scope=own_scope,
                 sibling_scopes=sibling_scopes, read_only=read_only,
@@ -676,14 +755,14 @@ def _inspect_git(
         return None
 
     if subcmd == "restore":
-        flags, before_dd, after_dd, saw_dd = _parse_subcmd_args(sub_args, valued=_RESTORE_VALUE_FLAGS)
+        flags, before_dd, after_dd, _saw_dd = _parse_subcmd_args(sub_args, valued=_RESTORE_VALUE_FLAGS)
         if flags & {"-h", "--help"}:
             return None
         if read_only:
             return "`git restore` mutates the shared checkout from a read-only node"
         if flags & {"--pathspec-from-file", "-p", "--patch"}:
             return "`git restore` with interactive or file-sourced pathspecs cannot be confined to your scope"
-        specs = after_dd if saw_dd else before_dd
+        specs = [*before_dd, *after_dd]
         if not specs:
             return "`git restore` with no own-scope pathspecs affects the shared checkout"
         bad = [
@@ -698,15 +777,16 @@ def _inspect_git(
         return None
 
     if subcmd == "add":
-        flags, before_dd, after_dd, saw_dd = _parse_subcmd_args(sub_args, valued=_ADD_VALUE_FLAGS)
+        flags, before_dd, after_dd, _saw_dd = _parse_subcmd_args(sub_args, valued=_ADD_VALUE_FLAGS)
         if flags & {"-h", "--help", "-n", "--dry-run"}:
             return None
         if read_only:
             return "`git add` mutates the shared index from a read-only node"
-        if flags & {"-A", "--all", "-u", "--update", "--no-ignore-removal", "-i", "--interactive",
-                    "-p", "--patch", "-e", "--edit", "--pathspec-from-file"}:
+        specs = [*before_dd, *after_dd]
+        whole_tree = flags & {"-A", "--all", "-u", "--update", "--no-ignore-removal"}
+        if (whole_tree and not (specs and own_scope)) or flags & {
+                "-i", "--interactive", "-p", "--patch", "-e", "--edit", "--pathspec-from-file"}:
             return "`git add -A`/`-u` stages changes across the whole shared checkout"
-        specs = after_dd if saw_dd else before_dd
         if not specs:
             return "`git add` without own-scope pathspecs stages outside your scope"
         bad = [
@@ -721,7 +801,7 @@ def _inspect_git(
         return None
 
     if subcmd == "commit":
-        flags, before_dd, after_dd, saw_dd = _parse_subcmd_args(sub_args, valued=_COMMIT_VALUE_FLAGS)
+        flags, before_dd, after_dd, _saw_dd = _parse_subcmd_args(sub_args, valued=_COMMIT_VALUE_FLAGS)
         if flags & {"-h", "--help", "--dry-run"}:
             return None
         if read_only:
@@ -730,7 +810,7 @@ def _inspect_git(
             return "`git commit -a` commits tracked changes across the entire shared checkout"
         if flags & {"-i", "--include", "--interactive", "-p", "--patch", "--pathspec-from-file"}:
             return "`git commit` with `--include`/interactive/file-sourced pathspecs can commit outside your scope"
-        specs = after_dd if saw_dd else before_dd
+        specs = [*before_dd, *after_dd]
         if specs:
             bad = [
                 spec for spec in specs
@@ -759,14 +839,14 @@ def _inspect_git(
         return None
 
     if subcmd in ("rm", "mv"):
-        flags, before_dd, after_dd, saw_dd = _parse_subcmd_args(
+        flags, before_dd, after_dd, _saw_dd = _parse_subcmd_args(
             sub_args, valued=_RM_VALUE_FLAGS if subcmd == "rm" else frozenset(),
         )
         if flags & {"-h", "--help", "-n", "--dry-run"}:
             return None
         if read_only:
             return f"`git {subcmd}` mutates the shared checkout from a read-only node"
-        specs = after_dd if saw_dd else before_dd
+        specs = [*before_dd, *after_dd]
         if not specs:
             return f"`git {subcmd}` without own-scope pathspecs affects the shared checkout"
         bad = [
