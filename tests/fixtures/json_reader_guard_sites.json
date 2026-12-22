@@ -55,12 +55,6 @@
    ],
    "reason": "handler wraps a long command body; widening it would turn a RecursionError raised by unrelated code into a one-line message the caller cannot tell apart"
   },
-  "src/commands/runtime.py::cmd_runtime_todo_set": {
-   "missing": [
-    "ValueError+RecursionError"
-   ],
-   "reason": "user's own argument or input file on a one-shot CLI command: a traceback instead of a message, nothing else breaks"
-  },
   "src/commands/setup.py::_installed_direct_url": {
    "missing": [
     "RecursionError"

@@ -246,5 +246,64 @@ class ConvertingReadersCoverPlainValueErrorTests(unittest.TestCase):
                         audit_mcp_tool_name_compatibility((path,))
 
 
+class HelperWrappedReadersTests(unittest.TestCase):
+    """Readers whose json.loads sits in a helper, so the check cannot see the caller's handler (a known limit).
+
+    Found by the second review; plus `cmd_runtime_todo_set`, which it judged a real bug on the kept list.
+    """
+
+    def test_route_provenance_reads_a_damaged_file_as_no_provenance(self) -> None:
+        from omh.plugin_bundle.omh.hermes_delegation import (
+            delegation_route_provenance_path,
+            load_delegation_route_provenance,
+        )
+
+        with TemporaryDirectory() as tmp:
+            path = delegation_route_provenance_path(tmp)
+            path.parent.mkdir(parents=True)
+            for kind, text in DAMAGED.items():
+                path.write_text(text, encoding="utf-8")
+                with self.subTest(input=kind):
+                    self.assertEqual(load_delegation_route_provenance(tmp), [])
+
+    def test_mcp_host_config_reads_a_damaged_file_as_absent(self) -> None:
+        from omh.mcp.host_config import mcp_host_config_entry_present
+
+        with TemporaryDirectory() as tmp:
+            for host in ("opencode", "claude-code"):
+                for kind, text in DAMAGED.items():
+                    path = Path(tmp) / f"{host}-{kind}.json"
+                    path.write_text(text, encoding="utf-8")
+                    with self.subTest(host=host, input=kind):
+                        self.assertIs(mcp_host_config_entry_present(host, path), False)
+
+    def test_workflow_artifact_command_refuses_damaged_input_as_omh_error(self) -> None:
+        from types import SimpleNamespace
+
+        from omh.installer import OmhError
+        from omh.commands.workflow_artifacts import cmd_runtime_workflow_artifact
+
+        with TemporaryDirectory() as tmp:
+            for kind, text in DAMAGED.items():
+                path = Path(tmp) / f"{kind}.json"
+                path.write_text(text, encoding="utf-8")
+                args = SimpleNamespace(input=str(path), workflow="lifecycle-growth", operation="validate",
+                                       omh_home=str(Path(tmp) / ".omh"), hermes_home=str(Path(tmp) / ".hermes"))
+                with self.subTest(input=kind):
+                    with self.assertRaises(OmhError):
+                        cmd_runtime_workflow_artifact(args)
+
+    def test_todo_set_answers_invalid_todo_for_damaged_items_json(self) -> None:
+        from _cli_harness import run_cli
+
+        with TemporaryDirectory() as tmp:
+            omh_home = str(Path(tmp) / ".omh")
+            for kind, text in DAMAGED.items():
+                with self.subTest(input=kind):
+                    status, stdout, _ = run_cli(["--omh-home", omh_home, "runtime", "todo", "set", "--items-json", text])
+                    self.assertEqual(status, 1)
+                    self.assertIn("\"invalid_todo\"", stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

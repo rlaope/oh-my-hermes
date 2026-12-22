@@ -1771,7 +1771,7 @@ def load_delegation_route_provenance(
         raw = _strict_json_loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return []
-    except (OSError, UnicodeDecodeError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return []
     if not isinstance(raw, dict):
         return []
