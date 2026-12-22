@@ -202,10 +202,34 @@ test("Add a bot has a visible label and remains reachable at the minimum sidebar
 
 test("clearing a sidebar search restores the list and keeps keyboard focus", async ({ page }) => {
   await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
   const input = page.getByTestId("bot-search");
   await input.fill("unlikely-bot-name");
+  await expect(page.getByTestId("bot-kami")).toHaveCount(0);
   await page.getByRole("button", { name: "Clear search" }).click();
   await expect(input).toHaveValue("");
   await expect(input).toBeFocused();
   await expect(page.getByTestId("bot-kami")).toBeVisible();
+});
+
+test("the first chat mounting leaves an active sidebar search alone", async ({ page }) => {
+  let release: (() => void) | undefined;
+  await page.routeWebSocket((url) => url.port === String(MOCK), (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((raw) => {
+      if (JSON.parse(String(raw)).op === "bots.list" && !release) {
+        release = () => server.send(raw);
+        return;
+      }
+      server.send(raw);
+    });
+  });
+  await page.goto("/");
+  await expect.poll(() => !!release).toBe(true);
+  const input = page.getByTestId("bot-search");
+  await input.fill("kami");
+  release!();
+  await expect(page.getByTestId("composer")).toBeVisible();
+  await expect(input).toHaveValue("kami");
+  await expect(input).toBeFocused();
 });
