@@ -4987,6 +4987,22 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
         cls.doc = DOC.read_text(encoding="utf-8")
         cls.ui = ROOT / "apps" / "omher" / "src" / "peers"
 
+    def test_windows_bootstrap_is_opt_in_and_fixed_on_both_connections(self) -> None:
+        self.assertIn('pub enum Bootstrap {', self.peers)
+        self.assertIn('include_str!("peer_windows.ps1")', self.peers)
+        self.assertIn('include_bytes!("peer_windows.py")', self.peers)
+        for name in ("peers_check", "peers_add", "remote_check", "remote_use"):
+            sig = self.lib.split(f"async fn {name}(", 1)[1].split(") ->", 1)[0]
+            self.assertIn("bootstrap: Option<peers::Bootstrap>", sig)
+        self.assertIn("connect(&peer.host, peer.port, &s, peer.bootstrap)", self.peers)
+        self.assertIn("up.bootstrap == bootstrap", self.peers)
+        self.assertIn("(self.connect)(&mode.host, mode.port, mode.bootstrap)", (SHELL / "remote.rs").read_text(encoding="utf-8"))
+        ps = (SHELL / "peer_windows.ps1").read_text(encoding="utf-8")
+        self.assertNotIn("Invoke-Expression", ps)
+        self.assertNotIn("OMHER_BRIDGE_TOKEN", ps)
+        self.assertIn("hashlib.sha256(b).hexdigest()=='BOOT_HASH'", ps)
+        self.assertIn('directory = Path.home() / ".omher" / "peer"', (SHELL / "peer_windows.py").read_text(encoding="utf-8"))
+
     def test_one_ssh_spawn_site_with_the_fixed_options(self) -> None:
         self.assertEqual(self.peers.count("Command::new("), 1)
         self.assertIn('let mut cmd = Command::new("ssh");', self.peers)
@@ -5019,13 +5035,13 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
         self.assertIn("n[0].is_ascii_alphanumeric()", host)
         self.assertIn("b[0].is_ascii_alphanumeric() || b[0] == b'_'", host)
         self.assertIn("n.iter().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))", host)
-        self.assertIn("connect(host: &str, port: Option<u16>, script: &[u8])", self.peers)
+        self.assertIn("connect(host: &str, port: Option<u16>, script: &[u8], bootstrap: Bootstrap)", self.peers)
         self.assertIn("if !valid_host(host) || !valid_port(port)", self.peers.split("pub fn connect(", 1)[1].split("\n}\n", 1)[0])
         # the Tauri commands take a host, label, port, mode or id, never a command, argv or script
         for fn in ("peers_check", "peers_add", "peers_remove", "peers_retry", "peers_check_close"):
             sig = re.search(rf"async fn {fn}\((.*?)\) -> ", self.lib, re.S).group(1)
             params = [x.split(":", 1)[0].strip() for x in sig.split(",") if ":" in x]
-            self.assertTrue(set(params) <= {"shell", "host", "port", "label", "check", "id", "mode"}, (fn, params))
+            self.assertTrue(set(params) <= {"shell", "host", "port", "label", "check", "id", "mode", "bootstrap"}, (fn, params))
         # the remote script's only inputs are hex and numbers made here
         script = self.peers.split("pub fn remote_script(", 1)[1].split("\n}\n", 1)[0]
         self.assertIn("sha12: &str, size: usize, remote_port: u16, token: &str", script)
@@ -7540,7 +7556,7 @@ class RemoteOnlyMode(unittest.TestCase):
     def test_the_one_link_is_rule_31s_connect_and_nothing_else_spawns(self) -> None:
         for banned in ("Command::new", "spawn_command", "TcpStream"):
             self.assertNotIn(banned, self.remote)
-        self.assertIn("peers::connect(host, port, &script)", self.remote)
+        self.assertIn("peers::connect(host, port, &script, bootstrap)", self.remote)
         self.assertIn('".omher").join("remote.json")', self.remote)
 
     def test_the_installer_refuses_and_starts_nothing_in_remote_mode(self) -> None:

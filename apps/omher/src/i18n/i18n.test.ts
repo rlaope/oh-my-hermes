@@ -34,7 +34,7 @@ describe("i18n", () => {
     "tl.offline", "cn.manual", "cn.openFailed", "ty.writing", "note.approval", "note.question", "note.error",
     "pn.where", "pn.ran", "pn.noRuns", "pn.worked", "pn.foot", "pl.where", "ss.agentCouldNotStart",
     "ss.agentNotRunning", "ctl.queuedTip", "ss.couldNotStartWhy", "ss.signedOut", "ss.stopIn", "ss.stopQ",
-    "ss.termFresh", "ss.missing", "ss.noChatMode", "ss.modelNextTip", "ss.gone", "peer.fail.host_key",
+    "ss.termFresh", "ss.missing", "ss.noChatMode", "ss.modelNextTip", "ss.gone",
     "peer.fail.timeout", "peer.fail.dropped", "peer.chipTip", "thread.newHint", "watch.form.hint",
     "thread.cmdHint", "thread.newWith", "remote.authOnServer",
     ]);

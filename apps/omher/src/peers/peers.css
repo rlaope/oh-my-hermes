@@ -122,6 +122,14 @@
   display: grid;
   gap: 8px;
 }
+.peer-windows {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  font-size: 12px;
+  color: var(--ink);
+}
 .peer-f {
   display: grid;
   gap: 3px;

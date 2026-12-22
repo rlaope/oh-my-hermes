@@ -952,7 +952,7 @@ localcommand echo hi\nforwardagent no\nproxycommand ssh -W %h:%p jump\n";
         let home = std::env::temp_dir().join(format!("omher-rterm-target-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
-        crate::peers::write_peers(&home, &[crate::peers::Peer { id: "mini".into(), label: "Mac mini".into(), host: "demo@mini".into(), port: Some(2222), mode: crate::peers::PeerMode::Hermes }]).unwrap();
+        crate::peers::write_peers(&home, &[crate::peers::Peer { id: "mini".into(), label: "Mac mini".into(), host: "demo@mini".into(), port: Some(2222), mode: crate::peers::PeerMode::Hermes, bootstrap: crate::peers::Bootstrap::Posix }]).unwrap();
         assert_eq!(target(&home, false, "mini"), Ok(("demo@mini".into(), Some(2222))));
         assert!(target(&home, false, "box").unwrap_err().contains("no longer under Remote machines"));
         assert!(target(&home, true, "mini").unwrap_err().starts_with("remote machines are off"));
@@ -1030,7 +1030,7 @@ exit 0
     fn home_with(dir: &std::path::Path, hosts: &[(&str, &str)]) -> std::path::PathBuf {
         let home = dir.join("home");
         std::fs::create_dir_all(&home).unwrap();
-        let peers: Vec<crate::peers::Peer> = hosts.iter().map(|(id, host)| crate::peers::Peer { id: (*id).into(), label: (*id).into(), host: (*host).into(), port: None, mode: crate::peers::PeerMode::Hermes }).collect();
+        let peers: Vec<crate::peers::Peer> = hosts.iter().map(|(id, host)| crate::peers::Peer { id: (*id).into(), label: (*id).into(), host: (*host).into(), port: None, mode: crate::peers::PeerMode::Hermes, bootstrap: crate::peers::Bootstrap::Posix }).collect();
         crate::peers::write_peers(&home, &peers).unwrap();
         home
     }

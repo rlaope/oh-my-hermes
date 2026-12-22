@@ -464,3 +464,101 @@ test("cancelling the card while Check runs closes the tunnel the check opened", 
   await expect(card).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => (window as unknown as { __closed: string[] }).__closed.length)).toBe(1);
 });
+
+test("Windows OpenSSH never offers a POSIX terminal when Hermes is missing", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Add a bot" }).click();
+  await page.getByTestId("addbot-ssh").click();
+  const card = page.getByTestId("peer-card");
+  const windows = card.getByRole("checkbox", { name: /Windows OpenSSH/ });
+  await expect(windows).toBeVisible();
+  await expect(windows).not.toBeChecked();
+  await card.getByTestId("peer-host").fill("demo@box");
+  await card.getByTestId("peer-check").click();
+  await expect(card.getByTestId("peer-found")).toBeVisible();
+  await windows.check();
+  await expect(card.getByTestId("peer-connect")).toHaveCount(0);
+  await card.getByTestId("peer-host").fill("demo@bare");
+  await card.getByTestId("peer-check").click();
+  await expect(card.getByTestId("peer-fail")).toHaveAttribute("data-kind", "no_hermes");
+  await expect(card.getByTestId("peer-ssh-only")).toHaveCount(0);
+});
+
+test("peer Check: composition, blank label, delayed close and Windows handoff survive reload", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Add a bot" }).click();
+  await page.getByTestId("addbot-ssh").click();
+  await page.evaluate(() => {
+    const w = window as any;
+    const peer = w.__omherPeers;
+    w.peerCalls = [];
+    for (const name of ["check", "checkClose", "add"]) {
+      const original = peer[name].bind(peer);
+      peer[name] = async (...args: unknown[]) => {
+        w.peerCalls.push([name, ...args]);
+        if (name === "checkClose") await new Promise((resolve) => (w.finishClose = resolve));
+        return original(...args);
+      };
+    }
+  });
+  await page.getByTestId("peer-host").fill("demo@box");
+  await page.getByTestId("peer-check").click();
+  await expect(page.getByTestId("peer-found")).toBeVisible();
+  const label = page.getByTestId("peer-label");
+  await label.fill("서울");
+  await label.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  await label.dispatchEvent("keydown", { key: "Enter", keyCode: 229 });
+  await label.fill("   ");
+  await expect(page.getByTestId("peer-connect")).toBeDisabled();
+  await label.press("Enter");
+  await expect(page.getByTestId("peer-found")).toBeVisible();
+  await label.fill("Box");
+  await page.getByRole("checkbox", { name: /Windows OpenSSH/ }).check();
+  await label.press("Enter");
+  const before = [["check", "demo@box", undefined, "posix"], ["checkClose", "c1"]];
+  expect(await page.evaluate(() => (window as any).peerCalls)).toEqual(before);
+  await page.evaluate(() => (window as any).finishClose());
+  await expect(page.getByTestId("peer-command")).toContainText("powershell.exe");
+  await page.getByTestId("peer-connect").click();
+  await expect(page.getByTestId("peer-card")).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).peerCalls)).toEqual([
+    ...before, ["check", "demo@box", undefined, "windows"], ["add", "Box", "demo@box", undefined, "c2", "hermes", "windows"],
+  ]);
+  await page.reload();
+  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__omherPeers.list())).toMatchObject([{ host: "demo@box", bootstrap: "windows" }]);
+});
+
+test("a stalled bot lookup times out and releases the Check exactly once", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Add a bot" }).click();
+  await page.getByTestId("addbot-ssh").click();
+  await page.clock.install();
+  await page.evaluate(() => {
+    const w = window as any;
+    const peer = w.__omherPeers;
+    const close = peer.checkClose.bind(peer);
+    w.closedChecks = [];
+    peer.checkClose = (id: string) => {
+      w.closedChecks.push(id);
+      return close(id);
+    };
+    const send = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (data) {
+      if (typeof data === "string" && JSON.parse(data).op === "peers.probe") {
+        w.pendingProbe = true;
+        return;
+      }
+      send.call(this, data);
+    };
+  });
+  await page.getByTestId("peer-host").fill("demo@box");
+  await page.getByTestId("peer-check").click();
+  await expect.poll(() => page.evaluate(() => (window as any).pendingProbe)).toBe(true);
+  await page.clock.fastForward(15_000);
+  await expect(page.getByTestId("peer-fail")).toHaveAttribute("data-kind", "timeout");
+  const closed = () => page.evaluate(() => (window as any).closedChecks);
+  expect(await closed()).toEqual(["c1"]);
+  await page.getByTestId("peer-cancel").click();
+  expect(await closed()).toEqual(["c1"]);
+});

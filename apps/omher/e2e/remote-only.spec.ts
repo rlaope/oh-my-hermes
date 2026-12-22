@@ -32,9 +32,10 @@ async function stub(page: Page, start: Start) {
         if (start.mode === "remote") localStorage.setItem(KEY, JSON.stringify({ host: start.host, label: start.label }));
         else localStorage.removeItem(KEY);
       }
-      const file = () => JSON.parse(localStorage.getItem(KEY) || "null") as { host: string; label: string } | null;
+      const file = () => JSON.parse(localStorage.getItem(KEY) || "null") as { host: string; label: string; port?: number; bootstrap?: string } | null;
       const calls: unknown[] = [];
       w.__gateCalls = calls;
+      let sequence = 0;
       let lost = start.linkLost ?? false;
       w.__loseLink = (v: boolean) => (lost = v);
       w.__OMHER_GATE__ = {
@@ -47,23 +48,29 @@ async function stub(page: Page, start: Start) {
         installCommand: async () => "curl -fsSL https://example.invalid/install.sh | sh",
         install: async () => (calls.push(["install_engine"]), 1),
         hosts: async () => ["vps", "build-box"],
-        remoteCheck: async (host: string, port?: number) => {
-          calls.push(["remote_check", host, port ?? null]);
+        remoteCheck: async (host: string, port?: number, bootstrap?: string) => {
+          calls.push(["remote_check", host, port ?? null, ...(bootstrap === "windows" ? [bootstrap] : [])]);
           await new Promise((r) => setTimeout(r, start.checkMs ?? 80));
           const word = host.split("@").pop();
           if (word === "denied") throw { kind: "auth", line: `${host}: Permission denied (publickey).` };
+          if (word === "unknown-key") throw { kind: "host_key", line: "Host key verification failed." };
           if (word === "nowhere") throw { kind: "unreachable", line: "ssh: Could not resolve hostname nowhere" };
           return {
-            check: "c1",
+            check: `c${++sequence}`,
             url,
-            found: { python: "/home/demo/.hermes/venv/bin/python3", pyver: "3.12.9", command: `ssh -o BatchMode=yes -T -L 127.0.0.1:53005:127.0.0.1:41873 -- ${host} sh -c '<remote script>'`, script: "" },
+            found: {
+              python: bootstrap === "windows" ? "C:/Hermes/venv/Scripts/python.exe" : "/home/demo/.hermes/venv/bin/python3",
+              pyver: "3.12.9",
+              command: `ssh -o BatchMode=yes -T -L 127.0.0.1:53005:127.0.0.1:41873${port ? ` -p ${port}` : ""} -- ${host} ${bootstrap === "windows" ? "powershell.exe -EncodedCommand <script>" : "sh -c '<remote script>'"}`,
+              script: "",
+            },
           };
         },
         remoteCheckClose: async (check: string) => void calls.push(["peers_check_close", check]),
-        remoteUse: async (label: string, host: string, port: number | undefined, check: string | undefined) => {
-          calls.push(["remote_use", label, host, port ?? null, check ?? null]);
-          localStorage.setItem(KEY, JSON.stringify({ host, label }));
-          return { mode: "remote", host, label, state: "connected" };
+        remoteUse: async (label: string, host: string, port: number | undefined, check: string | undefined, bootstrap?: string) => {
+          calls.push(["remote_use", label, host, port ?? null, check ?? null, ...(bootstrap === "windows" ? [bootstrap] : [])]);
+          localStorage.setItem(KEY, JSON.stringify({ host, label, port, bootstrap }));
+          return { mode: "remote", host, label, port, state: "connected" };
         },
         remoteLeave: async () => {
           calls.push(["remote_leave"]);
@@ -72,7 +79,7 @@ async function stub(page: Page, start: Start) {
         },
         remoteStatus: async () => {
           const f = file();
-          return f ? { mode: "remote", host: f.host, label: f.label, state: "connected" } : { mode: "local" };
+          return f ? { mode: "remote", host: f.host, label: f.label, port: f.port, state: "connected" } : { mode: "local" };
         },
       };
       if (start.update)
@@ -187,6 +194,22 @@ test("a key the server refuses names ssh-copy-id; an unknown host says so with s
   await expect(page.getByTestId("remote-use")).toHaveCount(0);
   await expect(page.getByTestId("remote-check")).toHaveText("Check again");
   await shots(page, "gate-fail");
+  await page.getByTestId("remote-port").fill("2222");
+  await page.getByTestId("remote-check").click();
+  await expect(page.getByTestId("remote-fix")).toHaveText("ssh-copy-id -p 2222 demo@denied");
+  const windows = page.getByRole("checkbox", { name: /Windows OpenSSH/ });
+  await windows.check();
+  await page.getByTestId("remote-check").click();
+  await expect(page.getByTestId("remote-fix")).toHaveText("ssh -p 2222 demo@denied");
+  await expect(fail).toContainText("Windows OpenSSH");
+  await page.getByTestId("remote-host").fill("demo@unknown-key");
+  await page.getByTestId("remote-check").click();
+  await expect(fail).toHaveAttribute("data-kind", "host_key");
+  await expect(fail).toContainText("ssh -p 2222 demo@unknown-key");
+  await windows.uncheck();
+  await page.getByTestId("remote-port").clear();
+  await page.getByTestId("remote-check").click();
+  await expect(fail).toContainText("ssh demo@unknown-key");
   await page.getByTestId("remote-host").fill("nowhere");
   await page.getByTestId("remote-check").click();
   await expect(fail).toHaveAttribute("data-kind", "unreachable");
@@ -603,4 +626,69 @@ test("on a server, the Activity & proof drawer reads the server's own proof (rul
   const sent = await mockCalls("automations.proof");
   expect(sent.length).toBeGreaterThan(0);
   for (const c of sent) expect(Object.keys(c.params ?? {}).filter((k) => k !== "id" && k !== "op")).toEqual([]);
+});
+
+test("Windows OpenSSH closes the old Check and keeps the new choice on Connect", async ({ page }) => {
+  await stub(page, { mode: "local" });
+  await page.goto("/");
+  await page.getByTestId("setup-details-toggle").click();
+  await page.getByTestId("gate-choice-remote").click();
+  await page.getByTestId("remote-host").fill("demo@vps");
+  const windows = page.getByRole("checkbox", { name: /Windows OpenSSH/ });
+  await expect(windows).toBeVisible();
+  await page.getByTestId("remote-check").click();
+  await expect(page.getByTestId("remote-found")).toBeVisible();
+  const label = page.getByTestId("remote-label");
+  await label.fill("서울");
+  await label.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  await label.dispatchEvent("keydown", { key: "Enter", keyCode: 229 });
+  await label.fill("   ");
+  await expect(page.getByTestId("remote-use")).toBeDisabled();
+  await label.press("Enter");
+  await expect(page.getByTestId("remote-found")).toBeVisible();
+  await label.fill("vps");
+  await windows.check();
+  await expect(page.getByTestId("remote-use")).toHaveCount(0);
+  await page.getByTestId("remote-check").click();
+  await expect(page.getByTestId("remote-command")).toContainText("powershell.exe");
+  await page.getByTestId("remote-use").click();
+  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  expect(await calls(page)).toEqual([
+    ["remote_check", "demo@vps", null],
+    ["peers_check_close", "c1"],
+    ["remote_check", "demo@vps", null, "windows"],
+    ["remote_use", "vps", "demo@vps", null, "c2", "windows"],
+  ]);
+  await page.reload();
+  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  // The bootstrap is persisted in RemoteMode, not exposed by remote_status.
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("e2e.remoteMode")!))).toMatchObject({ bootstrap: "windows", host: "demo@vps" });
+  expect(await page.evaluate(() => (window as any).__OMHER_GATE__.remoteStatus())).not.toHaveProperty("bootstrap");
+});
+
+test("Cancel while the old port is closing does not launch a new Check", async ({ page }) => {
+  await stub(page, { mode: "local" });
+  await page.goto("/");
+  await page.getByTestId("setup-details-toggle").click();
+  await page.getByTestId("gate-choice-remote").click();
+  await page.getByTestId("remote-host").fill("demo@vps");
+  await page.getByTestId("remote-check").click();
+  await expect(page.getByTestId("remote-found")).toBeVisible();
+  await page.evaluate(() => {
+    const w = window as any;
+    const gate = w.__OMHER_GATE__;
+    const close = gate.remoteCheckClose;
+    gate.remoteCheckClose = async (id: string) => {
+      await close(id);
+      await new Promise((resolve) => (w.finishClose = resolve));
+    };
+  });
+  await page.getByTestId("remote-port").fill("2222");
+  const expected = [["remote_check", "demo@vps", null], ["peers_check_close", "c1"]];
+  expect(await calls(page)).toEqual(expected);
+  await page.getByTestId("remote-check").click();
+  await page.getByTestId("gate-choice-install").click();
+  await expect(page.getByTestId("remote-connect")).toHaveCount(0);
+  await page.evaluate(() => (window as any).finishClose());
+  expect(await calls(page)).toEqual(expected);
 });
