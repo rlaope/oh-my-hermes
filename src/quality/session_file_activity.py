@@ -270,7 +270,7 @@ def _file_tool_calls(call_rows: list[tuple[Any, Any, Any]]) -> list[dict[str, An
     for row_id, tool_calls, stamp in call_rows:
         try:
             entries = json.loads(tool_calls) if isinstance(tool_calls, str) else None
-        except ValueError:
+        except (ValueError, RecursionError):
             entries = None
         if not isinstance(entries, list):
             continue
@@ -304,7 +304,7 @@ def _arguments(raw: Any) -> dict[str, Any] | None:
         return None
     try:
         value = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return value if isinstance(value, dict) else None
 
