@@ -39,6 +39,25 @@ All notable changes will be documented here.
 - **A layout edit made while you press Save or Reset shows up.** If another
   program changed `layout.json` at that moment, omher kept showing the old
   layout until the next edit (#4053, reported by @Sefurio).
+- **omher: a closed terminal's history stays gone.** Closing a pane while its
+  history was being saved could put the file back in `~/.omher/term-history`.
+  The removal now waits for the saves sent before it, and a pane opened again
+  under the same key keeps its own history (#4054, reported by @Sefurio).
+- **omher: terminal output stays in order after a failed update.** With "Keep
+  running on update" on, output held during the install could arrive after
+  newer output once the install failed. It now comes first, once, and a program
+  that ends during the install still shows its last output before its exit
+  (#4055, reported by @Sefurio).
+- **omher: a terminal that fails to start leaves no process behind.** Both
+  terminal handles are taken before the program starts, in the app and in the
+  opt-in daemon (#4057, reported by @Sefurio).
+- **omher daemon: one live session per name.** Requests that arrived together
+  could each start a session under the same name or pass the session limit. A
+  start now holds its name and slot until it is listed or fails (#4062,
+  reported by @Sefurio).
+- **omher daemon: a finished session refuses input.** `send` reported success
+  for a session that had already exited. It now returns an error, and the
+  session's output stays readable (#4063, reported by @Sefurio).
 
 ## 6.0.1 - 2026-12-21
 
