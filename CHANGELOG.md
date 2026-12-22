@@ -4,6 +4,20 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: removing or adding remote machines at the same time keeps every change
+  (#4048, reported by @Sefurio).** Two quick edits each rewrote the saved list
+  from their own copy, so a machine you had just removed could come back, or a new
+  one could go missing. Each edit now waits for the one before it.
+- **omher: a remote machine named Server or Local can be picked for a terminal
+  (#4052, reported by @Sefurio).** The terminal launcher uses those two names for
+  the server omher runs on and for this computer. New machines now get another
+  internal id; the name you see stays the same. If you saved one before this
+  version, remove it and connect it again.
+- **omher: a Check left open closes its connection after 3 minutes (#4064,
+  reported by @Sefurio).** The SSH connection behind the confirm card stayed up
+  until you started another Check or closed the card. It now ends by itself, and
+  Connect after that opens a new one.
+
 ## 6.0.1 - 2026-12-21
 
 - **Follow parallel work from chat.** In Slack, Discord and Telegram, progress
