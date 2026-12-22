@@ -2212,5 +2212,104 @@ class ACardLeftRunningIsFoundByItsOwnLookup(unittest.TestCase):
         self.assertIn("send /persistent unwatch <id> again", runbook)
 
 
+
+class TheApprovalSaysWhatReallyHappens(unittest.TestCase):
+    """Short review of 505bdb151, must-fix 3 and 4 and the wording notes: the approval reply promises only messages
+    the tick really sends, for every kind of goal; a refused scheduler never says 'nothing will run' unless known."""
+
+    setUp = AstraReviewProbes.setUp  # borrowed, not inherited: the parents' tests must not run twice
+    record = AstraReviewProbes.record
+
+    def approve(self, text, cron=None, **spec):
+        card = po.card_for(self.home, text, dict(self.spec, **spec))
+        cron = cron or mock.Mock(return_value={"success": True, "job_id": "j1"})
+        with mock.patch.object(po, "_cron", cron):
+            return card, po.decide(self.home, card["id"], "approve", deliver="local")
+
+    def test_each_kind_of_goal_is_promised_only_the_messages_its_ticks_send(self):
+        goals = (("keep", "keep the counter at least 10", {"hold": True}),
+                 ("reach", "get the counter to at least 10", {"hold": False}),
+                 ("reach, money", "get the counter to at least 10, spend at most $0.50", {"hold": False}),
+                 ("keep, money", "keep the counter at least 10, spend at most $0.50", {"hold": True}))
+        for kind, text, spec in goals:
+            with self.subTest(goal=kind):
+                self.setUp()
+                card, reply = self.approve(text, **spec)
+                path = po._dir(self.home) / (card["id"] + ".json")
+                self.counter.write_text("12")  # in range: the goal is reached
+                with _kanban_host():
+                    sent = po.cron_tick(str(path)).get("message")
+                said_met = "when the goal is met" in reply
+                self.assertEqual(said_met, bool(sent and "met its goal" in sent), (reply, sent))
+                if spec["hold"]:
+                    self.assertIn("nothing is sent while the value stays in range", reply)
+
+    def test_a_refused_scheduler_says_only_what_is_known(self):
+        import sqlite3
+        cases = {  # create answer, remove answer -> what the reply must and must not say
+            "refused, never made": ({"success": False, "error": "busy"}, None, ["was not started", "Nothing will run"],
+                                    ["already removed", "could not remove"]),
+            "raised, removed": (sqlite3.OperationalError("x"), {"success": True},
+                                ["was not started", "Nothing will run"], ["already removed"]),
+            "raised, never made": (sqlite3.OperationalError("x"), {"success": False, "error": "Job 'x' Not Found."},
+                                   ["Nothing will run"], ["already removed"]),
+            "raised, removal failed": (sqlite3.OperationalError("x"), {"success": False, "error": "busy"},
+                                       ["may have been left", "/persistent unwatch", "do nothing"],
+                                       ["Nothing will run", "nothing will run"]),
+        }
+        for name, (create, remove, must, never) in cases.items():
+            with self.subTest(case=name):
+                self.setUp()
+                calls = []
+
+                def cron(create=create, remove=remove, **kw):
+                    calls.append(kw["action"])
+                    answer = create if kw["action"] == "create" else remove
+                    if isinstance(answer, Exception):
+                        raise answer
+                    return answer
+                card, reply = self.approve("keep the counter at least 10", cron)
+                for phrase in must:
+                    self.assertIn(phrase, reply)
+                for phrase in never:
+                    self.assertNotIn(phrase, reply)
+                if name == "refused, never made":
+                    self.assertEqual(calls, ["create"])
+                path = po._dir(self.home) / (card["id"] + ".json")
+                self.counter.write_text("4")
+                created = {}
+                with _kanban_host(created):  # a schedule left behind: its checks do nothing
+                    out = po.cron_tick(str(path))
+                self.assertEqual((created, "message" in out, out.get("state")), ({}, False, "stopped"))
+
+    def test_the_card_shown_explains_itself(self):
+        for text, spec in (("keep the counter at least 10, spend at most $0.50", {"hold": True}),
+                           ("get the counter to at least 10", {"hold": False})):
+            with self.subTest(text=text):
+                card = po.card_for(self.home, text, dict(self.spec, **spec))
+                shown = po.render(card)
+                self.assertNotIn("(hold)", shown)
+                self.assertNotIn("Kanban", shown)
+                self.assertNotIn("$0.5 ", shown)
+                if spec["hold"]:
+                    self.assertIn("$0.50", shown)
+                    self.assertIn("keeps checking", shown)
+
+    def test_both_reasons_are_said_when_the_stop_file_and_the_record_fail_differently(self):
+        cid, path = StopNeverFails.approved(self)
+        po._marker(path).mkdir()
+        real = po.write_text_atomic
+
+        def write(target, text):
+            if Path(target) == path:
+                raise OSError(28, "No space left on device")
+            return real(target, text)
+        with mock.patch.object(po, "write_text_atomic", write), \
+                mock.patch.object(po, "_cron", return_value={"success": True}), _kanban_host():
+            reply = po.stop_outcome(self.home, cid)
+        self.assertIn("the disk is full", reply)
+        self.assertIn("a file could not be used", reply)
+
+
 if __name__ == "__main__":
     unittest.main()
