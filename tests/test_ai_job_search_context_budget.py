@@ -708,7 +708,10 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # every F7 change above. Re-derived from the merged producer.
         # The visual-skill defect fixes (#4091) change only frontend, img-summary, show-reel, sprite-forge and
         # visual-qa; merged over every F7 change above and re-derived from the merged producer.
-        self.assertEqual(_digest(legacy_hashes), '4fc7db754484fb89947594e531620d38dc9422e08d97dde9f5901f0db732a06e')
+        # F7 fix 2: rules main's route block carried and no skill held move into dag-ulw, code-review,
+        # plan, ultraperf, ultrawork and maestro (final review of 23f3f0596); only those six bodies move,
+        # and the pin before it was 4fc7db75...a06e.
+        self.assertEqual(_digest(legacy_hashes), '01fb6621cc0863102adeaa739a0dbb9080ec911a18acf2e1b3a066ecc1818fd8')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

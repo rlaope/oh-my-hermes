@@ -1,5 +1,5 @@
 {
-  "catalog_revision": "ab0ed1b4282b1c734fb924ab57853cf95dac86309bbefac0763206fc8c349d31",
+  "catalog_revision": "1a316bd5603e0890ea4030f7ea294b19f213db16a91ae759e266c602f7037880",
   "files": {
     "omh-accessibility-audit/SKILL.md": "c79ce3a72582d0595af1f97e3d720255b4b1f186f5a1c9cc939009bba88cb80c",
     "omh-accessibility-audit/references/a11y-rules.md": "615cc9eaa24ee36089d395b215cc25b2d9b0d2549f228a5f81df0553f45d2f75",
@@ -60,7 +60,7 @@
     "omh-biomedical-evidence/toolkit/upstream-manifest.json": "bb7929c5f1675f1ccd8b60e4a9f7985f0cb994db202a27b11a7ab5a057ee8c17",
     "omh-build-failure-triage/SKILL.md": "9c758057fc99e21c66c9e17387e5c0c4719c9ba1ce99088e224c70d8d85594cd",
     "omh-cancel/SKILL.md": "990b389a29e132744191dce2ecf75063b60ef74ec7e37254d587c26377aedb10",
-    "omh-code-review/SKILL.md": "1391675e8c6dd604d7ee8f44a5cc55e447bccf6882a9f6f6201c9e4c19566db7",
+    "omh-code-review/SKILL.md": "114ffa6db5663d4d66ffaae67022d4e051833a23a113f97b368fe3aa5679965d",
     "omh-code-review/references/architecture-delta.md": "4a1c87aec27d08394151a8da5a4c484c2362ac48eb7967249d4a44d80708e750",
     "omh-code-review/references/finding-validation.md": "def5f78df34f444496a55c1d5ef98aa27f0e89299a4e7772935381a425f940a3",
     "omh-code-review/references/review-dispatch.md": "e207a65851b376a6bbc4bdafcec717a7e4bc7313aca78b93c5963ca293574738",
@@ -237,7 +237,7 @@
     "omh-paper-learning/SKILL.md": "413a74c8353f20466fa9ef935ca77385c55657d121ad08539078356dcbfef122",
     "omh-people-ops/SKILL.md": "1c6485d8913e3998881282f6ad428b81f1f7b1df93d5907149e4c95aa6fababa",
     "omh-physical-device-readiness/SKILL.md": "cff5369b16e4841e4842cd72aec58d9c81e978cac4c0fb38623b72ecb06e1263",
-    "omh-plan/SKILL.md": "0000d789cdb50b3a9e23a459ef139adba125c6a2359313d9ae6b52490ce21c32",
+    "omh-plan/SKILL.md": "2a4e00152279c3dd9acc5f0058b80ee0f30abf7d95fa78b1c8fedb2c16a6e18c",
     "omh-plan/references/project-constitution.md": "577991e718cf3e1d62ce93704d4a734f7e058a3d516b0722c636cc8cf7a519da",
     "omh-product-brief/SKILL.md": "5e41c5f46331205d10a44647f3bf334a7e7e3358fa091e9f6ff2cfaea5504568",
     "omh-product-discovery-validation/SKILL.md": "60df55c78445d6161711c1b708c59c9ea33b41fca325905efdecf7837c6b5067",
@@ -396,7 +396,7 @@
     "ulw-loop/references/goal-constraint-discipline.md": "e9755a82604a6b9d363716b6bf33bc980406ea40bce813d763eda9703e1a093f",
     "ulw-loop/references/loop-design-review.md": "d131bcab7823743cf7f91947048bb772e4a861b3478994c4c85d97c092e4d499",
     "ulw-loop/references/measured-loop-discipline.md": "857c7918fd278e8fca1d420c57e9ab4b6e337e44f039dcc6eb5e14ae5204b4fb",
-    "ulw-perf/SKILL.md": "8aa8de3acded64f396884dce62ad8c8b6141b5dd9792f0ce55ec7d3df7598ab1",
+    "ulw-perf/SKILL.md": "3883009582c8c13fb7872b42b020490cb259dc045a62180f633490e5b0148dd1",
     "ulw-plan/SKILL.md": "954230c8a6854e87819d998a89605fc6d5ac45b68c033d2705ca77bde039b00b",
     "ulw-qa/SKILL.md": "d3e98b2b2076c3576b56b33142bcdbe0738ade79b1330b295531ac63e3add1f1",
     "ulw-qa/references/design-study.md": "f2205a55d0d42089f3bd121a5105ee6a445d6dbad3ec7d14c1e016012c1742e7",
@@ -411,7 +411,7 @@
     "ulw-research/references/search-method.md": "4edacfa58e5349da20f9435cecc9a169e332a8fdcb2f18ebe48fe069dec9e277",
     "ulw-work/SKILL.md": "190ac6714881701c172e126d847b5d6695528b433a766eaf9dae9cfa5ec849a0",
     "ulw-work/references/dependency-topology.md": "e841b92c0027f28bf5dd141c25a9d2a4ffdfb977aa165b4684287695320fda48",
-    "ulw-work/references/details.md": "f91e1f8b5d8caa4ea3bbc31929e0862d75b23f1f604754fb5af44e200b9e369f"
+    "ulw-work/references/details.md": "4feb22a7eb67aaade702bef6fa08cd6aaec78358ef585bbf496484a709bd027b"
   },
   "schema_version": "omh_agent_skills_projection/v1",
   "target_dirs": [

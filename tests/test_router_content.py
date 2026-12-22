@@ -3525,14 +3525,17 @@ class RouterContentTests(unittest.TestCase):
                 for item in definitions["ultrawork"].final_checklist
             )
         )
-        # The todo rule stays off the shared `planning` harness and off the lighter
-        # `plan` skill on purpose: `plan`, `curriculum-design`, and `product-brief`
-        # share that harness and should not gain a HUD checklist obligation. Both
-        # carriers are checked; a rule that changed section must not slip the guard.
-        self.assertFalse(
+        # The todo rule stays off the shared `planning` harness on purpose:
+        # `curriculum-design` and `product-brief` share it and should not gain a HUD
+        # checklist obligation. The `plan` skill itself carries the one-tool rule
+        # since F7: main's route block told every `plan` route to declare its
+        # checklist (`plan_todo`, 654157617), and with no block that rule must live
+        # in the skill (final review of 23f3f0596). It is checked as that rule,
+        # not as any mention of the tool.
+        self.assertTrue(
             any(
-                "omh_todo" in item
-                for item in definitions["plan"].quality_bar + definitions["plan"].opening_steps
+                "in ONE tool, never both" in item and "never execution evidence" in item
+                for item in definitions["plan"].quality_bar
             )
         )
         planning_harness = next(item for item in builtin_harnesses() if item.name == "planning")

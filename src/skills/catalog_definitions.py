@@ -140,6 +140,11 @@ _MODEL_SETUP_FIVE_STEP_BAR = (
 _NOT_CHECKED_BAR = (
     "End the result with a `Not checked` list: every file, path, behavior, or environment in scope that was not examined or could not run, each with a one-line reason. Write `Not checked: none` only when coverage was complete; never leave the list out, because a report that lists only findings reads as if everything else were clean."
 )
+# code-review's form of the bar: main's route block told a review request that a reply format the person
+# set still comes last; F7 removed the block, so the bar says it where the review reads its closing rule.
+_CODE_REVIEW_NOT_CHECKED_BAR = (
+    "Close the review body with a `Not checked` list: every file, path, behavior, or environment in scope that was not examined or could not run, each with a one-line reason. Write `Not checked: none` only when coverage was complete; never leave the list out, because a report that lists only findings reads as if everything else were clean. A reply format the person set, such as a required last line, still comes last, after the list."
+)
 _NOT_CHECKED_CHECKLIST = (
     "The result ends with a `Not checked` list, one reason per entry, or `Not checked: none` when coverage was complete."
 )
@@ -1406,6 +1411,7 @@ _DEFINITIONS = [
             # Byte-neutral on purpose: `ultrawork` ships at the per-skill body
             # ceiling, so naming the one checklist tool was paid for by the
             # rationale clauses around it rather than by raising the ceiling.
+            "When the person authorized a merge or deploy, carry it as the prepared step after verification, still gated on observed evidence; never turn an authorized merge or deploy into 'no merge'. Keep continuity in the .omh/goals ledger: a delegated subtask finishing is not the goal finishing, and never write continuity into the product repo's `.omo` or `.omx` runtime-evidence dirs.",
             "Initialize the phase todo before engine work (todo init) in ONE tool, never both: "
             f"`{NATIVE_TODO_TOOL}` when {native_tool_presence_clause(NATIVE_TODO_TOOL, code=True)} (OMH mirrors it), else `omh_todo`; an accepted plan stays in `omh_todo`. "
             "Declare numbered phases in delivery order — bootstrap, one implement/verify/deliver task per lane or work unit, independent review lanes, and an evidence-and-cleanup close, one task per observable outcome — keep exactly one item active, and update states as lanes complete, so the run walks a bounded checklist. Phase names and task titles are written in English as short labels even when the conversation runs in another language (the HUD is an operator surface).",
@@ -1516,6 +1522,10 @@ _DEFINITIONS = [
                 "[capability:delivery_boundary] Keep web research source-backed and permission-aware; do not run hidden network or LLM calls from OMH core.",
             ),
             "opening_steps": (
+                "When the person authorized a merge or deploy, carry it as the prepared step after verification, still "
+                "gated on observed evidence; never turn an authorized merge or deploy into 'no merge'. Keep continuity "
+                "in a durable goal record: a delegated subtask finishing is not the goal finishing, and never write "
+                "continuity into the product repo's `.omo` or `.omx` runtime-evidence dirs.",
                 "Initialize an English phase checklist through the host's task mechanism or a durable file: bootstrap, each implementation/verification lane, independent review, and evidence/cleanup close. Keep one outcome active and update declarations from observed results.",
             ),
             "final_checklist": (
@@ -1542,7 +1552,7 @@ _DEFINITIONS = [
         portable_override_shadows={
             "quality_bar": "9a9269bd8161c50f5c4b9ebe88dae818bc7c340e10d51b5ea104149471b5376a",
             "safety_rules": "cd9397f46cfa9403e793a7c95627aaff3a819e35c10fbb4773da640ce5a1a78b",
-            "opening_steps": "cc7bce444d54a55fd937ea0529db186acdd6500c4f02a37cc8929081d403fefb",
+            "opening_steps": "ec6a38f70aea6451a5cc832fdf059410eff9f5d62a0d635b3e2cef307bf7ccdb",
             "final_checklist": "95ac04078f55d2c16dfc5f8a7d0a2ca5e833cae7ae1f2a0c03856687557762d5",
             "why_this_exists": "537b436c502275cd7aea748406d5018300d92d31fe670a4c3b48090058b4c0c6",
         },
@@ -1603,6 +1613,7 @@ _DEFINITIONS = [
             "invocation string ever leave discovery; the description stays inside the classifier.",
             "Never dispatch without an explicit user dispatch command; the fanout-dispatch bridge -- `omh coding "
             "fanout dispatch` or its `omh coding run` single-run entry -- is the only executing surface.",
+            "When the person authorized a merge or deploy, carry it as the prepared step after verification, still gated on observed evidence; never turn an authorized merge or deploy into 'no merge'. Keep continuity in the .omh/goals ledger: a delegated subtask finishing is not the goal finishing, and never write continuity into the product repo's `.omo` or `.omx` runtime-evidence dirs.",
         ),
         quality_tier="handoff-gated",
         final_checklist=_HANDOFF_FINAL_CHECKLIST
@@ -7771,6 +7782,7 @@ _DEFINITIONS = [
             "Where the repository declares non-negotiable principles, load `references/project-constitution.md` and record the check: a plan conflicting with a MUST is resolved by changing the plan, never by reinterpreting the principle.",
             "Keep draft plans unapproved until the user accepts; a wrapper must carry their answer.",
             "Only prepare coding handoff guidance after the plan is accepted.",
+            "Declare the run's checklist before the first step in ONE tool, never both: `omh_todo` for a planning run, an accepted plan or a code-story template, else `todo_list` when `todo_list` is in your tool list or tool_search finds it (OMH mirrors it), else `omh_todo`. Keep exactly one item active as steps land; todo items are declarations, never execution evidence.",
             _PLAN_CHILD_ROUTE_RULE,
             "Start with local facts and existing evidence. Skip new research when they settle the decision. Use `web-research` for one missing current fact and `ulw-research` for contested evidence or implementation comparisons.",
             _PLAN_EVIDENCE_RULE,
@@ -8158,7 +8170,7 @@ _DEFINITIONS = [
             "A read, parse, or hash that failed means unknown, never empty, none, or equal: keep what was read before, and a list that guards access fails closed, so a failed read of an allowlist denies instead of allowing.",
             "Judge maintainability findings against the named baseline in `omh-code-review/references/smell-baseline.md`: a baseline smell is a judgement call to argue from evidence, never an automatic finding, and the reviewed repository's own standards override the baseline wherever they conflict.",
             "Close with two lists beside the verdict: what was checked and found clean, and what could not be assessed with the reason. An absent finding is evidence only when the closing says the surface was actually checked.",
-            _NOT_CHECKED_BAR,
+            _CODE_REVIEW_NOT_CHECKED_BAR,
             "Require structured `spec_axis`, `could_not_assess` (empty allowed), and unranked `verification_gaps` (empty allowed) under the dispatch schema; gaps carry `path`, `line_range`, and `evidence`, never finding priority or confidence. Check actual reads, revision, bounds, ordered ranges, and claim truth separately from shape.",
             "Select depth by changed risk, not diff size; record selected and omitted checks, reasons, actual coverage, and budget. Deduplicate candidates by root cause and validate before final findings; retain unresolved protected risks separately. Say `independent validation unavailable` when no different reader participated.",
             HermesReferenceLine(
@@ -8886,6 +8898,7 @@ _DEFINITIONS = [
             "Do not claim a profile, benchmark, measurement, or CI budget gate ran without observed evidence.",
             "Do not begin optimization edits before an evaluator command and its pass/fail contract exist.",
             "Ask for the workload, environment, and acceptable tolerance before declaring a budget.",
+            "Declare the run's checklist before the first step in ONE tool, never both: `omh_todo` for a planning run, an accepted plan or a code-story template, else `todo_list` when `todo_list` is in your tool list or tool_search finds it (OMH mirrors it), else `omh_todo`. Keep exactly one item active as steps land; todo items are declarations, never execution evidence.",
         ),
         quality_tier="measurement-gated",
         quality_bar=(
