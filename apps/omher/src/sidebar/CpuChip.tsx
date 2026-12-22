@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
 import { useNarrow } from "../app/narrow";
-import { showNote } from "../lib/notify";
+import { showWarning } from "../lib/notify";
 import { startCpuWatch, useCpuHogs, type CpuHog } from "../lib/cpu";
 import { notifyEnabled, useStore } from "../state/store";
 import { getHost } from "../sessions/host";
@@ -38,7 +38,7 @@ export function CpuChip() {
   const anchor = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     startCpuWatch(getHost(), (n) => {
-      if (notifyEnabled()) void showNote(n, () => s.openSettings("general"), true);
+      if (notifyEnabled()) void showWarning(n, () => s.openSettings("general"));
     });
   }, []);
   if (!narrow) return <CpuChipView hogs={hogs} onOpen={() => s.openSettings("general")} />;
