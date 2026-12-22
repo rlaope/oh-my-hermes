@@ -347,7 +347,7 @@ def parse_ledger(text: str) -> tuple[list[dict[str, object]], list[ClosureFindin
     findings: list[ClosureFinding] = []
     try:
         document = json.loads(text)
-    except json.JSONDecodeError as exc:
+    except (ValueError, RecursionError) as exc:
         findings.append({
             "failure_class": "ledger_unreadable", "candidate_key": None,
             "receipt_id": None, "owner": DEFAULT_OWNER,

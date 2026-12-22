@@ -164,7 +164,7 @@ def _read_jobs_json(jobs_path: Path) -> tuple[list[dict[str, Any]], str]:
         return [], "jobs_json_too_large"
     try:
         data = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError) as exc:
         return [], _bounded_text(f"{type(exc).__name__}: {exc}")
     if not isinstance(data, dict) or not isinstance(data.get("jobs", []), list):
         return [], "invalid_jobs_json_shape"
