@@ -181,6 +181,28 @@ Use the same chat to control the task. In Slack DMs use `/hermes persistent` wit
 
 An identical start in that chat reuses the original task. A different
 objective must wait until the current one finishes or is stopped.
+
+**Watched outcomes.** A checkable sentence such as `keep the counter at
+least 10` gets an approval card instead of a worker. `/persistent approve
+<id>` starts a scheduled check that runs no model. The check opens one
+bounded Kanban card only when the metric drifts. `/persistent unwatch
+<id>` stops it. A stop is final. It removes the schedule by its job name,
+so the stop still works when the outcome's file is damaged. It also
+archives an attempt card that is still open. The reply names anything it
+could not do. Some limits apply:
+
+- The stop lives in two files in the profile's `runtime/persistent/outcomes`
+  folder. If a backup restores the outcome file without its hidden
+  `.<id>.stopped` file, the outcome can start again. Approving the same
+  terms again starts a new watch.
+- Approving changed terms creates a second outcome. The first one keeps
+  running until you unwatch it.
+- A crash between creating an attempt card and saving its ID can leave
+  that card running after a stop. Check the board for `OMH Outcome` cards
+  after a crash.
+- The record lock needs a local disk. On a network drive (NFS, SMB) the
+  lock or the write can fail. The check then skips that run and says why.
+
 Hermes can deliver native notifications to Discord or Telegram DMs when
 automatic subscriptions are enabled. Check status directly in groups
 and Slack. The notification record lacks a Slack workspace binding. A notification
