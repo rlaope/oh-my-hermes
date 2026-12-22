@@ -503,7 +503,8 @@ wake pipe on real Windows pipes.
   composer between two full-width rules as Claude Code draws it (`───`,
   then `❯ …` rows, then `───`, with no side edges or corners),
   one dim info line under it, and, while there are subagents, the agent view
-  under that, always expanded (below). A blank row stands between the reply and
+  under that, always expanded (below) and, on a terminal of 36 rows or more,
+  set off by a blank row. A blank row stands between the reply and
   the working row, between the working row's tip and the plan, and between
   the plan and the composer's top rule, wherever the terminal has a row to
   spare for it. The one over the working row stays when a long turn's rows
@@ -637,7 +638,7 @@ wake pipe on real Windows pipes.
   search, the agent list, a picked steer or rewind, the `/` or `@` menu, or in
   vim mode a draft, does), and not again while `interrupting…` shows, so Esc means one thing
   on the screen. When the OMH
-  HUD sees a call repeating, or tool calls in flight during a turn, the right
+  HUD sees a call repeating, or tool calls of this session in flight during a turn, the right
   side says that first (`repeat x4`, `1 tool · 9s`). On a narrower terminal
   the right side gives way first: the session's title, which leads it cut
   to 24 cells (`Rename every production… · deepseek/…`), goes first, then
@@ -680,8 +681,8 @@ wake pipe on real Windows pipes.
   rises by that row (left blank under the footer) and the done line stays one blank row
   above it or the plan; the next turn's output takes it back down. The agent view under
   it takes at most a quarter of the screen, seven rows on a terminal of 28
-  rows or more (so a one-row composer's input row is row 16 of 24 or 31 of
-  40), raised only to show every running agent and never past a third of the
+  rows or more (so a one-row composer's input row is row 16 of 24, or 30 of
+  40, where a blank row stands above the view), raised only to show every running agent and never past a third of the
   screen; a DAG run's tree takes up to a third of the screen from the start
   (8 rows of 24, 13 of 40), and no more rows than the tree has. While
   a turn runs the view leaves the working row its place above the composer.
@@ -731,16 +732,26 @@ wake pipe on real Windows pipes.
   working row adds `MoA: refs 2/3`, then `MoA: aggregating…`.
 - While a turn has delegated work, the agent view under the info line lists
   its subagents as Claude Code's agent list does: `● main`, then one row per
-  agent, its mark (a spinner while it runs, `✓` done, `○` cancelled, `✗` failed, `▪`
-  interrupted, `◌` waiting for a worker), a short title (its goal up to the
-  first field label such as `DELIVERABLE:` or the end of its first sentence,
-  which an abbreviation such as `e.g.` does not end; a dag lane keeps its own
-  label), and on the right the model it runs on, how long
-  it has run, how many tools it called and how many output tokens it wrote
-  (`deepseek-v4.1-flash · 12s · 3 tools · ↓1.2k`; `deepseek-v4.1-flash ·
-  waiting 35s` while it waits, the model once a frame names it). The token
-  count is read from the subagent's own Hermes session in state.db while it
-  runs, so it grows a poll behind each model call, and is Hermes' own count
+  agent on a tree branch (`├─`, the last `└─`; no branches under 40 columns).
+  The `● main` row sums the batch: a meter of up to 12 cells (`━` settled,
+  green for done, red for failed and grey for interrupted or cancelled, `─`
+  still out), the counts in words (`2
+  running · 1 waiting · 1 failed · 3 done`) and, at the right edge, the
+  batch's time, tool calls and output tokens; a narrow row drops the right
+  edge first, then the meter, then all but the first count. An agent's row has its mark (a
+  spinner while it runs, `✓` done, `○` cancelled, `✗` failed, `▪` interrupted,
+  `◌` waiting for a worker), a short title (its goal up to the first field
+  label such as `DELIVERABLE:` or the end of its first sentence, which an
+  abbreviation such as `e.g.` does not end; a dag lane keeps its own label),
+  and on the right, in columns, the model it runs on, how long it has run, how
+  many tools it called and how many output tokens it wrote
+  (`deepseek-v4.1-flash  12s  3 tools  ↓1.2k`; `deepseek-v4.1-flash  waiting
+  35s` while it waits, the model once a frame names it). Where the row has
+  room for all of those, the space between says what the agent does now (its
+  newest call or line, `starting…` before the first) or, once it ended, the
+  first line of its reply or its error. The token count is read from the
+  subagent's own Hermes session in state.db while it runs, so it grows a poll
+  behind each model call, and is Hermes' own count
   once the agent finishes; there is no token part until there is a count,
   and as a row narrows it drops the token count first, then the tool count,
   then the time, and keeps the model longest; a row too narrow for the model
@@ -753,21 +764,30 @@ wake pipe on real Windows pipes.
   count is the run's running lanes (`1,204 agents`), and it goes once none
   runs or the run is over. The view stays
   while agents outlive the turn, each one's mark saying whether it still
-  runs. With more agents than the view has rows, the running ones keep
-  theirs and the rest are counted on its last row (`✓ 3 done`, or `+4 more ·
-  1 waiting · 3 done`); in two rows or fewer `● main` gives its row up
-  first. While the conversation's delegation graph is a DAG run (a lane
+  runs, and while any runs the rows' spinners and clocks keep moving. With
+  motion on, a new row types itself in at its final height, a batch's rows one
+  after another, so nothing below it moves as it arrives, and a row that just
+  finished is drawn with its title in its mark's colour (within 0.9 s of its
+  end). `OMH_TUI_REDUCED_MOTION`, `NO_COLOR` and a
+  window without focus turn both off; the clocks still count on, once a second.
+  With more agents than the
+  view has rows, the running ones keep theirs and the rest are counted on its
+  last row (`✓ 3 done`, or `+4 more · 1 waiting · 3 done`); in two rows or
+  fewer `● main` gives its row up first. While the conversation's delegation
+  graph is a DAG run (a lane
   waits on another, or a lane delegates), the view is the run's folding tree
   instead: the graph's header (`DAG · <name> · N nodes · E edges · …`, the
   run's lanes and the edges between them, main and its dispatches not
-  counted), a row per layer (`▾ layer 2 · 4 nodes · 2 running`; `28 of 640
+  counted, then the same meter over the nodes where it fits; none for one node
+  or a graph the node cap cut), a row per layer (`▾ layer 2 · 4 nodes · 2 running`; `28 of 640
   nodes` where the graph's node cap left some out, `▸ layer 4 · 0 of 161
   nodes` for a layer it left none of) with a blank row between
   two layers when either is open, and a row per node: a `▾`/`▸` fold
   triangle where something is under it, its state glyph (the spinner while
   it runs), its title, and its category, model, state and output tokens. The
   title is the node's label, followed by its prompt's first clause when the
-  label is under 24 cells, cut at a word with `…` past 52 cells. The figures
+  label is under 24 cells, cut at a word with `…` past 52 cells, an absolute file path
+  in it cut to its last name. The figures
   stand in columns two cells after the widest title, each as wide as its
   widest value; where the row is too narrow the tokens go first, then the
   category, then the model.
@@ -1300,7 +1320,8 @@ wake pipe on real Windows pipes.
   a single child reads `Reviewing`, `Researching` or `Writing` by its
   category or role, with its model, else `Running agent`. A command nothing
   names (`echo pytest` names nothing: the word is an argument) keeps
-  `Waiting…`. The other waits are counted after it, and a narrow terminal
+  `Waiting…`. The other waits are counted after it (`+4 agents` beside a
+  first agent), and a narrow terminal
   drops their kind words first, then the detail, then shows the plain
   `Waiting… (38m 0s · 1 agent · 2 terminals)`. As the wait ends with nothing
   else waiting, one muted row says so for 3 seconds: `✓ Review finished (5m 0s)`,

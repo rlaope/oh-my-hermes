@@ -20,7 +20,7 @@ from _tui_lines import INFO_INSET, badge_text, lines_text, RULE_ROW, without_bad
 from test_tui_agent_view import STARTS, VIEW, agent_app, agent_event, mode_row, relay, screen_info_index, view_rows
 from test_tui_app import LIVE_ID, NO_TERMIOS, AppTestCase, Step, startup_answers, info_index
 from test_tui_modes import SID, RecordingClient, answer, composer_index, drawn, make_app, notices, queue, steers, type_text
-from test_tui_subagents import FIRST, FRAMES, SECOND
+from test_tui_subagents import FIRST, FRAMES, SECOND, main_row
 from omh.tui import gateway_contract as contract
 from omh.tui.agent_view import (
     AGENT_LIST_HINT,
@@ -104,9 +104,9 @@ class ListFocusTests(unittest.TestCase):
         expected, ids = app.roster.list_lines(80, DEFAULT_THEME, FIRST, 0, AGENT_VIEW_ROWS, 0.0)
         self.assertEqual(ids, (MAIN_ID, FIRST, SECOND))
         self.assertEqual(rows, [text.rstrip() for text in lines_text(expected)] + [AGENT_LIST_HINT])
-        self.assertEqual(rows[0], "  ● main")
-        self.assertTrue(rows[1].startswith("❯ ⠋ find usages of old_api in src/"), rows[1])
-        self.assertTrue(rows[2].startswith("  ⠋ read the diff for risks"), rows[2])
+        self.assertEqual(rows[0], VIEW[0])
+        self.assertTrue(rows[1].startswith("❯ ├─ ⠋ find usages of old_api in src/"), rows[1])
+        self.assertTrue(rows[2].startswith("  └─ ⠋ read the diff for risks"), rows[2])
         self.assertEqual(rows[-1], AGENT_LIST_HINT)
         self.assertEqual(client.calls, [])
 
@@ -201,7 +201,8 @@ class ListFocusTests(unittest.TestCase):
         app._on_input(Key(DOWN))
         rows = under_the_frame(app)
         self.assertEqual(len(rows), AGENT_VIEW_ROWS + 1)
-        self.assertEqual((rows[0], rows[-1]), ("  ● main", AGENT_LIST_HINT))
+        main = "━━━━━━━──  2 running · 7 done", "0s · 0 tools"
+        self.assertEqual((rows[0], rows[-1]), (main_row(*main), AGENT_LIST_HINT))
         self.assertIn("task 3", rows[6])
         for _ in range(8):
             app._on_input(Key(DOWN))
@@ -212,7 +213,7 @@ class ListFocusTests(unittest.TestCase):
         self.assertIn("task 0", rows[0])  # main and the two recorded agents scrolled off
         for _ in range(9):
             app._on_input(Key(UP))
-        self.assertEqual(under_the_frame(app)[0], "❯ ● main")
+        self.assertEqual(under_the_frame(app)[0], main_row(*main, lead="❯ "))
 
     def test_a_short_terminal_shows_as_many_rows_as_it_can_spare(self) -> None:
         app, _client = agent_app(rows=10)
@@ -375,7 +376,10 @@ class ListLeaveTests(unittest.TestCase):
         # agent view stays under that.
         self.assertEqual(screen[status - 1], "▌   ✎ no, and tell Hermes what to do instead")  # the approval's last row
         self.assertIn("esc denies", screen[status])
-        self.assertEqual([row[4:] for row in screen[status + 1 : status + 4]], [row[4:] for row in VIEW])
+        rows = screen[status + 1 : status + 4]
+        self.assertEqual(rows[0], VIEW[0])
+        self.assertEqual([row[:5] + row[6:] for row in rows[1:]],  # but the spinner, which this clock has turned
+                         [row[:5] + row[6:] for row in VIEW[1:]])
         now[0] += SLOT_ARM_SECONDS
         for key in (Key(DOWN), Key(UP), Key(UP)):
             app._on_input(key)  # the approval takes every key: these move its highlight off allow once, back, to deny
@@ -423,7 +427,7 @@ class ListLeaveTests(unittest.TestCase):
         self.assertEqual(app.list_selected, SECOND)
         app.roster.clear()
         agent_event(app, "start", FIRST)
-        self.assertEqual(under_the_frame(app)[0], "❯ ● main")
+        self.assertEqual(under_the_frame(app)[0], main_row("────────────  1 running", "0s · 0 tools", lead="❯ "))
         self.assertEqual(app.list_selected, MAIN_ID)
 
 
@@ -1259,7 +1263,9 @@ class AgentReplayTests(AppTestCase):
         listed = terminal.shows(AGENT_LIST_HINT)
         terminal.script(
             self.submit(run, INTERRUPTED_PROMPT),
-            Step(b"\x1b[B", when=terminal.shows("  ● main"), capture="view", label="the view"),
+            # The rows arrive one after another: the view is whole once the last one's title is.
+            Step(b"\x1b[B", when=lambda: terminal.shows("  ● main")() and terminal.shows("read the diff for risks")(),
+                 capture="view", label="the view"),
             Step(b"\r", when=listed, capture="list", label="the list"),
             Step(b"\x1b[C", when=terminal.shows("TAIL: grepping src/"), capture="log", label="the tail in the log"),
             Step(b"q", when=terminal.shows("read the diff · ←/→ agents"), capture="second", label="the second agent"),
@@ -1275,12 +1281,13 @@ class AgentReplayTests(AppTestCase):
         view = captures["view"]
         status = info_index(view) - 3  # the agent view's three rows are the screen's last ones
         self.assertTrue(without_badge(view[status]).startswith(INFO_INSET + "2 agents · ↓ agents"), view)
-        self.assertEqual(view[status + 1], "  ● main")
+        main = r"  ● main  ─{12}  2 running +\d+s · \d+ tools?"  # the real clock's seconds
+        self.assertRegex(view[status + 1], f"^{main}$")
         self.assertIn("find usages of", view[status + 2])
         self.assertIn("read the diff", view[status + 3])
         rows = captures["list"]
         self.assertEqual(info_index(rows) - 3, status, "the list opens on the view's rows")
-        self.assertEqual(rows[status + 1], "  ● main")
+        self.assertRegex(rows[status + 1], f"^{main}$")
         self.assertTrue(rows[status + 2].startswith("❯ ") and "find usages of old_api" in rows[status + 2], rows)
         # The list's keys, whole: at 80 columns the right side (the effort) gives way to them and to the badge.
         self.assertEqual(info_left(rows[status]), AGENT_LIST_HINT)

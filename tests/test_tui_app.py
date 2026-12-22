@@ -1609,6 +1609,9 @@ class InfoLineRightTests(unittest.TestCase):
         self.assertTrue(idle.endswith(f"repeat x4 cycle-of-2 approval · {self.MODEL} · ctx ━─────────── 5% · effort high"), idle)
         self.assertNotIn("tool", idle)  # the calls in flight only while a turn runs
         app.turn_pending = True
+        self.assertNotIn("tool", line_text(app._info_line(160)), "the machine's calls, none of them this session's")
+        app.clock = lambda: 12.0
+        app.transcript.open_calls = lambda now: (2, now)
         running = line_text(app._info_line(160))
         self.assertTrue(running.endswith(f"repeat x4 cycle-of-2 approval · 2 tools · 12s · {self.MODEL} · ctx ━─────────── 5% · effort high"),
                         running)

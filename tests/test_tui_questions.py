@@ -427,6 +427,7 @@ class WaitingTimeTests(unittest.TestCase):
         payload = hud_payload()
         payload["activity"].update(live=True, post_tool_call_observed=True, open_call_count=1, oldest_open_elapsed_seconds=9)
         app.hud = HudSnapshot("stored", payload, now[0])
+        app.transcript.open_calls = lambda _now: (1, 9.0)
         self.assertIn("1 tool · 9s", status())  # while the turn runs, the call's seconds
         app._on_server_request(ServerRequest("srq-1", "approval", {"command": "rm -rf ./x"}))
         now[0] = 114.0

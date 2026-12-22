@@ -23,7 +23,7 @@ from _tui_lines import badge_text, line_text, RULE_ROW, without_badge
 from test_tui_app import info_index
 from test_tui_choice_ui import armed
 from test_tui_modes import SID, RecordingClient, answer, drawn, make_app, show_mode, type_text
-from test_tui_subagents import FIRST, FRAMES, SECOND, cells, payload
+from test_tui_subagents import FIRST, FRAMES, SECOND, cells, main_row, payload
 from omh.tui.app import App
 from omh.tui.layout import AGENT_VIEW_ROWS, agent_view_cap
 from omh.tui.modes import chip_column, info_line, mode_label
@@ -40,12 +40,13 @@ from omh.tui.width import line_width
 STARTS = FRAMES[:2]  # both recorded agents started, neither finished
 SPIN = SPINNER_FRAMES[0]  # a clock at 0 draws the spinner's first frame
 CHIP = "2 agents · ↓ agents"
-# Each agent row: its short title, then the model it runs on leading its figures (the rail and kind colours,
-# 2026-10-22: "어떤 모델로 들어갔는지도 안보이고"), the title cut first where the row is narrow.
+# `● main` with its batch's meter, counts and totals, then each agent on its branch: its short title, then the model it
+# runs on leading its figures (the rail and kind colours, 2026-10-22: "어떤 모델로 들어갔는지도 안보이고"), one column
+# each, the title cut first where the row is narrow.
 VIEW = [
-    "  ● main",
-    f"  {SPIN} find usages of old_api in src/ and list…  deepseek-v4.1-flash · 0s · 0 tools",
-    f"  {SPIN} read the diff for risks                   deepseek-v4.1-flash · 0s · 0 tools",
+    main_row("────────────  2 running", "0s · 0 tools"),
+    f"  ├─ {SPIN} find usages of old_api in src/ an…  deepseek-v4.1-flash      0s   0 tools",
+    f"  └─ {SPIN} read the diff for risks             deepseek-v4.1-flash      0s   0 tools",
 ]
 
 
@@ -53,10 +54,19 @@ def relay(app: App, frames: list[tuple[str, dict[str, object]]] = FRAMES, sessio
     """Hermes' recorded subagent frames, as events of `session_id`."""
     for event_type, frame in frames:
         app._on_event(Event(event_type, session_id, frame))
+    arrived(app)
+
+
+def arrived(app: App) -> None:
+    """Every agent row is on screen already: a test's clock stands still, so an arriving row would never finish
+    (`tests/test_tui_live_dock.py` pins the arrival)."""
+    for agent in app.roster.agents.values():
+        agent.enters_at = None
 
 
 def agent_event(app: App, kind: str, subagent_id: str = FIRST, **changes: object) -> None:
     app._on_event(Event(f"subagent.{kind}", SID, payload(subagent_id, **changes)))
+    arrived(app)
 
 
 def agent_app(
@@ -84,10 +94,15 @@ def view_rows(app: App) -> int:
     return app.frame_budget.agents
 
 
+def view_gap(app: App) -> int:
+    """The blank row a tall terminal keeps between the info line and the agent view."""
+    return app.frame_budget.agents_gap if app.frame_budget is not None else 0
+
+
 def screen_info_index(app: App, screen: list[str]) -> int:
     """The info line's row on `screen`: the region's last row (where the region knows it, else the screen's last row
     that is not blank), less the agent view's rows under it, blank ones included."""
-    rows = view_rows(app)
+    rows = view_rows(app) + view_gap(app)
     last = app.region.last_row(app.size[1])
     return (info_index(screen) if last is None else last) - rows
 
@@ -102,7 +117,8 @@ def view_text(app: App) -> list[str]:
     """The agent view's rows as drawn, under the info line."""
     screen = drawn(app)
     info = screen_info_index(app, screen)
-    return screen[info + 1 : info + 1 + view_rows(app)]
+    top = info + 1 + view_gap(app)
+    return screen[top : top + view_rows(app)]
 
 
 def info_text(app: App) -> str:
@@ -133,8 +149,8 @@ class BidiControlTests(unittest.TestCase):
         rows = view_text(app)
         writes = "".join(app.terminal.writes)  # type: ignore[attr-defined]
         self.assertFalse(any(ch in writes for ch in self.BIDI))
-        self.assertTrue(rows[1].startswith(f"  {SPIN} find usages of old_api  "), rows)
-        self.assertTrue(rows[2].startswith(f"  {SPIN} read the diff for risks  "), rows)
+        self.assertTrue(rows[1].startswith(f"  ├─ {SPIN} find usages of old_api  "), rows)
+        self.assertTrue(rows[2].startswith(f"  └─ {SPIN} read the diff for risks  read_file a.py  "), rows)
         self.assertTrue(all(len(row) == 120 for row in rows[1:]), "every cell measured is a cell drawn")
         self.assertEqual(app.roster.agents[SECOND].last_tool, "read_file")
 
@@ -162,10 +178,11 @@ class RosterFeedTests(unittest.TestCase):
 
     def test_the_fold_is_the_rosters_own(self) -> None:
         # Nothing between the event and `Roster.apply`: the app's roster is what the roster alone would hold.
+        # The frames go in directly, not through `relay`, which ends each row's arrival (`arrived`).
         app, _client = make_app(clock=lambda: 7.0)
-        relay(app)
         alone = Roster()
         for event_type, frame in FRAMES:
+            app._on_event(Event(event_type, SID, frame))
             alone.apply(event_type, frame, 7.0)
         self.assertEqual(app.roster.agents, alone.agents)
 
@@ -263,7 +280,8 @@ class ViewTests(unittest.TestCase):
         self.assertEqual((info_left(app), view_rows(app)), ("", 0))  # the line names no key while a turn runs
         relay(app, STARTS[:1])
         self.assertEqual(info_left(app), "1 agent · ↓ agents")
-        self.assertEqual(view_text(app), VIEW[:2])
+        self.assertEqual(view_text(app), [main_row("────────────  1 running", "0s · 0 tools"),
+                                          VIEW[1].replace("├─", "└─")])  # alone, it closes the tree
         relay(app, STARTS[1:])
         self.assertEqual(info_left(app), CHIP)
         self.assertEqual(view_text(app), VIEW)
@@ -293,7 +311,8 @@ class ViewTests(unittest.TestCase):
         app, _client = agent_app(busy=False, frames=FRAMES, cols=80)
         self.assertEqual(info_left(app), CHIP)
         rows = view_text(app)
-        self.assertEqual([row[:4] for row in rows], ["  ● ", "  ✓ ", "  ✗ "])
+        self.assertTrue(rows[0].startswith("  ● main  ━━━━━━━━━━━━  1 failed · 1 done  "), rows)
+        self.assertEqual([row[:7] for row in rows[1:]], ["  ├─ ✓ ", "  └─ ✗ "])
 
     def test_a_narrow_row_drops_the_right_side_and_keeps_the_count_whole(self) -> None:
         patched = mock.patch("omh.tui.app.__version__", "9.9.9")  # the badge's version, fixed: the gap is a width
@@ -308,7 +327,7 @@ class ViewTests(unittest.TestCase):
         now = [0.0]
         app, _client = agent_app(clock=lambda: now[0])
         now[0] = 0.25  # two ticks of a tenth of a second on
-        self.assertTrue(view_text(app)[1].startswith(f"  {SPINNER_FRAMES[2]} find usages of"))
+        self.assertTrue(view_text(app)[1].startswith(f"  ├─ {SPINNER_FRAMES[2]} find usages of"))
 
     def test_the_mode_label_comes_first_then_the_count_then_the_hints(self) -> None:
         expected = {
@@ -448,8 +467,10 @@ class TokenTests(unittest.TestCase):
         self.assertEqual(app.poller.watched, ("child-session-0", "child-session-1"))
         self.snapshot(app, {"child-session-0": 1234})
         rows = view_text(app)
-        self.assertEqual(rows[1], f"  {SPIN} find usages of old_api in src/ …  deepseek-v4.1-flash · 0s · 0 tools · ↓1.2k")
-        self.assertEqual(rows[2], VIEW[2], "no count yet: no token part")
+        self.assertEqual(rows[0], main_row("────────────  2 running", "0s · 0 tools · ↓1.2k"))
+        self.assertEqual(rows[1], f"  ├─ {SPIN} find usages of old_api in…  deepseek-v4.1-flash      0s   0 tools   ↓1.2k")
+        self.assertEqual(rows[2], f"  └─ {SPIN} read the diff for risks     deepseek-v4.1-flash      0s   0 tools",
+                         "no count yet: no token part, the other columns in line with the row above")
 
     def test_a_snapshot_of_another_session_brings_no_counts(self) -> None:
         app, _client = agent_app()
@@ -462,8 +483,8 @@ class TokenTests(unittest.TestCase):
         self.assertEqual(app.poller.watched, ("child-session-1",), "the timed-out one is read once more")
         self.snapshot(app, {"child-session-0": 999, "child-session-1": 75})
         rows = view_text(app)
-        self.assertTrue(rows[1].endswith("12s · 6 tools · ↓340"), rows[1])
-        self.assertTrue(rows[2].endswith("30s · 0 tools · ↓75"), rows[2])
+        self.assertTrue(rows[1].endswith("     12s   6 tools    ↓340"), rows[1])
+        self.assertTrue(rows[2].endswith("     30s   0 tools     ↓75"), rows[2])
 
     def test_a_complete_that_comes_before_its_last_calls_tokens_still_settles_on_the_final_count(self) -> None:
         # Measured against Hermes d923a5eb48: `subagent.complete` can arrive before the delta of the child's last
@@ -474,18 +495,18 @@ class TokenTests(unittest.TestCase):
         # Success: complete's own count is final, whatever a read taken before the last delta landed says.
         agent_event(app, "complete", FIRST, status="completed", duration_seconds=12.0, output_tokens=1500)
         self.snapshot(app, {"child-session-0": 1300, "child-session-1": 500})
-        self.assertTrue(view_text(app)[1].endswith("12s · 0 tools · ↓1.5k"), view_text(app)[1])
+        self.assertTrue(view_text(app)[1].endswith("     12s   0 tools   ↓1.5k"), view_text(app)[1])
         # Hermes' failure path sends no count: the row keeps being read, and the read after the last delta settles it.
         clock[0] = 20.0
         agent_event(app, "complete", SECOND, status="error", duration_seconds=20.0, child_session_id="child-session-1")
-        self.assertTrue(view_text(app)[2].endswith("20s · 0 tools · ↓500"), view_text(app)[2])
+        self.assertTrue(view_text(app)[2].endswith("     20s   0 tools    ↓500"), view_text(app)[2])
         self.snapshot(app, {"child-session-0": 1500, "child-session-1": 750})
         self.assertEqual(app.poller.watched, ("child-session-1",))
-        self.assertTrue(view_text(app)[2].endswith("20s · 0 tools · ↓750"), view_text(app)[2])
+        self.assertTrue(view_text(app)[2].endswith("     20s   0 tools    ↓750"), view_text(app)[2])
         clock[0] = 31.0  # past the settle window: the finished row is no longer read
         app._take_hud()
         self.assertEqual(app.poller.watched, ())
-        self.assertTrue(view_text(app)[2].endswith("20s · 0 tools · ↓750"))
+        self.assertTrue(view_text(app)[2].endswith("     20s   0 tools    ↓750"))
 
 
 if __name__ == "__main__":
@@ -524,7 +545,9 @@ class OneAgentSurfaceTests(unittest.TestCase):
         self.assertEqual(info_left(app), CHIP)
         self.assertEqual(view_text(app), VIEW)
         relay(app, FRAMES)
-        self.assertEqual([row[:4] for row in view_text(app)], ["  ● ", "  ✓ ", "  ✗ "])
+        rows = view_text(app)
+        self.assertTrue(rows[0].startswith("  ● main  ━━━━━━━━━━━━  1 failed · 1 done  "), rows)
+        self.assertEqual([row[:7] for row in rows[1:]], ["  ├─ ✓ ", "  └─ ✗ "])
         for state in ("idle", "running", "agents running"):
             self.assertNotIn(state, mode_row(app))
 
@@ -705,7 +728,7 @@ class DagViewTests(unittest.TestCase):
                     info = screen_info_index(app, screen)
                     tree = view_text(app)
                     self.assertEqual(app.region.last_row(42), 41, name)
-                    self.assertEqual(info + 1 + len(tree), 42, f"{name}: the bottom is the info line and the tree")
+                    self.assertEqual(info + 1 + view_gap(app) + len(tree), 42, f"{name}: the info line, the gap, the tree")
                     self.assertTrue(screen[41].strip(), f"{name}: no blank row under the tree")
                     self.assertTrue(tree[0].strip().startswith("DAG ·"), name)
                     top = box_top(screen)
@@ -793,7 +816,7 @@ class RoomTests(unittest.TestCase):
         screen = drawn(app)
         self.assertEqual(app.frame_budget.agents, 2)
         shown = view_text(app)
-        self.assertTrue(shown[0].startswith("  ⠋ task 0  ") and shown[0].endswith("0s · 0 tools"), shown)
+        self.assertTrue(shown[0].startswith("  ├─ ⠋ task 0  ") and shown[0].endswith("      0s   0 tools"), shown)
         self.assertEqual(shown[1], "  +6 more · 2 running · 4 done")
         self.assertTrue([row for row in screen if row.startswith("✻ Working")], "the working row stays")
         self.assertTrue([row for row in screen if row.startswith("[Plan]")], "and so does the plan")
@@ -1005,7 +1028,9 @@ class RoomTests(unittest.TestCase):
         self.assertIn(badge_text(), emptied[11], "the info line is the screen's last row")
         # An agent of the new turn wants rows again, and gets them: no hold of an emptied view is kept.
         agent_event(app, "start", "sb-0", goal="task b0")
-        self.assertEqual([row[:12] for row in view_text(app)], ["  ● main", "  ⠋ task b0 "])
+        rows = view_text(app)
+        self.assertEqual((len(rows), rows[0]), (2, main_row("────────────  1 running", "0s · 0 tools")))
+        self.assertTrue(rows[1].startswith("  └─ ⠋ task b0  "), rows)
 
     def test_another_session_does_not_keep_the_last_ones_hold(self) -> None:
         from _delegation_graphs import export_run
