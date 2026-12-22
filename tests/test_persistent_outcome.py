@@ -1443,5 +1443,84 @@ class StopFixTwo(unittest.TestCase):
         self.assertIn("ValueError", out["error"])
 
 
+class EachSafetyPartIsNeeded(unittest.TestCase):
+    """Point 7 of stop-fix-2.md: a real order of events for each safety part that the mutants in
+    evidence/F1-stop-race/mutants.py showed no other test needed."""
+
+    setUp = AstraReviewProbes.setUp  # borrowed, not inherited: the parents' tests must not run twice
+    outcome = AstraReviewProbes.outcome
+    record = AstraReviewProbes.record
+
+    def board(self, created, status="done"):
+        """The stub host, counting every create_task and archive_task call."""
+        host = _kanban_host(status=status)
+        host.__enter__()
+        self.addCleanup(host.__exit__, None, None, None)
+        board = sys.modules["hermes_cli"].kanban_db
+        real_create = board.create_task
+
+        def create(conn, **kw):
+            created.append(kw["idempotency_key"])
+            return real_create(conn, **kw)
+        archived = mock.Mock(return_value=True)
+        self.enterContext(mock.patch.object(board, "create_task", create))
+        self.enterContext(mock.patch.object(board, "archive_task", archived))
+        return archived
+
+    # re-check before reserving: check A measured drift and saved; check B then ticked, reserved and opened attempt 1;
+    # A must not reserve again (it would overwrite B's reservation and leave B's card running, unrecorded)
+    def test_a_check_that_drifted_before_another_reserved_does_not_reserve_again(self):
+        _, path = self.outcome()
+        created = []
+        self.board(created)
+        drift = po.tick(path)  # check A, up to its drift result
+        self.assertTrue(drift["drift"])
+        self.assertEqual(po.cron_tick(str(path))["card"], "t_1")  # check B, start to end
+        nonce = self.record(path)["card"]["nonce"]
+        po._start_attempt(path, drift)  # check A goes on
+        record = self.record(path)
+        self.assertEqual((len(created), record["card"]["nonce"], record["card"]["task"]), (1, nonce, "t_1"))
+
+    # marker check when storing the card: the person's stop wrote its marker but could not write the record (disk
+    # full) while a check was creating attempt 1; the new card must be archived, not stored and left running
+    def test_a_card_made_after_a_stop_whose_record_write_failed_is_archived(self):
+        cid, path = StopNeverFails.approved(self)
+        created = []
+        archived = self.board(created, status="running")
+        real_open, real_write = po._open_card, po.write_text_atomic
+
+        def open_card(*args):
+            made = real_open(*args)
+
+            def write(target, text):
+                if Path(target) == path:
+                    raise OSError(28, "No space left on device")
+                return real_write(target, text)
+            with mock.patch.object(po, "write_text_atomic", write), \
+                    mock.patch.object(po, "_cron", return_value={"success": True}):
+                po.stop_outcome(self.home, cid)  # lands between create and store
+            return made
+        self.counter.write_text("4")
+        with mock.patch.object(po, "_open_card", open_card):
+            out = po.cron_tick(str(path))
+        self.assertNotIn("card", out)
+        archived.assert_called_once()
+        self.assertIsNone((self.record(path).get("card") or {}).get("task"))
+
+    # final-state rule in _save (binding design: enforced in the save function, not in each caller). No order of
+    # events reaches it today: every writer re-reads under the lock and checks state or rev first. It is the guard
+    # for the next writer, so it is pinned directly.
+    def test_save_refuses_any_write_that_leaves_a_final_state(self):
+        _, path = self.outcome()
+        for final in sorted(po.TERMINAL):
+            with self.subTest(state=final):
+                record = self.record(path)
+                record["state"] = final
+                path.write_text(json.dumps(record))
+                with po._locked(path), self.assertRaises(po.StaleRecord):
+                    po._save(path, dict(record, state="active"))
+                self.assertEqual(self.record(path)["state"], final)
+
+
 if __name__ == "__main__":
     unittest.main()
