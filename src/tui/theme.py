@@ -96,8 +96,10 @@ from ..skin_pack import (
     SkinTheme,
     default_theme,
     hex_to_rgb,
+    logo_from_text,
     skin_colors,
     skin_logo,
+    skin_payload,
     theme_for_name,
     theme_for_skin_name,
 )
@@ -241,54 +243,54 @@ LAUNCH_PALETTES: dict[str, tuple[LogoPalette, LogoPalette]] = {
                     ground="#F4F1FB"),
     ),
     "violet": (
-        LogoPalette("#D9A8FF", "#D58CF0", "#6E5A85",
-                    faces=("#EAE3FF", "#E2C8FF", "#DAAEFA", "#DE93E8", "#E278CF", "#E35AAE"), ground="#211538"),
+        LogoPalette("#CAB6FF", "#D7A3FF", "#766194",
+                    faces=("#EDE9FF", "#D9CBFF", "#C6ABFF", "#BB91FB", "#C676E7", "#DE68C4"), ground="#191329"),
         LogoPalette("#7447C8", "#8A3FD1", "#9A8AB4",
-                    faces=("#7447C8", "#8843C0", "#9940B6", "#A93CA8", "#B73A98", "#C33887"), ground="#F2ECFC"),
+                    faces=("#7447C8", "#8843C0", "#9940B6", "#A93CA8", "#B73A98", "#C33887"), ground="#F7F4FF"),
     ),
     "gold": (
-        LogoPalette("#F2C14E", "#E5B655", "#7B6540",
-                    faces=("#FFEEBB", "#F9DB8E", "#EFC972", "#E5B655", "#DBA334", "#C98A10"), ground="#221A08"),
+        LogoPalette("#FFD780", "#EBC16D", "#856C43",
+                    faces=("#FFF3C7", "#FFE5A3", "#FFD47D", "#EBC16D", "#DFA442", "#CE8628"), ground="#18140F"),
         LogoPalette("#9A6700", "#925D00", "#A08A5C",
-                    faces=("#A77601", "#A06E05", "#996502", "#925D00", "#8B5505", "#844E04"), ground="#FBF4DF"),
+                    faces=("#A77601", "#A06E05", "#996502", "#925D00", "#8B5505", "#844E04"), ground="#FDF8EC"),
     ),
     "graphite": (
-        LogoPalette("#F0F6FC", "#C2C8CE", "#3D444D",
+        LogoPalette("#F0F6FC", "#C2C8CE", "#4C5965",
                     greys=("#9198A1", "#878E97", "#7D8590", "#737B86", "#6A717C", "#636A74"),
-                    whites=("#F0F6FC", "#E3E9EF", "#D3D9DF", "#C2C8CE", "#B1B8BF", "#A2A9B0"), spark="#00CED1",
-                    ground="#1A1D22"),
+                    whites=("#F0F6FC", "#E3E9EF", "#D3D9DF", "#C2C8CE", "#B1B8BF", "#A2A9B0"), spark="#4EDBD1",
+                    ground="#101419"),
         LogoPalette("#1F2328", "#464B50", "#8C959F",
                     greys=("#7C8186", "#767B80", "#70757A", "#6A6F74", "#65696F", "#5F6469"),
                     whites=("#202429", "#2D3135", "#393E42", "#464B50", "#54595E", "#62676C"), spark="#008A8D",
-                    ground="#F0F2F4"),
+                    ground="#F5F7F9"),
     ),
     # Anime pastel: soft pink into sky blue and cream, at a high OKLCH lightness; the rails sky blue.
     "sakura": (
-        LogoPalette("#FC9CBD", "#7AC8F5", "#734A5A", sweep=("#FF99BD", "#E5AEE8", "#86C5FA", "#91DBF2", "#F9E6BB"),
-                    ground="#35192D"),
+        LogoPalette("#FFB1CD", "#91D4FF", "#855C72", sweep=("#FF96B9", "#FFC4DB", "#ADD5FF", "#9FE6F1", "#FFE7B8"),
+                    ground="#211622"),
         LogoPalette("#C1587D", "#087AAF", "#C69EAC", sweep=("#C85E83", "#9F69A7", "#297AB6", "#2286A7", "#A38951"),
-                    ground="#FBE9F0"),
+                    ground="#FFF2F5"),
     ),
     # A moonlit night: pale moonlight yellow over silver into deep navy, the card's edge (and so the prompt band) navy.
     "moonlit": (
-        LogoPalette("#D5DFEB", "#F2E6A8", "#2D3B62",
-                    faces=("#FFF3B5", "#D6E7F8", "#C0CBDF", "#9CAED5", "#7D93CD", "#677CC2"), ground="#0E1A40"),
+        LogoPalette("#DFE7FF", "#F7E8AD", "#526695",
+                    faces=("#FFF3B5", "#D6E7F8", "#C0CBDF", "#9CAED5", "#7D93CD", "#677CC2"), ground="#101931"),
         LogoPalette("#535E6F", "#334889", "#8B98B8",
-                    faces=("#91772A", "#576574", "#4B5B77", "#3E517F", "#2E4282", "#26357B"), ground="#EAF0FB"),
+                    faces=("#91772A", "#576574", "#4B5B77", "#3E517F", "#2E4282", "#26357B"), ground="#F0F4FF"),
     ),
     # Aurora: emerald and teal into violet across the columns; the rails teal, so no chrome reads as the done green.
     "aurora": (
-        LogoPalette("#B696F7", "#50D7C3", "#0C5952", sweep=("#5EE38B", "#4FD9B4", "#53D1D0", "#77A4F6", "#AE84F2"),
-                    ground="#072E2C"),
+        LogoPalette("#BEA6FF", "#6FE4D1", "#306E6C", sweep=("#70F0AC", "#51E4BF", "#52D9DB", "#80B7FF", "#BC91FF"),
+                    ground="#081F21"),
         LogoPalette("#7145B5", "#0E7A6D", "#73ABA3", sweep=("#108846", "#0C7E65", "#00787D", "#3860AC", "#7541B8"),
-                    ground="#E5F5F0"),
+                    ground="#ECFAF6"),
     ),
     # Ember: amber at the top through orange to crimson; the rails orange, between the warning amber and failure red.
     "ember": (
-        LogoPalette("#FCC270", "#FF8F49", "#70322B",
-                    faces=("#FFCF82", "#FFA54B", "#FF7C34", "#F3562E", "#E23532", "#CC2538"), ground="#2B120C"),
+        LogoPalette("#FFBB81", "#FF9461", "#935043",
+                    faces=("#FFD19B", "#FFAC64", "#FF8642", "#FF6741", "#FA5149", "#DE4051"), ground="#21120F"),
         LogoPalette("#B3260E", "#B54900", "#CB8D7D",
-                    faces=("#A96000", "#B44A00", "#B83300", "#B31609", "#A9001A", "#9A0027"), ground="#FCEDE5"),
+                    faces=("#A96000", "#B44A00", "#B83300", "#B31609", "#A9001A", "#9A0027"), ground="#FFF2EA"),
     ),
     # Kanagawa Wave: indigo and spring teal sweeping into violet and wave red; rules chrome on sumi-ink and lotus white.
     # Its Wave (dark) and Lotus (light) colours are rebelot/kanagawa.nvim's (MIT, Copyright (c) 2021 Tommaso Laurenzi).
@@ -318,11 +320,24 @@ PROMPT_BAND_SHARE = (0.6, 0.8)
 # How far the background-process row's `background` word moves from `label` toward the background (owner, 2026-10-28:
 # a little darker than the label); it is lifted back to TEXT_CONTRAST where that takes it below.
 BACKGROUND_WORD_SHARE = 0.18
-LOGO_BLOCK = "█"
-# How far a drop-shadow glyph (the logo's box-drawing characters) is pulled from its face colour toward the background.
-LOGO_SHADOW_SHARE = 0.55
-# A sweep's row shading: the top rows lit (mixed toward white), the bottom rows shaded (toward black).
-LOGO_SWEEP_SHADE = {0: (WHITE, 0.30), 1: (WHITE, 0.14), 4: (BLACK, 0.12), 5: (BLACK, 0.26)}
+# The TUI's pixel wordmark. A coloured cell fills its whole area. If SGR is stripped, the same
+# one-column ASCII characters still draw the letters. Dashes mark the two accents in Graphite.
+LOGO_BLOCK = "#"
+_WIDE_LOGO = (
+    " ######   ##   ##      ###   ###  ##    ##      ##   ##  ######  ######   ###   ###  ######   ######",
+    "##    ##  ##   ##      #### ####   ##  ##       ##   ##  ##      ##   ##  #### ####  ##      ##",
+    "##    ##  ####### ---- ## ### ##    ####   ---- #######  #####   ######   ## ### ##  #####    #####",
+    "##    ##  ##   ##      ##  #  ##     ##         ##   ##  ##      ##  ##   ##  #  ##  ##           ##",
+    " ######   ##   ##      ##     ##     ##         ##   ##  ######  ##   ##  ##     ##  ######  ######",
+)
+_COMPACT_LOGO = (
+    " ####  ##  ##     ##   ## ##  ##     ##  ## ##### #####  ##   ## #####  #####",
+    "##  ## ##  ##     ### ### ##  ##     ##  ## ##    ##  ## ### ### ##    ##",
+    "##  ## ###### --- #######  ####  --- ###### ####  #####  ####### ####   ####",
+    "##  ## ##  ##     ## # ##   ##       ##  ## ##    ## ##  ## # ## ##        ##",
+    " ####  ##  ##     ##   ##   ##       ##  ## ##### ##  ## ##   ## ##### #####",
+)
+LOGO_SWEEP_SHADE = {0: (WHITE, 0.18), 1: (WHITE, 0.08), 3: (BLACK, 0.06), 4: (BLACK, 0.12)}
 
 
 @dataclass(frozen=True)
@@ -853,59 +868,58 @@ def with_prompt_band(theme: Theme, skin: SkinTheme, background: str | None, look
     return replace(theme, prompt_band=Style(bg=_mix(edge, surface, PROMPT_BAND_SHARE[side])))
 
 
-def _logo_hyphens(rows: list[str]) -> set[int]:
-    """The columns of the logo's two hyphens: a `█████╗` on the third row over a `╚════╝` on the fourth (an H's
-    crossbar has the H's own legs under it instead)."""
-    found: set[int] = set()
-    if len(rows) < 4:
-        return found
-    start = rows[2].find("█████╗")
-    while start != -1:
-        if rows[3][start : start + 6] == "╚════╝":
-            found.update(range(start, start + 6))
-        start = rows[2].find("█████╗", start + 1)
-    return found
+@lru_cache(maxsize=1)
+def _shipped_outline() -> tuple[str, ...]:
+    """The Rich wordmark common to the bundled skins. Leave any other artwork alone."""
+    return tuple(text for text, _, _ in logo_from_text(skin_payload().decode("utf-8")))
 
 
-def _logo_face(palette: LogoPalette, row: int, col: int, sweep: list[str], hyphens: set[int], split: int) -> str:
+def _logo_face(palette: LogoPalette, row: int, col: int, sweep: list[str], dash: bool, split: int) -> str:
     if palette.faces:
         return palette.faces[min(row, len(palette.faces) - 1)]
     if sweep:
         toward, share = LOGO_SWEEP_SHADE.get(row, (WHITE, 0.0))
-        return _mix(sweep[min(col, len(sweep) - 1)], toward, share)
-    if col in hyphens:
+        return _mix(sweep[col], toward, share)
+    if dash:
         return palette.spark
     ramp = palette.greys if col < split else palette.whites
     return ramp[min(row, len(ramp) - 1)]
 
 
-def logo_lines(skin: SkinTheme, background: str | None, palette: LogoPalette) -> list[Line]:
-    """The skin's block logo (`skin_pack.skin_logo`) in a launch look's colours, cell by cell, against `background`.
+def logo_lines(
+    skin: SkinTheme, background: str | None, palette: LogoPalette, *, width: int | None = None, depth: str = TRUECOLOR,
+) -> list[Line]:
+    """Paint the Native TUI wordmark, or a skin's own artwork, in the selected launch colours.
 
-    The skin gives the rows and their bold; `palette` the colours. A block
-    glyph takes its face colour; a box-drawing glyph, the drop shadow, takes
-    that colour pulled `LOGO_SHADOW_SHARE` toward the background. Every glyph
-    is then lifted to the 3:1 a graphical mark needs, as every glyph role is.
-    Escape sequences and control characters are taken out of the text, so a
-    skin file never writes to the terminal.
+    Matching foreground and background on an ASCII pixel avoid both the seams that some fonts put around
+    block glyphs and the two-column rendering of box-drawing characters in some CJK terminals.
     """
-    c = _palette(skin)
     surface = surface_for(skin, background)
-    ink = BLACK if is_light(surface) else c["banner_text"]
+    ink = BLACK if is_light(surface) else _palette(skin)["banner_text"]
     source = skin_logo(skin.skin_name)
-    rows = ["".join(char for char in strip_escapes(text) if char.isprintable()) for text, _colour, _bold in source]
-    width = max((len(row) for row in rows), default=0)
-    sweep = _gradient(list(palette.sweep), max(width, 2)) if palette.sweep else []
-    hyphens = _logo_hyphens(rows)
-    split = max(hyphens) + 1 if hyphens else width // 2  # OH-MY- ends with its second hyphen
+    rows = tuple(text for text, _, _ in source)
+    pixels = rows == _shipped_outline()
+    if pixels:
+        rows = _COMPACT_LOGO if width is not None and width < len(_WIDE_LOGO[0]) else _WIDE_LOGO
+    else:
+        rows = tuple("".join(char for char in strip_escapes(text) if char.isprintable()) for text in rows)
+    columns = max(map(len, rows), default=0)
+    sweep = _gradient(list(palette.sweep), max(columns, 2)) if palette.sweep else []
+    split = rows[2].rfind("-") + 1 if pixels else columns // 2
     lines: list[Line] = []
-    for index, (text, (_text, _colour, bold)) in enumerate(zip(rows, source, strict=True)):
+    for index, text in enumerate(rows):
         spans: list[Span] = []
         for col, char in enumerate(text):
-            face = _logo_face(palette, index, col, sweep, hyphens, split)
-            if char not in (LOGO_BLOCK, " "):
-                face = _mix(face, surface, LOGO_SHADOW_SHARE)
-            style = Style(fg=_lifted(face, ink, surface, EDGE_CONTRAST), bold=bold)
+            if char == " ":
+                style = Style()
+            else:
+                face = _logo_face(palette, index, col, sweep, char == "-", split)
+                colour = _lifted(face, ink, surface, EDGE_CONTRAST)
+                if pixels:
+                    char = LOGO_BLOCK
+                    style = Style(fg=colour, bg=colour, depth=depth)
+                else:
+                    style = Style(fg=colour, bold=source[index][2], depth=depth)
             if spans and spans[-1].style == style:
                 spans[-1] = Span(spans[-1].text + char, style)
             else:

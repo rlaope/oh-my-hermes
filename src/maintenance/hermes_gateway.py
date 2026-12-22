@@ -146,6 +146,7 @@ class GatewayNotice:
     text: str
     restart_command: str  # "" when a restart is not the remedy, or one is already under way
     next_action: str  # doctor's next action: what the person can do; never something OMH does
+    launch_text: str = ""  # optional compact form, with diagnostic timestamps left in doctor
 
 
 @dataclass(frozen=True)
@@ -313,6 +314,8 @@ def gateway_notices(
             "loads the new code, restarts every bot it serves and first waits for their running turns.",
             restart_command,
             f"run `{restart_command}` when a restart suits the bots it serves; OMH does not restart it",
+            launch_text=f"{label} started before OMH was updated. `{restart_command}` waits for active turns "
+                        "and restarts all bots on this gateway.",
         ))
     return notices
 

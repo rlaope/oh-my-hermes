@@ -767,7 +767,7 @@ BANNER_BRAND = "⚚ OH-MY-HERMES"
 NATIVE_WORD = "Native"  # the last word of the badge that starts the info line, in the launch look's colours
 # The badge's `OMH`: a pale silver blue (owner, 2026-10-30), lifted to body-text contrast on the terminal's ground.
 OMH_SILVER = "#C3D2E3"
-# The block logo goes above the banner from this many rows (and as many columns as it is wide): its six rows and
+# The block logo goes above the banner from this many rows (and as many columns as it is wide): its five rows and
 # the blank under it leave the composer region its room there.
 LOGO_MIN_ROWS = 24
 # A fresh session says where the last one is (`session.list`), while nothing has been sent yet.
@@ -2094,13 +2094,12 @@ def banner_logo(
     skin: SkinTheme, background: str | None, width: int, rows: int, depth: str = TRUECOLOR,
     palette: LogoPalette | None = None,
 ) -> list[Line]:
-    """The skin's block logo in a launch look's colours (the default look's without one) and a blank row, for above
-    the banner; nothing narrower than the logo or under LOGO_MIN_ROWS. At the `NO_COLOR` depth the logo keeps its
-    bold and drops its colours."""
-    logo = logo_lines(skin, background, palette or launch_palette(DEFAULT_LAUNCH, surface_for(skin, background)))
-    if depth == NO_COLOR:
-        logo = [tuple(Span(span.text, replace(span.style, depth=NO_COLOR)) for span in row) for row in logo]
-    if not logo or rows < LOGO_MIN_ROWS or width < max(line_width(row) for row in logo):
+    """Fit the whole logo above the banner or let the banner carry the name alone."""
+    if rows < LOGO_MIN_ROWS:
+        return []
+    look = palette or launch_palette(DEFAULT_LAUNCH, surface_for(skin, background))
+    logo = logo_lines(skin, background, look, width=width, depth=depth)
+    if not logo or width < max(line_width(row) for row in logo):
         return []
     return [*logo, ()]
 
@@ -3491,7 +3490,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         for home, label, command in homes:
             for notice in gateway_notices(home, label=label, restart_command=command):
                 if not (skip_stale and notice.kind == NOTICE_STALE_BUNDLE):
-                    self.transcript.add_notice(notice.text, NOTICE_WARN)
+                    self.transcript.add_notice(notice.launch_text or notice.text, NOTICE_WARN)
         proxy_notice = local_proxy_auth_notice(current)
         if proxy_notice is not None:
             self.transcript.add_notice(proxy_notice.text, NOTICE_WARN)

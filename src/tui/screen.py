@@ -245,6 +245,9 @@ def _blank_from(line: Line, width: int) -> int | None:
     scrollback keeps of it."""
     if line and is_fill(line[-1]):
         return None
+    # Solid-ink pixel rows are artwork in their own right. Leave the space beside them untouched.
+    if any(span.style.bg is not None and span.style.fg == span.style.bg and span.text.strip() for span in line):
+        return None
     if _is_blank(line):
         return 0
     return min(line_width(line) + _ambiguous_cells(line), width) + TEXT_GAP
@@ -681,10 +684,16 @@ class LiveRegion:
         plain space, so the ground shows there again."""
         starts, width = self._blank_starts(rows), self._width or 0
         cells: dict[tuple[int, int], str] = {}
-        for cell in ambient:
-            start = starts.get(cell.row)
-            if start is not None and start <= cell.col < width:
-                cells[cell.row, cell.col] = Style(fg=cell.fg, bg=cell.bg).sgr() + cell.char + SGR_RESET
+        # A wallpaper scene shares one footprint across its frames. Place it as a unit, so lines
+        # of text cannot bisect the artwork or leave scattered pieces between the picker's rows.
+        frame = ambient[0].frame if ambient else None
+        offset = frame.offset(starts) if frame is not None else 0
+        if offset is not None:
+            for cell in ambient:
+                row = cell.row + offset
+                start = starts.get(row)
+                if start is not None and start <= cell.col < width:
+                    cells[row, cell.col] = Style(fg=cell.fg, bg=cell.bg).sgr() + cell.char + SGR_RESET
         ops = [*lead, *(cursor_at(*at) + glyph for at, glyph in cells.items() if self._paper.get(at) != glyph)]
         ops += [cursor_at(*at) + on_ground(" ", self._ground) for at in self._paper if at not in cells]
         self._paper, self._papered_at = cells, (width, rows)
