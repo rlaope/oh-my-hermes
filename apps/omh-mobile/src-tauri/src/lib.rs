@@ -99,9 +99,20 @@ impl AppState {
         self.live.lock().await.take();
     }
 
+    /// Close the open channel, whichever open installed it.
     fn close_session(&self) {
         if let Ok(mut s) = self.session.lock() {
             s.take();
+        }
+    }
+
+    /// Close the channel an open before `id` installed. A later open's channel stays: it may be in the slot already
+    /// when the open that took `id` gets here.
+    fn close_session_before(&self, id: u32) {
+        if let Ok(mut s) = self.session.lock() {
+            if matches!(s.as_ref(), Some((sid, _)) if *sid < id) {
+                s.take();
+            }
         }
     }
 
@@ -247,7 +258,7 @@ async fn widget_snapshot_save(state: State<'_, AppState>, status: serde_json::Va
 async fn session_open(state: State<'_, AppState>, kind: SessionKind, cols: u32, rows: u32, on_data: Channel<InvokeResponseBody>, on_exit: Channel<Option<u32>>) -> Result<u32, LinkError> {
     // the id is taken first: when two opens overlap, the one asked for last is the session, whichever finishes first
     let id = state.next_session.fetch_add(1, Ordering::SeqCst);
-    state.close_session();
+    state.close_session_before(id);
     let sink = move |ev| match ev {
         PtyEvent::Data(b) => {
             let _ = on_data.send(InvokeResponseBody::Raw(b));

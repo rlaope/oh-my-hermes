@@ -97,6 +97,13 @@ let host: HistoryHost | null = null;
 let onSince = Date.now();
 let timer: ReturnType<typeof setInterval> | null = null;
 
+/** Each terminal's saves the shell has not answered yet. */
+const saving = new Map<string, Set<Promise<void>>>();
+/** Each closed terminal's removal the shell has not answered yet. The shell runs saves and removals in any order, so a
+ *  removal is asked for once the saves sent before it are done, and a terminal opened again under the same key is
+ *  saved and read once that removal is. */
+const removing = new Map<string, Promise<void>>();
+
 /** Save terminal `key` if it changed; settles when the shell has it. */
 function save(key: string, tr: Tracked): Promise<void> {
   if (!tr.dirty || !Ser || !host) return Promise.resolve();
@@ -109,10 +116,21 @@ function save(key: string, tr: Tracked): Promise<void> {
     return Promise.resolve();
   }
   tr.dirty = false;
+  const [h, since] = [host, onSince];
+  const send = () => h.historySave(key, text, since);
+  const sent = saving.get(key) ?? new Set();
+  saving.set(key, sent);
   try {
-    return host.historySave(key, text, onSince).catch(() => {
-      tr.dirty = true;
-    });
+    const done: Promise<void> = (removing.get(key)?.then(send) ?? send())
+      .catch(() => {
+        tr.dirty = true;
+      })
+      .then(() => {
+        sent.delete(done);
+        if (!sent.size && saving.get(key) === sent) saving.delete(key);
+      });
+    sent.add(done);
+    return done;
   } catch {
     tr.dirty = true;
     return Promise.resolve();
@@ -205,6 +223,7 @@ export function trackHistory(h: HistoryHost, key: string, term: () => Terminal |
 export async function restoredText(h: HistoryHost, key: string): Promise<string> {
   if (!historyOn()) return "";
   try {
+    if (removing.has(key)) await removing.get(key);
     const got = await h.historyRead(key);
     return got && got.text.trim() ? dimmed(got.text) + divider(got.at) : "";
   } catch {
@@ -213,8 +232,15 @@ export async function restoredText(h: HistoryHost, key: string): Promise<string>
 }
 
 function remove(h: HistoryHost, key: string): void {
+  const send = () => h.historyRemove(key);
+  const before = [...(saving.get(key) ?? []), ...(removing.has(key) ? [removing.get(key)] : [])];
   try {
-    void h.historyRemove(key).catch(() => undefined);
+    const done: Promise<void> = (before.length ? Promise.all(before).then(send) : send())
+      .catch(() => undefined)
+      .then(() => {
+        if (removing.get(key) === done) removing.delete(key);
+      });
+    removing.set(key, done);
   } catch {
     /* an older shell */
   }

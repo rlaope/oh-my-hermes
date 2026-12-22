@@ -416,6 +416,8 @@ pub struct Acp {
     msg_seq: u64,
     /// the agent refused to open a conversation because it is not signed in: nothing more can be sent
     signed_out: bool,
+    /// why no conversation can open in this process any more: nothing more can be sent until a Restart
+    unopened: Option<String>,
 }
 
 impl Acp {
@@ -440,6 +442,7 @@ impl Acp {
             can_load: false,
             msg_seq: 0,
             signed_out: false,
+            unopened: None,
         }
     }
 
@@ -464,6 +467,16 @@ impl Acp {
             last["signed_out"] = Value::Bool(true);
             last["login"] = Value::String(self.agent.login.into());
         }
+    }
+
+    /// Starting the agent or opening its conversation failed for good: a message that waited for the conversation is
+    /// dropped and its turn ends with the reason, and later ones are refused with it.
+    fn never_opens(&mut self, st: &mut Step, msg: String) {
+        let msg = if msg.is_empty() { format!("{} could not start a conversation", self.agent.label) } else { msg };
+        emit(st, ev("session.error", json!({"message": msg})));
+        self.queued.clear();
+        self.end(st, "error", Some(msg.clone()));
+        self.unopened = Some(msg);
     }
 
     /// Whether an error the agent answered says it needs a sign-in: `-32000`, or a message that says so (an agent may
@@ -745,17 +758,13 @@ impl Acp {
                         let cwd = self.cwd.clone();
                         self.call(st, Call::Open, "session/new", json!({"cwd": cwd, "mcpServers": []}));
                     } else {
-                        emit(st, ev("session.error", json!({"message": msg})));
-                        if self.turn {
-                            self.queued.clear();
-                            self.end(st, "error", Some(msg));
-                        }
+                        self.never_opens(st, msg);
                     }
                 }
                 Call::Prompt if Acp::needs_sign_in(code, &msg) => self.end_signed_out(st),
                 Call::Prompt => self.end(st, "error", Some(msg)),
                 Call::Config => emit(st, ev("session.error", json!({"message": msg}))),
-                Call::Initialize => emit(st, ev("session.error", json!({"message": msg}))),
+                Call::Initialize => self.never_opens(st, msg),
             }
             return;
         }
@@ -782,7 +791,7 @@ impl Acp {
             Call::Open => {
                 let sid = r.get("sessionId").and_then(Value::as_str).map(String::from).or_else(|| self.resume.clone()).filter(|x| is_acp_session_id(x));
                 let Some(sid) = sid else {
-                    emit(st, ev("session.error", json!({"message": format!("{} did not name the conversation", self.agent.label)})));
+                    self.never_opens(st, format!("{} did not name the conversation", self.agent.label));
                     return;
                 };
                 self.session = Some(sid.clone());
@@ -881,6 +890,9 @@ impl Adapter for Acp {
                 }
                 if self.signed_out {
                     return Err(self.signed_out());
+                }
+                if let Some(why) = &self.unopened {
+                    return Err(format!("{} has no conversation to send to ({why}); Restart to try again.", self.agent.label));
                 }
                 self.turn = true;
                 emit(&mut st, ev("turn.start", json!({})));
@@ -1952,6 +1964,44 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
         assert!(a.on_input(Input::Mode { mode: "plan".into() }).is_err());
         assert!(a.on_input(Input::Effort { effort: "high".into() }).is_err());
         assert!(a.on_input(Input::Send { text: "x".into(), images: vec![crate::agent_chat::Picture::from("/p.png".to_string())], id: String::new() }).is_err());
+    }
+
+    /// Nothing opens a conversation after these answers, so a waiting message fails with its turn and the next one
+    /// is refused instead of joining a queue nobody sends (#4058).
+    #[test]
+    fn a_conversation_that_never_opens_ends_the_turn_and_refuses_the_next_message() {
+        let ok = json!({"result": {"protocolVersion": 1, "agentCapabilities": {}}});
+        let failed = json!({"error": {"code": -32603, "message": "init failed"}});
+        for answers in [vec![failed.clone()], vec![ok.clone(), failed.clone()], vec![ok, json!({"result": {}})]] {
+            let mut a = Acp::new(opencode(), "/w", None);
+            let mut call = written(&a.start())[0]["id"].clone();
+            assert_eq!(names(&a.on_input(Input::send("hi")).unwrap().events), ["turn.start"]);
+            let mut events = vec![];
+            for mut answer in answers.clone() {
+                answer["id"] = call.clone();
+                let st = a.on_line(&answer.to_string());
+                call = written(&st).first().map(|w| w["id"].clone()).unwrap_or_default();
+                events.extend(st.events);
+            }
+            assert_eq!(names(&events), ["session.error", "turn.end"], "{answers:?}");
+            assert_eq!(s(&events[1], "outcome"), "error");
+            assert!(!a.in_turn() && a.queued.is_empty());
+            let refused = a.on_input(Input::send("again")).unwrap_err();
+            assert!(refused.contains("Restart") && refused.contains(&s(&events[0], "message")), "{refused}");
+            assert!(!a.in_turn() && a.queued.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_message_waiting_on_a_failed_resume_goes_to_the_new_conversation() {
+        let mut a = Acp::new(opencode(), "/w", Some("ses_old"));
+        a.start();
+        a.on_input(Input::send("hi")).unwrap();
+        a.on_line(r#"{"id":1,"result":{"agentCapabilities":{"loadSession":true}}}"#);
+        let st = a.on_line(r#"{"id":2,"error":{"code":-32603,"message":"gone"}}"#);
+        assert_eq!((names(&st.events), a.in_turn()), (vec!["session.error".to_string()], true));
+        let st = a.on_line(r#"{"id":3,"result":{"sessionId":"ses_new"}}"#);
+        assert_eq!(written(&st)[0]["params"], json!({"sessionId": "ses_new", "prompt": [{"type": "text", "text": "hi"}]}));
     }
 
     #[test]

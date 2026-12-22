@@ -413,10 +413,12 @@ pub fn epoch(t: &str) -> i64 {
     let mut off = 0i64;
     let rest = &t[19..];
     let rest = rest.trim_start_matches(|c: char| c == '.' || c.is_ascii_digit());
-    if rest.len() >= 6 && (rest.starts_with('+') || rest.starts_with('-')) {
-        if let (Ok(oh), Ok(om)) = (rest[1..3].parse::<i64>(), rest[4..6].parse::<i64>()) {
-            off = (oh * 3600 + om * 60) * if rest.starts_with('-') { -1 } else { 1 };
-        }
+    if rest.starts_with(['+', '-']) {
+        let two = |r: std::ops::Range<usize>| rest.get(r).filter(|x| x.bytes().all(|b| b.is_ascii_digit())).and_then(|x| x.parse::<i64>().ok());
+        let (6, Some(oh), Some(":"), Some(om)) = (rest.len(), two(1..3), rest.get(3..4), two(4..6)) else {
+            return 0;
+        };
+        off = (oh * 3600 + om * 60) * if rest.starts_with('-') { -1 } else { 1 };
     }
     days * 86_400 + h * 3600 + mi * 60 + sec - off
 }
@@ -1115,6 +1117,17 @@ mod tests {
         assert_eq!(epoch("2026-11-16T03:19:59+09:00"), 1_794_766_799);
         assert_eq!(epoch("2026-11-15T18:19:59.123Z"), 1_794_766_799);
         assert_eq!(epoch("yesterday"), 0);
+        assert_eq!(epoch("1969-12-31T18:30:01.5-05:30"), 1);
+    }
+
+    /// The row stays, with no time (#4066).
+    #[test]
+    fn a_malformed_offset_is_no_time() {
+        for off in ["+0é:00", "+01:0é", "+é1:00", "+ab:cd", "++1:00", "+01-00", "+0100", "+01", "+", "+01:00x"] {
+            let rows = serde_json::json!([{"iid": 1, "created_at": format!("2026-11-15T18:19:59{off}")}]).to_string();
+            let (page, _) = parse_list(Source::Gitlab, Kind::Issues, 0, None, &rows).unwrap();
+            assert_eq!((page.items.len(), page.items[0].created), (1, 0), "{off}");
+        }
     }
 
     #[test]

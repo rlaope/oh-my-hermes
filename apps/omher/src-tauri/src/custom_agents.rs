@@ -270,7 +270,8 @@ pub fn load<X: Fn(&Path) -> bool>(home: &Path, os: Os, is_program: X) -> Loaded 
 }
 
 /// The ONE place the file is written: `entries` as the file's agents, through a temporary file and a rename, never
-/// through a link. Called only by [`confirm_add`] and [`confirm_remove`].
+/// through a link. Called only by [`confirm_add`] and [`confirm_remove`]. A file [`read_raw`] would refuse for its size
+/// is never written: past [`FILE_MAX`] the indentation goes, and what is still too big is an error.
 fn save(home: &Path, entries: Vec<Value>) -> Result<(), Why> {
     let dir = home.join(".omher");
     if dir.is_symlink() {
@@ -282,8 +283,15 @@ fn save(home: &Path, entries: Vec<Value>) -> Result<(), Why> {
         return Err(Why::File);
     }
     let tmp = dir.join("custom-agents.json.tmp");
-    let body = serde_json::to_string_pretty(&json!({"version": VERSION, "agents": entries})).map_err(|_| Why::File)?;
-    std::fs::write(&tmp, body + "\n").map_err(|_| Why::File)?;
+    let file = json!({"version": VERSION, "agents": entries});
+    let mut body = serde_json::to_string_pretty(&file).map_err(|_| Why::File)? + "\n";
+    if body.len() as u64 > FILE_MAX {
+        body = file.to_string();
+    }
+    if body.len() as u64 > FILE_MAX {
+        return Err(Why::File);
+    }
+    std::fs::write(&tmp, body).map_err(|_| Why::File)?;
     std::fs::rename(&tmp, &path).map_err(|_| Why::File)
 }
 
@@ -358,10 +366,14 @@ fn draft_of<X: Fn(&Path) -> bool>(home: &Path, label: &str, program: &str, args:
     Ok(c)
 }
 
+/// Held over a whole edit of the file (read, change, replace): the app confirms each card on its own thread.
+static EDIT: Mutex<()> = Mutex::new(());
+
 /// The card's Add: check `c` again and add it to the file. Refused when the file cannot be read (it is left as it
 /// is), when its id is taken or when there are [`MAX_AGENTS`] already. One of the two writers of the file.
 pub fn confirm_add<X: Fn(&Path) -> bool>(home: &Path, c: &CustomAgent, os: Os, is_program: X) -> Result<(), Why> {
     check(c, os, is_program)?;
+    let _edit = EDIT.lock().unwrap_or_else(|e| e.into_inner());
     let mut raw = read_raw(home).map_err(|()| Why::File)?;
     if raw.iter().any(|v| readable_id(v) == c.id) {
         return Err(Why::Dup);
@@ -379,6 +391,7 @@ pub fn confirm_remove(home: &Path, id: &str) -> Result<(), Why> {
     if id.is_empty() {
         return Err(Why::Id);
     }
+    let _edit = EDIT.lock().unwrap_or_else(|e| e.into_inner());
     let raw = read_raw(home).map_err(|()| Why::File)?;
     let kept: Vec<Value> = raw.iter().filter(|v| readable_id(v) != id).cloned().collect();
     if kept.len() == raw.len() {
@@ -836,5 +849,57 @@ mod tests {
         assert_eq!(found(&s(&["goose"]), &wdirs, cmd, Os::Windows), [false]);
         let many = vec!["goose".to_string(); FOUND_MAX + 5];
         assert_eq!(found(&many, &dirs, goose, Os::Unix).len(), FOUND_MAX);
+    }
+
+    /// A version 1 file of exactly [`FILE_MAX`] bytes with `n` agents (`a0`…), padded in a field omher does not know.
+    fn full_file(home: &Path, n: usize) -> Vec<u8> {
+        let mut v = json!({"version": 1, "agents": (0..n).map(|i| json!({"id": format!("a{i}"), "label": "A", "program": "x", "args": [], "note": ""})).collect::<Vec<_>>()});
+        v["agents"][0]["note"] = json!("a".repeat(FILE_MAX as usize - v.to_string().len()));
+        std::fs::create_dir_all(home.join(".omher")).unwrap();
+        std::fs::write(store_path(home), v.to_string()).unwrap();
+        std::fs::read(store_path(home)).unwrap()
+    }
+
+    /// An edit never leaves a file the next read refuses for its size: an Add that would is refused and the file stays
+    /// byte for byte; a Remove, which only shrinks the list, still works on a file written tightly at the limit.
+    #[test]
+    fn an_edit_never_makes_the_file_too_big_to_read() {
+        let home = tmp("size");
+        let before = full_file(&home, 1);
+        assert_eq!(before.len() as u64, FILE_MAX);
+        assert_eq!(confirm_add(&home, &agent("cursor", "cursor-agent", &["acp"]), Os::Unix, ANY), Err(Why::File));
+        assert_eq!(std::fs::read(store_path(&home)).unwrap(), before);
+        assert_eq!(load(&home, Os::Unix, ANY).agents.len(), 1);
+        full_file(&home, 30);
+        confirm_remove(&home, "a29").unwrap();
+        let l = load(&home, Os::Unix, ANY);
+        assert_eq!((l.unreadable, l.agents.len()), (false, 29));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// Edits confirmed at the same moment all stay: none is written over by one that read the file before it.
+    #[test]
+    fn edits_at_the_same_moment_all_stay() {
+        const N: usize = 8;
+        let home = tmp("overlap");
+        for round in 0..10 {
+            let start = std::sync::Barrier::new(N);
+            let at_once = |edit: &(dyn Fn(usize) -> Result<(), Why> + Sync)| {
+                std::thread::scope(|s| {
+                    for i in 0..N {
+                        let start = &start;
+                        s.spawn(move || {
+                            start.wait();
+                            assert_eq!(edit(i), Ok(()), "round {round}");
+                        });
+                    }
+                })
+            };
+            at_once(&|i| confirm_add(&home, &agent(&format!("a{i}"), "x", &[]), Os::Unix, ANY));
+            assert_eq!(load(&home, Os::Unix, ANY).agents.len(), N, "round {round}: an added agent was lost");
+            at_once(&|i| confirm_remove(&home, &format!("a{i}")));
+            assert_eq!(load(&home, Os::Unix, ANY).agents.len(), 0, "round {round}: a removed agent came back");
+        }
+        std::fs::remove_dir_all(home).unwrap();
     }
 }
