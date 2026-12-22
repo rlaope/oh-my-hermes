@@ -683,7 +683,8 @@ def state_facts(
 
 
 def team_unit_state(unit: Mapping[str, Any]) -> str:
-    """Hand-mirror of `omh.workflows.team.unit_state` (the bundle cannot import it); a parity test holds them."""
+    """A part's state in an `omh_team/v1` record. F7 retired the engine that wrote them; this reader still
+    draws a record left on disk by an earlier version."""
     if unit.get("blocked"):
         return "blocked"
     attempts = unit.get("attempts") or []

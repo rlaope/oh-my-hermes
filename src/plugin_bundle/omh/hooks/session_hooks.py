@@ -18,7 +18,6 @@ from ..delegation_route_restore import restore_delegation_baseline
 from ..engagement_nudges import record_engagement_observer_failure
 from ..host_observation import host_session_id, observe_plugin_hook_call
 from ..run_records import RUN_FILE
-from ..team_observer import observe_team_dispatch, observe_team_return
 from .nudge_budget import (
     DELEGATION_LATCH_FIELD,
     ENGAGEMENT_LOCK,
@@ -63,9 +62,6 @@ def subagent_start(**kwargs) -> None:
         # Recorded rather than silent: see `record_engagement_observer_failure`.
         record_engagement_observer_failure(type(exc).__name__)
         return None
-    # A checked-team helper is bound to the attempt its goal names; any other
-    # goal leaves on a substring test (`team_observer`). Never raises.
-    observe_team_dispatch(kwargs)
     # The delegation graph's record of who started whom (`delegation_ledger`):
     # ids, turn and OMH's own route, never the goal. Never raises.
     observe_subagent_start(kwargs)
@@ -73,18 +69,13 @@ def subagent_start(**kwargs) -> None:
 
 
 def subagent_stop(**kwargs) -> None:
-    """Mark a checked-team helper as returned, so its part may be checked.
+    """Record a delegated child's return in the delegation ledger.
 
     The host's own end-of-child callback, fired once per child with the same
-    `child_session_id` `subagent_start` carried. It is the only return signal
-    `omh_team` accepts: the team reads neither a helper's summary nor its
-    status, and records nothing about the outcome beyond "it came back".
-    Never raises, never blocks.
-
-    The delegation ledger, for the delegation graph, keeps the child's own
-    status word and duration; it does not read the summary either.
+    `child_session_id` `subagent_start` carried. The ledger, for the
+    delegation graph, keeps the child's own status word and duration; it
+    does not read the summary. Never raises, never blocks.
     """
-    observe_team_return(kwargs)
     observe_subagent_stop(kwargs)
     return None
 

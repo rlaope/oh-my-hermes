@@ -35,10 +35,9 @@ report as skipped and the evidence check passes over.
 
 What a native write may not do is take over a plan only `omh_todo` can
 express. A plan awaiting acceptance is the plan-stage gate's own record, held
-while it is open. An accepted plan is the one `omh_team` binds its lanes to
-(``plan_stage=accepted`` and its ``check:`` items, `src/workflows/team.py`,
-which binds a finished plan too), held until it goes stale whether or not it
-is finished. A code-story template is a phase shape a native list cannot
+while it is open. An accepted plan (``plan_stage=accepted`` and its
+``check:`` items, which a checked team lane runs) is held until it goes
+stale whether or not it is finished. A code-story template is a phase shape a native list cannot
 hold, held while it is open. While any of them stands, the native write is
 left unprojected and the plan keeps its record; leaving one for unrelated
 work is `omh_todo action=clear`. A recorded ``deferred_reason`` does not
@@ -385,8 +384,8 @@ def _held_by_omh_todo(prior: dict[str, Any]) -> bool:
     """Whether the stored plan is one only `omh_todo` can express, and still holds.
 
     Fresh, always: a stale plan holds nothing. An accepted plan holds while it
-    is fresh, finished or not, because `omh_team` binds a finished accepted
-    plan as well. A plan awaiting acceptance or a template holds while it is
+    is fresh, finished or not, because a checked team lane still reads a
+    finished accepted plan's `check:` items. A plan awaiting acceptance or a template holds while it is
     open too, the test the plan-stage gate itself applies (`established`).
     """
     stage = prior.get("plan_stage")

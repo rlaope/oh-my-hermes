@@ -18,7 +18,6 @@ from omh.plugin_bundle.omh.delegation_ledger import (  # noqa: E402
     LEDGER_CHILD_LIMIT,
     LEDGER_MAX_AGE_SECONDS,
     child_title,
-    ledger_key,
     ledger_path,
     note_posted,
     observe_delegate_call,
@@ -335,12 +334,6 @@ class RecordTests(unittest.TestCase):
             self.assertTrue(lock.exists(), "a lock file stays: a waiter may hold it")
             self.assertIsNotNone(read_ledger(home.omh, PARENT), "a record written today stays")
             self.assertEqual(prune_ledgers(home.omh), 0)
-
-    def test_the_file_key_is_the_team_records_key(self) -> None:
-        from omh.workflows.team import session_key
-
-        for session in (PARENT, "agent:main:discord:dm:123", "한글 세션", ""):
-            self.assertEqual(ledger_key(session), session_key(session))
 
 
 if __name__ == "__main__":

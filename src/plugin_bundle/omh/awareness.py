@@ -6709,7 +6709,7 @@ _PLAN_TODO_WORKFLOWS = frozenset(
 
 # ONE tool holds the steps, never both (`native_todo`). A planning run, an
 # accepted plan and a code-story template keep them in omh_todo because only
-# omh_todo carries the `plan_stage` the edit gate and `omh_team` read and the
+# omh_todo carries the `plan_stage` the edit gate and a checked team lane read and the
 # template's phases; a native write over one of them is held. Otherwise
 # Hermes' native todo_list holds them wherever it is present, and OMH mirrors
 # each write into the plan record this rule's checklist is.

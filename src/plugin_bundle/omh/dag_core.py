@@ -1,7 +1,6 @@
 """The one DAG core: dependency checks, layers, critical path and bottlenecks for every graph OMH keeps.
 
-An `omh_dag/v1` run (`dag_run.py`), an `omh_team/v1` team
-(`omh.workflows.team`), a `fanout_contract/v2` split and its per-unit check
+An `omh_dag/v1` run (`dag_run.py`), a `fanout_contract/v2` split and its per-unit check
 edges (`omh.coding.fanout`), a dag run in the delegation graph and the
 graph's drawing (`delegation_graph.py`, `delegation_view.py`) decide their
 topology here. Each caller keeps its own error type and wording. Two older

@@ -191,7 +191,7 @@ TOOL_FAMILIES = {
     "shell": frozenset({"terminal", "process", "execute_code"}),
     "file": frozenset({"read_file", "write_file", "patch", "search_files"}),
     "web": frozenset({"web_search", "web_extract"}),
-    "dag": frozenset({"delegate_task", "omh_dag", "omh_team"}),
+    "dag": frozenset({"delegate_task", "omh_dag"}),
 }
 
 

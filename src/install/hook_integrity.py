@@ -190,8 +190,7 @@ HOOK_REVIEWS: dict[str, dict[str, Any]] = {
             "skill_manage edit to an OMH-managed skill, the refusal of a "
             "write_file or patch into OMH's own evidence stores or outside a "
             "dag-ulw node's write scope, the OMH "
-            "repeat-call guard and its human-approval escalation, and the "
-            "human approval of an omh_team start's exact check commands, before "
+            "repeat-call guard and its human-approval escalation, before "
             "a Hermes tool call"
         ),
     },
@@ -270,8 +269,7 @@ HOOK_REVIEWS: dict[str, dict[str, Any]] = {
         "capability": (
             "recording the delegated child's session id in process memory so "
             "the engagement nudges can tell a subagent from the session that "
-            "spawned it, binding an omh_team helper whose goal carries a "
-            "reserved attempt key to that attempt in the team record, and "
+            "spawned it, and "
             "adding the child to the conversation's delegation ledger (ids, "
             "role, turn, time and the route OMH had recorded, and the dag run "
             "and node ids the last [dag:<run>/<node>] marker in its goal names; its "
@@ -284,8 +282,7 @@ HOOK_REVIEWS: dict[str, dict[str, Any]] = {
         "event_scope": ("subagent_stop",),
         "reviewed_timeout_ms": 2000,
         "capability": (
-            "marking an omh_team helper's attempt as returned in the team "
-            "record so its check may run, and keeping the child's status word "
+            "keeping the child's status word "
             "and duration in the delegation ledger; reads no child summary "
             "and never blocks"
         ),
