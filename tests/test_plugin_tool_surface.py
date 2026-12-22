@@ -40,8 +40,10 @@ class PluginToolSurfaceTests(unittest.TestCase):
 
     def test_learn_and_gather_family_names_optional_helper_without_retrieval_claim(self):
         family = next(row for row in capability_family_projection()["families"] if row["id"] == "learn_and_gather")
-        self.assertIn("omh_search", family["route_summary"])
-        self.assertIn("optional", family["route_summary"])
+        # F7 retired `omh_search` (b64620583): the summary names the steps in the research skills instead,
+        # and still makes no retrieval claim.
+        self.assertNotIn("omh_search", family["route_summary"])
+        self.assertIn("research skills", family["route_summary"])
         self.assertIn("not retrieval", family["route_summary"])
 
 

@@ -47,9 +47,7 @@ _ONE_WORD_NON_HANDOFFS = frozenset(
         ("iac-change", "references/iac-change-method.md", "plan"),
         ("long-document-reading", "SKILL.md", "context"),
         ("maestro", "references/executor-prompt-composition.md", "research"),
-        ("research", "references/evidence-records.md", "plan"),
         ("show-reel", "references/craft-audio.md", "plan"),
-        ("ultrawork", "references/team-lane.md", "context"),
         ("websearch-setup", "SKILL.md", "backend"),
         ("websearch-setup", "references/full-contract.md", "backend"),
     }
