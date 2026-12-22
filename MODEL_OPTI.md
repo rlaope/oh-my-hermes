@@ -1716,7 +1716,7 @@ effort, in both lanes, the shared final order included.
   `omh_delegate_route` pins `delegation.provider: google-ai-ultra` (or
   `gemini`). With both linked, the owner's rule (2026-12-10) is no
   hard-coded priority: `gemini_route` in providers.json (`omh model-chains
-  provider gemini-route plan|api-key`) picks the route; unset, the plan
+  provider gemini-route plan|api-key|antigravity-acp`) picks the route; unset, the plan
   serves and the route result and `omh model-chains show` carry
   `GEMINI_ROUTE_NOTICE`. Set and fallback share the rule, and a
   `model-providers.json` route for one model still wins; the coding lanes,

@@ -7,6 +7,21 @@ All notable changes will be documented here.
 - **Security reports have a private form.** `SECURITY.md` and the new issue page
   link GitHub's private vulnerability form, which is now on for this repository
   (#4046, asked by @Sefurio).
+- **Turned-off skills stay out of OMH's hints.** A skill you turn off in Hermes
+  (`skills.disabled`, or `skills.platform_disabled` for the current platform) is
+  no longer named by the route hint or the skill suggestions, which told the
+  model to load a skill Hermes then refused (#4076, #4080, by @Sefurio).
+- **Gemini work can go through the Antigravity ACP plugin.** OMH now
+  recognizes Hermes' `antigravity-acp-provider` plugin as a route to the Gemini
+  plan models. It stays opt-in when another Google route is linked:
+  `omh model-chains provider gemini-route antigravity-acp` chooses it, the plan
+  and API key defaults are unchanged, and `omh model-chains show` states the
+  account terms the plugin discloses (#4075, #4081, by @Sefurio).
+- **Profiles with their own OMH store stay separate.** Updating the primary
+  Hermes home no longer adds its skills beside a profile's own, repairs a
+  profile where both were registered, and `omh doctor` compares that profile
+  with its own store. Uninstalling the primary leaves the profile's own skills
+  registration and plugin in place (#4077, #4082, by @Sefurio).
 
 ## 6.0.1 - 2026-12-21
 

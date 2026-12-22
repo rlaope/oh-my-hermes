@@ -4447,8 +4447,10 @@ hold the old path while doctor reports healthy. The TUI launch card is what
 says so: when a profile that registers OMH's skills sees fewer than half of
 them, the card names both counts and suggests a gateway restart, or `/new`
 for an older session. The per-turn skill suggestion and route hint name only
-skills that Hermes, from the directories it cached, resolves to one copy, so
-neither tells the model to load a skill that would come back "not found".
+skills that Hermes, from the directories it cached, resolves to one copy and
+that are not turned off in Hermes (`skills.disabled`, `skills.platform_disabled`),
+so neither tells the model to load a skill that would come back "not found" or
+refused.
 
 `omh uninstall` is symmetric with the sync. A full uninstall from the primary
 home (`omh uninstall`, `--all`, or `--purge`) clears its bot profiles'
@@ -4460,8 +4462,12 @@ prove it owns is kept and reported, never deleted blind. The skin file
 `display.skin` still names stays, after the release only a manifest record
 proves a skin file OMH's (as on update), and a widget or skin directory OMH
 must refuse, such as a symlinked one, is kept and named rather than ending
-the uninstall. `--registration-only`
-removes every OMH-managed entry from each profile — the same directories the
+the uninstall. A profile with an OMH store of its own is another install: only
+the primary's entries leave its config, its own registration, plugin and
+settings stay (`isolated_kept`), and
+`omh --omh-home <store> --hermes-home <profile> uninstall` removes those.
+`--registration-only`
+removes every OMH-managed entry from each other profile — the same directories the
 sync reads, so nothing is left behind for the next update to score as still
 registered — while keeping their plugin directories, which is exactly the
 deliberate opt-out state described below.

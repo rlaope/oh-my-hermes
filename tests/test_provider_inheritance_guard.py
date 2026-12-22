@@ -543,3 +543,85 @@ class GeminiRouteTieTests(unittest.TestCase):
         result = self._set(category="google-search")
         self.assertEqual(result["status"], "error", result)
         self.assertEqual(result["inherited_provider"], "solstice")
+
+    def _antigravity_acp_plugin(self) -> None:
+        plugin = self.home / "plugins" / "model-providers" / "antigravity-acp"
+        plugin.mkdir(parents=True, exist_ok=True)
+        (plugin / "plugin.yaml").write_text(
+            "name: antigravity-acp-provider\nkind: model-provider\nversion: 0.13.7\n",
+            encoding="utf-8",
+        )
+        (plugin / "__init__.py").write_text("", encoding="utf-8")
+
+    def test_antigravity_acp_plugin_pins_plan_models_and_respects_tie_breaks(self) -> None:
+        # Plugin alone beside an Anthropic session pins `antigravity-acp` for Gemini plan models.
+        self._home("anthropic", plan=False, key=False)
+        self._antigravity_acp_plugin()
+        result = self._set(model="gemini-4-neon")
+        self.assertEqual(result["status"], "routed", result)
+        self.assertEqual(result["provider_pinned"]["pinned_provider"], "antigravity-acp")
+        self.assertNotIn("gemini_route_notice", result)
+
+        # Beside a `google-ai-ultra` login (unrecorded), the existing login keeps the pin.
+        self._home("anthropic", plan=True, key=False)
+        self._antigravity_acp_plugin()
+        result = self._set(model="gemini-4-neon")
+        self.assertEqual(result["status"], "routed", result)
+        self.assertEqual(result["provider_pinned"]["pinned_provider"], "google-ai-ultra")
+
+        # Explicitly recording ONLY `antigravity-acp` selects the plugin over the login.
+        path = self.omh_home / "routing" / "providers.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps({
+                "schema_version": "provider_entitlements/v1",
+                "providers": {"antigravity-acp": "google-ai-ultra"},
+                "subscription_clis": [],
+            }),
+            encoding="utf-8",
+        )
+        result = self._set(model="gemini-4-neon")
+        self.assertEqual(result["status"], "routed", result)
+        self.assertEqual(result["provider_pinned"]["pinned_provider"], "antigravity-acp")
+
+        # A session already on `antigravity-acp` inherits without pinning for plan models,
+        # and refuses Argon when no Gemini API key is linked.
+        path.unlink()
+        self._home("antigravity-acp", plan=False, key=False, anthropic=False)
+        self._antigravity_acp_plugin()
+        result = self._set(model="gemini-4-neon")
+        self.assertEqual(result["status"], "routed", result)
+        self.assertNotIn("provider_pinned", result)
+        argon = self._set(category="google-search")
+        self.assertEqual(argon["status"], "error", argon)
+        self.assertEqual(argon["inherited_provider"], "antigravity-acp")
+
+    def test_antigravity_acp_serves_ahead_of_the_plan_and_the_key_only_when_chosen(self) -> None:
+        self._home("anthropic", plan=True, key=True, gemini_route="antigravity_acp")
+        missing = self._set(category="deep")
+        self.assertEqual(missing["applied"].get("provider"), "google-ai-ultra", missing)
+        self.assertIn("hermes plugins install antigravity-acp-provider", missing["gemini_route_notice"])
+
+        self._antigravity_acp_plugin()
+        chosen = self._set(category="deep")
+        self.assertEqual(chosen["applied"].get("provider"), "antigravity-acp", chosen)
+        self.assertNotIn("gemini_route_notice", chosen)
+
+        self._home("anthropic", plan=True, key=True, gemini_route="plan")
+        self._antigravity_acp_plugin()
+        self.assertEqual(self._set(category="deep")["applied"].get("provider"), "google-ai-ultra")
+
+    def test_antigravity_acp_beside_gemini_api_key_follows_gemini_route(self) -> None:
+        self._home("anthropic", plan=False, key=True)
+        self._antigravity_acp_plugin()
+        result = self._set(category="deep")
+        self.assertEqual(result["status"], "routed", result)
+        self.assertEqual(result["applied"].get("provider"), "antigravity-acp")
+        self.assertIn("Both Google routes are linked", result["gemini_route_notice"])
+
+        self._home("anthropic", plan=False, key=True, gemini_route="api_key")
+        self._antigravity_acp_plugin()
+        result = self._set(category="deep")
+        self.assertEqual(result["status"], "routed", result)
+        self.assertEqual(result["applied"].get("provider"), "gemini")
+        self.assertNotIn("gemini_route_notice", result)

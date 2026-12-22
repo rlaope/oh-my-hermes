@@ -50,6 +50,7 @@ SKILL_FILE = "SKILL.md"
 HERMES_SKILL_UTILS_MODULE = "agent.skill_utils"
 HERMES_SEARCH_ROOTS_READER = "get_skill_search_roots"
 HERMES_EXTERNAL_DIRS_READER = "get_external_skills_dirs"
+HERMES_DISABLED_SKILLS_READER = "get_disabled_skill_names"
 # Hermes' precedence tiers, lowest wins (`agent/skill_utils.py`).
 TIER_PROJECT, TIER_LOCAL, TIER_CREATE_DIR, TIER_EXTERNAL = range(4)
 
@@ -235,28 +236,76 @@ def _root_signature(tier: int, root: Path) -> tuple[object, ...]:
     return (tier, str(root), stat.st_ino, stat.st_mtime_ns)
 
 
-def hermes_loadable_skill_names(omh_home: str | Path) -> frozenset[str] | None:
+def hermes_disabled_skill_names(platform: str | None = None) -> frozenset[str]:
+    """Skill names turned off in Hermes (`skills.disabled` and `skills.platform_disabled`).
+
+    Read from Hermes' own loaded reader, the one `skill_view` refuses by, so
+    managed pins and the session's platform count here too. Empty outside
+    Hermes, on a Hermes without the reader, and when the reader raises: this
+    runs inside `pre_llm_call`, and the caller then names what it named before
+    this check existed.
+    """
+    reader = getattr(sys.modules.get(HERMES_SKILL_UTILS_MODULE), HERMES_DISABLED_SKILLS_READER, None)
+    if not callable(reader):
+        return frozenset()
+    try:
+        return frozenset(str(name) for name in reader(platform or None))
+    except Exception:  # noqa: BLE001 -- classified in tests/test_broad_exception_policy.py
+        return frozenset()
+
+
+def _without_disabled_catalog_names(base: frozenset[str], disabled: frozenset[str]) -> frozenset[str]:
+    if not disabled:
+        return base
+    off: set[str] = set(disabled)
+    for name in base:
+        label = catalog_skill_label(name)
+        if name in disabled or (label and label in disabled):
+            off.add(name)
+            if label:
+                off.add(label)
+    return frozenset(name for name in base if name not in off)
+
+
+def hermes_loadable_skill_names(
+    omh_home: str | Path, *, platform: str | None = None
+) -> frozenset[str] | None:
     """`installed_skill_names`, cut to the skills Hermes can load by name in this process.
 
     Whenever Hermes' resolution cannot be read (`hermes_skill_search_roots`
-    is `None`), this is the installed set unchanged, so outside Hermes and on
-    a healthy install the hint renders what it rendered before. A record
-    with no path cannot be checked and is kept.
+    is `None`), this is the installed set unchanged except for any skills
+    disabled in Hermes (`skills.disabled` / `skills.platform_disabled`), so
+    outside Hermes and on a healthy install without disabled skills the hint
+    renders what it rendered before. A record with no path cannot be checked
+    for root ambiguity and is kept unless disabled.
 
-    Cached per process on the manifest's key and each root's tier, path,
-    inode and mtime. Hermes' cached list changes only when `config.yaml`
-    does, and a generation that is collected or replaced changes its root's
-    stat, so a turn costs one `stat` per root. A skill removed from inside a
-    root that otherwise stays is the doctor's `route_hint_skills` finding.
+    Cached per process on the manifest's key, each root's tier, path, inode
+    and mtime, and the active disabled skill set. Hermes' cached list changes
+    only when `config.yaml` does, and a generation that is collected or
+    replaced changes its root's stat, so a turn costs one `stat` per root. A
+    skill removed from inside a root that otherwise stays is the doctor's
+    `route_hint_skills` finding.
     """
     global _loadable_cache
+    disabled = hermes_disabled_skill_names(platform)
     read = _manifest(omh_home)
     if read is None or read[1] is None:
-        return None
+        if not disabled:
+            return None
+        catalog = catalog_skill_names()
+        return None if catalog is None else _without_disabled_catalog_names(catalog, disabled)
     roots = hermes_skill_search_roots()
     if roots is None:
-        return read[1]
-    key = (read[0], tuple(_root_signature(tier, root) for tier, root in roots))
+        if not disabled:
+            return read[1]
+        return frozenset(
+            alias
+            for name, label in read[2]
+            if name not in disabled and label not in disabled
+            for alias in (name, label)
+            if alias
+        )
+    key = (read[0], tuple(_root_signature(tier, root) for tier, root in roots), disabled)
     cached = _loadable_cache
     if cached is not None and cached[0] == key:
         return cached[1]
@@ -265,7 +314,7 @@ def hermes_loadable_skill_names(omh_home: str | Path) -> frozenset[str] | None:
     loadable = frozenset(
         alias
         for name, label in records
-        if not label or len(copies[label]) == 1
+        if (not label or len(copies[label]) == 1) and name not in disabled and label not in disabled
         for alias in (name, label)
         if alias
     )
@@ -314,6 +363,7 @@ def reset_installed_skill_cache() -> None:
 
 
 __all__ = [
+    "HERMES_DISABLED_SKILLS_READER",
     "HERMES_EXTERNAL_DIRS_READER",
     "HERMES_SEARCH_ROOTS_READER",
     "HERMES_SKILL_UTILS_MODULE",
@@ -325,6 +375,7 @@ __all__ = [
     "TIER_EXTERNAL",
     "TIER_LOCAL",
     "TIER_PROJECT",
+    "hermes_disabled_skill_names",
     "hermes_loadable_skill_names",
     "hermes_session_tool_names",
     "hermes_skill_search_roots",
