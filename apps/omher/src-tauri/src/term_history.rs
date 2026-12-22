@@ -13,8 +13,9 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// When history was last turned off ([`clear`]), in milliseconds since the epoch; 0 when it was not since omher
-/// started. Writes and the clear take this lock, so a write the page sent before the person turned history off, but
-/// that arrives after the clear, is refused instead of making the file again.
+/// started. Writes and every removal take this lock: a write the page sent before the person turned history off, but
+/// that arrives after the clear, is refused instead of making the file again, and a closed terminal's removal waits for
+/// a write under way instead of being undone by it (the page asks for it only once the writes it sent are done).
 static CLEARED_AT: Mutex<f64> = Mutex::new(0.0);
 
 fn now_ms() -> f64 {
@@ -126,8 +127,13 @@ pub fn read(home: &Path, key: &str) -> Result<Option<(String, f64)>, String> {
     Ok(Some((tail(&text).to_string(), at)))
 }
 
-/// Remove terminal `key`'s file (it was closed).
+/// Remove terminal `key`'s file (it was closed), after a write under way.
 pub fn remove(home: &Path, key: &str) -> Result<(), String> {
+    let _writes = CLEARED_AT.lock().unwrap_or_else(|e| e.into_inner());
+    unlink(home, key)
+}
+
+fn unlink(home: &Path, key: &str) -> Result<(), String> {
     let file = file_of(home, key)?;
     match fs::remove_file(&file) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
@@ -138,6 +144,11 @@ pub fn remove(home: &Path, key: &str) -> Result<(), String> {
 /// Remove the files of every terminal not in `keep` (omher started; the others are gone). Only files named by a
 /// valid key are touched.
 pub fn prune(home: &Path, keep: &[String]) -> Result<(), String> {
+    let _writes = CLEARED_AT.lock().unwrap_or_else(|e| e.into_inner());
+    unlink_others(home, keep)
+}
+
+fn unlink_others(home: &Path, keep: &[String]) -> Result<(), String> {
     let root = root(home);
     if root.is_symlink() || !root.is_dir() {
         return Ok(());
@@ -146,7 +157,7 @@ pub fn prune(home: &Path, keep: &[String]) -> Result<(), String> {
         let name = e.file_name().to_string_lossy().into_owned();
         if let Some(key) = name.strip_suffix(".txt") {
             if valid_key(key) && !keep.iter().any(|k| k == key) {
-                remove(home, key)?;
+                unlink(home, key)?;
             }
         }
     }
@@ -157,7 +168,7 @@ pub fn prune(home: &Path, keep: &[String]) -> Result<(), String> {
 pub fn clear(home: &Path) -> Result<(), String> {
     let mut cleared = CLEARED_AT.lock().unwrap_or_else(|e| e.into_inner());
     *cleared = now_ms().max(*cleared);
-    prune(home, &[])
+    unlink_others(home, &[])
 }
 
 #[cfg(test)]
@@ -261,6 +272,30 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(5));
         save(&h, "s7", "again", now_ms()).unwrap();
         assert_eq!(read(&h, "s7").unwrap().unwrap().0, "again");
+        let _ = fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn closing_waits_for_a_write_under_way_and_the_same_key_saves_again() {
+        let h = home("close");
+        for k in ["panel-1", "panel-2"] {
+            save(&h, k, "kept", ON).unwrap();
+        }
+        // a write under way holds the lock until its file is in place
+        let writing = CLEARED_AT.lock().unwrap_or_else(|e| e.into_inner());
+        let (done, closed) = std::sync::mpsc::channel();
+        let dir = h.clone();
+        let close = std::thread::spawn(move || done.send(remove(&dir, "panel-1")).unwrap());
+        let early = closed.recv_timeout(std::time::Duration::from_millis(200));
+        drop(writing);
+        assert!(early.is_err(), "the pane's file was removed while a write could still put it back");
+        closed.recv_timeout(std::time::Duration::from_secs(5)).unwrap().unwrap();
+        close.join().unwrap();
+        assert!(read(&h, "panel-1").unwrap().is_none());
+        assert_eq!(read(&h, "panel-2").unwrap().unwrap().0, "kept");
+        // a pane opened again under the same key keeps its history from then on
+        save(&h, "panel-1", "again", ON).unwrap();
+        assert_eq!(read(&h, "panel-1").unwrap().unwrap().0, "again");
         let _ = fs::remove_dir_all(&h);
     }
 
