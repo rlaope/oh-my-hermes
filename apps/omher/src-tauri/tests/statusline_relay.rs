@@ -38,6 +38,6 @@ fn main_runs_the_relay_before_the_app_and_prints_the_person_s_line() {
     assert_eq!(run(&home, &["--statusline-relay", "../Bad"], input), (b"mine".to_vec(), 4));
     let mut names: Vec<String> = std::fs::read_dir(home.join(".omher/usage/claude")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     names.sort();
-    assert_eq!(names, ["default.json", "work.json"]);
+    assert_eq!(names, [".lock", "default.json", "work.json"]);
     let _ = std::fs::remove_dir_all(&home);
 }

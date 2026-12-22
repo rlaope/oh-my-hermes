@@ -2430,7 +2430,7 @@ impl ProcessTree {
             if job::SetInformationJobObject(h, job::EXTENDED_LIMIT_INFORMATION, &mut info as *mut _ as *mut _, size) == 0 {
                 return None;
             }
-            if job::AssignProcessToJobObject(h, child.as_raw_handle() as job::Handle) == 0 {
+            if job::AssignProcessToJobObject(h, AsRawHandle::as_raw_handle(child) as job::Handle) == 0 {
                 return None;
             }
             Some(tree)
