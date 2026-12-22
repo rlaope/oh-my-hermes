@@ -167,9 +167,51 @@ def shared_git_directive(
     }
 
 
-def _tokenize(command: str) -> list[str]:
+_WIN_DRIVE_BACKSLASH: Final = re.compile(r"[A-Za-z]:\\")
+_SHELL_ESCAPE_TARGETS: Final = frozenset({' ', '\t', '"', "'", ';', '&', '|', '<', '>', '(', ')', '\n', '\r'})
+
+
+def _preserve_windows_backslashes(command: str, *, force: bool = False) -> str:
+    """Double path backslashes before POSIX ``shlex`` so Windows paths (e.g. ``C:\\Users\\...``) survive intact."""
+    if not force and not _WIN_DRIVE_BACKSLASH.search(command):
+        return command
+    out: list[str] = []
+    in_single = False
+    in_double = False
+    i = 0
+    n = len(command)
+    while i < n:
+        ch = command[i]
+        if ch == "'" and not in_double:
+            in_single = not in_single
+            out.append(ch)
+            i += 1
+            continue
+        if ch == '"' and not in_single:
+            in_double = not in_double
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "\\" and not in_single:
+            if i + 1 < n and command[i + 1] in _SHELL_ESCAPE_TARGETS:
+                # Preserve real quote/operator escapes (`\"`, `\ `).
+                out.append(ch)
+                out.append(command[i + 1])
+                i += 2
+                continue
+            out.append("\\\\")
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _tokenize(command: str, *, windows_paths: bool | None = None) -> list[str]:
     joined = command.replace("\\\r\n", "").replace("\\\n", "")
-    lexer = shlex.shlex(joined, posix=True, punctuation_chars=";&|()\n<>")
+    use_win = (os.name == "nt") if windows_paths is None else windows_paths
+    prepared = _preserve_windows_backslashes(joined, force=use_win)
+    lexer = shlex.shlex(prepared, posix=True, punctuation_chars=";&|()\n<>")
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
     lexer.commenters = "#"

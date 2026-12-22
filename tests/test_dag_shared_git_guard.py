@@ -222,6 +222,26 @@ class SharedGitGuardTests(_SharedGitFixture):
         with mock.patch.dict(os.environ, {"TERMINAL_CWD": str(other)}):
             self.assertBlocked(self.run_terminal("child-api", f"git -C {self.repo} stash"), "api", "ui")
 
+    def test_windows_backslash_paths_survive_tokenization(self) -> None:
+        from omh.plugin_bundle.omh.dag_shared_git import _tokenize
+
+        self.assertEqual(
+            _tokenize(r"git -C C:\Users\RUNNER~1\AppData\Local\Temp\unrelated-repo stash", windows_paths=True),
+            ["git", "-C", r"C:\Users\RUNNER~1\AppData\Local\Temp\unrelated-repo", "stash"],
+        )
+        self.assertEqual(
+            _tokenize(r'git -C "C:\Users\foo bar\repo" stash', windows_paths=True),
+            ["git", "-C", r"C:\Users\foo bar\repo", "stash"],
+        )
+        self.assertEqual(
+            _tokenize(r"git add .\src\api.py && git commit -m 'api done'", windows_paths=True),
+            ["git", "add", r".\src\api.py", "&&", "git", "commit", "-m", "api done"],
+        )
+        self.assertEqual(
+            _tokenize(r'git commit -m "say \"hi\""', windows_paths=True),
+            ["git", "commit", "-m", 'say "hi"'],
+        )
+
     def test_no_other_writer_parent_and_unbound_sessions_are_unchanged(self) -> None:
         # Parent session is unchanged even while writing children are out.
         self.assertIsNone(self.run_terminal(PARENT, "git stash"))
