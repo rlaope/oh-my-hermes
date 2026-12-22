@@ -45,7 +45,7 @@ def _check(name: str, passed: bool, detail: str, remedy: str) -> dict[str, objec
 def check_executable_present(
     command: str,
     *,
-    which: Callable[[str], str | None] = shutil.which,
+    which: Callable[[str], str | None] | None = None,
 ) -> dict[str, object]:
     """Whether `command` resolves to a runnable file before it is ever spawned.
 
@@ -54,6 +54,7 @@ def check_executable_present(
     same way the eventual spawn would resolve it, so this reports the
     identical binary a spawn would use rather than a different PATH entry.
     """
+    which = shutil.which if which is None else which
     if not command:
         return _check(
             CHECK_EXECUTABLE_PRESENCE, False, "no executable was named", "name the executable to spawn"

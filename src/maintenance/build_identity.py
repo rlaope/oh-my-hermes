@@ -130,7 +130,7 @@ def probe_build_identity(
     package_root: str | Path | None = None,
     argv0: str | None = None,
     runner: Callable[..., Any] = _DEFAULT_GIT_RUNNER,
-    which: Callable[[str], str | None] = shutil.which,
+    which: Callable[[str], str | None] | None = None,
     distributions: Callable[[], Iterable[Any]] | None = None,
     frozen: bool | None = None,
     version: str | None = None,
@@ -145,6 +145,8 @@ def probe_build_identity(
     several ``omh`` commands on ``PATH`` -- are testable without those
     conditions existing on the machine running the tests.
     """
+    # Looked up per call: a default bound at import keeps whatever `shutil.which` was then.
+    which = shutil.which if which is None else which
     root = _resolved_package_root(package_root)
     package_version = str(version) if version is not None else __version__
     command_path, command_path_status = resolve_command_path(argv0, which=which)
@@ -226,7 +228,7 @@ def build_identity_summary(identity: dict[str, object]) -> str:
 def resolve_command_path(
     argv0: str | None = None,
     *,
-    which: Callable[[str], str | None] = shutil.which,
+    which: Callable[[str], str | None] | None = None,
 ) -> tuple[str | None, str]:
     """Resolve the command that actually ran, from its own ``argv[0]``.
 
@@ -237,6 +239,7 @@ def resolve_command_path(
     lookup, because the operator may have invoked a command that ``PATH`` would
     never have selected.
     """
+    which = shutil.which if which is None else which
     raw = sys.argv[0] if argv0 is None else argv0
     text = str(raw or "").strip()
     if not text:

@@ -20,6 +20,7 @@ from omh.workflows.decision_gate_receipts import answer_connector_decision_gate,
 from omh.wrapper_sessions import (  # noqa: E402
     create_or_resume_wrapper_session,
     open_wrapper_session_decision_gate,
+    record_plan_decision,
 )
 
 _OPENED = "2026-09-07T10:00:00Z"
@@ -195,6 +196,44 @@ class ConnectorDecisionGateTests(unittest.TestCase):
                 results = list(executor.map(answer, ("approve", "decline")))
 
             self.assertEqual(sorted(result["status"] for result in results), ["applied", "superseded"])
+
+    def test_given_a_decline_won_when_the_other_event_lands_then_it_is_superseded(self) -> None:
+        # The concurrent test above lets either choice win. When decline wins, the
+        # session is already cancelled by the time the losing approve reads it, and
+        # that loser must still be told the gate was answered (CI run 50863957490).
+        for winner, loser in (("decline", "approve"), ("approve", "decline"), ("defer", "decline")):
+            with self.subTest(winner=winner), TemporaryDirectory() as tmp:
+                paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+                session, gate = self._started_gate(paths, actor="actor-race")
+
+                def answer(choice: str) -> dict:
+                    return apply_connector_decision_answer(
+                        paths,
+                        **{**self._payload(session, gate, event_id=f"event-{choice}", actor="actor-race"), "choice": choice},
+                        trusted_now=_NOW,
+                    )
+
+                first = answer(winner)
+                second = answer(loser)
+                replay = answer(winner)
+
+                self.assertEqual((first["status"], second["status"]), ("applied", "superseded"))
+                self.assertEqual(replay["status"], "already_applied")
+                self.assertEqual(len(read_connector_decision_receipts(paths)), 1)
+
+    def test_given_a_cancelled_session_when_an_event_names_another_answered_gate_then_it_is_cancelled(self) -> None:
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            answered, other_gate = self._started_gate(paths, actor="actor-1")
+            apply_connector_decision_answer(paths, **self._payload(answered, other_gate), trusted_now=_NOW)
+            session = create_or_resume_wrapper_session(paths, "make a plan for the billing migration", source="discord")["session"]
+            record_plan_decision(paths, str(session["session_id"]), "cancel")
+
+            result = apply_connector_decision_answer(
+                paths, **self._payload(session, other_gate, event_id="event-2"), trusted_now=_NOW
+            )
+
+            self.assertEqual((result["status"], result["reason_code"]), ("cancelled", "cancelled"))
 
     def test_given_an_open_wrapper_gate_when_the_public_cli_answers_then_it_returns_a_receipt(self) -> None:
         with TemporaryDirectory() as tmp:

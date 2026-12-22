@@ -323,9 +323,10 @@ def render_plan(
     output_format: str = "png",
     layout_engine: str = "auto",
     environ: dict[str, str] | None = None,
-    which=shutil.which,
+    which=None,
 ) -> dict[str, Any]:
     """Report which local renderer would run and the exact command, without running it."""
+    which = shutil.which if which is None else which
     if output_format not in ("png", "svg"):
         raise ValueError(f"unknown output format: {output_format!r} (expected png or svg)")
     if layout_engine not in UML_LAYOUT_ENGINES:
