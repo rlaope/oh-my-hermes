@@ -1603,9 +1603,10 @@ print(json.dumps(observed, ensure_ascii=False))
             self.assertEqual(loop_route_hint["primary_workflow"], "ulw-loop")
             self.assertEqual(loop_route_hint["primary_next_action"], "reframe_north_star")
             self.assertNotEqual(loop_route_hint["primary_next_action"], "assess_loopability")
-            # No route text reaches the model for this message on F7 (issues.jsonl: the lexical candidate
-            # line finds no skill for it); the decision above is what the hook still makes.
+            # F7 injects no route block; the decided workflow is named first in the skill line instead.
             self.assertNotIn("[OMH Route Hint]", loop_route_context["context"])
+            self.assertIn('skill_view(name="ulw-loop")', loop_route_context["context"])
+            self.assertIn("Skills that may fit this request: ulw-loop (", loop_route_context["context"])
             self.assertNotIn("Make this a 100k-star OSS", loop_route_context["context"])
 
             mid_session_generic_context = ctx.hooks["pre_llm_call"](

@@ -175,7 +175,10 @@ ROLE_CONTEXT_CHAR_LIMIT = 2600
 # Re-derived from the producer.
 # 6001 -> 4087 (F7): the `[OMH Route Hint]` block and its `[OMH Search]` line are
 # no longer injected (the route is still computed). Re-derived from the producer.
-PRE_LLM_CALL_CONTEXT_CHAR_LIMIT = 4087
+# 4087 -> 4076 (F7 routing): the skill line now names the route's decided workflow
+# first, which on the all-surfaces scenario replaces a longer lexical candidate
+# (-11). Re-derived from the producer.
+PRE_LLM_CALL_CONTEXT_CHAR_LIMIT = 4076
 # The same scenario set on the fallback: a session the awareness section did
 # not render for (a restart resume, a legacy id-rotating compaction, a refused
 # section, an older host) still gets the primer in the fenced context, so its
@@ -223,7 +226,9 @@ PRE_LLM_CALL_CONTEXT_CHAR_LIMIT = 4087
 # 7637 -> 5707 (F7): the same route-hint removal, and the primer's tool line
 # names the omh-routing skill instead of five retired tools. Re-derived from
 # the producer.
-PRE_LLM_CALL_CONTEXT_FALLBACK_CHAR_LIMIT = 5707
+# 5707 -> 5696 (F7 routing): the same decided-workflow-first skill line (-11).
+# Re-derived from the producer.
+PRE_LLM_CALL_CONTEXT_FALLBACK_CHAR_LIMIT = 5696
 
 SLOT_LIMITS: dict[str, int] = {
     "primer": AWARENESS_PRIMER_CONTEXT_CHAR_LIMIT,

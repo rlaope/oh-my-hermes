@@ -1185,6 +1185,8 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
         candidates = skill_candidates_for_turn(
             request_message, route_hint_payload=route_hint_payload, installed=installed_skills,
             allow_session_followup=not is_first_turn,
+            # F7 injects no route block, so the line carries the route's decision, first.
+            decided_workflow=str(rendered_route_hint.get("primary_workflow") or ""),
         )
         if claim_candidate_line(session_id, candidates):
             context_parts.append(skill_candidate_line(candidates))

@@ -517,11 +517,20 @@ def skill_candidates_for_turn(
     route_hint_payload: dict[str, object] | None = None,
     installed: frozenset[str] | None = None,
     allow_session_followup: bool = False,
+    decided_workflow: str = "",
 ) -> tuple[tuple[str, str], ...]:
     """The candidates this turn's line names, or none.
 
-    None for a message that names its own workflow (the route hint's direct
-    invocation). The ASCII line stands down for small talk, a conversational
+    `decided_workflow` is the workflow the hook's route decided for this turn
+    (the rendered hint's `primary_workflow`). Since F7 no route block reaches
+    the model, so a decided workflow the catalog holds is always named first,
+    once, whatever the lexical ranking below finds; the person may have named
+    it themselves, written three words, or written in a script the ranking
+    does not read. Never-listed skills are named too when the route decided
+    them. The lexical candidates follow it.
+
+    No lexical candidates for a message that names its own workflow (the route
+    hint's direct invocation). The ASCII line stands down for small talk, a conversational
     request, or a direct factual question; a message it does not admit is
     then read for Korean (`hangul_skill_candidates`). The conversational
     check reads ASCII words only, so it does not filter Korean: everyday
@@ -532,13 +541,14 @@ def skill_candidates_for_turn(
     """
     if not message.strip():
         return ()
+    decided = _decided_candidate(decided_workflow, installed)
     hints = (route_hint_payload or {}).get("hints")
     if isinstance(hints, list) and any(
         isinstance(hint, dict) and hint.get("id") == _DIRECT_INVOCATION_HINT_ID for hint in hints
     ):
-        return ()
+        return decided
     if plain_question(message) or (allow_session_followup and session_followup_question(message)):
-        return ()
+        return decided
     text = executable_routing_text(message)
     candidates = () if _conversational(text) else skill_candidates(text, installed=installed)
     if not candidates:
@@ -547,7 +557,20 @@ def skill_candidates_for_turn(
         index = _index()
         loop_labels = {skill.label for skill in index.skills if skill.name == _GOAL_LOOP_SKILL} if index else set()
         candidates = tuple(candidate for candidate in candidates if candidate[0] not in loop_labels)
+    if decided:
+        candidates = decided + tuple(c for c in candidates if c[0] != decided[0][0])[: MAX_CANDIDATES - 1]
     return candidates
+
+
+def _decided_candidate(workflow: str, installed: frozenset[str] | None) -> tuple[tuple[str, str], ...]:
+    """The (label, situation) pair for the route's decided workflow, or none outside the catalog or install."""
+    index = _index()
+    if not workflow or index is None:
+        return ()
+    for skill in index.skills:
+        if workflow in (skill.name, skill.label) and _installed(skill, installed):
+            return ((skill.label, skill.situation),)
+    return ()
 
 
 # The last candidate set each session was shown, so a run of work turns that
