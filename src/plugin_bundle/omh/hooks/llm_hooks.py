@@ -23,6 +23,7 @@ from ..awareness import (
     route_hint_for_installed_skills,
     route_hint_without_disabled_skills,
     route_hint_without_engine_workflows,
+    search_helper_hint,
 )
 from ..console_choices import CONSOLE_CHOICES_LINE, console_choices_line
 from ..context_brief import build_context_brief
@@ -1176,6 +1177,12 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
         # F7: the route hint is still computed -- the dag-ulw define gate,
         # the repeat claim above, this brief and the candidate line read it --
         # but no longer injected; the skill index lists the router.
+        # Main's `[OMH Search]` line rides on a selected research route and carries behaviour (keep
+        # provenance and failures), so it is kept, on the same turns as main: live review-09 lost it.
+        if route_hint_context:
+            helper_hint = search_helper_hint(rendered_route_hint, request_message)
+            if helper_hint:
+                context_parts.append(helper_hint)
         brief = payload.get("omh_context_brief")
         if isinstance(brief, dict):
             for row in brief.get("degradation", {}).get("components", []):
