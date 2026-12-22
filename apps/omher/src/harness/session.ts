@@ -8,11 +8,13 @@ import { t } from "../i18n";
 export type SessionItem =
   | { type: "user"; text: string; ts?: number | null }
   | { type: "assistant"; text: string; ts?: number | null }
+  /** Collapsible thinking summary streamed from a CLI transcript (never Hermes state.db, BOUNDARY rule 98). */
+  | { type: "thinking"; text: string; ts?: number | null }
   | { type: "step"; tool: string; input: string; result: string; ok: boolean; ts?: number | null }
   /** What happened to the session, not anyone's words (bridge `_claude_items`): the person interrupted it, the
    *  harness compacted the conversation, an API call failed (its own short text, HTTP status and retry), or, last,
    *  the turn ended with `n` jobs it started still running in the background (`background`). */
-  | { type: "status"; code: string; text?: string; status?: number; retry?: number; retries?: number; n?: number; ts?: number | null }
+  | { type: "status"; code: string; text?: string; status?: number; retry?: number; retries?: number; n?: number; tag?: string; ts?: number | null }
   | {
       type: "child";
       ref: string;
@@ -259,8 +261,31 @@ export function resultText(result: string): string {
   return JSON.stringify(v, null, 2);
 }
 
+export const normText = (s: string) => s.replace(/\s+/g, " ").trim();
+
+/** Finds the latest user turn index/text and the latest assistant reply after it. */
+export function lastTurn<T>(
+  list: readonly T[],
+  read: (item: T) => { kind: string; text?: string },
+): { lastUserIdx: number; lastUserText: string; lastAssistantText: string } {
+  let lastUserIdx = -1;
+  let lastUserText = "";
+  let lastAssistantText = "";
+  for (let i = 0; i < list.length; i++) {
+    const { kind, text = "" } = read(list[i]!);
+    if (kind === "user") {
+      lastUserIdx = i;
+      lastUserText = text;
+      lastAssistantText = "";
+    } else if (kind === "assistant" && i > lastUserIdx) {
+      lastAssistantText = text;
+    }
+  }
+  return { lastUserIdx, lastUserText, lastAssistantText };
+}
+
 const oneLine = (s: string, n = 160) => {
-  const t = s.replace(/\s+/g, " ").trim();
+  const t = normText(s);
   return t.length <= n ? t : `${t.slice(0, n - 1)}…`;
 };
 
@@ -289,9 +314,10 @@ const TOOL_ALIAS: Record<string, string> = {
 export type ChatPiece =
   | { kind: "user"; key: string; text: string }
   | { kind: "assistant"; key: string; text: string; last: boolean }
+  | { kind: "thinking"; key: string; text: string }
   | { kind: "steps"; key: string; steps: (Step & { input: string; result: string })[] }
   | { kind: "child"; key: string; sub: SubagentRow; ref: string; childKind: string; provider?: string }
-  | { kind: "status"; key: string; code: string; text: string };
+  | { kind: "status"; key: string; code: string; text: string; body?: string };
 
 /** A status item as its one quiet line: "Interrupted", "Conversation compacted", "API error 529 · retry 3/10 ·
  *  Overloaded", "Turn ended · waiting on 2 background jobs", "2 background jobs had not reported when the session went
@@ -299,6 +325,7 @@ export type ChatPiece =
 export function statusLine(it: Extract<SessionItem, { type: "status" }>): string {
   if (it.code === "interrupted") return t("harness.status.interrupted");
   if (it.code === "compacted") return t("harness.status.compacted");
+  if (it.code === "injected") return t("harness.status.injected", { tag: it.tag ?? "" });
   if (it.code === "background") {
     const n = it.n ?? 0;
     return n > 1 ? t("harness.status.backgroundN", { n }) : n === 1 ? t("harness.status.background1") : "";
@@ -336,6 +363,7 @@ export function chatPieces(s: Pick<NodeSession, "items">): ChatPiece[] {
     const key = `${i}`;
     if (it.type === "user") out.push({ kind: "user", key, text: it.text });
     else if (it.type === "assistant") out.push({ kind: "assistant", key, text: it.text, last: i === lastAnswer });
+    else if (it.type === "thinking") out.push({ kind: "thinking", key, text: it.text });
     else if (it.type === "step") {
       const at = (it.ts ?? 0) * 1000;
       const next = items.slice(i + 1).find((x) => "ts" in x && x.ts);
@@ -362,7 +390,7 @@ export function chatPieces(s: Pick<NodeSession, "items">): ChatPiece[] {
       else out.push({ kind: "steps", key, steps: [step] });
     } else if (it.type === "status") {
       const text = statusLine(it);
-      if (text) out.push({ kind: "status", key, code: it.code, text });
+      if (text) out.push({ kind: "status", key, code: it.code, text, ...(it.code === "injected" && it.text ? { body: it.text } : {}) });
     } else if (it.type === "child") {
       const started = (it.started ?? 0) * 1000;
       const ended = it.ended ? it.ended * 1000 : undefined;
@@ -389,4 +417,85 @@ export function chatPieces(s: Pick<NodeSession, "items">): ChatPiece[] {
     }
   });
   return out;
+}
+
+/** Applies live incremental `runs.conversation_delta` operations onto an existing `NodeSession` without duplicating
+ *  items or losing prior turns (BOUNDARY rule 98). */
+export function applyConversationDelta(
+  prev: NodeSession | null,
+  delta: {
+    ref?: string;
+    ops: readonly import("../lib/protocol").ConversationDeltaOp[];
+    state?: string | null;
+    model?: string | null;
+  },
+): NodeSession {
+  const base: NodeSession = prev ?? {
+    kind: (delta.ref ?? "").split(":")[0] || "",
+    ref: delta.ref,
+    prompt: "",
+    steps: [],
+    answer: "",
+    children: [],
+    items: [],
+  };
+  let nextItems: SessionItem[] = base.items.map((it) => ({ ...it }));
+  for (const op of delta.ops) {
+    if (op.op === "replace") {
+      nextItems = (op.items as unknown as SessionItem[]).map((it) => ({ ...it }));
+      continue;
+    }
+    if (op.op === "append_text") {
+      const target = nextItems[op.index];
+      if (target && (target.type === "assistant" || target.type === "thinking")) {
+        nextItems[op.index] = {
+          ...target,
+          text: `${target.text}${op.chunk}`,
+          ...(op.ts !== undefined ? { ts: op.ts } : {}),
+        };
+      }
+      continue;
+    }
+    if (op.op === "update_step") {
+      const target = nextItems[op.index];
+      if (target && target.type === "step") {
+        nextItems[op.index] = { ...target, result: op.result, ok: op.ok };
+      }
+      continue;
+    }
+    if (op.op === "update_child") {
+      if (op.index >= 0 && op.index < nextItems.length) {
+        nextItems[op.index] = { ...(op.item as unknown as SessionItem) };
+      }
+      continue;
+    }
+    if (op.op === "append_item") {
+      const item = op.item as unknown as SessionItem;
+      if (op.index === nextItems.length) {
+        nextItems.push(item);
+      } else if (op.index >= 0 && op.index < nextItems.length) {
+        nextItems[op.index] = item;
+      } else {
+        nextItems.push(item);
+      }
+    }
+  }
+  const prompt = nextItems.find((i): i is Extract<SessionItem, { type: "user" }> => i.type === "user")?.text ?? base.prompt;
+  const answer =
+    [...nextItems].reverse().find((i): i is Extract<SessionItem, { type: "assistant" }> => i.type === "assistant")?.text ?? base.answer;
+  const steps = nextItems
+    .filter((i): i is Extract<SessionItem, { type: "step" }> => i.type === "step")
+    .map(({ tool, input, result, ok }) => ({ tool, input, result, ok }));
+  const children = nextItems.filter((i): i is Extract<SessionItem, { type: "child" }> => i.type === "child");
+  return {
+    ...base,
+    ref: delta.ref || base.ref,
+    ...(delta.model ? { model: delta.model } : {}),
+    ...(delta.state !== undefined ? { state: delta.state ?? undefined } : {}),
+    prompt,
+    answer,
+    steps,
+    children,
+    items: nextItems,
+  };
 }

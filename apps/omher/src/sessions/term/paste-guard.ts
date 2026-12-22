@@ -9,6 +9,7 @@
 // (engine-input.ts) calls `guardedPaste`.
 import type { Terminal } from "@xterm/xterm";
 import "./paste-guard.css";
+import { NARROW_QUERY } from "../../app/narrow";
 import { t } from "../../i18n";
 import { composing } from "../../lib/ime";
 import { readTermSettings } from "./settings";
@@ -62,6 +63,59 @@ interface Guard {
   open: { el: HTMLElement; close: () => void } | null;
 }
 const guards = new WeakMap<Terminal, Guard>();
+const targets = new WeakMap<HTMLElement, () => object | undefined>();
+
+/** A session may keep its xterm while replacing the program running in it. */
+export function setPasteTarget(host: HTMLElement, read: () => object | undefined): void {
+  targets.set(host, read);
+}
+
+function active(g: Guard): object | undefined {
+  if (document.hidden || !g.host.isConnected || !g.host.getClientRects().length) return;
+  const read = targets.get(g.host);
+  return read ? read() : g.host;
+}
+
+export function dismissPaste(term: Terminal): void {
+  guards.get(term)?.open?.close();
+}
+
+function untilLeave(close: () => void, inside?: HTMLElement): AbortController {
+  const events = new AbortController();
+  const options = { capture: true, signal: events.signal };
+  const outside = (e: Event) => {
+    if (!inside?.contains(e.target as Node)) close();
+  };
+  document.addEventListener("pointerdown", outside, options);
+  document.addEventListener("focusin", outside, options);
+  document.addEventListener("keydown", outside, options);
+  document.addEventListener("visibilitychange", close, options);
+  window.addEventListener("pagehide", close, options);
+  window.addEventListener("omher-relay-down", close, options);
+  return events;
+}
+
+/** A clipboard permission prompt can outlive the gesture that requested the paste. */
+export async function readPaste(send: (text: string) => void, denied?: () => void): Promise<void> {
+  const events = untilLeave(() => events.abort());
+  try {
+    const text = await navigator.clipboard.readText();
+    if (text && !events.signal.aborted) send(text);
+  } catch {
+    if (!events.signal.aborted) denied?.();
+  } finally {
+    events.abort();
+  }
+}
+
+export function pasteClipboard(term: Terminal): void {
+  const g = guards.get(term);
+  const target = g && active(g);
+  if (!g || !target) return;
+  void readPaste((text) => {
+    if (guards.get(term) === g && active(g) === target) guardedPaste(term, text);
+  });
+}
 
 /** Sent on a terminal's element (bubbling) when the person's own keys or paste reach its program: not the terminal's
  *  replies to a program's queries, which also leave through xterm's onData (sessions.ts `keyed`). */
@@ -89,7 +143,9 @@ function ask(term: Terminal, g: Guard, text: string): void {
   pre.tabIndex = 0;
   pre.setAttribute("role", "region");
   pre.setAttribute("aria-label", t("paste.preview"));
-  pre.textContent = lines.join("\n");
+  const full = typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(NARROW_QUERY).matches;
+  if (full) el.classList.add("tpaste-full");
+  pre.textContent = full ? text.replace(/\r\n?/g, "\n") : lines.join("\n");
   const row = document.createElement("div");
   row.className = "tpaste-r";
   const btn = (label: string, id: string, primary: boolean) => {

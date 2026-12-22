@@ -16,6 +16,7 @@ mod daemon;
 mod disk;
 mod dsh_chat;
 mod fg;
+mod file_download;
 mod file_links;
 mod term_media;
 mod folder_open;
@@ -33,11 +34,13 @@ mod peers;
 mod ports;
 mod power;
 mod preview;
+mod process_tree;
 mod program_resume;
 #[cfg(all(test, unix))]
 mod pty_bench;
 mod reading_positions;
 mod remote;
+mod remote_web;
 mod report;
 mod run_mark;
 mod rterm;
@@ -62,6 +65,7 @@ mod user_device;
 mod voice;
 mod web_preview;
 mod window_state;
+mod worktrees;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -219,6 +223,74 @@ fn refuse_local_hermes_in_remote(remote: &remote::Remote) -> Result<(), String> 
 /// The commands that resolve or run this computer's `hermes`, `omh` or Hermes' Python, each refused in remote-only mode
 /// by [`refuse_local_hermes_in_remote`] before anything else (`session_start` for an oh-my-hermes agent only).
 const LOCAL_HERMES_COMMANDS: [&str; 5] = ["install_engine", "open_hermes_auth", "open_hermes_sign_in", "open_hermes_gateway_setup", "session_start"];
+
+/// App commands a phone never runs on the server (remote web mode): every app command in `remote/phone-local.json`
+/// except `bridge_url` (which the web server itself calls as phone 0) and `plugin:*` commands (handled by plugins),
+/// plus `daemon_ensure` and `set_agent_cli_enabled`. Enforced in Rust on phone-originated webview calls
+/// (`remote_web::is_phone_webview`), independent of phone.js, relay.mjs, and host.js.
+const PHONE_REFUSED_COMMANDS: [&str; 41] = [
+    "open_external",
+    "window_close",
+    "window_prefs",
+    "asks_badge",
+    "power_busy",
+    "autostart_set",
+    "web_preview",
+    "session_close_all",
+    "chat_close_all",
+    "term_share_prune",
+    "term_history_prune",
+    "session_files_prune",
+    "update_mode",
+    "update_download",
+    "update_cancel",
+    "update_held",
+    "update_failed",
+    "session_end_saved",
+    "update_install",
+    "update_at_quit",
+    "open_media",
+    "term_path_open",
+    "session_reveal",
+    "session_open_terminal",
+    "open_hermes_auth",
+    "open_hermes_sign_in",
+    "open_hermes_gateway_setup",
+    "hermes_pool_add",
+    "hermes_pool_reset",
+    "hermes_pool_remove",
+    "forward_open",
+    "preview_proxy_start",
+    "preview_proxy_stop",
+    "user_device_set_mode",
+    "user_device_mint_grant",
+    "user_device_exec",
+    "user_device_cancel",
+    "user_device_release",
+    "user_device_revoke_all",
+    "daemon_ensure",
+    "set_agent_cli_enabled",
+];
+
+/// Whether command `cmd` is refused when invoked from a phone-originated webview.
+fn refused_from_phone(cmd: &str, phone_webview: bool) -> bool {
+    phone_webview && PHONE_REFUSED_COMMANDS.contains(&cmd)
+}
+
+/// The app's invoke handler behind the phone refusal gate: a refused command is rejected before reaching any handler.
+fn phone_gate<R: tauri::Runtime>(
+    handler: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        let phone = remote_web::is_phone_webview(invoke.message.webview_ref().label());
+        if refused_from_phone(invoke.message.command(), phone) {
+            let refusal = format!("{} is not available from a phone", invoke.message.command());
+            invoke.resolver.reject(refusal);
+            return true;
+        }
+        handler(invoke)
+    }
+}
 
 /// The line the first-run screen shows as what Install will run.
 #[tauri::command]
@@ -1242,9 +1314,10 @@ async fn session_shell_in_front(shell: State<'_, Shell>, id: u32) -> Result<Opti
 /// what a click would do (`open`, `folder`, `reveal`), or null (rule 60: only for the path the person hovers; only
 /// its metadata is read).
 #[tauri::command]
-async fn term_path_probe(shell: State<'_, Shell>, id: u32, path: String, cwd: Option<String>) -> Result<Option<file_links::Act>, String> {
+async fn term_path_probe(webview: tauri::Webview, shell: State<'_, Shell>, id: u32, path: String, cwd: Option<String>) -> Result<Option<file_links::Act>, String> {
     let sessions = shell.sessions.clone();
-    tauri::async_runtime::spawn_blocking(move || file_links::probe(&sessions, id, &path, cwd.as_deref())).await.map_err(|e| e.to_string())
+    let phone = remote_web::is_phone_webview(webview.label());
+    tauri::async_runtime::spawn_blocking(move || file_links::probe_for(&sessions, id, &path, cwd.as_deref(), phone)).await.map_err(|e| e.to_string())
 }
 
 /// The person's Cmd/Ctrl+click on a file link (rule 60): every check again, then a regular file opens with its default
@@ -1255,12 +1328,23 @@ async fn term_path_open(shell: State<'_, Shell>, id: u32, path: String, cwd: Opt
     tauri::async_runtime::spawn_blocking(move || file_links::open_link(&sessions, id, &path, cwd.as_deref())).await.map_err(|e| e.to_string())?
 }
 
+/// Remote web mode terminal file download: reads an allow-listed regular file printed in terminal session `id`,
+/// guarded by `remote_web::is_on()`, `file_links::resolve_openable`, `O_NOFOLLOW`, and a 25 MiB cap.
+#[tauri::command]
+async fn term_path_read(shell: State<'_, Shell>, id: u32, path: String, cwd: Option<String>) -> Result<file_download::DownloadedFile, String> {
+    let sessions = shell.sessions.clone();
+    tauri::async_runtime::spawn_blocking(move || file_download::read_link(&sessions, id, &path, cwd.as_deref()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Read an allow-listed local media file (image, animated GIF, or video) referenced in terminal session `id`, after
 /// repeating the local-only foreground and trusted-folder checks, bounded size cap, and magic-header verification.
 #[tauri::command]
-async fn term_media_read(shell: State<'_, Shell>, id: u32, path: String, cwd: Option<String>) -> Result<tauri::ipc::Response, String> {
+async fn term_media_read(webview: tauri::Webview, shell: State<'_, Shell>, id: u32, path: String, cwd: Option<String>) -> Result<tauri::ipc::Response, String> {
     let sessions = shell.sessions.clone();
-    let bytes = tauri::async_runtime::spawn_blocking(move || term_media::read_for_terminal(&sessions, id, &path, cwd.as_deref()))
+    let phone = remote_web::is_phone_webview(webview.label());
+    let bytes = tauri::async_runtime::spawn_blocking(move || term_media::read_for_terminal_mode(&sessions, id, &path, cwd.as_deref(), phone))
         .await
         .map_err(|e| e.to_string())??;
     Ok(tauri::ipc::Response::new(bytes))
@@ -1380,6 +1464,38 @@ async fn term_port_stop(shell: State<'_, Shell>, pty: u32, port: u16, name: Stri
     tauri::async_runtime::spawn_blocking(move || ports::stop(pty, port, &name, &|p| sessions.program_pid(p).map(fg::walked_tree)))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// Safely create a linked Git worktree for `repo_root` on a new `branch` inside sibling folder `folder_name`.
+#[tauri::command]
+async fn worktree_create(shell: State<'_, Shell>, repo_root: String, branch: String, folder_name: String) -> Result<worktrees::CreatedWorktree, String> {
+    if shell.remote.active() {
+        return Err("worktree is on another computer".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || worktrees::create(std::path::Path::new(&repo_root), &branch, &folder_name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Safely remove a linked Git worktree after confirmation, refusing dirty trees, the main repo root, symlinks,
+/// and any worktree actively occupied by a running session's root or live `/proc/<pid>/cwd`.
+#[tauri::command]
+async fn worktree_remove(shell: State<'_, Shell>, repo_root: String, worktree_path: String, confirm: bool, branch: String, head: String) -> Result<(), String> {
+    let sessions = shell.sessions.clone();
+    let remote = shell.remote.clone();
+    if remote.active() {
+        return Err("worktree is on another computer".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        worktrees::remove(std::path::Path::new(&repo_root), std::path::Path::new(&worktree_path), confirm, (&branch, &head), &|| {
+            if remote.active() {
+                return Err("worktree is on another computer".into());
+            }
+            sessions.active_roots_and_cwds()
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Whether the file of a TERMINALS Claude Code or Codex session's own conversation `id` exists, asked before the
@@ -1675,6 +1791,11 @@ pub fn claude_hook_relay(args: &[std::ffi::OsString]) -> Option<i32> {
 
 /// `omher ls | status | open <link> | --skill | help | --help` (cli.rs, rule 80): the read-only command line for
 /// agents and scripts. Any other first argument is None and the app starts as before. No app start-up happens.
+/// Cache `OMHER_REMOTE_RELAY` and `OMHER_REMOTE_COEXIST` before `main()` removes them from the process environment.
+pub fn cache_remote_web_mode() {
+    remote_web::cache();
+}
+
 pub fn cli_main(args: &[std::ffi::OsString]) -> Option<i32> {
     cli::cli_main(args)
 }
@@ -1724,7 +1845,7 @@ pub fn run() {
         })
         // Only the application's own webview can reach an application command. The guest
         // has no plugin capabilities either (capabilities/default.json is scoped by webview).
-        .invoke_handler(web_preview::main_only(tauri::generate_handler![
+        .invoke_handler(web_preview::main_only(phone_gate(tauri::generate_handler![
             web_preview::web_preview,
             bridge_url,
             bridge_status,
@@ -1803,6 +1924,8 @@ pub fn run() {
             set_agent_cli_enabled,
             term_ports,
             term_port_stop,
+            worktree_create,
+            worktree_remove,
             preview::preview_proxy_start,
             preview::preview_proxy_stop,
             codex_conversation,
@@ -1811,6 +1934,7 @@ pub fn run() {
             session_shell_in_front,
             term_path_probe,
             term_path_open,
+            term_path_read,
             term_media_read,
             host_name,
             asks_badge,
@@ -1865,7 +1989,7 @@ pub fn run() {
             user_device::user_device_cancel,
             user_device::user_device_release,
             user_device::user_device_revoke_all
-        ]))
+        ])))
         .on_page_load(|view, payload| {
             // A reload can discard the old document before its unmount handler has run.
             if view.label() == "main" && matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
@@ -2228,5 +2352,27 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         assert!(media_target(&served, known).is_err(), "gone since it was served");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn phone_refused_commands_cover_phone_local_json_and_gate_only_phone_webviews() {
+        let json_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../remote/phone-local.json");
+        let raw = std::fs::read_to_string(&json_path).expect("read remote/phone-local.json");
+        let list: Vec<String> = serde_json::from_str(&raw).expect("parse phone-local.json");
+        for cmd in &list {
+            if cmd == "bridge_url" || cmd.starts_with("plugin:") {
+                continue;
+            }
+            assert!(
+                super::PHONE_REFUSED_COMMANDS.contains(&cmd.as_str()),
+                "command {cmd} from remote/phone-local.json missing from PHONE_REFUSED_COMMANDS"
+            );
+            assert!(super::refused_from_phone(cmd, true), "phone webview must refuse {cmd}");
+            assert!(!super::refused_from_phone(cmd, false), "desktop webview must allow {cmd}");
+        }
+        assert!(super::refused_from_phone("daemon_ensure", true));
+        assert!(super::refused_from_phone("set_agent_cli_enabled", true));
+        assert!(!super::refused_from_phone("term_path_read", true));
+        assert!(!super::refused_from_phone("session_list", true));
     }
 }

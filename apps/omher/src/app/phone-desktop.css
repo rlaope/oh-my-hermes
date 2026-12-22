@@ -1,0 +1,135 @@
+/* Responsive phone tokens and layout tweaks for omher Remote Web Mode (DESIGN.md:
+   the desktop belongs to its own developer), while the phone follows the desktop as it ships today
+   (rlaope/oh-my-hermes, apps/omher at omher-v1.3.6). Each rule below is that release's own value for the element,
+   written under the phone so the desktop view does not move; the phone's sizes, floors and 44px rings stay its own.
+   Every look here is listed in theme/phoneLook.test.ts ALLOWED with the 1.3.6 rule it carries. */
+
+/* Titles and the wordmark in the display face 1.3.6 gives every colour set (theme/hermes.css there): Oswald for
+   Latin, the UI language's own fonts for Korean, Japanese and Chinese. The size stays the phone's step. */
+:root[data-narrow="true"] :is(.head-title, .gate-head, .be-name b, .pl-sheet h2, .au-d-top h2, .tk-dr-title) {
+  font-family: "Oswald", var(--font);
+  font-weight: 500;
+}
+/* the drawer's wordmark: 1.3.6's 18px display face, on the phone scale's next step up, in the set's gradient */
+.window.narrow .brand b {
+  font-family: "Oswald", var(--font);
+  font-size: var(--fs-xl);
+  font-weight: 500;
+  line-height: var(--lh-xl);
+}
+
+/* The message bar is 1.3.6's raised card: a 16px corner, the raised fill, a soft drop shadow with a lit top edge, and a
+   stronger rim while it has the focus or text. The phone keeps its one 46px row at rest. */
+.window.narrow .composer {
+  border-radius: 16px;
+  border-color: var(--line);
+  background: var(--raise);
+  box-shadow:
+    0 6px 24px rgba(0, 0, 0, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  transition:
+    border-color var(--dur-2) var(--ease-out),
+    box-shadow var(--dur-2) var(--ease-out);
+}
+.window.narrow .composer:is(:focus-within, .has) {
+  border-color: var(--line-strong);
+  box-shadow:
+    0 8px 28px rgba(0, 0, 0, 0.38),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+:root[data-theme="light"] .window.narrow .composer {
+  background: var(--bg);
+  box-shadow:
+    0 3px 14px rgba(17, 19, 24, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+:root[data-theme="light"] .window.narrow .composer:is(:focus-within, .has) {
+  box-shadow:
+    0 4px 18px rgba(17, 19, 24, 0.09),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+/* the send is 1.3.6's disc: quiet until there is something to send, then the accent with a soft glow of its own
+   colour (the Hermes set keeps its flat send, as 1.3.6 does) */
+.window.narrow .composer .send {
+  border-radius: var(--r-full);
+}
+.window.narrow .composer:not(.has) .send:not(.stop) {
+  background: var(--raise2);
+  color: var(--quiet);
+}
+:root:not([data-palette="hermes"]) .window.narrow .composer.has .send:not(.stop, :disabled) {
+  box-shadow: 0 0 14px -2px color-mix(in srgb, var(--a2) 55%, transparent);
+}
+
+/* your bubble carries 1.3.6's hairline rim, so it holds its edge on the charcoal page; drawn inside the bubble so the
+   thread keeps the phone's line budget (e2e/phone-density.spec.ts) */
+.window.narrow .msg.u .b {
+  max-width: min(96%, calc(84% + var(--vv-bottom, 0px)));
+  /* a link chip in your bubble reads in --body: --muted is 4.39 on --bub-me (links.css) */
+  --lk-ink: var(--body);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 65%, transparent);
+}
+[data-bubbles="solid"] .window.narrow .msg.u .b {
+  box-shadow: none;
+}
+.window.narrow .msg .md :is(h1, h2, h3, h4, h5, h6) {
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+/* The drawer: section captions at 1.3.6's weight (the tracking stays the caption token, 0 in Korean, Japanese and Chinese), round counts, and the foot parted by a soft line */
+.window.narrow .side-sh,
+.window.narrow .st-gh {
+  font-weight: 600;
+}
+/* Trim the space between session groups, not their header or row targets. */
+.window.narrow .ss-list .tg {
+  padding-bottom: 4px;
+  margin-bottom: 2px;
+}
+.window.narrow :is(.badge, .nav.nav-i .nav-count) {
+  border-radius: var(--r-full);
+}
+.window.narrow .side-foot {
+  box-shadow: inset 0 1px 0 var(--line-soft);
+}
+.window.narrow .nav.nav-i:not(.on, :active) {
+  opacity: 0.72;
+}
+
+/* Settings: 1.3.6's 12px group corner */
+.window.narrow .st-grp {
+  border-radius: 12px;
+}
+
+/* The plan graph in 1.3.6's colours: the status hues of the charcoal palette, cooler edges, and what waits on you in
+   the shared needs amber */
+.window.narrow .rn {
+  --rn-amber: var(--needs-text);
+  --rn-green: 94, 212, 155;
+  --rn-red: 242, 130, 134;
+  --rn-pink: 235, 123, 196;
+  --rn-violet: 190, 121, 208;
+  --rn-edge: #535964;
+  --rn-edge-back: #262930;
+  --rn-edge-lit: #9da4b0;
+  --ph-needs: var(--needs-text);
+}
+:root[data-theme="light"] .window.narrow .rn {
+  --rn-green: 22, 124, 75;
+  --rn-red: 196, 52, 59;
+  --rn-pink: 184, 45, 118;
+  --rn-violet: 141, 54, 174;
+  --rn-edge: #a0a6b0;
+  --rn-edge-back: #e2e5ea;
+  --rn-edge-lit: #525864;
+}
+
+/* Pages: the ask box is 1.3.6's raised card, and its suggestions are round chips */
+.window.narrow .pg-ask {
+  border-radius: 14px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+}
+.window.narrow .pg-sug button {
+  border-radius: var(--r-full);
+}

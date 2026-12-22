@@ -160,6 +160,36 @@ export function summarizeElement(pick: DesignPickPayload): string {
   return out;
 }
 
+/** What a preview iframe's Design Mode bridge said: it loaded (handing over the port Design Mode on/off goes
+ *  through), or the person picked an element. */
+export type DesignFrameMessage = { kind: "ready"; port: MessagePort | null } | { kind: "pick"; pick: DesignPickPayload };
+
+/** The origin a preview iframe's messages carry. A sandboxed frame (no `allow-same-origin`) has an opaque origin,
+ *  which `MessageEvent.origin` serializes as `"null"`. */
+export function previewFrameOrigin(proxyOrigin: string | null, sandboxed: boolean): string | null {
+  if (!proxyOrigin) return null;
+  return sandboxed ? "null" : proxyOrigin;
+}
+
+/** Read a `message` event as a Design Mode bridge message, or null for anything else: an event from any window but
+ *  the preview iframe's own, from any origin but `frameOrigin`, or with a malformed payload. */
+export function readDesignFrameMessage(
+  e: Pick<MessageEvent, "source" | "origin" | "data" | "ports">,
+  frame: Window | null | undefined,
+  frameOrigin: string | null,
+): DesignFrameMessage | null {
+  if (!frame || e.source !== frame) return null;
+  if (!frameOrigin || e.origin !== frameOrigin) return null;
+  const data = e.data as { type?: unknown; payload?: unknown } | null;
+  if (!data || typeof data !== "object") return null;
+  if (data.type === "omher-design-ready") return { kind: "ready", port: e.ports?.[0] ?? null };
+  if (data.type === "omher-design-pick") {
+    const pick = parseDesignPick(data.payload);
+    return pick ? { kind: "pick", pick } : null;
+  }
+  return null;
+}
+
 /** Format a picked DOM element as a compact, readable context block for the chat/agent composer. */
 export function formatDesignPickContext(pick: DesignPickPayload): string {
   const lines: string[] = ["[UI Element from Preview]"];

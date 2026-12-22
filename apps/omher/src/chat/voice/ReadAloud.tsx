@@ -5,11 +5,12 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Bot, VoiceInfo } from "../../lib/protocol";
 import { getStore } from "../../state/store";
 import { useServerMode } from "../../app/remote";
-import { t, type Key } from "../../i18n";
+import { lang, t, type Key } from "../../i18n";
 import { readAloud, useMicBusy, voiceInfoOnce, type SpeechState } from "./speech";
 import { openTtsStream } from "./pcmPlayer";
-import { allowVoice, TTS_WHERE, voiceAllowed, voiceFailure } from "./voice";
-import { VoiceNotice } from "./VoiceNotice";
+import { allowVoice, browserVoiceChoice, TTS_WHERE, voiceAllowed, voiceFailure } from "./voice";
+import { canBrowserSpeak, isVoiceFallbackCode, readAloudBrowser } from "./browserVoice";
+import { BrowserVoiceNotice, VoiceNotice } from "./VoiceNotice";
 import "./voice.css";
 
 const SpeakIcon = () => (
@@ -28,14 +29,19 @@ export const SquareIcon = () => (
 
 type Fail = { head: Key; said: string };
 
-/** The read-aloud control of one answer: its button (for inside the bubble, beside copy) and its line (under it). With
- *  no `bot` (a SESSIONS chat) there is neither. */
-export function useReadAloud(bot: Bot | undefined, text: string): { button: ReactNode; note: ReactNode } {
+/** The read-aloud control of one answer: its button (for inside the bubble, beside copy) and its line (under it).
+ *  Supports local Hermes server TTS and opt-in browser `speechSynthesis` fallback when `allowBrowserFallback` is set. */
+export function useReadAloud(
+  bot: Bot | undefined,
+  text: string,
+  opts?: { allowBrowserFallback?: boolean },
+): { button: ReactNode; note: ReactNode } {
   // the actions only, read on a press: a bubble does not subscribe to the store (it stays memoized while tokens stream)
   const s = getStore().actions;
   const remote = useServerMode().mode === "remote";
+  const allowBrowserFallback = Boolean(opts?.allowBrowserFallback);
   const [play, setPlay] = useState<SpeechState | null>(null);
-  const [ask, setAsk] = useState<VoiceInfo | null>(null);
+  const [ask, setAsk] = useState<VoiceInfo | "browser" | null>(null);
   const [fail, setFail] = useState<Fail | null>(null);
   const run = useRef<{ stop(): void } | null>(null);
   const btn = useRef<HTMLButtonElement>(null);
@@ -43,12 +49,39 @@ export function useReadAloud(bot: Bot | undefined, text: string): { button: Reac
   const recording = useMicBusy();
   // the bubble goes (a chat switch, the chat closing): what it plays stops with it
   useEffect(() => () => run.current?.stop(), []);
-  if (!bot) return { button: null, note: null };
-  const off: Key | null = bot.host ? "voice.offPeer" : remote ? "voice.offRemote" : recording ? "voice.offRecording" : null;
+  const browserOk = allowBrowserFallback && canBrowserSpeak();
+  if (!bot && !browserOk) return { button: null, note: null };
+  const botOff: Key | null = bot ? (bot.host ? "voice.offPeer" : remote ? "voice.offRemote" : null) : null;
+  const off: Key | null = recording ? "voice.offRecording" : browserOk ? null : botOff;
   /** The notice closed: the keyboard goes back to the button that opened it (Stop, after Continue). */
   const back = () => requestAnimationFrame(() => btn.current?.focus());
 
+  const startBrowser = (confirmed = false) => {
+    if (!confirmed && browserVoiceChoice("read") !== "allow") {
+      setPlay(null);
+      setAsk("browser");
+      return;
+    }
+    setFail(null);
+    setAsk(null);
+    const r = readAloudBrowser(text, { lang: lang(), onState: setPlay });
+    run.current = r;
+    r.done
+      .catch(() => {
+        if (run.current !== r) return;
+        setFail({ head: "voice.errPlayback", said: "" });
+      })
+      .finally(() => {
+        if (run.current === r) run.current = null;
+        setPlay(null);
+      });
+  };
+
   const start = () => {
+    if (!bot || botOff) {
+      if (browserOk) startBrowser();
+      return;
+    }
     setFail(null);
     setAsk(null);
     const r = readAloud(
@@ -64,12 +97,20 @@ export function useReadAloud(bot: Bot | undefined, text: string): { button: Reac
     r.done
       .catch((e: unknown) => {
         if (run.current !== r) return;
+        const code = typeof e === "object" && e !== null && "code" in e ? String((e as { code?: unknown }).code ?? "") : "";
+        if (browserOk && isVoiceFallbackCode(code)) {
+          run.current = null;
+          startBrowser();
+          return;
+        }
         const bridge = typeof e === "object" && e !== null && "code" in e;
         setFail(bridge ? voiceFailure(e) : { head: "voice.errPlayback", said: "" });
       })
       .finally(() => {
-        if (run.current === r) run.current = null;
-        setPlay(null);
+        if (run.current === r) {
+          run.current = null;
+          setPlay(null);
+        }
       });
   };
   const press = () => {
@@ -77,10 +118,19 @@ export function useReadAloud(bot: Bot | undefined, text: string): { button: Reac
     if (run.current) return run.current.stop();
     if (ask) return setAsk(null);
     setFail(null);
+    if (!bot || botOff) return startBrowser();
     if (voiceAllowed("read", bot.name)) return start();
     voiceInfoOnce(bot.name, s.voiceInfo).then(
-      (info) => (info.supported ? setAsk(info) : setFail({ head: "voice.errUnsupported", said: info.line })),
-      (e: unknown) => setFail(voiceFailure(e)),
+      (info) => {
+        if (info.supported) setAsk(info);
+        else if (browserOk) startBrowser();
+        else setFail({ head: "voice.errUnsupported", said: info.line });
+      },
+      (e: unknown) => {
+        const code = typeof e === "object" && e !== null && "code" in e ? String((e as { code?: unknown }).code ?? "") : "";
+        if (browserOk && isVoiceFallbackCode(code)) startBrowser();
+        else setFail(voiceFailure(e));
+      },
     );
   };
   const busy = !!play;
@@ -104,7 +154,19 @@ export function useReadAloud(bot: Bot | undefined, text: string): { button: Reac
       {busy ? <SquareIcon /> : <SpeakIcon />}
     </button>
   );
-  const note = ask ? (
+  const note = ask === "browser" ? (
+    <BrowserVoiceNotice
+      use="read"
+      onContinue={() => {
+        startBrowser(true);
+        back();
+      }}
+      onCancel={() => {
+        setAsk(null);
+        back();
+      }}
+    />
+  ) : ask && bot ? (
     <VoiceNotice
       testId="read-notice"
       title={t("voice.readTitle")}

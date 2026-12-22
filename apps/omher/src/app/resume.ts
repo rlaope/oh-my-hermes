@@ -4,7 +4,7 @@
 // folder, account, view, the agent's own conversation id, whether it was running, and the last messages of its
 // chat, which omher draws itself). These functions are pure; resumeBoot.ts reads, writes and applies them.
 import type { PanelTabId } from "../state/store";
-import { isRoomDraftKey } from "./drafts";
+import { draftText, isRoomDraftKey, validDraft, type SavedDraft } from "./drafts";
 import { continues, isAgentId, isShell, type AgentId } from "../sessions/agents";
 import { isLinkId } from "../sessions/termLink";
 import { cleanShellId } from "../sessions/term/settings";
@@ -15,7 +15,7 @@ import { parseMoved, type MovedConv } from "../sessions/convMove";
 export const RESUME_KEY = "omher.resume";
 export const RESUME_VERSION = 1;
 
-const PANEL_TABS: readonly PanelTabId[] = ["details", "terminal", "schedule", "worktrees", "diff", "runs", "needs", "her"];
+const PANEL_TABS: readonly PanelTabId[] = ["details", "terminal", "schedule", "worktrees", "diff", "pr", "files", "runs", "needs", "her"];
 /** Every session is kept, however many there are: a row left out of the snapshot would lose its history and
  *  files at the next boot. Only the newest this many keep their chat's last messages, which is what takes room. */
 const MAX_CHATS = 20;
@@ -39,6 +39,8 @@ export interface SavedSession {
   cwd: string;
   startedAt: number;
   view: "chat" | "terminal";
+  /** A TERMINALS row shown as the chat of its conversation (SessionRec `termChat`). */
+  termChat?: true;
   /** Opened as `terminal` (the agent's own terminal, no chat); none = as its agent opens. */
   open?: "chat" | "terminal";
   /** Its program ran (or was starting) when omher closed. */
@@ -101,7 +103,7 @@ export interface ResumeSnap {
   runsFull: boolean;
   runId: string | null;
   /** Unsent composer text by chat key (a bot's name, a session chat's `agent:<id>`, or a room's `room/<id>`). */
-  drafts: Record<string, string>;
+  drafts: Record<string, SavedDraft>;
   sessions: SavedSession[];
 }
 
@@ -132,6 +134,7 @@ function parseSession(v: unknown): SavedSession | null {
   };
   if (isLinkId(v.linkId)) out.linkId = v.linkId;
   if (v.open === "chat" || v.open === "terminal") out.open = v.open;
+  if (v.termChat === true) out.termChat = true;
   if (v.failed === true) out.failed = true;
   if (v.resumeFailed === true && v.running !== true) out.resumeFailed = true;
   if (v.used === true) out.used = true;
@@ -184,8 +187,12 @@ export function parseResume(raw: string | null | undefined): ResumeSnap | null {
   if (!Array.isArray(v.sessions) || !isObj(v.drafts)) return null;
   const sessions: SavedSession[] = [];
   for (const s of v.sessions.map(parseSession)) if (s && !sessions.some((x) => x.id === s.id)) sessions.push(s);
-  const drafts: Record<string, string> = {};
-  for (const [k, d] of Object.entries(v.drafts)) if (k && typeof d === "string" && d) drafts[k] = cut(d, MAX_DRAFT);
+  const drafts: Record<string, SavedDraft> = {};
+  for (const [k, d] of Object.entries(v.drafts)) {
+    if (!k) continue;
+    if (typeof d === "string" && d) drafts[k] = d.length > MAX_DRAFT ? d : cut(d, MAX_DRAFT);
+    else if (validDraft(d)) drafts[k] = d;
+  }
   const session = typeof v.session === "string" && sessions.some((s) => s.id === v.session) ? v.session : null;
   return {
     v: RESUME_VERSION,
@@ -203,8 +210,17 @@ export function parseResume(raw: string | null | undefined): ResumeSnap | null {
   };
 }
 
+// SSH attaches independently of the first local roster. Recognise possible
+// peer keys for retention only. Routing still requires the live bot and host.
+export function peerRecoveryBot(key: string): string | undefined {
+  const [peer, name, ...rest] = (key.startsWith("fold:") ? key.slice(5) : key).split(":");
+  if (key.startsWith("fold:") ? !rest.join(":") : rest.length) return;
+  if (peer === "agent" || peer === "fold" || !/^[a-z0-9][a-z0-9-]{0,31}$/.test(peer)) return;
+  if (name && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) return `${peer}:${name}`;
+}
+
 /** True when draft key `k` belongs to one of `bots` (main chat `<bot>` or thread chat `fold:<bot>:<thread>`). */
-function isBotDraftKey(k: string, bots: readonly string[]): boolean {
+export function isBotDraftKey(k: string, bots: readonly string[]): boolean {
   if (bots.includes(k)) return true;
   if (!k.startsWith("fold:")) return false;
   return bots.some((b) => k.startsWith(`fold:${b}:`) && k.length > b.length + 6);
@@ -225,7 +241,7 @@ export function forBots(snap: ResumeSnap, bots: readonly string[]): ResumeSnap {
 export interface ResumeInput {
   bot: string | null;
   bots: readonly string[];
-  view: "chat" | "settings" | "session" | "automations" | "plugins" | "apps" | "tasks" | "threads" | "rooms";
+  view: "home" | "chat" | "settings" | "session" | "automations" | "plugins" | "apps" | "tasks" | "threads" | "rooms";
   session: string | null;
   /** The thread open in the bot's chat (`ui.thread`). */
   thread?: string | null;
@@ -233,7 +249,7 @@ export interface ResumeInput {
   panelTab: PanelTabId;
   runsFull: boolean;
   runId: string | null;
-  drafts: Record<string, string>;
+  drafts: Record<string, SavedDraft>;
   sessions: Omit<SavedSession, "messages">[];
   /** A session chat's messages by session id. */
   messages: (id: string) => SavedMsg[] | undefined;
@@ -265,7 +281,11 @@ export function buildResume(i: ResumeInput, now: number): ResumeSnap {
     panelTab: i.panelTab,
     runsFull: i.runsFull,
     runId: i.runId,
-    drafts: Object.fromEntries(Object.entries(i.drafts).filter(([k, d]) => d && keep(k)).map(([k, d]) => [k, cut(d, MAX_DRAFT)])),
+    drafts: Object.fromEntries(
+      Object.entries(i.drafts)
+        .filter(([k, d]) => d && keep(k))
+        .map(([k, d]) => [k, typeof d === "string" ? cut(d, MAX_DRAFT) : draftText(d).length <= MAX_DRAFT ? cut(draftText(d), MAX_DRAFT) : d]),
+    ),
     sessions,
   };
 }

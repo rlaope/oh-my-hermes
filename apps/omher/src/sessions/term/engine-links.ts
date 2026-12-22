@@ -54,6 +54,53 @@ export function activateLink(event: MouseEvent, text: string, open: (url: string
   return true;
 }
 
+const LINK_WRAP_ROWS = 64;
+const rowText = (line: CellRow) => line.cols.map((c) => (c.length === 1 ? c : " ")).join("");
+
+/** The web address under the page point (x, y) of `term`, or null: one the program broke across a table cell's rows
+ *  first, then one in the line (its soft-wrapped rows joined). A finger has no Cmd or Ctrl to click it with, so a
+ *  press held on it offers it in the terminal's menu (TermMenu.tsx). */
+export function linkAt(term: Terminal, x: number, y: number): string | null {
+  const screen = term.element?.querySelector(".xterm-screen")?.getBoundingClientRect();
+  if (!screen || !(screen.width > 0) || !(screen.height > 0)) return null;
+  const col = Math.floor(((x - screen.left) / screen.width) * term.cols);
+  const row = term.buffer.active.viewportY + Math.floor(((y - screen.top) / screen.height) * term.rows);
+  if (col < 0 || col >= term.cols || row < 0) return null;
+  const rows = cellRows(term);
+  const piece = cellWrappedLinks(rows, row).find((l) => col >= l.start && col < l.end);
+  if (piece) return webLinkTarget(piece.url);
+  const here = rows(row);
+  if (!here) return null;
+  const text = rowText(here);
+  // Whitespace ends a URL. If the token still continues at the limit, never offer a partial target.
+  const parts = [text];
+  let at = col;
+  let left = text.slice(0, col);
+  let line = here;
+  for (let r = row; line.wrapped && !/\s/.test(left); r--) {
+    if (!r || row - r >= LINK_WRAP_ROWS) return null;
+    const previous = rows(r - 1);
+    if (!previous) return null;
+    line = previous;
+    left = rowText(line);
+    parts.push(left);
+    at += left.length;
+  }
+  parts.reverse();
+  let right = text.slice(col);
+  for (let r = row + 1; !/\s/.test(right); r++) {
+    const next = rows(r);
+    if (!next?.wrapped) break;
+    if (r - row > LINK_WRAP_ROWS) return null;
+    right = rowText(next);
+    parts.push(right);
+  }
+  for (const m of parts.join("").matchAll(new RegExp(URL_PATTERN.source, "g"))) {
+    if (at >= m.index && at < m.index + m[0].length) return webLinkTarget(m[0]);
+  }
+  return null;
+}
+
 /** Where the hover hint's top edge goes, in page pixels: the hint stands one line clear of the link's line, so
  *  the line right above the link stays readable (the hint covers the ones above that). A link on the first lines
  *  has no room above: the hint goes the same distance below it. */

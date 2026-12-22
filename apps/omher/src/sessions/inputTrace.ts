@@ -179,11 +179,25 @@ export function asPaste(fn: () => void): void {
 /** The person's own input from xterm's onData: a paste while `asPaste` runs, otherwise a key. */
 export const keyOrPaste = (): Writer => (pasting > 0 ? "paste" : "key");
 
+// xterm calls onData synchronously inside term.input. Only that write bypasses tracing and mock echo.
+const ordinaryWrite: [] = [];
+const guardedWrite: [true] = [true];
+let shielded = false;
+export function asSecretInput(send: () => void): void {
+  const previous = shielded;
+  shielded = true;
+  try {
+    send();
+  } finally {
+    shielded = previous;
+  }
+}
+
 /** The one way to write to a terminal's program: records the write (only while the trace is on: `meta` is called
- *  then and only then), then writes. */
-export function writePty<I>(io: { write(id: I, data: string): Promise<void> }, id: I, data: string, meta: () => TraceMeta): Promise<void> {
-  if (state.on) record(meta, data);
-  return io.write(id, data);
+ *  then and only then), then writes. A phone card claims the current output like a shielded key, but still records its kind. */
+export function writePty<I>(io: { write(id: I, data: string, shield?: boolean): Promise<void> }, id: I, data: string, meta: () => TraceMeta, claimOutput = false): Promise<void> {
+  if (state.on && !shielded) record(meta, data);
+  return io.write(id, data, ...(shielded || claimOutput ? guardedWrite : ordinaryWrite));
 }
 
 const two = (n: number) => String(n).padStart(2, "0");

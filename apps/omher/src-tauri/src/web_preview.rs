@@ -10,7 +10,11 @@ use tauri::{
 type Invoke = tauri::ipc::Invoke<tauri::Wry>;
 
 pub fn main_only(handler: impl Fn(Invoke) -> bool + Send + Sync + 'static) -> impl Fn(Invoke) -> bool + Send + Sync {
-    move |request| request.message.webview_ref().label() == "main" && handler(request)
+    move |request| {
+        let label = request.message.webview_ref().label();
+        let allowed = label == "main" || (crate::remote_web::is_coexist() && label == crate::remote_web::HOST_WINDOW_LABEL);
+        allowed && handler(request)
+    }
 }
 
 const PREFIX: &str = "site-preview-";

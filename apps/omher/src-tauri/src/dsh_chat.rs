@@ -216,6 +216,7 @@ struct Run {
 }
 
 struct Inner {
+    _folder_use: Option<Arc<crate::worktrees::FolderUse>>,
     cwd: PathBuf,
     patch: PathBuf,
     /// the harness CLI as `launch_for("dsh")` resolved it, and the child PATH
@@ -276,6 +277,7 @@ impl DshChat {
         }
         let (launch, path_env) = launch_for("dsh")?;
         let chat = DshChat(Arc::new(Inner {
+            _folder_use: Some(crate::worktrees::occupy(cwd)?),
             cwd: cwd.to_path_buf(),
             patch: dsh_patch_path(&home()?),
             launch,
@@ -543,6 +545,7 @@ mod tests {
         let out = Arc::new(Mutex::new(Vec::<Event>::new()));
         let o = out.clone();
         let chat = DshChat(Arc::new(Inner {
+            _folder_use: crate::worktrees::occupy(&dir).ok(),
             cwd: dir.clone(),
             patch: dsh_patch_path(&home().unwrap()),
             launch: wrapped,
@@ -721,6 +724,7 @@ mod tests {
         let tmp = std::env::temp_dir().canonicalize().unwrap();
         // a stand-in chat (no harness needed): the launch argv is never run by these inputs
         let chat = DshChat(Arc::new(Inner {
+            _folder_use: None,
             cwd: tmp.clone(),
             patch: tmp.join("p.yml"),
             launch: vec!["/nonexistent".into()],
@@ -766,6 +770,7 @@ mod tests {
         let out = Arc::new(Mutex::new(Vec::<Event>::new()));
         let o = out.clone();
         let chat = DshChat(Arc::new(Inner {
+            _folder_use: None,
             cwd: tmp.clone(),
             patch: tmp.join(".omher").join("dsh").join("headless.patch.yml"),
             launch: vec![script.clone().into()],
@@ -815,6 +820,7 @@ mod tests {
             for first in [true, false] {
                 let patch = root.join(format!("overlay-{closed}-{first}.yml"));
                 let chat = DshChat(Arc::new(Inner {
+                    _folder_use: None,
                     cwd: root.clone(),
                     patch: patch.clone(),
                     // beneath a file: never runs
@@ -843,6 +849,7 @@ mod tests {
         std::fs::create_dir_all(&tmp).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         let chat = DshChat(Arc::new(Inner {
+            _folder_use: None,
             cwd: tmp.clone(),
             patch: tmp.join("p.yml"),
             launch: vec!["/bin/sh".into(), "-c".into(), "cat >/dev/null; sleep 1".into()],
@@ -967,6 +974,7 @@ mod tests {
         let o = out.clone();
         let old = "session-0badbeef-0000-4000-8000-000000000003";
         let chat = DshChat(Arc::new(Inner {
+            _folder_use: None,
             cwd: tmp.clone(),
             patch: tmp.join(".omher").join("dsh").join("headless.patch.yml"),
             launch: vec![script.clone().into()],

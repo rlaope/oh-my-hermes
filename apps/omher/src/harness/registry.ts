@@ -92,6 +92,29 @@ export function harness(id: string | null | undefined): Harness {
   return BY_ID.get(id ?? "") ?? BY_ID.get("generic")!;
 }
 
+/** Display labels used on narrow phone screens (< 700px). */
+const PHONE_LABELS = new Map<string, string>([
+  ["claude", "Claude Code"],
+  ["codex", "Codex CLI"],
+  ["antigravity", "Antigravity CLI"],
+  ["opencode", "OpenCode"],
+  ["gemini", "Gemini CLI"],
+  ["qwen", "Qwen Code"],
+  ["grok", "Grok"],
+  ["kimi", "Kimi"],
+  ["copilot", "Copilot"],
+  ["cline", "Cline"],
+  ["omo", "OmO"],
+  ["omh", "Oh My Hermes"],
+  ["pi", "Pi"],
+  ["omp", "omp"],
+  ["hermes", "Hermes Agent"],
+]);
+
+export function phoneAgentLabel(id: string, fallback: string): string {
+  return PHONE_LABELS.get(id === "agy" ? "antigravity" : id) ?? fallback;
+}
+
 /** What a node, a subagent or a session row knows about who ran it. */
 export interface HarnessFacts {
   /** The agent CLI the work was handed to (a fanout unit's `owner`, a node's `executor`, a CLI run's agent). */

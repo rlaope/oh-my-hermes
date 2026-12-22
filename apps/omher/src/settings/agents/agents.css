@@ -180,3 +180,147 @@
     width: 100%;
   }
 }
+
+/* Vendor-verified agent catalog & read-only PATH/version health check */
+.agc-wrap {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.agc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.agc-summary {
+  font-size: var(--fs-xs, 12px);
+  color: var(--body);
+  font-weight: 500;
+}
+.agc-refresh {
+  min-height: 30px;
+}
+.agc-list {
+  display: flex;
+  flex-direction: column;
+}
+.agc-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+.agc-item:last-child {
+  border-bottom: 0;
+}
+.agc-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.agc-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  color: var(--ink);
+}
+.agc-prog {
+  font-family: var(--mono);
+  font-size: var(--fs-2xs, 11px);
+  color: var(--quiet);
+}
+.agc-badge {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: var(--fs-2xs, 11px);
+  white-space: nowrap;
+  color: var(--quiet);
+}
+.agc-badge.installed {
+  color: var(--ok, #16a34a);
+  border-color: color-mix(in srgb, var(--ok, #16a34a) 45%, var(--line));
+}
+.agc-badge.error {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+}
+.agc-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 11.5px;
+  color: var(--muted);
+  min-width: 0;
+}
+.agc-ver,
+.agc-path {
+  font-family: var(--mono);
+  font-size: var(--fs-2xs, 11px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.agc-err {
+  color: var(--danger);
+  font-size: 11.5px;
+}
+.agc-caps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.agc-cap {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: 10.5px;
+  color: var(--body);
+}
+.agc-install {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.agc-install-cmd {
+  flex: 1 1 180px;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  font-family: var(--mono);
+  font-size: var(--fs-2xs, 11px);
+  color: var(--ink);
+  word-break: break-all;
+  white-space: pre-wrap;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.agc-copy-error {
+  flex: 1 1 100%;
+  font-size: var(--fs-xs, 12px);
+  color: var(--danger-text, var(--danger));
+}
+.agc-copy {
+  flex: none;
+  min-height: 30px;
+}
+.agc-docs {
+  align-self: flex-start;
+  font-size: var(--fs-xs, 12px);
+  color: var(--accent);
+  text-decoration: none;
+}

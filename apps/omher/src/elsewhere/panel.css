@@ -683,3 +683,21 @@
 .sh-bad { background: color-mix(in srgb, var(--danger) 12%, var(--bg)); }
 .sh-url { display: block; margin-top: 4px; padding: 0; font-size: 11px; color: var(--link); background: none; border: 0; text-align: left; cursor: pointer; word-break: break-all; }
 .sh-url:focus-visible { outline: 1px solid var(--quiet); outline-offset: 1px; }
+
+/* Safe narrow worktree create/remove controls */
+.wt-new-btn { position: relative; font: inherit; text-transform: none; letter-spacing: 0; min-height: 22px; height: 22px; padding: 0 7px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--bg); color: var(--ink); font-size: var(--fs-2xs); cursor: pointer; }
+.wt-new-btn::before { content: ""; position: absolute; inset: -19px min(0px, calc((100% - 45px) / 2)) -6px; }
+.wt-msg { margin: 0 4px 8px; padding: 8px 10px; border-radius: var(--r-sm); font-size: var(--fs-sm); border: 1px solid var(--line); }
+.wt-msg.ok { color: var(--ok-text); border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
+.wt-msg.err { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); }
+.wt-form { display: flex; flex-direction: column; gap: 8px; margin: 0 4px 10px; padding: 10px; border: 1px solid var(--line); border-radius: var(--r); }
+.wt-field { min-height: 44px; font-size: var(--fs-sm); }
+.wt-form-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.wt-item { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line-soft); padding: 0; margin: 0; }
+.wt-item > .pn-row.link { flex: 1; min-width: 0; }
+.wt-actions { display: flex; align-items: center; gap: 4px; flex: none; padding: 0 2px 0 0; }
+.wt-tap { position: relative; font: inherit; min-width: 45px; min-height: 26px; height: 26px; padding: 0 8px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--bg); color: var(--ink); font-size: var(--fs-2xs); white-space: nowrap; cursor: pointer; transition: background 0.12s, border-color 0.12s, color 0.12s; }
+.wt-tap::before { content: ""; position: absolute; inset: -4px 0 -16px; }
+.wt-tap.on { background: color-mix(in srgb, var(--accent) 14%, var(--bg)); border-color: color-mix(in srgb, var(--accent) 48%, var(--line)); color: var(--ink); }
+.wt-tap.pn-btn-danger { border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); color: var(--danger); }
+.wt-tap:disabled { opacity: 0.5; cursor: default; }

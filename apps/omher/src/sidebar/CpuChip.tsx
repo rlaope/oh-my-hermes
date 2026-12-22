@@ -1,11 +1,13 @@
 // The sidebar footer's CPU chip: shown while another app keeps a CPU core busy (src/lib/cpu.ts), the hottest app and
 // its usage; a click opens Settings › General, where the warning is turned off. It starts the page's CPU watch.
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
+import { useNarrow } from "../app/narrow";
 import { showNote } from "../lib/notify";
 import { startCpuWatch, useCpuHogs, type CpuHog } from "../lib/cpu";
 import { notifyEnabled, useStore } from "../state/store";
 import { getHost } from "../sessions/host";
+import { TelemetryPopover } from "./TelemetryPopover";
 
 /** The chip for hogs `hogs` (hottest first), or nothing while there is none. */
 export function CpuChipView({ hogs, onOpen }: { hogs: CpuHog[]; onOpen: () => void }) {
@@ -31,10 +33,19 @@ export function CpuChipView({ hogs, onOpen }: { hogs: CpuHog[]; onOpen: () => vo
 export function CpuChip() {
   const s = useStore();
   const hogs = useCpuHogs();
+  const narrow = useNarrow();
+  const [telOpen, setTelOpen] = useState(false);
+  const anchor = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     startCpuWatch(getHost(), (n) => {
       if (notifyEnabled()) void showNote(n, () => s.openSettings("general"), true);
     });
   }, []);
-  return <CpuChipView hogs={hogs} onOpen={() => s.openSettings("general")} />;
+  if (!narrow) return <CpuChipView hogs={hogs} onOpen={() => s.openSettings("general")} />;
+  return (
+    <span className="tel-wrap" ref={anchor}>
+      <CpuChipView hogs={hogs} onOpen={() => setTelOpen((v) => !v)} />
+      <TelemetryPopover anchor={anchor} open={telOpen} onClose={() => setTelOpen(false)} />
+    </span>
+  );
 }

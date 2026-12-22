@@ -58,6 +58,7 @@ export function NodeDrawer({
   text,
   nowS,
   onClose,
+  onRequest,
 }: {
   /** `criteria`: the run's goal criteria, for the line each status of a verify attempt's read belongs to. */
   run: Pick<AgentRun, "id" | "kind"> & { agent?: CliAgent; criteria?: RunCriterion[] };
@@ -70,6 +71,7 @@ export function NodeDrawer({
   text?: string;
   nowS: number;
   onClose: () => void;
+  onRequest?: (text: string) => boolean;
 }) {
   const runId = run.id;
   const [all, setAll] = useState(false);
@@ -93,9 +95,14 @@ export function NodeDrawer({
   // every link the handoff or summary names, once each, as chips above the text
   const links = useMemo(() => linksIn([text ?? "", node.summary ?? ""].join("\n")), [text, node.summary]);
   const ask = () => {
+    const prompt = tr("rn.retryMsg", { node: `\`${node.id}\``, run: `\`${runName(runId)}\`` });
+    if (onRequest) {
+      onRequest(prompt);
+      return;
+    }
     const s = getStore();
     if (s.getState().ui.panelMax) s.actions.setPanelMax(false);
-    s.actions.prefill(tr("rn.retryMsg", { node: `\`${node.id}\``, run: `\`${runName(runId)}\`` }));
+    s.actions.prefill(prompt);
   };
   return (
     <div className={`rn-drawer${bad ? " bad" : ""}`} data-testid="run-drawer" data-node={node.id}>
