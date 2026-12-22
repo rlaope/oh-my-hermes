@@ -485,9 +485,10 @@ def decide(home: str | Path, card_id: str, choice: str, *, deliver: str, schedul
             record["state"] = "stopped"
         _save(path, record)
     pending.unlink(missing_ok=True)
-    if not job_id:
-        return (f"Outcome {card_id} was not started: the scheduler did not accept its check, so nothing will run "
-                f"({_remove_schedule(_job_name(card_id))}). Send the goal again to try again.")
+    if not job_id:  # a create that raised may still have registered the job: remove it by name, and say so
+        return (f"Outcome {card_id} was not started: the scheduler did not accept its check, so nothing will run; "
+                f"{_remove_schedule(_job_name(card_id)).replace('schedule removed', 'any schedule removed')}. "
+                "Send the goal again to try again.")
     if record["state"] != "active" or _marker(path).exists():  # stopped while the job was registered: stop wins
         return f"Outcome {card_id} was stopped during approval; {_remove_schedule(job_id)}."
     return (f"Outcome {card_id} approved: its value is checked {schedule}, without a model. You get a message when "
@@ -807,7 +808,7 @@ def _start_attempt(path: str | Path, out: dict) -> dict:
         if record["budget_usd"] is not None:  # what the approval card promised: held while cost is unrecorded
             return _pause(path, record, "a money limit is set but Kanban records no cost, so no attempt starts",
                           "money_unrecorded", text=_paused_text(
-                              record, f"it has a ${record['budget_usd']:g} money limit, but the task board does not "
+                              record, f"it has a ${record['budget_usd']:.2f} money limit, but the task board does not "
                               "record what attempts cost, so the limit cannot be kept. Nothing was started.",
                               "send the goal again with an attempt or time limit instead (for example: at most 2 "
                               "attempts, 20 minutes)"))
