@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import subprocess
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -45,6 +47,13 @@ class SplitTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIsNone(split_modes(text))
 
+    def test_a_long_run_of_blanks_or_joins_costs_nothing(self) -> None:
+        for run in (" " * 5000, "\n" * 5000, " , ;" * 2000, " and" * 2000):
+            started = time.perf_counter()
+            split = split_modes(f"/dag Fix a{run}b /persistent start Fix c{run}d")
+            self.assertLess(time.perf_counter() - started, 2.0)
+            self.assertIsNotNone(split)
+
     def test_each_marker_has_its_own_mode_in_the_draft(self) -> None:
         aura = draft_aura(BOTH)
         self.assertEqual((aura.kind, aura.also.kind), ("dag", "persistent"))
@@ -63,9 +72,12 @@ class AskTests(unittest.TestCase):
         self.enterContext(patch("omh.tui.kanban_actions.shutil.which", return_value="/bin/hermes"))
         self.enterContext(patch("omh.tui.kanban_actions.subprocess.run", side_effect=self.create))
         self.code, self.goals = 0, []
+        self.answered = threading.Event()  # Hermes answers only when a test says so
+        self.addCleanup(self.answered.set)
 
     def create(self, argv, **kwargs):
         self.goals.append(kwargs["input"].rsplit("Objective:\n", 1)[1])
+        self.answered.wait(5)
         return subprocess.CompletedProcess(argv, self.code, CARD)
 
     def press(self, *keys: str) -> None:
@@ -76,6 +88,7 @@ class AskTests(unittest.TestCase):
         self.app._take_persistent_background()  # as the loop's next step does
 
     def receipt(self) -> None:
+        self.answered.set()
         self.app.persistent_background[2].exception(timeout=5)
         self.app._take_persistent_background()
         self.assertIsNone(self.app.persistent_background)
@@ -197,15 +210,49 @@ class AskTests(unittest.TestCase):
             _write_settings(self.home, persistent_mode="off")
             send(self.app, BOTH)
 
-        for ask, why in ((pasted, "Pasted text cannot"), (image, "cannot take an image"), (off, "Persistent is off")):
+        for ask, why in ((pasted, "has a paste chip"), (image, "cannot take an image"), (off, "Persistent is off")):
             with self.subTest(ask=ask.__name__):
                 self.setUp()
                 ask()
                 self.press(ESCAPE)
                 self.assertIn(why, self.screen)
                 self.assertNotIn("Start both", self.screen)
+                self.assertIn("Send as one message", self.screen)
+                self.assertEqual(bool(self.app.composer.pastes), ask is pasted, "a chip comes back as a chip")
                 self.assertTrue(self.app.composer.text.startswith("/dag Fix the login /persistent start"))
                 self.assertFalse(self.goals or self.dags())
+
+    def test_a_persistent_command_first_is_never_offered_a_choice_that_fails(self) -> None:
+        text = "/persistent start Get the tests green /dag Match [Image #1]"
+        picture = (Attachment("/x.png", "x.png", "", "[Image #1]"),)
+        self.app._submit(text, images=picture)
+        self.press(ESCAPE)
+        self.assertIn("Start both", self.screen)
+        self.assertNotIn("Send as one message", self.screen)
+        self.assertEqual((self.app.composer.expanded(), len(self.app.composer.images)), (text, 1))
+
+        self.setUp()
+        _write_settings(self.home, persistent_mode="off")
+        text = "/persistent start Get the tests green /dag Fix the login"
+        send(self.app, text)
+        self.assertIsNone(self.app.slot, "nothing is left to choose")
+        self.assertEqual(self.app.composer.text, text)
+        self.assertIn("Persistent is off", notices(self.app)[-1])
+
+    def test_a_refused_whole_message_comes_back(self) -> None:
+        text = "/persistent start Get the tests green /dag Fix the login"
+        send(self.app, text)
+        self.app.goal = object()
+        self.press(DOWN, ENTER)
+        self.assertEqual(self.app.composer.text, text)
+        self.assertFalse(sent(self.client) or self.goals)
+
+    def test_two_open_questions_both_come_back(self) -> None:
+        other = "/dag Fix the logout /persistent start Verify it"
+        self.app._submit(BOTH)
+        self.app._submit(other)
+        self.app._close_questions_unanswered()
+        self.assertEqual(self.app.composer.text, f"{BOTH}\n{other}")
 
     def test_a_relaunch_waits_for_the_receipt(self) -> None:
         self.assertIsNone(self.app._relaunch_hold())

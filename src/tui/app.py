@@ -8937,8 +8937,6 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                     if text == self.suggested_input or seen != text:
                         self.suggested_input = ""
                         self._persistent_notice("Type /persistent directly without a suggestion or paste chip.", NOTICE_WARN)
-                        if not split:  # it came through the split question, long after the composer let go of it
-                            self._give_back(text, images)
                         return
                 sent = parse_slash(text)
                 if sent is None or sent.name != invocation.name:

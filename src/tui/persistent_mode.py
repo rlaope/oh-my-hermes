@@ -5,7 +5,7 @@ a matching, admitted turn. Background work belongs to a separate, explicitly req
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 import json
 from typing import TYPE_CHECKING, Any
 
@@ -27,13 +27,15 @@ if TYPE_CHECKING:
 
 
 PERSISTENT_LABEL = "Persistent"
+PERSISTENT_IDLE_NOTICE = (
+    "Persistent mode needs an idle main session with no standing goal, draft, images or pending input.")
 # One message that names two modes (`mode_split`): the parts are shown before either starts.
 SPLIT_BOTH, SPLIT_ONE, SPLIT_KEEP = "Start both", "Send as one message", "Keep draft"
 SPLIT_QUESTION = ("This message names two modes.\nDAG, here: {dag}\nPersistent, in the background: {goal}\n"
                   "{note}")
 SPLIT_FOLDER = "The background task works in its own temporary folder, not in this one. Give it full paths."
 SPLIT_OFF = "Persistent is off in this profile, so the two cannot start separately."
-SPLIT_PASTED = "Pasted text cannot start a background task. Type both parts to start them separately."
+SPLIT_PASTED = "This message has a paste chip, so the two cannot start separately from it."
 SPLIT_IMAGE = "A background task cannot take an image, so the two cannot start separately."
 SPLIT_PART_CELLS = 160  # of each part in that question
 SPLIT_UNCONFIRMED_NOTICE = "The DAG was not started. The message is back in the input."
@@ -43,6 +45,10 @@ SPLIT_LEFT_NOTICE = ("The background task is queued from the previous session. C
                      "Its command is back in the input.")
 # The state in a glyph as well as a word: a loop under way, one holding for its next round, one stopped.
 PERSISTENT_MARKS = {"active": "↻", "waiting": "↻", "armed": "○", "paused": "▪"}
+
+
+def _image_tokens(images: tuple) -> list[tuple[str, Any]]:
+    return [(image.label, image) for image in images]
 
 
 class PersistentMixin:
@@ -55,7 +61,7 @@ class PersistentMixin:
     persistent_background: tuple[str, str, Future[str]] | None = None
     # What the person chose to send, until its question has closed: with the split, or None to send it whole.
     split_ready: tuple[ModeSplit | None, str, str, tuple, tuple] | None = None
-    split_asked: tuple[str, tuple] | None = None  # the message whose question is open
+    split_asked: Sequence[tuple[str, str, tuple, tuple]] = ()  # the messages whose question is open or waits to open
     split_waits: tuple[str, str, tuple] | None = None  # a split message, its DAG command and images, until the receipt
 
     def _restore_persistent(self, *, requested: bool = False) -> None:
@@ -195,9 +201,7 @@ class PersistentMixin:
             if images or self._automatic_prompt_held():
                 if not text.startswith("/"):
                     self._give_back(text, images)
-                self._persistent_notice(
-                    "Persistent mode needs an idle main session with no standing goal, draft, images or pending input.",
-                    NOTICE_WARN)
+                self._persistent_notice(PERSISTENT_IDLE_NOTICE, NOTICE_WARN)
                 return
             self.auto_continues = 0
             self.suggestion = None
@@ -227,10 +231,19 @@ class PersistentMixin:
         elif any(image.label and image.label in split.goal for image in kept):
             blocked = SPLIT_IMAGE
 
+        asked = text, shown, chips, kept
+        # A Persistent start takes neither a chip nor an image, so with it in front the whole message cannot go either.
+        whole = shown.lstrip()[:4].casefold() == "/dag" or not (blocked or kept)
+        choices = (*(() if blocked else (SPLIT_BOTH,)), *((SPLIT_ONE,) if whole else ()), SPLIT_KEEP)
+        if choices == (SPLIT_KEEP,):
+            self._give_back_shown(*asked)
+            self._persistent_notice(blocked, NOTICE_WARN)
+            return True
+
         def decided(choice: str) -> None:
-            self.split_asked = None
+            self.split_asked.remove(asked)
             if choice not in (SPLIT_BOTH, SPLIT_ONE):
-                self._give_back(text, kept)
+                self._give_back_shown(*asked)
                 return
             # The question is still open here, and an open question holds a Persistent start.
             self.split_ready = split if choice == SPLIT_BOTH else None, text, shown, chips, kept
@@ -238,16 +251,35 @@ class PersistentMixin:
 
         dag, goal = (truncate(" ".join(clean_text(part).split()), SPLIT_PART_CELLS)
                      for part in (split.dag.split(maxsplit=1)[1], split.goal))
-        self.split_asked = text, kept
+        self.split_asked = [*self.split_asked, asked]
         self._ask_locally(SPLIT_QUESTION.format(dag=dag, goal=goal, note=blocked or SPLIT_FOLDER),
-                          (SPLIT_ONE, SPLIT_KEEP) if blocked else (SPLIT_BOTH, SPLIT_ONE, SPLIT_KEEP), decided)
+                          choices, decided)
         return True
 
     def _return_split(self) -> None:
         """The gateway went away with the question open, so nobody will answer it: the message comes back."""
-        asked, self.split_asked = self.split_asked, None
-        if asked is not None:
-            self._give_back(*asked)
+        asked, self.split_asked = self.split_asked, ()
+        for message in asked:
+            self._give_back_shown(*message)
+
+    def _give_back_shown(self, text: str, shown: str, chips: tuple, images: tuple) -> None:
+        """Back as it was typed: into an empty draft its paste chips are chips again, so they still count as pasted."""
+        draft = self._draft()
+        if chips and not draft.text:
+            draft.restore(shown, chips, _image_tokens(images))
+        else:
+            self._give_back(text, images)
+
+    def _send_whole(self, text: str, shown: str, chips: tuple, images: tuple) -> None:
+        """The message as it was typed. A refused Persistent command leaves only a notice, so check it here first."""
+        control = None if text.lstrip()[:4].casefold() == "/dag" else persistent_input.parse(text)
+        if control is not None and (self._automatic_prompt_held() or (control[0] == "background" and (
+                self.persistent_background is not None or (
+                    self.persistent is not None and self.persistent.state in ("active", "armed", "waiting"))))):
+            self._give_back_shown(text, shown, chips, images)
+            self._persistent_notice(PERSISTENT_IDLE_NOTICE, NOTICE_WARN)
+            return
+        self._submit(text, shown, chips, images, split=False)
 
     def _start_split(self, split: ModeSplit, text: str, images: tuple) -> None:
         """The background goal first: starting it needs the idle session that the DAG is about to take."""
@@ -307,7 +339,7 @@ class PersistentMixin:
         if self.split_ready is not None:
             (split, text, shown, chips, images), self.split_ready = self.split_ready, None
             if split is None:
-                self._submit(text, shown, chips, images, split=False)
+                self._send_whole(text, shown, chips, images)
             else:
                 self._start_split(split, text, images)
         pending = self.persistent_background

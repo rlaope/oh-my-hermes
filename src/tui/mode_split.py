@@ -17,8 +17,7 @@ from ..plugin_bundle.omh.name_report_cues import asks_after_the_name, reports_on
 from ..plugin_bundle.omh.workflow_commands import NON_WORK, declines_workflow, expand_workflow_command
 
 _MARKER = re.compile(r"(?<!\S)(?:/dag|/persistent[ \t]+(?:start|background))(?=[ \t]+\S)", re.I | re.ASCII)
-# What joins the two commands and belongs to neither task.
-_JOINED = re.compile(r"(?:[\s,;]+(?:and|then|also|그리고)(?![^\s,;])|[\s,;]+)+$", re.I)
+_JOINS = frozenset({"and", "then", "also", "그리고"})  # words between the two commands that belong to neither task
 
 
 class ModeSplit(NamedTuple):
@@ -36,6 +35,16 @@ def is_objective(task: str) -> bool:
                 and not asks_after_the_name(task, about_anything=True) and not reports_on_the_name(task))
 
 
+def _unjoined(part: str) -> str:
+    """`part` without the separators and joining words at its end. It runs on every edit, so each step only shortens."""
+    while True:
+        part = part.rstrip(" \t\r\n,;")
+        head, *word = part.rsplit(maxsplit=1)[:2] or [""]
+        if not word or word[0].casefold() not in _JOINS:
+            return part
+        part = head
+
+
 def split_modes(text: str) -> ModeSplit | None:
     """The two commands in `text`, or None unless it opens with one and holds exactly one of each, both with work."""
     marks = list(_MARKER.finditer(text))
@@ -48,7 +57,7 @@ def split_modes(text: str) -> ModeSplit | None:
         return None  # the second one sits inside a quotation or code
     dag = goal = None
     for mark, part in ((first, text[first.start():second.start()]), (second, text[second.start():])):
-        part = _JOINED.sub("", part.strip())
+        part = _unjoined(part)
         if mark[0].casefold() == "/dag":
             if expand_workflow_command(part) != part and is_objective(part[len(mark[0]):].strip()):
                 dag = part, mark.span()
