@@ -158,7 +158,7 @@ def transform_kanban_readback(
         return None
     try:
         parsed = json.loads(result)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         return None
     if not isinstance(parsed, dict):
         return None
@@ -322,7 +322,7 @@ def _latest_head_sha(latest: dict[str, Any], task: dict[str, Any] | None) -> str
     if isinstance(metadata, str) and metadata.strip():
         try:
             metadata = json.loads(metadata)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             metadata = None
     if isinstance(metadata, dict):
         for key in ("head_sha", "commit_sha"):
@@ -339,7 +339,7 @@ def _receipt_payload(event: dict[str, Any]) -> dict[str, Any] | None:
     if isinstance(raw, str) and raw.strip():
         try:
             decoded = json.loads(raw)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             return None
         return decoded if isinstance(decoded, dict) else None
     return None
@@ -365,7 +365,7 @@ def _expected_verified_run_id(
     if isinstance(meta, str) and meta.strip():
         try:
             meta = json.loads(meta)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             meta = None
     is_review_run = isinstance(meta, dict) and meta.get("source_status") == "review"
     if not is_review_run:
@@ -393,7 +393,7 @@ def _card_metadata(task: dict[str, Any] | None) -> dict[str, Any]:
     if isinstance(meta, str) and meta.strip():
         try:
             meta = json.loads(meta)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             meta = None
     return meta if isinstance(meta, dict) else {}
 

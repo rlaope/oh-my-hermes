@@ -82,7 +82,7 @@ def _read_json(path: str) -> dict[str, object]:
         value = json.loads(raw.decode("utf-8"), parse_constant=lambda token: (_ for _ in ()).throw(ValueError(token)))
     except BrowserTraceError:
         raise
-    except (OSError, UnicodeDecodeError, ValueError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, ValueError, json.JSONDecodeError, RecursionError) as exc:
         raise BrowserTraceError("JSON input could not be read") from exc
     if not isinstance(value, dict):
         raise BrowserTraceError("JSON input must be an object")

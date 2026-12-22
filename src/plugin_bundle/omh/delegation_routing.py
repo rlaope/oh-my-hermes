@@ -258,7 +258,7 @@ def decode_fallback_chain(text: str) -> list[dict[str, str]] | None:
     """The entries of a canonical chain text, or None for anything else."""
     try:
         raw = json.loads(text)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         return None
     if not isinstance(raw, list):
         return None

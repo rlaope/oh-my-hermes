@@ -508,7 +508,7 @@ def _result_verdict(kind: str, row: tuple[Any, Any, Any]) -> str:
         return EVIDENCE_UNRESOLVED
     try:
         result = json.loads(content) if isinstance(content, str) else None
-    except ValueError:
+    except (ValueError, RecursionError):
         result = None
     if not isinstance(result, dict):
         return EVIDENCE_UNRESOLVED

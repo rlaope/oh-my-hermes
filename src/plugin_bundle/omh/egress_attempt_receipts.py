@@ -320,7 +320,7 @@ class AttemptStore:
                     continue
                 try:
                     row = json.loads(str(serialized))
-                except ValueError as exc:
+                except (ValueError, RecursionError) as exc:
                     raise AttemptStoreError(f"egress attempt row is corrupt: {exc}") from exc
                 if not isinstance(row, dict):
                     raise AttemptStoreError("egress attempt row is corrupt")

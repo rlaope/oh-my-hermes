@@ -88,7 +88,7 @@ def _remote_result(completed, etag: str) -> RemoteProbeResult:
         return RemoteProbeResult(False, None, None, False, f"http {status}")
     try:
         data = json.loads(body)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         return RemoteProbeResult(False, None, None, False, str(exc))
     raw_sha = data.get("sha") if isinstance(data, dict) else None
     sha = normalize_git_sha(raw_sha)
@@ -136,7 +136,7 @@ def fetch_watched_branch_state(*, etag: str = "", timeout: float = UPDATE_CHECK_
     else:
         try:
             data = json.loads(body)
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
             data, suspect, head = None, True, RemoteProbeResult(False, None, None, False, str(exc))
         if not suspect:
             raw_sha = data.get("sha") if isinstance(data, dict) else None
@@ -152,7 +152,7 @@ def fetch_watched_branch_state(*, etag: str = "", timeout: float = UPDATE_CHECK_
         metadata_status, _, metadata_body = _parse_http_response(chunks[1])
         try:
             metadata = json.loads(metadata_body) if metadata_status == 200 else None
-        except ValueError:
+        except (ValueError, RecursionError):
             metadata = None
         if isinstance(metadata, dict) and metadata.get("default_branch"):
             default_branch, metadata_ok = str(metadata["default_branch"]), True
@@ -177,7 +177,7 @@ def fetch_cursor_ancestry(cursor: str, head: str, *, timeout: float = UPDATE_CHE
         return AncestryProbeResult("unknown", status, f"http {status}")
     try:
         compare_status = str(json.loads(body).get("status", ""))
-    except (ValueError, AttributeError) as exc:
+    except (ValueError, AttributeError, RecursionError) as exc:
         return AncestryProbeResult("unknown", status, str(exc))
     classifications = {"ahead": "fast_forward", "identical": "fast_forward", "behind": "rewound", "diverged": "rewritten"}
     classification = classifications.get(compare_status)
@@ -196,7 +196,7 @@ def fetch_recovery_tags(*, timeout: float = UPDATE_CHECK_NETWORK_TIMEOUT_SECONDS
         return TagsProbeResult(False, (), f"http {status}")
     try:
         data = json.loads(body)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         return TagsProbeResult(False, (), str(exc))
     if not isinstance(data, list):
         return TagsProbeResult(False, (), "malformed tags response")
@@ -215,7 +215,7 @@ def fetch_recovery_releases(*, timeout: float = UPDATE_CHECK_NETWORK_TIMEOUT_SEC
         return ReleasesProbeResult(False, (), f"http {status}")
     try:
         data = json.loads(body)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         return ReleasesProbeResult(False, (), str(exc))
     if not isinstance(data, list):
         return ReleasesProbeResult(False, (), "malformed releases response")

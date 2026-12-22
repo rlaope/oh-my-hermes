@@ -104,7 +104,7 @@
     "scripts/eleven.py": {
       "classification": "modified_derivative",
       "license": "MIT",
-      "local_sha256": "d0656a73adbba99629250191eff693f8dff026c6b4a786b5b40e7c1193f03835",
+      "local_sha256": "388722dad51a401f63837c0643c8401e478cfb45f0bd947611fa4a7ee1771357",
       "modification_notice": "Opt-in provider client run only by the user: key from ELEVENLABS_API_KEY only (no .env/home/config lookup), on curl stdin; no default voice or language; no preset sound prompts; curl -q and --form-string; English messages; tool paths overridable (default from PATH)",
       "upstream": [
         {
@@ -123,7 +123,7 @@
     "scripts/finish.py": {
       "classification": "modified_derivative",
       "license": "MIT",
-      "local_sha256": "0462acdb37eb348f69d520d6beab83eec7a781efa2574073d30cb98c3a550cd3",
+      "local_sha256": "d301abaa68185538c6b3ef917ca85de5e0bdb8cd6fde08f1e047ad27c205de3b",
       "modification_notice": "English messages and suffixes, tool paths overridable (default from PATH), outputs must be new, failing spec exits 1, 1080p share copy pinned to H.264 level 4.2",
       "upstream": [
         {
@@ -142,7 +142,7 @@
     "scripts/mix.py": {
       "classification": "modified_derivative",
       "license": "MIT",
-      "local_sha256": "5038366ec787d78e64b57999ce04f3befbb73a14e92f9ec1dcf1fa41ea68ca7e",
+      "local_sha256": "c4095c598acb7d5a3f6c9b41cac21a5ecb79a44aa768cb083288ff5736001804",
       "modification_notice": "Cue placement, speech ducking and gain automation adapted to stdlib PCM; WAV helpers taken over from the retired synth_music.py; sounds placed by measured onset, singly or from a sound_cues.py list; required tracks fail closed; constant-gain loudness master with a true-peak limiter; reports SFX buried under the bed",
       "upstream": [
         {

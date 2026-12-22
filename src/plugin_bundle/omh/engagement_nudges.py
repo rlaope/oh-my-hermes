@@ -261,7 +261,7 @@ def _result_object(result: object) -> dict:
     if isinstance(result, str):
         try:
             result = json.loads(result)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             return {}
     return result if isinstance(result, dict) else {}
 
@@ -484,7 +484,7 @@ def _carry(result: object, text: str) -> str | None:
         return None
     try:
         parsed: Any = json.loads(result)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         return f"{result}\n\n{text}"
     if not isinstance(parsed, dict):
         return None

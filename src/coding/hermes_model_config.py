@@ -729,7 +729,7 @@ def _strict_json_value(
     if result.returncode == 0:
         try:
             value = json.loads(result.stdout)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
             value = _UNREADABLE
         if value is None or isinstance(value, (str, list, dict)):
             return value
@@ -881,7 +881,7 @@ def _optional_json_value(
         return None
     try:
         value = json.loads(result.stdout)
-    except json.JSONDecodeError as exc:
+    except (ValueError, RecursionError) as exc:
         raise HermesCommandError(f"Hermes returned invalid JSON for {command[2]}") from exc
     if value is None or isinstance(value, (str, list, dict)):
         return value

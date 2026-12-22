@@ -716,7 +716,7 @@ def _recall(name: str, result: object) -> dict[str, Any] | None:
         return None
     try:
         found = json.loads(result) if isinstance(result, str) else result
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(found, dict):
         return None

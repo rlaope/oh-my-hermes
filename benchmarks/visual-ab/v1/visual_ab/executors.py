@@ -91,7 +91,7 @@ def refuse_codex_key() -> None:
     """Only a ChatGPT login with no key stored beside it uses the subscription. The key itself is never shown."""
     try:
         login = json.loads((Path.home() / ".codex/auth.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         login = None
     if not isinstance(login, dict) or login.get("auth_mode") != "chatgpt" or login.get("OPENAI_API_KEY"):
         raise BenchError("refusing to run: ~/.codex/auth.json is not a plain ChatGPT login (it is absent, unreadable, or holds an API key), "
@@ -264,7 +264,7 @@ class Stream:
     def feed(self, line: str) -> None:
         try:
             event = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             return
         if isinstance(event, dict):
             (self._codex if self.family == "codex" else self._claude)(event)
@@ -363,7 +363,7 @@ def codex_session(run: Path) -> tuple[dict[str, int] | None, list[str]]:
                 continue
             try:
                 payload = json.loads(line).get("payload") or {}
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue  # the line being written right now
             if isinstance(payload.get("model"), str):
                 models.add(payload["model"])

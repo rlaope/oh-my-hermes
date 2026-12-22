@@ -303,7 +303,7 @@ def _read_json_object_result(path: Path) -> tuple[dict[str, Any] | None, str]:
             payload = json.load(handle)
     except FileNotFoundError:
         return None, "absent"
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None, "unreadable"
     if not isinstance(payload, dict):
         return None, "unreadable"

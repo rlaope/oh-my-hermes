@@ -36,7 +36,7 @@ def _owns(marker: bytes, digest: str) -> bool:
     # Accept only the exact transition record and one of those two byte streams.
     try:
         record = json.loads(marker)
-    except ValueError:
+    except (ValueError, RecursionError):
         return False
     if not isinstance(record, dict):
         return False

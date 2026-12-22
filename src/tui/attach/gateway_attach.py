@@ -332,7 +332,7 @@ def _client_env(raw: str) -> dict[str, str] | None:
         return None
     try:
         value = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if isinstance(value, dict) and all(isinstance(item, str) for item in value.values()):
         return value
@@ -1928,7 +1928,7 @@ def _frames(text: str) -> Iterable[dict[str, Any] | str]:
             continue
         try:
             frame = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             yield line
             continue
         yield frame if isinstance(frame, dict) else line
@@ -2004,7 +2004,7 @@ async def relay(api: AttachApi, url: str, protocols: list[str], adapter: Adapter
             while (raw := await lines.get()) is not None:
                 try:
                     frame = json.loads(raw)
-                except ValueError:
+                except (ValueError, RecursionError):
                     continue
                 if isinstance(frame, dict):
                     await send(adapter.from_client(frame))

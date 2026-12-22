@@ -145,7 +145,8 @@ def mcp_host_config_entry_present(host: str, path: str | Path) -> bool:
             mcp_servers = data.get("mcpServers")
             server = mcp_servers.get("omh") if isinstance(mcp_servers, dict) else None
             return _json_server_present(server, command_as_list=False)
-    except (OSError, ValueError, json.JSONDecodeError, tomllib.TOMLDecodeError):
+    except (OSError, ValueError, RecursionError):
+        # ValueError covers JSONDecodeError, TOMLDecodeError and a 5000-digit number.
         return False
     return False
 

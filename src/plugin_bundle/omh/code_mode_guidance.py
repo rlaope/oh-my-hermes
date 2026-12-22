@@ -85,7 +85,7 @@ def annotate_execute_code_result(
         return None
     try:
         parsed = json.loads(result)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         return None
     if not isinstance(parsed, dict) or CODE_MODE_GUIDANCE_KEY in parsed:
         return None

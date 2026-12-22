@@ -74,10 +74,10 @@
       "classification": "original_omh",
       "copyright": "Copyright (c) 2026 oh-my-hermes contributors",
       "license": "MIT",
-      "local_sha256": "1ce77525f88c28191d9ae66c050e1b12d290d6838669d9c8d952a1c0bef863a7",
+      "local_sha256": "0c4ee6edbe31bf552d12f237a908172a143ba51e1d989f13971fc33b218e43e3",
       "modification_notice": "Original OMH helper, synthetic example or guidance; no upstream source copied.",
       "source_path": "src/skills/frontend_toolkit/scripts/page_check.py",
-      "source_sha256": "1ce77525f88c28191d9ae66c050e1b12d290d6838669d9c8d952a1c0bef863a7",
+      "source_sha256": "0c4ee6edbe31bf552d12f237a908172a143ba51e1d989f13971fc33b218e43e3",
       "upstream": []
     },
     "scripts/page_common.py": {

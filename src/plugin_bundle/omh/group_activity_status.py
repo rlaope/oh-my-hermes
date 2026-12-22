@@ -39,7 +39,7 @@ def read_group_activity_status(omh_home: Path, hermes_home: Path) -> Status:
         data = json.loads(raw)
     except FileNotFoundError:
         return group_activity_status()
-    except (OSError, ValueError, UnicodeError):
+    except (OSError, ValueError, RecursionError):
         return _unreadable()
     keys = {"schema", "readiness", "compatibility", "last_outcome", *COUNTERS}
     if (not isinstance(data, dict) or set(data) != keys

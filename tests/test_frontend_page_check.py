@@ -168,7 +168,7 @@ class OfflineTests(Fixture):
 
     def test_replay_files_are_checked_before_a_browser_starts(self):
         path = self.root / "map.json"
-        bad = ("[]", '{"schema": "x", "cases": {"a": []}}',
+        bad = ("[]", "[" * 200_000, "1" * 5_000, '{"schema": "x", "cases": {"a": []}}',
                *(json.dumps({"schema": check.REPLAY_SCHEMA, "cases": cases}) for cases in (
                    {}, {"A b": [{"url": "*", "abort": True}]}, {"a": []}, {"a": [{"url": "*"}]},
                    {"a": [{"url": "*", "abort": False}]}, {"a": [{"url": "*", "json": 1, "abort": True}]},
@@ -176,7 +176,7 @@ class OfflineTests(Fixture):
                    {"a": [{"url": "*", "status": 99}]}, {"a": [{"url": "*", "delay": 1}]})))
         for text in bad:
             path.write_text(text)
-            with self.assertRaises(ValueError, msg=text):
+            with self.assertRaises(ValueError, msg=text[:80]):
                 check.load_replay(str(path))
         self.assertEqual(set(check.load_replay(str(TOOLKIT / "examples/replay-map.json"))),
                          {"long-names", "empty", "very-many", "server-error", "no-network"})

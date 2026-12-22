@@ -576,7 +576,7 @@ def tui_session_durable_id(hermes_home: str, transport_ref: str) -> str:
         if path.stat().st_size > _ACTIVE_SESSION_REGISTRY_MAX_BYTES:
             return ""
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return ""
     entries = payload.get("entries") if isinstance(payload, dict) else None
     # Newest first. Entries are appended as leases are claimed, and a transport

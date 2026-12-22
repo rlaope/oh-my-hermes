@@ -558,7 +558,7 @@ class CueTests(FilmCase):
     def test_a_receipt_that_cannot_be_used_stops_before_any_output(self):
         self.mix({"mode": "effects", "sfx": [{"file": "sfx/hit.wav", "at": 2}]})
         film = self.film()
-        for text in ("[]", "{", '{"mode": '):
+        for text in ("[]", "{", '{"mode": ', "[" * 200_000, "1" * 5_000):
             (self.root / "mix.receipt.json").write_text(text, encoding="utf-8")
             done = self.finish(film)
             self.assertNotEqual(done.returncode, 0)

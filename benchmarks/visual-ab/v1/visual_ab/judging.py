@@ -251,7 +251,7 @@ def _json_in(text: str) -> dict[str, Any]:
     match = re.search(r"\{.*\}", text, re.S)
     try:
         answer = json.loads(match[0]) if match else {}
-    except ValueError:
+    except (ValueError, RecursionError):
         answer = {}
     return answer if isinstance(answer, dict) else {}
 

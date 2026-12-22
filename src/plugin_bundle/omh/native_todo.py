@@ -375,7 +375,7 @@ def _result_todos(result: object) -> list[Any] | None:
     if isinstance(result, str):
         try:
             result = json.loads(result)
-        except ValueError:
+        except (ValueError, RecursionError):
             return None
     todos = result.get("todos") if isinstance(result, dict) else None
     return todos if isinstance(todos, list) else None

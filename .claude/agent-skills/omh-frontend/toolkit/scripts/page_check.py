@@ -594,7 +594,7 @@ def load_replay(value):
     path = phone.safe_path(value)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise ValueError(f"--replay could not be read as JSON: {exc}") from exc
     cases = data.get("cases") if isinstance(data, dict) and data.get("schema") == REPLAY_SCHEMA else None
     if not isinstance(cases, dict) or not cases:

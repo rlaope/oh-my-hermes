@@ -182,6 +182,22 @@ class ReleaseBodyBoundTests(unittest.TestCase):
             self.assertIn('_Bounded for publication:', body)
             self.assertEqual(changelog.read_text(encoding='utf-8'), original)
 
+    def test_verify_names_a_body_file_that_is_too_large(self):
+        from omh.maintenance.changelog import MAX_CHANGELOG_BYTES
+        from omh.maintenance.release_notes import verify_body
+
+        with TemporaryDirectory() as tmp:
+            notes, body = Path(tmp) / "notes.md", Path(tmp) / "body.json"
+            notes.write_bytes(b"One change.\n")
+            for raw, code in ((b" " * (MAX_CHANGELOG_BYTES + 1), "input_too_large"), (b"{", "invalid_body_json")):
+                with self.subTest(code=code):
+                    body.write_bytes(raw)
+                    with self.assertRaises(ValueError) as caught:
+                        verify_body(notes, body)
+                    self.assertEqual(getattr(caught.exception, "code", ""), code)
+            body.write_text('{"body": "One change.\\n"}', encoding="utf-8")
+            self.assertTrue(verify_body(notes, body))
+
     def test_evidence_accepts_the_bounded_body_the_notes_step_wrote(self):
         from omh.maintenance.changelog import ChangelogError
         from omh.maintenance.release import require_notes_from_source

@@ -113,7 +113,7 @@ def _read_json(path: Path, *, label: str, limit: int) -> Any:
     text = _read_text(path, label=label, limit=limit)
     try:
         return json.loads(text)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise LitQA2InputError(f"{label} is not JSON: {path}") from exc
 
 
@@ -138,7 +138,7 @@ def parse_rows(text: str) -> list[dict[str, Any]]:
             continue
         try:
             record = json.loads(line)
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
             raise LitQA2InputError(f"row {line_number}: not a JSON object") from exc
         if not isinstance(record, dict):
             raise LitQA2InputError(f"row {line_number}: not a JSON object")

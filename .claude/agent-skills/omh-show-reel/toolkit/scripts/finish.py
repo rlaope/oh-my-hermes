@@ -62,7 +62,7 @@ def effects_receipt(audio):
         return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except ValueError:
+    except (ValueError, RecursionError):
         data = None
     if not isinstance(data, dict):
         raise SystemExit(f"HOLD: {path} is not a mix.py receipt; remove it or run mix.py again")

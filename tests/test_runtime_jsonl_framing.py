@@ -53,6 +53,15 @@ class RuntimeJsonlFramingTests(unittest.TestCase):
                 self.assertEqual(reader(path), [json.loads(line)])
         self.assertEqual(probe_tool._latest_plugin_observation(self.home), json.loads(line))
 
+    def test_probe_skips_rows_json_refuses_beyond_syntax(self) -> None:
+        # A 5000-digit number raises a ValueError that is not a JSONDecodeError, and deep nesting raises
+        # RecursionError; either one is a bad row to skip, like `bad`, not the end of the probe.
+        path = self.home / "runtime" / "plugin_host_observations.jsonl"
+        path.parent.mkdir()
+        line = _line(schema_version="omh_plugin_host_observation/v1")
+        path.write_text("\n".join((line, "1" * 5000, "[" * 200_000 + "]" * 200_000, "")), encoding="utf-8")
+        self.assertEqual(probe_tool._latest_plugin_observation(self.home), json.loads(line))
+
     def test_memory_journal(self) -> None:
         path = self.home / "write_journal.jsonl"
         line = _line(schema_version="journal/v1")

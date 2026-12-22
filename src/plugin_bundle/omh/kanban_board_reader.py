@@ -354,7 +354,7 @@ def _event_payload(value: Any) -> dict[str, Any]:
         return {}
     try:
         parsed = json.loads(value)
-    except ValueError:
+    except (ValueError, RecursionError):
         return {}
     return parsed if isinstance(parsed, dict) else {}
 
@@ -649,7 +649,7 @@ def _worker_session_id(run_metadata: Any) -> str:
         return ""
     try:
         parsed = json.loads(run_metadata)
-    except ValueError:
+    except (ValueError, RecursionError):
         return ""
     return _text(parsed.get("worker_session_id"), limit=120) if isinstance(parsed, dict) else ""
 
@@ -836,7 +836,7 @@ def _first_skill(value: Any) -> str:
         return ""
     try:
         parsed = json.loads(value)
-    except ValueError:
+    except (ValueError, RecursionError):
         return ""
     if isinstance(parsed, list):
         for item in parsed:
@@ -906,7 +906,7 @@ def _run_metadata_dict(run_metadata: Any) -> dict[str, Any]:
     if isinstance(run_metadata, str) and run_metadata.strip():
         try:
             decoded = json.loads(run_metadata)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             return {}
         return decoded if isinstance(decoded, dict) else {}
     return {}

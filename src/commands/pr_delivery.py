@@ -171,7 +171,7 @@ def confirm_on_terminal(prompt: str) -> bool:
 def _previous(path: Path) -> dict | None:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, UnicodeDecodeError):
+    except (OSError, ValueError, UnicodeDecodeError, RecursionError):
         return None
     return raw if isinstance(raw, dict) else None
 

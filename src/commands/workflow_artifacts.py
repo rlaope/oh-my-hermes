@@ -24,6 +24,10 @@ def cmd_runtime_workflow_artifact(args: argparse.Namespace) -> int:
     """Run one closed, metadata-only workflow artifact operation."""
     try:
         payload = _input_object(args.input)
+    except (OSError, ValueError, RecursionError) as exc:
+        # ValueError covers JSONDecodeError, a 5000-digit number and WorkflowArtifactOperationError.
+        raise OmhError(str(exc)) from exc
+    try:
         result = run_workflow_artifact_operation(_paths(args), args.workflow, args.operation, payload)
     except (OSError, json.JSONDecodeError, WorkflowArtifactOperationError) as exc:
         raise OmhError(str(exc)) from exc
