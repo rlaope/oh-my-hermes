@@ -54,7 +54,7 @@ class DesignReferenceRegistryTests(unittest.TestCase):
             ("frontend", "references/reference-token-extraction.md"),
             ("frontend", "references/tui-craft.md"),
             ("frontend", "references/screenshot-loop.md"),
-            ("design-quality-gate", "references/design-critique-rubric.md"),
+            ("visual-qa", "references/design-critique-rubric.md"),
             ("visual-qa", "references/visual-verdict-contract.md"),
         }
         registered = {
@@ -421,7 +421,7 @@ class ReferenceTokenExtractionTests(unittest.TestCase):
 
 class DesignCritiqueRubricTests(unittest.TestCase):
     def test_rubric_axes_each_carry_a_fail_condition(self) -> None:
-        content = _reference("design-quality-gate", "references/design-critique-rubric.md")
+        content = _reference("visual-qa", "references/design-critique-rubric.md")
         for axis in (
             "Hierarchy",
             "Type discipline",
@@ -440,9 +440,9 @@ class DesignCritiqueRubricTests(unittest.TestCase):
     def test_verdicts_name_the_direction_vocabulary_and_its_source(self) -> None:
         # The rubric judges inside the claimed direction, so it must carry
         # the four direction names AND the skill-rooted path to their
-        # definitions — design-quality-gate covers deck/PDF/poster surfaces
+        # definitions — visual-qa covers deck/PDF/poster surfaces
         # where the frontend skill would never be consulted first.
-        content = _reference("design-quality-gate", "references/design-critique-rubric.md")
+        content = _reference("visual-qa", "references/design-critique-rubric.md")
         self.assertIn("omh-frontend/references/taste-foundations.md", content)
         for direction in ("operational", "minimalist/editorial", "premium/soft", "bold/expressive"):
             self.assertIn(direction, content, direction)
@@ -451,7 +451,7 @@ class DesignCritiqueRubricTests(unittest.TestCase):
         self.assertIn("never passes work", content)
 
     def test_the_rubric_question_is_the_named_bar(self) -> None:
-        content = _reference("design-quality-gate", "references/design-critique-rubric.md")
+        content = _reference("visual-qa", "references/design-critique-rubric.md")
         self.assertIn(DESIGN_NAMED_BAR, content)
         self.assertIn("deliberate flat", content)
         self.assertIn("applicable axis", content)
@@ -503,7 +503,7 @@ class VisualVerdictContractTests(unittest.TestCase):
         self.assertIn("prepared claim, not an observed one", content)
 
     def test_the_rubric_separates_evidence_from_preference_before_scoring(self) -> None:
-        content = _reference("design-quality-gate", "references/design-critique-rubric.md")
+        content = _reference("visual-qa", "references/design-critique-rubric.md")
         self.assertIn("omh-visual-qa/references/visual-verdict-contract.md", content)
         self.assertIn("90 is the pass line", content)
         self.assertIn("Fit to the brief", content)
@@ -543,23 +543,23 @@ class SkillBodyPointerTests(unittest.TestCase):
 
     def test_award_judging_keeps_the_sample_separate_from_the_criteria(self) -> None:
         refs = {t.relative_path: t.content for t in builtin_skill_reference_templates()
-                if t.skill_name == "award-bar-score"}
+                if t.skill_name == "visual-qa"}
         reference = _unwrapped(refs["references/award-judging-model.md"])
         self.assertIn("estimated axis change", reference)
         self.assertIn("ties and uncertainty", reference)
         self.assertIn("cannot establish that a tool caused a score", reference)
-        self.assertIn("applicable rules", _body("award-bar-score"))
+        self.assertIn("applicable rules", _body("visual-qa"))
 
     def test_quality_gate_body_points_at_the_rubric(self) -> None:
-        body = _body("design-quality-gate")
+        body = _body("visual-qa")
         self.assertIn("references/design-critique-rubric.md", body)
         self.assertIn(TASK_FIT, body)
 
-    def test_orchestration_body_uses_a_skill_rooted_reference_path(self) -> None:
-        # design-orchestration ships no references/ directory of its own, so
-        # a bare relative path would resolve to nothing from its skill root.
-        body = _body("design-orchestration")
-        self.assertIn("omh-frontend/references/taste-foundations.md", body)
+    def test_the_successor_of_design_orchestration_loads_its_own_taste_reference(self) -> None:
+        # `design-orchestration` borrowed this file by a skill-rooted path;
+        # the successor owns it, so the bare relative path resolves.
+        body = _body("frontend")
+        self.assertIn("`references/taste-foundations.md`", body)
         self.assertIn(TASK_FIT, body)
 
 

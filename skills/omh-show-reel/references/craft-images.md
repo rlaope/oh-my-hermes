@@ -22,14 +22,14 @@ Script paths on this page use `S=<skill_dir>/toolkit/scripts`, where `<skill_dir
 | Companies and products | Official logos and captured product screens. Never draw a look-alike of a UI that exists; an unbuilt UI is shown only with a visible concept label. Generated images only as background texture |
 | Events | Generated people as backs, silhouettes, crowds. For speakers, only text with their real name and affiliation |
 | Research and data | Diagrams drawn in code (canvas, SVG). Notice: "an illustration drawn for explanation" |
-| Pets and products | Attach a real photo as a reference and generate the same subject in a new scene (`codex_ref_image.sh`) |
+| Pets and products | Attach a real photo as a reference and generate the same subject in a new scene |
 | Without images | Build it from typography, shapes, particles, and data visualization only |
 
 Do not generate the faces of real people. It can lead to impersonation or misunderstanding. Even if the user says "make a portrait with realphoto (photoreal)", if the person is real, tell them that you will use real photos and use generation only for fictional people and views from behind.
 
 ## Generating with codex-image
 
-> OMH note: every codex image run, `codex_imagegen_batch.sh` and `codex_ref_image.sh` alike, draws on the user's own ChatGPT plan. Run it only after `omh-spend-gate`'s card, which names how many images and the plan they draw on, and the person's typed yes to that card.
+> OMH note: every codex image run through `codex_imagegen_batch.sh` draws on the user's own ChatGPT plan. Run it only after `omh-spend-gate`'s card, which names how many images and the plan they draw on, and the person's typed yes to that card.
 
 ```bash
 <codex-image skill>/scripts/codex_imagegen_batch.sh <project>/assets/gen \
@@ -80,18 +80,10 @@ python3 <photoreal skill>/scripts/build_prompt.py --subject "30대 한국인 엔
 
 ## Making it look like a real subject (reference images)
 
-> OMH note: every codex image run, `codex_imagegen_batch.sh` and `codex_ref_image.sh` alike, draws on the user's own ChatGPT plan. Run it only after `omh-spend-gate`'s card, which names how many images and the plan they draw on, and the person's typed yes to that card.
-
-The codex-image batch script does not accept reference images. When putting a real subject such as a pet, a product, or a character into a new scene, use this script.
-
-```bash
-sips -Z 1024 photo.jpg --out <project>/assets/refs/ref1.jpg      # references at 1024px on the long side
-bash $S/codex_ref_image.sh <project>/assets/gen/g01.png \
-  "<identity features restated in words> + <scene> + 가로 16:9 구도, 글자·로고 없음" <project>/assets/refs/ref1.jpg
-```
+Use an image tool that accepts reference images. Restate the identity features in words.
 
 - Consistency held only when the identity features (coat pattern, eye color, collar, product color and shape) were restated in words.
-- Test one image first, then run the rest in the background, at most 5 at a time. Files already made are skipped.
+- Test one image first, then run the rest in the background, at most 5 at a time.
 
 ## Using real photos
 

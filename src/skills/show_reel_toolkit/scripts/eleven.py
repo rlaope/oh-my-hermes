@@ -4,7 +4,7 @@
 # key. The key comes from ELEVENLABS_API_KEY in the environment only (no .env, home or config
 # lookup) and reaches curl on stdin, never argv or logs. No default voice or language: the
 # caller names both. curl runs with -q (no ~/.curlrc) and --form-string for values. Messages in English;
-# optional --ffmpeg/--ffprobe (PATH names by default).
+# optional --ffmpeg/--ffprobe (PATH names by default). No preset sound prompts: describe the sound the event needs.
 # Full permission/warranty: ../LICENSE.upstream. OMH core never imports or runs this file.
 """ElevenLabs helper (TTS, STT, sound effects, music, voice lookup, key check). narrate.py imports it too.
 
@@ -22,7 +22,6 @@ Usage
                 [--stability .45] [--similarity .8] [--style .4] [--speed 1.0] [--seed N] [--timestamps]
   eleven.py stt audio.mp3 [--lang LANG] [--json out.json]          Scribe transcription
   eleven.py sfx "prompt" out.mp3 [--dur 2.0] [--influence 0.5] [--loop]
-  eleven.py sfx-kit <outdir> --names impact,whoosh,riser [--presets presets.json]   preset SFX in bulk (missing ones only)
   eleven.py music out.mp3 (--plan plan.json | --prompt "..." --length 60) [--model music_v1] [--seed N]
 
 Voice and language follow the brief's voice_policy and content locale; this tool never picks one.
@@ -41,7 +40,6 @@ from pathlib import Path
 API = "https://api.elevenlabs.io"
 DEFAULT_MODEL = "eleven_multilingual_v2"
 DEFAULT_SETTINGS = {"stability": 0.45, "similarity_boost": 0.8, "style": 0.4, "use_speaker_boost": True, "speed": 1.0}
-KIT = Path(__file__).resolve().parent.parent
 TOOLS = {"ffmpeg": "ffmpeg", "ffprobe": "ffprobe"}
 
 KEY_HELP = """This opt-in tool needs your own ElevenLabs API key in the environment:
@@ -298,48 +296,13 @@ def cmd_stt(a):
     return 0
 
 
-def load_presets(path=None):
-    p = Path(path) if path else KIT / "assets" / "sfx_presets.json"
-    return {x["name"]: x for x in json.loads(p.read_text(encoding="utf-8"))}
-
-
 def cmd_sfx(a):
     sfx(a.text, a.out, dur=a.dur, influence=a.influence, loop=a.loop)
     pk = peak_db(a.out)
     print(f"{a.out} {duration(a.out):.2f}s peak {pk:.1f}dB")
-    if pk <= -24:   # it sometimes generates near-silence (same bar as sfx-kit)
+    if pk <= -24:   # it sometimes generates near-silence
         print(f"FAIL near silence (peak {pk:.1f}dB): change the prompt and generate again", file=sys.stderr)
         return 2
-    return 0
-
-
-def cmd_sfx_kit(a):
-    from concurrent.futures import ThreadPoolExecutor
-    presets = load_presets(a.presets)
-    names = [n.strip() for n in a.names.split(",")] if a.names else list(presets)
-    unknown = [n for n in names if n not in presets]
-    if unknown:
-        print("names not in the presets: " + ", ".join(unknown) + "\navailable: " + ", ".join(presets))
-        return 5
-    out = Path(a.outdir)
-    out.mkdir(parents=True, exist_ok=True)
-
-    def one(n):
-        p = presets[n]
-        f = out / f"{n}.mp3"
-        if f.exists() and f.stat().st_size > 2000:
-            return f"{n}: exists"
-        for attempt in range(3):
-            sfx(p["prompt"] + (", close microphone, punchy, loud" if attempt else ""), f, dur=p.get("dur"),
-                influence=min(0.9, p.get("influence", 0.5) + 0.15 * attempt), loop=p.get("loop", False))
-            pk = peak_db(f)
-            if pk > -24:          # near-silence happens; generate again
-                return f"{n}: {duration(f):.2f}s peak {pk:.1f}dB"
-        return f"{n}: too quiet (peak {pk:.1f}dB); raise its gain in the mix"
-
-    with ThreadPoolExecutor(max_workers=3) as ex:   # stay under the plan's concurrent request limit (2-5)
-        for line in ex.map(one, names):
-            print(line)
     return 0
 
 
@@ -369,7 +332,6 @@ def main():
     p = sp.add_parser("stt"); p.add_argument("file"); p.add_argument("--lang"); p.add_argument("--json"); p.set_defaults(fn=cmd_stt)
     p = sp.add_parser("sfx"); p.add_argument("text"); p.add_argument("out"); p.add_argument("--dur", type=float)
     p.add_argument("--influence", type=float, default=0.5); p.add_argument("--loop", action="store_true"); p.set_defaults(fn=cmd_sfx)
-    p = sp.add_parser("sfx-kit"); p.add_argument("outdir"); p.add_argument("--names"); p.add_argument("--presets"); p.set_defaults(fn=cmd_sfx_kit)
     p = sp.add_parser("music"); p.add_argument("out"); p.add_argument("--plan"); p.add_argument("--prompt"); p.add_argument("--length", type=float, default=60)
     p.add_argument("--model", default="music_v1"); p.add_argument("--seed", type=int); p.set_defaults(fn=cmd_music)
     a = ap.parse_args()

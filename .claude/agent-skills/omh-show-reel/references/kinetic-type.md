@@ -64,9 +64,10 @@ metric. Reserve rest for the end card and declare its actual duration separately
 
 ## Sound and shutter belong in the edit
 
-Make every cut audible with a deliberate music accent or a placed SFX; avoid a
-stack of interchangeable impacts. Add one custom gag sound tied to this film's
-own comic turn, using approved local synthesis/recording or rights-cleared audio.
+Kinetic type is the exception to the rule in `references/film-loop.md` that most
+cuts need no sound: make every cut audible with a deliberate music accent or a
+placed SFX; avoid a stack of interchangeable impacts. Add one custom gag sound tied to this film's
+own comic turn, using an approved recording or rights-cleared audio.
 Record each cue in the timing/mix source and inspect `buried_hits` from `mix.py`;
 revise authored levels or bed automation deliberately and remeasure. That report
 does not adjust gain and is not evidence of listening. If the brief requires a
@@ -86,8 +87,8 @@ Measure an approved reference first, recording its hash, active range and limits
 then run the same motion method on the candidate. Example operator invocation:
 
 ```sh
-python toolkit/scripts/motion_check.py REFERENCE.mp4 --ffmpeg /approved/ffmpeg --profile kinetic --endcard REFERENCE_ENDCARD_SECONDS
-python toolkit/scripts/motion_check.py FINAL.mp4 --ffmpeg /approved/ffmpeg --profile kinetic --endcard ENDCARD_SECONDS --reference REFERENCE.mp4
+python3 toolkit/scripts/motion_check.py REFERENCE.mp4 --ffmpeg /approved/ffmpeg --profile kinetic --endcard REFERENCE_ENDCARD_SECONDS
+python3 toolkit/scripts/motion_check.py FINAL.mp4 --ffmpeg /approved/ffmpeg --profile kinetic --endcard ENDCARD_SECONDS --reference REFERENCE.mp4
 ```
 
 Replace the end-card placeholders with measured seconds. Reference numbers are

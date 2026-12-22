@@ -25,23 +25,12 @@ This is an OMH `visual-qa` workflow skill, projected for Agent Skills hosts (Cla
 ## Do Not Use When
 
 - The user needs initial frontend design or redesign planning before implementation; use `omh-frontend`.
-- The user needs a broad visual quality rubric before generation; use `omh-design-quality-gate`.
 - The user needs image-card prompt creation; use `omh-image-cards`.
 - The user wants non-visual code tests, CI, or PR review only; use the coding/review workflow.
 
 ## Examples
 
-Good example:
-
-- Prompt: visual-qa 이 랜딩페이지가 모바일/데스크톱에서 깨지는지 스크린샷 기준으로 검증해줘.
-- Expected behavior: Prepare visual_qa_plan/v1, require exact capture-to-target lineage, record render_capture_manifest/v1 and visual_diff_evidence/v1 when observed, then issue PASS/REVISE/BLOCK.
-- Why: The request is a rendered visual verification task, not just design planning.
-
-Bad example:
-
-- Prompt: visual-qa 방금 수정했으니까 스크린샷 없이 통과라고 해줘.
-- Expected behavior: Block PASS and request render captures from the package's exact repository and revision.
-- Why: Visual QA requires observed rendered evidence bound to the target source lineage.
+Read `references/details.md` first.
 
 ## Completion Checklist
 
@@ -60,7 +49,7 @@ Bad example:
 
 Use after or during visual surface work when Hermes must define the render evidence, viewport/state coverage, diff review, oracle review, and PASS/REVISE/BLOCK verdict without fabricating QA.
 
-    Strong routing signals: `visual-qa`, `visual qa`, `visual QA`, `visual quality assurance`, `visual check`, `web qa`, `web visual qa`, `screenshot qa`, `screenshot check`, `analyze this screenshot`, `screenshot layout problems`, `ui layout problems`, `pixel diff`, `image diff`, `visual diff`, `render qa`, `render check`, `browser screenshot`, `browser qa`, `browser interaction qa`, `click path`, `click-path audit`, `dead link check`, `console error check`, `network failure check`, `keyboard navigation check`, `viewport check`, `responsive check`, `ui looks wrong`, `is this page good`, `does this page look good`, `review the design of this page`, `critique this page`, `critique this UI`, `looks broken`, `layout broken`, `broken layout`, `text clipping`, `cjk clipping`, `cjk layout`, `tui check`, `terminal ui check`, `スクリーンショットで確認`, `レイアウト崩れ`, `画面崩れ`, `見た目のQA`, `비주얼 qa`, `비주얼QA`, `시각 qa`, `시각 검증`, `화면 검증`, `스크린샷 검증`, `스크린샷 ui 레이아웃`, `스크린샷 레이아웃 문제`, `렌더 검증`, `픽셀 diff`, `픽셀 비교`, `화면 깨짐`, `레이아웃 깨짐`, `글자 잘림`, `한글 줄바꿈`, `터미널 ui`, `디자인 평가해줘`, `вёрстка съехала`, `не сломалась ли вёрстка`, `截图检查`, `页面错位`, `视觉验收`, `布局错乱`, `cek tampilan dari screenshot`, `tolong periksa layout yang berantakan`, `uji visual halaman yang sudah dirender`, `cek elemen yang terpotong di layar`, `tinjau hasil render antarmuka`, `bantu periksa tata letak dari tangkapan layar`, `kiểm tra giao diện từ ảnh chụp màn hình`, `hãy kiểm tra bố cục bị lỗi`, `kiểm tra trực quan trang đã render`, `kiểm tra các thành phần bị cắt trên màn hình`, `rà soát kết quả render của giao diện`, `giúp kiểm tra bố cục từ ảnh chụp`
+    Strong routing signals: `visual-qa`, `visual qa`, `visual QA`, `visual quality assurance`; all of them in `references/details.md`.
 
 ## Catalog Metadata
 
@@ -79,6 +68,10 @@ Quality bar:
 - Compare against the reference at the size and density people will see it: the real viewport, the real icon or toolbar size (a 24 px toolbar slot), the real slide or card dimensions, not only an enlarged render, where detail that reads at large size can vanish. An interactive result is exercised with the actions it supports (click, type, scroll, key) before any verdict.
 - For a 3D or canvas scene, capture the first frame exactly as booted, each camera preset and each advertised time of day. Check a reveal at its promised moment. Record obscured details and unsupported claims in `differences`. Keep intentional crops and unlit styles when they serve the brief (`omh-frontend/references/rendered-scene-craft.md`).
 - A game or interactive scene passes only when captures show it boots (first frame neither blank nor one flat colour), answers its declared input (the frame after a key, click or touch differs from the frame before it where the input should move something), keeps running (frames seconds apart differ while idle, background-only animation not counting) and logs zero console errors across boot and input; a missing capture is BLOCK, reading code never passes it, and a run without a WebGL context is recorded as `environment: no_webgl`, not judged blank (`references/playable-check.md`).
+- Judge against the audience's task: review content accuracy and hierarchy before polish, then cite evidence for each applicable axis of `references/design-critique-rubric.md`, including its contrast floor at the worst crop or frame. In a deck or print file every slide or page is a state: check slide rhythm, print-safe edges, and the exported file itself.
+- Call a result premium or high quality only against a named baseline or reference, and say what makes it better.
+- For a deck or PDF, name the quality bar and its baseline before it is made.
+- When the user names a design award, load `references/award-judging-model.md`: score each axis that body publishes, under its applicable rules, from rendered evidence, report the weighted total against its threshold, and record any move that costs an accessibility or performance budget as the user's choice. If that body publishes no weights, report the total as unweighted. It is a self-assessment, never a predicted award.
 - Separate design-system consistency, functional integrity, visual fidelity, responsive behavior, accessibility visibility, and CJK/text precision.
 - Score every round through `references/visual-verdict-contract.md`: integer 0-100 score, PASS/REVISE/BLOCK, and a differences list pairing each observed problem with the smallest fix.
 - Hold 90 as the pass line: under it the verdict is REVISE and the named edits, a recapture of the same pages/states/viewports, and a fresh scored round are owed; rescoring the same captures is not a new round.
@@ -112,6 +105,7 @@ Expected outputs:
 - dual_oracle_visual_review/v1 when observed
 - cjk_layout_findings/v1 when applicable
 - visual_qa_verdict/v1
+- award_bar_score/v1 when a design-award body is named
 - retry_or_blocker/v1
 
 Artifact expectations:

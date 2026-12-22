@@ -146,7 +146,6 @@
   ],
   "owner_role": "operator",
   "primary_workflows": [
-   "design-quality-gate",
    "frontend",
    "accessibility-audit",
    "visual-qa",
@@ -156,17 +155,15 @@
    "img-summary",
    "content-operator",
    "media-input-operator",
-   "design-orchestration",
    "apple-design",
    "show-reel",
    "sprite-forge",
-   "award-bar-score",
    "localization-review"
   ],
   "route_summary": "Prepare the copy, prompt, package, or QA contract before claiming generated output.",
   "source_examples": [
    "meeting notes -> meeting-brief -> report-package -> img-summary -> delivery evidence",
-   "broad design request -> design-orchestration -> named specialist lanes -> executor selection -> observed visual evidence",
+   "broad design request -> frontend -> rendered design options -> executor selection -> observed visual evidence",
    "Apple UI design/review/improve -> apple-design -> platform-aware remediation -> existing implementation and evidence owners",
    "release notes or customer copy -> content-operator -> source, audience, tone, review, and output slots"
   ],

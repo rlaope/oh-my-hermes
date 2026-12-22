@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Which film is better?</title>
+<style>
+  :root { color-scheme: dark; --ground: #15171a; --panel: #1f2226; --line: #3a3f46; --text: #eceff2; --quiet: #a9b1bb; --mark: #ffd166; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--ground); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 1680px; margin: 0 auto; padding: 20px 24px 40px; }
+  header { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; justify-content: space-between; }
+  h1 { margin: 0; font-size: 20px; }
+  .quiet { color: var(--quiet); }
+  .request { max-width: 90ch; margin: 8px 0 16px; white-space: pre-wrap; }
+  .films { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  figure { margin: 0; min-width: 0; }
+  figcaption { display: flex; justify-content: space-between; padding: 6px 2px; font-weight: 600; }
+  video { display: block; width: 100%; height: min(58vh, 720px); background: #000; object-fit: contain; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 14px 0; }
+  .choices { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin: 16px 0; }
+  button, select, textarea { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 9px 14px; }
+  button { cursor: pointer; min-height: 44px; }
+  button:hover { border-color: var(--quiet); }
+  button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 3px solid var(--mark); outline-offset: 2px; }
+  button[aria-pressed="true"] { background: var(--mark); border-color: var(--mark); color: #15171a; font-weight: 700; }
+  button:disabled { opacity: .45; cursor: default; }
+  .problems { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  fieldset { margin: 0; padding: 8px 14px 12px; border: 1px solid var(--line); border-radius: 6px; }
+  label { display: inline-flex; gap: 8px; align-items: center; margin-right: 18px; min-height: 32px; }
+  textarea { width: 100%; min-height: 60px; margin-top: 12px; }
+  details { margin: 0 0 12px; }
+  details video { height: 260px; }
+  .push { margin-left: auto; }
+  .single .pair-only, main:not(.single) .single-only { display: none; }
+  .single .films, .single .choices, .single .problems { grid-template-columns: minmax(0, 1fr); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1 id="place"></h1>
+    <span class="quiet" id="progress" role="status"></span>
+  </header>
+  <p class="request" id="request"></p>
+  <details id="reference-box" hidden><summary>The clip to be remade</summary><video id="reference" controls playsinline preload="metadata"></video></details>
+  <section class="films">
+    <figure><figcaption><span id="left-name">Left</span><span class="quiet" id="seen-left"></span></figcaption><video id="left" controls playsinline preload="auto"></video></figure>
+    <figure class="pair-only"><figcaption><span>Right</span><span class="quiet" id="seen-right"></span></figcaption><video id="right" controls playsinline preload="auto"></video></figure>
+  </section>
+  <div class="row">
+    <button id="play">Play both</button>
+    <button id="restart">From the start</button>
+    <span class="quiet pair-only">Sound from</span>
+    <button class="pair-only" data-sound="left">Left</button><button class="pair-only" data-sound="right">Right</button><button class="pair-only" data-sound="none">Neither</button>
+  </div>
+  <div class="choices">
+    <button class="pair-only" data-choice="left">Left is better</button>
+    <button class="pair-only" data-choice="tie">No preference</button>
+    <button class="pair-only" data-choice="right">Right is better</button>
+    <button class="single-only" data-choice="seen">I watched it and marked its problems</button>
+  </div>
+  <div class="problems" id="problems"></div>
+  <textarea id="note" aria-label="Note" placeholder="Note (optional)"></textarea>
+  <div class="row">
+    <button id="back">Previous</button>
+    <button id="next">Next</button>
+    <button id="save" class="push">Save choices to a file</button>
+  </div>
+</main>
+<script>
+const DATA = __PAGE_DATA__;
+const SIDES = ["left", "right"];
+const PROBLEMS = {black_or_frozen: "Black or frozen part", cut_text: "Text cut off or unreadable", missing_sound: "Sound missing or broken", wrong_shape: "Wrong shape for the request", wrong_fact: "Something untrue"};
+const byId = (id) => document.getElementById(id);
+const film = {left: byId("left"), right: byId("right")};
+const storeName = "film-choices-" + DATA.page;
+let answers = {};
+try { answers = JSON.parse(localStorage.getItem(storeName) || "{}"); } catch { answers = {}; }
+let at = 0;
+let sound = "left";
+
+// A card with one film only asks what is wrong with it.
+const shown = () => SIDES.filter((side) => DATA.cards[at][side]);
+const answer = () => {
+  const id = DATA.cards[at].card;
+  answers[id] ||= {choice: null, problems: {left: [], right: []}, watched: {left: 0, right: 0}, note: ""};
+  return answers[id];
+};
+const keep = () => { try { localStorage.setItem(storeName, JSON.stringify(answers)); } catch { /* the saved file is the record */ } };
+const chosen = () => DATA.cards.filter((card) => answers[card.card]?.choice).length;
+
+for (const side of SIDES) {
+  const box = document.createElement("fieldset");
+  if (side === "right") box.className = "pair-only";
+  const title = document.createElement("legend");
+  title.id = "problems-" + side;
+  title.textContent = "Problems on the " + side;
+  box.append(title);
+  for (const [code, text] of Object.entries(PROBLEMS)) {
+    const label = document.createElement("label");
+    const tick = document.createElement("input");
+    tick.type = "checkbox";
+    tick.dataset.side = side;
+    tick.dataset.code = code;
+    tick.addEventListener("change", () => {
+      const list = new Set(answer().problems[side]);
+      tick.checked ? list.add(code) : list.delete(code);
+      answer().problems[side] = [...list];
+      keep();
+    });
+    label.append(tick, text);
+    box.append(label);
+  }
+  byId("problems").append(box);
+  film[side].addEventListener("timeupdate", () => {
+    if (!film[side].duration) return;
+    const share = film[side].currentTime / film[side].duration;
+    if (share > answer().watched[side]) { answer().watched[side] = Math.min(1, Math.round(share * 1000) / 1000); seen(); keep(); }
+  });
+  film[side].addEventListener("ended", () => { answer().watched[side] = 1; seen(); keep(); playLabel(); });
+  for (const name of ["play", "pause"]) film[side].addEventListener(name, playLabel);
+}
+
+function seen() { for (const side of shown()) byId("seen-" + side).textContent = answer().watched[side] >= .9 ? "watched" : "not watched to the end"; }
+function playing() { return shown().some((side) => !film[side].paused && !film[side].ended); }
+function playLabel() { byId("play").textContent = (playing() ? "Pause" : "Play") + (shown().length > 1 ? " both" : ""); }
+function setSound(which) {
+  sound = which;
+  for (const side of SIDES) film[side].muted = side !== which;
+  for (const button of document.querySelectorAll("[data-sound]")) button.setAttribute("aria-pressed", String(button.dataset.sound === which));
+}
+function drawAnswer() {
+  for (const button of document.querySelectorAll("[data-choice]")) button.setAttribute("aria-pressed", String(answer().choice === button.dataset.choice));
+  for (const tick of document.querySelectorAll("[data-code]")) tick.checked = answer().problems[tick.dataset.side].includes(tick.dataset.code);
+  byId("progress").textContent = chosen() + " of " + DATA.cards.length + " chosen";
+  byId("note").value = answer().note;
+  seen();
+}
+function open(index) {
+  at = Math.max(0, Math.min(DATA.cards.length - 1, index));
+  const card = DATA.cards[at];
+  const single = !card.right;
+  document.querySelector("main").classList.toggle("single", single);
+  byId("place").textContent = (at + 1) + " of " + DATA.cards.length + ": " + (single ? "one film to check" : "which film is better?");
+  byId("left-name").textContent = single ? "Film" : "Left";
+  byId("problems-left").textContent = single ? "Problems" : "Problems on the left";
+  byId("request").textContent = card.request;
+  byId("reference-box").hidden = !card.reference;
+  byId("reference-box").open = false;
+  if (card.reference) byId("reference").src = card.reference; else byId("reference").removeAttribute("src");
+  for (const side of SIDES) { film[side].pause(); if (card[side]) film[side].src = card[side]; else film[side].removeAttribute("src"); }
+  byId("back").disabled = at === 0;
+  byId("next").disabled = at === DATA.cards.length - 1;
+  if (single) film.left.muted = false; else setSound(sound);
+  drawAnswer();
+  playLabel();
+  scrollTo(0, 0);
+}
+function playBoth() { playing() ? shown().forEach((side) => film[side].pause()) : shown().forEach((side) => film[side].play()); }
+
+byId("play").addEventListener("click", playBoth);
+byId("restart").addEventListener("click", () => shown().forEach((side) => { film[side].currentTime = 0; film[side].play(); }));
+for (const button of document.querySelectorAll("[data-sound]")) button.addEventListener("click", () => setSound(button.dataset.sound));
+for (const button of document.querySelectorAll("[data-choice]")) button.addEventListener("click", () => { answer().choice = button.dataset.choice; keep(); drawAnswer(); });
+byId("note").addEventListener("input", () => { answer().note = byId("note").value; keep(); });
+byId("back").addEventListener("click", () => open(at - 1));
+byId("next").addEventListener("click", () => open(at + 1));
+byId("save").addEventListener("click", () => {
+  const choices = DATA.cards.filter((card) => answers[card.card]?.choice).map((card) => ({card: card.card, ...answers[card.card]}));
+  const file = new Blob([JSON.stringify({schema_version: "omh_visual_ab_owner_choices/v1", page: DATA.page, choices}, null, 2)], {type: "application/json"});
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(file);
+  link.download = "film-choices.json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+});
+if (DATA.cards.length) open(0); else byId("place").textContent = "No pair needs watching";
+</script>
+</body>
+</html>

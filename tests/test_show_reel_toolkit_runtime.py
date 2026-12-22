@@ -85,7 +85,7 @@ JSON.stringify(rows[3])!==JSON.stringify(rows[6])) throw Error('seek history lea
 if (R.rand(5, 7) === R.rand(5, 8) || R.noise(1, 7) === R.noise(1, 8)) throw Error('seed ignored');
 if (R.scramble('SHOWREEL', 1, .3, 7) !== 'SHOWREEL') throw Error('scramble must resolve to the final text');
 if (R.spring(-1)!==0 || !Number.isFinite(R.spring(.4))) throw Error('spring');
-for (const name of ['camera', 'impact', 'wipe', 'floor', 'dust', 'rays', 'flash', 'letterbox', 'vignette', 'grain', 'hud', 'subtitles'])
+for (const name of ['camera', 'wipe', 'subtitles'])
   if (typeof FX[name] !== 'function') throw Error('missing FX.' + name);
 console.log(JSON.stringify(rows));
 """
@@ -377,7 +377,7 @@ class HostRenderTests(unittest.TestCase):
             "image": "const im=new Image();im.src='missing.png';document.body.append(im);",
             "font": "new FontFace('Missing','url(missing.ttf)').load();",
             "external": "fetch('https://example.invalid/private').catch(()=>{});",
-            "timeout": "globalThis.__ready=false;setInterval(()=>{globalThis.__ready=false},1);",
+            "timeout": "Object.defineProperty(globalThis,'__ready',{get:()=>false,set(){}});",
         }
         for name, injected in faults.items():
             with self.subTest(fault=name), tempfile.TemporaryDirectory() as td:

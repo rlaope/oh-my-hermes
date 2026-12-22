@@ -183,6 +183,18 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
         "technical QA only. Packaged as inert UTF-8 data, never imported by core, routing, "
         "preparation, or install; companion nonexecution and built-wheel parity tests guard it."
     ),
+    "src/skills/show_reel_toolkit/scripts/film_measure.py": (
+        "explicit host CLI `python toolkit/scripts/film_measure.py`; local FFmpeg/ffprobe decode and "
+        "measurement of a film the person names, and a comparison sheet, only. Packaged as inert UTF-8 "
+        "data, never imported by core, routing, preparation, or install; companion nonexecution "
+        "and built-wheel parity tests guard it."
+    ),
+    "src/skills/show_reel_toolkit/scripts/sound_cues.py": (
+        "explicit host CLI `python toolkit/scripts/sound_cues.py`; a local FFmpeg decode of the project's own "
+        "sound files to measure their onsets, plus film_measure.py's decode, only. Packaged as inert UTF-8 "
+        "data, never imported by core, routing, preparation, or install; companion nonexecution "
+        "and built-wheel parity tests guard it."
+    ),
     "src/skills/show_reel_toolkit/scripts/contact_sheet.py": (
         "explicit host CLI `python toolkit/scripts/contact_sheet.py`; local FFmpeg/ffprobe frame extraction and tiling for review sheets only. Packaged as inert UTF-8 "
         "data, never imported by core, routing, preparation, or install; companion nonexecution "
@@ -883,6 +895,7 @@ class NoHiddenProcessSpawn(unittest.TestCase):
         owners = {companion + "scripts/" + name for name in (
             "mix.py", "motion_check.py", "qa_check.py", "contact_sheet.py", "finish.py",
             "music_tools.py", "prep_images.py", "preflight.py", "timeline.py", "eleven.py",
+            "film_measure.py", "sound_cues.py",
         )}
         self.assertEqual({p for p in PROCESS_SPAWN_ALLOWLIST if p.startswith(companion)}, owners)
         for relative_path, tree in _source_modules():
@@ -893,7 +906,8 @@ class NoHiddenProcessSpawn(unittest.TestCase):
             # `narrate` spawns nothing itself (it imports `eleven`), so it has no allowlist entry, but
             # core must import neither provider script.
             for stem in ("mix", "motion_check", "qa_check", "contact_sheet", "finish", "music_tools",
-                         "prep_images", "timeline", "eleven", "narrate", "show_reel_toolkit"):
+                         "prep_images", "timeline", "eleven", "narrate", "film_measure", "sound_cues",
+                         "show_reel_toolkit"):
                 self.assertFalse(_imports_module_named(tree, stem), (relative_path, stem))
             # The stem check reads only the last dotted part, so a path through the kit
             # (`from omh.skills.show_reel_toolkit.scripts import preflight`, relative or

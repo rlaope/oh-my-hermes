@@ -78,6 +78,8 @@ Quality bar:
 - Add the `OMH generated` mark (`--brand-mark`) only on request.
 - Use long_scroll or extended rows for flexible document canvases. For fixed sizes, simplify the artwork or obtain shorter approved copy before rendering.
 - Keep visible card text readable and faithful to supplied source or structured sections; do not shrink paragraphs into tiny poster copy.
+- When the user wants the image itself and an image tool is connected, follow `references/image-loop.md`: open the result, zoom into every string, fix the worst problem from the best version so far, and set text in HTML or SVG after two misspelled attempts.
+- Finish and accept one image before making a set; pass it as the reference for the rest and judge the set on one sheet.
 - Read every visible string back from an observed card and compare it with the card copy; a misspelled name, number or date, or garbled CJK, fails the attempt: regenerate with shorter copy or add the text outside the model.
 - Separate prompt prepared, image generated, visual QA passed, and delivered states.
 - Bind an image result to the card digest, action, attempt, and content digest, then warn on route mismatch, unknown route, stale card, digest drift, and response reuse rather than resolving any of them.

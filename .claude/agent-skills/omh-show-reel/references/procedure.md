@@ -31,7 +31,7 @@ Declared checks:
   - Criterion: Every segment must bind time, message, source/asset IDs, medium, palette, typography, texture, composition, movement and transition. Distinguish independent portfolio pieces through their own subject, composition or movement. Keep useful repetition for comparison. For a continuous action, preserve subject identity and screen direction as the state changes. HOLD invented product UI or unsupported claims unless visibly labeled concept. Before the first style frame, size a product-led shot from the subtitle mode (`references/craft-design.md`): with no subtitles it is full-bleed, the full frame minus the 46 px edge inset (at least about 988 px tall at 1080p) with the 9:16 UI zones still clear; with subtitles it fills at least 90% of the width and height of the body safe area and the subtitle band stays clear; text rows are at least 2% of the frame's shorter side; keep at least one of its own text rows between a logo or identity mark and the frame or window edge, intentional crops excepted; add no meta text the product does not render (window title, dimension label, invented path); list every hue family and its role, including semantic states and data series. Preserve brand colors. For one focal claim start with at most one extra accent family.
 - `reel_timing_check`
   - Required result fields: `audio_mode`, `measured_cues`, `reading_time`, `pronunciation_approval`, `voice_rights`, `sync_status`
-  - Criterion: Use measured native-script reading and actual utterance timing, not a fixed character-per-minute formula. When narration is needed require pronunciation, supported locale, voice consent and measured word cues before scene locking; music-only uses beat cues, muted channels need no audio or STT.
+  - Criterion: Use measured native-script reading and actual utterance timing, not a fixed character-per-minute formula. When narration is needed require pronunciation, supported locale, voice consent and measured word cues before scene locking; music-only uses beat cues, effects need no music, muted channels need no audio or STT.
 - `reel_adapter_check`
   - Required result fields: `selected_executor`, `capabilities`, `workspace_scope`, `deterministic_time`, `commands_timeout_cancel`, `partial_resume`, `font_readiness`, `toolkit_provenance`, `source_bound_run`
   - Criterion: A selected renderer needs observed capability and a bounded reproducible recipe with time-based seek, timeout/cancel and partial/resume policy; HOLD missing capability, pageerror or font readiness, and never install tools, download fonts or call paid APIs implicitly.
@@ -84,7 +84,7 @@ Author each timed segment with message, source/asset IDs, medium, palette, typog
 
 ### `reel_measure_timing` (production)
 
-Select muted, music-only or narration mode only as needed; measure reading, approved pronunciation and word/beat cues before locking scene times, keep literal onscreen text separate, and HOLD unsupported voice locales or consent.
+Select muted, effects, music-only or narration mode only as needed; measure reading, approved pronunciation and word/beat cues before locking scene times, keep literal onscreen text separate, and HOLD unsupported voice locales or consent.
 
 - Input refs: `objective audience and channel`, `duration format and budget`, `available production tools`
 - Output refs: `show_reel_timing_map/v1`
@@ -93,7 +93,7 @@ Select muted, music-only or narration mode only as needed; measure reading, appr
 
 ### `reel_author_motion` (production)
 
-Read the installed `toolkit/README.md`, `references/motion-techniques.md`, `references/craft-engine.md` and `references/craft-techniques.md` with ordinary file tools; write scenes fresh from the segment art direction with the engine or another observed host-tool recipe. Bind toolkit provenance and source-bound run receipts, safe inputs/cwd, versions, deterministic seek, commands, timeout/cancel and font readiness; serial capture has no resume/chunk claim. Author motion without hidden installs or core subprocesses.
+Read the installed `toolkit/README.md` with ordinary file tools, and `references/craft-engine.md` when you write scenes for its engine; write scenes fresh from the segment art direction with the engine or another observed host-tool recipe. Bind toolkit provenance and source-bound run receipts, safe inputs/cwd, versions, deterministic seek, commands, timeout/cancel and font readiness; serial capture has no resume/chunk claim. Author motion without hidden installs or core subprocesses.
 
 - Input refs: `objective audience and channel`, `duration format and budget`, `source brand and asset permissions`, `available production tools`
 - Output refs: `show_reel_renderer_handoff/v1`
@@ -102,7 +102,7 @@ Read the installed `toolkit/README.md`, `references/motion-techniques.md`, `refe
 
 ### `reel_review_revise` (validation)
 
-Render style frames, then a draft checked with `motion_check.py`, its frame strip and transition strips at delivery-size; record keep/fix/rebuild by scene, identify strongest and weakest scenes, preserve purposeful repetition and fix a located defect within scope. After edits re-render and compare same-time before/after plus both cut boundaries. Stop when criteria are met or budget runs out and report remaining defects.
+Follow `references/film-loop.md`: test the story on a rough full-length cut with a reader who has not seen the brief, then render style frames and a draft checked with `motion_check.py`, its frame strip and transition strips at delivery-size; record keep/fix/rebuild by scene, identify strongest and weakest scenes, preserve purposeful repetition and fix a located defect within scope. After edits re-render and compare same-time before/after plus both cut boundaries. Stop when criteria are met or budget runs out and report remaining defects.
 
 - Input refs: `objective audience and channel`, `duration format and budget`, `available production tools`
 - Output refs: `show_reel_preview_review/v1`

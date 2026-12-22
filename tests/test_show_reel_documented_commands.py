@@ -29,7 +29,8 @@ class Parsed(Exception):
 
 
 def documents():
-    yield "toolkit/README.md", (ROOT / "src/skills/show_reel_toolkit/README.md").read_text(encoding="utf-8")
+    for name in ("README.md", "REFERENCE.md"):
+        yield f"toolkit/{name}", (ROOT / "src/skills/show_reel_toolkit" / name).read_text(encoding="utf-8")
     yield "docs/SHOW-REEL-TOOLKIT.md", (ROOT / "docs/SHOW-REEL-TOOLKIT.md").read_text(encoding="utf-8")
     for template in show_reel_reference_templates():
         yield template.relative_path if hasattr(template, "relative_path") else str(template), template.content if hasattr(template, "content") else str(template)
@@ -122,7 +123,7 @@ class DocumentedCommandTests(unittest.TestCase):
         known = set().union(*(flags(self.parser(s)) for s in scripts))
         known |= {"--" + n for n in re.findall(r"'([a-z-]+)'", re.search(r"RENDER_OPTIONS=new Set\(\[(.*?)\]", (SCRIPTS / "render.mjs").read_text(encoding="utf-8"))[1])}
         for name, text in documents():
-            if "craft-" in name or name == "toolkit/README.md":
+            if "craft-" in name or name in ("toolkit/README.md", "toolkit/REFERENCE.md"):
                 bare = {s.split()[0].split("=")[0] for s in re.findall(r"`(--[a-z][^`\n]*)`", text)}
                 self.assertEqual(bare - known - {"--disable-gpu-vsync", "--mono", "--num"}, set(), name)  # a Chrome flag, two CSS variables
 

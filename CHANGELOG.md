@@ -4,6 +4,53 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Three design skills are folded into two.** `omh-design-orchestration` now
+  runs as `omh-frontend`, and `omh-design-quality-gate` and
+  `omh-award-bar-score` run as `omh-visual-qa`. The old names and phrases still
+  work, and `omh update` removes the old folders. `omh-frontend` now shows open
+  design options as rendered images, and `omh-visual-qa` keeps the critique
+  rubric and the published award weights as references.
+- **The palette-limited design direction commands are gone.** `omh ops
+  design-orchestration`, `omh ops design-directions` and `omh ops
+  design-direction-iterations` offered directions from a closed list of three
+  palettes, and no chat turn ever reached them. Chat sessions saved with a
+  direction round still open and still pass `omh doctor`, and `omh uninstall`
+  still removes the old `design-direction-iterations` folder.
+- **Videos start from one short page and go round a look-and-fix loop.**
+  `omh-show-reel` now reads `film-loop.md` first: a rough cut whose story is
+  tested on a reader who has not seen the brief, then the weakest beat first,
+  then the encoded file. The long craft pages open only when a question needs
+  them. Generated clips have their own page: still frames are settled before any
+  clip is paid for.
+- **The show-reel kit renders more and stops giving every film the same look.**
+  `render.mjs` waits for asynchronous scenes, loads local ES modules, WebAssembly
+  and GLB models, places footage on the exact frame (`REEL.video`), and takes up
+  to 4096 files. `new_project.py --channel shorts` sets the shape. The built-in
+  gold palette, timecodes, grain and corner marks are gone; an existing project
+  keeps its own copy of the engine. `--sub 2` and above no longer lose frames
+  when Chrome changes its image format in mid-film.
+- **New film checks.** `film_measure.py` measures a film and compares it with a
+  reference side by side. `sound_cues.py` lists the events that need a sound or a
+  stated silence, and `mix.py` places each sound by its measured onset; `sfx` rows
+  without `align` now land that way too, not by the start of the file.
+  `contact_sheet.py` adds beat, cut and story sheets, and `qa_check.py --aspect`
+  checks the shape a player shows. The `effects` audio mode covers sound effects
+  without music. `cuts_per_10s` now also counts cuts between dark shots.
+- **Synthesised placeholder music is gone.** `synth_music.py`, `eleven.py
+  sfx-kit` and `codex_ref_image.sh` are removed. Music is your file, a licensed
+  track, or a paid service you approve; otherwise the film ships without music.
+- **`omh-frontend` can see its own page.** `page_check.py` captures phone to
+  desktop, light, dark and reduced motion on one sheet and finds low contrast,
+  cut text, missing focus, overflow and failed requests, each with a crop.
+  `page_extract.py` drafts a design system from the pages a product already has,
+  `page_compare.py` locates differences from a reference image, and `--replay`
+  shows long names, empty lists, huge counts and failed requests.
+- **Images are read back and fixed.** `omh-image-cards` opens the result, zooms
+  into every string, fixes the worst problem from the best version so far, and
+  sets the text in HTML after two misspelled attempts.
+- **A benchmark for finished work.** `benchmarks/visual-ab/v1` compares films and
+  screens made with no skill, the previous skills and the new ones, judged blind.
+  It has not been run yet, so nothing here claims the new skills win.
 - **omher: opening the app no longer jumps to Settings.** While disk space was low
   or another app kept the CPU busy, a warning shown in the background made the next
   switch to omher open Settings › General. Only a click on the warning or on its

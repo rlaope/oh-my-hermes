@@ -5,9 +5,8 @@ scene authoring, WebGL and 3D, splitting work across agents) and
 `references/craft-techniques.md` with `references/craft-techniques-2.md`
 (verified technique code with the sync, first frame, flash and determinism
 rules) before writing a scene. `new_project.py`
-copies upstream's engine unmodified: `reel/engine.js` (`REEL`), `reel/fx.js`
-(`FX` layers), `reel/_example_scenes.js` (an API example, not loaded) and an empty
-`reel/scenes.js`. Helpers are source the scene calls, not scripts OMH executes.
+copies the engine: `reel/engine.js` (`REEL`), `reel/fx.js` (`FX.camera`, `FX.wipe`,
+`FX.subtitles`) and `reel/scenes.js` with one placeholder scene to delete. Helpers are source the scene calls, not scripts OMH executes.
 
 ## The contract the capture adapter checks
 
@@ -21,6 +20,7 @@ copies upstream's engine unmodified: `reel/engine.js` (`REEL`), `reel/fx.js`
   the picture with it. Declare hard-cut seconds in `project.json` `cuts` at the
   actual scene boundaries; the cut-aware `--sub` shutter stays inside each shot,
   so the old `cue - 0.5 / fps` placement workaround is not needed.
+- `REEL.video` draws footage at the exact time for `t`; never use a `<video>` element.
 - `window.__seek(t)`, `__ready` and `__meta` are the host capture contract, not a
   runtime RPC. The adapter refuses running animations, page errors, external
   requests, undeclared files and glyphs the declared fonts do not cover.

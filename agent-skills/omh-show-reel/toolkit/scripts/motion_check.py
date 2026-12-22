@@ -72,7 +72,36 @@ def _still_flags(areas, windows):
     return flags
 
 
-def analyze_series(areas, lumas, *, fps, profile="general", holds=(), endcard=0, windows=None):
+CUT_ISOLATION = 3  # A cut stands out from the frames around it; a whip pan or a flicker does not.
+CUT_REACH_SECONDS = .15
+
+
+def cut_intervals(areas, deltas, fps, fine=None):
+    """Indexes of the intervals across which the shot changes.
+
+    ``areas`` counts pixels that jump by more than 24 codes; ``fine`` counts
+    those over the light threshold, the only one that sees a cut between two
+    dark shots. Sustained large change is fast motion, not a cut per frame.
+    """
+    reach = max(2, round(fps * CUT_REACH_SECONDS))
+    around = lambda series, i: max([0., *series[max(0, i - reach):i], *series[i + 1:i + 1 + reach]])
+    cuts = []
+    for i, area in enumerate(areas):
+        large = area > .45 and (abs(deltas[i]) > 18 or area > .6)
+        if large:
+            first, last = i, i
+            while first and areas[first - 1] > .45:
+                first -= 1
+            while last + 1 < len(areas) and areas[last + 1] > .45:
+                last += 1
+            large = last - first < 5 or area > 1.5 * around(areas, i)
+        if large or area > .25 and area > CUT_ISOLATION * around(areas, i) \
+                or fine is not None and fine[i] > .5 and fine[i] > CUT_ISOLATION * around(fine, i):
+            cuts.append(i)
+    return cuts
+
+
+def analyze_series(areas, lumas, *, fps, profile="general", holds=(), endcard=0, windows=None, fine=None):
     """Analyze one change-area interval per frame at ``fps`` (at most 600 s).
 
     Equal-length lumas are the mean luma of each interval's frame; the first
@@ -81,7 +110,8 @@ def analyze_series(areas, lumas, *, fps, profile="general", holds=(), endcard=0,
     runs only, never from still_share. The tail is removed before all metrics.
     ``windows`` holds three change-area series, between each frame and the ones
     about 0.25 s, 0.15 s and 1 s later; stillness is judged on them when given, cuts
-    and flashes never.
+    and flashes never. ``fine`` is the adjacent change area at the windows' light
+    threshold, which shows cuts between dark shots.
     """
     fps = number(fps, "diagnostic fps", 1, 60)
     if profile not in ("general", "kinetic"):
@@ -121,7 +151,12 @@ def analyze_series(areas, lumas, *, fps, profile="general", holds=(), endcard=0,
     runs = []
     run_start = None
     still_seconds = high_seconds = area_seconds = 0.
-    cuts = 0
+    if fine is not None:
+        fine = [number(a, "fine change area", 0, 1) for a in fine]
+        if len(fine) != len(areas):
+            raise ValueError("fine change areas must align with the frames")
+    # Interval i ends on frame i + 1 when the series starts from a baseline frame.
+    cuts = [(i + extra_luma) / fps for i in cut_intervals(areas, deltas, fps, fine) if i < count]
     pairs = []
     pending = None
     for i in range(count):
@@ -141,8 +176,6 @@ def analyze_series(areas, lumas, *, fps, profile="general", holds=(), endcard=0,
         if area > .12:
             high_seconds += weight
         delta = deltas[i]
-        if area > .45 and (abs(delta) > 18 or area > .6):
-            cuts += 1
         if abs(delta) > 40:
             sign = 1 if delta > 0 else -1
             if pending is not None and sign != pending[1] and t - pending[0] <= 1:
@@ -184,7 +217,8 @@ def analyze_series(areas, lumas, *, fps, profile="general", holds=(), endcard=0,
         "metrics": {"fps": fps, "seconds": seconds, "still_share": still_share,
                     "still_runs": [[round(a, 9), round(b - a, 9)] for a, b in runs if b - a >= .3 - 1e-9],
                     "still_run_detail": detail,
-                    "longest_unannotated_still_s": round(longest, 9), "cuts_per_10s": cuts * 10 / seconds,
+                    "longest_unannotated_still_s": round(longest, 9), "cuts_per_10s": len(cuts) * 10 / seconds,
+                    "cut_times_s": [round(t, 3) for t in cuts],
                     "max_flashes_per_s": maximum, "mean_change_area": area_seconds / seconds,
                     "high_motion_share": high_seconds / seconds},
         "issues": issues,
@@ -193,12 +227,13 @@ def analyze_series(areas, lumas, *, fps, profile="general", holds=(), endcard=0,
                    "still_window_s": None if windows is None else [round((len(areas) + 1 - len(series)) / fps, 6) for series in windows],
                    "still_luma_threshold": 24 if windows is None else WINDOW_LUMA_THRESHOLD, "max_unannotated_still_s": limit,
                    "max_still_share": .40 if profile == "kinetic" else None,
-                   "cut_change_area": .45, "cut_luma_delta": 18, "cut_area_alone": .6,
+                   "cut_change_area": .45, "cut_luma_delta": 18, "cut_area_alone": .6, "cut_isolation": CUT_ISOLATION,
                    "flash_luma_delta": 40, "max_flashes_per_s": 3,
                    "endcard_seconds": endcard, "intentional_holds": holds},
         "artistic": "not_observed",
         "limitations": ["Heuristic diagnostic only; not a quality/safety score or certification",
                         "320x180 luma change area is not optical flow; small motion and chromatic flashes may be missed",
+                        "Dissolves, wipes and fades are not cuts; a full-screen change of an interface is",
                         "Native average cadence (capped at 60 fps); variable-frame-rate timing is approximated",
                         "Opposing mean-luma pairs are a review trigger, not a photosensitive-seizure safety test"],
     }
@@ -250,7 +285,8 @@ def _constant_rate(times, fps):
     return min(60., 1 / gaps[len(gaps) // 10])
 
 
-def inspect(path, *, ffmpeg, ffprobe="ffprobe", profile="general", holds=(), endcard=0):
+def decode(path, *, ffmpeg, ffprobe="ffprobe"):
+    """The picture as the keyword arguments of analyze_series: fps, areas, lumas, windows and fine."""
     path = _artifact(path)
     probe = subprocess.run([ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries",
                             "stream=width,height,avg_frame_rate,r_frame_rate,duration:format=duration", "-of", "json", str(path)],
@@ -285,7 +321,7 @@ def inspect(path, *, ffmpeg, ffprobe="ffprobe", profile="general", holds=(), end
     # Scaling averages fewer grain pixels when the source is smaller, so blur those more.
     blur = 2 if stream["width"] * stream["height"] >= 1_500_000 else 3
     windows = []
-    for lag in _lags(fps, len(areas)):
+    for lag in [1, *_lags(fps, len(areas))]:
         # Pair by frame index (setpts=N): container timestamps are rounded and need not match across the gap.
         series = [value / 255 for value in _yavg(path, ffmpeg, filters + f",avgblur={blur},split[base][next];[next]trim=start_frame={lag},setpts=N[later];"
                                                  f"[base]setpts=N[now];[now][later]blend=all_mode=difference:shortest=1,lut=y='if(gt(val,{WINDOW_LUMA_THRESHOLD}),255,0)'")]
@@ -294,8 +330,13 @@ def inspect(path, *, ffmpeg, ffprobe="ffprobe", profile="general", holds=(), end
         if len(series) != len(lumas) - lag:
             raise ValueError("truncated or misaligned motion window decode")
         windows.append(series)
-    report = analyze_series(areas, lumas, fps=fps, profile=profile, holds=holds, endcard=endcard, windows=windows)
-    report["artifact_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return {"areas": areas, "lumas": lumas, "fps": fps, "fine": windows[0], "windows": windows[1:]}
+
+
+def inspect(path, *, ffmpeg, ffprobe="ffprobe", profile="general", holds=(), endcard=0):
+    series = decode(path, ffmpeg=ffmpeg, ffprobe=ffprobe)
+    report = analyze_series(**series, profile=profile, holds=holds, endcard=endcard)
+    report["artifact_sha256"] = hashlib.sha256(Path(path).read_bytes()).hexdigest()
     return report
 
 

@@ -56,7 +56,8 @@ class ClaudeDescriptionProducerTests(unittest.TestCase):
     def test_no_skill_added_or_removed_and_only_skill_files_differ(self):
         self.assertEqual(self.claude.keys(), self.portable.keys())
         # heretic and mobile-pair each add one skill (124 -> 126).
-        self.assertEqual(len(self.skills), 126)
+        # Three design skills folded into frontend and visual-qa (126 -> 123).
+        self.assertEqual(len(self.skills), 123)
         for relative, content in self.portable.items():
             if relative not in self.skills:
                 self.assertEqual(self.claude[relative], content, relative)

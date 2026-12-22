@@ -7,7 +7,7 @@
 
 Usage: preflight.py [--browser /explicit/chrome-headless-shell] [--dependency-root /explicit/node_modules]
                     [--ffmpeg ffmpeg] [--ffprobe ffprobe] [--json]
-Feed the "available paths" into the concept (no narration -> a concept told by music and picture; no provider music -> synthesized music).
+Feed the "available paths" into the concept (no narration -> a concept told by music and picture; no music file and no provider -> ask for one, or plan the film silent).
 """
 import argparse
 import json
@@ -66,14 +66,11 @@ def main():
         row("python numpy", False, "absent: music_tools.py analyze/gap unavailable", f"{sys.executable} -m pip install numpy (your call)")
     try:
         import PIL  # noqa: F401
-        row("python Pillow", True, f"python {sys.version.split()[0]} (prep_images.py, labelled contact sheets)")
+        row("python Pillow", True, f"python {sys.version.split()[0]} (prep_images.py)")
     except ImportError:
-        row("python Pillow", False, "absent: prep_images.py and sheet labels unavailable", f"{sys.executable} -m pip install pillow (your call)")
+        row("python Pillow", False, "absent: prep_images.py unavailable; contact sheets use FFmpeg, labels included when it has drawtext", f"{sys.executable} -m pip install pillow (your call)")
     swift = bool(shutil.which("swiftc")) and sys.platform == "darwin"
     row("cutout (swiftc, macOS)", swift, "available" if swift else "unavailable: proceed without subject cutouts")
-    codex = bool(shutil.which("codex"))
-    row("codex CLI (opt-in images)", codex, "found on PATH" if codex else "not found: build visuals in code and from supplied photos")
-    caps["image_gen"] = codex
     key = bool(os.environ.get("ELEVENLABS_API_KEY"))
     row("ELEVENLABS_API_KEY (opt-in)", key, "set (not validated; run eleven.py check yourself)" if key else "not set: no narration or provider music")
     caps.update(narration=key, music_api=key)
@@ -86,9 +83,9 @@ def main():
     render_ok = all(r[0] == "ok" for r in rows if r[1] in ("node", "ffmpeg", "ffprobe", "browser", "puppeteer-core"))
     print("\nAvailable paths:")
     print(f"  rendering     {'possible' if render_ok else 'missing tools (see above)'}")
-    print(f"  images        {'opt-in codex_ref_image.sh with your codex login' if caps['image_gen'] else 'code-drawn graphics, typography and supplied photos'}")
+    print("  images        code-drawn graphics, typography, supplied photos and the image tool your host offers")
     print(f"  narration     {'opt-in eleven.py/narrate.py with your key' if caps['narration'] else 'none: music and captions version'}")
-    print(f"  music         {'opt-in ElevenLabs Music, else synth_music.py' if caps['music_api'] else 'synth_music.py (local synthesis)'}")
+    print(f"  music         a file you supply, a library track whose licence allows this use{', or opt-in ElevenLabs Music' if caps['music_api'] else ''}; nothing is synthesized")
     if fix:
         print("\nTo fix:")
         for f in fix:
