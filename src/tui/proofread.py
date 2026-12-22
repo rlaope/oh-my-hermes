@@ -413,7 +413,7 @@ def post_check(where: Endpoint, sent: str) -> Mapping[str, object]:
         raise ProofreadError("The proofread server's reply is too large.")
     try:
         payload = json.loads(data)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise ProofreadError("The proofread server's reply is not JSON.") from None
     if not isinstance(payload, dict):
         raise ProofreadError("The proofread server's reply is not an object.")

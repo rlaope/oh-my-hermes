@@ -246,7 +246,7 @@ def project_stock_row(
     if content.startswith(_CONTENT_JSON_PREFIX):
         try:
             decoded = json.loads(content[len(_CONTENT_JSON_PREFIX):])
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             return None
         decoded_pair = _decode_structured_content(decoded)
         if decoded_pair is None:

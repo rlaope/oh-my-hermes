@@ -206,7 +206,7 @@ def _parse_frame(line: str) -> Inbound:
     """One stdout line as an inbound item; anything that is not a gateway frame is a `ProtocolError`."""
     try:
         frame = json.loads(line)
-    except ValueError:
+    except (ValueError, RecursionError):
         return _protocol_error(line)
     if not isinstance(frame, dict):
         return _protocol_error(line)

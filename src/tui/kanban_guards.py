@@ -59,7 +59,7 @@ def parse_json_stdout(raw: str) -> Any:
         raise json.JSONDecodeError("Empty output", text, 0)
     try:
         return json.loads(text)
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
         for idx, line in enumerate(lines):
             stripped = line.lstrip()
@@ -67,7 +67,7 @@ def parse_json_stdout(raw: str) -> Any:
                 candidate = "\n".join(lines[idx:])
                 try:
                     return json.loads(candidate)
-                except json.JSONDecodeError:
+                except (ValueError, RecursionError):
                     continue
         raise
 
@@ -398,7 +398,7 @@ class GuardedHermesClient:
                     if isinstance(payload_val, str) and payload_val.strip().startswith("{"):
                         try:
                             payload_val = json.loads(payload_val)
-                        except json.JSONDecodeError:
+                        except (ValueError, RecursionError):
                             pass
                     events.append({
                         "id": ev["id"],

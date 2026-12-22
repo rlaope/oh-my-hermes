@@ -619,7 +619,7 @@ def tui_home_status(hermes_home: Path, runtime: str | None) -> TuiHomeStatus:
         try:
             loaded = json.loads((home / MARKER_FILE).read_text(encoding="utf-8"))
             marker = loaded if isinstance(loaded, dict) and loaded.get("schema_version") == MARKER_SCHEMA else {}
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             marker = {}
     broken = tuple(
         entry.relative_to(home / "skills").as_posix() for entry in _walk(home / "skills")
