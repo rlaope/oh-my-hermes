@@ -366,10 +366,14 @@ fn draft_of<X: Fn(&Path) -> bool>(home: &Path, label: &str, program: &str, args:
     Ok(c)
 }
 
+/// Held over a whole edit of the file (read, change, replace): the app confirms each card on its own thread.
+static EDIT: Mutex<()> = Mutex::new(());
+
 /// The card's Add: check `c` again and add it to the file. Refused when the file cannot be read (it is left as it
 /// is), when its id is taken or when there are [`MAX_AGENTS`] already. One of the two writers of the file.
 pub fn confirm_add<X: Fn(&Path) -> bool>(home: &Path, c: &CustomAgent, os: Os, is_program: X) -> Result<(), Why> {
     check(c, os, is_program)?;
+    let _edit = EDIT.lock().unwrap_or_else(|e| e.into_inner());
     let mut raw = read_raw(home).map_err(|()| Why::File)?;
     if raw.iter().any(|v| readable_id(v) == c.id) {
         return Err(Why::Dup);
@@ -387,6 +391,7 @@ pub fn confirm_remove(home: &Path, id: &str) -> Result<(), Why> {
     if id.is_empty() {
         return Err(Why::Id);
     }
+    let _edit = EDIT.lock().unwrap_or_else(|e| e.into_inner());
     let raw = read_raw(home).map_err(|()| Why::File)?;
     let kept: Vec<Value> = raw.iter().filter(|v| readable_id(v) != id).cloned().collect();
     if kept.len() == raw.len() {
@@ -869,6 +874,32 @@ mod tests {
         confirm_remove(&home, "a29").unwrap();
         let l = load(&home, Os::Unix, ANY);
         assert_eq!((l.unreadable, l.agents.len()), (false, 29));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// Edits confirmed at the same moment all stay: none is written over by one that read the file before it.
+    #[test]
+    fn edits_at_the_same_moment_all_stay() {
+        const N: usize = 8;
+        let home = tmp("overlap");
+        for round in 0..10 {
+            let start = std::sync::Barrier::new(N);
+            let at_once = |edit: &(dyn Fn(usize) -> Result<(), Why> + Sync)| {
+                std::thread::scope(|s| {
+                    for i in 0..N {
+                        let start = &start;
+                        s.spawn(move || {
+                            start.wait();
+                            assert_eq!(edit(i), Ok(()), "round {round}");
+                        });
+                    }
+                })
+            };
+            at_once(&|i| confirm_add(&home, &agent(&format!("a{i}"), "x", &[]), Os::Unix, ANY));
+            assert_eq!(load(&home, Os::Unix, ANY).agents.len(), N, "round {round}: an added agent was lost");
+            at_once(&|i| confirm_remove(&home, &format!("a{i}")));
+            assert_eq!(load(&home, Os::Unix, ANY).agents.len(), 0, "round {round}: a removed agent came back");
+        }
         std::fs::remove_dir_all(home).unwrap();
     }
 }
