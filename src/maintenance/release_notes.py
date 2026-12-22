@@ -101,6 +101,8 @@ def verify_body(notes_file: Path, body_json: Path) -> bool:
     notes = read_notes(notes_file)
     try:
         value = json.loads(read_bounded(body_json, MAX_CHANGELOG_BYTES))
+    except ChangelogError:
+        raise  # read_bounded's own refusal keeps its code
     except (ValueError, UnicodeDecodeError, RecursionError) as exc:
         raise ChangelogError('invalid_body_json') from exc
     if not isinstance(value, dict) or set(value) != {'body'} or not isinstance(value['body'], str):
