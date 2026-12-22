@@ -64,7 +64,11 @@ row, and the details view unfolds the run); a run of consecutive calls of one ot
 over each call's command, `● terminal · 3 calls  0.9s` (`_runs_with`, `_run_rows`; a call with an answer, a diff, a
 recall or a failure keeps its own row), and a shell call that
 feeds a script through a heredoc reads `terminal(python3 script · 23 lines)`
-(`_heredoc_summary`). A
+(`_heredoc_summary`). A `delegate_task` call that hands out work is drawn, while it
+runs and once it succeeds, as a launch: a count row and one branch per agent's
+title (`_launched`, `_launch_rows`), never folded into a run; its result shows
+only in the details view, and its branches type themselves in while the render
+is given a time (`live_lines`' `now`). A
 `tool.generating` row (`◌`) is a draft: a `tool.start` takes over the first
 unclaimed draft of its name, or else the first unclaimed draft of the
 `tool_call` bridge (`gateway_contract.TOOL_CALL_BRIDGE`), whose call starts
@@ -151,6 +155,7 @@ from .markdown import (
     render_lines,
     wrap_prefixed,
 )
+from .motion import ENTER_SECONDS, ENTER_STAGGER, entered, entering
 from .style import NO_COLOR, Line, Span, Style, fill, media_mark
 from .slash import slash_spans, slash_token_ranges
 from .theme import TOOL_FAMILIES, Theme, agent_style, kind_style, on_band
@@ -467,6 +472,8 @@ class ToolRow:
     surface: object = None
     chart_call: bool = False
     anchor_id: str = ""
+    # The titles of the agents a `delegate_task` call hands out, in order (`_launched`): drawn as a tree, one row each.
+    lanes: tuple[str, ...] = ()
 
     def diff_lines(self, hold: bool = False) -> tuple[DiffLine, ...]:
         """The diff colour-stripped and classified, its file names relative to `diff_root`.
@@ -872,6 +879,25 @@ def _heredoc_summary(payload: dict[str, Any]) -> str:
 def _args_summary(payload: dict[str, Any]) -> str:
     summary = _call_summary(payload)
     return _GOAL_MARKERS.sub("", summary).strip() if as_text(payload.get("name")) == "delegate_task" else summary
+
+
+def _launched(payload: dict[str, Any]) -> tuple[str, ...]:
+    """The titles of the agents a `delegate_task` call hands out, as the agent rows name them (`short_title`); none
+    for any other call, for its control actions (list, steer, stop, continue), and where a task has no goal: that
+    call keeps the one-line row Hermes' own preview gives it."""
+    args = payload.get("args")
+    if as_text(payload.get("name")) != DELEGATE_TOOL or not isinstance(args, dict):
+        return ()
+    if as_text(args.get("action")) not in ("", "spawn"):
+        return ()
+    tasks = args.get("tasks")
+    if not isinstance(tasks, list):
+        tasks = [args]  # the older single-goal shape
+    from .subagents import short_title
+
+    titles = tuple(clean_text(short_title(as_text(task.get("goal")))).strip() if isinstance(task, dict) else ""
+                   for task in tasks)
+    return titles if titles and all(titles) else ()
 
 
 def _clarify_summary(payload: dict[str, Any]) -> str:
@@ -1572,6 +1598,33 @@ def _tool_row(tool: ToolRow, width: int, theme: Theme, now: float | None = None,
     return truncate_line((*head, *args, *tail), width)
 
 
+def _launch_rows(tool: ToolRow, width: int, theme: Theme, now: float | None, expanded: bool) -> list[Line]:
+    """`● 5 agents launched  (↓ to manage)  0.7s`, then one branch per agent. Its rows stand at their full height
+    from the first frame and type themselves in one after another while the call is live (`motion.entering`)."""
+    count = len(tool.lanes)
+    running = tool.status == TOOL_RUNNING
+    noun = f" agent{'' if count == 1 else 's'} "
+    word = "launching…" if running else "launched"
+    mark = _tool_mark(tool.status, theme, running and _pulse_dim(tool, now))
+    took: Line = (Span(COLUMN_GAP + _seconds(tool.duration_s), theme.faint),) if tool.duration_s is not None else ()
+    hint: Line = () if running else (Span(LAUNCH_HINT, theme.hint),)
+    count_style = replace(kind_style(tool.name, theme), bold=True)
+    head: Line = (mark, Span(" "), Span(str(count), count_style), Span(noun + word, theme.text))
+    if line_width((*head, *hint, *took)) > width:
+        hint = ()
+    rows = [truncate_line((*head, *hint, *took), width)]
+    shown = tool.lanes if expanded or count <= LAUNCH_ROWS else tool.lanes[: LAUNCH_ROWS - 1]
+    names = [(title, theme.user) for title in shown]
+    if len(shown) < count:
+        names.append((f"+{count - len(shown)} more", theme.muted))
+    for index, (title, style) in enumerate(names):
+        branch = LAUNCH_LAST if index == len(names) - 1 else LAUNCH_BRANCH
+        row = truncate_line((Span(OUTPUT_INDENT + branch, theme.dim), Span(title, style)), width)
+        begins = tool.started_at + index * ENTER_STAGGER if tool.started_at is not None else None
+        rows.append(entering(row, entered(begins, now), theme.accent, keep=1))
+    return rows
+
+
 def _output_rows(tool: ToolRow, width: int, theme: Theme, expanded: bool, now: float | None = None) -> list[Line]:
     """The tool's printed lines under its name, each cut to the width: three of them, or all kept with `expanded`.
 
@@ -1614,6 +1667,12 @@ def _answer_rows(text: str, level: str, width: int, theme: Theme, marked: bool =
     return _banded(rows, band) if band is not None else rows
 
 
+DELEGATE_TOOL = "delegate_task"
+LAUNCH_HINT = "  (↓ to manage)"
+LAUNCH_ROWS = 10  # the most branches a launch draws; ctrl+o shows all
+LAUNCH_BRANCH = "├─ "
+LAUNCH_LAST = "└─ "
+
 # The plumbing calls a run of which folds into one row: loading a skill (or a file in one), reading tool details.
 UI_TOOL = "omh_ui"  # its panel is drawn from its arguments (`ToolRow.surface`)
 PLUMBING_TOOLS = frozenset({"skill_view", "tool_describe"})
@@ -1636,7 +1695,7 @@ def _runs_with(tool: ToolRow, before: ToolRow) -> bool:
     a row took twenty rows): the same tool, not a plumbing one, both in `FOLDED_STATUSES`, and neither with an
     answer under it, a diff, or recalled records (`_recall_lines`), which keep their own rows. A failed or refused
     call keeps its row and says why."""
-    return (tool.name == before.name and not _folds(tool)
+    return (tool.name == before.name and not _folds(tool) and not tool.lanes and not before.lanes
             and all(call.status in FOLDED_STATUSES and not call.answers and not call.inline_diff
                     and call.recalled_at is None and call.surface is None and not call.chart_call for call in (tool, before)))
 
@@ -1727,7 +1786,9 @@ def _tool_rows(
             own = _run_rows(unit, inner, theme, now)
         else:
             tool = unit[0]
-            own = [_tool_row(tool, inner, theme, now, expanded)]
+            launched = tool.lanes and tool.status in (TOOL_RUNNING, TOOL_OK)
+            own = (_launch_rows(tool, inner, theme, now, expanded) if launched
+                   else [_tool_row(tool, inner, theme, now, expanded)])
             said = tool.status in (TOOL_ERROR, TOOL_DENIED)  # its own `✗` says it: the answer under it adds none
             own += [row for text, level in tool.answers
                     for row in _answer_rows(text, level, inner, theme, marked=not (said and level == NOTICE_ERROR))]
@@ -1740,7 +1801,8 @@ def _tool_rows(
             if lines:  # a diff keeps its own bands
                 own.extend(diff_rows(lines, inner, theme, full=expanded, lead=_output_leads(theme)[0]))
             else:
-                own.extend(_output_rows(tool, inner, theme, expanded, now if glint else None))
+                if not launched or expanded:  # Hermes' receipt (ids, transcript paths) is the model's: ctrl+o has it
+                    own.extend(_output_rows(tool, inner, theme, expanded, now if glint else None))
         rail = _rail(_rail_style(status, theme))
         rows.extend([*([()] * CALL_GAP_ROWS if rows else []), *(_within((*rail, *row), width) for row in own)])
     return rows
@@ -2620,6 +2682,7 @@ class Transcript:
         row.started_at = self._clock()
         row.args_summary = self._display_args(_args_summary(payload))
         row.script = _heredoc_summary(payload)
+        row.lanes = _launched(payload)
         if name == UI_TOOL:
             args = payload.get("args")
             row.args_summary, row.surface = "", None
@@ -2632,13 +2695,15 @@ class Transcript:
         if row is None:
             name = _first_line(as_text(payload.get("name"))) or "tool"
             row = ToolRow(tool_id=tool_id, name=name, args_summary=self._display_args(_args_summary(payload)),
-                          script=_heredoc_summary(payload))
+                          script=_heredoc_summary(payload), lanes=_launched(payload))
             group.tools.append(row)
         # A result may arrive undecoded (Hermes' `json.loads` refused it: a notice after the JSON, or JSON encoded
         # twice): its status and its lines are read from the decoded form, never from the escaped one-liner (#3396).
         result = _decoded_result(payload.get("result"))
         payload = {**payload, "result": result}
         row.status = tool_result_status(result)
+        if isinstance(result, dict) and "results" in result:
+            row.lanes = ()  # they ran to their end inside the call (a nested orchestrator's): nothing to manage
         if row.name == UI_TOOL:
             # A valid input may still fail to run. Draw only a panel the handler accepted.
             args = payload.get("args")
@@ -2878,7 +2943,8 @@ class Transcript:
         """
         if not any(isinstance(block, AgentDoneBlock) for block in self._held):
             room = None  # read only for held briefings: a room that moved with none held renders nothing again
-        key = (self._version, width, max_rows, room, self._pulses(now), self._glints(now if glint else None))
+        key = (self._version, width, max_rows, room, self._pulses(now), self._glints(now if glint else None),
+               self._arrivals(now))
         held = self._live_held
         if held is None or held[0] != key or held[1] is not theme:
             held = self._live_held = (key, theme, self._render_live(width, theme, max_rows, now, glint, room))
@@ -2895,6 +2961,28 @@ class Transcript:
             for tool in block.tools
             if tool.status == TOOL_RUNNING
         )
+
+    def open_calls(self, now: float) -> tuple[int, float]:
+        """How many calls of this session's turn run now, and how long the oldest of them has."""
+        began = [tool.started_at for block in self.blocks[self._cursor :] if isinstance(block, ToolGroup)
+                 for tool in block.tools if tool.status == TOOL_RUNNING]
+        return len(began), max((now - start for start in began if start is not None), default=0.0)
+
+    def _arrivals(self, now: float | None) -> tuple[float, ...]:
+        """How far each launch not yet taken has typed itself in: what a live render depends on beyond the pulses."""
+        if now is None:
+            return ()
+        return tuple(entered(tool.started_at + index * ENTER_STAGGER, now)
+                     for tool in self._live_launches() for index in range(min(len(tool.lanes), LAUNCH_ROWS)))
+
+    def _live_launches(self) -> list[ToolRow]:
+        return [tool for block in self.blocks[self._cursor :] if isinstance(block, ToolGroup)
+                for tool in block.tools if tool.lanes and tool.started_at is not None]
+
+    def arriving(self, now: float) -> bool:
+        """Whether a launch in the live region is still typing itself in: frames are due at its pace."""
+        return any(now < tool.started_at + (min(len(tool.lanes), LAUNCH_ROWS) - 1) * ENTER_STAGGER + ENTER_SECONDS
+                   for tool in self._live_launches())
 
     def _glints(self, now: float | None) -> tuple[float | None, ...]:
         """How far the band over every recall not yet taken has gone: what a live render depends on beyond the

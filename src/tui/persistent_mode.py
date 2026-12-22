@@ -12,16 +12,22 @@ from typing import TYPE_CHECKING, Any
 from ..plugin_bundle.omh import persistent_input
 from .aura import aura_text
 from .markdown import clean_text
+from .motion import METER_CELLS, share_meter
 from .style import Line, Span
 from .theme import workflow_aura
 from .transcript import NOTICE_INFO, NOTICE_WARN, NoticeBlock, as_text
 from .turn_ends import TURN_STOPPED
-from .width import truncate_line
+from .width import line_width, truncate_line
 
 if TYPE_CHECKING:
     from concurrent.futures import Future
 
     from ..plugin_bundle.omh.persistent import Persistent
+
+
+PERSISTENT_LABEL = "Persistent"
+# The state in a glyph as well as a word: a loop under way, one holding for its next round, one stopped.
+PERSISTENT_MARKS = {"active": "↻", "waiting": "↻", "armed": "○", "paused": "▪"}
 
 
 class PersistentMixin:
@@ -30,6 +36,7 @@ class PersistentMixin:
     persistent_admitted = False
     persistent_preview_policy = "explicit"
     suggested_input = ""
+    persistent_wait: tuple[float, float] = (0.0, 0.0)  # when the countdown shown ends, and the seconds it began with
     persistent_background: tuple[str, str, Future[str]] | None = None
 
     def _restore_persistent(self, *, requested: bool = False) -> None:
@@ -61,25 +68,53 @@ class PersistentMixin:
             self.transcript.add_aside(NoticeBlock(text, level))
 
     def _persistent_line(self, cols: int) -> Line | None:
+        """The Persistent row over the composer: its state, one meter, then the facts, the ones to act on first.
+
+        The meter is the share of the run's budget used (its rounds or its minutes, whichever is further along), or,
+        while it waits, the countdown to the next round draining; an armed or paused row has none. A narrow row loses facts from the end, and the
+        meter only once it has no room beside the state."""
         mode = self.persistent
         if mode is None or mode.state not in ("armed", "active", "waiting", "paused"):
             return None
-        # The countdown, cancellation key and pause reason come before details on narrow terminals.
-        status = mode.status()
-        words = mode.line()
+        theme, status = self.theme, mode.status()
+        budget = max(status["rounds"] / max(status["max_rounds"], 1),
+                     status["elapsed_seconds"] / max(status["max_seconds"], 1))
+        spent = f"{status['rounds']}/{status['max_rounds']} rounds · " \
+                f"{status['elapsed_seconds'] // 60}/{status['max_seconds'] // 60} min"
+        share: float | None = min(budget, 1.0)
         if mode.state == "waiting":
-            words = (f"Persistent {status['wait_seconds']}s · Esc pauses · {status['rounds']}/{status['max_rounds']} rounds"
-                     f" · {status['elapsed_seconds'] // 60}/{status['max_seconds'] // 60} min · {status['progress']}"
-                     f" · review {status['review']} · {status['strategy']} · {status['reason']}")
+            left = mode.due_in()
+            began = self.persistent_wait
+            ends = self.wall_clock() + left
+            if abs(began[0] - ends) > 0.5:  # another wait: a new round, a retry or a new loop
+                began = self.persistent_wait = ends, max(left, 1.0)
+            share = left / began[1]
+            state = f"next round in {status['wait_seconds']}s"
+            facts = ["Esc pauses", spent, status["progress"], f"review {status['review']}", status["strategy"],
+                     status["reason"]]
         elif mode.state == "paused":
-            words = f"Persistent paused · {status['reason']} · /persistent resume"
-        label, space, detail = " ".join(clean_text(words).split()).partition(" ")
-        if mode.state == "paused" or not self._aura_moves("persistent"):
-            return truncate_line((Span(label + space + detail, self.theme.label),), cols)
+            share, state = None, "paused"
+            facts = [status["reason"], "/persistent resume", spent]
+        elif mode.state == "armed":
+            share, state = None, "armed"
+            facts = ["your next message is the objective", "/persistent stop cancels"]
+        else:
+            state = "working"
+            facts = [spent, status["progress"], f"review {status['review']}", status["strategy"], status["reason"]]
+        moves = mode.state != "paused" and self._aura_moves("persistent")
         # Keep countdown, progress and control hints steady. Only an active turn already ticking moves.
         phase = self._held_frame() if mode.state == "active" and self._busy() else 0
-        title = aura_text(label, *workflow_aura(self.theme, "persistent"), phase)
-        return truncate_line((*title, Span(space + detail, self.theme.label)), cols)
+        base, glint = workflow_aura(theme, "persistent")
+        label = aura_text(PERSISTENT_LABEL, base, glint, phase) if moves else [Span(PERSISTENT_LABEL, theme.label)]
+        mark = Span(PERSISTENT_MARKS[mode.state] + " ", theme.warn if mode.state == "paused" else theme.label)
+        head: Line = (mark, *label, Span(f" {state}", theme.warn if mode.state == "paused" else theme.text))
+        meter: Line = ()
+        if share is not None:
+            meter = (Span("  "), *share_meter(share, base[len(base) // 2] if base else theme.label, theme.dim))
+            if line_width(head) + METER_CELLS + 2 > cols:
+                meter = ()
+        said = " · ".join(fact for fact in (" ".join(clean_text(str(fact)).split()) for fact in facts) if fact)
+        return truncate_line((*head, *meter, Span(f"  {said}", theme.muted)), cols)
 
     def _persistent_slash(self, text: str, images: tuple, depth: int) -> None:
         if depth:

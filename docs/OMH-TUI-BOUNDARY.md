@@ -295,10 +295,16 @@ The command needs a stored session, its Hermes home and its OMH home.
 `/persistent status` shows the strategy, round and time limits, progress,
 review and the reason for any pause. The terminal shows the running state
 above the composer and counts down to a follow-up there. Esc cancels a
-wait. `/persistent pause` prevents another round, `/persistent resume` asks
-Hermes to check the last checkpoint and continue, and `/persistent stop`
-ends the mode and interrupts its own admitted, running turn. These controls
-do not cancel work delegated to other sessions.
+wait. That row leads with a glyph and the state (`↻` working or next round in
+N seconds, `○` armed, `▪` paused). While working, a 12-cell meter shows the
+larger of the rounds and minutes used; while waiting, it drains with the
+countdown; armed and paused rows have none. A narrow row cuts facts from the
+end and drops the meter only when it does not fit beside the state. A `/goal`
+row, while there is one, takes this row's place. `/persistent pause` prevents
+another round, `/persistent resume` asks Hermes to check the last checkpoint
+and continue, and `/persistent stop` ends the mode and interrupts its own
+admitted, running turn. These controls do not cancel work delegated to other
+sessions.
 
 Only an admitted main turn this terminal submitted can advance the mode.
 The shared gateway may acknowledge an idle prompt as queued. The terminal
@@ -511,6 +517,7 @@ in its mark's glyph and colour as the dag view draws it (running blue `○`, don
 green `●`, failed red `✗`), its name in its tool family's hue at 4.5:1 on dark
 and light, consecutive skill loads and tool-detail reads folded into one row,
 consecutive calls of one other tool folded into one row over their commands,
+a `delegate_task` launch drawn as a tree (below),
 the composer between two full-width rules with no side edges, and a framed
 clarify question's key row immediately inside its lower rule; none of it
 changes what the TUI sends or answers.
@@ -527,6 +534,16 @@ whose image store is not the main screen's: it is written once the main screen
 is back, and the pager shows a kitty preview as its caption only.
 
 ## Agent views
+
+A `delegate_task` call that hands out work is drawn in the transcript as
+`● N agents launched  (↓ to manage)` (`○ N agents launching…` while it runs)
+over one `├─`/`└─` branch per agent title, without the `[dag:…]` markers. Past
+10 agents it shows nine and `+N more`; Ctrl+O shows all of them and the call's
+result text. A call with a single `goal` and no `args.tasks` is a tree of one.
+The call keeps its own one-line row for control actions (`list`, `steer`,
+`stop`, `continue`), for a failed or denied launch, for one whose results
+return inside the call, and where a task or the
+call has no goal.
 
 In the composer, `/agents <task>` or `Agents: <task>` selects Agents.
 `/dag <task>` or `DAG: <task>` selects DAG. Only the slash command's opening marker
@@ -570,6 +587,36 @@ to fit the view's cap before a count row cuts it; Down gives the tree the keys
 (the arrows and Space fold), and a new turn keeps the open run's lanes in the
 roster. A run that is over leaves the view as the turn that ended it ends (the
 owner's call of 2026-10-26); its end print stays in the transcript.
+
+Outside a DAG tree, the agent view and the list are a `● main` row over one row
+per agent. `● main` carries the batch's meter, its counts in words and its time,
+tool calls and output tokens. An agent's row carries its state glyph, title,
+activity (where it fits) and figures.
+
+Motion on these rows is display only. Background agents outlive the turn, and
+while any runs the view keeps ticking. A new agent row, and a branch of a live
+launch tree, is laid out at its final height and then painted left to right
+over 0.24 s, 0.07 s after the one before it in a batch, so the composer does
+not move as a row arrives; the loop paints every 0.04 s for that moment. However large the batch, its last
+row begins within 0.6 s of its first. The rows of a DAG run's tree arrive the
+same way when their layer opens. A
+frame drawn within 0.9 s of an agent's end draws its title in its mark's
+colour; later frames mute it. With `OMH_TUI_REDUCED_MOTION` or `NO_COLOR`, and
+while the window is unfocused, rows are whole from their first frame, no
+finished row is lit, and the view repaints once a second for the clocks of
+agents that run or wait. The agent rows schedule no frames while the pager or a
+DAG tree stands in their place, while the screen has no room for them, or once
+no agent runs, waits, arrives or has just ended; a running turn still repaints
+on its own clock. State is never told by
+colour alone on an agent's row (`✓`, `✗`, `▪`, `○`, `◌` or a spinner) or on
+`● main` (counts in words, which a narrow row keeps after its meter is gone).
+
+A DAG tree's header ends in the same meter over the run's nodes: green for
+done, red for failed, grey for interrupted or unknown. There is none for a run
+of one node, for a graph the reader cut (its hidden nodes' states are not
+known), or where the header leaves it no room. On a terminal of 36 rows or more
+a blank row sets the view or the tree off from the info line; it goes with
+them.
 
 In `/dag`, `h` opens Runs. The history reader checks local DAG records across
 verified segments of the current conversation on a background thread. Selecting

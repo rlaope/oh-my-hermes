@@ -258,12 +258,13 @@ def mark_rows(
     marked: list[Line] = []
     for line, row_id in zip(lines, ids):
         glyph, style = (VIEWED_MARK, theme.running) if row_id == viewing else (AWAY_MARK, theme.muted)
-        if len(line) == 1 and len(line[0].text) > 3:  # the highlighted row: one span, `❯ ` and its mark first
+        if len(line) == 1 and len(line[0].text) > 6:  # the highlighted row: one span, `❯ `, its branch and its mark
             text = line[0].text
+            at = 5 if text[2] in "├└" else 2
             if row_id == selected:
-                marked.append((Span(text[:2] + glyph + text[3:], line[0].style),))
+                marked.append((Span(text[:at] + glyph + text[at + 1:], line[0].style),))
             else:
-                marked.append((Span(text[:2]), Span(glyph, style), Span(text[3:], theme.text)))
+                marked.append((Span(text[:at]), Span(glyph, style), Span(text[at + 1:], theme.text)))
         elif len(line) >= 2 and len(line[1].text) == 1:
             marked.append((line[0], Span(glyph, style), *line[2:]))
         else:

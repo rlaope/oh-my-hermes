@@ -30,6 +30,7 @@ from omh.tui.frame import BROWSING_HINT, build_frame, rule_line
 from omh.tui.frame import MODE_ACCEPT, MODE_ACCEPT_PLAN, MODE_PLAN, MODE_SHELL
 from omh.tui.layout import (
     AGENT_VIEW_ROWS,
+    AIRY_ROWS,
     BLANK,
     BOTTOM_RULE_MIN_ROWS,
     MIN_COLS,
@@ -151,7 +152,11 @@ class AgentViewBudgetTests(unittest.TestCase):
                 continue
             left = max(rows - 1, 0) - (plain_budget.total - plain_budget.tail)
             self.assertEqual(with_view.agents, min(agents_rows, left), where)
-            self.assertEqual(with_view.tail, min(tail_rows, left - with_view.agents), where)
+            # The blank row over the view on a tall terminal comes out of a long tail, never out of its last row.
+            spare = left - with_view.agents
+            gap = int(with_view.agents > 1 and rows >= AIRY_ROWS and spare > min(tail_rows, 1))
+            self.assertEqual(with_view.agents_gap, gap, where)
+            self.assertEqual(with_view.tail, min(tail_rows, spare - gap), where)
 
     def test_the_view_leaves_the_tail_its_floor_and_takes_the_rest(self) -> None:
         # 12 rows, a full slot: seven rows after the composer frame and the info line, four of them the slot's.

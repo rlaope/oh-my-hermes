@@ -172,7 +172,8 @@ class WorkflowDraftTests(unittest.TestCase):
             app._adopt_stored(PARENT)
             send(app, "/persistent start")
             self.assertEqual(app.persistent.state, "armed")
-            self.assertEqual(text_of(app._persistent_line(120)), app.persistent.line())
+            self.assertEqual(text_of(app._persistent_line(120)),
+                             "○ Persistent armed  your next message is the objective · /persistent stop cancels")
             type_text(app, "Fix the failing tests and verify the build")
             self.assertEqual(app._composer_preview().kind, "persistent")
             app.composer.text = ""

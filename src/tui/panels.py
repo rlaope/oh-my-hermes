@@ -721,7 +721,8 @@ def _repeat_chip(repeat: Mapping[str, Any]) -> tuple[str, str]:
     return f"repeat x{count}{f' cycle-of-{period}' if period > 1 else ''}{suffix}", stage
 
 
-def hud_chips(payload: Any, theme: Theme, turn_runs: bool = True, question_waits: bool = False) -> tuple[Line, ...]:
+def hud_chips(payload: Any, theme: Theme, turn_runs: bool = True, question_waits: bool = False,
+              own_calls: tuple[int, float] | None = None) -> tuple[Line, ...]:
     """The HUD's session-wide chips for the info line's right side, each its own line; none without a valid payload.
 
     The chips are the widget header's facts about the whole session rather
@@ -730,7 +731,10 @@ def hud_chips(payload: Any, theme: Theme, turn_runs: bool = True, question_waits
     where this install has seen `post_tool_call` fire, and only while
     `turn_runs`: the snapshot lags the turn's end by a poll or more). While
     `question_waits` the calls are counted without the oldest one's seconds,
-    since the working row's clock is that wait's. The widget's `yolo mode:
+    since the working row's clock is that wait's. The snapshot counts the calls
+    of every session on the machine; `own_calls` (`Transcript.open_calls`) is
+    this session's count and its oldest call's seconds, shown instead, so a
+    session never shows another one's calls. The widget's `yolo mode:
     on|off` chip is not drawn: the info line states the approval mode (accept
     all) as Hermes confirmed it for this session, and the HUD's reading of
     Hermes' saved state lags behind a switch, so the two said opposite things.
@@ -744,9 +748,11 @@ def hud_chips(payload: Any, theme: Theme, turn_runs: bool = True, question_waits
         chips.append((Span(chip, replace(tone, bold=stage != "watching")),))
     activity = _mapping(payload.get("activity"))
     if turn_runs and activity.get("live") and activity.get("post_tool_call_observed"):
-        count = _plural(_count(activity.get("open_call_count")), "tool")
-        oldest = _elapsed(activity.get("oldest_open_elapsed_seconds")) or "0s"
-        chips.append((Span(count if question_waits else f"{count} · {oldest}", theme.warn),))
+        calls, seconds = own_calls if own_calls is not None else (
+            _count(activity.get("open_call_count")), activity.get("oldest_open_elapsed_seconds"))
+        if calls:
+            count, oldest = _plural(calls, "tool"), _elapsed(seconds) or "0s"
+            chips.append((Span(count if question_waits else f"{count} · {oldest}", theme.warn),))
     return tuple(chips)
 
 

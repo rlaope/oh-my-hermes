@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import random
+import re
 import unittest
 
 from _tui_lines import line_text, lines_text
@@ -106,6 +107,12 @@ def style_of(line: Line, text: str) -> Style:
     raise AssertionError(f"{text!r} is in no span of {line_text(line)!r}")
 
 
+def main_row(batch: str, totals: str, width: int = 80, lead: str = "  ") -> str:
+    """The `● main` row whole: its batch's meter and counts after the name, the batch's totals at the right edge."""
+    left = f"{lead}● main  {batch}"
+    return left + totals.rjust(width - len(left))
+
+
 def every_row(roster: Roster, width: int = 60, now: float = 50.0) -> list[Line]:
     """Every row the roster can draw at `width`: the agent view, collapsed and whole, the list, and each agent's log
     view."""
@@ -183,18 +190,18 @@ class RelayFixtureTests(unittest.TestCase):
         self.assertEqual(
             lines_text(roster.view_lines(70, THEME, 0, 7, 500.0)),
             [  # each row's title, then the model it ran on leading its figures; a row's count without the word
-                "  ● main",
-                "  ✓ find usages of old_ap…  deepseek-v4.1-flash · 12s · 6 tools · ↓340",
-                "  ✗ read the diff for risks        deepseek-v4.1-flash · 30s · 0 tools",
+                main_row("━━━━━━━━━━━━  1 failed · 1 done", "12s · 6 tools · ↓340", 70),
+                "  ├─ ✓ find usages of …  deepseek-v4.1-flash     12s   6 tools    ↓340",
+                "  └─ ✗ read the diff f…  deepseek-v4.1-flash     30s   0 tools" + " " * 8,  # no count: a blank cell
             ],
         )
         rows, ids = roster.list_lines(70, THEME, SECOND, 0, 6, 500.0)
         self.assertEqual(
             lines_text(rows),
             [
-                "  ● main",
-                "  ✓ find usages of old_ap…  deepseek-v4.1-flash · 12s · 6 tools · ↓340",
-                "❯ ✗ read the diff for risks        deepseek-v4.1-flash · 30s · 0 tools",
+                main_row("━━━━━━━━━━━━  1 failed · 1 done", "12s · 6 tools · ↓340", 70),
+                "  ├─ ✓ find usages of …  deepseek-v4.1-flash     12s   6 tools    ↓340",
+                "❯ └─ ✗ read the diff f…  deepseek-v4.1-flash     30s   0 tools" + " " * 8,
             ],
         )
         self.assertEqual(ids, (MAIN_ID, FIRST, SECOND))
@@ -668,14 +675,15 @@ class ViewTests(unittest.TestCase):
             feed(roster, "start", subagent_id=f"sa-{status}", goal=status)
             feed(roster, "complete", subagent_id=f"sa-{status}", status=status)
         rows = roster.view_lines(40, THEME, 2, 20, 0.0)
-        self.assertEqual([line_text(row)[:4] for row in rows],
-                         ["  ● ", "  ⠹ ", "  ✓ ", "  ◌ ", "  ✗ ", "  ✗ ", "  ✗ ", "  ▪ "])
+        self.assertEqual(line_text(rows[0])[:4], "  ● ")
+        self.assertEqual([line_text(row)[:7] for row in rows[1:]],
+                         ["  ├─ ⠹ ", "  ├─ ✓ ", "  ├─ ◌ ", "  ├─ ✗ ", "  ├─ ✗ ", "  ├─ ✗ ", "  └─ ▪ "])
         for row, glyph, style in zip(rows, "●⠹✓◌✗✗✗▪", (THEME.running, THEME.running, THEME.ok, THEME.muted,
                                                        THEME.error, THEME.error, THEME.error, THEME.muted)):
             with self.subTest(glyph=glyph):
                 self.assertEqual(style_of(row, glyph), style)
         # What still runs or waits reads in the text colour; a finished agent's goal is muted.
-        self.assertEqual([style_of(row, line_text(row)[4:].split("  ")[0]) for row in rows[1:]],
+        self.assertEqual([style_of(row, line_text(row)[7:].split("  ")[0]) for row in rows[1:]],
                          [THEME.text, THEME.muted, THEME.text, THEME.muted, THEME.muted, THEME.muted, THEME.muted])
 
     def test_the_spinner_frame_picks_the_running_glyph(self) -> None:
@@ -683,13 +691,13 @@ class ViewTests(unittest.TestCase):
         roster = started(FIRST)
         for frame, glyph in ((0, "⠋"), (4, "⠼"), (9, "⠏"), (10, "⠋"), (23, "⠸")):
             with self.subTest(frame=frame):
-                self.assertEqual(line_text(roster.view_lines(40, THEME, frame, 7, 0.0)[1])[:4], f"  {glyph} ")
+                self.assertEqual(line_text(roster.view_lines(40, THEME, frame, 7, 0.0)[1])[:7], f"  └─ {glyph} ")
 
     def test_the_view_is_the_lists_rows_with_none_highlighted(self) -> None:
         roster = started("sa-a", "sa-b", now=3.0)
         view = lines_text(roster.view_lines(56, THEME, 0, 7, 20.0))
         listed = lines_text(roster.list_lines(56, THEME, "sa-a", 0, 7, 20.0)[0])
-        self.assertEqual(view[0], "  ● main")
+        self.assertEqual(view[0], main_row("────────────  2 running", "17s · 0 tools", 56))
         self.assertEqual(len(view), len(listed), "Down highlights a row and moves none")
         self.assertEqual([row[2:] for row in view], [row[2:] for row in listed])
         self.assertEqual([row[:2] for row in listed], ["  ", "❯ ", "  "])
@@ -699,11 +707,12 @@ class ViewTests(unittest.TestCase):
         feed(roster, "spawn_requested", 10.0, "sa-wait", goal="wait for a worker")
         row = line_text(roster.view_lines(50, THEME, 0, 7, 45.0)[1])
         # The wait leads the model's figures; where both do not fit, the model alone (#2223 review R2).
-        self.assertEqual(row, "  ◌ wait for a worker" + " " * 10 + "deepseek-v4.1-flash")
+        self.assertEqual(row, "  └─ ◌ wait for a worker" + " " * 7 + "deepseek-v4.1-flash")
         wide = line_text(roster.view_lines(70, THEME, 0, 7, 45.0)[1])
-        self.assertTrue(wide.endswith("  deepseek-v4.1-flash · waiting 35s"), wide)
+        self.assertTrue(wide.endswith("  deepseek-v4.1-flash" + " " * 7 + "waiting 35s"), wide)
         feed(roster, "start", 50.0, "sa-wait")
-        self.assertEqual(line_text(roster.view_lines(50, THEME, 0, 7, 52.0)[1]), "  ⠋ wait for a worker     deepseek-v4.1-flash · 2s")
+        self.assertEqual(line_text(roster.view_lines(50, THEME, 0, 7, 52.0)[1]),
+                         "  └─ ⠋ wait for a worker   deepseek-v4.1-flash  2s")
 
     def test_more_agents_than_rows_keep_the_running_ones_and_count_the_rest_on_the_last_row(self) -> None:
         roster = Roster()
@@ -727,7 +736,10 @@ class ViewTests(unittest.TestCase):
             with self.subTest(max_rows=max_rows):
                 rows = lines_text(roster.view_lines(80, THEME, 0, max_rows, 0.0))
                 self.assertEqual(len(rows), min(max_rows, 7))
-                shown = [row[2:].split("  ")[0].replace("⠋ ", "").replace("✓ task", "task").replace("✗ ", "")
+                branches = [row[2:4] for row in rows if row[2:4] in ("├─", "└─")]
+                self.assertEqual(branches, ["├─"] * 5 + ["└─"] if max_rows == 7 else ["├─"] * len(branches),
+                                 "the tree closes on its last agent only while no agent is cut")
+                shown = [row[2:].split("  ")[0].lstrip("├└─ ").replace("⠋ ", "").replace("✓ task", "task").replace("✗ ", "")
                          .replace("◌ ", "") for row in rows]
                 self.assertEqual(shown, expected)
 
@@ -738,7 +750,8 @@ class ViewTests(unittest.TestCase):
         feed(roster, "start", subagent_id="sa-stop", goal="stopped")
         feed(roster, "complete", subagent_id="sa-stop", status="interrupted")
         done, stopped = roster.view_lines(40, THEME, 0, 7, 0.0)[1:]
-        self.assertEqual((line_text(done)[:4], style_of(done, "✓")), ("  ✓ ", THEME.ok))
+        self.assertEqual((line_text(done)[:7], style_of(done, "✓")), ("  ├─ ✓ ", THEME.ok))
+        self.assertEqual(line_text(stopped)[:7], "  └─ ▪ ")
         self.assertFalse("✓" in line_text(stopped))
         self.assertNotEqual(style_of(stopped, "▪"), THEME.ok)
 
@@ -749,7 +762,7 @@ class ViewTests(unittest.TestCase):
                 feed(roster, "start", subagent_id="sa-x", goal="odd end")
                 feed(roster, "complete", subagent_id="sa-x", status=status)
                 row = roster.view_lines(40, THEME, 0, 7, 0.0)[1]
-                self.assertEqual(line_text(row)[:4], "  ○ ")
+                self.assertEqual(line_text(row)[:7], "  └─ ○ ")
                 self.assertEqual(style_of(row, "○"), THEME.muted)
                 self.assertEqual(roster.agents["sa-x"].status, "ended")
                 self.assertNotIn("✓", line_text(roster.view_lines(40, THEME, 0, 2, 0.0)[-1]))
@@ -792,17 +805,17 @@ class ListTests(unittest.TestCase):
             self.assertEqual(self._roster().list_lines(60, THEME, MAIN_ID, 0, max_rows, 0.0), ([], ()))
 
     def test_rows_are_marker_glyph_goal_and_right_aligned_figures(self) -> None:
-        rows, ids = self._roster().list_lines(56, THEME, "sa-b", 2, 6, 20.0)
+        rows, ids = self._roster().list_lines(64, THEME, "sa-b", 2, 6, 20.0)
         self.assertEqual(
             lines_text(rows),
             [
-                "  ● main",
-                "  ⠹ find usages of…  deepseek-v4.1-flash · 10s · 4 tools",  # the title is cut first
-                "❯ ⠹ read the diff fo…  deepseek-v4.1-flash · 4s · 1 tool",
+                main_row("────────────  2 running", "10s · 5 tools", 64),
+                "  ├─ ⠹ find usages of ol…  deepseek-v4.1-flash     10s   4 tools",  # the title is cut first
+                "❯ └─ ⠹ read the diff for…  deepseek-v4.1-flash      4s    1 tool",
             ],
         )
         self.assertEqual(ids, (MAIN_ID, "sa-a", "sa-b"))
-        self.assertEqual([line_width(row) for row in rows], [8, 56, 56])
+        self.assertEqual([line_width(row) for row in rows], [64, 64, 64])
 
     def test_only_the_selected_row_is_the_menu_bar_and_it_spans_the_width(self) -> None:
         rows, _ = self._roster().list_lines(50, THEME, "sa-a", 0, 6, 20.0)
@@ -811,9 +824,9 @@ class ListTests(unittest.TestCase):
         self.assertEqual(style_of(rows[0], "main"), THEME.text)
         self.assertEqual(style_of(rows[2], "⠋"), THEME.running)
         self.assertEqual(style_of(rows[2], "read the diff"), THEME.text)
-        self.assertEqual(style_of(rows[2], "deepseek-v4.1-flash · 4s"), THEME.muted)
+        self.assertEqual(style_of(rows[2], "deepseek-v4.1-flash   4s"), THEME.muted)
         rows, _ = self._roster().list_lines(50, THEME, MAIN_ID, 0, 6, 20.0)
-        self.assertEqual(line_text(rows[0]), "❯ ● main" + " " * 42)
+        self.assertEqual(line_text(rows[0]), main_row("────────────  2 running", "10s · 5 tools", 50, "❯ "))
         self.assertEqual({span.style for span in rows[0]}, {THEME.menu_current})
 
     def test_an_unknown_selection_highlights_nothing_and_shows_the_top(self) -> None:
@@ -826,8 +839,8 @@ class ListTests(unittest.TestCase):
         roster = self._roster()
         feed(roster, "complete", 30.0, "sa-a", status="completed", duration_seconds=75.2, tool_count=5)
         rows, _ = roster.list_lines(60, THEME, MAIN_ID, 0, 6, 9999.0)
-        self.assertEqual(line_text(rows[1]), "  ✓ find usages of …  deepseek-v4.1-flash · 1m 15s · 5 tools")
-        self.assertTrue(line_text(rows[2]).endswith(" · 2h 46m · 1 tool"), line_text(rows[2]))
+        self.assertEqual(line_text(rows[1]), "  ├─ ✓ find usages o…  deepseek-v4.1-flash  1m 15s   5 tools")
+        self.assertTrue(line_text(rows[2]).endswith("  2h 46m    1 tool"), line_text(rows[2]))
 
     def test_the_list_scrolls_only_as_far_as_the_selection_needs(self) -> None:
         roster = started(*[f"sa-{index}" for index in range(10)])
@@ -857,9 +870,9 @@ class ListTests(unittest.TestCase):
     def test_narrow_rows_keep_the_model_then_the_title_alone(self) -> None:
         roster = self._roster()
         cases = {
-            80: "  ⠋ find usages of old_api in the tree       deepseek-v4.1-flash · 10s · 4 tools",
-            52: "  ⠋ find usages of old_a…  deepseek-v4.1-flash · 10s",
-            42: "  ⠋ find usages of o…  deepseek-v4.1-flash",
+            80: "  ├─ ⠋ find usages of old_api in the tree  deepseek-v4.1-flash     10s   4 tools",
+            52: "  ├─ ⠋ find usages of old…  deepseek-v4.1-flash  10s",
+            42: "  ├─ ⠋ find usages o…  deepseek-v4.1-flash",
             36: "  ⠋ find usages of old_api in the t…",
             20: "  ⠋ find usages of …",
             8: "  ⠋ fin…",
@@ -885,13 +898,13 @@ class ListTests(unittest.TestCase):
         self.assertEqual(line_text(rows[1]), "❯ ⠋ 한글 검색 에이전트 실행 … ")  # no room for the model: the title alone
         self.assertEqual(line_width(rows[1]), 30)
         rows, _ = roster.list_lines(60, THEME, "sa-a", 0, 6, 5.0)
-        self.assertTrue(line_text(rows[1]).endswith("  deepseek-v4.1-flash · 5s · 0 tools"), line_text(rows[1]))
+        self.assertTrue(line_text(rows[1]).endswith("  deepseek-v4.1-flash      5s   0 tools"), line_text(rows[1]))
 
     def test_an_agent_without_a_goal_is_named_agent(self) -> None:
         roster = Roster()
         feed(roster, "start", goal="")
-        self.assertEqual(line_text(roster.list_lines(40, THEME, MAIN_ID, 0, 6, 0.0)[0][1])[:9], "  ⠋ agent")
-        self.assertEqual(line_text(roster.view_lines(40, THEME, 0, 6, 0.0)[1])[:9], "  ⠋ agent")
+        self.assertEqual(line_text(roster.list_lines(40, THEME, MAIN_ID, 0, 6, 0.0)[0][1])[:12], "  └─ ⠋ agent")
+        self.assertEqual(line_text(roster.view_lines(40, THEME, 0, 6, 0.0)[1])[:12], "  └─ ⠋ agent")
         self.assertEqual(lines_text(roster.log_lines(FIRST, 40, THEME, 0.0))[0], "agent")
 
 
@@ -927,8 +940,9 @@ class TokenTests(unittest.TestCase):
     def test_a_read_count_shows_on_the_row_and_in_the_log_header(self) -> None:
         roster = self._roster()
         roster.ingest_tokens({"child-a": 1234})
-        self.assertEqual(self.row(roster, 1), "  ⠋ find usages of old_a…  deepseek-v4.1-flash · 10s · 3 tools · ↓1.2k")
-        self.assertEqual(self.row(roster, 2), "  ⠋ read the diff for risks         deepseek-v4.1-flash · 4s · 0 tools")  # no count
+        self.assertEqual(self.row(roster, 1), "  ├─ ⠋ find usages of …  deepseek-v4.1-flash     10s   3 tools   ↓1.2k")
+        self.assertEqual(self.row(roster, 2),  # no count: its cell is blank
+                         "  └─ ⠋ read the diff f…  deepseek-v4.1-flash      4s   0 tools" + " " * 8)
         self.assertEqual(lines_text(roster.view_lines(70, THEME, 0, 6, 20.0))[1], self.row(roster, 1))
         self.assertEqual(
             lines_text(roster.log_lines("sa-a", 80, THEME, 20.0))[1],
@@ -936,8 +950,8 @@ class TokenTests(unittest.TestCase):
         )
         self.assertEqual(lines_text(roster.log_lines("sa-b", 80, THEME, 20.0))[1], "running · 4s · 0 tools · deepseek-v4.1-flash")
         roster.ingest_tokens({"child-a": 2500, "child-b": 80})
-        self.assertTrue(self.row(roster, 1).endswith("10s · 3 tools · ↓2.5k"))
-        self.assertTrue(self.row(roster, 2).endswith("4s · 0 tools · ↓80"))
+        self.assertTrue(self.row(roster, 1).endswith("     10s   3 tools   ↓2.5k"))
+        self.assertTrue(self.row(roster, 2).endswith("      4s   0 tools     ↓80"))
 
     def test_no_count_is_never_drawn_as_zero(self) -> None:
         roster = self._roster()
@@ -959,7 +973,7 @@ class TokenTests(unittest.TestCase):
         self.assertEqual(roster.token_sessions(30.0), ("child-b",))
         roster.ingest_tokens({"child-a": 1490})  # a read taken before the last call's tokens landed
         self.assertEqual(roster.agents["sa-a"].output_tokens, 1500)
-        self.assertEqual(self.row(roster, 1, now=40.0), "  ✓ find usages of old_a…  deepseek-v4.1-flash · 20s · 3 tools · ↓1.5k")
+        self.assertEqual(self.row(roster, 1, now=40.0), "  ├─ ✓ find usages of …  deepseek-v4.1-flash     20s   3 tools   ↓1.5k")
 
     def test_complete_without_a_count_keeps_the_last_read_and_takes_one_more(self) -> None:
         # Hermes' failure path (`finish_failed`) sends no count, and the tokens of the call that ended the child land
@@ -973,7 +987,7 @@ class TokenTests(unittest.TestCase):
         self.assertEqual(roster.agents["sa-b"].output_tokens, 750)
         self.assertEqual(roster.token_sessions(30.0 + TOKEN_SETTLE_SECONDS), ("child-a", "child-b"))
         self.assertEqual(roster.token_sessions(30.0 + TOKEN_SETTLE_SECONDS + 0.5), ("child-a",))
-        self.assertEqual(self.row(roster, 2, now=60.0), "  ✗ read the diff for ris…  deepseek-v4.1-flash · 14s · 0 tools · ↓750")
+        self.assertEqual(self.row(roster, 2, now=60.0), "  └─ ✗ read the diff f…  deepseek-v4.1-flash     14s   0 tools    ↓750")
         replayed_roster = replayed()  # the recorded timeout: no read, no count, no token part
         self.assertNotIn("↓", line_text(replayed_roster.list_lines(70, THEME, MAIN_ID, 0, 6, 500.0)[0][2]))
 
@@ -1002,7 +1016,7 @@ class TokenTests(unittest.TestCase):
                 self.assertNotIn("↓1.2k\n", "\n".join(facts(width)))
                 self.assertFalse([row for row in facts(width) if row.startswith("tokens")], facts(width))
         self.assertEqual(facts(32)[:2], ["running · 10s · 3 tools ·", "↓1.2k\N{NO-BREAK SPACE}tokens ·"])
-        self.assertTrue(self.row(roster, 1).endswith(" · ↓1.2k"), "a row is cut, never wrapped, and drops the word")
+        self.assertTrue(self.row(roster, 1).endswith("   3 tools   ↓1.2k"), "a row is cut, never wrapped, and drops the word")
 
     def test_counts_are_compact(self) -> None:
         roster = self._roster()
@@ -1011,13 +1025,13 @@ class TokenTests(unittest.TestCase):
             with self.subTest(count=count):
                 roster.ingest_tokens({"child-a": count})
                 row = self.row(roster, 1, 80)
-                self.assertTrue(row.endswith(f"  deepseek-v4.1-flash · 10s · 3 tools · {text}"), row)
+                self.assertTrue(row.endswith(f"  deepseek-v4.1-flash     10s   3 tools  {text:>6}"), row)
 
     def test_a_waiting_agent_shows_only_its_wait(self) -> None:
         roster = Roster()
         feed(roster, "spawn_requested", 10.0, "sa-q", goal="queued work", child_session_id="child-q")
         roster.ingest_tokens({"child-q": 40})
-        self.assertTrue(self.row(roster, 1).endswith("  deepseek-v4.1-flash · waiting 10s"), self.row(roster, 1))
+        self.assertTrue(self.row(roster, 1).endswith("  deepseek-v4.1-flash" + " " * 15 + "waiting 10s"), self.row(roster, 1))
 
     def test_a_narrowing_row_keeps_the_model_longest(self) -> None:
         # The approved order (#2223 review R2): everything, then no tokens, then the model and the time, then the
@@ -1025,25 +1039,25 @@ class TokenTests(unittest.TestCase):
         roster = self._roster()
         roster.ingest_tokens({"child-a": 1234})
         cases = {
-            66: "  ⠋ find usages of o…  deepseek-v4.1-flash · 10s · 3 tools · ↓1.2k",
-            60: "  ⠋ find usages of old…  deepseek-v4.1-flash · 10s · 3 tools",
-            45: "  ⠋ find usages o…  deepseek-v4.1-flash · 10s",
-            40: "  ⠋ find usages of…  deepseek-v4.1-flash",
+            66: "  ├─ ⠋ find usages…  deepseek-v4.1-flash     10s   3 tools   ↓1.2k",
+            60: "  ├─ ⠋ find usages o…  deepseek-v4.1-flash     10s   3 tools",
+            45: "  ├─ ⠋ find usages…  deepseek-v4.1-flash  10s",
+            40: "  ├─ ⠋ find usages…  deepseek-v4.1-flash",
             35: "  ⠋ find usages of old_api in the …",
             20: "  ⠋ find usages of …",
         }
         for width, text in cases.items():
             with self.subTest(width=width):
                 self.assertEqual(line_text(roster.list_lines(width, THEME, MAIN_ID, 0, 6, 20.0)[0][1]), text)
-        steps = ("deepseek-v4.1-flash · 10s · 3 tools · ↓1.2k", "deepseek-v4.1-flash · 10s · 3 tools",
-                 "deepseek-v4.1-flash · 10s", "deepseek-v4.1-flash", "")
+        steps = (("deepseek-v4.1-flash", "10s", "3 tools", "↓1.2k"), ("deepseek-v4.1-flash", "10s", "3 tools"),
+                 ("deepseek-v4.1-flash", "10s"), ("deepseek-v4.1-flash",), ())
         seen = []
         for width in range(90, -1, -1):
             row = roster.list_lines(width, THEME, MAIN_ID, 0, 6, 20.0)[0][1]
             text = line_text(row)
             with self.subTest(width=width):
                 self.assertLessEqual(line_width(row), width)
-                right = text.rsplit("  ", 1)[-1] if "  " in text.strip() else ""
+                right = tuple(re.split(r" {2,}", text.strip())[1:])  # every column after the title
                 self.assertIn(right, steps, text)
             if not seen or seen[-1] != right:
                 seen.append(right)
