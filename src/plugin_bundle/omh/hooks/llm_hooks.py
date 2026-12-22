@@ -1017,13 +1017,13 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
     # route hint and the candidate line rank the whole catalog, and a
     # `--core` home holds ten of its skills, so both are cut to this set
     # before they are rendered (#1954); a skill Hermes resolves to no
-    # directory, to two, or disables in `skills.disabled` is cut too, since
+    # directory, to two, or turned off in its own config is cut too, since
     # `skill_view` answers it "not found" or refuses it. `None` -- the set
     # could not be read -- renders the whole catalog, as before.
     # `route_hint_payload` itself stays unfiltered: its direct-invocation hint
     # records that the person named a workflow, installed or not.
     installed_skills = (
-        hermes_loadable_skill_names(omh_home, hermes_home=hermes_home, platform=kwargs.get("platform"))
+        hermes_loadable_skill_names(omh_home, platform=kwargs.get("platform"))
         if include_awareness
         else None
     )

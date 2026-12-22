@@ -576,14 +576,19 @@ SUBSCRIPTION_CLI_PROFILES: tuple[str, ...] = ("claude-code",)
 # `google`). They are two billing paths for the same models (one pooled plan
 # allowance under the Unpaid Services terms, or per-token Paid Services), so
 # the operator picks: `gemini_route` in providers.json, written by
-# `omh model-chains provider gemini-route plan|api-key`. Unset, the plan
+# `omh model-chains provider gemini-route plan|api-key|antigravity-acp` (the
+# last is the opt-in provider plugin, a second way onto the plan). Unset, the plan
 # serves them (owner decision, 2026-12-10: the subscription goes first) and
 # every surface that settles the tie says so (`GEMINI_ROUTE_NOTICE`). One
 # model can still name its own route in routing/model-providers.json, which
 # wins over this setting.
 GEMINI_ROUTE_PLAN = "plan"
 GEMINI_ROUTE_API_KEY = "api_key"
-GEMINI_ROUTE_CHOICES: tuple[str, ...] = (GEMINI_ROUTE_PLAN, GEMINI_ROUTE_API_KEY)
+# The `antigravity-acp` provider plugin, a second way onto the plan models.
+# Opt-in: it serves ahead of a linked plan or key only when chosen by name.
+GEMINI_ROUTE_ANTIGRAVITY = "antigravity_acp"
+GEMINI_ROUTE_CHOICES: tuple[str, ...] = (GEMINI_ROUTE_PLAN, GEMINI_ROUTE_API_KEY, GEMINI_ROUTE_ANTIGRAVITY)
+ANTIGRAVITY_ACP_PROVIDER_ID = "antigravity-acp"
 GEMINI_ROUTE_DEFAULT = GEMINI_ROUTE_PLAN
 GEMINI_PLAN_PROVIDER_ID = "google-ai-ultra"
 GEMINI_PLAN_PROVIDER_KINDS: frozenset[str] = frozenset({GEMINI_PLAN_PROVIDER_ID})
@@ -618,6 +623,23 @@ GEMINI_ROUTE_PLAN_EXCLUDED_NOTICE = (
     "`omh model-chains provider gemini-route api-key`, or stop excluding the plan."
 )
 
+GEMINI_ROUTE_ANTIGRAVITY_NOT_LINKED_NOTICE = (
+    "The chosen Gemini route is the Antigravity ACP plugin (`gemini_route: antigravity_acp`), but Hermes does not "
+    "have it installed and enabled, or it is excluded in providers.json; another linked Google route serves the "
+    "Gemini models. Run `hermes plugins install antigravity-acp-provider`, or pick `plan` or `api-key` with "
+    "`omh model-chains provider gemini-route`."
+)
+# What the plugin's own Hermes catalog entry discloses, said where it is chosen and shown.
+ANTIGRAVITY_ACP_TERMS_NOTICE = (
+    "antigravity-acp is a community plugin, not affiliated with Google: it runs Google's Antigravity ACP server with "
+    "its own Google sign-in and sends prompts, conversation context and files it reads to Google. Google restricts "
+    "third-party use of personal Antigravity OAuth, so check your account's terms."
+)
+
+
+def is_antigravity_acp_provider(provider_id: object) -> bool:
+    return str(provider_id).casefold() == ANTIGRAVITY_ACP_PROVIDER_ID
+
 
 def gemini_route_unavailable_notice(entitlements: Mapping[str, Any] | None, route: str) -> str:
     """Why the chosen Google route cannot serve, from real link state, else ``""``.
@@ -628,6 +650,8 @@ def gemini_route_unavailable_notice(entitlements: Mapping[str, Any] | None, rout
     clears) has its own wording.
     """
     plan_ids, key_ids = gemini_routes_linked(entitlements)
+    if route == GEMINI_ROUTE_ANTIGRAVITY:
+        return "" if any(map(is_antigravity_acp_provider, plan_ids)) else GEMINI_ROUTE_ANTIGRAVITY_NOT_LINKED_NOTICE
     excluded = set(((entitlements or {}).get("excluded_provider_kinds") or {}).values())
     if route == GEMINI_ROUTE_API_KEY and not key_ids:
         if excluded & GEMINI_API_KEY_PROVIDER_KINDS:
@@ -641,7 +665,7 @@ def gemini_route_unavailable_notice(entitlements: Mapping[str, Any] | None, rout
 
 
 def normalize_gemini_route(value: object) -> str | None:
-    """`plan` / `api_key` from a recorded value (`api-key`, any case), else None."""
+    """A `GEMINI_ROUTE_CHOICES` value from a recorded one (`api-key`, any case), else None."""
     if not isinstance(value, str):
         return None
     route = value.strip().casefold().replace("-", "_")
@@ -680,6 +704,8 @@ def settle_gemini_route(
     - Only the route the operator did NOT choose is present: it still
       serves (never an error), with a notice that the chosen one is not
       linked.
+    - The Antigravity ACP plugin chosen by name: it alone stays when it is
+      linked; when it is not, the default order serves, with a notice.
 
     Several non-plugin plan ids (a canonical `google-ai-ultra` beside an
     alias mapped to the same kind) narrow to the canonical one; a model-
@@ -700,6 +726,9 @@ def settle_gemini_route(
             item for item in plan if item == GEMINI_PLAN_PROVIDER_ID or item.casefold() in HERMES_PLUGIN_PROVIDER_KINDS
         )
     route, chosen = gemini_route_choice(entitlements)
+    if route == GEMINI_ROUTE_ANTIGRAVITY:
+        acp = tuple(item for item in plan if is_antigravity_acp_provider(item))
+        return acp or plan or key, gemini_route_unavailable_notice(entitlements, route)
     if plan and key:
         return (plan if route == GEMINI_ROUTE_PLAN else key), ("" if chosen else GEMINI_ROUTE_NOTICE)
     if chosen and ((route == GEMINI_ROUTE_API_KEY and plan) or (route == GEMINI_ROUTE_PLAN and key)):
@@ -1113,7 +1142,7 @@ def parse_provider_entitlements(raw: object) -> tuple[dict[str, Any] | None, str
     if "gemini_route" in raw:
         route = normalize_gemini_route(raw["gemini_route"])
         if route is None:
-            return document, f"{GEMINI_ROUTE_IGNORED_STATUS}: {raw['gemini_route']!r} is not plan or api_key, so it counts as unset"
+            return document, f"{GEMINI_ROUTE_IGNORED_STATUS}: {raw['gemini_route']!r} is not plan, api_key or antigravity_acp, so it counts as unset"
         document["gemini_route"] = route
     return document, "applied"
 

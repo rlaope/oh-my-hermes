@@ -890,6 +890,13 @@ class SurfaceTests(unittest.TestCase):
             payload = json.loads(out)
             self.assertNotIn("google_ai_ultra_grant", payload)
             self.assertEqual(payload["gemini_route"]["plan_providers"], ["antigravity-acp"])
+            # Choosing the plugin is opt-in, and both the choice and `show` carry its terms.
+            choose = [*homes, "model-chains", "provider", "gemini-route", "antigravity-acp"]
+            _status, chosen, _stderr = run_cli(choose, output_json=False)
+            _status, shown, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
+            self.assertIn("Gemini route: the Antigravity ACP plugin", shown)
+            for said in (chosen, shown):
+                self.assertIn("Google restricts third-party use of personal Antigravity OAuth", said)
             # Once the official `google-ai-ultra` login is also linked, the 7-day grant notice returns.
             _write(hermes_home / "auth.json", _auth_store(credential_pool=_PLAN_POOL))
             _status, text_with_login, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
@@ -1073,7 +1080,7 @@ class GoogleAiUltraTests(unittest.TestCase):
             homes = ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "nowhere")]
             _status, text, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
         self.assertIn("gemini_route ignored: None", text)
-        self.assertIn("gemini-route plan|api-key|clear", text)
+        self.assertIn("gemini-route plan|api-key|antigravity-acp|clear", text)
 
     def test_a_legacy_pool_row_is_not_a_second_plan_provider(self) -> None:
         # The plugin no longer uses a `credential_pool["solstice"]` row; it

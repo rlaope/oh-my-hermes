@@ -1104,8 +1104,8 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
         "hermes_disabled_skill_names",
         INTENTIONAL,
         "Hermes' `agent.skill_utils.get_disabled_skill_names` runs inside `pre_llm_call` and may raise host-specific "
-        "errors such as `yaml.YAMLError`; catching and falling back to the stdlib `config.yaml` reader prevents "
-        "dropping the turn's OMH context while preserving fail-open behavior.",
+        "errors such as `yaml.YAMLError`; an empty set keeps the turn's OMH context and names what the hint "
+        "named before this check existed.",
     ),
     ClassifiedSite(
         'src/plugin_bundle/omh/hooks/ecosystem_hooks.py', '_append_skill_telemetry_jsonl', INTENTIONAL,
@@ -1298,7 +1298,7 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
 # 137 -> 138 / 124 -> 125: slow-stage diagnostics cannot change pre-tool decisions (#3721).
 # 138 -> 139 / 125 -> 126: dag_run.settle fails closed on a check runner error (`check_error`, depth spike).
 # 139 -> 140 / 126 -> 127: `installed_skills.hermes_disabled_skill_names` around Hermes' host disabled-skill reader
-# (any host raise falls back to the stdlib `config.yaml` reader instead of dropping `pre_llm_call`).
+# (a raise reads as nothing turned off, instead of dropping `pre_llm_call`).
 EXPECTED_HANDLER_COUNT = 140
 EXPECTED_ANCHOR_COUNT = 127
 

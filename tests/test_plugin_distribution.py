@@ -27,7 +27,7 @@ load_local_package()
 from _legacy_display import brand_legacy_home, seed_legacy_skins, seed_legacy_widget
 from omh.commands import chat as _chat_module
 from omh.commands import setup as _setup_module
-from omh.config_adapter import external_dirs
+from omh.config_adapter import ensure_external_dir, external_dirs
 from omh.paths import resolve_paths
 from omh.install.plugin_loader_observation import observe_real_loader_registration, resolve_hermes_code_root
 from omh.plugin_pack import inspect_plugin_bundle
@@ -3710,6 +3710,37 @@ class HermesProfileSyncTests(unittest.TestCase):
             status, _, stderr = run_cli(["--hermes-home", str(profile), "uninstall", "--registration-only"])
             self.assertEqual(status, 0, stderr)
             self.assertEqual(external_dirs((profile / "config.yaml").read_text(encoding="utf-8")), [])
+
+    def test_primary_uninstall_keeps_an_isolated_profiles_own_registration(self) -> None:
+        # The store is the profile's own whether setup recorded it in config.yaml or
+        # `.env` names it. A full uninstall refuses while a `.env` store is not in the
+        # config, so that spelling is checked in the registration-only scope.
+        for scope, env_store in (("--registration-only", True), ("--registration-only", False), ("--keep-command", False)):
+            with self.subTest(scope=scope, env_store=env_store), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                status, _, stderr = run_cli(self._base(root) + ["setup"])
+                self.assertEqual(status, 0, stderr)
+                profile = self._profile(root, "work")
+                work_store = root / ".omh-work"
+                status, _, stderr = run_cli(["--omh-home", str(work_store), "--hermes-home", str(profile), "setup"])
+                self.assertEqual(status, 0, stderr)
+                own = (work_store / "skills").resolve().as_posix()
+                shared = (root / ".omh" / "skills").resolve().as_posix()
+                config = profile / "config.yaml"
+                if env_store:
+                    (profile / ".env").write_text(f"OMH_HOME={work_store.as_posix()}\n", encoding="utf-8")
+                    config.write_text(f"skills:\n  external_dirs:\n    - {own}\n", encoding="utf-8")
+                # What an earlier update left behind: the primary's entry beside the profile's own.
+                text = config.read_text(encoding="utf-8")
+                config.write_text(ensure_external_dir(text, Path(shared)).text, encoding="utf-8")
+                self.assertCountEqual(external_dirs(config.read_text(encoding="utf-8")), [own, shared])
+
+                status, stdout, stderr = run_cli(self._base(root) + ["uninstall", scope, "--json"])
+                self.assertEqual(status, 0, stderr)
+                self.assertEqual(external_dirs(config.read_text(encoding="utf-8")), [own])
+                self.assertTrue((profile / "plugins" / "omh").is_dir())
+                self.assertTrue((work_store / "manifest.json").is_file())
+                self.assertEqual(json.loads(stdout)["hermes_profiles"], [{"profile": "work", "status": "isolated_kept"}])
 
     def test_update_still_registers_primary_beside_a_user_authored_skills_dir(self) -> None:
         # Negative case: a secondary profile registering a personal (non-OMH) skills

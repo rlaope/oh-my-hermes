@@ -44,6 +44,7 @@ from ..coding.model_recommendations import resolve_model_recommendation
 from ..config_adapter import (
     ConfigChange,
     anchor_external_dir_entry,
+    anchored_external_dir,
     childless_containers,
     display_read_refusal,
     display_skin_selection,
@@ -1085,6 +1086,11 @@ def _uninstall_hermes_profiles(
     _sync_hermes_profiles respects, so unregistering must not destroy that state.
     One malformed profile config fails its own row and never aborts the primary uninstall
     halfway.
+
+    A profile that owns a separate OMH store (`isolated_profile_skill_entries`)
+    is another install: only the primary's own registrations leave its config,
+    and its skills entry, plugin and settings stay (`isolated_kept`). Its own
+    `omh --omh-home <store> --hermes-home <profile> uninstall` removes those.
     """
     results: list[dict[str, object]] = []
     # The primary config may already have lost its recorded store binding.
@@ -1094,7 +1100,25 @@ def _uninstall_hermes_profiles(
         try:
             clone = _profile_clone(args, primary, profile_dir)
             profile_paths = _paths(clone)
-            read_config(profile_paths.hermes_config_path)
+            profile_config = read_config(profile_paths.hermes_config_path)
+            # Judged against the primary's store, not the profile's: a store the
+            # profile records in its config and one it names in `.env` are both its own.
+            against = OmhPaths(omh_home=primary.omh_home, hermes_home=profile_paths.hermes_home)
+            pointer = managed_current_workflow_pack_dir()
+            if isolated_profile_skill_entries(profile_config, against, current=pointer):
+
+                def _unregister_primary(config_text: str, against: OmhPaths = against) -> ConfigChange:
+                    own = isolated_profile_skill_entries(config_text, against, current=pointer)
+                    return _remove_managed_external_dirs(config_text, against, keep=own)
+
+                update_config(
+                    profile_paths.hermes_config_path,
+                    _unregister_primary,
+                    omh_home=profile_paths.omh_home,
+                    dry_run=bool(args.dry_run),
+                )
+                results.append({**entry, "status": "isolated_kept"})
+                continue
             rows: list[dict[str, str]] = []
 
             def _unregister(config_text: str, profile_paths: OmhPaths = profile_paths) -> ConfigChange:
@@ -1163,6 +1187,7 @@ _PROFILE_STATUS_LABELS = {
     "partially_cleared": "cleared, some config keys kept",
     "unregistered": "unregistered",
     "absent": "nothing to remove",
+    "isolated_kept": "kept: it has its own OMH store",
     "refused": "skipped: it changed while this command ran",
 }
 
@@ -1441,8 +1466,14 @@ def _home_names_managed_dir(config_text: str, paths: OmhPaths) -> bool:
     )
 
 
-def _remove_managed_external_dirs(config_text: str, paths: OmhPaths) -> ConfigChange:
-    """Strip every OMH-managed skills directory this home may carry.
+def _real_dir(path: str | Path) -> str:
+    return os.path.normcase(os.path.realpath(path))
+
+
+def _remove_managed_external_dirs(
+    config_text: str, paths: OmhPaths, *, keep: Iterable[str] = ()
+) -> ConfigChange:
+    """Strip every OMH-managed skills directory this home may carry, except the entries in `keep`.
 
     Removal has to read the same set `_managed_workflow_dir_candidates` reads,
     or the opt-out becomes unreachable on exactly the installs that need it:
@@ -1457,7 +1488,11 @@ def _remove_managed_external_dirs(config_text: str, paths: OmhPaths) -> ConfigCh
     """
     changed = False
     message = ""
-    candidates = _managed_workflow_dir_candidates(paths)
+    kept = frozenset(keep)
+    # A store the home records in its own config is a candidate as well, so
+    # `keep` is applied before anything is removed, by real path.
+    kept_dirs = {_real_dir(anchored_external_dir(entry, paths.hermes_home)) for entry in kept}
+    candidates = [path for path in _managed_workflow_dir_candidates(paths) if _real_dir(path) not in kept_dirs]
     for candidate in candidates:
         change = remove_external_dir(config_text, candidate)
         config_text = change.text
@@ -1474,7 +1509,11 @@ def _remove_managed_external_dirs(config_text: str, paths: OmhPaths) -> ConfigCh
         [
             *managed_candidate_entries(config_text, candidates, hermes_home=paths.hermes_home),
             *generation_pack_entries(config_text, managed_current_workflow_pack_dir(), hermes_home=paths.hermes_home),
-            *manifest_owned_skill_entries(config_text, hermes_home=paths.hermes_home),
+            *(
+                entry
+                for entry in manifest_owned_skill_entries(config_text, hermes_home=paths.hermes_home)
+                if entry not in kept
+            ),
         ],
     )
     if change.changed and not changed:

@@ -596,6 +596,21 @@ class GeminiRouteTieTests(unittest.TestCase):
         self.assertEqual(argon["status"], "error", argon)
         self.assertEqual(argon["inherited_provider"], "antigravity-acp")
 
+    def test_antigravity_acp_serves_ahead_of_the_plan_and_the_key_only_when_chosen(self) -> None:
+        self._home("anthropic", plan=True, key=True, gemini_route="antigravity_acp")
+        missing = self._set(category="deep")
+        self.assertEqual(missing["applied"].get("provider"), "google-ai-ultra", missing)
+        self.assertIn("hermes plugins install antigravity-acp-provider", missing["gemini_route_notice"])
+
+        self._antigravity_acp_plugin()
+        chosen = self._set(category="deep")
+        self.assertEqual(chosen["applied"].get("provider"), "antigravity-acp", chosen)
+        self.assertNotIn("gemini_route_notice", chosen)
+
+        self._home("anthropic", plan=True, key=True, gemini_route="plan")
+        self._antigravity_acp_plugin()
+        self.assertEqual(self._set(category="deep")["applied"].get("provider"), "google-ai-ultra")
+
     def test_antigravity_acp_beside_gemini_api_key_follows_gemini_route(self) -> None:
         self._home("anthropic", plan=False, key=True)
         self._antigravity_acp_plugin()
