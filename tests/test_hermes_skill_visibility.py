@@ -548,7 +548,9 @@ class HermesDisabledSkillsTests(unittest.TestCase):
                 candidates = _context(paths, "s-disabled-cand", hermes)
 
             self.assertNotIn("workflow-learning", route)
-            self.assertIn("selected=doctor", route)
+            # F7 injects no route block; the decided route is the skill line's first skill.
+            self.assertNotIn("[OMH Route Hint]", route)
+            self.assertEqual(_candidates(route)[:1], ["omh-doctor"])
             self.assertNotIn("[OMH Capability Off]", route)
             self.assertNotIn(FIRST_CANDIDATE, _candidates(candidates))
             self.assertTrue(_candidates(candidates))
