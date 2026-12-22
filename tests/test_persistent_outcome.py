@@ -2147,10 +2147,11 @@ class NothingIsLeftUnsaid(unittest.TestCase):
             po._marker(path).write_text("stopped\n")  # the stop lands between create and store
             return made
         self.counter.write_text("4")
-        with mock.patch.object(po, "_open_card", open_card), _kanban_host(), \
+        with mock.patch.object(po, "_open_card", open_card), _kanban_host(status="running"), \
                 mock.patch.object(sys.modules["hermes_cli"].kanban_db, "archive_task",
-                                  side_effect=sqlite3.OperationalError("locked")):
+                                  side_effect=sqlite3.OperationalError("locked")) as archive:
             po.cron_tick(str(path))
+        archive.assert_called_once()  # the archive was tried and failed
         self.assertEqual(tasks["t_1"].status, "running")
         with _board(tasks):
             po.cron_tick(str(path))

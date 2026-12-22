@@ -848,7 +848,8 @@ def _store_card(path: str | Path, seen: dict, out: dict, *, create: bool) -> dic
                 _save(path, record)
             return dict(out, card=task)
     # the outcome moved on while the card was being made: end the card, never leave it
-    _step(_end_attempt, fields, dict(_fields({"card": card})["card"], task=task))
+    if _step(_end_attempt, fields, dict(_fields({"card": card})["card"], task=task))[1]:
+        _step(write_text_atomic, _left(path), (_step(_left(path).read_text)[0] or "") + task + "\n")
     return _dropped({"state": "stopped" if _marker(path).exists() else fields["state"]})
 
 
@@ -858,6 +859,7 @@ def cron_tick(path: str | Path) -> dict:
     A stopped outcome (its marker) does nothing and sends nothing, even when its record cannot be read. A write that
     a final state refuses (`StaleRecord`) is dropped quietly. A metric that fails or times out, or a lock that cannot
     be had in time, is a quiet result naming the error: a traceback on stdout would wake the agent."""
+    _step(_end_left, path)
     try:
         return _send(path, _cron_tick(path))
     except Stopped:
@@ -866,6 +868,22 @@ def cron_tick(path: str | Path) -> dict:
         return {"wakeAgent": False, "dropped": str(error)}
     except (ValueError, OSError) as error:  # metric did not exit 0 or timed out; TimeoutError is an OSError
         return {"wakeAgent": False, "error": f"{type(error).__name__}: {error}"}
+
+
+def _left(path: str | Path) -> Path:
+    """Cards made for an outcome that had moved on, whose archive failed: every later tick tries them again."""
+    return Path(path).with_name(f".{Path(path).stem}.left")
+
+
+def _end_left(path: str | Path) -> None:
+    from hermes_cli import kanban_db, kanban_db_connect  # Hermes host modules, not bundle siblings
+    left = _left(path)
+    if not left.is_file():
+        return
+    with kanban_db_connect.connect_closing() as conn:
+        for task in left.read_text(encoding="utf-8").split():
+            kanban_db.archive_task(conn, task)  # an already ended card answers False: nothing left to do
+    left.unlink()
 
 
 def _send(path: str | Path, out: dict) -> dict:
