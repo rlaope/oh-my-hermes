@@ -2133,30 +2133,6 @@ class NothingIsLeftUnsaid(unittest.TestCase):
     tasks = StopHasOneBoundaryPerStep.tasks
     stop = StopHasOneBoundaryPerStep.stop
 
-    def test_a_failed_archive_after_a_stop_is_tried_again_by_a_later_tick(self):
-        import sqlite3
-        cid, path = StopNeverFails.approved(self)
-        tasks = {}
-        real_open = po._open_card
-
-        def open_card(*args):
-            made = real_open(*args)
-            tasks["t_1"] = types.SimpleNamespace(id="t_1", status="running", created_by="omh-outcome",
-                                                 body=f"x (OMH outcome attempt {made['nonce']})",
-                                                 created_at=int(time.time()), idempotency_key="k")
-            po._marker(path).write_text("stopped\n")  # the stop lands between create and store
-            return made
-        self.counter.write_text("4")
-        with mock.patch.object(po, "_open_card", open_card), _kanban_host(status="running"), \
-                mock.patch.object(sys.modules["hermes_cli"].kanban_db, "archive_task",
-                                  side_effect=sqlite3.OperationalError("locked")) as archive:
-            po.cron_tick(str(path))
-        archive.assert_called_once()  # the archive was tried and failed
-        self.assertEqual(tasks["t_1"].status, "running")
-        with _board(tasks):
-            po.cron_tick(str(path))
-        self.assertEqual(tasks["t_1"].status, "archived")
-
     def test_a_damaged_reservation_of_a_finished_attempt_is_unknown(self):
         for card in ({"task": None, "n": 1, "nonce": 12345}, "broken"):
             with self.subTest(card=card):
@@ -2169,6 +2145,71 @@ class NothingIsLeftUnsaid(unittest.TestCase):
                 reply = self.stop(cid, tasks)
                 self.assertNotIn("had not started", reply)
                 self.assertIn("unknown", reply)
+
+
+
+class ACardLeftRunningIsFoundByItsOwnLookup(unittest.TestCase):
+    """Short review of 505bdb151: no second list of cards. A card made just before a stop whose archive failed is
+    ended by the lookup stop already uses (key prefix and ownership): when stop is sent again, or by a later tick.
+    A card this outcome did not make is never touched, and nothing new is written beside the record."""
+
+    setUp = AstraReviewProbes.setUp  # borrowed, not inherited: the parents' tests must not run twice
+    record = AstraReviewProbes.record
+
+    def leave_a_card_running(self):
+        import sqlite3
+        cid, path = StopNeverFails.approved(self)
+        tasks, real_open = {}, po._open_card
+
+        def open_card(*args):
+            made = real_open(*args)
+            key = po._attempt_key(self.record(path), made)
+            tasks["t_1"] = types.SimpleNamespace(id="t_1", status="running", created_by="omh-outcome",
+                                                 body=f"x (OMH outcome attempt {made['nonce']})",
+                                                 created_at=int(time.time()), idempotency_key=key)
+            tasks["t_human"] = types.SimpleNamespace(id="t_human", status="running", created_by="human", body="x",
+                                                     created_at=int(time.time()), idempotency_key=key + "-forged")
+            po._marker(path).write_text("stopped\n")  # the stop lands between create and store
+            return made
+        self.counter.write_text("4")
+        with mock.patch.object(po, "_open_card", open_card), _kanban_host(status="running"), \
+                mock.patch.object(sys.modules["hermes_cli"].kanban_db, "archive_task",
+                                  side_effect=sqlite3.OperationalError("locked")):
+            po.cron_tick(str(path))
+        self.assertEqual(tasks["t_1"].status, "running")
+        return cid, path, tasks
+
+    def test_stop_sent_again_or_a_later_tick_ends_it_and_touches_nothing_else(self):
+        for again in ("stop sent again", "a later tick"):
+            with self.subTest(again=again):
+                self.setUp()
+                cid, path, tasks = self.leave_a_card_running()
+                files = sorted(p.name for p in path.parent.iterdir())
+                with _board(tasks), mock.patch.object(po, "_cron", return_value={"success": True}):
+                    reply = po.stop_outcome(self.home, cid) if again == "stop sent again" else None
+                    if reply is None:
+                        po.cron_tick(str(path))
+                self.assertEqual((tasks["t_1"].status, tasks["t_human"].status), ("archived", "running"))
+                if reply:
+                    self.assertIn("Attempt 1 (card t_1) was stopped.", reply)
+                self.assertEqual(sorted(p.name for p in path.parent.iterdir()), files)
+                self.assertNotIn(f".{cid}.left", files)
+
+    # reviewer input 1: a file beside the record that names other cards is never read
+    def test_a_file_naming_other_cards_is_never_acted_on(self):
+        cid, path = StopNeverFails.approved(self)
+        tasks = {name: types.SimpleNamespace(id=name, status="running", created_by="human", body="x",
+                                             created_at=int(time.time()), idempotency_key=None)
+                 for name in ("t_human", "t_other")}
+        path.with_name(f".{cid}.left").write_text("t_human\n!!!corrupt!!! t_other ???\n")
+        po._marker(path).write_text("stopped\n")  # a stopped outcome: its ticks only clean up
+        with _board(tasks):
+            po.cron_tick(str(path))
+        self.assertEqual({task.status for task in tasks.values()}, {"running"})
+
+    def test_the_runbook_names_what_stays_uncovered(self):
+        runbook = (Path(__file__).resolve().parents[1] / "docs" / "HERMES_AGENT_INTEGRATION_RUNBOOK.md").read_text()
+        self.assertIn("send /persistent unwatch <id> again", runbook)
 
 
 if __name__ == "__main__":
