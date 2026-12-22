@@ -4,6 +4,10 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Security reports have a private form.** `SECURITY.md` and the new issue page
+  link GitHub's private vulnerability form, which is now on for this repository
+  (#4046, asked by @Sefurio).
+
 ## 6.0.1 - 2026-12-21
 
 - **Follow parallel work from chat.** In Slack, Discord and Telegram, progress
