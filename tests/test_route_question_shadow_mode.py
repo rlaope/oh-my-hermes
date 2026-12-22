@@ -58,6 +58,7 @@ from omh.routing.chat import route_chat_message, route_question_decline_reason  
 from omh.routing.route_question import ROUTE_QUESTION_DECLINE_REASONS, message_digest  # noqa: E402
 from omh.wrapper.contract import build_chat_interaction_payload  # noqa: E402
 from omh.wrapper.route_hints import build_chat_route_hint_payload  # noqa: E402
+from omh.wrapper.sessions import ROUTE_QUESTION_OBSERVED_EVENT as SESSION_EVENT  # noqa: E402
 
 UNDECIDABLE_MESSAGE = "main पर बिल्ड क्यों फेल हो रहा है"
 
@@ -458,6 +459,37 @@ class ShadowReportTests(unittest.TestCase):
     def _record_route(self, base: list[str], message: str) -> None:
         status, _, stderr = run_cli(base + ["chat", "route", "--source", "discord", "--record", message])
         self.assertEqual(status, 0, stderr)
+
+    def test_wrapper_routes_and_answers_share_an_inclusive_window(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            session = root / "sessions" / "one"
+            session.mkdir(parents=True)
+            events = []
+            for index, stamp in enumerate((
+                "2026-01-02T03:04:04.999Z",
+                "2026-01-02T03:04:05.000Z",
+                "2026-01-02T03:04:05.500Z",
+            )):
+                digest = message_digest(str(index))
+                events.append(json.dumps({
+                    "event": SESSION_EVENT, "timestamp": stamp,
+                    "data": {"message_sha256": digest, "action": "fallback"},
+                }))
+                write_route_answer(root, build_route_answer_record(
+                    question_digest=digest, message_sha256=digest, recorded_at=stamp,
+                    answered_by="main_model", route_choice="code-review", fits={"code-review": 0.6},
+                ))
+            (session / "events.jsonl").write_text("\n".join(events) + "\n", encoding="utf-8")
+            for since in ("2026-01-02T03:04:05Z", "2026-01-02T03:04:05.000Z", "2026-01-02T04:04:05+01:00"):
+                with self.subTest(since=since):
+                    report = build_route_question_shadow_report(
+                        root / "runtime" / "route-questions", root / "runs",
+                        sessions_dir=root / "sessions", since=since,
+                    )
+                    self.assertEqual(report["routes"]["by_lane"]["wrapper_session"], 2)
+                    self.assertEqual(report["answers"]["recorded_before_since"], 1)
+                    self.assertEqual(report["answers"]["joined"], 2)
 
     def test_the_newest_route_for_a_request_wins_the_join(self) -> None:
         for first, second in (

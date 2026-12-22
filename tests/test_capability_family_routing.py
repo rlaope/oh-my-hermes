@@ -38,6 +38,7 @@ from omh.plugin_bundle.omh.hooks import llm_hooks
 from omh.plugin_bundle.omh.installed_skills import reset_installed_skill_cache
 from omh.quality.routing_precision import ROUTING_INTERVENTION_CASES, ROUTING_PRECISION_CASES
 from omh.routing.chat import public_chat_route_payload, recommend_route_summary
+from omh.mcp.bridge import _call_tool as mcp_call_tool
 from omh.routing.route_plan import public_workflow_identifier
 from omh.skills.catalog import CORE_SKILLS, installable_skill_names, omh_skill_display_name
 from omh.wrapper.contract import build_chat_interaction_payload
@@ -473,6 +474,15 @@ class OtherSurfaceTests(unittest.TestCase):
         self.assertIn("ulw-research", [hint["workflow"] for hint in bare["route_hint"]["hints"]])
         workflows = {hint["workflow"] for hint in hinted["route_hint"].get("hints", [])}
         self.assertEqual(workflows & _spellings(disabled), set())
+
+    def test_the_mcp_recommend_tool_lists_no_turned_off_skill(self) -> None:
+        with TemporaryDirectory() as tmp:
+            paths = _home(Path(tmp), FAMILY)
+            disabled = capability_off.disabled_skill_families(paths.omh_home)
+            result = mcp_call_tool(paths, "omh_recommend", {"message": EXPLICIT})
+        payload = result["payload"]
+        self.assertEqual([row["skill"] for row in payload["recommendations"] if row["skill"] in disabled], [])
+        self.assertEqual(payload["route"]["capability_family_off"]["family"], FAMILY)
 
 
 if __name__ == "__main__":
