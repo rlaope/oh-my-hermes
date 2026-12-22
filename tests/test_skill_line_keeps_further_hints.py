@@ -90,5 +90,27 @@ class FurtherHintsTests(unittest.TestCase):
                 self.assertIn(kept, named)
 
 
+class EarlierLineDoesNotSilenceTests(unittest.TestCase):
+    def test_a_skill_newly_decided_is_named_after_a_lexical_line_with_the_same_skill(self) -> None:
+        turns = _Turns()
+        try:
+            first = turns.say("Make this repo a 50k-star open source project")
+            second = turns.say("Make this a 100k-star OSS")
+        finally:
+            turns.close()
+        self.assertEqual(_named(first), ["ulw-loop"])
+        self.assertEqual(_named(second)[:1], ["ulw-loop"])
+
+    def test_the_same_decision_twice_is_still_named_once(self) -> None:
+        turns = _Turns()
+        try:
+            first = turns.say("Make this a 100k-star OSS")
+            second = turns.say("Make this a 100k-star OSS")
+        finally:
+            turns.close()
+        self.assertEqual(_named(first)[:1], ["ulw-loop"])
+        self.assertEqual(_named(second), [])
+
+
 if __name__ == "__main__":
     unittest.main()

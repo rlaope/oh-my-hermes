@@ -591,13 +591,19 @@ _shown_lock = threading.Lock()
 _shown_by_session: "OrderedDict[str, str]" = OrderedDict()
 
 
-def claim_candidate_line(session_id: str, candidates: tuple[tuple[str, str], ...]) -> bool:
-    """True when this session has not been shown exactly this candidate set last."""
+def claim_candidate_line(session_id: str, candidates: tuple[tuple[str, str], ...], *, decided: int = 0) -> bool:
+    """True when this session has not been shown exactly this candidate set last.
+
+    `decided` is how many of the candidates the route decided this turn. It is
+    part of what was shown: a line that only ranked `ulw-loop` does not stand
+    for a turn whose route decided it, which no route block now names.
+    """
     if not candidates:
         return False
     if not session_id:
         return True
-    fingerprint = hashlib.sha256("\n".join(label for label, _ in candidates).encode("utf-8")).hexdigest()
+    shown = "\n".join(label for label, _ in candidates) + f"\ndecided={decided}"
+    fingerprint = hashlib.sha256(shown.encode("utf-8")).hexdigest()
     with _shown_lock:
         if _shown_by_session.get(session_id) == fingerprint:
             return False

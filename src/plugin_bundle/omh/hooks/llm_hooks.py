@@ -1202,7 +1202,7 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
             # F7 injects no route block, so the line carries the route's decisions, first.
             decided_workflows=decided_workflows,
         )
-        if claim_candidate_line(session_id, candidates):
+        if claim_candidate_line(session_id, candidates, decided=len(decided_workflows)):
             context_parts.append(skill_candidate_line(candidates))
     # A request to fix a code defect gets the debugging and verification
     # method itself, once per session: Hermes' skills index tells the model
