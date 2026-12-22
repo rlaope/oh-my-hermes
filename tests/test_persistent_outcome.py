@@ -2618,5 +2618,31 @@ class NoMessageRepeatsTheMeasuringCommand(unittest.TestCase):
         self.assertIn("may have been left", reply)
 
 
+
+class ARecordThatIsNotThisOutcomesIsNotActedOn(unittest.TestCase):
+    """Found by the mutant run of 60b6d4c42 (the record-id check in _cron_tick was killed by no test): an active
+    record whose content is another outcome's is never settled, stored or acted on through that outcome's card."""
+
+    setUp = AstraReviewProbes.setUp  # borrowed, not inherited: the parents' tests must not run twice
+    record = AstraReviewProbes.record
+    running = StopHasOneBoundaryPerStep.running
+    tasks = StopHasOneBoundaryPerStep.tasks
+
+    def test_an_active_record_holding_another_outcomes_data_is_left_alone(self):
+        cid, path, _ = self.running()
+        other = dict(self.record(path), id="b" * 16, card={"task": "t_b1", "n": 1, "nonce": "nonce_b",
+                                                           "opened": time.time() - 5, "before": 4.0})
+        path.write_text(json.dumps(other))
+        before = path.read_text()
+        tasks = {"t_b1": types.SimpleNamespace(
+            id="t_b1", status="done", created_by="omh-outcome", body="x (OMH outcome attempt nonce_b)",
+            created_at=int(time.time()), idempotency_key=po._attempt_key(other, other["card"]))}
+        with _board(tasks):
+            out = po.cron_tick(str(path))
+        self.assertEqual(path.read_text(), before)
+        self.assertEqual(tasks["t_b1"].status, "done")
+        self.assertNotIn("message", out)
+
+
 if __name__ == "__main__":
     unittest.main()
