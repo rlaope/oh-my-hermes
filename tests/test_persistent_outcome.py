@@ -171,7 +171,7 @@ class OutcomeFixes(unittest.TestCase):
     def test_unrecorded_cost_is_not_spend_attempts_and_wall_time_bound_it(self):
         card = po.card_for(self.home, "keep the counter at least 10", self.spec)
         self.assertIsNone(card["budget_usd"])  # the model's number is not a budget the person set
-        self.assertIn("cost not recorded", po.render(card))
+        self.assertIn("does not record cost", po.render(card))
         path = po.approve(card, self.home)
         self.assertIsNone(po.budget_hold(json.loads(path.read_text()), None))
         self.counter.write_text("4")
@@ -558,7 +558,7 @@ class AstraReReviewProbes(unittest.TestCase):
         self.assertEqual(pi.parse(text, policy="natural"), ("outcome", text))
         card = po.card_for(self.home, text, dict(self.spec, hold=False))
         self.assertEqual(card["budget_usd"], 0.5)
-        self.assertIn("budget $0.5 ", po.render(card))
+        self.assertIn("budget $0.50 ", po.render(card))
         self.assertNotIn("no $ cap", po.render(card))
 
     def test_every_written_amount_form_parses_as_the_spend_cap(self):

@@ -415,7 +415,7 @@ def card_for(home: str | Path, text: str, spec: dict) -> dict | None:
 def render(card: dict) -> str:
     return (f"Outcome card {card['id']}: {card['objective']}\nmetric `{Path(card['metric']).read_text().strip()}` "
             f"baseline {card['baseline']:g} -> {_goal(card)}"
-            f"{' (hold)' if card.get('hold') else ''}; budget {_budget_text(card)}; "
+            f"{' (keeps checking after it is reached)' if card.get('hold') else ''}; budget {_budget_text(card)}; "
             f"may edit {', '.join(card['work']) or 'nothing'}; stop: {card['stop_rule']}.\n"
             f"Reply /persistent approve {card['id']} or /persistent reject {card['id']}.")
 
@@ -423,9 +423,10 @@ def render(card: dict) -> str:
 def _budget_text(card: dict) -> str:
     wall = f", {card['max_minutes']} min wall time" if card.get("max_minutes") else ""
     if card["budget_usd"] is None:
-        return (f"{card['max_attempts']} attempts{wall} (Kanban cost not recorded, so no $ cap: "
+        return (f"{card['max_attempts']} attempts{wall} (the task board does not record cost, so no $ cap: "
                 "attempts and wall time bound it)")
-    return f"${card['budget_usd']:g} (held while Kanban cost is unrecorded), {card['max_attempts']} attempts{wall}"
+    return (f"${card['budget_usd']:.2f} (no attempt starts while the task board does not record cost), "
+            f"{card['max_attempts']} attempts{wall}")
 
 
 def _cron(**kwargs) -> dict:
@@ -473,8 +474,8 @@ def decide(home: str | Path, card_id: str, choice: str, *, deliver: str, schedul
     tick_script.parent.mkdir(parents=True, exist_ok=True)
     tick_script.write_text(_TICK_SCRIPT.format(bundle=str(Path(__file__).resolve().parent), record=str(path)),
                            encoding="utf-8")
-    job = _step(_cron, action="create", schedule=schedule, name=_job_name(card_id), script=tick_script.name,
-                no_agent=True, deliver=deliver)[0]
+    job, raised = _step(_cron, action="create", schedule=schedule, name=_job_name(card_id), script=tick_script.name,
+                        no_agent=True, deliver=deliver)
     job_id = job.get("job_id") if isinstance(job, dict) and job.get("success") else None
     with _locked(path):
         record = _load(path, honour_stop=False)
@@ -485,14 +486,18 @@ def decide(home: str | Path, card_id: str, choice: str, *, deliver: str, schedul
             record["state"] = "stopped"
         _save(path, record)
     pending.unlink(missing_ok=True)
-    if not job_id:  # a create that raised may still have registered the job: remove it by name, and say so
-        return (f"Outcome {card_id} was not started: the scheduler did not accept its check, so nothing will run; "
-                f"{_remove_schedule(_job_name(card_id)).replace('schedule removed', 'any schedule removed')}. "
-                "Send the goal again to try again.")
+    if not job_id:  # a create that raised or answered oddly may still have registered the job: remove it by name
+        left = isinstance(job, dict) and "success" in job or _remove_schedule(_job_name(card_id)) in (
+            "schedule removed", "its schedule was already removed")
+        return f"Outcome {card_id} was not started: the scheduler did not accept its check. " + (
+            "Nothing will run." if left else "A schedule may have been left; its checks do nothing because the "
+            f"outcome is stopped. To remove it, send /persistent unwatch {card_id}.") + " Send the goal again to try again."
     if record["state"] != "active" or _marker(path).exists():  # stopped while the job was registered: stop wins
         return f"Outcome {card_id} was stopped during approval; {_remove_schedule(job_id)}."
-    return (f"Outcome {card_id} approved: its value is checked {schedule}, without a model. You get a message when "
-            "the goal is met, a limit is used up, or it needs you.")
+    keep = record.get("hold")
+    return (f"Outcome {card_id} approved: its value is checked {schedule}, without a model. You get a message "
+            + ("if an attempt or a limit needs you; nothing is sent while the value stays in range." if keep else
+               "when the goal is met, a limit is used up, or it needs you."))
 
 
 def _job_name(card_id: str) -> str:
@@ -527,7 +532,7 @@ def _remove_schedule(job: str) -> str:
     done, error = _step(_cron, action="remove", job_id=job)
     if isinstance(done, dict) and done.get("success"):
         return "schedule removed"
-    if isinstance(done, dict) and "not found" in str(done.get("error")):
+    if isinstance(done, dict) and "not found" in str(done.get("error")).lower():
         return "its schedule was already removed"
     return f"could not remove its schedule ({'the scheduler refused' if isinstance(done, dict) else 'the scheduler did not answer'})"
 
@@ -553,8 +558,9 @@ def stop_outcome(home: str | Path, card_id: str) -> str:
     unwritten = _step(stop, path)[1] if fields else unread
     schedule = _remove_schedule(_job_name(card_id))
     if marker and unwritten:
+        why = marker if marker == unwritten else f"stop file: {marker}; record: {unwritten}"
         reply = (f"Outcome {card_id} could not be stopped: neither its stop file nor its record could be saved "
-                 f"({marker}), so it may start again; {schedule}. Free disk space or make its folder writable, then "
+                 f"({why}), so it may start again; {schedule}. Free disk space or make its folder writable, then "
                  f"send /persistent unwatch {card_id} again.")
     else:
         end = {"met": " (it had already met its goal)", "budget_out": " (it had already used up a limit)"}.get(
