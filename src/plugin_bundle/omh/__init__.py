@@ -348,7 +348,7 @@ def register(ctx: _PluginContext) -> None:
     from .hooks.result_transforms import transform_llm_output, transform_tool_result
     from .hooks.session_hooks import on_session_end, on_session_start, subagent_start, subagent_stop
     from .hooks.tool_hooks import post_tool_call, pre_tool_call
-    from .hooks.verify_hooks import post_api_request, pre_verify
+    from .hooks.verify_hooks import post_api_request, pre_api_request, pre_verify
     from .local_runtime import make_local_tool_check
     from .tools.agent_board_tool import OMH_AGENT_BOARD_SCHEMA, omh_agent_board_handler
     from .tools.capability_tool import OMH_CAPABILITIES_SCHEMA, omh_capabilities_handler
@@ -699,6 +699,7 @@ def register(ctx: _PluginContext) -> None:
     _register_optional_hook(ctx, "on_session_start", on_session_start)
     _register_optional_hook(ctx, "post_tool_call", post_tool_call)
     _register_optional_hook(ctx, "pre_verify", pre_verify)
+    _register_optional_hook(ctx, "pre_api_request", pre_api_request)
     _register_optional_hook(ctx, "post_api_request", post_api_request)
     _register_optional_hook(ctx, "subagent_start", subagent_start)
     _register_optional_hook(ctx, "subagent_stop", subagent_stop)
@@ -742,7 +743,7 @@ def register(ctx: _PluginContext) -> None:
         register_omh_native_surfaces(ctx)
     # Pre-boundary memory flush (`memory_flush`) + opt-in warm-cache reviewer
     # (`warm_reviewer: on`): both use `ctx.fork_session` and fail open.
-    from . import memory_flush
+    from . import cache_breaks, memory_flush
     from .memory_flush import post_llm_call as memory_flush_post_llm_call
 
     def _omh_post_llm_call(*args: object, **kwargs: object) -> object:
@@ -796,6 +797,7 @@ def register(ctx: _PluginContext) -> None:
             reset_ecosystem_state()
             reset_rpc_state()
             memory_flush.reset_windows()
+            cache_breaks.reset_state()
 
         try:
             on_unload(_omh_unload)

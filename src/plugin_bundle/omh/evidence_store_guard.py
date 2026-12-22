@@ -50,6 +50,7 @@ EVIDENCE_STORES: Final[Mapping[str, str]] = {
     "pr_delivery/": "the PR delivery grant and the record of the PRs it opened and the commands it refused",
     "kanban_lifecycle/": "the Kanban verification contract, lineage binding, and verification receipt ledger",
     "kanban_dag_evidence/": "observed test receipts for DAG criteria",
+    "cache_breaks/": "observed interactive prompt-cache break events",
 }
 
 _HANDOFF_SUFFIX: Final = ".md"

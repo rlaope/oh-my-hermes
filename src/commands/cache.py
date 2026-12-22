@@ -13,7 +13,8 @@ def cmd_cache(args: argparse.Namespace) -> int:
         print("omh cache: --days must be a finite positive number", file=sys.stderr)
         return 2
     try:
-        report = build_cache_report(_paths(args).hermes_home, days=args.days)
+        paths = _paths(args)
+        report = build_cache_report(paths.hermes_home, days=args.days, omh_home=paths.omh_home)
     except CacheReportError as exc:
         print(f"omh cache: {exc}", file=sys.stderr)
         return 1

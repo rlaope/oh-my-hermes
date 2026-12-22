@@ -4,6 +4,7 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Explain prompt-cache breaks in interactive sessions in `omh cache`.** `omh cache` now breaks down human-paced sessions per model and provider (reading `session_model_usage` with fallback to `sessions`, showing `not reported` instead of `0%` when a provider reports no cache tokens) and reports interactive cache breaks observed by the OMH plugin (`pre_api_request`, `post_api_request`, `post_compaction`) grouped into expected (`compression`, `cache_expired`) and avoidable (`model_switch`, `system_prompt_rebuild`, `toolset_change`, `unknown`) causes with redacted prompt diffs when stored in `state.db`. Profiles without cron jobs now explain that cron was not in use and base suggestions on interactive sessions instead of printing "nothing to change" (#4098, asked by @Sefurio).
 - **Parallel `dag-ulw` nodes that each commit only their own files settle `clean`
   again.** A sibling's path is now reported only when one commit mixes it with the
   node's own scope. The shared-checkout git guard lets `git add -A`/`-u`,
