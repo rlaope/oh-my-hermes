@@ -31,7 +31,6 @@
   "src/plugin_bundle/omh/skill_shortlist.py::_index": 1,
   "src/plugin_bundle/omh/tools/capability_tool.py::_load_standalone_capability_families": 1,
   "src/plugin_bundle/omh/work_resume.py::_delegated": 1,
-  "src/routing/trigger_language_packs.py::load_user_trigger_language_packs": 1,
   "src/routing/trigger_language_packs.py::shipped_trigger_language_packs": 1,
   "src/skills/channel_watch_toolkit/scripts/channel_watch.py::Client.get": 1,
   "src/skills/channel_watch_toolkit/scripts/channel_watch.py::_read_json": 1,
