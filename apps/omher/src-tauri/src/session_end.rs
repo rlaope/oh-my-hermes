@@ -395,7 +395,7 @@ pub fn quit_called_off<R: Runtime>(app: &AppHandle<R>) {
 /// once; every exit request arms the state.
 pub fn exit_requested<R: Runtime>(app: &AppHandle<R>, code: Option<i32>) -> bool {
     let already = ENDING.is_up(Instant::now());
-    let wait = matches!(code, Some(c) if c != tauri::RESTART_EXIT_CODE) && !already && !QUIT_SAVED.swap(true, Ordering::SeqCst);
+    let wait = matches!(code, Some(c) if c != tauri::RESTART_EXIT_CODE) && !crate::remote_web::is_headless() && !already && !QUIT_SAVED.swap(true, Ordering::SeqCst);
     let Some(code) = code.filter(|_| wait) else {
         arm(app, Cause::Quit, false);
         return false;
@@ -855,6 +855,7 @@ mod tests {
         ("tailscale.rs", "run", Site::Gated),
         ("tasks.rs", "run_full", Site::Gated),
         ("user_device.rs", "run_exec", Site::Gated),
+        ("worktrees.rs", "run_git", Site::Gated),
     ];
 
     const GATE: &str = "session_end::may_start()";

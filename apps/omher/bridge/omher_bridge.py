@@ -31,6 +31,7 @@ import asyncio
 import base64
 import binascii
 import contextlib
+import copy
 import errno
 import hashlib
 import heapq
@@ -357,6 +358,148 @@ def is_real_hermes_home(home: Path, environ=None, platform: str | None = None) -
 # is refused with `real_home_guarded`, so a script or an agent driving the page cannot leave rooms, sessions or jobs
 # in the person's Hermes. Ops that may create the bot's Bot Chat on first use (`chat.open`, and the ones that act on
 # the main chat through `_target`) are left out. An accident guard, not a security boundary.
+
+UI_INFLIGHT_MAX = 64
+
+# Hermes keeps models.dev's list of models in `<Hermes home>/models_dev_cache.json`. The bridge only reads it,
+# read-only without following a link, to tell the model menu when a model came out and what the catalog calls it.
+MODELS_DEV_MAX = 32 * 1024 * 1024   # bytes read; Hermes' own file is about 7 MB
+MODELS_DEV_FILE = "models_dev_cache.json"
+_FIRST_PARTY = ("anthropic", "openai", "google")
+_models_dev_seen: dict = {"key": None, "ids": {}, "names": {}}
+
+
+def _model_key(model: str) -> str:
+    """What the ids of one model have in common: the id after the last `/`, a Bedrock region/vendor prefix in front, a context tag
+    (`[1m]`), an effort or revision (`:high`, `-v1:0`) or a date (`-20261001`, `-2026-08-01`) behind it dropped, then
+    lowercase letters and digits only."""
+    s = model.rsplit("/", 1)[-1].strip().lower()
+    s = re.sub(r"^(?:[a-z]{2}\.)?anthropic\.", "", s)
+    s = re.sub(r"\[[^\]]*\]$", "", s)
+    if ":" in s:
+        s = re.sub(r"-v\d+$", "", s.rsplit(":", 1)[0])
+    s = re.sub(r"-(?:\d{8}|\d{4}-\d{2}-\d{2})$", "", s)
+    return re.sub(r"[^a-z0-9]+", "", s)
+
+
+def _read_models_dev(path: Path) -> object | None:
+    """The catalog file's JSON, only when it is a regular file of at most MODELS_DEV_MAX bytes, opened without
+    following a link. None for anything else, including text that is not JSON."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+                     | getattr(os, "O_BINARY", 0))
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MODELS_DEV_MAX:
+            return None
+        with os.fdopen(fd, "rb", closefd=False) as f:
+            raw = f.read(MODELS_DEV_MAX + 1)
+        if len(raw) > MODELS_DEV_MAX:
+            return None
+        return json.loads(raw)
+    except (OSError, ValueError, RecursionError):
+        return None
+    finally:
+        os.close(fd)
+
+
+def _models_dev_index(path: Path) -> tuple[dict, dict]:
+    """(by id key, by name key) -> {"released", "name"} of the catalog at `path`, re-parsed only when size or mtime changes."""
+    try:
+        st = os.lstat(path)
+        key = (str(path), st.st_mtime_ns, st.st_size)
+    except OSError:
+        key = None
+    if key == _models_dev_seen["key"]:
+        return _models_dev_seen["ids"], _models_dev_seen["names"]
+    ids: dict = {}
+    names: dict = {}
+    data = _read_models_dev(path) if key else None
+    if isinstance(data, dict):
+        order = sorted(data, key=lambda p: (p not in _FIRST_PARTY, _FIRST_PARTY.index(p) if p in _FIRST_PARTY else 0, str(p)))
+        for pkey in order:
+            models = data[pkey].get("models") if isinstance(data[pkey], dict) else None
+            if not isinstance(models, dict):
+                continue
+            for mid, m in models.items():
+                if not isinstance(m, dict):
+                    continue
+                released = m.get("release_date")
+                released = released if isinstance(released, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", released) else ""
+                name = m.get("name")
+                name = name.strip()[:80] if isinstance(name, str) else ""
+                if not released and not name:
+                    continue
+                info = {"released": released, "name": name}
+                bare = re.sub(r"^(?:Claude|OpenAI)\s+", "", name, flags=re.I)
+                for table, k in ((ids, _model_key(str(mid))), (names, _model_key(name)), (names, _model_key(bare))):
+                    old = table.get(k)
+                    if k and (old is None or (released and (not old["released"] or released < old["released"]))):
+                        table[k] = info
+    _models_dev_seen.update(key=key, ids=ids, names=names)
+    return ids, names
+
+
+def models_dev_info(models, home: Path | None = None) -> dict:
+    """{model: {"released": "YYYY-MM-DD", "name": "..."}} for each model the catalog knows (BOUNDARY rule 90)."""
+    ids, names = _models_dev_index((home or default_hermes_home()) / MODELS_DEV_FILE)
+    out: dict = {}
+    for model in models:
+        if not isinstance(model, str):
+            continue
+        k = _model_key(model)
+        found = ids.get(k) or names.get(k)
+        if found:
+            part = {f: found[f] for f in ("released", "name") if found[f]}
+            if part:
+                out[model] = part
+    return out
+
+
+def _read_local_bytes(path: Path, limit: int, *, private: bool = False, verify=None) -> bytes | None:
+    """Only absence means no prior data. A failed or partial read must never seed a replacement."""
+    if path.parent.is_symlink() or (not hasattr(os, "O_NOFOLLOW") and path.is_symlink()):
+        raise OSError("refused linked state")
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+                     | getattr(os, "O_BINARY", 0))
+    except FileNotFoundError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > limit:
+            raise OSError("invalid state file")
+        if private and os.name == "posix" and (
+            st.st_uid != os.geteuid() or stat.S_IMODE(st.st_mode) != 0o600 or st.st_nlink != 1
+        ):
+            raise OSError("state file is not private")
+        buf = bytearray()
+        while chunk := os.read(fd, min(65536, limit + 1 - len(buf))):
+            buf.extend(chunk)
+            if len(buf) > limit:
+                raise OSError("state file too large")
+        if len(buf) != st.st_size or os.fstat(fd).st_ctime_ns != st.st_ctime_ns:
+            raise OSError("state changed while reading")
+        if verify:
+            verify(fd, buf)
+        return bytes(buf)
+    finally:
+        os.close(fd)
+
+
+def _local_json(raw: bytes):
+    """A second copy of a key must never obscure a disabled permission or a list of saved drafts."""
+    def unique(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError("ambiguous state")
+        return obj
+
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
+
+
 GUARDED_READ_OPS = frozenset({
     "hello", "bots.list", "bots.info", "bots.page", "bots.avatar", "bots.platforms", "bots.templates",
     "bots.kanban_board", "bots.kanban_board_named", "bots.routes", "bots.restart_scope", "bots.ready", "commands.list", "skills.list",
@@ -366,6 +509,12 @@ GUARDED_READ_OPS = frozenset({
     "panel.diff", "panel.ship_state", "media.read", "usage.read", "accounts.list", "accounts.pool", "fallback.get",
     "models.options", "mcp.status", "plugins.list", "plugins.catalog", "plugins.audit", "display.status",
     "display.thumbnail", "memory.summary", "memory.list", "memory.lineage", "kanban.list", "kanban.show", "voice.info", "voice.live_status",
+    "agents.catalog", "files.tree", "files.search", "files.read",
+    "panel.session_terminal", "panel.session_worktrees", "panel.session_diff",
+    "panel.diff_ext", "panel.git_log", "panel.session_diff_ext", "panel.session_git_log",
+    "panel.pr_view", "panel.pr_check_log", "panel.pr_threads",
+    "runs.session_list", "runs.session_get", "runs.node_session_sub",
+    "system.telemetry", "term_queue.list",
     "computer.status", "machines.list",
     "cloud.machines", "acp.registry", "acp.icon", "term.git_status", "term.git_stamps", "cli.title",
     "subagents.roster", "delegation.status", "apps.list",
@@ -650,10 +799,12 @@ def _json_obj(raw):
     return v if isinstance(v, dict) else None
 
 
-def read_terminal_runs(profile_dir: Path, limit: int = PANEL_RUNS) -> list[dict]:
-    """The bot's latest terminal commands with their output, newest first, from state.db (read-only):
+def read_terminal_runs(profile_dir: Path, limit: int = PANEL_RUNS, session_id: str | None = None) -> list[dict]:
+    """The bot's (or one session's) latest terminal commands with their output, newest first, from state.db (read-only):
     the command from the assistant's tool call, the output/exit code/cwd from the tool's result row."""
     import sqlite3
+    if limit <= 0:
+        return []
     db = profile_dir / "state.db"
     if not db.is_file():
         return []
@@ -662,20 +813,28 @@ def read_terminal_runs(profile_dir: Path, limit: int = PANEL_RUNS) -> list[dict]
         try:
             top = con.execute("SELECT MAX(id) FROM messages").fetchone()[0] or 0
             lo = max(0, top - PANEL_WINDOW)
+            where = ["m.id > ?", "m.role = 'tool'", "m.tool_name = 'terminal'"]
+            params: list = [lo]
+            if session_id is not None:
+                where.append("m.session_id = ?")
+                params.append(session_id)
+            params.append(limit)
             results = con.execute(
-                "SELECT m.tool_call_id, m.content, m.timestamp, m.session_id, s.source FROM messages m"
+                "SELECT m.id, m.tool_call_id, m.content, m.timestamp, m.session_id, s.source FROM messages m"
                 " LEFT JOIN sessions s ON s.id = m.session_id"
-                " WHERE m.id > ? AND m.role = 'tool' AND m.tool_name = 'terminal' ORDER BY m.id DESC LIMIT ?",
-                (lo, limit)).fetchall()
+                f" WHERE {' AND '.join(where)} ORDER BY m.id DESC LIMIT ?",
+                params).fetchall()
             calls = con.execute(
-                "SELECT tool_calls FROM messages WHERE id > ? AND role = 'assistant' AND tool_calls LIKE ?",
-                (lo, '%"terminal"%')).fetchall()
+                "SELECT id, session_id, tool_calls FROM messages WHERE id > ? AND role = 'assistant'"
+                " AND tool_calls LIKE ? AND (? IS NULL OR session_id = ?) ORDER BY id DESC",
+                (lo, '%"terminal"%', session_id, session_id)).fetchall()
         finally:
             con.close()
     except sqlite3.Error:
         return []
-    commands: dict[str, dict] = {}
-    for (raw,) in calls:
+    # Tool ids are local to a conversation and can repeat when a session resumes.
+    commands: dict[tuple[str, str], list[tuple[int, dict]]] = {}
+    for mid, sid, raw in calls:
         try:
             items = json.loads(raw) if raw else []
         except ValueError:
@@ -687,10 +846,11 @@ def read_terminal_runs(profile_dir: Path, limit: int = PANEL_RUNS) -> list[dict]
             args = _json_obj(fn.get("arguments")) or {}
             for key in (c.get("id"), c.get("call_id")):
                 if key:
-                    commands[str(key)] = args
+                    commands.setdefault((sid, str(key)), []).append((mid, args))
     runs = []
-    for call_id, content, ts, sid, source in results:
-        args = commands.get(str(call_id)) or {}
+    for row_id, call_id, content, ts, sid, source in results:
+        matches = commands.get((sid, str(call_id)), ())
+        args = next((args for mid, args in matches if mid < row_id), {})
         command = args.get("command")
         if not isinstance(command, str) or not command.strip():
             continue
@@ -698,7 +858,7 @@ def read_terminal_runs(profile_dir: Path, limit: int = PANEL_RUNS) -> list[dict]
         out = res.get("output") if isinstance(res.get("output"), str) else (content if isinstance(content, str) else "")
         out = _head_tail(out.rstrip(), PANEL_OUT)
         cwd = res.get("cwd") or args.get("workdir") or ""
-        runs.append({"id": str(call_id), "command": command.strip(), "ts": float(ts or 0.0), "output": out,
+        runs.append({"id": f"terminal:{row_id}", "command": command.strip(), "ts": float(ts or 0.0), "output": out,
                      "exit_code": res.get("exit_code") if isinstance(res.get("exit_code"), int) else None,
                      "cwd": str(cwd) if isinstance(cwd, str) else "", "source": str(source or ""),
                      "session_id": str(sid or "")})
@@ -756,6 +916,10 @@ def _git(args: list[str], cwd: str | Path, timeout: float = GIT_TIMEOUT, hardene
     return r.stdout if r.returncode == 0 else None
 
 
+class _GitPrefix(str):
+    """Output stopped at the byte cap, possibly in the middle of a character or a file."""
+
+
 def _git_capped(argv: list[str], cwd: str | Path, env: dict, timeout: float, cap: int, kw: dict) -> str | None:
     """Run the argv _git built (its only caller) reading at most `cap` bytes of its output: past them git is stopped
     and the text is what came, cut, with any NUL at its end taken off (so a `-z` reader sees the last record as
@@ -793,7 +957,7 @@ def _git_capped(argv: list[str], cwd: str | Path, env: dict, timeout: float, cap
     if late.is_set() or (not cut and code != 0):
         return None
     if cut:
-        data = data[:cap].rstrip(b"\0")
+        return _GitPrefix(data[:cap].rstrip(b"\0").decode("utf-8", "replace"))
     return data.decode("utf-8", "replace")
 
 
@@ -1701,6 +1865,1485 @@ def user_picture(profile_dir: Path, path: str) -> str | None:
     except ValueError:  # another drive on Windows
         inside = False
     return real if inside and media_user_named(profile_dir, path) else None
+
+
+
+def _parse_worktrees_porcelain(listing: str) -> list[dict]:
+    wts, cur = [], {}
+    for line in listing.splitlines() + [""]:
+        if not line.strip():
+            if cur.get("path"):
+                wts.append(cur)
+            cur = {}
+        elif line.startswith("worktree "):
+            cur = {"path": line[9:], "branch": "", "head": "", "last": 0.0, "dirty": None}
+        elif line.startswith("HEAD "):
+            cur["head"] = line[5:][:9]
+        elif line.startswith("branch "):
+            cur["branch"] = line[7:].removeprefix("refs/heads/")
+        elif line == "detached":
+            cur["branch"] = ""
+    return [w for w in wts if os.path.isdir(w["path"])]
+
+
+def _under_worktree(cwd: str, wt: str, norm_fn=_norm) -> bool:
+    """cwd is the worktree or a folder in it that is not inside a nested repository."""
+    c, root = norm_fn(cwd), norm_fn(wt).rstrip(os.sep)
+    if c == root:
+        return True
+    if not c.startswith(root + os.sep):
+        return False
+    d = c
+    while d != root:
+        if os.path.lexists(os.path.join(d, ".git")):
+            return False
+        d = os.path.dirname(d)
+    return True
+
+
+def _compute_worktrees_dirty(out: list[dict]) -> list[dict]:
+    def dirty(w: dict) -> int | None:
+        status = _git(["status", "--porcelain", "-z", "--ignore-submodules=all"], w["path"])
+        return None if status is None else len(_status_entries(status))
+
+    if out:
+        with ThreadPoolExecutor(max_workers=min(GIT_POOL, len(out))) as pool:
+            for w, n in zip(out, pool.map(dirty, out)):
+                w["dirty"] = n
+    return out
+
+
+def read_folder_worktrees(cwd: str, max_worktrees: int = 30) -> list[dict]:
+    """Read-only list of linked git worktrees for the repository containing terminal folder `cwd`."""
+    folder = _term_folder(cwd)
+    if not os.path.isdir(folder):
+        return []
+    common = _git(["rev-parse", "--path-format=absolute", "--git-common-dir"], folder)
+    if not common:
+        return []
+    listing = _git(["worktree", "list", "--porcelain"], folder) or ""
+    repo = Path(common.strip()).parent.name
+    wts = _parse_worktrees_porcelain(listing)
+    if not wts:
+        return []
+    now = time.time()
+    owners = [w for w in wts if _under_worktree(folder, w["path"])]
+    current = max(owners, key=lambda w: len(_norm(w["path"]))) if owners else None
+    out = [{**w, "repo": repo, "last": now if w is current else now - 1.0} for w in wts]
+    out.sort(key=lambda w: -w["last"])
+    return _compute_worktrees_dirty(out[:max_worktrees])
+
+
+def _diff_worktree(w: dict) -> dict:
+    hard = _hardened(w["path"], GIT_TIMEOUT)
+    if hard is None:
+        raise BridgeError("unavailable", "git could not read this worktree")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        patch_f = pool.submit(_git, ["diff", "HEAD", *_DIFF_FLAGS], w["path"], 8.0, hard)
+        status = _git(["status", "--porcelain", "-z", "--ignore-submodules=all"], w["path"], GIT_TIMEOUT, hard)
+        patch = patch_f.result()
+    if status is None:
+        raise BridgeError("unavailable", "git could not read this worktree")
+    untracked = [p for xy, p in _status_entries(status) if xy == "??"]
+    scope = "uncommitted"
+    if patch is not None and not patch.strip() and not untracked:
+        patch = _git(["log", "-1", "--format=%h %s", "--patch", *_DIFF_FLAGS], w["path"], 8.0, hard)
+        scope = "last commit"
+    if patch is None:
+        raise BridgeError("unavailable", "git could not read this worktree")
+    files, cur = [], None
+    for line in patch.splitlines():
+        m = _DIFF_FILE.match(line)
+        if m:
+            cur = {"path": _unquote(m.group("q")) if m.group("q") is not None else m.group("p"), "add": 0, "del": 0}
+            files.append(cur)
+        elif cur is not None and line.startswith("+") and not line.startswith("+++"):
+            cur["add"] += 1
+        elif cur is not None and line.startswith("-") and not line.startswith("---"):
+            cur["del"] += 1
+    if scope == "uncommitted":
+        files += [{"path": u, "add": 0, "del": 0, "untracked": True} for u in untracked[:UNTRACKED_MAX]]
+    truncated = len(patch) > DIFF_MAX or len(untracked) > UNTRACKED_MAX
+    return {"path": w["path"], "branch": w["branch"], "repo": w["repo"], "scope": scope, "files": files,
+            "patch": patch[:DIFF_MAX], "truncated": truncated}
+
+
+def read_folder_diff(cwd: str, path: str) -> dict:
+    """Read-only git diff for one worktree inside `cwd`'s repository."""
+    trees = read_folder_worktrees(cwd)
+    w = next((t for t in trees if _norm(t["path"]) == _norm(path or "")), None)
+    if not w:
+        raise BridgeError("not_found", "not a worktree in this folder")
+    return _diff_worktree(w)
+
+
+
+
+# ---------------------------------------------------------------- Extended Git diff, commit log & PR panel (rule 95)
+DIFF_EXT_MODES = frozenset({"working", "staged", "commit", "branch"})
+DIFF_EXT_CONTEXT_MIN = 0
+DIFF_EXT_CONTEXT_MAX = 200
+DIFF_EXT_UNTRACKED_PREVIEW_BYTES = 64 * 1024
+DIFF_EXT_UNTRACKED_MAX_FILES = 50
+GIT_LOG_LIMIT_MIN = 1
+GIT_LOG_LIMIT_MAX = 100
+_COMMIT_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+_FULL_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+_GIT_REF_RE = re.compile(r"^[A-Za-z0-9._/@+-]{1,128}$")
+_RUN_ID_RE = re.compile(r"^[1-9][0-9]{0,19}$")
+PR_PANEL_TIMEOUT = 15.0
+PR_PANEL_CAP = 512 * 1024
+PR_CHECK_LOG_CAP = 256 * 1024
+
+
+def _validate_git_ref(ref: object) -> str:
+    """Validate a git branch/base ref against flag injection and control chars."""
+    if not isinstance(ref, str):
+        raise BridgeError("bad_request", "invalid base ref")
+    ref = ref.strip()
+    if (
+        not ref
+        or ref.startswith("-")
+        or ".." in ref
+        or "@{" in ref
+        or "\\" in ref
+        or ref.endswith(".")
+        or ref.endswith("/")
+        or not _GIT_REF_RE.fullmatch(ref)
+    ):
+        raise BridgeError("bad_request", "invalid base ref")
+    return ref
+
+
+def _validate_commit_sha(sha: object) -> str:
+    if not isinstance(sha, str) or not _COMMIT_SHA_RE.fullmatch(sha.strip()):
+        raise BridgeError("bad_request", "invalid commit sha")
+    return sha.strip()
+
+
+def _validate_context_lines(context: object) -> int:
+    if context is None:
+        return 3
+    if not isinstance(context, int) or isinstance(context, bool) or not (DIFF_EXT_CONTEXT_MIN <= context <= DIFF_EXT_CONTEXT_MAX):
+        raise BridgeError("bad_request", "invalid context lines")
+    return context
+
+
+def _resolve_git_worktree_for_bot(omher_home: Path, hermes_home: Path, bot: dict, path: str | None) -> dict:
+    """Resolve an authorized worktree dict for a bot target."""
+    trees = cached_worktrees(bot["path"])
+    if path:
+        w = next((t for t in trees if _norm(t["path"]) == _norm(path)), None)
+        if not w:
+            w = next((t for t in read_worktrees(bot["path"]) if _norm(t["path"]) == _norm(path)), None)
+        if not w:
+            # Fallback: allow a root verified by resolve_workspace_root for this bot
+            root = resolve_workspace_root(omher_home=omher_home, hermes_home=hermes_home, bot=bot, cwd=path)
+            folder_trees = read_folder_worktrees(str(root))
+            w = next((t for t in folder_trees if _norm(t["path"]) == _norm(str(root))), None)
+            if not w and folder_trees:
+                w = folder_trees[0]
+            if not w:
+                raise BridgeError("not_found", "not a worktree this bot worked in")
+        return w
+    if trees:
+        return trees[0]
+    root = resolve_workspace_root(omher_home=omher_home, hermes_home=hermes_home, bot=bot, cwd=None)
+    folder_trees = read_folder_worktrees(str(root))
+    if not folder_trees:
+        raise BridgeError("not_found", "not a git repository")
+    return folder_trees[0]
+
+
+def _resolve_git_worktree_for_session(omher_home: Path, hermes_home: Path, cwd: str, path: str | None) -> dict:
+    """Resolve an authorized worktree dict for a terminal session target.
+    Enforces both `_term_folder` AND `resolve_workspace_root` (active-roots.json)."""
+    folder = _term_folder(cwd)
+    verified_root = resolve_workspace_root(omher_home=omher_home, hermes_home=hermes_home, bot=None, cwd=folder)
+    trees = read_folder_worktrees(str(verified_root))
+    if not trees:
+        raise BridgeError("not_found", "not a git repository")
+    if path:
+        target = _term_folder(path)
+        resolve_workspace_root(omher_home=omher_home, hermes_home=hermes_home, bot=None, cwd=target)
+        w = next((t for t in trees if _norm(t["path"]) == _norm(target)), None)
+        if not w:
+            raise BridgeError("forbidden", "worktree is outside session repository")
+        return w
+    chosen = trees[0]
+    resolve_workspace_root(omher_home=omher_home, hermes_home=hermes_home, bot=None, cwd=chosen["path"])
+    return chosen
+
+
+def _read_untracked_preview(
+    root: Path, rel_path: str, *, omher_home: Path | None = None, hermes_home: Path | None = None
+) -> tuple[str, bool, int, str]:
+    """Return preview, binary flag, line count and a digest only for a complete, stable snapshot."""
+    missing = ("", False, 0, "")
+
+    def stamp(info):
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+    try:
+        target, parts = _files_resolve_contained(
+            root, rel_path, allow_empty=False, omher_home=omher_home, hermes_home=hermes_home
+        )
+        before = target.lstat()
+        if not stat.S_ISREG(before.st_mode):
+            return missing
+        fd = _open_fixed(root, tuple(parts))
+    except (OSError, BridgeError):
+        return missing
+    try:
+        st = os.fstat(fd)
+        if stamp(st) != stamp(before) or not stat.S_ISREG(st.st_mode):
+            return missing
+        chunks = []
+        left = DIFF_EXT_UNTRACKED_PREVIEW_BYTES + 1
+        while left > 0:
+            chunk = os.read(fd, left)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            left -= len(chunk)
+        raw = b"".join(chunks)
+        if stamp(os.fstat(fd)) != stamp(st) or stamp(target.lstat()) != stamp(st):
+            return missing
+    except OSError:
+        return missing
+    finally:
+        os.close(fd)
+    truncated = len(raw) > DIFF_EXT_UNTRACKED_PREVIEW_BYTES or len(raw) != st.st_size
+    digest = "" if truncated else hashlib.sha256(raw).hexdigest()[:16]
+    if b"\x00" in raw:
+        return "", True, 0, digest
+    text = raw[:DIFF_EXT_UNTRACKED_PREVIEW_BYTES].decode("utf-8", "replace")
+    lines = text.removesuffix("\n").split("\n") if text else []
+    hunk_body = "\n".join(f"+{ln}" for ln in lines)
+    header = f"diff --git a/{rel_path} b/{rel_path}\nnew file mode 100644\n--- /dev/null\n+++ b/{rel_path}\n"
+    if lines:
+        header += f"@@ -0,0 +1,{len(lines)} @@\n"
+    patch = header + hunk_body + ("\n\\ Truncated preview" if truncated else "")
+    return patch, False, len(lines), digest
+
+
+def _split_patch_entries(patch: str) -> list[dict]:
+    """Split unified diff patch text into structured per-file entries with content digests."""
+    entries: list[dict] = []
+    cur: dict | None = None
+    cur_lines: list[str] = []
+
+    def _flush() -> None:
+        nonlocal cur, cur_lines
+        if cur is None:
+            return
+        file_patch = "\n".join(cur_lines)
+        digest = hashlib.sha256(file_patch.encode("utf-8", "replace")).hexdigest()[:16]
+        cur["patch"] = file_patch
+        cur["content_digest"] = digest
+        entries.append(cur)
+        cur = None
+        cur_lines = []
+
+    for line in patch.split("\n"):
+        m = _DIFF_FILE.match(line)
+        if m:
+            _flush()
+            fpath = _unquote(m.group("q")) if m.group("q") is not None else m.group("p")
+            cur = {
+                "path": fpath,
+                "status": "M",
+                "adds": 0,
+                "dels": 0,
+                "binary": False,
+                "is_untracked": False,
+                "patch": "",
+                "content_digest": "",
+            }
+            cur_lines = [line]
+            continue
+        if cur is None:
+            continue
+        cur_lines.append(line)
+        if line.startswith("new file mode"):
+            cur["status"] = "A"
+        elif line.startswith("deleted file mode"):
+            cur["status"] = "D"
+        elif line.startswith("rename from ") or line.startswith("rename to "):
+            cur["status"] = "R"
+        elif line.startswith("Binary files ") or line == "GIT binary patch":
+            cur["binary"] = True
+        elif line.startswith("+") and not line.startswith("+++"):
+            cur["adds"] += 1
+        elif line.startswith("-") and not line.startswith("---"):
+            cur["dels"] += 1
+    _flush()
+    return entries
+
+
+def _default_base_branch(wt_path: str, hard: list[str]) -> str:
+    """Find a local base branch ref without touching the network."""
+    for candidate in ("origin/HEAD", "main", "master", "origin/main", "origin/master"):
+        if candidate == "origin/HEAD":
+            sym = _git(["rev-parse", "--abbrev-ref", "origin/HEAD"], wt_path, GIT_TIMEOUT, hard)
+            if sym and sym.strip() and sym.strip() != "origin/HEAD":
+                return sym.strip()
+            continue
+        check = _git(["rev-parse", "--verify", "--quiet", candidate], wt_path, GIT_TIMEOUT, hard)
+        if check and check.strip():
+            return candidate
+    return "HEAD~1"
+
+
+def read_diff_ext(
+    w: dict,
+    *,
+    mode: str = "working",
+    sha: str | None = None,
+    base: str | None = None,
+    context: int = 3,
+    omher_home: Path | None = None,
+    hermes_home: Path | None = None,
+) -> dict:
+    """Extended read-only git diff for working/staged/commit/branch modes with per-file digests and untracked previews."""
+    if mode not in DIFF_EXT_MODES:
+        raise BridgeError("bad_request", "invalid diff mode")
+    ctx = _validate_context_lines(context)
+    wt_path = w["path"]
+    hard = _hardened(wt_path, GIT_TIMEOUT)
+    if hard is None:
+        raise BridgeError("unavailable", "git could not read this worktree")
+    ctx_flag = f"-U{ctx}"
+    chosen_base = ""
+    chosen_sha = ""
+    untracked_names: list[str] = []
+    status_cut = False
+    if mode == "working":
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            patch_f = pool.submit(_git, ["diff", ctx_flag, "HEAD", *_DIFF_FLAGS], wt_path, 8.0, hard, DIFF_MAX + 4096)
+            status = _git(["status", "--porcelain", "-z", "--ignore-submodules=all", "--untracked-files=all"],
+                          wt_path, GIT_TIMEOUT, hard, TERM_GIT_CAP)
+            patch = patch_f.result()
+        if status is None:
+            raise BridgeError("unavailable", "git could not read worktree status")
+        status_cut = isinstance(status, _GitPrefix) or bool(status and not status.endswith("\0"))
+        if status_cut:
+            status = status.rpartition("\0")[0]
+        untracked_names = [p for xy, p in _status_entries(status) if xy == "??"]
+        if patch is None:
+            # Only an explicitly unborn branch permits an empty-tree comparison. Keep staged files too.
+            info = _git(["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=no", "--ignore-submodules=all"],
+                        wt_path, GIT_TIMEOUT, hard, TERM_GIT_CAP)
+            if info and "# branch.oid (initial)" in info.split("\0"):
+                fmt = (_git(["rev-parse", "--show-object-format"], wt_path, GIT_TIMEOUT) or "").strip()
+                empty = hashlib.sha256(b"tree 0\0").hexdigest() if fmt == "sha256" else _EMPTY_TREE
+                patch = _git(["diff", ctx_flag, empty, *_DIFF_FLAGS, "--"], wt_path, 8.0, hard, DIFF_MAX + 4096)
+        scope = "working"
+    elif mode == "staged":
+        patch = _git(["diff", ctx_flag, "--cached", *_DIFF_FLAGS], wt_path, 8.0, hard, DIFF_MAX + 4096)
+        scope = "staged"
+    elif mode == "commit":
+        chosen_sha = _validate_commit_sha(sha)
+        patch = _git(["log", "-1", "--format=", "--patch", ctx_flag, *_DIFF_FLAGS, chosen_sha, "--"], wt_path, 8.0, hard, DIFF_MAX + 4096)
+        scope = f"commit:{chosen_sha[:7]}"
+    else:  # branch
+        chosen_base = _validate_git_ref(base) if base else _default_base_branch(wt_path, hard)
+        patch = _git(["diff", ctx_flag, f"{chosen_base}...HEAD", *_DIFF_FLAGS], wt_path, 8.0, hard, DIFF_MAX + 4096)
+        scope = f"branch:{chosen_base}"
+    if patch is None:
+        raise BridgeError("unavailable", "git could not read this diff")
+    patch_cut = isinstance(patch, _GitPrefix) or len(patch) > DIFF_MAX
+    truncated = status_cut or patch_cut
+    patch_capped = patch[:DIFF_MAX]
+    entries = _split_patch_entries(patch_capped)
+    if patch_cut and entries:
+        entries[-1]["content_digest"] = ""
+    patch_parts = [patch_capped] if patch_capped else []
+    remaining_budget = 0 if patch_cut else DIFF_MAX - len(patch_capped)
+    if mode == "working" and untracked_names:
+        wt_root = Path(wt_path)
+        if len(untracked_names) > DIFF_EXT_UNTRACKED_MAX_FILES:
+            truncated = True
+        for rel in untracked_names[:DIFF_EXT_UNTRACKED_MAX_FILES]:
+            preview_patch, is_bin, added_lines, digest = "", False, 0, ""
+            if remaining_budget > 0 and "\ufffd" not in rel:
+                preview_patch, is_bin, added_lines, digest = _read_untracked_preview(
+                    wt_root, rel, omher_home=omher_home, hermes_home=hermes_home
+                )
+            if preview_patch:
+                available = max(0, remaining_budget - int(bool(patch_parts)))
+                if len(preview_patch) > available:
+                    preview_patch = preview_patch[:available]
+                    digest = ""
+                remaining_budget = available - len(preview_patch)
+                if preview_patch:
+                    patch_parts.append(preview_patch)
+            if not digest:
+                truncated = True
+            entries.append({
+                "path": rel,
+                "status": "?",
+                "adds": added_lines,
+                "dels": 0,
+                "binary": is_bin,
+                "is_untracked": True,
+                "patch": preview_patch,
+                "content_digest": digest,
+            })
+    full_patch = "\n".join(p for p in patch_parts if p)[:DIFF_MAX]
+    total_adds = sum(int(e["adds"]) for e in entries)
+    total_dels = sum(int(e["dels"]) for e in entries)
+    return {
+        "path": wt_path,
+        "branch": w.get("branch", ""),
+        "repo": w.get("repo", ""),
+        "mode": mode,
+        "scope": scope,
+        "base": chosen_base,
+        "sha": chosen_sha,
+        "context": ctx,
+        "files": entries,
+        "total_adds": total_adds,
+        "total_dels": total_dels,
+        "patch": full_patch,
+        "truncated": truncated,
+    }
+
+
+_SHORTSTAT_FILES_RE = re.compile(r"(\d+)\s+files?\s+changed")
+_SHORTSTAT_INS_RE = re.compile(r"(\d+)\s+insertions?\(\+\)")
+_SHORTSTAT_DEL_RE = re.compile(r"(\d+)\s+deletions?\(-\)")
+
+
+def read_git_log(w: dict, *, limit: int = 30) -> dict:
+    """Read-only bounded recent commit history for one authorized worktree."""
+    if not isinstance(limit, int) or isinstance(limit, bool) or not (GIT_LOG_LIMIT_MIN <= limit <= GIT_LOG_LIMIT_MAX):
+        raise BridgeError("bad_request", "invalid limit")
+    wt_path = w["path"]
+    hard = _hardened(wt_path, GIT_TIMEOUT)
+    if hard is None:
+        raise BridgeError("unavailable", "git could not read this worktree")
+    out = _git(
+        ["log", f"-n{limit}", "--format=%x1e%H%x1f%h%x1f%s%x1f%an%x1f%cI", "--shortstat"],
+        wt_path,
+        8.0,
+        hard,
+        DIFF_MAX,
+    )
+    if out is None:
+        return {"path": wt_path, "branch": w.get("branch", ""), "repo": w.get("repo", ""), "commits": []}
+    commits: list[dict] = []
+    for chunk in out.split("\x1e"):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        lines = chunk.splitlines()
+        fields = lines[0].split("\x1f")
+        if len(fields) < 5:
+            continue
+        files_changed = 0
+        adds = 0
+        dels = 0
+        for extra in lines[1:]:
+            mf = _SHORTSTAT_FILES_RE.search(extra)
+            if mf:
+                files_changed = int(mf.group(1))
+            mi = _SHORTSTAT_INS_RE.search(extra)
+            if mi:
+                adds = int(mi.group(1))
+            md = _SHORTSTAT_DEL_RE.search(extra)
+            if md:
+                dels = int(md.group(1))
+        commits.append({
+            "sha": fields[0][:40],
+            "short_sha": fields[1][:12],
+            "subject": fields[2][:240],
+            "author": fields[3][:120],
+            "date": fields[4][:64],
+            "files_changed": files_changed,
+            "adds": adds,
+            "dels": dels,
+        })
+    return {"path": wt_path, "branch": w.get("branch", ""), "repo": w.get("repo", ""), "commits": commits}
+
+
+_GH_TOKEN_SCRUB = re.compile(r"(?:gh[pousr]_[A-Za-z0-9_]{10,}|github_pat_[A-Za-z0-9_]{10,}|Bearer\s+[A-Za-z0-9._-]{10,})")
+
+
+def _scrub_gh_text(text: str) -> str:
+    return _GH_TOKEN_SCRUB.sub("[redacted]", text)
+
+
+def _run_gh_capped(argv: list[str], cwd: str | Path, *, timeout: float = PR_PANEL_TIMEOUT, cap: int = PR_PANEL_CAP) -> tuple[int, str, str, bool]:
+    """Run one bounded local `gh` command via Popen with timeout and output byte cap (BOUNDARY rule 117).
+    Never passes any token from omher; relies solely on the user's local signed-in `gh` CLI."""
+    kw = {}
+    if os.name == "nt":
+        kw["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
+    # The workspace owns repository selection. Do not let a parent shell or git hook redirect gh.
+    env = {k: v for k, v in os.environ.items()
+           if k.upper() not in ("GH_REPO", "GH_HOST", "GH_DEBUG") and not _GIT_REDIRECT.fullmatch(k.upper())}
+    env.update(GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1", NO_COLOR="1",
+               GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="")
+    try:
+        proc = subprocess.Popen(
+            argv,
+            cwd=str(cwd),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            **kw,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return -1, "", _scrub_gh_text(str(exc)), False
+    late = threading.Event()
+
+    def _stop() -> None:
+        late.set()
+        with contextlib.suppress(OSError):
+            proc.kill()
+
+    timer = threading.Timer(timeout, _stop)
+    timer.daemon = True
+    timer.start()
+    try:
+        raw_out = proc.stdout.read(cap + 1) if proc.stdout else b""
+        cut = len(raw_out) > cap
+        if cut:
+            with contextlib.suppress(OSError):
+                proc.kill()
+        raw_err = proc.stderr.read(16 * 1024) if proc.stderr else b""
+        if proc.stdout:
+            proc.stdout.close()
+        if proc.stderr:
+            proc.stderr.close()
+        code = proc.wait()
+    except (OSError, ValueError):
+        with contextlib.suppress(OSError):
+            proc.kill()
+        proc.wait()
+        return -1, "", "gh command failed", False
+    finally:
+        timer.cancel()
+    if late.is_set():
+        return -2, "", "gh command timed out", cut
+    out_str = _scrub_gh_text(raw_out[:cap].decode("utf-8", "replace"))
+    err_str = _scrub_gh_text(raw_err.decode("utf-8", "replace").strip())
+    return code, out_str, err_str, cut
+
+
+def _parse_gh_error_state(err: str) -> tuple[str, str]:
+    low = err.lower()
+    if "not logged" in low or "gh auth login" in low or "authentication" in low or "401" in low:
+        return "unauthenticated", "Sign in to GitHub CLI (gh auth login) on this computer."
+    if "no pull request" in low or "could not resolve to a pull request" in low:
+        return "none", "No pull request found for this branch."
+    return "error", (err[:240] if err else "GitHub CLI request failed.")
+
+
+def _pr_repo_valid(repo: object) -> bool:
+    return isinstance(repo, str) and bool(PR_REPO.fullmatch(repo)) and repo.split("/")[1] not in (".", "..")
+
+
+def _pr_branch_valid(ref: object) -> bool:
+    return isinstance(ref, str) and 0 < len(ref) <= 255 and ref.isprintable() and " " not in ref
+
+
+def _pr_target(raw: dict) -> dict | None:
+    """Only a canonical GitHub.com URL identifies the destination. Never infer it from a fork or a substring."""
+    number, url = raw.get("number"), raw.get("url")
+    match = PR_URL.fullmatch(url) if isinstance(url, str) and url.startswith("https://") else None
+    if not match or type(number) is not int or number < 1 or match[3] != str(number):
+        return None
+    repo = f"{match[1]}/{match[2]}"
+    head, base, ref = raw.get("headRefOid"), raw.get("baseRefOid"), raw.get("baseRefName")
+    if (not _pr_repo_valid(repo) or not isinstance(head, str) or not _FULL_SHA_RE.fullmatch(head)
+            or not isinstance(base, str) or not _FULL_SHA_RE.fullmatch(base)
+            or not _pr_branch_valid(ref)):
+        return None
+    return {"repo": repo, "number": number, "head_sha": head, "base_ref": ref, "base_sha": base}
+
+
+def _extract_run_id_from_url(url: str, repo: str) -> int | None:
+    prefix = f"https://github.com/{repo}/actions/runs/"
+    if not url.startswith(prefix):
+        return None
+    run = re.split(r"[/#?]", url[len(prefix):], maxsplit=1)[0]
+    return int(run) if _RUN_ID_RE.fullmatch(run) and int(run) <= 2**53 - 1 else None
+
+
+def read_pr_view(cwd: str | Path, *, gh: str | None = None) -> dict:
+    """Read current branch's PR metadata, checks rollup, and reviews via local `gh` (rule 95)."""
+    gh_bin = gh or _gh_path()
+    if not gh_bin:
+        return {"status": "no_gh", "error": "GitHub CLI (gh) is not installed on this computer.", "pr": None}
+    argv = [
+        gh_bin,
+        "pr",
+        "view",
+        "--json",
+        "number,title,body,state,url,headRefName,baseRefName,baseRefOid,headRefOid,mergeable,reviewDecision,reviews,statusCheckRollup,isDraft",
+    ]
+    code, out, err, _cut = _run_gh_capped(argv, cwd, timeout=PR_PANEL_TIMEOUT, cap=PR_PANEL_CAP)
+    if code != 0:
+        st, msg = _parse_gh_error_state(err)
+        return {"status": st, "error": msg, "pr": None}
+    try:
+        raw = json.loads(out)
+    except ValueError:
+        return {"status": "error", "error": "Could not parse pull request JSON.", "pr": None}
+    target = _pr_target(raw) if isinstance(raw, dict) else None
+    if (_cut or target is None or raw.get("state") not in ("OPEN", "CLOSED", "MERGED")
+            or type(raw.get("isDraft")) is not bool or not _pr_branch_valid(raw.get("headRefName"))
+            or not isinstance(raw.get("statusCheckRollup"), list) or len(raw["statusCheckRollup"]) > 100
+            or not all(isinstance(item, dict) for item in raw["statusCheckRollup"])):
+        return {"status": "error", "error": "Could not verify the GitHub.com pull request.", "pr": None}
+    checks = []
+    for item in raw["statusCheckRollup"]:
+        details_url = str(item.get("detailsUrl") or item.get("targetUrl") or "")[:512]
+        name = str(item.get("name") or item.get("context") or "check")[:160]
+        conclusion = str(item.get("conclusion") or "").upper()
+        status_val = str(item.get("status") or item.get("state") or "").upper()
+        if conclusion in ("FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR") or status_val in ("FAILURE", "ERROR"):
+            bucket = "fail"
+        elif conclusion in ("SUCCESS", "NEUTRAL", "SKIPPED") or status_val == "SUCCESS":
+            bucket = "pass"
+        else:
+            bucket = "pending"
+        checks.append({
+            "name": name,
+            "status": status_val or conclusion,
+            "conclusion": conclusion,
+            "bucket": bucket,
+            "details_url": details_url,
+            "run_id": _extract_run_id_from_url(details_url, target["repo"]),
+        })
+    reviews = []
+    for rev in raw.get("reviews") or []:
+        if not isinstance(rev, dict):
+            continue
+        author = rev.get("author")
+        login = author.get("login") if isinstance(author, dict) else ""
+        reviews.append({
+            "id": str(rev.get("id") or "")[:64],
+            "author": str(login or "reviewer")[:80],
+            "state": str(rev.get("state") or "")[:40],
+            "body": str(rev.get("body") or "")[:2000],
+            "submitted_at": str(rev.get("submittedAt") or "")[:64],
+        })
+    pr = {
+        "repo": target["repo"],
+        "number": target["number"],
+        "title": str(raw.get("title") or "")[:300],
+        "body": str(raw.get("body") or "")[:8000],
+        "state": str(raw.get("state") or "")[:32],
+        "url": str(raw.get("url") or "")[:512],
+        "headRefName": raw["headRefName"],
+        "baseRefName": target["base_ref"],
+        "baseRefOid": target["base_sha"],
+        "headRefOid": target["head_sha"],
+        "mergeable": str(raw.get("mergeable") or "UNKNOWN")[:32],
+        "reviewDecision": str(raw.get("reviewDecision") or "")[:40],
+        "isDraft": bool(raw.get("isDraft")),
+        "reviews": reviews[:50],
+        "statusCheckRollup": checks,
+    }
+    return {"status": "ok", "error": "", "pr": pr}
+
+
+def read_pr_check_log(cwd: str | Path, run_id: object, *, repo: object, gh: str | None = None) -> dict:
+    """Fetch failed CI job logs for a strictly numeric GitHub Actions run id (rule 95)."""
+    if isinstance(run_id, bool) or not isinstance(run_id, (int, str)):
+        raise BridgeError("bad_request", "invalid run_id")
+    run_id_str = str(run_id).strip()
+    if not _RUN_ID_RE.fullmatch(run_id_str):
+        raise BridgeError("bad_request", "invalid run_id")
+    gh_bin = gh or _gh_path()
+    if not gh_bin:
+        raise BridgeError("unavailable", "GitHub CLI (gh) is not installed on this computer.")
+    if not _pr_repo_valid(repo):
+        raise BridgeError("bad_request", "invalid pull request repository")
+    pr = read_pr_view(cwd, gh=gh_bin)["pr"]
+    if not pr or pr["repo"] != repo or not any(c["run_id"] == int(run_id_str) for c in pr["statusCheckRollup"]):
+        raise BridgeError("conflict", "Check no longer belongs to this pull request.")
+    argv = [gh_bin, "run", "view", run_id_str, "--log-failed", "--repo", f"github.com/{repo}"]
+    code, out, err, cut = _run_gh_capped(argv, cwd, timeout=PR_PANEL_TIMEOUT, cap=PR_CHECK_LOG_CAP)
+    if code != 0 and not out:
+        _st, msg = _parse_gh_error_state(err)
+        raise BridgeError("unavailable", msg)
+    return {"run_id": int(run_id_str), "log": out, "truncated": cut}
+
+
+def read_pr_threads(cwd: str | Path, *, gh: str | None = None) -> dict:
+    """Fetch PR review comments and discussion threads via read-only `gh pr view` + `gh api` GET (rule 95)."""
+    gh_bin = gh or _gh_path()
+    if not gh_bin:
+        return {"status": "no_gh", "error": "GitHub CLI (gh) is not installed on this computer.", "threads": []}
+    argv = [gh_bin, "pr", "view", "--json", "number,url,headRefOid,baseRefName,baseRefOid,comments,reviews"]
+    code, out, err, cut = _run_gh_capped(argv, cwd, timeout=PR_PANEL_TIMEOUT, cap=PR_PANEL_CAP)
+    if code != 0:
+        st, msg = _parse_gh_error_state(err)
+        return {"status": st, "error": msg, "threads": []}
+    unavailable = {"status": "error", "error": "Could not read all review comments.", "threads": []}
+    raw = _json_obj(out)
+    target = _pr_target(raw) if raw else None
+    if cut or target is None:
+        return unavailable
+    api_argv = [gh_bin, "api", "--hostname", "github.com",
+                f"repos/{target['repo']}/pulls/{target['number']}/comments?per_page=100"]
+    code, out, _err, cut = _run_gh_capped(api_argv, cwd, timeout=PR_PANEL_TIMEOUT, cap=PR_PANEL_CAP)
+    if code != 0 or cut:
+        return unavailable
+    try:
+        inline = json.loads(out)
+    except ValueError:
+        return unavailable
+    threads: list[dict] = []
+    incomplete = False
+    for kind, group in (("comment", raw.get("comments")), ("review", raw.get("reviews")), ("inline", inline)):
+        if not isinstance(group, list):
+            return unavailable
+        # A full page may omit later comments. Preserve the readable excerpt but never certify completeness.
+        incomplete |= len(group) >= 100
+        for idx, item in enumerate(group[:100]):
+            if not isinstance(item, dict) or not isinstance(item.get("body"), str):
+                return unavailable
+            body = item["body"].strip()
+            if not body:
+                continue
+            incomplete |= len(body) > 2000
+            author = item.get("user" if kind == "inline" else "author")
+            login = author.get("login") if isinstance(author, dict) else None
+            line = item.get("line") or item.get("original_line")
+            stamp = {"comment": "createdAt", "review": "submittedAt", "inline": "created_at"}[kind]
+            threads.append({
+                "id": str(item.get("id") or f"{kind}-{idx}")[:64],
+                "kind": kind,
+                "author": str(login or ("user" if kind == "comment" else "reviewer"))[:80],
+                "body": body[:2000],
+                "path": str(item.get("path") or "")[:300] if kind == "inline" else "",
+                "line": line if kind == "inline" and type(line) is int else None,
+                "created_at": str(item.get(stamp) or "")[:64],
+                "resolved": kind == "review" and item.get("state") == "APPROVED",
+            })
+    if incomplete or len(threads) > 150:
+        return {**unavailable, "target": target, "threads": threads[:150]}
+    return {"status": "ok", "error": "", "target": target, "threads": threads}
+
+
+
+# ---------------------------------------------------------------- workspace files, viewer & server-gated quick edit (rule 94)
+
+ACTIVE_ROOTS_FILE = "active-roots.json"
+QUICK_EDIT_FILE = "quick-edit.json"
+_ACTIVE_ROOTS_BYTES = 256 * 1024
+_QUICK_EDIT_BYTES = 4096
+
+FILES_TREE_MAX_ENTRIES = 500
+FILES_SEARCH_MAX_LIMIT = 100
+FILES_SEARCH_MAX_SCAN = 12000
+FILES_SEARCH_SKIP_DIRS = frozenset({
+    ".git", "node_modules", "dist", "target", ".venv", "venv", "__pycache__",
+    ".next", ".nuxt", ".cache", "build", "out", ".mypy_cache", ".pytest_cache",
+})
+FILES_TEXT_MAX_BYTES = 1 * 1024 * 1024        # 1 MiB for direct text preview and quick edit
+FILES_CHUNK_MAX_BYTES = 1 * 1024 * 1024       # 1 MiB per WS chunk (well within 32 MiB WS proxy cap)
+FILES_READ_MAX_BYTES = 25 * 1024 * 1024       # 25 MiB total cap for chunked binary/media/PDF reading
+
+_FILES_FORBIDDEN_ABS = ("/etc", "/proc", "/sys")
+_FILES_SECRET_NAMES = frozenset({
+    "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ed25519_sk", "id_ecdsa_sk",
+    "authorized_keys", "known_hosts", ".npmrc", ".netrc", ".pypirc", ".git-credentials",
+    "credentials", "credentials.json", "secrets.json", "secrets.yaml", "secrets.yml",
+    "service-account.json", "vault.json", "master.key",
+    ".credentials.json", "auth.json", "oauth_creds.json",
+})
+_FILES_SECRET_EXTS = frozenset({".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".kdbx", ".der", ".crt"})
+_FILES_ENV_TEMPLATE_SUFFIXES = (".example", ".sample", ".template", ".dist")
+
+
+def _files_is_secret_file(name: str) -> bool:
+    """True when a filename matches a credential, private key, or secret `.env` file."""
+    low = name.lower()
+    if low == ".env" or low.endswith(".env"):
+        return True
+    if low.startswith(".env.") and not low.endswith(_FILES_ENV_TEMPLATE_SUFFIXES):
+        return True
+    if low in _FILES_SECRET_NAMES:
+        return True
+    return os.path.splitext(low)[1] in _FILES_SECRET_EXTS
+_FILES_MIME_BY_EXT = {
+    ".txt": "text/plain; charset=utf-8", ".md": "text/markdown; charset=utf-8", ".markdown": "text/markdown; charset=utf-8",
+    ".json": "application/json; charset=utf-8", ".yaml": "text/yaml; charset=utf-8", ".yml": "text/yaml; charset=utf-8",
+    ".toml": "application/toml; charset=utf-8", ".xml": "application/xml; charset=utf-8", ".csv": "text/csv; charset=utf-8",
+    ".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".cjs": "text/javascript; charset=utf-8",
+    ".ts": "text/typescript; charset=utf-8", ".tsx": "text/typescript; charset=utf-8", ".jsx": "text/javascript; charset=utf-8",
+    ".py": "text/x-python; charset=utf-8", ".rs": "text/x-rust; charset=utf-8", ".go": "text/x-go; charset=utf-8",
+    ".sh": "text/x-shellscript; charset=utf-8", ".sql": "text/x-sql; charset=utf-8",
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
+    ".svg": "image/svg+xml", ".ico": "image/x-icon", ".bmp": "image/bmp", ".avif": "image/avif",
+    ".pdf": "application/pdf",
+    ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".m4a": "audio/mp4", ".flac": "audio/flac",
+    ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime", ".m4v": "video/x-m4v",
+    ".zip": "application/zip", ".gz": "application/gzip", ".tar": "application/x-tar", ".wasm": "application/wasm",
+}
+
+
+def _files_guess_mime(name: str, is_binary: bool) -> str:
+    ext = os.path.splitext(name.lower())[1]
+    if ext in _FILES_MIME_BY_EXT:
+        return _FILES_MIME_BY_EXT[ext]
+    return "application/octet-stream" if is_binary else "text/plain; charset=utf-8"
+
+
+def _files_path_inside(candidate: str, parent: str) -> bool:
+    """True when normalized absolute `candidate` equals or lies inside `parent`."""
+    try:
+        return os.path.commonpath([candidate, parent]) == parent
+    except ValueError:
+        return False
+
+
+def _files_forbidden_roots(omher_home: Path, hermes_home: Path) -> list[str]:
+    """System and credential roots that `files.*` always refuses even if somehow listed."""
+    roots: list[str] = []
+    home = Path.home()
+    candidates = [
+        *[Path(p) for p in _FILES_FORBIDDEN_ABS],
+        home / ".ssh",
+        home / ".gnupg",
+        *cli_homes({}).values(),
+        *cli_homes().values(),
+        home / ".hermes",
+        home / ".omher",
+        omher_home,
+        hermes_home,
+    ]
+    for p in dict.fromkeys(candidates):
+        for variant in (os.path.abspath(str(p)), os.path.realpath(str(p))):
+            if variant and variant not in roots:
+                roots.append(variant)
+    return roots
+
+
+def _files_is_forbidden(real_path: str, omher_home: Path, hermes_home: Path) -> bool:
+    return _files_under_forbidden_root(real_path, _files_forbidden_roots(omher_home, hermes_home))
+
+
+def _files_under_forbidden_root(real_path: str, forbidden: list[str]) -> bool:
+    if any(part.lower() in _FILES_FORBIDDEN_SEGMENTS for part in Path(real_path).parts):
+        return True
+    for bad in forbidden:
+        if _files_path_inside(real_path, bad):
+            return True
+    return False
+
+
+def _pid_alive(pid: int, updated_at: int | float | None = None) -> bool:
+    """Check process liveness without ever sending a signal (respects rule 29's no-kill bridge invariant).
+    On Linux checks `/proc/<pid>`; on platforms without `/proc` (macOS/Windows) verifies positive PID and
+    recent heartbeat (`updated_at` within 24h) or matching current PID."""
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 1:
+        return False
+    if pid == os.getpid():
+        return True
+    if os.path.isdir("/proc"):
+        return os.path.isdir(f"/proc/{pid}")
+    if isinstance(updated_at, (int, float)) and not isinstance(updated_at, bool):
+        age = time.time() - float(updated_at)
+        return -300.0 <= age <= 86400.0
+    return False
+
+
+def _verify_workspace_lease(fd: int, raw: bytearray) -> None:
+    """Check the very inode read. Its exclusive lock dies on revocation, even if rewriting the list failed."""
+    doc = _local_json(raw)
+    if not isinstance(doc, dict) or "lease" not in doc:
+        return  # older publishers and non-POSIX hosts use the PID check
+    if doc["lease"] != "flock" or fcntl is None:
+        raise OSError("unknown workspace lease")
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return
+    raise OSError("workspace publisher released the file")
+
+
+def _read_private_json(dir_path: Path, filename: str, max_bytes: int) -> dict | None:
+    try:
+        verify = _verify_workspace_lease if filename == ACTIVE_ROOTS_FILE else None
+        raw = _read_local_bytes(dir_path / filename, max_bytes, private=True, verify=verify)
+        doc = _local_json(raw) if raw else None
+    except (OSError, ValueError, RecursionError):
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def read_active_roots(omher_home: Path) -> list[str]:
+    """Read verified live terminal session roots from `~/.omher/active-roots.json` (BOUNDARY rule 94)."""
+    doc = _read_private_json(omher_home, ACTIVE_ROOTS_FILE, _ACTIVE_ROOTS_BYTES)
+    if not doc:
+        return []
+    pid = doc.get("pid")
+    if not _pid_alive(pid, doc.get("updated_at")):
+        return []
+    raw_roots = doc.get("roots")
+    if not isinstance(raw_roots, list):
+        return []
+    out: list[str] = []
+    for item in raw_roots[:128]:
+        if not isinstance(item, str) or not item or "\0" in item or "\n" in item or not os.path.isabs(item):
+            continue
+        real = os.path.realpath(item)
+        if real == os.path.abspath(item) and os.path.isdir(real) and real not in out:
+            out.append(real)
+    return out
+
+
+def is_quick_edit_enabled(omher_home: Path | None = None) -> bool:
+    """Quick Edit file writes are disabled in omher (read-only workspace file viewer)."""
+    return False
+
+
+def _bot_allowed_roots(omher_home: Path, hermes_home: Path, bot: dict) -> list[str]:
+    """Allowed workspace roots for a bot: its `folder-chats.json` folders + `read_worktrees()` repos."""
+    roots: list[str] = []
+    name = bot.get("name", "")
+    for row in read_folder_chats(omher_home):
+        if row.get("profile") != name:
+            continue
+        cwd = row.get("cwd") or ""
+        if isinstance(cwd, str) and os.path.isabs(cwd) and os.path.isdir(cwd):
+            real = os.path.realpath(cwd)
+            if real == os.path.abspath(cwd) and not _files_is_forbidden(real, omher_home, hermes_home) and real not in roots:
+                roots.append(real)
+    profile_dir = bot.get("path")
+    if isinstance(profile_dir, Path):
+        for wt in read_worktrees(profile_dir):
+            p = wt.get("path")
+            if isinstance(p, str) and os.path.isabs(p) and os.path.isdir(p):
+                real = os.path.realpath(p)
+                if real == os.path.abspath(p) and not _files_is_forbidden(real, omher_home, hermes_home) and real not in roots:
+                    roots.append(real)
+    return roots
+
+
+def resolve_workspace_root(
+    *, omher_home: Path, hermes_home: Path, bot: dict | None = None, cwd: str | None = None
+) -> Path:
+    """Resolve and verify that the requested workspace root belongs to an authorized bot or active local session."""
+    allowed: list[str] = []
+    if bot is not None:
+        allowed.extend(_bot_allowed_roots(omher_home, hermes_home, bot))
+    elif cwd is not None:
+        for r in read_active_roots(omher_home):
+            if not _files_is_forbidden(r, omher_home, hermes_home) and r not in allowed:
+                allowed.append(r)
+    if cwd is not None:
+        if not isinstance(cwd, str) or not cwd or len(cwd) > 4096 or "\0" in cwd or "\n" in cwd or not os.path.isabs(cwd):
+            raise BridgeError("bad_request", "invalid workspace folder")
+        real_cwd = os.path.realpath(cwd)
+        if real_cwd != os.path.abspath(cwd) or ".." in Path(cwd).parts or _files_is_forbidden(real_cwd, omher_home, hermes_home):
+            raise BridgeError("forbidden", "that folder is not accessible")
+        if not os.path.isdir(real_cwd):
+            raise BridgeError("not_found", "workspace folder does not exist")
+        if not any(_files_path_inside(real_cwd, root) for root in allowed):
+            raise BridgeError("forbidden", "folder is outside active workspace roots")
+        return Path(real_cwd)
+    if not allowed:
+        raise BridgeError("not_found", "no workspace folder for this target")
+    chosen = allowed[0]
+    if _files_is_forbidden(chosen, omher_home, hermes_home):
+        raise BridgeError("forbidden", "that folder is not accessible")
+    return Path(chosen)
+
+
+def _files_validate_rel(rel: str, *, allow_empty: bool = False) -> list[str]:
+    if not isinstance(rel, str) or len(rel) > 4096 or re.search(r"[\0\n\r\ud800-\udfff]", rel):
+        raise BridgeError("bad_request", "invalid path")
+    if allow_empty and rel in ("", "."):
+        return []
+    if not rel or rel.startswith("/") or re.match(r"^[A-Za-z]:", rel):
+        raise BridgeError("bad_request", "path must be relative to workspace root")
+    # Backslashes and spaces are ordinary POSIX filename bytes. Never turn one entry into its sibling.
+    parts = rel.split("/")
+    if any(seg in ("", ".", "..") or (os.name == "nt" and "\\" in seg) for seg in parts):
+        raise BridgeError("forbidden", "path traversal is not allowed")
+    return parts
+
+
+_FILES_FORBIDDEN_SEGMENTS = frozenset({".ssh", ".hermes", ".omher", ".gnupg", ".claude", ".codex", ".gemini"})
+
+
+def _files_resolve_contained(
+    root: Path,
+    rel: str,
+    *,
+    allow_empty: bool = False,
+    omher_home: Path | None = None,
+    hermes_home: Path | None = None,
+) -> tuple[Path, list[str]]:
+    """Resolve `rel` under `root` and refuse symlink escapes or forbidden credential subtrees."""
+    parts = _files_validate_rel(rel, allow_empty=allow_empty)
+    root_real = os.path.realpath(str(root))
+    if root_real != os.path.abspath(root):
+        raise BridgeError("forbidden", "linked workspace folders are not allowed")
+    cur = Path(root_real)
+    forbidden = (_files_forbidden_roots(omher_home, hermes_home)
+                 if omher_home is not None and hermes_home is not None else [])
+    for seg in parts:
+        if seg.lower() in _FILES_FORBIDDEN_SEGMENTS or seg.startswith(".omher-qe-"):
+            raise BridgeError("forbidden", "that folder is not accessible")
+        nxt = cur / seg
+        if nxt.is_symlink():
+            raise BridgeError("forbidden", "symlinks are not allowed")
+        if forbidden:
+            seg_real = os.path.realpath(str(nxt))
+            if _files_under_forbidden_root(seg_real, forbidden):
+                raise BridgeError("forbidden", "that folder is not accessible")
+        cur = nxt
+    target_real = os.path.realpath(str(cur))
+    if target_real != str(cur) or not _files_path_inside(target_real, root_real):
+        raise BridgeError("forbidden", "path escapes workspace root")
+    if forbidden and _files_under_forbidden_root(target_real, forbidden):
+        raise BridgeError("forbidden", "that folder is not accessible")
+    return Path(target_real), parts
+
+
+def _files_git_status_map(root: Path) -> dict[str, str]:
+    """Read-only git status map: relative posix path -> M|A|D|U|R|? (and folder propagation)."""
+    out = _git(["status", "--porcelain=v1", "-z", "-uall", "--ignore-submodules=all"], root, cap=2 * 1024 * 1024)
+    if not out or not out.endswith("\0"):
+        return {}
+    status_by_path: dict[str, str] = {}
+    for xy, raw_path in _status_entries(out):
+        if not raw_path or "\ufffd" in raw_path:
+            continue
+        if xy == "??":
+            code = "?"
+        elif "U" in xy or xy in ("AA", "DD"):
+            code = "U"
+        elif "D" in xy:
+            code = "D"
+        elif "R" in xy:
+            code = "R"
+        elif "A" in xy:
+            code = "A"
+        elif "M" in xy:
+            code = "M"
+        else:
+            code = "M"
+        status_by_path[raw_path] = code
+        # propagate directory badge upward so collapsed folders show dirty state
+        parts = raw_path.split("/")
+        for i in range(1, len(parts)):
+            d = "/".join(parts[:i])
+            if d not in status_by_path:
+                status_by_path[d] = "M" if code != "?" else "?"
+    return status_by_path
+
+
+def _files_is_reparse(st: os.stat_result) -> bool:
+    attrs = getattr(st, "st_file_attributes", 0)
+    flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    return bool(flag and (attrs & flag))
+
+
+def _files_verify_dir_windows(root_real: str, dir_parts: list[str]) -> Path:
+    """Windows-only non-symlink/non-reparse directory check where POSIX `O_NOFOLLOW`/`dir_fd` do not exist."""
+    if os.name != "nt" or not os.path.isabs(root_real):
+        raise BridgeError("forbidden", "safe workspace traversal is unavailable")
+    cur = Path(root_real)
+    try:
+        st_root = os.lstat(cur)
+    except FileNotFoundError:
+        raise BridgeError("not_found", "path not found") from None
+    except OSError:
+        raise BridgeError("io_error", "cannot open workspace directory") from None
+    if stat.S_ISLNK(st_root.st_mode) or _files_is_reparse(st_root):
+        raise BridgeError("forbidden", "symlinks are not allowed")
+    if not stat.S_ISDIR(st_root.st_mode):
+        raise BridgeError("forbidden", "symlinks are not allowed")
+    for seg in dir_parts:
+        cur = cur / seg
+        try:
+            st = os.lstat(cur)
+        except FileNotFoundError:
+            raise BridgeError("not_found", "path not found") from None
+        except OSError:
+            raise BridgeError("io_error", "cannot open workspace directory") from None
+        if stat.S_ISLNK(st.st_mode) or _files_is_reparse(st) or not stat.S_ISDIR(st.st_mode):
+            raise BridgeError("forbidden", "symlinks are not allowed")
+    real_cur = os.path.realpath(str(cur))
+    if not _files_path_inside(real_cur, root_real) or os.path.normcase(real_cur) != os.path.normcase(str(cur)):
+        raise BridgeError("forbidden", "symlinks are not allowed")
+    return cur
+
+
+def _files_entries(root: Path, parts: list[str], budget: int, forbidden: set[str], git_map: dict[str, str],
+                   *, include_hidden: bool) -> tuple[list[dict], int, bool]:
+    """Only enumerate the opened directory. Count skipped entries too, including build folders."""
+    use_windows = os.name == "nt" and (not hasattr(os, "O_NOFOLLOW") or not hasattr(os, "O_DIRECTORY"))
+    fd = -1
+    scan_target: int | Path
+    if use_windows:
+        scan_target = _files_verify_dir_windows(str(root), parts)
+        forbidden_norm = {os.path.normcase(os.path.abspath(p)) for p in forbidden}
+    else:
+        fd = _files_open_dir_chain(str(root), parts)
+        scan_target = fd
+        forbidden_norm = forbidden
+    entries = []
+    scanned = 0
+    truncated = False
+    try:
+        with os.scandir(scan_target) as it:
+            for entry in it:
+                if scanned >= budget:
+                    return entries, scanned, True
+                scanned += 1
+                name = entry.name
+                if (name.lower() in _FILES_FORBIDDEN_SEGMENTS or name.startswith(".omher-qe-")
+                        or (not include_hidden and name.startswith("."))):
+                    continue
+                rel = "/".join([*parts, name])
+                full_entry = os.path.normcase(os.path.abspath(str(root / rel))) if use_windows else str(root / rel)
+                if full_entry in forbidden_norm:
+                    continue
+                try:
+                    _files_validate_rel(rel)
+                    st = entry.stat(follow_symlinks=False)
+                except (OSError, BridgeError):
+                    truncated = True
+                    continue
+                if stat.S_ISLNK(st.st_mode) or _files_is_reparse(st):
+                    kind = "symlink"
+                elif stat.S_ISDIR(st.st_mode):
+                    kind = "dir"
+                elif stat.S_ISREG(st.st_mode):
+                    kind = "file"
+                else:
+                    continue
+                row = {"name": name, "path": rel, "kind": kind, "mtime_ns": st.st_mtime_ns,
+                       "size": st.st_size if kind == "file" else 0}
+                if rel in git_map:
+                    row["git_status"] = git_map[rel]
+                entries.append(row)
+    except OSError:
+        raise BridgeError("io_error", "cannot list directory") from None
+    finally:
+        if fd >= 0:
+            os.close(fd)
+    return entries, scanned, truncated
+
+
+def files_list_tree(
+    root: Path, rel: str, include_hidden: bool, omher_home: Path, hermes_home: Path | None = None
+) -> dict:
+    """List one directory inside the workspace with git status indicators (BOUNDARY rule 94)."""
+    eff_hermes = hermes_home or Path.home() / ".hermes"
+    target, parts = _files_resolve_contained(
+        root, rel, allow_empty=True, omher_home=omher_home, hermes_home=eff_hermes
+    )
+    if not target.is_dir():
+        raise BridgeError("not_found", "directory not found")
+    forbidden = set(_files_forbidden_roots(omher_home, eff_hermes))
+    entries, _, truncated = _files_entries(root, parts, FILES_SEARCH_MAX_SCAN, forbidden, _files_git_status_map(root),
+                                          include_hidden=include_hidden)
+    entries.sort(key=lambda e: (e["kind"] != "dir", e["name"].lower(), e["name"]))
+    return {
+        "root": str(root),
+        "path": "/".join(parts),
+        "entries": entries[:FILES_TREE_MAX_ENTRIES],
+        "truncated": truncated or len(entries) > FILES_TREE_MAX_ENTRIES,
+        "quick_edit_enabled": is_quick_edit_enabled(omher_home),
+    }
+
+
+def _fuzzy_score(query: str, rel_path: str) -> int | None:
+    """Subsequence fuzzy match score; higher is better, None when query does not match."""
+    q = query.strip().lower()
+    if not q:
+        return 1
+    p = rel_path.lower()
+    base = os.path.basename(p)
+    if q == base:
+        return 10000 - len(p)
+    if base.startswith(q):
+        return 8000 - len(p)
+    if q in base:
+        return 6000 - base.index(q) * 10 - len(p)
+    if q in p:
+        return 4000 - p.index(q) * 5 - len(p)
+    qi = 0
+    score = 0
+    streak = 0
+    for idx, ch in enumerate(p):
+        if qi < len(q) and ch == q[qi]:
+            streak += 1
+            boundary = 20 if idx == 0 or p[idx - 1] in "/._-" else 0
+            score += 10 + streak * 6 + boundary
+            qi += 1
+            if qi == len(q):
+                break
+        else:
+            streak = 0
+    if qi != len(q):
+        return None
+    return max(1, score - len(p))
+
+
+def files_fuzzy_search(
+    root: Path, query: str, limit: int = 40, omher_home: Path | None = None, hermes_home: Path | None = None
+) -> dict:
+    """Bounded workspace file fuzzy search skipping build/VCS and credential subtrees (BOUNDARY rule 94)."""
+    eff_omher = omher_home or Path.home() / ".omher"
+    eff_hermes = hermes_home or Path.home() / ".hermes"
+    _files_resolve_contained(root, "", allow_empty=True, omher_home=eff_omher, hermes_home=eff_hermes)
+    forbidden = set(_files_forbidden_roots(eff_omher, eff_hermes))
+    git_map = _files_git_status_map(root)
+    matches: list[tuple[int, dict]] = []
+    budget = FILES_SEARCH_MAX_SCAN
+    pending = [[]]
+    truncated = False
+    while pending and budget:
+        parts = pending.pop()
+        try:
+            entries, scanned, clipped = _files_entries(root, parts, budget, forbidden, git_map, include_hidden=True)
+        except BridgeError:
+            if not parts:
+                raise
+            truncated = True
+            continue
+        budget -= scanned
+        truncated |= clipped
+        for row in sorted(entries, key=lambda e: e["name"], reverse=True):
+            if row["kind"] == "dir" and row["name"] not in FILES_SEARCH_SKIP_DIRS:
+                pending.append([*parts, row["name"]])
+            elif row["kind"] == "file":
+                score = _fuzzy_score(query, row["path"])
+                if score is not None:
+                    matches.append((score, row))
+    matches.sort(key=lambda item: (-item[0], item[1]["path"]))
+    return {
+        "root": str(root),
+        "entries": [m[1] for m in matches[:limit]],
+        "truncated": truncated or bool(pending) or len(matches) > limit,
+    }
+
+
+def _files_open_dir_chain(root_real: str, dir_parts: list[str]) -> int:
+    """Pin each component, including the authorized root. Never follow a replaced ancestor."""
+    if not os.path.isabs(root_real) or not hasattr(os, "O_NOFOLLOW") or not hasattr(os, "O_DIRECTORY"):
+        raise BridgeError("forbidden", "safe workspace traversal is unavailable")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK
+    fd = os.open("/", flags)
+    try:
+        for seg in (*Path(root_real).parts[1:], *dir_parts):
+            nxt = os.open(seg, flags, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        return fd
+    except OSError as e:
+        os.close(fd)
+        if e.errno in (errno.ELOOP, errno.ENOTDIR):
+            raise BridgeError("forbidden", "symlinks are not allowed") from None
+        if e.errno == errno.ENOENT:
+            raise BridgeError("not_found", "path not found") from None
+        raise BridgeError("io_error", "cannot open workspace directory") from None
+
+
+def _files_version(st: os.stat_result, digest: str = "") -> str:
+    fields = (st.st_dev, st.st_ino, st.st_ctime_ns, st.st_mtime_ns, st.st_size, digest)
+    return hashlib.sha256(repr(fields).encode("ascii")).hexdigest()
+
+
+def _files_text_metadata(st: os.stat_result, raw: bytes) -> dict:
+    digest = hashlib.sha256(raw).hexdigest()
+    return {"size": st.st_size, "sha256": digest, "mtime_ns": st.st_mtime_ns,
+            "mtime_ns_exact": str(st.st_mtime_ns), "version": _files_version(st, digest)}
+
+
+def _files_expected_mtime(p: dict) -> int:
+    number = p.get("expected_mtime_ns")
+    if type(number) is not int:
+        raise BridgeError("bad_request", "expected_mtime_ns is required")
+    exact = number
+    if "expected_mtime_ns_exact" in p:
+        token = p["expected_mtime_ns_exact"]
+        if not isinstance(token, str) or not re.fullmatch(r"0|-?[1-9][0-9]{0,18}", token):
+            raise BridgeError("bad_request", "invalid expected_mtime_ns_exact")
+        exact = int(token)
+        # JS prints a shortest decimal for the binary64 value. Compare that placeholder only
+        # to its partner. The actual file comparison below always uses the exact integer.
+        if abs(number) > 9_223_372_036_854_776_000 or float(number) != float(exact):
+            raise BridgeError("bad_request", "inconsistent file timestamps")
+    if not -(2**63) <= exact < 2**63:
+        raise BridgeError("bad_request", "file timestamp is out of range")
+    return exact
+
+
+def _files_text(name: str, raw: bytes) -> str | None:
+    ext = os.path.splitext(name.lower())[1]
+    if b"\x00" in raw or ext in (".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".bmp",
+                                  ".avif", ".mp3", ".wav", ".ogg", ".m4a", ".flac", ".mp4", ".webm", ".mov",
+                                  ".m4v", ".zip", ".gz", ".tar", ".wasm"):
+        return None
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+# A new file in the same folder gets an SELinux label from policy, so a replacement can carry the original's.
+_FILES_RELABELED_XATTRS = frozenset({"security.selinux"})
+
+
+def _files_xattrs(fd: int) -> dict[str, bytes] | None:
+    """The extended attributes a replacement must end up with, or None when it cannot carry them."""
+    # Replacing an inode would discard an ACL or user metadata. A stage can also inherit its own ACL.
+    try:
+        names = os.listxattr(fd)
+        if not _FILES_RELABELED_XATTRS.issuperset(names):
+            return None
+        return {name: os.getxattr(fd, name) for name in names}
+    except (AttributeError, NotImplementedError, TypeError, OSError):
+        return None
+
+
+def _files_editable(dir_fd: int, fd: int, st: os.stat_result) -> dict[str, bytes] | None:
+    return None
+
+
+def _files_snapshot(dir_fd: int, name: str, offset: int | None = None, length: int | None = None,
+                    *, editing: bool = False) -> tuple[os.stat_result, bytes, dict[str, bytes] | None]:
+    """Read exactly one stable regular file or chunk. Never label a short read as complete. The attributes a
+    replacement must carry come back only for a quick-editable file."""
+    try:
+        slot = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+        if not stat.S_ISREG(slot.st_mode):
+            raise BridgeError("forbidden", "only regular files are supported")
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or not os.path.samestat(slot, st):
+                raise BridgeError("changed", "file changed while opening")
+            if st.st_size > FILES_READ_MAX_BYTES:
+                raise BridgeError("too_big", "file exceeds the 25 MiB limit")
+            xattrs = (_files_editable(dir_fd, fd, st)
+                      if st.st_size <= FILES_TEXT_MAX_BYTES and offset is None else None)
+            if editing:
+                if st.st_size > FILES_TEXT_MAX_BYTES:
+                    raise BridgeError("too_big", "file exceeds the 1 MiB quick-edit limit")
+                if xattrs is None:
+                    raise BridgeError("forbidden", "file is read-only")
+            size = st.st_size
+            if offset is not None or size > FILES_TEXT_MAX_BYTES:
+                start = min(offset or 0, size)
+                os.lseek(fd, start, os.SEEK_SET)
+                size = min(size - start, length or FILES_CHUNK_MAX_BYTES, FILES_CHUNK_MAX_BYTES)
+            buf = bytearray()
+            while len(buf) < size:
+                part = os.read(fd, min(65536, size - len(buf)))
+                if not part:
+                    raise BridgeError("changed", "file shortened while reading")
+                buf.extend(part)
+            after = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+            if _files_version(st) != _files_version(after):
+                raise BridgeError("changed", "file changed while reading")
+            return st, bytes(buf), xattrs
+        finally:
+            os.close(fd)
+    except FileNotFoundError:
+        raise BridgeError("not_found", "file not found") from None
+    except OSError as e:
+        if e.errno == errno.ELOOP:
+            raise BridgeError("forbidden", "symlinks are not allowed") from None
+        raise BridgeError("io_error", "cannot read file") from None
+
+
+def _files_snapshot_windows(parent_dir: Path, name: str, offset: int | None = None, length: int | None = None,
+                            *, editing: bool = False) -> tuple[os.stat_result, bytes, dict[str, bytes] | None]:
+    """Windows-only regular-file snapshot refusing symlinks and reparse points."""
+    file_path = parent_dir / name
+    try:
+        slot = os.lstat(file_path)
+        if stat.S_ISLNK(slot.st_mode) or _files_is_reparse(slot):
+            raise BridgeError("forbidden", "symlinks are not allowed")
+        if not stat.S_ISREG(slot.st_mode):
+            raise BridgeError("forbidden", "only regular files are supported")
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
+        fd = os.open(file_path, flags)
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or not os.path.samestat(slot, st):
+                raise BridgeError("changed", "file changed while opening")
+            if st.st_size > FILES_READ_MAX_BYTES:
+                raise BridgeError("too_big", "file exceeds the 25 MiB limit")
+            if editing:
+                raise BridgeError("forbidden", "file is read-only")
+            size = st.st_size
+            if offset is not None or size > FILES_TEXT_MAX_BYTES:
+                start = min(offset or 0, size)
+                os.lseek(fd, start, os.SEEK_SET)
+                size = min(size - start, length or FILES_CHUNK_MAX_BYTES, FILES_CHUNK_MAX_BYTES)
+            buf = bytearray()
+            while len(buf) < size:
+                part = os.read(fd, min(65536, size - len(buf)))
+                if not part:
+                    raise BridgeError("changed", "file shortened while reading")
+                buf.extend(part)
+            after = os.lstat(file_path)
+            if _files_version(st) != _files_version(after):
+                raise BridgeError("changed", "file changed while reading")
+            return st, bytes(buf), None
+        finally:
+            os.close(fd)
+    except FileNotFoundError:
+        raise BridgeError("not_found", "file not found") from None
+    except OSError:
+        raise BridgeError("io_error", "cannot read file") from None
+
+
+def files_read_entry(
+    root: Path, rel: str, offset: int | None, length: int | None, omher_home: Path, hermes_home: Path | None = None
+) -> dict:
+    """Read a workspace file with a stable version for every binary chunk (read-only)."""
+    eff_hermes = hermes_home or Path.home() / ".hermes"
+    target, parts = _files_resolve_contained(root, rel, omher_home=omher_home, hermes_home=eff_hermes)
+    if parts and _files_is_secret_file(parts[-1]):
+        raise BridgeError("forbidden", "sensitive credential and key files cannot be read")
+    use_windows = os.name == "nt" and (not hasattr(os, "O_NOFOLLOW") or not hasattr(os, "O_DIRECTORY"))
+    dir_fd = -1
+    try:
+        if use_windows:
+            parent_dir = _files_verify_dir_windows(str(root), parts[:-1])
+            st, raw, xattrs = _files_snapshot_windows(parent_dir, parts[-1], offset, length)
+        else:
+            dir_fd = _files_open_dir_chain(str(root), parts[:-1])
+            st, raw, xattrs = _files_snapshot(dir_fd, parts[-1], offset, length)
+        direct = offset is None and st.st_size <= FILES_TEXT_MAX_BYTES
+        text = _files_text(parts[-1], raw) if direct else None
+        if text is not None:
+            return {
+                "kind": "text", "path": rel, "text": text, **_files_text_metadata(st, raw),
+                "mime": _files_guess_mime(parts[-1], False), "truncated": False, "quick_edit_enabled": False,
+            }
+        start = min(offset or 0, st.st_size)
+        result = {
+            "kind": "binary", "path": rel, "base64": base64.b64encode(raw).decode("ascii"),
+            "offset": start, "length": len(raw), "size": st.st_size, "eof": start + len(raw) >= st.st_size,
+            "mime": _files_guess_mime(parts[-1], True), "version": _files_version(st),
+        }
+        if direct:
+            result["sha256"] = hashlib.sha256(raw).hexdigest()
+        return result
+    finally:
+        if dir_fd >= 0:
+            os.close(dir_fd)
+
 
 
 def read_media(profile_dir: Path, path: str, info: bool = False) -> dict:
@@ -7399,6 +9042,67 @@ def voice_config(profile_dir: Path) -> dict:
             "mode": mode}
 
 
+
+def _voice_prompt_hint(value) -> str:
+    """Optional STT prompt hint sanitized to a single bounded line; empty when absent."""
+    if not isinstance(value, str) or not value.strip():
+        return ""
+    return _platform_text(value, VOICE_PROMPT_HINT_MAX)
+
+
+_TIDY_PROTECT = re.compile(
+    r"```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`"
+    r"|(?:(?<=^)|(?<=[\s(\[{,]))(?:--?[A-Za-z0-9][A-Za-z0-9_-]*(?:=[^\s,.;:!?)]+)?)"
+    r"|(?:(?<=^)|(?<=[\s(\[{,]))(?:/[A-Za-z][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_.-]+)*)"
+    r"|(?:(?<=^)|(?<=[\s(\[{,]))(?:\.{0,2}/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)"
+    r"|(?:(?<=^)|(?<=[\s(\[{,]))(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)"
+    r"|\b[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+\b"
+    r"|\b[a-z]+[A-Z][A-Za-z0-9]*\b"
+    r"|\b[A-Z][a-z0-9]+[A-Z][A-Za-z0-9]*\b"
+    r"|\b[A-Za-z0-9_.-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|rs|go|css|html|json|yaml|yml|md|sh|toml|sql)\b"
+    r"|\b\d+(?:[.:/_-]\d+)*\b"
+)
+_TIDY_KO_FILLER = re.compile(
+    r"(?:(?<=^)|(?<=[\s,]))(?:어+|음+|으음+|그+|저기+|아+)(?:\.{2,}|…+|,+)(?=\s|$)"
+    r"|(?:(?<=^)|(?<=[\s,]))(?:어+|음+|으음+|저기)(?=\s+(?=[가-힣A-Za-z\x00]))"
+)
+_TIDY_EN_FILLER = re.compile(
+    r"(?:(?<=^)|(?<=[\s,]))(?i:u+m+|u+h+|e+r+m*|a+h+)(?:\.{2,}|…+|,+)?(?=\s|$|[,.!?])"
+    r"|(?:(?<=^)|(?<=[\s,]))(?i:like|you\s+know)\s*,\s*(?=\S)"
+)
+_TIDY_STUTTER = re.compile(r"(?:(?<=^)|(?<=\s))([A-Za-z]{2,}|[가-힣]{1,6})(?:\s+\1)+(?=\s|$|[,.!?])", re.IGNORECASE)
+
+
+def tidy_voice_transcript(text: str) -> str:
+    """Deterministic code-preserving filler cleanup (BOUNDARY rule 99): removes spoken Korean/English hesitation
+    fillers and immediate word stutters while preserving backticked code, identifiers, paths, CLI flags, slash
+    commands, and numbers verbatim. Pure in-memory string transform: zero HTTP, zero disk, zero logging."""
+    if not isinstance(text, str) or not text.strip():
+        return "" if not isinstance(text, str) else text.strip()
+    saved: list[str] = []
+
+    def stash(m: re.Match) -> str:
+        idx = len(saved)
+        saved.append(m.group(0))
+        return f"\x00P{idx}\x00"
+
+    masked = _TIDY_PROTECT.sub(stash, text.replace("\x00", ""))
+    lines: list[str] = []
+    for raw_line in masked.splitlines():
+        line = _TIDY_KO_FILLER.sub(" ", raw_line)
+        line = _TIDY_EN_FILLER.sub(" ", line)
+        line = _TIDY_STUTTER.sub(r"\1", line)
+        line = re.sub(r"[ \t]{2,}", " ", line)
+        line = re.sub(r"\s+([,.!?])", r"\1", line)
+        line = re.sub(r"^[,.\s]+(?=\S)", "", line)
+        lines.append(line.strip())
+    cleaned = "\n".join(lines).strip()
+    if saved:
+        cleaned = re.sub(r"\x00P([0-9]+)\x00", lambda m: saved[int(m[1])], cleaned)
+    return cleaned if cleaned else text.strip()
+
+
+
 def voice_supported() -> str:
     """Why this Hermes cannot take a voice request, or "" when it can: it needs `mint_ticket` with a `purpose`
     (hermes_cli/gateway_runtime_attach.py) and the audio routes (hermes_cli/web_routers/audio.py)."""
@@ -9794,11 +11498,11 @@ class DagRuns:
         except sqlite3.Error:
             return set()
 
-    def _owned(self, bot: str, profile_dir: Path, now: float | None = None):
+    def _owned(self, bot: str, profile_dir: Path, now: float | None = None, *, session: str | None = None):
         """(json path or None, record or None, AgentRun) for each of the bot's runs: its dag runs with their
         helpers' models and routes filled in, then its delegate_task fan-outs that belong to no dag run."""
         now = time.time() if now is None else now
-        mine = self._sessions(profile_dir)
+        mine = self._sessions(profile_dir) if session is None else {session}
         home = omh_home_for(profile_dir)
         records = load_route_records(home)
         delegs = attach_routes(self.delegations.list(profile_dir, now=now), records, mine)
@@ -9863,26 +11567,46 @@ class DagRuns:
         runs.sort(key=lambda r: (r["state"] != "running" or bool(r.get("stale")), -r["updated"]))
         return runs
 
+    def _read_run_detail(self, root: Path, path: Path | None, run: dict) -> dict:
+        handoffs, whole = {}, {}
+        for node in run["nodes"]:
+            f = self._handoff_file(root, path, node["id"]) if node.get("handoff") and path else None
+            if f is None:
+                continue
+            try:
+                home = root.parent.parent
+                with os.fdopen(_open_fixed(home, f.relative_to(home).parts), "rb") as fh:
+                    if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+                        continue
+                    data = fh.read(HANDOFF_MAX * 4)
+            except OSError:
+                continue
+            whole[node["id"]] = data.decode("utf-8", "replace")
+            handoffs[node["id"]] = whole[node["id"]][:HANDOFF_MAX]
+        return {"run": attach_prs(run, whole), "handoffs": handoffs}
+
+
     def get(self, bot: str, profile_dir: Path, run_id: str) -> dict:
         root = omh_home_for(profile_dir) / "runtime" / "dag"
         for path, _, run in self._owned(bot, profile_dir):
-            if run["id"] != run_id:
-                continue
-            handoffs, whole = {}, {}
-            for node in run["nodes"]:
-                f = self._handoff_file(root, path, node["id"]) if node.get("handoff") and path else None
-                if f is None:
-                    continue
-                try:
-                    with open(f, "rb") as fh:
-                        data = fh.read(HANDOFF_MAX * 4)
-                except OSError:
-                    continue
-                whole[node["id"]] = data.decode("utf-8", "replace")
-                handoffs[node["id"]] = whole[node["id"]][:HANDOFF_MAX]
-            # the PR a node opened is often named at the end of its handoff: read the whole read, not the clip
-            return {"run": attach_prs(run, whole), "handoffs": handoffs}
+            if run["id"] == run_id:
+                return self._read_run_detail(root, path, run)
         raise BridgeError("not_found", f"no run {run_id} for {bot}")
+
+    def _owned_for_session(self, bot: str, profile_dir: Path, session_id: str, now: float | None = None):
+        return self._owned(bot, profile_dir, now, session=session_id)
+
+    def list_for_session(self, bot_label: str, profile_dir: Path, session_id: str, now: float | None = None) -> list[dict]:
+        runs = [run_summary(run) for _, _, run in self._owned_for_session(bot_label, profile_dir, session_id, now)]
+        runs.sort(key=lambda r: (r["state"] != "running" or bool(r.get("stale")), -r["updated"]))
+        return runs
+
+    def get_for_session(self, bot_label: str, profile_dir: Path, session_id: str, run_id: str) -> dict:
+        root = omh_home_for(profile_dir) / "runtime" / "dag"
+        for path, _, run in self._owned_for_session(bot_label, profile_dir, session_id):
+            if run["id"] == run_id:
+                return self._read_run_detail(root, path, run)
+        raise BridgeError("not_found", f"no run {run_id} for session {session_id}")
 
 
 # ---------------------------------------------------------------- runs: CLI agent sub-runs (read-only)
@@ -9911,18 +11635,29 @@ _NOTE = re.compile(r"<task-notification>(.*?)</task-notification>", re.S)
 _NOTE_TAG = re.compile(r"<(task-id|tool-use-id|status|result|summary)>(.*?)</\1>", re.S)
 _NOTE_STATE = {"completed": "done", "failed": "failed", "stopped": "cancelled", "killed": "cancelled",
                "cancelled": "cancelled"}
-_CODEX_EVENTS = (b'"turn_context"', b'"task_started"', b'"task_complete"', b'"turn_aborted"')
+_CODEX_EVENTS = (b'"turn_context"', b'"task_started"', b'"task_complete"', b'"turn_aborted"', b'"task_aborted"')
 _OUTCOME = {"done": "completed", "failed": "failed", "running": "open", "cancelled": "stopped"}
 
 
 def cli_homes(environ=None) -> dict[str, Path]:
     """Where each CLI keeps its sessions: Claude Code `CLAUDE_CONFIG_DIR` (else ~/.claude), Codex `CODEX_HOME`
-    (else ~/.codex)."""
+    (else ~/.codex), and the Wave 6 allow-listed coding agents."""
     env = os.environ if environ is None else environ
     home = Path.home()
     return {"claude": Path(env.get("CLAUDE_CONFIG_DIR") or home / ".claude"),
             "codex": Path(env.get("CODEX_HOME") or home / ".codex"),
-            "omo": home / ".omo", "pi": home / ".pi", "omp": home / ".omp", "grok": home / ".grok"}
+            "omo": home / ".omo", "omh": Path(env.get("OMH_HOME") or home / ".omh"),
+            "agy": Path(env.get("ANTIGRAVITY_APP_DATA_DIR") or home / ".gemini" / "antigravity-cli"),
+            "pi": Path(env.get("PI_CODING_AGENT_DIR") or home / ".pi"),
+            "omp": home / ".omp",
+            "grok": home / ".grok",
+            "opencode": Path(env.get("OPENCODE_HOME") or home / ".local" / "share" / "opencode"),
+            "gemini": Path(env.get("GEMINI_CLI_HOME") or home / ".gemini"),
+            "qwen": Path(env.get("QWEN_HOME") or home / ".qwen"),
+            "kimi": Path(env.get("KIMI_HOME") or home / ".kimi"),
+            "copilot": Path(env.get("COPILOT_HOME") or home / ".copilot"),
+            "cline": Path(env.get("CLINE_HOME") or home / ".cline"),
+            "dsh": Path(env.get("DSH_HOME") or home / ".dsh")}
 
 
 def claude_slug(cwd: str) -> str:
@@ -9958,6 +11693,75 @@ def _plain_file(path: Path) -> bool:
         return path.is_file() and not path.is_symlink()
     except OSError:
         return False
+
+
+@contextlib.contextmanager
+def _open_log(path: Path, root: Path | None = None):
+    """Open one local log. The configured home above the log tree can itself be a link."""
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if root is not None and (not path.is_relative_to(root) or ".." in path.relative_to(root).parts):
+        raise FileNotFoundError("outside log directory")
+    if root is not None and nofollow and os.open in os.supports_dir_fd:
+        fd = _open_fixed(root.parent, (root.name, *path.relative_to(root).parts))
+    else:
+        if root is not None:
+            current = root.parent
+            for part in (root.name, *path.relative_to(root).parts):
+                current /= part
+                if _is_link(current):
+                    raise FileNotFoundError("linked log path")
+        elif not nofollow and _is_link(path):
+            raise FileNotFoundError("linked log")
+        fd = os.open(path, os.O_RDONLY | nofollow | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise FileNotFoundError("not a regular log")
+        with os.fdopen(fd, "rb", closefd=False) as fh:
+            yield fh, st
+    finally:
+        os.close(fd)
+
+
+def _log_tail(path: Path, limit: int, *, root: Path | None = None) -> tuple[bytes, os.stat_result]:
+    with _open_log(path, root) as (fh, st):
+        size = max(0, min(limit, st.st_size))
+        fh.seek(st.st_size - size)
+        return fh.read(size), st
+
+
+def _read_log_json(path: Path, *, root: Path) -> dict | None:
+    try:
+        with _open_log(path, root) as (fh, st):
+            if st.st_size > NS_GENERIC_FILE_MAX:
+                return None
+            data = json.loads(fh.read(st.st_size).decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _log_lines(fh, size: int, *, whole: bool = False, head: bool = False):
+    """Stream the history up to its original EOF with a byte cap per record."""
+    remaining = size - fh.tell()
+    while remaining > 0:
+        raw = fh.readline(min(remaining, NS_GENERIC_FILE_MAX + 1))
+        if not raw:
+            break
+        remaining -= len(raw)
+        if len(raw) > NS_GENERIC_FILE_MAX:
+            if head:
+                break
+            while remaining and not raw.endswith(b"\n"):
+                raw = fh.readline(min(remaining, 65536))
+                if not raw:
+                    return
+                remaining -= len(raw)
+            if whole and not raw.endswith(b"\n"):
+                break
+            yield b""
+        elif not whole or raw.endswith(b"\n"):
+            yield raw
 
 
 class _LineFeed:
@@ -10220,16 +12024,20 @@ def _codex_fold(s: dict, raw: bytes) -> None:
             s["model"] = pl["model"]
         if isinstance(pl.get("effort"), str) and pl["effort"]:
             s["effort"] = pl["effort"]
+    elif o.get("type") != "event_msg":
+        return
     elif pl.get("type") == "task_started":
-        s["status"] = "running"
+        s.update(status="running", ended=None, text=None, reason=None, turn=pl.get("turn_id"))
         if s["started"] is None:
             s["started"] = _num(pl.get("started_at")) or ts
+    elif s.get("turn") and pl.get("turn_id") and pl["turn_id"] != s["turn"]:
+        return
     elif pl.get("type") == "task_complete":
         s["status"] = "done"
         s["ended"] = _num(pl.get("completed_at")) or ts
         s["text"] = _one_line(pl.get("last_agent_message") or "", SUMMARY_MAX)
         s["reason"] = None
-    elif pl.get("type") == "turn_aborted":
+    elif pl.get("type") in ("task_aborted", "turn_aborted"):
         s["status"] = "cancelled"
         s["ended"] = _num(pl.get("completed_at")) or ts
         s["reason"] = _one_line(pl.get("reason") or "", 120)
@@ -10734,7 +12542,21 @@ class CliRuns:
 NS_CLIP = 4096             # bytes of one step's input or result sent to the UI
 NS_TEXT = 16000            # chars of one bubble
 NS_ITEMS = 400             # items of one session
-NS_REF = re.compile(r"^(hermes|claude|claude-sub|codex):([A-Za-z0-9_.:/@-]{1,300})$")
+NS_CLI_KINDS = ("claude", "claude-sub", "codex", "agy", "omo", "omh")  # the refs that name a CLI's own file: they need no bot
+NS_EXT_CLI_KINDS = ("opencode", "pi", "omp", "gemini", "qwen", "grok", "kimi", "copilot", "cline", "dsh")
+NS_ALL_CLI_KINDS = NS_CLI_KINDS + NS_EXT_CLI_KINDS
+NS_REF = re.compile(
+    r"^(hermes|claude|claude-sub|codex|agy|omo|omh|opencode|pi|omp|gemini|qwen|grok|kimi|copilot|cline|dsh):([A-Za-z0-9_.:/@-]{1,300})$"
+)
+NS_GENERIC_FILE_MAX = 4 * 1024 * 1024
+NS_THINKING_CLIP = 4096
+AGENT_PROBE_TIMEOUT_S = 2.5
+AGENT_PROBE_MAX_BYTES = 4096
+AGENT_CATALOG_TTL_S = 15.0
+OMH_LIVE_MAX = 256 * 1024
+OMH_LINK = re.compile(r"^[a-z2-7]{10}$")
+# omher's one masker: the same patterns as src/lib/secrets.json, which the page (src/lib/secrets.ts) and the
+
 # omher's one masker: the same patterns as src/lib/secrets.json, which the page (src/lib/secrets.ts) and the
 # desktop shell (tasks.rs mask_secrets) read; bridge/tests pin these strings to that file.
 SECRET_MASK = "••••"
@@ -10838,21 +12660,32 @@ def _ns_masked(value):
     return value
 
 
-def _ns_finish(kind: str, items: list[dict], **extra) -> dict:
+def _remember_step(calls: dict[str, dict], key: str, step: dict) -> None:
+    """Only the newest NS_ITEMS calls can still have a result in the visible transcript."""
+    calls.pop(key, None)
+    calls[key] = step
+    if len(calls) > NS_ITEMS:
+        del calls[next(iter(calls))]
+
+
+def _ns_finish(kind: str, items: list[dict], tail: bool = False, **extra) -> dict:
     """The session dict: its items, plus the brief's flat view of them (prompt, steps, answer, children). Every
-    string in it (title, goals, summaries, prompt, answer, the parent's name…) is masked on the way out."""
-    # Preserve the prompt and answer even when trailing tool steps or child cards fill the entire window.
+    string in it (title, goals, summaries, prompt, answer, the parent's name…) is masked on the way out. Past NS_ITEMS
+    it preserves the first prompt, final answer, and newest tail items (or with `tail`, the last NS_ITEMS directly)."""
     if len(items) > NS_ITEMS:
-        keep = set()
-        for indices, kind_name in ((range(len(items)), "user"), (reversed(range(len(items))), "assistant")):
-            index = next((i for i in indices if items[i]["type"] == kind_name), None)
-            if index is not None:
-                keep.add(index)
-        for i in reversed(range(len(items))):
-            if len(keep) == NS_ITEMS:
-                break
-            keep.add(i)
-        items = [items[i] for i in sorted(keep)]
+        if tail:
+            items = items[-NS_ITEMS:]
+        else:
+            keep = set()
+            for indices, kind_name in ((range(len(items)), "user"), (reversed(range(len(items))), "assistant")):
+                index = next((i for i in indices if items[i]["type"] == kind_name), None)
+                if index is not None:
+                    keep.add(index)
+            for i in reversed(range(len(items))):
+                if len(keep) == NS_ITEMS:
+                    break
+                keep.add(i)
+            items = [items[i] for i in sorted(keep)]
     prompt = next((i["text"] for i in items if i["type"] == "user"), "")
     answer = next((i["text"] for i in reversed(items) if i["type"] == "assistant"), "")
     steps = [{k: i[k] for k in ("tool", "input", "result", "ok") if k in i} for i in items if i["type"] == "step"]
@@ -10884,6 +12717,30 @@ _CLAUDE_BLOCKS = ("system-reminder", "command-message", "command-name", "command
 _CLAUDE_BLOCK_LINE = re.compile(r"^[ \t]*<(" + "|".join(_CLAUDE_BLOCKS) + r")>", re.M)
 _CLAUDE_BLOCK_NEXT = re.compile(r"[ \t\n]*<(" + "|".join(_CLAUDE_BLOCKS) + r")>")
 _CLAUDE_PASTE_TAG = re.compile(r"</?pasted_content\b[^>]*>")
+# a user turn that is nothing but tagged blocks (`<kibitzer-wake>…</kibitzer-wake>`, `<event …>…</event>`): text a
+# hook or another tool put into the conversation, not the person's words. Shown as one quiet "added by a tool" line
+# naming its first tag, which opens to the text; a person's text with a tag in it (or around it) stays their text.
+_CLAUDE_OPEN_TAG = re.compile(r"<([A-Za-z][\w.:-]*)(?:\s[^>]*)?>")
+
+
+def _claude_all_blocks(text: str) -> str | None:
+    """The first tag's name when `text` is only tagged blocks (whitespace between them), else None. One pass from the
+    front: each block closes at the first closer of its own name, so the work is linear in the text whatever it holds
+    (a regex with a repeated lazy group backtracks exponentially on blocks followed by a sentence)."""
+    first, pos, n = None, 0, len(text)
+    while True:
+        while pos < n and text[pos].isspace():
+            pos += 1
+        if pos == n:
+            return first
+        m = _CLAUDE_OPEN_TAG.match(text, pos)
+        if not m:
+            return None
+        end = text.find(f"</{m.group(1)}>", m.end())
+        if end < 0:
+            return None
+        first = first or m.group(1)
+        pos = end + len(m.group(1)) + 3
 _CLAUDE_IMAGE_LINE = re.compile(r"\[Image #[0-9]+\]")
 # user lines Claude Code writes itself: injected meta text, a compaction's summary, lines kept for the transcript only
 _CLAUDE_NOT_SAID = ("isMeta", "isCompactSummary", "isVisibleInTranscriptOnly")
@@ -10961,11 +12818,84 @@ def _inside(path: Path, root: Path) -> bool:
         return False
 
 
+_UUID_REF = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+def _pb_fields(buf: bytes) -> list[tuple[int, int, "int | bytes"]]:
+    """The fields of one protobuf message as (number, wire type, value): varints as ints, the rest as bytes.
+    Antigravity CLI writes its conversation steps as protobuf blobs and ships no schema, so the reader names only
+    the few field numbers read off real conversation files. Raises ValueError on bytes that are not a message."""
+    out: list[tuple[int, int, "int | bytes"]] = []
+    i, n = 0, len(buf)
+
+    def varint() -> int:
+        nonlocal i
+        r = shift = 0
+        while True:
+            if i >= n or shift > 63:
+                raise ValueError("bad varint")
+            c = buf[i]
+            i += 1
+            r |= (c & 0x7F) << shift
+            shift += 7
+            if c < 0x80:
+                return r
+
+    while i < n:
+        key = varint()
+        num, wire = key >> 3, key & 7
+        if num == 0:
+            raise ValueError("bad field")
+        if wire == 0:
+            out.append((num, wire, varint()))
+        elif wire == 2:
+            ln = varint()
+            if i + ln > n:
+                raise ValueError("short field")
+            out.append((num, wire, buf[i:i + ln]))
+            i += ln
+        elif wire in (1, 5):
+            ln = 8 if wire == 1 else 4
+            if i + ln > n:
+                raise ValueError("short field")
+            out.append((num, wire, buf[i:i + ln]))
+            i += ln
+        else:
+            raise ValueError("bad wire type")
+    return out
+
+
+def _pb_sub(buf, num: int) -> list[bytes]:
+    """The length-delimited fields `num` of a message (none when `buf` is not one)."""
+    try:
+        return [v for f, w, v in _pb_fields(buf) if f == num and w == 2 and isinstance(v, bytes)]
+    except (ValueError, TypeError):
+        return []
+
+
+def _pb_text(buf, num: int) -> str:
+    for v in _pb_sub(buf, num):
+        try:
+            return v.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+    return ""
+
+
+def _pb_time(buf) -> float | None:
+    """A google.protobuf.Timestamp (seconds, nanos) as epoch seconds."""
+    try:
+        f = {n: v for n, w, v in _pb_fields(buf) if w == 0}
+    except (ValueError, TypeError):
+        return None
+    return f[1] + f.get(2, 0) / 1e9 if isinstance(f.get(1), int) else None
+
+
 class NodeSessions:
     """Finds and reads the session behind a node (or behind a child ref the UI got from an earlier read)."""
 
     def __init__(self, homes: dict[str, Path] | None = None, delegations: Delegations | None = None):
-        self.homes = {**cli_homes(), **(homes or {})}
+        self.homes = {"hermes": default_hermes_home(), **cli_homes(), **(homes or {})}
         self.delegations = delegations or Delegations()
 
     # ---- Hermes children (the bot's own state.db)
@@ -11025,7 +12955,11 @@ class NodeSessions:
         finally:
             con.close()
 
-    def hermes_read(self, profile_dir: Path, sid: str, parent_name: str = "") -> dict:
+    def hermes_read(self, profile_dir: Path, sid: str, parent_name: str = "", own_ref: str = "") -> dict:
+        """`own_ref` set: the person's own oh-my-hermes terminal (`omh:<link>`), read as that chat: only the messages Hermes
+        still counts (`active`, not `hidden`), the newest ones, no sub-agent cards (they open by a bot's ref, which
+        this chat has none of), kind `omh`."""
+        import sqlite3
         if not _HERMES_SID.match(sid):
             raise BridgeError("bad_request", "bad session id")
         con = self._db(profile_dir)
@@ -11035,19 +12969,28 @@ class NodeSessions:
             if row is None:
                 raise BridgeError("not_found", f"no session {sid}")
             # only these columns: never reasoning / reasoning_content / reasoning_details / codex_reasoning_items
-            # Reserve two of the 4,000 raw rows for the first prompt and the final answer, then restore
-            # chronological order. The caller-visible projection applies the smaller NS_ITEMS limit below.
-            msgs = con.execute("""
-                WITH recent AS (SELECT id FROM messages WHERE session_id = :sid ORDER BY id DESC LIMIT 3998),
-                     prompt AS (SELECT id FROM messages WHERE session_id = :sid AND role = 'user'
-                                AND trim(content, char(9, 10, 13, 32)) != '' ORDER BY id LIMIT 1),
-                     answer AS (SELECT id FROM messages WHERE session_id = :sid AND role = 'assistant'
-                                AND trim(content, char(9, 10, 13, 32)) != '' ORDER BY id DESC LIMIT 1)
-                SELECT role, content, tool_calls, tool_name, tool_call_id, timestamp FROM messages
-                WHERE id IN (SELECT id FROM recent UNION SELECT id FROM prompt UNION SELECT id FROM answer)
-                ORDER BY id
-            """, {"sid": sid}).fetchall()
-            kids = con.execute("SELECT s.id, s.model, s.billing_provider, s.started_at, s.ended_at, s.end_reason,"
+            if own_ref:
+                try:
+                    msgs = con.execute("SELECT role, content, tool_calls, tool_name, tool_call_id, timestamp FROM messages"
+                                       " WHERE session_id = ? AND active = 1 AND COALESCE(display_kind, '') != 'hidden'"
+                                       " ORDER BY id DESC LIMIT 4000", (sid,)).fetchall()[::-1]
+                except sqlite3.OperationalError:  # a state.db from before those columns
+                    msgs = con.execute("SELECT role, content, tool_calls, tool_name, tool_call_id, timestamp FROM messages"
+                                       " WHERE session_id = ? ORDER BY id DESC LIMIT 4000", (sid,)).fetchall()[::-1]
+            else:
+                # Reserve two of the 4,000 raw rows for the first prompt and the final answer, then restore
+                # chronological order. The caller-visible projection applies the smaller NS_ITEMS limit below.
+                msgs = con.execute("""
+                    WITH recent AS (SELECT id FROM messages WHERE session_id = :sid ORDER BY id DESC LIMIT 3998),
+                         prompt AS (SELECT id FROM messages WHERE session_id = :sid AND role = 'user'
+                                    AND trim(content, char(9, 10, 13, 32)) != '' ORDER BY id LIMIT 1),
+                         answer AS (SELECT id FROM messages WHERE session_id = :sid AND role = 'assistant'
+                                    AND trim(content, char(9, 10, 13, 32)) != '' ORDER BY id DESC LIMIT 1)
+                    SELECT role, content, tool_calls, tool_name, tool_call_id, timestamp FROM messages
+                    WHERE id IN (SELECT id FROM recent UNION SELECT id FROM prompt UNION SELECT id FROM answer)
+                    ORDER BY id
+                """, {"sid": sid}).fetchall()
+            kids = [] if own_ref else con.execute("SELECT s.id, s.model, s.billing_provider, s.started_at, s.ended_at, s.end_reason,"
                                " (SELECT content FROM messages m WHERE m.session_id = s.id AND m.role = 'user' ORDER BY m.id"
                                " LIMIT 1), (SELECT content FROM messages m WHERE m.session_id = s.id AND m.role = 'assistant'"
                                " AND (m.tool_calls IS NULL OR m.tool_calls = '' OR m.tool_calls = '[]') AND m.content != ''"
@@ -11096,6 +13039,10 @@ class NodeSessions:
                                     items.append(c)
                                     placed.add(c["ref"])
         items += [c for c in children if c["ref"] not in placed]
+        if own_ref:
+            return _ns_finish("omh", items, tail=True, ref=own_ref, model=row[2] or "", provider=row[3] or "",
+                              title=_one_line(mask_secrets(str(row[6] or "")), 120), started=row[4], ended=row[5],
+                              state="running" if row[5] is None else "done")
         # the answer is the child's last words: a trailing parent acceptance never shows (it is not in this session)
         return _ns_finish("hermes", items, ref=f"hermes:{sid}", model=row[2] or "", provider=row[3] or "",
                           parent=parent_name, title=_one_line(mask_secrets(str(row[6] or "")), 120), started=row[4], ended=row[5],
@@ -11105,8 +13052,34 @@ class NodeSessions:
     def _claude_root(self) -> Path:
         return self.homes["claude"] / "projects"
 
+    # A chat of a conversation reads it again every few seconds (from every phone and window that shows it); a file
+    # that has not changed since is not parsed again. Keep the last few file identities only.
+    _CLAUDE_PARSED: "dict[tuple, tuple[list[dict], dict]]" = {}
+    _CLAUDE_PARSED_KEEP = 8
+    _CODEX_BY_THREAD: "dict[tuple[str, str], Path]" = {}  # (the Codex home's sessions dir, thread id) -> rollout
+
     @staticmethod
-    def _claude_items(path: Path, start_cut: bool = False) -> tuple[list[dict], dict]:
+    def _claude_items(path: Path, start_cut: bool = False, *, root: Path | None = None) -> tuple[list[dict], dict]:
+        try:
+            st = path.lstat()
+            # the parse reads the clock too (a turn that ended with background jobs is "waiting" while the file is
+            # fresh, "quiet" after CLI_STALE), so whether it is fresh is part of what was parsed
+            key = (str(path), st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size,
+                   start_cut, _claude_fresh(path))
+        except OSError:
+            key = None
+        hit = NodeSessions._CLAUDE_PARSED.get(key) if key else None
+        if hit is None:
+            hit = NodeSessions._claude_parse(path, start_cut, root=root)
+            if key:
+                cache = NodeSessions._CLAUDE_PARSED
+                cache[key] = hit
+                for old in list(cache)[: max(0, len(cache) - NodeSessions._CLAUDE_PARSED_KEEP)]:
+                    cache.pop(old, None)
+        return copy.deepcopy(hit[0]), copy.deepcopy(hit[1])
+
+    @staticmethod
+    def _claude_parse(path: Path, start_cut: bool = False, *, root: Path | None = None) -> tuple[list[dict], dict]:
         """A transcript's chat items: what the person and the agent said, the agent's tool calls, and quiet status
         items (`interrupted`, `compacted`, `api_error`) for what happened to the session; nothing the harness wrote
         into a user turn shows as the person's words. Side-chain lines are skipped in a session's own transcript; a
@@ -11119,7 +13092,7 @@ class NodeSessions:
         status item (`n` jobs): the view's line after the turn ("waiting on 2 background jobs"); once the transcript
         has not moved for CLI_STALE it is a `background_quiet` item instead ("2 background jobs had not reported when
         the session went quiet"), since a job whose notice never came is never known to have ended."""
-        items: list[dict] = []
+        items: deque[dict] = deque(maxlen=NS_ITEMS)
         calls: dict[str, dict] = {}
         info = {"model": "", "started": None, "ended": None, "cwd": ""}
         own = path.parent.name != "subagents"
@@ -11139,15 +13112,19 @@ class NodeSessions:
                 if lead.startswith(_CLAUDE_COMPACTED):
                     return status("compacted", ts)
                 text = _claude_user_text(text)
+                tag = _claude_all_blocks(text) if text else None
+                if tag:
+                    items.append({"type": "status", "code": "injected", "tag": tag[:40], "text": _ns_clip(text.strip(), NS_TEXT), "ts": ts})
+                    return
             text = text.strip()
             if text:
                 items.append({"type": "user" if user else "assistant", "text": _ns_clip(text, NS_TEXT), "ts": ts})
 
-        with open(path, "rb") as fh:
-            for raw in fh:
+        with _open_log(path, root) as (fh, st):
+            for raw in _log_lines(fh, st.st_size):
                 try:
                     o = json.loads(raw)
-                except ValueError:
+                except (ValueError, RecursionError):
                     continue
                 if not isinstance(o, dict) or (own and o.get("isSidechain") is True):
                     continue
@@ -11180,17 +13157,25 @@ class NodeSessions:
                 if isinstance(content, str):
                     text_item(content, user, ts)
                     continue
+                said: list[str] = []
                 for part in content if isinstance(content, list) else []:
                     if not isinstance(part, dict):
                         continue
                     kind = part.get("type")
                     if kind == "text" and isinstance(part.get("text"), str):
-                        text_item(part["text"], user, ts)
-                    elif kind == "tool_use":
+                        if user:
+                            said.append(part["text"])
+                        else:
+                            text_item(part["text"], user, ts)
+                        continue
+                    if said:
+                        text_item("\n".join(said), user, ts)
+                        said = []
+                    if kind == "tool_use":
                         step = {"type": "step", "tool": str(part.get("name") or "tool"), "input": _ns_args(part.get("input")),
                                 "result": "", "ok": True, "ts": ts, "_id": str(part.get("id") or "")}
                         items.append(step)
-                        calls[step["_id"]] = step
+                        _remember_step(calls, step["_id"], step)
                     elif kind == "tool_result":
                         tid = str(part.get("tool_use_id") or "")
                         tur = o.get("toolUseResult") if isinstance(o.get("toolUseResult"), dict) else {}
@@ -11209,29 +13194,30 @@ class NodeSessions:
                             step["result"] = _ns_clip("\n".join(_texts(res)) if not isinstance(res, str) else res)
                             step["ok"] = part.get("is_error") is not True
                     # `thinking` / `redacted_thinking` parts are never read
+                if said:
+                    text_item("\n".join(said), user, ts)
         if jobs and own:
             # only while the transcript still moves; a session gone quiet says what never reported instead, since a
             # job whose notice never came (the CLI was killed, a `--resume` copied the launch) never ends here
             code = "background" if _claude_fresh(path) else "background_quiet"
             items.append({"type": "status", "code": code, "n": len(jobs), "ts": info["ended"]})
-        return items, info
+        return list(items), info
 
     def claude_read(self, path: Path, ref: str, parent_name: str = "") -> dict:
-        if not _inside(path, self._claude_root()):
+        root = self._claude_root()
+        if not self._transcript_path(path, root):
             raise BridgeError("not_found", "no such Claude Code session")
-        items, info = self._claude_items(path)
+        try:
+            items, info = self._claude_items(path, root=root)
+        except OSError:
+            raise BridgeError("not_found", "no such Claude Code session") from None
         # its Agent/Task calls open the subagent transcript Claude Code wrote next to it
         sub_dir = path.parent / path.stem / "subagents"
         metas: dict[str, str] = {}
-        if sub_dir.is_dir() and not sub_dir.is_symlink():
+        if not _is_link(sub_dir.parent) and not _is_link(sub_dir) and sub_dir.is_dir():
             for f in sub_dir.glob("agent-*.meta.json"):
-                if f.is_symlink():
-                    continue
-                try:
-                    meta = json.loads(f.read_text(encoding="utf-8"))
-                except (OSError, ValueError):
-                    continue
-                if isinstance(meta, dict) and isinstance(meta.get("toolUseId"), str):
+                meta = _read_log_json(f, root=root)
+                if meta and isinstance(meta.get("toolUseId"), str):
                     metas[meta["toolUseId"]] = f.name[len("agent-"):-len(".meta.json")]
         out: list[dict] = []
         for it in items:
@@ -11249,21 +13235,21 @@ class NodeSessions:
                                 "summary": _one_line(it["result"], 300), "state": "done" if it["result"] else "running"})
         # background work still out keeps the view looking (it polls a running session) while the transcript moves
         bg = bool(out) and out[-1].get("code") == "background"
-        return _ns_finish("claude", out, ref=ref, model=info["model"], parent=parent_name, started=info["started"],
+        return _ns_finish("claude", out, tail=True, ref=ref, model=info["model"], parent=parent_name, started=info["started"],
                           ended=info["ended"], cwd=info["cwd"], state="running" if bg and _claude_fresh(path) else None)
 
     @staticmethod
-    def _claude_head(path: Path) -> tuple[str, float | None]:
+    def _claude_head(path: Path, *, root: Path | None = None) -> tuple[str, float | None]:
         """A transcript's first user message (as the matcher compares it) and its first timestamp."""
         first_ts: float | None = None
         try:
-            with open(path, "rb") as fh:
-                for n, raw in enumerate(fh):
+            with _open_log(path, root) as (fh, st):
+                for n, raw in enumerate(_log_lines(fh, st.st_size, head=True)):
                     if n > 400:
                         break
                     try:
                         o = json.loads(raw)
-                    except ValueError:
+                    except (ValueError, RecursionError):
                         continue
                     if not isinstance(o, dict) or o.get("type") not in ("user", "assistant"):
                         continue
@@ -11300,7 +13286,8 @@ class NodeSessions:
         d = self._claude_root() / claude_slug(worktree)
         if not d.is_dir() or d.is_symlink():
             return None
-        found = [(*self._claude_head(f), f) for f in d.glob("*.jsonl") if _inside(f, self._claude_root())]
+        root = self._claude_root()
+        found = [(*self._claude_head(f, root=root), f) for f in d.glob("*.jsonl") if self._transcript_path(f, root)]
         return self._closest(found, prompt, since)
 
     # ---- Codex
@@ -11314,12 +13301,7 @@ class NodeSessions:
         return [p for p in root.glob("[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9]/rollout-*.jsonl") if _inside(p, root)]
 
     @staticmethod
-    def _codex_meta(path: Path) -> dict:
-        try:
-            with open(path, "rb") as fh:
-                o = json.loads(fh.readline())
-        except (OSError, ValueError):
-            return {}
+    def _codex_meta_from_obj(o: dict) -> dict:
         pl = o.get("payload") if isinstance(o, dict) and o.get("type") == "session_meta" else None
         if not isinstance(pl, dict):
             return {}
@@ -11330,33 +13312,110 @@ class NodeSessions:
                 "parent": spawn.get("parent_thread_id") if isinstance(spawn, dict) else None,
                 "start": pl.get("subagent_history_start_ordinal")}
 
+    def _open_rollout(self, path: Path):
+        root = self._codex_root()
+        if not self._transcript_path(path, root):
+            raise FileNotFoundError("rollout not found")
+        return _open_log(path, root)
+
+    def _codex_meta(self, path: Path) -> dict:
+        try:
+            with self._open_rollout(path) as (fh, st):
+                o = json.loads(next(_log_lines(fh, st.st_size, head=True), b""))
+        except (OSError, ValueError, RecursionError):
+            return {}
+        return NodeSessions._codex_meta_from_obj(o)
+
     def codex_find(self, worktree: str = "", since: float = 0.0, thread: str = "", prompt: str = "") -> Path | None:
         """A Codex rollout by its thread id, or the top-level rollout of exactly that folder whose first user message
-        is the unit's prompt and that started near `since` (see `_closest`)."""
-        want = os.path.realpath(worktree) if worktree else ""
-        found: list[tuple[str, float | None, Path]] = []
-        for p in self._codex_files():
-            m = self._codex_meta(p)
-            if thread:
+        is the unit's prompt and that started near `since` (uses `codex_disambiguate` for multi-pane shared daemons)."""
+        if thread:
+            known = NodeSessions._CODEX_BY_THREAD.get((str(self._codex_root()), thread))
+            if known:
+                if self._codex_meta(known).get("id") == thread:
+                    return known
+                NodeSessions._CODEX_BY_THREAD.pop((str(self._codex_root()), thread), None)
+            for p in self._codex_files():
+                m = self._codex_meta(p)
                 if m.get("id") == thread:
+                    NodeSessions._CODEX_BY_THREAD[(str(self._codex_root()), thread)] = p
                     return p
-                continue
-            if m.get("parent") or not m.get("cwd") or os.path.realpath(m["cwd"]) != want:
-                continue
-            found.append((self._codex_first_prompt(p), m.get("started"), p))
-        return None if thread else self._closest(found, prompt, since)
+            return None
+        if not worktree or not prompt:
+            return None
+        matched = self.codex_disambiguate(worktree, since, prompt=prompt, require_prompt=True)
+        return matched[1] if matched is not None else None
 
-    @staticmethod
-    def _codex_first_prompt(path: Path) -> str:
+    def codex_disambiguate(
+        self,
+        worktree: str,
+        started_at: float,
+        *,
+        exclude_ids: set[str] | None = None,
+        prompt: str = "",
+        require_prompt: bool = False,
+        window_before: float = 60.0,
+        window_after: float = 900.0,
+    ) -> tuple[str, Path] | None:
+        """Linux Codex multi-pane shared-daemon disambiguation (BOUNDARY rule 98): matches a pane to its own top-level
+        rollout by realpath `cwd`, `session_meta` timestamp / file mtime proximity to `started_at`, optional first-prompt
+        agreement, and exclusion of rollout thread ids already claimed by sibling panes."""
+        if not worktree:
+            return None
+        want = os.path.realpath(worktree)
+        excluded = exclude_ids or set()
+        want_prompt = _ns_norm(prompt) if prompt else ""
+        if require_prompt and not want_prompt:
+            return None
+        candidates: list[tuple[int, float, float, str, Path]] = []
+        for p in self._codex_files():
+            meta = self._codex_meta(p)
+            tid = str(meta.get("id") or "")
+            if not tid or tid in excluded or meta.get("parent"):
+                continue
+            cwd = meta.get("cwd") or ""
+            if not cwd or os.path.realpath(cwd) != want:
+                continue
+            try:
+                mtime = p.stat().st_mtime
+            except OSError:
+                continue
+            ts = meta.get("started")
+            ref_ts = ts if isinstance(ts, (int, float)) else mtime
+            if started_at > 0 and not (started_at - window_before <= ref_ts <= started_at + window_after):
+                continue
+            prompt_rank = 1
+            if want_prompt:
+                first = self._codex_first_prompt(p)
+                if first and (first.startswith(want_prompt) or want_prompt.startswith(first)):
+                    prompt_rank = 0
+                elif require_prompt:
+                    continue
+                else:
+                    prompt_rank = 2
+            delta = abs(ref_ts - started_at) if started_at > 0 else 0.0
+            mtime_delta = abs(mtime - started_at) if started_at > 0 else -mtime
+            candidates.append((prompt_rank, delta, mtime_delta, tid, p))
+        if not candidates:
+            return None
+        candidates.sort(key=lambda row: (row[0], row[1], row[2], row[3]))
+        best = candidates[0]
+        if len(candidates) > 1 and candidates[1][:2] == best[:2]:
+            # File name and write time identify neither pane when prompt and start are equally plausible.
+            return None
+        NodeSessions._CODEX_BY_THREAD[(str(self._codex_root()), best[3])] = best[4]
+        return best[3], best[4]
+
+    def _codex_first_prompt(self, path: Path) -> str:
         """A rollout's first user message past the harness's own preamble, as the matcher compares it."""
         try:
-            with open(path, "rb") as fh:
-                for n, raw in enumerate(fh):
+            with self._open_rollout(path) as (fh, st):
+                for n, raw in enumerate(_log_lines(fh, st.st_size, head=True)):
                     if n > 400:
                         break
                     try:
                         o = json.loads(raw)
-                    except ValueError:
+                    except (ValueError, RecursionError):
                         continue
                     if not isinstance(o, dict):
                         continue
@@ -11370,21 +13429,33 @@ class NodeSessions:
             pass
         return ""
 
-    def codex_read(self, path: Path, parent_name: str = "") -> dict:
-        if not _inside(path, self._codex_root()):
-            raise BridgeError("not_found", "no such Codex session")
-        meta = self._codex_meta(path)
-        start = meta.get("start") if isinstance(meta.get("start"), int) else None
-        items: list[dict] = []
+    def _codex_parse(self, path: Path) -> dict:
+        items: deque[dict] = deque(maxlen=NS_ITEMS)
         calls: dict[str, dict] = {}
-        info = {"model": "", "ended": None}
-        with open(path, "rb") as fh:
-            for raw in fh:
+        info: dict = {
+            "tid": "",
+            "cwd": "",
+            "started": None,
+            "model": "",
+            "ended": None,
+            "aborted": False,
+        }
+        start: int | None = None
+        active_turn = None
+        with self._open_rollout(path) as (fh, st):
+            for idx, raw in enumerate(_log_lines(fh, st.st_size)):
                 try:
                     o = json.loads(raw)
-                except ValueError:
+                except (ValueError, RecursionError):
                     continue
                 if not isinstance(o, dict):
+                    continue
+                if idx == 0 and o.get("type") == "session_meta":
+                    meta = NodeSessions._codex_meta_from_obj(o)
+                    info["tid"] = meta.get("id") or ""
+                    info["cwd"] = meta.get("cwd") or ""
+                    info["started"] = meta.get("started")
+                    start = meta.get("start") if isinstance(meta.get("start"), int) else None
                     continue
                 if start is not None and isinstance(o.get("ordinal"), int) and o["ordinal"] < start:
                     continue
@@ -11393,8 +13464,14 @@ class NodeSessions:
                 typ = pl.get("type")
                 if o.get("type") == "turn_context" and isinstance(pl.get("model"), str):
                     info["model"] = pl["model"]
-                if o.get("type") == "event_msg" and typ == "task_complete":
-                    info["ended"] = ts
+                if o.get("type") == "event_msg":
+                    if typ == "task_started":
+                        active_turn = pl.get("turn_id")
+                        info.update(ended=None, aborted=False)
+                    elif typ in ("task_complete", "task_aborted", "turn_aborted"):
+                        if active_turn and pl.get("turn_id") and pl["turn_id"] != active_turn:
+                            continue
+                        info.update(ended=ts or _num(pl.get("completed_at")), aborted=typ != "task_complete")
                 if o.get("type") != "response_item":
                     continue
                 if typ == "message" and pl.get("role") in ("user", "assistant"):
@@ -11412,7 +13489,7 @@ class NodeSessions:
                             "input": _ns_args(pl.get("arguments") if "arguments" in pl else pl.get("input") or pl.get("action")),
                             "result": "", "ok": True, "ts": ts}
                     items.append(step)
-                    calls[str(pl.get("call_id") or "")] = step
+                    _remember_step(calls, str(pl.get("call_id") or ""), step)
                 elif typ in ("function_call_output", "custom_tool_call_output"):
                     step = calls.get(str(pl.get("call_id") or ""))
                     if step is not None:
@@ -11421,15 +13498,286 @@ class NodeSessions:
                         step["result"] = _ns_clip(text)
                         step["ok"] = _ns_ok(text)
                 # `reasoning` items are never read
+        return {"items": list(items), "info": info}
+
+    def _codex_child_state(self, path: Path) -> str:
+        try:
+            got = self._own_cached("codex", path, self._codex_parse, clone=False)
+        except OSError:
+            return "done"
+        info = got["info"]
+        if info["ended"] is not None or info["aborted"]:
+            return "done"
+        return "running" if _claude_fresh(path) else "done"
+
+    def codex_read(self, path: Path, parent_name: str = "") -> dict:
+        if not self._transcript_path(path, self._codex_root()):
+            raise BridgeError("not_found", "no such Codex session")
+        got = self._own_cached("codex", path, self._codex_parse)
+        items = list(got["items"])
+        info = got["info"]
         # its spawned sub-agents: threads whose meta names this one as parent
-        tid = meta.get("id") or ""
+        tid = info.get("tid") or ""
+        children_running = False
         for p in self._codex_files() if tid else []:
+            if p == path:
+                continue
             m = self._codex_meta(p)
             if m.get("parent") == tid:
-                items.append({"type": "child", "ref": f"codex:{m['id']}", "kind": "codex", "goal": "", "state": "done",
+                cst = self._codex_child_state(p)
+                if cst == "running":
+                    children_running = True
+                items.append({"type": "child", "ref": f"codex:{m['id']}", "kind": "codex", "goal": "", "state": cst,
                               "summary": ""})
-        return _ns_finish("codex", items, ref=f"codex:{tid}", model=info["model"], parent=parent_name,
-                          started=meta.get("started"), ended=info["ended"], cwd=meta.get("cwd") or "")
+        running = children_running or (info["ended"] is None and not info["aborted"] and _claude_fresh(path))
+        return _ns_finish("codex", items, tail=True, ref=f"codex:{tid}", model=info["model"], parent=parent_name,
+                          started=info.get("started"), ended=info["ended"], cwd=info.get("cwd") or "",
+                          state="running" if running else None)
+
+    # ---- Antigravity CLI (`agy`) and OmO
+    _OWN_PARSED: "dict[tuple, dict]" = {}
+    _OWN_PARSED_KEEP = 8
+    _OMO_BY_ID: "dict[tuple[str, str], Path]" = {}
+
+    @staticmethod
+    def _own_cached(kind: str, path: Path, parse, *, clone: bool = True) -> dict:
+        try:
+            sig = tuple((str(q), st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+                        for q in (path, Path(f"{path}-wal")) if q.exists() for st in (q.stat(),))
+            key = (kind, sig, _claude_fresh(path))
+        except OSError:
+            key = None
+        hit = NodeSessions._OWN_PARSED.get(key) if key else None
+        if hit is None:
+            hit = parse(path)
+            hit = {**hit, "items": hit["items"][-NS_ITEMS:]}
+            if key:
+                cache = NodeSessions._OWN_PARSED
+                cache[key] = hit
+                for old in list(cache)[: max(0, len(cache) - NodeSessions._OWN_PARSED_KEEP)]:
+                    cache.pop(old, None)
+        return copy.deepcopy(hit) if clone else hit
+
+    def _agy_root(self) -> Path:
+        return self.homes["agy"] / "conversations"
+
+    def _omo_root(self) -> Path:
+        return self.homes["omo"] / "agent" / "sessions"
+
+    def omo_find(self, sid: str) -> Path | None:
+        """OmO's session file by its id: `sessions/<folder named for its cwd>/<start time>_<id>.jsonl`."""
+        root = self._omo_root()
+        if not _UUID_REF.match(sid) or not root.is_dir() or root.is_symlink():
+            return None
+        key = (str(root), sid)
+        hit = NodeSessions._OMO_BY_ID.get(key)
+        if hit is not None and _inside(hit, root):
+            return hit
+        for p in root.glob(f"*/*_{sid}.jsonl"):
+            if _inside(p, root):
+                NodeSessions._OMO_BY_ID[key] = p
+                return p
+        return None
+
+    def _omo_parse(self, path: Path) -> dict:
+        """An OmO session file: the person's words, the agent's words, one step per tool call with its result.
+        `thinking` parts and `custom` / `custom_message` lines are never read."""
+        items: deque[dict] = deque(maxlen=NS_ITEMS)
+        calls: dict[str, dict] = {}
+        info: dict = {"model": "", "started": None, "ended": None, "cwd": ""}
+        with _open_log(path, self._omo_root()) as (fh, st):
+            for raw in _log_lines(fh, st.st_size):
+                try:
+                    o = json.loads(raw)
+                except (ValueError, RecursionError):
+                    continue
+                if not isinstance(o, dict):
+                    continue
+                ts = _iso_ts(o.get("timestamp"))
+                if o.get("type") == "session":
+                    info["started"], info["cwd"] = ts, str(o.get("cwd") or "")
+                    continue
+                if o.get("type") == "model_change" and isinstance(o.get("modelId"), str):
+                    info["model"] = o["modelId"]
+                    continue
+                msg = o.get("message") if o.get("type") == "message" and isinstance(o.get("message"), dict) else None
+                if msg is None:
+                    continue
+                info["ended"] = ts or info["ended"]
+                role, content = msg.get("role"), msg.get("content")
+                if role == "toolResult":
+                    step = calls.get(str(msg.get("toolCallId") or ""))
+                    if step is not None:
+                        text = content if isinstance(content, str) else "\n".join(_texts(content))
+                        step["result"] = _ns_clip(text)
+                        step["ok"] = msg.get("isError") is not True and _ns_ok(text)
+                    continue
+                if role not in ("user", "assistant"):
+                    continue
+                if role == "assistant" and isinstance(msg.get("model"), str):
+                    info["model"] = msg["model"]
+                parts = [{"type": "text", "text": content}] if isinstance(content, str) else content
+                said: list[str] = []
+
+                def flush() -> None:
+                    text = "\n".join(said).strip()
+                    if text:
+                        items.append({"type": role, "text": _ns_clip(text, NS_TEXT), "ts": ts})
+                    said.clear()
+
+                for part in parts if isinstance(parts, list) else []:
+                    if not isinstance(part, dict):
+                        continue
+                    if part.get("type") == "text" and isinstance(part.get("text"), str):
+                        said.append(part["text"])
+                    elif part.get("type") == "toolCall" and role == "assistant":
+                        flush()
+                        step = {"type": "step", "tool": str(part.get("name") or "tool"), "input": _ns_args(part.get("arguments")),
+                                "result": "", "ok": True, "ts": ts}
+                        items.append(step)
+                        _remember_step(calls, str(part.get("id") or ""), step)
+                flush()
+        return {"items": list(items), "info": info}
+
+    def omo_read(self, path: Path, ref: str) -> dict:
+        if not self._transcript_path(path, self._omo_root()):
+            raise BridgeError("not_found", "no such OmO session")
+        got = self._own_cached("omo", path, self._omo_parse)
+        info = got["info"]
+        return _ns_finish("omo", got["items"], tail=True, ref=ref, model=info["model"], started=info["started"], ended=info["ended"],
+                          cwd=info["cwd"])
+
+    @staticmethod
+    def _agy_parse(path: Path) -> dict:
+        """An Antigravity CLI conversation: a SQLite file whose `steps` table holds one protobuf blob a step."""
+        items: list[dict] = []
+        calls: dict[str, dict] = {}
+        info: dict = {"started": None, "ended": None}
+        import sqlite3
+        con = sqlite3.connect(ro_uri(path), uri=True, timeout=2)
+        try:
+            rows = con.execute("SELECT step_type, status, step_payload FROM steps WHERE step_type IN (14, 15, 132) ORDER BY idx")
+            for typ, status, blob in rows:
+                if not isinstance(blob, bytes):
+                    continue
+                try:
+                    top = _pb_fields(blob)
+                except ValueError:
+                    continue
+                meta = next((v for f, w, v in top if f == 5 and w == 2), b"")
+                ts = next((_pb_time(v) for v in _pb_sub(meta, 1)), None)
+                info["started"] = info["started"] or ts
+                info["ended"] = ts or info["ended"]
+                body = next((v for f, w, v in top if f == {14: 19, 15: 20, 132: 140}[typ] and w == 2), b"")
+                if typ == 14:
+                    text = _pb_text(body, 2).strip()
+                    if text:
+                        items.append({"type": "user", "text": _ns_clip(text, NS_TEXT), "ts": ts})
+                elif typ == 15:
+                    text = (_pb_text(body, 8) or _pb_text(body, 1)).strip()
+                    if text:
+                        items.append({"type": "assistant", "text": _ns_clip(text, NS_TEXT), "ts": ts})
+                    for call in _pb_sub(body, 7):
+                        step = {"type": "step", "tool": _pb_text(call, 2) or "tool", "input": _ns_args(_pb_text(call, 3)),
+                                "result": "", "ok": True, "ts": ts}
+                        items.append(step)
+                        calls[_pb_text(call, 1)] = step
+                else:
+                    call = next(iter(_pb_sub(meta, 4)), b"")
+                    step = calls.get(_pb_text(call, 1))
+                    if step is not None:
+                        text = _pb_text(next(iter(_pb_sub(body, 2)), b""), 1)
+                        step["result"] = _ns_clip(text)
+                        step["ok"] = status == 3 and _ns_ok(text)
+        except sqlite3.Error as e:
+            raise BridgeError("not_found", "no such Antigravity conversation") from e
+        finally:
+            con.close()
+        return {"items": items, "info": info}
+
+    def agy_read(self, path: Path, ref: str) -> dict:
+        if not _inside(path, self._agy_root()):
+            raise BridgeError("not_found", "no such Antigravity conversation")
+        got = self._own_cached("agy", path, self._agy_parse)
+        info = got["info"]
+        return _ns_finish("agy", got["items"], tail=True, ref=ref, started=info["started"], ended=info["ended"])
+
+    # ---- oh-my-hermes (`omh`) terminal: the Hermes session its TUI holds, found by the terminal's own link
+    _OMH_LINK = OMH_LINK
+    _OMH_PARSED: "dict[tuple, dict]" = {}
+    _OMH_PARSED_KEEP = 8
+
+    def omh_entry(self, link: str) -> tuple[Path, str] | None:
+        """(profile folder, session id) the OMH TUI of terminal `link` holds now, or None."""
+        f = self.homes["omh"] / "tui" / "live-sessions.json"
+        if _is_link(f.parent) or not _inside(f, self.homes["omh"]):
+            return None
+        try:
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+            fd = os.open(f, flags)
+            try:
+                st = os.fstat(fd)
+                if not stat.S_ISREG(st.st_mode) or st.st_size > OMH_LIVE_MAX:
+                    return None
+                raw = os.read(fd, OMH_LIVE_MAX + 1)
+            finally:
+                os.close(fd)
+            if len(raw) > OMH_LIVE_MAX:
+                return None
+            doc = json.loads(raw.decode("utf-8"))
+        except (OSError, ValueError, RecursionError):
+            return None
+        rows = doc.get("sessions") if isinstance(doc, dict) else None
+        key = f"OMHER_TERMINAL_LINK={link}"
+        mine = [e for e in rows or [] if isinstance(e, dict) and (e.get("terminal_key") == key or any(
+            isinstance(o, dict) and o.get("terminal_key") == key for o in e.get("owners") or []))]
+        held = lambda e: e.get("state") == "live" and any(isinstance(o, dict) and o.get("terminal_key") == key for o in e.get("owners") or [])
+        last = next((e for e in reversed(mine) if e.get("state") != "live" or held(e)), None)
+        pick = next((e for e in reversed(mine) if held(e)), last)
+        sid, home = (pick.get("session_id"), pick.get("hermes_home")) if pick else (None, None)
+        if not isinstance(sid, str) or not _HERMES_SID.match(sid) or not isinstance(home, str) or not home:
+            return None
+        root = os.path.realpath(self.homes["hermes"])
+        real = os.path.realpath(home)
+        if real != root and os.path.dirname(real) != os.path.join(root, "profiles"):
+            return None
+        db = Path(real) / "state.db"
+        return (Path(real), sid) if db.is_file() and not db.is_symlink() else None
+
+    def omh_read(self, link: str, ref: str) -> dict:
+        if not self._OMH_LINK.match(link):
+            raise BridgeError("bad_request", "bad session ref")
+        found = self.omh_entry(link)
+        if found is None:
+            raise BridgeError("not_found", "no oh-my-hermes session in that terminal yet")
+        profile_dir, sid = found
+        import sqlite3
+        try:
+            con = self._db(profile_dir)
+            try:
+                sig = con.execute(
+                    "SELECT COUNT(*), MAX(id), SUM(COALESCE(active, 1)), SUM(display_kind = 'hidden'),"
+                    " SUM(LENGTH(COALESCE(content, ''))), (SELECT ended_at FROM sessions WHERE id = ?),"
+                    " (SELECT title FROM sessions WHERE id = ?), (SELECT COUNT(*) FROM sessions WHERE id = ?)"
+                    " FROM messages WHERE session_id = ?", (sid, sid, sid, sid)).fetchone()
+            finally:
+                con.close()
+        except sqlite3.Error:
+            raise BridgeError("unavailable", "the session could not be read; try again") from None
+        if sig is None or not sig[-1]:
+            raise BridgeError("not_found", "no such oh-my-hermes session")
+        key = (ref, str(profile_dir), sid, *sig)
+        hit = NodeSessions._OMH_PARSED.get(key)
+        if hit is None:
+            try:
+                hit = self.hermes_read(profile_dir, sid, own_ref=ref)
+            except sqlite3.Error:
+                raise BridgeError("unavailable", "the session could not be read; try again") from None
+            cache = NodeSessions._OMH_PARSED
+            cache[key] = hit
+            for old in list(cache)[: max(0, len(cache) - NodeSessions._OMH_PARSED_KEEP)]:
+                cache.pop(old, None)
+        return copy.deepcopy(hit)
 
     # ---- fanout units -> their binding (worktree, start)
     @staticmethod
@@ -11471,16 +13819,307 @@ class NodeSessions:
             return out
         return None
 
+    @staticmethod
+    def _read_regular_bounded(path: Path, max_bytes: int = NS_GENERIC_FILE_MAX, *, root: Path | None = None) -> bytes:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        if root is None:
+            fd = os.open(path, flags)
+        else:
+            if not NodeSessions._transcript_path(path, root):
+                raise BridgeError("not_found", "no such transcript")
+            try:
+                fd = _open_fixed(root.parent, (root.name, *path.relative_to(root).parts))
+            except OSError:
+                raise BridgeError("not_found", "transcript unavailable") from None
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise BridgeError("not_found", "not a regular transcript file")
+            chunks: list[bytes] = []
+            total = 0
+            while total < max_bytes:
+                part = os.read(fd, min(65536, max_bytes - total))
+                if not part:
+                    break
+                chunks.append(part)
+                total += len(part)
+            return b"".join(chunks)
+        finally:
+            os.close(fd)
+
+    @staticmethod
+    def _extract_thinking_parts(content) -> list[str]:
+        if not isinstance(content, list):
+            return []
+        out: list[str] = []
+        for part in content:
+            if not isinstance(part, dict):
+                continue
+            if part.get("type") in ("thinking", "reasoning"):
+                txt = part.get("thinking") or part.get("text") or part.get("summary") or ""
+                if isinstance(txt, str) and txt.strip():
+                    out.append(txt.strip())
+        return out
+
+    def _extract_claude_thinking(self, path: Path) -> list[dict]:
+        """Optional collapsible thinking summary blocks from a Claude Code CLI transcript (never Hermes state.db)."""
+        blocks: list[dict] = []
+        try:
+            raw_bytes = self._read_regular_bounded(path, root=self._claude_root())
+        except (OSError, BridgeError):
+            return blocks
+        for line in raw_bytes.splitlines():
+            try:
+                o = json.loads(line)
+            except (ValueError, RecursionError):
+                continue
+            if not isinstance(o, dict) or o.get("type") != "assistant":
+                continue
+            ts = _iso_ts(o.get("timestamp"))
+            msg = o.get("message") if isinstance(o.get("message"), dict) else {}
+            for txt in NodeSessions._extract_thinking_parts(msg.get("content")):
+                blocks.append({"type": "thinking", "text": _ns_clip(txt, NS_THINKING_CLIP), "ts": ts})
+        return blocks
+
+    def _generic_cli_root(self, kind: str) -> Path:
+        return self.homes[kind]
+
+    @staticmethod
+    def _transcript_path(path: Path, root: Path) -> bool:
+        if not path.is_relative_to(root) or not _inside(path, root) or _is_link(root):
+            return False
+        current = root
+        for part in path.relative_to(root).parts:
+            current /= part
+            if part == ".." or _is_link(current):
+                return False
+        return True
+
+    def generic_cli_find(self, kind: str, sid: str) -> Path | None:
+        """Resolve a complete session id in a transcript tree. Ambiguous names cannot select a project."""
+        if (kind not in NS_EXT_CLI_KINDS or not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}", sid)
+                or ".." in sid):
+            return None
+        root = self._generic_cli_root(kind)
+        if not root.is_dir() or _is_link(root):
+            return None
+        # Some clients use a session folder instead of an id in the file name.
+        candidates = [
+            root / "session-state" / sid / "events.jsonl",
+            root / "tasks" / sid / "ui_messages.json",
+        ]
+        for pattern in ("sessions", "agent/sessions", "tmp/**/chats", "projects/*/chats", "chats",
+                        "storage/session", f"tasks/{sid}"):
+            for tree in root.glob(pattern):
+                if _is_link(tree) or not tree.is_dir():
+                    continue
+                for path in tree.rglob("*.json*"):
+                    if path.suffix not in (".json", ".jsonl"):
+                        continue
+                    if "session-holders" in path.relative_to(root).parts:
+                        continue
+                    if path.parent.name == sid and path.name in ("wire.jsonl", "events.jsonl", "messages.jsonl",
+                                                                "session.jsonl", "session.json"):
+                        candidates.append(path)
+                    elif path.parent == root / "tasks" / sid and path.suffix == ".jsonl":
+                        candidates.append(path)
+                    elif (path.stem in (sid, "conv_" + sid, "session-" + sid, "session_" + sid)
+                          or re.fullmatch(r"(?:session-)?\d{4}-\d\d-\d\dT[0-9:.-]+Z?[-_]" + re.escape(sid), path.stem)):
+                        candidates.append(path)
+        matches = {path for path in candidates if self._transcript_path(path, root)}
+        return next(iter(matches)) if len(matches) == 1 else None
+
+    @staticmethod
+    def _generic_cli_parse(path: Path, kind: str, include_thinking: bool = False, *, root: Path) -> dict:
+        """Parses allow-listed coding agent transcripts (OpenCode, pi, omp, Gemini CLI, Qwen, Grok, Kimi, Copilot,
+        Cline, DSH) into the shared agent-neutral timeline shape with bounded secret masking."""
+        items: list[dict] = []
+        calls: dict[str, dict] = {}
+        info: dict = {"model": "", "started": None, "ended": None, "cwd": ""}
+        raw_bytes = NodeSessions._read_regular_bounded(path, root=root)
+        text_body = raw_bytes.decode("utf-8", "replace").strip()
+        if not text_body:
+            return {"items": items, "info": info}
+        records: list[dict] = []
+        if text_body.startswith("{") or text_body.startswith("["):
+            try:
+                parsed = json.loads(text_body)
+                if isinstance(parsed, dict):
+                    if isinstance(parsed.get("model"), str):
+                        info["model"] = parsed["model"]
+                    if isinstance(parsed.get("cwd"), str):
+                        info["cwd"] = parsed["cwd"]
+                    if isinstance(parsed.get("messages"), list):
+                        records = [r for r in parsed["messages"] if isinstance(r, dict)]
+                    elif isinstance(parsed.get("events"), list):
+                        records = [r for r in parsed["events"] if isinstance(r, dict)]
+                    elif isinstance(parsed.get("items"), list):
+                        records = [r for r in parsed["items"] if isinstance(r, dict)]
+                    else:
+                        records = [parsed]
+                elif isinstance(parsed, list):
+                    records = [r for r in parsed if isinstance(r, dict)]
+            except ValueError:
+                records = []
+        if not records:
+            for ln in text_body.splitlines():
+                ln = ln.strip()
+                if not ln:
+                    continue
+                try:
+                    obj = json.loads(ln)
+                except ValueError:
+                    continue
+                if isinstance(obj, dict):
+                    records.append(obj)
+
+        for rec in records:
+            ts = _iso_ts(rec.get("timestamp")) or (rec.get("ts") if isinstance(rec.get("ts"), (int, float)) else None)
+            if ts is not None:
+                info["started"] = info["started"] or ts
+                info["ended"] = ts
+            if rec.get("type") == "session" and isinstance(rec.get("cwd"), str):
+                info["cwd"] = info["cwd"] or rec["cwd"]
+                continue
+            if rec.get("type") == "model_change" and isinstance(rec.get("modelId"), str):
+                info["model"] = rec["modelId"]
+                continue
+            msg = rec.get("message") if isinstance(rec.get("message"), dict) else rec
+            if isinstance(msg.get("model"), str) and msg["model"]:
+                info["model"] = msg["model"]
+            if isinstance(rec.get("cwd"), str) and rec["cwd"]:
+                info["cwd"] = info["cwd"] or rec["cwd"]
+            role = str(msg.get("role") or msg.get("author") or msg.get("type") or "").lower()
+            content = msg.get("content") if "content" in msg else msg.get("text")
+            if include_thinking:
+                think_field = msg.get("thinking") or msg.get("thought") or rec.get("thinking")
+                if isinstance(think_field, str) and think_field.strip():
+                    items.append({"type": "thinking", "text": _ns_clip(think_field.strip(), NS_THINKING_CLIP), "ts": ts})
+                for th in NodeSessions._extract_thinking_parts(content):
+                    items.append({"type": "thinking", "text": _ns_clip(th, NS_THINKING_CLIP), "ts": ts})
+            if role in ("tool", "toolresult", "tool_result"):
+                cid = str(msg.get("toolCallId") or msg.get("tool_call_id") or msg.get("call_id") or msg.get("id") or "")
+                res_text = content if isinstance(content, str) else "\n".join(_texts(content))
+                step = calls.get(cid)
+                if step is not None:
+                    step["result"] = _ns_clip(res_text)
+                    step["ok"] = msg.get("isError") is not True and msg.get("is_error") is not True and _ns_ok(res_text)
+                continue
+            if role in ("subagent", "child"):
+                child_ref = str(msg.get("ref") or f"{kind}:{msg.get('id') or 'sub'}")
+                items.append({
+                    "type": "child",
+                    "ref": child_ref,
+                    "kind": str(msg.get("kind") or kind),
+                    "goal": _one_line(msg.get("goal") or msg.get("title") or "", 200),
+                    "state": str(msg.get("state") or "done"),
+                    "summary": _one_line(msg.get("summary") or "", 300),
+                    "model": str(msg.get("model") or ""),
+                    "started": ts,
+                })
+                continue
+            if role in ("user", "human"):
+                txt = content if isinstance(content, str) else "\n".join(_texts(content))
+                if txt.strip():
+                    items.append({"type": "user", "text": _ns_clip(txt.strip(), NS_TEXT), "ts": ts})
+                continue
+            if role in ("assistant", "model", "agent"):
+                if isinstance(content, list):
+                    said: list[str] = []
+                    for part in content:
+                        if not isinstance(part, dict):
+                            continue
+                        pt = str(part.get("type") or "")
+                        if pt == "text" and isinstance(part.get("text"), str):
+                            said.append(part["text"])
+                        elif pt in ("tool_use", "toolCall", "function_call"):
+                            if said:
+                                joined = "\n".join(said).strip()
+                                if joined:
+                                    items.append({"type": "assistant", "text": _ns_clip(joined, NS_TEXT), "ts": ts})
+                                said.clear()
+                            step = {
+                                "type": "step",
+                                "tool": str(part.get("name") or "tool"),
+                                "input": _ns_args(part.get("input") if "input" in part else part.get("arguments")),
+                                "result": "",
+                                "ok": True,
+                                "ts": ts,
+                            }
+                            items.append(step)
+                            cid = str(part.get("id") or part.get("call_id") or "")
+                            if cid:
+                                calls[cid] = step
+                    if said:
+                        joined = "\n".join(said).strip()
+                        if joined:
+                            items.append({"type": "assistant", "text": _ns_clip(joined, NS_TEXT), "ts": ts})
+                elif isinstance(content, str) and content.strip():
+                    items.append({"type": "assistant", "text": _ns_clip(content.strip(), NS_TEXT), "ts": ts})
+                for tc in msg.get("tool_calls") or msg.get("toolCalls") or []:
+                    if not isinstance(tc, dict):
+                        continue
+                    fn = tc.get("function") if isinstance(tc.get("function"), dict) else tc
+                    name = str(fn.get("name") or tc.get("name") or "tool")
+                    step = {
+                        "type": "step",
+                        "tool": name,
+                        "input": _ns_args(fn.get("arguments") if "arguments" in fn else fn.get("input")),
+                        "result": _ns_clip(tc.get("result") or ""),
+                        "ok": tc.get("ok") is not False,
+                        "ts": ts,
+                    }
+                    items.append(step)
+                    cid = str(tc.get("id") or tc.get("call_id") or "")
+                    if cid:
+                        calls[cid] = step
+                    if name.lower() in ("task", "agent", "spawn_agent", "delegate_task", "subagent"):
+                        child_id = str(tc.get("subagent_ref") or tc.get("child_ref") or "")
+                        if child_id:
+                            items.append({
+                                "type": "child",
+                                "ref": child_id,
+                                "kind": kind,
+                                "goal": _one_line(fn.get("description") or fn.get("goal") or name, 200),
+                                "state": "done" if step["result"] else "running",
+                                "summary": _one_line(step["result"], 300),
+                                "started": ts,
+                            })
+        return {"items": items, "info": info}
+
+    def generic_cli_read(self, kind: str, path: Path, ref: str, *, include_thinking: bool = False) -> dict:
+        if kind not in NS_EXT_CLI_KINDS or not _inside(path, self._generic_cli_root(kind)):
+            raise BridgeError("not_found", f"no such {kind} session")
+        got = self._generic_cli_parse(path, kind, include_thinking=include_thinking, root=self._generic_cli_root(kind))
+        info = got["info"]
+        return _ns_finish(
+            kind,
+            got["items"],
+            tail=True,
+            ref=ref,
+            model=info["model"],
+            started=info["started"],
+            ended=info["ended"],
+            cwd=info["cwd"],
+            state="running" if _claude_fresh(path) else None,
+        )
+
     # ---- entry
-    def read(self, bot: dict, runs: "DagRuns", run_id: str | None, node: str | None, ref: str | None,
-             goal: str | None = None, since: float | None = None) -> dict:
-        profile_dir: Path = bot["path"]
-        parent_name = str(bot.get("display_name") or bot["name"])
+    def read(self, bot: dict | None, runs: "DagRuns", run_id: str | None, node: str | None, ref: str | None,
+             goal: str | None = None, since: float | None = None, *, include_thinking: bool = False) -> dict:
+        """`bot` is None only for an allow-listed CLI ref (a terminal's own conversation has no bot): those read the
+        CLI's own files and nothing of a Hermes profile."""
+        profile_dir: Path | None = bot["path"] if bot else None
+        parent_name = str(bot.get("display_name") or bot["name"]) if bot else ""
         if ref:
             m = NS_REF.match(ref)
             if not m or ".." in ref:
                 raise BridgeError("bad_request", "bad session ref")
             kind, rest = m.group(1), m.group(2)
+            if profile_dir is None and kind not in NS_ALL_CLI_KINDS:
+                raise BridgeError("bad_request", "missing bot")
+            if kind == "omh":
+                return {"session": self.omh_read(rest, ref)}
             if kind == "hermes":
                 if not self.hermes_owned(profile_dir, rest):
                     raise BridgeError("not_found", "no such subagent session")
@@ -11495,11 +14134,36 @@ class NodeSessions:
                 parts = rest.split("/")
                 if len(parts) != 2 or not all(re.match(r"^[A-Za-z0-9_-]{1,200}$", p) for p in parts):
                     raise BridgeError("bad_request", "bad session ref")
-                return {"session": self.claude_read(self._claude_root() / parts[0] / f"{parts[1]}.jsonl", ref)}
+                path = self._claude_root() / parts[0] / f"{parts[1]}.jsonl"
+                session = self.claude_read(path, ref)
+                if include_thinking:
+                    extra_think = self._extract_claude_thinking(path)
+                    if extra_think:
+                        session["items"] = _ns_masked((session.get("items") or []) + extra_think)[-NS_ITEMS:]
+                return {"session": session}
+            if kind in ("agy", "omo"):
+                if not _UUID_REF.match(rest):
+                    raise BridgeError("bad_request", "bad session ref")
+                if kind == "agy":
+                    return {"session": self.agy_read(self._agy_root() / f"{rest}.db", ref)}
+                path = self.omo_find(rest)
+                if path is None:
+                    raise BridgeError("not_found", "no such OmO session")
+                return {"session": self.omo_read(path, ref)}
+            if kind in NS_EXT_CLI_KINDS:
+                path = self.generic_cli_find(kind, rest)
+                if path is None:
+                    raise BridgeError("not_found", f"no such {kind} session")
+                return {"session": self.generic_cli_read(kind, path, ref, include_thinking=include_thinking)}
             path = self.codex_find(thread=rest)
             if path is None:
                 raise BridgeError("not_found", "no such Codex session")
-            return {"session": self.codex_read(path)}
+            session = self.codex_read(path)
+            if session.get("ref") != ref:
+                raise BridgeError("not_found", "Codex session changed")
+            return {"session": session}
+        if profile_dir is None:
+            raise BridgeError("bad_request", "missing bot")
         if goal:  # a subagent card of the bot's own chat: its `[dag:run/node]` mark, else its goal, and its start
             mark = DAG_MARK.fullmatch(goal.strip())
             sid = (self.hermes_find(profile_dir, goal_mark=goal.strip()) if mark
@@ -11539,6 +14203,597 @@ class NodeSessions:
         # a delegate_task fan-out's task: its goal and start
         sid = self.hermes_find(profile_dir, goal=n.get("label") or "", since=started)
         return {"session": self.hermes_read(profile_dir, sid, parent_name) if sid else None}
+
+
+def compute_session_delta(prev_items: list[dict], next_items: list[dict]) -> list[dict]:
+    """Computes minimal incremental patches between two NodeSession item lists for live `runs.conversation_delta`
+    streaming (BOUNDARY rule 98)."""
+    if prev_items == next_items:
+        return []
+    if not prev_items:
+        return [{"op": "append_item", "index": i, "item": it} for i, it in enumerate(next_items)]
+    if len(next_items) < len(prev_items):
+        return [{"op": "replace", "items": next_items}]
+
+    ops: list[dict] = []
+    for i, prev in enumerate(prev_items):
+        nxt = next_items[i]
+        if prev == nxt:
+            continue
+        ptype, ntype = prev.get("type"), nxt.get("type")
+        if ptype != ntype:
+            return [{"op": "replace", "items": next_items}]
+        if ptype in ("assistant", "thinking") and i == len(prev_items) - 1:
+            ptxt = str(prev.get("text") or "")
+            ntxt = str(nxt.get("text") or "")
+            if ntxt.startswith(ptxt) and len(ntxt) > len(ptxt):
+                ops.append({"op": "append_text", "index": i, "chunk": ntxt[len(ptxt):], "ts": nxt.get("ts")})
+                continue
+        if ptype == "step" and prev.get("tool") == nxt.get("tool") and prev.get("input") == nxt.get("input"):
+            ops.append({"op": "update_step", "index": i, "result": nxt.get("result", ""), "ok": bool(nxt.get("ok", True))})
+            continue
+        if ptype == "child" and prev.get("ref") == nxt.get("ref"):
+            ops.append({"op": "update_child", "index": i, "item": nxt})
+            continue
+        return [{"op": "replace", "items": next_items}]
+
+    for j in range(len(prev_items), len(next_items)):
+        ops.append({"op": "append_item", "index": j, "item": next_items[j]})
+    return ops
+
+
+# Vendor-verified read-only coding agent catalog metadata (BOUNDARY rule 118).
+# Install commands are informational text ONLY — omher never executes them.
+AGENT_CATALOG_SPECS: tuple[dict, ...] = (
+    {"id": "claude", "label": "Claude Code", "program": "claude", "tier": "main",
+     "install": "npm i -g @anthropic-ai/claude-code", "docs_url": "https://code.claude.com/docs",
+     "capabilities": {"transcript": True, "streaming": True, "approvals": True, "model_effort": True}},
+    {"id": "codex", "label": "Codex", "program": "codex", "tier": "main",
+     "install": "npm i -g @openai/codex", "docs_url": "https://github.com/openai/codex",
+     "capabilities": {"transcript": True, "streaming": True, "approvals": True, "model_effort": True}},
+    {"id": "agy", "label": "Antigravity", "program": "agy", "tier": "acp",
+     "install": "curl -fsSL https://antigravity.google/cli/install.sh | bash", "docs_url": "https://antigravity.google/docs/cli",
+     "capabilities": {"transcript": True, "streaming": True, "approvals": True, "model_effort": True}},
+    {"id": "omo", "label": "OmO", "program": "omo", "tier": "main",
+     "install": "npm i -g omo-ai", "docs_url": "https://github.com/rlaope/oh-my-openagent",
+     "capabilities": {"transcript": True, "streaming": True, "approvals": True, "model_effort": True}},
+    {"id": "omh", "label": "oh-my-hermes", "program": "omh", "tier": "builtin",
+     "install": "curl -fsSL https://raw.githubusercontent.com/rlaope/oh-my-hermes/main/install.sh | sh", "docs_url": "https://github.com/rlaope/oh-my-hermes",
+     "capabilities": {"transcript": True, "streaming": True, "approvals": True, "model_effort": True}},
+    {"id": "opencode", "label": "OpenCode", "program": "opencode", "tier": "builtin",
+     "install": "npm install -g opencode-ai", "docs_url": "https://opencode.ai/docs",
+     "capabilities": {"transcript": True, "streaming": True, "approvals": True, "model_effort": True}},
+    {"id": "pi", "label": "pi", "program": "pi", "tier": "builtin",
+     "install": "npm i -g --ignore-scripts @earendil-works/pi-coding-agent", "docs_url": "https://github.com/badlogic/pi-mono",
+     "capabilities": {"transcript": True, "streaming": True, "approvals": True, "model_effort": True}},
+    {"id": "omp", "label": "oh-my-pi", "program": "omp", "tier": "builtin",
+     "install": "curl -fsSL https://omp.sh/install | sh", "docs_url": "https://omp.sh",
+     "capabilities": {"transcript": True, "streaming": True, "approvals": True, "model_effort": True}},
+    {"id": "gemini", "label": "Gemini CLI", "program": "gemini", "tier": "acp",
+     "install": "npm install -g @google/gemini-cli", "docs_url": "https://github.com/google-gemini/gemini-cli",
+     "capabilities": {"transcript": True, "streaming": True, "approvals": True, "model_effort": True}},
+    {"id": "qwen", "label": "Qwen Code", "program": "qwen", "tier": "acp",
+     "install": "npm install -g @qwen-code/qwen-code@latest", "docs_url": "https://github.com/QwenLM/qwen-code",
+     "capabilities": {"transcript": True, "streaming": True, "approvals": True, "model_effort": True}},
+    {"id": "grok", "label": "Grok", "program": "grok", "tier": "builtin",
+     "install": "curl -fsSL https://x.ai/cli/install.sh | bash", "docs_url": "https://docs.x.ai",
+     "capabilities": {"transcript": True, "streaming": True, "approvals": True, "model_effort": False}},
+    {"id": "kimi", "label": "Kimi Code", "program": "kimi", "tier": "acp",
+     "install": "npm install -g @moonshot-ai/kimi-code", "docs_url": "https://github.com/MoonshotAI/kimi-cli",
+     "capabilities": {"transcript": True, "streaming": True, "approvals": True, "model_effort": True}},
+    {"id": "copilot", "label": "Copilot CLI", "program": "copilot", "tier": "acp",
+     "install": "npm install -g @github/copilot", "docs_url": "https://docs.github.com/en/copilot",
+     "capabilities": {"transcript": True, "streaming": True, "approvals": True, "model_effort": False}},
+    {"id": "cline", "label": "Cline", "program": "cline", "tier": "acp",
+     "install": "npm install -g cline", "docs_url": "https://docs.cline.bot",
+     "capabilities": {"transcript": True, "streaming": True, "approvals": True, "model_effort": True}},
+    {"id": "dsh", "label": "DSH", "program": "dsh", "tier": "builtin",
+     "install": "npm i -g @deepseek-ai/dsh", "docs_url": "https://github.com/deepseek-ai",
+     "capabilities": {"transcript": True, "streaming": True, "approvals": True, "model_effort": True}},
+)
+_AGENT_SPEC_BY_ID: dict[str, dict] = {spec["id"]: spec for spec in AGENT_CATALOG_SPECS}
+
+
+def _agent_search_dirs(home: Path | None = None, environ: dict | None = None) -> list[Path]:
+    """Pure-Python login-shell PATH discovery (no shell profile execution): combines PATH with standard user tool bins."""
+    env = os.environ if environ is None else environ
+    user_home = home or Path.home()
+    raw_dirs: list[Path] = []
+    for entry in (env.get("PATH") or "").split(os.pathsep):
+        if entry.strip():
+            raw_dirs.append(Path(entry))
+    for rel in (
+        user_home / ".local" / "bin",
+        user_home / ".cargo" / "bin",
+        user_home / ".bun" / "bin",
+        user_home / ".npm-global" / "bin",
+        user_home / ".pnpm",
+        user_home / ".local" / "share" / "pnpm",
+        Path("/usr/local/bin"),
+        Path("/opt/homebrew/bin"),
+    ):
+        raw_dirs.append(rel)
+    nvm_base = user_home / ".nvm" / "versions" / "node"
+    if nvm_base.is_dir() and not nvm_base.is_symlink():
+        try:
+            versions = sorted((p for p in nvm_base.iterdir() if p.is_dir() and not p.is_symlink()), reverse=True)
+            for ver in versions[:8]:
+                raw_dirs.append(ver / "bin")
+        except OSError:
+            versions = []
+    deduped: list[Path] = []
+    seen: set[str] = set()
+    for d in raw_dirs:
+        key = str(d)
+        if key not in seen:
+            seen.add(key)
+            deduped.append(d)
+    return deduped
+
+
+def _discover_agent_bin(program: str, search_dirs: list[Path] | None = None) -> Path | None:
+    """Finds an executable file named `program` in `search_dirs` without invoking a shell."""
+    if not re.match(r"^[a-z0-9][a-z0-9_-]{0,31}$", program):
+        return None
+    for folder in (search_dirs if search_dirs is not None else _agent_search_dirs()):
+        cand = folder / program
+        try:
+            if cand.is_file() and os.access(cand, os.X_OK):
+                return cand
+        except OSError:
+            continue
+    return None
+
+
+def _probe_agent_version(
+    agent_id: str,
+    bin_path: Path,
+    *,
+    timeout_s: float = AGENT_PROBE_TIMEOUT_S,
+    max_bytes: int = AGENT_PROBE_MAX_BYTES,
+) -> tuple[str, str]:
+    """Runs allow-listed `[bin_path, '--version']` with shell=False, DEVNULL stdin/stderr, strict timeout, and streaming
+    bounded stdout capture. Returns `(status, version_or_error)` where status is `'installed'` or `'error'`."""
+    if agent_id not in _AGENT_SPEC_BY_ID:
+        raise BridgeError("bad_request", f"unknown agent {agent_id}")
+    argv = [str(bin_path), "--version"]
+    try:
+        proc = subprocess.Popen(
+            argv,
+            shell=False,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError as exc:
+        return "error", _one_line(str(exc), 120)
+    timed_out = threading.Event()
+
+    def _stop_probe() -> None:
+        timed_out.set()
+        with contextlib.suppress(OSError):
+            proc.kill()
+
+    timer = threading.Timer(timeout_s, _stop_probe)
+    timer.daemon = True
+    timer.start()
+    try:
+        out_bytes = proc.stdout.read(max_bytes + 1) if proc.stdout else b""
+        if len(out_bytes) > max_bytes:
+            with contextlib.suppress(OSError):
+                proc.kill()
+        if proc.stdout:
+            proc.stdout.close()
+        returncode = proc.wait()
+    except (OSError, ValueError) as exc:
+        with contextlib.suppress(OSError):
+            proc.kill()
+        with contextlib.suppress(OSError):
+            proc.wait()
+        return "error", _one_line(str(exc), 120)
+    finally:
+        timer.cancel()
+    if timed_out.is_set():
+        return "error", "version probe timed out"
+    bounded = (out_bytes or b"")[:max_bytes].decode("utf-8", "replace")
+    clean_lines = [ln.strip() for ln in bounded.splitlines() if ln.strip()]
+    first = mask_secrets(_one_line(clean_lines[0], 120)) if clean_lines else ""
+    if returncode != 0 and not first:
+        return "error", f"exit {returncode}"
+    return "installed", first or "detected"
+
+
+def _mask_bin_label(path: Path, home: Path | None = None) -> str:
+    user_home = str(home or Path.home()).rstrip("/")
+    s = str(path)
+    if user_home and (s == user_home or s.startswith(user_home + "/")):
+        return "~" + s[len(user_home):]
+    return s
+
+
+_AGENT_MODEL_FILE_MAX = 2 * 1024 * 1024
+
+
+def _read_regular_json_safe(path: Path, max_bytes: int = _AGENT_MODEL_FILE_MAX) -> dict | None:
+    """Reads a non-symlink regular JSON/JSONC file within a byte cap (never auth/token files)."""
+    try:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        fd = os.open(str(path), flags)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > max_bytes:
+            return None
+        chunks: list[bytes] = []
+        total = 0
+        while total <= max_bytes:
+            buf = os.read(fd, min(65536, max_bytes - total + 1))
+            if not buf:
+                break
+            chunks.append(buf)
+            total += len(buf)
+        if total > max_bytes:
+            return None
+        raw = b"".join(chunks).decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    finally:
+        with contextlib.suppress(OSError):
+            os.close(fd)
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else None
+    except ValueError:
+        # Minimal JSONC line-comment strip for ~/.omo/omo.jsonc
+        stripped = "\n".join(ln for ln in raw.splitlines() if not ln.lstrip().startswith("//"))
+        try:
+            parsed = json.loads(stripped)
+            return parsed if isinstance(parsed, dict) else None
+        except ValueError:
+            return None
+
+
+def _pretty_model_label(model_id: str) -> str:
+    raw = str(model_id or "").strip()
+    if not raw:
+        return ""
+    if "/" in raw:
+        raw = raw.rsplit("/", 1)[-1]
+    base = raw.split(":", 1)[0]
+    m = re.match(r"^claude-([a-z]+)-(\d+)-(\d+)$", base, re.I)
+    if m:
+        return f"Claude {m.group(1).capitalize()} {m.group(2)}.{m.group(3)}"
+    m2 = re.match(r"^claude-([a-z]+)-(\d+)$", base, re.I)
+    if m2:
+        return f"Claude {m2.group(1).capitalize()} {m2.group(2)}"
+    m3 = re.match(r"^gemini-(\d+(?:\.\d+)?)-([a-z0-9-]+)$", base, re.I)
+    if m3:
+        tail = " ".join(part.capitalize() for part in m3.group(2).split("-") if part)
+        return f"Gemini {m3.group(1)} {tail}".strip()
+    return base
+
+
+def _dedup_models(items: list[dict], limit: int = 12) -> list[dict]:
+    out: list[dict] = []
+    seen: set[str] = set()
+    for it in items:
+        mid = str(it.get("id") or "").strip()
+        if not mid or mid.lower() in seen:
+            continue
+        seen.add(mid.lower())
+        out.append({
+            "id": mid,
+            "label": str(it.get("label") or _pretty_model_label(mid) or mid),
+            **({"detail": str(it["detail"])} if it.get("detail") else {}),
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
+# Effort ladders that are assumed, not read: these CLIs publish no machine-readable list of their levels here. Codex's
+# applies only when its models cache has no list for the configured model; omh reads Hermes' route instead.
+_ASSUMED_EFFORTS: dict[str, tuple[str, ...]] = {
+    "claude": ("low", "medium", "high", "xhigh", "max"),
+    "agy": ("none", "low", "medium", "high", "xhigh", "max"),
+    "omo": ("low", "medium", "high", "max"),
+    "codex": ("low", "medium", "high", "xhigh"),
+}
+
+
+def _model_version(model_id: str) -> tuple[int, ...]:
+    """The version numbers in a model id in order (`claude-opus-5-5` -> (5, 5)), for picking the newest of an alias."""
+    return tuple(int(n) for n in re.findall(r"\d+", model_id))
+
+
+def _read_codex_config(path: Path) -> dict:
+    """Codex's `config.toml` (`model`, `model_reasoning_effort`), read like the other agent files: a plain file, no
+    link followed, bounded; {} when absent or not TOML."""
+    try:
+        import tomllib
+    except ImportError:  # Python before 3.11
+        return {}
+    try:
+        fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return {}
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > _AGENT_MODEL_FILE_MAX:
+            return {}
+        raw = os.read(fd, _AGENT_MODEL_FILE_MAX).decode("utf-8", errors="replace")
+    except OSError:
+        return {}
+    finally:
+        with contextlib.suppress(OSError):
+            os.close(fd)
+    try:
+        data = tomllib.loads(raw)
+    except tomllib.TOMLDecodeError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _read_agent_model_profile(agent_id: str, home: Path) -> dict:
+    """Read-only local config & cache model/effort discovery for one allow-listed agent (zero secrets/network)."""
+    hermes_cache = _read_regular_json_safe(home / ".hermes" / "provider_models_cache.json") or {}
+    anth_cached = [
+        m for m in ((hermes_cache.get("anthropic") or {}).get("models") or [])
+        if isinstance(m, str) and not re.search(r"-4-[0-6]\b", m)
+    ]
+    goog_cached = [
+        m for m in ((hermes_cache.get("google-ai-ultra") or {}).get("models") or [])
+        if isinstance(m, str) and not re.search(r"gemini-2\.", m)
+    ]
+
+    if agent_id == "claude":
+        cfg = _read_regular_json_safe(home / ".claude" / "settings.json") or {}
+        cur_model = str(cfg.get("model") or "").strip()
+        cur_effort = str(cfg.get("effortLevel") or cfg.get("effort") or "").strip()
+        msettings = cfg.get("modelSettings") if isinstance(cfg.get("modelSettings"), dict) else {}
+        if not cur_effort and cur_model:
+            # Resolve alias (opus/sonnet/fable) to matching modelSettings entry when available
+            for mk, mv in msettings.items():
+                if isinstance(mv, dict) and cur_model.lower() in mk.lower() and mv.get("effortLevel"):
+                    cur_effort = str(mv.get("effortLevel")).strip()
+                    break
+        models: list[dict] = []
+        # Prefer concrete latest 5.x models from local settings + provider cache, with alias hints
+        for mk in msettings.keys():
+            if isinstance(mk, str) and mk.strip():
+                models.append({"id": mk.strip(), "label": _pretty_model_label(mk), "detail": "Claude settings"})
+        for mk in anth_cached:
+            if re.search(r"-(5|6)\b|-(5|6)-", mk):
+                models.append({"id": mk, "label": _pretty_model_label(mk), "detail": "Anthropic"})
+        for alias, label in (("opus", "Opus (최신)"), ("sonnet", "Sonnet (최신)"), ("fable", "Fable (최신)")):
+            models.append({"id": alias, "label": label, "detail": "Claude alias"})
+        # Map a bare alias current_model to the newest concrete model it names (highest version), if one is listed
+        if cur_model.lower() in ("opus", "sonnet", "fable"):
+            alias = cur_model.lower()
+            named = [m["id"] for m in models if alias in m["id"].lower() and m["id"].lower() != alias]
+            if named:
+                cur_model = max(named, key=_model_version)
+        return {
+            "current_model": cur_model,
+            "current_effort": cur_effort or "high",
+            "models": _dedup_models(models, 10),
+            "efforts": list(_ASSUMED_EFFORTS["claude"]),
+            "model_source": "~/.claude/settings.json",
+        }
+
+    if agent_id == "agy":
+        cfg = _read_regular_json_safe(home / ".gemini" / "antigravity-cli" / "settings.json") or {}
+        cur_model = str(cfg.get("model") or "").strip()
+        models = []
+        if cur_model:
+            models.append({"id": cur_model, "label": cur_model, "detail": "현재 설정"})
+        orch = cfg.get("orchestrator") if isinstance(cfg.get("orchestrator"), dict) else {}
+        for role_k in ("planner", "executor"):
+            rv = str(orch.get(role_k) or "").strip()
+            if rv:
+                models.append({"id": rv, "label": rv, "detail": f"Orchestrator {role_k}"})
+        for mk in (
+            ("gemini-pro-orchestrator-neon", "Orchestrator (Neon)"),
+            ("gemini-pro-orchestrator", "Orchestrator (Carbon)"),
+            ("gemini-pro-orchestrator-argon", "Orchestrator (Argon)"),
+            ("gemini-4-neon-high", "Gemini 4 Neon (High)"),
+            ("gemini-4-carbon-high", "Gemini 4 Carbon (High)"),
+            ("gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)"),
+            ("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
+            ("claude-sonnet-5-5-high", "Claude Sonnet 5.5 (High)"),
+        ):
+            models.append({"id": mk[0], "label": mk[1], "detail": "Antigravity CLI"})
+        return {
+            "current_model": cur_model or "gemini-pro-orchestrator-neon",  # an id the list carries, never a label
+            "current_effort": "high",
+            "models": _dedup_models(models, 10),
+            "efforts": list(_ASSUMED_EFFORTS["agy"]),
+            "model_source": "~/.gemini/antigravity-cli/settings.json",
+        }
+
+    if agent_id == "omh":
+        cfg_path = home / ".hermes" / "config.yaml"
+        cur_model = ""
+        cur_provider = ""
+        cur_effort = ""
+        raw_cfg = ""
+        try:
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+            fd = os.open(str(cfg_path), flags)
+            try:
+                st = os.fstat(fd)
+                if stat.S_ISREG(st.st_mode) and st.st_size <= _AGENT_MODEL_FILE_MAX:
+                    raw_cfg = os.read(fd, _AGENT_MODEL_FILE_MAX).decode("utf-8", errors="replace")
+            finally:
+                with contextlib.suppress(OSError):
+                    os.close(fd)
+        except OSError:
+            raw_cfg = ""
+        if raw_cfg:
+            try:
+                parsed = _yaml_safe_load(raw_cfg)
+            except Exception:  # noqa: BLE001
+                parsed = None
+            if isinstance(parsed, dict):
+                model_val = parsed.get("model")
+                if isinstance(model_val, dict):
+                    cur_model = str(model_val.get("default") or "").strip()
+                    cur_provider = str(model_val.get("provider") or "").strip()
+                elif isinstance(model_val, str):
+                    cur_model = model_val.strip()
+                agent_val = parsed.get("agent")
+                if isinstance(agent_val, dict):
+                    cur_effort = str(agent_val.get("reasoning_effort") or "").strip()
+        models = []
+        if cur_model:
+            models.append({"id": cur_model, "label": _pretty_model_label(cur_model), "detail": "현재 기본 모델"})
+        for mk in anth_cached:
+            if re.search(r"-(5|6)\b|-(5|6)-", mk):
+                models.append({"id": mk, "label": _pretty_model_label(mk), "detail": "Anthropic"})
+        for mk in goog_cached:
+            models.append({"id": mk, "label": _pretty_model_label(mk), "detail": "Google AI Ultra"})
+        # the levels Hermes sends on the configured route (the same reader chat.set_model uses), not a guess
+        efforts = (route_reasoning_levels(cur_provider, cur_model, *route_of(cfg_path.parent, cur_provider))
+                   if cur_model and cur_provider else reasoning_levels())
+        return {
+            "current_model": cur_model,
+            "current_effort": cur_effort or "medium",
+            "models": _dedup_models(models, 10),
+            "efforts": efforts,
+            "model_source": "~/.hermes/config.yaml + provider_models_cache.json",
+        }
+
+    if agent_id == "omo":
+        omo_cfg = _read_regular_json_safe(home / ".omo" / "omo.jsonc") or {}
+        omo_models_file = _read_regular_json_safe(home / ".omo" / "agent" / "models.json") or {}
+        models = []
+        cur_model = ""
+        cur_effort = ""
+        agents_map = omo_cfg.get("agents") if isinstance(omo_cfg.get("agents"), dict) else {}
+        for _, aval in agents_map.items():
+            if not isinstance(aval, dict):
+                continue
+            for entry in aval.get("models") or []:
+                if isinstance(entry, dict) and entry.get("model"):
+                    mid = str(entry["model"]).strip()
+                    if not cur_model:
+                        cur_model = mid.rsplit("/", 1)[-1]
+                    if not cur_effort and entry.get("reasoning"):
+                        cur_effort = str(entry["reasoning"]).strip()
+                    models.append({"id": mid, "label": _pretty_model_label(mid), "detail": "OmO config"})
+        provs = omo_models_file.get("providers") if isinstance(omo_models_file.get("providers"), dict) else {}
+        for pkey, pval in provs.items():
+            mlist = pval.get("models") if isinstance(pval, dict) else (pval if isinstance(pval, list) else [])
+            for item in mlist or []:
+                mid = item.get("id") if isinstance(item, dict) else (item if isinstance(item, str) else "")
+                if mid:
+                    models.append({"id": f"{pkey}/{mid}", "label": _pretty_model_label(mid), "detail": pkey})
+        for mk in anth_cached:
+            if re.search(r"-(5|6)\b|-(5|6)-", mk):
+                models.append({"id": mk, "label": _pretty_model_label(mk), "detail": "Anthropic"})
+        return {
+            "current_model": cur_model,
+            "current_effort": cur_effort or "medium",
+            "models": _dedup_models(models, 10),
+            "efforts": list(_ASSUMED_EFFORTS["omo"]),
+            "model_source": "~/.omo/omo.jsonc + models.json",
+        }
+
+    if agent_id == "codex":
+        cache = _read_regular_json_safe(home / ".codex" / "models_cache.json") or {}
+        conf = _read_codex_config(home / ".codex" / "config.toml")
+        models = []
+        entries: dict[str, dict] = {}
+        for item in cache.get("models") or []:
+            if not isinstance(item, dict) or not item.get("slug"):
+                continue
+            slug = str(item["slug"])
+            entries.setdefault(slug, item)
+            models.append({"id": slug, "label": str(item.get("display_name") or slug), "detail": "Codex"})
+        # the model config.toml picks (else the first cached one), and that model's own levels and default
+        cur_model = str(conf.get("model") or "").strip() or (models[0]["id"] if models else "")
+        entry = entries.get(cur_model) or {}
+        efforts = list(_ASSUMED_EFFORTS["codex"])
+        sup = entry.get("supported_reasoning_levels")
+        if isinstance(sup, list):
+            lvls = [str(x.get("effort") if isinstance(x, dict) else x) for x in sup if x]
+            if lvls:
+                efforts = lvls
+        cur_effort = str(conf.get("model_reasoning_effort") or entry.get("default_reasoning_level") or "medium").strip()
+        return {
+            "current_model": cur_model,
+            "current_effort": cur_effort,
+            "models": _dedup_models(models, 10),
+            "efforts": efforts,
+            "model_source": "~/.codex/models_cache.json" if models else "Codex CLI",
+        }
+
+    if agent_id == "gemini":
+        cfg = _read_regular_json_safe(home / ".gemini" / "settings.json") or {}
+        cur = str(((cfg.get("model") or {}).get("name") if isinstance(cfg.get("model"), dict) else cfg.get("model")) or "").strip()
+        models = []
+        if cur:
+            models.append({"id": cur, "label": _pretty_model_label(cur), "detail": "Gemini settings"})
+        for mk in goog_cached:
+            models.append({"id": mk, "label": _pretty_model_label(mk), "detail": "Google"})
+        return {
+            "current_model": cur,
+            "current_effort": "medium",
+            "models": _dedup_models(models, 10),
+            "efforts": ["low", "medium", "high"],
+            "model_source": "~/.gemini/settings.json",
+        }
+
+    return {"current_model": "", "current_effort": "", "models": [], "efforts": ["low", "medium", "high"], "model_source": ""}
+
+
+def probe_agents_catalog(
+    *,
+    home: Path | None = None,
+    environ: dict | None = None,
+    probe_fn=None,
+) -> dict:
+    """Builds the read-only vendor-verified catalog & health check payload for all 15+ allow-listed coding agents."""
+    eff_home = Path(home) if home else Path.home()
+    search_dirs = _agent_search_dirs(home=home, environ=environ)
+    prober = probe_fn or _probe_agent_version
+    entries: list[dict] = []
+    for spec in AGENT_CATALOG_SPECS:
+        bin_path = _discover_agent_bin(spec["program"], search_dirs)
+        model_info = _read_agent_model_profile(spec["id"], eff_home)
+        if bin_path is None:
+            entries.append({
+                "id": spec["id"],
+                "label": spec["label"],
+                "program": spec["program"],
+                "tier": spec["tier"],
+                "status": "missing",
+                "version": "",
+                "path": "",
+                "error": "",
+                "capabilities": dict(spec["capabilities"]),
+                "install": spec["install"],
+                "docs_url": spec["docs_url"],
+                **model_info,
+            })
+            continue
+        status, detail = prober(spec["id"], bin_path)
+        entries.append({
+            "id": spec["id"],
+            "label": spec["label"],
+            "program": spec["program"],
+            "tier": spec["tier"],
+            "status": status,
+            "version": detail if status == "installed" else "",
+            "path": _mask_bin_label(bin_path, home=home),
+            "error": detail if status == "error" else "",
+            "capabilities": dict(spec["capabilities"]),
+            "install": spec["install"],
+            "docs_url": spec["docs_url"],
+            **model_info,
+        })
+    return {"agents": entries, "checked_at": time.time(), "cached": False}
 
 
 # ---------------------------------------------------------------- accounts (coding-CLI logins on this computer)
@@ -14717,6 +17972,399 @@ def read_folder_chats(omher_home: Path, *, for_update: bool = False) -> list[dic
                          for_update=for_update)
 
 
+def _open_lock_file(path: Path, lock_name: str) -> int:
+    """Open (creating it 0600) the plain file a cross-process lock is taken on; OSError when it is anything else or
+    this platform has no file lock."""
+    if fcntl is None and msvcrt is None:
+        raise OSError("no file lock on this platform")
+    if os.path.lexists(path) and not stat.S_ISREG(os.lstat(path).st_mode):
+        raise OSError(f"{lock_name} is not a plain file")
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+                 | getattr(os, "O_CLOEXEC", 0), 0o600)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise OSError(f"{lock_name} is not a plain file")
+    return fd
+
+
+def _lock_fd_now(fd: int) -> bool:
+    """Take the exclusive lock on *fd* without waiting: False when another holder has it."""
+    try:
+        if fcntl is not None:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        else:
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        return True
+    except OSError as e:
+        if e.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+            raise
+        return False
+
+
+def _unlock_fd(fd: int) -> None:
+    with contextlib.suppress(OSError):
+        if fcntl is not None:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        else:
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+
+
+@contextlib.contextmanager
+def _directory_locked(fd: int):
+    """Serialize replacements on the stable parent inode, even across bridge processes."""
+    deadline = time.monotonic() + 2.0
+    while not _lock_fd_now(fd):
+        if time.monotonic() >= deadline:
+            raise TimeoutError("directory busy")
+        time.sleep(0.01)
+    try:
+        yield
+    finally:
+        _unlock_fd(fd)
+
+
+@contextlib.contextmanager
+def _file_locked(path: Path, thread_lock: threading.Lock, wait: float, record: str, lock_name: str):
+    """Hold *path*'s lock (this process's threads through *thread_lock*, then every process) while the block runs.
+    Raises OSError when the lock name is not a plain file, there is no file lock on this platform, or it is not free
+    within *wait* seconds."""
+    deadline = time.monotonic() + wait
+    if not thread_lock.acquire(timeout=wait):
+        raise TimeoutError(f"{record} is busy")
+    try:
+        fd = _open_lock_file(path, lock_name)
+        try:
+            while not _lock_fd_now(fd):
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"{record} is locked by another omher")
+                time.sleep(0.05)
+            try:
+                yield
+            finally:
+                _unlock_fd(fd)
+        finally:
+            os.close(fd)
+    finally:
+        thread_lock.release()
+
+
+def _hold_file_lock(path: Path, lock_name: str) -> int | None:
+    """Take *path*'s lock without waiting and keep it: the open descriptor (release with `_release_file_lock`), or
+    None while another process, or another open of it in this one, holds it."""
+    fd = _open_lock_file(path, lock_name)
+    if _lock_fd_now(fd):
+        return fd
+    os.close(fd)
+    return None
+
+
+def _release_file_lock(fd: int) -> None:
+    _unlock_fd(fd)
+    with contextlib.suppress(OSError):
+        os.close(fd)
+
+
+
+
+_TERM_QUEUE_LOCK = threading.Lock()
+_TERM_QUEUE_FILE = "term-queue.json"
+_TERM_QUEUE_MAX = 200
+_TERM_QUEUE_TEXT_MAX = 8000
+_STATE_READ_MAX = 2 * 1024 * 1024
+_CPU_PREV_SAMPLE: tuple[int, int] | None = None
+_CPU_SAMPLE_LOCK = threading.Lock()
+
+def _state_byte_limit(name: str) -> int:
+    # Each JSON control character can cost six bytes. Include IDs, dates and punctuation.
+    return 10 * 1024 * 1024 if name == _TERM_QUEUE_FILE else _STATE_READ_MAX
+
+
+def _omher_state_read_nofollow(path: Path) -> dict | list | None:
+    try:
+        raw = _read_local_bytes(path, _state_byte_limit(path.name), private=True)
+        if raw is None:
+            return None
+        doc = _local_json(raw)
+    except (OSError, ValueError, RecursionError):
+        raise BridgeError("bad_state", f"cannot read {path.name}") from None
+    if isinstance(doc, dict) or (path.name == _TERM_QUEUE_FILE and isinstance(doc, list)):
+        return doc
+    raise BridgeError("bad_state", f"cannot read {path.name}")
+
+
+def _omher_state_write_nofollow(root: Path, name: str, data: dict | list) -> None:
+    """Atomically write a private 0600 JSON file under `root`, refusing symlinked root or target."""
+    encoded = json.dumps(data, sort_keys=True, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    if len(encoded) > _state_byte_limit(name):
+        raise BridgeError("limit_exceeded", f"{name} exceeds its size limit")
+    if root.is_symlink():
+        raise BridgeError("bad_state", "state directory must not be a symlink")
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with contextlib.suppress(OSError):
+        if os.name != "nt":
+            os.chmod(root, 0o700)
+    target = root / name
+    if target.is_symlink():
+        raise BridgeError("bad_state", f"refused to overwrite symlink {name}")
+    # Verify target is not a symlink via O_NOFOLLOW when it exists
+    if target.exists():
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        try:
+            chk_fd = os.open(str(target), flags)
+            try:
+                if not stat.S_ISREG(os.fstat(chk_fd).st_mode):
+                    raise BridgeError("bad_state", f"target {name} is not a regular file")
+            finally:
+                os.close(chk_fd)
+        except OSError as e:
+            raise BridgeError("bad_state", f"refused to overwrite {name}: {e.strerror or type(e).__name__}")
+    fd, tmp_name = tempfile.mkstemp(dir=root, prefix=f".{name}.", suffix=".tmp")
+    tmp = Path(tmp_name)
+    try:
+        if os.name != "nt":
+            os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            fd = -1
+            f.write(encoded)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, target)
+    except BaseException:
+        if fd >= 0:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+        raise
+
+
+
+def _queue_text(value: object, limit: int) -> bool:
+    return isinstance(value, str) and 0 < len(value) <= limit and bool(value.strip()) and not re.search(
+        r"[\ud800-\udfff]", value
+    )
+
+
+def _queue_time(value: object) -> bool:
+    return type(value) in (int, float) and 0 <= value <= 2**53 - 1 and int(value) == value
+
+
+def _read_term_queue_unlocked(root: Path) -> list[dict]:
+    raw = _omher_state_read_nofollow(root / _TERM_QUEUE_FILE)
+    if raw is None:
+        return []
+    if isinstance(raw, dict) and raw.keys() != {"items"}:
+        raise BridgeError("bad_state", "unrecognized terminal queue")
+    items = raw.get("items") if isinstance(raw, dict) else raw  # legacy bare array
+    if not isinstance(items, list) or len(items) > _TERM_QUEUE_MAX:
+        raise BridgeError("bad_state", "invalid terminal queue")
+    seen = set()
+    for item in items:
+        if not isinstance(item, dict) or item.keys() - {"id", "session_id", "text", "created_at", "scheduled_at"}:
+            raise BridgeError("bad_state", "invalid queued draft")
+        iid, sid = item.get("id"), item.get("session_id")
+        when = item.get("scheduled_at")
+        if (not _queue_text(iid, 64) or iid in seen or not _queue_text(sid, 128)
+                or not _queue_text(item.get("text"), _TERM_QUEUE_TEXT_MAX)
+                or not _queue_time(item.get("created_at", 0)) or (when is not None and not _queue_time(when))):
+            raise BridgeError("bad_state", "invalid queued draft")
+        seen.add(iid)
+        item.setdefault("created_at", 0)
+        item.setdefault("scheduled_at", None)
+    return items
+
+
+@contextlib.contextmanager
+def _term_queue_locked(root: Path):
+    if root.is_symlink():
+        raise BridgeError("bad_state", "state directory must not be a symlink")
+    try:
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with _file_locked(root / "term-queue.lock", _TERM_QUEUE_LOCK, 5.0, "queue", "queue lock"):
+            yield
+    except OSError:
+        raise BridgeError("bad_state", "cannot update terminal queue") from None
+
+
+def term_queue_list(session_id: str | None = None, omher_home: Path | None = None) -> dict:
+    if session_id is not None and not _queue_text(session_id, 128):
+        raise BridgeError("bad_request", "invalid session_id")
+    root = Path(omher_home) if omher_home else Path.home() / ".omher"
+    with _TERM_QUEUE_LOCK:
+        items = _read_term_queue_unlocked(root)
+    if session_id is not None:
+        items = [it for it in items if it["session_id"] == session_id]
+    return {"items": items}
+
+
+def term_queue_add(session_id: object, text: object, scheduled_at: object = None, omher_home: Path | None = None) -> dict:
+    if not _queue_text(session_id, 128):
+        raise BridgeError("bad_request", "session_id is required")
+    if not _queue_text(text, _TERM_QUEUE_TEXT_MAX):
+        raise BridgeError("bad_request", f"queued prompt must contain 1 to {_TERM_QUEUE_TEXT_MAX} characters")
+    sched: int | None = None
+    if scheduled_at is not None:
+        if not _queue_time(scheduled_at) or scheduled_at <= 0:
+            raise BridgeError("bad_request", "scheduled_at must be a positive epoch timestamp in ms")
+        sched = int(scheduled_at)
+    sid = session_id
+    root = Path(omher_home) if omher_home else Path.home() / ".omher"
+    with _term_queue_locked(root):
+        items = _read_term_queue_unlocked(root)
+        if len(items) >= _TERM_QUEUE_MAX:
+            raise BridgeError("limit_exceeded", f"pending queue is full ({_TERM_QUEUE_MAX} items max)")
+        item = {
+            "id": f"tq-{os.urandom(8).hex()}",
+            "session_id": sid,
+            "text": text,
+            "created_at": int(time.time() * 1000),
+            "scheduled_at": sched,
+        }
+        items.append(item)
+        _omher_state_write_nofollow(root, _TERM_QUEUE_FILE, {"items": items})
+        scoped = [it for it in items if it["session_id"] == sid]
+    return {"item": item, "items": scoped}
+
+
+def term_queue_cancel(item_id: object, omher_home: Path | None = None) -> dict:
+    if not _queue_text(item_id, 64):
+        raise BridgeError("bad_request", "item_id is required")
+    root = Path(omher_home) if omher_home else Path.home() / ".omher"
+    with _term_queue_locked(root):
+        items = _read_term_queue_unlocked(root)
+        kept = [it for it in items if it["id"] != item_id]
+        removed = len(kept) != len(items)
+        if removed:
+            _omher_state_write_nofollow(root, _TERM_QUEUE_FILE, {"items": kept})
+    return {"removed": removed, "items": kept}
+
+
+def _read_proc_cpu_totals(proc_root: Path) -> tuple[int, int] | None:
+    try:
+        first = (proc_root / "stat").read_text(encoding="utf-8", errors="replace").splitlines()[0]
+    except (OSError, IndexError):
+        return None
+    parts = first.split()
+    if len(parts) < 5 or parts[0] != "cpu":
+        return None
+    try:
+        vals = [int(x) for x in parts[1:]]
+    except ValueError:
+        return None
+    total = sum(vals)
+    idle = vals[3] + (vals[4] if len(vals) > 4 else 0)
+    return total, idle
+
+
+def read_system_telemetry(home: Path | None = None, *, proc_root: Path | None = None) -> dict:
+    """Pure Python stdlib host telemetry (BOUNDARY rule 101: it starts no other program)."""
+    global _CPU_PREV_SAMPLE
+    pr = proc_root if proc_root is not None else Path("/proc")
+    disk_path = Path(home) if home else Path.home()
+    if not disk_path.exists():
+        disk_path = Path("/")
+
+    # CPU % via /proc/stat delta (cached previous sample or short 40ms second sample on cold read)
+    cpu_percent: float | None = None
+    cur = _read_proc_cpu_totals(pr)
+    if cur is not None:
+        with _CPU_SAMPLE_LOCK:
+            prev = _CPU_PREV_SAMPLE if proc_root is None else None
+            if prev is None:
+                time.sleep(0.04)
+                second = _read_proc_cpu_totals(pr)
+                if second is not None:
+                    prev, cur = cur, second
+            if proc_root is None:
+                _CPU_PREV_SAMPLE = cur
+        if prev is not None:
+            dt = cur[0] - prev[0]
+            di = cur[1] - prev[1]
+            if dt > 0:
+                cpu_percent = round(max(0.0, min(100.0, (1.0 - (di / dt)) * 100.0)), 1)
+
+    # RAM via /proc/meminfo
+    mem_total = 0
+    mem_avail = 0
+    try:
+        meminfo = (pr / "meminfo").read_text(encoding="utf-8", errors="replace")
+        vals: dict[str, int] = {}
+        for line in meminfo.splitlines():
+            k, sep, rest = line.partition(":")
+            if not sep:
+                continue
+            tok = rest.strip().split()
+            if tok and tok[0].isdigit():
+                vals[k.strip()] = int(tok[0]) * 1024
+        mem_total = vals.get("MemTotal", 0)
+        mem_avail = vals.get("MemAvailable", vals.get("MemFree", 0))
+    except OSError:
+        mem_total = 0
+        mem_avail = 0
+    mem_used = max(0, mem_total - mem_avail) if mem_total > 0 else 0
+    mem_percent = round((mem_used / mem_total) * 100.0, 1) if mem_total > 0 else None
+
+    # Load averages via /proc/loadavg or os.getloadavg()
+    load_1m = load_5m = load_15m = None
+    try:
+        ltok = (pr / "loadavg").read_text(encoding="utf-8", errors="replace").split()
+        if len(ltok) >= 3:
+            load_1m, load_5m, load_15m = round(float(ltok[0]), 2), round(float(ltok[1]), 2), round(float(ltok[2]), 2)
+    except (OSError, ValueError):
+        if hasattr(os, "getloadavg"):
+            try:
+                l1, l5, l15 = os.getloadavg()
+                load_1m, load_5m, load_15m = round(l1, 2), round(l5, 2), round(l15, 2)
+            except OSError:
+                load_1m = load_5m = load_15m = None
+
+    # Uptime via /proc/uptime
+    uptime_s: int | None = None
+    try:
+        utok = (pr / "uptime").read_text(encoding="utf-8", errors="replace").split()
+        if utok:
+            uptime_s = max(0, int(float(utok[0])))
+    except (OSError, ValueError):
+        uptime_s = None
+
+    # Disk usage via shutil.disk_usage
+    disk_total = disk_used = disk_free = 0
+    disk_percent: float | None = None
+    try:
+        du = shutil.disk_usage(disk_path)
+        disk_total, disk_used, disk_free = int(du.total), int(du.used), int(du.free)
+        if disk_total > 0:
+            disk_percent = round((disk_used / disk_total) * 100.0, 1)
+    except OSError:
+        disk_total = disk_used = disk_free = 0
+
+    host_name = "local"
+    try:
+        host_name = os.uname().nodename or "local"
+    except AttributeError:
+        host_name = os.environ.get("COMPUTERNAME") or os.environ.get("HOSTNAME") or "local"
+
+    return {
+        "host": host_name,
+        "cpu_percent": cpu_percent,
+        "mem_used_bytes": mem_used,
+        "mem_total_bytes": mem_total,
+        "mem_percent": mem_percent,
+        "load_1m": load_1m,
+        "load_5m": load_5m,
+        "load_15m": load_15m,
+        "uptime_s": uptime_s,
+        "disk_used_bytes": disk_used,
+        "disk_total_bytes": disk_total,
+        "disk_free_bytes": disk_free,
+        "disk_percent": disk_percent,
+        "ts": int(time.time() * 1000),
+    }
+
+
+
 @contextlib.contextmanager
 def _folder_chats_locked(home: Path):
     """Hold `FOLDER_CHATS_LOCK` (this process's threads, then every process) while the block runs. Raises OSError
@@ -15777,6 +19425,8 @@ class Bridge:
         # What omher itself just added: never announced back to the chat as something the bot did.
         self._own_jobs: set[tuple[str, str]] = set()
         self._own_plugins: set[tuple[str, str]] = set()
+        self._node_subs: dict[tuple[object, str], dict] = {}
+        self._agents_catalog_cache: tuple[float, dict] | None = None
         self.ops = {
             "updates.component": self.op_component_update,
             "hello": self.op_hello, "bots.list": self.op_bots_list, "chat.open": self.op_chat_open,
@@ -15817,6 +19467,19 @@ class Bridge:
             "panel.push": self.op_panel_push, "panel.open_pr": self.op_panel_open_pr,
             "chat.attach": self.op_chat_attach, "runs.list": self.op_runs_list, "runs.get": self.op_runs_get,
             "runs.cli": self.op_runs_cli, "runs.prs": self.op_runs_prs, "runs.node_session": self.op_runs_node_session, "cli.title": self.op_cli_title,
+            "agents.catalog": self.op_agents_catalog,
+            "files.tree": self.op_files_tree, "files.search": self.op_files_search, "files.read": self.op_files_read,
+            "panel.session_terminal": self.op_panel_session_terminal, "panel.session_worktrees": self.op_panel_session_worktrees,
+            "panel.session_diff": self.op_panel_session_diff,
+            "panel.diff_ext": self.op_panel_diff_ext, "panel.git_log": self.op_panel_git_log,
+            "panel.session_diff_ext": self.op_panel_session_diff_ext, "panel.session_git_log": self.op_panel_session_git_log,
+            "panel.pr_view": self.op_panel_pr_view, "panel.pr_check_log": self.op_panel_pr_check_log,
+            "panel.pr_threads": self.op_panel_pr_threads,
+            "runs.session_list": self.op_runs_session_list, "runs.session_get": self.op_runs_session_get,
+            "runs.node_session_sub": self.op_runs_node_session_sub,
+            "system.telemetry": self.op_system_telemetry,
+            "term_queue.list": self.op_term_queue_list, "term_queue.add": self.op_term_queue_add,
+            "term_queue.cancel": self.op_term_queue_cancel,
             "usage.read": self.op_usage_read,
             "accounts.list": self.op_accounts_list, "accounts.add": self.op_accounts_add,
             "accounts.remove": self.op_accounts_remove, "accounts.set_active": self.op_accounts_set_active,
@@ -15957,6 +19620,37 @@ class Bridge:
 
     # ------------------------------------------------------------ websocket side
 
+    # Bridge ops refused when the connection comes from a phone through the remote web server
+    # (`X-Omher-Client: phone` added by `remote/server.mjs`): destructive or host-privilege mutations.
+    # Desktop connections never carry this header and stay unchanged.
+    PHONE_REFUSED_OPS = frozenset({
+        "bots.routes_set",
+        "bots.delete",
+        "computer.toggle",
+        "computer.install",
+        "computer.grant",
+        "machines.set",
+        "device.authorize",
+        "device.exec",
+    })
+
+    def _is_phone_ws(self, ws) -> bool:
+        req = getattr(ws, "request", None)
+        headers = getattr(req, "headers", None) if req is not None else getattr(ws, "request_headers", None)
+        if headers is None:
+            return False
+        try:
+            get_all = getattr(headers, "get_all", None)
+            if callable(get_all):
+                values = list(get_all("x-omher-client"))
+            else:
+                val = headers.get("x-omher-client", "")
+                values = [val] if isinstance(val, str) else []
+        except Exception:
+            # Fail closed on ambiguous/malformed header containers rather than dropping phone restrictions.
+            return True
+        return any(isinstance(v, str) and v.strip().lower() == "phone" for v in values)
+
     def _process_request(self, connection, request):
         token = parse_qs(urlsplit(request.path).query).get("token", [""])[0]
         if not hmac.compare_digest(token.encode(), self.token.encode()):
@@ -15966,13 +19660,29 @@ class Bridge:
     async def _handler(self, ws) -> None:
         self.clients.add(ws)
         self._send_locks[ws] = asyncio.Lock()
+        queue_tail: asyncio.Task | None = None
         try:
             async for raw in ws:
-                self._spawn(self._handle_frame(ws, raw))
+                prev = None
+                is_queue = False
+                try:
+                    parsed = json.loads(raw)
+                except ValueError:
+                    parsed = None
+                if isinstance(parsed, dict) and isinstance(parsed.get("op"), str) and parsed["op"].startswith("term_queue."):
+                    is_queue = True
+                    prev = queue_tail
+                if is_queue:
+                    task = self._spawn(self._handle_frame_after(ws, raw, prev))
+                    queue_tail = task
+                else:
+                    self._spawn(self._handle_frame(ws, raw))
         except Exception:
             pass
         finally:
             self.clients.discard(ws)
+            for key in [k for k in self._node_subs if k[0] is ws]:
+                self._cancel_node_sub(key)
             for conn in self.conns.values():
                 if conn.persistent and conn.persistent.owner is ws:
                     conn.persistent.hold("Desktop disconnected")
@@ -16008,6 +19718,11 @@ class Bridge:
         finally:
             self._broadcasts -= 1
 
+    async def _handle_frame_after(self, ws, raw, prev: asyncio.Task | None) -> None:
+        if prev is not None and not prev.done():
+            await asyncio.wait({prev})
+        await self._handle_frame(ws, raw)
+
     async def _handle_frame(self, ws, raw) -> None:
         rid = None
         try:
@@ -16019,6 +19734,8 @@ class Bridge:
                 rid = frame["id"]
             if not isinstance(frame, dict) or rid is None or not isinstance(frame.get("op"), str):
                 raise BridgeError("bad_request", "need string id and op")
+            if self._is_phone_ws(ws) and frame["op"] in self.PHONE_REFUSED_OPS:
+                raise BridgeError("forbidden", f"{frame['op']} is not available from a phone")
             fn = self.ops.get(frame["op"])
             if fn is None:
                 raise BridgeError("unknown_op", f"no such op: {frame['op']}")
@@ -16028,6 +19745,8 @@ class Bridge:
                 fn = self._peer_op
             if frame["op"] == "chat.persistent":
                 out = await self.op_chat_persistent(frame, ws)
+            elif frame["op"] == "runs.node_session_sub":
+                out = await self.op_runs_node_session_sub(frame, ws)
             else:
                 out = await fn(frame)
             after = None
@@ -19997,6 +23716,9 @@ class Bridge:
             self._provider_ids.update(fresh)
         for pr in providers:
             pr["id"] = ids[pr["slug"]]
+            minfo = models_dev_info(pr["models"], home=self.home)
+            if minfo:
+                pr["info"] = minfo
         reasoning = conn.bot["reasoning"]
         sess_model = sess_provider = wire = ""
         if conn.main_id:
@@ -20886,15 +24608,370 @@ class Bridge:
 
     async def op_runs_node_session(self, p) -> dict:
         """One node's session as a chat (read-only): `{bot, run, node}`, or `{bot, ref}` for a child an earlier read
-        named, or `{bot, goal, since}` for a subagent card of the bot's own chat. `{session: null}` when none is found."""
-        bot = self._bot(p.get("bot"))
+        named, or `{bot, goal, since}` for a subagent card of the bot's own chat; `{ref}` alone when it names a CLI
+        session (a TERMINALS row's own conversation). `{session: null}` when none is found."""
         run, node, ref, goal, since = p.get("run"), p.get("node"), p.get("ref"), p.get("goal"), p.get("since")
+        include_thinking = bool(p.get("include_thinking"))
+        own = p.get("bot") is None and isinstance(ref, str) and ref.partition(":")[0] in NS_ALL_CLI_KINDS
+        bot = None if own else self._bot(p.get("bot"))
         for k, v in (("run", run), ("node", node), ("ref", ref), ("goal", goal)):
             if v is not None and (not isinstance(v, str) or not v or len(v) > 2000):
                 raise BridgeError("bad_request", f"{k} must be text")
         if since is not None and (isinstance(since, bool) or not isinstance(since, (int, float))):
             raise BridgeError("bad_request", "since must be epoch seconds")
-        return await asyncio.to_thread(self.node_sessions.read, bot, self.runs, run, node, ref, goal, since)
+        return await asyncio.to_thread(
+            self.node_sessions.read, bot, self.runs, run, node, ref, goal, since, include_thinking=include_thinking
+        )
+
+
+    async def op_term_queue_list(self, p) -> dict:
+        sid = p.get("session_id") if isinstance(p, dict) else None
+        return await asyncio.to_thread(term_queue_list, sid, self.omher_home)
+
+    async def op_term_queue_add(self, p) -> dict:
+        if not isinstance(p, dict):
+            raise BridgeError("bad_request", "missing params")
+        return await asyncio.to_thread(
+            term_queue_add,
+            p.get("session_id"),
+            p.get("text"),
+            p.get("scheduled_at"),
+            self.omher_home,
+        )
+
+    async def op_term_queue_cancel(self, p) -> dict:
+        if not isinstance(p, dict):
+            raise BridgeError("bad_request", "missing params")
+        return await asyncio.to_thread(term_queue_cancel, p.get("item_id"), self.omher_home)
+
+    async def op_system_telemetry(self, p) -> dict:
+        """Read-only host telemetry (BOUNDARY rule 101), supporting 0-bot peer forwarding."""
+        if p is not None and not isinstance(p, dict):
+            raise BridgeError("bad_request", "invalid params")
+        peer = p.get("peer") if isinstance(p, dict) else None
+        if peer is not None:
+            if not isinstance(peer, str):
+                raise BridgeError("bad_request", "peer must be text")
+            pid = peer.strip()
+            if pid:
+                if not PEER_ID.fullmatch(pid):
+                    raise BridgeError("bad_request", "invalid peer id")
+                link = self.peers.get(pid)
+                if link is None or not link.connected:
+                    raise BridgeError("peer_offline", f"peer {pid} is not connected")
+                out = await link.call("system.telemetry", {}, PEER_LIST_TIMEOUT)
+                if self.peers.get(pid) is not link or not link.connected:
+                    raise BridgeError("peer_offline", f"peer {pid} is not connected")
+                if not isinstance(out, dict):
+                    raise BridgeError("bad_peer", f"peer {pid} returned invalid telemetry")
+                return {**out, "peer": pid, "label": link.label}
+        return await asyncio.to_thread(read_system_telemetry, self.home)
+
+
+    def _resolve_session_target(self, p) -> tuple[str, Path, str] | None:
+        link = p.get("link")
+        if link is not None:
+            if not isinstance(link, str) or not OMH_LINK.match(link):
+                raise BridgeError("bad_request", "bad link")
+            found = self.node_sessions.omh_entry(link)
+            if found is None:
+                return None
+            return f"omh:{link}", found[0], found[1]
+        bot_name, session = p.get("bot"), p.get("session")
+        if bot_name is not None and session is not None:
+            bot = self._bot(bot_name)
+            if not isinstance(session, str) or not _HERMES_SID.match(session):
+                raise BridgeError("bad_request", "bad session")
+            return bot["name"], bot["path"], session
+        raise BridgeError("bad_request", "missing target")
+
+    async def op_panel_session_terminal(self, p) -> dict:
+        resolved = await asyncio.to_thread(self._resolve_session_target, p)
+        if resolved is None:
+            return {"runs": []}
+        _, profile_dir, sid = resolved
+        return {"runs": await asyncio.to_thread(read_terminal_runs, profile_dir, PANEL_RUNS, sid)}
+
+    async def op_panel_session_worktrees(self, p) -> dict:
+        cwd = _term_folder(p.get("cwd"))
+        return {"worktrees": await asyncio.to_thread(read_folder_worktrees, cwd)}
+
+    async def op_panel_session_diff(self, p) -> dict:
+        cwd = _term_folder(p.get("cwd"))
+        path = p.get("path")
+        if not isinstance(path, str) or not path:
+            raise BridgeError("bad_request", "missing path")
+        return await asyncio.to_thread(read_folder_diff, cwd, path)
+
+    def _resolve_pr_cwd(self, p: dict) -> Path:
+        """Resolve an authorized git working directory for PR panel ops (BOUNDARY rule 95)."""
+        bot_name = p.get("bot")
+        cwd = p.get("cwd")
+        path = p.get("path")
+        if (("bot" in p) == ("cwd" in p)
+                or ("path" in p and (not isinstance(path, str) or not path))):
+            raise BridgeError("bad_request", "provide one workspace and an optional worktree path")
+        if isinstance(bot_name, str) and bot_name:
+            bot = self._bot(bot_name)
+            w = _resolve_git_worktree_for_bot(self.omher_home, self.home, bot, path if isinstance(path, str) and path else None)
+            return Path(w["path"])
+        if isinstance(cwd, str) and cwd:
+            w = _resolve_git_worktree_for_session(self.omher_home, self.home, cwd, path if isinstance(path, str) and path else None)
+            return Path(w["path"])
+        raise BridgeError("bad_request", "bot or cwd is required")
+
+    async def op_panel_diff_ext(self, p) -> dict:
+        bot = self._bot(p.get("bot"))
+        path = p.get("path")
+        if path is not None and not isinstance(path, str):
+            raise BridgeError("bad_request", "invalid path")
+        mode = p.get("mode") if p.get("mode") is not None else "working"
+        if not isinstance(mode, str):
+            raise BridgeError("bad_request", "invalid mode")
+        sha = p.get("sha")
+        base = p.get("base")
+        context = p.get("context", 3)
+
+        def _run() -> dict:
+            w = _resolve_git_worktree_for_bot(self.omher_home, self.home, bot, path or None)
+            return read_diff_ext(
+                w, mode=mode, sha=sha, base=base, context=context, omher_home=self.omher_home, hermes_home=self.home
+            )
+
+        return await asyncio.to_thread(_run)
+
+    async def op_panel_session_diff_ext(self, p) -> dict:
+        cwd = _term_folder(p.get("cwd"))
+        path = p.get("path")
+        if path is not None and not isinstance(path, str):
+            raise BridgeError("bad_request", "invalid path")
+        mode = p.get("mode") if p.get("mode") is not None else "working"
+        if not isinstance(mode, str):
+            raise BridgeError("bad_request", "invalid mode")
+        sha = p.get("sha")
+        base = p.get("base")
+        context = p.get("context", 3)
+
+        def _run() -> dict:
+            w = _resolve_git_worktree_for_session(self.omher_home, self.home, cwd, path or None)
+            return read_diff_ext(
+                w, mode=mode, sha=sha, base=base, context=context, omher_home=self.omher_home, hermes_home=self.home
+            )
+
+        return await asyncio.to_thread(_run)
+
+    async def op_panel_git_log(self, p) -> dict:
+        bot = self._bot(p.get("bot"))
+        path = p.get("path")
+        if path is not None and not isinstance(path, str):
+            raise BridgeError("bad_request", "invalid path")
+        limit = p.get("limit", 30)
+
+        def _run() -> dict:
+            w = _resolve_git_worktree_for_bot(self.omher_home, self.home, bot, path or None)
+            return read_git_log(w, limit=limit)
+
+        return await asyncio.to_thread(_run)
+
+    async def op_panel_session_git_log(self, p) -> dict:
+        cwd = _term_folder(p.get("cwd"))
+        path = p.get("path")
+        if path is not None and not isinstance(path, str):
+            raise BridgeError("bad_request", "invalid path")
+        limit = p.get("limit", 30)
+
+        def _run() -> dict:
+            w = _resolve_git_worktree_for_session(self.omher_home, self.home, cwd, path or None)
+            return read_git_log(w, limit=limit)
+
+        return await asyncio.to_thread(_run)
+
+    async def op_panel_pr_view(self, p) -> dict:
+        wt_cwd = await asyncio.to_thread(self._resolve_pr_cwd, p)
+        return await asyncio.to_thread(read_pr_view, wt_cwd)
+
+    async def op_panel_pr_check_log(self, p) -> dict:
+        wt_cwd = await asyncio.to_thread(self._resolve_pr_cwd, p)
+        return await asyncio.to_thread(read_pr_check_log, wt_cwd, p.get("run_id"), repo=p.get("repo"))
+
+    async def op_panel_pr_threads(self, p) -> dict:
+        wt_cwd = await asyncio.to_thread(self._resolve_pr_cwd, p)
+        return await asyncio.to_thread(read_pr_threads, wt_cwd)
+
+
+    def _files_resolve_root(self, p: dict) -> Path:
+        """Resolve and authorize a workspace root for `files.*` ops (BOUNDARY rule 94)."""
+        bot_name = p.get("bot")
+        cwd = p.get("cwd")
+        if (("bot" in p and (not isinstance(bot_name, str) or not bot_name))
+                or ("cwd" in p and (not isinstance(cwd, str) or not cwd))):
+            raise BridgeError("bad_request", "invalid workspace target")
+        bot = self._bot(bot_name) if isinstance(bot_name, str) and bot_name else None
+        if bot is None and not (isinstance(cwd, str) and cwd):
+            raise BridgeError("bad_request", "bot or cwd is required")
+        return resolve_workspace_root(
+            omher_home=self.omher_home,
+            hermes_home=self.home,
+            bot=bot,
+            cwd=cwd if isinstance(cwd, str) and cwd else None,
+        )
+
+    async def op_files_tree(self, p) -> dict:
+        root = await asyncio.to_thread(self._files_resolve_root, p)
+        rel = p.get("path")
+        if rel is not None and not isinstance(rel, str):
+            raise BridgeError("bad_request", "path must be a string")
+        include_hidden = p.get("include_hidden") is True
+        return await asyncio.to_thread(
+            files_list_tree, root, rel or "", include_hidden, self.omher_home, self.home
+        )
+
+    async def op_files_search(self, p) -> dict:
+        root = await asyncio.to_thread(self._files_resolve_root, p)
+        query = p.get("query")
+        if not isinstance(query, str):
+            raise BridgeError("bad_request", "query is required")
+        limit = p.get("limit", 40)
+        if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1 or limit > FILES_SEARCH_MAX_LIMIT:
+            raise BridgeError("bad_request", "invalid limit")
+        return await asyncio.to_thread(files_fuzzy_search, root, query, limit, self.omher_home, self.home)
+
+    async def op_files_read(self, p) -> dict:
+        root = await asyncio.to_thread(self._files_resolve_root, p)
+        rel = p.get("path")
+        if not isinstance(rel, str) or not rel:
+            raise BridgeError("bad_request", "missing path")
+        offset = p.get("offset")
+        length = p.get("length")
+        if offset is not None and (not isinstance(offset, int) or isinstance(offset, bool) or offset < 0):
+            raise BridgeError("bad_request", "invalid offset")
+        if length is not None and (not isinstance(length, int) or isinstance(length, bool) or length < 1):
+            raise BridgeError("bad_request", "invalid length")
+        return await asyncio.to_thread(
+            files_read_entry, root, rel, offset, length, self.omher_home, self.home
+        )
+
+
+    async def op_runs_session_list(self, p) -> dict:
+        resolved = await asyncio.to_thread(self._resolve_session_target, p)
+        if resolved is None:
+            return {"runs": []}
+        label, profile_dir, sid = resolved
+        return {"runs": await asyncio.to_thread(self.runs.list_for_session, label, profile_dir, sid)}
+
+    async def op_runs_session_get(self, p) -> dict:
+        run = p.get("run")
+        if not isinstance(run, str) or not run:
+            raise BridgeError("bad_request", "missing run")
+        resolved = await asyncio.to_thread(self._resolve_session_target, p)
+        if resolved is None:
+            raise BridgeError("not_found", f"no run {run} for terminal")
+        label, profile_dir, sid = resolved
+        return await asyncio.to_thread(self.runs.get_for_session, label, profile_dir, sid, run)
+
+
+    def _cancel_node_sub(self, key: tuple[object, str]) -> None:
+        entry = self._node_subs.pop(key, None)
+        if entry and "task" in entry:
+            entry["task"].cancel()
+
+    async def _run_node_session_sub(self, key, entry, read, interval, bot, ref, previous) -> None:
+        ws, sub_id = key
+        seq = 0
+        try:
+            while self._node_subs.get(key) is entry and ws in self.clients:
+                await asyncio.sleep(interval)
+                try:
+                    snap = await asyncio.to_thread(read)
+                except BridgeError:
+                    continue
+                session = snap.get("session") or {}
+                ops = compute_session_delta(previous.get("items") or [], session.get("items") or [])
+                if ops or any(previous.get(k) != session.get(k) for k in ("ref", "state", "model")):
+                    seq += 1
+                    await self._send(ws, {
+                        "event": "runs.conversation_delta",
+                        "bot": bot,
+                        "sub_id": sub_id,
+                        "ref": session.get("ref") or ref,
+                        "seq": seq,
+                        "ops": ops,
+                        "state": session.get("state"),
+                        "model": session.get("model"),
+                    })
+                previous = session
+        finally:
+            if self._node_subs.get(key) is entry:
+                self._node_subs.pop(key)
+
+    async def op_runs_node_session_sub(self, p, ws) -> dict:
+        """Subscribe/unsubscribe to live `runs.conversation_delta` streaming for a NodeSession (BOUNDARY rule 98)."""
+        sub_id = p.get("sub_id")
+        if not isinstance(sub_id, str) or not re.match(r"^[A-Za-z0-9_.:-]{1,120}$", sub_id):
+            raise BridgeError("bad_request", "sub_id must be a safe identifier")
+        action = str(p.get("action") or "subscribe")
+        sub_key = (ws, sub_id)
+        if action == "unsubscribe":
+            self._cancel_node_sub(sub_key)
+            return {"subscribed": False, "sub_id": sub_id}
+        if action != "subscribe":
+            raise BridgeError("bad_request", "action must be subscribe or unsubscribe")
+        run, node, ref, goal, since = p.get("run"), p.get("node"), p.get("ref"), p.get("goal"), p.get("since")
+        include_thinking = bool(p.get("include_thinking"))
+        own = p.get("bot") is None and isinstance(ref, str) and ref.partition(":")[0] in NS_ALL_CLI_KINDS
+        bot = None if own else self._bot(p.get("bot"))
+        for k, v in (("run", run), ("node", node), ("ref", ref), ("goal", goal)):
+            if v is not None and (not isinstance(v, str) or not v or len(v) > 2000):
+                raise BridgeError("bad_request", f"{k} must be text")
+        if since is not None and (isinstance(since, bool) or not isinstance(since, (int, float))):
+            raise BridgeError("bad_request", "since must be epoch seconds")
+        interval = p.get("poll_s", 0.25)
+        if type(interval) not in (int, float) or (isinstance(interval, float) and not math.isfinite(interval)):
+            raise BridgeError("bad_request", "poll_s must be a number")
+        interval = max(0.15, min(2.0, interval))
+        if ws not in self.clients:
+            return {"subscribed": False, "sub_id": sub_id}
+        if sub_key not in self._node_subs and sum(k[0] is ws for k in self._node_subs) >= UI_INFLIGHT_MAX:
+            raise BridgeError("busy", "too many live subscriptions")
+
+        def read():
+            return self.node_sessions.read(
+                bot, self.runs, run, node, ref, goal, since, include_thinking=include_thinking
+            )
+
+        self._cancel_node_sub(sub_key)
+        # Reserve before reading. Unsubscribe or replacement can revoke this request during disk I/O.
+        entry = self._node_subs[sub_key] = {}
+        try:
+            try:
+                initial = await asyncio.to_thread(read)
+            except BridgeError as exc:
+                if not own or exc.code != "not_found":
+                    raise
+                initial = {"session": None}
+            if self._node_subs.get(sub_key) is not entry or ws not in self.clients:
+                return {"subscribed": False, "sub_id": sub_id}
+            entry["task"] = self._spawn(self._run_node_session_sub(
+                sub_key, entry, read, interval, bot["name"] if bot else "", ref or "", initial.get("session") or {}
+            ))
+            return {"subscribed": True, "sub_id": sub_id, **initial}
+        finally:
+            if "task" not in entry and self._node_subs.get(sub_key) is entry:
+                self._node_subs.pop(sub_key)
+
+    async def op_agents_catalog(self, p) -> dict:
+        """Read-only vendor-verified agent catalog & PATH/version health check (BOUNDARY rule 98)."""
+        refresh = bool(p.get("refresh"))
+        now_s = time.time()
+        if not refresh and self._agents_catalog_cache is not None:
+            ts, cached = self._agents_catalog_cache
+            if now_s - ts <= AGENT_CATALOG_TTL_S:
+                return {**cached, "cached": True}
+        fresh = await asyncio.to_thread(probe_agents_catalog)
+        self._agents_catalog_cache = (now_s, fresh)
+        return fresh
+
+
 
     async def op_cli_title(self, p) -> dict:
         """The title of one Claude Code session or Codex thread a SESSIONS row runs (`agent`, `session`: the id the
@@ -22785,17 +26862,37 @@ class Bridge:
         except VoiceError as e:
             raise BridgeError(e.code, e.message)
 
+    def _default_local_voice_bot(self) -> dict:
+        """Default online local Hermes profile for voice ops when `bot` is omitted or empty (TermChat/TermKeys)."""
+        local_bots = [b for b in discover_bots(self.home) if not b.get("host") and PROFILE_ID.fullmatch(b.get("name") or "")]
+        local_bots.sort(key=lambda b: (not bool(b.get("is_default")), b["name"]))
+        for b in local_bots:
+            conn = self.conns.get(b["name"])
+            if conn is not None and conn.connected:
+                return b
+        raise BridgeError("no_voice_bot", "No local Hermes bot is online for server voice.")
+
     async def op_voice_info(self, p) -> dict:
         """What the page says before a first use: whether this Hermes takes voice, and what the bot's config names."""
-        bot = self._profile_bot(p)
+        if p.get("bot"):
+            bot = self._profile_bot(p)
+        else:
+            bot = self._default_local_voice_bot()
         why = await asyncio.to_thread(voice_supported)
         return {"supported": not why, "line": why, **await asyncio.to_thread(voice_config, bot["path"]),
                 "text_max": SPEAK_TEXT_MAX}
 
     async def op_voice_transcribe(self, p) -> dict:
         """A recording to the bot's Hermes for its transcript: the bytes and the type go out as Hermes' data URL."""
-        bot = self._profile_bot(p)
+        if p.get("bot"):
+            bot = self._profile_bot(p)
+        else:
+            bot = self._default_local_voice_bot()
         data, mime = p.get("data_base64"), p.get("mime")
+        prompt_hint = _voice_prompt_hint(p.get("prompt_hint"))
+        tidy = p.get("tidy")
+        if tidy is not None and not isinstance(tidy, bool):
+            raise BridgeError("bad_request", "tidy is true or false")
         base = mime.split(";", 1)[0].strip().lower() if isinstance(mime, str) else ""
         if not VOICE_MIME.fullmatch(base):
             raise BridgeError("bad_request", "the recording's type is not one Hermes takes")
@@ -22809,14 +26906,25 @@ class Bridge:
         def build() -> dict:  # in the worker thread: a scan of tens of MB would stall every other chat on the loop
             if not VOICE_B64.fullmatch(data):
                 raise VoiceError("bad_request", "the recording is not base64")
-            return {"data_url": f"data:{base};base64,{data}", "mime_type": base}
+            payload = {"data_url": f"data:{base};base64,{data}", "mime_type": base}
+            if prompt_hint:
+                payload["prompt"] = prompt_hint
+            return payload
         out = await self._voice_send(bot, "transcribe", build)
-        return {"transcript": _voice_text(out.get("transcript")), "provider": _voice_provider(out.get("provider"))}
+        transcript = _voice_text(out.get("transcript"))
+        provider = _voice_provider(out.get("provider"))
+        if tidy:
+            cleaned = tidy_voice_transcript(transcript)
+            return {"transcript": cleaned, "provider": provider, "tidied": cleaned != transcript}
+        return {"transcript": transcript, "provider": provider}
 
     async def op_voice_speak(self, p) -> dict:
         """Part `part` of an answer's text (speak_parts) to the bot's Hermes for its audio. An empty part (all of it
         was something Hermes does not read, such as a link) answers `empty` so the page goes on to the next."""
-        bot = self._profile_bot(p)
+        if p.get("bot"):
+            bot = self._profile_bot(p)
+        else:
+            bot = self._default_local_voice_bot()
         text, part = p.get("text"), p.get("part", 0)
         if not isinstance(text, str):
             raise BridgeError("bad_request", "no text")
@@ -22840,7 +26948,6 @@ class Bridge:
             raise
         return {**head, "empty": False, "mime": mime, "data_base64": audio, "provider": provider}
 
-    # ------------------------------------------------------------ realtime voice (BOUNDARY rule 99)
 
     async def op_voice_live_status(self, p) -> dict:
         """Non-secret realtime voice readiness for one bot: voice_chat_mode, whether GPT-Live can start on Hermes,

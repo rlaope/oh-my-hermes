@@ -53,6 +53,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from typing import Any
 
 from .aura import AURA_RULE, PLAIN, DraftAura, aura_rule, aura_style
 from .composer import PROMPT, Composer
@@ -153,7 +154,7 @@ def build_frame(
     """
     cap = composer_cap(rows)
     composer_lines: list[Line] = []
-    glow: tuple[tuple[int, int], ...] = ()
+    glow: tuple[tuple[Any, ...], ...] = ()
     kind = ""
     base: tuple[Style, ...] = ()
     glint: tuple[Style, ...] = ()
@@ -171,6 +172,11 @@ def build_frame(
             if aura_depth != TRUECOLOR:
                 base = tuple(replace(style, depth=aura_depth) for style in base)
                 glint = tuple(replace(style, depth=aura_depth) for style in glint)
+            if cue.also is not None:  # a second mode in the same message keeps its own colour
+                other, spark = (tuple(replace(style, depth=aura_depth) for style in styles)
+                                for styles in workflow_aura(theme, cue.also.kind))
+                glow += tuple((*span, lambda offset, length: aura_style(other, spark, offset, length, aura))
+                              for span in cue.also.ranges)
         input_lines, (caret_line, caret_col) = composer.render(
             cols, cap, prompt, mark, theme.muted, marks, theme.slash,
             glow, lambda offset, length: aura_style(base, glint, offset, length, aura),

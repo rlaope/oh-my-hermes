@@ -3,12 +3,20 @@
 // clicked a local dev-server port chip.
 import { useCallback, useEffect, useRef, useState, type FormEvent, type PointerEvent } from "react";
 import "./preview.css";
+import { useNarrow } from "../app/narrow";
 import { t } from "../i18n";
 import { openExternal } from "../lib/openExternal";
 import { CloseIcon } from "../ui";
 import { attachDesignElement } from "./attachedElements";
-import { formatDesignPickContext, parseDesignPick, summarizeElement, validatePreviewUrl, type DesignPickPayload } from "./designPick";
-import { buildPreviewFrameUrl, startPreviewProxy, stopPreviewProxy } from "./proxy";
+import {
+  formatDesignPickContext,
+  previewFrameOrigin,
+  readDesignFrameMessage,
+  summarizeElement,
+  validatePreviewUrl,
+  type DesignPickPayload,
+} from "./designPick";
+import { buildPreviewFrameUrl, isPhoneWeb, isSameOriginPreviewUrl, startPreviewProxySession, stopPreviewProxy } from "./proxy";
 import { closePreview, navigatePreview, type PreviewTarget } from "./state";
 
 const MIN_WIDTH = 320;
@@ -37,14 +45,17 @@ const ExternalIcon = () => (
 );
 
 export function PreviewPane({ target }: { target: PreviewTarget }) {
+  const narrow = useNarrow();
   const paneRef = useRef<HTMLElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
 
   const [proxyUrl, setProxyUrl] = useState<string | null>(null);
+  const [proxySandbox, setProxySandbox] = useState(false);
   const [proxyErr, setProxyErr] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [urlInput, setUrlInput] = useState(`http://localhost:${target.port}${target.path}`);
   const [urlErr, setUrlErr] = useState(false);
+  const [viewportMode, setViewportMode] = useState<"full" | "phone">("full");
 
   const [designMode, setDesignMode] = useState(false);
   const designRef = useRef(designMode);
@@ -60,6 +71,15 @@ export function PreviewPane({ target }: { target: PreviewTarget }) {
   const frame = proxyUrl ? buildPreviewFrameUrl(proxyUrl, target.path) : null;
   const frameSrc = frame?.src ?? null;
   const proxyOrigin = frame?.origin ?? null;
+  // Single-origin /preview/ iframes (and mobile sheets) MUST stay sandboxed without parent-origin access
+  // so previewed app scripts can never read window.parent.__OMHER_RELAY__, __TAURI_INTERNALS__, storage, or cookies.
+  const isSandboxed = proxySandbox || Boolean(proxyUrl && isSameOriginPreviewUrl(proxyUrl)) || narrow;
+  const frameOrigin = previewFrameOrigin(proxyOrigin, isSandboxed);
+  // The port a sandboxed frame's Design Mode bridge handed over with `omher-design-ready`: the only way to reach an
+  // opaque-origin frame without posting to "*". A sandboxed frame without one (no bridge) offers no Design Mode.
+  const [bridgePort, setBridgePort] = useState<MessagePort | null>(null);
+  const designAvailable = !isSandboxed || bridgePort !== null;
+  const phoneWeb = isPhoneWeb();
 
   useEffect(() => {
     setUrlInput(`http://localhost:${target.port}${target.path}`);
@@ -77,14 +97,14 @@ export function PreviewPane({ target }: { target: PreviewTarget }) {
   useEffect(() => {
     let alive = true;
     setProxyUrl(null);
+    setProxySandbox(false);
     setProxyErr(null);
     setPicked(null);
-    void startPreviewProxy(target.port).then(
-      (url) => {
+    void startPreviewProxySession(target.port).then(
+      (session) => {
         if (alive) {
-          setProxyUrl(url);
-        } else {
-          void stopPreviewProxy(target.port).catch(() => {});
+          setProxyUrl(session.url);
+          setProxySandbox(session.sandbox);
         }
       },
       (err) => {
@@ -93,49 +113,58 @@ export function PreviewPane({ target }: { target: PreviewTarget }) {
     );
     return () => {
       alive = false;
+      void stopPreviewProxy(target.port).catch(() => {});
     };
-  }, [target.port]);
+  }, [target.port, reloadNonce]);
+
+  // A new frame document brings its own bridge; the old port is closed when replaced or on unmount.
+  useEffect(() => {
+    setBridgePort(null);
+  }, [target.port, reloadNonce, frameSrc]);
+  useEffect(() => () => bridgePort?.close(), [bridgePort]);
+
+  useEffect(() => {
+    if (!designAvailable && designMode) setDesignMode(false);
+  }, [designAvailable, designMode]);
 
   const postDesignMode = useCallback(
     (enabled: boolean) => {
-      if (!proxyOrigin) return;
+      if (bridgePort) {
+        bridgePort.postMessage({ type: "omher-design-mode", enabled });
+        return;
+      }
+      if (isSandboxed || !proxyOrigin) return;
       try {
         frameRef.current?.contentWindow?.postMessage({ type: "omher-design-mode", enabled }, proxyOrigin);
       } catch {
         /* cross-origin fallback ignored */
       }
     },
-    [proxyOrigin],
+    [bridgePort, isSandboxed, proxyOrigin],
   );
 
   useEffect(() => {
     postDesignMode(designMode);
   }, [designMode, postDesignMode]);
 
-  // Listen for Design Mode bridge messages originating strictly from our preview iframe and its exact proxy origin.
+  // Listen for Design Mode bridge messages originating strictly from our preview iframe and its exact origin
+  // (the proxy origin, or "null" for a sandboxed frame).
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
-      const win = frameRef.current?.contentWindow;
-      if (!win || e.source !== win) return;
-      if (!proxyOrigin || e.origin !== proxyOrigin) return;
-      const data = e.data as { type?: unknown; payload?: unknown } | null;
-      if (!data || typeof data !== "object") return;
-      if (data.type === "omher-design-ready") {
-        postDesignMode(designRef.current);
+      const msg = readDesignFrameMessage(e, frameRef.current?.contentWindow, frameOrigin);
+      if (!msg) return;
+      if (msg.kind === "ready") {
+        if (msg.port && isSandboxed) setBridgePort(msg.port);
+        else postDesignMode(designRef.current);
         return;
       }
-      if (data.type === "omher-design-pick") {
-        const parsed = parseDesignPick(data.payload);
-        if (parsed) {
-          setPicked(parsed);
-          const ok = attachDesignElement(parsed);
-          setFeedback(ok ? "sent" : "noChat");
-        }
-      }
+      setPicked(msg.pick);
+      const ok = attachDesignElement(msg.pick);
+      setFeedback(ok ? "sent" : "noChat");
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [postDesignMode, proxyOrigin]);
+  }, [postDesignMode, frameOrigin, isSandboxed]);
 
   // Clear temporary feedback label.
   useEffect(() => {
@@ -144,17 +173,22 @@ export function PreviewPane({ target }: { target: PreviewTarget }) {
     return () => clearTimeout(timer);
   }, [feedback]);
 
+  const reload = () => {
+    setProxyUrl(null);
+    setReloadNonce((n) => n + 1);
+  };
+
   const onSubmitUrl = (e: FormEvent) => {
     e.preventDefault();
     const parsed = validatePreviewUrl(urlInput, target.port);
-    if (!parsed) {
+    if (!parsed || (proxyUrl && !buildPreviewFrameUrl(proxyUrl, parsed.path))) {
       setUrlErr(true);
       return;
     }
     setUrlErr(false);
     setUrlInput(parsed.displayUrl);
     if (parsed.port === target.port && parsed.path === target.path) {
-      setReloadNonce((n) => n + 1);
+      reload();
     } else {
       navigatePreview(parsed.port, parsed.path);
     }
@@ -206,20 +240,21 @@ export function PreviewPane({ target }: { target: PreviewTarget }) {
   return (
     <section
       ref={paneRef}
-      className={`pv-pane${dragging ? " dragging" : ""}`}
-      style={{ width }}
+      className={`pv-pane${narrow ? " pv-mobile" : ""}${dragging ? " dragging" : ""}`}
+      style={narrow ? undefined : { width }}
       aria-label={t("preview.title")}
       data-testid="preview-pane"
       data-port={target.port}
+      data-sandboxed={isSandboxed ? "true" : undefined}
     >
-      <div className={`pv-resizer${dragging ? " on" : ""}`} onPointerDown={onResizeDown} aria-hidden="true" />
+      {!narrow && <div className={`pv-resizer${dragging ? " on" : ""}`} onPointerDown={onResizeDown} aria-hidden="true" />}
       <header className="pv-head">
         <button
           type="button"
           className="pv-btn"
           title={t("preview.reload")}
           aria-label={t("preview.reload")}
-          onClick={() => setReloadNonce((n) => n + 1)}
+          onClick={reload}
           data-testid="preview-reload"
         >
           <ReloadIcon />
@@ -244,23 +279,38 @@ export function PreviewPane({ target }: { target: PreviewTarget }) {
           type="button"
           className={`pv-btn design${designMode ? " on" : ""}`}
           aria-pressed={designMode}
-          title={t("preview.designModeTip")}
-          onClick={() => setDesignMode((v) => !v)}
+          disabled={!designAvailable}
+          title={designAvailable ? t("preview.designModeTip") : t("preview.mobileDesignUnavailable")}
+          onClick={() => { if (designAvailable) setDesignMode((v) => !v); }}
           data-testid="preview-design-toggle"
         >
           <DesignIcon />
           <span>{t("preview.designMode")}</span>
         </button>
-        <button
-          type="button"
-          className="pv-btn"
-          title={t("preview.openExternal")}
-          aria-label={t("preview.openExternal")}
-          onClick={() => void openExternal(displayUrl)}
-          data-testid="preview-open-external"
-        >
-          <ExternalIcon />
-        </button>
+        {narrow && (
+          <button
+            type="button"
+            className={`pv-btn${viewportMode === "phone" ? " on" : ""}`}
+            aria-pressed={viewportMode === "phone"}
+            title={t("preview.viewportToggle")}
+            onClick={() => setViewportMode((v) => (v === "full" ? "phone" : "full"))}
+            data-testid="preview-viewport-toggle"
+          >
+            {viewportMode === "phone" ? "375" : "100%"}
+          </button>
+        )}
+        {!(isSandboxed && phoneWeb) && (
+          <button
+            type="button"
+            className="pv-btn"
+            title={t("preview.openExternal")}
+            aria-label={t("preview.openExternal")}
+            onClick={() => void openExternal(displayUrl)}
+            data-testid="preview-open-external"
+          >
+            <ExternalIcon />
+          </button>
+        )}
         <button
           type="button"
           className="pv-btn"
@@ -272,6 +322,12 @@ export function PreviewPane({ target }: { target: PreviewTarget }) {
           <CloseIcon />
         </button>
       </header>
+
+      {!designAvailable && (
+        <div className="pv-sandbox-note" role="status" data-testid="preview-sandbox-note">
+          {t("preview.mobileDesignUnavailable")}
+        </div>
+      )}
 
       {urlErr && (
         <div className="pv-warn" role="alert" data-testid="preview-url-error">
@@ -327,10 +383,10 @@ export function PreviewPane({ target }: { target: PreviewTarget }) {
         </div>
       )}
 
-      <div className={`pv-frame-wrap${!frameSrc || proxyErr ? " empty" : ""}`}>
-        {proxyErr ? (
+      <div className={`pv-frame-wrap${!frameSrc || proxyErr ? " empty" : ""}${narrow && viewportMode === "phone" ? " pv-phone-width" : ""}`}>
+        {proxyErr || (proxyUrl && !frameSrc) ? (
           <div className="pv-status err" role="alert" data-testid="preview-error">
-            {t("preview.error", { error: proxyErr })}
+            {proxyErr ? t("preview.error", { error: proxyErr }) : t("preview.invalidUrl")}
           </div>
         ) : !frameSrc ? (
           <div className="pv-status" role="status" data-testid="preview-loading">
@@ -342,6 +398,7 @@ export function PreviewPane({ target }: { target: PreviewTarget }) {
             ref={frameRef}
             className="pv-frame"
             src={frameSrc}
+            sandbox={isSandboxed ? "allow-scripts allow-forms allow-popups" : undefined}
             title={t("preview.frameTitle", { port: target.port })}
             onLoad={() => postDesignMode(designRef.current)}
             data-testid="preview-iframe"

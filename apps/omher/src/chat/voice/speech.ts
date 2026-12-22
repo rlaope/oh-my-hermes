@@ -18,6 +18,41 @@ export function stopSpeech(): void {
   p?.stop();
 }
 
+/** Register an external playback session (such as browser speechSynthesis) into the single active slot so starting
+ *  another answer or opening the microphone stops it cleanly. Returns an unregister callback. */
+export function registerSpeechStopper(stop: () => void, owner?: AbortSignal): () => void {
+  if (owner) {
+    if (owner.aborted) stop();
+    else owner.addEventListener("abort", stop, { once: true });
+    return () => owner.removeEventListener("abort", stop);
+  }
+  stopSpeech();
+  const me: Playing = {
+    stop() {
+      release();
+      stop();
+    },
+  };
+  const hidden = () => {
+    if (document.visibilityState === "hidden") me.stop();
+  };
+  const release = () => {
+    if (current === me) current = null;
+    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", hidden);
+    if (typeof window !== "undefined") {
+      window.removeEventListener("pagehide", me.stop);
+      window.removeEventListener("omher-relay-down", me.stop);
+    }
+  };
+  current = me;
+  if (typeof document !== "undefined") document.addEventListener("visibilitychange", hidden);
+  if (typeof window !== "undefined") {
+    window.addEventListener("pagehide", me.stop);
+    window.addEventListener("omher-relay-down", me.stop);
+  }
+  return release;
+}
+
 /** The audio that plays now, for anything in the page that moves with the voice (oh-my-her's mouth): either a decoded
  *  part (`audio` + `bytes`, rule 54 read-aloud) or a live Web Audio `analyser` (rule 99 speak-stream PCM / GPT-Live
  *  WebRTC); null when playback ends. One listener, in this page only: nothing is sent. */
@@ -147,11 +182,25 @@ export function readAloud(
 // time (the main column shows one chat), so this is that chat's: while it holds, read aloud is off, since what
 // plays would be recorded with the voice; starting a recording stops what plays (stopSpeech).
 let micBusy = false;
+let micOwner: (() => void) | null = null;
 const micSubs = new Set<() => void>();
 export function setMicBusy(on: boolean): void {
   if (micBusy === on) return;
   micBusy = on;
   for (const f of [...micSubs]) f();
+}
+export function claimMic(cancel: () => void): () => void {
+  micOwner?.();
+  stopSpeech();
+  micOwner = cancel;
+  micBusy = true;
+  for (const f of [...micSubs]) f();
+  return () => {
+    if (micOwner !== cancel) return;
+    micOwner = null;
+    micBusy = false;
+    for (const f of [...micSubs]) f();
+  };
 }
 export function useMicBusy(): boolean {
   return useSyncExternalStore(
@@ -159,8 +208,8 @@ export function useMicBusy(): boolean {
       micSubs.add(f);
       return () => micSubs.delete(f);
     },
-    () => micBusy,
-    () => micBusy,
+    () => micBusy || micOwner !== null,
+    () => micBusy || micOwner !== null,
   );
 }
 

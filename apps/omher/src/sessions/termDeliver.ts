@@ -75,6 +75,8 @@ export interface Front {
   conv?: string;
   /** which program run in that terminal (a new start is a new run); -1: none runs */
   run: number;
+  /** A recreated terminal can start again at run 1. Its in-memory target never repeats. */
+  target?: object;
   /** a Shell row: a program other than the shell itself was in front, as the foreground watcher last reported it
    *  (`session-fg`'s `other`; absent: not reported, which never reads as "the shell is alone") */
   other?: boolean;
@@ -85,8 +87,8 @@ export interface Front {
 }
 
 /** A fresh look at the front right before typing (sessions.ts `deliverFront`): for a Shell row whether a program
- *  other than the shell is in front (absent: it could not be told), for Claude Code and Codex the conversation it
- *  holds now (absent: not asked here; null: asked, and no id came back). */
+ *  other than the shell is in front. For a tracked CLI, its current conversation. A dedicated CLI without a
+ *  probe may use its launch id for the person's input (absent: no check, null: cannot confirm a known id). */
 export interface FreshFront {
   other?: boolean;
   conv?: string | null;
@@ -94,6 +96,8 @@ export interface FreshFront {
 
 /** What the screen shows, read only when the cheap checks pass. */
 export interface ScreenLook {
+  /** xterm is still parsing host output. */
+  pending?: boolean;
   /** a dialog, menu or trust dialog waits for an answer */
   dialog: boolean;
   /** the input box: null for a program whose box is not read */
@@ -136,6 +140,7 @@ export function lookWhileEnding(look: Look | null, ending: boolean): Look | null
 export function changed(a: Front, b: Front): boolean {
   if (a.agent !== b.agent) return true;
   if (a.run >= 0 && a.run !== b.run) return true;
+  if (a.target && a.target !== b.target) return true;
   return !!a.conv && a.conv !== b.conv;
 }
 
@@ -152,7 +157,7 @@ export function freshCheck(bound: Front, f: FreshFront | null): { hold?: Hold; r
     if (f?.other === true) return { refuse: "other" };
     if (f?.other !== false) return { hold: "front" };
   }
-  if (bound.conv && f && f.conv !== undefined && f.conv !== bound.conv) return { refuse: "changed" };
+  if (bound.conv && (!f || (f.conv !== undefined && f.conv !== bound.conv))) return { refuse: "changed" };
   return null;
 }
 
@@ -160,7 +165,7 @@ export const multiLine = (prompt: string) => prompt.includes("\n");
 
 /** The ready check: why the prompt cannot be typed now, or null. `taking`: the previous delivery is still being taken;
  *  `force`: Send now. */
-export function check(look: Look, bound: Front, prompt: string, o: { now: number; taking: boolean; force: boolean }): { hold?: Hold; refuse?: Refusal } | null {
+export function check(look: Look, bound: Front, prompt: string, o: { now: number; taking: boolean; force: boolean; steer?: boolean }): { hold?: Hold; refuse?: Refusal } | null {
   // a row on another computer: `ssh` is in front, and what runs behind it cannot be seen (rule 68)
   if (bound.agent === RTERM || look.front.agent === RTERM) return { refuse: "other" };
   if (!look.running) return { hold: "closed" };
@@ -174,11 +179,13 @@ export function check(look: Look, bound: Front, prompt: string, o: { now: number
   if (st === "waiting" && look.agent?.wait) return { hold: "dialog" };
   if (st === "limited") return { hold: "limited" };
   if (st === "signedOut") return { hold: "signedout" };
-  if (!o.force && (look.working || st === "working")) return { hold: "working" };
-  if (!o.force && o.taking) return { hold: "taking" };
+  const working = look.working || st === "working";
+  if (!o.force && working && !(o.steer && bound.agent !== SHELL)) return { hold: "working" };
+  if (!o.force && o.taking && !working) return { hold: "taking" };
   const recent = look.keyAt > 0 && o.now - look.keyAt < TYPING_QUIET_MS;
   if (!o.force && recent) return { hold: "typing" };
   const s = look.screen();
+  if (s.pending) return { hold: "nobox" };
   if (s.dialog) return { hold: "dialog" };
   if (look.draftKey && (s.box === null || o.now - look.keyAt < DRAFT_TRUST_MS)) return { hold: "draft" };
   if (s.box && !s.box.found) return { hold: "nobox" };
@@ -217,7 +224,10 @@ export function commitStep(look: Look | null, bound: Front, prompt: string, rev:
   if (otherInFront(bound, look.front)) return "other";
   if (look.rev !== rev) return "input";
   if (!look.holding) return "hold_cap";
+  if (look.composing) return "input";
+  if (look.agent?.state === "waiting" || look.agent?.state === "limited" || look.agent?.state === "signedOut") return "dialog";
   const s = look.screen();
+  if (s.pending) return waited >= ECHO_WAIT_MS ? "no_echo" : "wait";
   if (s.dialog) return "dialog";
   if (waited >= ECHO_WAIT_MS) return "no_echo";
   // no Enter while the watcher cannot tell the shell is alone (the fresh look before Enter decides once it can)
@@ -239,7 +249,7 @@ export interface DeliverIo {
   /** a look at session `id`'s terminal; null: the session is gone */
   look(id: string): Look | null;
   /** a fresh look at the program in front of session `id`'s terminal (FreshFront); null: it could not be told */
-  front(id: string): Promise<FreshFront | null>;
+  front(id: string, allowLaunchId: boolean): Promise<FreshFront | null>;
   /** write the paste and start holding the person's keys; the input count from before it, or null when nothing was
    *  written */
   paste(id: string, prompt: string): Promise<number | null>;
@@ -257,7 +267,8 @@ export interface DeliverIo {
 export type DeliverState =
   | { phase: "waiting"; hold: Hold }
   | { phase: "typing" }
-  | { phase: "done"; outcome: "typed" }
+  /** Enter succeeded. Lost held keys must be reported separately and never cause a retry. */
+  | { phase: "done"; outcome: "typed"; dropped?: true }
   /** without Enter: pasted into the input box and left there, the end of that delivery (`dropped`: keys typed during
    *  the paste were not sent). Its own phase: a bot's request never ends this way. */
   | { phase: "placed"; dropped?: true }
@@ -273,18 +284,34 @@ interface Job {
   force: boolean;
   /** false: paste only, never Enter (the Diff tab's comments) */
   enter: boolean;
+  /** true: person's own direct send from TermChat (fast-release `taking` after quick local commands like `/model`) */
+  own?: boolean;
+  /** A direct send belongs to the calling view and connection until its last write. */
+  isCurrent?: () => boolean;
+  steer?: boolean;
   state: DeliverState;
   /** its fresh look at the front is out: the ticks leave it alone */
   asking?: boolean;
+  /** The conversation probe was available at paste time and must agree again before Enter. */
+  checkConversation?: boolean;
 }
 
 /** The deliveries of allowed prompts, in the order they were allowed. `changed(key, state)` hears every new state. */
 export function createDeliverer(io: DeliverIo, onState: (key: string, s: DeliverState) => void) {
   const jobs: Job[] = [];
   /** terminals with a delivery between its paste and its outcome */
-  const active = new Set<string>();
+  const active = new Map<string, Job>();
   const taking = new Map<string, { at: number; seen: boolean }>();
   let timer: unknown = null;
+
+  const fresh = (j: Job) => io.front(j.session, !!j.own || !j.enter).catch(() => null);
+  const current = (j: Job): boolean => {
+    try {
+      return !j.isCurrent || j.isCurrent();
+    } catch {
+      return false;
+    }
+  };
 
   const set = (j: Job, s: DeliverState) => {
     const same = JSON.stringify(j.state) === JSON.stringify(s);
@@ -292,7 +319,10 @@ export function createDeliverer(io: DeliverIo, onState: (key: string, s: Deliver
     // a job that is already gone (dropped meanwhile) takes no other one with it
     const at = jobs.indexOf(j);
     const end = s.phase === "done" || s.phase === "placed";
-    if (end && at >= 0) jobs.splice(at, 1);
+    if (end) {
+      j.isCurrent = undefined;
+      if (at >= 0) jobs.splice(at, 1);
+    }
     if (!same || end) onState(j.key, s);
   };
 
@@ -311,30 +341,47 @@ export function createDeliverer(io: DeliverIo, onState: (key: string, s: Deliver
   const unseen = async (j: Job, look: Look, rev: number, waited: number, before: string) => {
     if (look.screen().shown === null) return withhold(j, "no_echo");
     if (j.bound.agent === SHELL) {
-      const f = await io.front(j.session).catch(() => null);
+      const f = await fresh(j);
       if (f?.other !== false) return withhold(j, "no_echo");
       const again = commitStep(io.look(j.session), j.bound, j.prompt, rev, waited, before);
       if (again !== "no_echo") return withhold(j, again === "wait" || again === "enter" ? "no_echo" : again);
+    } else if (j.checkConversation) {
+      const f = await fresh(j);
+      if (f?.conv !== j.bound.conv) return withhold(j, "changed");
+      const again = commitStep(io.look(j.session), j.bound, j.prompt, rev, waited, before);
+      if (again !== "no_echo") return withhold(j, again === "wait" || again === "enter" ? "no_echo" : again);
     }
+    if (!current(j)) return withhold(j, "changed");
     return withhold(j, "no_echo", true);
   };
 
   const commit = async (j: Job, rev: number, pastedAt: number, before: string) => {
     const look = io.look(j.session);
+    if (!current(j)) return withhold(j, "changed");
     const waited = io.now() - pastedAt;
     let step = commitStep(look, j.bound, j.prompt, rev, waited, before);
     if (step === "wait") return void io.later(() => void commit(j, rev, pastedAt, before), ECHO_POLL_MS);
     if (step === "no_echo") return unseen(j, look!, rev, waited, before);
     // a Shell row: Enter only while the shell itself is seen in front
     if (step === "enter" && j.bound.agent === SHELL) {
-      const f = await io.front(j.session).catch(() => null);
+      const f = await fresh(j);
       if (f?.other !== false) step = "other";
     }
+    if (step === "enter" && j.checkConversation) {
+      const f = await fresh(j);
+      if (!f?.conv || f.conv !== j.bound.conv) step = "changed";
+    }
     if (step !== "enter") return withhold(j, step);
+    // A foreground probe yields to keys, screen updates and even a replacement process. No await
+    // between this last complete read and entering the hold that writes the carriage return.
+    if (!current(j)) return withhold(j, "changed");
+    const final = commitStep(io.look(j.session), j.bound, j.prompt, rev, io.now() - pastedAt, before);
+    if (final !== "enter") return withhold(j, final === "wait" ? "no_echo" : final);
     const r = await io.enter(j.session).catch(() => ({ ok: false, dropped: true }));
     active.delete(j.session);
     if (r.ok) taking.set(j.session, { at: io.now(), seen: false });
-    set(j, r.ok ? { phase: "done", outcome: "typed" } : { phase: "done", outcome: "pasted", why: "write_failed", ...(r.dropped ? { dropped: true as const } : {}) });
+    const dropped = r.dropped ? { dropped: true as const } : {};
+    set(j, r.ok ? { phase: "done", outcome: "typed", ...dropped } : { phase: "done", outcome: "pasted", why: "write_failed", ...dropped });
     schedule();
   };
 
@@ -343,20 +390,30 @@ export function createDeliverer(io: DeliverIo, onState: (key: string, s: Deliver
     const w = !!look.working;
     const t = taking.get(j.session);
     if (t && w) t.seen = true;
-    return check(look, j.bound, j.prompt, { now, taking: stillTaking(t, w, now), force: j.force });
+    // Fast local slash commands (e.g. `/model opus`) return to an empty prompt without triggering 800ms work beats:
+    // once 1.2s have elapsed and the input box is visibly empty and idle, release the 15s taking hold.
+    let takingNow = stillTaking(t, w, now);
+    if ((j.own || j.key.startsWith("own")) && takingNow && t && !t.seen && !w && now - t.at >= 1200) {
+      const scr = look.screen();
+      if (!scr.dialog && scr.box?.found && scr.box.empty) {
+        taking.delete(j.session);
+        takingNow = false;
+      }
+    }
+    return check(look, j.bound, j.prompt, { now, taking: takingNow, force: j.force, steer: j.own && j.steer });
   };
 
   const start = async (j: Job) => {
-    active.add(j.session);
+    active.set(j.session, j);
     j.asking = true;
     // nothing holds the person's keys yet: one typed during the ask goes to the program, and the look that comes back
     // may be older than it (`psql` and Enter, then the paste in psql), so a key meanwhile starts the check over
     const typed = io.look(j.session)?.rev;
-    const f = await io.front(j.session).catch(() => null);
+    const f = await fresh(j);
     j.asking = false;
     // dropped meanwhile (the person denied it, its session went): nothing is typed
     if (!jobs.includes(j)) {
-      active.delete(j.session);
+      if (active.get(j.session) === j) active.delete(j.session);
       return schedule();
     }
     // what the screen and the front say now, after the ask
@@ -366,20 +423,22 @@ export function createDeliverer(io: DeliverIo, onState: (key: string, s: Deliver
       set(j, { phase: "waiting", hold: "typing" });
       return schedule();
     }
-    const why = !look ? { refuse: "gone" as const } : (freshCheck(j.bound, f) ?? ready(j, look, io.now()));
+    const why = !look ? { refuse: "gone" as const } : !current(j) ? { refuse: "changed" as const } : (freshCheck(j.bound, f) ?? ready(j, look, io.now()));
     if (why) {
       active.delete(j.session);
       if (why.refuse) set(j, { phase: "done", outcome: "refused", why: why.refuse });
       else if (why.hold) set(j, { phase: "waiting", hold: why.hold });
       return schedule();
     }
+    j.checkConversation = !!j.bound.conv && f?.conv !== undefined;
     // where the paste would show, right before it
     const before = look!.screen().shown ?? "";
     set(j, { phase: "typing" });
+    const pastedAt = io.now();
     const rev = await io.paste(j.session, j.prompt).catch(() => null);
     if (rev === null) return withhold(j, "write_failed");
     if (!j.enter) return place(j);
-    void commit(j, rev, io.now(), before);
+    void commit(j, rev, pastedAt, before);
   };
 
   /** Without Enter: the paste stays in the input box; the person's keys held during it go back (their safe part). */
@@ -402,6 +461,12 @@ export function createDeliverer(io: DeliverIo, onState: (key: string, s: Deliver
     const seen = new Set<string>();
     for (const j of [...jobs]) {
       if (j.state.phase !== "waiting") continue;
+      if (!current(j)) {
+        // A foreground probe may still be outstanding. Its late answer cannot release a newer job.
+        if (active.get(j.session) === j) active.delete(j.session);
+        set(j, { phase: "done", outcome: "refused", why: "changed" });
+        continue;
+      }
       if (j.asking) {
         seen.add(j.session);
         continue;
@@ -417,6 +482,10 @@ export function createDeliverer(io: DeliverIo, onState: (key: string, s: Deliver
       if (!look) {
         set(j, { phase: "done", outcome: "refused", why: "gone" });
         continue;
+      }
+      // A paused request may be unbound until its first live run. Pin it before any ready hold.
+      if (j.bound.run < 0 && look.running) {
+        j.bound = { ...j.bound, run: look.front.run, target: look.front.target, conv: j.bound.conv ?? look.front.conv };
       }
       const why = ready(j, look, now);
       if (why?.refuse) set(j, { phase: "done", outcome: "refused", why: why.refuse });
@@ -435,9 +504,9 @@ export function createDeliverer(io: DeliverIo, onState: (key: string, s: Deliver
   return {
     /** The person allowed request `key`: deliver `prompt` to session `session`, to the program `bound` names.
      *  `enter: false`: paste it and stop, never pressing Enter (outcome "placed"). */
-    allow(key: string, session: string, prompt: string, bound: Front, o: { enter?: boolean } = {}) {
+    allow(key: string, session: string, prompt: string, bound: Front, o: { enter?: boolean; own?: boolean; isCurrent?: () => boolean; steer?: boolean } = {}) {
       if (jobs.some((j) => j.key === key)) return;
-      const j: Job = { key, session, prompt, bound, force: false, enter: o.enter !== false, state: { phase: "waiting", hold: "queued" } };
+      const j: Job = { key, session, prompt, bound, force: false, enter: o.enter !== false, own: !!o.own, steer: o.steer, isCurrent: o.isCurrent, state: { phase: "waiting", hold: "queued" } };
       jobs.push(j);
       if (timer !== null) io.cancel(timer);
       timer = null;
@@ -456,16 +525,15 @@ export function createDeliverer(io: DeliverIo, onState: (key: string, s: Deliver
     drop(key: string): boolean {
       const j = jobs.find((x) => x.key === key);
       if (!j || j.state.phase !== "waiting") return false;
+      j.isCurrent = undefined;
       jobs.splice(jobs.indexOf(j), 1);
       return true;
     },
     state: (key: string): DeliverState | null => jobs.find((j) => j.key === key)?.state ?? null,
     /** tests: what the driver keeps */
-    busy: () => ({ jobs: jobs.length, active: [...active], taking: [...taking.keys()] }),
+    busy: () => ({ jobs: jobs.length, active: [...active.keys()], taking: [...taking.keys()] }),
   };
 }
-
-export type Deliverer = ReturnType<typeof createDeliverer>;
 
 /** A bot's prompt as it may be typed: control characters out (C0, DEL, C1; a newline stays, CR LF is one newline), and
  *  the invisible format characters rule 45 takes out of platform text (Unicode Cf: bidirectional overrides and
@@ -477,12 +545,16 @@ export function cleanPrompt(s: string): string {
   return s.replace(/\r\n/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]|\p{Cf}/gu, "");
 }
 
+const MODE_8_REPLY = "\x1b[8;0$y";
+const GRAPHICS_SIZE_REPLY = /^\x1b\[\?2;0;\d+;\d+S$/;
+
 /** What a terminal sends by itself that cannot change what the program's input box holds: a focus report, a mouse
  *  wheel or hover report (SGR or X10), and its answers to the program's own queries (cursor position, device
  *  attributes, a mode report, the kitty keyboard flags `CSI ? flags u`, an XTWINOPS size or state reply `CSI n ; … t`,
  *  an OSC or DCS reply). These go to the program at once, never held and never counted as the person's input. */
 export function passiveReport(d: string): boolean {
   if (d === "\x1b[I" || d === "\x1b[O") return true;
+  if (d === MODE_8_REPLY || GRAPHICS_SIZE_REPLY.test(d)) return true;
   const wheelOrHover = (b: number) => (b & 64) !== 0 || ((b & 32) !== 0 && (b & 3) === 3);
   const mouse = /^\x1b\[<(\d+);\d+;\d+[Mm]$/.exec(d);
   if (mouse) return wheelOrHover(Number(mouse[1]));
@@ -527,20 +599,24 @@ export function safeText(s: string): { keep: string; cut: string } {
  *  keys are never kept longer. Each end says whether keys of the person's were left unsent. */
 export function createKeyHold(write: (d: string, part: "enter" | "held") => Promise<unknown>, later: (fn: () => void, ms: number) => unknown, cancel: (h: unknown) => void, maxMs = HOLD_MAX_MS, open: () => boolean = () => true) {
   let keys: string | null = "";
-  /** the cap ended it with keys held */
+  /** The cap or a target change ended it with keys held. */
   let lost = false;
-  const timer = later(() => {
+  let entered = false;
+  let expire: (() => void) | undefined;
+  const stop = () => {
+    if (keys === null) return;
     lost = !!keys;
     keys = null;
-  }, maxMs);
+    expire?.();
+  };
+  const timer = later(stop, maxMs);
   /** What is held now, taken out; the hold goes on taking keys until `keys` is set to null. */
   const takeAll = () => {
     const k = keys ?? "";
     if (keys !== null) keys = "";
     return k;
   };
-  const end = async (how: "enter" | "text" | "drop"): Promise<{ ok: boolean; dropped: boolean }> => {
-    cancel(timer);
+  const drain = async (how: "enter" | "text" | "drop"): Promise<{ ok: boolean; dropped: boolean }> => {
     if (keys === null) {
       const was = lost;
       lost = false;
@@ -556,7 +632,13 @@ export function createKeyHold(write: (d: string, part: "enter" | "held") => Prom
     let dropped = false;
     if (how === "enter") {
       try {
+        if (!open()) {
+          const held = keys;
+          keys = null;
+          return { ok: false, dropped: !!held };
+        }
         await write("\r", "enter");
+        entered = true;
       } catch {
         dropped = !!keys;
         keys = null;
@@ -588,7 +670,26 @@ export function createKeyHold(write: (d: string, part: "enter" | "held") => Prom
     keys = null;
     return { ok: true, dropped };
   };
+  let finishing: Promise<{ ok: boolean; dropped: boolean }> | undefined;
+  const end = (how: "enter" | "text" | "drop") => {
+    if (finishing) return finishing;
+    const timeout = new Promise<{ ok: boolean; dropped: boolean }>(resolve => {
+      expire = () => resolve({ ok: entered, dropped: lost || entered || how === "text" });
+    });
+    finishing = Promise.race([drain(how), timeout]).finally(() => {
+      expire = undefined;
+      finishing = undefined;
+      lost = false;
+      cancel(timer);
+    });
+    return finishing;
+  };
   return {
+    /** Stop intercepting keys as soon as the target goes away. The owner still gets the loss report from end. */
+    cancel: () => {
+      cancel(timer);
+      stop();
+    },
     /** keys are held now */
     holding: () => keys !== null,
     /** hold `d` if the hold is on; false: it is off and `d` goes to the program as usual */

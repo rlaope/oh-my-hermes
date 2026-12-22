@@ -119,6 +119,17 @@ describe("showNote in the desktop app: a click opens what the note was about", (
     expect(opened).toEqual(["s1"]);
   });
 
+  it("a disk or CPU warning opens Settings on its click, never because omher was opened", async () => {
+    const { showWarning } = await load();
+    const opened: string[] = [];
+    await showWarning({ ...note(""), tag: "disk:low" }, () => opened.push("settings"));
+    focus();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(opened).toEqual([]);
+    click(sent[0].id);
+    expect(opened).toEqual(["settings"]);
+  });
+
   it("a note with no target is still numbered and keeps nothing", async () => {
     const { showNote } = await load();
     await showNote(note("plain"));

@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: opening the app no longer jumps to Settings.** While disk space was low
+  or another app kept the CPU busy, a warning shown in the background made the next
+  switch to omher open Settings › General. Only a click on the warning or on its
+  sidebar chip opens it now. On macOS the system does not report that click, so
+  use the chip there.
 - **Hide turned-off capability families from Hermes' prompt catalog and surface reconcile savings.** `omh capability-policy disable <family> --hide-in-hermes` adds that family's non-core skill names to Hermes' `skills.disabled` in `config.yaml` (non-destructive and update-safe, reversed with `omh capability-policy enable <family> --unhide-in-hermes`), and `omh capability-policy status` plus `omh doctor` show an estimated `<available_skills>` index-savings hint pointing to `omh skill-profile reconcile --to core [--pack ...]` when installed skills exceed the recorded profile or active capability families (#4078, asked by @Sefurio).
 - **Agents, DAG and Persistent show their progress the same way in the TUI.** A
   meter says how much of the work is done, new rows arrive one after another, and
@@ -12,6 +17,10 @@ All notable changes will be documented here.
 - **The TUI's running counts match your session.** With five agents running the
   wait row said `4 agents`; it now says `+4 agents` beside the first one. The
   info line no longer adds the tools of other sessions on the machine.
+- **One message can start a DAG and a Persistent goal.** Type
+  `/dag <task> /persistent start <goal>`, in either order. The TUI shows both
+  parts and asks before it starts the goal in the background and the DAG here.
+  Before, the second command became words of the first one's task.
 - **Security reports have a private form.** `SECURITY.md` and the new issue page
   link GitHub's private vulnerability form, which is now on for this repository
   (#4046, asked by @Sefurio).

@@ -246,7 +246,8 @@ describe("terminal history", () => {
       await vi.dynamicImportSettled();
       for (const tr of trs) tr.touch();
       // + 1: a timer set during a fake tick with no delay runs 1 ms later
-      vi.advanceTimersByTime(HISTORY_EVERY_MS + 1);
+      // A second snapshot waits for the previous write to settle.
+      await vi.advanceTimersByTimeAsync(HISTORY_EVERY_MS + 1);
       expect(saved).toEqual(["s0"]);
       vi.advanceTimersByTime(HISTORY_SPREAD_MS);
       expect(saved).toEqual(["s0", "s1"]);
@@ -276,12 +277,14 @@ describe("a cleared screen", () => {
       const tr = trackHistory(h, "s7", () => t);
       await vi.dynamicImportSettled();
       tr.touch();
-      vi.advanceTimersByTime(HISTORY_EVERY_MS + 1);
+      // A second snapshot waits for the previous write to settle.
+      await vi.advanceTimersByTimeAsync(HISTORY_EVERY_MS + 1);
       expect(saved).toEqual(["s7:secret"]);
       t.reset();
       // nothing printed: without the mark the next tick would keep the old text
       historyChanged(t);
-      vi.advanceTimersByTime(HISTORY_EVERY_MS + 1);
+      // A second snapshot waits for the previous write to settle.
+      await vi.advanceTimersByTimeAsync(HISTORY_EVERY_MS + 1);
       expect(saved).toEqual(["s7:secret", "s7:clean"]);
       tr.stop();
     } finally {

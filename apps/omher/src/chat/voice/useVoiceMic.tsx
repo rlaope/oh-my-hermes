@@ -10,12 +10,13 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Bot, VoiceInfo } from "../../lib/protocol";
 import { useStore } from "../../state/store";
 import { useServerMode } from "../../app/remote";
-import { t, type Key } from "../../i18n";
+import { lang, t, type Key } from "../../i18n";
 import { setMicBusy, stopSpeech, voiceInfoOnce } from "./speech";
 import { startPcmCapture, type PcmCapture } from "./pcmCapture";
 import {
   allowVoice,
   blobBase64,
+  browserVoiceChoice,
   canRecord,
   clock,
   micFailure,
@@ -31,8 +32,11 @@ import {
   voiceAllowed,
   voiceFailure,
 } from "./voice";
+import { startStreamVad, VAD_BAR_COUNT } from "./vad";
+import { readVoiceTidy, tidyTranscript, writeVoiceTidy } from "./tidy";
+import { canBrowserRecognize, isVoiceFallbackCode, startBrowserRecognition } from "./browserVoice";
 import { SquareIcon } from "./ReadAloud";
-import { VoiceNotice } from "./VoiceNotice";
+import { BrowserVoiceNotice, VoiceNotice } from "./VoiceNotice";
 import "./voice.css";
 
 const MicIcon = () => (
@@ -43,9 +47,9 @@ const MicIcon = () => (
   </svg>
 );
 
-type Phase = { kind: "idle" } | { kind: "opening" } | { kind: "recording"; started: number } | { kind: "transcribing" };
+type Phase = { kind: "idle" } | { kind: "opening" } | { kind: "recording"; started: number; mode?: "server" | "browser" } | { kind: "transcribing" };
 type Line =
-  | { kind: "done"; provider: string; limit: boolean }
+  | { kind: "done"; provider: string; limit: boolean; tidied?: boolean }
   | { kind: "silent"; limit: boolean }
   | { kind: "fail"; head: Key; said?: string; hint?: Key };
 /** One slice of a recording: its own MediaRecorder, so its bytes are a whole file Hermes can read alone. */
@@ -61,6 +65,7 @@ type Take = {
   timers: ReturnType<typeof setTimeout>[];
   /** the sound level, when the webview gives one (pause detection and the dot) */
   meter: { ctx: AudioContext; analyser: AnalyserNode; buf: Float32Array<ArrayBuffer> } | null;
+  vadStop?: (() => void) | null;
   sliceAt: number;
   quietMs: number;
   /** when the last answer for a slice came back (0: none yet) */
@@ -123,12 +128,32 @@ export interface VoiceMic {
   cancel(): void;
 }
 
-export function useVoiceMic({ bot, offline, insert, focusBox }: {
+export function useVoiceMic({
+  bot,
+  offline,
+  insert,
+  focusBox,
+  target,
+  allowBrowserFallback = false,
+  promptHint,
+  defaultTidy = false,
+  compact = false,
+}: {
   bot?: Bot;
   offline: boolean;
   insert: (words: string) => void;
   /** Put the keyboard in the composer's text box (after Continue, so Enter stops and Escape cancels the recording). */
   focusBox: () => void;
+  /** Optional stable target identity (e.g., terminal session id) for cancelling capture on switch. */
+  target?: string;
+  /** Allow Web Speech API fallback when Hermes STT is unavailable. */
+  allowBrowserFallback?: boolean;
+  /** Optional domain/vocabulary prompt hint for STT. */
+  promptHint?: string;
+  /** Default code-preserving filler tidy setting. */
+  defaultTidy?: boolean;
+  /** Compact toolbar presentation (e.g., mobile terminal keybar). */
+  compact?: boolean;
 }): VoiceMic {
   const s = useStore();
   const remote = useServerMode().mode === "remote";
@@ -136,11 +161,18 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
   const [line, setLine] = useState<Line | null>(null);
   const [warmup, setWarmup] = useState<Key | null>(null);
   const [partial, setPartial] = useState("");
-  const [ask, setAsk] = useState<VoiceInfo | null>(null);
+  const [ask, setAsk] = useState<VoiceInfo | "browser" | null>(null);
   const [now, setNow] = useState(0);
+  const [vadPaused, setVadPaused] = useState(false);
+  const [bars, setBars] = useState<number[]>(() => Array.from({ length: VAD_BAR_COUNT }, () => 0.16));
+  const [tidyOn, setTidyOn] = useState(() => readVoiceTidy(defaultTidy));
+  const tidyRef = useRef(tidyOn);
+  tidyRef.current = tidyOn;
   const take = useRef<Take | null>(null);
+  const browserStop = useRef<(() => void) | null>(null);
   const gen = useRef(0);
   const [supported] = useState(() => canRecord());
+  const [browserSupported] = useState(() => canBrowserRecognize());
   const insertRef = useRef(insert);
   insertRef.current = insert;
   const btn = useRef<HTMLButtonElement>(null);
@@ -148,6 +180,15 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
   // read aloud is off while this composer's microphone opens, records or waits for its transcript (speech.ts)
   const busyNow = phase.kind !== "idle";
   useEffect(() => setMicBusy(busyNow), [busyNow]);
+  useEffect(() => {
+    if (target === undefined) return;
+    return () => {
+      gen.current += 1;
+      releaseRef.current();
+      setAsk(null);
+      setPhase({ kind: "idle" });
+    };
+  }, [target]);
   useEffect(() => () => setMicBusy(false), []);
 
   /** Stop every track, timer, live STT capture and the meter of a take. */
@@ -162,6 +203,10 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
     k.liveSttStopPending = false;
     k.stream.getTracks().forEach((tr) => tr.stop());
     void k.meter?.ctx.close().catch(() => {});
+    if (k.vadStop) {
+      k.vadStop();
+      k.vadStop = null;
+    }
     k.meter = null;
     if (k.liveStt) {
       k.liveStt.capture.stop();
@@ -179,9 +224,14 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
   };
   /** Stop every track and timer of the take and let go of it (its bytes too). */
   const release = () => {
+    const stopBrowser = browserStop.current;
+    browserStop.current = null;
+    stopBrowser?.();
     const k = take.current;
     take.current = null;
     setPartial("");
+    setVadPaused(false);
+    setBars(Array.from({ length: VAD_BAR_COUNT }, () => 0.16));
     if (!k) return;
     const r = k.slice.recorder;
     r.ondataavailable = null;
@@ -233,18 +283,68 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
     };
   }, []);
 
-  if (!bot) return { button: null, line: null, recording: false, busy: false, stop: () => {}, cancel: () => {} };
-  const off: Key | null = bot.host ? "voice.offPeer" : remote ? "voice.offRemote" : !supported ? "voice.noApi" : null;
+  const browserOk = allowBrowserFallback && browserSupported;
+  if (!bot && !browserOk) return { button: null, line: null, recording: false, busy: false, stop: () => {}, cancel: () => {} };
+  const botOff: Key | null = bot ? (bot.host ? "voice.offPeer" : remote ? "voice.offRemote" : !supported ? "voice.noApi" : null) : null;
+  const off: Key | null = bot && !botOff ? null : browserOk ? null : (botOff ?? "voice.noApi");
+
+  const startBrowser = (confirmed = false) => {
+    if (!browserOk) return;
+    if (!confirmed && browserVoiceChoice("mic") !== "allow") {
+      setAsk("browser");
+      return;
+    }
+    stopSpeech();
+    setAsk(null);
+    setLine(null);
+    setPartial("");
+    const my = ++gen.current;
+    const started = Date.now();
+    setNow(started);
+    setPhase({ kind: "recording", started, mode: "browser" });
+    const handle = startBrowserRecognition({
+      lang: lang(),
+      onInterim: (txt) => {
+        if (my === gen.current) setPartial(txt);
+      },
+      onDone: (txt) => {
+        if (my !== gen.current) return;
+        browserStop.current = null;
+        setPartial("");
+        setPhase({ kind: "idle" });
+        const outText = txt.trim() ? (tidyRef.current ? tidyTranscript(txt) : txt) : "";
+        if (outText.trim()) {
+          insertRef.current(outText);
+          setLine({ kind: "done", provider: t("voice.browserListening"), limit: false, tidied: tidyRef.current });
+        } else {
+          setLine({ kind: "silent", limit: false });
+        }
+      },
+      onError: (code) => {
+        if (my !== gen.current) return;
+        browserStop.current = null;
+        setPartial("");
+        setPhase({ kind: "idle" });
+        setLine({ kind: "fail", head: code === "not-allowed" ? "voice.micDenied" : "voice.errFailed", said: code });
+      },
+    });
+    if (!handle) {
+      setPhase({ kind: "idle" });
+      setLine({ kind: "fail", head: "voice.noApi" });
+      return;
+    }
+    browserStop.current = handle.stop;
+  };
 
   /** The take is over (stopped, every slice ended and transcribed): how it went, in one line. */
   const settle = (k: Take) => {
     if (k.my !== gen.current || !k.stopping || k.live || k.pending || k.settled) return;
     k.settled = true;
-    if (k.leased) {
+    if (k.leased && bot) {
       k.leased = false;
       void s.voiceLease(bot.name, "stt", "omher-dictation", false).catch(() => {});
     }
-    setLine(k.heard ? { kind: "done", provider: k.provider, limit: k.limit } : { kind: "silent", limit: k.limit });
+    setLine(k.heard ? { kind: "done", provider: k.provider, limit: k.limit, tidied: tidyRef.current } : { kind: "silent", limit: k.limit });
     setPhase({ kind: "idle" });
   };
 
@@ -263,19 +363,32 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
     k.pending += 1;
     const stale = () => k.my !== gen.current;
     lane(async () => {
-      if (stale()) return null; // cancelled while it waited: nothing goes out
+      if (stale() || !bot) return null; // cancelled while it waited: nothing goes out
       const data = await blobBase64(blob);
-      return stale() ? null : s.voiceTranscribe(bot.name, data, blob.type);
+      return stale() ? null : s.voiceTranscribe(bot.name, data, blob.type, { prompt_hint: promptHint, tidy: tidyRef.current });
     }).then(
       (out) => {
         if (!out || stale()) return;
         if (out.transcript.trim()) {
-          insertRef.current(out.transcript);
-          k.heard = true;
-          k.provider = out.provider;
+          const text = tidyRef.current && !out.tidied ? tidyTranscript(out.transcript) : out.transcript;
+          if (text.trim()) {
+            insertRef.current(text);
+            k.heard = true;
+            k.provider = out.provider;
+          }
         }
       },
-      (e: unknown) => fail(k, voiceFailure(e)),
+      (e: unknown) => {
+        const code = typeof e === "object" && e !== null && "code" in e ? String((e as { code?: unknown }).code ?? "") : "";
+        if (browserOk && isVoiceFallbackCode(code)) {
+          gen.current += 1;
+          release();
+          setPhase({ kind: "idle" });
+          startBrowser();
+          return;
+        }
+        fail(k, voiceFailure(e));
+      },
     ).finally(() => {
       k.pending -= 1;
       k.backAt = Date.now();
@@ -332,6 +445,10 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
           k.timers.length = 0;
           k.stream.getTracks().forEach((tr) => tr.stop());
           void k.meter?.ctx.close().catch(() => {});
+          if (k.vadStop) {
+            k.vadStop();
+            k.vadStop = null;
+          }
           k.meter = null;
           k.liveFallbackBlob = blob;
           k.liveSttStopPending = true;
@@ -346,17 +463,21 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
               k.liveStt.unsub();
               k.liveStt = null;
             }
-            void s.voiceSttCancel(bot.name, sid).catch(() => {});
+            if (bot) void s.voiceSttCancel(bot.name, sid).catch(() => {});
             finishLiveSttStop(k, true);
           }, 12_000);
-          void s.voiceSttStop(bot.name, sid).catch(() => {
-            if (k.liveStt) {
-              k.liveStt.failed = true;
-              k.liveStt.unsub();
-              k.liveStt = null;
-            }
+          if (bot) {
+            void s.voiceSttStop(bot.name, sid).catch(() => {
+              if (k.liveStt) {
+                k.liveStt.failed = true;
+                k.liveStt.unsub();
+                k.liveStt = null;
+              }
+              finishLiveSttStop(k, true);
+            });
+          } else {
             finishLiveSttStop(k, true);
-          });
+          }
           return;
         }
         closeMic(k);
@@ -399,6 +520,8 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
   };
 
   const open = async () => {
+    if (!bot) return;
+    const myBot = bot;
     stopSpeech(); // an answer being read aloud would be recorded with the voice
     const my = ++gen.current;
     setLine(null);
@@ -423,7 +546,7 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
       leased: true, cutAfterStop: false, settled: false, heard: false, provider: "",
     };
     setPartial("");
-    void s.voiceLease(bot.name, "stt", "omher-dictation", true).then(({ warning }) => {
+    void s.voiceLease(myBot.name, "stt", "omher-dictation", true).then(({ warning }) => {
       if (gen.current !== my || take.current !== k || k.settled || !k.leased) return;
       if (warning === "failed" || warning === "missing_msvcp") {
         setWarmup(warning === "missing_msvcp" && osOf() === "windows" ? "voice.warmupRuntime" : "voice.warmupFailed");
@@ -435,7 +558,7 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
       stream.getTracks().forEach((tr) => tr.stop());
       if (k.leased) {
         k.leased = false;
-        void s.voiceLease(bot.name, "stt", "omher-dictation", false).catch(() => {});
+        void s.voiceLease(myBot.name, "stt", "omher-dictation", false).catch(() => {});
       }
       setLine({ kind: "fail", ...micFailure(e, osOf()) });
       return setPhase({ kind: "idle" });
@@ -444,14 +567,14 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
     k.meter = meterOf(stream);
     // Try live streaming STT (`/api/audio/transcribe-stream`) when the bot has it enabled; any refusal or error falls
     // back seamlessly to the recorded blob without losing the take.
-    void voiceInfoOnce(bot.name, s.voiceInfo)
+    void voiceInfoOnce(myBot.name, s.voiceInfo)
       .then(async (info) => {
         if (!info.stt.streaming || k.my !== gen.current || k.stopping || take.current !== k) return;
         let streamId = "";
         let ready = false;
         const cap = await startPcmCapture(stream, (pcmBase64) => {
           if (!ready || !streamId || k.my !== gen.current || k.stopping) return;
-          void s.voiceSttChunk(bot.name, streamId, pcmBase64).catch(() => {});
+          void s.voiceSttChunk(myBot.name, streamId, pcmBase64).catch(() => {});
         });
         if (!cap || k.my !== gen.current || k.stopping || take.current !== k) {
           cap?.stop();
@@ -467,9 +590,12 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
             k.liveStt = null;
             k.liveSttDone = true;
             if (ev.transcript.trim()) {
-              insertRef.current(ev.transcript);
-              k.heard = true;
-              k.provider = ev.provider;
+              const text = tidyRef.current ? tidyTranscript(ev.transcript) : ev.transcript;
+              if (text.trim()) {
+                insertRef.current(text);
+                k.heard = true;
+                k.provider = ev.provider;
+              }
             }
             finishLiveSttStop(k, false);
           } else if (ev.event === "voice.stt.error" && ev.stream_id === streamId) {
@@ -486,11 +612,11 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
           }
         });
         try {
-          const started = await s.voiceSttStart(bot.name, cap.sampleRate);
+          const started = await s.voiceSttStart(myBot.name, cap.sampleRate);
           if (k.my !== gen.current || k.stopping || take.current !== k) {
             unsub();
             cap.stop();
-            void s.voiceSttCancel(bot.name, started.stream_id).catch(() => {});
+            void s.voiceSttCancel(myBot.name, started.stream_id).catch(() => {});
             return;
           }
           streamId = started.stream_id;
@@ -502,6 +628,18 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
         }
       })
       .catch(() => {});
+    const vadHandle = startStreamVad(stream, {
+      onPause: () => {
+        if (take.current === k && !k.stopping) setVadPaused(true);
+      },
+      onResume: () => {
+        if (take.current === k && !k.stopping) setVadPaused(false);
+      },
+      onLevels: (nextBars) => {
+        if (take.current === k && !k.stopping) setBars(nextBars);
+      },
+    });
+    k.vadStop = vadHandle?.stop ?? null;
     const started = Date.now();
     k.timers.push(setTimeout(() => stopTake(true), RECORD_MAX_MS));
     let ticks = 0;
@@ -526,16 +664,37 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
 
   const press = () => {
     if (off) return setLine({ kind: "fail", head: off, hint: off === "voice.noApi" && osOf() === "linux" ? "voice.noApiLinux" : undefined });
-    if (offline) return;
-    if (phase.kind === "recording") return stopTake();
+    if (offline && !browserOk) return;
+    if (phase.kind === "recording") {
+      if (phase.mode === "browser") {
+        browserStop.current?.();
+        return;
+      }
+      return stopTake();
+    }
     if (phase.kind !== "idle") return cancel();
     if (ask) return setAsk(null);
     setLine(null);
+    if (!bot || botOff || offline) return startBrowser();
     if (voiceAllowed("mic", bot.name)) return void open();
     voiceInfoOnce(bot.name, s.voiceInfo).then(
-      (info) => (info.supported ? setAsk(info) : setLine({ kind: "fail", head: "voice.errUnsupported", said: info.line })),
-      (e: unknown) => setLine({ kind: "fail", ...voiceFailure(e) }),
+      (info) => {
+        if (info.supported) setAsk(info);
+        else if (browserOk) startBrowser();
+        else setLine({ kind: "fail", head: "voice.errUnsupported", said: info.line });
+      },
+      (e: unknown) => {
+        const code = typeof e === "object" && e !== null && "code" in e ? String((e as { code?: unknown }).code ?? "") : "";
+        if (browserOk && isVoiceFallbackCode(code)) startBrowser();
+        else setLine({ kind: "fail", ...voiceFailure(e) });
+      },
     );
+  };
+
+  const toggleTidy = () => {
+    const next = !tidyOn;
+    setTidyOn(next);
+    writeVoiceTidy(next);
   };
 
   const recording = phase.kind === "recording";
@@ -550,11 +709,11 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
     <button
       ref={btn}
       type="button"
-      className={`att-plus voice-mic${recording ? " on" : ""}`}
+      className={`att-plus voice-mic${compact ? " compact" : ""}${recording ? " on" : ""}`}
       aria-label={label}
       title={label}
       aria-pressed={recording}
-      aria-disabled={off || offline ? true : undefined}
+      aria-disabled={off || (offline && !browserOk) ? true : undefined}
       onClick={press}
       data-testid="mic"
       data-state={off ? "off" : phase.kind}
@@ -567,8 +726,32 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
       {t("voice.cancel")}
     </button>
   );
+  const tidyBtn = (
+    <button
+      type="button"
+      className={`voice-tidy-chip${tidyOn ? " on" : ""}`}
+      aria-pressed={tidyOn}
+      onClick={toggleTidy}
+      data-testid="mic-tidy-toggle"
+    >
+      {t("voice.tidyToggle")}
+    </button>
+  );
   const limitNote = (limit: boolean) => limit && <span className="voice-by">{t("voice.limit", { max: clock(RECORD_MAX_MS) })}</span>;
-  const shown: ReactNode = ask ? (
+  const shown: ReactNode = ask === "browser" ? (
+    <BrowserVoiceNotice
+      use="mic"
+      onContinue={() => {
+        setAsk(null);
+        startBrowser(true);
+        requestAnimationFrame(focusBox);
+      }}
+      onCancel={() => {
+        setAsk(null);
+        requestAnimationFrame(() => btn.current?.focus());
+      }}
+    />
+  ) : ask && bot ? (
     <VoiceNotice
       testId="mic-notice"
       title={t("voice.micTitle")}
@@ -591,11 +774,16 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
       {t("voice.opening")} {cancelBtn}
     </div>
   ) : phase.kind === "recording" ? (
-    <div className="voice-line rec" data-testid="mic-recording">
+    <div className={`voice-line rec${vadPaused ? " paused" : ""}`} data-testid="mic-recording">
       <span ref={dot} className={`voice-dot${take.current?.meter ? " lvl" : ""}`} aria-hidden="true" data-testid="mic-level" />
+      <span className="voice-wave" aria-hidden="true" data-testid="mic-wave">
+        {bars.map((b, i) => (
+          <span key={i} className="voice-bar" style={{ transform: `scaleY(${Math.max(0.16, Math.min(1, b)).toFixed(2)})` }} />
+        ))}
+      </span>
       {/* the live region holds the words only: the clock changes every second and is not read out each time */}
       <span role="status" data-testid="mic-recording-status">
-        {t("voice.recording")} {warmup && t(warmup)}
+        {vadPaused ? t("voice.pausedSilence") : t("voice.recording")} {warmup && t(warmup)}
       </span>
       <span className="voice-time" aria-hidden="true" data-testid="mic-elapsed">
         {clock(Math.max(0, now - phase.started))}
@@ -604,10 +792,11 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
         / {clock(RECORD_MAX_MS)}
       </span>
       {partial && (
-        <span className="voice-partial" data-testid="mic-partial">
+        <span className="voice-partial voice-interim" data-testid="mic-partial">
           {partial}
         </span>
       )}
+      {tidyBtn}
       <span className="voice-by">{t("voice.stopHint")}</span>
       {cancelBtn}
     </div>
@@ -632,5 +821,9 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
       {line.hint && <span className="voice-said">{t(line.hint)}</span>}
     </div>
   ) : null;
-  return { button, line: shown, recording, busy: phase.kind !== "idle", stop: () => stopTake(), cancel };
+  const stop = () => {
+    if (phase.kind === "recording" && phase.mode === "browser") browserStop.current?.();
+    else stopTake();
+  };
+  return { button, line: shown, recording, busy: phase.kind !== "idle", stop, cancel };
 }

@@ -1,0 +1,78 @@
+/* A session's header on a phone (a window under 700px): the 48px row every page has, holding two 18px lines. The
+   agent's mark sits beside the name and state on line 1, with the folder and agent on line 2. Each is one line: the
+   name and folder path scroll independently without pushing out the state or the agent
+   label. Background work keeps its own wrapping (sessions.css). */
+.window.narrow :is(.main, .main-primary) > .head:has(> .ss-head-id) {
+  height: auto;
+  min-height: 48px;
+  flex-wrap: nowrap;
+  /* the close button's 44px ring reaches 10.5px past its 24px box: at 12px it stays inside the screen */
+  padding-right: 12px;
+  gap: 6px;
+}
+.window.narrow .head:has(> .ss-head-id:not(.bg)) > .ss-head-mark {
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+.window.narrow .ss-head-id.bg {
+  flex-wrap: nowrap;
+  line-height: var(--lh-xs);
+  overflow: hidden;
+}
+/* Keep the status readable even for an unbroken folder name. */
+.window.narrow .ss-head-id:not(.bg) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  grid-auto-flow: column;
+  align-items: center;
+  column-gap: 8px;
+  flex: 1 1 0;
+  min-width: 0;
+  line-height: var(--lh-xs);
+}
+.window.narrow .ss-head-id:not(.bg) > .head-title {
+  grid-column: 1;
+  grid-row: 1;
+  max-width: 100%;
+  overflow-x: auto;
+  text-overflow: clip;
+  scrollbar-width: none;
+}
+.window.narrow .ss-head-id:not(.bg) .ss-head-st {
+  grid-column: 2;
+  grid-row: 1;
+  margin-left: 0;
+  white-space: nowrap;
+}
+.window.narrow .ss-head-id:not(.bg) > .ss-head-path {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+}
+.window.narrow .ss-head-id:not(.bg) > .ss-head-path > [data-testid="session-cwd"] {
+  min-width: 0;
+  overflow-x: auto;
+  text-overflow: clip;
+  scrollbar-width: none;
+  white-space: nowrap;
+}
+.window.narrow .ss-head-id:not(.bg) > .ss-head-path > [data-testid="session-agent"] {
+  flex: none;
+  white-space: nowrap;
+}
+.window.narrow :is(.main, .main-primary) > header.head:has(> .ss-head-id) + :is(.pane, .ss-termchat-host) {
+  margin-top: 0;
+}
+.window.narrow :is(.main, .main-primary) > header.head:has(> .ss-head-id) + :is(.pane, .ss-termchat-host) :is(.thread, .ac.own .ac-body) {
+  padding-top: 8px;
+}
+.window.narrow :is(.main, .main-primary) > header.head:has(> .ss-head-id) + .pane > .thread > .tl-anchor-top {
+  top: 0;
+}
+.window.narrow :is(.main, .main-primary) > header.head:has(> .ss-head-id) + .pane > .thread .row-user {
+  scroll-margin-top: 8px;
+}

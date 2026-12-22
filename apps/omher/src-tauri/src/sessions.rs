@@ -897,6 +897,8 @@ struct Live {
     /// A TERMINALS Claude Code session: the conversation this shell started it with (its `--session-id` or `--resume`
     /// id, [`recorded_conv`]), the one a move to another computer may name (rule 70). None for anything else.
     conv: Option<String>,
+    /// Canonical working folder this terminal was started in (for phone file-link containment and worktree checks).
+    root: Option<PathBuf>,
 }
 
 /// The conversation a TERMINALS session of `agent_id` is started with, as [`terminal_args`] passes it: Claude Code's
@@ -963,9 +965,123 @@ const ECHO_MAX_AGE: Duration = Duration::from_millis(100);
 pub(crate) const FLOW_HIGH: u64 = 2 * 1024 * 1024;
 pub(crate) const FLOW_LOW: u64 = 1024 * 1024;
 
+/// Directory holding omher's own local state files (`~/.omher`, or `OMHER_HOME` in isolated tests).
+pub(crate) fn omher_state_dir() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("OMHER_HOME").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(p)).filter(|dir| dir.is_absolute());
+    }
+    crate::user_home().ok().map(|h| h.join(".omher"))
+}
+
+fn publish_json(dir: &Path, filename: &str, bytes: &[u8], lease: bool) -> Result<Option<std::fs::File>, String> {
+    if std::fs::symlink_metadata(dir).map(|m| m.file_type().is_symlink()).unwrap_or(false) {
+        return Err("omher state directory is a symlink".into());
+    }
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+    let target = dir.join(filename);
+    if std::fs::symlink_metadata(&target).map(|m| m.file_type().is_symlink()).unwrap_or(false) {
+        return Err(format!("{filename} is a symlink"));
+    }
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let tmp = dir.join(format!(".{filename}.{}.{stamp}.tmp", std::process::id()));
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut f = opts.open(&tmp).map_err(|e| e.to_string())?;
+    if let Err(e) = std::io::Write::write_all(&mut f, bytes).and_then(|_| f.sync_all()) {
+        drop(f);
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    let held = if lease {
+        if let Err(e) = f.try_lock() {
+            drop(f);
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e.to_string());
+        }
+        Some(f)
+    } else {
+        drop(f);
+        None
+    };
+    if let Err(e) = std::fs::rename(&tmp, &target) {
+        drop(held);
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    Ok(held)
+}
+
+/// Write `~/.omher/active-roots.json` with current local session roots (with flock lease on Unix).
+fn write_active_roots_to(dir: &Path, roots: &[PathBuf]) -> Result<Option<std::fs::File>, String> {
+    let mut uniq: Vec<&str> = roots
+        .iter()
+        .filter(|p| p.parent().is_some() && p.is_dir() && p.canonicalize().is_ok_and(|real| real == **p))
+        .filter_map(|p| p.to_str())
+        .collect();
+    uniq.sort_unstable();
+    uniq.dedup();
+    let updated_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let mut doc = serde_json::json!({
+        "pid": std::process::id(),
+        "updated_at": updated_at,
+        "roots": uniq,
+    });
+    if cfg!(unix) {
+        doc["lease"] = "flock".into();
+    }
+    let mut body = serde_json::to_vec(&doc).map_err(|e| e.to_string())?;
+    body.push(b'\n');
+    publish_json(dir, "active-roots.json", &body, cfg!(unix))
+}
+
+type LiveTable = Mutex<HashMap<u32, Live>>;
+
+/// Serialize snapshot and publication together. Closing the previous descriptor revokes the old
+/// grant even if the new snapshot cannot be saved. No filesystem operation holds the table lock.
+#[derive(Default)]
+struct WorkspaceRoots {
+    published: Mutex<Option<std::fs::File>>,
+    #[cfg(test)]
+    dir: Option<PathBuf>,
+}
+
+impl WorkspaceRoots {
+    fn sync(&self, live: &LiveTable, ending: Option<u32>) {
+        #[cfg(test)]
+        let dir = self.dir.clone().or_else(|| std::env::var_os("OMHER_HOME").filter(|p| !p.is_empty()).map(PathBuf::from));
+        #[cfg(not(test))]
+        let dir = omher_state_dir();
+        let mut grant = self.published.lock().unwrap_or_else(|e| e.into_inner());
+        let roots: Vec<PathBuf> = {
+            let table = live.lock().unwrap_or_else(|e| e.into_inner());
+            if ending.is_some_and(|id| table.get(&id).and_then(|l| l.root.as_ref()).is_none()) {
+                return;
+            }
+            table.values().filter(|l| !l.exited.load(Ordering::SeqCst)).filter_map(|l| l.root.clone()).collect()
+        };
+        *grant = None;
+        let Some(dir) = dir else { return };
+        match write_active_roots_to(&dir, &roots) {
+            Ok(f) => *grant = f,
+            Err(error) => eprintln!("omher: cannot publish active workspaces: {error}"),
+        }
+    }
+}
+
 /// Every running session of this app. Dropped sessions are stopped; [`Sessions::close_all`] runs on exit.
 pub struct Sessions {
-    live: Mutex<HashMap<u32, Live>>,
+    live: Arc<LiveTable>,
+    roots: Arc<WorkspaceRoots>,
     next: AtomicU32,
     /// (high, low) of each new session's output credit
     marks: (u64, u64),
@@ -978,7 +1094,8 @@ pub struct Sessions {
 impl Default for Sessions {
     fn default() -> Sessions {
         Sessions {
-            live: Mutex::default(),
+            live: Arc::default(),
+            roots: Arc::default(),
             next: AtomicU32::new(0),
             marks: (FLOW_HIGH, FLOW_LOW),
             fg: Mutex::default(),
@@ -1103,6 +1220,7 @@ impl Sessions {
         if !cwd.is_absolute() || !cwd.is_dir() {
             return Err(format!("not a folder: {}", cwd.display()));
         }
+        let folder_use = crate::worktrees::occupy(cwd)?;
         // the token stays here and in the program's environment: it is never handed to the page
         let program = program.filter(|_| crate::program_resume::supported()).and_then(|(key, store)| Some((crate::program_resume::new_token()?, key, store)));
         if let Some((token, ..)) = &program {
@@ -1125,6 +1243,9 @@ impl Sessions {
         let resume_state = resume.as_ref().map(|t| t.state.clone());
         spawn_reader(id, reader, sink.clone(), out.clone(), resume);
         let (input, writer_done) = spawn_writer(id, writer, out.clone());
+        let live_weak = Arc::downgrade(&self.live);
+        let roots_weak = Arc::downgrade(&self.roots);
+        self.live.lock().unwrap().insert(id, Live { master, input, writer_done, killer, pid, exited: exited.clone(), out: out.clone(), account_env: account_env.to_vec(), resume: resume_state.clone(), resume_token, start: None, shell: None, conv: None, root: None });
         {
             let (exited, out, resume) = (exited.clone(), out.clone(), resume_state.clone());
             named(format!("omher-pty-{id}-wait"), move || {
@@ -1132,7 +1253,11 @@ impl Sessions {
                     Ok(st) if st.signal().is_none() => Some(st.exit_code()),
                     _ => None,
                 };
+                drop(folder_use);
                 exited.store(true, Ordering::SeqCst);
+                if let (Some(roots), Some(live)) = (roots_weak.upgrade(), live_weak.upgrade()) {
+                    roots.sync(&live, Some(id));
+                }
                 // the terminal ended for good (not omher quitting): its record goes
                 if let Some(r) = &resume {
                     r.program_ended();
@@ -1145,8 +1270,41 @@ impl Sessions {
                 }
             });
         }
-        self.live.lock().unwrap().insert(id, Live { master, input, writer_done, killer, pid, exited, out, account_env: account_env.to_vec(), resume: resume_state, resume_token, start: None, shell: None, conv: None });
         Ok(id)
+    }
+
+    /// Persist all live local session roots to `~/.omher/active-roots.json` (excluding `rterm_start` remote proxies
+    /// and exited sessions; skipped in unit tests unless `OMHER_HOME` is set so tests never touch real `~/.omher`).
+    fn sync_active_roots(&self) {
+        self.roots.sync(&self.live, None);
+    }
+
+    /// Record or update the local workspace root of session `id` and rewrite `~/.omher/active-roots.json`.
+    /// Refuses filesystem root `/` and crate-internal only (never exposed to remote phones).
+    pub(crate) fn set_root(&self, id: u32, cwd: &Path) {
+        if !cwd.is_absolute() || !cwd.is_dir() {
+            return;
+        }
+        let Ok(canon) = std::fs::canonicalize(cwd) else { return };
+        if canon.parent().is_none() {
+            return;
+        }
+        let changed = {
+            let mut g = self.live.lock().unwrap();
+            if let Some(l) = g.get_mut(&id) {
+                if l.exited.load(Ordering::SeqCst) {
+                    false
+                } else {
+                    l.root = Some(canon);
+                    true
+                }
+            } else {
+                false
+            }
+        };
+        if changed {
+            self.sync_active_roots();
+        }
     }
 
     /// Start allow-listed agent `agent` in `cwd`. Anything not in [`AGENTS`] is refused before a process
@@ -1192,6 +1350,7 @@ impl Sessions {
         if let Some(l) = self.live.lock().unwrap().get_mut(&id) {
             l.conv = recorded_conv(agent_id, new_session, resume);
         }
+        self.set_root(id, cwd);
         Ok(id)
     }
 
@@ -1273,6 +1432,71 @@ impl Sessions {
         crate::fg::front_programs(fg)
     }
 
+    /// Folders verified by this host for one live terminal. The folder reported by a phone
+    /// is untrusted and cannot grant access to another session's working tree.
+    pub(crate) fn file_folders(&self, id: u32) -> Option<(Option<PathBuf>, Option<PathBuf>)> {
+        let (root, pid) = {
+            let g = self.live.lock().ok()?;
+            let live = g.get(&id).filter(|l| !l.exited.load(Ordering::SeqCst))?;
+            (live.root.clone(), live.pid.filter(|&pid| pid > 1))
+        };
+        #[cfg(target_os = "linux")]
+        let current = pid.and_then(|pid| std::fs::read_link(format!("/proc/{pid}/cwd")).ok());
+        #[cfg(not(target_os = "linux"))]
+        let current: Option<PathBuf> = { let _ = pid; None };
+        Some((root, current.filter(|p| p.parent().is_some() && p.is_absolute())))
+    }
+
+    /// Active workspace roots and live OS working directories (`/proc/<pid>/cwd` on Linux) for every running session,
+    /// used by `worktrees::remove` to refuse removing a worktree that any running agent session occupies.
+    pub fn active_roots_and_cwds(&self) -> Result<Vec<PathBuf>, String> {
+        let mut paths = Vec::new();
+        let mut pids: Vec<u32> = {
+            let g = self.live.lock().map_err(|_| "sessions lock poisoned".to_string())?;
+            let mut out = Vec::new();
+            for l in g.values() {
+                if l.exited.load(Ordering::SeqCst) {
+                    continue;
+                }
+                if let Some(root) = &l.root {
+                    paths.push(root.clone());
+                }
+                if let Some(pid) = l.pid.filter(|p| *p > 1) {
+                    out.push(pid);
+                }
+                if let Some(fg) = l.foreground().filter(|p| *p > 1) {
+                    out.push(fg);
+                }
+            }
+            out
+        };
+        if let Ok(home) = crate::user_home() {
+            let sock = crate::daemon::default_socket_path(&home);
+            if sock.try_exists().unwrap_or(false) && crate::daemon::is_agent_cli_enabled(Some(&home)) {
+                let rows = crate::daemon::list(&sock).map_err(|_| "cannot verify running sessions")?;
+                for row in rows.into_iter().filter(|s| s.alive) {
+                    paths.push(PathBuf::from(row.cwd));
+                    pids.extend(row.pid.filter(|&pid| pid > 1));
+                }
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let mut roots = pids;
+            roots.push(std::process::id());
+            for pid in crate::fg::descendants(&roots) {
+                if let Ok(cwd) = std::fs::read_link(format!("/proc/{pid}/cwd")) {
+                    if cwd.is_absolute() {
+                        paths.push(cwd);
+                    }
+                }
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = pids;
+        Ok(paths)
+    }
+
     /// Whether the shell of session `id` is itself in its terminal's foreground now, nothing it started in front and
     /// nothing in its place (a fresh look, not the last `session-fg`): unix, the pseudo-terminal's foreground process
     /// group is led by the shell's own process and that process still runs a shell (`exec ssh host` keeps the pid and
@@ -1338,6 +1562,7 @@ impl Sessions {
         let started = argv.clone();
         let id = self.spawn(argv, &at, None, &env, cols, rows, sink)?;
         self.mark_shell(id, &started);
+        self.set_root(id, &at);
         Ok((id, at, missing))
     }
 
@@ -1379,6 +1604,7 @@ impl Sessions {
         }
         let id = self.spawn_cmd_with(cmd, &at, &env, program, cols, rows, sink)?;
         self.mark_shell(id, &started);
+        self.set_root(id, &at);
         let (resume_line, resume_label) = line.unzip();
         Ok(ShellStart { id, cwd: at, missing, resume_line, resume_label })
     }
@@ -1430,6 +1656,9 @@ impl Sessions {
     pub fn close(&self, id: u32) {
         let live = self.live.lock().unwrap().remove(&id);
         if let Some(s) = live {
+            if s.root.is_some() {
+                self.sync_active_roots();
+            }
             if let Some(r) = &s.resume {
                 r.closed();
             }
@@ -1443,6 +1672,9 @@ impl Sessions {
     /// which asked for this one, is refused).
     pub fn close_wait(&self, id: u32, more: Duration) -> bool {
         let Some(s) = self.live.lock().unwrap().remove(&id) else { return false };
+        if s.root.is_some() {
+            self.sync_active_roots();
+        }
         if let Some(r) = &s.resume {
             r.closed();
         }
@@ -1458,6 +1690,7 @@ impl Sessions {
     /// Stop every session now (the app is quitting).
     pub fn close_all(&self) {
         let all: Vec<(u32, Live)> = self.live.lock().unwrap().drain().collect();
+        self.sync_active_roots();
         // omher is quitting (or its page reloaded): the records stay for the next start
         for (_, s) in &all {
             if let Some(r) = &s.resume {
@@ -1626,7 +1859,7 @@ impl Sessions {
         }
         let killer: Box<dyn ChildKiller + Send + Sync> = Box::new(crate::keep::PidKiller(pid, start));
         let shell = row.shell.map(|s| Arc::new(crate::fg::ShellProgram { path: PathBuf::from(s.path), name: s.name }));
-        self.live.lock().unwrap().insert(id, Live { master, input, writer_done, killer, pid: Some(pid), exited, out, account_env: row.env, resume: resume_state, resume_token, start: Some(start), shell, conv: None });
+        self.live.lock().unwrap().insert(id, Live { master, input, writer_done, killer, pid: Some(pid), exited, out, account_env: row.env, resume: resume_state, resume_token, start: Some(start), shell, conv: None, root: None });
         Ok(id)
     }
 
@@ -1812,6 +2045,10 @@ fn command_for(argv: Vec<OsString>, cwd: &Path, path_env: Option<OsString>, acco
     crate::appimage::host_env(&mut cmd);
     // a token omher itself inherited is never passed on (spawn_cmd sets the terminal's own)
     cmd.env_remove(crate::program_resume::TOKEN_ENV);
+    cmd.env_remove("OMHER_REMOTE_RELAY");
+    cmd.env_remove("OMHER_REMOTE_COEXIST");
+    cmd.env_remove("OMHER_HOST_TOKEN");
+    cmd.env_remove("OMHER_PHONE_TOKEN");
     cmd
 }
 

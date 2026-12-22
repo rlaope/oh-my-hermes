@@ -33,7 +33,7 @@ vi.mock("../../state/store", async load => ({
     actions: { voiceLiveStatus: async () => ({ mode: env.mode, supported: true, available: true }), voiceLiveSession: env.liveSession },
   }),
 }));
-vi.mock("../../app/remote", () => ({ useServerMode: () => ({ mode: "local" }) }));
+vi.mock("../../app/remote", async (load) => ({ ...await load<typeof import("../../app/remote")>(), useServerMode: () => ({ mode: "local" }) }));
 vi.mock("./speech", () => ({ stopSpeech: vi.fn() }));
 vi.mock("./voice", () => ({ canRecord: () => true, voiceAllowed: () => true, allowVoice: vi.fn() }));
 vi.mock("./voiceLive", async (load) => ({

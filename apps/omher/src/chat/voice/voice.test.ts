@@ -106,13 +106,13 @@ describe("the recording type", () => {
     expect(canRecord({})).toBe(false);
   });
 
-  it("stops at 3 minutes or 20 MB, under Hermes' 25 MB", () => {
-    expect(RECORD_MAX_MS).toBe(180_000);
+  it("stops at 10 minutes or 20 MB, under Hermes' 25 MB", () => {
+    expect(RECORD_MAX_MS).toBe(600_000);
     expect(RECORD_MAX_BYTES).toBe(20 * 1024 * 1024);
     expect(RECORD_MAX_BYTES).toBeLessThan(25 * 1024 * 1024);
     expect(clock(0)).toBe("0:00");
     expect(clock(65_400)).toBe("1:05");
-    expect(clock(RECORD_MAX_MS)).toBe("3:00");
+    expect(clock(RECORD_MAX_MS)).toBe("10:00");
   });
 });
 

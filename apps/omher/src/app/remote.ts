@@ -36,6 +36,13 @@ export function noteServerMode(s: { mode?: string; host?: string; port?: number;
 
 export const serverMode = (): ServerMode => current;
 
+/** Remote web mode: this page is a server's omher, reached from a phone's browser through remote/phone.js, which stands
+ *  in for the desktop shell and sets the relay's address before the app loads. What the shell opens on its own screen
+ *  (a file manager, the system terminal, another app) would open on the server's, where nobody sits: the page offers
+ *  the phone's own way instead (a download), or leaves it out. */
+export const phonePage = (): boolean =>
+  typeof window !== "undefined" && "__OMHER_RELAY__" in window;
+
 /** True while omher is connected to a server instead of a Hermes on this computer. */
 export const remoteOnly = (): boolean => current.mode === "remote";
 

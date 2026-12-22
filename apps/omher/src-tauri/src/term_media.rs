@@ -107,8 +107,11 @@ fn open_nofollow_nonblock(path: &Path) -> std::io::Result<std::fs::File> {
 
 /// Verify and read one local media file at `path` directly into a single framed IPC buffer
 /// (no second 50 MiB copy). Opens with `O_NOFOLLOW | O_NONBLOCK` and re-verifies `fstat` on the open fd.
-pub(crate) fn read_local_packed(path: &Path) -> Result<(MediaHeader, Vec<u8>), String> {
+pub(crate) fn read_local_packed(path: &Path, phone: bool) -> Result<(MediaHeader, Vec<u8>), String> {
     let real = std::fs::canonicalize(path).map_err(|_| "media file not found".to_string())?;
+    if phone && real != path {
+        return Err("media path changed".into());
+    }
     if file_links::local_volume(&real) != Some(true) {
         return Err("not on a local volume".into());
     }
@@ -121,8 +124,8 @@ pub(crate) fn read_local_packed(path: &Path) -> Result<(MediaHeader, Vec<u8>), S
 
     let file = open_nofollow_nonblock(&real).map_err(|_| "could not open media file".to_string())?;
     let meta = file.metadata().map_err(|_| "media file not found".to_string())?;
-    if !meta.is_file() {
-        return Err("not a regular file".into());
+    if !meta.is_file() || (phone && !crate::file_download::same_open_file(&file, &real, &meta)) {
+        return Err("not a stable regular file".into());
     }
     #[cfg(unix)]
     {
@@ -162,11 +165,11 @@ pub(crate) fn read_local_packed(path: &Path) -> Result<(MediaHeader, Vec<u8>), S
     out.extend_from_slice(&hlen.to_be_bytes());
     out.extend_from_slice(&header_json);
 
-    let read_n = file
+    let read_n = (&file)
         .take(MAX_MEDIA_BYTES + 1)
         .read_to_end(&mut out)
         .map_err(|_| "could not read media file".to_string())? as u64;
-    if read_n == 0 || read_n > MAX_MEDIA_BYTES {
+    if read_n == 0 || read_n > MAX_MEDIA_BYTES || (phone && !crate::file_download::same_open_file(&file, &real, &meta)) {
         return Err("media file size out of bounds".into());
     }
     if !matches_magic(spec.ext, &out[body_offset..]) {
@@ -183,13 +186,25 @@ pub(crate) fn read_local_packed(path: &Path) -> Result<(MediaHeader, Vec<u8>), S
 /// Read local media path `text` referenced by terminal session `id` (with shell folder `cwd`).
 /// Refuses any terminal whose foreground tree reaches another computer, container, or multiplexer.
 pub fn read_for_terminal(sessions: &Sessions, id: u32, text: &str, cwd: Option<&str>) -> Result<Vec<u8>, String> {
+    read_for_terminal_mode(sessions, id, text, cwd, crate::remote_web::is_headless())
+}
+
+pub fn read_for_terminal_mode(sessions: &Sessions, id: u32, text: &str, cwd: Option<&str>, phone: bool) -> Result<Vec<u8>, String> {
     let programs = sessions.front_programs(id).ok_or_else(|| "terminal session unavailable".to_string())?;
     if file_links::reaches_elsewhere(&programs) {
         return Err("remote terminal media refused".into());
     }
     let home = crate::user_home().ok();
-    let path = file_links::resolve(text, cwd, home.as_deref(), cfg!(windows)).ok_or_else(|| "invalid media path".to_string())?;
-    let (_, packed) = read_local_packed(&path)?;
+    let resolve = || if phone {
+        file_links::phone_path(sessions, id, text, cwd, home.as_deref())
+    } else {
+        file_links::resolve(text, cwd, home.as_deref(), cfg!(windows))
+    };
+    let path = resolve().ok_or_else(|| "invalid media path".to_string())?;
+    let (_, packed) = read_local_packed(&path, phone)?;
+    if phone && (resolve().as_ref() != Some(&path) || sessions.front_programs(id).is_none_or(|p| file_links::reaches_elsewhere(&p))) {
+        return Err("terminal or file changed during preview".into());
+    }
     Ok(packed)
 }
 
@@ -246,16 +261,16 @@ mod tests {
         std::fs::write(&mp4, MP4_HDR).unwrap();
         std::fs::write(&fake, b"SECRET=1234").unwrap();
 
-        let (h_png, packed) = read_local_packed(&png).unwrap();
+        let (h_png, packed) = read_local_packed(&png, false).unwrap();
         assert_eq!(h_png.kind, MediaKind::Image);
         assert_eq!(h_png.mime, "image/png");
         let hlen = u32::from_be_bytes([packed[0], packed[1], packed[2], packed[3]]) as usize;
         assert_eq!(&packed[4 + hlen..], PNG_1X1);
 
-        assert_eq!(read_local_packed(&gif).unwrap().0.kind, MediaKind::Gif);
-        assert_eq!(read_local_packed(&mp4).unwrap().0.kind, MediaKind::Video);
-        assert!(read_local_packed(&fake).is_err(), "disguised text must be refused");
-        assert!(read_local_packed(&dir).is_err(), "directory must be refused");
+        assert_eq!(read_local_packed(&gif, false).unwrap().0.kind, MediaKind::Gif);
+        assert_eq!(read_local_packed(&mp4, false).unwrap().0.kind, MediaKind::Video);
+        assert!(read_local_packed(&fake, false).is_err(), "disguised text must be refused");
+        assert!(read_local_packed(&dir, false).is_err(), "directory must be refused");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

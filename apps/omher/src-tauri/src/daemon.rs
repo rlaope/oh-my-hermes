@@ -697,6 +697,7 @@ mod imp {
             if !cwd_path.is_dir() {
                 return Err(format!("not a directory: {}", cwd_path.display()));
             }
+            let folder_use = crate::worktrees::occupy(&cwd_path)?;
             let cwd_str = cwd_path.to_string_lossy().into_owned();
 
             // Build PTY command directly from argv — never shell-evaluated.
@@ -817,6 +818,7 @@ mod imp {
                     Ok(st) if st.signal().is_none() => Some(st.exit_code()),
                     _ => None,
                 };
+                drop(folder_use);
                 // Clear pid and mark reaped immediately once child.wait() returns so a dead/reaped
                 // session can never signal a reused PID while the reader drains buffered PTY output.
                 let mut g = s_wait.inner.lock().unwrap();

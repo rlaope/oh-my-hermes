@@ -1,0 +1,61 @@
+.ps .fr {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  width: 100%;
+  margin-top: 12px;
+  padding: 16px 14px 4px;
+  line-height: 1.5;
+  scroll-margin-block: 12px;
+}
+.ps .fr p {
+  line-height: 1.5;
+  color: var(--body);
+}
+.ps .fr label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  font-weight: 600;
+}
+.ps .fr .hm-connection {
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  margin: 0;
+  padding: 10px;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 400;
+}
+.ps .fr blockquote {
+  font-size: var(--fs-lg);
+  white-space: pre-wrap;
+  max-height: 34dvh;
+  overflow: auto;
+}
+.ps .fr summary {
+  cursor: pointer;
+  min-height: 48px;
+  padding-block: 12px;
+}
+.ps .fr details p {
+  margin-block: 12px;
+}
+.ps .fr-sleep {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 12px;
+}
+.ps button.fr-link {
+  width: 100%;
+  min-height: 48px;
+  padding: 8px;
+  color: var(--ink);
+  font-weight: 600;
+  white-space: normal;
+}
+.ps .fr button:disabled {
+  opacity: 0.5;
+}

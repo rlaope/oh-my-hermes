@@ -1,0 +1,111 @@
+/* A finger presses 44px. On a phone (`.window.narrow`) a control keeps the size it is drawn at and reaches 44px each way
+   with a transparent ::before on its own box: a tap on the ring is a tap on the control, and the picture stays as dense
+   as it was. Where two controls sit closer than 44px the drawn control itself grows (a min-height or a min-width), so
+   no two pressable areas lie on top of each other. e2e/narrow-audit.spec.ts probes every control with elementFromPoint
+   and fails under 44px; narrow-audit.ts lists the few that are exempt, each with its reason.
+   A wide window never reads this file: every rule names `.window.narrow` or the page while it is narrow
+   (`:root[data-narrow="true"]`). */
+
+/* ---------------------------------------------------------------- a ring around the drawn control */
+/* position: relative at no weight, so a control that is placed (absolute, sticky) keeps its own place. Both rules
+   name the window and the page: a dialog, a sheet or a confirm is drawn on <body>, outside the window, and its
+   controls take the finger through the same ring. */
+:where(.window.narrow, :root[data-narrow="true"]) :where(
+    .be-link, .be-pen, .mp-link, .mp-wrap > .mp, .ph-full, .pn-ref, .rn-toggle, .pv-key, .pv-copy,
+    .ss-toast-undo, .tm-viewer-btn, .pg-x, .pg-link, .rm-send-btn, :where(.ap-cmd > .copy-btn), .acc-dots, .acc-dotbtn, .pg-botchip, .tk-repo, .tk-src-b, .tk-gh-chip, .tk-badge, .pg-send, .mp-chip, .upd, .head-back, .usage-m,
+    .msg-copy, .msg-speak, .voice-btn, .voice-tidy-chip, .tl-jump, .mseg > button, .tk-seg > button, .rn-dh .ui-ib, .tk-dash-x, .ui-ib, .rn-pr a, .pg-sug > button,
+    .th-ov-jump, .th-h, .th-confirm-b > button, .tr-port, .ss-toggle, .side-sh-row .ss-plus, .side-sh-row .ss-fold-all,
+    .card-btn, .iv-chip, .msg-edit, .rc-x, .sa-chat, .tm-step button, .pf-copy, .tpaste-b, .termpanel-ib, .termpanel-tab-x, .ss-split-x, .ss-split-grip, .cn-go, .att-x, .md-pre-copy, .cm-recall,
+    label.search-f, label.search, label.mp-search, label.pl-search, label.tk-search, .st-btn, .pg-btn, .pv-add-btn, .upd-dlg-btn, .ab-btn, .composer .att-plus, .composer .send, .btn, .nav-i, .usage-more, .ss-row.tr .ss-more, .ss-row.tr .ss-x, .fwd-b > button, .ss-rfolder-go,
+    .pn-btn, .ss-mob-btn, .dx-pill, .dx-viewed-btn, .dx-toc-head, .pr-btn, .wf-icon-btn, .wf-chip, .her-pick-btn, .term-util-btn, .ctx-ring-btn, .bg-pill-btn, .bg-pop-open, .term-model-chip, .term-peek-trigger, .tchat-model-pill, .mmap-search-btn, .btw-btn, .tq-btn, .oob-btn, .hm-use-ref,
+    .gate-retry, .gate-link, .act-h, .act-skills-count, .termpanel-tab-name, .wt-tap
+  ) {
+  position: relative;
+}
+:is(.window.narrow, :root[data-narrow="true"]) :is(
+    .be-link, .be-pen, .mp-link, .mp-wrap > .mp, .ph-full, .pn-ref, .rn-toggle, .pv-key, .pv-copy,
+    .ss-toast-undo, .tm-viewer-btn, .pg-x, .pg-link, .rm-send-btn, :where(.ap-cmd > .copy-btn), .acc-dots, .acc-dotbtn, .pg-botchip, .tk-repo, .tk-src-b, .tk-gh-chip, .tk-badge, .pg-send, .mp-chip, .upd, .head-back, .usage-m,
+    .msg-copy, .msg-speak, .voice-btn, .voice-tidy-chip, .tl-jump, .mseg > button, .tk-seg > button, .rn-dh .ui-ib, .tk-dash-x, .ui-ib, .rn-pr a, .pg-sug > button,
+    .th-ov-jump, .th-h, .th-confirm-b > button, .tr-port, .ss-toggle, .side-sh-row .ss-plus, .side-sh-row .ss-fold-all,
+    .card-btn, .iv-chip, .msg-edit, .rc-x, .sa-chat, .tm-step button, .pf-copy, .tpaste-b, .termpanel-ib, .termpanel-tab-x, .ss-split-x, .ss-split-grip, .cn-go, .att-x, .md-pre-copy, .cm-recall,
+    label.search-f, label.search, label.mp-search, label.pl-search, label.tk-search, .st-btn, .pg-btn, .pv-add-btn, .upd-dlg-btn, .ab-btn, .composer .att-plus, .composer .send, .btn, .nav-i, .usage-more, .ss-row.tr .ss-more, .ss-row.tr .ss-x, .fwd-b > button, .ss-rfolder-go,
+    .pn-btn, .ss-mob-btn, .dx-pill, .dx-viewed-btn, .dx-toc-head, .pr-btn, .wf-icon-btn, .wf-chip, .her-pick-btn, .term-util-btn, .ctx-ring-btn, .bg-pill-btn, .bg-pop-open, .term-model-chip, .term-peek-trigger, .tchat-model-pill, .mmap-search-btn, .btw-btn, .tq-btn, .oob-btn, .hm-use-ref,
+    .gate-retry, .gate-link, .act-h, .act-skills-count, .termpanel-tab-name, .wt-tap
+  )::before {
+  content: "";
+  position: absolute;
+  /* 45px, not 44: a 1px border sits outside the box these offsets measure from */
+  inset: min(0px, calc((100% - 45px) / 2));
+}
+
+/* ---------------------------------------------------------------- a control that grows where a ring has no room */
+/* the words of a segment, a chip or a link are 36 to 44px wide: side by side they cannot share a ring, so each is 44 wide */
+:is(.window.narrow, :root[data-narrow="true"]) :is(.th-ov-add, .th-ov-primary, .th-ov-secondary, .th-ov-search, .th-confirm-b > button, .needs-opt, .tel-ref, .tel-peer-btn, .acc-bots, .acc-addbtn, .xterm-media-expand, .kbe-mini, .kbe-preset, .kbe-mod, .kbe-btn, .tm-step button, .msg-retry, .rm-icon-btn, .rm-chip-x, .rm-attach-btn, .rm-set-seg-btn, .mseg > button, .tk-seg > button, .bv-tools button, .pg-chip, .bp-link, .details-edit, .ew-places, .term-key, .pn-btn, .st-v > .st-btn, .mp-chip, .ss-mob-btn, .dx-pill, .dx-viewed-btn, .pr-btn, .wf-icon-btn, .wf-crumb, .wf-chip, .term-util-btn, .ctx-ring-btn, .bg-pill-btn, .term-model-chip, .term-peek-trigger, .tchat-model-pill, .mmap-search-btn, .btw-btn, .tq-btn, .oob-btn, .ss-launch-list .ss-shell-more) {
+  min-width: 44px;
+}
+/* and 44 tall: a segment's choices wrap onto a second row where the row is narrow, one right under another */
+:is(.window.narrow, :root[data-narrow="true"]) :is(.th-ov-add, .th-ov-primary, .th-ov-secondary, .th-ov-search, .needs-opt, .tel-ref, .tel-peer-btn, .acc-bots, .acc-addbtn, .xterm-media-expand, .kbe-mini, .kbe-preset, .kbe-in, .kbe-mod, .kbe-btn, .tm-font, .tm-step input, .msg-retry, .rm-chip-x, .rm-attach-btn, .rm-set-seg-btn, .bv-tools button, .mseg > button, .tk-seg > button, .ew-places, .dx-file-head, .pn-pick select[data-testid="panel-diff-pick"]) {
+  min-height: 44px;
+}
+/* a page's back arrow sits against the menu button: it is 44 wide and takes the room back from its right margin */
+.window.narrow .head-back {
+  min-width: 44px;
+  margin-right: -10px;
+}
+:root[data-narrow="true"] .ho-card :is(.ho-b button, .ho-goal input),
+.window.narrow .head .who-btn,
+.window.narrow .tk-src-b {
+  min-height: 44px;
+}
+:root[data-narrow="true"] .ho-b button,
+.window.narrow .head.th-head .who-btn {
+  min-width: 44px;
+}
+/* rows: a row of a list is one finger tall (New terminal's sheet too: its computer tabs, folder, search and rows) */
+:is(.window.narrow, :root[data-narrow="true"]) :is(.act-step.has-diff, .au-main, .pv-row, .pv-head, .sk-row, .tm-row, .lk-list > a.lk, .ss-start, .ss-dev-tab, .ss-dev-add-btn, .ss-launch-folder, input.ss-launch-in, .ss-launch-folders .ss-item, .mp-opt, .bots-q, .pg-ask-in, .her-say textarea, .mem-bot-select, .rm-composer-input, .rm-set-in, .st-q, .del-input, .bp-del-btn, label.mp-search, label.pl-search, label.tk-search, .pn-input, .tf-head, .tf-row, .dx-toc-item, .dx-commit-row, .pr-select, .wf-crumb, .wf-row) {
+  min-height: 44px;
+}
+/* New terminal's agent rows stand one on another in a sheet whose height is worked out, so a row can start between two
+   pixels: 45px, as for the rings, keeps each one a whole finger wherever it lands */
+:is(.window.narrow, :root[data-narrow="true"]) .ss-launch-list .ss-item {
+  min-height: 45px;
+}
+.window.narrow :is(.ss-start, .rm-top .head-back, .pn-pick select[data-testid="panel-diff-pick"], .search input) {
+  height: 44px;
+}
+/* the search field is a finger tall; its ring below widens its hit area */
+:is(.window.narrow, :root[data-narrow="true"]) .search-f,
+:is(.window.narrow, :root[data-narrow="true"]) .search {
+  height: 44px;
+  /* outlined, not filled grey */
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.window.narrow .acc-bots,
+.window.narrow .lk-list > a.lk {
+  display: inline-flex;
+  align-items: center;
+}
+.window.narrow .mp-chips {
+  gap: 8px 4px;
+  margin-inline: -12px;
+  padding-inline: 12px;
+}
+/* the plan list's refresh sits in the panel's right gutter at 44px (runs.css draws it 24) */
+.window.narrow :is(.rn > .pn-sec:first-child .pn-ref, .her-ctl .ui-ib) {
+  width: 44px;
+  height: 44px;
+}
+
+/* ---------------------------------------------------------------- a menu clears its trigger's ring */
+/* a control drawn under 44px reaches out 9px past its edge; the menu it opens starts past that ring, so a second press
+   on the trigger closes the menu instead of landing on its first row */
+.window.narrow .ui-pop-bottom {
+  top: calc(100% + 10px);
+}
+.window.narrow .ui-pop-top {
+  bottom: calc(100% + 10px);
+}
+.window.narrow .head > .head-right:has(> [data-testid="home-jump-board"]) {
+  gap: 20px;
+}

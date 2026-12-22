@@ -41,21 +41,21 @@ export const portUrl = (port: number): string => `http://localhost:${port}`;
  *  call (ports.rs, by the process that holds it); a port number alone hides nothing. */
 export function cleanPorts(v: unknown): TermPort[] {
   if (!Array.isArray(v)) return [];
-  const out: TermPort[] = [];
+  const byPort = new Map<number, TermPort>();
   for (const p of v as unknown[]) {
     if (!p || typeof p !== "object") continue;
     const { port, wide, name } = p as Record<string, unknown>;
     if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65_535) continue;
     // eslint-disable-next-line no-control-regex
     if (typeof name !== "string" || !name || name.length > NAME_MAX || /[\u0000-\u001f\u007f-\u009f]/.test(name)) continue;
-    const prev = out.find((o) => o.port === port);
+    const prev = byPort.get(port);
     if (prev) {
       prev.wide ||= wide === true;
       continue;
     }
-    out.push({ port, wide: wide === true, name });
+    byPort.set(port, { port, wide: wide === true, name });
   }
-  return out.sort((a, b) => a.port - b.port);
+  return [...byPort.values()].sort((a, b) => a.port - b.port);
 }
 
 /** The chips a row shows (the first CHIPS_MAX by port) and how many more it has. */
@@ -66,24 +66,40 @@ export function chipsOf(ports: readonly TermPort[], max = CHIPS_MAX): { shown: T
 // ---- the store --------------------------------------------------------------------------------------------------
 
 const NONE: TermPort[] = [];
-const byRow = new Map<string, TermPort[]>();
+const byRow = new Map<string, { ports: TermPort[]; pty?: number }>();
 const subs = new Set<() => void>();
-const keyOf = (ps: readonly TermPort[]) => ps.map((p) => `${p.port}:${p.wide ? 1 : 0}:${p.name}`).join(",");
+let generation = 0;
 
 /** Row `id`'s ports now. */
-export const portsOf = (id: string): TermPort[] => byRow.get(id) ?? NONE;
+export const portsOf = (id: string): TermPort[] => byRow.get(id)?.ports ?? NONE;
 
-/** Set (or with none, forget) row `id`'s ports; readers hear only of a change. */
-export function setPorts(id: string, ports: TermPort[] | null): void {
-  const next = ports?.length ? ports : null;
-  if (keyOf(byRow.get(id) ?? NONE) === keyOf(next ?? NONE)) return;
-  if (next) byRow.set(id, next);
-  else byRow.delete(id);
+/** The terminal which reported this particular menu entry, while still current. */
+export function ownerOfPort(id: string, port: TermPort): number | undefined {
+  const row = byRow.get(id);
+  return row?.ports.includes(port) ? row.pty : undefined;
+}
+
+/** Keep an unchanged menu entry stable across polls, but never across PTYs. */
+export function setPorts(id: string, ports: TermPort[] | null, pty?: number): void {
+  if (!ports?.length) {
+    if (!byRow.delete(id)) return;
+  } else {
+    const row = byRow.get(id);
+    const prev = row?.pty === pty ? row?.ports : undefined;
+    const previous = new Map(prev?.map((p) => [p.port, p]));
+    const next = ports.map((p) => {
+      const old = previous.get(p.port);
+      return old && old.wide === p.wide && old.name === p.name ? old : p;
+    });
+    if (prev && prev.length === next.length && prev.every((p, i) => p === next[i])) return;
+    byRow.set(id, { ports: next, pty });
+  }
   for (const fn of [...subs]) fn();
 }
 
 /** Forget every row's ports (the setting went off; tests). */
 export function clearPorts(): void {
+  generation++;
   for (const id of [...byRow.keys()]) setPorts(id, null);
 }
 
@@ -154,11 +170,15 @@ export function startPortsPoll(d: PortsDeps, every = PORTS_POLL_MS): () => void 
         return;
       }
       const rows = d.rows();
-      const ids = new Set(rows.map((r) => r.id));
-      for (const id of [...byRow.keys()]) if (!ids.has(id)) setPorts(id, null);
+      const ids = new Map(rows.map((r) => [r.id, r.pty]));
+      for (const [id, row] of byRow) {
+        if (!ids.has(id) || (row.pty !== undefined && ids.get(id) !== row.pty)) setPorts(id, null);
+      }
       if (!rows.length || !d.ask || !d.inFront()) return;
       const t0 = Date.now();
       if (out && t0 - out.at < PORTS_ASK_TIMEOUT_MS) return;
+      const version = generation;
+      const prior = new Map(byRow);
       const mine = { at: t0, p: d.ask(rows.map((r) => r.pty)).catch(() => null) };
       out = mine;
       void mine.p.finally(() => {
@@ -169,13 +189,13 @@ export function startPortsPoll(d: PortsDeps, every = PORTS_POLL_MS): () => void 
       const got = await Promise.race([mine.p, new Promise<null>((res) => (wait = setTimeout(() => res(null), PORTS_ASK_TIMEOUT_MS)))]);
       // an answer in time takes its timer with it: no 8 s timer is left behind each tick
       clearTimeout(wait);
-      if (stopped || !got || !d.on()) return;
+      if (stopped || version !== generation || !got || !d.on()) return;
       // the rows as they are now: one that ended or left while the ask was out is not set again
       const now = new Map(d.rows().map((r) => [r.id, r.pty] as const));
+      const listed = new Map(got.map((r) => [r?.pty, r?.ports]));
       for (const r of rows) {
-        if (now.get(r.id) !== r.pty) continue;
-        const f = got.find((x) => x?.pty === r.pty);
-        setPorts(r.id, cleanPorts(f?.ports));
+        if (now.get(r.id) !== r.pty || prior.get(r.id) !== byRow.get(r.id)) continue;
+        setPorts(r.id, cleanPorts(listed.get(r.pty)), r.pty);
       }
     } finally {
       if (!stopped) timer = setTimeout(() => void tick(), every);

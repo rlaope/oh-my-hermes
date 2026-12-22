@@ -123,6 +123,27 @@ Python, and keeps one `ssh` link (the same one Remote machines uses) to that ser
 when it drops. Settings › General › Server has Change server and Use this computer, which deletes the file.
 Terminals stay this computer's own, apart from a terminal opened on that server itself (rule 68); handing a bot a folder here and remote machines are off. `BOUNDARY.md` rule 47.
 
+### Remote Web Mode (mobile browser & PWA)
+
+omher includes an opt-in Remote Web Mode (`apps/omher/remote/server.mjs` and `relay.mjs`) so you can reach your running
+omher instance from a phone or tablet browser and install it as a standalone `omher` PWA (over a tunnel such as
+Cloudflare Tunnel or Tailscale, or on a trusted loopback/LAN bind).
+
+- **Coexist or headless host**: launch the desktop app with `OMHER_REMOTE_RELAY` (and `OMHER_REMOTE_COEXIST=1` to keep
+  the desktop window open alongside a hidden `"remote-host"` webview). Phone clients authenticate via a bearer token or
+  Cloudflare Access JWT; per-request CSP nonces guard the injected bootstrap, and `window.__OMHER_PHONE_TOKEN__` is
+  deleted immediately after capture ([rule 113](../../docs/OMHER-BOUNDARY.md)).
+- **Hardened phone boundary**: Rust `phone_gate` refuses all 41 desktop-only Tauri commands on phone webviews, and both
+  `remote/server.mjs` and `bridge/omher_bridge.py` refuse 8 destructive/host-privilege bridge ops (`bots.routes_set`,
+  `bots.delete`, `computer.toggle`, `computer.install`, `computer.grant`, `machines.set`, `device.authorize`,
+  `device.exec`).
+- **Mobile workspace & terminal UX**: responsive `< 700px` layout with Home dashboard, swipe drawer, mobile terminal
+  key bar (`TermKeys`), `TermChat` conversational view + ordered `term_queue`, offline message outbox, self-hosted
+  RFC 8030/8291/8292 Web Push notifications (no third-party webhooks; [rule 114](../../docs/OMHER-BOUNDARY.md)),
+  loopback-only sandboxed Web Preview reverse proxy ([rule 115](../../docs/OMHER-BOUNDARY.md)), safe Git worktree
+  create/remove ([rule 116](../../docs/OMHER-BOUNDARY.md)), and strictly read-only Workspace Files, Extended Diff, and
+  Pull Request inspection ([rule 117](../../docs/OMHER-BOUNDARY.md), [rule 118](../../docs/OMHER-BOUNDARY.md)).
+
 ## Command line
 
 The omher binary answers a few read-only commands, so an agent or a script can ask what runs without opening the

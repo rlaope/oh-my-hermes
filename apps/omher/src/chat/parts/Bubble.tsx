@@ -1,4 +1,5 @@
 import { memo, useState, type ReactNode } from "react";
+import { useNarrow } from "../../app/narrow";
 import type { MessageItem } from "../../state/store";
 import type { Bot } from "../../lib/protocol";
 import { useReadAloud } from "../voice/ReadAloud";
@@ -129,6 +130,7 @@ export const Bubble = memo(function Bubble({
   streaming,
   passive: previewOnly,
   bot,
+  author,
   chatKey,
   face,
   faceEl,
@@ -136,6 +138,7 @@ export const Bubble = memo(function Bubble({
   onEdit,
   editKeepsFiles,
   from,
+  turnIndex,
   last,
   paused,
   quote,
@@ -146,6 +149,7 @@ export const Bubble = memo(function Bubble({
   onQueueEdit,
   onQueueDrop,
   speak,
+  speakFallback,
 }: {
   item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "autoSteer" | "waiting">
     | { kind: "progress"; text: string };
@@ -154,6 +158,8 @@ export const Bubble = memo(function Bubble({
   passive?: boolean;
   /** The bot whose face sits beside its bubble; `face` false keeps the indent without repeating it. */
   bot?: string;
+  /** Optional author label for structured agent transcripts. */
+  author?: string;
   /** A user bubble's chat (its key): the pictures Hermes saved with it are read in that chat's bot. */
   chatKey?: string;
   face?: boolean;
@@ -173,6 +179,8 @@ export const Bubble = memo(function Bubble({
   /** A user bubble someone else sent (a parent agent, in a read-only agent-to-agent chat): their small mark and name
    *  above it. */
   from?: ReactNode;
+  /** Optional turn index used by the mobile ChatMinimap scroll target. */
+  turnIndex?: number;
   /** Why a held message waits, when the turn is not the reason (the chat is being read again after a reconnect): its
    *  clock's tooltip. */
   heldWhy?: string;
@@ -186,7 +194,10 @@ export const Bubble = memo(function Bubble({
   onQuote?: (id: string) => void;
   /** A bot answer in that bot's main chat or one of its threads: read aloud through this bot's own Hermes (rule 54). */
   speak?: Bot;
+  /** Allow browser speechSynthesis fallback when server TTS is unavailable. */
+  speakFallback?: boolean;
 }) {
+  const narrow = useNarrow();
   if (item.kind === "user") {
     // one being steered into the running answer reads as a plain sent message (messenger style), not a held one
     const held = !!item.held && !item.autoSteer;
@@ -262,6 +273,7 @@ export const Bubble = memo(function Bubble({
       <div
         className={`msg u${item.wait ? ` ${item.wait}` : ""}${held ? " held" : ""}`}
         data-testid="bubble-user"
+        data-turn-index={turnIndex}
         data-wait={item.wait}
         data-held={held || undefined}
         data-steered={item.steered || undefined}
@@ -365,11 +377,16 @@ export const Bubble = memo(function Bubble({
       ) : (
         faceNode
       )}
+      {narrow && bot && face !== false && author && (
+        <span className="msg-author" data-testid="msg-author">
+          {author}
+        </span>
+      )}
       {/* one column beside the face: the caption, then the files under it, both on the bubble's left edge; a reply that
           was only a draft block shows its chip alone */}
       <div className="msg-col">
         {(shown || streaming || (paths.length === 0 && shown === text)) && (
-          <AnswerText text={shown} streaming={!!streaming} allowImages={!passive} speak={streaming || passive ? undefined : speak} />
+          <AnswerText text={shown} streaming={!!streaming} allowImages={!passive} speak={streaming || passive ? undefined : speak} speakFallback={streaming || passive ? false : speakFallback} />
         )}
         {bot && !streaming && paths.length > 0 && <MediaList bot={bot} paths={paths} />}
         {/* an `omher-peer` draft in a finished reply: its Connect over SSH chip (a bot's main chat only) */}
@@ -406,8 +423,8 @@ export const Bubble = memo(function Bubble({
 
 /** An answer's text in its bubble, with its quiet copy control and, in a bot's main chat or thread (`speak`), its read
  *  aloud control (BOUNDARY rule 54), whose notice and state go under the bubble. */
-function AnswerText({ text, streaming, allowImages, speak }: { text: string; streaming: boolean; allowImages: boolean; speak?: Bot }) {
-  const voice = useReadAloud(speak && text.trim() ? speak : undefined, text);
+function AnswerText({ text, streaming, allowImages, speak, speakFallback }: { text: string; streaming: boolean; allowImages: boolean; speak?: Bot; speakFallback?: boolean }) {
+  const voice = useReadAloud(speak && text.trim() ? speak : undefined, text, { allowBrowserFallback: Boolean(speakFallback) && Boolean(text.trim()) });
   return (
     <>
       <div className="b md" lang={koText(text)}>

@@ -2,8 +2,47 @@
 // provider the bot's config names, with Continue and Cancel. Continue is remembered on this computer (voice.ts).
 // While it is open the keyboard stays in it (Tab and Shift+Tab go round its two buttons) and Escape is Cancel; the
 // caller puts the keyboard back where the person needs it when it closes.
-import type { KeyboardEvent } from "react";
+import { useState, type KeyboardEvent } from "react";
 import { t } from "../../i18n";
+import { browserVoiceChoice, setBrowserVoiceChoice } from "./voice";
+
+export function BrowserVoiceNotice({
+  use,
+  onContinue,
+  onCancel,
+}: {
+  use: "mic" | "read";
+  onContinue: () => void;
+  onCancel: () => void;
+}) {
+  const [review, setReview] = useState(() => browserVoiceChoice(use) !== "deny");
+  if (!review) {
+    return (
+      <div className="voice-line" role="status">
+        {t(use === "mic" ? "voice.browserMicOff" : "voice.browserReadOff")}
+        <button className="voice-link" type="button" onClick={() => setReview(true)} data-testid={`${use}-review`}>
+          {t("voice.review")}
+        </button>
+      </div>
+    );
+  }
+  return (
+    <VoiceNotice
+      testId={`${use}-notice`}
+      title={t(use === "mic" ? "voice.micTitle" : "voice.readTitle")}
+      body={t(use === "mic" ? "voice.browserMic" : "voice.browserRead")}
+      where={t("voice.browserChoice")}
+      onContinue={() => {
+        setBrowserVoiceChoice(use, "allow");
+        onContinue();
+      }}
+      onCancel={() => {
+        setBrowserVoiceChoice(use, "deny");
+        onCancel();
+      }}
+    />
+  );
+}
 
 export function VoiceNotice({ testId, title, body, where, onContinue, onCancel }: {
   testId: string;

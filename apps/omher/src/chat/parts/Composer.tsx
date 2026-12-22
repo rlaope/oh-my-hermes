@@ -1,19 +1,21 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { Bot, Skill, VoiceSendOptions } from "../../lib/protocol";
+import type { Bot, Skill, VoiceSendOptions, WorkspaceFileEntry } from "../../lib/protocol";
 import { useStore, type OutFile, type ReplyChip } from "../../state/store";
 import type { PluginRow } from "../../lib/protocol";
 import { ArrowUp, CloseIcon, SourceIcon, StopIcon } from "../../ui";
 import { ComposerAura } from "./ComposerAura";
-import { AttachButton, Chips, chipsFor, filesFromTransfer, pluginName, useDropZone, type Chip } from "./Attach";
+import { AttachButton, Chips, chipsFor, filesFromTransfer, pluginName, useDropZone } from "./Attach";
 import "./attach.css";
+import { useTransfer, type MainTransferKey } from "./composerTransfer";
 import { CommandPicker, SkillPicker, mirrorText } from "./Skills";
 import { SIGIL, findTokens, fragmentAt, leadRow, matchSkills } from "./skillTokens";
 import { THREAD_CMD, threadCommand, threadFragment } from "./threadCommand";
 import { ThreadPicker } from "./ThreadPicker";
 import { commandQuery, matchCommands, parseCommands, pickText, workflowMenu, type AgentCommand } from "./commands";
-import { getDraft, setDraft } from "../../app/drafts";
+import { getDraft, MAX_LEN, onDraftChange, setDraft } from "../../app/drafts";
 import { t, tx } from "../../i18n";
 import { composing as imeComposing } from "../../lib/ime";
+import { useNarrow, usePhone } from "../../app/narrow";
 import { commandLike, suggestionKey } from "./nextPrompt";
 import { newer, older, onFirstLine, onLastLine, type Recall, type Step } from "./promptHistory";
 import { useVoiceMic } from "../voice/useVoiceMic";
@@ -27,6 +29,24 @@ import {
   useDesignFocusTick,
 } from "../../preview/attachedElements";
 import { composeMessageWithDesignElements, summarizeElement } from "../../preview/designPick";
+import { parseBtwCommand } from "./SideQuestions";
+
+export const LONG_PASTE_CHARS = 2000;
+export const LONG_PASTE_LINES = 30;
+
+/** Returns true when pasted text is long enough to offer automatic file attachment on mobile composers. */
+export function isLongPasteText(raw: string): boolean {
+  if (!raw) return false;
+  if (raw.length >= LONG_PASTE_CHARS) return true;
+  let lines = 1;
+  for (let i = 0; i < raw.length; i++) {
+    if (raw.charCodeAt(i) === 10) {
+      lines++;
+      if (lines >= LONG_PASTE_LINES) return true;
+    }
+  }
+  return false;
+}
 
 const CrosshairIcon = () => (
   <svg className="dc-ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -86,6 +106,17 @@ export function Composer({
   onNewThread,
   history,
   voice,
+  voiceFallback = false,
+  voicePromptHint,
+  voiceDefaultTidy = false,
+  modelSlot,
+  fileTarget,
+  onPickCommand,
+  onBtw,
+  onScheduleInput,
+  onSchedule,
+  transferKey,
+  terminalDraft,
   onVoiceSend,
 }: {
   bot: Bot;
@@ -93,7 +124,7 @@ export function Composer({
   /** An approval or question card of this bot is waiting above: the placeholder points at it. */
   asking?: boolean;
   offline: boolean;
-  onSend: (text: string) => void;
+  onSend: (text: string) => void | Promise<string | null>;
   /** Only manual, unadorned submissions are eligible for local controls. */
   onDirectSend?: (text: string) => Promise<boolean> | undefined;
   /** Queue the follow-up for after the running turn instead of steering it (Ctrl+Enter while a turn runs). */
@@ -132,18 +163,50 @@ export function Composer({
   history?: string[];
   /** The bot whose own Hermes turns the composer's recordings into text (a bot's main chat or one of its threads). */
   voice?: Bot;
+  /** Allow automatic fallback to browser Web Speech API when no local Hermes bot or server STT is available. */
+  voiceFallback?: boolean;
+  /** Optional bounded prompt hint (app language, workspace filenames, slash commands) for server STT. */
+  voicePromptHint?: string;
+  /** Default state of code-preserving filler tidy pass when user has not explicitly persisted one. */
+  voiceDefaultTidy?: boolean;
+  /** Optional narrow-viewport model strip shown above the composer row. */
+  modelSlot?: ReactNode;
+  /** Optional workspace target (`cwd` or `bot`) enabling `@file` fuzzy path mentions. */
+  fileTarget?: { bot?: string; cwd?: string };
+  /** Optional hook when a command is picked from the `/` menu; returning true handles it directly (e.g. `/resume` picker). */
+  onPickCommand?: (cmd: AgentCommand) => boolean | void;
+  /** Optional handler for `/btw <question>` ephemeral side questions that must not mutate the main thread. */
+  onBtw?: (question: string) => void;
+  onScheduleInput?: (text: string, textOnly: boolean, restore?: () => void) => void;
+  onSchedule?: () => void;
+  transferKey?: string | MainTransferKey;
+  /** Retain unsent attachments for this terminal until its row closes. */
+  terminalDraft?: string;
   /** Sends a spoken turn during an active realtime voice call (`voice_turn` / `surface: "voice-live"`, rule 99). */
   onVoiceSend?: (text: string, opts: VoiceSendOptions) => Promise<void> | void;
 }) {
+  const phone = usePhone();
+  const narrow = useNarrow();
   // unsent text survives switching chats and restarts (drafts.ts; the composer is keyed by its chat)
   const [text, setText] = useState(() => getDraft(bot.name));
   // A restored draft, suggestion, transcript or app-provided draft cannot enable a loop by itself.
   const prefilledText = useRef(text);
   const textRevision = useRef(0);
   useEffect(() => setDraft(bot.name, text), [bot.name, text]);
-  const [chips, setChips] = useState<Chip[]>([]);
-  const [sending, setSending] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  useEffect(
+    () =>
+      onDraftChange(() => {
+        const external = getDraft(bot.name);
+        if (recall.current?.draft === external) return;
+        recall.current = null;
+        setText(external);
+      }),
+    [bot.name],
+  );
+  const { item: transfer, chips, sending: transferSending, err, setChips, setErr } = useTransfer(transferKey ?? bot.name, terminalDraft);
+  const [localSending, setLocalSending] = useState(false);
+  const sending = transferSending || localSending;
+  const setSending = setLocalSending;
   const ref = useRef<HTMLTextAreaElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const mirror = useRef<HTMLDivElement>(null);
@@ -154,6 +217,17 @@ export function Composer({
   const good = chips.filter((c) => !c.reason);
   const has = text.trim().length > 0 || good.length > 0 || designElements.length > 0;
   const store = useStore();
+  const tooLong = text.length > MAX_LEN;
+  const blocked = tooLong ? t("cmp.draftTooLong") : good.length > 0 && !onSendFiles ? t("cmp.filesUnavailable") : null;
+  const textOnly = !sending && !chips.length && !designElements.length && !tooLong;
+  useLayoutEffect(() => {
+    if (!onScheduleInput) return;
+    onScheduleInput(text, textOnly, recall.current ? () => {
+      const saved = recall.current?.draft ?? "";
+      recall.current = null;
+      setText(saved);
+    } : undefined);
+  }, [onScheduleInput, text, textOnly]);
   const suggestion = store.chats[bot.name]?.suggestion ?? "";
   const dropSuggestion = store.dropSuggestion;
   // a suggestion is for the chat it came from: leaving the chat (another bot, thread or session) drops it
@@ -188,6 +262,46 @@ export function Composer({
   const [caret, setCaret] = useState<number | null>(null);
   const [focused, setFocused] = useState(false);
   const [typePulse, setTypePulse] = useState(0);
+  const fileBot = fileTarget ? fileTarget.bot : /^(s|fold):/.test(bot.name) ? undefined : bot.name;
+  const fileCwd = fileTarget?.cwd;
+  const mentionQuery = useMemo(() => {
+    if (!narrow || !focused || caret === null || (!fileBot && !fileCwd)) return null;
+    const match = /(?:^|\s)@([^\s@]{0,80})$/.exec(text.slice(0, caret));
+    if (!match) return null;
+    return { start: caret - match[1].length - 1, end: caret, params: { bot: fileBot, cwd: fileCwd, query: match[1], limit: 8 } };
+  }, [narrow, focused, caret, text, fileBot, fileCwd]);
+  const [mentions, setMentions] = useState<{ query: NonNullable<typeof mentionQuery>; entries: WorkspaceFileEntry[] }>();
+  const [mentionIdx, setMentionIdx] = useState(0);
+  const mentionHits = mentions?.query === mentionQuery ? mentions.entries : [];
+  const { filesSearch } = store;
+  useEffect(() => {
+    if (!mentionQuery) return;
+    let alive = true;
+    const timer = setTimeout(() => {
+      filesSearch(mentionQuery.params).then(
+        ({ entries }) => {
+          if (!alive) return;
+          setMentions({ query: mentionQuery, entries });
+          setMentionIdx(0);
+        },
+        () => { if (alive) setMentions(undefined); },
+      );
+    }, 120);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [mentionQuery, filesSearch]);
+
+  const pickMention = (entry: WorkspaceFileEntry) => {
+    if (!mentionQuery) return;
+    const inserted = `@${entry.path} `;
+    const next = `${text.slice(0, mentionQuery.start)}${inserted}${text.slice(mentionQuery.end)}`;
+    placeCaret.current = mentionQuery.start + inserted.length;
+    edit(next);
+    setMentions(undefined);
+    ref.current?.focus();
+  };
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [active, setActive] = useState<number | null>(null);
   const placeCaret = useRef<number | null>(null);
@@ -263,6 +377,11 @@ export function Composer({
     if (cmdOpen) cmdPop.current?.querySelector(".sk-row.on")?.scrollIntoView({ block: "nearest" });
   }, [cmdOpen, cmdAt]);
   const pickCommand = (c: AgentCommand) => {
+    if (onPickCommand?.(c) === true) {
+      edit("");
+      setCmdDismissed(null);
+      return;
+    }
     const next = pickText(c);
     placeCaret.current = next.length;
     edit(next);
@@ -393,9 +512,10 @@ export function Composer({
       return [...cur, ...chipsFor(files, valid.length, imgs)];
     });
     ref.current?.focus();
-  }, []);
+  }, [setChips, setErr]);
 
   const remove = (id: string) => {
+    if (transfer.pending?.some((file) => file.id === id)) return;
     setErr(null); // the file a refusal named may be the one that goes
     setChips((cur) => {
       const gone = cur.find((c) => c.id === id);
@@ -404,10 +524,31 @@ export function Composer({
     });
   };
 
-  // Unsent chips let go of their local copies when the composer goes; sent ones live on in the bubble.
-  const latest = useRef(chips);
-  latest.current = chips;
-  useEffect(() => () => latest.current.forEach((c) => c.url && URL.revokeObjectURL(c.url)), []);
+  /** Converts a long-paste-as-file chip back into inline draft text with one tap. */
+  const pasteChipAsText = (id: string) => {
+    if (transfer.pending?.some((file) => file.id === id)) return;
+    const target = transfer.read().chips.find((c) => c.id === id);
+    if (!target?.longPasteText) return;
+    const next = text ? `${text}\n${target.longPasteText}` : target.longPasteText;
+    if (next.length > MAX_LEN) return setErr(t("cmp.pasteTooLong"));
+    remove(id);
+    edit(next);
+    ref.current?.focus();
+  };
+
+  const addLongPasteFile = useCallback((raw: string) => {
+    const lineCount = raw.split(/\r?\n/).length;
+    const file = new File([raw], t("cmp.longPasteName"), { type: "text/plain" });
+    setErr(null);
+    setChips((cur) => {
+      const valid = cur.filter((c) => !c.reason);
+      const imgs = valid.filter((c) => c.attach === "image").length;
+      const [created] = chipsFor([file], valid.length, imgs);
+      if (!created) return cur;
+      return [...cur, { ...created, longPasteText: raw, longPasteLines: lineCount }];
+    });
+    ref.current?.focus();
+  }, [setChips, setErr]);
 
   const overlay = useDropZone(wrap, !offline && !!onSendFiles, add);
 
@@ -428,7 +569,16 @@ export function Composer({
     placeCaret.current = put.caret;
     edit(put.text);
   };
-  const mic = useVoiceMic({ bot: voice, offline, insert: insertWords, focusBox: () => ref.current?.focus() });
+  const mic = useVoiceMic({
+    bot: voice,
+    target: JSON.stringify([transferKey ?? bot.name, reply?.session_id]),
+    allowBrowserFallback: voiceFallback,
+    promptHint: voicePromptHint,
+    defaultTidy: voiceDefaultTidy,
+    offline,
+    insert: insertWords,
+    focusBox: () => ref.current?.focus(),
+  });
   const call = useVoiceCall({
     bot: voice,
     chatKey: bot.name,
@@ -467,7 +617,13 @@ export function Composer({
   };
 
   const send = async (forceQueue = false) => {
-    if (!has || offline || sending) return;
+    if (!has || blocked || offline || sending || transfer.pending) return;
+    const btwQuestion = onBtw && good.length === 0 ? parseBtwCommand(text) : null;
+    if (btwQuestion !== null && onBtw) {
+      edit(recall.current?.draft ?? "");
+      onBtw(btwQuestion);
+      return;
+    }
     triggerSpark();
     const sentDesign = designElements;
     if (threadCmd && onNewThread) {
@@ -502,7 +658,10 @@ export function Composer({
         const revision = textRevision.current;
         setSending(true);
         try {
-          if (!(await check)) onSend(outText);
+          if (!(await check)) {
+            const why = await onSend(outText);
+            if (why) return setErr(why);
+          }
           if (textRevision.current === revision) edit("");
         } catch (e) {
           setErr(e instanceof Error ? e.message : String(e));
@@ -512,26 +671,45 @@ export function Composer({
         return;
       }
       prefilledText.current = "";
-      if (forceQueue && onQueue) onQueue(outText);
-      else onSend(outText);
+      if (forceQueue && onQueue) {
+        onQueue(outText);
+        edit("");
+        return;
+      }
+      const revision = textRevision.current;
+      const answer = onSend(outText);
+      if (answer) {
+        transfer.start([]);
+        try {
+          const why = await answer;
+          if (why) return setErr(why);
+          if (textRevision.current === revision) edit("");
+        } catch (e) {
+          setErr(e instanceof Error ? e.message : String(e));
+        } finally {
+          transfer.finish();
+        }
+        return;
+      }
       edit("");
       return;
     }
     // A new draft can have the same text and filenames as the one still uploading.
     const submittedRevision = textRevision.current;
     const submittedChips = new Set(good.map((c) => c.id));
-    setSending(true);
+    transfer.start(good);
     setErr(null);
     if (sentDesign.length > 0) clearDesignElements(bot.name);
     try {
       await onSendFiles(outText, good);
+      if (terminalDraft) for (const chip of good) if (chip.url) URL.revokeObjectURL(chip.url);
       if (textRevision.current === submittedRevision) edit("");
       setChips((cur) => cur.filter((c) => !submittedChips.has(c.id)));
     } catch (e) {
       if (sentDesign.length > 0) restoreDesignElements(bot.name, sentDesign);
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
-      setSending(false);
+      transfer.finish();
     }
   };
 
@@ -593,10 +771,10 @@ export function Composer({
         <div className={`composer${has ? " has" : ""}${running ? " running" : ""}${spark ? " spark" : ""}`} data-testid="composer-box">
         {call.strip}
         {mic.line}
-        <Chips chips={chips} onRemove={remove} />
-        {err && (
+        <Chips chips={chips} onRemove={remove} onPasteAsText={pasteChipAsText} />
+        {(blocked || err) && (
           <div className="att-err" role="alert" data-testid="attach-error">
-            {err}
+            {blocked || err}
           </div>
         )}
         {(reply || designElements.length > 0) && (
@@ -653,6 +831,28 @@ export function Composer({
             })}
           </div>
         )}
+        {modelSlot && <div className="cm-bar">{modelSlot}</div>}
+        {mentionQuery && mentionHits.length > 0 && (
+          <div className="wf-mention-pop" role="listbox" aria-label={t("files.mentionTitle")} data-testid="composer-file-mention">
+            <div className="wf-mention-head">{t("files.mentionTitle")}</div>
+            {mentionHits.map((entry, idx) => (
+              <button
+                key={entry.path}
+                type="button"
+                role="option"
+                aria-selected={idx === mentionIdx}
+                className={`wf-mention-item${idx === mentionIdx ? " on" : ""}`}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  pickMention(entry);
+                }}
+                data-testid={`composer-mention-${entry.name}`}
+              >
+                <span className="wf-row-name">{entry.path}</span>
+              </button>
+            ))}
+          </div>
+        )}
         <div className="composer-input">
           <div className="cm-field">
             <div className={`cm-mirror${ghost ? " ghosted" : ""}`} ref={mirror} aria-hidden="true" data-testid="composer-mirror">
@@ -690,6 +890,7 @@ export function Composer({
               }
               aria-label={t("cmp.message", { bot: bot.display_name })}
               aria-describedby={ghost ? ghostSay : undefined}
+              enterKeyHint={phone ? "enter" : "send"}
               data-testid="composer"
               onChange={(e) => {
                 if (suggestion) dropSuggestion(bot.name); // any typing (an IME's too) drops the suggestion
@@ -703,12 +904,38 @@ export function Composer({
               onBlur={() => setFocused(false)}
               onPaste={(e) => {
                 const files = filesFromTransfer(e.clipboardData);
-                if (!files.length || !onSendFiles) return;
-                e.preventDefault();
-                add(files);
+                if (files.length && onSendFiles) {
+                  e.preventDefault();
+                  add(files);
+                  return;
+                }
+                if (narrow && onSendFiles) {
+                  const pasted = e.clipboardData?.getData("text/plain") ?? "";
+                  if (isLongPasteText(pasted)) {
+                    e.preventDefault();
+                    addLongPasteFile(pasted);
+                  }
+                }
               }}
               onKeyDown={(e) => {
                 const composing = imeComposing(e);
+                if (mentionQuery && mentionHits.length > 0 && !composing) {
+                  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setMentionIdx((i) => (i + (e.key === "ArrowDown" ? 1 : mentionHits.length - 1)) % mentionHits.length);
+                    return;
+                  }
+                  if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+                    e.preventDefault();
+                    pickMention(mentionHits[mentionIdx] ?? mentionHits[0]);
+                    return;
+                  }
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setMentions(undefined);
+                    return;
+                  }
+                }
                 const key = suggestionKey(e, ghost, composing, e.currentTarget.selectionEnd === e.currentTarget.value.length);
                 if (key) {
                   e.preventDefault();
@@ -802,7 +1029,7 @@ export function Composer({
                   // When idle, it sends as a normal message.
                   e.preventDefault();
                   void send(true);
-                } else if (e.key === "Enter" && !e.shiftKey && !composing) {
+                } else if (e.key === "Enter" && !e.shiftKey && !composing && !phone) {
                   e.preventDefault();
                   void send();
                 } else if (e.key === "Backspace" && !text && designElements.length > 0) {
@@ -825,7 +1052,25 @@ export function Composer({
                 plugins={pluginsOn ? readPlugins : undefined}
                 onPlugin={addPlugin}
                 onManage={() => store.openPlugins(bot.name)}
+                onSchedule={onSchedule}
               />
+            )}
+            {narrow && !!history?.length && (
+              <button
+                type="button"
+                className="cm-recall"
+                aria-label={t("cmp.recall")}
+                title={t("cmp.recall")}
+                data-testid="composer-history"
+                onClick={() => {
+                  const el = ref.current;
+                  if (!el || !history?.length) return;
+                  const step = older(history, recall.current, text) ?? newer(history, recall.current);
+                  if (step) showRecalled(el, step);
+                }}
+              >
+                ↺
+              </button>
             )}
             {modelControl}
           </div>
@@ -845,7 +1090,7 @@ export function Composer({
                 className="send"
                 aria-label={t("cmp.send")}
                 title={t("cmp.send")}
-                disabled={!has || offline || sending}
+                disabled={!has || !!blocked || offline || sending}
                 onClick={() => void send()}
                 data-testid="send"
               >

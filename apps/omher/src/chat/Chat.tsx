@@ -1,5 +1,6 @@
 import "./chat.css";
-import { useCallback, useEffect, useState } from "react";
+import "./phone.css";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { selectAsks, useStore, type MessageItem } from "../state/store";
 import { Header } from "./parts/Header";
 import { Timeline } from "./parts/Timeline";
@@ -16,6 +17,11 @@ import { Pill } from "../ui";
 import { reasoningPill } from "./model/levels";
 import { ThreadChat } from "../threads/ThreadChat";
 import { useServerMode } from "../app/remote";
+import { useNarrow } from "../app/narrow";
+import { getDraft, setDraft } from "../app/drafts";
+import { TurnFilesSummary } from "../elsewhere/TurnFilesSummary";
+import { buildSideAnswer, SideQuestions, type SideQuestionItem } from "./parts/SideQuestions";
+import "../sidebar/telemetry.css";
 
 /** How long the chat pane stays blank waiting for the first bot list before it says where things stand. */
 export const BOTS_GRACE_MS = 1000;
@@ -25,6 +31,9 @@ export function Chat() {
   const s = useStore();
   // on a server (rule 47) a file of this computer is never sent: no +, drop or paste, one quiet line instead
   const remote = useServerMode().mode === "remote";
+  const narrow = useNarrow();
+  const [sideQuestions, setSideQuestions] = useState<SideQuestionItem[]>([]);
+  const btwSeqRef = useRef(0);
   // The bot list is late: past this the pane says where things stand again (a bridge that never opens, a hello or a
   // bots.list that failed or never answers), so a launch that goes wrong is never a blank pane.
   const [late, setLate] = useState(false);
@@ -42,6 +51,32 @@ export function Chat() {
   );
   const latest = latestAnswer(chat?.items)?.id;
   const running = !!chat?.turn;
+  useEffect(() => {
+    setSideQuestions([]);
+  }, [bot?.name]);
+  const botTurns = useMemo<{ text: string }[]>(() => {
+    const out: { text: string }[] = [];
+    for (const it of chat?.items ?? []) {
+      if (it.kind === "user" || it.kind === "assistant") out.push({ text: it.text });
+    }
+    return out;
+  }, [chat?.items]);
+  const openBotSideQuestion = useCallback(
+    (question: string) => {
+      if (!bot) return;
+      const lastTurn = botTurns[botTurns.length - 1];
+      const answer = buildSideAnswer(question, {
+        sessionTitle: bot.display_name,
+        turnCount: botTurns.length,
+        recentExcerpt: lastTurn?.text.slice(0, 140),
+      });
+      setSideQuestions((cur) => [
+        ...cur.map((it) => ({ ...it, collapsed: true })),
+        { id: ++btwSeqRef.current, question, answer, createdAt: Date.now(), collapsed: false },
+      ]);
+    },
+    [bot, botTurns],
+  );
   const afterAnswer = useCallback(
     (it: MessageItem) => bot && latest === it.id && <ComputerLine bot={bot} answer={it} running={running} />,
     [bot, latest, running],
@@ -57,7 +92,7 @@ export function Chat() {
     return (
       <div className="chat-empty" data-testid="chat-empty">
         {none ? (
-          <span>{t("chat.noBotsHint")}</span>
+          <span>{t(narrow ? "chat.noBotsHintPhone" : "chat.noBotsHint")}</span>
         ) : s.conn === "open" ? (
           t("chat.pick")
         ) : (
@@ -105,10 +140,29 @@ export function Chat() {
         <LostTurnBlock bot={bot.name} name={bot.display_name} chat={chat} offline={bot.status === "offline"} />
         <OmhPromptLine bot={bot} />
         {persistent.line}
+        {narrow && (
+          <TurnFilesSummary botName={bot.name} running={running} turnSignal={botTurns.length} />
+        )}
+        {narrow && (
+          <SideQuestions
+            items={sideQuestions}
+            onFollowUp={openBotSideQuestion}
+            onToggleCollapse={(id) =>
+              setSideQuestions((cur) => cur.map((it) => (it.id === id ? { ...it, collapsed: !it.collapsed } : it)))
+            }
+            onDismiss={(id) => setSideQuestions((cur) => cur.filter((it) => it.id !== id))}
+            onAddToDraft={(excerpt) => {
+              const cur = getDraft(bot.name);
+              setDraft(bot.name, cur ? `${cur}\n${excerpt}` : excerpt);
+            }}
+          />
+        )}
         <Composer
           key={bot.name}
           bot={bot}
           voice={bot}
+          voiceFallback={narrow}
+          voiceDefaultTidy={narrow}
           running={!!chat?.turn}
           asking={asking}
           offline={bot.status === "offline" || away}
@@ -116,6 +170,7 @@ export function Chat() {
           skills
           plugins
           modelControl={modelControl}
+          onBtw={narrow ? openBotSideQuestion : undefined}
           onSend={(text) => void s.send(text)}
           onDirectSend={persistent.input}
           onQueue={(text) => void s.send(text, { queue: true })}

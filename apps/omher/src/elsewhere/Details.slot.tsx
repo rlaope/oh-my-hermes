@@ -28,6 +28,9 @@ import { RollbackTab } from "./RollbackTab";
 import { SubagentsTab } from "./SubagentsTab";
 import { BotDesktopCard } from "./BotDesktopCard";
 import { DetailsOverview, type DetailsToolKind } from "./DetailsOverview";
+import { FilesTab } from "../files/FilesTab";
+import { PullRequestTab } from "./PullRequestTab";
+import { useNarrow } from "../app/narrow";
 import { SessionToolsBar } from "../chat/parts/SessionToolsBar";
 import { NeedsTab, useNeedsCount } from "../needs/NeedsTab";
 import { useHerPrefs } from "../her/prefs";
@@ -65,7 +68,8 @@ function writeDocked(v: boolean): void {
 export default function DetailsPanel({ bot, open, onClose }: SlotProps["detailsPanel"]) {
   const s = useStore();
   const her = useHerPrefs();
-  const tab = s.ui.panelTab;
+  const narrow = useNarrow();
+  const tab = !narrow && (s.ui.panelTab === "files" || s.ui.panelTab === "pr") ? "details" : s.ui.panelTab;
   // a tab's content stays mounted while the panel narrows shut (app.css --dur-panel) and fades with it, so the graph
   // does not vanish a frame before an empty panel slides away
   const shown = useLinger(open, 320);
@@ -179,7 +183,13 @@ export default function DetailsPanel({ bot, open, onClose }: SlotProps["detailsP
           <path d="m15 18-6-6 6-6" />
         </svg>
       </button>
-      {TABS.filter((t) => (t.id !== "needs" || needs > 0 || tab === "needs") && (t.id !== "her" || !her.hidden)).map((t) => (
+      {TABS.filter(
+        (t) =>
+          (t.id !== "needs" || needs > 0 || tab === "needs") &&
+          (t.id !== "her" || !her.hidden) &&
+          (t.id !== "files" || narrow) &&
+          (t.id !== "pr" || narrow),
+      ).map((t) => (
         <button
           key={t.id}
           type="button"
@@ -218,6 +228,8 @@ export default function DetailsPanel({ bot, open, onClose }: SlotProps["detailsP
           {shown && tab === "schedule" && <ScheduleTab bot={bot} />}
           {shown && tab === "worktrees" && <WorktreesTab bot={bot} onOpenDiff={openDiff} />}
           {shown && tab === "diff" && <DiffTab bot={bot} path={diffPath} onPick={setDiffPath} />}
+          {shown && narrow && tab === "pr" && <PullRequestTab bot={bot} path={diffPath} />}
+          {shown && narrow && tab === "files" && <FilesTab bot={bot} />}
           {shown && tab === "runs" && <RunsTab bot={bot} />}
           {shown && tab === "needs" && <NeedsTab bot={bot} />}
           {shown && tab === "her" && !her.hidden && (

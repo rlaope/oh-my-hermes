@@ -495,3 +495,76 @@
   background: color-mix(in srgb, var(--danger) 12%, var(--raise));
   color: var(--danger);
 }
+
+/* Live waveform strip, silence auto-pause state, interim preview, and code-preserving tidy chip */
+.voice-line.rec.paused .voice-dot {
+  background: var(--warn, var(--muted));
+  animation: none;
+}
+.voice-wave {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: 2px;
+  height: 14px;
+}
+.voice-bar {
+  display: block;
+  width: 2.5px;
+  height: 12px;
+  border-radius: 2px;
+  background: currentColor;
+  transform-origin: center;
+  transition: transform 90ms linear;
+}
+.voice-line.rec .voice-bar {
+  background: var(--danger);
+}
+.voice-line.rec.paused .voice-bar {
+  background: var(--muted);
+}
+.voice-tidy-chip {
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-2xs, 11px);
+  line-height: 1;
+  cursor: pointer;
+}
+.voice-tidy-chip.on {
+  border-color: var(--accent);
+  color: var(--ink);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.voice-interim {
+  font-style: italic;
+  max-width: 100%;
+  max-height: 4.5em;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.window.narrow .voice-line {
+  padding-bottom: 2px;
+  font-size: var(--fs-xs, 12px);
+  overflow-wrap: anywhere;
+}
+.window.narrow .voice-line .voice-link {
+  min-width: 44px;
+  min-height: 44px;
+}
+.window.narrow .voice-notice {
+  max-height: calc((100dvh - var(--vv-bottom, 0px) - var(--vv-top, 0px)) / 2);
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+}
+.window.narrow .voice-notice .voice-btn {
+  min-height: 0;
+  margin-block: 11px;
+}
+.window.narrow .voice-line .voice-tidy-chip {
+  min-height: 0;
+  margin-block: 13px;
+}
