@@ -40,6 +40,8 @@ pub struct Dsh {
     stale: bool,
     /// this message was already sent again once (a fresh session is never retried)
     retried: bool,
+    /// the chat was closed ([`DshChat::stop`]): no run starts any more, whoever still holds a copy of it
+    closed: bool,
 }
 
 /// The harness's answer to `--session-id` naming a session it does not have (deleted, or another machine's).
@@ -320,6 +322,9 @@ impl DshChat {
         if slot.is_some() {
             return Err("DeepSeek Harness is still answering; send this when it is done".into());
         }
+        if inner.state.lock().unwrap().closed {
+            return Err("this DeepSeek Harness chat is closed".into());
+        }
         write_patch(&inner.patch)?;
         let session = inner.state.lock().unwrap().session.clone();
         let mut argv = inner.launch.clone();
@@ -441,9 +446,15 @@ impl DshChat {
         Some((events, st.retry_fresh()))
     }
 
-    /// Stop a running message (interrupt, then a hard kill after `grace`). The chat itself holds no process.
+    /// Close the chat for good: a running message is stopped (interrupt, then a hard kill after `grace`) and no
+    /// other run starts. The person's Stop is [`Input::Interrupt`], which leaves the chat open.
     pub fn stop(&self, grace: Duration) {
-        let run = self.0.run.lock().unwrap().take();
+        let run = {
+            // under the slot's lock, so a send either started its run before this (taken here) or sees the close
+            let mut slot = self.0.run.lock().unwrap();
+            self.0.state.lock().unwrap().closed = true;
+            slot.take()
+        };
         if let Some(r) = run {
             interrupt(&r);
             let deadline = Instant::now() + grace;
@@ -791,6 +802,66 @@ mod tests {
         assert_eq!(lines[2], format!("--profile headless --patch {} --json --session-id {sid} -", patch.display()));
         assert_eq!(lines[3], "second message");
         assert_eq!(std::fs::read_to_string(patch).unwrap(), DSH_HEADLESS_PATCH);
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    /// A send still on its way when the chat closes holds a copy of the handle: it writes no overlay and starts
+    /// nothing, and neither does the second run of a message whose session was stale (#4059).
+    #[test]
+    fn a_closed_chat_starts_nothing_more() {
+        let root = std::env::temp_dir().join(format!("omher-dsh-close-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        for closed in [false, true] {
+            for first in [true, false] {
+                let patch = root.join(format!("overlay-{closed}-{first}.yml"));
+                let chat = DshChat(Arc::new(Inner {
+                    cwd: root.clone(),
+                    patch: patch.clone(),
+                    // beneath a file: never runs
+                    launch: vec![patch.join("missing").into_os_string()],
+                    path_env: OsString::new(),
+                    state: Mutex::new(Dsh::new("/w", None)),
+                    sink: Arc::new(Mutex::new(Box::new(|_| {}))),
+                    run: Mutex::new(None),
+                }));
+                let pending = chat.clone();
+                if closed {
+                    chat.stop(Duration::ZERO);
+                }
+                let sent = if first { pending.input(Input::send("hi")) } else { pending.launch("hi", false) };
+                assert!(sent.is_err());
+                assert_eq!(patch.is_file(), !closed, "closed {closed}, first {first}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_interrupted_chat_takes_the_next_message() {
+        let tmp = std::env::temp_dir().canonicalize().unwrap().join(format!("omher-dsh-interrupt-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let chat = DshChat(Arc::new(Inner {
+            cwd: tmp.clone(),
+            patch: tmp.join("p.yml"),
+            launch: vec!["/bin/sh".into(), "-c".into(), "cat >/dev/null; sleep 1".into()],
+            path_env: std::env::var_os("PATH").unwrap_or_default(),
+            state: Mutex::new(Dsh::new("/w", None)),
+            sink: Arc::new(Mutex::new(Box::new(move |x| {
+                if let ChatOut::Event(e) = x {
+                    let _ = tx.send(e);
+                }
+            }))),
+            run: Mutex::new(None),
+        }));
+        for _ in 0..2 {
+            chat.input(Input::send("hi")).unwrap();
+            assert_eq!(s(&rx.recv_timeout(Duration::from_secs(10)).unwrap(), "event"), "turn.start");
+            chat.input(Input::Interrupt).unwrap();
+            assert_eq!(s(&rx.recv_timeout(Duration::from_secs(10)).unwrap(), "outcome"), "interrupted");
+        }
+        chat.stop(Duration::ZERO);
         let _ = std::fs::remove_dir_all(tmp);
     }
 
