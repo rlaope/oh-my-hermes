@@ -3165,10 +3165,12 @@ impl Adapter for Pi {
             // what still runs after the turn: background commands (subagents have their own rows)
             "session_lifecycle" => {
                 let w = &v["lifecycle"]["waitingOn"];
-                let n: usize = w.get("background").and_then(Value::as_array).into_iter().flatten()
+                let n = w.get("background").and_then(Value::as_array).into_iter().flatten()
                     .filter(|b| !s(b, "source").starts_with("delivery:"))
-                    .map(|b| b.get("activeCount").and_then(Value::as_u64).unwrap_or(1) as usize).sum();
-                if n != self.background {
+                    .map(|b| b.get("activeCount").and_then(Value::as_u64).unwrap_or(1))
+                    .try_fold(0usize, |sum, c| sum.checked_add(usize::try_from(c).ok()?));
+                // a total that does not fit is no count: the last one stands
+                if let Some(n) = n.filter(|n| *n != self.background) {
                     self.background = n;
                     st.emit(ev("session.info", json!({"background": n})));
                 }
@@ -6550,6 +6552,11 @@ mod tests {
         let st = p.on_line(r#"{"type":"session_lifecycle","lifecycle":{"state":"waiting_background","waitingOn":{"children":0,"background":[{"source":"terminal-background-sessions","activeCount":1,"items":[{"id":"bash_1","label":"sleep 20"}]}],"human":[]}}}"#);
         assert_eq!(st.events, [json!({"event": "session.info", "background": 1})]);
         assert!(p.on_line(r#"{"type":"session_lifecycle","lifecycle":{"state":"waiting_background","waitingOn":{"children":0,"background":[{"source":"terminal-background-sessions","activeCount":1}],"human":[]}}}"#).events.is_empty());
+        // a total no count can hold is no news: the last one stands (#4068)
+        let two = |a: u64, b: u64| json!({"type": "session_lifecycle", "lifecycle": {"waitingOn": {"background": [{"activeCount": a}, {"activeCount": b}]}}}).to_string();
+        assert!(p.on_line(&two(u64::MAX, 1)).events.is_empty());
+        assert_eq!(p.background, 1);
+        assert_eq!(p.on_line(&two(2, 1)).events, [json!({"event": "session.info", "background": 3})]);
         let st = p.on_line(r#"{"type":"session_lifecycle","lifecycle":{"state":"done","waitingOn":{"children":0,"background":[{"source":"delivery:omo-senpi:wake:x","activeCount":1}],"human":[]}}}"#);
         assert_eq!(st.events, [json!({"event": "session.info", "background": 0})]);
     }
