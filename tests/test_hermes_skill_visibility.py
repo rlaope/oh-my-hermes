@@ -41,11 +41,13 @@ from omh.paths import OmhPaths
 from omh.plugin_bundle.omh import skill_shortlist
 from omh.plugin_bundle.omh.hooks import llm_hooks
 from omh.plugin_bundle.omh.installed_skills import (
+    HERMES_DISABLED_SKILLS_READER,
     HERMES_EXTERNAL_DIRS_READER,
     HERMES_SEARCH_ROOTS_READER,
     HERMES_SKILL_UTILS_MODULE,
     TIER_EXTERNAL,
     TIER_LOCAL,
+    hermes_disabled_skill_names,
     hermes_loadable_skill_names,
     installed_skill_names,
     reset_installed_skill_cache,
@@ -487,6 +489,219 @@ class LaunchCardTests(unittest.TestCase):
                 self.assertEqual(installed_omh_count(run.home, hermes), recorded if registered else None)
                 run.info()
                 self.assertEqual("Hermes sees only 7 of" in "\n".join(run.screen()), warned)
+
+
+class HermesDisabledSkillsTests(unittest.TestCase):
+    WORKFLOW_LEARNING_MESSAGE = "how does workflow learning work in omh and why did it pick doctor"
+
+    def setUp(self) -> None:
+        reset_installed_skill_cache()
+        skill_shortlist.reset_candidate_line_state()
+        self.addCleanup(reset_installed_skill_cache)
+        self.addCleanup(skill_shortlist.reset_candidate_line_state)
+
+    def _hermes_with_disabled(
+        self,
+        *roots: Path,
+        disabled: set[str] | None = None,
+        raises: bool = False,
+    ) -> types.ModuleType:
+        module = _hermes(*roots)
+
+        def read_disabled(platform: str | None = None) -> set[str]:
+            if raises:
+                raise RuntimeError("disabled lookup failed")
+            return set(disabled or ())
+
+        module.get_disabled_skill_names = read_disabled  # type: ignore[attr-defined]
+        assert hasattr(module, HERMES_DISABLED_SKILLS_READER)
+        return module
+
+    def test_runtime_disabled_skill_is_excluded_from_route_hint_and_candidate_line(self) -> None:
+        with TemporaryDirectory() as tmp:
+            paths = _paths(Path(tmp))
+            install_skill_pack(paths, profile="full")
+            hermes = self._hermes_with_disabled(
+                paths.skills_dir,
+                disabled={"omh-workflow-learning", FIRST_CANDIDATE},
+            )
+            with patch_modules({HERMES_SKILL_UTILS_MODULE: hermes}):
+                loadable = hermes_loadable_skill_names(paths.omh_home, hermes_home=paths.hermes_home)
+                assert loadable is not None
+                self.assertNotIn("workflow-learning", loadable)
+                self.assertNotIn("omh-workflow-learning", loadable)
+                self.assertNotIn(FIRST_CANDIDATE, loadable)
+                self.assertIn("doctor", loadable)
+                self.assertIn("omh-doctor", loadable)
+
+                route = str(
+                    (
+                        llm_hooks.pre_llm_call(
+                            user_message=self.WORKFLOW_LEARNING_MESSAGE,
+                            session_id="s-disabled-route",
+                            omh_home=str(paths.omh_home),
+                            hermes_home=str(paths.hermes_home),
+                            is_first_turn=False,
+                        )
+                        or {}
+                    ).get("context", "")
+                )
+                candidates = _context(paths, "s-disabled-cand", hermes)
+
+            self.assertNotIn("workflow-learning", route)
+            self.assertIn("selected=doctor", route)
+            self.assertNotIn("[OMH Capability Off]", route)
+            self.assertNotIn(FIRST_CANDIDATE, _candidates(candidates))
+            self.assertTrue(_candidates(candidates))
+
+    def test_config_yaml_disabled_and_platform_disabled_fallback_updates_on_rewrite(self) -> None:
+        with TemporaryDirectory() as tmp:
+            paths = _paths(Path(tmp))
+            install_skill_pack(paths, profile="full")
+            paths.hermes_home.mkdir(parents=True, exist_ok=True)
+            config = paths.hermes_home / "config.yaml"
+            config.write_text(
+                "skills:\n"
+                "  disabled:\n"
+                "    - ulw-context  # noisy\n"
+                "  platform_disabled:\n"
+                '    cli: \'["omh-workflow-learning"]\'\n',
+                encoding="utf-8",
+            )
+            empty_module = types.ModuleType(HERMES_SKILL_UTILS_MODULE)
+            with patch_modules({HERMES_SKILL_UTILS_MODULE: empty_module}):
+                self.assertEqual(
+                    hermes_disabled_skill_names(paths.hermes_home, platform="cli"),
+                    frozenset({"ulw-context", "omh-workflow-learning"}),
+                )
+                self.assertEqual(
+                    hermes_disabled_skill_names(paths.hermes_home, platform="discord"),
+                    frozenset({"ulw-context"}),
+                )
+                loadable_cli = hermes_loadable_skill_names(
+                    paths.omh_home, hermes_home=paths.hermes_home, platform="cli"
+                )
+                assert loadable_cli is not None
+                self.assertNotIn("context", loadable_cli)
+                self.assertNotIn("ulw-context", loadable_cli)
+                self.assertNotIn("workflow-learning", loadable_cli)
+                self.assertNotIn("omh-workflow-learning", loadable_cli)
+
+                # Rewrite config.yaml and advance mtime to verify cache invalidation.
+                config.write_text("skills:\n  disabled: [omh-lifecycle-growth]\n", encoding="utf-8")
+                stat_result = config.stat()
+                os.utime(config, ns=(stat_result.st_atime_ns, stat_result.st_mtime_ns + 1_000_000_000))
+                loadable_after = hermes_loadable_skill_names(
+                    paths.omh_home, hermes_home=paths.hermes_home, platform="cli"
+                )
+                assert loadable_after is not None
+                self.assertIn("ulw-context", loadable_after)
+                self.assertNotIn("omh-lifecycle-growth", loadable_after)
+
+    def test_disabled_skill_is_filtered_even_without_a_manifest(self) -> None:
+        with TemporaryDirectory() as tmp:
+            paths = _paths(Path(tmp))
+            paths.omh_home.mkdir(parents=True, exist_ok=True)
+            hermes = self._hermes_with_disabled(disabled={"ulw-context"})
+            with patch_modules({HERMES_SKILL_UTILS_MODULE: hermes}):
+                loadable = hermes_loadable_skill_names(paths.omh_home, hermes_home=paths.hermes_home)
+            assert loadable is not None
+            self.assertNotIn("context", loadable)
+            self.assertNotIn("ulw-context", loadable)
+            self.assertIn("doctor", loadable)
+
+    def test_raising_disabled_reader_and_empty_config_fail_open(self) -> None:
+        class _HostYamlError(Exception):
+            pass
+
+        with TemporaryDirectory() as tmp:
+            paths = _paths(Path(tmp))
+            install_skill_pack(paths, profile="full")
+            hermes = _hermes(paths.skills_dir)
+
+            def broken_reader(_platform: str | None = None) -> set[str]:
+                raise _HostYamlError("yaml parse error in host")
+
+            hermes.get_disabled_skill_names = broken_reader  # type: ignore[attr-defined]
+            with patch_modules({HERMES_SKILL_UTILS_MODULE: hermes}):
+                loadable = hermes_loadable_skill_names(paths.omh_home, hermes_home=paths.hermes_home)
+            self.assertEqual(loadable, installed_skill_names(paths.omh_home))
+
+    def test_pyyaml_zero_indent_bom_multiline_flow_nested_keys_and_kwonly_platform(self) -> None:
+        with TemporaryDirectory() as tmp:
+            paths = _paths(Path(tmp))
+            install_skill_pack(paths, profile="full")
+            paths.hermes_home.mkdir(parents=True, exist_ok=True)
+            config = paths.hermes_home / "config.yaml"
+            # PyYAML safe_dump writes block sequences at indent == key_indent; also test
+            # UTF-8 BOM, quoted/cased platform key, nested unrelated `disabled:` key, and
+            # end-to-end `pre_llm_call(..., platform="cli")` forwarding.
+            config.write_text(
+                "\ufeffskills:\n"
+                "  hub:\n"
+                "    disabled: [omh-doctor]\n"
+                "  disabled:\n"
+                "  - ulw-context\n"
+                "  - hermes-agent\n"
+                "  platform_disabled:\n"
+                '    "CLI":\n'
+                "    - omh-workflow-learning\n",
+                encoding="utf-8",
+            )
+            empty_module = types.ModuleType(HERMES_SKILL_UTILS_MODULE)
+            with patch_modules({HERMES_SKILL_UTILS_MODULE: empty_module}):
+                self.assertEqual(
+                    hermes_disabled_skill_names(paths.hermes_home, platform="cli"),
+                    frozenset({"ulw-context", "omh-workflow-learning"}),
+                )
+                self.assertNotIn("omh-doctor", hermes_disabled_skill_names(paths.hermes_home, platform="cli"))
+                route = str(
+                    (
+                        llm_hooks.pre_llm_call(
+                            user_message=self.WORKFLOW_LEARNING_MESSAGE,
+                            session_id="s-platform-disabled",
+                            omh_home=str(paths.omh_home),
+                            hermes_home=str(paths.hermes_home),
+                            platform="cli",
+                            is_first_turn=False,
+                        )
+                        or {}
+                    ).get("context", "")
+                )
+                self.assertNotIn("workflow-learning", route)
+                self.assertIn("selected=doctor", route)
+
+                # Multi-line flow list is parsed cleanly too.
+                config.write_text(
+                    "skills:\n"
+                    "  disabled: [\n"
+                    '    "ulw-context",\n'
+                    "    omh-workflow-learning,  # inline comment\n"
+                    "  ]\n",
+                    encoding="utf-8",
+                )
+                stat_result = config.stat()
+                os.utime(config, ns=(stat_result.st_atime_ns, stat_result.st_mtime_ns + 2_000_000_000))
+                self.assertEqual(
+                    hermes_disabled_skill_names(paths.hermes_home, platform="cli"),
+                    frozenset({"ulw-context", "omh-workflow-learning"}),
+                )
+
+            # Keyword-only `platform` signature on host reader still receives `platform`.
+            kw_module = _hermes(paths.skills_dir)
+            seen: list[str | None] = []
+
+            def kw_only_reader(*, platform: str | None = None) -> set[str]:
+                seen.append(platform)
+                return {"omh-workflow-learning"} if platform == "cli" else set()
+
+            kw_module.get_disabled_skill_names = kw_only_reader  # type: ignore[attr-defined]
+            with patch_modules({HERMES_SKILL_UTILS_MODULE: kw_module}):
+                self.assertEqual(
+                    hermes_disabled_skill_names(paths.hermes_home, platform="cli"),
+                    frozenset({"omh-workflow-learning"}),
+                )
+            self.assertEqual(seen, ["cli"])
 
 
 if __name__ == "__main__":
