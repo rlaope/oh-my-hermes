@@ -242,23 +242,23 @@ class DefaultFoldTests(unittest.TestCase):
     def test_an_absolute_path_in_the_clause_says_its_last_name(self) -> None:
         from omh.tui.dag_tree import node_title
 
-        for summary, said in (("In /Users/me/repo, read it", "In repo, read it"),
+        for summary, said in (("In /Users/demo/repo, read it", "In repo, read it"),
                               ("Check whether ~/repo/src/tui/app.py is long", "Check whether app.py is long"),
                               ("Read src/tui/app.py and /tmp", "Read src/tui/app.py and /tmp"),
                               ("Say yes and/or no", "Say yes and/or no"),
                               ("Test GET /api/v1/users/{id}/posts", "Test GET /api/v1/users/{id}/posts"),
                               ("Lint /repo/tests/**/*.py", "Lint /repo/tests/**/*.py"),
                               ("Fix @/components/ui/x import", "Fix @/components/ui/x import"),
-                              ("Read C:/Users/me/x.py", "Read C:/Users/me/x.py"),
-                              ("Fix /Users/me/web/app/[id]/page.tsx", "Fix /Users/me/web/app/[id]/page.tsx"),
+                              ("Read C:/Users/demo/x.py", "Read C:/Users/demo/x.py"),
+                              ("Fix /Users/demo/web/app/[id]/page.tsx", "Fix /Users/demo/web/app/[id]/page.tsx"),
                               ("Fix ~/web/(auth)/login.tsx", "Fix ~/web/(auth)/login.tsx"),
                               ("Clear /tmp/foo-*.log", "Clear /tmp/foo-*.log"),
                               ("Edit /opt/app/$ENV/conf.yml", "Edit /opt/app/$ENV/conf.yml"),
                               ("Read /opt/app/:id/x.ts", "Read /opt/app/:id/x.ts"),
                               ("Read /opt/app/<id>/x.ts", "Read /opt/app/<id>/x.ts"),
                               ("List /opt/app/, then stop", "List app, then stop"),
-                              ("POST /home/users", "POST /home/users"),
-                              ("Read /home/me/app/main.py.", "Read main.py."),
+                              ("POST /home/demo", "POST /home/demo"),
+                              ("Read /home/demo/app/main.py.", "Read main.py."),
                               ("See https://example.com/a/b", "See https://example.com/a/b")):
             self.assertEqual(node_title({"title": "Read hook", "summary": summary}), f"Read hook · {said}")
 

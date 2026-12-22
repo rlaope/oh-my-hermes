@@ -629,7 +629,7 @@ def clamp_title(text: str, cells: int) -> str:
 def node_title(node: Mapping[str, Any]) -> str:
     """The title the tree shows: the node's label, and the first clause of its prompt (`summary`) when the label is
     short, in `TITLE_CAP` cells at most (`clamp_title`). An absolute path in the clause is cut to its
-    last name (`Check whether /Users/me/repo/app.py …` says `app.py`), or it would fill the cells there are."""
+    last name (`Check whether /Users/demo/repo/app.py …` says `app.py`), or it would fill the cells there are."""
     label = str(node.get("title") or "untitled")
     summary = LONG_PATH.sub(lambda path: path.group().rstrip("/").rpartition("/")[2], str(node.get("summary") or ""))
     if summary and cell_width(label) < SHORT_LABEL and summary.casefold() not in label.casefold():
