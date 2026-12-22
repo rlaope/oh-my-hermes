@@ -1074,7 +1074,8 @@ class StopNeverFails(unittest.TestCase):
                         reply = po.stop_outcome(self.home, cid)
                 self.assertEqual(self.record(path)["state"], "stopped")
                 self.assertIn("schedule removed", reply)
-                self.assertIn("Attempt 1 (card t_1) is still running; its result will be ignored.", reply)
+                self.assertIn("Whether attempt 1 (card t_1) is running is unknown", reply)  # never guessed (fix 3)
+                self.assertIn("its result will be ignored.", reply)
 
     def test_a_refused_schedule_removal_is_said_and_the_next_check_does_nothing(self):
         cid, path = self.approved()
@@ -1724,7 +1725,8 @@ class StopHasOneBoundaryPerStep(unittest.TestCase):
                 }
                 bad += [(case, failing, check, reply) for check, ok in checks.items() if not ok]
         self.assertEqual(runs, len(texts) * 5)
-        self.assertEqual(bad[:5], [], f"{len(bad)} of {runs} runs broke a rule")
+        self.assertEqual(bad[:5], [], f"{len(bad)} of {runs} runs broke a rule; rules broken: "
+                         f"{sorted({(b[2] if len(b) == 4 else b[2][:40]) for b in bad})}")
 
     def tasks_from(self, record):
         card = record["card"]

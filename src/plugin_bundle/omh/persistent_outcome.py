@@ -10,7 +10,6 @@ import json
 from pathlib import Path
 import re
 import secrets
-import sqlite3
 import time
 from typing import Iterator
 
@@ -155,10 +154,11 @@ def _fields(record: object) -> dict:
         value = source.get(key)
         return value if isinstance(value, kind) and not isinstance(value, bool) else empty
     raw = record if isinstance(record, dict) else {}
-    card = take(raw, "card", dict)
+    card = raw.get("card")
+    card = None if card is None else card if isinstance(card, dict) else {}
     return {"id": take(raw, "id", str), "state": take(raw, "state", str), "attempts": take(raw, "attempts", int, 0),
             "rev": take(raw, "rev", int, 0),
-            "card": card and {"task": take(card, "task", str), "n": take(card, "n", int),
+            "card": None if card is None else {"task": take(card, "task", str), "n": take(card, "n", int),
                               "nonce": take(card, "nonce", str), "opened": take(card, "opened", (int, float), 0)}}
 
 
@@ -457,84 +457,96 @@ def _job_name(card_id: str) -> str:
     return f"omh-outcome-{card_id}"
 
 
-# The cron tool: absent (ImportError), its store unreadable, or an answer that is not JSON.
-_CRON_DOWN = (ImportError, OSError, ValueError, RuntimeError, KeyError, TypeError)
+# Anything a step of a stop can raise, from a damaged record (any JSON type, NaN, Infinity), the Kanban board or the
+# cron tool (sqlite3 errors, a reply that is not a dict). Listing each would miss the next one; the reply names it.
+def _step(fn, *args, **kwargs) -> tuple[object, str | None]:
+    """Run one step of a stop: (its result, None), or (None, the class name of what it raised)."""
+    try:
+        return fn(*args, **kwargs), None
+    except Exception as error:  # the boundary of one step: classified in tests/test_broad_exception_policy.py
+        return None, type(error).__name__
 
 
 def _remove_schedule(job: str) -> str:
     """Remove the cron job (by id or name) and say what happened; a refusal or an error is said, never raised."""
-    try:
-        done = _cron(action="remove", job_id=job)
-        if done.get("success"):
-            return "schedule removed"
-        why = done.get("error") or "refused"
-    except _CRON_DOWN as error:
-        why = type(error).__name__
-    return f"could not remove its schedule ({why}); the next check will do nothing while the stop holds"
+    done, error = _step(_cron, action="remove", job_id=job)
+    if isinstance(done, dict) and done.get("success"):
+        return "schedule removed"
+    return f"could not remove its schedule ({error or isinstance(done, dict) and done.get('error') or 'refused'})"
+
+
+def _read_fields(path: Path) -> dict:
+    fields = _fields(_load(path, honour_stop=False))
+    if fields["id"] != path.stem:
+        raise ValueError("the record is not this outcome's")
+    return fields
 
 
 def stop_outcome(home: str | Path, card_id: str) -> str:
-    """The person's stop. It never raises. Four steps, each run even when an earlier one failed: the stopped marker
-    (which every later check honours, even when the record cannot be read), the record, the schedule (by its job
-    name, so the record is not needed), and an open attempt card (archived through Hermes' board, which ends its
-    worker). The reply says what happened and names whatever could not be done."""
+    """The person's stop. It never raises. Four steps, each inside one boundary (`_step`), so whatever goes wrong in
+    one becomes "could not ..." in the reply and the next step still runs: the stopped marker (which every later
+    check honours, even when the record cannot be read), the record (its fields read before it is written), the
+    schedule (by its job name, so the record is not needed), and an open attempt card (archived through Hermes'
+    board, which ends its worker). What cannot be known is said as unknown, never guessed."""
     path = _dir(home) / (str(card_id) + ".json")
     if not re.fullmatch(r"[0-9a-f]{16}", card_id or "") or not path.is_file():
         return "No outcome with that id. Nothing changed."
-    failed = {}
-    try:
-        write_text_atomic(_marker(path), "stopped\n")
-    except OSError as error:  # full disk, read-only folder, a directory in the marker's place
-        failed["marker"] = type(error).__name__
-    fields = None
-    try:
-        fields = stop(path)
-    except (OSError, ValueError, RecursionError) as error:  # unreadable, not this outcome's, or not writable
-        failed["record"] = type(error).__name__
+    marker = _step(write_text_atomic, _marker(path), "stopped\n")[1]
+    fields, unread = _step(_read_fields, path)
+    unwritten = _step(stop, path)[1] if fields else unread
     schedule = _remove_schedule(_job_name(card_id))
-    if "marker" in failed and "record" in failed:
-        return (f"Outcome {card_id} could not be stopped on disk (stop marker: {failed['marker']}; record: "
-                f"{failed['record']}), so it may start again; {schedule}. Free disk space or make its folder "
-                f"writable, then send /persistent unwatch {card_id} again.")
-    if fields is None:
-        return (f"Outcome {card_id} stopped; {schedule}. Its record could not be read ({failed['record']}), so its "
-                "attempts and spend could not be checked, and an attempt that may be running could not be ended; "
-                "its result will be ignored.")
-    end = "stopped" if fields["state"] == "stopped" else f"stopped (it had already ended: {fields['state']})"
-    reply = f"Outcome {card_id} {end}; {schedule}."
-    if "marker" in failed:
-        reply += f" (Its stop marker could not be written: {failed['marker']}; the record holds the stop.)"
-    card = fields["card"]
-    if card:
-        reply += " " + _end_attempt(fields, card)
-    return reply
-
-
-# A Kanban board that is locked, missing or damaged: sqlite3 errors, a file the host cannot open, and the host's
-# KanbanDbCorruptError (a RuntimeError).
-_BOARD_DOWN = (sqlite3.Error, OSError, RuntimeError)
+    if marker and unwritten:
+        reply = (f"Outcome {card_id} could not be stopped on disk (stop marker: {marker}; record: {unwritten}), so it "
+                 f"may start again; {schedule}. Free disk space or make its folder writable, then send "
+                 f"/persistent unwatch {card_id} again.")
+    else:
+        state = fields and fields["state"]
+        end = f"stopped (it had already ended: {state})" if state in TERMINAL - {"stopped"} else "stopped"
+        reply = f"Outcome {card_id} {end}; {schedule}."
+        if unread:
+            reply += f" Its record could not be read ({unread}), so its attempts and spend could not be checked."
+        elif unwritten:
+            reply += f" Its record could not be written ({unwritten}); the stop marker holds the stop."
+        if marker:
+            reply += f" (Its stop marker could not be written: {marker}; the record holds the stop.)"
+    card = fields["card"] if fields else None
+    if fields and card is None:
+        return reply
+    said, error = _step(_end_attempt, fields, card) if fields else (None, unread)
+    if said is None:
+        name = "an attempt" if card is None else f"attempt {card['n'] or fields['attempts'] + 1}" + (
+            f" (card {card['task']})" if card["task"] else "")
+        said = f"Whether {name} is running is unknown ({error}); if it is, its result will be ignored."
+    return f"{reply} {said}"
 
 
 def _end_attempt(fields: dict, card: dict) -> str:
     """Archive the outcome's open attempt card if it is ours (Hermes ends a running worker on archive); return the
-    sentence for the stop reply. A board that cannot be read is said: the attempt may run, its result is ignored."""
+    sentence for the stop reply. Raises when the board cannot be read, or when a card of this outcome is open that
+    the reservation does not match (a damaged reservation): the caller says unknown."""
+    from hermes_cli import kanban_db, kanban_db_connect  # Hermes host modules, not bundle siblings
     attempt = f"Attempt {card['n'] or fields['attempts'] + 1}"
-    try:
-        from hermes_cli import kanban_db, kanban_db_connect  # Hermes host modules, not bundle siblings
-        with kanban_db_connect.connect_closing() as conn:
-            task = _our_task(conn, kanban_db, fields, card)
-            if task is None:
-                return f"{attempt} had not started; it will not start."
-            name = f"{attempt} (card {task.id})"
-            if getattr(task, "status", None) in _ENDED:
-                return f"{name} had already ended ({task.status})."
-            if kanban_db.archive_task(conn, task.id):
-                return f"{name} was stopped."
-            now = kanban_db.get_task(conn, task.id)  # archived or finished by someone else in between
-            if getattr(now, "status", None) in _ENDED:
-                return f"{name} had already ended ({now.status})."
-    except (*_BOARD_DOWN, ImportError):
-        name = f"{attempt} (card {card['task']})" if card["task"] else attempt
+    with kanban_db_connect.connect_closing() as conn:
+        task = _our_task(conn, kanban_db, fields, card)
+        if task is None:
+            prefix = f"omh-outcome-{fields['id']}-"
+            if any(str(getattr(other, "idempotency_key", "") or "").startswith(prefix)
+                   and getattr(other, "status", None) not in _ENDED
+                   for other in kanban_db.list_tasks(conn, include_archived=True)):
+                raise ValueError("a card of this outcome is open that its reservation does not match")
+            if card["task"]:
+                return f"{attempt} (card {card['task']}) is no longer on the board."
+            return f"{attempt} had not started; it will not start."
+        name = f"{attempt} (card {task.id})"
+        if getattr(task, "status", None) in _ENDED:
+            return f"{name} had already ended ({task.status})."
+        if kanban_db.archive_task(conn, task.id):
+            return f"{name} was stopped."
+        now = kanban_db.get_task(conn, task.id)  # archived, finished or deleted by someone else in between
+    if now is None:
+        return f"{name} is no longer on the board."
+    if getattr(now, "status", None) in _ENDED:
+        return f"{name} had already ended ({now.status})."
     return f"{name} is still running; its result will be ignored."
 
 
@@ -761,18 +773,17 @@ def _store_card(path: str | Path, seen: dict, out: dict, *, create: bool) -> dic
     if task is None:
         return {"wakeAgent": False, "waiting": f"attempt {card['n']} is being opened"}
     with _locked(path):
-        record = _load(path, honour_stop=False)
-        current = record.get("card") or {}
-        if (record["state"] == "active" and not _marker(path).exists()
-                and current.get("nonce") == card.get("nonce")):
-            if current.get("task") != task:
-                current.update(made, task=task)
-                record["card"] = current
+        record = _step(_load, path, honour_stop=False)[0]  # damaged: read as absent, the card is ended below
+        fields = _fields(record)
+        if (fields["state"] == "active" and not _marker(path).exists()
+                and (fields["card"] or {}).get("nonce") == card.get("nonce")):
+            if fields["card"]["task"] != task:
+                record["card"].update(made, task=task)
                 _save(path, record)
             return dict(out, card=task)
-    fields = _fields(record)  # the outcome moved on while the card was being made: end the card, never leave it
-    _end_attempt(fields, dict(_fields({"card": card})["card"], task=task))
-    return _dropped(dict(record, state="stopped") if _marker(path).exists() else record)
+    # the outcome moved on while the card was being made: end the card, never leave it
+    _step(_end_attempt, fields, dict(_fields({"card": card})["card"], task=task))
+    return _dropped({"state": "stopped" if _marker(path).exists() else fields["state"]})
 
 
 def cron_tick(path: str | Path) -> dict:
