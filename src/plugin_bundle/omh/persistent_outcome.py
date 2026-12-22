@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import re
 import secrets
+import sqlite3
 import time
 from typing import Iterator
 
@@ -89,9 +90,9 @@ def propose(text: str, script: str | Path, *, target: float, direction: str, bud
             "budget_usd": None if budget_usd is None else float(budget_usd), "max_attempts": int(max_attempts),
             "max_minutes": int(max_minutes) if max_minutes else None,
             "frozen": sorted({script, *map(str, frozen)}),
-            "stop_rule": "target met, budget out, or user stop"}
+            "stop_rule": "goal met, a limit used up, or you stop it"}
     if hold:  # "keep X at least N": in band is a quiet tick, not the end of the outcome
-        card.update(hold=True, stop_rule="budget out or user stop")
+        card.update(hold=True, stop_rule="a limit used up or you stop it")
     card["frozen_sha"] = {path: _digest(path) for path in card["frozen"] if Path(path).is_file()}
     card["draw"] = secrets.token_hex(8)  # each card its own id: the same goal sent again is a new outcome
     card["id"] = _card_id(card)
@@ -196,25 +197,44 @@ def wake(record: dict, event: str, text: str | None = None) -> bool:
     if event not in WAKE_EVENTS or len(record["wakes"]) >= WAKE_CAP:
         return False
     record["wakes"].append({"event": event, "at": time.time()})
-    if text:
+    if text:  # written in the save that moves the outcome out of active, so no later event can replace it
         record["outbox"] = {"text": text, "claimed": None}
     return True
 
 
+def _goal(record: dict) -> str:
+    return f"{record['direction'].replace('_', ' ')} {record['target']:g}"
+
+
+def _unwatch(record: dict) -> str:  # the cron job stays until removed: Hermes keeps a no_agent job that ended
+    return f"To remove its schedule, send /persistent unwatch {record['id']}."
+
+
 def _end(record: dict, state: str) -> None:
-    """Goal met or budget used up: final, with one sentence carrying the numbers the person needs."""
+    """Goal met or a limit used up: final, with one sentence carrying the numbers the person needs."""
     record["state"] = state
-    money = ("no money limit" if record["budget_usd"] is None
-             else f"${record['spent_usd']:.2f} of ${record['budget_usd']:.2f} recorded")
-    what = "met its goal" if state == "met" else "used its budget without meeting the goal"
-    wake(record, "target_met" if state == "met" else "budget_out", (
-        f"Outcome {record['id']} ({record['objective']}) {what}: {record['last']:g} (goal "
-        f"{record['direction'].replace('_', ' ')} {record['target']:g}) after {record['attempts']} of "
-        f"{record['max_attempts']} attempts, {money}. Checks have ended."))
+    minutes, spent = record.get("max_minutes"), record.get("spent_seconds", 0.0)
+    if state == "met":
+        what = f"met its goal: the value is {record['last']:g} (goal: {_goal(record)}) after {record['attempts']} " \
+               f"of {record['max_attempts']} attempts"
+    else:
+        what = ("did not meet its goal: it used " + (
+            f"its attempt limit ({record['attempts']} of {record['max_attempts']} attempts)"
+            if record["attempts"] >= record["max_attempts"] else
+            f"its time limit ({round(spent / 60, 1):g} of {minutes} minutes)" if minutes and spent >= minutes * 60
+            else f"its money limit (${record['spent_usd']:.2f} of ${record['budget_usd']:.2f})")
+            + f". The value is {record.get('last', 0):g} (goal: {_goal(record)})")
+    wake(record, "target_met" if state == "met" else "budget_out",
+         f"Outcome {record['id']} ({record['objective']}) {what}. No more attempts will start. {_unwatch(record)}")
 
 
-def _paused_text(record: dict, why: str, then: str = "Nothing else starts.") -> str:
-    return f"Outcome {record['id']} ({record['objective']}) is paused: {why}. {then}"
+def _paused_text(record: dict, why: str, retry: str = "send the goal again") -> str:
+    return (f"Outcome {record['id']} ({record['objective']}) is paused: {why} No more attempts will start. "
+            f"To try again, {retry}. {_unwatch(record)}")
+
+
+_TAMPER_WORDS = {"approved terms changed": "the approved terms were changed after approval.",
+                 "frozen file changed": "the measuring script or a file it reads was changed after approval."}
 
 
 def tick(path: str | Path) -> dict:
@@ -237,8 +257,7 @@ def tick(path: str | Path) -> dict:
             return _dropped(record)
         reason = _tampered(record)  # again: the record or the metric may have changed while measuring
         if reason:
-            return _pause(path, record, reason, text=_paused_text(
-                record, f"its {reason} after approval", "Nothing is measured or started; approve a new card to continue."))
+            return _pause(path, record, reason, text=_paused_text(record, _TAMPER_WORDS[reason]))
         record["ticks"] += 1
         record["last"] = value
         if met(record, value) and record.get("hold"):
@@ -317,7 +336,7 @@ def settle(path: str | Path, before: float, recorded_usd: float | None, seconds:
     value = measure(seen["metric"]) if after is None else after
     with _locked(path):
         record = _load(path)
-        if _changed(record, seen):
+        if _changed(record, seen) or record["state"] != "active":
             return "dropped"
         _account(record, recorded_usd, seconds)
         verdict = _judge(record, before, recorded_usd, value)
@@ -398,7 +417,7 @@ def card_for(home: str | Path, text: str, spec: dict) -> dict | None:
 
 def render(card: dict) -> str:
     return (f"Outcome card {card['id']}: {card['objective']}\nmetric `{Path(card['metric']).read_text().strip()}` "
-            f"baseline {card['baseline']:g} -> {card['direction']} {card['target']:g}"
+            f"baseline {card['baseline']:g} -> {_goal(card)}"
             f"{' (hold)' if card.get('hold') else ''}; budget {_budget_text(card)}; "
             f"may edit {', '.join(card['work']) or 'nothing'}; stop: {card['stop_rule']}.\n"
             f"Reply /persistent approve {card['id']} or /persistent reject {card['id']}.")
@@ -445,7 +464,7 @@ def decide(home: str | Path, card_id: str, choice: str, *, deliver: str, schedul
         return "No pending outcome card with that id. Nothing changed."
     if choice == "reject":
         pending.unlink()
-        return f"Outcome {card_id} rejected. Nothing scheduled."
+        return f"Outcome {card_id} rejected. Nothing will run."
     try:
         path = approve(json.loads(pending.read_text(encoding="utf-8")), home, job_pending=True)
     except ApprovedBefore:
@@ -457,22 +476,25 @@ def decide(home: str | Path, card_id: str, choice: str, *, deliver: str, schedul
     tick_script.parent.mkdir(parents=True, exist_ok=True)
     tick_script.write_text(_TICK_SCRIPT.format(bundle=str(Path(__file__).resolve().parent), record=str(path)),
                            encoding="utf-8")
-    job = _cron(action="create", schedule=schedule, name=_job_name(card_id), script=tick_script.name,
-                no_agent=True, deliver=deliver)
+    job = _step(_cron, action="create", schedule=schedule, name=_job_name(card_id), script=tick_script.name,
+                no_agent=True, deliver=deliver)[0]
+    job_id = job.get("job_id") if isinstance(job, dict) and job.get("success") else None
     with _locked(path):
         record = _load(path, honour_stop=False)
         record.pop("approving", None)
-        if job.get("success"):
-            record["job_id"] = job["job_id"]
+        if job_id:
+            record["job_id"] = job_id
         elif record["state"] not in TERMINAL:
             record["state"] = "stopped"
         _save(path, record)
     pending.unlink(missing_ok=True)
-    if not job.get("success"):
-        return f"Outcome {card_id} approved but the cron job was refused: {job.get('error')}. Stopped."
+    if not job_id:
+        return (f"Outcome {card_id} was not started: the scheduler did not accept its check, so nothing will run "
+                f"({_remove_schedule(_job_name(card_id))}). Send the goal again to try again.")
     if record["state"] != "active" or _marker(path).exists():  # stopped while the job was registered: stop wins
-        return f"Outcome {card_id} was stopped during approval; {_remove_schedule(job['job_id'])}."
-    return f"Outcome {card_id} approved. No-model check {schedule} (cron job {job['job_id']})."
+        return f"Outcome {card_id} was stopped during approval; {_remove_schedule(job_id)}."
+    return (f"Outcome {card_id} approved: its value is checked {schedule}, without a model. You get a message when "
+            "the goal is met, a limit is used up, or it needs you.")
 
 
 def _job_name(card_id: str) -> str:
@@ -483,11 +505,23 @@ def _job_name(card_id: str) -> str:
 # Anything a step of a stop can raise, from a damaged record (any JSON type, NaN, Infinity), the Kanban board or the
 # cron tool (sqlite3 errors, a reply that is not a dict). Listing each would miss the next one; the reply names it.
 def _step(fn, *args, **kwargs) -> tuple[object, str | None]:
-    """Run one step of a stop: (its result, None), or (None, the class name of what it raised)."""
+    """Run one step of a stop: (its result, None), or (None, what went wrong in plain words)."""
     try:
         return fn(*args, **kwargs), None
     except Exception as error:  # the boundary of one step: classified in tests/test_broad_exception_policy.py
-        return None, type(error).__name__
+        return None, _plain(error)
+
+
+def _plain(error: Exception) -> str:
+    if isinstance(error, sqlite3.Error):
+        return "the task board could not be read"
+    if isinstance(error, TimeoutError):
+        return "another check held it too long"
+    if isinstance(error, OSError):
+        return {28: "the disk is full", 13: "no permission to write there"}.get(error.errno, "a file could not be used")
+    if isinstance(error, (ValueError, RecursionError, TypeError, KeyError, AttributeError)):
+        return "its saved data is damaged"
+    return "something unexpected went wrong"
 
 
 def _remove_schedule(job: str) -> str:
@@ -495,7 +529,9 @@ def _remove_schedule(job: str) -> str:
     done, error = _step(_cron, action="remove", job_id=job)
     if isinstance(done, dict) and done.get("success"):
         return "schedule removed"
-    return f"could not remove its schedule ({error or isinstance(done, dict) and done.get('error') or 'refused'})"
+    if isinstance(done, dict) and "not found" in str(done.get("error")):
+        return "its schedule was already removed"
+    return f"could not remove its schedule ({'the scheduler refused' if isinstance(done, dict) else 'the scheduler did not answer'})"
 
 
 def _read_fields(path: Path) -> dict:
@@ -519,19 +555,19 @@ def stop_outcome(home: str | Path, card_id: str) -> str:
     unwritten = _step(stop, path)[1] if fields else unread
     schedule = _remove_schedule(_job_name(card_id))
     if marker and unwritten:
-        reply = (f"Outcome {card_id} could not be stopped on disk (stop marker: {marker}; record: {unwritten}), so it "
-                 f"may start again; {schedule}. Free disk space or make its folder writable, then send "
-                 f"/persistent unwatch {card_id} again.")
+        reply = (f"Outcome {card_id} could not be stopped: neither its stop file nor its record could be saved "
+                 f"({marker}), so it may start again; {schedule}. Free disk space or make its folder writable, then "
+                 f"send /persistent unwatch {card_id} again.")
     else:
-        state = fields and fields["state"]
-        end = f"stopped (it had already ended: {state})" if state in TERMINAL - {"stopped"} else "stopped"
-        reply = f"Outcome {card_id} {end}; {schedule}."
+        end = {"met": " (it had already met its goal)", "budget_out": " (it had already used up a limit)"}.get(
+            fields and fields["state"], "")
+        reply = f"Outcome {card_id} stopped{end}; {schedule}."
         if unread:
             reply += f" Its record could not be read ({unread}), so its attempts and spend could not be checked."
         elif unwritten:
-            reply += f" Its record could not be written ({unwritten}); the stop marker holds the stop."
+            reply += f" Its record could not be saved ({unwritten}); the stop file holds the stop."
         if marker:
-            reply += f" (Its stop marker could not be written: {marker}; the record holds the stop.)"
+            reply += f" Its stop file could not be saved ({marker}); the record holds the stop."
     card = fields["card"] if fields else None
     if fields and card is None:
         return reply
@@ -554,6 +590,8 @@ def _end_attempt(fields: dict, card: dict) -> str:
     with kanban_db_connect.connect_closing() as conn:
         task = _our_task(conn, kanban_db, fields, card)
         if task is None:
+            if not (card["task"] or card["nonce"]):  # a reservation that cannot be read: unknown, never guessed
+                raise ValueError("the attempt's reservation is damaged")
             prefix = f"omh-outcome-{fields['id']}-"
             if any(str(getattr(other, "idempotency_key", "") or "").startswith(prefix)
                    and getattr(other, "status", None) not in _ENDED
@@ -650,7 +688,7 @@ def _open_card(path: str | Path, record: dict, value: float) -> dict:
                                      idempotency_key=_attempt_key(record, {"n": n, "nonce": nonce}))
         task_id = getattr(task, "id", task)
         if not _ours(kanban_db.get_task(conn, task_id), nonce, opened):
-            raise NotOurs(f"card {task_id} holds the attempt key but OMH did not open it for this attempt")
+            raise NotOurs(task_id)
     return {"task": task_id, "before": value, "opened": opened, "n": n, "nonce": nonce, "cap": max(1, int(seconds))}
 
 
@@ -735,14 +773,15 @@ def _settle_card(path: str | Path, seen: dict, card: dict) -> dict:
             kind, verdict, reason = "settle_error", "paused", f"settlement failed: {type(error).__name__}"
         if kind in ("tampered", "settle_error", "worse"):  # a card taken off the board is counted, not paused
             record.update(state="paused", paused_reason=reason, paused_kind=kind)
-            undo = f"; to undo: git revert {commit}" if isinstance(commit, str) and _SHA.fullmatch(commit) else ""
-            text = {"worse": lambda: (
-                f"metric got worse after attempt {record['attempts']} (before {card['before']:g}, after {after:g})"
-                f"{undo}. Changed files: {', '.join(edited) or 'none declared'}."),
-                "tampered": lambda: _paused_text(record, f"its {reason} after approval",
-                                                 "Nothing is measured or started; approve a new card to continue."),
-                "settle_error": lambda: _paused_text(
-                    record, f"attempt {record['attempts']} could not be judged ({type(error).__name__})")}[kind]()
+            n, undo = record["attempts"], f" To undo that change: git revert {commit}." if isinstance(
+                commit, str) and _SHA.fullmatch(commit) else ""
+            files = f" Changed files: {', '.join(edited) or 'none reported'}."
+            text = _paused_text(record, {
+                "worse": lambda: (f"attempt {n} did not change the value (still {after:g})." if after == card["before"]
+                                  else f"attempt {n} made the value worse ({card['before']:g} to {after:g}).")
+                + files + undo,
+                "tampered": lambda: _TAMPER_WORDS[reason],
+                "settle_error": lambda: f"the result of attempt {n} could not be measured."}[kind]())
             if len(record["wakes"]) == slots:  # one pause, one wake slot: _judge may have taken it (two_discards)
                 wake(record, "permission")
             if len(record["wakes"]) > slots:
@@ -770,11 +809,11 @@ def _start_attempt(path: str | Path, out: dict) -> dict:
             return {"wakeAgent": False, "stopJob": True, "state": "budget_out", "value": out["value"]}
         if record["budget_usd"] is not None:  # what the approval card promised: held while cost is unrecorded
             return _pause(path, record, "a money limit is set but Kanban records no cost, so no attempt starts",
-                          "money_unrecorded", text=(
-                              f"Outcome {record['id']} is paused before its first attempt: it has a "
-                              f"${record['budget_usd']:g} limit, but Kanban records no cost, so OMH cannot hold it. "
-                              "Nothing started. Approve a new card with an attempt or time limit instead (for "
-                              "example: at most 2 attempts, 20 minutes)."))
+                          "money_unrecorded", text=_paused_text(
+                              record, f"it has a ${record['budget_usd']:g} money limit, but the task board does not "
+                              "record what attempts cost, so the limit cannot be kept. Nothing was started.",
+                              "send the goal again with an attempt or time limit instead (for example: at most 2 "
+                              "attempts, 20 minutes)"))
         record["card"] = {"n": record["attempts"] + 1, "nonce": secrets.token_hex(8), "before": out["value"],
                           "opened": time.time(), "task": None}
         _save(path, record)
@@ -793,8 +832,9 @@ def _store_card(path: str | Path, seen: dict, out: dict, *, create: bool) -> dic
             if _changed(record, seen):
                 return _dropped(record)
             record.pop("card", None)
-            return _pause(path, record, str(error), "key_taken",
-                          text=f"Outcome {seen['id']} is paused: {error}. Nothing started.")
+            return _pause(path, record, str(error), "key_taken", text=_paused_text(
+                record, f"the task board already has a card ({error.args[0]}) under the name kept for attempt "
+                f"{card['n']}, and this outcome did not create it. Nothing was started."))
     task = made.get("task")
     if task is None:
         return {"wakeAgent": False, "waiting": f"attempt {card['n']} is being opened"}

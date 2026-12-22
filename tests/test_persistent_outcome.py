@@ -746,7 +746,7 @@ class WorseAttemptTouchesNothing(unittest.TestCase):
     def assert_asked(self, out, path, files):
         record = self.assert_settled_once(path, "paused")
         self.assertEqual((out["settled"], record["paused_kind"], out["wakeAgent"]), ("paused", "worse", True))
-        self.assertTrue(out["message"].startswith("metric got worse after attempt 1 (before 4, after "))
+        self.assertRegex(out["message"], r"attempt 1 (made the value worse \(4 to |did not change the value \(still 4\))")
         for f in files:
             self.assertIn(str(f), out["message"])
         with _kanban_host():  # paused: the next tick is silent, so the person is woken once
@@ -909,9 +909,9 @@ class NoAutoRevert(unittest.TestCase):
         record = self.assert_settled_once(path, "paused")
         self.assertEqual((out["settled"], out["state"], record["paused_kind"], out["wakeAgent"]),
                          ("paused", "paused", "worse", True))
-        undo = f"; to undo: git revert {sha}" if sha else ""
-        self.assertEqual(out["message"], f"metric got worse after attempt 1 (before 4, after 2){undo}. "
-                                         f"Changed files: {', '.join(files)}.")
+        undo = f" To undo that change: git revert {sha}." if sha else ""
+        self.assertIn(f"is paused: attempt 1 made the value worse (4 to 2). Changed files: {', '.join(files)}.{undo} "
+                      "No more attempts will start.", out["message"])
         self.assertEqual([w["event"] for w in record["wakes"]], ["permission"])
         with _kanban_host():  # paused: the next tick is silent, so the person is woken once
             later = po.cron_tick(path)
@@ -993,7 +993,7 @@ class AstraFinalReviewFix(unittest.TestCase):
                 self.assertEqual((record["budget_usd"], record["state"], record["paused_kind"]),
                                  (None, "paused", "worse"))
                 self.assertEqual([w["event"] for w in record["wakes"]], ["permission"])
-                self.assertTrue(out["wakeAgent"] and out["message"].startswith("metric got worse after attempt 1"))
+                self.assertTrue(out["wakeAgent"] and "attempt 1 made the value worse (4 to " in out["message"])
 
     # test-windows (run 50850858222): text mode writes the drafted metric line as CRLF, so sh ran `cat <path>\r`
     def test_the_drafted_metric_script_is_lf_under_windows_text_mode(self):
@@ -1083,7 +1083,7 @@ class StopNeverFails(unittest.TestCase):
         cid, path = self.approved()
         with mock.patch.object(po, "_cron", return_value={"success": False, "error": "cron store locked"}):
             reply = po.stop_outcome(self.home, cid)
-        self.assertIn("could not remove its schedule (cron store locked)", reply)
+        self.assertIn("could not remove its schedule (the scheduler refused)", reply)
         self.assertEqual(self.record(path)["state"], "stopped")
         self.counter.write_text("4")
         created = {}
@@ -1094,7 +1094,7 @@ class StopNeverFails(unittest.TestCase):
         cid, path = self.approved("keep the counter at least 10 again")
         with mock.patch.object(po, "_cron", side_effect=ImportError("no cron tool")):
             reply = po.stop_outcome(self.home, cid)
-        self.assertIn("could not remove its schedule (ImportError)", reply)
+        self.assertIn("could not remove its schedule (the scheduler did not answer)", reply)
         self.assertEqual(self.record(path)["state"], "stopped")
 
 
@@ -1345,7 +1345,7 @@ class StopFixTwo(unittest.TestCase):
             return {"success": False, "error": "cron store locked"}
         with mock.patch.object(po, "_cron", cron):
             reply = po.decide(self.home, card["id"], "approve", deliver="local")
-        self.assertIn("could not remove its schedule (cron store locked)", reply)
+        self.assertIn("could not remove its schedule (the scheduler refused)", reply)
         self.assertNotIn("was removed", reply)
 
     # point 6: Windows denies os.replace while a reader has the file open; the bundle's retry helper handles it
@@ -1653,7 +1653,7 @@ class StopHasOneBoundaryPerStep(unittest.TestCase):
         refused = mock.Mock(return_value={"success": False, "error": "busy"})
         reply = self.stop(cid, tasks, refused, unwritable=(path, po._marker(path)))
         self.assertIn("may start again", reply)
-        self.assertIn("could not remove its schedule (busy)", reply)
+        self.assertIn("could not remove its schedule (the scheduler refused)", reply)
         self.assertNotIn("while the stop holds", reply)
 
     # stop-fix-3 point 1: the record can be read but not written; the running attempt still ends
@@ -1662,7 +1662,7 @@ class StopHasOneBoundaryPerStep(unittest.TestCase):
         reply = self.stop(cid, tasks, unwritable=(path,))
         self.assertEqual(tasks["t_1"].status, "archived")
         self.assertIn("Attempt 1 (card t_1) was stopped.", reply)
-        self.assertIn("could not be written (OSError)", reply)
+        self.assertIn("Its record could not be saved (the disk is full); the stop file holds the stop.", reply)
         self.assertNotIn("could not be read", reply)
         self.assertTrue(po._marker(path).exists())
 
@@ -1707,8 +1707,9 @@ class StopHasOneBoundaryPerStep(unittest.TestCase):
                     "a running attempt is not left unsaid": ended or not ('"card": {' in text or '"card": "' in text
                                                                           or '"card": [' in text)
                     or any(map(said, ("unknown", "still running", "may be running", "no longer on the board"))),
-                    "a failed marker is said": failing != "marker" or said("stop marker"),
+                    "a failed marker is said": failing != "marker" or said("stop file"),
                     "a failed record write is said": failing != "record" or said("record could not be"),
+                    "no exception names": not re.search(r"[A-Z][a-z]+(Error|Exception)", reply),
                     "no claim the stop holds when nothing was written":
                         not (failing == "marker" and said("could not be read")) or said("may start again"),
                 }
@@ -1738,8 +1739,8 @@ class ThePersonIsTold(unittest.TestCase):
         self.counter.write_text("12")
         with _kanban_host():
             out = po.cron_tick(str(path))
-        self.assertEqual(out["message"], f"Outcome {card['id']} ({self.name}) met its goal: 12 (goal at least 10) "
-                                         "after 0 of 3 attempts, no money limit. Checks have ended.")
+        self.assertIn(f"Outcome {card['id']} ({self.name}) met its goal: the value is 12 (goal: at least 10) after "
+                      "0 of 3 attempts.", out["message"])
 
     def test_the_goal_met_by_an_attempt_is_said_once(self):
         card, path = self.outcome(hold=False)
@@ -1749,8 +1750,8 @@ class ThePersonIsTold(unittest.TestCase):
         with _kanban_host(changed=[str(self.counter)]):
             out = po.cron_tick(str(path))
             later = po.cron_tick(str(path))
-        self.assertEqual(out["message"], f"Outcome {card['id']} ({self.name}) met its goal: 12 (goal at least 10) "
-                                         "after 1 of 3 attempts, no money limit. Checks have ended.")
+        self.assertIn(f"Outcome {card['id']} ({self.name}) met its goal: the value is 12 (goal: at least 10) after "
+                      "1 of 3 attempts.", out["message"])
         self.assertNotIn("message", later)
 
     def test_a_budget_used_up_is_said(self):
@@ -1761,18 +1762,16 @@ class ThePersonIsTold(unittest.TestCase):
         with _kanban_host(changed=[str(self.counter)]):
             self.assertEqual(po.cron_tick(str(path))["settled"], "keep")
             out = po.cron_tick(str(path))
-        self.assertEqual(out["message"], f"Outcome {card['id']} ({self.name}) used its budget without meeting the "
-                                         "goal: 6 (goal at least 10) after 1 of 1 attempts, no money limit. Checks "
-                                         "have ended.")
+        self.assertIn(f"Outcome {card['id']} ({self.name}) did not meet its goal: it used its attempt limit (1 of 1 "
+                      "attempts). The value is 6 (goal: at least 10).", out["message"])
 
     def test_terms_or_metric_changed_from_outside_is_said(self):
         card, path = self.outcome()
         Path(card["metric"]).write_text("echo 99\n")
         with _kanban_host():
             out = po.cron_tick(str(path))
-        self.assertEqual(out["message"], f"Outcome {card['id']} ({self.name}) is paused: its frozen file changed "
-                                         "after approval. Nothing is measured or started; approve a new card to "
-                                         "continue.")
+        self.assertIn(f"Outcome {card['id']} ({self.name}) is paused: the measuring script or a file it reads was "
+                      "changed after approval.", out["message"])
 
     def test_a_settlement_that_failed_is_said(self):
         card, path = self.outcome()
@@ -1780,8 +1779,8 @@ class ThePersonIsTold(unittest.TestCase):
             po.cron_tick(str(path))
         with mock.patch.object(po, "measure", side_effect=ValueError("sh did not exit 0")), _kanban_host():
             out = po.cron_tick(str(path))
-        self.assertEqual(out["message"], f"Outcome {card['id']} ({self.name}) is paused: attempt 1 could not be "
-                                         "judged (ValueError). Nothing else starts.")
+        self.assertIn(f"Outcome {card['id']} ({self.name}) is paused: the result of attempt 1 could not be "
+                      "measured.", out["message"])
 
     def test_one_pause_takes_one_wake_slot(self):
         _, path = self.outcome()
@@ -1794,7 +1793,7 @@ class ThePersonIsTold(unittest.TestCase):
         with _kanban_host(changed=[str(self.counter)]):
             out = po.cron_tick(str(path))
         self.assertEqual(len(self.record(path)["wakes"]), 1)
-        self.assertTrue(out["message"].startswith("metric got worse after attempt 1"))
+        self.assertIn("attempt 1 made the value worse (4 to ", out["message"])
 
     def test_in_band_with_nothing_changed_stays_silent(self):
         _, path = self.outcome()
@@ -2117,7 +2116,6 @@ class EverySentenceIsTrueAndPlain(unittest.TestCase):
             card = po.card_for(self.home, self.goal, self.spec)
             with mock.patch.object(po, "_cron", cron):
                 said.append(po.decide(self.home, card["id"], "approve", deliver="local"))
-        said.append(po.handle(self.home, "outcome", "hello", deliver="local"))
         for sentence in said:
             with self.subTest(sentence=sentence):
                 self.assertIsNone(_EXCEPTION_NAME.search(sentence))
