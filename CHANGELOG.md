@@ -4,6 +4,12 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Parallel `dag-ulw` nodes that each commit only their own files settle `clean`
+  again.** A sibling's path is now reported only when one commit mixes it with the
+  node's own scope. The shared-checkout git guard lets `git add -A`/`-u`,
+  `git clean -f` and `git reset` through when every path they name is in the
+  node's scope, reads a heredoc body as data unless a shell may run it, and sees
+  git behind `eval`, `!`, `{ }` and shell keywords (follow-up to #4104).
 - **Protect parallel `dag-ulw` nodes from whole-tree git commands on a shared checkout.** While another writing node's attempt is out in the same run, `pre_tool_call` now blocks bound children (including `read_only` ones) from running checkout-wide git mutations (`git stash` except `list`/`show`, `git reset --hard`, `git clean -f`, out-of-scope `git checkout`/`restore`/`switch`, `git add -A`/`.`, `git commit -a`, and plain `git commit` while out-of-scope paths are staged) and points them to path-limited `git add -- <own paths>`, while leaving read-only git, own-scope commits, solo-writer runs, parent sessions, and unbound sessions unchanged. As a second line of defense, settling a node whose commits include an overlapping sibling's scope paths now reports those paths as `changed` instead of `clean` (#4097, reported by @Sefurio).
 - **omher: opening the app no longer jumps to Settings.** While disk space was low
   or another app kept the CPU busy, a warning shown in the background made the next

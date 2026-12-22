@@ -315,6 +315,9 @@ exceeded limits report `unobserved` with a reason. Reported child tools
 without shell capability skip the second read (`not_needed`).
 
 A path counts outside the union of all scopes that overlapped the attempt.
+An overlapping node's path counts too when one commit mixes it with the node's
+own scope. A commit of only that path does not, because Git does not record
+which node made it.
 Every change counts during a read-only window. Only a sole attempt with
 Hermes-reported shell use can be refused acceptance, and only for a tracked
 path or one covered by a declared scope. Settle failed and repair, or settle

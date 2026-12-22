@@ -121,6 +121,22 @@ def _paths(output: str) -> list[str]:
     return output[:-1].split("\0")
 
 
+def _commits(output: str) -> list[list[str]]:
+    """The paths of each commit in a `log --name-only -z --format=%x00%H`, whose records open with an empty field."""
+    commits: list[list[str]] = []
+    rows = iter(_paths(output))
+    for row in rows:
+        if not row:
+            if not _OID.fullmatch(next(rows, "")):
+                raise _Unavailable("git_output")
+            commits.append([])
+        elif not commits:
+            raise _Unavailable("git_output")
+        else:
+            commits[-1].append(row if commits[-1] else row.removeprefix("\n"))
+    return commits
+
+
 def _cached_gitlinks(git, head: str) -> dict[str, str]:
     # Status ignores submodules to avoid inspecting nested worktrees. Compare
     # HEAD to the parent index separately, even when Git config hides gitlinks.
@@ -143,7 +159,7 @@ def _cached_gitlinks(git, head: str) -> dict[str, str]:
     return links
 
 
-def _git_files(git, old: str) -> tuple[str, list[tuple[str, str]], list[str], dict[str, str]]:
+def _git_files(git, old: str) -> tuple[str, list[tuple[str, str]], list[str], list[list[str]], dict[str, str]]:
     # As in the TUI diff pager, do not let an automatic read run a clean filter.
     filters = git(["git", "--no-lazy-fetch", "-c", "core.fsmonitor=false", "config",
                    "--name-only", "--get-regexp", _FILTERS], allow_empty=True)
@@ -177,7 +193,7 @@ def _git_files(git, old: str) -> tuple[str, list[tuple[str, str]], list[str], di
             entries.append((path[len(prefix):], index))
     if head != "(initial)" and not _OID.fullmatch(head):
         raise _Unavailable("git_head")
-    committed = []
+    committed, commits = [], []
     if old and old != head:
         if not _OID.fullmatch(head):
             raise _Unavailable("git_head")
@@ -191,7 +207,11 @@ def _git_files(git, old: str) -> tuple[str, list[tuple[str, str]], list[str], di
                                     "--ignore-submodules=none", "--name-only", "-z", old, head, "--", "."]))
         else:
             raise _Unavailable("git_head")
-    return head, entries, committed, _cached_gitlinks(git, head)
+        commits = _commits(git(["git", "--no-lazy-fetch", "-c", "core.fsmonitor=false", "log", "--root",
+                                "--no-show-signature", "--no-follow", "--no-ext-diff", "--no-textconv",
+                                "--no-renames", "--relative", "--ignore-submodules=none", "--name-only", "-z",
+                                "--format=%x00%H", head if old == "(initial)" else f"{old}..{head}", "--", "."]))
+    return head, entries, committed, commits, _cached_gitlinks(git, head)
 
 
 def _walk(root, ignored, runtime, limit, deadline):
@@ -252,10 +272,10 @@ def reader(record: Mapping[str, Any], home: Path, bounds) -> Reader:
                 raise _Unavailable("git_failed")
             return output
 
-        head, committed, links = "", [], {}
+        head, committed, commits, links = "", [], [], {}
         if (root / ".git").exists() or any(
                 marker.is_file() or (marker / "HEAD").exists() for marker in (p / ".git" for p in root.parents)):
-            head, entries, committed, links = _git_files(git, old)
+            head, entries, committed, commits, links = _git_files(git, old)
         else:
             entries = _walk(root, bounds._IGNORED_WALK_DIRS, runtime, bounds._MAX_WALK_FILES, deadline)
 
@@ -286,7 +306,7 @@ def reader(record: Mapping[str, Any], home: Path, bounds) -> Reader:
                 raise _Unavailable("timeout")
         if len(committed) > bounds._MAX_WALK_FILES:
             raise _Unavailable("walk_limit")
-        return {"head": head, "files": files, "committed": [p for p in committed if include(p)]}
+        return {"head": head, "files": files, "committed": [p for p in committed if include(p)], "commits": commits}
 
     def read(old: str) -> dict[str, Any]:
         if old not in cache:
@@ -339,6 +359,22 @@ def unobserved(reason: str) -> dict[str, Any]:
     return {"state": "unobserved", "reason": reason}
 
 
+def _mixed(commits: list[list[str]], own: list[str], theirs: list[str], base: str) -> set[str]:
+    """Paths of an overlapping node's scope that share a commit with this node's own work.
+
+    A node without a scope owns here what no overlapping node declared.
+    """
+    def held(path: str, scope: list[str]) -> bool:
+        return _covered(_lexical(os.path.join(base, path)), scope, base, resolve=False)
+
+    mixed: set[str] = set()
+    for paths in commits:
+        taken = {p for p in paths if held(p, theirs) and not held(p, own)}
+        if any(held(p, own) if own else p not in taken for p in paths):
+            mixed |= taken
+    return mixed
+
+
 def _observe(record, node, attempt, tools, read):
     key = attempt.get("workspace_base")
     if not key:
@@ -360,17 +396,17 @@ def _observe(record, node, attempt, tools, read):
     peers = attempt.get("overlap", [])
     active = {node["id"], *peers}
     scopes = [s for n in record["nodes"] if n["id"] in active for s in n["write_scope"]]
-    own_scope = list(node.get("write_scope") or [])
     declared = [s for n in record["nodes"] for s in n["write_scope"]]
     base = _lexical(record["workspace_root"])
+    mixed = _mixed(after.get("commits", []), node["write_scope"],
+                   [s for n in record["nodes"] if n["id"] in peers for s in n["write_scope"]], base)
     outside, refuse = [], []
     for path in sorted(changed):
         target = _lexical(os.path.join(base, path))
-        # Uncommitted edits in an overlapping sibling's scope are expected while peers share
-        # the working tree, but a commit carrying another node's scope paths must be reported
-        # instead of settling `clean` (#4097).
-        covered_scopes = own_scope if path in committed else scopes
-        if not node.get("read_only") and _covered(target, covered_scopes, base, resolve=False):
+        # Changes in an overlapping sibling's scope are expected while peers share the working
+        # tree. A commit of only its paths looks like its own, since git does not record which
+        # node made it, but one that mixes them with this node's scope is reported (#4097).
+        if not node.get("read_only") and path not in mixed and _covered(target, scopes, base, resolve=False):
             continue
         outside.append(path)
         tracked = path in committed or any(files.get(path, "").startswith("t") for files in (first, last))

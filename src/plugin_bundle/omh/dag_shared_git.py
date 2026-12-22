@@ -13,7 +13,12 @@ non-`read_only`, non-`fanout` node in the same DAG run has an open attempt.
 With no other writing node out, or for the parent's own session or an unbound
 session, nothing is blocked here. Read-only git commands (`status`, `diff`,
 `log`, `stash list`, `stash show`) and path-limited staging/commits within the
-node's own write scope continue to pass.
+node's own write scope continue to pass, as do `add -A`/`-u`, `clean -f` and
+`reset` when every path they name is inside that scope.
+
+A heredoc body is data, not commands, unless the command also runs a shell,
+`eval`, `source` or an expansion that could execute it. A script, an alias,
+`xargs` input and a command held in a variable are not read.
 """
 
 from __future__ import annotations
@@ -35,6 +40,16 @@ _OPERATOR_RUN: Final = re.compile(r"^[();<>|&\n]+$")
 _ASSIGNMENT: Final = re.compile(r"^([A-Za-z_][A-Za-z_0-9]*)\+?=(.*)$")
 _WINDOWS_EXE: Final = re.compile(r"\.(?:exe|cmd|bat|com)$", re.IGNORECASE)
 _SHELLS: Final = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
+_KEYWORDS: Final = frozenset({"if", "then", "elif", "else", "while", "until", "do", "!", "{"})
+# Any of these in a command may run a heredoc's body, also behind a wrapper this module does not know.
+_BODY_RUNNERS: Final = _SHELLS | {"ash", "csh", "fish", "su", "sudo", "tcsh"}
+# The next piece of shell text outside and inside double quotes, as far as finding a heredoc needs it.
+_BARE_PIECE: Final = re.compile(
+    r"""\\.|'[^']*'|"|\$?\(|\)|<<<|<<(?P<tabs>-?)[ \t]*(?P<word>(?:'[^'\n]*'|"[^"\n]*"|\\.|[^\s'"\\;&|()<>])+)"""
+    r"""|(?<![^\s;&|()])\#[^\n]*|.""",
+    re.DOTALL,
+)
+_QUOTED_PIECE: Final = re.compile(r"\\.|\$\(|.", re.DOTALL)
 
 _WRAPPERS: Final[Mapping[str, frozenset[str]]] = {
     "env": frozenset({"-u", "--unset", "-C", "--chdir", "-a", "--argv0"}),
@@ -221,6 +236,49 @@ def _tokenize(command: str, *, windows_paths: bool | None = None) -> list[str]:
         return []
 
 
+def _without_heredoc_bodies(command: str) -> str:
+    """Drop heredoc bodies, but keep the `$(...)` that the shell runs while it expands an unquoted one."""
+    out: list[str] = []
+    still_open: list[str] = []  # `"` and `(`, innermost last
+    pending: list[re.Match[str]] = []
+    index = 0
+    while index < len(command):
+        quoted = still_open[-1:] == ['"']
+        match = (_QUOTED_PIECE if quoted else _BARE_PIECE).match(command, index)
+        assert match is not None
+        piece = match[0]
+        out.append(piece)
+        index = match.end()
+        if piece == '"' and quoted or piece == ")" and still_open and not quoted:
+            still_open.pop()
+        elif piece in ('"', "$(") or piece == "(" and not quoted:
+            still_open.append(piece[-1])
+        elif not quoted and match["word"]:
+            pending.append(match)
+        elif piece == "\n" and not quoted:
+            for opener in pending:
+                delimiter = re.sub(r"['\"\\]", "", opener["word"])
+                tabs = r"\t*" if opener["tabs"] else ""
+                end = re.compile(rf"^{tabs}{re.escape(delimiter)}$", re.MULTILINE).search(command, index)
+                if end is None:
+                    return command  # Unterminated, or no heredoc after all: judge every line.
+                run = re.search(r"\$\(.*\)", command[index:end.start()], re.DOTALL)
+                if run and delimiter == opener["word"]:
+                    out.append(f": {run[0]}\n")
+                index = end.end() + 1
+            pending = []
+    return "".join(out)
+
+
+def _may_run_heredoc(tokens: list[str]) -> bool:
+    for _control, words in _split_segments(tokens):
+        head = _unwrap_segment(words)[1][:1]
+        if any(_basename(word) in _BODY_RUNNERS for word in words) or any(
+                word in ("eval", "source", ".") or word.startswith(_DYNAMIC_OR_BROAD) for word in head):
+            return True
+    return False
+
+
 def _split_segments(tokens: list[str]) -> list[tuple[str, list[str]]]:
     """Return ``(control_op, words)`` items with redirections stripped, keeping ``(`` / ``)`` boundaries."""
     items: list[tuple[str, list[str]]] = []
@@ -254,10 +312,13 @@ def _basename(token: str) -> str:
 
 
 def _unwrap_segment(words: list[str]) -> tuple[dict[str, str], list[str]]:
-    """Strip leading env assignments and transparent command wrappers."""
+    """Strip leading shell keywords, env assignments and transparent command wrappers."""
     env_vars: dict[str, str] = {}
     index = 0
     while index < len(words):
+        if words[index] in _KEYWORDS:
+            index += 1
+            continue
         match = _ASSIGNMENT.match(words[index])
         if match:
             env_vars[match.group(1)] = match.group(2)
@@ -344,7 +405,9 @@ def _inspect_command(
 ) -> str | None:
     if depth > _MAX_SHELL_DEPTH or "git" not in command.lower():
         return None
-    tokens = _tokenize(command)
+    tokens = _tokenize(_without_heredoc_bodies(command) if "<<" in command else command)
+    if "<<" in command and _may_run_heredoc(tokens):
+        tokens = _tokenize(command) or tokens
     if not tokens:
         return None
     segment_cwd = start_cwd
@@ -364,8 +427,8 @@ def _inspect_command(
         if exe == "cd":
             segment_cwd = _apply_cd(segment_cwd, cmd_words[1:])
             continue
-        if exe in _SHELLS:
-            nested = _nested_shell_command(cmd_words[1:])
+        if exe in _SHELLS or exe == "eval":
+            nested = " ".join(cmd_words[1:]) if exe == "eval" else _nested_shell_command(cmd_words[1:])
             if nested:
                 reason = _inspect_command(
                     nested,
@@ -531,6 +594,18 @@ def _pathspec_allowed(
     return not _covered(target, sibling_scopes, base)
 
 
+def _names_path(
+    operand: str, *, effective_cwd: str, base: str, own_scope: list[str], sibling_scopes: list[str]
+) -> bool:
+    """True when the first `git reset` operand reads as a path, so it is not the tree-ish."""
+    if operand.startswith(":") or any(ch in operand for ch in (*_DYNAMIC_OR_BROAD, *_GLOB_CHARS)):
+        return True
+    target = os.path.join(effective_cwd, os.path.expanduser(operand))
+    # A scope over the whole workspace would cover `HEAD~1` too.
+    scopes = sibling_scopes if _covered(base, own_scope, base) else [*own_scope, *sibling_scopes]
+    return os.path.lexists(target) or _covered(_comparable(target), scopes, base)
+
+
 def _staged_outside_scope(
     *,
     effective_cwd: str,
@@ -602,9 +677,14 @@ def _inspect_git(
             return "`git reset` mutates the shared checkout from a read-only node"
         if flags & {"--pathspec-from-file", "-p", "--patch"}:
             return "`git reset` with interactive or file-sourced pathspecs cannot be confined to your scope"
-        if saw_dd and after_dd:
+        specs = after_dd if saw_dd else before_dd if own_scope else []
+        if specs and not saw_dd and not _names_path(
+            specs[0], effective_cwd=effective_cwd, base=base, own_scope=own_scope, sibling_scopes=sibling_scopes,
+        ):
+            specs = specs[1:]
+        if specs:
             bad = [
-                spec for spec in after_dd
+                spec for spec in specs
                 if not _pathspec_allowed(
                     spec, effective_cwd=effective_cwd, base=base, own_scope=own_scope,
                     sibling_scopes=sibling_scopes, read_only=read_only,
@@ -616,11 +696,22 @@ def _inspect_git(
         return "`git reset` without own-scope pathspecs alters the shared index or HEAD"
 
     if subcmd == "clean":
-        flags, _before_dd, _after_dd, _saw_dd = _parse_subcmd_args(sub_args, valued=_CLEAN_VALUE_FLAGS)
+        flags, before_dd, after_dd, _saw_dd = _parse_subcmd_args(sub_args, valued=_CLEAN_VALUE_FLAGS)
         if flags & {"-h", "--help", "-n", "--dry-run"}:
             return None
         if flags & {"-f", "--force", "-i", "--interactive"}:
-            return "`git clean -f` removes untracked files across the shared checkout"
+            specs = [*before_dd, *after_dd]
+            if read_only or not own_scope or not specs or flags & {"-i", "--interactive"}:
+                return "`git clean -f` removes untracked files across the shared checkout"
+            bad = [
+                spec for spec in specs
+                if not _pathspec_allowed(
+                    spec, effective_cwd=effective_cwd, base=base, own_scope=own_scope,
+                    sibling_scopes=sibling_scopes, read_only=read_only,
+                )
+            ]
+            if bad:
+                return f"`git clean -f` touches paths outside your scope ({', '.join(bad[:4])})"
         return None
 
     if subcmd == "switch":
@@ -703,10 +794,11 @@ def _inspect_git(
             return None
         if read_only:
             return "`git add` mutates the shared index from a read-only node"
-        if flags & {"-A", "--all", "-u", "--update", "--no-ignore-removal", "-i", "--interactive",
-                    "-p", "--patch", "-e", "--edit", "--pathspec-from-file"}:
-            return "`git add -A`/`-u` stages changes across the whole shared checkout"
         specs = after_dd if saw_dd else before_dd
+        whole_tree = flags & {"-A", "--all", "-u", "--update", "--no-ignore-removal"}
+        if whole_tree and not (specs and own_scope) or flags & {
+                "-i", "--interactive", "-p", "--patch", "-e", "--edit", "--pathspec-from-file"}:
+            return "`git add -A`/`-u` stages changes across the whole shared checkout"
         if not specs:
             return "`git add` without own-scope pathspecs stages outside your scope"
         bad = [
