@@ -1105,7 +1105,7 @@ exec sleep 60
 
     #[cfg(unix)]
     fn peer(id: &str, host: &str) -> Peer {
-        Peer { id: id.into(), label: "Mac mini".into(), host: host.into(), port: None, mode: crate::peers::PeerMode::Hermes }
+        Peer { id: id.into(), label: "Mac mini".into(), host: host.into(), port: None, mode: crate::peers::PeerMode::Hermes, bootstrap: crate::peers::Bootstrap::Posix }
     }
 
     #[cfg(unix)]

@@ -34,12 +34,14 @@ pub struct RemoteMode {
     #[serde(default)]
     pub port: Option<u16>,
     pub label: String,
+    #[serde(default, skip_serializing_if = "peers::Bootstrap::is_posix")]
+    pub bootstrap: peers::Bootstrap,
 }
 
 impl RemoteMode {
     /// A mode from the page's values, checked with the peer rules (the label is trimmed first).
     pub fn new(label: &str, host: &str, port: Option<u16>) -> Result<RemoteMode, String> {
-        let mode = RemoteMode { v: 1, host: host.to_string(), port, label: label.trim().to_string() };
+        let mode = RemoteMode { v: 1, host: host.to_string(), port, label: label.trim().to_string(), bootstrap: peers::Bootstrap::Posix };
         if !valid_label(&mode.label) {
             return Err("the name must be 1 to 40 characters".into());
         }
@@ -144,13 +146,13 @@ impl Link for Up {
 }
 
 /// How a link is made: `peers::connect` in the app, a stand-in in tests.
-pub type Connect = Arc<dyn Fn(&str, Option<u16>) -> Result<Box<dyn Link>, Failure> + Send + Sync>;
+pub type Connect = Arc<dyn Fn(&str, Option<u16>, peers::Bootstrap) -> Result<Box<dyn Link>, Failure> + Send + Sync>;
 
 /// The app's connector: omher's bridge script as [`Peers::set_script`] resolved it, through [`peers::connect`].
 pub fn ssh_connector(peers: Arc<Peers>) -> Connect {
-    Arc::new(move |host: &str, port: Option<u16>| {
+    Arc::new(move |host: &str, port: Option<u16>, bootstrap| {
         let script = peers.script_bytes()?;
-        peers::connect(host, port, &script).map(|up| Box::new(up) as Box<dyn Link>)
+        peers::connect(host, port, &script, bootstrap).map(|up| Box::new(up) as Box<dyn Link>)
     })
 }
 
@@ -355,7 +357,7 @@ impl Remote {
             }
             let result = match adopt.take() {
                 Some(l) => Ok(l),
-                None => (self.connect)(&mode.host, mode.port),
+                None => (self.connect)(&mode.host, mode.port, mode.bootstrap),
             };
             let mut lived = None;
             let (kind, line) = match result {
@@ -468,9 +470,15 @@ pub fn bridge_url(remote: &Remote, bridge: &Arc<Bridge>, wait: Duration) -> Resu
 /// `remote_use`: save the mode, bring the remote link up now, and stop the local bridge and any peer links. The mode
 /// is set before the bridge stops, so an installer ending meanwhile (`after_install`) either sees it and starts
 /// nothing, or started the local bridge before it and this stop ends that one.
-pub fn use_remote(home: &Path, remote: &Arc<Remote>, bridge: &Bridge, peers: &Peers, mode: RemoteMode, adopt: Option<Box<dyn Link>>) -> Result<RemoteStatus, String> {
-    write_mode(home, &mode)?;
-    remote.start(mode, adopt);
+pub fn use_remote(home: &Path, remote: &Arc<Remote>, bridge: &Bridge, peers: &Peers, mode: RemoteMode, check: Option<&str>) -> Result<RemoteStatus, String> {
+    let adopt = peers.take_check(check, &mode.host, mode.port, mode.bootstrap)?;
+    if let Err(e) = write_mode(home, &mode) {
+        if let Some(up) = adopt {
+            up.stop();
+        }
+        return Err(e);
+    }
+    remote.start(mode, adopt.map(|up| Box::new(up) as Box<dyn Link>));
     bridge.stop();
     peers.stop_all();
     Ok(remote.status())
@@ -633,6 +641,7 @@ mod tests {
     struct Scripted {
         results: Mutex<VecDeque<Result<u16, FailKind>>>,
         calls: AtomicUsize,
+        bootstraps: Mutex<Vec<peers::Bootstrap>>,
         hosts: Mutex<Vec<(String, Option<u16>)>>,
         dead: Arc<AtomicBool>,
         stopped: Arc<AtomicUsize>,
@@ -648,6 +657,7 @@ mod tests {
             results: Mutex::new(results.into()),
             calls: AtomicUsize::new(0),
             hosts: Mutex::new(Vec::new()),
+            bootstraps: Mutex::new(Vec::new()),
             dead: Arc::new(AtomicBool::new(false)),
             stopped: Arc::new(AtomicUsize::new(0)),
             die_at_once: AtomicBool::new(false),
@@ -655,7 +665,8 @@ mod tests {
             remote: std::sync::OnceLock::new(),
         });
         let p = Arc::clone(&plan);
-        let connect: Connect = Arc::new(move |host: &str, port: Option<u16>| {
+        let connect: Connect = Arc::new(move |host: &str, port: Option<u16>, bootstrap| {
+            p.bootstraps.lock().unwrap().push(bootstrap);
             if let Some(r) = p.remote.get().and_then(std::sync::Weak::upgrade) {
                 let st = r.status();
                 p.seen.lock().unwrap().push((st.state, st.attempt));
@@ -686,6 +697,26 @@ mod tests {
             assert!(Instant::now() < deadline, "never {state}: {st:?}");
             thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn windows_server_survives_save_and_reconnect() {
+        let mut server = mode();
+        let old = serde_json::to_string(&server).unwrap();
+        assert!(!old.contains("bootstrap"));
+        assert_eq!(serde_json::from_str::<RemoteMode>(&old).unwrap().bootstrap, peers::Bootstrap::Posix);
+        server.bootstrap = peers::Bootstrap::Windows;
+        let saved = serde_json::to_string(&server).unwrap();
+        let (r, plan) = fake(vec![Ok(10001), Ok(10002)]);
+        r.start(serde_json::from_str(&saved).unwrap(), None);
+        assert_eq!(r.url(Duration::from_secs(5)).unwrap(), "ws://127.0.0.1:10001/?token=t");
+        plan.dead.store(true, Ordering::SeqCst);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while r.url(Duration::from_millis(50)).ok().as_deref() != Some("ws://127.0.0.1:10002/?token=t") {
+            assert!(Instant::now() < deadline, "{:?}", r.status());
+        }
+        r.stop();
+        assert_eq!(*plan.bootstraps.lock().unwrap(), [peers::Bootstrap::Windows; 2]);
     }
 
     #[test]
@@ -829,7 +860,12 @@ mod tests {
         assert_eq!(crate::refuse_local_hermes_in_remote(&r), Ok(()));
         bridge.hold();
         assert!(after_install(&r, &bridge, true, None));
-        assert_eq!(bridge.status().state, "starting");
+        // The worker may have already finished before start() returns. Wait for
+        // the specific launch result of a test bridge with no interpreter set.
+        assert_eq!(
+            bridge.url(Duration::from_secs(5)).unwrap_err(),
+            "a test launches only the interpreter it set"
+        );
         bridge.stop();
         // an installer is running (the bridge held) when the person presses Connect
         bridge.set_ready_for_test(9, "local");
@@ -845,6 +881,26 @@ mod tests {
         assert!(err.contains("omher uses a server"), "{err}");
         r.stop();
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn windows_connect_requires_a_current_check_before_saving() {
+        let home = tmp_home("unchecked");
+        let bridge = Bridge::new();
+        bridge.set_ready_for_test(9, "local");
+        let peers = Peers::new(home.clone());
+        let (r, plan) = fake(vec![]);
+        let win = RemoteMode { bootstrap: peers::Bootstrap::Windows, ..mode() };
+        let result = use_remote(&home, &r, &bridge, &peers, win.clone(), None);
+        assert!(use_remote(&home, &r, &bridge, &peers, win, Some("expired")).is_err());
+        let saved = read_mode(&home);
+        let local = bridge.status().state;
+        r.stop();
+        bridge.stop();
+        let _ = std::fs::remove_dir_all(&home);
+        assert!(result.is_err() && saved.is_none());
+        assert_eq!(local, "ready");
+        assert_eq!(plan.calls.load(Ordering::SeqCst), 0);
     }
 
     #[test]
