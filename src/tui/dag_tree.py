@@ -144,7 +144,9 @@ WAITING_STATES = frozenset({"waiting", "dispatched"})  # a row that waits: the d
 WAIT_DOTS = 3  # the dot cycle after a waiting row's figures: `·`, `··`, `···`, one step a second (`beat`)
 MIN_TITLE_CELLS = 12
 TITLE_CAP = 52  # a node title's cells at most: a PR title's length, with room left for the figure columns
-LONG_PATH = re.compile(r"(?<![\w.~/@:])(?:~|/(?:Users|home|private|tmp|var|opt|srv|work|repo|mnt|Volumes)(?=/))(?:/[\w.@+-]+)+/?(?![\w{*/])")
+LONG_PATH = re.compile(
+    r"(?<![\w.~/@:])(?:/(?:Users|home)(?:/[\w.@+-]+){2,}"
+    r"|(?:~|/(?:private|tmp|var|opt|srv|work|repo|mnt|Volumes)(?=/))(?:/[\w.@+-]+)+)/?(?![\w.@+\-/{*\[(])")
 # a path under a home or another usual root: an API route or a pattern is the work itself and stays
 SHORT_LABEL = 24  # a label narrower than this reads with its prompt's first clause after it (`node_title`)
 WORD_CUT_SHARE = 7  # tenths of a title's cells a cut at a word boundary keeps at least (`clamp_title`)

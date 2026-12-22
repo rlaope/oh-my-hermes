@@ -467,6 +467,7 @@ class ToolRow:
     script: str = ""
     # When a memory recall that found records completed (`_recall`), on the transcript's clock; else None.
     recalled_at: float | None = None
+    arrived: bool = False  # its launch rows stand whole (`Transcript.end_arrivals`)
     # `omh_ui` start arguments wait here until a successful tool.complete accepts them.
     pending_surface: object = None
     surface: object = None
@@ -1620,7 +1621,7 @@ def _launch_rows(tool: ToolRow, width: int, theme: Theme, now: float | None, exp
     for index, (title, style) in enumerate(names):
         branch = LAUNCH_LAST if index == len(names) - 1 else LAUNCH_BRANCH
         row = truncate_line((Span(OUTPUT_INDENT + branch, theme.dim), Span(title, style)), width)
-        begins = tool.started_at + index * ENTER_STAGGER if tool.started_at is not None else None
+        begins = tool.started_at + index * ENTER_STAGGER if tool.started_at is not None and not tool.arrived else None
         rows.append(entering(row, entered(begins, now), theme.accent, keep=1))
     return rows
 
@@ -2977,7 +2978,13 @@ class Transcript:
 
     def _live_launches(self) -> list[ToolRow]:
         return [tool for block in self.blocks[self._cursor :] if isinstance(block, ToolGroup)
-                for tool in block.tools if tool.lanes and tool.started_at is not None]
+                for tool in block.tools if tool.lanes and tool.started_at is not None and not tool.arrived]
+
+    def end_arrivals(self) -> None:
+        """Every launch in the live region stands whole from here on: nobody watches an unfocused window, and a row
+        that was whole there does not type itself in again as the focus returns."""
+        for tool in self._live_launches():
+            tool.arrived = True
 
     def arriving(self, now: float) -> bool:
         """Whether a launch in the live region is still typing itself in: frames are due at its pace."""

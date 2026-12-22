@@ -154,9 +154,18 @@ class AgentViewBudgetTests(unittest.TestCase):
             self.assertEqual(with_view.agents, min(agents_rows, left), where)
             # The blank row over the view on a tall terminal comes out of a long tail, never out of its last row.
             spare = left - with_view.agents
-            gap = int(with_view.agents > 1 and rows >= AIRY_ROWS and spare > min(tail_rows, 1))
+            gap = int(with_view.agents > 1 and rows >= AIRY_ROWS and spare > 1)
             self.assertEqual(with_view.agents_gap, gap, where)
             self.assertEqual(with_view.tail, min(tail_rows, spare - gap), where)
+
+    def test_the_blank_row_over_the_view_never_goes_by_the_tail(self) -> None:
+        # A turn's working rows come and go with the turn: a gap that went by them moved the composer.
+        for rows, composer_rows, slot_rows, agents_rows, reserve in itertools.product(
+            range(AIRY_ROWS, 48), (1, 7, 8, 12), (0, 8, 16), (2, 8, 10, 30), (0, 2, 3, 4)
+        ):
+            gaps = {allocate(rows, 120, tail_rows=tail_rows, slot_rows=slot_rows, composer_rows=composer_rows,
+                             agents_rows=agents_rows, gap_reserve=reserve).agents_gap for tail_rows in range(9)}
+            self.assertEqual(len(gaps), 1, (rows, composer_rows, slot_rows, agents_rows, reserve))
 
     def test_the_view_leaves_the_tail_its_floor_and_takes_the_rest(self) -> None:
         # 12 rows, a full slot: seven rows after the composer frame and the info line, four of them the slot's.

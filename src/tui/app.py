@@ -14503,6 +14503,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         budget = self.frame_budget
         room = (None if budget is None
                 else self.size[1] - (budget.total - budget.tail - budget.pad) - budget.floor - 1)
+        if self.decoder.unfocused_at is not None:
+            self.transcript.end_arrivals()
         lines = self.transcript.live_lines(cols, self.theme, max_rows=self.size[1], now=now if self.motion else None,
                                            glint=self._aura_moves(), room=room)
         if not lines and self.transcript.taken_any:

@@ -245,9 +245,10 @@ def allocate(
             left -= slot
         agents = min(max(agents_rows, 0), max(left - min(max(tail_floor, 0), tail_rows), 0))
         left -= agents
-        # A tall terminal sets the view off from the info line. It goes by the terminal's height, never by the tail's,
-        # so the gap is there from the view's first frame to its last and nothing moves while it is.
-        agents_gap = int(agents > 1 and rows >= AIRY_ROWS and left > max(min(max(tail_floor, 1), tail_rows), 0))
+        # A tall terminal sets the view off from the info line. It goes by the terminal's height and by the working
+        # rows' room (`gap_reserve`, held whether or not a turn runs), never by the tail there is, so the gap is there
+        # from the view's first frame to its last and the composer stays put as a turn starts or ends.
+        agents_gap = int(agents > 1 and rows >= AIRY_ROWS and left > max(tail_floor, gap_reserve, 1))
         left -= agents_gap
         # The blank rows asked for above and under a slot that has rows: only from what the slot, the agent view and
         # the whole tail leave, so they give way before any of those does and never cost a live tool row (#2342

@@ -250,6 +250,11 @@ class DefaultFoldTests(unittest.TestCase):
                               ("Lint /repo/tests/**/*.py", "Lint /repo/tests/**/*.py"),
                               ("Fix @/components/ui/x import", "Fix @/components/ui/x import"),
                               ("Read C:/Users/me/x.py", "Read C:/Users/me/x.py"),
+                              ("Fix /Users/me/web/app/[id]/page.tsx", "Fix /Users/me/web/app/[id]/page.tsx"),
+                              ("Fix ~/web/(auth)/login.tsx", "Fix ~/web/(auth)/login.tsx"),
+                              ("Clear /tmp/foo-*.log", "Clear /tmp/foo-*.log"),
+                              ("POST /home/users", "POST /home/users"),
+                              ("Read /home/me/app/main.py.", "Read main.py."),
                               ("See https://example.com/a/b", "See https://example.com/a/b")):
             self.assertEqual(node_title({"title": "Read hook", "summary": summary}), f"Read hook · {said}")
 

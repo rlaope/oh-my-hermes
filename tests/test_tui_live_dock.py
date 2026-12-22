@@ -218,6 +218,20 @@ class LaunchTests(unittest.TestCase):
         rows = [row.rstrip() for row in lines_text(app.transcript.live_lines(120, THEME, now=now[0]))]
         self.assertIn("┃ ● 3 agents launched  (↓ to manage)  0.7s", rows)
 
+    def test_a_launch_in_an_unfocused_window_is_whole_from_its_first_frame(self) -> None:
+        for focused in (True, False):
+            now = [1.0]
+            app, _client = make_app(busy=True, rows=36, cols=120, clock=lambda: now[0])
+            app.motion = True
+            app.decoder.unfocused_at = None if focused else 0.5
+            app._on_event(Event("tool.start", SID, CALL))
+            text = "\n".join(lines_text(app._tail(120)))
+            self.assertEqual(all(goal in text for goal in GOALS), not focused)
+            self.assertEqual(app.transcript.arriving(now[0]), focused)
+            if not focused:  # nor does it type itself in as the focus comes back
+                app.decoder.unfocused_at = None
+                self.assertIn(GOALS[2], "\n".join(lines_text(app._tail(120))))
+
     def test_a_control_action_and_a_failed_launch_keep_the_calls_own_row(self) -> None:
         for args, result in (({"action": "list"}, {}), (CALL["args"], {"error": "too many tasks"}),
                              (CALL["args"], {"results": [{"status": "failed", "error": "boom"}]})):
