@@ -463,7 +463,7 @@ impl WindowState {
     }
 }
 
-fn seen<R: Runtime>(w: &tauri::WebviewWindow<R>, positions: bool) -> Option<Seen> {
+fn seen<R: Runtime>(w: &tauri::Window<R>, positions: bool) -> Option<Seen> {
     let scale = w.scale_factor().ok().filter(|s| s.is_finite() && *s > 0.0)?;
     let size = w.inner_size().ok()?;
     // the frame's corner, the one the window is made at (module comment)
@@ -568,7 +568,7 @@ pub fn make_main<R: Runtime>(app: &AppHandle<R>, home: Option<PathBuf>) -> tauri
             std::thread::sleep(Duration::from_millis(300));
             let main_app = focus_app.clone();
             let _ = focus_app.run_on_main_thread(move || {
-                if let Some(w) = main_app.get_webview_window("main") {
+                if let Some(w) = main_app.get_window("main") {
                     if w.is_visible().unwrap_or(false)
                         && !w.is_minimized().unwrap_or(false)
                         && !w.is_focused().unwrap_or(true)
@@ -616,7 +616,7 @@ pub fn make_main<R: Runtime>(app: &AppHandle<R>, home: Option<PathBuf>) -> tauri
 pub fn flush<R: Runtime>(app: &AppHandle<R>) {
     let Some(state) = app.try_state::<Arc<WindowState>>() else { return };
     state.cancel();
-    let Some(w) = app.get_webview_window("main") else { return };
+    let Some(w) = app.get_window("main") else { return };
     if let Some(seen) = seen(&w, state.positions) {
         state.record(&seen);
     }

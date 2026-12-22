@@ -50,6 +50,7 @@ const SessionPanel = lazy(() => import("../sessions/SessionPlans").then((m) => (
 // The bottom terminal panel (Ctrl+`) loads the first time it opens, then stays mounted so hidden shells keep running.
 const TerminalPanel = lazy(() => import("../terminal/Panel").then((m) => ({ default: m.TerminalPanel })));
 // Opt-in Built-in Preview & Design Mode pane (default OFF): loads only when enabled and a local port chip is opened.
+const ChatPreviewPane = lazy(() => import("../preview/ChatPreviewPane"));
 const PreviewPane = lazy(() => import("../preview/PreviewPane").then((m) => ({ default: m.PreviewPane })));
 
 export function App() {
@@ -278,8 +279,12 @@ export function App() {
       )}
       {/* inert while closed: the off-screen panel takes no focus and no clicks */}
       <aside className="details" aria-hidden={!panelOpen} inert={!panelOpen} data-testid="details">
-        <PanelResizer open={panelOpen} tab={onSession ? "runs" : s.ui.panelTab} max={panelMax} />
-        {onSession ? (
+        <PanelResizer open={panelOpen} tab={onSession ? "runs" : s.ui.chatPreview ? "diff" : s.ui.panelTab} max={panelMax} />
+        {s.ui.chatPreview && panelOpen ? (
+          <Suspense fallback={null}>
+            <ChatPreviewPane target={s.ui.chatPreview} onClose={close} />
+          </Suspense>
+        ) : onSession ? (
           // mounted only while open: a closed panel reads nothing, and reopening it reads the session's run afresh
           panelShown && (
             <Suspense fallback={null}>

@@ -127,8 +127,9 @@ test("a bot's face stays put from send to answer: typing, a recalled-memories st
   await expect(tl.getByTestId("typing")).toBeVisible();
 
   await emit({ event: "status", bot: "kami", text: STATUS });
-  const nowText = tl.locator("[data-testid=activity][data-state=live]").getByTestId("activity-now-text");
+  const nowText = tl.locator("[data-testid=activity][data-state=live]").getByTestId("activity-text");
   await expect(nowText).toHaveText(STATUS_TEXT);
+  await expect(tl.getByTestId("activity-now")).toHaveCount(0);
   await expect(nowText.getByTestId("omh-recall-status").locator("svg")).toHaveCount(1);
   // the line takes the dots' place and the one ringed face: the dots never show beside it
   await expect(tl.getByTestId("typing")).toHaveCount(0);
@@ -137,7 +138,7 @@ test("a bot's face stays put from send to answer: typing, a recalled-memories st
   await settled(page);
 
   await emit({ event: "tool.start", bot: "kami", tool_id: "fb1", name: "terminal", detail: "grep 502 gateway.log" });
-  await expect(tl.locator("[data-testid=activity][data-state=live]").getByTestId("activity-now-text")).toHaveText("Running a command");
+  await expect(tl.locator("[data-testid=activity][data-state=live]").getByTestId("activity-text")).toHaveText("Running a command");
   await emit({ event: "tool.end", bot: "kami", tool_id: "fb1", name: "terminal", ok: true }, { event: "thinking", bot: "kami" });
   await settled(page);
 
@@ -196,9 +197,10 @@ test.skip("a SESSIONS chat keeps the agent's mark in the face column the same wa
   const ev = (event: string, extra: Record<string, unknown> = {}) => ({ event, bot: "kami", session, ...extra });
 
   await emit(ev("status", { text: STATUS }));
-  await expect(tl.locator("[data-testid=activity][data-state=live]").getByTestId("activity-now-text")).toHaveText(STATUS_TEXT);
+  await expect(tl.locator("[data-testid=activity][data-state=live]").getByTestId("activity-text")).toHaveText(STATUS_TEXT);
   await emit(ev("tool.start", { tool_id: "fs1", name: "terminal", detail: "ls /home/you/work/api" }));
-  await expect(tl.locator("[data-testid=activity][data-state=live]").getByTestId("activity-now-text")).toContainText("ls /home/you/work/api");
+  await expect(tl.locator("[data-testid=activity][data-state=live]").getByTestId("activity-text")).toHaveText("Running a command");
+  await expect(tl.getByTestId("activity-now")).toHaveCount(0);
   await emit(ev("tool.end", { tool_id: "fs1", name: "terminal", ok: true }));
   await emit(ev("delta", { text: "A small API server.\n" }));
   await expect(tl.getByTestId("bubble-streaming")).toContainText("A small API server.");
@@ -245,7 +247,7 @@ test.describe("screenshots", () => {
       await expect(tl.getByTestId("typing")).toBeVisible();
       await shot("1-typing");
       await emit({ event: "status", bot: "kami", text: STATUS });
-      await expect(tl.locator("[data-testid=activity][data-state=live]").getByTestId("activity-now-text")).toHaveText(STATUS_TEXT);
+      await expect(tl.locator("[data-testid=activity][data-state=live]").getByTestId("activity-text")).toHaveText(STATUS_TEXT);
       await shot("2-status");
       await emit(
         { event: "tool.start", bot: "kami", tool_id: "fx1", name: "terminal", detail: "grep 502 gateway.log" },

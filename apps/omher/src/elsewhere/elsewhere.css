@@ -419,11 +419,14 @@
 }
 .ov-task-ic {
   flex: none;
-  width: 14px;
-  text-align: center;
-  font-family: var(--mono);
-  font-size: 10.5px;
+  display: inline-flex;
+  align-items: center;
   color: var(--quiet);
+}
+.ov-item .ov-task-ic svg {
+  width: 15px;
+  height: 15px;
+  color: inherit;
 }
 .ov-task-ic.live {
   color: var(--accent);

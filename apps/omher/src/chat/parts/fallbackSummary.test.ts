@@ -138,6 +138,7 @@ describe("FallbackNotice", () => {
     expect(html).toContain('data-testid="backup-toggle"');
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain("aria-controls=");
+    expect(html).toContain('title="Hermes switched to a backup model"');
     expect(html).toContain('aria-label="Hermes switched to a backup model: claude-opus-5-5 → gpt-6.1-sol, rate limit"');
     expect(html).toContain("claude-opus-5-5");
     expect(html).toContain("gpt-6.1-sol");
@@ -152,5 +153,6 @@ describe("FallbackNotice", () => {
     expect(html).toContain("fb-pill-static");
     expect(html).toContain("Hermes switched to a backup model");
     expect(html).not.toContain("aria-expanded");
+    expect(html).not.toContain("title=");
   });
 });

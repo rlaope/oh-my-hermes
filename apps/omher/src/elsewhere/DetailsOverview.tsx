@@ -1,9 +1,10 @@
+import { clippedTitle } from "../ui/clippedTitle";
 // Antigravity-style unified Overview card in the Details tab:
 // single outer border, crisp 1px horizontal section dividers, borderless vertical nav rows,
 // collapsible Subagents & Background Tasks rows with count badges, and an overflow ⋮ menu for secondary tools.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import type { Bot } from "../lib/protocol";
-import { subagentEnded, useStore } from "../state/store";
+import { getStore, subagentEnded, useStore } from "../state/store";
 import { useSessions } from "../sessions/sessions";
 import { isTerminalRec } from "../sessions/agents";
 import { isLive, useBotRuns } from "../runs/live";
@@ -12,7 +13,11 @@ import { shownPrs, useThreadPrs } from "../threads/ThreadPrs";
 import { threadKey } from "../threads/types";
 import type { ThreadPr } from "../threads/prs";
 import { splitMedia } from "../chat/parts/mediaLines";
-import { openExternal } from "../lib/openExternal";
+import { openLink } from "../chat/parts/LinkChip";
+import { showChatPreview, websiteUrl } from "../preview/chatPreview";
+import { remoteOnly } from "../app/remote";
+import { viewFile } from "../chat/parts/Media";
+import { TAB_ICON } from "./PanelTabs";
 import { PrIcon } from "../ui/PrIcon";
 import { t as tr } from "../i18n";
 
@@ -51,7 +56,7 @@ interface ArtifactRow {
   id: string;
   label: string;
   title: string;
-  onClick: () => void;
+  onClick: (event: ReactMouseEvent<HTMLButtonElement>) => void;
 }
 
 const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
@@ -209,11 +214,38 @@ export function DetailsOverview({
     return out;
   }, [runs, sess.list, sess.agents, s]);
 
+  const request = useRef(0);
+  const thread = s.ui.thread;
+  const artifactItems = thread ? s.chats[threadKey(bot.name, thread)]?.items : items;
+  // Artifacts use the chat's same file and modifier-click handling. A slow metadata
+  // response cannot replace a newer selection, a different thread or a closed panel.
+  const openArtifact = async (e: ReactMouseEvent<HTMLButtonElement>, source: string) => {
+    const id = ++request.current;
+    const button = e.currentTarget;
+    const store = getStore();
+    const current = () => {
+      const { ui, selectedBot } = store.getState();
+      return button.isConnected && id === request.current && selectedBot === bot.name && ui.thread === thread &&
+        ui.view === "chat" && ui.panelOpen && ui.panelTab === "details" && !ui.chatPreview;
+    };
+    try {
+      const file = await store.actions.readMedia(bot.name, source, true);
+      if (!current()) return;
+      if (file.remote || remoteOnly()) {
+        store.dispatch({ type: "error", message: tr("peer.fileThere") });
+        return;
+      }
+      viewFile(e, file.path, { kind: "file", bot: bot.name, source, path: file.path, name: file.name, size: file.size, tooBig: !!file.too_big });
+    } catch {
+      if (current()) store.dispatch({ type: "error", message: tr("md.failed") });
+    }
+  };
+
   // Artifacts: media files produced by the bot + files shared in the conversation
   const artifacts = useMemo<ArtifactRow[]>(() => {
     const seen = new Set<string>();
     const out: ArtifactRow[] = [];
-    for (const it of [...(items ?? [])].reverse()) {
+    for (const it of [...(artifactItems ?? [])].reverse()) {
       if (it.kind === "assistant") {
         const { paths } = splitMedia(it.text);
         for (const p of paths) {
@@ -223,9 +255,7 @@ export function DetailsOverview({
             id: `media:${p}`,
             label: baseName(p),
             title: p,
-            onClick: () => {
-              document.querySelector<HTMLElement>(`[data-testid="bubble-bot"]`)?.scrollIntoView({ block: "nearest" });
-            },
+            onClick: (e) => void openArtifact(e, p),
           });
         }
       } else if (it.kind === "user" && it.files?.length) {
@@ -238,6 +268,7 @@ export function DetailsOverview({
             label: baseName(key),
             title: key,
             onClick: () => {
+              request.current++;
               document.querySelector<HTMLElement>(`[data-item="${CSS.escape(it.id)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
             },
           });
@@ -245,7 +276,7 @@ export function DetailsOverview({
       }
     }
     return out;
-  }, [items]);
+  }, [artifactItems, bot.name, thread]);
 
   const shownPrList = allPrs ? prs : prs.slice(0, SHOW_PR_ROWS);
   const shownTaskList = allTasks ? tasks : tasks.slice(0, SHOW_ROWS);
@@ -457,7 +488,12 @@ export function DetailsOverview({
                 type="button"
                 className="ov-item"
                 title={pr.url}
-                onClick={() => void openExternal(pr.url).catch(() => {})}
+                onClick={(e) => {
+                  request.current++;
+                  const url = websiteUrl(pr.url);
+                  if (url && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && showChatPreview({ kind: "web", url })) return;
+                  void openLink(pr.url);
+                }}
                 data-testid="overview-pr-row"
               >
                 <PrIcon state={pr.state} size={13} />
@@ -493,12 +529,13 @@ export function DetailsOverview({
                   key={sub.id}
                   type="button"
                   className="ov-item"
-                  title={sub.label}
                   onClick={() => onSelectTool("subagents")}
                   data-testid="overview-subagent-row"
                 >
-                  <span className={`ov-task-ic${sub.live ? " live" : ""}`} aria-hidden="true">●</span>
-                  <span className="ov-item-t">{sub.label}</span>
+                  <span className={`ov-task-ic${sub.live ? " live" : ""}`} aria-hidden="true">
+                    <svg {...I}><circle cx="12" cy="8" r="3.5" /><path d="M5 20a7 6 0 0 1 14 0" /></svg>
+                  </span>
+                  <span className="ov-item-t" onMouseEnter={clippedTitle}>{sub.label}</span>
                 </button>
               ))}
             </div>
@@ -523,11 +560,11 @@ export function DetailsOverview({
             <>
               <div className="ov-list ov-list-gap">
                 {shownTaskList.map((task) => (
-                  <button key={task.id} type="button" className="ov-item" title={task.label} onClick={task.onClick} data-testid="overview-task-row">
+                  <button key={task.id} type="button" className="ov-item" onClick={task.onClick} data-testid="overview-task-row">
                     <span className={`ov-task-ic${task.live ? " live" : ""}`} aria-hidden="true">
-                      {task.kind === "terminal" ? ">_" : "◈"}
+                      {TAB_ICON[task.kind === "terminal" ? "terminal" : "runs"]}
                     </span>
-                    <span className="ov-item-t">{task.label}</span>
+                    <span className="ov-item-t" onMouseEnter={clippedTitle}>{task.label}</span>
                   </button>
                 ))}
               </div>
@@ -549,12 +586,12 @@ export function DetailsOverview({
           </div>
           <div className="ov-list">
             {shownArtifactList.map((art) => (
-              <button key={art.id} type="button" className="ov-item" title={art.title} onClick={art.onClick} data-testid="overview-artifact-row">
+              <button key={art.id} type="button" className="ov-item" title={art.title === art.label ? undefined : art.title} onClick={art.onClick} data-testid="overview-artifact-row">
                 <svg {...I}>
                   <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
                   <path d="M14 2v6h6M8 13h8M8 17h5" />
                 </svg>
-                <span className="ov-item-t">{art.label}</span>
+                <span className="ov-item-t" onMouseEnter={art.title === art.label ? clippedTitle : undefined}>{art.label}</span>
               </button>
             ))}
           </div>

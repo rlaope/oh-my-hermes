@@ -1,0 +1,11 @@
+.file-changes {
+  min-width: 0;
+  user-select: text;
+}
+
+.file-changes-scope {
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}

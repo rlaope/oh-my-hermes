@@ -1,14 +1,15 @@
 // A link in a message, drawn as a quiet inline chip: the service's mark and a short label for what it points
 // at ("rlaope/oh-my-hermes#2657", "#docs-harness", "Meet · abc-defg-hij"), the full URL in the tooltip. A
 // markdown link with its own text keeps that text, with the small mark before it. A link to anything not
-// recognised (or a lookalike host) stays a plain link, shortened to its real host and path. Clicking opens
-// the link through the system (the desktop app's opener; a new tab in the browser build). An `obsidian://`
+// recognised (or a lookalike host) stays a plain link, shortened to its real host and path. Clicking in chat opens the right panel.
+// Cmd/Ctrl-click keeps the system opener. An `obsidian://`
 // link is named the same way but is text, not a link: the opener takes only web links and threads (rule 22).
 import { memo, useEffect, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { BrandIcon } from "../../ui/brandIcons";
 import { PrIcon } from "../../ui/PrIcon";
 import type { NodePr, PrState } from "../../lib/runs";
 import type { LinkPlaces } from "../../lib/protocol";
+import { showChatPreview, websiteUrl } from "../../preview/chatPreview";
 import { openExternal } from "../../lib/openExternal";
 import { getStore } from "../../state/store";
 import { classifyLink, findUrls, type LinkInfo } from "./linkKinds";
@@ -78,7 +79,7 @@ export function placedLabel(info: LinkInfo, p: LinkPlaces): string {
 // ---- the chip ------------------------------------------------------------------------------------------
 
 function open(e: MouseEvent<HTMLAnchorElement>, url: string) {
-  if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  if (e.button !== 0) return;
   e.preventDefault();
   // a localhost link of a bot on another computer, in its chat or thread, asks before it opens (rule 63)
   const s = getStore().getState();
@@ -87,6 +88,8 @@ function open(e: MouseEvent<HTMLAnchorElement>, url: string) {
     void clickForward({ ...fwd, url: new URL(url.trim()).href, at: e.currentTarget.getBoundingClientRect() });
     return;
   }
+  const website = websiteUrl(url);
+  if (website && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && showChatPreview({ kind: "web", url: website })) return;
   void openLink(url);
 }
 
