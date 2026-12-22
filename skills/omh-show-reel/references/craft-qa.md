@@ -1,4 +1,4 @@
-> Translated in full from revfactory/showreel@64521220a2f8e91cb9894400c48c15b7f45205d6 `showreel/references/qa.md` (MIT, Copyright (c) 2026 Minho Hwang (revfactory); `toolkit/LICENSE.upstream`, provenance in `toolkit/upstream-manifest.json`). Read it for critique, the technical checklist, reading contact sheets, delivery report and production notes. `$S` is `toolkit/scripts` under the loaded skill directory. Commands here are upstream's; check the upstream command map in `toolkit/README.md` before running one. Content language follows `references/brief-and-locales.md`: Korean-first defaults apply only to Korean content, the craft bar applies to every locale; host install paths are placeholders here, upstream's default narration voice is named by role and chosen only through voice_policy, inline OMH notes mark where OMH policy overrides an upstream default, and the provider scripts are opt-in with the user's own key.
+> Translated in full from revfactory/showreel@64521220a2f8e91cb9894400c48c15b7f45205d6 `showreel/references/qa.md` (MIT, Copyright (c) 2026 Minho Hwang (revfactory); `toolkit/LICENSE.upstream`, provenance in `toolkit/upstream-manifest.json`). Read it for critique, the technical checklist, reading contact sheets, delivery report and production notes. `$S` is `toolkit/scripts` under the loaded skill directory. Commands here are rewritten to the flags this kit's scripts accept. Content language follows `references/brief-and-locales.md`: Korean-first defaults apply only to Korean content, the craft bar applies to every locale; host install paths are placeholders here, upstream's default narration voice is named by role and chosen only through voice_policy, inline OMH notes mark where OMH policy overrides an upstream default, and the provider scripts are opt-in with the user's own key.
 
 > OMH preserves approved direction and continuity. For open work, the brief and budget override concept and variation quotas.
 
@@ -23,8 +23,8 @@ Script paths on this page use `S=<skill_dir>/toolkit/scripts`, where `<skill_dir
 | 2. Style frames | Right after making 1 to 2 representative frames per segment | Is it good enough to use as a poster, do the segments look like different works, did "cliche screen" elements get in without a reason | `render.mjs --stills` + `contact_sheet.py --dir` |
 | 3. Per-scene stills | Each time a scene is written | start+0.5 / cue+0.4 / end-0.6 seconds | Same |
 | 4. Draft critique | After all scenes exist, and on every fix | The eight questions in "Critique" below, the whole flow at 1-second intervals, frame strips of key moments, scene boundaries ±3 frames, frozen stretches and large motion | `render.mjs --scale 0.5` + `contact_sheet.py --every 1` / `--around` + `motion_check.py` |
-| 5. Audio | Right after the mix | Per-line narration vs background dB, LUFS | `mix.py` table |
-| 6. Finished cut | Right after finishing | Spec, loudness, luminance, freezes, final sheet | `qa_check.py --audio-mode MODE` (no STT in this kit) |
+| 5. Audio | Right after the mix | Loudness, true peak, sound effects the bed covers; each narration line by ear | `mix.py` receipt (`loudness`, `buried_hits`) |
+| 6. Finished cut | Right after finishing | Spec, loudness, black stretches, one-frame flashes, sound length, freezes, final sheet | `qa_check.py --audio-mode MODE` + `motion_check.py` |
 
 Repeat stages 2 to 4 until every segment is "keep" in the critique and the checklist below passes. Always open the sheets with Read. For a revised scene, pull stills at the same times again and compare before and after. If you do not compare the same frames when changing parameters, you end up swinging between "too dark <-> blown out to white".
 
@@ -37,7 +37,7 @@ The technical checklist finds defects. The critique judges whether this video sh
 ### Material to look at
 
 1. A full sheet at 1-second intervals (`contact_sheet.py --video draft.mp4 --every 1`): the differences between segments and the overall flow
-2. A frame strip of one key moment per segment: 12 to 20 frames at 0.033 to 0.1-second intervals (`render.mjs --every 0.033 --from <sec> --to <sec> --outdir qa/strip_sNN`, then `contact_sheet.py --dir`). Spacing, anticipation, settling, and overlap that still frames do not show are seen here
+2. A frame strip of one key moment per segment: 12 to 20 frames at 0.033 to 0.1-second intervals (`render.mjs --every 0.033 --from <sec> --to <sec> --out qa/strip_sNN`, then `contact_sheet.py --dir`). Spacing, anticipation, settling, and overlap that still frames do not show are seen here
 3. Segment boundaries ±3 frames (`--around`)
 
 ### Questions
@@ -70,19 +70,19 @@ Picture:
 - [ ] Text is not cut off the screen and does not overlap other elements or subtitles (except intended crops)
 - [ ] Hangul has not been replaced by the default gothic font (the font list in the render log, zoomed crops)
 - [ ] Numbers, proper nouns, and titles are exactly the same as in `research.md`
-- [ ] No screen is frozen for more than 1 second (except the end card and intended holds). It exceeds the `motion_check.py` standards (frozen screen ratio, large motion p90)
+- [ ] No screen is frozen for more than 1 second (except the end card and intended holds): `motion_check.py` returns PASS
 - [ ] Exits do not end with only a fade
 - [ ] Scene boundaries have no blank frames, ghosting, or leakage from the previous scene
-- [ ] Flashes do not cover the screen in gray or white (opacity ≤ 0.15, no more than 3 per second)
+- [ ] Flashes stay at opacity 0.15 or less, no more than 3 per second. The one exception is a deliberate full flash the storyboard planned, at most one per bar and declared in `flash_beats` in the QA policy
 - [ ] Within a segment, the art direction of `concept.md` is kept. The same transition is not used three times in a row
 - [ ] The name and CTA on the end card are large enough (48px or more) and have time to be read
 - [ ] No other company's logo or real person's face was drawn or generated. The brand of a fictional commission does not imitate a real company
 
 Sound:
 
-- [ ] (If there is narration) on every line the narration is 9dB or more louder than the background (`mix.py` table)
-- [ ] If reverb was put on the narration, the "speech tail reverb" in `mix.py` is ✓ (-32dB or below)
-- [ ] In the finished-mix STT every line is heard correctly. Especially names, numbers, and years
+- [ ] (If there is narration) every line is clear over the background when you listen; `mix.py` ducks the bed but measures no per-line ratio
+- [ ] The narration clips carry no audible room echo (`mix.py` adds none)
+- [ ] (Only if there is speech and the user approved paid STT) in the finished-mix transcript every line is correct, especially names, numbers and years
 - [ ] On-screen hits and sound effects are on the same frame. Impact sounds do not cover key words
 - [ ] -14 LUFS ±1, true peak ≤ -1 dBFS
 
@@ -110,14 +110,14 @@ These are defects that actually occurred in past productions.
 ## How to read the automated review (qa_check.py)
 
 ```bash
-python3 $S/qa_check.py out/<name>.mp4 --audio-mode music-only --policy qa-policy.json --ffmpeg /explicit/ffmpeg --ffprobe /explicit/ffprobe   # this kit: --audio-mode is required; no --timeline/--script/--stt
+python3 $S/qa_check.py out/<name>.mp4 --audio-mode music-only --policy qa-policy.json --ffmpeg /explicit/ffmpeg --ffprobe /explicit/ffprobe   # --audio-mode is required
 ```
 
-- **Excessive flashing**: more than 3 sudden brightness changes per second. Reduce the flash intensity and count (risk of photosensitive seizures).
-- **Motion**: look at the frozen screen ratio, freezes longer than 1 second, and large motion p90 (it catches freezes even with film grain). In a frozen stretch, a new event (an entrance, a rearrangement, a camera move) or a moving surface behind the scene works better than a subtle drift. If p90 is low, there are too few moments where the whole screen changes greatly (composition change, large move, medium change). What to fill it with is decided by that segment's art direction.
-- **Dark stretch**: catches only empty screens that are dark and have almost no bright elements. Normal scenes with a dark mood are not flagged.
-- **White frame**: counts only bright frames that pop in for under 0.3 seconds between dark screens (an excessive flash). A segment designed on a bright background is only noted for reference as a "bright stretch".
-- **STT ✗**: a number differs or similarity is below 0.85. Fix it when the same result comes up twice. The fix order is in "Narration generation and pronunciation verification" in `craft-audio.md`.
+- **Excessive flashing** (`flash_review_required` in `motion_check.py`): more than 3 opposing brightness jumps per second. Reduce the flash intensity and count (risk of photosensitive seizures).
+- **Motion** (`motion_check.py`): `unannotated_stillness` gives each freeze with its time, and `still_run_detail` says whether the picture was `frozen` or `small_motion_only` (a cursor or caret). A new event (an entrance, a rearrangement, a camera move) or a moving surface behind the scene works better than a subtle drift. What to fill it with is decided by that segment's art direction.
+- **`black_stretch`, `all_black`**: frames with nothing but near-black, longer than 0.25 s inside the film or 1 s at either end. Text on black and dark moods are not flagged. Declare a deliberate one in the policy: `"black_beats": [{"start": 3, "end": 3.7, "reason": "breath before the drop"}]`. A film that is black from end to end never passes.
+- **`black_flash`, `white_flash`**: one or two full black or white frames between normal ones, usually a missing scene at a cut. Declare a deliberate hit the same way in `flash_beats`.
+- **`audio_length`**: the sound ends more than 0.25 s before or after the picture. **`leading_silence`, `trailing_silence`**: music that starts late or stops early. For a film that means to open or end in silence, keep the track as long as the picture and declare the stretch in `silent_beats`, like `black_beats`.
 - View the final sheet (`qa/final_sheet*.png`) with Read. The automated checks do not catch overlapping text, font substitution, or typos.
 
 ## Delivery
@@ -141,7 +141,7 @@ Put the absolute paths first so the user does not have to ask again "where is th
 | Subtitles | /…/out/<title>_60s.srt | |
 | Production notes | /…/production-notes.md | |
 
-Preview (browser): `node <S>/render.mjs --dir <project>/reel --serve`
+Preview: open the master file above.
 
 ### Concept
 - The chosen concept in one sentence, why it was chosen, and the discarded candidates
@@ -157,7 +157,7 @@ Preview (browser): `node <S>/render.mjs --dir <project>/reel --serve`
 - Features that could not be used and the fallback path (e.g. Music API unavailable -> synthesized music)
 
 ### Check before publishing
-- Permission to use press photos, photos where signatures or official seals are visible
+- Rights to every photo not supplied by the user, and photos where signatures or official seals are visible
 - Single-source facts, wording that becomes wrong after a date passes (early bird, etc.)
 - People in AI-generated images are fictional people
 - Sound: Claude cannot hear sound and checked only by numbers (loudness, STT, narration vs background). Ask them to listen once on speakers or earphones

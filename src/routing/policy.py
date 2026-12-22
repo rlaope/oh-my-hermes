@@ -11178,7 +11178,7 @@ _FRONTEND_GUARD_BREAK_FORMS = ("깨지는데", "깨져서", "깨져")
 # The repair may restate what it fixes as "<viewport> 화면".
 _FRONTEND_GUARD_RESTATED_OBJECTS = ("화면",)
 _FRONTEND_GUARD_EN_POLITE = ("please",)
-_FRONTEND_GUARD_EN_DETERMINERS = ("the", "our")
+_FRONTEND_GUARD_EN_DETERMINERS = ("the", "our", "my")
 _FRONTEND_GUARD_EN_SURFACES = ("dashboard", "landing page", "homepage")
 # Plural surfaces appear only in the sameness shape, whose object is "the design".
 _FRONTEND_GUARD_EN_PLURAL_SURFACES = ("pages", "screens")

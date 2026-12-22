@@ -1,4 +1,4 @@
-> Translated in full from revfactory/showreel@64521220a2f8e91cb9894400c48c15b7f45205d6 `showreel/references/engine.md` (MIT, Copyright (c) 2026 Minho Hwang (revfactory); `toolkit/LICENSE.upstream`, provenance in `toolkit/upstream-manifest.json`). Read it for engine API, scene authoring, WebGL and 3D, splitting scenes across agents. `$S` is `toolkit/scripts` under the loaded skill directory. Commands here are upstream's; check the upstream command map in `toolkit/README.md` before running one. Content language follows `references/brief-and-locales.md`: Korean-first defaults apply only to Korean content, the craft bar applies to every locale; host install paths are placeholders here, upstream's default narration voice is named by role and chosen only through voice_policy, inline OMH notes mark where OMH policy overrides an upstream default, and the provider scripts are opt-in with the user's own key.
+> Translated in full from revfactory/showreel@64521220a2f8e91cb9894400c48c15b7f45205d6 `showreel/references/engine.md` (MIT, Copyright (c) 2026 Minho Hwang (revfactory); `toolkit/LICENSE.upstream`, provenance in `toolkit/upstream-manifest.json`). Read it for engine API, scene authoring, WebGL and 3D, splitting scenes across agents. `$S` is `toolkit/scripts` under the loaded skill directory. Commands here are rewritten to the flags this kit's scripts accept. Content language follows `references/brief-and-locales.md`: Korean-first defaults apply only to Korean content, the craft bar applies to every locale; host install paths are placeholders here, upstream's default narration voice is named by role and chosen only through voice_policy, inline OMH notes mark where OMH policy overrides an upstream default, and the provider scripts are opt-in with the user's own key.
 
 # Engine: How to Write Scenes, and Technique Code
 
@@ -136,11 +136,11 @@ css(this.name, { backgroundImage: 'linear-gradient(105deg, var(--ink) 40%, var(-
 ### Numbers: count-up
 
 ```js
-this.num.textContent = count(prog(lt, 0.3, 1.6, ease.outQuart), 12840000);   // 12,840,000
+this.num.textContent = count(prog(lt, 0.3, 1.6, ease.outQuart), 12840000);   // 12,840,000 people, a quantity that was really counted up
 css(this.num, { fontFamily: 'var(--num)', fontSize: '320px', fontVariantNumeric: 'tabular-nums' });
 ```
 
-Use `tabular-nums` so the width does not wobble as the digits change. Attach units ("명" (people), "%") small, in the body typeface.
+Count up only when every intermediate value was true: a counted quantity, a clock, a recorded series. A measured or computed result, a price, a ratio or a multiplier appears at its final value on its cue. Use `tabular-nums` so the width does not wobble as the digits change. Attach units ("명" (people), "%") small, in the body typeface.
 
 ### Photos: Ken Burns + a scrim on the text side
 
@@ -382,18 +382,18 @@ FX.subtitles({ size: 40 });                                            // burns 
 ## Using the renderer
 
 ```bash
-node $S/render.mjs --dir reel --serve                                  # preview URL (you may also give it to the user)
-node $S/render.mjs --dir reel --stills 1.2,4.5,9 --outdir qa/stills    # stills at the given times
-node $S/render.mjs --dir reel --every 0.5 --from 8 --to 16 --outdir qa/stills_s01
-node $S/render.mjs --dir reel --out out/draft.mp4 --scale 0.5          # draft
-node $S/render.mjs --dir reel --out out/video.mp4 --sub 4 --format png # final (motion blur)
+python3 -m http.server 8000 --bind 127.0.0.1 --directory <project>        # preview at http://127.0.0.1:8000/reel/ while you work
+node $S/render.mjs --dir reel --stills 1.2,4.5,9 --out qa/stills $TOOLS        # stills at the given times, into a new folder
+node $S/render.mjs --dir reel --every 0.5 --from 8 --to 16 --out qa/stills_s01 $TOOLS
+node $S/render.mjs --dir reel --out out/draft.mp4 --scale 0.5 $TOOLS           # draft
+node $S/render.mjs --dir reel --out out/video.mp4 --sub 4 $TOOLS               # final (motion blur)
 ```
 
-- The first line of the log lists the loaded fonts. If the typeface you want is not there, check `fonts/fonts.css`.
-- Exit code 2 is a page error. Fix the `[pageerror]` in the log.
-- The render log shows only `console.error` and `console.warn` messages that start with `[REEL]`. Leave debug values from scene code with `console.warn('[REEL] …')`.
-- The final render is saved in chunks (2 seconds each), so if it is interrupted, running the same command again resumes the render. If you change settings, it renders again from the beginning.
-- If another render is running on the same computer, it becomes more than 10x slower. Cut it down with `--workers 2`.
+- `$TOOLS` stands for `--browser /explicit/chrome-headless-shell --dependency-root /explicit/node_modules --ffmpeg /explicit/ffmpeg --ffprobe /explicit/ffprobe`; write the four out. Every output path must be new.
+- Any failure, including a page error, exits 1 with its message on stderr. A missing font or glyph refuses the render; check `fonts/fonts.css`.
+- A successful run prints one JSON receipt and writes it beside the output as `<out>.receipt.json`.
+- Capture is serial and an interrupted render starts again from the beginning. Check a stretch with `--from`/`--to` before rendering the whole film.
+- Run one render at a time; two share the CPU and both slow down.
 
 ## Splitting the work
 

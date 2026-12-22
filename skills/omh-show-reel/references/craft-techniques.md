@@ -1,4 +1,4 @@
-> Translated in full from revfactory/showreel@64521220a2f8e91cb9894400c48c15b7f45205d6 `showreel/references/techniques.md` (MIT, Copyright (c) 2026 Minho Hwang (revfactory); `toolkit/LICENSE.upstream`, provenance in `toolkit/upstream-manifest.json`). Read it for the sync, first-frame, flash and determinism rules, common helper code and verified techniques T01 to T09. `$S` is `toolkit/scripts` under the loaded skill directory. Commands here are upstream's; check the upstream command map in `toolkit/README.md` before running one. Content language follows `references/brief-and-locales.md`: Korean-first defaults apply only to Korean content, the craft bar applies to every locale; host install paths are placeholders here, upstream's default narration voice is named by role and chosen only through voice_policy, inline OMH notes mark where OMH policy overrides an upstream default, and the provider scripts are opt-in with the user's own key.
+> Translated in full from revfactory/showreel@64521220a2f8e91cb9894400c48c15b7f45205d6 `showreel/references/techniques.md` (MIT, Copyright (c) 2026 Minho Hwang (revfactory); `toolkit/LICENSE.upstream`, provenance in `toolkit/upstream-manifest.json`). Read it for the sync, first-frame, flash and determinism rules, common helper code and verified techniques T01 to T09. `$S` is `toolkit/scripts` under the loaded skill directory. Commands here are rewritten to the flags this kit's scripts accept. Content language follows `references/brief-and-locales.md`: Korean-first defaults apply only to Korean content, the craft bar applies to every locale; host install paths are placeholders here, upstream's default narration voice is named by role and chosen only through voice_policy, inline OMH notes mark where OMH policy overrides an upstream default, and the provider scripts are opt-in with the user's own key.
 
 # Expressive technique catalog
 
@@ -24,7 +24,7 @@ WebGL shaders, three.js 3D, and precomputed simulations are in `craft-engine.md`
 **Sync.** Align the frame where a new state first becomes visible with the cue frame. The picture must never lead the sound.
 
 - If you use `ease.snap` (expo.out) or outBack so that it "ends on the cue", the result becomes visible 3-5 frames early. Start it *on* the cue, or align the frame where the scale first reaches 1.0 with the cue.
-- Put the event time of a hard cut or state transition at `cue - 0.5 frame`. The shutter of `render.mjs --sub` spans 0.25 frame before and after the frame time, so this keeps the new state from blending into the frame just before the cue.
+- Put the event time of a hard cut or instant state change exactly on the cue, and list it in `cuts` in `project.json`. `render.mjs --sub` then takes every sub-frame sample from the side of the cut the frame belongs to, so the new state never blends into the frame before it. Do not shift the time by half a frame.
 - Camera moves arrive exactly on the cue with `ease.inOutCubic`.
 
 **First frame.** The concept decides how the video opens. To have the screen filled and moving from the 0-second frame, use the methods below. Do not open with an unintended blank frame or fade-in.
@@ -36,7 +36,7 @@ WebGL shaders, three.js 3D, and precomputed simulations are in `craft-engine.md`
 
 - Express beats with position, rotation, scale, and weight instead of color inversion.
 - Split motions in which the whole screen changes at once into subsets (half of a checkerboard, a quarter of 2x2 cells).
-- Use a white flash at most once per bar.
+- Keep a flash at opacity 0.15 or less. A deliberate full white flash is allowed at most once per bar and is declared in `flash_beats` in the QA policy.
 
 **Determinism.** Rendering the same time in any order must produce the same picture.
 
@@ -51,7 +51,7 @@ WebGL shaders, three.js 3D, and precomputed simulations are in `craft-engine.md`
 ```js
 const { ease, prog, kf, clamp, lerp, rand, noise, pulse, css, h, s, cue } = REEL;
 const F = 1 / REEL.fps, TAU = Math.PI * 2;
-const E = (name) => cue(name) - 0.5 * F;                 // event time: so the new state first appears on the cue frame
+const E = (name) => cue(name);                           // event time: exactly the cue; list instant changes in project.json cuts
 const BEATS = REEL.TL.music?.beats || [];                 // produced by timeline.py --music-analysis
 const SPB = 60 / (REEL.TL.music?.bpm || 120);             // beat length (seconds)
 const beat = (n) => BEATS[n] ?? n * SPB;                  // time of the nth beat
@@ -211,7 +211,7 @@ REEL.scene({ id: 'jamo', start: 0, end: cue('scene.jamo.end', 6),
   render(lt, ctx) {
     const t = ctx.t;
     this.pieces.forEach((p) => {
-      const L = 0.4 + p.k * SPB / 2 - 0.5 * F;                                     // one piece lands on every eighth note
+      const L = 0.4 + p.k * SPB / 2;                                               // one piece lands on every eighth note
       const k = t >= L ? 0 : p.slide ? 1 - ease.outExpo(clamp((t - (L - 3 * F)) / (10 * F)))   // slide: the first 3 frames of a 10-frame curve
                                      : 1 - ease.inExpo(clamp((t - (L - 8 * F)) / (8 * F)));    // drop: inExpo 8 frames
       const q = t < L ? 1 : t < L + 3 * F ? 0.86 : lerp(0.86, 1, ease.outBack(clamp((t - L - 3 * F) / (4 * F))));   // landing squash
@@ -243,13 +243,12 @@ Caution: changing the weight changes the width of Latin letters. Put them in fix
 
 ## T07. Slam title card
 
-A bold display typeface on a full-bleed accent-color background. Syllables slam in from 1.6x on every eighth note (outExpo 5 frames, event = cue - 0.4 frame), and each time one lands the whole line re-centers. The card shakes 4px on every beat, turning the direction each time. The exit sinks for 3 frames, then pulls up and out with inExpo over 4 frames while stretching vertically to 1.3x.
+A bold display typeface on a full-bleed accent-color background. Syllables slam in from 1.6x on every eighth note (outExpo 5 frames, starting on the cue), and each time one lands the whole line re-centers. The card shakes 4px on every beat, turning the direction each time. The exit sinks for 3 frames, then pulls up and out with inExpo over 4 frames while stretching vertically to 1.3x.
 
 ```js
-const LEAD = 0.4 * F;
-const slam = (t, c, from = 1.6, dur = 5 * F) => lerp(from, 1, ease.outExpo(clamp((t - (c - LEAD)) / dur)));
+const slam = (t, c, from = 1.6, dur = 5 * F) => lerp(from, 1, ease.outExpo(clamp((t - c) / dur)));
 // in setup, measure the prefix width (prefixW) for each syllable; in render, re-center the line with the width for the n syllables that have landed
-const cx = REEL.W / 2 - lerp(this.prefixW[Math.max(0, n - 1)], this.prefixW[n], ease.outExpo(clamp((t - (hits[n - 1] - LEAD)) / (5 * F)))) / 2;
+const cx = REEL.W / 2 - lerp(this.prefixW[Math.max(0, n - 1)], this.prefixW[n], ease.outExpo(clamp((t - hits[n - 1]) / (5 * F)))) / 2;
 ```
 
 Caution: if copy sits alone for more than 28 frames, the screen reads as frozen. Combine a letter-spacing tightening from -0.02 to -0.06em with a 1.00->1.03 push. Switching between a full accent-color card and a dark screen several times per second becomes a flash.

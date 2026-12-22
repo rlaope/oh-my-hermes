@@ -1,4 +1,4 @@
-> Translated in full from revfactory/showreel@64521220a2f8e91cb9894400c48c15b7f45205d6 `showreel/references/images.md` (MIT, Copyright (c) 2026 Minho Hwang (revfactory); `toolkit/LICENSE.upstream`, provenance in `toolkit/upstream-manifest.json`). Read it for image generation, real photos, cutouts and post-processing. `$S` is `toolkit/scripts` under the loaded skill directory. Commands here are upstream's; check the upstream command map in `toolkit/README.md` before running one. Content language follows `references/brief-and-locales.md`: Korean-first defaults apply only to Korean content, the craft bar applies to every locale; host install paths are placeholders here, upstream's default narration voice is named by role and chosen only through voice_policy, inline OMH notes mark where OMH policy overrides an upstream default, and the provider scripts are opt-in with the user's own key.
+> Translated in full from revfactory/showreel@64521220a2f8e91cb9894400c48c15b7f45205d6 `showreel/references/images.md` (MIT, Copyright (c) 2026 Minho Hwang (revfactory); `toolkit/LICENSE.upstream`, provenance in `toolkit/upstream-manifest.json`). Read it for image generation, real photos, cutouts and post-processing. `$S` is `toolkit/scripts` under the loaded skill directory. Commands here are rewritten to the flags this kit's scripts accept. Content language follows `references/brief-and-locales.md`: Korean-first defaults apply only to Korean content, the craft bar applies to every locale; host install paths are placeholders here, upstream's default narration voice is named by role and chosen only through voice_policy, inline OMH notes mark where OMH policy overrides an upstream default, and the provider scripts are opt-in with the user's own key.
 
 # Images: Generation, Real Photos, Cutouts, Post-processing
 
@@ -18,8 +18,8 @@ Script paths on this page use `S=<skill_dir>/toolkit/scripts`, where `<skill_dir
 
 | Situation | Images to use |
 | --- | --- |
-| Introducing a real person | Real photos only (user-supplied, official, press). Mood shots (stage, office, city at night) are generated without faces |
-| Companies and products | Official logos and product screens + UI mockups drawn in code. Generated images only as background texture |
+| Introducing a real person | Real photos only, supplied by the user or licensed for this use; otherwise ask the user. Mood shots (stage, office, city at night) are generated without faces |
+| Companies and products | Official logos and captured product screens. Never draw a look-alike of a UI that exists; an unbuilt UI is shown only with a visible concept label. Generated images only as background texture |
 | Events | Generated people as backs, silhouettes, crowds. For speakers, only text with their real name and affiliation |
 | Research and data | Diagrams drawn in code (canvas, SVG). Notice: "an illustration drawn for explanation" |
 | Pets and products | Attach a real photo as a reference and generate the same subject in a new scene (`codex_ref_image.sh`) |
@@ -95,10 +95,10 @@ bash $S/codex_ref_image.sh <project>/assets/gen/g01.png \
 
 ## Using real photos
 
-- Record the sources as a table in `research/photos.md`: filename, original URL, article URL, resolution, content, quality.
+- Use only photos the user supplied or that carry a licence allowing this use; otherwise ask the user. Record each in `research/photos.md`: filename, who supplied it or its licence and URL, resolution, content.
 - Open each photo you receive with Read and confirm it is the right person. Filter out people with the same name.
-- Mark photos where a signature or official seal is visible, such as press photos, letters of appointment, and nameplates, as "check before publishing" in the delivery report.
-- Use low-resolution article photos (500-800px) only at card or polaroid size; for a full-screen background, blur them.
+- Mark photos where a signature or official seal is visible, such as letters of appointment and nameplates, as "check before publishing" in the delivery report.
+- Use low-resolution photos (500-800px) only at card or polaroid size; for a full-screen background, blur them.
 
 ## Post-processing and checks
 

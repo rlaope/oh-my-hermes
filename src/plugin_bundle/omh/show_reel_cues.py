@@ -54,6 +54,7 @@ import unicodedata
 from .reference_regions import reference_regions
 from .request_lead import after_courtesy
 from .text_fold import _drop_combining, message_cache
+from .whole_request_cues import whole_request_key
 
 # main's reel nouns. One names an authored film whatever follows it, reads
 # only its first sentence, and these are the only nouns `cut` and `edit` may
@@ -319,6 +320,16 @@ _NATIVE_PRODUCTION = re.compile(_fold(
     r"|^(?:请|請)?\s*(?:帮我|幫我)?\s*(?:制作|製作)\s*"
     r"(?:[一二两兩三四五六七八九十\d]+[个個部段支])?\s*产品展示短片"
     r"(?=$|[\s.!?。！？,、;]|为|爲|来|來|用于|用於)"
+))
+
+
+# Requests admitted only as the entire message (`whole_request_cues`). Each says too
+# little for the grammar above ("영상" names no subject, a demo video no
+# adjunct), so one more word on either side ("버그 재현 영상 만들어줘", "make a
+# product demo video of the bug") leaves it refused. The bare "make a video"
+# and "動画を作って" are not listed and stay refused.
+_WHOLE_REQUESTS = frozenset(whole_request_key(phrase) for phrase in (
+    "make a product demo video", "make a video like this reference", "쇼릴 만들어줘", "영상 만들어줘",
 ))
 
 
@@ -856,7 +867,9 @@ def _admission(message: str, shielded: bool) -> str:
         unicodedata.category(char) in ("So", "Sk") or _dropped_by_fold(char) for char in regions.executable_text
     )
     lead = "" if asked else _english_production_lead(sentence, whole_message=whole_message)
-    if not lead and not asked and whole_message and _CLOSED_SENTENCE.fullmatch(sentence) and _native_authored(sentence):
+    if not lead and not asked and whole_message and _CLOSED_SENTENCE.fullmatch(sentence) and (
+        whole_request_key(sentence) in _WHOLE_REQUESTS or _native_authored(sentence)
+    ):
         lead = "closed"
     return lead or ("reel" if _NATIVE_PRODUCTION.search(text) else "")
 

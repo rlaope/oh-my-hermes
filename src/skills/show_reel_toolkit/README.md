@@ -56,7 +56,7 @@ python $S/motion_check.py PROJECT/out/final/Title_60s.mp4 --ffmpeg /explicit/ffm
 
 `$TOOLS` stands for `--browser /explicit/chrome-headless-shell --dependency-root
 /explicit/node_modules --ffmpeg /explicit/ffmpeg --ffprobe /explicit/ffprobe`;
-add `--color swscale` when that FFmpeg has no zscale. Render outputs (videos,
+the default colour path needs no zscale. Render outputs (videos,
 still folders) and receipts must be new paths; initialization refuses an existing
 project. A symlink as the file, its folder or that folder's parent is refused; the
 only links accepted are macOS's own `/etc`, `/tmp` and `/var` into `/private`.
@@ -88,27 +88,6 @@ cannot blend across declared cuts. An output exactly at a cut belongs to the new
 shot. With no cuts, centered shutter sampling is unchanged; success receipts
 record the `cuts` count. No engine asset changes or half-frame cut shifts are
 needed.
-
-## Upstream command map
-
-The craft references quote upstream's commands. Their equivalents here:
-
-| Upstream | Here |
-| --- | --- |
-| `new_project.py <p> --ratio 16:9 --duration 60 [--fonts "Family:wght@..."]` | same, but fonts are `--font /explicit/file.ttf` (repeat); nothing is downloaded |
-| `render.mjs --dir <p>/reel --out out/video.mp4 --sub 4 --format png` | same flags plus `$TOOLS`; PNG is the only capture format; no `--workers`/`--chunk`/`--fresh`/`--serve` |
-| `render.mjs ... --stills t1,t2 --outdir qa/stills` or `--every 0.5` | `--stills t1,t2` or `--every 0.5` with `--out <new folder>`; frames are `000000.png...` and the receipt lists their times |
-| `render.mjs ... --scale 0.5` (draft), `--from a --to b` | same; `--scale` above 1 supersamples and resamples to the page size |
-| `timeline.py <p>/script.json --music-analysis ...` | same; `timing.json` (explicit cue graph) also works |
-| `music_tools.py plan/analyze/splice/fit/gap` | same; `analyze`/`gap` need numpy |
-| `synth_music.py music spec.json out.wav`, `synth_music.py sfx` | `synth_music.py spec.json --out out.wav` (sections with notes/energy/bpm, events kind/at) |
-| `mix.py <p>/timeline.json [--hall]` | `mix.py mix-spec.json --out mix.wav` (stereo 16-bit WAV inputs; see Audio) |
-| `qa_check.py out.mp4 --timeline ... --script ... --stt` | `qa_check.py out.mp4 --audio-mode <mode>`; no STT |
-| `motion_check.py draft.mp4 --timeline timeline.json` | `motion_check.py draft.mp4 --holds intentional-holds.json` |
-| `contact_sheet.py`, `finish.py`, `prep_images.py`, `preflight.py` | same flags plus optional `--ffmpeg`/`--ffprobe`; `finish.py` writes `_share.mp4`/`_poster.jpg` |
-| `eleven.py ...`, `narrate.py script.json` | same, opt-in with your own `ELEVENLABS_API_KEY`; `--voice`/script.json `voice` and `language` are required (no default voice) |
-| `codex_ref_image.sh out.png "scene" ref.jpg` | same, opt-in with your own signed-in `codex` CLI |
-| codex-image and photoreal skills | not part of this kit; use them only if you installed them yourself |
 
 ## Opt-in provider scripts
 
@@ -155,9 +134,14 @@ writes `.failure.json` and keeps the partial folder. The loopback static server
 serves only realpath-contained, symlink-free allowlisted files; sibling-prefix,
 traversal, URL, encoded path, external request and range access refuse.
 Page/font/image errors fail before final success; cancellation/timeout reaps local
-children/browser and server. The default colour path converts sRGB primaries and
-transfer to limited BT.709 with zscale; `--color swscale` does upstream's matrix
-and range conversion. Full decode, frame count, dimensions and colour tags are
+children/browser and server. The default colour path applies
+the BT.709 matrix and limited range and leaves the transfer alone, so the page's
+`#101010` decodes as `#101010` (within 1 code on test patches, saturated colours
+included). The file is tagged BT.709. A colour-managed player that applies its own
+BT.709 curve, such as QuickTime, shows darks a little lighter than the page; no
+single file matches both kinds of player. `--color zscale` converts the sRGB
+transfer for a BT.709 grading pipeline and lifts `#101010` to about `#1c1c1c` in
+browsers and most players. Full decode, frame count, dimensions and colour tags are
 checked before the success receipt.
 
 Bounds: 1/60..600 seconds; 1..60 fps; integral duration*fps <=36000; even
@@ -217,11 +201,21 @@ corrupt or mismatched audio refuses (convert explicitly first). Modes are
 `muted`, `music-only`, `narration`, `narration+bed/SFX`. Required tracks never
 disappear silently. Music gain automation is `[[seconds,dB],...]`; events use
 `at` numeric or exact cue ID and `align:start|peak|end`. Speech energy ducks the
-bed and restores it outside speech; stems survive. The sample limiter is **not**
-a true-peak certificate. `--ffmpeg` measures LUFS/true peak; it does not
-normalize. Measure the **final AAC** with QA and the chosen `--policy` JSON
+bed and restores it outside speech; stems survive, written before the master gain.
+The sum is then measured, moved to `--target-lufs` (default -14) with one constant
+gain and limited to -1.5 dBTP; a mix that still misses refuses and writes nothing.
+This needs `--ffmpeg` (default from PATH); `--no-normalize` writes the unmeasured sum.
+Measure the **final AAC** with QA and the chosen `--policy` JSON
 (`lufs`, `true_peak`, `duration`, `fps`, `frames`, `max_bytes`, `width`,
-`height`). A parse or decode failure is HOLD/nonzero.
+`height`). QA also reports black stretches, one- or two-frame full black/white
+flashes, sound that ends more than 0.25 s from the picture, and in modes with
+music, over 1 s of digital silence at either end (3 s when the sound fades), each
+with times; `measurements.silences` lists every quiet stretch. Black means code 7 or darker with no mark
+over 0.005% of the frame (10x10 px at 1080p); dark scenes pass.
+The policy declares intended ones: `black_beats`, `flash_beats` and `silent_beats` take
+`[{"start":3,"end":3.7,"reason":"breath before the drop"}]`, and
+`max_edge_black_s` (default 1) and `max_av_difference_s` (default 0.25) set the
+fade and length allowances. A wholly black film never passes. A parse or decode failure is HOLD/nonzero.
 
 ## Independent acceptance
 
@@ -234,8 +228,9 @@ checking the candidate. Reference metrics never alter the candidate verdict.
 `motion_check.py VIDEO --ffmpeg PATH [--ffprobe PATH] --profile general|kinetic`
 measures native fps (capped at 60), area-scaled 320x180 gray frames. `change_area`
 is the fraction of pixels whose luma moved >24 since the prior frame. A still
-frame is below 0.015; a cut is above 0.45 with an absolute mean-luma jump >18 or
-area >0.6. Receipts include still share/runs, longest unannotated still, cuts per
+stretch is judged on blurred frames 0.25 s and 0.15 s apart: under 0.45% of pixels moved >3; slow movement that shows over 1 s is not still. Each run
+is labelled `frozen` or `small_motion_only` (a cursor). A cut is
+above 0.45 with an absolute mean-luma jump >18 or area >0.6. Receipts include still share/runs, longest unannotated still, cuts per
 10 s, mean change area, high-motion share (area >0.12), and flash-pair count.
 These heuristics are not optical flow or a median-flow gate.
 
@@ -251,7 +246,7 @@ These heuristics are not optical flow or a median-flow gate.
 - Flashes are opposing mean-luma jumps >40 counted as pairs (up/down or down/up),
   not individual changes. `max_flashes_per_s` is the largest pair count in a
   one-second window. A ground flip without a return is not a flash. Both profiles
-  REVISE with `flash_review_required` when that count is >3. Brightness heuristics
+  REVISE with `flash_review_required`, with the start times in `at`, when that count is >3. Brightness heuristics
   never certify photosensitivity or accessibility safety.
 
 Motion JSON binds `artifact_sha256` to `profile`, `metrics`, `policy`, `issues`,
@@ -281,8 +276,9 @@ the same interval, after bed automation and ducking. No SFX or muted mode yields
 `[]`. This is a diagnostic, never automatic gain adjustment: review cue and level
 choices, edit the authored mix, and remeasure final AAC. It is not listening.
 
-A technical PASS never fills artistic, full-speed playback, listening, STT or
-native-language approval. Open every contact sheet you make and look at it.
+A technical PASS never fills artistic, STT or native-language approval, and is not
+full-speed watching or hearing: those are pending owner-watch items that do not
+block PASS. Open every contact sheet you make and look at it.
 Critique every segment (keep/fix/rebuild), rebuild the weakest with before/after
 evidence and both cut boundaries, and review the final encoded result. Reject
 repeated headline/card/rail grammar even when all technical checks pass. Delivery,

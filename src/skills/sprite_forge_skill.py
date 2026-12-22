@@ -43,11 +43,11 @@ DEFINITION = SkillDefinition(
     handoff_policy="Hermes retains art direction and QC interpretation. Raw sheets come from the host image tool; frames come only from the optional standalone helper within accepted file and execution scope. A prepared command is not observed frame processing.",
     procedure_checks=(
         ProcedureCheck("sprite_input_check", ("grid_layout", "background_key", "cell_division", "source_record"),
-                       "Refuse 1xN strips, inexact cell division, oversized files and wide effects packed into a character cell; put slashes and muzzle flashes on a separate sheet."),
+                       "Refuse 1xN strips, oversized files and wide effects packed into a character cell; put slashes and muzzle flashes on a separate sheet. Record `grid_fit` when the grid does not divide the sheet."),
         ProcedureCheck("sprite_backend_check", ("pillow_version", "command", "exit_code", "script_sha256"),
                        "Name the real interpreter and Pillow version; missing Pillow, refusal exit 2 or timeout never yields guessed frames."),
         ProcedureCheck("sprite_qc_check", ("body_scale_cv", "anchor_y_max_dev", "free_frames", "verdict", "output_hashes"),
-                       "Require body_scale_cv <= 0.08 and anchor_y_max_dev <= 0.05 over the gated frames (--free-frames named before the run); a REGENERATE verdict (exit 3) means a new source sheet, never hand-patched frames."),
+                       "Require body_scale_cv <= 0.08, anchor_x_max_dev <= 0.15 and anchor_y_max_dev <= 0.05 over the gated frames (--free-frames named before the run); a REGENERATE verdict (exit 3) means a new source sheet, never hand-patched frames."),
     ),
     procedure_steps=(
         ProcedureStep("sprite_direct", "analysis", (_INPUTS[0], _INPUTS[1]), (_OUTPUTS[2],), ("sprite_input_check",),
@@ -71,7 +71,7 @@ DEFINITION = SkillDefinition(
     ),
     artifact_expectations=(
         "Actual `frame_000.png`... equal-size RGBA frames with feet on one shared `baseline_y` (frames named in `free_frames` keep their offset from the gated pivot), plus the re-composited aligned `sheet.png`.",
-        "Authored `sprite_forge_qc/v1` in `qc.json`: frame count, grid, cell/frame size, per-frame bbox, body_scale_cv, anchor_y_max_dev, free_frames, thresholds, verdict, hashes and argv.",
+        "Authored `sprite_forge_qc/v1` in `qc.json`: frame count, grid, cell/frame size, per-frame bbox, grid_fit, body_scale_cv, anchor_x_max_dev, anchor_y_max_dev, free_frames, thresholds, verdict, hashes and argv.",
         "A character art-direction record: identity elements, rejected drafts with reasons, cell size + baseline, and attack-frame timing tied to game data.",
     ),
     safety_rules=(
@@ -83,9 +83,9 @@ DEFINITION = SkillDefinition(
     ),
     quality_tier="execution-evidence-gated",
     quality_bar=(
-        "Require a grid sheet on flat #FF00FF with exact cell division; strips and packed wide effects are regenerated, not cropped.",
+        "Require a grid sheet on flat #FF00FF with every body inside its cell; strips and packed wide effects are regenerated, not cropped.",
         "Record the real interpreter, Pillow version, command, exit and output hashes; QC numbers come from qc.json, not from inspection by eye.",
-        "Gate on body_scale_cv <= 0.08 and anchor_y_max_dev <= 0.05; keep technical PASS distinct from art-direction approval.",
+        "Gate on body_scale_cv <= 0.08, anchor_x_max_dev <= 0.15 and anchor_y_max_dev <= 0.05; keep technical PASS distinct from art-direction approval.",
     ),
     why_this_exists="Image models return character poses at drifting scales and offsets, so frames cut by hand jitter in play. This skill couples a grid-sheet contract to a fail-closed processor whose numeric QC decides whether to regenerate the source.",
     do_not_use_when=(
@@ -104,7 +104,7 @@ DEFINITION = SkillDefinition(
     final_checklist=(
         "The source sheet is a host-generated grid on #FF00FF with a source record; real-person sources carry consent.",
         "The actual helper command and exit were observed; frames, sheet and qc.json were read back and hashed, or the blocker is stated.",
-        "free_frames were named before the run, never after a REGENERATE; body_scale_cv and anchor_y_max_dev are quoted from qc.json; a REGENERATE verdict led to a new sheet, not frame edits.",
+        "free_frames were named before the run, never after a REGENERATE; body_scale_cv, anchor_x_max_dev and anchor_y_max_dev are quoted from qc.json; a REGENERATE verdict led to a new sheet, not frame edits.",
     ),
     recovery_notes=(
         "If the sheet is a 1xN strip or packs a wide effect, ask the host image tool for a grid and a separate effect sheet; do not slice it by hand.",
@@ -127,8 +127,10 @@ and resource materialization only read inert text; OMH generates no images.
   the cell with margin. A 1xN or Nx1 strip is refused; regenerate it as a grid.
 - Wide effects (slashes, muzzle flash, dust) go on a separate sheet, never into
   an oversized character cell.
-- The sheet must divide exactly into rows x cols cells. Files over 64 MiB or a
-  side over 8192 px are refused before any output is written.
+- The grid need not divide the sheet: 1024x576 at 2x3 gets cell edges rounded to
+  whole pixels, with no padding or resampling, recorded as `grid_fit` in qc.json.
+  Check that `--rows`/`--cols` match the drawn grid; division no longer does. Files
+  over 64 MiB or a side over 8192 px are refused before any output is written.
 - A sheet with real transparency is used as-is (opaque = alpha >= 128);
   otherwise pixels within `--tolerance` (default 30) of `--key` are background.
 
@@ -145,11 +147,12 @@ python <skill_dir>/toolkit/scripts/forge.py process --input sheet.png --rows 2 -
 
 The helper keeps the largest component per cell plus components >= 5% of it,
 applies one common scale (nearest-neighbor), pins every body's lowest row to
-one baseline and centres it. Frames that leave the ground on purpose (jump,
+one baseline and puts every body axis on the frame's centre column, so a prop on
+one side does not push the feet. Frames that leave the ground on purpose (jump,
 fall, lunge) are named before the run from the art-direction record with
 `--free-frames 2,5`: those keep their offset from the gated frames' pivot and are
-excluded from the feet and scale-drift gates (their height must still stay within
-30% of the gated median), every other frame stays gated. At most one frame in
+excluded from the feet, axis and scale-drift gates (their body scale must still stay
+within 30% of the gated median), every other frame stays gated. At most one frame in
 three may be freed and at least two stay gated. A pass with freed frames is
 `PASS_FREE_FRAMES`, never a bare PASS. The helper cannot see the order of events,
 so the rule is structural: the freed frames are the record's list, and a
@@ -162,16 +165,28 @@ Exit codes: 0 PASS or PASS_FREE_FRAMES, 2 refusal (no outputs), 3 REGENERATE (ou
 evidence). On exit 0 or 3, read `qc.json` (`sprite_forge_qc/v1`), every
 `frame_NNN.png` and `sheet.png`, and recompute their sha256 against the receipt.
 
-- `body_scale_cv` <= 0.08 and `anchor_y_max_dev` <= 0.05 give PASS. `anchor_y_max_dev`
+- `body_scale_cv` <= 0.08, `anchor_x_max_dev` <= 0.15 and `anchor_y_max_dev` <= 0.05
+  give PASS. `anchor_y_max_dev`
   is the largest distance of any gated frame's feet row from the median feet
   row in the SOURCE cells, as a share of the cell height (output alignment
   would hide it, and a standard deviation dilutes one lifted frame). REGENERATE
   on it means a pose stands off the baseline in the source image; the output
   frames themselves are aligned.
-- `body_scale_cv` compares body heights over the gated frames, so a crouch or
-  hit-react pose raises it. Put such poses on their own sheet, or name them in
-  `--free-frames` before the run when the record says they leave the baseline on
-  purpose; there is no after-the-fact accepted-drift path.
+- `anchor_x_max_dev` is how far a gated frame's legs sit off their usual place under
+  the body axis, as a share of the body height, measured in the SOURCE cells. A
+  walk moves it, so a slide under 0.15 passes: with planted feet, also read each
+  frame's `anchor_x_dev`, which should be near 0.
+- `review.frames` in qc.json names frames the gate cannot judge: height and mass
+  disagree (a crouch, a wide cape, or a smaller body behind a cape) or the body stood
+  far off its usual place in the cell. The CLI then prints `PASS, review frames N`.
+  Look at each named frame, say what you saw, and regenerate if the body changed
+  size; never report it as a clean PASS.
+- `body_scale_cv` compares body scale over the gated frames without thin props: a
+  raised sword, a cape or a mild crouch passes, a body drawn at another size does
+  not. A thick raised prop or a deep crouch can still raise it. Put such poses on
+  their own sheet, or name them in `--free-frames` before the run when the record
+  says they leave the baseline on purpose; there is no after-the-fact
+  accepted-drift path.
 - `key_spill_share` in qc.json is reported, not gated, and is null on alpha
   input. It has no fixed threshold: compare it with a clean sheet of the same
   character and look at the edge on a dark ground. A fringe or a costume colour
@@ -214,9 +229,9 @@ Declare the cell size and the feet baseline the game expects, for example a
 512px cell with feet at y=430, and the target frame height passed to the helper.
 The helper has no cell-size or baseline argument: it sizes the frame to the
 scaled bodies (or to the scaled cell when `--free-frames` is used) and reports
-`frame_size` and `baseline_y` in qc.json. Record those, then place the frames on
+`frame_size`, `pivot_x` and `baseline_y` in qc.json. Record those, then place the frames on
 the game's canvas and baseline in the engine or an import step. The source-row
-`anchor_y_max_dev` is the alignment evidence.
+`anchor_y_max_dev` and `anchor_x_max_dev` are the alignment evidence.
 
 ## Attack-frame timing
 

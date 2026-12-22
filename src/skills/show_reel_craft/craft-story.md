@@ -67,8 +67,8 @@ Example: "방송. 음악. 아티스트. 그리고, 콘텐츠." (Broadcasting. Mu
 | Problem statement | The problem customers face, as numbers or scenes (a pile of contracts, a warning clock) |
 | Brand reveal | Logo pieces assembling, a light sweep, the slogan |
 | Technology and solution | The core technology as diagrams and particles |
-| Product demo | Draw a UI mockup in code and show the actual usage flow (scan -> highlight -> suggested fix) |
-| Evidence | Number count-ups (sourced ones only), client names (text instead of logos) |
+| Product demo | Capture the real UI and show the actual usage flow (scan -> highlight -> suggested fix) |
+| Evidence | Sourced numbers (count up only when every intermediate value was true), client names (text instead of logos) |
 | Vision and CTA | One-sentence vision -> logo -> URL |
 
 A 100-second brand film is extended to 6 acts (chaos -> arrival -> technology -> product -> proof -> vision), with a 2.39:1 letterbox in acts 1 and 6.

@@ -41,7 +41,8 @@ explicitly Puppeteer (not Playwright), serial capture piped to FFmpeg, allowlist
 loopback assets served from the project root, no external requests or range access,
 no resume/chunks/workers; `--sub N` averages N sub-frame captures per frame (shutter
 blur), `--scale` above 1 supersamples back to the page size, CRF defaults to 16.
-Without FFmpeg zscale pass `--color swscale` (upstream's matrix/range conversion).
+The default colour path keeps the page's code values; `--color zscale` converts the
+sRGB transfer instead and lifts darks (`toolkit/README.md` states the trade-off).
 
 Declare hard cuts in the project root's `project.json`: `"cuts": [1.5, 3.0]`,
 for example, is valid only when both times fall strictly inside the duration.

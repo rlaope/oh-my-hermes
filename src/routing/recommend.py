@@ -27,6 +27,7 @@ from .localization import (
 )
 from .visual_qa_cues import contains_cue_phrase
 from ..plugin_bundle.omh.show_reel_cues import show_reel_request_admitted
+from ..plugin_bundle.omh.whole_request_cues import WHOLE_REQUEST_PHRASES, whole_request_skill
 from .missed_route import is_missed_route_feedback
 from .omh_help import is_omh_docs_question
 from .trigger_language_packs import (
@@ -367,6 +368,16 @@ _STORY_CLOSE_REQUESTS = frozenset({
     "this story is finished",
     "close the story",
 })
+
+# The English triggers that count only as the entire request
+# (`whole_request_cues`). Contained in a longer message each one scores
+# nothing, and its words are neither trigger tokens nor lexical index terms.
+# The Korean ones are `ko.json` phrases: contained they keep a pack phrase's
+# credit, which asks rather than dispatches.
+_WHOLE_REQUEST_TRIGGERS: dict[str, frozenset[str]] = {
+    skill: frozenset(normalized_phrase(phrase) for phrase in phrases if phrase.isascii())
+    for skill, phrases in WHOLE_REQUEST_PHRASES.items()
+}
 
 
 # `app-debugging` holds back every token its phrases are built from (see
@@ -4780,6 +4791,14 @@ def shipped_latin_pack_phrases(skill: str) -> frozenset[str]:
     return _shipped_latin_pack_phrases().get(skill, frozenset())
 
 
+def phrase_only_triggers(definition: SkillDefinition) -> frozenset[str]:
+    """Triggers whose words are neither trigger tokens nor lexical index terms."""
+    whole_request = _WHOLE_REQUEST_TRIGGERS.get(definition.name, frozenset())
+    return shipped_latin_pack_phrases(definition.name) | {
+        trigger for trigger in definition.triggers if normalized_phrase(trigger) in whole_request
+    }
+
+
 # A one-word name preceded by one of these is a noun phrase headed by the
 # name, not a word used in passing.
 _NAME_DETERMINERS = ("a", "an", "the", "this", "that", "our", "my", "your", "its")
@@ -4915,7 +4934,7 @@ def _prepare_definition(definition: SkillDefinition) -> _PreparedDefinition:
         if phrase not in definition.triggers
     )
     trigger_phrases = tuple(normalized_phrase(trigger) for trigger in triggers)
-    phrase_only = shipped_latin_pack_phrases(definition.name)
+    phrase_only = phrase_only_triggers(definition)
     metadata_tokens = frozenset(
         _tokens(" ".join((definition.name, definition.description, definition.use_when)))
     ) - _SIBLING_POINTER_METADATA_TOKENS.get(definition.name, frozenset())
@@ -5027,7 +5046,7 @@ def _score_definition(
         query_tokens = _tokens(trigger_text)
     held_back_pack_phrase_scored = False
     for trigger_phrase in prepared.plain_trigger_phrases:
-        if trigger_phrase == self_name:
+        if trigger_phrase == self_name or trigger_phrase in _WHOLE_REQUEST_TRIGGERS.get(definition.name, ()):
             continue
         if _trigger_phrase_match(trigger_text, trigger_phrase):
             # One held-back pack phrase per skill: see `_held_back_pack_phrases`.
@@ -5173,6 +5192,9 @@ def _score_definition(
     ):
         score += 12
         matched.add("direct:ops_review_risks_and_blockers")
+    if whole_request_skill(raw_query) == definition.name:
+        score += 30
+        matched.add("direct:whole_request_trigger")
     if definition.name == "todo-checklist" and (
         _todo_checklist_explicit_match(normalized_query)
         or " ".join(normalized_phrase(raw_query).split()).removesuffix(".") in _STORY_CLOSE_REQUESTS
