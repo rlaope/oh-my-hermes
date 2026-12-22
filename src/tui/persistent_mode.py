@@ -271,15 +271,19 @@ class PersistentMixin:
             self._give_back(text, images)
 
     def _send_whole(self, text: str, shown: str, chips: tuple, images: tuple) -> None:
-        """The message as it was typed. A refused Persistent command leaves only a notice, so check it here first."""
+        """The message as it was typed. A refused Persistent command says why and leaves the text to nobody, so what
+        did not start comes back."""
+        pending = self.persistent_background
         control = None if text.lstrip()[:4].casefold() == "/dag" else persistent_input.parse(text)
-        if control is not None and (self._automatic_prompt_held() or (control[0] == "background" and (
-                self.persistent_background is not None or (
-                    self.persistent is not None and self.persistent.state in ("active", "armed", "waiting"))))):
-            self._give_back_shown(text, shown, chips, images)
-            self._persistent_notice(PERSISTENT_IDLE_NOTICE, NOTICE_WARN)
-            return
         self._submit(text, shown, chips, images, split=False)
+        if control is None:
+            return
+        if control[0] == "background":
+            started = self.persistent_background is not None and self.persistent_background is not pending
+        else:
+            started = self.persistent is not None and self.persistent.state == "active"
+        if not started and text not in self._draft().expanded():
+            self._give_back_shown(text, shown, chips, images)
 
     def _start_split(self, split: ModeSplit, text: str, images: tuple) -> None:
         """The background goal first: starting it needs the idle session that the DAG is about to take."""

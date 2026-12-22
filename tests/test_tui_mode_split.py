@@ -13,7 +13,7 @@ from test_tui_gateway_recovery import sent
 from test_tui_modes import drawn, make_app, notices, type_text
 from test_tui_muscle_memory import send
 from test_tui_respawn import crash, crashing
-from omh.tui.app import Attachment, Rewind
+from omh.tui.app import Attachment, CLAIM_OPEN, Rewind
 from omh.tui.aura import draft_aura
 from omh.tui.keys import DOWN, ENTER, ESCAPE, Key
 from omh.tui.mode_split import split_modes
@@ -246,6 +246,25 @@ class AskTests(unittest.TestCase):
         self.press(DOWN, ENTER)
         self.assertEqual(self.app.composer.text, text)
         self.assertFalse(sent(self.client) or self.goals)
+
+    def test_a_paused_goal_or_a_pending_receipt_returns_the_whole_message(self) -> None:
+        send(self.app, "/persistent start Check the service")
+        self.app._hold_persistent("Esc pressed")
+        self.app.claim = CLAIM_OPEN
+        self.app._send_whole(*self.typed("/persistent start Get the tests green /dag Fix the login"))
+        self.assertEqual(self.app.persistent.state, "paused")
+        self.assertEqual(len(sent(self.client)), 1)
+
+        self.setUp()
+        send(self.app, "/persistent background Check the service")
+        self.app._send_whole(*self.typed("/persistent background Get the tests green /dag Fix the login"))
+        self.assertIn("previous", notices(self.app)[-1])
+        self.receipt()
+        self.assertEqual(self.goals, ["Check the service"])
+
+    def typed(self, text: str) -> tuple:
+        self.addCleanup(lambda app=self.app: self.assertEqual(app.composer.text, text))
+        return text, text, (), ()
 
     def test_two_open_questions_both_come_back(self) -> None:
         other = "/dag Fix the logout /persistent start Verify it"
