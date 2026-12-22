@@ -536,7 +536,7 @@ def _step(fn, *args, **kwargs) -> tuple[object, str | None]:
 
 def _plain(error: Exception) -> str:
     if isinstance(error, NotOurs):
-        return f"card {error} on the task board is not one this outcome made"
+        return f"OMH cannot prove that this outcome made card {error} on the task board, so it did not touch it"
     if isinstance(error, sqlite3.Error):
         return "the task board could not be read"
     if isinstance(error, TimeoutError):

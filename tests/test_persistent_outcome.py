@@ -2465,6 +2465,17 @@ class OnlyCardsItCanProveAreEnded(unittest.TestCase):
                 self.assertEqual(tasks["t_1"].status, "running")
                 self.assertIn("unknown", reply)
 
+    # (a) main 013008dbb opened attempt cards without a nonce: the outcome did make this card, OMH only cannot prove it
+    def test_a_card_from_before_nonces_is_left_alone_and_never_called_somebody_elses(self):
+        cid, path, _ = self.running()
+        path.write_text(json.dumps(dict(self.record(path), card={"task": "t_1", "before": 4.0, "opened": time.time()})))
+        tasks = {"t_1": types.SimpleNamespace(id="t_1", status="running", created_by="user", body="x",
+                                              created_at=int(time.time()), idempotency_key=f"omh-outcome-{cid}-1")}
+        reply = self.stop(cid, tasks)
+        self.assertEqual(tasks["t_1"].status, "running")
+        self.assertIn("unknown (OMH cannot prove that this outcome made card t_1 on the task board, "
+                      "so it did not touch it)", reply)
+
     # (b) a stopped record damaged into another outcome's JSON, with that outcome's card running
     def test_a_record_holding_another_outcomes_data_never_ends_that_outcomes_card(self):
         cid, path, _ = self.running()
