@@ -70,7 +70,6 @@
   "src/plugin_bundle/omh/egress_attempt_receipts.py::AttemptStore.public_rows": 1,
   "src/plugin_bundle/omh/engagement_nudges.py::_carry": 1,
   "src/plugin_bundle/omh/engagement_nudges.py::_result_object": 1,
-  "src/plugin_bundle/omh/group_activity_status.py::read_group_activity_status": 1,
   "src/plugin_bundle/omh/hermes_delegation.py::_query_state_db": 1,
   "src/plugin_bundle/omh/hermes_delegation.py::_read_manifests": 1,
   "src/plugin_bundle/omh/hooks/diff_presentation.py::transform_tool_result": 1,
