@@ -218,7 +218,7 @@ class RouteHandlerTests(unittest.TestCase):
         self.call(action="clear")
         with mock.patch("omh.plugin_bundle.omh.tools.delegate_route_tool.route_say", return_value=None):
             without = self.call(action="set", category="architect")
-        self.assertEqual(with_say.pop("say"), "This part will run on Claude Opus 5.5 for architecture and system design.")
+        self.assertEqual(with_say.pop("say"), "This part will run on Claude Opus 5.6 for architecture and system design.")
         for payload in (with_say, without):
             payload.pop("route_provenance", None)
             payload.pop("observation", None)

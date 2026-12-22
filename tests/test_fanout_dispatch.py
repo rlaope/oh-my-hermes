@@ -3777,8 +3777,7 @@ class FanoutBriefCliTests(unittest.TestCase):
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             units = [
                 # The alternative is held on the Claude Code brain chain
-                # (Opus 5.5 -> Fable -> opus since 2026-10-13, Fable 5.2 since 2026-11-10, at the
-                # ultrabrain head's xhigh since 2026-11-09).
+                # (Opus 5.6 -> Fable 5.2 -> opus at xhigh).
                 {"unit_id": "core", "title": "Core", "owner": "claude-code", "file_scope": ["src/r/"], "role": "brain"},
                 {"unit_id": "docs", "title": "Docs", "owner": "codex", "file_scope": ["docs/"], "role": "docs"},
             ]
@@ -3794,8 +3793,8 @@ class FanoutBriefCliTests(unittest.TestCase):
             # alternative is the second chain entry (brain = ultrabrain > deep
             # > unspecified-low, deduplicated by model).
             core = by_unit["core"]
-            self.assertEqual(core["model"], "claude-opus-5-5")
-            self.assertEqual(core["model_label"], "claude-opus-5-5 xhigh")
+            self.assertEqual(core["model"], "claude-opus-5-6")
+            self.assertEqual(core["model_label"], "claude-opus-5-6 xhigh")
             self.assertEqual(core["model_alternative"], "claude-fable-5-2")
             # Single-entry chain (docs on codex): no alternative, empty string.
             self.assertEqual(by_unit["docs"]["model_alternative"], "")
@@ -3807,7 +3806,7 @@ class FanoutBriefCliTests(unittest.TestCase):
             # Owner and model read as ONE field, matching the status board's
             # bullet convention; a standalone "— (model)" field doubled the
             # separator around a parenthetical.
-            self.assertIn("claude-code (claude-opus-5-5 xhigh, alt: claude-fable-5-2)", stdout)
+            self.assertIn("claude-code (claude-opus-5-6 xhigh, alt: claude-fable-5-2)", stdout)
             self.assertNotIn(" — (", stdout)
             self.assertNotIn("(gpt-6.2-sol, alt:", stdout)
 

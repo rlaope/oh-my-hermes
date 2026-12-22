@@ -1528,7 +1528,7 @@ class Gpt62ContractTests(unittest.TestCase):
             self.assertNotIn(retired, maestro)
         self.assertEqual(
             [entry["model_alias"] for entry in SHIPPED_MODEL_RECOMMENDATIONS["last_resort"]["any"]],
-            ["claude-opus-5-5", "gpt-6.2-sol"],
+            ["claude-opus-5-6", "gpt-6.2-sol"],
         )
         codex = BUILTIN_CATEGORY_MODELS["codex"]
         self.assertEqual(
@@ -1546,7 +1546,7 @@ class Gpt62ContractTests(unittest.TestCase):
 
     def test_hermes_recommendation_chain_head_applies_the_contract(self) -> None:
         # No named model: 6.2 Sol is the only active model, so it is the
-        # first eligible entry of `deep` (second behind Opus 5.5) and the
+        # first eligible entry of `deep` (second behind Opus 5.6) and the
         # resolver reports it as the chain head.
         for effort, selected, kind in (
             ("none", "low", EFFORT_FLOOR_KIND),
@@ -1906,6 +1906,55 @@ class DeepSeekV41Flash1214Tests(unittest.TestCase):
         for model_id in ("deepseek-v4.1-flash-1215", "deepseek-flash-1214"):
             with self.subTest(model_id=model_id):
                 self.assertIsNone(model_contract_projection(model_id))
+
+
+class Claude56ContractTests(unittest.TestCase):
+    def test_opus_and_sonnet_56_limits_and_distinct_standard_prices(self) -> None:
+        for tier, rates in (("opus", (4.0, 0.20, 20.0, 5.0, 8.0)), ("sonnet", (2.0, 0.10, 10.0, 2.5, 4.0))):
+            with self.subTest(tier=tier):
+                contract = model_contract(f"claude-{tier}-5-6")
+                assert contract is not None
+                self.assertIsNot(contract, model_contract(f"claude-{tier}-5-5"))
+                self.assertEqual(contract["reasoning_efforts"], ("low", "medium", "high", "xhigh", "max"))
+                self.assertEqual(contract["effort_default"], "medium")
+                self.assertEqual((contract["context_window_tokens"], contract["max_output_tokens"]), (1_000_000, 128_000))
+                self.assertIn("2.1.354", contract["surface_notes"]["claude_code"])
+                self.assertIn("thinking.budget_tokens", contract["unsupported_parameters"])
+                pricing = contract["pricing_usd_per_mtok"]
+                keys = ("input", "cached_input", "output", "cache_write_5m", "cache_write_1h")
+                self.assertEqual(tuple(pricing[key] for key in keys), rates)
+                if tier == "opus":
+                    self.assertIn("30-day", contract["data_handling"]["note"])
+                    self.assertIn("Google Cloud", pricing["fast_mode"])
+                else:
+                    self.assertIn("between_tools", contract["unsupported_efforts"]["off"])
+                    self.assertNotIn("fast_mode", pricing)
+
+    def test_56_routes_and_prices_match_across_declared_spellings(self) -> None:
+        from omh.plugin_bundle.omh.hermes_delegation import _approximate_cost_usd
+
+        for tier, expected_cost in (("opus", 24.20), ("sonnet", 12.10)):
+            base = f"claude-{tier}-5-6"
+            for model, provenance in (
+                (base, "exact"),
+                (f"anthropic/{base}", "exact"),
+                (f"{base}-2099-01-01", "dated_snapshot"),
+                (f"anthropic.{base}", "declared_inheritance"),
+                (f"global.anthropic.{base}", "declared_inheritance"),
+                (f"openrouter/anthropic/claude-{tier}-5.6", "declared_inheritance"),
+            ):
+                with self.subTest(model=model):
+                    route = resolve_model_route("hermes", requested_model=model, requested_effort="off")
+                    self.assertEqual(route["model_family"], "claude")
+                    self.assertEqual(route["model_contract"]["contract_model_id"], base)
+                    self.assertEqual(route["model_contract"]["provenance"], provenance)
+                    self.assertEqual(route["selected_reasoning_effort"], "low")
+                    self.assertEqual(route["effort_change"]["kind"], EFFORT_FLOOR_KIND)
+                    self.assertAlmostEqual(_approximate_cost_usd(model, 1e6, 1e6, 1e6), expected_cost)
+            for model in (f"{base}-fast", f"us.anthropic.{base}"):
+                with self.subTest(unlisted=model):
+                    self.assertIsNone(model_contract_projection(model))
+                    self.assertIsNone(_approximate_cost_usd(model, 1e6, 1e6, 1e6))
 
 
 _OPUS_55_FORMS = ("claude-opus-5-5", "anthropic/claude-opus-5-5", "Claude-Opus-5-5")
@@ -2575,10 +2624,10 @@ class FableTwoContractTests(unittest.TestCase):
                 ("claude-fable-5-2", "xhigh"),
                 ("gpt-6.3-astra", "xhigh"),
                 ("gemini-4-carbon", "high"),
-                ("claude-opus-5-5", "xhigh"),
+                ("claude-opus-5-6", "xhigh"),
             ],
         )
-        self.assertEqual(CLAUDE_FRONTIER_CHAIN_MODELS, ("claude-opus-5-5", "claude-fable-5-2", "opus"))
+        self.assertEqual(CLAUDE_FRONTIER_CHAIN_MODELS, ("claude-opus-5-6", "claude-fable-5-2", "opus"))
         for category, chain in SHIPPED_MODEL_RECOMMENDATIONS["categories"].items():
             for entry in chain:
                 if entry["model_alias"] == "claude-fable-5-2":

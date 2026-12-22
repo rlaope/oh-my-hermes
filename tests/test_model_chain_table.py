@@ -130,7 +130,7 @@ class GeneratedChainTableTests(unittest.TestCase):
         main = {row.row_id: row for row in chain_table_rows()}["role.main"]
         self.assertEqual(
             main.order,
-            "GPT-6.2 Sol (`high`), Claude Opus 5.5, Claude Fable 5.2, "
+            "GPT-6.2 Sol (`high`), Claude Opus 5.6, Claude Fable 5.2, "
             "GPT-6.3 Astra (`xhigh`), Kimi K3.1 Pro",
         )
 
@@ -138,7 +138,7 @@ class GeneratedChainTableTests(unittest.TestCase):
         architect = {row.row_id: row for row in chain_table_rows()}["architect"]
         self.assertEqual(
             architect.order,
-            "Claude Opus 5.5 (`xhigh`), GPT-6.3 Astra (`xhigh`), Gemini 4 Carbon (`high`), "
+            "Claude Opus 5.6 (`xhigh`), GPT-6.3 Astra (`xhigh`), Gemini 4 Carbon (`high`), "
             "Claude Fable 5.2 (`xhigh`), Kimi K3.1 Pro (`xhigh`)",
         )
 
@@ -154,7 +154,7 @@ class ChainTableFailureSurfaceTests(unittest.TestCase):
     def test_stale_row_is_named_with_both_orders(self) -> None:
         text = _installation_text().replace(
             "| `ultrabrain` | Deepest reasoning | Claude Fable 5.2 (`xhigh`), GPT-6.3 Astra (`xhigh`), "
-            "Gemini 4 Carbon (`high`), Claude Opus 5.5 (`xhigh`) |",
+            "Gemini 4 Carbon (`high`), Claude Opus 5.6 (`xhigh`) |",
             "| `ultrabrain` | Deepest reasoning | GPT-5.6 Sol (`xhigh`) |",
         )
         findings = model_chain_table_drift(text)
@@ -162,7 +162,7 @@ class ChainTableFailureSurfaceTests(unittest.TestCase):
         self.assertIn("`ultrabrain`", findings[0])
         self.assertIn("GPT-5.6 Sol (`xhigh`)", findings[0])
         self.assertIn(
-            "Claude Fable 5.2 (`xhigh`), GPT-6.3 Astra (`xhigh`), Gemini 4 Carbon (`high`), Claude Opus 5.5 (`xhigh`)",
+            "Claude Fable 5.2 (`xhigh`), GPT-6.3 Astra (`xhigh`), Gemini 4 Carbon (`high`), Claude Opus 5.6 (`xhigh`)",
             findings[0],
         )
 

@@ -623,11 +623,11 @@ class LinkedEntitlementTests(unittest.TestCase):
                 providers, ({"id": DIRECTSDK, "kind": "anthropic", "source": "plugin", "evidence": "plugins/dsdk"},)
             )
             chains = effective_mixture_category_chains(omh_home, hermes_home)
-        self.assertTrue(alias_is_served("claude-opus-5-5", entitlements))
+        self.assertTrue(alias_is_served("claude-opus-5-6", entitlements))
         self.assertFalse(alias_is_served("gpt-6.2-sol", entitlements))
         review = HERMES_MIXTURE_CATEGORY_CHAINS["review-deep"]
-        self.assertNotEqual(review[0][0], "claude-opus-5-5")
-        self.assertEqual(chains["review-deep"][0][0], "claude-opus-5-5")
+        self.assertNotEqual(review[0][0], "claude-opus-5-6")
+        self.assertEqual(chains["review-deep"][0][0], "claude-opus-5-6")
         self.assertEqual(sorted(chains["review-deep"]), sorted(review))
 
     def test_a_google_ai_ultra_sign_in_places_the_plan_models_but_not_argon(self) -> None:

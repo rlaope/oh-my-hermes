@@ -1188,7 +1188,7 @@ def build_local_preset_overrides(
     # cloud escalation fallback.
     explicit_cloud = _validate_preset_model(cloud_model, "--cloud-model") if cloud_model.strip() else ""
     for category, shipped_chain in HERMES_MIXTURE_CATEGORY_CHAINS.items():
-        head_model, head_effort = shipped_chain[0] if shipped_chain else ("claude-opus-5-5", "high")
+        head_model, head_effort = shipped_chain[0] if shipped_chain else ("claude-opus-5-6", "high")
         if explicit_cloud:
             cloud_entry_model = explicit_cloud
             desired_cloud_effort = "high" if category in _HEAVY_PRESET_CATEGORIES else "low"

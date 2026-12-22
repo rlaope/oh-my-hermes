@@ -56,7 +56,10 @@ class CoverageMatrixTests(unittest.TestCase):
                 _inventory(
                     (
                         "openai/gpt-6-luna",
+                        "anthropic/claude-opus-5-6",
                         "anthropic/claude-opus-5-5",
+                        "anthropic/claude-sonnet-5-6",
+                        "anthropic/claude-sonnet-5-5",
                         "anthropic/claude-opus-5",
                         "openai/gpt-6-sol",
                         "openai/gpt-5.6-sol",
@@ -68,10 +71,18 @@ class CoverageMatrixTests(unittest.TestCase):
         self.assertEqual(luna["status"], "exact")
         self.assertEqual(luna["dimensions"]["effort"]["floor"], "none")
         self.assertEqual(luna["dimensions"]["price"]["status"], "documented_list")
-        opus = rows["anthropic/claude-opus-5-5"]
-        self.assertEqual(opus["status"], "exact")
-        self.assertEqual(opus["dimensions"]["effort"]["floor"], "low")
-        self.assertIn("off", opus["dimensions"]["effort"]["unsupported_efforts"])
+        for model in (
+            "anthropic/claude-opus-5-6",
+            "anthropic/claude-opus-5-5",
+            "anthropic/claude-sonnet-5-6",
+            "anthropic/claude-sonnet-5-5",
+        ):
+            with self.subTest(model=model):
+                claude = rows[model]
+                self.assertEqual(claude["status"], "exact")
+                self.assertEqual(claude["dimensions"]["effort"]["floor"], "low")
+                self.assertIn("off", claude["dimensions"]["effort"]["unsupported_efforts"])
+                self.assertEqual(claude["dimensions"]["price"]["status"], "documented_list")
         sol = rows["openai/gpt-6-sol"]
         self.assertEqual(sol["status"], "exact")
         self.assertEqual(sol["dimensions"]["effort"]["floor"], "none")

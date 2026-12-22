@@ -844,7 +844,7 @@ class DelegateRouteToolTest(unittest.TestCase):
             {"alias": "claude-opus-5-5", "model": "claude-opus-5-5"},
         )
         # The candidates are the chain behind its head: Gemini 4 Hydrogen at
-        # high (second since 2026-12-10), Opus 5.5, then Kimi K3.1 Pro.
+        # high (second since 2026-12-10), Opus 5.6, then Kimi K3.1 Pro.
         self.assertEqual(
             result["fallback_candidates"],
             [
@@ -855,9 +855,9 @@ class DelegateRouteToolTest(unittest.TestCase):
                     "reasoning_effort": "high",
                 },
                 {
-                    "alias": "claude-opus-5-5",
+                    "alias": "claude-opus-5-6",
                     "provider": "",
-                    "model": "claude-opus-5-5",
+                    "model": "claude-opus-5-6",
                     "reasoning_effort": "medium",
                 },
                 {
@@ -954,6 +954,11 @@ class DelegateRouteToolTest(unittest.TestCase):
             "anthropic.claude-opus-5-5",
             "us.anthropic.claude-opus-5-5",
             "bedrock/global.anthropic.claude-opus-5-5",
+            "claude-opus-5-6",
+            "anthropic/claude-opus-5.6",
+            "anthropic.claude-opus-5-6",
+            "bedrock/global.anthropic.claude-opus-5-6",
+            "us.anthropic.claude-opus-5-6",
         ):
             for effort in ("none", "off"):
                 result = self._call(action="set", model=model, reasoning_effort=effort)
@@ -975,6 +980,10 @@ class DelegateRouteToolTest(unittest.TestCase):
             "anthropic/claude-sonnet-5.5",
             "anthropic.claude-sonnet-5-5",
             "us.anthropic.claude-sonnet-5-5",
+            "claude-sonnet-5-6",
+            "anthropic/claude-sonnet-5.6",
+            "anthropic.claude-sonnet-5-6",
+            "bedrock/global.anthropic.claude-sonnet-5-6",
         ):
             result = self._call(action="set", model=model, reasoning_effort="none")
             self.assertEqual(result["status"], "error", model)
@@ -991,13 +1000,13 @@ class DelegateRouteToolTest(unittest.TestCase):
         result = self._call(action="set", model="claude-opus-5-5", reasoning_effort="low")
         self.assertEqual(result["status"], "routed")
         # A category head on an always-thinking model at its declared effort
-        # is untouched: architect heads on Opus 5.5 at xhigh since 2026-10-13.
+        # is untouched: architect heads on Opus 5.6 at xhigh.
         result = self._call(action="set", category="architect")
         self.assertEqual(result["status"], "routed")
-        self.assertEqual(result["applied"]["alias"], "claude-opus-5-5")
+        self.assertEqual(result["applied"]["alias"], "claude-opus-5-6")
 
     def test_an_explicit_category_disambiguates_a_shared_model(self):
-        # claude-opus-5-5:medium heads both writing and capable (accepted
+        # claude-opus-5-6:medium heads both writing and capable (accepted
         # label collision, 2026-10-13); the caller who routed writing passes
         # the category so fallback advances inside writing.
         self._call(action="set", category="writing")
@@ -1005,7 +1014,7 @@ class DelegateRouteToolTest(unittest.TestCase):
         self.assertEqual(result["status"], "fell_back")
         self.assertEqual(
             read_delegation_route(self.home),
-            {"model": "claude-sonnet-5-5", "reasoning_effort": "medium"},
+            {"model": "claude-sonnet-5-6", "reasoning_effort": "medium"},
         )
 
     def test_clear_then_status_shows_an_inherited_route(self):
