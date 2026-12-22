@@ -56,14 +56,10 @@
             <code>img-summary</code> helps Hermes prepare image-generation
             prompt cards for meeting notes, reports, GitHub PRs, issues,
             research briefings, and release updates. OMH shapes the card before
-            a connected image tool runs. The card keeps a stable OMH generated
-            mark and evidence footer, while three layers change independently:
-            source kind defines the content structure, domain defines the
-            scene and materials with an explainable domain_key, and
-            poster_archetype/v1 defines the design grammar. Security can use cinematic key art, sports can use event
-            poster motion over real court or track texture, commerce can use
-            product-ad staging, and fashion can use luxury lookbook spacing,
-            fabric, runway, and magazine-paper depth. OMH then records image
+            a connected image tool runs. The source kind sets the information
+            order, and the look is left to the brief: OMH does not guess a
+            scene from words in the text. Name a poster style when you want
+            one. OMH then records image
             generation, visual QA, attachment, and delivery only when those
             events are observed. If no generator is connected yet, Hermes can
             first choose a GPT image tool, an existing Hermes connector, a
@@ -86,14 +82,11 @@
         <h2>Formats follow the source</h2>
         <p>
           The visual system is not one fixed grid. OMH selects a visual format
-          and aspect ratio that match the source, then adds a detected visual
-          domain_key for premium background plate, material texture, camera
-          treatment, lighting, motifs, palette, and composition. A separate
-          poster archetype controls the poster grammar, such as Swiss grid,
-          cinematic key art, editorial magazine, data infographic, product ad,
-          technical brutalist, sports event, or luxury lookbook. The shared proof structure stays
-          stable: source badge, headline, readable modules, evidence footer,
-          and the small <code>OMH generated</code> mark.
+          and aspect ratio that match the source, and the image tool composes
+          the picture from your copy. If you name a poster style, such as Swiss
+          grid, cinematic key art, or editorial magazine, the card states it.
+          Your headline and section copy stay exact. A brand mark is added only
+          when you ask for one.
         </p>
         <div class="image-format-grid" aria-label="Visual summary source-specific formats">
           <article class="image-format-card">
@@ -127,14 +120,9 @@
             <p>What is new, who should care, upgrade notes, and confidence level.</p>
           </article>
           <article class="image-format-card">
-            <span>domain_theme</span>
-            <h3>Subject mood</h3>
-            <p>Security, commerce, sports, fashion, finance, developer, and research prompts get different scenery, texture, lighting, and motifs.</p>
-          </article>
-          <article class="image-format-card">
             <span>poster_archetype/v1</span>
-            <h3>Design grammar</h3>
-            <p>Swiss grid, cinematic key art, product ad, technical brutalist, sports event, and luxury lookbook styles change composition, type, texture, and visual pacing.</p>
+            <h3>Named poster style</h3>
+            <p>Optional. Ask for a style such as Swiss grid or cinematic key art and it shapes composition and type.</p>
           </article>
         </div>
       </section>

@@ -1,6 +1,6 @@
 ---
 name: "omh-image-cards"
-description: "[omh] Infographic card for meeting notes, a report or PR: image prompt cards - turn meetings, reports, PRs, issues, research, and releases into domain-aware image prompt cards. Use when the user says: img-summary, img summary, visual prompt card, image card, image generation, image edit, edit this image, remove the background."
+description: "[omh] Infographic card for meeting notes, a report or PR: image prompt cards - turn meetings, reports, PRs, issues, research, and releases into faithful image prompt cards. Use when the user says: img-summary, img summary, visual prompt card, image card, image generation, image edit, edit this image, remove the background."
 license: MIT
 author: "oh-my-hermes maintainers"
 metadata:
@@ -15,7 +15,7 @@ metadata:
 
 # Img Summary
 
-Required: source/image, create/edit, format, ratio, headline or source text, audience, language mode, card sections, source excerpts, or preserve/remove constraints. Output: visual_prompt_card/v1, image_generation_setup/v1 when generator capability is missing, source-specific visual format, detected domain_key, domain-aware visual theme, poster_archetype/v1, poster archetype visual grammar, background, texture, camera, and lighting direction, image-safe card copy, generation prompt, image transformation brief when editing a supplied image, negative prompt, quality checks, visual evidence boundary, visual_generation_receipt/v1 when a producer reports an image attempt, requested route separate from observed route.
+Required: source/image, create/edit, format, ratio, headline or source text, audience, language mode, card sections, source excerpts, or preserve/remove constraints. Output: visual_prompt_card/v1, image_generation_setup/v1 when generator capability is missing, source-specific visual format, poster_archetype/v1 (only if a user names one), image-safe card copy, generation prompt, image transformation brief when editing a supplied image, negative prompt, quality checks, visual evidence boundary, visual_generation_receipt/v1 when a producer reports an image attempt, requested route separate from observed route.
 
 Separate exact copy from art direction and protect unchanged areas in photo edits. Use `references/design-study.md` for relevant checks. Techniques are optional.
 
@@ -23,7 +23,7 @@ Separate exact copy from art direction and protect unchanged areas in photo edit
 
 ## Why This Exists
 
-`img-summary` exists so Hermes can turn common communication work into provider-neutral image-card prompts while adapting format, domain mood, background, texture, lighting, camera, and poster grammar, and keeping generation, QA, and delivery as observed-only evidence.
+`img-summary` exists so Hermes can turn common communication work into provider-neutral image-card prompts while fitting the format to the source, leaving the look to the user or the image model, and keeping generation, QA, and delivery as observed-only evidence.
 
 Contract: `references/full-contract.md` (examples, sibling boundaries, full artifact details).
 
@@ -51,11 +51,10 @@ Quality bar:
 
 - Pick one canonical source kind: meeting, github_pr, issue_feedback, research_briefing, report_summary, or release_announcement.
 - Use the source-specific format profile instead of forcing every visual into the same grid.
-- Expose the detected `domain_key` so wrappers and users can explain why a domain-specific scene and poster archetype were selected.
-- Adapt scene, texture, depth, lighting, camera, motifs, palette, and composition to domains such as security, commerce, sports, fashion, finance, developer work, or research.
-- Resolve a poster archetype such as Swiss grid, cinematic key-art, editorial magazine, constructivist photomontage, data infographic, product ad, technical brutalist, museum exhibition, sports event, or luxury lookbook.
-- Let the brief govern composition. For an open direction use `visual prompt-card --minimal` to omit inferred scenery and recipes. An explicit archetype still applies. Set exact copy separately when lettering drifts.
-- Preserve the headline, source labels, supporting details and evidence from supplied copy. A label may double as a source badge or footer. Keep the small `OMH generated` mark (on request, delete its clause from the prompt).
+- Never infer a look from the copy. With no named style the image model chooses; look fields stay `not_specified`.
+- Pass `--poster-archetype` only for a style the user named. `--minimal` keeps only its name. Set exact copy separately when lettering drifts.
+- Preserve the supplied headline, source labels, details and evidence. A label may double as a footer.
+- Add the `OMH generated` mark (`--brand-mark`) only on request.
 - Use long_scroll or extended rows for flexible document canvases. For fixed sizes, simplify the artwork or obtain shorter approved copy before rendering.
 - Keep visible card text readable and faithful to supplied source or structured sections; do not shrink paragraphs into tiny poster copy.
 - Read every visible string back from an observed card and compare it with the card copy; a misspelled name, number or date, or garbled CJK, fails the attempt: regenerate with shorter copy or add the text outside the model.
