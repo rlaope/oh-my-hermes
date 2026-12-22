@@ -38,6 +38,8 @@ from omh.plugin_bundle.omh.route_question_mode import (  # noqa: E402
 )
 from omh.quality.reported_rate import reported_rate_shape_errors  # noqa: E402
 from omh.quality.route_question_shadow_report import (  # noqa: E402
+    DECLARED_TURN_SHAPE,
+    JOIN_RULES,
     build_route_question_shadow_report,
     format_route_question_shadow_report,
 )
@@ -459,6 +461,104 @@ class ShadowReportTests(unittest.TestCase):
     def _record_route(self, base: list[str], message: str) -> None:
         status, _, stderr = run_cli(base + ["chat", "route", "--source", "discord", "--record", message])
         self.assertEqual(status, 0, stderr)
+
+    def _answer(self, root: Path, message: str, arguments: dict[str, object], *, options: bool = True) -> dict:
+        """Write one answer through the store, the way the retired `omh_route_answer` tool built it.
+
+        The question is re-derived from the message, so coverage is checked against its options unless
+        `options=False`, and the mode is read from the home the record lands in.
+        """
+        question = route_chat_message(message, source="discord")["route_question"]
+        record = build_route_answer_record(
+            question_digest=question["question_digest"],
+            session_ref="session-report",
+            message_sha256=message_digest(message),
+            digest_verified=options,
+            mode_reading=read_route_question_mode(root / ".omh"),
+            question_options=sorted(question["questions"]["route_choice"]["options"]) if options else None,
+            **arguments,
+        )
+        write_route_answer(root / ".omh", record)
+        return record
+
+    def test_the_report_joins_answers_to_recorded_routes_and_every_rate_is_well_formed(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            kept = "review my patch for the export feature"
+            declined = "please run doctor"
+            self._record_route(base, kept)
+            self._record_route(base, declined)
+            self._record_route(base, "run omh doctor")
+            deterministic = route_chat_message(kept, source="discord")
+            candidate = deterministic["candidate_skill"]
+            accepted = self._answer(root, kept, {"answered_by": "main_model", "route_choice": candidate,
+                                                 "fits": {candidate: 0.6}})
+            self.assertEqual(accepted["answer_verdict"], "accepted")
+            invalid = self._answer(root, declined, {"answered_by": "main_model", "route_choice": "none",
+                                                    "choice_probabilities": {"doctor": 0.9, "none": 0.1}})
+            self.assertEqual(invalid["answer_verdict"], "invalid_answer")
+            status, stdout, stderr = run_cli(
+                base + ["chat", "route-questions", "report", "--since", "", "--model", "gpt-6-astra", "--json"]
+            )
+            self.assertEqual(status, 0, stderr)
+            report = json.loads(stdout)
+            status, text, stderr = run_cli(base + ["chat", "route-questions", "report", "--since", ""], output_json=False)
+            self.assertEqual(status, 0, stderr)
+
+        self.assertEqual(report["routes"]["recorded_routes"], 3)
+        self.assertEqual(report["routes"]["built"], 2)
+        self.assertEqual(report["routes"]["mode"], {"shadow": 3})
+        self.assertEqual(report["routes"]["decline_reason"], {"single_candidate": 1})
+        self.assertEqual(report["answers"]["mode"], {"shadow": 2})
+        rates = report["rates"]
+        for name in ("decline_rate", "invalid_answer_rate", "agreement_rate"):
+            self.assertEqual(reported_rate_shape_errors(rates[name]), (), name)
+        self.assertEqual((rates["decline_rate"]["numerator"], rates["decline_rate"]["denominator"]), (1, 2))
+        self.assertEqual((rates["invalid_answer_rate"]["numerator"], rates["invalid_answer_rate"]["denominator"]), (1, 2))
+        self.assertEqual((rates["agreement_rate"]["numerator"], rates["agreement_rate"]["denominator"]), (1, 1))
+        cost = report["cost"]
+        self.assertTrue(cost["estimate"])
+        self.assertEqual(cost["turn_shape"], DECLARED_TURN_SHAPE)
+        self.assertFalse(cost["turn_shape"]["observed_by_omh"])
+        self.assertEqual(cost["per_turn_usd"], round((192_000 * 10.0 + 5_600 * 50.0) / 1_000_000, 6))
+        self.assertEqual(cost["turns_in_window"], 3)
+        self.assertIn("declared from kerpopule/hermes-jev-skills", text)
+        self.assertIn("not priced (no_model_named)", text)
+        self.assertEqual(report["routes"]["by_lane"], {"route_record": 3, "wrapper_session": 0})
+        self.assertEqual(report["join_rules"], list(JOIN_RULES))
+        self.assertIn("Join rule: The join ignores the route's source surface", text)
+        self.assertIn("one request routed twice counts twice", " ".join(report["join_rules"]))
+
+    def test_an_answer_whose_coverage_was_not_checked_is_excluded_from_agreement(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            kept = "review my patch for the export feature"
+            self._record_route(base, kept)
+            question = route_chat_message(kept, source="discord")["route_question"]
+            options = sorted(question["questions"]["route_choice"]["options"])
+            # No options re-derived: coverage is unchecked.
+            record = self._answer(root, kept, {"answered_by": "main_model", "route_choice": options[0],
+                                               "choice_probabilities": {options[0]: 1.0}}, options=False)
+            report = build_route_question_shadow_report(
+                root / ".omh" / "runtime" / "route-questions", root / ".omh" / "runtime" / "runs", since=""
+            )
+        self.assertEqual((record["answer_verdict"], record["coverage_checked"]), ("accepted", False))
+        self.assertEqual(report["answers"]["coverage_unchecked"], 1)
+        self.assertEqual(report["rates"]["agreement_rate"]["denominator"], 0)
+        self.assertIn("coverage_unchecked", report["rates"]["agreement_rate"]["excluded"])
+
+    def test_an_answer_with_no_recorded_route_is_unjoined_not_agreeing(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            self._answer(root, UNDECIDABLE_MESSAGE, {"answered_by": "main_model", "route_choice": "none"})
+            report = build_route_question_shadow_report(
+                root / ".omh" / "runtime" / "route-questions", root / ".omh" / "runtime" / "runs", since=""
+            )
+        self.assertEqual(report["answers"]["unjoined"], 1)
+        self.assertEqual(report["rates"]["agreement_rate"]["denominator"], 0)
+        self.assertIsNone(report["rates"]["agreement_rate"]["percent"])
 
     def test_wrapper_routes_and_answers_share_an_inclusive_window(self) -> None:
         with TemporaryDirectory() as tmp:

@@ -46,6 +46,41 @@ class SearchGuidanceTests(unittest.TestCase):
                     self.assertNotIn('/Users/', method)
                     self.assertNotIn('search_spec/v1', body)
 
+    def test_shipped_examples_execute_against_the_native_producers(self):
+        # The `omh_search` plugin tool that also ran these is retired (F7); the shipped examples still
+        # promise what the native producers return, so they run against those producers directly.
+        import json
+        import re
+        from omh.skills.skill_record import project, skill_record
+        from omh.workflows.search_amplification import build_search_plan, assess_search_coverage
+        from omh.workflows.search_evidence import merge_search_candidates
+
+        producers = {'plan': build_search_plan, 'merge': merge_search_candidates}
+        for target in ('hermes', 'agent-skills'):
+            files = project(skill_record('web-research'), target)
+            self.assertIn('omh-web-research/references/search-fields.md', files, 'nested payload definitions must ship')
+            fields = files['omh-web-research/references/search-fields.md']
+            schema = json.loads(re.findall(r'```json\n(.*?)\n```', fields, re.S)[0])
+            for name in ('spec', 'merge_context', 'assessment_input', 'read'):
+                self.assertIn(name, schema['$defs'])
+            self.assertIn('previous_state', schema['$defs']['assessment_input']['properties'])
+            text = files['omh-web-research/references/search-examples.md']
+            scenarios = json.loads(re.findall(r'```json\n(.*?)\n```', text, re.S)[0])
+            self.assertTrue(scenarios['synthetic_only'])
+            for scenario in scenarios['scenarios']:
+                result = None
+                for args in scenario['calls']:
+                    payload = args['payload']
+                    result = producers.get(args['action'], assess_search_coverage)(**payload)
+                    if args['action'] == 'assess' and scenario['name'] == 'bounded_retry':
+                        first = payload['observations']['previous_state'] is None
+                        self.assertEqual(result['follow_up'], 'search_once' if first else 'partial_answer')
+                        self.assertEqual(result['follow_up_query_ids'], ['q1'] if first else [])
+                self.assertEqual(result['follow_up'], scenario['expected_follow_up'])
+            self.assertIn('search_once', text)
+            self.assertIn('full_text', text)
+            self.assertNotIn('/Users/', fields + text)
+
     def test_user_document_states_support_privacy_and_unmeasured_targets(self):
         from pathlib import Path
 
