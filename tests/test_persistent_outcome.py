@@ -1411,19 +1411,6 @@ class StopFixTwo(unittest.TestCase):
             po.cron_tick(str(path))
         self.assertEqual((created, "card" in self.record(path)), ({}, False))
 
-    def test_approving_the_same_outcome_again_clears_an_old_stop_marker(self):
-        cid, path = self.approved()
-        with mock.patch.object(po, "_cron", return_value={"success": True}), _kanban_host():
-            po.stop_outcome(self.home, cid)
-        path.unlink()  # the person cleared the old outcome and approves the same terms again
-        cid2, _ = self.approved()
-        self.assertEqual(cid2, cid)
-        self.counter.write_text("4")
-        created = {}
-        with _kanban_host(created):
-            out = po.cron_tick(str(path))
-        self.assertEqual(out.get("card"), "t_1")
-
     # point 8: an attempt card a person archived is not "metric got worse"; a metric timeout is a quiet result
     def test_an_attempt_archived_by_a_person_is_one_failed_attempt_not_worse(self):
         _, path = self.outcome()
@@ -1876,47 +1863,100 @@ class AMessageSurvivesACrash(unittest.TestCase):
         self.assertNotIn("message", out)
 
 
-class ApprovingStoppedTermsAgain(unittest.TestCase):
-    """Second review must-fix 4: the runbook says approving the same terms again starts a new watch. A later stop
-    still wins, a running outcome is never replaced, and a check that read the old record never applies to the new."""
+
+class OneApprovalPerCard(unittest.TestCase):
+    """Final review must-fix 1: a stop is final for its outcome id. Each proposed card draws its own random part, so
+    the same goal sent again is a new id, file, schedule and outbox; an id whose record or stop marker exists is
+    never approved again, so approval never removes a record or a marker."""
 
     setUp = AstraReviewProbes.setUp  # borrowed, not inherited: the parents' tests must not run twice
     record = AstraReviewProbes.record
+    goal = "keep the counter at least 10"
 
-    def approve(self):
-        card = po.card_for(self.home, "keep the counter at least 10", self.spec)
-        with mock.patch.object(po, "_cron", return_value={"success": True, "job_id": "job1"}):
-            return card["id"], po.decide(self.home, card["id"], "approve", deliver="local")
+    def propose(self):
+        card = po.card_for(self.home, self.goal, self.spec)
+        return card, (po._dir(self.home) / "pending" / (card["id"] + ".json")).read_text()
+
+    def approve(self, cid, cron=None):
+        cron = cron or mock.Mock(return_value={"success": True, "job_id": "job1"})
+        with mock.patch.object(po, "_cron", cron):
+            return po.decide(self.home, cid, "approve", deliver="local"), cron
 
     def stop(self, cid):
         with mock.patch.object(po, "_cron", return_value={"success": True}), _kanban_host():
             return po.stop_outcome(self.home, cid)
 
-    def test_stopped_terms_approved_again_start_a_new_watch_and_a_later_stop_still_wins(self):
-        cid, _ = self.approve()
-        path = po._dir(self.home) / (cid + ".json")
-        old_rev = self.record(path)["rev"]
-        self.stop(cid)
-        again_id, reply = self.approve()
-        self.assertEqual(again_id, cid)
-        self.assertIn("approved", reply)
-        record = self.record(path)
-        self.assertEqual((record["state"], record["attempts"], record.get("wakes")), ("active", 0, []))
-        self.assertGreater(record["rev"], old_rev + 1)  # a check that read the old record sees a change
+    def test_the_same_goal_sent_twice_is_two_outcomes(self):
+        first, _ = self.propose()
+        second, _ = self.propose()
+        self.assertNotEqual(first["id"], second["id"])
+        self.approve(first["id"])
+        self.approve(second["id"])
+        self.stop(first["id"])
+        states = [self.record(po._dir(self.home) / (c["id"] + ".json"))["state"] for c in (first, second)]
+        self.assertEqual(states, ["stopped", "active"])
+
+    def test_an_id_with_a_record_or_a_stop_marker_is_never_approved_again(self):
+        for case in ("stopped", "running", "marker only"):
+            with self.subTest(case=case):
+                self.setUp()
+                card, pending = self.propose()
+                cid, path = card["id"], po._dir(self.home) / (card["id"] + ".json")
+                self.approve(cid)
+                if case != "running":
+                    self.stop(cid)
+                if case == "marker only":
+                    path.unlink()
+                before = path.read_bytes() if path.exists() else None
+                (po._dir(self.home) / "pending" / (cid + ".json")).write_text(pending)
+                reply, cron = self.approve(cid)
+                self.assertEqual(reply, f"Outcome {cid} was approved before and cannot be approved again. To watch "
+                                        "this goal again, send it again for a new card.")
+                cron.assert_not_called()
+                self.assertEqual(path.read_bytes() if path.exists() else None, before)
+                self.assertEqual(po._marker(path).exists(), case != "running")
+
+    # reviewer 3B: the stop has written its marker when a concurrent approval of the same id runs
+    def test_an_approval_during_a_stop_never_undoes_it(self):
+        card, pending = self.propose()
+        cid, path = card["id"], po._dir(self.home) / (card["id"] + ".json")
+        self.approve(cid)
+        (po._dir(self.home) / "pending" / (cid + ".json")).write_text(pending)
+        real, replies = po.write_text_atomic, []
+
+        def write(target, text):
+            real(target, text)
+            if Path(target) == po._marker(path) and not replies:
+                replies.append(self.approve(cid)[0])  # lands right after the marker
+        with mock.patch.object(po, "write_text_atomic", write):
+            reply = self.stop(cid)
+        self.assertIn(f"Outcome {cid} stopped", reply)
+        self.assertIn("cannot be approved again", replies[0])
+        self.assertEqual((self.record(path)["state"], po._marker(path).exists()), ("stopped", True))
         self.counter.write_text("4")
-        with _kanban_host():
-            self.assertEqual(po.cron_tick(str(path))["card"], "t_1")
-        self.assertIn(f"Outcome {cid} stopped", self.stop(cid))
         created = {}
         with _kanban_host(created):
             out = po.cron_tick(str(path))
-        self.assertEqual((created, "message" in out, self.record(path)["state"]), ({}, False, "stopped"))
+        self.assertEqual((created, out.get("state")), ({}, "stopped"))
 
-    def test_running_terms_are_not_approved_twice(self):
-        cid, _ = self.approve()
-        _, reply = self.approve()
-        self.assertIn("already", reply)
-        self.assertEqual(self.record(po._dir(self.home) / (cid + ".json"))["state"], "active")
+    # reviewer 2a: a late handed_over() from the first watch cannot drop the second watch's message
+    def test_a_late_hand_over_touches_only_its_own_outcome(self):
+        first, _ = self.propose()
+        self.approve(first["id"])
+        self.stop(first["id"])
+        second, _ = self.propose()
+        self.approve(second["id"])
+        path2 = po._dir(self.home) / (second["id"] + ".json")
+        record = self.record(path2)
+        record["outbox"] = {"text": "the second watch's message", "claimed": None}
+        path2.write_text(json.dumps(record))
+        po.handed_over(po._dir(self.home) / (first["id"] + ".json"))
+        self.assertEqual(self.record(path2)["outbox"]["text"], "the second watch's message")
+
+    def test_the_runbook_says_a_stopped_goal_is_watched_again_through_a_new_card(self):
+        runbook = (Path(__file__).resolve().parents[1] / "docs" / "HERMES_AGENT_INTEGRATION_RUNBOOK.md").read_text()
+        self.assertIn("cannot be approved again", runbook)
+        self.assertIn("send the goal again", runbook)
 
 
 if __name__ == "__main__":
