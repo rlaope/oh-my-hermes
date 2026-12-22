@@ -318,6 +318,7 @@ fn resolve_main_repo_root(repo_root: &Path) -> Result<PathBuf, String> {
 // Bind removal to the branch and commit shown in the confirmation. The bridge
 // displays a nine-character commit prefix. A new tree carries the full hash.
 fn checked_out(main: &Path, worktree: &Path) -> Result<(String, String), String> {
+    let wt_real = std::fs::canonicalize(worktree).unwrap_or_else(|_| worktree.to_path_buf());
     let out = run_git(main, &[OsStr::new("worktree"), OsStr::new("list"), OsStr::new("--porcelain"), OsStr::new("-z")])?;
     if out.code != Some(0) || !out.out.ends_with("\0\0") {
         return Err("could not list git worktrees".into());
@@ -326,7 +327,7 @@ fn checked_out(main: &Path, worktree: &Path) -> Result<(String, String), String>
         let mut fields = entry.split('\0');
         let Some(raw) = fields.next().and_then(|line| line.strip_prefix("worktree ")) else { continue };
         let path = Path::new(raw);
-        if path.file_name() != worktree.file_name() || std::fs::canonicalize(path).ok().as_deref() != Some(worktree) {
+        if path.file_name() != wt_real.file_name() || std::fs::canonicalize(path).ok().as_deref() != Some(wt_real.as_path()) {
             continue;
         }
         reject_symlink_path(path, "worktree")?;
@@ -393,10 +394,33 @@ pub fn create(repo_root: &Path, branch: &str, folder_name: &str) -> Result<Creat
     })
 }
 
-/// Whether `active` lies at or inside `worktree` (canonicalized when possible).
+/// Canonicalize `path`, or its deepest existing ancestor plus any non-existent suffix, so Windows
+/// verbatim prefixes and short-name/case differences align even for not-yet-created subdirectories.
+fn resolve_deepest(path: &Path) -> PathBuf {
+    if let Ok(real) = std::fs::canonicalize(path) {
+        return real;
+    }
+    let mut tail = Vec::new();
+    let mut cur = path;
+    while let Some(name) = cur.file_name() {
+        tail.push(name.to_os_string());
+        let Some(parent) = cur.parent() else { break };
+        if let Ok(mut real) = std::fs::canonicalize(parent) {
+            for part in tail.into_iter().rev() {
+                real.push(part);
+            }
+            return real;
+        }
+        cur = parent;
+    }
+    path.to_path_buf()
+}
+
+/// Whether `active` lies at or inside `worktree` (canonicalized via deepest existing ancestor).
 fn path_occupies_worktree(active: &Path, wt_real: &Path) -> bool {
-    let active_real = std::fs::canonicalize(active).unwrap_or_else(|_| active.to_path_buf());
-    active_real == wt_real || active_real.starts_with(wt_real)
+    let active_real = git_path(&resolve_deepest(active));
+    let wt_plain = git_path(wt_real);
+    active_real == wt_plain || active_real.starts_with(&wt_plain)
 }
 
 /// Safely remove a linked Git worktree after explicit confirmation.
