@@ -60,7 +60,8 @@ _SECRET_KEY_MARKERS: Final[tuple[str, ...]] = (
     "secret",
     "token",
 )
-_READ_ERRORS = (OSError, UnicodeDecodeError, json.JSONDecodeError)
+# ValueError covers JSONDecodeError and a 5000-digit number; RecursionError a deeply nested file.
+_READ_ERRORS = (OSError, ValueError, RecursionError)
 
 
 def _candidate(

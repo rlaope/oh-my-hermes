@@ -383,7 +383,7 @@ def _leading_json_object(content: Any) -> dict[str, Any] | None:
         return None
     try:
         value, _end = json.JSONDecoder().raw_decode(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return value if isinstance(value, dict) else None
 
