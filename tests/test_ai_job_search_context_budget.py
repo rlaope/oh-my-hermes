@@ -713,7 +713,9 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # and the pin before it was 4fc7db75...a06e.
         # Last review of 08675b080: code-review's checklist line now lets a required last line follow the
         # Not checked list; only code-review moves, and the pin before it was 01fb6621...8fd8.
-        self.assertEqual(_digest(legacy_hashes), 'd91c71dac7aae310f52ac84f462da70c2f6f62ab075bf609530ec406bbe89144')
+        # Then ultrawork's merge/continuity rule is reworded to fit the body ceiling (27,300 bytes); only
+        # ultrawork moves, and the pin before it was d91c71da...9144.
+        self.assertEqual(_digest(legacy_hashes), '1a3a5d536294da280a3d63b5574d5dae7f06ee03ea187d2b93cb72e0a0607f27')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

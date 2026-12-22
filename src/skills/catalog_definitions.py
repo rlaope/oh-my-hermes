@@ -1416,7 +1416,7 @@ _DEFINITIONS = [
             # Byte-neutral on purpose: `ultrawork` ships at the per-skill body
             # ceiling, so naming the one checklist tool was paid for by the
             # rationale clauses around it rather than by raising the ceiling.
-            "When the person authorized a merge or deploy, carry it as the prepared step after verification, still gated on observed evidence; never turn an authorized merge or deploy into 'no merge'. Keep continuity in the .omh/goals ledger: a delegated subtask finishing is not the goal finishing, and never write continuity into the product repo's `.omo` or `.omx` runtime-evidence dirs.",
+            "On evidence, never turn an authorized merge or deploy into 'no merge'; a delegated subtask finishing is not the goal finishing; never write continuity into the product repo's `.omo` or `.omx`.",
             "Initialize the phase todo before engine work (todo init) in ONE tool, never both: "
             f"`{NATIVE_TODO_TOOL}` when {native_tool_presence_clause(NATIVE_TODO_TOOL, code=True)} (OMH mirrors it), else `omh_todo`; an accepted plan stays in `omh_todo`. "
             "Declare numbered phases in delivery order — bootstrap, one implement/verify/deliver task per lane or work unit, independent review lanes, and an evidence-and-cleanup close, one task per observable outcome — keep exactly one item active, and update states as lanes complete, so the run walks a bounded checklist. Phase names and task titles are written in English as short labels even when the conversation runs in another language (the HUD is an operator surface).",
@@ -1557,7 +1557,7 @@ _DEFINITIONS = [
         portable_override_shadows={
             "quality_bar": "9a9269bd8161c50f5c4b9ebe88dae818bc7c340e10d51b5ea104149471b5376a",
             "safety_rules": "cd9397f46cfa9403e793a7c95627aaff3a819e35c10fbb4773da640ce5a1a78b",
-            "opening_steps": "ec6a38f70aea6451a5cc832fdf059410eff9f5d62a0d635b3e2cef307bf7ccdb",
+            "opening_steps": "19b0eeabd8351435a380987f453efd0daf6d5835c8ef53bbab337dc933bd6cbd",
             "final_checklist": "95ac04078f55d2c16dfc5f8a7d0a2ca5e833cae7ae1f2a0c03856687557762d5",
             "why_this_exists": "537b436c502275cd7aea748406d5018300d92d31fe670a4c3b48090058b4c0c6",
         },
