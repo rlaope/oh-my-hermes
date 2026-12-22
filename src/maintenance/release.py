@@ -529,7 +529,10 @@ SKILL_INDEX_LINE_CHAR_LIMIT = 99
 # per_turn_context.plugin_tool_schema_chars_by_tool(). No headroom.
 # 65295 -> 65411: omh_dag adds opt-in `strict_checks` (define) so a criterion with no check is refused instead of
 # linted (depth spike): 5428 -> 5544 (+116), measured by per_turn_context.plugin_tool_schema_chars_by_tool().
-PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 65411
+# 65411 -> 41876 (F7): twelve unused plugin tools retired (omh_search, omh_interact, omh_document_plan,
+# omh_source_trust, omh_hud, omh_resume, omh_team, omh_recommend, omh_capabilities, omh_context, omh_probe,
+# omh_route_answer), measured by per_turn_context.plugin_tool_schema_chars_by_tool(). No headroom.
+PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 41876
 # PRE_LLM_CALL_CONTEXT_CHAR_LIMIT, PRE_LLM_CALL_CONTEXT_FALLBACK_CHAR_LIMIT: moved with
 # their history to src/plugin_bundle/omh/turn_budget.py; imported at the top of this file.
 # 340000 -> 349637: three capability-skill sections were added by the domain

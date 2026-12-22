@@ -173,7 +173,9 @@ ROLE_CONTEXT_CHAR_LIMIT = 2600
 # 6030 -> 6001 (2026-12-09): `skill_candidate_line` tightened wording (-29) to
 # scope loading to work the user asked to do and skip simple/settled follow-ups.
 # Re-derived from the producer.
-PRE_LLM_CALL_CONTEXT_CHAR_LIMIT = 6001
+# 6001 -> 4087 (F7): the `[OMH Route Hint]` block and its `[OMH Search]` line are
+# no longer injected (the route is still computed). Re-derived from the producer.
+PRE_LLM_CALL_CONTEXT_CHAR_LIMIT = 4087
 # The same scenario set on the fallback: a session the awareness section did
 # not render for (a restart resume, a legacy id-rotating compaction, a refused
 # section, an older host) still gets the primer in the fenced context, so its
@@ -218,7 +220,10 @@ PRE_LLM_CALL_CONTEXT_CHAR_LIMIT = 6001
 # 7674 -> 7637 (2026-12-19): `reply_rule` follows the active user or channel
 # language dynamically with SOUL.md as fallback only (-37). Re-derived from
 # the producer.
-PRE_LLM_CALL_CONTEXT_FALLBACK_CHAR_LIMIT = 7637
+# 7637 -> 5707 (F7): the same route-hint removal, and the primer's tool line
+# names the omh-routing skill instead of five retired tools. Re-derived from
+# the producer.
+PRE_LLM_CALL_CONTEXT_FALLBACK_CHAR_LIMIT = 5707
 
 SLOT_LIMITS: dict[str, int] = {
     "primer": AWARENESS_PRIMER_CONTEXT_CHAR_LIMIT,
