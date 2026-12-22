@@ -178,5 +178,55 @@ def _trigger_pack_status(text: str) -> str:
         return dict(statuses)["xx"]
 
 
+class SpecificRefusalsSurviveTheWideCatchTests(unittest.TestCase):
+    """A reader that widened its JSON handler to ValueError must not rename its own ValueError-subclass refusals.
+
+    The browser promotion readers raise symlink and size refusals from inside the `try`; both refusal
+    classes subclass ValueError, so a bare `except ValueError` turned them into "malformed".
+    """
+
+    def _cases(self, tmp: Path):
+        from omh.workflows import browser_skill_promotion as promotion
+        from omh.workflows import browser_skill_promotion_approval as approval
+
+        target = tmp / "real.json"
+        target.write_text("{}", encoding="utf-8")
+        link = tmp / "link.json"
+        link.symlink_to(target)
+        big = tmp / "big.json"
+        big.write_bytes(b" " * 262145)
+        return (
+            (promotion._read_json, promotion.BrowserSkillPromotionError, link, "promotion path is a symlink"),
+            (promotion._read_json, promotion.BrowserSkillPromotionError, big,
+             "promotion input is not a bounded regular file"),
+            (approval._read_json, approval.BrowserSkillPromotionApprovalError, link,
+             "promotion receipt symlink escape refused"),
+            (approval._read_json, approval.BrowserSkillPromotionApprovalError, big,
+             "promotion input is not a bounded regular file"),
+        )
+
+    def test_symlink_and_size_refusals_keep_their_own_message(self) -> None:
+        with TemporaryDirectory() as tmp:
+            for read, error, path, message in self._cases(Path(tmp)):
+                with self.subTest(reader=read.__module__, input=path.name):
+                    with self.assertRaises(error) as caught:
+                        read(path)
+                    self.assertEqual(str(caught.exception), message)
+
+    def test_damaged_json_still_reads_as_malformed(self) -> None:
+        from omh.workflows import browser_skill_promotion as promotion
+        from omh.workflows import browser_skill_promotion_approval as approval
+
+        with TemporaryDirectory() as tmp:
+            for kind, text in {"huge": HUGE, "deep": "[" * 100_000 + "]" * 100_000}.items():
+                path = Path(tmp) / f"{kind}.json"
+                path.write_text(text, encoding="utf-8")
+                for read, error in ((promotion._read_json, promotion.BrowserSkillPromotionError),
+                                    (approval._read_json, approval.BrowserSkillPromotionApprovalError)):
+                    with self.subTest(reader=read.__module__, input=kind):
+                        with self.assertRaisesRegex(error, "malformed"):
+                            read(path)
+
+
 if __name__ == "__main__":
     unittest.main()

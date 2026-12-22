@@ -487,6 +487,8 @@ def _atomic_json(path: Path, value: Mapping[str, object]) -> None:
 def _read_json(path: Path) -> dict[str, object]:
     try:
         value = json.loads(_read_bytes(path).decode("utf-8"))
+    except BrowserSkillPromotionApprovalError:
+        raise
     except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise BrowserSkillPromotionApprovalError(
             "promotion approval receipt is malformed"
