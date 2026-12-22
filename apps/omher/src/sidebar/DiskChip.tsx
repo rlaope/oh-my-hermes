@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
 import { useNarrow } from "../app/narrow";
-import { showNote } from "../lib/notify";
+import { showWarning } from "../lib/notify";
 import { gb, startDiskWatch, useDisk, type DiskState } from "../lib/disk";
 import { notifyEnabled, useStore } from "../state/store";
 import { getHost } from "../sessions/host";
@@ -39,7 +39,7 @@ export function DiskChip() {
   const anchor = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     startDiskWatch(getHost(), (n) => {
-      if (notifyEnabled()) void showNote(n, () => s.openSettings("general"), true);
+      if (notifyEnabled()) void showWarning(n, () => s.openSettings("general"));
     });
   }, []);
   if (!narrow) return <DiskChipView d={d} onOpen={() => s.openSettings("general")} />;

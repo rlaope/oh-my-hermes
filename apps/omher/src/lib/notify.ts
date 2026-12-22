@@ -324,6 +324,11 @@ export async function showNote(note: Note, onClick?: () => void, focusOpen = fal
   }
 }
 
+/** Show a warning about this computer (disk, CPU). Only a click on it opens `open`: the disk note comes at every start
+ *  while space is low, so opening on the next focus put Settings in front each time omher was opened. The sidebar chip
+ *  stays for a click the system does not report. */
+export const showWarning = (note: Note, open: () => void): Promise<void> => showNote(note, open);
+
 /** True while the person can see the omher window. */
 export function windowWatched(): boolean {
   return typeof document !== "undefined" && document.visibilityState === "visible" && document.hasFocus();
