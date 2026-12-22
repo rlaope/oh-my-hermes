@@ -1816,5 +1816,65 @@ class ThePersonIsTold(unittest.TestCase):
         self.assertEqual(self.record(path)["wakes"], [])
 
 
+class AMessageSurvivesACrash(unittest.TestCase):
+    """stop-fix-3 point 4: the sentence stays in the record until the tick that printed it reports it handed over to
+    Hermes (printed and flushed); a tick that died before that is followed by a resend, at least once."""
+
+    setUp = AstraReviewProbes.setUp  # borrowed, not inherited: the parents' tests must not run twice
+    outcome = AstraReviewProbes.outcome
+    record = AstraReviewProbes.record
+
+    def met(self):
+        card, path = self.outcome(hold=False)
+        self.counter.write_text("12")
+        return card, path
+
+    def test_a_tick_that_died_before_printing_is_followed_by_a_resend(self):
+        _, path = self.met()
+        with _kanban_host():
+            first = po.cron_tick(str(path))  # this process dies before it prints
+            soon = po.cron_tick(str(path))  # another tick while the first may still be printing: no double
+            with mock.patch.object(po.time, "time", return_value=time.time() + po._RECOVER_AFTER + 1):
+                later = po.cron_tick(str(path))
+        self.assertIn("met its goal", first["message"])
+        self.assertNotIn("message", soon)
+        self.assertEqual(later.get("message"), first["message"])
+
+    def test_a_message_handed_over_is_not_sent_again(self):
+        _, path = self.met()
+        with _kanban_host():
+            first = po.cron_tick(str(path))
+            po.handed_over(str(path))
+            with mock.patch.object(po.time, "time", return_value=time.time() + po._RECOVER_AFTER + 1):
+                later = po.cron_tick(str(path))
+        self.assertIn("message", first)
+        self.assertNotIn("message", later)
+        self.assertNotIn("outbox", self.record(path))
+
+    def test_the_cron_script_prints_the_message_once_and_reports_it_handed_over(self):
+        import subprocess
+        card = po.card_for(self.home, "keep the counter at least 10", dict(self.spec, hold=False))
+        with mock.patch.object(po, "_cron", return_value={"success": True, "job_id": "job1"}):
+            po.decide(self.home, card["id"], "approve", deliver="local")
+        self.counter.write_text("12")
+        script = self.home / "scripts" / f"omh-outcome-{card['id']}.py"
+        runs = [subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=60)
+                for _ in range(2)]
+        self.assertEqual([run.returncode for run in runs], [0, 0], [run.stderr for run in runs])
+        self.assertIn("met its goal", runs[0].stdout)
+        self.assertNotIn("met its goal", runs[1].stdout)
+        self.assertNotIn("outbox", self.record(po._dir(self.home) / (card["id"] + ".json")))
+
+    def test_a_stopped_outcome_sends_nothing_afterwards(self):
+        cid, path = StopNeverFails.approved(self)
+        record = self.record(path)
+        record["outbox"] = {"text": "the goal was met", "claimed": None}
+        path.write_text(json.dumps(record))
+        with mock.patch.object(po, "_cron", return_value={"success": True}), _kanban_host():
+            po.stop_outcome(self.home, cid)
+            out = po.cron_tick(str(path))
+        self.assertNotIn("message", out)
+
+
 if __name__ == "__main__":
     unittest.main()
