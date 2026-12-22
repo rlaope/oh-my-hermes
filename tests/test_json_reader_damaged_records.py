@@ -228,5 +228,23 @@ class SpecificRefusalsSurviveTheWideCatchTests(unittest.TestCase):
                             read(path)
 
 
+class ConvertingReadersCoverPlainValueErrorTests(unittest.TestCase):
+    """A reader that converts RecursionError into its own ValueError subclass must convert a plain ValueError too."""
+
+    def test_mcp_tool_name_snapshot_refuses_a_huge_number_with_its_own_error(self) -> None:
+        from omh.workflows.mcp_tool_name_compatibility import (
+            McpToolNameCompatibilityError,
+            audit_mcp_tool_name_compatibility,
+        )
+
+        with TemporaryDirectory() as tmp:
+            for kind, text in DAMAGED.items():
+                path = Path(tmp) / f"{kind}.json"
+                path.write_text(text, encoding="utf-8")
+                with self.subTest(input=kind):
+                    with self.assertRaises(McpToolNameCompatibilityError):
+                        audit_mcp_tool_name_compatibility((path,))
+
+
 if __name__ == "__main__":
     unittest.main()
