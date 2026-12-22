@@ -334,7 +334,7 @@ def case_plugin(size: dict) -> list[dict]:
     from omh.plugin_bundle.omh.hooks.llm_hooks import pre_llm_call
     from omh.plugin_bundle.omh.hooks.result_transforms import transform_tool_result
     from omh.plugin_bundle.omh.hooks.tool_hooks import post_tool_call, pre_tool_call
-    from omh.plugin_bundle.omh.tools import recommend_tool
+    from omh.plugin_bundle.omh.skill_shortlist import skill_candidates_for_turn
 
     omh_home, hermes_home = os.environ["OMH_HOME"], os.environ["HERMES_HOME"]
     for path in (omh_home, hermes_home):
@@ -381,13 +381,14 @@ def case_plugin(size: dict) -> list[dict]:
     rows.append(row("plugin", "tool hooks (repo cwd)", pre_tool_first_of_turn_p50_ms=p50(firsts),
                     pre_tool_later_p50_ms=p50(laters), post_tool_p50_ms=p50(posts),
                     transform_tool_result_p50_ms=p50(transforms)))
+    # The retired omh_recommend tool's in-turn replacement: the candidate line's ranking.
     rec, rec_sizes = [], []
     for message in messages:
         t0 = time.perf_counter()
-        out = recommend_tool.omh_recommend_handler({"message": message, "limit": 5}, session_id="perf")
+        out = skill_candidates_for_turn(message)
         rec.append((time.perf_counter() - t0) * 1000)
         rec_sizes.append(len(out))
-    rows.append(row("plugin", "omh_recommend", p50_ms=p50(rec), max_ms=max(rec), result_bytes_p50=p50(rec_sizes)))
+    rows.append(row("plugin", "skill candidates", p50_ms=p50(rec), max_ms=max(rec), candidates_p50=p50(rec_sizes)))
     for turns in (0, *size["turns"]):
         history = [{"content": "ok", "api_content": "ok\ncontext"} for _ in range(turns)]
         miss = sample(lambda: llm_hooks._replayed_context(history).workflow, size["samples"])

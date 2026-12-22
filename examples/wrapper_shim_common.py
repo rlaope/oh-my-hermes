@@ -21,10 +21,14 @@ from omh.wrapper.contract import (  # noqa: E402
 )
 from omh.wrapper.native_commands import build_native_command_surface, render_native_command_response  # noqa: E402
 from omh.wrapper.route_hints import build_chat_route_hint_payload  # noqa: E402
-from omh.plugin_bundle.omh.tools.chat_tool import omh_interact_handler  # noqa: E402
 
 
 SCHEMA_VERSION = "wrapper_adapter_shim/v1"
+_DEPRECATED_INTERACT_BOUNDARY = (
+    "A wrapper chat/session record proves OMH chat orchestration metadata only. "
+    "It is not executor dispatch, implementation, verification, review, CI, merge, "
+    "or proof of unrecorded Hermes wrapper behavior."
+)
 
 
 def run_shim(source: str, argv: list[str] | None = None) -> int:
@@ -46,8 +50,10 @@ def run_shim(source: str, argv: list[str] | None = None) -> int:
         "--plugin-interact",
         action="store_true",
         help=(
-            "Render the fixture through the managed plugin's omh_interact tool. "
-            "By default this uses temporary OMH/Hermes homes so the example does not mutate real user state."
+            "Deprecated alias: the omh_interact plugin tool was retired. Renders the same "
+            "chat_interaction/v1 envelope and wrapper session through the package backend "
+            "(`omh chat interact`). By default this uses temporary OMH/Hermes homes so the "
+            "example does not mutate real user state."
         ),
     )
     parser.add_argument(
@@ -251,31 +257,44 @@ def _plugin_interaction_with_homes(
     record_session: bool,
     state_scope: str,
 ) -> dict[str, Any]:
-    payload = json.loads(
-        omh_interact_handler(
-            {
-                "message": message,
-                "source": source,
-                "mode": mode,
-                "limit": limit,
-                "record_session": record_session,
-                "source_metadata": source_metadata,
-                "omh_home": omh_home,
-                "hermes_home": hermes_home,
-                "observation": {
-                    "host": f"{source}-hermes-wrapper-example",
-                    "session_id": f"{source}-plugin-interact-example",
-                    "event": "tool_call",
-                    "evidence_ref": f"fixture:{fixture.as_posix()}#omh_interact",
-                },
-            }
+    # Deprecation shim (F7): the `omh_interact` plugin tool is retired. The flag
+    # keeps working through the package backend that tool called, so no plugin
+    # observation exists and the session is recorded by the wrapper backend.
+    from omh.paths import resolve_paths
+    from omh.wrapper.contract import build_chat_interaction_payload
+    from omh.wrapper.sessions import create_or_resume_wrapper_session
+
+    paths = resolve_paths(omh_home=omh_home, hermes_home=hermes_home)
+    if record_session:
+        result = create_or_resume_wrapper_session(
+            paths, message, source=source, mode=mode, limit=limit, source_metadata=source_metadata
         )
-    )
+        session = result["session"]
+        payload = dict(result["interaction"])
+        payload["wrapper_session"] = {
+            "recorded": True,
+            "session_status": str(session.get("status", "")),
+            "record_provenance": session.get("record_provenance", {}),
+            "claim_boundary": _DEPRECATED_INTERACT_BOUNDARY,
+        }
+    else:
+        payload = build_chat_interaction_payload(
+            message, source=source, mode=mode, limit=limit, source_metadata=source_metadata, paths=paths
+        )
+        payload["wrapper_session"] = {
+            "recorded": False,
+            "reason": "record_session=false",
+            "claim_boundary": _DEPRECATED_INTERACT_BOUNDARY,
+        }
+    payload["source_backend"] = "package_backend"
+    payload["plugin_host_observation"] = {"status": "not_observed", "event": "", "tool": ""}
     payload["example_runtime"] = {
         "schema_version": "omh_plugin_interact_example_runtime/v1",
         "state_scope": state_scope,
         "real_user_state_mutated": state_scope != "temporary_example",
-        "tool": "omh_interact",
+        "tool": "omh chat interact",
+        "deprecated_alias_of": "omh_interact",
+        "evidence_ref": f"fixture:{fixture.as_posix()}",
     }
     return payload
 
@@ -297,7 +316,8 @@ def _render_plugin_interaction(source: str, interaction: dict[str, Any]) -> dict
     rendered["mode"] = "plugin_interact"
     rendered["plugin_interact"] = {
         "schema_version": "omh_plugin_interact_render/v1",
-        "tool": "omh_interact",
+        "tool": "omh chat interact",
+        "deprecated_alias_of": "omh_interact",
         "source_backend": interaction.get("source_backend", "package_backend"),
         "wrapper_session_recorded": bool(wrapper_session.get("recorded")) if isinstance(wrapper_session, dict) else False,
         "wrapper_session_status": wrapper_session.get("session_status", "") if isinstance(wrapper_session, dict) else "",

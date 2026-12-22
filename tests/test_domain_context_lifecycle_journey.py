@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -8,9 +7,10 @@ from _local_package import load_local_package
 from project_identity_fixture import project_identity
 
 load_local_package()
+from omh.paths import resolve_paths
 from omh.skills.catalog import builtin_definitions
-
-from test_plugin_distribution import FakeHermesContext, load_installed_plugin
+from omh.workflows.domain_project_context import bind_plugin_project
+from omh.wrapper.contract import build_chat_interaction_payload
 
 
 _DEFINITIONS = {definition.name: definition for definition in builtin_definitions()}
@@ -106,24 +106,14 @@ class DomainContextLifecycleJourneyMixin:
                 baseline_candidate,
             )
 
-            setup = _run_omh(
-                root, "--scope", "project", "setup", "--with-plugin", "--json"
-            )
-            self.assertIn(setup.get("status"), {"installed", "updated", "ok", None})
-            plugin = load_installed_plugin(root / ".hermes" / "plugins" / "omh")
-            context = FakeHermesContext()
-            plugin.register(context)
-            plugin_handler = context.tools["omh_interact"]["args"][2]
+            # F7 retired the omh_interact tool; the plugin path it covered is
+            # the host-kwarg project binding, driven here directly.
             with _block_external_connections():
-                plugin_interaction = json.loads(
-                    plugin_handler(
-                        {
-                            "message": message,
-                            "source": "discord",
-                            "record_session": False,
-                        },
-                        project_root=str(root),
-                    )
+                plugin_interaction = build_chat_interaction_payload(
+                    message,
+                    source="discord",
+                    paths=resolve_paths(root / ".omh", root / ".hermes"),
+                    _host_project_binding_factory=lambda: bind_plugin_project({"project_root": str(root)}),
                 )
             _assert_applied_context(
                 self,
