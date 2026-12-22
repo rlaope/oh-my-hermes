@@ -226,12 +226,12 @@ class SharedGitGuardTests(_SharedGitFixture):
         from omh.plugin_bundle.omh.dag_shared_git import _tokenize
 
         self.assertEqual(
-            _tokenize(r"git -C C:\Users\RUNNER~1\AppData\Local\Temp\unrelated-repo stash", windows_paths=True),
-            ["git", "-C", r"C:\Users\RUNNER~1\AppData\Local\Temp\unrelated-repo", "stash"],
+            _tokenize(r"git -C C:\Users\demo\AppData\Local\Temp\unrelated-repo stash", windows_paths=True),
+            ["git", "-C", r"C:\Users\demo\AppData\Local\Temp\unrelated-repo", "stash"],
         )
         self.assertEqual(
-            _tokenize(r'git -C "C:\Users\foo bar\repo" stash', windows_paths=True),
-            ["git", "-C", r"C:\Users\foo bar\repo", "stash"],
+            _tokenize(r'git -C "C:\Users\demo\my work\repo" stash', windows_paths=True),
+            ["git", "-C", r"C:\Users\demo\my work\repo", "stash"],
         )
         self.assertEqual(
             _tokenize(r"git add .\src\api.py && git commit -m 'api done'", windows_paths=True),
