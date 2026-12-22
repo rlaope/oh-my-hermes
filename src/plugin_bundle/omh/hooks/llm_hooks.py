@@ -764,6 +764,15 @@ def _rendered_route_hint(
     return route_hint_without_engine_workflows(hint) if delegated else hint
 
 
+def _decided_workflows(rendered: Mapping[str, object]) -> tuple[str, ...]:
+    """The rendered route's workflows, its primary first, then each further hint's, once each."""
+    names = [str(rendered.get("primary_workflow") or "")]
+    hints = rendered.get("hints")
+    if isinstance(hints, list):
+        names += [str(hint.get("workflow") or "") for hint in hints if isinstance(hint, dict)]
+    return tuple(dict.fromkeys(name for name in names if name))
+
+
 @routing_text_scope()
 def pre_llm_call(**kwargs) -> dict[str, object] | None:
     """Inject bounded OMH role/status context without storing prompts.
@@ -1186,11 +1195,12 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
         # without that tool (`-t file,terminal`, a narrowed child) spent its
         # first model call looking for it through `tool_search` and found
         # nothing, on every task of a 33-task run.
+        decided_workflows = _decided_workflows(rendered_route_hint)
         candidates = skill_candidates_for_turn(
             request_message, route_hint_payload=route_hint_payload, installed=installed_skills,
             allow_session_followup=not is_first_turn,
-            # F7 injects no route block, so the line carries the route's decision, first.
-            decided_workflow=str(rendered_route_hint.get("primary_workflow") or ""),
+            # F7 injects no route block, so the line carries the route's decisions, first.
+            decided_workflows=decided_workflows,
         )
         if claim_candidate_line(session_id, candidates):
             context_parts.append(skill_candidate_line(candidates))

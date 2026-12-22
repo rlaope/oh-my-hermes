@@ -178,7 +178,10 @@ ROLE_CONTEXT_CHAR_LIMIT = 2600
 # 4087 -> 4076 (F7 routing): the skill line now names the route's decided workflow
 # first, which on the all-surfaces scenario replaces a longer lexical candidate
 # (-11). Re-derived from the producer.
-PRE_LLM_CALL_CONTEXT_CHAR_LIMIT = 4076
+# 4076 -> 4137 (F7 fix 2): the decided workflow no longer pushes the third
+# lexical candidate out, as main showed its block and this line side by side
+# (+61 on the all-surfaces scenario). Re-derived from the producer.
+PRE_LLM_CALL_CONTEXT_CHAR_LIMIT = 4137
 # The same scenario set on the fallback: a session the awareness section did
 # not render for (a restart resume, a legacy id-rotating compaction, a refused
 # section, an older host) still gets the primer in the fenced context, so its
@@ -228,7 +231,9 @@ PRE_LLM_CALL_CONTEXT_CHAR_LIMIT = 4076
 # the producer.
 # 5707 -> 5696 (F7 routing): the same decided-workflow-first skill line (-11).
 # Re-derived from the producer.
-PRE_LLM_CALL_CONTEXT_FALLBACK_CHAR_LIMIT = 5696
+# 5696 -> 5757 (F7 fix 2): the same kept third lexical candidate (+61).
+# Re-derived from the producer.
+PRE_LLM_CALL_CONTEXT_FALLBACK_CHAR_LIMIT = 5757
 
 SLOT_LIMITS: dict[str, int] = {
     "primer": AWARENESS_PRIMER_CONTEXT_CHAR_LIMIT,
