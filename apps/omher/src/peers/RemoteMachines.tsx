@@ -10,7 +10,7 @@ import { useState } from "react";
 import { t } from "../i18n";
 import { busyFor } from "../app/time";
 import { useNow } from "../elsewhere/useNow";
-import { AttachCard } from "./AttachCard";
+import { AttachCard, AuthHelp } from "./AttachCard";
 import { CloudMachines } from "./CloudMachines";
 import { UserDeviceSection } from "./UserDeviceSection";
 import { linkText, SshIcon } from "./SshMarker";
@@ -138,7 +138,7 @@ export function RemoteMachines() {
                     ))}
                 </ul>
               )}
-              {p.state === "failed" && p.kind === "auth" && <code className="peer-cmd sm">ssh-copy-id {p.host}</code>}
+              {p.state === "failed" && p.kind === "auth" && <AuthHelp host={p.host} port={p.port} windows={p.bootstrap === "windows"} prefix={`machine-${p.id}`} />}
               {!remote && <BotMachineSwitch peer={p} />}
             </div>
             <div className="st-v peer-acts">

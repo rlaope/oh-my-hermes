@@ -5,7 +5,7 @@
 //! or the agent can log in, and a host that wants a password fails with a plain line naming `ssh-copy-id`.
 //!
 //! The link is one `ssh` child per peer with a fixed argv built here ([`ssh_args`]): a loopback forward
-//! `127.0.0.1:<local>` -> the remote's `127.0.0.1:<remote>`, and one fixed `sh -c` script ([`remote_script`]) whose
+//! `127.0.0.1:<local>` -> the remote's `127.0.0.1:<remote>`, and a fixed POSIX (default) or Windows bootstrap whose
 //! only inputs are numbers and hex this module made. On the remote it finds Hermes' Python the way the local shell
 //! does (`OMHER_HERMES_PYTHON`, the PM launcher's interpreter, `venv`, `.venv`; on a Windows host reached through a
 //! POSIX login shell, under `%LOCALAPPDATA%\hermes` as the Windows app installs it), keeps omher's own bridge script at
@@ -120,6 +120,21 @@ impl PeerMode {
     }
 }
 
+/// Login shell for the bridge, independent of whether this is a terminal-only peer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Bootstrap {
+    #[default]
+    Posix,
+    Windows,
+}
+
+impl Bootstrap {
+    pub fn is_posix(&self) -> bool {
+        *self == Self::Posix
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Peer {
     pub id: String,
@@ -129,11 +144,14 @@ pub struct Peer {
     pub port: Option<u16>,
     #[serde(default, skip_serializing_if = "PeerMode::is_hermes")]
     pub mode: PeerMode,
+    #[serde(default, skip_serializing_if = "Bootstrap::is_posix")]
+    pub bootstrap: Bootstrap,
 }
 
 impl Peer {
     pub fn valid(&self) -> bool {
-        valid_id(&self.id) && valid_label(&self.label) && valid_host(&self.host) && valid_port(self.port)
+        (self.mode.is_hermes() || self.bootstrap.is_posix())
+            && valid_id(&self.id) && valid_label(&self.label) && valid_host(&self.host) && valid_port(self.port)
     }
 }
 
@@ -567,8 +585,23 @@ pub fn sh_quote(script: &str) -> String {
     format!("'{}'", script.replace('\'', r#"'"'"'"#))
 }
 
+const WINDOWS_LOADER: &[u8] = include_bytes!("peer_windows.py");
+const WINDOWS_COMMAND: &str = "powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand";
+
+// Keep cmd.exe's command short. Only locally computed digests and numbers enter
+// PowerShell. Python reads the verified loader and fresh token even on a cache hit.
+fn windows_script(script: &[u8], port: u16) -> String {
+    use sha2::{Digest, Sha256};
+    include_str!("peer_windows.ps1")
+        .replace("BOOT_SIZE", &WINDOWS_LOADER.len().to_string())
+        .replace("BOOT_HASH", &hex(&Sha256::digest(WINDOWS_LOADER)))
+        .replace("BRIDGE_SIZE", &script.len().to_string())
+        .replace("BRIDGE_HASH", &hex(&Sha256::digest(script)))
+        .replace("BRIDGE_PORT", &port.to_string())
+}
+
 /// The whole argv after `ssh`, fixed except for the checked host and port and the numbers and hex made here.
-pub fn ssh_args(host: &str, port: Option<u16>, local_port: u16, remote_port: u16, remote: &str) -> Vec<String> {
+pub fn ssh_args(host: &str, port: Option<u16>, local_port: u16, remote_port: u16, remote: &str, bootstrap: Bootstrap) -> Vec<String> {
     let mut a: Vec<String> = Vec::new();
     for o in SSH_OPTIONS {
         a.push("-o".into());
@@ -583,7 +616,13 @@ pub fn ssh_args(host: &str, port: Option<u16>, local_port: u16, remote_port: u16
     }
     a.push("--".into());
     a.push(host.into());
-    a.push(format!("sh -c {}", sh_quote(remote)));
+    a.push(match bootstrap {
+        Bootstrap::Posix => format!("sh -c {}", sh_quote(remote)),
+        Bootstrap::Windows => {
+            let bytes: Vec<u8> = remote.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            format!("{WINDOWS_COMMAND} {}", crate::session_files::base64(&bytes))
+        }
+    });
     a
 }
 
@@ -591,7 +630,13 @@ pub fn ssh_args(host: &str, port: Option<u16>, local_port: u16, remote_port: u16
 pub fn shown_command(args: &[String]) -> String {
     let mut parts = vec!["ssh".to_string()];
     for (i, a) in args.iter().enumerate() {
-        parts.push(if i + 1 == args.len() { "sh -c '<remote script>'".to_string() } else { a.clone() });
+        parts.push(if i + 1 != args.len() {
+            a.clone()
+        } else if a.starts_with(WINDOWS_COMMAND) {
+            format!("{WINDOWS_COMMAND} <remote script>")
+        } else {
+            "sh -c '<remote script>'".to_string()
+        });
     }
     parts.join(" ")
 }
@@ -642,43 +687,55 @@ impl FailKind {
     }
 }
 
-/// Which failure `ssh`'s output (stderr and the script's stdout lines, newest last) shows.
-pub fn classify(lines: &[String], ready: bool) -> FailKind {
-    let all = lines.join("\n");
-    let low = all.to_ascii_lowercase();
-    if all.contains("OMHER_PEER_NO_HERMES") {
-        FailKind::NoHermes
-    } else if all.contains("OMHER_PEER_BAD_COPY") {
-        FailKind::BadCopy
-    } else if low.contains("permission denied") || low.contains("too many authentication failures") {
-        FailKind::Auth
+/// Rank one diagnostic, not a concatenation of unrelated lines. Prefer explicit
+/// bootstrap failures, then login failures, then actionable retry causes.
+fn diagnostic(line: &str) -> (u8, FailKind) {
+    let low = line.to_ascii_lowercase();
+    if line.starts_with("OMHER_PEER_NO_HERMES") {
+        (8, FailKind::NoHermes)
+    } else if line.starts_with("OMHER_PEER_BAD_COPY") {
+        (7, FailKind::BadCopy)
+    } else if low.contains("permission denied (") || low.contains("permission denied, please try again")
+        || low.contains("too many authentication failures")
+    {
+        (6, FailKind::Auth)
     } else if low.contains("host key verification failed") || low.contains("no ecdsa host key") || low.contains("host key for") {
-        FailKind::HostKey
-    } else if low.contains("address already in use") || low.contains("could not request local forwarding") {
-        FailKind::Port
+        (5, FailKind::HostKey)
+    } else if low.contains("address already in use") || low.contains("could not request local forwarding")
+        // asyncio localizes the socket message on Windows. Retry a busy or
+        // reserved loopback port, but not an unrelated access denial.
+        || (low.contains("bind on address") && (low.contains("[winerror 10048]") || low.contains("[winerror 10013]")))
+    {
+        (4, FailKind::Port)
     } else if low.contains("timed out") {
-        FailKind::Timeout
+        (3, FailKind::Timeout)
     } else if low.contains("could not resolve hostname")
         || low.contains("no route to host")
         || low.contains("connection refused")
         || low.contains("network is unreachable")
         || low.contains("name or service not known")
     {
-        FailKind::Unreachable
-    } else if ready {
-        FailKind::Dropped
+        (2, FailKind::Unreachable)
     } else {
-        FailKind::Bridge
+        (u8::from(low.contains("permission denied")), FailKind::Bridge)
     }
 }
 
-/// The last line worth showing: not one of the script's own markers, not blank.
+pub fn classify(lines: &[String], ready: bool) -> FailKind {
+    match lines.iter().map(|line| diagnostic(line)).max_by_key(|d| d.0) {
+        Some((_, kind)) if kind != FailKind::Bridge => kind,
+        _ if ready => FailKind::Dropped,
+        _ => FailKind::Bridge,
+    }
+}
+
+/// Prefer the strongest visible cause. For ties, show the newest line.
 pub fn last_line(lines: &[String]) -> String {
     lines
         .iter()
-        .rev()
         .map(|l| l.trim())
-        .find(|l| !l.is_empty() && !l.starts_with("OMHER_"))
+        .filter(|l| !l.is_empty() && !l.starts_with("OMHER_"))
+        .max_by_key(|l| diagnostic(l).0)
         .unwrap_or("")
         .chars()
         .take(300)
@@ -748,6 +805,7 @@ pub struct Up {
     /// The checked host and port this link reaches.
     pub host: String,
     pub port: Option<u16>,
+    bootstrap: Bootstrap,
     child: Child,
     stdin: Option<ChildStdin>,
     tail: Arc<Mutex<Vec<String>>>,
@@ -759,11 +817,34 @@ pub struct Failure {
     pub line: String,
 }
 
+// Bound allocation even for a remote process that prints forever without
+// a newline. Never interpret a fragment of a discarded line as a handshake.
+fn output_lines(input: impl Read) -> impl Iterator<Item = String> {
+    const LIMIT: u64 = 8192;
+    let mut reader = BufReader::new(input);
+    std::iter::from_fn(move || {
+        let mut bytes = Vec::new();
+        match reader.by_ref().take(LIMIT + 1).read_until(b'\n', &mut bytes).ok()? {
+            0 => None,
+            n if n as u64 > LIMIT => {
+                if !bytes.ends_with(b"\n") {
+                    reader.skip_until(b'\n').ok()?;
+                }
+                Some("[oversized ssh output omitted]".into())
+            }
+            _ => Some(String::from_utf8_lossy(&bytes).trim_end_matches(['\r', '\n']).to_string()),
+        }
+    })
+}
+
 fn push_tail(tail: &Mutex<Vec<String>>, line: String) {
     let mut t = tail.lock().unwrap();
     t.push(line);
     if t.len() > TAIL_LINES {
-        t.remove(0);
+        // Fold the two oldest entries into one slot for the strongest cause;
+        // the remaining slots are the unmodified recent tail.
+        let keep_first = diagnostic(&t[0]).0 > diagnostic(&t[1]).0;
+        t.remove(usize::from(keep_first));
     }
 }
 
@@ -777,15 +858,32 @@ fn spawn_ssh(args: &[String]) -> std::io::Result<Child> {
     cmd.spawn()
 }
 
+// Transfer the pipe to a writer only for this frame. The owner can still kill ssh
+// at the deadline if the other side stops reading; on success Up keeps stdin open.
+fn send_frame(stdin: &mut Option<ChildStdin>, bytes: Vec<u8>, deadline: Instant) -> Result<(), FailKind> {
+    let mut pipe = stdin.take().ok_or(FailKind::BadCopy)?;
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        if pipe.write_all(&bytes).and_then(|_| pipe.flush()).is_ok() {
+            let _ = tx.send(pipe);
+        }
+    });
+    *stdin = Some(rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).map_err(|e| match e {
+        mpsc::RecvTimeoutError::Timeout => FailKind::Timeout,
+        mpsc::RecvTimeoutError::Disconnected => FailKind::BadCopy,
+    })?);
+    Ok(())
+}
+
 /// Bring one link up: start `ssh`, copy the bridge script when the remote asks for it, and wait for the remote
 /// bridge's ready line. A taken port is tried again with new ports.
-pub fn connect(host: &str, port: Option<u16>, script: &[u8]) -> Result<Up, Failure> {
+pub fn connect(host: &str, port: Option<u16>, script: &[u8], bootstrap: Bootstrap) -> Result<Up, Failure> {
     if !valid_host(host) || !valid_port(port) {
         return Err(Failure { kind: FailKind::Unreachable, line: "not a host omher can use".into() });
     }
     let mut last = Failure { kind: FailKind::Port, line: String::new() };
     for _ in 0..PORT_TRIES {
-        match connect_once(host, port, script) {
+        match connect_once(host, port, script, bootstrap) {
             Err(f) if f.kind == FailKind::Port => last = f,
             other => return other,
         }
@@ -793,14 +891,16 @@ pub fn connect(host: &str, port: Option<u16>, script: &[u8]) -> Result<Up, Failu
     Err(last)
 }
 
-fn connect_once(host: &str, port: Option<u16>, script: &[u8]) -> Result<Up, Failure> {
+fn connect_once(host: &str, port: Option<u16>, script: &[u8], bootstrap: Bootstrap) -> Result<Up, Failure> {
     let fail = |kind, line: String| Failure { kind, line };
     let local = free_local_port().map_err(|e| fail(FailKind::Port, e))?;
     let remote_port = random_remote_port();
     let token = new_token().map_err(|e| fail(FailKind::Bridge, e.to_string()))?;
-    let sha = script_sha12(script);
-    let remote = remote_script(&sha, script.len(), remote_port, &token);
-    let args = ssh_args(host, port, local, remote_port, &remote);
+    let remote = match bootstrap {
+        Bootstrap::Posix => remote_script(&script_sha12(script), script.len(), remote_port, &token),
+        Bootstrap::Windows => windows_script(script, remote_port),
+    };
+    let args = ssh_args(host, port, local, remote_port, &remote, bootstrap);
     let mut child = spawn_ssh(&args).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             fail(FailKind::NoSsh, "ssh is not on this computer".into())
@@ -814,22 +914,28 @@ fn connect_once(host: &str, port: Option<u16>, script: &[u8]) -> Result<Up, Fail
     let tail: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let t_err = Arc::clone(&tail);
     thread::spawn(move || {
-        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+        for line in output_lines(stderr) {
             eprintln!("omher-peer: {line}");
             push_tail(&t_err, line);
         }
     });
     enum Line {
+        Boot,
+        Have,
         Need,
         Python(String),
         PyVer(String),
         Ready(u16),
         Other(String),
     }
-    let (tx, rx) = mpsc::channel::<Line>();
+    let (tx, rx) = mpsc::sync_channel::<Line>(32);
     thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            let msg = if line.trim() == "OMHER_PEER_NEED" {
+        for line in output_lines(stdout) {
+            let msg = if line.trim() == "OMHER_PEER_BOOT" {
+                Line::Boot
+            } else if line.trim() == "OMHER_PEER_HAVE" {
+                Line::Have
+            } else if line.trim() == "OMHER_PEER_NEED" {
                 Line::Need
             } else if let Some(p) = line.strip_prefix("OMHER_PEER_PYTHON ") {
                 Line::Python(p.trim().to_string())
@@ -844,7 +950,13 @@ fn connect_once(host: &str, port: Option<u16>, script: &[u8]) -> Result<Up, Fail
             let _ = tx.send(msg);
         }
     });
-    let mut found = Found { python: String::new(), pyver: String::new(), command: shown_command(&args), script: remote.replace(&token, "<token>") };
+    let script_preview = match bootstrap {
+        Bootstrap::Posix => remote.replace(&token, "<token>"),
+        Bootstrap::Windows => format!("{remote}\n# Python loader sent over stdin:\n{}", String::from_utf8_lossy(WINDOWS_LOADER)),
+    };
+    let mut found = Found { python: String::new(), pyver: String::new(), command: shown_command(&args), script: script_preview };
+    let mut booted = bootstrap.is_posix();
+    let mut copied = false;
     let deadline = Instant::now() + READY_TIMEOUT;
     let stop = |child: &mut Child, stdin: &mut Option<ChildStdin>| {
         stdin.take();
@@ -858,17 +970,38 @@ fn connect_once(host: &str, port: Option<u16>, script: &[u8]) -> Result<Up, Fail
             return Err(fail(FailKind::Timeout, format!("no answer from {host} within {} s", READY_TIMEOUT.as_secs())));
         }
         match rx.recv_timeout(left.min(Duration::from_millis(200))) {
-            Ok(Line::Need) => {
-                let ok = stdin.as_mut().is_some_and(|w| w.write_all(script).and_then(|_| w.flush()).is_ok());
-                if !ok {
+            Ok(Line::Boot) if !booted => {
+                booted = true;
+                let frame = [WINDOWS_LOADER, token.as_bytes()].concat();
+                if let Err(kind) = send_frame(&mut stdin, frame, deadline) {
                     stop(&mut child, &mut stdin);
-                    return Err(fail(FailKind::BadCopy, "could not send omher's bridge script".into()));
+                    return Err(fail(kind, "could not start the Windows bridge".into()));
                 }
+            }
+            Ok(Line::Need | Line::Have) if !booted || copied => {
+                stop(&mut child, &mut stdin);
+                return Err(fail(FailKind::BadCopy, "unexpected bridge copy request".into()));
+            }
+            Ok(Line::Have) => copied = true,
+            Ok(Line::Need) => {
+                copied = true;
+                if let Err(kind) = send_frame(&mut stdin, script.to_vec(), deadline) {
+                    stop(&mut child, &mut stdin);
+                    return Err(fail(kind, "could not send omher's bridge script".into()));
+                }
+            }
+            Ok(Line::Ready(_)) if !copied => {
+                stop(&mut child, &mut stdin);
+                return Err(fail(FailKind::Bridge, "unexpected bridge handshake".into()));
+            }
+            Ok(Line::Boot) => {
+                stop(&mut child, &mut stdin);
+                return Err(fail(FailKind::Bridge, "duplicate Windows handshake".into()));
             }
             Ok(Line::Python(p)) => found.python = p,
             Ok(Line::PyVer(v)) => found.pyver = v,
             Ok(Line::Ready(p)) if p == remote_port => {
-                return Ok(Up { url: bridge_ws_url(local, &token), found, host: host.to_string(), port, child, stdin, tail });
+                return Ok(Up { url: bridge_ws_url(local, &token), found, host: host.to_string(), port, bootstrap, child, stdin, tail });
             }
             Ok(Line::Ready(_)) => {}
             Ok(Line::Other(l)) => push_tail(&tail, l),
@@ -886,7 +1019,7 @@ fn connect_once(host: &str, port: Option<u16>, script: &[u8]) -> Result<Up, Fail
                 }
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                let _ = child.wait();
+                stop(&mut child, &mut stdin);
                 thread::sleep(Duration::from_millis(150));
                 let lines = tail.lock().unwrap().clone();
                 return Err(fail(classify(&lines, false), last_line(&lines)));
@@ -926,6 +1059,8 @@ pub struct PeerStatus {
     pub port: Option<u16>,
     #[serde(skip_serializing_if = "PeerMode::is_hermes")]
     pub mode: PeerMode,
+    #[serde(skip_serializing_if = "Bootstrap::is_posix")]
+    pub bootstrap: Bootstrap,
     /// `connecting` | `connected` | `ready` (ssh-only) | `reconnecting` | `failed` | `removed`
     pub state: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -994,6 +1129,7 @@ impl PeerStatus {
             host: p.host.clone(),
             port: p.port,
             mode: p.mode,
+            bootstrap: p.bootstrap,
             state,
             url: None,
             kind: None,
@@ -1013,6 +1149,7 @@ impl PeerStatus {
             host: self.host.clone(),
             port: self.port,
             mode: self.mode,
+            bootstrap: self.bootstrap,
             state,
             url: None,
             kind: None,
@@ -1198,7 +1335,7 @@ impl Peers {
             if p.mode == PeerMode::Ssh {
                 self.publish(PeerStatus::of(&p, "ready"));
             } else {
-                self.start(p);
+                self.start(p, None);
             }
         }
     }
@@ -1209,7 +1346,7 @@ impl Peers {
         *g
     }
 
-    fn start(self: &Arc<Self>, peer: Peer) {
+    fn start(self: &Arc<Self>, peer: Peer, adopt: Option<Up>) {
         let generation = self.next_generation();
         let mut status = PeerStatus::of(&peer, "connecting");
         {
@@ -1226,7 +1363,7 @@ impl Peers {
         }
         self.publish(status);
         let me = Arc::clone(self);
-        thread::spawn(move || me.run(peer, generation));
+        thread::spawn(move || me.run(peer, generation, adopt));
     }
 
     fn current(&self, id: &str, generation: u64) -> bool {
@@ -1243,13 +1380,19 @@ impl Peers {
     /// One peer's life: connect, watch the child, and on a drop reconnect with backoff until removed or stopped by
     /// a failure a retry cannot fix. The streak is reset only by a link that stayed up ([`after_exit`]), never by a
     /// connect alone, so a bridge that dies right after its ready line backs off instead of re-running every 2 s.
-    fn run(self: Arc<Self>, peer: Peer, generation: u64) {
+    fn run(self: Arc<Self>, peer: Peer, generation: u64, mut adopt: Option<Up>) {
         let mut attempt = 0u32;
         loop {
             if !self.current(&peer.id, generation) {
+                if let Some(up) = adopt.take() {
+                    up.stop();
+                }
                 return;
             }
-            let result = self.script_bytes().and_then(|s| connect(&peer.host, peer.port, &s));
+            let result = match adopt.take() {
+                Some(up) => Ok(up),
+                None => self.script_bytes().and_then(|s| connect(&peer.host, peer.port, &s, peer.bootstrap)),
+            };
             let mut lived = None;
             let kind = match result {
                 Ok(up) => {
@@ -1323,30 +1466,36 @@ impl Peers {
             self.publish(PeerStatus::of(&peer, "ready"));
             return Ok(());
         }
-        self.start(peer);
+        self.start(peer, None);
         Ok(())
     }
 
     /// Check a host before it is saved: bring a link up, keep it for the card (the UI reads the remote's bots
     /// through it), and say what was found. Writes nothing on this computer.
-    pub fn check(&self, host: &str, port: Option<u16>) -> Result<(String, String, Found), Failure> {
+    pub fn check(&self, host: &str, port: Option<u16>, bootstrap: Bootstrap) -> Result<(String, String, Found), Failure> {
         let script = self.script_bytes()?;
-        let up = connect(host, port, &script)?;
+        let up = connect(host, port, &script, bootstrap)?;
         let id = format!("c{}", self.next_generation());
         let (url, found) = (up.url.clone(), up.found.clone());
         self.checks.hold(id.clone(), up);
         Ok((id, url, found))
     }
 
-    /// Hand a Check's link over (remote-only mode's Connect keeps it as its one link) instead of closing it. A check
-    /// of another host or port, or one past [`CHECK_TTL`], is closed, not handed over.
-    pub fn take_check(&self, id: &str, host: &str, port: Option<u16>) -> Option<Up> {
-        let up = self.checks.take(id, Instant::now())?;
-        if up.host == host && up.port == port {
-            Some(up)
+    /// Consume a Check exactly once. Only legacy POSIX callers can omit it;
+    /// an explicit expired or mismatched Check never authorizes a fresh login.
+    pub fn take_check(&self, id: Option<&str>, host: &str, port: Option<u16>, bootstrap: Bootstrap) -> Result<Option<Up>, String> {
+        const AGAIN: &str = "Check this computer again before connecting";
+        let Some(id) = id else {
+            return if bootstrap.is_posix() { Ok(None) } else { Err(AGAIN.into()) };
+        };
+        let mut up = self.checks.take(id, Instant::now()).ok_or(AGAIN)?;
+        if up.host == host && up.port == port && up.bootstrap == bootstrap
+            && matches!(up.child.try_wait(), Ok(None))
+        {
+            Ok(Some(up))
         } else {
             up.stop();
-            None
+            Err(AGAIN.into())
         }
     }
 
@@ -1354,10 +1503,12 @@ impl Peers {
         self.checks.close(id);
     }
 
-    /// The confirm card's Connect: the one write of peers.json that adds a row. A check tunnel the card used is
-    /// closed first; for a Hermes peer the link then starts as its own `ssh`, while a terminal-only (`ssh`) peer
-    /// runs no background bridge link and is ready for remote terminals at once.
-    pub fn add(self: &Arc<Self>, label: &str, host: &str, port: Option<u16>, check: Option<&str>, mode: PeerMode) -> Result<PeerStatus, String> {
+    /// Connect saves one row. Windows reuses the checked SSH child; POSIX
+    /// peers keep their own login and terminal-only peers start no bridge.
+    pub fn add(self: &Arc<Self>, label: &str, host: &str, port: Option<u16>, check: Option<&str>, mode: PeerMode, bootstrap: Bootstrap) -> Result<PeerStatus, String> {
+        if mode == PeerMode::Ssh && !bootstrap.is_posix() {
+            return Err("Windows bootstrap requires a Hermes bridge".into());
+        }
         let label = label.trim();
         if !valid_label(label) {
             return Err("the name must be 1 to 40 characters".into());
@@ -1365,14 +1516,11 @@ impl Peers {
         if !valid_host(host) || !valid_port(port) {
             return Err("not a host omher can use".into());
         }
-        if let Some(c) = check {
-            self.check_close(c);
-        }
         // the same computer under another name is refused too: read from the ssh config the host field's
         // suggestions come from (read only), and the account running omher as ssh's default user
         let config = read_ssh_config(&self.home);
         let me = local_user();
-        let peer = {
+        let (peer, adopt) = {
             let _edit = self.edits.lock().unwrap();
             let mut peers = peers_for_edit(&self.home)?;
             if let Some(p) = peers.iter().find(|p| same_target(&config, &me, (&p.host, p.port), (host, port))) {
@@ -1382,17 +1530,28 @@ impl Peers {
                 return Err(format!("at most {MAX_PEERS} remote machines"));
             }
             let taken: Vec<String> = peers.iter().map(|p| p.id.clone()).collect();
-            let peer = Peer { id: id_for(label, &taken), label: label.to_string(), host: host.to_string(), port, mode };
+            let peer = Peer { id: id_for(label, &taken), label: label.to_string(), host: host.to_string(), port, mode, bootstrap };
             peers.push(peer.clone());
-            write_peers(&self.home, &peers)?;
-            peer
+            let mut adopt = self.take_check(check, host, port, bootstrap)?;
+            if bootstrap.is_posix() {
+                if let Some(up) = adopt.take() {
+                    up.stop();
+                }
+            }
+            if let Err(e) = write_peers(&self.home, &peers) {
+                if let Some(up) = adopt {
+                    up.stop();
+                }
+                return Err(e);
+            }
+            (peer, adopt)
         };
         if mode == PeerMode::Ssh {
             let st = PeerStatus::of(&peer, "ready");
             self.publish(st.clone());
             return Ok(st);
         }
-        self.start(peer.clone());
+        self.start(peer.clone(), adopt);
         Ok(PeerStatus::of(&peer, "connecting"))
     }
 
@@ -1484,6 +1643,8 @@ mod tests {
             {"id": "fold", "label": "x", "host": "x"},
             {"id": "box", "label": "Box", "host": "box", "port": 2222},
             {"id": "zero", "label": "x", "host": "x", "port": 0},
+            {"id": "mismatch", "label": "x", "host": "x", "mode": "ssh", "bootstrap": "windows"},
+            {"id": "null", "label": "x", "host": "x", "bootstrap": null},
             {"id": "extra", "label": "x", "host": "x", "command": "rm -rf /"},
             "nope"
         ]}"#;
@@ -1501,7 +1662,7 @@ mod tests {
     fn write_then_read_round_trips_and_refuses_a_bad_row() {
         let dir = std::env::temp_dir().join(format!("omher-peers-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let p = Peer { id: "mini".into(), label: "Mac mini".into(), host: "demo@host.example".into(), port: None, mode: PeerMode::Hermes };
+        let p = Peer { id: "mini".into(), label: "Mac mini".into(), host: "demo@host.example".into(), port: None, mode: PeerMode::Hermes, bootstrap: Bootstrap::Posix };
         write_peers(&dir, &[p.clone()]).unwrap();
         assert_eq!(read_peers(&dir), vec![p.clone()]);
         let text = std::fs::read_to_string(peers_path(&dir)).unwrap();
@@ -1532,15 +1693,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
         let peers = Peers::new(home.clone());
         for (label, host) in [("Server", "one.example"), ("Local", "two.example")] {
-            let id = peers.add(label, host, None, None, PeerMode::Ssh).unwrap().id;
+            let id = peers.add(label, host, None, None, PeerMode::Ssh, Bootstrap::Posix).unwrap().id;
             assert_eq!(crate::rterm::target(&home, false, &id), Ok((host.to_string(), None)), "{label}");
         }
         // a row saved with one of them before still reads, can be removed, and `server` still means the server
-        write_peers(&home, &["server", "local"].map(|id| Peer { id: id.into(), label: id.into(), host: id.into(), port: None, mode: PeerMode::Ssh })).unwrap();
+        write_peers(&home, &["server", "local"].map(|id| Peer { id: id.into(), label: id.into(), host: id.into(), port: None, mode: PeerMode::Ssh, bootstrap: Bootstrap::Posix })).unwrap();
         assert_eq!(read_peers(&home).iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["server", "local"]);
         assert_eq!(crate::rterm::parse_on("server"), Some(crate::rterm::On::Server));
         peers.remove("server").unwrap();
-        assert_eq!(peers.add("Server", "server", None, None, PeerMode::Ssh).unwrap().id, "server-2");
+        assert_eq!(peers.add("Server", "server", None, None, PeerMode::Ssh, Bootstrap::Posix).unwrap().id, "server-2");
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -1567,8 +1728,92 @@ mod tests {
     }
 
     #[test]
+    fn windows_bootstrap_keeps_the_forward_and_stays_under_the_cmd_budget() {
+        let body = windows_script(b"bridge", 59999);
+        let args = ssh_args("box", Some(2222), 1, 59999, &body, Bootstrap::Windows);
+        let posix = ssh_args("box", Some(2222), 1, 59999, "x", Bootstrap::Posix);
+        assert_eq!(args[..args.len()-1], posix[..posix.len()-1]);
+        let command = args.last().unwrap();
+        assert!(command.starts_with(WINDOWS_COMMAND));
+        assert!(command.len() < 7500);
+        assert!(shown_command(&args).ends_with("-EncodedCommand <remote script>"));
+        assert!(!body.contains("BOOT_HASH") && !body.contains("BRIDGE_HASH"));
+        assert!(body.contains(" 6 59999"));
+    }
+
+    #[test]
+    fn oversized_output_is_drained_not_parsed_and_the_next_marker_survives() {
+        let mut bytes = vec![b' '; 1_000_000];
+        bytes.extend_from_slice(b"OMHER_PEER_NEED\n\xff\r\nOMHER_PEER_HAVE\r\n");
+        let mut lines = output_lines(&bytes[..]);
+        let omitted = lines.next().unwrap();
+        assert!(omitted.len() <= 8192 && omitted.trim() != "OMHER_PEER_NEED");
+        assert_eq!(lines.next().unwrap(), "\u{fffd}");
+        assert_eq!(lines.next().unwrap(), "OMHER_PEER_HAVE");
+        assert!(lines.next().is_none());
+    }
+
+    #[test]
+    fn failure_policy_survives_tail_rotation() {
+        for (cause, kind) in [
+            ("me@host: Permission denied (publickey).", FailKind::Auth),
+            ("Host key verification failed.", FailKind::HostKey),
+            ("bind on address ('127.0.0.1', 5000): [WinError 10013] 소켓 오류", FailKind::Port),
+            ("PermissionError: [Errno 13] Permission denied: 'config.yaml'", FailKind::Bridge),
+        ] {
+            for count in [0, TAIL_LINES - 1, TAIL_LINES, 1000] {
+                let tail = Mutex::new(Vec::new());
+                push_tail(&tail, cause.into());
+                for i in 0..count {
+                    push_tail(&tail, format!("noise {i}"));
+                }
+                let lines = tail.into_inner().unwrap();
+                assert!(lines.len() <= TAIL_LINES);
+                let actual = classify(&lines, false);
+                assert_eq!(actual, kind, "{cause}, noise={count}");
+                assert_eq!(after_exit(actual, 0, None) == Plan::Stop, matches!(kind, FailKind::Auth | FailKind::HostKey));
+                assert_eq!(last_line(&lines), cause);
+            }
+        }
+    }
+
+    #[test]
+    fn file_denial_is_not_ssh_authentication() {
+        let lines = ["PermissionError: [Errno 13] Permission denied: 'config.yaml'".into()];
+        assert_eq!(classify(&lines, false), FailKind::Bridge);
+        assert_eq!(classify(&lines, true), FailKind::Dropped);
+    }
+
+    #[test]
+    fn failure_markers_survive_noisy_diagnostics() {
+        for (marker, kind) in [("OMHER_PEER_NO_HERMES home", FailKind::NoHermes), ("OMHER_PEER_BAD_COPY", FailKind::BadCopy)] {
+            let tail = Mutex::new(Vec::new());
+            push_tail(&tail, marker.into());
+            for i in 0..=TAIL_LINES {
+                push_tail(&tail, format!("diagnostic {i}"));
+            }
+            let lines = tail.into_inner().unwrap();
+            assert_eq!(lines.len(), TAIL_LINES);
+            assert_eq!(classify(&lines, false), kind);
+            assert_eq!(last_line(&lines), format!("diagnostic {TAIL_LINES}"));
+        }
+    }
+
+    #[test]
+    fn saved_bootstrap_is_optional_and_closed_to_other_values() {
+        let old = r#"{"id":"box","label":"Box","host":"box"}"#;
+        let mut peer: Peer = serde_json::from_str(old).unwrap();
+        assert_eq!(peer.bootstrap, Bootstrap::Posix);
+        assert_eq!(serde_json::to_string(&peer).unwrap(), old);
+        peer.bootstrap = Bootstrap::Windows;
+        let saved = serde_json::to_string(&peer).unwrap();
+        assert_eq!(serde_json::from_str::<Peer>(&saved).unwrap(), peer);
+        assert!(serde_json::from_str::<Peer>(&saved.replace("windows", "shell")).is_err());
+    }
+
+    #[test]
     fn the_argv_is_fixed_and_the_host_comes_after_double_dash() {
-        let a = ssh_args("demo@host.example", None, 50001, 40002, "echo hi");
+        let a = ssh_args("demo@host.example", None, 50001, 40002, "echo hi", Bootstrap::Posix);
         assert_eq!(
             a,
             [
@@ -1577,7 +1822,7 @@ mod tests {
                 "-T", "-L", "127.0.0.1:50001:127.0.0.1:40002", "--", "demo@host.example", "sh -c 'echo hi'",
             ]
         );
-        let p = ssh_args("box", Some(2222), 1, 2, "x");
+        let p = ssh_args("box", Some(2222), 1, 2, "x", Bootstrap::Posix);
         assert_eq!(&p[17..21], ["-p", "2222", "--", "box"]);
         assert_eq!(shown_command(&a).split(' ').next(), Some("ssh"));
         assert!(shown_command(&a).ends_with("-- demo@host.example sh -c '<remote script>'"));
@@ -1857,6 +2102,11 @@ mod tests {
         assert_eq!(classify(&l("ssh: connect to host h port 22: Connection refused"), false), FailKind::Unreachable);
         assert_eq!(classify(&l("bind [127.0.0.1]:5000: Address already in use\nCould not request local forwarding."), false), FailKind::Port);
         assert_eq!(classify(&l("OSError: [Errno 48] address already in use"), false), FailKind::Port);
+        for code in [10048, 10013] {
+            let line = format!("error while attempting to bind on address ('127.0.0.1', 45437): [winerror {code}] 소켓 오류");
+            assert_eq!(classify(&l(&line), false), FailKind::Port);
+        }
+        assert_eq!(classify(&l("[WinError 10013] opening config"), false), FailKind::Bridge);
         assert_eq!(classify(&l("OMHER_PEER_NO_HERMES /home/u/.hermes"), false), FailKind::NoHermes);
         assert_eq!(classify(&l("OMHER_PEER_BAD_COPY"), false), FailKind::BadCopy);
         assert_eq!(classify(&l("ModuleNotFoundError: No module named 'websockets'"), false), FailKind::Bridge);
@@ -1916,7 +2166,7 @@ mod tests {
     }
 
     fn mini() -> PeerStatus {
-        PeerStatus::of(&Peer { id: "mini".into(), label: "Mac mini".into(), host: "mini".into(), port: None, mode: PeerMode::Hermes }, "connecting")
+        PeerStatus::of(&Peer { id: "mini".into(), label: "Mac mini".into(), host: "mini".into(), port: None, mode: PeerMode::Hermes, bootstrap: Bootstrap::Posix }, "connecting")
     }
 
     #[test]
@@ -2105,12 +2355,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(home.join(".ssh")).unwrap();
         std::fs::write(home.join(".ssh/config"), "Host mini\n  HostName mini.local\n  User me\n").unwrap();
-        write_peers(&home, &[Peer { id: "mac-mini".into(), label: "Mac mini".into(), host: "mini".into(), port: None, mode: PeerMode::Hermes }]).unwrap();
+        write_peers(&home, &[Peer { id: "mac-mini".into(), label: "Mac mini".into(), host: "mini".into(), port: None, mode: PeerMode::Hermes, bootstrap: Bootstrap::Posix }]).unwrap();
         let peers = Peers::new(home.clone());
         for dup in ["mini", "MINI", "me@mini.local", "me@MINI.local."] {
-            assert_eq!(peers.add("Again", dup, None, None, PeerMode::Hermes).unwrap_err(), "that computer is already connected as Mac mini", "{dup}");
+            assert_eq!(peers.add("Again", dup, None, None, PeerMode::Hermes, Bootstrap::Posix).unwrap_err(), "that computer is already connected as Mac mini", "{dup}");
         }
-        assert_eq!(peers.add("Again", "me@mini.local", Some(22), None, PeerMode::Hermes).unwrap_err(), "that computer is already connected as Mac mini");
+        assert_eq!(peers.add("Again", "me@mini.local", Some(22), None, PeerMode::Hermes, Bootstrap::Posix).unwrap_err(), "that computer is already connected as Mac mini");
         assert_eq!(read_peers(&home).len(), 1, "nothing was written");
         let _ = std::fs::remove_dir_all(&home);
     }
@@ -2123,23 +2373,95 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         for bytes in [b"not json".as_slice(), &[0xff], br#"{"peers":[{"id":"bad"}]}"#, b"{}"] {
             std::fs::write(&path, bytes).unwrap();
-            assert!(peers.add("Other", "other", None, None, PeerMode::Ssh).is_err());
+            assert!(peers.add("Other", "other", None, None, PeerMode::Ssh, Bootstrap::Posix).is_err());
             assert!(peers.remove("other").unwrap_err().contains("peers.json"));
             assert_eq!(std::fs::read(&path).unwrap(), bytes);
         }
         std::fs::remove_file(&path).unwrap();
-        peers.add("Other", "other", None, None, PeerMode::Ssh).unwrap();
+        peers.add("Other", "other", None, None, PeerMode::Ssh, Bootstrap::Posix).unwrap();
         assert_eq!(read_peers(&home)[0].id, "other");
         peers.remove("other").unwrap();
         assert!(read_peers(&home).is_empty());
         let _ = std::fs::remove_dir_all(&home);
     }
 
+    // Run the test executable with piped stdin, not ssh or a user's login shell.
+    #[test]
+    fn check_pipe_child() {
+        if std::env::var_os("OMHER_TEST_CHECK_PIPE").is_some() {
+            std::io::copy(&mut std::io::stdin(), &mut std::io::sink()).unwrap();
+        }
+    }
+
+    fn checked_child(peers: &Peers, at: Instant, dead: bool) -> u32 {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "peers::tests::check_pipe_child"])
+            .env("OMHER_TEST_CHECK_PIPE", "1")
+            .stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+        let pid = child.id();
+        let stdin = child.stdin.take();
+        if dead {
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+        let up = Up {
+            url: "ws://127.0.0.1:12345/".into(), host: "box".into(), port: None, bootstrap: Bootstrap::Windows,
+            found: Found { python: String::new(), pyver: String::new(), command: String::new(), script: String::new() },
+            child, stdin, tail: Arc::new(Mutex::new(Vec::new())),
+        };
+        peers.checks.hold("c1".into(), up);
+        peers.checks.held.lock().unwrap().get_mut("c1").unwrap().until = at + CHECK_TTL;
+        pid
+    }
+
+    #[test]
+    fn windows_peer_rejects_stale_or_mismatched_checks_before_saving() {
+        let home = std::env::temp_dir().join(format!("omher-stale-{}", std::process::id()));
+        let peers = Peers::new(home.clone());
+        let add = |check, host, port, bootstrap| peers.add("Box", host, port, check, PeerMode::Hermes, bootstrap);
+        for (at, dead, host, port, bootstrap) in [
+            (Instant::now() - CHECK_TTL, false, "box", None, Bootstrap::Windows),
+            (Instant::now(), true, "box", None, Bootstrap::Windows),
+            (Instant::now(), false, "other", None, Bootstrap::Windows),
+            (Instant::now(), false, "box", Some(22), Bootstrap::Windows),
+            (Instant::now(), false, "box", None, Bootstrap::Posix),
+        ] {
+            checked_child(&peers, at, dead);
+            let result = add(Some("c1"), host, port, bootstrap);
+            peers.stop_all();
+            assert!(result.is_err());
+            assert!(read_peers(&home).is_empty());
+        }
+        assert!(add(None, "box", None, Bootstrap::Windows).is_err());
+        assert!(add(Some("gone"), "box", None, Bootstrap::Windows).is_err());
+        assert!(!home.join(".omher/peers.json").exists());
+    }
+
+    #[test]
+    fn windows_peer_keeps_the_checked_child_on_connect() {
+        let home = std::env::temp_dir().join(format!("omher-adopt-{}", std::process::id()));
+        let peers = Peers::new(home.clone());
+        let pid = checked_child(&peers, Instant::now(), false);
+        let (tx, rx) = mpsc::channel();
+        peers.watch(Arc::new(move |st| { let _ = tx.send(st.state); }));
+        let st = peers.add("Box", "box", None, Some("c1"), PeerMode::Hermes, Bootstrap::Windows).unwrap();
+        peers.check_close("c1");
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), "connecting");
+        let state = rx.recv_timeout(Duration::from_secs(2));
+        let active = peers.links.lock().unwrap()[&st.id].up.as_ref().map(|u| u.child.id());
+        let saved = read_peers(&home);
+        peers.stop_all();
+        std::fs::remove_dir_all(&home).unwrap();
+        assert_eq!(state.unwrap(), "connected");
+        assert_eq!(active, Some(pid));
+        assert_eq!(saved[0].bootstrap, Bootstrap::Windows);
+    }
+
     #[test]
     fn overlapping_adds_and_removes_each_keep_their_edit() {
         let home = std::env::temp_dir().join(format!("omher-peers-overlap-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
-        let row = |id: String| Peer { label: id.clone(), host: id.clone(), id, port: None, mode: PeerMode::Ssh };
+        let row = |id: String| Peer { label: id.clone(), host: id.clone(), id, port: None, mode: PeerMode::Ssh, bootstrap: Bootstrap::Posix };
         for round in 0..10 {
             write_peers(&home, &(0..8).map(|n| row(format!("old-{n}"))).collect::<Vec<_>>()).unwrap();
             let peers = Peers::new(home.clone());
@@ -2154,7 +2476,7 @@ mod tests {
                                 peers.remove(&format!("old-{n}"))
                             } else {
                                 let new = format!("new-{n}");
-                                peers.add(&new, &new, None, None, PeerMode::Ssh).map(|_| ())
+                                peers.add(&new, &new, None, None, PeerMode::Ssh, Bootstrap::Posix).map(|_| ())
                             }
                         })
                     })
@@ -2170,7 +2492,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let me = Arc::downgrade(&peers);
         peers.watch(Arc::new(move |st| tx.send((st.state, me.upgrade().unwrap().edits.try_lock().is_ok())).unwrap()));
-        peers.add("last", "last", None, None, PeerMode::Ssh).unwrap();
+        peers.add("last", "last", None, None, PeerMode::Ssh, Bootstrap::Posix).unwrap();
         peers.remove("last").unwrap();
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), [("ready", true), ("removed", true)]);
         let _ = std::fs::remove_dir_all(&home);
@@ -2256,7 +2578,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         let peers = Peers::new(home.clone());
-        let st = peers.add("MacBook Air", "khope@air.local", None, None, PeerMode::Ssh).unwrap();
+        let st = peers.add("MacBook Air", "khope@air.local", None, None, PeerMode::Ssh, Bootstrap::Posix).unwrap();
         assert_eq!(st.mode, PeerMode::Ssh);
         assert_eq!(st.state, "ready");
         let saved = read_peers(&home);
@@ -2275,8 +2597,18 @@ mod tests {
     }
 
     #[test]
+    fn windows_status_preserves_bootstrap_after_a_drop() {
+        let peer = Peer { id: "pc".into(), label: "PC".into(), host: "pc".into(), port: Some(2222), mode: PeerMode::Hermes, bootstrap: Bootstrap::Windows };
+        let st = PeerStatus::of(&peer, "connecting").came_up("ws://localhost".into(), 100);
+        let failed = st.ended(true, FailKind::Auth, "denied", &Plan::Stop, 200);
+        let json = serde_json::to_value(failed).unwrap();
+        assert_eq!(json["bootstrap"], "windows");
+        assert_eq!(json["port"], 2222);
+    }
+
+    #[test]
     fn statuses_serialise_for_the_ui() {
-        let p = Peer { id: "mini".into(), label: "Mac mini".into(), host: "mini".into(), port: None, mode: PeerMode::Hermes };
+        let p = Peer { id: "mini".into(), label: "Mac mini".into(), host: "mini".into(), port: None, mode: PeerMode::Hermes, bootstrap: Bootstrap::Posix };
         let s = PeerStatus { kind: Some(FailKind::Auth), reason: "Permission denied".into(), ..PeerStatus::of(&p, "failed") };
         assert_eq!(
             serde_json::to_value(&s).unwrap(),
@@ -2286,7 +2618,7 @@ mod tests {
 
     #[test]
     fn a_host_the_shell_refuses_never_reaches_ssh() {
-        let f = connect("-oProxyCommand=touch /tmp/x", None, b"x").unwrap_err();
+        let f = connect("-oProxyCommand=touch /tmp/x", None, b"x", Bootstrap::Posix).unwrap_err();
         assert_eq!(f.line, "not a host omher can use");
     }
 
@@ -2301,7 +2633,8 @@ mod tests {
         };
         let script = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../bridge/omher_bridge.py")).unwrap();
         let t0 = Instant::now();
-        let up = connect(&host, None, &script).unwrap_or_else(|f| panic!("{f:?}"));
+        let bootstrap = if std::env::var("OMHER_PEER_LIVE_BOOTSTRAP").as_deref() == Ok("windows") { Bootstrap::Windows } else { Bootstrap::Posix };
+        let up = connect(&host, None, &script, bootstrap).unwrap_or_else(|f| panic!("{f:?}"));
         println!("LIVE ready in {:.1}s url={}", t0.elapsed().as_secs_f32(), up.url.split("?token=").next().unwrap());
         println!("LIVE python={} pyver={}", up.found.python, up.found.pyver);
         println!("LIVE command={}", up.found.command);
