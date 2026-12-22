@@ -1047,7 +1047,7 @@ export function Composer({
           <div className="composer-left">
             {onSendFiles && (
               <AttachButton
-                disabled={offline || sending}
+                disabled={offline}
                 onFiles={add}
                 plugins={pluginsOn ? readPlugins : undefined}
                 onPlugin={addPlugin}

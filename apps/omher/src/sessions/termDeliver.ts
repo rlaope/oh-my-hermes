@@ -232,18 +232,7 @@ export function commitStep(look: Look | null, bound: Front, prompt: string, rev:
   if (waited >= ECHO_WAIT_MS) return "no_echo";
   // no Enter while the watcher cannot tell the shell is alone (the fresh look before Enter decides once it can)
   if (unsureNow(bound, look.front)) return "wait";
-  // A marker or a prefix shows activity, but cannot prove that the entire approved input is there.
-  if (!s.shown || !pasteEchoed(prompt, s.shown, before)) return "wait";
-  // An agent's screen wraps the paste to the terminal's width (a phone's is narrow) and may indent the
-  // continued lines. All of its text must be there, in order; only line breaks and spacing may differ.
-  if (s.box) return s.box.found && compact(s.shown) === compact(prompt) ? "enter" : "wait";
-  const shown = s.shown.trimEnd();
-  const text = prompt.trimEnd();
-  if (shown === text) return "enter";
-  if (bound.agent !== SHELL) return count(compact(shown), compact(text)) > count(compact(before), compact(text)) ? "enter" : "wait";
-  if (!shown.endsWith(text)) return "wait";
-  const prefix = before.trimEnd().split("\n").at(-1) ?? "";
-  return shown.slice(0, -text.length).trimEnd().endsWith(prefix) ? "enter" : "wait";
+  return pasteEchoed(prompt, s.shown, before) ? "enter" : "wait";
 }
 
 /** The previous delivery to a terminal is still being taken: the agent works now, or it was not yet seen working and

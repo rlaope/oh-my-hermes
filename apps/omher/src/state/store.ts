@@ -799,6 +799,7 @@ export interface Ui {
   chatPreview?: ChatPreview;
   panelOpen: boolean;
   panelTab: PanelTabId;
+  sessionPanelTab: SessionPanelTabId;
   /** The run the Runs tab shows (a full id, or a dag run name from a chat line); null = the first in its list. */
   runId: string | null;
   /** The side panel is maximised in place: it takes every pixel right of the sidebar and the chat column folds to 0
@@ -1229,6 +1230,7 @@ export function initialState(): AppState {
     ui: {
       panelOpen: false,
       panelTab: "details",
+      sessionPanelTab: "runs",
       runId: null,
       panelMax: false,
       draft: null,
@@ -3226,13 +3228,35 @@ function reduceAction(state: AppState, a: Action): AppState {
     case "ui.chatPreview":
       return { ...state, ui: { ...state.ui, panelOpen: true, chatPreview: a.target } };
     case "ui.panelTab":
-      return { ...state, ui: { ...state.ui, panelOpen: true, panelTab: a.tab } };
+      return {
+        ...state,
+        ui: {
+          ...state.ui,
+          panelOpen: true,
+          panelTab: a.tab,
+          ...(state.ui.view === "session" ? { sessionPanelTab: normalizeSessionTab(a.tab) } : {}),
+        },
+      };
     case "ui.run":
-      return { ...state, ui: { ...state.ui, panelOpen: true, panelTab: "runs", runId: a.run } };
+      return { ...state, ui: { ...state.ui, panelOpen: true, panelTab: "runs", sessionPanelTab: "runs", runId: a.run } };
     case "ui.panelMax":
       return {
         ...state,
-        ui: { ...state.ui, panelMax: a.open, ...(a.open ? { panelOpen: true, ...(a.tab ? { panelTab: a.tab } : {}) } : {}) },
+        ui: {
+          ...state.ui,
+          panelMax: a.open,
+          ...(a.open
+            ? {
+                panelOpen: true,
+                ...(a.tab
+                  ? {
+                      panelTab: a.tab,
+                      ...(state.ui.view === "session" ? { sessionPanelTab: normalizeSessionTab(a.tab) } : {}),
+                    }
+                  : {}),
+              }
+            : {}),
+        },
       };
     case "ui.draft":
       return { ...state, ui: { ...state.ui, draft: { bot: a.bot, text: a.text, n: (state.ui.draft?.n ?? 0) + 1 } } };
@@ -6025,7 +6049,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         data_base64,
         mime,
         ...(opts?.prompt_hint ? { prompt_hint: opts.prompt_hint } : {}),
-        ...(opts?.tidy !== undefined ? { tidy: opts.tidy } : {}),
+        ...(opts?.tidy ? { tidy: true } : {}),
       }),
     voiceSpeak: (bot, text, part) => bridge.request("voice.speak", { bot, text, part }),
     voiceLiveStatus: (bot) => bridge.request("voice.live_status", { bot }),

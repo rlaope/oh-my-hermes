@@ -1,6 +1,7 @@
 // A window narrower than 700px (a phone, on the remote web page) shows the app with its sidebar in a drawer. The Tauri
 // window is at least 900px wide, so the desktop app never takes this branch.
 import { useSyncExternalStore } from "react";
+import { phonePage } from "./remote";
 
 export const NARROW_QUERY = "(max-width: 699px)";
 
@@ -35,9 +36,11 @@ function useMedia(q: string): boolean {
   return useSyncExternalStore(query.subscribe, query.snapshot, () => false);
 }
 
-/** Whether the window is narrower than 700px. */
+/** Whether the app should use the narrow phone/drawer layout: any narrow viewport on the remote web page
+ *  (`phonePage()`), or a coarse-pointer narrow touch viewport elsewhere. A desktop non-remote compact window
+ *  with a fine pointer stays in desktop layout. */
 export function useNarrow(): boolean {
-  return useMedia(NARROW_QUERY);
+  return useMedia(phonePage() ? NARROW_QUERY : PHONE_QUERY);
 }
 
 /** A phone: narrower than 700px and a finger for a pointer. It types on a soft keyboard, with no hardware keys: Enter is

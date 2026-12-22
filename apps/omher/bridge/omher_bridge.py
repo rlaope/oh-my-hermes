@@ -2945,15 +2945,61 @@ def _files_git_status_map(root: Path) -> dict[str, str]:
     return status_by_path
 
 
+def _files_is_reparse(st: os.stat_result) -> bool:
+    attrs = getattr(st, "st_file_attributes", 0)
+    flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    return bool(flag and (attrs & flag))
+
+
+def _files_verify_dir_windows(root_real: str, dir_parts: list[str]) -> Path:
+    """Windows-only non-symlink/non-reparse directory check where POSIX `O_NOFOLLOW`/`dir_fd` do not exist."""
+    if os.name != "nt" or not os.path.isabs(root_real):
+        raise BridgeError("forbidden", "safe workspace traversal is unavailable")
+    cur = Path(root_real)
+    try:
+        st_root = os.lstat(cur)
+    except FileNotFoundError:
+        raise BridgeError("not_found", "path not found") from None
+    except OSError:
+        raise BridgeError("io_error", "cannot open workspace directory") from None
+    if stat.S_ISLNK(st_root.st_mode) or _files_is_reparse(st_root):
+        raise BridgeError("forbidden", "symlinks are not allowed")
+    if not stat.S_ISDIR(st_root.st_mode):
+        raise BridgeError("forbidden", "symlinks are not allowed")
+    for seg in dir_parts:
+        cur = cur / seg
+        try:
+            st = os.lstat(cur)
+        except FileNotFoundError:
+            raise BridgeError("not_found", "path not found") from None
+        except OSError:
+            raise BridgeError("io_error", "cannot open workspace directory") from None
+        if stat.S_ISLNK(st.st_mode) or _files_is_reparse(st) or not stat.S_ISDIR(st.st_mode):
+            raise BridgeError("forbidden", "symlinks are not allowed")
+    real_cur = os.path.realpath(str(cur))
+    if not _files_path_inside(real_cur, root_real) or os.path.normcase(real_cur) != os.path.normcase(str(cur)):
+        raise BridgeError("forbidden", "symlinks are not allowed")
+    return cur
+
+
 def _files_entries(root: Path, parts: list[str], budget: int, forbidden: set[str], git_map: dict[str, str],
                    *, include_hidden: bool) -> tuple[list[dict], int, bool]:
     """Only enumerate the opened directory. Count skipped entries too, including build folders."""
-    fd = _files_open_dir_chain(str(root), parts)
+    use_windows = os.name == "nt" and (not hasattr(os, "O_NOFOLLOW") or not hasattr(os, "O_DIRECTORY"))
+    fd = -1
+    scan_target: int | Path
+    if use_windows:
+        scan_target = _files_verify_dir_windows(str(root), parts)
+        forbidden_norm = {os.path.normcase(os.path.abspath(p)) for p in forbidden}
+    else:
+        fd = _files_open_dir_chain(str(root), parts)
+        scan_target = fd
+        forbidden_norm = forbidden
     entries = []
     scanned = 0
     truncated = False
     try:
-        with os.scandir(fd) as it:
+        with os.scandir(scan_target) as it:
             for entry in it:
                 if scanned >= budget:
                     return entries, scanned, True
@@ -2963,7 +3009,8 @@ def _files_entries(root: Path, parts: list[str], budget: int, forbidden: set[str
                         or (not include_hidden and name.startswith("."))):
                     continue
                 rel = "/".join([*parts, name])
-                if str(root / rel) in forbidden:
+                full_entry = os.path.normcase(os.path.abspath(str(root / rel))) if use_windows else str(root / rel)
+                if full_entry in forbidden_norm:
                     continue
                 try:
                     _files_validate_rel(rel)
@@ -2971,12 +3018,12 @@ def _files_entries(root: Path, parts: list[str], budget: int, forbidden: set[str
                 except (OSError, BridgeError):
                     truncated = True
                     continue
-                if stat.S_ISDIR(st.st_mode):
+                if stat.S_ISLNK(st.st_mode) or _files_is_reparse(st):
+                    kind = "symlink"
+                elif stat.S_ISDIR(st.st_mode):
                     kind = "dir"
                 elif stat.S_ISREG(st.st_mode):
                     kind = "file"
-                elif stat.S_ISLNK(st.st_mode):
-                    kind = "symlink"
                 else:
                     continue
                 row = {"name": name, "path": rel, "kind": kind, "mtime_ns": st.st_mtime_ns,
@@ -2987,7 +3034,8 @@ def _files_entries(root: Path, parts: list[str], budget: int, forbidden: set[str
     except OSError:
         raise BridgeError("io_error", "cannot list directory") from None
     finally:
-        os.close(fd)
+        if fd >= 0:
+            os.close(fd)
     return entries, scanned, truncated
 
 
@@ -3216,6 +3264,49 @@ def _files_snapshot(dir_fd: int, name: str, offset: int | None = None, length: i
         raise BridgeError("io_error", "cannot read file") from None
 
 
+def _files_snapshot_windows(parent_dir: Path, name: str, offset: int | None = None, length: int | None = None,
+                            *, editing: bool = False) -> tuple[os.stat_result, bytes, dict[str, bytes] | None]:
+    """Windows-only regular-file snapshot refusing symlinks and reparse points."""
+    file_path = parent_dir / name
+    try:
+        slot = os.lstat(file_path)
+        if stat.S_ISLNK(slot.st_mode) or _files_is_reparse(slot):
+            raise BridgeError("forbidden", "symlinks are not allowed")
+        if not stat.S_ISREG(slot.st_mode):
+            raise BridgeError("forbidden", "only regular files are supported")
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
+        fd = os.open(file_path, flags)
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or not os.path.samestat(slot, st):
+                raise BridgeError("changed", "file changed while opening")
+            if st.st_size > FILES_READ_MAX_BYTES:
+                raise BridgeError("too_big", "file exceeds the 25 MiB limit")
+            if editing:
+                raise BridgeError("forbidden", "file is read-only")
+            size = st.st_size
+            if offset is not None or size > FILES_TEXT_MAX_BYTES:
+                start = min(offset or 0, size)
+                os.lseek(fd, start, os.SEEK_SET)
+                size = min(size - start, length or FILES_CHUNK_MAX_BYTES, FILES_CHUNK_MAX_BYTES)
+            buf = bytearray()
+            while len(buf) < size:
+                part = os.read(fd, min(65536, size - len(buf)))
+                if not part:
+                    raise BridgeError("changed", "file shortened while reading")
+                buf.extend(part)
+            after = os.lstat(file_path)
+            if _files_version(st) != _files_version(after):
+                raise BridgeError("changed", "file changed while reading")
+            return st, bytes(buf), None
+        finally:
+            os.close(fd)
+    except FileNotFoundError:
+        raise BridgeError("not_found", "file not found") from None
+    except OSError:
+        raise BridgeError("io_error", "cannot read file") from None
+
+
 def files_read_entry(
     root: Path, rel: str, offset: int | None, length: int | None, omher_home: Path, hermes_home: Path | None = None
 ) -> dict:
@@ -3224,9 +3315,15 @@ def files_read_entry(
     target, parts = _files_resolve_contained(root, rel, omher_home=omher_home, hermes_home=eff_hermes)
     if parts and _files_is_secret_file(parts[-1]):
         raise BridgeError("forbidden", "sensitive credential and key files cannot be read")
-    dir_fd = _files_open_dir_chain(str(root), parts[:-1])
+    use_windows = os.name == "nt" and (not hasattr(os, "O_NOFOLLOW") or not hasattr(os, "O_DIRECTORY"))
+    dir_fd = -1
     try:
-        st, raw, xattrs = _files_snapshot(dir_fd, parts[-1], offset, length)
+        if use_windows:
+            parent_dir = _files_verify_dir_windows(str(root), parts[:-1])
+            st, raw, xattrs = _files_snapshot_windows(parent_dir, parts[-1], offset, length)
+        else:
+            dir_fd = _files_open_dir_chain(str(root), parts[:-1])
+            st, raw, xattrs = _files_snapshot(dir_fd, parts[-1], offset, length)
         direct = offset is None and st.st_size <= FILES_TEXT_MAX_BYTES
         text = _files_text(parts[-1], raw) if direct else None
         if text is not None:
@@ -3244,7 +3341,8 @@ def files_read_entry(
             result["sha256"] = hashlib.sha256(raw).hexdigest()
         return result
     finally:
-        os.close(dir_fd)
+        if dir_fd >= 0:
+            os.close(dir_fd)
 
 
 

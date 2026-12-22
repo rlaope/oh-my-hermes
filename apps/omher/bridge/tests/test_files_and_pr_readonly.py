@@ -92,12 +92,6 @@ class ReadOnlyFilesAndPrTests(unittest.TestCase):
         search = asyncio.run(self.bridge.op_files_search({"cwd": str(self.repo), "query": "hel"}))
         self.assertTrue(any(e["path"] == "hello.txt" for e in search["entries"]))
 
-        if not (hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY")):
-            with self.assertRaises(ob.BridgeError) as ctx:
-                asyncio.run(self.bridge.op_files_read({"cwd": str(self.repo), "path": "hello.txt"}))
-            self.assertEqual(ctx.exception.code, "forbidden")
-            return
-
         read = asyncio.run(self.bridge.op_files_read({"cwd": str(self.repo), "path": "hello.txt"}))
         self.assertEqual(read["kind"], "text")
         self.assertIn("second line", read["text"])

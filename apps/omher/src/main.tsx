@@ -1,7 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { App } from "./app/App";
 import { BridgeGate } from "./app/BridgeGate";
-import { NARROW_QUERY } from "./app/narrow";
+import { NARROW_QUERY, PHONE_QUERY } from "./app/narrow";
 import { phonePage } from "./app/remote";
 import { getSessions } from "./sessions/sessions";
 import { prepareTerminalStorage } from "./sessions/storageKeys";
@@ -18,7 +18,7 @@ import { learnThisHost } from "./terminal/host";
 document.documentElement.dataset.theme = resolveTheme(readTheme());
 // And the phone's mark on the page, for the same reason: the gate and portals live outside `.window`, so the phone's
 // sizes and touch rings reach them through `:root[data-narrow="true"]`.
-const narrowWindow = typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia(NARROW_QUERY) : null;
+const narrowWindow = typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia(phonePage() ? NARROW_QUERY : PHONE_QUERY) : null;
 const markNarrow = () => {
   if (narrowWindow?.matches) document.documentElement.dataset.narrow = "true";
   else delete document.documentElement.dataset.narrow;

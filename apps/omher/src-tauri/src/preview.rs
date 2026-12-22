@@ -1064,6 +1064,7 @@ fn handle_connection(client: TcpStream, cfg: &ProxyConfig) -> io::Result<()> {
         client_out.write_all(head.as_bytes())?;
         client_out.write_all(&decoded)?;
         client_out.flush()?;
+        let _ = client_out.shutdown(Shutdown::Write);
         return Ok(());
     }
 
@@ -1107,6 +1108,7 @@ fn handle_connection(client: TcpStream, cfg: &ProxyConfig) -> io::Result<()> {
     client_out.write_all(&raw_body)?;
     let _ = io::copy(&mut up_reader, &mut client_out);
     let _ = client_out.flush();
+    let _ = client_out.shutdown(Shutdown::Write);
     Ok(())
 }
 
@@ -1495,12 +1497,15 @@ mod tests {
             let (mut s, _) = upstream.accept().unwrap();
             read_http_head(&mut BufReader::new(s.try_clone().unwrap())).unwrap();
             let _ = s.write_all(&resp);
+            let _ = s.flush();
+            let _ = s.shutdown(Shutdown::Write);
         });
         let proxies = PreviewProxies::default();
         let (proxy_port, token) = parse_proxy_url(&proxies.start(port, None).unwrap());
         let mut c = TcpStream::connect(("127.0.0.1", proxy_port)).unwrap();
         c.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
-        c.write_all(format!("GET /?{TOKEN_QUERY_KEY}={token} HTTP/1.1\r\nHost: 127.0.0.1:{proxy_port}\r\n\r\n").as_bytes()).unwrap();
+        c.write_all(format!("GET /?{TOKEN_QUERY_KEY}={token} HTTP/1.1\r\nHost: 127.0.0.1:{proxy_port}\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
+        let _ = c.shutdown(Shutdown::Write);
         let mut got = Vec::new();
         c.read_to_end(&mut got).unwrap();
         proxies.stop_all();

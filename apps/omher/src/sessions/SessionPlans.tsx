@@ -329,8 +329,12 @@ export function refreshSessionRuns(
 /** Shared live session-run hook used by the header badge (`PanelToggle`), `TermChat` card, and right panel. */
 export function useSessionRuns(rec: SessionRec | null, chatWorking = 0, moved = "", enabled = true): SessionRunsState & { reload: () => void } {
   const open = useBridgeOpen();
-  const s = useStore();
-  const preferredRunId = s.ui.runId;
+  const store = getStore();
+  const preferredRunId = useSyncExternalStore(
+    store.subscribeView,
+    () => store.getState().ui.runId,
+    () => store.getState().ui.runId,
+  );
   const h = rec ? paneHarness(rec) : null;
   const trackable = enabled && !!rec && (isOmhSession(rec) || !!(h?.runId && h?.runAgent));
   const id = trackable ? rec.id : null;
@@ -419,7 +423,7 @@ function SessionGraph({ run, handoffs, nowS, max, onRequest }: { run: AgentRun; 
 export function SessionPlans({ rec, chat, onClose }: { rec: SessionRec; chat: Chat | undefined; onClose: () => void }) {
   const s = useStore();
   const narrow = useNarrow();
-  const rawTab: PanelTab = normalizeSessionTab(s.ui.panelTab);
+  const rawTab: PanelTab = normalizeSessionTab(s.ui.sessionPanelTab);
   const tab: PanelTab = !narrow && (rawTab === "files" || rawTab === "pr") ? "runs" : rawTab;
   const visibleSessionTabs = SESSION_TABS.filter((tb) => narrow || (tb.id !== "files" && tb.id !== "pr"));
   const [diffPath, setDiffPath] = useState<string | null>(null);

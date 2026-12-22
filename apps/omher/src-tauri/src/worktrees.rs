@@ -226,6 +226,17 @@ fn run_prepared(mut cmd: Command) -> Result<crate::tasks::Ran, String> {
     Ok(crate::tasks::Ran { code, out, err })
 }
 
+/// Strip the Windows verbatim `\\?\` prefix before passing a canonicalized path to `git` or returning it to callers.
+fn git_path(p: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(s) = p.to_str() {
+            return PathBuf::from(crate::file_links::plain_windows(s));
+        }
+    }
+    p.to_path_buf()
+}
+
 /// Run a fixed `git` invocation under `repo` with lazy-fetch and network protocols disabled.
 fn run_git(repo: &Path, args: &[&OsStr]) -> Result<crate::tasks::Ran, String> {
     crate::session_end::may_start()?;
@@ -239,9 +250,10 @@ fn run_git(repo: &Path, args: &[&OsStr]) -> Result<crate::tasks::Ran, String> {
     const HOOKS_OFF: &str = "core.hooksPath=NUL";
     #[cfg(not(windows))]
     const HOOKS_OFF: &str = "core.hooksPath=/dev/null";
+    let repo_arg = git_path(repo);
     cmd.args(["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", HOOKS_OFF])
         .arg("-C")
-        .arg(repo)
+        .arg(&repo_arg)
         .args(args)
         .env("GIT_NO_LAZY_FETCH", "1")
         .env("GIT_ALLOW_PROTOCOL", "")
@@ -352,6 +364,7 @@ pub fn create(repo_root: &Path, branch: &str, folder_name: &str) -> Result<Creat
         return Err("target path escapes allowed parent directory".into());
     }
 
+    let target_arg = git_path(&target);
     let out = run_git(
         &main_root,
         &[
@@ -360,7 +373,7 @@ pub fn create(repo_root: &Path, branch: &str, folder_name: &str) -> Result<Creat
             OsStr::new("-b"),
             OsStr::new(&clean_branch),
             OsStr::new("--"),
-            target.as_os_str(),
+            target_arg.as_os_str(),
         ],
     )?;
     if out.code != Some(0) {
@@ -375,7 +388,7 @@ pub fn create(repo_root: &Path, branch: &str, folder_name: &str) -> Result<Creat
     let (_, head) = checked_out(&main_root, &final_path)?;
     Ok(CreatedWorktree {
         head,
-        path: final_path.to_string_lossy().to_string(),
+        path: git_path(&final_path).to_string_lossy().to_string(),
         branch: clean_branch,
     })
 }
@@ -451,9 +464,10 @@ pub fn remove(
     if active_paths()?.iter().any(|p| path_occupies_worktree(p, &wt_real)) {
         return Err(OCCUPIED.into());
     }
+    let wt_arg = git_path(&wt_real);
     let rm_out = run_git(
         &main_root,
-        &[OsStr::new("worktree"), OsStr::new("remove"), OsStr::new("--"), wt_real.as_os_str()],
+        &[OsStr::new("worktree"), OsStr::new("remove"), OsStr::new("--"), wt_arg.as_os_str()],
     )?;
     if rm_out.code != Some(0) {
         let stderr = crate::tasks::error_line(&rm_out.err);
