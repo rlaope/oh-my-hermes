@@ -658,7 +658,8 @@ impl UserDevice {
                     error: Some(DeviceRpcError::new(ERR_WRONG_DEVICE, "request is for another device")),
                 };
             }
-            guard.running.get(exec_id).cloned()
+            // `run_exec` keeps it under the trimmed id
+            guard.running.get(exec_id.trim()).cloned()
         };
         if let Some(s) = slot {
             s.kill_tree();
@@ -1865,6 +1866,24 @@ mod tests {
 
         let _ = fs::remove_dir_all(home);
         let _ = fs::remove_dir_all(home2);
+    }
+
+    /// `run_exec` reserves the trimmed id, so Cancel finds it by the id as it was sent (#4060).
+    #[test]
+    fn cancel_finds_a_pending_exec_by_the_id_it_was_sent_with() {
+        let home = temp_home("cancel-id");
+        let dev = UserDevice::new(home.clone(), "1.2.8");
+        let id = dev.state().device_id;
+        for sent in ["job", " job "] {
+            let flag = Arc::new(AtomicBool::new(false));
+            dev.inner.lock().unwrap().running.insert("job".into(), RunningSlot::Pending(Arc::clone(&flag)));
+            assert_eq!(dev.cancel_exec("other_device_1234", sent).error.unwrap().code, ERR_WRONG_DEVICE);
+            assert_eq!(dev.cancel_exec(&id, " other ").cancelled, Some(false));
+            assert!(!flag.load(Ordering::SeqCst));
+            assert_eq!(dev.cancel_exec(&id, sent).cancelled, Some(true), "{sent:?}");
+            assert!(flag.load(Ordering::SeqCst), "{sent:?}");
+        }
+        let _ = fs::remove_dir_all(home);
     }
 
     #[test]
