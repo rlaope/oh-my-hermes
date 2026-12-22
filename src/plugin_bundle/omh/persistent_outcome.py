@@ -448,7 +448,7 @@ def decide(home: str | Path, card_id: str, choice: str, *, deliver: str, schedul
         return f"Outcome {card_id} rejected. Nothing scheduled."
     try:
         path = approve(json.loads(pending.read_text(encoding="utf-8")), home, job_pending=True)
-    except ValueError as error:
+    except (ValueError, RecursionError) as error:  # running terms, or a pending card json cannot read
         return f"Outcome {card_id} not approved: {error}. Nothing changed."
     tick_script = Path(home) / "scripts" / f"omh-outcome-{card_id}.py"
     tick_script.parent.mkdir(parents=True, exist_ok=True)
