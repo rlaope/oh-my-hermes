@@ -748,6 +748,8 @@ pub fn write_guide(home: &Path) -> Result<String, String> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum FileStamp {
+    /// No file has it ([`file_stamp`] never gives it): the next poll reads the file.
+    Unknown,
     Missing,
     Rejected(String),
     File {
@@ -887,6 +889,18 @@ impl LayoutWatcher {
     }
 }
 
+/// Save or reset the layout through `change` and cache what it left, for the poller. Something else may edit the file
+/// right after: the stamp is kept only when the file, read after it was taken, still holds what `change` left.
+/// Otherwise the next poll reads the file and reports the edit.
+fn change_layout(home: &Path, shared: &Mutex<WatchState>, change: impl FnOnce(&Path) -> Result<LayoutState, String>) -> Result<LayoutState, String> {
+    let next = change(home)?;
+    let stamp = Some(file_stamp(home)).filter(|_| read_state(home) == next).unwrap_or(FileStamp::Unknown);
+    let mut guard = shared.lock().unwrap();
+    guard.stamp = stamp;
+    guard.last = next.clone();
+    Ok(next)
+}
+
 // ---------------------------------------------------------------------------------------------
 // Tauri commands
 // ---------------------------------------------------------------------------------------------
@@ -908,12 +922,7 @@ pub async fn layout_write(app: AppHandle, watcher: State<'_, LayoutWatcher>, con
     let shared = Arc::clone(&watcher.state);
     let state = tauri::async_runtime::spawn_blocking(move || {
         let _io = io_lock.lock().unwrap();
-        let next = write_config(&home, config)?;
-        let stamp = file_stamp(&home);
-        let mut guard = shared.lock().unwrap();
-        guard.stamp = stamp;
-        guard.last = next.clone();
-        Ok::<LayoutState, String>(next)
+        change_layout(&home, &shared, |h| write_config(h, config))
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -928,12 +937,7 @@ pub async fn layout_reset(app: AppHandle, watcher: State<'_, LayoutWatcher>) -> 
     let shared = Arc::clone(&watcher.state);
     let state = tauri::async_runtime::spawn_blocking(move || {
         let _io = io_lock.lock().unwrap();
-        let next = reset_config(&home)?;
-        let stamp = file_stamp(&home);
-        let mut guard = shared.lock().unwrap();
-        guard.stamp = stamp;
-        guard.last = next.clone();
-        Ok::<LayoutState, String>(next)
+        change_layout(&home, &shared, reset_config)
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -1269,5 +1273,39 @@ mod tests {
         let cfg = parse_config(bom_json).expect("BOM-prefixed layout.json should parse cleanly");
         assert_eq!(cfg.sidebar.mode, SidebarMode::SpacesAgents);
         assert!(cfg.sidebar.rail);
+    }
+
+    /// The file is replaced or removed by something else right after omher saved or reset it: the cached layout never
+    /// goes under the stamp of a file it does not describe, so the next poll reads that file.
+    #[test]
+    fn an_edit_during_save_or_reset_is_left_for_the_next_poll() {
+        for (reset, edit) in [(false, ""), (false, "kanban"), (false, "removed"), (true, ""), (true, "kanban")] {
+            let home = temp_home("stamp");
+            if reset {
+                write_config(&home, LayoutConfig::default()).unwrap();
+            }
+            let shared = Mutex::new(WatchState { stamp: file_stamp(&home), last: read_state(&home) });
+            let saved = change_layout(&home, &shared, |h| {
+                let next = if reset { reset_config(h) } else { write_config(h, LayoutConfig::default()) };
+                match edit {
+                    "kanban" => {
+                        fs::write(h.join("edit.json"), r#"{"version":1,"view":"kanban"}"#).unwrap();
+                        fs::rename(h.join("edit.json"), layout_path(h)).unwrap();
+                    }
+                    "removed" => fs::remove_file(layout_path(h)).unwrap(),
+                    _ => {}
+                }
+                next
+            })
+            .unwrap();
+            assert_eq!(saved.config.view, LayoutView::Default);
+            let cache = shared.lock().unwrap();
+            let same = cache.stamp == file_stamp(&home);
+            assert!(!same || cache.last == read_state(&home), "reset={reset} edit={edit:?}: the stamp is the edited file's, the cached layout is not");
+            // nothing else touched it: the next poll has nothing to read
+            assert!(same || !edit.is_empty(), "reset={reset}");
+            drop(cache);
+            let _ = fs::remove_dir_all(&home);
+        }
     }
 }

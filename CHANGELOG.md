@@ -20,6 +20,25 @@ All notable changes will be documented here.
   reported by @Sefurio).** The SSH connection behind the confirm card stayed up
   until you started another Check or closed the card. It now ends by itself, and
   Connect after that opens a new one.
+- **Program Resume keeps the programs of your other terminals.** When omher
+  could not read its resume file, the next program that asked to be restarted
+  replaced the whole file. omher now leaves the file alone until it can read it
+  (#4071, reported by @Sefurio).
+- **A program is resumed once.** When omher could not save that a program had
+  been taken, it started the program anyway and offered it again after the next
+  restart. It now keeps the record and starts a plain shell
+  (#4047, reported by @Sefurio).
+- **Adding an agent can no longer hide the ones you have.** An Add that would
+  make the saved list too big for omher to read back is refused, and the list
+  stays as it was (#4049, reported by @Sefurio).
+- **Two agents confirmed at the same moment are both kept.** One of the two
+  could be lost (#4050, reported by @Sefurio).
+- **The Claude usage meter no longer drops back within a period.** A chat and a
+  terminal reporting at the same moment could put a lower percent over a higher
+  one (#4051, reported by @Sefurio).
+- **A layout edit made while you press Save or Reset shows up.** If another
+  program changed `layout.json` at that moment, omher kept showing the old
+  layout until the next edit (#4053, reported by @Sefurio).
 
 ## 6.0.1 - 2026-12-21
 
