@@ -293,8 +293,9 @@ Where it shows:
 
   A run whose first reply finds it already settled, such as a synchronous
   call, gets the end alone. A run a start opened gets its end however long it
-  took to settle, and a later run lists only its own lanes. An `omh_team`
-  that has sent nothing yet gets its start too. Nothing is posted when the
+  took to settle, and a later run lists only its own lanes. An `omh_team/v1`
+  record left by an earlier version that has sent nothing yet gets its start
+  too. Nothing is posted when the
   graph's fingerprint (structure, states and labels, never elapsed time) is
   the one last posted, unless time alone has brought a stalled end, or when a
   running workflow's progress and hold state did not change. Nothing is posted unless the post can
