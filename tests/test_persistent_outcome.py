@@ -2122,5 +2122,53 @@ class EverySentenceIsTrueAndPlain(unittest.TestCase):
                 self.assertEqual([token for token in _RAW_TOKENS if token in sentence], [])
 
 
+
+class NothingIsLeftUnsaid(unittest.TestCase):
+    """Final review notes: a card made just before a stop whose archive fails is tried again by a later tick, and
+    a damaged reservation is unknown even when the attempt already finished."""
+
+    setUp = AstraReviewProbes.setUp  # borrowed, not inherited: the parents' tests must not run twice
+    record = AstraReviewProbes.record
+    running = StopHasOneBoundaryPerStep.running
+    tasks = StopHasOneBoundaryPerStep.tasks
+    stop = StopHasOneBoundaryPerStep.stop
+
+    def test_a_failed_archive_after_a_stop_is_tried_again_by_a_later_tick(self):
+        import sqlite3
+        cid, path = StopNeverFails.approved(self)
+        tasks = {}
+        real_open = po._open_card
+
+        def open_card(*args):
+            made = real_open(*args)
+            tasks["t_1"] = types.SimpleNamespace(id="t_1", status="running", created_by="omh-outcome",
+                                                 body=f"x (OMH outcome attempt {made['nonce']})",
+                                                 created_at=int(time.time()), idempotency_key="k")
+            po._marker(path).write_text("stopped\n")  # the stop lands between create and store
+            return made
+        self.counter.write_text("4")
+        with mock.patch.object(po, "_open_card", open_card), _kanban_host(), \
+                mock.patch.object(sys.modules["hermes_cli"].kanban_db, "archive_task",
+                                  side_effect=sqlite3.OperationalError("locked")):
+            po.cron_tick(str(path))
+        self.assertEqual(tasks["t_1"].status, "running")
+        with _board(tasks):
+            po.cron_tick(str(path))
+        self.assertEqual(tasks["t_1"].status, "archived")
+
+    def test_a_damaged_reservation_of_a_finished_attempt_is_unknown(self):
+        for card in ({"task": None, "n": 1, "nonce": 12345}, "broken"):
+            with self.subTest(card=card):
+                self.setUp()
+                cid, path, tasks = self.running()
+                tasks["t_1"].status = "done"
+                record = self.record(path)
+                record["card"] = card
+                path.write_text(json.dumps(record))
+                reply = self.stop(cid, tasks)
+                self.assertNotIn("had not started", reply)
+                self.assertIn("unknown", reply)
+
+
 if __name__ == "__main__":
     unittest.main()
