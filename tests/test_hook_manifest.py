@@ -208,6 +208,64 @@ class HookManifestTests(unittest.TestCase):
             self.assertTrue(all(result["omh_context_brief"]["route_hint"]["status"] == "hinted" for result in results if result))
             self.assertTrue(all("[OMH Route Hint]" not in result["context"] for result in results if result))
 
+    def test_repeated_route_guidance_is_suppressed_within_one_session(self) -> None:
+        with TemporaryDirectory() as omh_home:
+            first = pre_llm_call(
+                user_message="review this PR",
+                is_first_turn=True,
+                session_id="session-a",
+                task_id="task-a",
+                turn_id="turn-1",
+                omh_home=omh_home,
+            )
+            with open(
+                os.path.join(omh_home, "runtime", "awareness_delivery.json"), "rb"
+            ) as handle:
+                before_suppression = handle.read()
+            second = pre_llm_call(
+                user_message="review this PR",
+                is_first_turn=False,
+                session_id="session-a",
+                task_id="task-a",
+                turn_id="turn-2",
+                omh_home=omh_home,
+            )
+            with open(
+                os.path.join(omh_home, "runtime", "awareness_delivery.json"), "rb"
+            ) as handle:
+                after_suppression = handle.read()
+            different_route = pre_llm_call(
+                user_message="make an image explaining the cron feature",
+                is_first_turn=False,
+                session_id="session-a",
+                task_id="task-a",
+                turn_id="turn-3",
+                omh_home=omh_home,
+            )
+            other_session = pre_llm_call(
+                user_message="review this PR",
+                is_first_turn=True,
+                session_id="session-b",
+                task_id="task-b",
+                turn_id="turn-1",
+                omh_home=omh_home,
+            )
+
+            self.assertIsNotNone(first)
+            self.assertIsNone(second)
+            self.assertEqual(after_suppression, before_suppression)
+            self.assertIsNotNone(different_route)
+            self.assertIsNotNone(other_session)
+            delivery = read_awareness_delivery(omh_home)
+            self.assertEqual(delivery["delivery_count"], 3)
+            self.assertEqual(delivery["suppressed_count"], 0)
+            self.assertGreater(delivery["accumulated_context_chars"], 0)
+            written = os.path.join(omh_home, "runtime", "awareness_delivery.json")
+            with open(written, encoding="utf-8") as handle:
+                serialized = handle.read()
+            for raw_identifier in ("session-a", "session-b", "task-a", "task-b", "turn-1"):
+                self.assertNotIn(raw_identifier, serialized)
+
     def test_prior_api_content_primer_suppresses_primer_only_match(self) -> None:
         with TemporaryDirectory() as omh_home:
             primer = awareness_primer_context()

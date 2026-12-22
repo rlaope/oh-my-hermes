@@ -94,6 +94,12 @@ class _InjectionTestCase(unittest.TestCase):
         self.addCleanup(_reset_board_card_state)
         self.addCleanup(reset_omh_context_fence_strips)
 
+    def routed(self, context: str, workflow: str = "") -> bool:
+        """The last turn routed (F7: computed into the brief) without injecting the hint text."""
+        hint = ((getattr(self, "payload", None) or {}).get("omh_context_brief") or {}).get("route_hint") or {}
+        picked = not workflow or workflow in (hint.get("primary_workflow"), hint.get("selected_workflow"))
+        return hint.get("status") == "hinted" and picked and "[OMH Route Hint]" not in context
+
     def write_plan(self, items, *, session_ref=SESSION, updated_at=""):
         record = build_todo_record(
             "plan",
@@ -173,6 +179,7 @@ class _InjectionTestCase(unittest.TestCase):
             session_id=SESSION,
             **kwargs,
         )
+        self.payload = payload
         return str((payload or {}).get("context", ""))
 
 
@@ -683,6 +690,7 @@ class NoRoutingOnHostWrittenRowsTest(_InjectionTestCase):
             conversation_history=history,
             **kwargs,
         )
+        self.payload = payload
         return str((payload or {}).get("context", ""))
 
     def _fingerprints(self, omh_home=None):
@@ -701,7 +709,7 @@ class NoRoutingOnHostWrittenRowsTest(_InjectionTestCase):
         for offset, text in enumerate((PROCESS_NOTICE, ASYNC_NOTICE)):
             with self.subTest(text=text[:40]):
                 context = self._turn(text, session=f"typed-{offset}")
-                self.assertNotIn("[OMH Route Hint]", context)
+                self.assertTrue(self.routed(context))
 
     def test_the_claim_ledger_is_not_spent_on_a_row_nobody_wrote(self):
         # The tail of the bug. The ledger holds one route fingerprint per
@@ -724,16 +732,16 @@ class NoRoutingOnHostWrittenRowsTest(_InjectionTestCase):
         # And the consequence, stated as behaviour rather than as a count: the
         # person asks for that very route on the same session next turn and
         # still gets it.
-        self.assertNotIn("[OMH Route Hint]", self._turn(ASYNC_NOTICE))
+        self.assertTrue(self.routed(self._turn(ASYNC_NOTICE)))
 
     def test_a_notice_claiming_the_route_is_what_would_silence_the_person(self):
         # The counterfactual the assertion above rests on, run forward: when
         # the claim IS spent on a session, the identical request that follows
         # gets nothing. Unchanged behaviour, pinned here because it is what
         # makes an unspent claim worth asserting.
-        self.assertNotIn("[OMH Route Hint]", self._turn(ASYNC_NOTICE))
+        self.assertTrue(self.routed(self._turn(ASYNC_NOTICE)))
 
-        self.assertNotIn("[OMH Route Hint]", self._turn(ASYNC_NOTICE))
+        self.assertFalse(self.routed(self._turn(ASYNC_NOTICE)))
 
     def test_the_awareness_rail_does_not_open_on_a_synthesized_row(self):
         # `should_include_awareness` is the rail and the primer block is what
@@ -752,7 +760,7 @@ class NoRoutingOnHostWrittenRowsTest(_InjectionTestCase):
         steered = self._turn(A_PERSON_ASKING, "steer", session="steered")
         untyped = self._turn(A_PERSON_ASKING, session="untyped")
 
-        self.assertNotIn("[OMH Route Hint]", steered)
+        self.assertTrue(self.routed(steered))
         self.assertEqual(steered, untyped)
 
     def test_a_host_that_hands_over_no_row_routes_as_it_did_before(self):
@@ -765,7 +773,7 @@ class NoRoutingOnHostWrittenRowsTest(_InjectionTestCase):
                 context = self._turn(
                     ASYNC_NOTICE, history=history, session=f"nohistory-{index}"
                 )
-                self.assertNotIn("[OMH Route Hint]", context)
+                self.assertTrue(self.routed(context))
 
     def test_a_malformed_display_kind_keeps_todays_behaviour_through_the_hook(self):
         # #1739 answered this at two layers and they point opposite ways, on
@@ -778,7 +786,7 @@ class NoRoutingOnHostWrittenRowsTest(_InjectionTestCase):
         for index, kind in enumerate((7, {"a": 1}, ["x"])):
             with self.subTest(kind=kind):
                 context = self._turn(ASYNC_NOTICE, kind, session=f"malformed-{index}")
-                self.assertNotIn("[OMH Route Hint]", context)
+                self.assertTrue(self.routed(context))
                 self.assertTrue(host_synthesized_turn(kind))
 
     def test_a_first_turn_the_host_opened_keeps_the_primer_and_drops_the_routing(self):
@@ -814,7 +822,7 @@ class NoRoutingOnHostWrittenRowsTest(_InjectionTestCase):
             ],
         )
 
-        self.assertNotIn("[OMH Route Hint]", person)
+        self.assertTrue(self.routed(person))
         # And not a second copy of the primer, which the host is already
         # replaying: that is what `_replayed_context` is for.
         self.assertNotIn("[OMH Awareness]", person)
@@ -917,6 +925,7 @@ class NoRoutingOnHostCommandTurnsTest(_InjectionTestCase):
             conversation_history=[{"role": "user", "content": text}],
             **kwargs,
         )
+        self.payload = payload
         return str((payload or {}).get("context", ""))
 
     def test_a_command_turn_gets_no_route_hint_and_its_body_alone_does(self):
@@ -931,7 +940,7 @@ class NoRoutingOnHostCommandTurnsTest(_InjectionTestCase):
         ):
             with self.subTest(frame=frame.strip()):
                 self.assertNotIn("[OMH Route Hint]", self._turn(frame + body, session=f"command-{index}"))
-                self.assertNotIn("[OMH Route Hint]", self._turn(body, session=f"typed-{index}"))
+                self.assertTrue(self.routed(self._turn(body, session=f"typed-{index}")))
 
     def test_a_blueprint_seed_gets_no_route_hint_and_no_candidate_line(self):
         for first in (True, False):
@@ -940,8 +949,8 @@ class NoRoutingOnHostCommandTurnsTest(_InjectionTestCase):
                 self.assertNotIn("[OMH Route Hint]", context)
                 self.assertNotIn("Skills that may fit this request:", context)
         # The same request in a person's words is still routed.
-        self.assertNotIn("[OMH Route Hint]",
-            self._turn("set up a morning briefing automation for me every day at 8", session="typed-blueprint"),
+        self.assertTrue(
+            self.routed(self._turn("set up a morning briefing automation for me every day at 8", session="typed-blueprint"))
         )
 
     def test_a_gateway_prefix_before_the_frame_does_not_reopen_routing(self):
@@ -958,8 +967,7 @@ class NoRoutingOnHostCommandTurnsTest(_InjectionTestCase):
                     "[OMH Route Hint]",
                     self._turn(prefix + PLAN_MODE_FRAME + PLAN_MODE_BODY, session=f"prefixed-{index}"),
                 )
-                self.assertNotIn("[OMH Route Hint]", self._turn(prefix + PLAN_MODE_BODY, session=f"prefixed-typed-{index}")
-                )
+                self.assertTrue(self.routed(self._turn(prefix + PLAN_MODE_BODY, session=f"prefixed-typed-{index}")))
 
     def test_a_first_command_turn_keeps_the_primer_and_claims_no_route(self):
         context = self._turn(PLAN_MODE_FRAME + PLAN_MODE_BODY, session="first", is_first_turn=True)
@@ -1011,6 +1019,7 @@ class GatewayMaterialIsNotTheRequestTest(_InjectionTestCase):
             is_first_turn=first,
             platform=platform,
         )
+        self.payload = payload
         return str((payload or {}).get("context", ""))
 
     def test_the_context_is_the_bare_requests(self):
@@ -1024,7 +1033,7 @@ class GatewayMaterialIsNotTheRequestTest(_InjectionTestCase):
             for first in (True, False):
                 bare = self._turn(message, session=f"bare-{index}-{first}", first=first)
                 # The pair is not vacuous: the bare request is hinted.
-                self.assertNotIn("[OMH Route Hint]", bare)
+                self.assertTrue(self.routed(bare))
                 for number, prefix in enumerate(self._PREFIXES):
                     with self.subTest(message=message, first=first, prefix=number):
                         self.assertEqual(
@@ -1040,7 +1049,7 @@ class GatewayMaterialIsNotTheRequestTest(_InjectionTestCase):
         bare = self._turn(words, session="bare", first=False, platform="cli")
         cli = self._turn(message, session="cli", first=False, platform="cli")
         self.assertNotEqual(cli, bare)
-        self.assertNotIn("[OMH Route Hint]", cli)
+        self.assertTrue(self.routed(cli))
         self.assertEqual(self._turn(message, session="discord", first=False), bare)
 
     def test_a_role_marker_in_someone_elses_words_sets_no_role(self):
@@ -1130,13 +1139,15 @@ class KanbanWorkerPreLlmCallTest(_InjectionTestCase):
             is_first_turn=first,
             platform="cli",
         )
+        self.payload = payload
         return str((payload or {}).get("context", ""))
 
     def test_initial_worker_turn_routes_on_body_and_ignores_comment_workflow_cues(self):
         bare = self._turn(self._BODY, session="kb-bare")
         card_only = self._turn(self._card(), session="kb-card")
         with_comment = self._turn(self._card(comment=self._COMMENT), session="kb-comment")
-        self.assertNotIn("[OMH Route Hint]", bare)
+        self._turn(self._BODY, session="kb-bare-route")
+        self.assertTrue(self.routed(bare, "dag-ulw"))
         self.assertEqual(card_only, bare)
         self.assertEqual(with_comment, bare)
         self.assertNotIn("ulw-work", with_comment)
@@ -1145,7 +1156,8 @@ class KanbanWorkerPreLlmCallTest(_InjectionTestCase):
         message = "сделай ревью кода, проверь код на баги"
         bare = self._turn(message, session="ru-bare")
         framed = self._turn(self._card(body=message, comment=self._COMMENT), session="ru-card")
-        self.assertNotIn("selected=", bare)
+        self._turn(message, session="ru-bare-route")
+        self.assertTrue(self.routed(bare, "code-review"))
         self.assertEqual(framed, bare)
 
     def test_initial_worker_turn_falls_back_to_title_when_body_is_missing(self):
@@ -1171,7 +1183,7 @@ class KanbanWorkerPreLlmCallTest(_InjectionTestCase):
 
         card = self._card(body="Plan the database migration for the billing service.", comment=self._COMMENT)
         enabled_context = self._turn(card, session="kb-enabled", first=True)
-        self.assertNotIn("[OMH Route Hint]", enabled_context)
+        self.assertTrue(self.routed(enabled_context))
         write_capability_policy(resolve_paths(omh_home=self.home), ["plan_and_decide"])
         disabled_context = self._turn(card, session="kb-disabled", first=True)
         self.assertNotIn("[OMH Route Hint]", disabled_context)
@@ -1196,7 +1208,8 @@ class KanbanWorkerPreLlmCallTest(_InjectionTestCase):
             {"role": "user", "content": steering},
         ]
         context = self._turn(steering, session="kb-steer", first=False, history=history)
-        self.assertNotIn("[OMH Route Hint]", context)
+        self.assertTrue(self.routed(context))
+        self.assertIn("code-review", context)
         self.assertIn("code-review", context)
 
 

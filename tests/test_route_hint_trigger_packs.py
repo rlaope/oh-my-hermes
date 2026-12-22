@@ -355,6 +355,8 @@ class LaterTurnUserPackTests(TestCase):
         with _omh_home(None):
             payload = self._later_turn("сделай ревью кода и проверь мой код на баги")
         self.assertNotIn("selected=", (payload or {}).get("context", ""))
+        # F7: the route is computed, not injected; the gate still selects code-review.
+        self.assertEqual(((payload) or {}).get("omh_context_brief", {}).get("route_hint", {}).get("selected_workflow"), "code-review")
 
     def test_a_pack_phrase_arms_the_later_turn_gate_and_its_hint(self) -> None:
         with _omh_home(_CYRILLIC_PACK_DOCUMENT):
@@ -365,6 +367,8 @@ class LaterTurnUserPackTests(TestCase):
         assert payload is not None
         self.assertNotIn("[OMH Route Hint]", payload["context"])
         self.assertNotIn("selected=", payload["context"])
+        # F7: computed, not injected; the pack phrase still selects code-review.
+        self.assertEqual(payload["omh_context_brief"]["route_hint"]["selected_workflow"], "code-review")
 
     def test_the_gate_stays_shut_without_the_pack_or_the_phrase(self) -> None:
         with _omh_home(None):

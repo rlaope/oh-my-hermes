@@ -7,6 +7,7 @@ from collections import Counter
 from collections.abc import Iterator, Mapping
 import errno
 from datetime import datetime, timezone
+import hashlib
 import re
 import sqlite3
 import threading
@@ -41,7 +42,7 @@ from ..active_workflow_context import (
     render_active_workflow_context,
 )
 from ..approval_bypass import record_approval_bypass
-from ..awareness_delivery import record_awareness_delivery
+from ..awareness_delivery import claim_route_guidance_delivery, record_awareness_delivery
 from ..context_budget_plan import context_budget_continuation, render_context_budget
 from ..dag_define_gate import note_turn as note_dag_define_turn
 from ..dag_define_gate import starts_dag_run
@@ -430,17 +431,16 @@ def _reset_awareness_section_state() -> None:
 
 class _ReplayedContext(NamedTuple):
     primer: bool
-    boundary: bool
     workflow: str
 
 
-def _replayed_context(conversation_history: object, *, primer: str = "", boundary: str = "") -> _ReplayedContext:
+def _replayed_context(conversation_history: object, *, primer: str = "") -> _ReplayedContext:
     """Check the requested reminders and newest workflow together in one backwards pass.
 
     Only inspect the host-injected suffix of each message. A user quoting
     guidance cannot suppress it. Keep no history or suffix list between reads.
     """
-    has_primer = has_boundary = False
+    has_primer = False
     workflow = ""
     for injected in _replayed_injections(conversation_history):
         if not workflow:
@@ -449,11 +449,9 @@ def _replayed_context(conversation_history: object, *, primer: str = "", boundar
                 workflow = injected[at:].split("\n", 1)[0]
         if primer and not has_primer:
             has_primer = primer in injected
-        if boundary and not has_boundary:
-            has_boundary = boundary in injected
-        if workflow and (has_primer or not primer) and (has_boundary or not boundary):
+        if workflow and (has_primer or not primer):
             break
-    return _ReplayedContext(has_primer, has_boundary, workflow)
+    return _ReplayedContext(has_primer, workflow)
 
 
 def _replayed_injections(conversation_history: object) -> Iterator[str]:
@@ -586,13 +584,6 @@ def _active_workflow_delta(
     if replayed and replayed != ACTIVE_WORKFLOW_ENDED_LINE:
         return ACTIVE_WORKFLOW_ENDED_LINE
     return ""
-
-
-def _route_boundary(route_hint_context: str, route_hint_payload: dict[str, object]) -> str:
-    """Identify just the closing claim line after the full hint was fingerprinted."""
-    claim = str(route_hint_payload.get("claim_boundary", "") or "")
-    boundary = "Boundary: " + claim
-    return boundary if claim and route_hint_context.endswith("\n" + boundary) else ""
 
 
 def _last_assistant_text(conversation_history: object) -> str:
@@ -1087,6 +1078,18 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
             # another workflow after all.
             rendered_route_hint = {}
             route_hint_context = ""
+        # The hint text is no longer injected (F7), but it still decides
+        # whether this turn asks for OMH at all: the same route already
+        # claimed in this session is a repeat, and a repeat carries no primer.
+        if route_hint_context:
+            route_fingerprint = hashlib.sha256(route_hint_context.encode("utf-8")).hexdigest()
+            if not claim_route_guidance_delivery(
+                session_id=session_id,
+                route_fingerprint=route_fingerprint,
+                omh_home=omh_home,
+            ):
+                route_hint_context = ""
+                message_matches_awareness = False
     # What `pre_tool_call` holds this turn's first markerless `delegate_task`
     # against (`dag_define_gate`): the hint as rendered, so a child, whose
     # hint never carries dag-ulw, and a home without dag-ulw record nothing.
@@ -1140,10 +1143,7 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
         session_id, is_first_turn=is_first_turn
     )
     primer = turn_budget.render("primer") if should_include_awareness and not section_primer_skipped else ""
-    boundary = _route_boundary(route_hint_context, rendered_route_hint) if route_hint_context else ""
-    replayed = _replayed_context(
-        kwargs.get("conversation_history") if include_awareness else None, primer=primer, boundary=boundary
-    )
+    replayed = _replayed_context(kwargs.get("conversation_history") if include_awareness else None, primer=primer)
     if should_include_awareness:
         if primer and not replayed.primer:
             context_parts.append(primer)
@@ -1154,9 +1154,9 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
             include_prompt_context=False,
             route_hint_payload=route_hint_payload,
         )
-        # F7: the route hint is still computed (the dag-ulw define gate, this
-        # brief and the candidate line read it) but no longer injected; the
-        # skill index lists the router and the model picks the workflow.
+        # F7: the route hint is still computed -- the dag-ulw define gate,
+        # the repeat claim above, this brief and the candidate line read it --
+        # but no longer injected; the skill index lists the router.
         brief = payload.get("omh_context_brief")
         if isinstance(brief, dict):
             for row in brief.get("degradation", {}).get("components", []):

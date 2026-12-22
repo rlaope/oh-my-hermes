@@ -34,7 +34,7 @@ class RoutingTurnWorkTests(unittest.TestCase):
             self.assertNotIn("Boundary: OMH route hints", response["context"])
             self.assertEqual(read.call_count, 1)
 
-    def test_replay_uses_newest_workflow_even_when_the_primer_and_boundary_are_older(self) -> None:
+    def test_replay_uses_newest_workflow_even_when_the_primer_is_older(self) -> None:
         head = llm_hooks.ACTIVE_WORKFLOW_HEAD
         old, new = head + " workflow=plan", head + " workflow=review"
         history = [
@@ -43,10 +43,10 @@ class RoutingTurnWorkTests(unittest.TestCase):
             {"role": "user", "content": "three", "api_content": "three\n" + new},
             {"role": "user", "content": old, "api_content": old},
         ]
-        replay = llm_hooks._replayed_context(history, primer="primer", boundary="Boundary: limits")
-        self.assertEqual((replay.workflow, replay.primer, replay.boundary), (new, True, True))
-        compacted = llm_hooks._replayed_context(history[-1:], primer="primer", boundary="Boundary: limits")
-        self.assertEqual((compacted.workflow, compacted.primer, compacted.boundary), ("", False, False))
+        replay = llm_hooks._replayed_context(history, primer="primer")
+        self.assertEqual((replay.workflow, replay.primer), (new, True))
+        compacted = llm_hooks._replayed_context(history[-1:], primer="primer")
+        self.assertEqual((compacted.workflow, compacted.primer), ("", False))
 
     def test_repeated_fence_reconstructs_each_prompt_without_scanning_the_log(self) -> None:
         text = "Inspect the request handler and explain where it validates input.\n\n```log\n" + (
