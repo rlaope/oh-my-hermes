@@ -94,7 +94,7 @@ def read_pr(repo: Path, number: int, pr_repo: str | None) -> tuple[dict | None, 
         return None, "pr_read_failed"
     try:
         data = json.loads(done.stdout)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None, "pr_output_not_json"
     if not isinstance(data, dict):
         return None, "pr_output_not_object"

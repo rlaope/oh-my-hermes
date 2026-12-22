@@ -130,7 +130,7 @@ def _theme_store_record(omh_home: Path) -> dict[str, object]:
     """The saved record under the OMH home, or {} when there is none this module wrote (unreadable, another schema)."""
     try:
         record = json.loads(theme_store_path(omh_home).read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
         return {}
     if not isinstance(record, dict) or record.get("schema_version") != THEME_STORE_SCHEMA:
         return {}
@@ -407,7 +407,7 @@ def _read_manifest_records(manifest: Path) -> dict[str, str]:
         if manifest.is_symlink() or not manifest.is_file():
             return {}
         record = json.loads(manifest.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):
         return {}
     if not isinstance(record, dict):
         return {}

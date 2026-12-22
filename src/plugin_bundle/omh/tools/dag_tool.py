@@ -1045,7 +1045,7 @@ def _resume_promises(hermes_home: Path | None, subagent_ids: list[str]) -> dict[
             continue
         try:
             record = json.loads(raw or "{}")
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if (not isinstance(record, dict) or record.get("auto_promised") is not True or record.get("auto_gave_up")
                 or record.get("auto_off")):

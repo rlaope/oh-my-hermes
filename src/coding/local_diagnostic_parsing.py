@@ -15,7 +15,7 @@ def parse_local_diagnostics(
     """Parse only severity, code, relative position, and provider identity."""
     try:
         document = json.loads(payload.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise ValueError("local diagnostic output was not valid UTF-8 JSON") from exc
     if provider_id == "ruff":
         if not isinstance(document, list):

@@ -426,7 +426,7 @@ def parse_tailscale_status(text: str) -> TailscaleInfo | None:
     """Read `BackendState` and `Self` from `tailscale status --json`; None on anything else."""
     try:
         data = json.loads(text)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         return None
     if not isinstance(data, dict) or not isinstance(data.get("BackendState"), str):
         return None

@@ -50,7 +50,7 @@ def read_document_plan_file(path: str | Path) -> dict[str, Any]:
         raise FanoutContractError("document plan file exceeds the plan file size cap")
     try:
         data = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise FanoutContractError(f"document plan file is not valid JSON: {plan_path}") from None
     try:
         return validate_document_plan(data)

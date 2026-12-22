@@ -1209,7 +1209,7 @@ def _process_record(hermes_home: str) -> list[Any] | None:
         return None
     try:
         parsed = json.loads(raw)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         return None
     return parsed if isinstance(parsed, list) else None
 
@@ -1274,7 +1274,7 @@ def _parsed_result(result: object) -> dict[str, Any] | None:
         return None
     try:
         parsed: Any = json.loads(result)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         return None
     return parsed if isinstance(parsed, dict) else None
 
@@ -1291,7 +1291,7 @@ def _carry(result: object, text: str) -> str | None:
         return None
     try:
         parsed: Any = json.loads(result)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         return f"{result}\n\n{text}"
     if not isinstance(parsed, dict):
         return None

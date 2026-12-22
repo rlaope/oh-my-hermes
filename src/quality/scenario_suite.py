@@ -145,7 +145,7 @@ def read_json_document(path: Path, *, limit: int = 8 * 1024 * 1024) -> Any:
         raise ScenarioSuiteError(f"exceeds the {limit}-byte cap: {target}")
     try:
         return json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise ScenarioSuiteError(f"not readable JSON: {target}: {exc}") from exc
 
 
@@ -586,7 +586,7 @@ def read_decision_file(workspace: Path) -> tuple[dict[str, Any] | None, str]:
         return None, f"{DECISION_FILENAME} exceeds the {MAX_DECISION_FILE_BYTES}-byte cap"
     try:
         document = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         return None, f"{DECISION_FILENAME} is not readable UTF-8 JSON"
     if not isinstance(document, dict):
         return None, f"{DECISION_FILENAME} is not a JSON object"
@@ -597,7 +597,7 @@ def child_status(stdout: str) -> str:
     """The child's terminal status from `hermes-child dispatch --json`, or ''."""
     try:
         payload = json.loads(stdout)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         return ""
     if not isinstance(payload, dict):
         return ""

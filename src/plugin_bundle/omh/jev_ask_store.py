@@ -108,7 +108,7 @@ def _read_settings(omh_home: Path) -> dict[str, Any]:
         return {}
     try:
         data = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         return {}
     return data if isinstance(data, dict) else {}
 
@@ -341,7 +341,7 @@ def read_ledger_records(omh_home: Path) -> list[dict[str, Any]]:
     for line in _ledger_lines(ledger_path(omh_home)):
         try:
             data = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(data, dict) and data.get("schema_version") == LEDGER_SCHEMA_VERSION:
             records.append(data)

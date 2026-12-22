@@ -1080,7 +1080,7 @@ def _argument_digests(calls: Any) -> dict[str, str]:
             continue
         try:
             canonical = json.dumps(json.loads(arguments), sort_keys=True, separators=(",", ":"))
-        except ValueError:
+        except (ValueError, RecursionError):
             canonical = arguments
         digests[call["id"]] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:ARGUMENT_DIGEST_CHARS]
     return digests
@@ -1099,7 +1099,7 @@ def _json_value(content: str | None) -> Any:
         return None
     try:
         return json.loads(content)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
 
 

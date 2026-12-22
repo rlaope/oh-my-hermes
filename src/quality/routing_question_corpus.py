@@ -210,6 +210,8 @@ def read_routing_question_corpus(path: Path) -> dict[str, Any]:
         document = json.loads(text)
     except json.JSONDecodeError as exc:
         raise RoutingQuestionCorpusError(f"corpus is not readable JSON: {report_safe_text(exc.msg)}") from exc
+    except (ValueError, RecursionError) as exc:
+        raise RoutingQuestionCorpusError(f"corpus is not readable JSON: {type(exc).__name__}") from exc
     if not isinstance(document, dict):
         raise RoutingQuestionCorpusError(f"corpus is not an object: {Path(path)}")
     return document

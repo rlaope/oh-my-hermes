@@ -313,7 +313,7 @@ def manifest_owned_skill_entries(config_text: str, *, hermes_home: Path) -> list
             if manifest_path.stat().st_size > _MANIFEST_OWNERSHIP_MAX_BYTES:
                 continue
             raw = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, ValueError):
+        except (OSError, UnicodeError, ValueError, RecursionError):
             continue
         if not isinstance(raw, dict):
             continue

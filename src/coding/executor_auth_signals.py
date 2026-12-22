@@ -139,7 +139,7 @@ def _claude_marker(home: Path) -> str:
         if not config_path.is_file():
             return "absent"
         parsed = json.loads(config_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
         return "unknown"
     if not isinstance(parsed, dict):
         return "unknown"
@@ -153,7 +153,7 @@ def _pi_family_host_marker(home: Path) -> str:
             continue
         try:
             parsed = json.loads(auth_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        except (OSError, UnicodeDecodeError, ValueError, RecursionError):
             return "unknown"
         if not isinstance(parsed, dict):
             return "unknown"

@@ -52,7 +52,8 @@ _SOURCE_ROOTS: Final[dict[str, tuple[str, ...]]] = {
     "hermes": (".hermes/sessions",),
 }
 _JSONC_LINE_COMMENT = re.compile(r"^\s*//.*$", re.MULTILINE)
-_READ_ERRORS = (OSError, UnicodeDecodeError, json.JSONDecodeError)
+# ValueError covers JSONDecodeError and a 5000-digit number; RecursionError a deeply nested record.
+_READ_ERRORS = (OSError, ValueError, RecursionError)
 
 def discover_local_models(
     home: Path,

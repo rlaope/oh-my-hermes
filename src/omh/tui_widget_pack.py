@@ -49,7 +49,7 @@ def _is_managed_widget(destination: Path, manifest: Path) -> bool:
             and record.get("filename") == WIDGET_FILENAME
             and record.get("sha256") == _sha256(destination.read_bytes())
         )
-    except (OSError, json.JSONDecodeError, AttributeError):
+    except (OSError, ValueError, AttributeError, RecursionError):
         return False
 
 

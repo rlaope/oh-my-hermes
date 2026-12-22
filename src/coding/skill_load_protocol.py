@@ -49,7 +49,7 @@ def validated_inventory_response(
 ) -> tuple[dict[str, object] | None, str]:
     try:
         decoded_candidate = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         return None, "inventory_response_malformed"
     if not isinstance(decoded_candidate, dict) or set(decoded_candidate) != INVENTORY_FIELDS:
         return None, "inventory_response_malformed"

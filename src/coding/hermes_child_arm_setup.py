@@ -149,7 +149,7 @@ def _config_enables_omh(path: Path) -> bool:
         return False
     try:
         parsed = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         # Hermes may rewrite the JSON-shaped file as block YAML on start.
         return "plugins:" in text and _ENABLED_LINE.search(text) is not None
     plugins = parsed.get("plugins") if isinstance(parsed, dict) else None

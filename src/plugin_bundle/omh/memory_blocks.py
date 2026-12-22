@@ -250,7 +250,7 @@ def read_memory_block(path: str | Path) -> MemoryBlock | None:
         if candidate.is_symlink() or not candidate.is_file():
             return None
         data = json.loads(candidate.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError):
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
         return None
     return _block_from_data(data)
 

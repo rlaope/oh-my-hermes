@@ -183,7 +183,7 @@ def _load_object(path: Path) -> tuple[dict | None, str]:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None, "no_grant_recorded"
-    except (OSError, ValueError, UnicodeDecodeError):
+    except (OSError, ValueError, UnicodeDecodeError, RecursionError):
         return None, "grant_file_unreadable"
     if not isinstance(raw, dict):
         return None, "grant_file_malformed"
@@ -303,7 +303,7 @@ def _opened_rows(omh_home: str | Path, hermes_home: str | Path) -> list[dict]:
     for line in lines:
         try:
             row = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(row, dict) and row.get("schema_version") == OPENED_PR_SCHEMA_VERSION:
             rows.append(row)
@@ -384,7 +384,7 @@ def _jsonl_rows(path: Path, schema_version: str, limit: int, max_bytes: int) -> 
     for line in lines:
         try:
             row = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(row, dict) and row.get("schema_version") == schema_version:
             rows.append(row)

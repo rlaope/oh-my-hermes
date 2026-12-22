@@ -603,7 +603,7 @@ def _source_manifest_status(name: str, is_root_file: bool, text: str) -> Manifes
         return None
     try:
         json.loads(text)
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         return "invalid_json"
     return "present"
 
@@ -632,7 +632,7 @@ def _declares_dependencies(name: str, text: str) -> bool:
         return False
     try:
         package = json.loads(text)
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         return False
     return isinstance(package, dict) and any(
         isinstance(package.get(field), dict) and package[field] for field in _PACKAGE_DEPENDENCY_FIELDS

@@ -247,7 +247,7 @@ def managed_skill_files(omh_home: str | Path) -> dict[str, tuple[str, Path]]:
     """Installed directory name -> (canonical name, SKILL.md path) for each skill the manifest records."""
     try:
         payload = json.loads((Path(omh_home) / MANIFEST_NAME).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     if not isinstance(payload, dict) or not isinstance(payload.get("skills"), list):
         return {}
@@ -286,7 +286,7 @@ def skill_manage_targets(tool_input: object) -> list[tuple[str, str]]:
     if isinstance(operations, str) and operations.strip()[:1] in {"[", "{"}:
         try:
             operations = json.loads(operations)
-        except ValueError:
+        except (ValueError, RecursionError):
             return []
     if operations is None:
         operations = [tool_input]

@@ -2437,7 +2437,7 @@ def _toolcall_rule_checks(paths: OmhPaths) -> list[Check]:
             size = path.stat().st_size
             raw: object = json.loads(path.read_text(encoding="utf-8"))
             read_error = ""
-        except (OSError, UnicodeDecodeError, ValueError) as exc:
+        except (OSError, UnicodeDecodeError, ValueError, RecursionError) as exc:
             size = 0
             raw = None
             read_error = f"{type(exc).__name__}: {exc}"

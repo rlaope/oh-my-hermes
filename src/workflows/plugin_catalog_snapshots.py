@@ -180,6 +180,8 @@ def load_plugin_catalog_snapshot(path: str | Path) -> dict[str, Any]:
         parsed = json.loads(text)
     except json.JSONDecodeError as exc:
         raise PluginCatalogSnapshotError(f"snapshot file is not valid JSON at line {exc.lineno}") from exc
+    except (ValueError, RecursionError) as exc:
+        raise PluginCatalogSnapshotError(f"snapshot file is not valid JSON: {type(exc).__name__}") from exc
     if not isinstance(parsed, dict):
         raise PluginCatalogSnapshotError("snapshot file must contain a JSON object")
     return parsed
