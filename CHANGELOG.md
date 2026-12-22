@@ -7,6 +7,11 @@ All notable changes will be documented here.
 - **Security reports have a private form.** `SECURITY.md` and the new issue page
   link GitHub's private vulnerability form, which is now on for this repository
   (#4046, asked by @Sefurio).
+- **omher: a picture sent while the bot works stays in the chat after a
+  reload.** Until the bot's turn took the message, a reload showed its words
+  without the picture, or only `[User attached image: …]` when the picture was
+  sent alone. The picture now comes back in the main chat, threads and folder
+  chats.
 
 ## 6.0.1 - 2026-12-21
 

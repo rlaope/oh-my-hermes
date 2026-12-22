@@ -75,13 +75,91 @@ class UserRowPictures(unittest.TestCase):
             self.assertEqual(m["text"], text)
             self.assertNotIn("files", m)
 
-    def test_a_queued_admission_with_pictures_shows_them(self):
+    def test_a_pending_row_that_names_its_pictures_in_its_text_shows_them(self):
         snap = {"messages": [], "pending": [
             {"admission_id": "A", "status": "queued", "sequence": 1, "input_id": "i1",
              "text": f"hi\n\n[Image attached at: {WIN}]\n[screenshot]"}]}
         _, _, queued = ob.pending_turns(snap)
         self.assertEqual(queued[0]["text"], "hi")
         self.assertEqual(queued[0]["files"][0]["path"], WIN)
+
+
+def pending(aid: str, status: str, text: str, seq: int = 1) -> dict:
+    """A pending row as Hermes sends it (`session_authority._pending_receipt`): the text, never the attachments."""
+    return {"admission_id": aid, "status": status, "sequence": seq, "input_id": f"i-{aid}", "text": text,
+            "execution_generation": 3 if status == "started" else None, "steering": False}
+
+
+def admissions(prof: Path, rows, sessions=(("main", "tui", ob.BOT_CHAT_TITLE),)):
+    """The columns of Hermes' `session_admissions` the bridge reads. rows: (id, session, status, text, paths)."""
+    con = sqlite3.connect(prof / "state.db")
+    con.execute("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, source TEXT, title TEXT)")
+    con.executemany("INSERT OR IGNORE INTO sessions VALUES (?, ?, ?)", sessions)
+    con.execute("CREATE TABLE session_admissions (seq INTEGER PRIMARY KEY AUTOINCREMENT, admission_id TEXT NOT NULL UNIQUE,"
+                " target_session_id TEXT NOT NULL, payload_json TEXT NOT NULL, status TEXT NOT NULL)")
+    for aid, sid, status, text, paths in rows:
+        payload = {"text": text}
+        if paths:
+            payload["attachments_v1"] = {"media": [{"path": str(x), "sha256": "a65f", "size": 9} for x in paths],
+                                         "media_types": ["image/png"] * len(paths)}
+        con.execute("INSERT INTO session_admissions (admission_id, target_session_id, payload_json, status)"
+                    " VALUES (?, ?, ?, ?)", (aid, sid, json.dumps(payload), status))
+    con.commit()
+    con.close()
+
+
+class PendingPictures(unittest.TestCase):
+    """A picture sent while the bot works, read back by a reload before Hermes saved the message's row."""
+
+    def _open(self, rows, stored, messages=()):
+        with tempfile.TemporaryDirectory() as d:
+            admissions(Path(d), stored)
+            snap = {"messages": list(messages), "pending": rows}
+            return ob.pending_turns(snap, pictures=ob.pending_pictures(Path(d), snap))[2]
+
+    def test_waiting_and_just_started_messages_keep_their_pictures(self):
+        rows = [pending("A", "started", "look", 1), pending("B", "queued", "여기도", 2), pending("C", "queued", "words", 3)]
+        got = self._open(rows, [("A", "main", "started", "look", ["/p/cache/1.png"]),
+                                ("B", "main", "queued", "여기도", [WIN, "/p/cache/한글.png"]),
+                                ("C", "main", "queued", "words", [])])
+        self.assertEqual([(m["id"], m["text"], [f["path"] for f in m.get("files", [])]) for m in got],
+                         [("s-A", "look", ["/p/cache/1.png"]), ("q-B", "여기도", [WIN, "/p/cache/한글.png"]),
+                          ("q-C", "words", [])])
+        self.assertEqual(got[0]["files"], [{"name": "1.png", "kind": "image", "path": "/p/cache/1.png"}])
+        self.assertNotIn("files", got[2])
+
+    def test_a_picture_alone_shows_no_stand_in_text(self):
+        text = "[User attached image: shot.png]"
+        [m] = self._open([pending("A", "queued", text)], [("A", "main", "queued", text, ["/p/cache/shot.png"])])
+        self.assertEqual((m["text"], m["files"][0]["path"]), ("", "/p/cache/shot.png"))
+
+    def test_a_started_picture_already_in_the_transcript_is_not_shown_twice(self):
+        text = "[User attached image: shot.png]"
+        saved = lambda p: user(f"{text}\n\n[Image attached at: {p}]\n[screenshot]")
+        row, stored = pending("A", "started", text), [("A", "main", "started", text, ["/p/cache/shot.png"])]
+        self.assertEqual(self._open([row], stored, [saved("/p/cache/shot.png")]), [])
+        # another picture sent without words is another message
+        self.assertEqual([m["id"] for m in self._open([row], stored, [saved("/p/cache/other.png")])], ["s-A"])
+
+    def test_no_store_or_an_older_one_still_shows_the_words(self):
+        snap = {"messages": [], "pending": [pending("A", "queued", "hi")]}
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(ob.pending_pictures(Path(d), snap), {})
+            sqlite3.connect(Path(d) / "state.db").close()
+            self.assertEqual(ob.pending_pictures(Path(d), snap), {})
+        self.assertEqual(ob.pending_turns(snap, pictures={})[2][0]["text"], "hi")
+
+    def test_a_malformed_payload_gives_no_pictures(self):
+        with tempfile.TemporaryDirectory() as d:
+            admissions(Path(d), [(a, "main", "queued", "x", []) for a in "ABCD"])
+            con = sqlite3.connect(Path(d) / "state.db")
+            for aid, raw in (("A", "{"), ("B", "[]"), ("C", '{"attachments_v1": {"media": "x"}}'),
+                             ("D", '{"attachments_v1": {"media": [{"path": 3}, {"path": "rel.png"}, {"path": "/p/a.mp4"}]}}')):
+                con.execute("UPDATE session_admissions SET payload_json = ? WHERE admission_id = ?", (raw, aid))
+            con.commit()
+            con.close()
+            snap = {"pending": [pending(a, "queued", "x") for a in "ABCD"]}
+            self.assertEqual(ob.pending_pictures(Path(d), snap), {})
 
 
 def save(prof: Path, rows, display_metadata=True):
@@ -168,6 +246,57 @@ class UserPictureMedia(BridgeCase):
             before = (prof / "state.db").stat().st_mtime_ns
             await s.req("media.read", bot="kami", path=str(pic))
             self.assertEqual((prof / "state.db").stat().st_mtime_ns, before)
+
+    async def test_serves_the_picture_of_a_message_hermes_has_not_saved_yet(self):
+        async with Env() as env:
+            prof = env.home / "profiles" / "kami"
+            store = prof / "cache" / "documents" / "native-inputs" / "a65f"
+            store.mkdir(parents=True)
+            names = ("queued", "started", "thread", "settled", "slack", "never")
+            pics = {n: store / f"{n}.png" for n in names}
+            outside = env.home / "outside.png"
+            for f in (*pics.values(), outside):
+                f.write_bytes(b"\x89PNG-ish")
+            self._db(prof, [("main", "user", "earlier")])
+            admissions(prof, [("A", "main", "queued", "x", [pics["queued"], outside]),
+                              ("B", "main", "started", "x", [pics["started"]]),
+                              ("C", "th", "queued", "x", [pics["thread"]]),
+                              ("D", "main", "terminal", "x", [pics["settled"]]),
+                              ("E", "sl", "queued", "x", [pics["slack"]])],
+                       sessions=[("th", "tui", ob.THREAD_PREFIX + "job")])
+            s = await self.open(env)
+            for n in ("queued", "started", "thread"):
+                self.assertTrue((await s.req("media.read", bot="kami", path=str(pics[n])))["ok"], n)
+            for path in (pics["settled"], pics["slack"], pics["never"], outside):
+                r = await s.req("media.read", bot="kami", path=str(path))
+                self.assertFalse(r["ok"], path)
+
+    async def test_a_reload_mid_turn_brings_back_the_picture_and_serves_it(self):
+        async with Env() as env:
+            prof = env.home / "profiles" / "kami"
+            pic = prof / "cache" / "documents" / "native-inputs" / "a65f" / "shot.png"
+            pic.parent.mkdir(parents=True)
+            pic.write_bytes(b"\x89PNG-ish")
+            self._db(prof, [])
+            admissions(prof, [("A", "main", "queued", "이거 봐", [pic])])
+            s = await self.open(env)
+            await s.req("chat.open", bot="kami")
+            client = env.clients["kami"]
+            real = client.rpc
+
+            async def rpc(method, **k):
+                r = await real(method, **k)
+                if method == "session.resume" and isinstance(r, dict):
+                    r = {**r, "running": True, "pending": [pending("A", "queued", "이거 봐")]}
+                return r
+
+            client.rpc = rpc
+            r = await s.req("chat.open", bot="kami")
+            self.assertTrue(r["ok"], r)
+            [m] = [m for m in r["result"]["messages"] if m["id"] == "q-A"]
+            self.assertEqual((m["text"], [f["path"] for f in m["files"]]), ("이거 봐", [str(pic)]))
+            got = await s.req("media.read", bot="kami", path=m["files"][0]["path"])
+            self.assertEqual(base64.b64decode(got["result"]["data_base64"]), b"\x89PNG-ish")
 
 
 if __name__ == "__main__":
