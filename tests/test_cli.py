@@ -5959,8 +5959,8 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("Status: prepared", stdout)
             self.assertIn("Copy mode: structured", stdout)
             self.assertIn("Visual format: pr_review_infographic", stdout)
-            self.assertIn("Visual domain: developer workflow (developer)", stdout)
-            self.assertIn("Poster archetype: technical_brutalist", stdout)
+            self.assertNotIn("Visual domain", stdout)
+            self.assertIn("Poster archetype: not specified. The image model chooses the look.", stdout)
             self.assertIn("Aspect ratio: square_1_1", stdout)
             self.assertIn("Not evidence yet: image generated, visual QA passed, delivered.", stdout)
             self.assertIn("Choose and set up an image tool before generation.", stdout)
@@ -6007,6 +6007,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(card["source_kind"], "meeting")
             self.assertEqual(card["visual_format"], "meeting_recap_card")
             self.assertEqual(card["visual_theme"]["domain_key"], card["domain_key"])
+            self.assertNotIn("OMH generated", card["generation_prompt"])
             self.assertEqual(card["copy_mode"], "extractive_draft")
             self.assertTrue(card["requires_human_or_hermes_review"])
             self.assertEqual(card["capability_setup"]["schema_version"], "image_generation_setup/v1")
@@ -6022,6 +6023,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                     "long_scroll",
                     "--poster-archetype",
                     "editorial_magazine",
+                    "--brand-mark",
                     "--section",
                     "summary:Executive summary:Revenue grew while support cost increased.",
                     "--json",
@@ -6033,7 +6035,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             report = json.loads(stdout)
             self.assertEqual(report["source_kind"], "report_summary")
             self.assertEqual(report["visual_format"], "report_digest_card")
-            self.assertEqual(report["visual_theme"]["domain_key"], report["domain_key"])
+            self.assertTrue(report["generation_prompt"].endswith("\nOMH generated"))
             self.assertEqual(report["poster_archetype"], "editorial_magazine")
             self.assertEqual(report["aspect_ratio"], "long_scroll")
             self.assertIn("Editorial magazine spread", report["generation_prompt"])
@@ -6072,13 +6074,13 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                     "--kind",
                     "meeting",
                     "--section",
-                    "summary:Title:Text:extra",
+                    "summary:Title",
                 ],
                 output_json=False,
             )
 
             self.assertEqual(status, 2)
-            self.assertIn("exactly three colon-separated fields", stderr)
+            self.assertIn("must use role:title:text", stderr)
 
     def test_visual_cli_reports_requested_route_apart_from_observed_route(self) -> None:
         with TemporaryDirectory() as tmp:

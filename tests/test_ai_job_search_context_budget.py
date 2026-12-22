@@ -240,11 +240,12 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
             # 558711 -> 561542 and 149232 -> 150172, digests re-derived: mobile-pair adds one row to each producer
             # (+2831 and +940 with separators); dropping only that row reproduces 5ba8cba6...30c4a at 558711
             # and 99123fd6...95c94 at 149232.
-            # 561542 -> 561532, digest re-derived (F7): running-work-board reads the status board's worker
-            # rows instead of the retired `omh_hud` (-8) and jev-route no longer records through the retired
-            # `omh_route_answer` (-2); no other row moved, and the pin before it was 15351bf6...6a88.
+            # 561542 -> 561532 (F7): running-work-board reads the status board's worker rows instead of the
+            # retired `omh_hud` (-8) and jev-route no longer records through the retired `omh_route_answer` (-2).
+            # Main's visual-skill defect fixes (#4091) moved only frontend, img-summary, show-reel, sprite-forge
+            # and visual-qa rows, sizes cancelling out. Digest re-derived from the merged producer.
             (skill_capabilities, 561532, FULL_ROW_DELTA_CAP,
-             'e78c5c293805c97813abdca83e90177fdeb0fba9687154368f7691c84312fd58',
+             '4c05b05fa8abfbfdc71e66d58aed3698dcb9648d380289ddd7e4d6b5e425a1ff',
              release.FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT),
             (standalone_skill_capability_items, 150172, STANDALONE_ROW_DELTA_CAP,
              '70397f430abe3033ed4d1be056d2e3db332bd630fa3c922252efa7ff242f1ec4',
@@ -705,7 +706,9 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # running-work-board, jev-route and oh-my-hermes move, and the pin before it was 905bbd5e...2285.
         # Merged with main: main's Opus/Sonnet 5.6 and Antigravity ACP text in maestro and model-setup plus
         # every F7 change above. Re-derived from the merged producer.
-        self.assertEqual(_digest(legacy_hashes), '4aba0788c84f0a611d990680c78b0c64193d225d8824ee366d16a39500bbdf51')
+        # The visual-skill defect fixes (#4091) change only frontend, img-summary, show-reel, sprite-forge and
+        # visual-qa; merged over every F7 change above and re-derived from the merged producer.
+        self.assertEqual(_digest(legacy_hashes), '4fc7db754484fb89947594e531620d38dc9422e08d97dde9f5901f0db732a06e')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

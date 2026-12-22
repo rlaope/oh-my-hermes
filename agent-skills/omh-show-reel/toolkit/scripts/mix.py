@@ -14,12 +14,14 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import wave
 
 from new_project import no_links
 from synth_music import audio_settings, place, write_wav
 from timeline import number, read_spec
 
+TRUE_PEAK_DB = -1.5  # leaves room for the AAC encode in finish.py, which checks -0.9
 MODES = ("muted", "music-only", "narration", "narration+bed/SFX")
 
 
@@ -73,6 +75,31 @@ def measure_loudness(path, ffmpeg, target=-14):
     return parse_loudnorm(result.stderr)
 
 
+def normalize(source, out, ffmpeg, target, rate):
+    """Measure, apply one constant gain, then limit true peaks at 4x rate; correct the gain at most 3 times.
+
+    A constant gain keeps the ducking and automation; loudnorm's own dynamic mode would rewrite them.
+    """
+    before = measure_loudness(source, ffmpeg, target)
+    gain = target - before["input_i"]
+    limit = 10**((TRUE_PEAK_DB - .3) / 20)
+    after = before
+    for attempt in range(4):
+        subprocess.run([str(ffmpeg), "-nostdin", "-v", "error", "-y", "-i", str(source), "-af",
+                        f"volume={gain:.3f}dB:precision=double,aresample={rate*4},alimiter=limit={limit:.6f}:attack=5:release=60:level=false:latency=true,aresample={rate}",
+                        "-c:a", "pcm_s16le", "-bitexact", str(out)], capture_output=True, check=True, timeout=120)
+        after = measure_loudness(out, ffmpeg, target)
+        error = target - after["input_i"]
+        if abs(error) <= .3:
+            break
+        if attempt < 3:
+            gain += error
+    if abs(target - after["input_i"]) > 1 or after["input_tp"] > TRUE_PEAK_DB + .1:
+        raise ValueError(f"HOLD: mix measures {after['input_i']} LUFS / {after['input_tp']} dBTP after normalization to {target}; rebalance the tracks")
+    return after, {"target_lufs": target, "premaster_lufs": before["input_i"], "gain_db": round(gain, 3), "true_peak_ceiling_db": TRUE_PEAK_DB,
+                   "stems": "written before this gain and limiter"}
+
+
 def mix(spec, root):
     duration, rate, count = audio_settings(spec)
     mode = spec["mode"]
@@ -83,7 +110,7 @@ def mix(spec, root):
     if mode == "muted":
         if any(spec.get(k) for k in ("music", "narration", "sfx")):
             raise ValueError("muted mode cannot silently discard requested tracks")
-        return empty(), {"narration": voice, "bed": music, "sfx": sfx}, {"mode": mode, "loudness": "not_applicable_muted", "buried_hits": []}
+        return empty(), {"narration": voice, "bed": music, "sfx": sfx}, {"mode": mode, "loudness": "not_applicable_muted", "buried_hits": [], "uncovered_music": []}
     required = ["music"] if mode == "music-only" else ["narration"] if mode == "narration" else ["narration", "music"]
     for key in required:
         if not isinstance(spec.get(key), dict) or not spec[key].get("file"):
@@ -99,6 +126,12 @@ def mix(spec, root):
             at = number(config.get("start", 0), "track start", 0, duration)
             gain = 10**(number(config.get("gain_db", 0), "gain_db", -80, 12)/20)
             place(buffer, tracks[key], at, rate, gain)
+    uncovered = []
+    if "music" in tracks:
+        # A bed shorter than the film leaves silence that the loudness gain cannot reveal.
+        begin = spec["music"].get("start", 0)
+        finish = min(duration, begin + len(tracks["music"]) / 2 / rate)
+        uncovered = [{"start": round(a, 3), "end": round(b, 3)} for a, b in ((0, begin), (finish, duration)) if b - a > .25]
     automation = spec.get("music", {}).get("automation", [])
     points = [(number(t, "automation time", 0, duration), number(db, "automation dB", -80, 12)) for t, db in automation]
     if any(b[0] <= a[0] for a, b in zip(points, points[1:])):
@@ -157,16 +190,20 @@ def mix(spec, root):
         if sfx_db < bed_db:
             buried.append({"at": at, "file": name, "sfx_db": round(sfx_db, 2), "bed_db": round(bed_db, 2)})
     ceiling = 10**(-1/20)
-    output = array.array("f", (max(-ceiling, min(ceiling, v+b+s)) for v, b, s in zip(voice, bed, sfx)))
+    output = array.array("f", (v+b+s for v, b, s in zip(voice, bed, sfx)))
     peak = max(abs(v) for v in output)
-    return output, {"narration": voice, "bed": bed, "sfx": sfx}, {"mode": mode, "speech_active_samples": active_samples, "sample_peak_dbfs": 20*math.log10(peak) if peak else None, "loudness": "not_measured", "listening": "not_observed", "buried_hits": buried}
+    if peak > ceiling:  # Lower the whole sum; clipping single samples would distort the hits.
+        output = array.array("f", (v * ceiling / peak for v in output))
+        peak = ceiling
+    return output, {"narration": voice, "bed": bed, "sfx": sfx}, {"mode": mode, "speech_active_samples": active_samples, "sample_peak_dbfs": 20*math.log10(peak) if peak else None, "loudness": "not_measured", "listening": "not_observed", "buried_hits": buried, "uncovered_music": uncovered}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("spec", type=Path)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--ffmpeg", type=Path)
+    parser.add_argument("--ffmpeg", default="ffmpeg", help="needed unless the mode is muted or --no-normalize is given")
+    parser.add_argument("--no-normalize", action="store_true", help="write the unmeasured sum; finish.py will then likely fail its loudness check")
     parser.add_argument("--target-lufs", type=float, default=-14)
     args = parser.parse_args()
     spec = read_spec(args.spec)
@@ -176,14 +213,28 @@ def main():
         no_links(path)
         if path.exists():
             raise FileExistsError("existing mix/stem/receipt preserved")
-    write_wav(args.out, output, spec.get("sample_rate", 48000))
+    rate = spec.get("sample_rate", 48000)
+    if spec["mode"] == "muted" or args.no_normalize:
+        write_wav(args.out, output, rate)
+    else:
+        target = number(args.target_lufs, "target LUFS", -30, -5)
+        # Measure and correct in scratch space: a refused mix leaves no output behind.
+        with tempfile.TemporaryDirectory() as scratch:
+            source, mastered = Path(scratch) / "sum.wav", Path(scratch) / "mastered.wav"
+            write_wav(source, output, rate)
+            report["loudness"], report["normalization"] = normalize(source, mastered, args.ffmpeg, target, rate)
+            master = read_wav(mastered.resolve(), rate)
+        # Same sample count as the timeline, whatever the resampler rounded.
+        master = array.array("f", master[:len(output)]) + array.array("f", [0.]) * max(0, len(output) - len(master))
+        write_wav(args.out, master, rate)
+        report["sample_peak_dbfs"] = 20*math.log10(max(abs(v) for v in master))
     for key, stem in stems.items():
-        write_wav(args.out.with_name(args.out.stem+"_"+key+".wav"), stem, spec.get("sample_rate", 48000))
-    if args.ffmpeg and spec["mode"] != "muted":
-        report["loudness"] = measure_loudness(args.out, args.ffmpeg, number(args.target_lufs, "target LUFS", -30, -5))
-    report.update(artifact_sha256=hashlib.sha256(args.out.read_bytes()).hexdigest(), limitations=["Sample limiter is not true-peak certification", "Post-AAC must be measured separately", "No listening/artistic approval"])
+        write_wav(args.out.with_name(args.out.stem+"_"+key+".wav"), stem, rate)
+    report.update(artifact_sha256=hashlib.sha256(args.out.read_bytes()).hexdigest(), limitations=["Loudness and true peak are FFmpeg loudnorm measurements, not a listening check", "Post-AAC must be measured separately", "No listening/artistic approval"])
     args.out.with_suffix(".receipt.json").write_text(json.dumps(report, indent=2)+"\n", encoding="utf-8")
     print(json.dumps(report))
+    for gap in report["uncovered_music"]:
+        print(f"mix.py: the music file does not cover {gap['start']}-{gap['end']} s of the film", file=sys.stderr)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,199 @@
+{
+  "aspect_ratio": "vertical_9_16",
+  "audience": "meeting participants",
+  "available_actions": [
+    "show_visual_prompt_card",
+    "copy_visual_prompt",
+    "revise_visual_card",
+    "change_visual_language",
+    "choose_image_generator",
+    "setup_image_generator",
+    "record_visual_image",
+    "record_visual_qa",
+    "record_visual_delivery",
+    "show_visual_status"
+  ],
+  "capability_detection": {
+    "meaning": "Wrapper-reported generator availability only; not generation evidence.",
+    "schema_version": "image_generation_capability/v1",
+    "state": "unknown"
+  },
+  "capability_setup": {
+    "next_action": "choose_image_generator",
+    "options": [
+      {
+        "description": "Use an already available GPT/OpenAI-style image generator outside OMH.",
+        "id": "gpt-image",
+        "label": "GPT image tool"
+      },
+      {
+        "description": "Use an image-capable connector that the active Hermes environment already exposes.",
+        "id": "hermes-image-connector",
+        "label": "Existing Hermes connector"
+      },
+      {
+        "description": "Copy the prompt into Midjourney, Stable Diffusion, a design tool, or another external generator.",
+        "id": "generic-image-tool",
+        "label": "Generic image tool"
+      },
+      {
+        "description": "Keep the card prepared and let the user generate or attach an image later.",
+        "id": "prompt-only",
+        "label": "Prompt only"
+      }
+    ],
+    "question": "Which image generation tool should Hermes use for this card?",
+    "recommended_option": "gpt-image",
+    "required": true,
+    "schema_version": "image_generation_setup/v1",
+    "setup_boundary": "Choosing or setting up an image tool is capability preparation only; it is not generated image, visual QA, or delivery evidence.",
+    "state": "needed"
+  },
+  "card_digest": "2ae3d0d7d21bd5623021d12ebf80229094df521207e0b727211576fc9021433f",
+  "card_id": "meeting-2ae3d0d7d21b",
+  "copy_mode": "structured",
+  "domain_key": "sports",
+  "format_profile": {
+    "label": "meeting recap visual card",
+    "structure": [
+      "Context",
+      "Decisions",
+      "Owners",
+      "Risks",
+      "Next actions"
+    ],
+    "theme_direction": "distinguish proposals from agreed decisions",
+    "visual_metaphor": "pair each action with its supplied owner on the same line"
+  },
+  "generation_prompt": "Create a vertical_9_16 meeting recap visual card for meeting. Use language mode source.\nPoster archetype contract (poster_archetype/v1): Sports event poster.\nUse a 9:16 mobile canvas. Keep the main reading path inside the central safe area, away from top and bottom overlays.\nSource kind controls information structure. Distinguish proposals from agreed decisions and pair each action with its supplied owner on the same line.\nPoster visual grammar: kinetic diagonal motion, scoreboard hierarchy, field/court texture, gear closeups, event energy.\nComposition: use movement and arena depth to guide the eye from headline to numbered modules to final status.\nTypography: bold condensed sports headline, scoreboard numerals, jersey-tag labels, short energetic section copy.\nSubject: use a line from the sport itself to carry the eye into the subject, leaving the direction of travel open.\nMaterial and texture direction: rubber grain, chalk lines, jersey knit, scoreboard LEDs, sweat/glare, shoe scuffs, arena haze.\nDepth and lighting direction: use directional light to pick out contact with the playing surface and keep critical details clear.\nCamera and rendering treatment: freeze the point of contact and confine motion streaks to the trailing edge.\nDetected visual domain: sports / sports field and gear.\nChoose at most one supporting cue grounded in the copy from court markings, running-track lanes, jersey fabric, equipment silhouettes, scoreboard rhythm, motion streaks.\nPremium scene reference, only where relevant: sports editorial background with real court or track texture, equipment close-ups, motion blur, sweat/chalk detail, and stadium depth.\nBackground plate: real court or running-track surface photographed at ground level, with chalk marks, shoe scuffs, gear close-ups, scoreboard glow, and crowd-depth bokeh only if it supports the subject.\nPalette: stadium navy, court green, track orange, chalk white, energetic accent colors.\nGuardrail: avoid corporate cards with sports icons pasted on top, static grids, and generic blue/orange palettes. Avoid color-swapped templates, generic glass cards and decorative details unrelated to the source.\nKeep the fixed ratio. If copy does not fit, simplify the artwork or request an edited proof before rendering.\nShow the finished artwork edge to edge. Keep copy on a quiet field with clear margins.\nOnly typeset the copy below, preserving every name, number, unit, qualifier and glyph exactly. Use the first title as a source label and the final detail as a footer when appropriate. Keep the final credit small and legible. Add no other text.\n\nBatch jobs keep running longer\nDecision: The team will club two queues together\nOMH generated",
+  "image_text": {
+    "evidence_footer": "prepared, not evidence",
+    "footer": "OMH generated",
+    "headline": "Batch jobs keep running longer"
+  },
+  "languages": [
+    "source"
+  ],
+  "layout": {
+    "background_plate_rule": "Background plate requirement: reserve low-detail space for type before placing the subject or plotting marks.",
+    "brand_mark": "OMH generated",
+    "composition_rule": "Preserve supplied source label, headline, readable section modules, evidence footer and a small OMH generated mark. Use the selected poster grammar to group the copy.",
+    "density_rule": "Keep the fixed ratio. If copy does not fit, simplify the artwork or request an edited proof before rendering.",
+    "hierarchy": "Decision",
+    "poster_archetype": "sports_event",
+    "poster_archetype_rule": "Keep source kind, domain scene, and poster archetype separate: source kind controls information structure, domain controls subject matter and material world, poster archetype controls the visual grammar.",
+    "quality_rule": "Premium image standard: make one subject or comparison recognizable at thumbnail size and keep every label legible at delivery size.",
+    "recommended_aspect_ratio": "vertical_9_16",
+    "sections": [
+      "decision"
+    ],
+    "type": "meeting_recap_card"
+  },
+  "missing_structured_inputs": [],
+  "negative_prompt": "Do not invent facts, owners, decisions, test results, approvals, or delivery claims. Do not render tiny unreadable paragraphs. Do not hide source uncertainty. Do not add logos or platform marks unless the user supplied them.",
+  "not_evidence_until_observed": [
+    "image_generated",
+    "visual_qa_passed",
+    "delivered"
+  ],
+  "poster_archetype": "sports_event",
+  "poster_archetype_profile": {
+    "avoid": "avoid corporate cards with sports icons pasted on top, static grids, and generic blue/orange palettes",
+    "background_behavior": "make the card feel athletic through motion, lens, material, and spatial cues rather than only changing colors",
+    "best_for": [
+      "sports research",
+      "team updates",
+      "sponsorship briefs",
+      "gear or club announcements"
+    ],
+    "composition_principle": "use movement and arena depth to guide the eye from headline to numbered modules to final status",
+    "id": "sports_event",
+    "image_strategy": "use a line from the sport itself to carry the eye into the subject, leaving the direction of travel open",
+    "label": "Sports event poster",
+    "schema_version": "poster_archetype/v1",
+    "texture_finish": "rubber grain, chalk lines, jersey knit, scoreboard LEDs, sweat/glare, shoe scuffs, arena haze",
+    "type_treatment": "bold condensed sports headline, scoreboard numerals, jersey-tag labels, short energetic section copy",
+    "visual_grammar": "kinetic diagonal motion, scoreboard hierarchy, field/court texture, gear closeups, event energy"
+  },
+  "quality_checks": [
+    {
+      "boundary": "prompt guidance is not visual QA evidence",
+      "name": "text_readable",
+      "required_evidence": "visual_qa_observed"
+    },
+    {
+      "boundary": "extractive draft copy still requires review before public use",
+      "name": "facts_match_source",
+      "required_evidence": "human_or_wrapper_review"
+    },
+    {
+      "boundary": "generated image evidence is not delivery evidence",
+      "name": "delivery_confirmed",
+      "required_evidence": "delivery_observed"
+    }
+  ],
+  "requires_human_or_hermes_review": false,
+  "schema_version": "visual_prompt_card/v1",
+  "sections": [
+    {
+      "image_text": "The team will club two queues together",
+      "max_words": 28,
+      "priority": "primary",
+      "role": "decision",
+      "title": "Decision"
+    }
+  ],
+  "source_excerpt": "",
+  "source_kind": "meeting",
+  "status": "prepared",
+  "style_direction": {
+    "avoid_style": "Avoid color-swapped templates, generic glass cards and decorative details unrelated to the source.",
+    "background": "court markings, running-track lanes, jersey fabric, equipment silhouettes, scoreboard rhythm, motion streaks",
+    "background_plate": "real court or running-track surface photographed at ground level, with chalk marks, shoe scuffs, gear close-ups, scoreboard glow, and crowd-depth bokeh",
+    "camera_treatment": "sports editorial low-angle lens, motion blur on background action, sharp foreground callouts, rim light, and energetic diagonal composition",
+    "composition": "use diagonal motion, scoreboard callouts, and field/court spatial cues so the card feels athletic rather than corporate",
+    "depth_lighting": "arena-style directional light with crisp shadows, kinetic depth, foreground gear silhouettes, and readable overlay panels",
+    "domain_key": "sports",
+    "material_texture": "rubber court grain, jersey knit, scuffed sneaker leather, chalk lines, scoreboard LEDs, and energetic motion streaks",
+    "mood": "kinetic sports editorial with distinguish proposals from agreed decisions",
+    "motifs": [
+      "court arcs",
+      "track lanes",
+      "scoreboard blocks",
+      "gear silhouettes",
+      "motion arrows"
+    ],
+    "palette": "stadium navy, court green, track orange, chalk white, energetic accent colors",
+    "poster_archetype": "sports_event",
+    "poster_composition_principle": "use movement and arena depth to guide the eye from headline to numbered modules to final status",
+    "poster_image_strategy": "use a line from the sport itself to carry the eye into the subject, leaving the direction of travel open",
+    "poster_texture_finish": "rubber grain, chalk lines, jersey knit, scoreboard LEDs, sweat/glare, shoe scuffs, arena haze",
+    "poster_type_treatment": "bold condensed sports headline, scoreboard numerals, jersey-tag labels, short energetic section copy",
+    "poster_visual_grammar": "kinetic diagonal motion, scoreboard hierarchy, field/court texture, gear closeups, event energy",
+    "scene_quality": "sports editorial background with real court or track texture, equipment close-ups, motion blur, sweat/chalk detail, and stadium depth",
+    "typography": "readable labels, medium-density copy, and enough canvas height for the selected format"
+  },
+  "visual_format": "meeting_recap_card",
+  "visual_theme": {
+    "avoid_style": "Avoid color-swapped templates, generic glass cards and decorative details unrelated to the source.",
+    "background_plate": "real court or running-track surface photographed at ground level, with chalk marks, shoe scuffs, gear close-ups, scoreboard glow, and crowd-depth bokeh",
+    "background_scene": "court markings, running-track lanes, jersey fabric, equipment silhouettes, scoreboard rhythm, motion streaks",
+    "camera_treatment": "sports editorial low-angle lens, motion blur on background action, sharp foreground callouts, rim light, and energetic diagonal composition",
+    "composition": "use diagonal motion, scoreboard callouts, and field/court spatial cues so the card feels athletic rather than corporate",
+    "depth_lighting": "arena-style directional light with crisp shadows, kinetic depth, foreground gear silhouettes, and readable overlay panels",
+    "domain_key": "sports",
+    "format_contract": "OMH format contract: keep source badge, headline, content modules, evidence footer, and small 'OMH generated' mark stable; use supplied labels only and let the selected poster grammar govern the medium and type placement.",
+    "label": "sports field and gear",
+    "material_texture": "rubber court grain, jersey knit, scuffed sneaker leather, chalk lines, scoreboard LEDs, and energetic motion streaks",
+    "motifs": [
+      "court arcs",
+      "track lanes",
+      "scoreboard blocks",
+      "gear silhouettes",
+      "motion arrows"
+    ],
+    "palette": "stadium navy, court green, track orange, chalk white, energetic accent colors",
+    "scene_quality": "sports editorial background with real court or track texture, equipment close-ups, motion blur, sweat/chalk detail, and stadium depth",
+    "style_family": "kinetic sports editorial"
+  }
+}

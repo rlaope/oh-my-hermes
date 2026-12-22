@@ -16,7 +16,7 @@
     "README.md": {
       "classification": "original_omh",
       "license": "MIT",
-      "local_sha256": "c59075b09e6a79d8ff18d22757e004b41fa9d320b2bdc6b42a3ea121936405f5",
+      "local_sha256": "9bec8658d736f63e4e3401a208d2e2ef3f5f9a48b2de487d40c5e7a111be8872",
       "modification_notice": "Original OMH companion guidance/helper/example",
       "upstream": []
     },
@@ -159,8 +159,8 @@
     "scripts/mix.py": {
       "classification": "modified_derivative",
       "license": "MIT",
-      "local_sha256": "481664087918ed94757bb917bfcc794c159531ea292bb136fb0333085145635a",
-      "modification_notice": "Cue placement, speech ducking and gain automation adapted to stdlib PCM; required tracks fail closed; reports SFX buried under the bed",
+      "local_sha256": "30c958ac2e9d63a41f6238ea43e5fb5f6d99cac2dc54a2574ed969b4a5f224ef",
+      "modification_notice": "Cue placement, speech ducking and gain automation adapted to stdlib PCM; required tracks fail closed; constant-gain loudness master with a true-peak limiter; reports SFX buried under the bed",
       "upstream": [
         {
           "path": "scripts/mix.py",
@@ -171,8 +171,8 @@
     "scripts/motion_check.py": {
       "classification": "modified_derivative",
       "license": "MIT",
-      "local_sha256": "7996fd01f8576cea033bc25028c1f53d443749f5f529349f65f719d3a3dcde98",
-      "modification_notice": "Native-fps change-area stills, cuts and opposing-pair flashes with general/kinetic profiles, end-card exclusion, reference comparison and authored intentional holds; stdlib",
+      "local_sha256": "11e4abe5ecaef9d43fcd2380a7a4287640d653f7860c8dcf09bb1f05155ec8be",
+      "modification_notice": "Stills judged on frames 0.25 s apart, native-fps cuts and opposing-pair flashes with general/kinetic profiles, end-card exclusion, reference comparison and authored intentional holds; stdlib",
       "upstream": [
         {
           "path": "scripts/motion_check.py",
@@ -219,7 +219,7 @@
     "scripts/preflight.py": {
       "classification": "modified_derivative",
       "license": "MIT",
-      "local_sha256": "195670f4fc7d9652b04213422c79b6c52ebc282f20bae419f9d0e2b9056d9aa8",
+      "local_sha256": "2415f89f639a9cfa731379e495a01f57d808e54eb595548c645981b0687bddce",
       "modification_notice": "Local-only checks of the passed browser/dependency root, tool paths overridable (default from PATH) and key presence; no provider call, install or font scan",
       "upstream": [
         {
@@ -243,8 +243,8 @@
     "scripts/qa_check.py": {
       "classification": "modified_derivative",
       "license": "MIT",
-      "local_sha256": "218868658a6bc45132b2ed9e8880547742d56b8c80629208fd56cf9a4c761834",
-      "modification_notice": "Audio-mode-aware decode and measurements; H.264 level ceiling and macOS hardware-decode policy keys; no STT client",
+      "local_sha256": "d7d3173155800c8b58f0c7c51a6632869d0483a2a899a233d54d022030f4db0f",
+      "modification_notice": "Audio-mode-aware decode and measurements; H.264 level ceiling and macOS hardware-decode policy keys; black stretches, one-frame flashes and audio length with declared exceptions; no STT client",
       "upstream": [
         {
           "path": "scripts/qa_check.py",
@@ -255,8 +255,8 @@
     "scripts/render.mjs": {
       "classification": "modified_derivative",
       "license": "MIT",
-      "local_sha256": "46c6fee6e49e9ccbfb022414e448642f58d3ae24d0b293b4dcf153d6b7c51acd",
-      "modification_notice": "Puppeteer adapter with a realpath allowlist server; keeps upstream --scale/--sub/--shutter/--crf 16/--preset/--from/--to/--every; serial capture piped to FFmpeg with frame-clock throttling off; project.json cuts keep sub-frame samples inside each shot",
+      "local_sha256": "6219787a9181ce2cca63b6a5b3160501bda0463f554ba826db4cefcbe2d66ac7",
+      "modification_notice": "Puppeteer adapter with a realpath allowlist server; keeps upstream --scale/--sub/--shutter/--crf 16/--preset/--from/--to/--every; serial capture piped to FFmpeg with frame-clock throttling off; project.json cuts keep sub-frame samples inside each shot; default colour path keeps page code values, --color zscale converts the transfer",
       "upstream": [
         {
           "path": "scripts/render.mjs",
@@ -306,8 +306,8 @@
     "references/craft-audio.md": {
       "classification": "translated_derivative",
       "license": "MIT",
-      "local_sha256": "130b7866a4b8e4f33c91064bd5b54827c8579f37433e704138cd410a11754430",
-      "modification_notice": "Translated from upstream references/audio.md@64521220a: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; inline OMH notes where the locale/brief policy overrides an upstream default; OMH header",
+      "local_sha256": "663fe1ab783c6432141f89e37f64ce7a4ca8c2f795885bd206f6db3942b2d69d",
+      "modification_notice": "Translated from upstream references/audio.md@64521220a: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; commands rewritten to this toolkit's flags; inline OMH notes and rule changes (cut timing, count-ups, UI capture, photo rights) where OMH policy overrides an upstream default; OMH header",
       "upstream": [
         {
           "path": "references/audio.md",
@@ -318,8 +318,8 @@
     "references/craft-brief.md": {
       "classification": "translated_derivative",
       "license": "MIT",
-      "local_sha256": "b645f0f2de47978bf7667613781607b02c1a81217588f418b6f91196649d8425",
-      "modification_notice": "Translated from upstream references/brief.md@64521220a: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; inline OMH notes where the locale/brief policy overrides an upstream default; OMH header",
+      "local_sha256": "bcc2da6525d1b52204cea8381b6ebbb50dcd0c9a2b58354512516e4e2e0f5e06",
+      "modification_notice": "Translated from upstream references/brief.md@64521220a: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; commands rewritten to this toolkit's flags; inline OMH notes and rule changes (cut timing, count-ups, UI capture, photo rights) where OMH policy overrides an upstream default; OMH header",
       "upstream": [
         {
           "path": "references/brief.md",
@@ -330,8 +330,8 @@
     "references/craft-design.md": {
       "classification": "translated_derivative",
       "license": "MIT",
-      "local_sha256": "1ce2077db612d28d16d05c46106e1e6a3de52e29b56e521141c0f9975453aec8",
-      "modification_notice": "Translated from upstream references/design.md@64521220a: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; inline OMH notes where the locale/brief policy overrides an upstream default; OMH header",
+      "local_sha256": "0a60a66575af48151081fce1661b9aa2d414bf3083e1e8db24584df763748646",
+      "modification_notice": "Translated from upstream references/design.md@64521220a: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; commands rewritten to this toolkit's flags; inline OMH notes and rule changes (cut timing, count-ups, UI capture, photo rights) where OMH policy overrides an upstream default; OMH header",
       "upstream": [
         {
           "path": "references/design.md",
@@ -342,8 +342,8 @@
     "references/craft-engine.md": {
       "classification": "translated_derivative",
       "license": "MIT",
-      "local_sha256": "0a60cc67a3b1ffa32a07cf82b6da3354b4e8c25ce6c32d51a7aba953d383f607",
-      "modification_notice": "Translated from upstream references/engine.md@64521220a: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; inline OMH notes where the locale/brief policy overrides an upstream default; OMH header",
+      "local_sha256": "2568a7a1a8e645dcaf0fbb4b95fbec78adea4d61672442e817dc2d1264f9d238",
+      "modification_notice": "Translated from upstream references/engine.md@64521220a: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; commands rewritten to this toolkit's flags; inline OMH notes and rule changes (cut timing, count-ups, UI capture, photo rights) where OMH policy overrides an upstream default; OMH header",
       "upstream": [
         {
           "path": "references/engine.md",
@@ -354,8 +354,8 @@
     "references/craft-images.md": {
       "classification": "translated_derivative",
       "license": "MIT",
-      "local_sha256": "43803a8aeccf2d6f8432f8ecc439689847c9763b21434ed1c09a66818b46c8c8",
-      "modification_notice": "Translated from upstream references/images.md@64521220a: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; inline OMH notes where the locale/brief policy overrides an upstream default; OMH header",
+      "local_sha256": "28b276cc2b2f2d148c1ca0ea1ef095dcfd32dc108304469fab7b3a4957a25098",
+      "modification_notice": "Translated from upstream references/images.md@64521220a: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; commands rewritten to this toolkit's flags; inline OMH notes and rule changes (cut timing, count-ups, UI capture, photo rights) where OMH policy overrides an upstream default; OMH header",
       "upstream": [
         {
           "path": "references/images.md",
@@ -366,8 +366,8 @@
     "references/craft-qa.md": {
       "classification": "translated_derivative",
       "license": "MIT",
-      "local_sha256": "2c1fa45e8f587b0db40adf3e9bdb936b2ffd95c2a99bd3d1deb7eb5d8aa66df4",
-      "modification_notice": "Translated from upstream references/qa.md@64521220a: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; inline OMH notes where the locale/brief policy overrides an upstream default; OMH header",
+      "local_sha256": "387c0fc788934d7bb0a01510fc2f59c429c367fa0d848fcd76bcc37a848c82c8",
+      "modification_notice": "Translated from upstream references/qa.md@64521220a: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; commands rewritten to this toolkit's flags; inline OMH notes and rule changes (cut timing, count-ups, UI capture, photo rights) where OMH policy overrides an upstream default; OMH header",
       "upstream": [
         {
           "path": "references/qa.md",
@@ -378,8 +378,8 @@
     "references/craft-story.md": {
       "classification": "translated_derivative",
       "license": "MIT",
-      "local_sha256": "10009256d084798352037a7f2725978bf1bd93e7dcd11b7e74ecb04223da7ac9",
-      "modification_notice": "Translated from upstream references/story.md@64521220a: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; inline OMH notes where the locale/brief policy overrides an upstream default; OMH header",
+      "local_sha256": "3f2e8cfc7c75c7414de295fd061f004493445165e3622e13ec3a0a09eede1f3a",
+      "modification_notice": "Translated from upstream references/story.md@64521220a: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; commands rewritten to this toolkit's flags; inline OMH notes and rule changes (cut timing, count-ups, UI capture, photo rights) where OMH policy overrides an upstream default; OMH header",
       "upstream": [
         {
           "path": "references/story.md",
@@ -390,8 +390,8 @@
     "references/craft-techniques-2.md": {
       "classification": "translated_derivative",
       "license": "MIT",
-      "local_sha256": "963bbef8b4595d0d9d9e3ce44719b0f2a65a9bd7595f3f26482747908636fe68",
-      "modification_notice": "Translated from upstream references/techniques.md@64521220a: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; inline OMH notes where the locale/brief policy overrides an upstream default; OMH header",
+      "local_sha256": "e73dd39a2492359cb8255e50bf84cdc74519bb90a5680f08fea0eca3f4b8e3bd",
+      "modification_notice": "Translated from upstream references/techniques.md@64521220a: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; commands rewritten to this toolkit's flags; inline OMH notes and rule changes (cut timing, count-ups, UI capture, photo rights) where OMH policy overrides an upstream default; OMH header",
       "upstream": [
         {
           "path": "references/techniques.md",
@@ -402,8 +402,8 @@
     "references/craft-techniques.md": {
       "classification": "translated_derivative",
       "license": "MIT",
-      "local_sha256": "1157d2a978e471f3e15ffb80c35da10e4dc4c3df414cd46d11b40fc9cec43796",
-      "modification_notice": "Translated from upstream references/techniques.md@64521220a: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; inline OMH notes where the locale/brief policy overrides an upstream default; OMH header",
+      "local_sha256": "f6c540385e673fbfe9b5b080bfe4b31b56e6dbbee4c250a1c204e83badb0b276",
+      "modification_notice": "Translated from upstream references/techniques.md@64521220a: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; commands rewritten to this toolkit's flags; inline OMH notes and rule changes (cut timing, count-ups, UI capture, photo rights) where OMH policy overrides an upstream default; OMH header",
       "upstream": [
         {
           "path": "references/techniques.md",
@@ -414,8 +414,8 @@
     "references/craft-workflow.md": {
       "classification": "translated_derivative",
       "license": "MIT",
-      "local_sha256": "4ec5bf0a670e41d314ecca56bdcf0cb0449ac6bf3a8ac2811dce93041aa66cea",
-      "modification_notice": "Translated from upstream SKILL.md@64521220a: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; inline OMH notes where the locale/brief policy overrides an upstream default; OMH header",
+      "local_sha256": "34cabd87b84e8526fd4a13e67c31830d39ae9a282ab7a6617dc9f77ee181586e",
+      "modification_notice": "Translated from upstream SKILL.md@64521220a: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; commands rewritten to this toolkit's flags; inline OMH notes and rule changes (cut timing, count-ups, UI capture, photo rights) where OMH policy overrides an upstream default; OMH header",
       "upstream": [
         {
           "path": "SKILL.md",

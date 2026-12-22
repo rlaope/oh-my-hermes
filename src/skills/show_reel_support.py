@@ -85,12 +85,12 @@ MODIFICATIONS = {
     "assets/engine/scenes.js": ("upstream_with_notice", "Upstream bytes unmodified below a prepended attribution notice"),
     "assets/engine/index.html": ("modified_derivative", "fonts.css link moved after the inline style so explicit-font tokens win; attribution notice"),
     "scripts/new_project.py": ("modified_derivative", "Upstream folder layout and engine template; explicit local fonts with family/weight read from the font, no download or npm setup, existing project refused"),
-    "scripts/render.mjs": ("modified_derivative", "Puppeteer adapter with a realpath allowlist server; keeps upstream --scale/--sub/--shutter/--crf 16/--preset/--from/--to/--every; serial capture piped to FFmpeg with frame-clock throttling off; project.json cuts keep sub-frame samples inside each shot"),
+    "scripts/render.mjs": ("modified_derivative", "Puppeteer adapter with a realpath allowlist server; keeps upstream --scale/--sub/--shutter/--crf 16/--preset/--from/--to/--every; serial capture piped to FFmpeg with frame-clock throttling off; project.json cuts keep sub-frame samples inside each shot; default colour path keeps page code values, --color zscale converts the transfer"),
     "scripts/timeline.py": ("modified_derivative", "Explicit cue graph plus the upstream script.json composition with a stdlib envelope; music.dropN cues from the analysis"),
     "scripts/synth_music.py": ("modified_derivative", "Seeded section score and SFX rewritten for stdlib PCM"),
-    "scripts/mix.py": ("modified_derivative", "Cue placement, speech ducking and gain automation adapted to stdlib PCM; required tracks fail closed; reports SFX buried under the bed"),
-    "scripts/motion_check.py": ("modified_derivative", "Native-fps change-area stills, cuts and opposing-pair flashes with general/kinetic profiles, end-card exclusion, reference comparison and authored intentional holds; stdlib"),
-    "scripts/qa_check.py": ("modified_derivative", "Audio-mode-aware decode and measurements; H.264 level ceiling and macOS hardware-decode policy keys; no STT client"),
+    "scripts/mix.py": ("modified_derivative", "Cue placement, speech ducking and gain automation adapted to stdlib PCM; required tracks fail closed; constant-gain loudness master with a true-peak limiter; reports SFX buried under the bed"),
+    "scripts/motion_check.py": ("modified_derivative", "Stills judged on frames 0.25 s apart, native-fps cuts and opposing-pair flashes with general/kinetic profiles, end-card exclusion, reference comparison and authored intentional holds; stdlib"),
+    "scripts/qa_check.py": ("modified_derivative", "Audio-mode-aware decode and measurements; H.264 level ceiling and macOS hardware-decode policy keys; black stretches, one-frame flashes and audio length with declared exceptions; no STT client"),
     "scripts/contact_sheet.py": ("modified_derivative", "English messages, tool paths overridable (default from PATH) and explicit --label-font, FFmpeg tile path without Pillow, -fps_mode for FFmpeg 8+"),
     "scripts/finish.py": ("modified_derivative", "English messages and suffixes, tool paths overridable (default from PATH), outputs must be new, failing spec exits 1, 1080p share copy pinned to H.264 level 4.2"),
     "scripts/preflight.py": ("modified_derivative", "Local-only checks of the passed browser/dependency root, tool paths overridable (default from PATH) and key presence; no provider call, install or font scan"),
@@ -103,7 +103,7 @@ MODIFICATIONS = {
     "assets/sfx_presets.json": ("unmodified_upstream", "Upstream bytes verbatim (JSON allows no notice)"),
 }
 # Skill references translated from upstream: English translation of the complete text, cross-references
-# renamed to references/craft-*.md, with an OMH header that maps upstream commands to this toolkit.
+# renamed to references/craft-*.md, with an OMH header and commands rewritten to this toolkit's flags.
 # techniques.md is split at T10 into two references to stay under the per-reference size ceiling.
 CRAFT_REFERENCES = {
     "craft-workflow": "SKILL.md", "craft-brief": "references/brief.md", "craft-story": "references/story.md",
@@ -134,7 +134,7 @@ def provenance_manifest():
             "local_sha256": hashlib.sha256(craft.joinpath(f"{name}.md").read_bytes()).hexdigest(),
             "classification": "translated_derivative",
             "upstream": [{"path": source, "sha256": UPSTREAM_SOURCES[source]}],
-            "modification_notice": f"Translated from upstream {source}@{REVISION[:9]}: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; inline OMH notes where the locale/brief policy overrides an upstream default; OMH header",
+            "modification_notice": f"Translated from upstream {source}@{REVISION[:9]}: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; commands rewritten to this toolkit's flags; inline OMH notes and rule changes (cut timing, count-ups, UI capture, photo rights) where OMH policy overrides an upstream default; OMH header",
             "license": "MIT",
         }
         for name, source in CRAFT_REFERENCES.items()

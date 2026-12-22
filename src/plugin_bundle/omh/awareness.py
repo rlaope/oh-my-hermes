@@ -50,6 +50,7 @@ from .code_review_cues import code_review_request_guard_applies, request_sentenc
 from .command_verb import DIRECT_CODING_EDIT_VERBS, command_words, commanded_words, leads_with_code_edit
 from .text_fold import message_cache, routing_text_scope, _compact_cue_text, normalized_phrase as _fold_phrase
 from .reference_regions import executable_routing_text, reference_regions
+from .whole_request_cues import whole_request_skill
 from .degradation import (
     COMPONENT_LOCALIZED_ROUTING_TEXT,
     COMPONENT_LOOP_ROUTE_HINT_ASSESSMENT,
@@ -8813,6 +8814,10 @@ def _rule_suppressed_by_context(
     facts: Mapping[str, bool] | None = None,
 ) -> bool:
     rule_id = str(rule.get("id", ""))
+    # The router gives a whole-request page or UI phrase to its own skill, so
+    # one word of it ("screenshot", "review") names no other workflow here.
+    if whole_request_skill(raw or text) not in ("", str(rule.get("workflow") or "")):
+        return True
     if rule_id == "data_share_review":
         # `shielded`: the masker removed quoted, code, link or relayed text
         # from the message before `text` was made; what it named is unread,

@@ -7,5 +7,5 @@
   "tolerance": 30,
   "target_height": 128,
   "output": "new-output-dir",
-  "note": "Text example of the layout/arguments, not an executable fixture. The output must be a new directory; rows x cols must divide the sheet exactly; 1xN strip layouts are refused."
+  "note": "Text example of the layout/arguments, not an executable fixture. The output must be a new directory; a grid that does not divide the sheet gets cell edges rounded to whole pixels (grid_fit in qc.json); 1xN strip layouts are refused."
 }

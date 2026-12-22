@@ -60,7 +60,8 @@ measurement with a stated number, not an impression.
   of the width and height of the body safe area (16:9: x 120-1800, y 120-900)
   and the subtitle band y 940-1040 stays clear. A shot that is not
   product-led, such as a title or a quote, follows the safe areas instead.
-  Text rows are at least 2% of the frame's shorter side (22 px at 1080). Choose terminal columns and
+  Text rows are at least 3% of the frame's shorter side (32 px at 1080), the
+  minimum `references/craft-design.md` sets for text that must be read. Choose terminal columns and
   rows, or the viewport, from that area and row height; never keep a default
   size and letterbox it. Record the area used, the measured fractions and the
   row height.
@@ -144,10 +145,17 @@ additions bind that pass to the record:
 `technical_verdict` binds final hash to decode/frame/color/audio/size observations.
 `artistic_verdict` binds that SAME revision to actual delivery-size style, story,
 material/motion/cut critique, source fidelity, anti-slide decision and the
-weakest scene's disposition. `playback_verdict` needs observed full-speed viewing;
-`listening_verdict` needs observed hearing of final audio, or reasoned not_applicable
-for a muted brief. Missing required observations remain HOLD/not_observed.
-Automated motion/loudness numbers, source inspection and tool names cannot fill
-those fields. Native-language and accessibility review remain separately scoped.
+weakest scene's disposition. `playback_verdict` binds the final file to checks an
+agent can make without watching it: `qa_check.py` and `motion_check.py` over every
+frame, plus viewed frames at 1 s steps and three frames either side of each cut.
+Watching at full speed is the owner-watch item. List it in the delivery with the
+file path and what to look and listen for, as pending until the person says they
+watched; pending alone does not block PASS, and it is never reported as observed.
+`listening_verdict` splits the same way: loudness, true peak, sound length and
+measured onsets against their cues in the final file decide it, or a reasoned
+not_applicable for a muted brief. Hearing the mix is an owner-watch item too:
+pending, not blocking PASS, never reported as observed. A missing required
+technical check, right or spend approval remains HOLD. Metrics alone never fill
+`artistic_verdict`. Native-language and accessibility review remain separately scoped.
 A technique/locale fixture is never the complete commissioned film or evidence
 that real product actions shown as concepts actually ran.
