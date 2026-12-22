@@ -186,12 +186,31 @@ def met(record: dict, value: float) -> bool:
     return value >= record["target"] if record["direction"] == "at_least" else value <= record["target"]
 
 
-def wake(record: dict, event: str) -> bool:
-    """Message the user only for the four events, at most WAKE_CAP times, recorded before send."""
+def wake(record: dict, event: str, text: str | None = None) -> bool:
+    """Message the user only for the four events, at most WAKE_CAP times, recorded before send: the sentence waits
+    in the record's outbox, saved with the event, until a tick sends it (`_send`)."""
     if event not in WAKE_EVENTS or len(record["wakes"]) >= WAKE_CAP:
         return False
     record["wakes"].append({"event": event, "at": time.time()})
+    if text:
+        record["outbox"] = {"text": text, "claimed": None}
     return True
+
+
+def _end(record: dict, state: str) -> None:
+    """Goal met or budget used up: final, with one sentence carrying the numbers the person needs."""
+    record["state"] = state
+    money = ("no money limit" if record["budget_usd"] is None
+             else f"${record['spent_usd']:.2f} of ${record['budget_usd']:.2f} recorded")
+    what = "met its goal" if state == "met" else "used its budget without meeting the goal"
+    wake(record, "target_met" if state == "met" else "budget_out", (
+        f"Outcome {record['id']} ({record['objective']}) {what}: {record['last']:g} (goal "
+        f"{record['direction'].replace('_', ' ')} {record['target']:g}) after {record['attempts']} of "
+        f"{record['max_attempts']} attempts, {money}. Checks have ended."))
+
+
+def _paused_text(record: dict, why: str, then: str = "Nothing else starts.") -> str:
+    return f"Outcome {record['id']} ({record['objective']}) is paused: {why}. {then}"
 
 
 def tick(path: str | Path) -> dict:
@@ -214,22 +233,17 @@ def tick(path: str | Path) -> dict:
             return _dropped(record)
         reason = _tampered(record)  # again: the record or the metric may have changed while measuring
         if reason:
-            return _pause(path, record, reason)
+            return _pause(path, record, reason, text=_paused_text(
+                record, f"its {reason} after approval", "Nothing is measured or started; approve a new card to continue."))
         record["ticks"] += 1
         record["last"] = value
         if met(record, value) and record.get("hold"):
             _save(path, record)
             return {"wakeAgent": False, "in_band": True, "value": value}
-        if met(record, value):
-            record["state"] = "met"
-            wake(record, "target_met")
+        if met(record, value) or _spent(record):
+            _end(record, "met" if met(record, value) else "budget_out")
             _save(path, record)
-            return {"wakeAgent": False, "stopJob": True, "state": "met", "value": value}
-        if _spent(record):
-            record["state"] = "budget_out"
-            wake(record, "budget_out")
-            _save(path, record)
-            return {"wakeAgent": False, "stopJob": True, "state": "budget_out", "value": value}
+            return {"wakeAgent": False, "stopJob": True, "state": record["state"], "value": value}
         _save(path, record)
         return {"wakeAgent": False, "drift": True, "value": value}
 
@@ -244,16 +258,15 @@ def _dropped(record: dict) -> dict:
     return dict(out, stopJob=True) if record["state"] != "active" else out
 
 
-def _pause(path: str | Path, record: dict, reason: str, kind: str | None = None) -> dict:
-    """Pause with one wake. The caller holds the record lock and read `record` under it."""
+def _pause(path: str | Path, record: dict, reason: str, kind: str | None = None, *, text: str) -> dict:
+    """Pause with one wake carrying `text`. The caller holds the record lock and read `record` under it."""
     record["state"] = "paused"
     record["paused_reason"] = reason
     if kind:
         record["paused_kind"] = kind
-    woke = wake(record, "permission")
+    wake(record, "permission", text)
     _save(path, record)
-    out = {"wakeAgent": False, "stopJob": True, "state": "paused", "reason": reason}
-    return dict(out, woke=True) if woke else out
+    return {"wakeAgent": False, "stopJob": True, "state": "paused", "reason": reason}
 
 
 def stop(path: str | Path) -> dict:
@@ -323,8 +336,7 @@ def _judge(record: dict, before: float, recorded_usd: float | None, after: float
     verdict = "keep" if better else "worse"
     record["discards"] = 0 if better else record["discards"] + 1
     if better and met(record, after) and not record.get("hold"):
-        record["state"] = "met"  # same terminal rule as tick: a met one-shot outcome never opens another card
-        wake(record, "target_met")
+        _end(record, "met")  # same terminal rule as tick: a met one-shot outcome never opens another card
     if record["discards"] >= 2:
         record["state"] = "paused"
         wake(record, "two_discards")
@@ -334,8 +346,7 @@ def _judge(record: dict, before: float, recorded_usd: float | None, after: float
 def _hold_budget(record: dict, recorded_usd: float | None) -> None:
     """After the verdict and any pause: an outcome still active past its money cap stops with one wake."""
     if record["state"] == "active" and budget_hold(record, 0.0 if recorded_usd is not None else None):
-        record["state"] = "budget_out"
-        wake(record, "budget_out")
+        _end(record, "budget_out")
 
 
 # ---- wiring: parse -> card -> confirm gate -> cron (no_agent tick) -> Kanban bounded card -> keep or ask ----
@@ -692,6 +703,7 @@ def _settle_card(path: str | Path, seen: dict, card: dict) -> dict:
         if _changed(record, seen) or (record.get("card") or {}).get("task") != card["task"]:
             return _dropped(record)
         _account(record, cost, seconds)
+        slots = len(record["wakes"])
         verdict = "failed" if kind else "paused"
         tampered = None if kind else _tampered(record)  # again: the record or metric may have changed meanwhile
         if tampered:
@@ -707,10 +719,20 @@ def _settle_card(path: str | Path, seen: dict, card: dict) -> dict:
                 error = caught
         if error is not None and kind is None:
             kind, verdict, reason = "settle_error", "paused", f"settlement failed: {type(error).__name__}"
-        woke = False
         if kind in ("tampered", "settle_error", "worse"):  # a card taken off the board is counted, not paused
             record.update(state="paused", paused_reason=reason, paused_kind=kind)
-            woke = wake(record, "permission")
+            undo = f"; to undo: git revert {commit}" if isinstance(commit, str) and _SHA.fullmatch(commit) else ""
+            text = {"worse": lambda: (
+                f"metric got worse after attempt {record['attempts']} (before {card['before']:g}, after {after:g})"
+                f"{undo}. Changed files: {', '.join(edited) or 'none declared'}."),
+                "tampered": lambda: _paused_text(record, f"its {reason} after approval",
+                                                 "Nothing is measured or started; approve a new card to continue."),
+                "settle_error": lambda: _paused_text(
+                    record, f"attempt {record['attempts']} could not be judged ({type(error).__name__})")}[kind]()
+            if len(record["wakes"]) == slots:  # one pause, one wake slot: _judge may have taken it (two_discards)
+                wake(record, "permission")
+            if len(record["wakes"]) > slots:
+                record["outbox"] = {"text": text, "claimed": None}
         record.pop("card", None)
         record.setdefault("settled", []).append({"task": card["task"], "verdict": verdict, "kind": kind,
                                                  "reason": reason if kind in ("deleted", "archived") else None,
@@ -718,11 +740,6 @@ def _settle_card(path: str | Path, seen: dict, card: dict) -> dict:
                                                  "commit": commit if isinstance(commit, str) else None})
         _save(path, record)
     out = {"wakeAgent": False, "settled": verdict, "state": record["state"]}
-    if kind == "worse" and woke:
-        undo = f"; to undo: git revert {commit}" if isinstance(commit, str) and _SHA.fullmatch(commit) else ""
-        out.update(wakeAgent=True, message=(
-            f"metric got worse after attempt {record['attempts']} (before {card['before']:g}, after {after:g}){undo}. "
-            f"Changed files: {', '.join(edited) or 'none declared'}."))
     return dict(out, stopJob=True, reason=record.get("paused_reason")) if record["state"] == "paused" else out
 
 
@@ -734,19 +751,16 @@ def _start_attempt(path: str | Path, out: dict) -> dict:
         if record["state"] != "active" or record.get("card") or record.get("approving"):
             return _dropped(record)
         if _spent(record):
-            record["state"] = "budget_out"
-            wake(record, "budget_out")
+            _end(record, "budget_out")
             _save(path, record)
             return {"wakeAgent": False, "stopJob": True, "state": "budget_out", "value": out["value"]}
         if record["budget_usd"] is not None:  # what the approval card promised: held while cost is unrecorded
-            paused = _pause(path, record, "a money limit is set but Kanban records no cost, so no attempt starts",
-                            "money_unrecorded")
-            if paused.pop("woke", False):
-                paused.update(wakeAgent=True, message=(
-                    f"Outcome {record['id']} is paused before its first attempt: it has a ${record['budget_usd']:g} "
-                    "limit, but Kanban records no cost, so OMH cannot hold it. Nothing started. Approve a new card "
-                    "with an attempt or time limit instead (for example: at most 2 attempts, 20 minutes)."))
-            return paused
+            return _pause(path, record, "a money limit is set but Kanban records no cost, so no attempt starts",
+                          "money_unrecorded", text=(
+                              f"Outcome {record['id']} is paused before its first attempt: it has a "
+                              f"${record['budget_usd']:g} limit, but Kanban records no cost, so OMH cannot hold it. "
+                              "Nothing started. Approve a new card with an attempt or time limit instead (for "
+                              "example: at most 2 attempts, 20 minutes)."))
         record["card"] = {"n": record["attempts"] + 1, "nonce": secrets.token_hex(8), "before": out["value"],
                           "opened": time.time(), "task": None}
         _save(path, record)
@@ -765,10 +779,8 @@ def _store_card(path: str | Path, seen: dict, out: dict, *, create: bool) -> dic
             if _changed(record, seen):
                 return _dropped(record)
             record.pop("card", None)
-            paused = _pause(path, record, str(error), "key_taken")
-        if paused.pop("woke", False):
-            paused.update(wakeAgent=True, message=f"Outcome {seen['id']} is paused: {error}. Nothing started.")
-        return paused
+            return _pause(path, record, str(error), "key_taken",
+                          text=f"Outcome {seen['id']} is paused: {error}. Nothing started.")
     task = made.get("task")
     if task is None:
         return {"wakeAgent": False, "waiting": f"attempt {card['n']} is being opened"}
@@ -793,13 +805,27 @@ def cron_tick(path: str | Path) -> dict:
     a final state refuses (`StaleRecord`) is dropped quietly. A metric that fails or times out, or a lock that cannot
     be had in time, is a quiet result naming the error: a traceback on stdout would wake the agent."""
     try:
-        return _cron_tick(path)
+        return _send(path, _cron_tick(path))
     except Stopped:
         return {"wakeAgent": False, "stopJob": True, "state": "stopped"}
     except StaleRecord as error:
         return {"wakeAgent": False, "dropped": str(error)}
     except (ValueError, OSError) as error:  # metric did not exit 0 or timed out; TimeoutError is an OSError
         return {"wakeAgent": False, "error": f"{type(error).__name__}: {error}"}
+
+
+def _send(path: str | Path, out: dict) -> dict:
+    """The sentence waiting in the record's outbox goes out with this tick's output: the cron script prints it and
+    Hermes delivers a no_agent script's stdout to the approving chat. Taken under the lock, so it goes out once."""
+    if '"outbox"' not in Path(path).read_text(encoding="utf-8"):
+        return out  # the quiet tick: no lock, no write
+    with _locked(path):
+        record = _load(path)
+        box = record.pop("outbox", None)
+        if not box:
+            return out
+        _save(path, record)
+    return dict(out, wakeAgent=True, message=box["text"])
 
 
 def _cron_tick(path: str | Path) -> dict:
