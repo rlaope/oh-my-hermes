@@ -1073,6 +1073,8 @@ pub struct Peers {
     sinks: Mutex<Vec<Sink>>,
     checks: Mutex<HashMap<String, (Up, Instant)>>,
     generation: Mutex<u64>,
+    /// Held over the whole read, edit and write of peers.json, and over nothing else (no link, sink or forward).
+    edits: Mutex<()>,
     /// A peer bot's localhost links opened through a forward of one port (rule 63, forward.rs).
     pub forwards: Arc<crate::forward::Forwards>,
 }
@@ -1086,6 +1088,7 @@ impl Peers {
             sinks: Mutex::new(Vec::new()),
             checks: Mutex::new(HashMap::new()),
             generation: Mutex::new(0),
+            edits: Mutex::new(()),
             forwards: crate::forward::Forwards::new(),
         })
     }
@@ -1317,21 +1320,25 @@ impl Peers {
         if let Some(c) = check {
             self.check_close(c);
         }
-        let mut peers = peers_for_edit(&self.home)?;
         // the same computer under another name is refused too: read from the ssh config the host field's
         // suggestions come from (read only), and the account running omher as ssh's default user
         let config = read_ssh_config(&self.home);
         let me = local_user();
-        if let Some(p) = peers.iter().find(|p| same_target(&config, &me, (&p.host, p.port), (host, port))) {
-            return Err(format!("that computer is already connected as {}", p.label));
-        }
-        if peers.len() >= MAX_PEERS {
-            return Err(format!("at most {MAX_PEERS} remote machines"));
-        }
-        let taken: Vec<String> = peers.iter().map(|p| p.id.clone()).collect();
-        let peer = Peer { id: id_for(label, &taken), label: label.to_string(), host: host.to_string(), port, mode };
-        peers.push(peer.clone());
-        write_peers(&self.home, &peers)?;
+        let peer = {
+            let _edit = self.edits.lock().unwrap();
+            let mut peers = peers_for_edit(&self.home)?;
+            if let Some(p) = peers.iter().find(|p| same_target(&config, &me, (&p.host, p.port), (host, port))) {
+                return Err(format!("that computer is already connected as {}", p.label));
+            }
+            if peers.len() >= MAX_PEERS {
+                return Err(format!("at most {MAX_PEERS} remote machines"));
+            }
+            let taken: Vec<String> = peers.iter().map(|p| p.id.clone()).collect();
+            let peer = Peer { id: id_for(label, &taken), label: label.to_string(), host: host.to_string(), port, mode };
+            peers.push(peer.clone());
+            write_peers(&self.home, &peers)?;
+            peer
+        };
         if mode == PeerMode::Ssh {
             let st = PeerStatus::of(&peer, "ready");
             self.publish(st.clone());
@@ -1343,10 +1350,14 @@ impl Peers {
 
     /// Remove a peer: its row leaves peers.json and its link stops (the remote bridge ends on stdin EOF).
     pub fn remove(&self, id: &str) -> Result<(), String> {
-        let mut peers = peers_for_edit(&self.home)?;
-        let Some(peer) = peers.iter().find(|p| p.id == id).cloned() else { return Err("no such remote machine".into()) };
-        peers.retain(|p| p.id != id);
-        write_peers(&self.home, &peers)?;
+        let peer = {
+            let _edit = self.edits.lock().unwrap();
+            let mut peers = peers_for_edit(&self.home)?;
+            let Some(peer) = peers.iter().find(|p| p.id == id).cloned() else { return Err("no such remote machine".into()) };
+            peers.retain(|p| p.id != id);
+            write_peers(&self.home, &peers)?;
+            peer
+        };
         let link = self.links.lock().unwrap().remove(id);
         if let Some(up) = link.and_then(|l| l.up) {
             up.stop();
@@ -2051,6 +2062,47 @@ mod tests {
         assert_eq!(read_peers(&home)[0].id, "other");
         peers.remove("other").unwrap();
         assert!(read_peers(&home).is_empty());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn overlapping_adds_and_removes_each_keep_their_edit() {
+        let home = std::env::temp_dir().join(format!("omher-peers-overlap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let row = |id: String| Peer { label: id.clone(), host: id.clone(), id, port: None, mode: PeerMode::Ssh };
+        for round in 0..10 {
+            write_peers(&home, &(0..8).map(|n| row(format!("old-{n}"))).collect::<Vec<_>>()).unwrap();
+            let peers = Peers::new(home.clone());
+            let gate = std::sync::Barrier::new(16);
+            let edits: Vec<Result<(), String>> = thread::scope(|s| {
+                let (peers, gate) = (&peers, &gate);
+                let started: Vec<_> = (0..16)
+                    .map(|n| {
+                        s.spawn(move || {
+                            gate.wait();
+                            if n < 8 {
+                                peers.remove(&format!("old-{n}"))
+                            } else {
+                                let new = format!("new-{n}");
+                                peers.add(&new, &new, None, None, PeerMode::Ssh).map(|_| ())
+                            }
+                        })
+                    })
+                    .collect();
+                started.into_iter().map(|t| t.join().unwrap()).collect()
+            });
+            let left: std::collections::BTreeSet<String> = read_peers(&home).into_iter().map(|p| p.id).collect();
+            assert_eq!(left, (8..16).map(|n| format!("new-{n}")).collect(), "round {round}: {edits:?}");
+            assert!(edits.iter().all(Result::is_ok), "{edits:?}");
+        }
+        // what the page hears comes after the edit, with the list free for the next one
+        let peers = Peers::new(home.clone());
+        let (tx, rx) = mpsc::channel();
+        let me = Arc::downgrade(&peers);
+        peers.watch(Arc::new(move |st| tx.send((st.state, me.upgrade().unwrap().edits.try_lock().is_ok())).unwrap()));
+        peers.add("last", "last", None, None, PeerMode::Ssh).unwrap();
+        peers.remove("last").unwrap();
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [("ready", true), ("removed", true)]);
         let _ = std::fs::remove_dir_all(&home);
     }
 
