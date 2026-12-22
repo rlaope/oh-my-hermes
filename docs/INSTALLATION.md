@@ -284,6 +284,11 @@ environment the wheel cannot be installed into. With nothing suitable found and
 versions it did find. `OMH_PYTHON=/path/to/python3.12` overrides the search
 entirely.
 
+Debian and Ubuntu keep `ensurepip` in a separate `python3-venv` package. Without
+it the installer adds pip to OMH's own environment from a pip wheel pinned by
+version and SHA-256, so neither root nor `apt install` is needed.
+`OMH_PIP_WHEEL_URL` points that download at a mirror; the digest still applies.
+
 ### Hermes, OMH and the omher desktop app in one command
 
 ```sh
