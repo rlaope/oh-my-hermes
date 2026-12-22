@@ -1778,7 +1778,8 @@ describe("commands a phone may not run on the server (RS-1)", () => {
   });
 
   it("phone.js answers every command of wire.js's table itself, and its LOCAL is that table", async () => {
-    const local = PHONE_JS.slice(PHONE_JS.indexOf("const LOCAL = {"), PHONE_JS.indexOf("\n  };\n", PHONE_JS.indexOf("const LOCAL = {")));
+    const phoneSrc = PHONE_JS.replace(/\r\n/g, "\n");
+    const local = phoneSrc.slice(phoneSrc.indexOf("const LOCAL = {"), phoneSrc.indexOf("\n  };\n", phoneSrc.indexOf("const LOCAL = {")));
     const keys = [...local.matchAll(/^    "?([a-z_:|]+)"?: /gm)].map((m) => m[1]);
     expect([...keys].sort()).toEqual([...PHONE_LOCAL].sort());
 

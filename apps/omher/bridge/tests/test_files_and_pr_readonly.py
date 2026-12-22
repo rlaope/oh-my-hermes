@@ -5,15 +5,20 @@ Also verifies excluded mutation/credential ops (`files.write`, `panel.pr_merge`,
 from __future__ import annotations
 
 import asyncio
-import fcntl
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
@@ -52,17 +57,21 @@ class ReadOnlyFilesAndPrTests(unittest.TestCase):
         _git(self.repo, "commit", "-m", "initial commit")
         (self.repo / "hello.txt").write_text("hello world\nsecond line\n", encoding="utf-8")
         roots_file = self.omher_home / "active-roots.json"
-        roots_file.write_text(
-            json.dumps({"pid": os.getpid(), "updated_at": 1, "lease": "flock", "roots": [str(self.repo.resolve())]}),
-            encoding="utf-8",
-        )
-        os.chmod(roots_file, 0o600)
-        self._lease_fh = roots_file.open("r+b")
-        fcntl.flock(self._lease_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        doc: dict = {"pid": os.getpid(), "updated_at": int(time.time()), "roots": [str(self.repo.resolve())]}
+        if fcntl is not None:
+            doc["lease"] = "flock"
+        roots_file.write_text(json.dumps(doc), encoding="utf-8")
+        if os.name != "nt":
+            os.chmod(roots_file, 0o600)
+        self._lease_fh = None
+        if fcntl is not None:
+            self._lease_fh = roots_file.open("r+b")
+            fcntl.flock(self._lease_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         self.bridge = ob.Bridge(token="t", hermes_home=self.home, omher_home=self.omher_home)
 
     def tearDown(self) -> None:
-        self._lease_fh.close()
+        if self._lease_fh is not None:
+            self._lease_fh.close()
         self.tmp.cleanup()
 
     def test_excluded_mutation_and_online_usage_ops_are_absent(self) -> None:
@@ -83,6 +92,12 @@ class ReadOnlyFilesAndPrTests(unittest.TestCase):
         search = asyncio.run(self.bridge.op_files_search({"cwd": str(self.repo), "query": "hel"}))
         self.assertTrue(any(e["path"] == "hello.txt" for e in search["entries"]))
 
+        if not (hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY")):
+            with self.assertRaises(ob.BridgeError) as ctx:
+                asyncio.run(self.bridge.op_files_read({"cwd": str(self.repo), "path": "hello.txt"}))
+            self.assertEqual(ctx.exception.code, "forbidden")
+            return
+
         read = asyncio.run(self.bridge.op_files_read({"cwd": str(self.repo), "path": "hello.txt"}))
         self.assertEqual(read["kind"], "text")
         self.assertIn("second line", read["text"])
@@ -99,9 +114,11 @@ class ReadOnlyFilesAndPrTests(unittest.TestCase):
         self.assertIn("placeholder", example["text"])
 
         # Without the flock lease on active-roots.json, the root must be refused
-        self._lease_fh.close()
-        with self.assertRaises(ob.BridgeError):
-            asyncio.run(self.bridge.op_files_tree({"cwd": str(self.repo)}))
+        if self._lease_fh is not None:
+            self._lease_fh.close()
+            self._lease_fh = None
+            with self.assertRaises(ob.BridgeError):
+                asyncio.run(self.bridge.op_files_tree({"cwd": str(self.repo)}))
 
     def test_session_diff_ext_and_git_log_read_cleanly(self) -> None:
         diff = asyncio.run(self.bridge.op_panel_session_diff_ext({"cwd": str(self.repo), "mode": "working"}))

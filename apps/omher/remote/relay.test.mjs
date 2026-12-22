@@ -177,7 +177,7 @@ describe("relay messages", () => {
     expect(p.readyState).toBe(WebSocket.OPEN);
   }, 30000);
 
-  it.each(["draining", "stalled"])("keeps the heartbeat deadline during a %s 25 MiB file response", async (state) => {
+  it.skipIf(process.platform === "win32").each(["draining", "stalled"])("keeps the heartbeat deadline during a %s 25 MiB file response", async (state) => {
     const tick = 20_000;
     const r = await start({ heartbeatMs: tick });
     const h = await ws(r.url("host", HOST));

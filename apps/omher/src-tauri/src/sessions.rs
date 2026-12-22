@@ -973,7 +973,7 @@ pub(crate) fn omher_state_dir() -> Option<PathBuf> {
     crate::user_home().ok().map(|h| h.join(".omher"))
 }
 
-fn publish_json(dir: &Path, filename: &str, bytes: &[u8], lease: bool) -> Result<std::fs::File, String> {
+fn publish_json(dir: &Path, filename: &str, bytes: &[u8], lease: bool) -> Result<Option<std::fs::File>, String> {
     if std::fs::symlink_metadata(dir).map(|m| m.file_type().is_symlink()).unwrap_or(false) {
         return Err("omher state directory is a symlink".into());
     }
@@ -998,24 +998,31 @@ fn publish_json(dir: &Path, filename: &str, bytes: &[u8], lease: bool) -> Result
     }
     let mut f = opts.open(&tmp).map_err(|e| e.to_string())?;
     if let Err(e) = std::io::Write::write_all(&mut f, bytes).and_then(|_| f.sync_all()) {
+        drop(f);
         let _ = std::fs::remove_file(&tmp);
         return Err(e.to_string());
     }
-    if lease {
+    let held = if lease {
         if let Err(e) = f.try_lock() {
+            drop(f);
             let _ = std::fs::remove_file(&tmp);
             return Err(e.to_string());
         }
-    }
+        Some(f)
+    } else {
+        drop(f);
+        None
+    };
     if let Err(e) = std::fs::rename(&tmp, &target) {
+        drop(held);
         let _ = std::fs::remove_file(&tmp);
         return Err(e.to_string());
     }
-    Ok(f)
+    Ok(held)
 }
 
 /// Write `~/.omher/active-roots.json` with current local session roots (with flock lease on Unix).
-fn write_active_roots_to(dir: &Path, roots: &[PathBuf]) -> Result<std::fs::File, String> {
+fn write_active_roots_to(dir: &Path, roots: &[PathBuf]) -> Result<Option<std::fs::File>, String> {
     let mut uniq: Vec<&str> = roots
         .iter()
         .filter(|p| p.parent().is_some() && p.is_dir() && p.canonicalize().is_ok_and(|real| real == **p))
@@ -1065,7 +1072,7 @@ impl WorkspaceRoots {
         *grant = None;
         let Some(dir) = dir else { return };
         match write_active_roots_to(&dir, &roots) {
-            Ok(f) => *grant = Some(f),
+            Ok(f) => *grant = f,
             Err(error) => eprintln!("omher: cannot publish active workspaces: {error}"),
         }
     }

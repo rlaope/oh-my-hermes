@@ -155,12 +155,18 @@ class OmhChat(unittest.TestCase):
         outside = Path(self.tmp.name) / "elsewhere"
         make_db(outside / "state.db")
         link = self.hermes / "profiles" / "linked"
-        os.symlink(outside, link)
+        try:
+            os.symlink(outside, link, target_is_directory=True)
+        except OSError:
+            self.skipTest("symlinks unavailable")
         self.write([self.entry(SID, LINK, "live", home=link)])
         self.assertEqual(self.code(), "not_found")
         sneaky = self.hermes / "profiles" / "sneaky"
         sneaky.mkdir()
-        os.symlink(outside / "state.db", sneaky / "state.db")
+        try:
+            os.symlink(outside / "state.db", sneaky / "state.db")
+        except OSError:
+            self.skipTest("symlinks unavailable")
         self.write([self.entry(SID, LINK, "live", home=sneaky)])
         self.assertEqual(self.code(), "not_found")
 
@@ -180,7 +186,10 @@ class OmhChat(unittest.TestCase):
         real.write_text(json.dumps({"sessions": [self.entry(SID, LINK, "live")]}), encoding="utf-8")
         live = self.omh / "tui" / "live-sessions.json"
         live.unlink()
-        os.symlink(real, live)
+        try:
+            os.symlink(real, live)
+        except OSError:
+            self.skipTest("symlinks unavailable")
         self.assertEqual(self.code(), "not_found")
 
     def test_an_unchanged_session_is_not_parsed_again_and_a_new_message_is(self):

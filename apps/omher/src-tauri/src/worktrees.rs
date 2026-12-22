@@ -235,7 +235,11 @@ fn run_git(repo: &Path, args: &[&OsStr]) -> Result<crate::tasks::Ran, String> {
             cmd.env_remove(key);
         }
     }
-    cmd.args(["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "core.hooksPath=/dev/null"])
+    #[cfg(windows)]
+    const HOOKS_OFF: &str = "core.hooksPath=NUL";
+    #[cfg(not(windows))]
+    const HOOKS_OFF: &str = "core.hooksPath=/dev/null";
+    cmd.args(["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", HOOKS_OFF])
         .arg("-C")
         .arg(repo)
         .args(args)

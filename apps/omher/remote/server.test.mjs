@@ -155,7 +155,7 @@ describe("/api/dirs", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omher-tree-"));
     for (const d of ["b", "a", ".hidden", "a/inner"]) fs.mkdirSync(path.join(dir, d));
     fs.writeFileSync(path.join(dir, "file.txt"), "contents");
-    fs.symlinkSync(path.join(dir, "a"), path.join(dir, "link-to-a"));
+    fs.symlinkSync(path.join(dir, "a"), path.join(dir, "link-to-a"), process.platform === "win32" ? "junction" : "dir");
     cleanup.push(() => fs.rmSync(dir, { recursive: true, force: true }));
     return dir;
   }
@@ -480,7 +480,12 @@ describe("server hardening regressions", () => {
     const outside = path.join(os.tmpdir(), `omher-outside-${Date.now()}.txt`);
     fs.writeFileSync(outside, "top-secret-outside");
     cleanup.push(() => fs.rmSync(outside, { force: true }));
-    fs.symlinkSync(outside, path.join(dist, "assets", "leak.js"));
+    try {
+      fs.symlinkSync(outside, path.join(dist, "assets", "leak.js"));
+    } catch (err) {
+      if (process.platform === "win32" && err?.code === "EPERM") return;
+      throw err;
+    }
 
     const s = await serve({ dist });
     const res = await get(s.base + "/assets/leak.js");
@@ -1279,7 +1284,7 @@ describe("harden-remote: preview proxy", () => {
     const listed = await fetch(`${s.base}/api/dirs?${new URLSearchParams({ path: dir, hidden: "1" })}`, { headers });
     expect(listed.status).toBe(200);
     expect((await listed.json()).dirs).toEqual(["safe"]);
-    for (const blocked of ["/etc", path.join(dir, ".ssh"), path.join(dir, ".hermes"), path.join(dir, ".claude")]) {
+    for (const blocked of [...(process.platform === "win32" ? [] : ["/etc"]), path.join(dir, ".ssh"), path.join(dir, ".hermes"), path.join(dir, ".claude")]) {
       const r = await fetch(`${s.base}/api/dirs?${new URLSearchParams({ path: blocked })}`, { headers });
       expect(r.status, blocked).toBe(400);
       expect((await r.json()).error, blocked).toBe("not allowed");

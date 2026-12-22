@@ -149,7 +149,10 @@ class MultiAgentTranscriptReadersTests(unittest.TestCase):
         (root / "hidden").mkdir()
         target = root / "hidden/alpha.json"
         target.write_text("{}")
-        (root / "sessions").symlink_to(root / "hidden", target_is_directory=True)
+        try:
+            (root / "sessions").symlink_to(root / "hidden", target_is_directory=True)
+        except OSError:
+            self.skipTest("symlinks unavailable")
         self.assertIsNone(self.ns.generic_cli_find("pi", "alpha"))
         with self.assertRaises(ob.BridgeError):
             self.ns.generic_cli_read("pi", root / "sessions/alpha.json", "pi:alpha")
@@ -161,7 +164,10 @@ class MultiAgentTranscriptReadersTests(unittest.TestCase):
         sess_dir = self.homes["opencode"] / "sessions"
         sess_dir.mkdir(parents=True, exist_ok=True)
         link = sess_dir / f"conv_{sid}.jsonl"
-        link.symlink_to(outside)
+        try:
+            link.symlink_to(outside)
+        except OSError:
+            self.skipTest("symlinks unavailable")
         with self.assertRaises(ob.BridgeError):
             self.ns.read(None, None, None, None, f"opencode:{sid}")
 
@@ -314,6 +320,7 @@ class AgentsCatalogProbeTests(unittest.TestCase):
         p.chmod(p.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         return p
 
+    @unittest.skipIf(os.name == "nt", "POSIX shell stub")
     def test_discovers_local_bin_caps_stdout_ignores_stderr_and_enforces_timeout(self) -> None:
         # 1. Normal stdout + noisy stderr + secret in output
         self._make_script(

@@ -148,7 +148,10 @@ class Agy(unittest.TestCase):
         other = self.root / "other.db"
         other.write_bytes(self.path.read_bytes())
         sid = "22222222-2222-3333-4444-555555555555"
-        os.symlink(other, self.home / "conversations" / f"{sid}.db")
+        try:
+            os.symlink(other, self.home / "conversations" / f"{sid}.db")
+        except OSError:
+            self.skipTest("symlinks unavailable")
         with self.assertRaises(ob.BridgeError) as e:
             self.read(sid)
         self.assertEqual(e.exception.code, "not_found")
@@ -262,7 +265,10 @@ class Omo(unittest.TestCase):
         real = self.path.with_name("2026-11-27T00-07-16-067Z_77777777-2222-3333-4444-555555555555.real")
         real.write_bytes(self.path.read_bytes())
         sid = "77777777-2222-3333-4444-555555555555"
-        os.symlink(real, self.path.with_name(f"2026-11-27T00-07-16-067Z_{sid}.jsonl"))
+        try:
+            os.symlink(real, self.path.with_name(f"2026-11-27T00-07-16-067Z_{sid}.jsonl"))
+        except OSError:
+            self.skipTest("symlinks unavailable")
         with self.assertRaises(ob.BridgeError) as e:
             self.read(sid)
         self.assertEqual(e.exception.code, "not_found")
