@@ -286,8 +286,10 @@ does, and starts the DAG in this session once Hermes confirms that task. The
 background task works in its own temporary folder, so its goal needs full paths.
 **Send as one message** keeps the second command as words of the first one's
 task. Esc returns the message to the input. Without a confirmed task the DAG
-does not start and the message returns as well. A plain sentence that asks for
-both modes is not split.
+does not start and the message returns as well. If the session is in use or
+has changed when the task is confirmed, only the `/dag` command returns. A
+message with a paste chip, or with an image in the goal, can only go as one
+message. A plain sentence that asks for both modes is not split.
 
 The directly typed legacy `/ulw-loop <goal>` shares this foreground
 controller. It cannot queue a background task. By default only an

@@ -30,10 +30,17 @@ PERSISTENT_LABEL = "Persistent"
 # One message that names two modes (`mode_split`): the parts are shown before either starts.
 SPLIT_BOTH, SPLIT_ONE, SPLIT_KEEP = "Start both", "Send as one message", "Keep draft"
 SPLIT_QUESTION = ("This message names two modes.\nDAG, here: {dag}\nPersistent, in the background: {goal}\n"
-                  "The background task works in its own temporary folder, not in this one. Give it full paths.")
+                  "{note}")
+SPLIT_FOLDER = "The background task works in its own temporary folder, not in this one. Give it full paths."
+SPLIT_OFF = "Persistent is off in this profile, so the two cannot start separately."
+SPLIT_PASTED = "Pasted text cannot start a background task. Type both parts to start them separately."
+SPLIT_IMAGE = "A background task cannot take an image, so the two cannot start separately."
 SPLIT_PART_CELLS = 160  # of each part in that question
-SPLIT_HELD_NOTICE = "Nothing was started. The message is back in the input."
-SPLIT_LEFT_NOTICE = "The DAG was not started: the session changed. The message is back in the input."
+SPLIT_UNCONFIRMED_NOTICE = "The DAG was not started. The message is back in the input."
+SPLIT_HELD_NOTICE = ("The background task is queued. The DAG was not started because this session is in use. "
+                     "Its command is back in the input.")
+SPLIT_LEFT_NOTICE = ("The background task is queued from the previous session. Check /kanban. The DAG was not started. "
+                     "Its command is back in the input.")
 # The state in a glyph as well as a word: a loop under way, one holding for its next round, one stopped.
 PERSISTENT_MARKS = {"active": "↻", "waiting": "↻", "armed": "○", "paused": "▪"}
 
@@ -47,7 +54,8 @@ class PersistentMixin:
     persistent_wait: tuple[float, float] = (0.0, 0.0)  # when the countdown shown ends, and the seconds it began with
     persistent_background: tuple[str, str, Future[str]] | None = None
     # What the person chose to send, until its question has closed: with the split, or None to send it whole.
-    split_ready: tuple[ModeSplit | None, str, tuple] | None = None
+    split_ready: tuple[ModeSplit | None, str, str, tuple, tuple] | None = None
+    split_asked: tuple[str, tuple] | None = None  # the message whose question is open
     split_waits: tuple[str, str, tuple] | None = None  # a split message, its DAG command and images, until the receipt
 
     def _restore_persistent(self, *, requested: bool = False) -> None:
@@ -204,25 +212,42 @@ class PersistentMixin:
         if prompt:
             self._start_turn("", lambda: self._send_persistent(mode, prompt, objective))
 
-    def _ask_split(self, text: str, images: Any) -> bool:
-        """Whether `text` names a DAG and a Persistent goal, which the person then starts, sends whole or takes back."""
-        split = split_modes(text)
+    def _ask_split(self, text: str, shown: str, chips: tuple, images: Any) -> bool:
+        """Whether the message names a DAG and a Persistent goal, which the person then starts, sends whole or takes
+        back. Only typed words can start a goal, so a part with a paste chip or an image can only go whole."""
+        split = split_modes(shown)
         if split is None or text == self.suggested_input:
             return False
         kept = tuple(images)
+        blocked = ""
+        if persistent_input.policy(self.environ.get("HERMES_HOME")) == "off":
+            blocked = SPLIT_OFF
+        elif shown != text:
+            blocked = SPLIT_PASTED
+        elif any(image.label and image.label in split.goal for image in kept):
+            blocked = SPLIT_IMAGE
 
         def decided(choice: str) -> None:
+            self.split_asked = None
             if choice not in (SPLIT_BOTH, SPLIT_ONE):
                 self._give_back(text, kept)
                 return
             # The question is still open here, and an open question holds a Persistent start.
-            self.split_ready = split if choice == SPLIT_BOTH else None, text, kept
+            self.split_ready = split if choice == SPLIT_BOTH else None, text, shown, chips, kept
             self._wake_loop()
 
         dag, goal = (truncate(" ".join(clean_text(part).split()), SPLIT_PART_CELLS)
                      for part in (split.dag.split(maxsplit=1)[1], split.goal))
-        self._ask_locally(SPLIT_QUESTION.format(dag=dag, goal=goal), (SPLIT_BOTH, SPLIT_ONE, SPLIT_KEEP), decided)
+        self.split_asked = text, kept
+        self._ask_locally(SPLIT_QUESTION.format(dag=dag, goal=goal, note=blocked or SPLIT_FOLDER),
+                          (SPLIT_ONE, SPLIT_KEEP) if blocked else (SPLIT_BOTH, SPLIT_ONE, SPLIT_KEEP), decided)
         return True
+
+    def _return_split(self) -> None:
+        """The gateway went away with the question open, so nobody will answer it: the message comes back."""
+        asked, self.split_asked = self.split_asked, None
+        if asked is not None:
+            self._give_back(*asked)
 
     def _start_split(self, split: ModeSplit, text: str, images: tuple) -> None:
         """The background goal first: starting it needs the idle session that the DAG is about to take."""
@@ -234,16 +259,20 @@ class PersistentMixin:
         self.split_waits = text, split.dag, images
 
     def _finish_split(self, *, receipt: bool, left: bool = False) -> None:
-        """The DAG once Hermes confirmed the background task; otherwise the whole message back, to try again."""
+        """The DAG once Hermes confirmed the background task. The wait can take seconds, so the session must still be
+        this one and idle: a turn, a draft, a picked rewind or a session switch since then gets the command back."""
         waits, self.split_waits = self.split_waits, None
         if waits is None:
             return
         text, dag, images = waits
-        if receipt and not left:
+        if not receipt:
+            self._give_back(text, images)
+            self._persistent_notice(SPLIT_UNCONFIRMED_NOTICE, NOTICE_WARN)
+        elif left or self._automatic_prompt_held():
+            self._give_back(dag, images)
+            self._persistent_notice(SPLIT_LEFT_NOTICE if left else SPLIT_HELD_NOTICE, NOTICE_WARN)
+        else:
             self._submit(dag, images=images, split=False)
-            return
-        self._give_back(text, images)
-        self._persistent_notice(SPLIT_LEFT_NOTICE if left else SPLIT_HELD_NOTICE, NOTICE_WARN)
 
     def _start_persistent_background(self, objective: str, images: tuple, *, lookup: bool = False) -> None:
         """Inspect or submit one local request off the event loop. Only Hermes can dispatch the task."""
@@ -276,9 +305,9 @@ class PersistentMixin:
 
     def _take_persistent_background(self) -> None:
         if self.split_ready is not None:
-            (split, text, images), self.split_ready = self.split_ready, None
+            (split, text, shown, chips, images), self.split_ready = self.split_ready, None
             if split is None:
-                self._submit(text, images=images, split=False)
+                self._submit(text, shown, chips, images, split=False)
             else:
                 self._start_split(split, text, images)
         pending = self.persistent_background
@@ -286,17 +315,18 @@ class PersistentMixin:
             return
         self.persistent_background = None
         session, profile, future = pending
+        from ..plugin_bundle.omh.persistent_background import RECEIPT
+
+        confirmed = (not future.cancelled() and future.exception() is None and future.result().startswith(RECEIPT))
         if session != self.stored_id or profile != self.launch_profile:
-            self._finish_split(receipt=False, left=True)
+            self._finish_split(receipt=confirmed, left=True)
             return
         if future.cancelled() or future.exception() is not None:
             self._persistent_notice("No confirmed task receipt. Check /kanban before retrying.", NOTICE_WARN)
             self._finish_split(receipt=False)
         else:
             self._persistent_notice(future.result())
-            from ..plugin_bundle.omh.persistent_background import RECEIPT
-
-            self._finish_split(receipt=future.result().startswith(RECEIPT))
+            self._finish_split(receipt=confirmed)
         self.dirty = True
 
     def _interrupt_persistent(self) -> None:

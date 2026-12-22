@@ -17,6 +17,8 @@ from ..plugin_bundle.omh.name_report_cues import asks_after_the_name, reports_on
 from ..plugin_bundle.omh.workflow_commands import NON_WORK, declines_workflow, expand_workflow_command
 
 _MARKER = re.compile(r"(?<!\S)(?:/dag|/persistent[ \t]+(?:start|background))(?=[ \t]+\S)", re.I | re.ASCII)
+# What joins the two commands and belongs to neither task.
+_JOINED = re.compile(r"(?:[\s,;]+(?:and|then|also|그리고)(?![^\s,;])|[\s,;]+)+$", re.I)
 
 
 class ModeSplit(NamedTuple):
@@ -40,11 +42,13 @@ def split_modes(text: str) -> ModeSplit | None:
     if len(marks) != 2 or text[:marks[0].start()].strip():
         return None
     first, second = marks
-    if any(text.count(quote, 0, second.start()) % 2 for quote in '"`'):
+    before = text[:second.start()]
+    if (any(before.count(quote) % 2 for quote in ('"', "`", "~~~"))
+            or before.count("“") > before.count("”") or before.rpartition("\n")[2].lstrip().startswith(">")):
         return None  # the second one sits inside a quotation or code
     dag = goal = None
     for mark, part in ((first, text[first.start():second.start()]), (second, text[second.start():])):
-        part = part.strip().rstrip(",;").rstrip()
+        part = _JOINED.sub("", part.strip())
         if mark[0].casefold() == "/dag":
             if expand_workflow_command(part) != part and is_objective(part[len(mark[0]):].strip()):
                 dag = part, mark.span()

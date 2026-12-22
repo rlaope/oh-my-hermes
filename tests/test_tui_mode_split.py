@@ -6,9 +6,12 @@ import unittest
 from unittest.mock import patch
 
 from _delegation_state import PARENT, homes
+from test_dag_repair_budget_and_continuation import _write_settings
 from test_tui_gateway_recovery import sent
-from test_tui_modes import drawn, make_app, notices
+from test_tui_modes import drawn, make_app, notices, type_text
 from test_tui_muscle_memory import send
+from test_tui_respawn import crash, crashing
+from omh.tui.app import Attachment, Rewind
 from omh.tui.aura import draft_aura
 from omh.tui.keys import DOWN, ENTER, ESCAPE, Key
 from omh.tui.mode_split import split_modes
@@ -23,6 +26,9 @@ class SplitTests(unittest.TestCase):
             (BOTH, "/dag Fix the login", "Get the tests green"),
             ("/persistent start 테스트 고쳐줘\n/dag 로그인 고쳐줘", "/dag 로그인 고쳐줘", "테스트 고쳐줘"),
             ("/dag Fix the login, /persistent background Verify the build", "/dag Fix the login", "Verify the build"),
+            ("/dag Fix the login, and then /persistent start Verify it", "/dag Fix the login", "Verify it"),
+            ("/dag 로그인 고쳐줘 그리고 /persistent start 테스트 고쳐줘", "/dag 로그인 고쳐줘", "테스트 고쳐줘"),
+            ("/dag Fix the brand /persistent start Verify it", "/dag Fix the brand", "Verify it"),
         ):
             with self.subTest(text=text):
                 split = split_modes(text)
@@ -31,6 +37,8 @@ class SplitTests(unittest.TestCase):
     def test_one_command_or_an_unclear_message_stays_whole(self) -> None:
         for text in ("/dag Fix the login", "/persistent start Fix the login", "/dag Fix a /persistent stop",
                      "/dag Document \"run /persistent start X\" in README", "/dag Fix a `/persistent start b",
+                     "/dag Quote this\n> /persistent start Fix b", "/dag Explain “run /persistent start Fix b”",
+                     "/dag Fix\n~~~\n/persistent start Fix b\n~~~",
                      "/dag Fix a /dag Fix b /persistent start c", "Then /dag Fix a /persistent start Fix b",
                      "/dag status /persistent start Fix b", "/dag Fix src/persistent start",
                      "Do the login as a dag and the tests as persistent", ""):
@@ -47,7 +55,7 @@ class SplitTests(unittest.TestCase):
 
 class AskTests(unittest.TestCase):
     def setUp(self) -> None:
-        home = self.enterContext(homes())
+        self.home = home = self.enterContext(homes())
         self.now = [1000.0]
         self.app, self.client = make_app(clock=lambda: self.now[0], wall_clock=lambda: self.now[0], environ={
             "OMH_HOME": str(home.omh), "HERMES_HOME": str(home.hermes)})
@@ -122,7 +130,7 @@ class AskTests(unittest.TestCase):
         self.receipt()
         self.assertEqual(self.app.composer.text, BOTH)
         self.assertFalse(self.dags())
-        self.assertIn("Nothing was started", notices(self.app)[-1])
+        self.assertIn("The DAG was not started", notices(self.app)[-1])
 
     def test_a_busy_session_refuses_both(self) -> None:
         self.app.goal = object()
@@ -136,7 +144,75 @@ class AskTests(unittest.TestCase):
         self.app.stored_id = "another"
         self.receipt()
         self.assertFalse(self.dags())
-        self.assertEqual(self.app.composer.text, BOTH)
+        self.assertEqual(self.app.composer.text, "/dag Fix the login", "sending the goal again would queue it twice")
+        self.assertIn("previous session", notices(self.app)[-1])
+
+    def test_a_session_in_use_when_the_receipt_lands_gets_the_dag_back(self) -> None:
+        def draft() -> None:
+            type_text(self.app, "half")
+
+        def switching() -> None:
+            send(self.app, "/new")
+            self.assertTrue(self.app._switching())
+
+        def rewind() -> None:
+            self.app.rewind = Rewind(row_id=7, ordinal=0, before=())
+
+        def turn() -> None:
+            send(self.app, "Another prompt")
+
+        def plan() -> None:
+            self.app.plan_mode = True
+
+        for change in (draft, switching, rewind, turn, plan):
+            with self.subTest(change=change.__name__):
+                self.setUp()
+                send(self.app, BOTH)
+                self.press(ENTER)
+                change()
+                self.receipt()
+                self.assertEqual(self.goals, ["Get the tests green"])
+                self.assertFalse(self.dags() or self.app.switch_held or self.app.queued)
+                self.assertTrue(self.app.composer.text.endswith("/dag Fix the login"))
+                self.assertIn("this session is in use", " ".join(" ".join(drawn(self.app)).split()))
+
+    def test_the_message_comes_back_when_the_gateway_drops_under_the_question(self) -> None:
+        app, old = crashing()[:2]
+        app.stored_id = app.stored_id or PARENT
+        send(app, BOTH)
+        self.assertIsNotNone(app.slot)
+        crash(app, old, 1)
+        self.assertEqual(app._draft().text, BOTH)
+
+    def test_a_part_that_cannot_run_in_the_background_only_goes_whole(self) -> None:
+        def pasted() -> None:
+            shown = "/dag Fix the login /persistent start [Pasted text #1]"
+            self.app._submit(shown.replace("[Pasted text #1]", "a\nb"), shown, (("[Pasted text #1]", "a\nb"),))
+
+        def image() -> None:
+            text = "/dag Fix the login /persistent start Match [Image #1]"
+            self.app._submit(text, images=(Attachment("/x.png", "x.png", "", "[Image #1]"),))
+
+        def off() -> None:
+            _write_settings(self.home, persistent_mode="off")
+            send(self.app, BOTH)
+
+        for ask, why in ((pasted, "Pasted text cannot"), (image, "cannot take an image"), (off, "Persistent is off")):
+            with self.subTest(ask=ask.__name__):
+                self.setUp()
+                ask()
+                self.press(ESCAPE)
+                self.assertIn(why, self.screen)
+                self.assertNotIn("Start both", self.screen)
+                self.assertTrue(self.app.composer.text.startswith("/dag Fix the login /persistent start"))
+                self.assertFalse(self.goals or self.dags())
+
+    def test_a_relaunch_waits_for_the_receipt(self) -> None:
+        self.assertIsNone(self.app._relaunch_hold())
+        send(self.app, BOTH)
+        self.press(ENTER)
+        self.assertIsNotNone(self.app._relaunch_hold())
+        self.receipt()
 
 
 if __name__ == "__main__":
