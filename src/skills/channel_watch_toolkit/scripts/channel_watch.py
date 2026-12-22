@@ -137,7 +137,7 @@ def load_config(path: Path) -> dict:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise ConfigError(f"config not found: {path}") from None
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise ConfigError(f"config unreadable: {path}: {exc.__class__.__name__}") from None
     if not isinstance(raw, dict):
         raise ConfigError("config must be a JSON object")
@@ -222,7 +222,7 @@ def read_token(platform: str, home: Path | None) -> str | None:
 def _read_json(path: Path) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     return data if isinstance(data, dict) else {}
 
@@ -279,7 +279,7 @@ class Client:
             raise Transient("reply too large")
         try:
             return status, json.loads(body.decode("utf-8") or "null")
-        except ValueError:
+        except (ValueError, RecursionError):
             if status >= 400:
                 return status, None
             raise Transient(f"unparseable reply (HTTP {status})") from None
@@ -864,7 +864,7 @@ def sent_briefs(home: Path | None, script_name: str) -> list[dict]:
         return []
     try:
         data = json.loads((home / "cron" / "jobs.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return []
     jobs = data.get("jobs") if isinstance(data, dict) else data
     job = next((j for j in jobs if isinstance(j, dict) and Path(str(j.get("script") or "")).name == script_name), None) \
