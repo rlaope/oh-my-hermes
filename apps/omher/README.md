@@ -307,8 +307,11 @@ UI (React in a Tauri window)  ⇄  bridge (Python, loopback WebSocket)  ⇄  the
   to `~/.omher/peers.json`. The shell runs the person's own `ssh` with a fixed argv (`BatchMode=yes`, so a key or the
   ssh agent only; a host that wants a password is told to run `ssh-copy-id`), copies omher's bridge to the other
   computer's `~/.omher/peer/` (nothing else is written there) and forwards its loopback port. The other computer may
-  be macOS, Linux, or Windows with an OpenSSH server whose login shell is POSIX (Git Bash, MSYS2 or Cygwin as
-  `DefaultShell`); on Windows the remote side finds the Hermes the Windows app installed under `%LOCALAPPDATA%\hermes`.
+  be macOS, Linux or Windows. For a Windows OpenSSH server using CMD or PowerShell, select **Windows OpenSSH**
+  before Check, on either the peer card or the server setup form. This uses `powershell.exe` and Hermes' own Python
+  (normally discovered under `%LOCALAPPDATA%\hermes`); no global Python or `DefaultShell` change is needed.
+  Leave it off for POSIX shells, including Git Bash, MSYS2 and Cygwin. The setting is saved on Connect and applies
+  to the Hermes bridge, not the separate SSH terminal or conversation transfer features.
   The local bridge then lists that computer's bots as `<peer>:<name>`, marked **SSH · <name>** in the sidebar, header
   and Settings; folder chats and Restart stay on this computer. The link reconnects with backoff when it drops.
   `BOUNDARY.md` rule 31.

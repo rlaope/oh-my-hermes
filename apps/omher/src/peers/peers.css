@@ -122,6 +122,14 @@
   display: grid;
   gap: 8px;
 }
+.peer-windows {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  font-size: 12px;
+  color: var(--ink);
+}
 .peer-f {
   display: grid;
   gap: 3px;
@@ -198,7 +206,20 @@
   color: var(--muted);
   word-break: break-word;
 }
+.peer-script {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.peer-script summary {
+  cursor: pointer;
+}
+.peer-script pre {
+  max-height: 12rem;
+  overflow: auto;
+}
 .peer-found {
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: 4px;
   margin-top: 12px;

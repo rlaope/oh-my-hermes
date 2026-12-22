@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import { linkLine } from "./RemoteMachines";
+import { linkText } from "./SshMarker";
 import type { PeerStatus } from "./host";
 
 const base: PeerStatus = { id: "mini", label: "Mac mini", host: "mini", state: "connected", attempt: 0 };
@@ -8,6 +9,15 @@ const NOW = 1_800_000_000_000;
 
 describe("Remote machines' link line", () => {
   afterEach(() => setLang("en"));
+
+  it("keeps the exact SSH destination in host key guidance", () => {
+    const failed: PeerStatus = { ...base, state: "failed", kind: "host_key", host: "demo@box" };
+    for (const lang of ["en", "ko", "ja", "zh"] as const) {
+      setLang(lang);
+      expect(linkText(failed)).toContain("ssh demo@box");
+      expect(linkText({ ...failed, bootstrap: "windows", port: 2222 })).toContain("ssh -p 2222 demo@box");
+    }
+  });
 
   it("says how long a link is up, when it last was, and when the next try is", () => {
     expect(linkLine(base, NOW)).toBe("");

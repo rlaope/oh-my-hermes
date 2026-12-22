@@ -552,7 +552,7 @@ kill -9 $(k "$p") 2>/dev/null; kill "$p" 2>/dev/null; pkill -f "$d/" 2>/dev/null
     impl StandIn {
         fn start(rig: &Rig, host: &str, extra: &[&str], target: u16) -> (StandIn, Duration) {
             let local = free_port();
-            let args = with(extra, ssh_args(host, None, local, target, "exec cat > /dev/null"));
+            let args = with(extra, ssh_args(host, None, local, target, "exec cat > /dev/null", peers::Bootstrap::Posix));
             let t0 = Instant::now();
             let mut child = rig.cmd(&args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
             let up = usable(local, t0, &mut child);
@@ -593,7 +593,7 @@ kill -9 $(k "$p") 2>/dev/null; kill "$p" 2>/dev/null; pkill -f "$d/" 2>/dev/null
         }
         let token = new_token().unwrap();
         let rs = remote_script(&script_sha12(script), script.len(), remote_port, &token);
-        let args = with(extra, ssh_args(host, None, local, remote_port, &rs));
+        let args = with(extra, ssh_args(host, None, local, remote_port, &rs, peers::Bootstrap::Posix));
         let t0 = Instant::now();
         let mut child = rig.cmd(&args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let mut stdin = child.stdin.take();
@@ -755,7 +755,7 @@ kill -9 $(k "$p") 2>/dev/null; kill "$p" 2>/dev/null; pkill -f "$d/" 2>/dev/null
                     (0..n(runs))
                         .map(|_| {
                             let t = Instant::now();
-                            let up = peers::connect(host, None, &script).unwrap_or_else(|f| panic!("{f:?}"));
+                            let up = peers::connect(host, None, &script, peers::Bootstrap::Posix).unwrap_or_else(|f| panic!("{f:?}"));
                             let el = ms(t.elapsed());
                             up.stop();
                             el

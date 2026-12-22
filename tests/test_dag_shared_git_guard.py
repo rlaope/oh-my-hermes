@@ -222,6 +222,151 @@ class SharedGitGuardTests(_SharedGitFixture):
         with mock.patch.dict(os.environ, {"TERMINAL_CWD": str(other)}):
             self.assertBlocked(self.run_terminal("child-api", f"git -C {self.repo} stash"), "api", "ui")
 
+    def check(self, *, passes: tuple[str, ...], refused: tuple[str, ...]) -> None:
+        for command in passes:
+            with self.subTest(passes=command):
+                self.assertIsNone(self.run_terminal("child-api", command))
+        for command in refused:
+            with self.subTest(refused=command):
+                self.assertBlocked(self.run_terminal("child-api", command), "api", "ui")
+
+    def test_add_all_clean_and_reset_pass_when_every_path_is_in_the_own_scope(self) -> None:
+        self.check(
+            passes=(
+                "git add -A src/api",
+                "git add --all -- src/api.py",
+                "git add -u -- src/api.py",
+                "git clean -f src/api",
+                "git clean -fdx -e keep -- src/api/",
+                "git reset src/api.py",
+                "git reset -q HEAD~1 src/api.py src/api",
+                "cd src && git reset HEAD api.py",
+            ),
+            refused=(
+                "git add -A src",
+                "git add -A -- src/api src/ui.py",
+                "git add -u .",
+                "git add -A -p src/api",
+                "git add -A --pathspec-from-file=specs src/api",
+                "git clean -fd src",
+                "git clean -f -- src/api src/ui.py",
+                "git clean -fi src/api",
+                "git reset",
+                "git reset HEAD~1",
+                "git reset src/ui.py",
+                "git reset HEAD src/ui.py",
+                "git reset src/ui.py src/api.py",  # the first word is a path here, not a tree-ish
+                "git reset 'src/*' src/api.py",
+                "git reset -p src/api.py",
+                "git reset --hard HEAD src/api.py",
+            ),
+        )
+
+    def test_ambiguous_first_path_and_comments_do_not_hide_a_mutation(self) -> None:
+        self.check(
+            passes=(
+                "git checkout src/api.py src/api",
+                "git checkout HEAD src/api.py",
+                "git checkout main -- src/api.py",
+                "git checkout -- src/api/missing.py",
+                "git reset -- src/api/missing.py",
+                "git status # git stash\ngit diff",
+                "echo '# git stash'",
+                "git clean -f 'src/api/*.tmp'",
+            ),
+            refused=(
+                "git checkout src/ui.py src/api.py",
+                "git checkout 'src/*' src/api.py",
+                "git checkout deleted.py src/api.py",
+                "git checkout src/api/possible-branch",
+                "git reset src/api/possible-branch",
+                "git checkout --recurse-submodules src/ui.py src/api.py",
+                "git restore --recurse-submodules src/ui.py src/api.py",
+                "git reset --recurse-submodules src/ui.py src/api.py",
+                "git reset deleted.py src/api.py",
+                "git clean -f 'src/api*'",
+                "git add -A src/ui.py -- src/api.py",
+                "git restore src/ui.py -- src/api.py",
+                "git commit src/ui.py -- src/api.py",
+                "git rm src/ui.py -- src/api.py",
+                "git mv src/ui.py -- src/api.py",
+                "echo hi # note\ngit stash",
+                "echo hi # don't strip this newline\ngit stash",
+                "echo a#b && git stash",
+                "echo hi # <<EOF\ngit stash\nEOF",
+                "cat <<'EOF'\nquoted\nEOF\necho ok # done\ngit stash",
+            ),
+        )
+
+    def test_heredoc_body_is_data(self) -> None:
+        body = "git stash\ndon't \"git add -A\"\n"
+        self.check(
+            passes=(
+                f"cat > /tmp/note <<EOF\n{body}EOF",
+                f"cat > /tmp/note <<'END OF NOTE'\n{body}END OF NOTE\ngit status",
+                f"cat > /tmp/note <<-\\EOF\n\t{body}\tEOF\n",
+                f"cat <<A - <<'B' > /tmp/note\n{body}A\n{body}B\ngit add -- src/api.py",
+                f"git commit -F- -- src/api.py <<'EOF'\n{body}EOF",
+                f"git commit -m \"$(cat <<'EOF'\n{body}EOF\n)\" -- src/api.py",
+                "cat > /tmp/note <<EOF\nnow $(date)\ngit stash\nEOF",
+                "cat <<'EOF'\n`git stash`\nEOF",
+            ),
+            refused=(
+                f"cat > /tmp/note <<'EOF' && git stash\n{body}EOF",
+                f"cat > /tmp/note <<'EOF'\n{body}EOF\ngit stash",
+                f"git commit -m \"$(cat <<'EOF'\n{body}EOF\n)\" -- src/api.py && git stash",
+                "cat <<< EOF\ngit stash\nEOF",
+                "cat <<EOF\n`git stash`\nEOF",
+                "sh <<EOF\n# note\ngit stash\nEOF",
+                "echo 'a <<EOF'\ngit stash\nEOF",
+                "echo \"a <<EOF\"\ngit stash\nEOF",
+                "echo a # <<EOF\ngit status\ngit stash\nEOF",
+                "cat > /tmp/note <<EOF\ngit stash",  # never closed: every line is judged, as before
+                "cat > /tmp/note <<EOF\n$(git stash)\nEOF",  # the shell runs this while it expands the body
+            ),
+        )
+
+    def test_heredoc_run_by_a_shell_is_still_refused(self) -> None:
+        self.check(
+            passes=("bash <<'EOF'\ngit add -- src/api.py\nEOF",),
+            refused=(
+                "bash <<'EOF'\ngit stash\nEOF",
+                "cat <<'A'\ndon't\nA\nbash <<'B'\ngit stash\nB",
+                "sh -s <<EOF\ngit stash\nEOF",
+                "env FOO=1 timeout 5 /bin/bash <<-EOF\n\tgit stash\n\tEOF",
+                "docker exec -i box bash <<'EOF'\ngit stash\nEOF",
+                "cat <<'EOF' | sh\ngit stash\nEOF",
+                "$SHELL <<'EOF'\ngit stash\nEOF",
+                "bash -c \"$(cat <<'EOF'\ngit stash\nEOF\n)\"",
+                "eval \"$(cat <<'EOF'\ngit stash\nEOF\n)\"",
+                "cat > /tmp/run.sh <<'EOF'\ngit stash\nEOF\nbash /tmp/run.sh",
+            ),
+        )
+
+    def test_eval_and_shell_keywords_do_not_hide_git(self) -> None:
+        self.check(
+            passes=(
+                "eval 'git status'",
+                "if git diff --quiet; then git add -- src/api.py; else git status; fi",
+                "{ git add -- src/api.py; }",
+                "echo then git stash",
+            ),
+            refused=(
+                'eval "git stash"',
+                "eval git add -A",
+                "! git stash",
+                "{ git stash; }",
+                "time { git stash; }",
+                "if true; then git stash; fi",
+                "if git stash; then echo ok; fi",
+                "if a; then b; elif git stash; then c; else git add -A; fi",
+                "if a; then b; else ! git stash; fi",
+                "while git stash; do sleep 1; done",
+                "until git stash; do sleep 1; done",
+                "for i in 1; do git stash; done",
+            ),
+        )
+
     def test_windows_backslash_paths_survive_tokenization(self) -> None:
         from omh.plugin_bundle.omh.dag_shared_git import _tokenize
 
@@ -281,6 +426,11 @@ class ReadOnlyChildSharedGitTests(_SharedGitFixture):
             with self.subTest(allowed=command):
                 self.assertIsNone(self.run_terminal("child-review", command))
 
+    def test_read_only_child_gets_none_of_the_path_limited_forms(self) -> None:
+        for command in ("git add -A src/api", "git clean -f src/api", "git reset src/api.py"):
+            with self.subTest(command=command):
+                self.assertBlocked(self.run_terminal("child-review", command), "review", "api")
+
     def test_only_read_only_sibling_does_not_trigger_guard_on_sole_writer(self) -> None:
         _returned(self.home, "ui", "write_file")
         self.assertEqual(dag_tests.call(action="settle", run=RUN, node="ui", outcome="accepted")["status"], "ok")
@@ -320,6 +470,57 @@ class SettleOverlappingCommitTests(_SharedGitFixture):
         api_row = next(item for item in api["nodes"] if item["id"] == "api")
         self.assertEqual(api_row["workspace"]["state"], "clean")
         self.assertEqual(api_row["workspace"]["paths"], [])
+
+    def settle_both(self) -> list[tuple[str, list[str]]]:
+        for name in ("api", "ui"):
+            _returned(self.home, name, "terminal")
+            result = dag_tests.call(action="settle", run=RUN, node=name, outcome="accepted")
+            self.assertEqual(result["status"], "ok", result)
+        rows = {item["id"]: item["workspace"] for item in result["nodes"]}
+        return [(rows[name]["state"], rows[name]["paths"]) for name in ("api", "ui")]
+
+    def test_nodes_that_each_committed_only_their_own_scope_both_settle_clean(self) -> None:
+        _git(self.repo, "commit", "-qm", "api", "--", "src/api.py")
+        _git(self.repo, "commit", "-qm", "ui", "--", "src/ui.py")
+        self.assertEqual(self.settle_both(), [("clean", []), ("clean", [])])
+
+    def test_rewound_head_is_not_evidence_of_an_independent_commit(self) -> None:
+        from omh.plugin_bundle.omh import dag_workspace, kanban_dag_evidence
+
+        _git(self.repo, "commit", "-qm", "ui", "--", "src/ui.py")
+        stale_head = _git(self.repo, "rev-parse", "HEAD").strip()
+        _git(self.repo, "reset", "--hard", "HEAD~1")
+        record = {"workspace_root": str(self.repo), "session_id": PARENT}
+        observed = dag_workspace.reader(record, self.home.omh, kanban_dag_evidence)(stale_head)
+        self.assertEqual(observed.get("committed"), ["src/ui.py"])
+        self.assertEqual(dag_workspace._mixed(
+            observed.get("commits", []), ["src/api.py"], ["src/ui.py"], str(self.repo), {"src/ui.py"},
+        ), {"src/ui.py"})
+
+    def test_history_walk_limit_applies_even_when_the_endpoint_diff_is_small(self) -> None:
+        from omh.plugin_bundle.omh import dag_workspace, kanban_dag_evidence
+
+        base = _git(self.repo, "rev-parse", "HEAD").strip()
+        _git(self.repo, "commit", "-qam", "both")
+        (self.repo / "src/api.py").write_text("api = 2\n", encoding="utf-8")
+        _git(self.repo, "commit", "-qam", "api again")
+        record = {"workspace_root": str(self.repo), "session_id": PARENT}
+        with mock.patch.object(kanban_dag_evidence, "_MAX_WALK_FILES", 2):
+            observed = dag_workspace.reader(record, self.home.omh, kanban_dag_evidence)(base)
+        self.assertEqual(observed, {"reason": "walk_limit"})
+
+    def test_one_mixed_commit_among_clean_ones_is_reported_to_both_nodes(self) -> None:
+        _git(self.repo, "commit", "-qm", "api", "--", "src/api.py")
+        (self.repo / "src" / "api.py").write_text("api = 2\n", encoding="utf-8")
+        _git(self.repo, "commit", "-qam", "both")
+        self.assertEqual(self.settle_both(), [("changed", ["src/ui.py"]), ("changed", ["src/api.py"])])
+
+    def test_a_committed_path_outside_every_active_scope_is_still_reported(self) -> None:
+        (self.repo / "notes.md").write_text("x\n", encoding="utf-8")
+        _git(self.repo, "add", "--", "notes.md")
+        _git(self.repo, "commit", "-qm", "notes", "--", "notes.md")
+        _git(self.repo, "commit", "-qm", "api", "--", "src/api.py")
+        self.assertEqual(self.settle_both(), [("changed", ["notes.md"]), ("changed", ["notes.md"])])
 
 
 if __name__ == "__main__":
