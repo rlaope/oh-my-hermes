@@ -1,13 +1,15 @@
-import { useEffect, useRef, useState, type ReactNode, type WheelEvent } from "react";
+import { useEffect, useRef, useState, type ReactNode, type MouseEvent, type WheelEvent } from "react";
 import { createPortal } from "react-dom";
 import type { MediaFile } from "../../lib/protocol";
 import { canOpenFiles, openMedia, revealLabel } from "../../lib/openMedia";
 import { getStore, useStore } from "../../state/store";
+import { PanelIcon, IconButton } from "../../ui";
 import { CopyButton } from "./Copy";
 import { fileName, fileSize, mediaKind, type MediaKind } from "./mediaLines";
 import "./media.css";
 import { t } from "../../i18n";
 import { remoteOnly } from "../../app/remote";
+import { showChatPreview, type FileTarget } from "../../preview/chatPreview";
 import { isTopDialog } from "../../lib/topDialog";
 
 type Loaded =
@@ -85,9 +87,9 @@ export function forgetMedia(): void {
 
 /** Reads one file through `media.read` (once: see loadMedia): bytes as a blob URL for images, video and audio; name
  *  and size only for a file card. A new `nonce` (the error row's Retry) reads it again. */
-function useMedia(bot: string, path: string, kind: MediaKind, nonce = 0): Loaded {
+export function useMedia(bot: string, path: string, kind: MediaKind, nonce = 0, full = false): Loaded {
   const { readMedia } = useStore();
-  const info = kind === "file";
+  const info = !full && kind === "file";
   const [loaded, setLoaded] = useState<Loaded>(() => {
     const got = loadedMedia(bot, path, info);
     return got ? { state: "ready", ...got } : { state: "loading" };
@@ -144,15 +146,17 @@ function MediaItem({ bot, path }: { bot: string; path: string }) {
       </div>
     );
   const { file, url } = m;
-  if (url && kind === "image") return <WithActions file={file} kind="image"><ImageTile url={url} name={file.name} /></WithActions>;
+  const target: FileTarget | undefined = file.remote || remoteOnly() ? undefined :
+    { kind: "file", bot, source: path, path: file.path, name: file.name, size: file.size, tooBig: !!file.too_big };
+  if (url && kind === "image") return <WithActions target={target} file={file} kind="image"><ImageTile url={url} name={file.name} /></WithActions>;
   if (url && kind === "video")
     return (
-      <WithActions file={file} kind="video">
+      <WithActions target={target} file={file} kind="video">
         <video className="media-video" data-testid="media-video" src={url} controls preload="metadata" />
       </WithActions>
     );
   if (url && kind === "audio") return <audio className="media-audio" data-testid="media-audio" src={url} controls />;
-  return <FileCard file={file} />;
+  return <FileCard file={file} target={target} />;
 }
 
 /** A picture the person sent, read back from Hermes' copy (a chat read again, a reload): its bytes come through
@@ -178,7 +182,7 @@ export function MissingPicture({ name }: { name: string }) {
 }
 
 /** Open a file the bot sent (or show it in Finder / Explorer); a refusal shows on the app's error line. */
-async function openFile(path: string, reveal: boolean): Promise<void> {
+export async function openFile(path: string, reveal: boolean): Promise<void> {
   try {
     await openMedia(path, reveal);
   } catch (e) {
@@ -189,17 +193,27 @@ async function openFile(path: string, reveal: boolean): Promise<void> {
 /** Whether a picture or video the bot sent gets its actions row: in the desktop app, for a file on this computer. */
 export const showsActions = (file: MediaFile, desktop: boolean = canOpenFiles()): boolean => desktop && !file.remote && !remoteOnly();
 
-/** Open and Show in Finder (and Copy path under a picture). They show on hover or keyboard focus of their file. */
-function FileActs({ path, reveal, copy }: { path: string; reveal: boolean; copy?: boolean }) {
+/** A plain click stays in the current chat. A modified click uses the original desktop action. */
+export function viewFile(e: MouseEvent, path: string, target?: FileTarget) {
+  if (!e.metaKey && !e.ctrlKey && target && getStore().getState().ui.view === "chat") {
+    showChatPreview(target);
+    return;
+  }
+  void openFile(path, false);
+}
+
+function FileActs({ path, reveal, copy, target }: { path: string; reveal: boolean; copy?: boolean; target?: FileTarget }) {
   return (
     <span className="media-acts">
-      <button type="button" data-testid="media-open" onClick={() => void openFile(path, false)}>
-        {t("md.open")}
-      </button>
+      <IconButton label={t("md.open")} data-testid="media-open" onClick={(e) => viewFile(e, path, target)}>
+        <PanelIcon size={16} />
+      </IconButton>
       {reveal && (
-        <button type="button" data-testid="media-reveal" onClick={() => void openFile(path, true)}>
-          {revealLabel()}
-        </button>
+        <IconButton label={revealLabel()} data-testid="media-reveal" onClick={() => void openFile(path, true)}>
+          <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" fill="none" strokeWidth="1.7" aria-hidden="true">
+            <path d="M3 7V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Zm0 3h18" />
+          </svg>
+        </IconButton>
       )}
       {copy && <CopyButton className="media-copy" testId="media-copy" text={() => path} />}
     </span>
@@ -209,27 +223,37 @@ function FileActs({ path, reveal, copy }: { path: string; reveal: boolean; copy?
 /** The row under a picture or a video the bot sent: its name and size. Open, Show in Finder and Copy path show over
  *  the picture's top right corner while the pointer is on it (or a button has keyboard focus), so a few pictures in a
  *  row read as pictures, not as rows of buttons. */
-export function MediaActions({ file }: { file: MediaFile }) {
+export function MediaActions({ file, target }: { file: MediaFile; target?: FileTarget }) {
   return (
     <div className="media-meta" data-testid="media-actions" title={file.path}>
-      <span className="media-name" data-testid="media-file-name">
+      <button type="button" className="media-name media-view" data-testid="media-file-name" onClick={(e) => viewFile(e, file.path, target)}>
         {file.name}
-      </span>
+      </button>
       <span className="media-size" data-testid="media-file-size">
         {fileSize(file.size)}
       </span>
-      <FileActs path={file.path} reveal copy />
+      <FileActs target={target} path={file.path} reveal copy />
     </div>
   );
 }
 
 /** A tile with its actions row under it, one grid cell wide (the tile alone where there are no actions). */
-export function WithActions({ file, kind, children, desktop = canOpenFiles() }: { file: MediaFile; kind: "image" | "video"; children: ReactNode; desktop?: boolean }) {
-  if (!showsActions(file, desktop)) return <>{children}</>;
+export function WithActions({ file, kind, children, target, desktop = canOpenFiles() }: { file: MediaFile; target?: FileTarget; kind: "image" | "video"; children: ReactNode; desktop?: boolean }) {
+  if (!showsActions(file, desktop)) {
+    if (kind !== "video" || !target) return <>{children}</>;
+    return (
+      <div className="media-box media-box-video">
+        {children}
+        <button type="button" className="media-view media-meta" data-testid="media-video-view" onClick={(e) => viewFile(e, file.path, target)}>
+          <PanelIcon /><span className="media-name">{file.name}</span>
+        </button>
+      </div>
+    );
+  }
   return (
     <div className={`media-box media-box-${kind}`} data-testid="media-box">
       {children}
-      <MediaActions file={file} />
+      <MediaActions file={file} target={target} />
     </div>
   );
 }
@@ -280,28 +304,34 @@ const FileIcon = () => (
 );
 
 /** One compact row for a file that is not a picture: icon, name, size, then its actions (`children`). */
-export function FileRow({ name, size, title, testId, children }: { name: string; size: number; title: string; testId: string; children?: ReactNode }) {
+export function FileRow({ name, size, title, testId, children, target }: { target?: FileTarget; name: string; size: number; title: string; testId: string; children?: ReactNode }) {
   return (
     <div className="media-file" data-testid={testId} title={title}>
-      <FileIcon />
-      <span className="media-name" data-testid="media-file-name">
-        {name}
-      </span>
-      <span className="media-size" data-testid="media-file-size">
-        {fileSize(size)}
-      </span>
+      {target ? (
+        <button type="button" className="media-view media-main" onClick={(e) => viewFile(e, target.path, target)}>
+          <FileIcon />
+          <span className="media-name" data-testid="media-file-name">{name}</span>
+          <span className="media-size" data-testid="media-file-size">{fileSize(size)}</span>
+        </button>
+      ) : (
+        <>
+          <FileIcon />
+          <span className="media-name" data-testid="media-file-name">{name}</span>
+          <span className="media-size" data-testid="media-file-size">{fileSize(size)}</span>
+        </>
+      )}
       {children}
     </div>
   );
 }
 
-function FileCard({ file }: { file: MediaFile }) {
+function FileCard({ file, target }: { file: MediaFile; target?: FileTarget }) {
   // a file on another computer (a bot over SSH) has no path here to open: only its name and size show
   // (on a server, rule 47, every bot's file is there)
   if (file.remote || remoteOnly()) return <FileRow name={file.name} size={file.size} title={t("peer.fileThere")} testId="media-file" />;
   return (
-    <FileRow name={file.name} size={file.size} title={file.path} testId="media-file">
-      <FileActs path={file.path} reveal={canOpenFiles()} />
+    <FileRow target={target} name={file.name} size={file.size} title={file.path} testId="media-file">
+      <FileActs target={target} path={file.path} reveal={canOpenFiles()} />
     </FileRow>
   );
 }

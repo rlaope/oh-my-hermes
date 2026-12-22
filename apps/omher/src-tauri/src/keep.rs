@@ -1448,6 +1448,24 @@ mod real {
     }
 
     #[test]
+    fn a_program_that_ends_while_held_hands_on_its_last_output_and_then_its_exit() {
+        let old = Sessions::new();
+        let a = Arc::new(Seen::default());
+        let id = start(&old, "echo ready; read x; echo last; exit 3", &a);
+        assert!(until(WAIT, || String::from_utf8_lossy(&a.bytes.lock().unwrap()).contains("ready")));
+        assert_eq!(old.hold(&[id], Duration::from_millis(100)), vec![id]);
+        old.write(id, b"\r").unwrap();
+        assert!(until(WAIT, || old.program_pid(id).is_none()), "the program ended");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(*a.exit.lock().unwrap(), None, "its exit waits for its output");
+        old.unhold(&[id]);
+        assert!(until(WAIT, || a.exit.lock().unwrap().is_some()));
+        assert_eq!(*a.exit.lock().unwrap(), Some(Some(3)));
+        assert!(String::from_utf8_lossy(&a.bytes.lock().unwrap()).contains("last"), "all of its output came before its exit");
+        old.close(id);
+    }
+
+    #[test]
     fn a_keeper_that_does_not_answer_leaves_the_rows_with_omher() {
         let old = Sessions::new();
         let a = Arc::new(Seen::default());

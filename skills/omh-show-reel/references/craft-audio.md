@@ -1,4 +1,4 @@
-> Translated in full from revfactory/showreel@64521220a2f8e91cb9894400c48c15b7f45205d6 `showreel/references/audio.md` (MIT, Copyright (c) 2026 Minho Hwang (revfactory); `toolkit/LICENSE.upstream`, provenance in `toolkit/upstream-manifest.json`). Read it for voices and settings, music and SFX, mix targets. `$S` is `toolkit/scripts` under the loaded skill directory. Commands here are upstream's; check the upstream command map in `toolkit/README.md` before running one. Content language follows `references/brief-and-locales.md`: Korean-first defaults apply only to Korean content, the craft bar applies to every locale; host install paths are placeholders here, upstream's default narration voice is named by role and chosen only through voice_policy, inline OMH notes mark where OMH policy overrides an upstream default, and the provider scripts are opt-in with the user's own key.
+> Translated in full from revfactory/showreel@64521220a2f8e91cb9894400c48c15b7f45205d6 `showreel/references/audio.md` (MIT, Copyright (c) 2026 Minho Hwang (revfactory); `toolkit/LICENSE.upstream`, provenance in `toolkit/upstream-manifest.json`). Read it for voices and settings, music and SFX, mix targets. `$S` is `toolkit/scripts` under the loaded skill directory. Commands here are rewritten to the flags this kit's scripts accept. Content language follows `references/brief-and-locales.md`: Korean-first defaults apply only to Korean content, the craft bar applies to every locale; host install paths are placeholders here, upstream's default narration voice is named by role and chosen only through voice_policy, inline OMH notes mark where OMH policy overrides an upstream default, and the provider scripts are opt-in with the user's own key.
 
 # Audio: narration, music, sound effects, mix
 
@@ -16,11 +16,11 @@ Script paths on this page use `S=<skill_dir>/toolkit/scripts`, where `<skill_dir
 
 ## ElevenLabs key and plan
 
-Check the key, voices, and models with `python3 $S/eleven.py check`. If there is no key, give the user the procedure below exactly as written (the same content is in `KEY_HELP` in `eleven.py`).
+Check the key, voices, and models with `python3 $S/eleven.py check --voice VOICE_ID`. If there is no key, give the user the procedure below exactly as written (the same content is in `KEY_HELP` in `eleven.py`).
 
 1. Sign up or log in at https://elevenlabs.io -> bottom left Developers (or the profile) -> API Keys -> Create API Key
 2. Permissions: turn on Text to Speech, Speech to Text, Sound Effects, Music, Voices (Read), and User (Read). User Read is required to query the remaining credits. The key is shown only once, so copy it right away.
-3. Save it in the shell config: `echo 'export ELEVENLABS_API_KEY="sk_..."' >> ~/.zshrc && source ~/.zshrc`, or as `ELEVENLABS_API_KEY=sk_...` in `.env` in the project folder
+3. Save it in the environment: `echo 'export ELEVENLABS_API_KEY="sk_..."' >> ~/.zshrc && source ~/.zshrc`. The scripts read only the environment; a `.env` file is ignored and could end up in the delivered project
 
 Features blocked by plan (measured):
 
@@ -102,7 +102,7 @@ When a ✗ appears, fix it in this order.
 
 Changing stability or swapping the model wholesale had no effect.
 
-**A clip can pass STT on its own and still be wrong in the finished mix.** Music and sound effects cover it. So transcribe the finished cut as well with `qa_check.py --stt`. STT results can vary from run to run, so fix a line when it is wrong twice in a row.
+**A clip can pass STT on its own and still be wrong in the finished mix.** Music and sound effects cover it. So transcribe the finished cut as well with `eleven.py stt <finished audio file> --lang <language>`. STT results can vary from run to run, so fix a line when it is wrong twice in a row.
 
 ## Music
 
@@ -142,7 +142,7 @@ python3 $S/eleven.py music audio/music/music.mp3 --plan audio/music/plan.json
 - Generation takes 1 to 2 minutes for a 60-second track. With the same plan you can change `--seed` to make two tracks and choose. Giving `--prompt` and `--seed` together returns 422, so `eleven.py` sends without the seed.
 - On 402, go to synthesized music.
 - The generated track length can differ from the request (a case where a 10-second request produced 7 seconds). Fit it to the video length with `music_tools.py fit`, then analyze.
-- Generated tracks are usually flat (in evaluation, 82 to 85% of both tracks was within 3dB of maximum loudness). When `analyze` warns, pull down the music before a big hit in the mix. If you write [time, dB] in `music` in `script.json`, like `"automation": [[0, 0], ["line.n07-2.5", 0], ["line.n07-0.3", -10], ["line.n07", 0]]`, `mix.py` changes the music volume along that curve. Time can be seconds, a cue name, or "cue±seconds". Pulling down to -8 to -12dB 2 to 3 seconds before a hit and returning to 0dB on the hit frame makes an anticipation -> impact structure audible even in the same track.
+- Generated tracks are usually flat (in evaluation, 82 to 85% of both tracks was within 3dB of maximum loudness). When `analyze` warns, pull down the music before a big hit in the mix. If you write [seconds, dB] rows in `music` in `mix-spec.json`, like `"automation": [[0, 0], [21.5, 0], [23.7, -10], [24, 0]]`, `mix.py` changes the music volume along that curve. Copy the seconds from the cues in `timeline.json`. Pulling down to -8 to -12dB 2 to 3 seconds before a hit and returning to 0dB on the hit frame makes an anticipation -> impact structure audible even in the same track.
 - When writing the spec, put contrast in section energy. Keep the climax (0.9 or above) within 25% of the whole, one breakdown of 0.3 to 0.45 around the middle, and write instrument changes in `style` for neighboring sections (e.g. "strings drop out, only ticking pulse", "add brass stabs and choir"). `plan` warns about a flat spec.
 - A stop (silence effect) in the plan was often ignored (confirmed on a 2-minute track). After generation, find the first beat of the next phrase with `analyze` and cut up to that point: `python3 $S/music_tools.py gap audio/music/music.mp3 audio/music/music_edit.wav 103.2-103.97`. Change `music.file` in `script.json` to `audio/music/music_edit.wav` and rerun from `timeline.py`.
 
@@ -195,22 +195,21 @@ Placement principles:
 ## Mix standards
 
 ```bash
-python3 $S/mix.py <project>/timeline.json
+python3 $S/mix.py <project>/mix-spec.json --out <project>/audio/mix.wav --ffmpeg /explicit/ffmpeg
 ```
 
 | Item | Standard |
 | --- | --- |
-| Source normalization | Narration speech RMS -20dBFS, music -16 LUFS, sound effects peak -3dBFS (then `gain_db`) |
-| Narration chain | High-pass 70Hz, 220Hz -2dB, 3.2kHz +3dB, 9kHz shelving +1.5dB, compressor 3:1 |
-| Narration reverb | None by default (`--hall 0`). The same goes for a grand tone; create the grand feel with music and sound effects. Only when a sense of space is truly needed, `--hall 0.04~0.08` (1.4-second hall, pre-delay 30ms, 300 to 5000Hz). The `--hall` value is the wet/dry ratio over speech (0.06 = wet -24dB) |
-| Speech tail reverb | When reverb is used, `mix.py` shows the tail reverb level 0.05 to 0.35 seconds after the end of speech before a pause, compared with the speech. -32dB or below ✓, above -28dB ✗. The previous default (2.4-second hall, `--hall 0.12`) was -22.8dB and drew the complaint that there was too much echo |
-| Music | `gain_db` -6 to -10, ducking 0.7 to 0.8 (deeper in the speech band) |
-| Sound effects | Lowered 45% over speech (`--sfx-duck`) |
-| Per-line narration vs background | 9dB or more ✓, 6 to 9dB △, under 6dB ✗ |
-| Master | Limiter -> 2-pass loudnorm -14 LUFS, true peak -2.0 dBTP. The peak rises 0.5 to 0.9dB after AAC encoding, and the share file is encoded once more, so leave headroom (`finish.py` re-measures the share file's peak and lowers it if it is over) |
-| Video without narration | `mix.py` shows the "sound effect vs music" dB for each sound effect. Impact sounds need +3dB or more to be heard |
+| Source levels | Aim for narration speech RMS -20dBFS, music -16 LUFS, sound effects peak -3dBFS in the files you supply; `mix.py` applies only `gain_db` to them |
+| Narration chain | Not applied by `mix.py`. If the clip needs it, do it before the mix: high-pass 70Hz, 220Hz -2dB, 3.2kHz +3dB, compressor 3:1 |
+| Narration reverb | None; `mix.py` adds none. The same goes for a grand tone: create the grand feel with music and sound effects |
+| Music | `gain_db` -6 to -10; `duck_db` in the spec sets how far speech lowers it (default -12) |
+| Sound effects | Not ducked under speech; keep them off the key words and set each `gain_db` |
+| Per-line narration vs background | 9dB or more is comfortable, under 6dB is lost. Not measured by the script; compare the `_narration`, `_bed` and `_sfx` stems, and listen |
+| Master | Two loudness passes to -14 LUFS with one constant gain, then a true-peak limiter at -1.5 dBTP; `mix.py` refuses the mix if it misses. The peak rises 0.5 to 0.9dB after AAC encoding, and the share file is encoded once more, so leave headroom (`finish.py` re-measures the share file's peak and lowers it if it is over) |
+| Sound effects vs music | `mix.py` lists in `buried_hits` each effect quieter than the bed it lands on, with both levels. Impact sounds need +3dB or more to be heard |
 
-Order for fixing a ✗ line: lower the `gain_db` of sound effects near that line or move their time -> that line's `gain_db` +2 to 3 -> `--duck 0.8`. If the cause is unclear, turn things off one at a time with `--mute music` / `--mute sfx` and look again.
+Order for fixing a covered line: lower the `gain_db` of sound effects near that line or move their time -> that line's own level +2 to 3 dB -> a deeper `duck_db`. If the cause is unclear, listen to the stems one at a time.
 
 ## Common problems
 
@@ -221,6 +220,6 @@ Order for fixing a ✗ line: lower the `gain_db` of sound effects near that line
 | TTS call with empty text | Returns 200 and a silent mp3. `eleven.py` blocks it in advance |
 | Sound effect is nearly silent | `sfx-kit` changes the prompt and regenerates when the peak is below -24dB |
 | Music section 422 | The section is shorter than 3 seconds. `music_tools.py plan` merges it |
-| Too much echo or ringing on the narration | Remove `--hall` and rerun only `mix.py` -> `finish.py`. ElevenLabs source clips drop to -60dBFS within 0.1 seconds after speech ends, so the echo comes from the reverb added in the mix |
+| Too much echo or ringing on the narration | `mix.py` adds no reverb, so it is in the clip. ElevenLabs source clips drop to -60dBFS within 0.1 seconds after speech ends; replace the clip that does not, then rerun `mix.py` -> `finish.py` |
 | Narration length differs from the alignment data | A clip whose length changed in post-processing (reverb, apad) needs its alignment recomputed. Do not modify the source clip; handle it in the mixer |
 | Not sure whether the sound is right | Claude cannot hear sound. Check by numbers (VO vs background, LUFS, STT, spectrogram) and ask the user to listen |

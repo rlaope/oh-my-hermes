@@ -503,7 +503,8 @@ wake pipe on real Windows pipes.
   composer between two full-width rules as Claude Code draws it (`───`,
   then `❯ …` rows, then `───`, with no side edges or corners),
   one dim info line under it, and, while there are subagents, the agent view
-  under that, always expanded (below). A blank row stands between the reply and
+  under that, always expanded (below) and, on a terminal of 36 rows or more,
+  set off by a blank row. A blank row stands between the reply and
   the working row, between the working row's tip and the plan, and between
   the plan and the composer's top rule, wherever the terminal has a row to
   spare for it. The one over the working row stays when a long turn's rows
@@ -548,10 +549,11 @@ wake pipe on real Windows pipes.
   working directory. A fresh session says under it where the last one is
   (`last session: <title> · /resume <id> reopens it`), unless you have
   already sent something by the time Hermes lists its sessions; the line
-  stays in scrollback like any notice. On a terminal at least as wide as the OH-MY-HERMES block logo
-  (100 columns) and 24 rows tall, the start shows the logo above the banner,
-  each row in the theme's gradient made to read on the terminal's
-  background; `/new` and a switched session do not repeat it, and a full
+  stays in scrollback like any notice. At 24 rows or taller, the start shows a compact OH-MY-HERMES
+  wordmark from 77 columns and the full design from 100 columns. The letters use
+  single-width ASCII cells so the strokes line up even when box characters take two
+  cells. Smaller terminals keep the one-line banner. The logo takes its colours from
+  the current look; `/new` and a switched session do not repeat it, and a full
   redraw shows it again only on top of the whole session. Until the first
   prompt the start fills the screen: the logo and the banner on top, the
   composer and the info line on the bottom rows, the rows between them empty.
@@ -636,7 +638,7 @@ wake pipe on real Windows pipes.
   search, the agent list, a picked steer or rewind, the `/` or `@` menu, or in
   vim mode a draft, does), and not again while `interrupting…` shows, so Esc means one thing
   on the screen. When the OMH
-  HUD sees a call repeating, or tool calls in flight during a turn, the right
+  HUD sees a call repeating, or tool calls of this session in flight during a turn, the right
   side says that first (`repeat x4`, `1 tool · 9s`). On a narrower terminal
   the right side gives way first: the session's title, which leads it cut
   to 24 cells (`Rename every production… · deepseek/…`), goes first, then
@@ -679,8 +681,8 @@ wake pipe on real Windows pipes.
   rises by that row (left blank under the footer) and the done line stays one blank row
   above it or the plan; the next turn's output takes it back down. The agent view under
   it takes at most a quarter of the screen, seven rows on a terminal of 28
-  rows or more (so a one-row composer's input row is row 16 of 24 or 31 of
-  40), raised only to show every running agent and never past a third of the
+  rows or more (so a one-row composer's input row is row 16 of 24, or 30 of
+  40, where a blank row stands above the view), raised only to show every running agent and never past a third of the
   screen; a DAG run's tree takes up to a third of the screen from the start
   (8 rows of 24, 13 of 40), and no more rows than the tree has. While
   a turn runs the view leaves the working row its place above the composer.
@@ -730,16 +732,26 @@ wake pipe on real Windows pipes.
   working row adds `MoA: refs 2/3`, then `MoA: aggregating…`.
 - While a turn has delegated work, the agent view under the info line lists
   its subagents as Claude Code's agent list does: `● main`, then one row per
-  agent, its mark (a spinner while it runs, `✓` done, `○` cancelled, `✗` failed, `▪`
-  interrupted, `◌` waiting for a worker), a short title (its goal up to the
-  first field label such as `DELIVERABLE:` or the end of its first sentence,
-  which an abbreviation such as `e.g.` does not end; a dag lane keeps its own
-  label), and on the right the model it runs on, how long
-  it has run, how many tools it called and how many output tokens it wrote
-  (`deepseek-v4.1-flash · 12s · 3 tools · ↓1.2k`; `deepseek-v4.1-flash ·
-  waiting 35s` while it waits, the model once a frame names it). The token
-  count is read from the subagent's own Hermes session in state.db while it
-  runs, so it grows a poll behind each model call, and is Hermes' own count
+  agent on a tree branch (`├─`, the last `└─`; no branches under 40 columns).
+  The `● main` row sums the batch: a meter of up to 12 cells (`━` settled,
+  green for done, red for failed and grey for interrupted or cancelled, `─`
+  still out), the counts in words (`2
+  running · 1 waiting · 1 failed · 3 done`) and, at the right edge, the
+  batch's time, tool calls and output tokens; a narrow row drops the right
+  edge first, then the meter, then all but the first count. An agent's row has its mark (a
+  spinner while it runs, `✓` done, `○` cancelled, `✗` failed, `▪` interrupted,
+  `◌` waiting for a worker), a short title (its goal up to the first field
+  label such as `DELIVERABLE:` or the end of its first sentence, which an
+  abbreviation such as `e.g.` does not end; a dag lane keeps its own label),
+  and on the right, in columns, the model it runs on, how long it has run, how
+  many tools it called and how many output tokens it wrote
+  (`deepseek-v4.1-flash  12s  3 tools  ↓1.2k`; `deepseek-v4.1-flash  waiting
+  35s` while it waits, the model once a frame names it). Where the row has
+  room for all of those, the space between says what the agent does now (its
+  newest call or line, `starting…` before the first) or, once it ended, the
+  first line of its reply or its error. The token count is read from the
+  subagent's own Hermes session in state.db while it runs, so it grows a poll
+  behind each model call, and is Hermes' own count
   once the agent finishes; there is no token part until there is a count,
   and as a row narrows it drops the token count first, then the tool count,
   then the time, and keeps the model longest; a row too narrow for the model
@@ -752,21 +764,30 @@ wake pipe on real Windows pipes.
   count is the run's running lanes (`1,204 agents`), and it goes once none
   runs or the run is over. The view stays
   while agents outlive the turn, each one's mark saying whether it still
-  runs. With more agents than the view has rows, the running ones keep
-  theirs and the rest are counted on its last row (`✓ 3 done`, or `+4 more ·
-  1 waiting · 3 done`); in two rows or fewer `● main` gives its row up
-  first. While the conversation's delegation graph is a DAG run (a lane
+  runs, and while any runs the rows' spinners and clocks keep moving. With
+  motion on, a new row types itself in at its final height, a batch's rows one
+  after another, so nothing below it moves as it arrives, and a row that just
+  finished is drawn with its title in its mark's colour (within 0.9 s of its
+  end). `OMH_TUI_REDUCED_MOTION`, `NO_COLOR` and a
+  window without focus turn both off; the clocks still count on, once a second.
+  With more agents than the
+  view has rows, the running ones keep theirs and the rest are counted on its
+  last row (`✓ 3 done`, or `+4 more · 1 waiting · 3 done`); in two rows or
+  fewer `● main` gives its row up first. While the conversation's delegation
+  graph is a DAG run (a lane
   waits on another, or a lane delegates), the view is the run's folding tree
   instead: the graph's header (`DAG · <name> · N nodes · E edges · …`, the
   run's lanes and the edges between them, main and its dispatches not
-  counted), a row per layer (`▾ layer 2 · 4 nodes · 2 running`; `28 of 640
+  counted, then the same meter over the nodes where it fits; none for one node
+  or a graph the node cap cut), a row per layer (`▾ layer 2 · 4 nodes · 2 running`; `28 of 640
   nodes` where the graph's node cap left some out, `▸ layer 4 · 0 of 161
   nodes` for a layer it left none of) with a blank row between
   two layers when either is open, and a row per node: a `▾`/`▸` fold
   triangle where something is under it, its state glyph (the spinner while
   it runs), its title, and its category, model, state and output tokens. The
   title is the node's label, followed by its prompt's first clause when the
-  label is under 24 cells, cut at a word with `…` past 52 cells. The figures
+  label is under 24 cells, cut at a word with `…` past 52 cells, an absolute file path
+  in it cut to its last name. The figures
   stand in columns two cells after the widest title, each as wide as its
   widest value; where the row is too narrow the tokens go first, then the
   category, then the model.
@@ -1137,24 +1158,15 @@ wake pipe on real Windows pipes.
   for a window that is not in front: once the terminal has reported focus
   (it answers the TUI's focus reporting) and has it, only the bell rings;
   a terminal that never reports focus gets both, as before.
-- Each launch look has a living wallpaper: the TUI sets the terminal's
-  background to the look's own colour (OSC 11) while it runs and keeps a
-  scene moving in the screen's blank cells, drawn as pixel art in the
-  brand's pixel-aura style: half blocks, two square pixels to a cell (`▀`
-  over a background, `▄`, and a space on a background where both pixels
-  match; nothing else is drawn), solid square tiles that scatter out to
-  single ones, and four-point `+` sparkles that grow and fade. spectrum,
-  the default look, keeps only its background colour and draws no scene,
-  so an idle screen on it writes nothing; moonlit is deep navy with a crescent moon in a
-  pixel halo, soft tile clouds and sparkle stars; sakura a dusky plum with
-  blossom clusters and falling petals; aurora deep teal with ribbons of
-  scattered tiles; ember a dark warm brown with a flame flickering in a
-  warm glow and rising embers; kanagawa-wave deep sumi-ink with rolling ocean
-  swell ribbons and sea spray sparkles; desktop-navy Hermes Desktop's navy with
-  one thin line that runs from blue through red to yellow, as under that app's composer, and a light going along it; gold a sun in a breathing glow; violet
-  pastel jellyfish with pulsing bells; graphite a cloud raining into a
-  rippling puddle. A terminal with a
-  light background gets each look's pale ground instead.
+- The living wallpaper uses each look's background colour while the TUI
+  runs (OSC 11). A light terminal gets a pale version of the same ground.
+  `spectrum` keeps the background still, so an idle screen writes nothing.
+  Other looks draw a small animated scene with two pixels per terminal
+  cell. `moonlit` has a crescent and clouds, `sakura` a flowering branch,
+  `aurora` a ribbon of lights, `ember` a flame, and `kanagawa-wave` a
+  curling wave. `desktop-navy` has a light travelling along the blue,
+  red and yellow line from Hermes Desktop. `gold` has a sun with eight
+  rays, `violet` a jellyfish, and `graphite` a rain cloud.
   The theme is measured against that ground, and every word and mark also
   keeps its floor against the terminal's own background, which the rows
   printed during the session show on after exit. Keeping another look past
@@ -1162,10 +1174,9 @@ wake pipe on real Windows pipes.
   through the `/theme` picker only changes the background, and Esc puts
   the look in use back with nothing printed again. A `/theme light` or
   `/theme dark` that holds the wallpaper off says so and names
-  `/theme auto`. The scene is drawn on blank cells only, never over text
-  or a band: blank rows whole, and on a row with text (the transcript's
-  rows too) its tail, two cells past the text, so the motifs, which keep to
-  the screen's right side, stay in view over a full session. Two costs come
+  `/theme auto`. Each motif moves as a whole to a clear area on the
+  right above the controls. When the space is too small, only the
+  background colour remains. Two costs come
   with that: a selection across several rows copies the glyphs in their
   tails along with the text, and a repaint under a selection may end it on
   terminals that clear a selection when its cells change; `/wallpaper off`
@@ -1309,7 +1320,8 @@ wake pipe on real Windows pipes.
   a single child reads `Reviewing`, `Researching` or `Writing` by its
   category or role, with its model, else `Running agent`. A command nothing
   names (`echo pytest` names nothing: the word is an argument) keeps
-  `Waiting…`. The other waits are counted after it, and a narrow terminal
+  `Waiting…`. The other waits are counted after it (`+4 agents` beside a
+  first agent), and a narrow terminal
   drops their kind words first, then the detail, then shows the plain
   `Waiting… (38m 0s · 1 agent · 2 terminals)`. As the wait ends with nothing
   else waiting, one muted row says so for 3 seconds: `✓ Review finished (5m 0s)`,
@@ -2281,7 +2293,7 @@ prompt's band, the catch rows and the `[⚚ OMH Native]` badge. Body text, the g
 (running blue, done green, warning amber, failure red) keep the theme's
 colours, so a look never changes what a colour says. The card sits under the banner until your first
 prompt, then stays in scrollback above it. It names the model and effort,
-the new session, the last stored session with its `/resume` id, the first
+the new session, the last stored session, the first
 keys, and the skills Hermes has: OMH's grouped by capability family with
 the ulw lanes on a row of their own, and Hermes' own by category. It fills
 in as Hermes answers. Until Hermes reports the session's skills, the card
@@ -2293,8 +2305,12 @@ report can also mean discovery failed. It does not establish that you have
 no skills installed. A later list updates the live card. After you send
 your first prompt, resizing the terminal preserves the skill information
 that appeared above it.
+The card shortens long new session IDs. If the full `/resume <id>` command
+would crowd out the last session title, it shows `/resume` to open the picker.
 On a short terminal it drops rows, the last ones
-first, never reaching the composer. `/theme` alone opens a picker that
+first, never reaching the composer. The `/theme` picker shows a strip of
+colours and a short palette description where space permits. Press `d` or `?`
+for the full description, including the card layout. The picker
 previews each look on the logo, the card and the chrome as you move (arrow keys, `j`/`k`
 or a click; once the launch has scrolled away, a compact preview above the
 list shows it); Enter keeps the highlighted look, Esc puts the one in use
@@ -4452,8 +4468,10 @@ hold the old path while doctor reports healthy. The TUI launch card is what
 says so: when a profile that registers OMH's skills sees fewer than half of
 them, the card names both counts and suggests a gateway restart, or `/new`
 for an older session. The per-turn skill suggestion and route hint name only
-skills that Hermes, from the directories it cached, resolves to one copy, so
-neither tells the model to load a skill that would come back "not found".
+skills that Hermes, from the directories it cached, resolves to one copy and
+that are not turned off in Hermes (`skills.disabled`, `skills.platform_disabled`),
+so neither tells the model to load a skill that would come back "not found" or
+refused.
 
 `omh uninstall` is symmetric with the sync. A full uninstall from the primary
 home (`omh uninstall`, `--all`, or `--purge`) clears its bot profiles'
@@ -4465,8 +4483,12 @@ prove it owns is kept and reported, never deleted blind. The skin file
 `display.skin` still names stays, after the release only a manifest record
 proves a skin file OMH's (as on update), and a widget or skin directory OMH
 must refuse, such as a symlinked one, is kept and named rather than ending
-the uninstall. `--registration-only`
-removes every OMH-managed entry from each profile — the same directories the
+the uninstall. A profile with an OMH store of its own is another install: only
+the primary's entries leave its config, its own registration, plugin and
+settings stay (`isolated_kept`), and
+`omh --omh-home <store> --hermes-home <profile> uninstall` removes those.
+`--registration-only`
+removes every OMH-managed entry from each other profile — the same directories the
 sync reads, so nothing is left behind for the next update to score as still
 registered — while keeping their plugin directories, which is exactly the
 deliberate opt-out state described below.

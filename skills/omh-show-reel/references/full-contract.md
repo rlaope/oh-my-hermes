@@ -33,7 +33,7 @@ Bad example:
 ## Completion Checklist
 
 - Brief, source rights, selected concept and per-segment art direction exist; current explicit audience language beats stable preferences and user language, with reply and each content track kept separate.
-- Actual style frames, draft playback, keep/fix/rebuild, weakest-scene review and delivery-size checks are observed or HOLD; codec/color/filesize, cuts, motion and locale QA are not inferred from file existence.
+- Actual style frames, a motion-checked draft, keep/fix/rebuild, weakest-scene review and delivery-size checks are observed or HOLD; codec/color/filesize, cuts, motion and locale QA are not inferred from file existence.
 - Requested video and source package are generated and transferred only when receipts exist; source package is reproducible and rights-cleared, and every missing evidence item remains named.
 
 ## Recovery Notes
@@ -55,7 +55,7 @@ Reasoning demand: `standard`
 Quality bar:
 
 - Preserve the approved direction for a match or repair. Use independent options for open decisions and record the selection, assumptions and per-segment art direction. Preserve source-grounded motion and explicit duration, format and audio requirements.
-- Use keep/fix/rebuild critique and a weakest-scene revision budget. Require delivery-size moving evidence and check both cut boundaries after a change. Technical metrics never fill independent artistic, playback or listening verdicts.
+- Use keep/fix/rebuild critique and a weakest-scene revision budget. Require delivery-size moving evidence and check both cut boundaries after a change. Technical metrics never fill the artistic verdict or stand for watching or hearing.
 - Read `references/assets-and-rights.md`, `references/render-qa-delivery.md` and `references/source-package.md` before export and delivery; missing required evidence keeps HOLD, never fabricated success.
 
 Handoff policy:

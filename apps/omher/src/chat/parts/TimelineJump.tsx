@@ -2,6 +2,7 @@
 // once messages came in since the person scrolled up), and a one-line header with the person's last message while the
 // answer below it is read (that bubble scrolled off the top). Both sit in the scrolling column on 0-high sticky anchors,
 // so they take no room and never move the messages.
+import { clippedTitle } from "../../ui/clippedTitle";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { t } from "../../i18n";
 import type { MessageItem, TimelineItem } from "../../state/store";
@@ -183,8 +184,8 @@ export function PinnedOwn({ nav }: { nav: TimelineNav }) {
   return (
     <div className="tl-anchor tl-anchor-top" aria-hidden={nav.pin || arrows ? undefined : true}>
       {nav.pin && (
-        <button type="button" className="tl-pin" data-testid="pinned-own" data-pin={nav.pin.id} title={nav.pin.text} aria-label={t("tl.pinnedOwn", { text: nav.pin.text })} onClick={nav.showPin}>
-          <span className="tl-pin-t">{nav.pin.text}</span>
+        <button type="button" className="tl-pin" data-testid="pinned-own" data-pin={nav.pin.id} aria-label={t("tl.pinnedOwn", { text: nav.pin.text })} onClick={nav.showPin}>
+          <span className="tl-pin-t" onPointerEnter={clippedTitle}>{nav.pin.text}</span>
         </button>
       )}
       {arrows && (

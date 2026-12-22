@@ -26,6 +26,33 @@
   align-items: center;
   gap: 2px;
 }
+/* Keep the same target and accessible name when a narrow sidebar has to fold the label. */
+.side-add .side-add-bot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: auto;
+  min-width: 26px;
+  padding-inline: 8px;
+  background: var(--raise);
+  color: var(--body);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.side-add .side-add-bot:is(:hover, [aria-expanded="true"]) {
+  color: var(--ink);
+  background: var(--raise2);
+}
+@container side (max-width: 214px) {
+  .side-add .side-add-bot { padding-inline: 0; }
+  .side-add-bot span { display: none; }
+}
+@container side (max-width: 256px) {
+  .omh-note + .side-add-bot { padding-inline: 0; color: var(--muted); }
+  .omh-note + .side-add-bot span { display: none; }
+}
 /* the "!" (oh-my-hermes is not installed): the + button's size and quiet colour, no fill at rest; open, the gray
    pressed look the SESSIONS + has while its menu is open */
 .omh-note {
@@ -128,12 +155,13 @@
 .side-add .ui-ib:disabled {
   opacity: 0.5;
 }
-.brand {
+.side-top .brand {
   display: flex;
   align-items: center;
   gap: 9px;
   padding: 0 var(--side-x);
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 .brand .ui-omh-mark {
   width: 20px;
@@ -151,8 +179,15 @@
   background-clip: text;
   -webkit-text-fill-color: transparent;
 }
-@container side (max-width: 230px) {
-  .brand b {
+@container side (min-width: 215px) and (max-width: 248px) {
+  .side-add .side-add-bot { padding-inline: 4px; }
+}
+@container side (max-width: 248px) {
+  .side-top .brand {
+    gap: 6px;
+    padding-inline: 4px;
+  }
+  .side-top .brand b {
     font-size: 16px;
   }
 }
@@ -2670,3 +2705,7 @@ body.row-dragging .bot-w .bot-new {
     display: none;
   }
 }
+
+.search .search-clear { width: 22px; height: 22px; flex: none; color: var(--muted); }
+.search .search-clear:hover { color: var(--ink); }
+.search .search-clear svg { width: 12px; }

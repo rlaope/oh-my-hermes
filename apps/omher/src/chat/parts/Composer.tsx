@@ -347,6 +347,8 @@ export function Composer({
   };
 
   useLayoutEffect(() => {
+    // The bot list can arrive after the person has already started a sidebar search.
+    if (document.activeElement?.matches('[data-testid="bot-search"]')) return;
     ref.current?.focus();
   }, [bot.name, reply?.session_id]);
 
@@ -434,6 +436,7 @@ export function Composer({
     onVoiceSend,
     onStop,
     cancelDictation: mic.cancel,
+    dictating: mic.busy,
   });
   const [spark, setSpark] = useState(false);
   const sparkTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);

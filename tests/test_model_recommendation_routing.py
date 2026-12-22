@@ -93,6 +93,19 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
                 )
                 self.assertEqual(explicit["selected_model"], f"{provider}/gemini-4-neon")
 
+    def test_a_chosen_antigravity_acp_plugin_leads_the_plan_and_the_key(self) -> None:
+        active = [
+            _active("gemini-4-neon", provider, "gemini")
+            for provider in ("antigravity-acp", "gemini", "google-ai-ultra")
+        ]
+        for request in ({"requested_category": "deep"}, {"requested_model": "gemini-4-neon"}):
+            for models, provider in ((active, "antigravity-acp"), (active[1:], "google-ai-ultra")):
+                with self.subTest(request=request, provider=provider):
+                    route = resolve_model_route(
+                        "hermes", active_models=models, gemini_route="antigravity_acp", **request
+                    )
+                    self.assertEqual(route["selected_model"], f"{provider}/gemini-4-neon")
+
     def test_the_coding_handoff_reads_the_recorded_route(self) -> None:
         import tempfile
         from pathlib import Path

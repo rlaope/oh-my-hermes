@@ -32,6 +32,7 @@ from omh.install.skill_registration import (
     ambiguous_registration_message,
     generation_pack_entries,
     managed_skill_dir_candidates,
+    manifest_owned_skill_entries,
     migrate_managed_registration,
     registered_managed_entries,
     registered_skill_dir,
@@ -185,6 +186,64 @@ class MigrateManagedRegistrationTests(unittest.TestCase):
 
             self.assertEqual(external_dirs(migration.text), [(root / "mine").as_posix(), pointer.as_posix()])
             self.assertEqual((migration.added, migration.retired, migration.registration), (True, [], "added"))
+
+    def test_manifest_owned_skill_entries_only_match_valid_omh_manifests_for_that_dir(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            hermes = root / ".hermes"
+            work_store = root / ".omh-work"
+            work_skills = work_store / "skills"
+            work_skills.mkdir(parents=True)
+            (work_store / "manifest.json").write_text(
+                json.dumps({"package": "oh-my-hermes", "skills_dir": str(work_skills), "skills": []}),
+                encoding="utf-8",
+            )
+            # Sibling directory next to the same manifest must NOT match.
+            sibling = work_store / "custom-skills"
+            sibling.mkdir(parents=True)
+            # Non-OMH manifest must NOT match.
+            foreign_store = root / "other"
+            foreign_skills = foreign_store / "skills"
+            foreign_skills.mkdir(parents=True)
+            (foreign_store / "manifest.json").write_text(
+                json.dumps({"package": "someone-else", "skills_dir": str(foreign_skills), "skills": []}),
+                encoding="utf-8",
+            )
+            # Malformed manifest must NOT match.
+            bad_store = root / "bad"
+            bad_skills = bad_store / "skills"
+            bad_skills.mkdir(parents=True)
+            (bad_store / "manifest.json").write_text("{not json", encoding="utf-8")
+            # Relative skills_dir in manifest must NOT resolve against process CWD.
+            rel_store = root / "rel"
+            rel_skills = rel_store / "skills"
+            rel_skills.mkdir(parents=True)
+            (rel_store / "manifest.json").write_text(
+                json.dumps({"package": "oh-my-hermes", "skills_dir": "skills", "skills": []}),
+                encoding="utf-8",
+            )
+
+            text = _config_naming(work_skills, sibling, foreign_skills, bad_skills, rel_skills)
+            self.assertEqual(manifest_owned_skill_entries(text, hermes_home=hermes), [work_skills.as_posix()])
+
+    @requires_symlinks
+    def test_manifest_owned_skill_entries_refuses_symlinked_manifest(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            hermes = root / ".hermes"
+            work_store = root / ".omh-work"
+            work_skills = work_store / "skills"
+            work_skills.mkdir(parents=True)
+            real_manifest = work_store / "real-manifest.json"
+            real_manifest.write_text(
+                json.dumps({"package": "oh-my-hermes", "skills_dir": str(work_skills), "skills": []}),
+                encoding="utf-8",
+            )
+            (work_store / "manifest.json").symlink_to(real_manifest)
+            self.assertEqual(
+                manifest_owned_skill_entries(_config_naming(work_skills), hermes_home=hermes),
+                [],
+            )
 
 
 class GenerationPackEntriesTests(unittest.TestCase):

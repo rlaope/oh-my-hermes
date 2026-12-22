@@ -49,7 +49,7 @@ Neither a manifest nor a plan authorizes dependency installation or publication.
 
 Initialization/timeline/local PCM need Python >=3.11. Capture needs explicit local
 Node, `puppeteer-core` dependency root, browser executable, FFmpeg with libx264,
-and FFprobe; without FFmpeg zscale pass `--color swscale`. numpy (music analysis),
+and FFprobe; FFmpeg zscale is needed only for `--color zscale`. numpy (music analysis),
 Pillow (image prep, labelled sheets) and macOS `swiftc` (cutouts) are optional. No automatic npm/pip/font download, home/account scan, CDN,
 paid music/voice/STT or provider client. Fonts/media are separate licensed inputs.
 Capture checks TTF/OTF cmap coverage plus actual font/image readiness; that is not
@@ -86,11 +86,13 @@ then review the final encoded revision.
 
 Keep technical, artistic, full-speed playback, listening, native-language and STT
 observations separate. Technical PASS and source inspection cannot fill artistic
-or hearing fields; required unobserved checks remain HOLD/`not_observed`. Audio
+fields; required unobserved checks remain HOLD/`not_observed`. Watching at full
+speed and hearing the mix are owner-watch items: pending, never claimed, not
+blocking PASS. Audio
 modes explicitly distinguish muted from missing required tracks; the modest local
 score is a fallback, not orchestral/paid-service equivalence. Mix exports stems,
-automation and speech-aware ducking. Sample limiting is not true-peak certification;
-measure final AAC independently, and do not confuse measurement with normalization.
+automation and speech-aware ducking. The sum is mastered to -14 LUFS under a
+-1.5 dBTP limit or refused; still measure the final AAC independently.
 Generated, attached, received and published are separate states.
 
 ## Provenance and maintenance

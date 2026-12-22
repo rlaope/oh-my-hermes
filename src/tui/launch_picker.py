@@ -18,19 +18,32 @@ from dataclasses import dataclass
 
 from .keys import CHAR, DOWN, ENTER, ESCAPE, UP, Key, Paste, list_nav_step
 from .session_picker import CURRENT_MARK, pointer
-from .style import Line, Span, Style
+from .style import NO_COLOR, Line, Span, Style
 from .theme import LAUNCH_PRESETS, Theme
-from .width import truncate_line, wrap_line
+from .width import line_width, truncate_line, wrap_line
 
 MOVE = "move"
 PICK = "pick"
 CLOSE = "close"
 DETAIL = "detail"
 # Its keys, longest first: on the info line while it is open.
-KEYS = ("↑↓ or a click previews · d detail · enter keeps it · esc puts the last one back",
-        "↑↓ d detail · enter keeps · esc puts it back",
-        "d detail · esc puts it back")
+KEYS = ("↑↓ preview · d details · enter apply · esc cancel",
+        "d details · enter apply · esc cancel", "d details · esc cancel")
 TITLE = " Launch look"
+# The short palette names keep the right margin open for the live scene. Detail and slash completion
+# describe both the colours and the layout, even on terminals that cannot draw the swatch.
+PALETTES = {
+    "spectrum": "Five tool hues",
+    "violet": "Iris and orchid",
+    "gold": "Honey and gold",
+    "graphite": "Slate and cyan",
+    "sakura": "Rose and sky",
+    "moonlit": "Silver and navy",
+    "aurora": "Mint and lilac",
+    "ember": "Amber and red",
+    "kanagawa-wave": "Teal and indigo",
+    "desktop-navy": "White and blue",
+}
 SUMMARIES = {
     "spectrum": "the five tool-kind hues swept across the logo · a box per section",
     "violet": "violet to magenta, the skill hue's family · one box",
@@ -43,7 +56,15 @@ SUMMARIES = {
     "kanagawa-wave": "indigo, spring teal and violet over sumi-ink · rules, no side edges",
     "desktop-navy": "Hermes Desktop's white and electric blue over navy · rules, no side edges",
 }
-SWATCH = "■"
+# Short bars have neutral East Asian width and leave space between adjacent rows.
+CHIPS = 6
+
+
+def _strip(styles: Sequence[Style]) -> list[Span]:
+    if not styles or styles[0].depth == NO_COLOR:
+        return []
+    step = (len(styles) - 1) / (CHIPS - 1)
+    return [Span("▬▬", styles[round(i * step)]) for i in range(CHIPS)]
 
 
 @dataclass
@@ -102,8 +123,8 @@ class LaunchPicker:
         shown = list(preview) if len(preview) + 1 + len(LAUNCH_PRESETS) + len(detail_rows) <= max_rows else []
         rows: list[Line] = [*shown, truncate_line((Span(TITLE, theme.heading),), width)]
         self.first_row = len(rows)
-        widest = max((len(swatches.get(name, ())) for name in LAUNCH_PRESETS), default=0)  # one summary column
         name_width = max(map(len, LAUNCH_PRESETS)) + 2  # the longest name, then the gap the others had
+        label_width = max(map(len, PALETTES.values()))
         room = max(max_rows - len(rows) - len(detail_rows), 0)
         if room == 0 and detail_rows:
             room = max(max_rows - len(rows), 0)
@@ -117,9 +138,13 @@ class LaunchPicker:
             mark = CURRENT_MARK if name == self.current else " "
             row: list[Span] = [pointer(highlighted, theme),
                                Span(f"{mark} {name:<{name_width}}", theme.menu_current if highlighted else theme.menu)]
-            row += [Span(SWATCH, swatch) for swatch in swatches.get(name, ())]
-            row.append(Span(" " * (widest - len(swatches.get(name, ())))))
-            row.append(Span(f"  {SUMMARIES[name]}", theme.text if highlighted else theme.muted))
+            # A partial strip suggests a different palette. Collapse the label, then the entire strip, as a unit.
+            strip = _strip(swatches.get(name, ()))
+            if line_width(tuple(row)) + 2 * CHIPS <= width:
+                row.extend(strip)
+            label = PALETTES[name]
+            if line_width(tuple(row)) + 2 + label_width <= width:
+                row.append(Span(f"  {label}", theme.text if highlighted else theme.muted))
             rows.append(truncate_line(tuple(row), width))
         rows.extend(detail_rows)
         return rows[: max(max_rows, 0)]

@@ -17,7 +17,9 @@ from typing import Final, Iterable, Mapping
 from ..plugin_bundle.omh.hermes_delegation import (
     GEMINI_API_KEY_PROVIDER_KINDS,
     GEMINI_PLAN_PROVIDER_KINDS,
+    GEMINI_ROUTE_ANTIGRAVITY,
     GEMINI_ROUTE_API_KEY,
+    is_antigravity_acp_provider,
 )
 from .model_contracts import dated_snapshot_base
 from .model_routing import MODEL_CATEGORIES, MODEL_ROLES, canonical_model_category
@@ -755,8 +757,8 @@ def resolve_model_recommendation(
 ) -> dict[str, object]:
     """Resolve one selector to confirmed-active models and project by owner.
 
-    ``gemini_route`` is the operator's recorded Google route (`plan` or
-    `api_key`, providers.json `gemini_route`); empty keeps the default, the
+    ``gemini_route`` is the operator's recorded Google route (one of
+    `GEMINI_ROUTE_CHOICES`, providers.json `gemini_route`); empty keeps the default, the
     plan, which is first in each plan model's families.
 
     Explicit models are fail-closed: an unavailable explicit request returns
@@ -1090,6 +1092,8 @@ def _active_for_candidate(
     return min(
         matches,
         key=lambda item: (
+            # A chosen Antigravity ACP plugin leads the families it shares.
+            not (gemini_route == GEMINI_ROUTE_ANTIGRAVITY and is_antigravity_acp_provider(item["provider"])),
             ranks.get(item["provider_family"], len(ranks)),
             item["provider_family"],
             item["provider"],
@@ -1103,8 +1107,11 @@ def _gemini_route_rank(matches: list[dict[str, str]], gemini_route: str):
 
     Applies only when the matches include both the Google AI Ultra plan and
     a Gemini API key provider; the route is the operator's `gemini_route`
-    (empty is the default, the plan). Every other match ranks alike.
+    (empty is the default, the plan). A chosen Antigravity ACP plugin goes
+    first whenever it matches. Every other match ranks alike.
     """
+    if gemini_route == GEMINI_ROUTE_ANTIGRAVITY and any(is_antigravity_acp_provider(item["provider"]) for item in matches):
+        return lambda item: 0 if is_antigravity_acp_provider(item["provider"]) else 1
     families = {item["provider_family"] for item in matches}
     if not (families & GEMINI_PLAN_PROVIDER_KINDS and families & GEMINI_API_KEY_PROVIDER_KINDS):
         return lambda item: 0
@@ -1113,7 +1120,7 @@ def _gemini_route_rank(matches: list[dict[str, str]], gemini_route: str):
 
 
 def recorded_gemini_route(omh_home: str | Path | None) -> str:
-    """The operator's Google route (`plan` / `api_key`) from providers.json, else ``""``.
+    """The operator's Google route (`GEMINI_ROUTE_CHOICES`) from providers.json, else ``""``.
 
     The one read every recommendation caller uses, so dispatch, setup,
     advisory and the coding lanes follow the same choice.

@@ -222,6 +222,7 @@ from .agent_view import (
 from .aura import PLAIN, DraftAura
 from .layout import Budget, choice_cap, is_tiny, slot_cap, tall_cap
 from .markdown import clean_text
+from .motion import ENTER_TICK_SECONDS, Arrival
 from .modes import (
     COMPACT_MODEL_CELLS,
     BADGE_GAP,
@@ -767,7 +768,7 @@ BANNER_BRAND = "⚚ OH-MY-HERMES"
 NATIVE_WORD = "Native"  # the last word of the badge that starts the info line, in the launch look's colours
 # The badge's `OMH`: a pale silver blue (owner, 2026-10-30), lifted to body-text contrast on the terminal's ground.
 OMH_SILVER = "#C3D2E3"
-# The block logo goes above the banner from this many rows (and as many columns as it is wide): its six rows and
+# The block logo goes above the banner from this many rows (and as many columns as it is wide): its five rows and
 # the blank under it leave the composer region its room there.
 LOGO_MIN_ROWS = 24
 # A fresh session says where the last one is (`session.list`), while nothing has been sent yet.
@@ -2094,13 +2095,12 @@ def banner_logo(
     skin: SkinTheme, background: str | None, width: int, rows: int, depth: str = TRUECOLOR,
     palette: LogoPalette | None = None,
 ) -> list[Line]:
-    """The skin's block logo in a launch look's colours (the default look's without one) and a blank row, for above
-    the banner; nothing narrower than the logo or under LOGO_MIN_ROWS. At the `NO_COLOR` depth the logo keeps its
-    bold and drops its colours."""
-    logo = logo_lines(skin, background, palette or launch_palette(DEFAULT_LAUNCH, surface_for(skin, background)))
-    if depth == NO_COLOR:
-        logo = [tuple(Span(span.text, replace(span.style, depth=NO_COLOR)) for span in row) for row in logo]
-    if not logo or rows < LOGO_MIN_ROWS or width < max(line_width(row) for row in logo):
+    """Fit the whole logo above the banner or let the banner carry the name alone."""
+    if rows < LOGO_MIN_ROWS:
+        return []
+    look = palette or launch_palette(DEFAULT_LAUNCH, surface_for(skin, background))
+    logo = logo_lines(skin, background, look, width=width, depth=depth)
+    if not logo or width < max(line_width(row) for row in logo):
         return []
     return [*logo, ()]
 
@@ -3083,6 +3083,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self.list_selected: str | None = None  # the agent list's highlighted row while the list has the keys
         self.listed: tuple[str, ...] = ()  # the agent id of each list row as the agent view last drew them, top first
         self.tree_selected: str | None = None  # the dag tree's highlighted row while the tree has the keys
+        self.tree_arrival = Arrival()  # the dag tree's rows as they come on screen
+        self.dock_moved = False  # the last frame drew the agent view with its motion on (`_dock_moves`)
         self.tree_folds: dict[str, bool] = {}  # the dag tree's rows the person folded (False) or opened (True)
         self.tree_run = ""  # the run those folds belong to (`dag_tree.run_key`); a new run, or session, starts none
         self.tree_second = -1  # the whole wall second the tree's clocks were last drawn at (`_tree_second_due`)
@@ -3491,7 +3493,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         for home, label, command in homes:
             for notice in gateway_notices(home, label=label, restart_command=command):
                 if not (skip_stale and notice.kind == NOTICE_STALE_BUNDLE):
-                    self.transcript.add_notice(notice.text, NOTICE_WARN)
+                    self.transcript.add_notice(notice.launch_text or notice.text, NOTICE_WARN)
         proxy_notice = local_proxy_auth_notice(current)
         if proxy_notice is not None:
             self.transcript.add_notice(proxy_notice.text, NOTICE_WARN)
@@ -4105,6 +4107,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         elif self._busy() or self._compressing_since() is not None or self._panel_live() or self._aura_live() \
                 or self._tree_spins() or self.held_submits or self._view_working():
             due.append(self.last_render + self._tick_seconds())
+        elif (dock := self._dock_tick()) is not None:
+            due.append(self.last_render + dock)
         if self.redraw_at is None and (background := self._background_due_at()) is not None:
             due.append(background)  # the background row's clock: once a second, on the second
         if self.redraw_at is None and (tree := self._tree_second_due_at()) is not None:
@@ -12870,7 +12874,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         budget, first = self.frame_budget, self.region.flushed_rows
         if budget is None:
             return first - 1
-        limit = budget.total - budget.agents - budget.info  # the info line's row
+        limit = budget.total - budget.agents - budget.agents_gap - budget.info  # the info line's row
         working = min(self._working_rows(), budget.tail)
         if working:
             limit = min(limit, budget.tail + budget.pad - working)
@@ -13646,6 +13650,33 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         return self.motion and self.decoder.unfocused_at is None and (
             self.tree_state is not None and self.tree_state.moves or self._pending_wait() is not None)
 
+    def _dock_tick(self) -> float | None:
+        """Seconds between two frames for what the rows under the info line do on their own, or None.
+
+        Children run in the background, so their rows go on after the parent's turn ended. With motion on and the
+        window focused that is the spinner's pace, faster while a row arrives, and one more frame once a finished
+        row's light is out (`last_render` was drawn lit). Otherwise only the clocks of agents still running or
+        waiting count on, once a second: they are content, as the dag tree's are (`_tree_second_due_at`). A frame
+        caught mid-motion as the window lost focus is followed by one that stands whole (`dock_moved`), and a view
+        with no room for a row asks for nothing."""
+        if self.pager is not None or self.frame_budget is not None and not self.frame_budget.agents:
+            return None
+        moving = self._dock_moves()
+        mid = moving or self.dock_moved
+        if mid and self.tree_arrival.moving(self.last_render):
+            return self._tick_seconds()
+        if self.tree_state is not None:
+            return None
+        if mid and (self.roster.arriving(self.last_render) or self.roster.settling(self.last_render)):
+            return self._tick_seconds()
+        if moving and self.roster.running_count():
+            return self._tick_seconds()
+        return REDUCED_TICK_SECONDS if self.roster.open_count() else None
+
+    def _dock_due(self, now: float) -> bool:
+        tick = self._dock_tick()
+        return tick is not None and now - self.last_render >= tick
+
     def _tree_second_due_at(self) -> float | None:
         """When, on the loop's clock, a time on the tree's rows or the wait's row next shows another second
         (`TreeState.clocks`, `_pending_wait`: content that counts on focused or not); None without one."""
@@ -13877,7 +13908,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         due = (self._busy() or self._compressing_since() is not None or self._panel_live() or self._aura_live()
                or self._tree_spins() or bool(self.held_submits) or self._view_working()
                ) and now - self.last_render >= self._tick_seconds()  # the same set `_read_timeout` waits on
-        due = due or (self._persistent_waiting() and now - self.last_render >= 1)
+        due = due or self._dock_due(now) or (self._persistent_waiting() and now - self.last_render >= 1)
         if not (self.dirty or due or self._background_due() or self._tree_second_due() or self._evidence_due()):
             if self._wallpaper_moves() and now - self.ambient_at >= WALLPAPER_TICK_SECONDS:
                 self.ambient_at = now  # only the wallpaper's cells that moved: no frame is built
@@ -14036,8 +14067,9 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         # the region
         # cannot (its place not certain, or it did not flush every row above it), they stay pad rows as before.
         padded = None  # the frame as it would be with its pad rows, should the region turn out unable to lower
-        if pinned and self.frame_budget is not None and frame.budget.agents < self.frame_budget.agents:
-            given = self.frame_budget.agents - frame.budget.agents
+        given = 0 if self.frame_budget is None else (
+            self.frame_budget.agents + self.frame_budget.agents_gap - frame.budget.agents - frame.budget.agents_gap)
+        if pinned and given > 0:
             smaller = partial(build, min_height=max(min_height - given, 0))
             shrunk = smaller()
             if self.region.can_lower(rows, max(self.region.height - len(stable) - shrunk.height, 0)):
@@ -14439,8 +14471,14 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         return int(self._ambient_clock() / TICK_SECONDS) if self.motion else 0
 
     def _tick_seconds(self) -> float:
-        """How often the loop paints while something moves: each spinner step, once a second with reduced motion."""
-        return TICK_SECONDS if self.motion else REDUCED_TICK_SECONDS
+        """How often the loop paints while something moves: each spinner step, once a second with reduced motion; at
+        `ENTER_TICK_SECONDS` for the fraction of a second rows take to arrive."""
+        if not self.motion:
+            return REDUCED_TICK_SECONDS
+        arriving = self.pager is None and self.decoder.unfocused_at is None and (
+            self.roster.arriving(self.clock()) or self.transcript.arriving(self.clock())
+            or self.tree_arrival.moving(self.clock()))
+        return ENTER_TICK_SECONDS if arriving else TICK_SECONDS
 
     @property
     def keyboard_protocol(self) -> bool:
@@ -14465,6 +14503,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         budget = self.frame_budget
         room = (None if budget is None
                 else self.size[1] - (budget.total - budget.tail - budget.pad) - budget.floor - 1)
+        if self.decoder.unfocused_at is not None:
+            self.transcript.end_arrivals()
         lines = self.transcript.live_lines(cols, self.theme, max_rows=self.size[1], now=now if self.motion else None,
                                            glint=self._aura_moves(), room=room)
         if not lines and self.transcript.taken_any:
@@ -14586,6 +14626,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         """The live rows of a subagent's session on screen, and its own working row while it (or a turn continued
         on its watch session) runs: the spinner, `Working…`, its time and output tokens, as main's row reads."""
         now = self.clock()
+        if self.decoder.unfocused_at is not None:
+            view.transcript.end_arrivals()
         lines = view.transcript.live_lines(cols, self.theme, max_rows=self.size[1], now=now if self.motion else None)
         if not lines and view.transcript.taken_any:
             lines = [()]
@@ -14627,7 +14669,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
     def _wait_row(self, waits: tuple[Wait, ...], cols: int) -> Line:
         """What the session waits on: the working row's spinner, the longest wait's verb (`Waiting for CI…`, plain
         `Waiting…` where nothing names it, `wait_kinds`), then its clock, its detail and the other waits counted
-        (`+1 test run · 1 agent`; a primary nothing names is counted with them, as the row always counted). A narrow
+        (`+1 test run · 1 agent`, `+4 agents` where the longest is itself an agent, so the row and the agent view add
+        up to one number; a primary nothing names is counted with them, as the row always counted). A narrow
         row drops the counts' kind words (back to `1 agent · terminal`), then the detail, then reads as it did before
         it named anything, `Waiting… (<clock> · 1 agent · terminal)`, cut at the edge only past that. The spinner
         holds while the window is unfocused (#2542); the clock counts on."""
@@ -14638,8 +14681,10 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         detail = [primary.kind.detail] if primary.kind is not None and primary.kind.detail else []
         frame = self._held_frame()
         spinner = (Span(WORKING_GLYPHS[frame % len(WORKING_GLYPHS)], self.theme.accent), Span(" "))
-        forms = ((verb, [clock, *detail, *count_words(counted)]), (verb, [clock, *detail, *plain_counts(counted)]),
-                 (verb, [clock, *plain_counts(counted)]), (ALERT_WAIT_VERB, [clock, *plain_counts(waits)]))
+        beside = primary.agent and counted is not waits
+        forms = ((verb, [clock, *detail, *count_words(counted, beside)]),
+                 (verb, [clock, *detail, *plain_counts(counted, beside)]),
+                 (verb, [clock, *plain_counts(counted, beside)]), (ALERT_WAIT_VERB, [clock, *plain_counts(waits)]))
         row: Line = ()
         for said, facts in forms:
             row = (*spinner, *working_spans(f"{said}…", frame, self.theme),
@@ -15037,6 +15082,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         pending_model = self.model_asked or (self.model_deferred[0] if self.model_deferred is not None else "")
         shown = (self.model, pending_model, self.context_percent, self.context_used, self.context_max,
                  self.effort_shown, self.effort_asked, self._busy(), self.slot is not None, self.session_title,
+                 self.transcript.open_calls(0.0),  # how many, and which is the oldest: its start, negated
                  self.show_cost and self.session_cost)
         held = self.info_held
         if held is not None and held[0] == shown and held[1] is self.theme and held[2] is self.hud:
@@ -15054,7 +15100,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
     def _compose_info_right_with_full_count(self) -> tuple[tuple[Line, ...], frozenset[Line]]:
         """The right side's forms, longest first, and the subset keeping full telemetry (model, context, effort)."""
         payload = self.hud.payload if self.hud is not None else None
-        chips = list(hud_chips(payload, self.theme, turn_runs=self._busy(), question_waits=self.slot is not None))
+        chips = list(hud_chips(payload, self.theme, turn_runs=self._busy(), question_waits=self.slot is not None,
+                               own_calls=self.transcript.open_calls(self.clock())))
         contexts = self._context_forms() or [()]
         asked = self.effort_asked
         effort: Line = (

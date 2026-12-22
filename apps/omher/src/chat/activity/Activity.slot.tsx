@@ -18,7 +18,7 @@ import { ERROR_OPEN_CAP, ERROR_SHOWN, StepText } from "./StepText";
 import { liveVerb, stepVerb } from "./verbs";
 import { parseOmhRecallStatus } from "./recallStatus";
 import { compactAgents } from "./subagentView";
-import { commandRows, completedAction, failedSteps, fileLabels, groupMs, groupSteps, groupTitle, headline, recentActions, recovery, showsClippedCommand, stepMs, totalSteps, whyLine, type FileLabel } from "./groups";
+import { activeStepIndex, commandRows, completedAction, failedSteps, fileLabels, groupMs, groupSteps, groupTitle, headline, liveAction, recentActions, recovery, showsClippedCommand, stepMs, totalSteps, whyLine, type FileLabel } from "./groups";
 import { SkillBundle } from "./SkillBundle";
 import "./activity.css";
 
@@ -44,8 +44,14 @@ interface Label {
   code?: string;
 }
 
-/** A placeholder status word the store keeps in English, said in the current language. */
-const shownLabel = (l: Label): Label => (l.verb === WORKING ? { ...l, verb: tr("act.working") } : l.verb === THINKING ? { ...l, verb: tr("row.thinking") } : l);
+/** A tooltip and its accessible description should add something to the
+ *  visible heading. A read path or step number does, a repeated status doesn't. */
+function extraDetail(label: Label, word: string): Label | null {
+  if (label.verb === WORKING || label.verb === THINKING) return null;
+  const plain = (s: string) => (parseOmhRecallStatus(s)?.text ?? s).trim().replace(/\s+/g, " ").replace(/(?:…|\.{3})$/, "").trimEnd();
+  const detail = plain(label.code ? `${label.verb} ${label.code}` : label.verb);
+  return detail && detail !== plain(word) ? label : null;
+}
 
 function LabelView({ label }: { label: Label }) {
   const recall = !label.code ? parseOmhRecallStatus(label.verb) : null;
@@ -150,6 +156,32 @@ function ToolIcon({ name }: { name: string }) {
       </svg>
     );
   return null;
+}
+
+/** The live marker shares the completed tool column. Only name a tool when its
+ *  own verb is on screen — a retry or resumed label can override that verb. */
+function LiveGlyph({ name = "" }: { name?: string }) {
+  const kind = name === "terminal" ? "terminal"
+    : name === "read_file" || name === "web_extract" ? "read"
+    : name === "search_files" || name === "web_search" ? "search"
+    : "working";
+  return (
+    <span key={kind} className="act-glyph" data-testid="activity-glyph" data-kind={kind} aria-hidden>
+      {kind === "terminal" ? (
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="1.5" y="2" width="13" height="12" rx="2.5" />
+          <path d="m4.5 6 2 2-2 2" />
+          <path className="act-cursor" d="M8.5 10h3" />
+        </svg>
+      ) : kind === "working" ? (
+        <svg viewBox="0 0 16 16" fill="currentColor">
+          <circle cx="3" cy="8" r="1.35" />
+          <circle cx="8" cy="8" r="1.35" />
+          <circle cx="13" cy="8" r="1.35" />
+        </svg>
+      ) : <ToolIcon name={name} />}
+    </span>
+  );
 }
 
 /** One step row. `io` (a read-only session view, `src/harness/AgentChat`): the call's full input and result, shown
@@ -503,9 +535,11 @@ export default function Activity({ bot, item, live, botChat, approvalAdjacent, r
   const word = waiting
     ? tr(waiting === "approval" ? "live.waitApproval" : "live.waitAnswer")
     : action === WORKING ? tr("ui.working") : action === THINKING ? tr("row.thinking") : action;
-  const recent = botChat && live && !waiting && !open ? recentActions(t.steps, word, showAgents ? 1 : 2) : [];
+  const recent = botChat && live && !waiting ? recentActions(t.steps, word, showAgents ? 1 : 2) : [];
   const scan = botChat && live && !waiting && !isStalled(chat, now) && !parseOmhRecallStatus(word);
-  const tip = live && !waiting && !(t.toolStatus && last?.endedAt !== undefined) ? shownLabel(liveLabel(t)) : null;
+  const active = scan ? t.steps[activeStepIndex(t.steps)] : undefined;
+  const tip = live && !open && !waiting && !(t.toolStatus && last?.endedAt !== undefined)
+    ? extraDetail(liveLabel(t), word) : null;
   const title = state === "done" && !warn ? completedAction(t.steps) : null;
   // a finished turn that ran no step has no line (the Timeline drops its row unless thinking shows under it)
   const bare = (state === "done" || besideCard) && n === 0 && !t.skills.length;
@@ -549,7 +583,9 @@ export default function Activity({ bot, item, live, botChat, approvalAdjacent, r
             disabled={!canOpen}
             onClick={() => setOpen((o) => !o)}
           >
-            {waiting && !besideCard ? (
+            {scan ? (
+              <LiveGlyph name={active && action === liveAction(t.steps) ? active.name : undefined} />
+            ) : waiting && !besideCard ? (
               <span className="act-ic waiting" data-testid="activity-waiting" aria-hidden />
             ) : live || (state === "done" && !warn) ? null : (
               <span className={`act-ic ${warn ? "warn" : state}`} data-testid="activity-icon" aria-hidden>

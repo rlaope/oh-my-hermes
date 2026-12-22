@@ -1618,6 +1618,87 @@ def check_lsp_tools_disabled(hermes_home: str | Path | None = None) -> AdviceEnt
     return AdviceEntry("lsp_tools_disabled", "advice", remediation, evidence_boundary, observed)
 
 
+def check_skill_profile_reconcile_hint(
+    hermes_home: str | Path | None = None,
+    *,
+    omh_home: str | Path | None = None,
+    skills_dir: str | Path | None = None,
+) -> AdviceEntry:
+    """Surface estimated <available_skills> index savings when installed skills exceed profile or active families."""
+    from ..install.installer import skill_footprint_reconcile_hint
+
+    home = _resolve_hermes_home(hermes_home)
+    paths = OmhPaths(
+        omh_home=Path(omh_home).expanduser() if omh_home is not None else home.parent / ".omh",
+        hermes_home=home,
+        managed_skills_dir=Path(skills_dir).expanduser() if skills_dir is not None else managed_workflow_pack_dir(),
+    )
+    evidence_boundary = (
+        "Local install manifest, capability policy, config.yaml skills.disabled, and on-disk "
+        "SKILL.md index-line estimates only; run `hermes prompt-size --json` for host-observed bytes."
+    )
+    try:
+        report = skill_footprint_reconcile_hint(paths)
+    except OSError as error:
+        return AdviceEntry(
+            "skill_profile_reconcile_hint",
+            "unobserved",
+            "Run `omh skill-profile status` to inspect installed vs. recorded skills.",
+            evidence_boundary,
+            f"install manifest or skill directory unreadable: {error}",
+        )
+    status = str(report.get("status") or "unobserved")
+    if status == "unobserved":
+        return AdviceEntry(
+            "skill_profile_reconcile_hint",
+            "unobserved",
+            "Run `omh skill-profile status` once OMH skills are installed.",
+            evidence_boundary,
+            f"no installed OMH skills recorded at {paths.manifest_path}",
+        )
+    if not report.get("needs_hint"):
+        return AdviceEntry(
+            "skill_profile_reconcile_hint",
+            "ok",
+            f"Run `{report['reconcile_command']}` if you later shrink to the core skill profile.",
+            evidence_boundary,
+            "installed skills align with the recorded profile and active capability families",
+        )
+    reconcile_cmd = str(report["reconcile_command"])
+    unhidden_families = report.get("unhidden_disabled_families") or []
+    if report.get("profile_excess") and report.get("family_excess") and unhidden_families:
+        remediation = (
+            f"Run `{reconcile_cmd}` (~{int(report['reconcile_estimated_savings_bytes']):,} B estimated "
+            f"<available_skills> index savings), or hide disabled families with "
+            f"`omh capability-policy disable {unhidden_families[0]} --hide-in-hermes`."
+        )
+    elif report.get("profile_excess"):
+        remediation = (
+            f"Run `{reconcile_cmd}` (~{int(report['reconcile_estimated_savings_bytes']):,} B estimated "
+            "<available_skills> index savings)."
+        )
+    elif unhidden_families and int(report.get("reconcilable_skill_count") or 0) > 0:
+        remediation = (
+            f"Hide disabled families in Hermes with `omh capability-policy disable {unhidden_families[0]} "
+            f"--hide-in-hermes`, or shrink to core with `{reconcile_cmd}` "
+            f"(~{int(report['reconcile_estimated_savings_bytes']):,} B estimated savings)."
+        )
+    elif unhidden_families:
+        remediation = (
+            f"Hide disabled families in Hermes with `omh capability-policy disable {unhidden_families[0]} "
+            "--hide-in-hermes`."
+        )
+    else:
+        remediation = f"Run `{reconcile_cmd}`."
+    return AdviceEntry(
+        "skill_profile_reconcile_hint",
+        "advice",
+        remediation,
+        evidence_boundary,
+        str(report.get("hint") or ""),
+    )
+
+
 def run_config_advisories(
     hermes_home: str | Path | None = None,
     *,
@@ -1655,6 +1736,7 @@ def run_config_advisories(
             check_orphaned_project_scope_store(hermes_home),
             check_installed_skill_context_weight(hermes_home),
             check_workflow_engine_reach(hermes_home, omh_home=omh_home, skills_dir=skills_dir),
+            check_skill_profile_reconcile_hint(hermes_home, omh_home=omh_home, skills_dir=skills_dir),
             check_turn_budget_loop_exposure(hermes_home),
             check_loop_hard_stop_disabled(hermes_home),
             check_dreaming_mode_setting(hermes_home),

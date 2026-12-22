@@ -125,20 +125,47 @@
   position: absolute;
   left: 7px;
   top: calc(50% + 10px);
-  height: 9px;
+  height: calc(var(--act-trail-row) - 20px);
   border-left: 1px solid var(--line-strong);
   pointer-events: none;
 }
 .act-agents:last-child::after { display: none; }
-.act-recent + .act-head .act-h::before,
-.act-agents + .act-head .act-h::before {
-  content: "";
-  width: 5px;
-  height: 5px;
-  margin: 0 5px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--muted);
+/* The tool changes inside a fixed 15px column, leaving the label and timer still. */
+.act-glyph {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 15px;
+  height: 15px;
+  color: var(--body);
+}
+.act-glyph svg { width: 15px; height: 15px; }
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .act-cursor { animation: act-cursor 1.2s ease-in-out infinite; }
+  .act-glyph:is([data-kind="read"], [data-kind="search"])::after {
+    content: "";
+    position: absolute;
+    inset: 3px 3px auto;
+    height: 1.5px;
+    border-radius: 1px;
+    background: var(--spin);
+    animation: act-read 1.6s ease-in-out infinite;
+  }
+  .act-glyph[data-kind="working"] circle { animation: act-beat 1.6s ease-in-out infinite; }
+  .act-glyph[data-kind="working"] circle:nth-child(2) { animation-delay: 0.16s; }
+  .act-glyph[data-kind="working"] circle:nth-child(3) { animation-delay: 0.32s; }
+}
+@keyframes act-cursor {
+  0%, 35%, 100% { opacity: 1; }
+  55%, 80% { opacity: 0.1; }
+}
+@keyframes act-read {
+  0% { opacity: 0; transform: translateY(0); }
+  20%, 60% { opacity: 1; }
+  80%, 100% { opacity: 0; transform: translateY(8px); }
+}
+@keyframes act-beat {
+  0%, 50%, 100% { opacity: 0.45; }
+  25% { opacity: 1; transform: translateY(-1.5px); }
 }
 /* Only the letters change luminance. Selection, reduced motion, forced
    colors and WebViews without text clipping retain plain text. */
@@ -185,7 +212,7 @@
 .act-now {
   position: absolute;
   left: 0;
-  bottom: calc(100% + 4px);
+  bottom: calc(100% + 8px);
   z-index: 5;
   display: flex;
   flex-direction: column;
@@ -221,12 +248,18 @@
   font-size: 11px;
   color: var(--muted);
 }
-.act-now:hover,
-.act-head:has(.act-h:hover) ~ .act-now,
-.act-head:has(.act-h:focus-visible) ~ .act-now,
-.row-activity.live-line:has(> .ui-ring-w:hover) .act-now {
+/* Crossing the heading on the way to the log shouldn't flash a second label. */
+.act:not(.open) > .act-head:has(.act-h:hover) ~ .act-now,
+.row-activity.live-line:has(> .ui-ring-w:hover) .act:not(.open) > .act-now {
   visibility: visible;
   opacity: 1;
+  transition-delay: 320ms;
+}
+.act:not(.open) > .act-now:hover,
+.act:not(.open) > .act-head:has(.act-h:focus-visible) ~ .act-now {
+  visibility: visible;
+  opacity: 1;
+  transition-delay: 0s;
 }
 
 .act-sum {
@@ -263,12 +296,34 @@
   transform: rotate(90deg);
 }
 
+/* Lay out the log once. Only its ink moves, so the viewport and the
+   disclosure stay in place even when a command has hundreds of steps. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .act-det,
+  .act-grp-in {
+    animation: act-reveal 200ms cubic-bezier(0.2, 0, 0, 1);
+  }
+  .act[data-state="live"] > .act-recent,
+  .act[data-state="live"] > .act-head,
+  .act-glyph {
+    animation: act-arrive var(--dur-panel) ease-out;
+  }
+}
+@keyframes act-reveal {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes act-arrive {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
 /* Keep one visual spine. Nested commands have an inset, never an extra card. */
 .act-det {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
-  margin: 4px 0 6px 6px;
+  gap: 4px;
+  margin: 8px 0 8px 7px;
   padding: 0 0 0 12px;
   border-left: 1px solid var(--line);
 }

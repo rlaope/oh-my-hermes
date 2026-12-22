@@ -1,3 +1,4 @@
+import { clippedTitle } from "../ui/clippedTitle";
 // A thread of a bot in the main column: the bot's own header, timeline and composer, fed by the thread's chat
 // (`fold:<bot>:<thread>`). Same Chat parts as the main chat; only where the words go differs. The composer's bottom
 // bar holds the thread's own model control (chat/model/ModelPicker.slot.tsx with `thread`).
@@ -59,15 +60,15 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
   return (
     <>
       <header className="head th-head" data-testid="thread-header">
-        <button type="button" className="who-btn" onClick={() => void s.openThread(bot.name, null)} title={bot.display_name} data-testid="thread-back">
+        <button type="button" className="who-btn" onClick={() => void s.openThread(bot.name, null)} data-testid="thread-back">
           <Avatar bot={bot.name} size={26} />
-          <span className="head-title th-head-bot">{bot.display_name}</span>
+          <span className="head-title th-head-bot" onPointerEnter={clippedTitle}>{bot.display_name}</span>
         </button>
         <span className="th-head-sep" aria-hidden="true">
           /
         </span>
         {row && <StatusGlyph status={rowStatus(s, bot.name, row)} />}
-        <span className="head-title th-head-title" data-testid="thread-title" title={title}>
+        <span className="head-title th-head-title" data-testid="thread-title" onPointerEnter={clippedTitle}>
           {title}
         </span>
         <div className="head-right" data-testid="thread-head-right">

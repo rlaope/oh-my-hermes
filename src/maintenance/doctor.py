@@ -58,6 +58,7 @@ from ..install.skill_registration import (
     ambiguous_registration_message,
     external_dir_key,
     hermes_profile_dirs,
+    isolated_profile_skill_entries,
     managed_skill_dir_candidates,
     registered_managed_entries,
     registration_home_label,
@@ -3702,6 +3703,12 @@ def _hermes_home_skill_visibility(
         return Check(
             name, True, f"{home} registers no OMH skills directory; the registration check reports that", observed=False
         )
+    isolated = isolated_profile_skill_entries(config_text, paths, current=current)
+    if isolated:
+        own_store = Path(os.path.realpath(anchored_external_dir(isolated[0], paths.hermes_home))).parent
+        own_labels = installed_skill_labels(own_store)
+        if own_labels is not None:
+            labels = own_labels
     local = paths.hermes_home / "skills"
     roots: list[tuple[int, str]] = [(TIER_LOCAL, str(local))]
     create_dir, _readable = configured_create_dir(paths.hermes_home)

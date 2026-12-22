@@ -391,15 +391,16 @@ class ListMarkTests(unittest.TestCase):
         app._on_input(Key(DOWN))  # the list takes the keys again
         drawn(app)
         rows = app._agent_view(100, 30)
+        # The highlighted row is one span: `❯ ├─ ` and its mark.
         marks = {row_id: next(span.text for span in line if span.text in (VIEWED_MARK, AWAY_MARK))
-                 if any(span.text in (VIEWED_MARK, AWAY_MARK) for span in line) else line[0].text[2:3]
+                 if any(span.text in (VIEWED_MARK, AWAY_MARK) for span in line) else line[0].text[5:6]
                  for line, row_id in zip(rows, app.listed)}
         self.assertEqual(marks, {MAIN_ID: AWAY_MARK, FIRST: VIEWED_MARK, SECOND: AWAY_MARK})
 
     def test_with_the_list_closed_the_viewed_row_keeps_the_pointer(self) -> None:
         app, _client, _now = viewing()
         texts_ = ["".join(span.text for span in line) for line in app._agent_view(100, 30)]
-        self.assertTrue(texts_[1].startswith(f"❯ {VIEWED_MARK} "))
+        self.assertTrue(texts_[1].startswith(f"❯ ├─ {VIEWED_MARK} "))
         self.assertTrue(texts_[0].startswith(f"  {AWAY_MARK} "))
 
     def test_mark_rows_leaves_a_row_it_does_not_know(self) -> None:

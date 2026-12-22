@@ -108,7 +108,7 @@ def record_provider_kind(omh_home, provider_id: str, kind: str | None) -> dict[s
 
 
 def record_gemini_route(omh_home, route: str | None) -> dict[str, Any]:
-    """Set (``plan`` / ``api_key``) or clear (``None``) the Google route choice.
+    """Set (one of `GEMINI_ROUTE_CHOICES`) or clear (``None``) the Google route choice.
 
     The choice only matters on a machine that links both the Google AI Ultra
     plan and a Gemini API key (GEMINI_ROUTE_CHOICES in hermes_delegation).

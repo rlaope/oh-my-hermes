@@ -18,6 +18,16 @@ import {glyphChecker,assertGlyphs} from './font-coverage.mjs';
 const hash=data=>crypto.createHash('sha256').update(data).digest('hex');
 const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.json':'application/json','.ttf':'font/ttf','.otf':'font/otf','.woff':'font/woff','.woff2':'font/woff2','.png':'image/png','.jpg':'image/jpeg','.svg':'image/svg+xml','.css':'text/css','.wav':'audio/wav'};
 
+const BT709_TAGS='format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709';
+/* Default: BT.709 matrix and limited range only, so a page's #101010 decodes as #101010 (browsers and
+ * most players show those code values). A player that applies the BT.709 transfer curve itself, such as
+ * QuickTime, shows darks slightly lighter than the page. zscale converts the sRGB transfer instead:
+ * it targets such a pipeline, but lifts #101010 to about #1c1c1c everywhere else. */
+export const COLOR_FILTERS={
+  swscale:'scale=out_color_matrix=bt709:out_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,'+BT709_TAGS,
+  zscale:'zscale=pin=bt709:tin=iec61966-2-1:min=gbr:rin=full:p=bt709:t=bt709:m=bt709:r=limited,'+BT709_TAGS,
+};
+
 export function systemAlias(component) {
   // macOS ships /etc, /tmp and /var (home of the default temp dir) as links into /private. Only
   // root can create a top-level entry, so trust exactly those three, linked to the same name.
@@ -96,9 +106,9 @@ export function browserArgs(origin,port) {
 
 export function captureSettings(options,config) {
   const num=(key,fallback)=>options[key]===undefined?fallback:Number(options[key]);
-  const scale=num('scale',1),sub=num('sub',1),shutter=num('shutter',.5),crf=num('crf',16),preset=options.preset??'medium',color=options.color??'zscale';
+  const scale=num('scale',1),sub=num('sub',1),shutter=num('shutter',.5),crf=num('crf',16),preset=options.preset??'medium',color=options.color??'swscale';
   if(!Number.isFinite(scale)||scale<.25||scale>4||!Number.isInteger(sub)||sub<1||sub>16||!Number.isFinite(shutter)||shutter<0||shutter>1||!Number.isInteger(crf)||crf<0||crf>51)throw Error('invalid scale/sub/shutter/crf');
-  if(!['ultrafast','superfast','veryfast','faster','fast','medium','slow','slower','veryslow'].includes(preset)||!['zscale','swscale'].includes(color))throw Error('invalid preset/color');
+  if(!['ultrafast','superfast','veryfast','faster','fast','medium','slow','slower','veryslow'].includes(preset)||!Object.hasOwn(COLOR_FILTERS,color))throw Error('invalid preset/color');
   const from=num('from',0),to=num('to',config.duration);
   if(!Number.isFinite(from)||!Number.isFinite(to)||from<0||to>config.duration||to<=from)throw Error('invalid --from/--to');
   // Supersampling (scale>1) resamples back to the page size; a draft (scale<1) stays small like upstream.
@@ -204,8 +214,7 @@ export async function render(options) {
     if(!stills){
       const blur=capture.sub>1?`format=gbrp,tmix=frames=${capture.sub},select='not(mod(n+1\\,${capture.sub}))',setpts=N/(${config.fps}*TB),`:'';
       const resample=capture.scale!==1?`scale=${capture.outWidth}:${capture.outHeight}:flags=lanczos,`:'';
-      const color=capture.color==='zscale'?'zscale=pin=bt709:tin=iec61966-2-1:min=gbr:rin=full:p=bt709:t=bt709:m=bt709:r=limited,format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709'
-        :'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709';
+      const color=COLOR_FILTERS[capture.color];
       encoder=spawn(options.ffmpeg,['-v','error','-nostdin','-n','-f','image2pipe','-c:v','png','-framerate',String(config.fps*capture.sub),'-i','-','-vf',blur+resample+color,'-r',String(config.fps),'-frames:v',String(times.length),'-c:v','libx264','-preset',capture.preset,'-crf',String(capture.crf),'-pix_fmt','yuv420p','-color_range','tv','-color_primaries','bt709','-color_trc','bt709','-colorspace','bt709','-movflags','+faststart','-fs',String(maxBytes),staged],{stdio:['pipe','ignore','pipe']});
       child=encoder;let stderr='';
       encoder.stderr.on('data',b=>{stderr+=b;if(stderr.length>2e6)encoder.kill('SIGKILL');});
@@ -281,11 +290,16 @@ export async function render(options) {
   return {...receipt,partial_frames:stills?out:null};
 }
 
-async function main(){
-  const allowed=new Set(['dir','out','browser','dependency-root','ffmpeg','ffprobe','timeout','max-output-bytes','stills','every','from','to','scale','sub','shutter','crf','preset','color']);
+const RENDER_OPTIONS=new Set(['dir','out','browser','dependency-root','ffmpeg','ffprobe','timeout','max-output-bytes','stills','every','from','to','scale','sub','shutter','crf','preset','color']);
+export function parseArguments(argv) {
   const opts={};
-  for(let i=2;i<process.argv.length;i+=2){const key=process.argv[i].replace(/^--/,'');if(!process.argv[i].startsWith('--')||!allowed.has(key)||!process.argv[i+1]||opts[key])throw Error('unknown/missing/duplicate option: '+process.argv[i]);opts[key]=process.argv[i+1];}
+  for(let i=0;i<argv.length;i+=2){const key=argv[i].replace(/^--/,'');if(!argv[i].startsWith('--')||!RENDER_OPTIONS.has(key)||!argv[i+1]||opts[key])throw Error('unknown/missing/duplicate option: '+argv[i]);opts[key]=argv[i+1];}
   for(const key of ['dir','out','browser','dependency-root','ffmpeg','ffprobe'])if(!opts[key])throw Error('explicit --'+key+' required; no dependency bootstrap');
+  return opts;
+}
+
+async function main(){
+  const opts=parseArguments(process.argv.slice(2));
   console.log(JSON.stringify(await render(opts)));
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))main().catch(e=>{console.error(String(e));process.exitCode=1;});

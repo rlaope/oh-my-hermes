@@ -46,11 +46,7 @@ Expected outputs:
 - visual_prompt_card/v1
 - image_generation_setup/v1 when generator capability is missing
 - source-specific visual format
-- detected domain_key
-- domain-aware visual theme
-- poster_archetype/v1
-- poster archetype visual grammar
-- background, texture, camera, and lighting direction
+- poster_archetype/v1 (only if a user names one)
 - image-safe card copy
 - generation prompt
 - image transformation brief when editing a supplied image

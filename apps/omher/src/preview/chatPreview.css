@@ -1,0 +1,47 @@
+.cp-pane {
+  background: var(--bg);
+  color: var(--body);
+  min-width: 0;
+}
+.cp-name {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin: 0 6px;
+}
+.cp-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 12px;
+  color: var(--muted);
+}
+.cp-tools button {
+  color: inherit;
+  padding: 5px 10px;
+  transition: color var(--dur-focus), background var(--dur-focus);
+  font-size: inherit;
+  border-radius: var(--r);
+}
+.cp-tools button:hover { color: var(--ink); background: var(--raise); }
+.cp-tools button[aria-pressed="true"] { background: var(--active-row); color: var(--ink); }
+.cp-tools span { margin-left: auto; font-variant-numeric: tabular-nums; }
+.cp-body { padding: 18px; font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
+.cp-body > .md { user-select: text; }
+.cp-body .media-img, .cp-body .media-img img, .cp-body video, .cp-body audio { width: 100%; max-width: none; max-height: none; }
+.cp-source { white-space: pre-wrap; user-select: text; font-size: 13px; }
+.cp-site { display: block; width: 100%; flex: 1; min-height: 0; border: none; }
+/* The native child sits above DOM hit targets. Leave the 6px drag handle in app.css clear until maximised. */
+.panel-resizer ~ .cp-pane .cp-site { margin-left: 6px; width: auto; }
+.cp-note { padding: 12px; color: var(--muted); font-size: 12px; }
+@media (prefers-reduced-motion: no-preference) {
+  .cp-body { animation: cp-enter var(--dur-panel) ease-out; }
+  @keyframes cp-enter { from { opacity: 0; transform: translateY(3px); } }
+}

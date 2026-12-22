@@ -325,7 +325,7 @@ def model_spans(f: Facts, p: Paint) -> Line:
     spans = [Span(model or "no model yet", replace(p.theme.text, bold=True)), Span(" · ", p.theme.dim),
              Span(effort, p.theme.muted)]
     if f.session:
-        spans += [Span(" · ", p.theme.dim), Span("new session ", p.theme.muted), Span(f.session, p.theme.faint)]
+        spans += [Span(" · ", p.theme.dim), Span("new session ", p.theme.muted), Span(truncate(f.session, 24), p.theme.faint)]
     return tuple(spans)
 
 
@@ -387,17 +387,31 @@ def key_rows(p: Paint) -> list[Line]:
             for key, words in KEYS]
 
 
+def _resume(f: Facts, p: Paint, width: int) -> Line:
+    """Offer the picker when the complete command would not fit. A clipped ID is not reusable."""
+    if cell_width(f.last_id) + len("/resume ") > width:
+        return (Span("/resume", p.theme.slash),)
+    return (Span("/resume ", p.theme.slash), Span(f.last_id, p.theme.muted))
+
+
 def last_line(f: Facts, p: Paint, width: int, label: str = "last  ") -> Line:
-    """The last session, its title cut to what the rest of the row leaves; () when there is none."""
+    """Keep a readable title before spending room on the session ID and count."""
     if not f.last_id:
         return ()
     head = (Span(label, p.look.label),) if label else ()
-    tail = (Span(" · ", p.theme.dim), Span(f"{f.last_count} messages", p.theme.muted), Span(" · ", p.theme.dim),
-            Span("/resume ", p.theme.slash), Span(f.last_id, p.theme.muted))
-    if width - line_width(head) - line_width(tail) < 12:
-        tail = (tail[2], *tail[3:])  # the count goes before the title gets too short, keeping " · " before /resume
-    room = max(width - line_width(head) - line_width(tail), 1)
-    return truncate_line((*head, Span(truncate(f.last_title, room), p.theme.text), *tail), width)
+    dot = Span(" · ", p.theme.dim)
+    room = width - line_width(head)
+    reserve = min(cell_width(f.last_title), 12)
+    # A long gateway hash should not dominate the compact card or crowd out the title and count.
+    command_room = min(room - reserve - cell_width(dot.text), max(32, width // 2))
+    tail = (dot, *_resume(f, p, command_room))
+    counted = (dot, Span(f"{f.last_count} messages", p.theme.muted), *tail)
+    if room <= line_width(tail):
+        tail = ()  # On the narrowest screens, show the title alone instead of a broken slash command.
+    elif room - line_width(counted) >= reserve:
+        tail = counted
+    title = truncate(f.last_title, max(room - line_width(tail), 1))
+    return truncate_line((*head, Span(title, p.theme.text), *tail), width)
 
 
 # --- frames ----------------------------------------------------------------------------------------------------
@@ -473,9 +487,10 @@ def _tiles(f: Facts, s: Skills | None, p: Paint, width: int) -> Build:
         session = [model_spans(f, p)[:3], model_spans(f, p)[4:]]
         if f.last_id and drop < 6:
             session += [(Span("last ", p.theme.muted), Span(truncate(f.last_title, max(half - 11, 1)), p.theme.text)),
-                        (Span("/resume ", p.theme.slash), Span(f.last_id, p.theme.muted))]
+                        _resume(f, p, half - 6)]
         start = key_rows(p) if drop < 7 else []
-        if stacked:
+        # Never pad an omitted shortcut list into a visible, empty second box.
+        if stacked or not start:
             top = boxed((Span("session", p.look.label),), (), session, width, p)
             if start:
                 top += boxed((Span("start here", p.look.label),), (), start, width, p)
@@ -484,9 +499,8 @@ def _tiles(f: Facts, s: Skills | None, p: Paint, width: int) -> Build:
             session += [()] * (tall - len(session))
             start += [()] * (tall - len(start))
             left = boxed((Span("session", p.look.label),), (), session, half, p)
-            top = ([(*l, Span(" "), *r) for l, r in zip(left, boxed((Span("start here", p.look.label),), (), start,
-                                                                     width - half - 1, p), strict=True)]
-                   if start else left)
+            right = boxed((Span("start here", p.look.label),), (), start, width - half - 1, p)
+            top = [(*l, Span(" "), *r) for l, r in zip(left, right, strict=True)]
         hidden = _omitted_groups(s, drop) if drop >= 7 else 0
         more = (Span(f" · +{hidden} {'group' if hidden == 1 else 'groups'}", p.theme.faint),) if hidden else ()
         title = (Span("skills", p.look.label),
@@ -515,12 +529,14 @@ def _split(f: Facts, s: Skills | None, p: Paint, width: int) -> Build:
     def build(per_group: int, drop: int) -> list[Line]:
         left_w = min(44, max(width // 3, 24))
         right_w = width - 6 - left_w - 5
+        # Without shortcuts or enough space for a skill name, use the full width for skills.
+        if drop >= 7 or right_w < COLUMN:
+            return _stack(f, s, p, width)(per_group, drop)
         left: list[Line] = []
         if f.last_id and drop < 6:
             left += [(Span("last session", p.look.label),), (Span(truncate(f.last_title, left_w), p.theme.text),),
-                     (Span("/resume ", p.theme.slash), Span(f.last_id, p.theme.muted)), ()]
-        if drop < 7:
-            left += key_rows(p)
+                     _resume(f, p, left_w), ()]
+        left += key_rows(p)
         right = [skills_header(s, p, f)[:2] + known(s, p) + ((Span(" · ", p.theme.dim), *find_hint(p))
                                                          if s is not None or f.skill_commands else ()), ()]
         right += _skills_body(s, right_w, per_group, drop, p)

@@ -101,13 +101,16 @@
 .media-acts {
   flex: none;
   display: flex;
-  gap: 4px;
-  margin-left: 4px;
+  gap: 2px;
+  margin-left: auto;
 }
 .media-acts button {
-  height: 24px;
-  padding: 0 8px;
-  border: 1px solid var(--line);
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
   border-radius: 6px;
   background: transparent;
   color: var(--body);
@@ -236,9 +239,9 @@
 .media-box .media-meta .media-acts button {
   border-color: transparent;
 }
-/* a file row: its buttons wait for the pointer too, in their place at the row's end */
+/* File actions stay discoverable, including when touch is the only input. */
 .media-file .media-acts {
-  opacity: 0;
+  opacity: 0.66;
   transition: opacity 0.14s ease-out;
 }
 .media-file:hover .media-acts,
@@ -300,4 +303,18 @@
    (the whole path is the row's tooltip) */
 .media[data-grid="2"] > .media-box-image .media-name {
   flex: 1 1 auto;
+}
+
+.media-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 100%;
+}
+.media-view { font: inherit; cursor: pointer; text-align: start; }
+.media-view:hover .media-name, .media-view.media-name:hover { text-decoration: underline; text-underline-offset: 3px; }
+.media-view:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 4px; }
+@media (hover: none) {
+  .media-box .media-meta .media-acts { opacity: 1; pointer-events: auto; transform: none; }
 }

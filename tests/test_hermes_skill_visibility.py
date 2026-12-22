@@ -41,6 +41,7 @@ from omh.paths import OmhPaths
 from omh.plugin_bundle.omh import skill_shortlist
 from omh.plugin_bundle.omh.hooks import llm_hooks
 from omh.plugin_bundle.omh.installed_skills import (
+    HERMES_DISABLED_SKILLS_READER,
     HERMES_EXTERNAL_DIRS_READER,
     HERMES_SEARCH_ROOTS_READER,
     HERMES_SKILL_UTILS_MODULE,
@@ -487,6 +488,124 @@ class LaunchCardTests(unittest.TestCase):
                 self.assertEqual(installed_omh_count(run.home, hermes), recorded if registered else None)
                 run.info()
                 self.assertEqual("Hermes sees only 7 of" in "\n".join(run.screen()), warned)
+
+
+class HermesDisabledSkillsTests(unittest.TestCase):
+    WORKFLOW_LEARNING_MESSAGE = "how does workflow learning work in omh and why did it pick doctor"
+
+    def setUp(self) -> None:
+        reset_installed_skill_cache()
+        skill_shortlist.reset_candidate_line_state()
+        self.addCleanup(reset_installed_skill_cache)
+        self.addCleanup(skill_shortlist.reset_candidate_line_state)
+
+    def _hermes_with_disabled(
+        self,
+        *roots: Path,
+        disabled: set[str] | None = None,
+        raises: bool = False,
+    ) -> types.ModuleType:
+        module = _hermes(*roots)
+
+        def read_disabled(platform: str | None = None) -> set[str]:
+            if raises:
+                raise RuntimeError("disabled lookup failed")
+            return set(disabled or ())
+
+        module.get_disabled_skill_names = read_disabled  # type: ignore[attr-defined]
+        assert hasattr(module, HERMES_DISABLED_SKILLS_READER)
+        return module
+
+    def test_runtime_disabled_skill_is_excluded_from_route_hint_and_candidate_line(self) -> None:
+        with TemporaryDirectory() as tmp:
+            paths = _paths(Path(tmp))
+            install_skill_pack(paths, profile="full")
+            hermes = self._hermes_with_disabled(
+                paths.skills_dir,
+                disabled={"omh-workflow-learning", FIRST_CANDIDATE},
+            )
+            with patch_modules({HERMES_SKILL_UTILS_MODULE: hermes}):
+                loadable = hermes_loadable_skill_names(paths.omh_home)
+                assert loadable is not None
+                self.assertNotIn("workflow-learning", loadable)
+                self.assertNotIn("omh-workflow-learning", loadable)
+                self.assertNotIn(FIRST_CANDIDATE, loadable)
+                self.assertIn("doctor", loadable)
+                self.assertIn("omh-doctor", loadable)
+
+                route = str(
+                    (
+                        llm_hooks.pre_llm_call(
+                            user_message=self.WORKFLOW_LEARNING_MESSAGE,
+                            session_id="s-disabled-route",
+                            omh_home=str(paths.omh_home),
+                            hermes_home=str(paths.hermes_home),
+                            is_first_turn=False,
+                        )
+                        or {}
+                    ).get("context", "")
+                )
+                candidates = _context(paths, "s-disabled-cand", hermes)
+
+            self.assertNotIn("workflow-learning", route)
+            self.assertIn("selected=doctor", route)
+            self.assertNotIn("[OMH Capability Off]", route)
+            self.assertNotIn(FIRST_CANDIDATE, _candidates(candidates))
+            self.assertTrue(_candidates(candidates))
+
+    def test_the_turns_platform_reaches_hermes_and_a_changed_list_is_seen_next_turn(self) -> None:
+        with TemporaryDirectory() as tmp:
+            paths = _paths(Path(tmp))
+            install_skill_pack(paths, profile="full")
+            hermes = _hermes(paths.skills_dir)
+            off = {"cli": {"omh-workflow-learning"}}
+            hermes.get_disabled_skill_names = lambda platform=None: off.get(platform, set())  # type: ignore[attr-defined]
+
+            def route(platform: str, session: str) -> str:
+                turn = llm_hooks.pre_llm_call(
+                    user_message=self.WORKFLOW_LEARNING_MESSAGE,
+                    session_id=session,
+                    omh_home=str(paths.omh_home),
+                    hermes_home=str(paths.hermes_home),
+                    platform=platform,
+                    is_first_turn=False,
+                )
+                return str((turn or {}).get("context", ""))
+
+            with patch_modules({HERMES_SKILL_UTILS_MODULE: hermes}):
+                self.assertNotIn("workflow-learning", route("cli", "s-off"))
+                self.assertIn("workflow-learning", route("other", "s-other"))
+                off.clear()
+                self.assertIn("workflow-learning", route("cli", "s-on"))
+
+    def test_disabled_skill_is_filtered_even_without_a_manifest(self) -> None:
+        with TemporaryDirectory() as tmp:
+            paths = _paths(Path(tmp))
+            paths.omh_home.mkdir(parents=True, exist_ok=True)
+            hermes = self._hermes_with_disabled(disabled={"ulw-context"})
+            with patch_modules({HERMES_SKILL_UTILS_MODULE: hermes}):
+                loadable = hermes_loadable_skill_names(paths.omh_home)
+            assert loadable is not None
+            self.assertNotIn("context", loadable)
+            self.assertNotIn("ulw-context", loadable)
+            self.assertIn("doctor", loadable)
+
+    def test_a_raising_disabled_reader_turns_nothing_off(self) -> None:
+        class _HostYamlError(Exception):
+            pass
+
+        with TemporaryDirectory() as tmp:
+            paths = _paths(Path(tmp))
+            install_skill_pack(paths, profile="full")
+            hermes = _hermes(paths.skills_dir)
+
+            def broken_reader(_platform: str | None = None) -> set[str]:
+                raise _HostYamlError("yaml parse error in host")
+
+            hermes.get_disabled_skill_names = broken_reader  # type: ignore[attr-defined]
+            with patch_modules({HERMES_SKILL_UTILS_MODULE: hermes}):
+                loadable = hermes_loadable_skill_names(paths.omh_home)
+            self.assertEqual(loadable, installed_skill_names(paths.omh_home))
 
 
 if __name__ == "__main__":

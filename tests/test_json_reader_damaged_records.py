@@ -75,6 +75,8 @@ class DamagedRecordReaderTests(unittest.TestCase):
             ("coding/model_inventory (tuple-constant handler)", lambda text: _inventory_status(text), "unreadable"),
             ("commands/pr_delivery._previous", lambda text: _with_file(text, _previous), None),
             ("install/curator_ledger._row_writes", lambda text: _row_writes(text, "ledger"), None),
+            ("install/skill_registration.manifest_owned_skill_entries (arrived with main)",
+             lambda text: _manifest_owned(text), []),
             ("maintenance/skill_source_closure.parse_ledger",
              lambda text: parse_ledger(text)[1][0]["failure_class"], "ledger_unreadable"),
             ("omh/skin_pack._read_manifest_records", lambda text: _with_file(text, _read_manifest_records), {}),
@@ -152,6 +154,17 @@ def _inventory_status(text: str) -> str:
         config_dir.mkdir(parents=True)
         (config_dir / OPENCODE_RUNTIME_CONFIG_FILE).write_text(text, encoding="utf-8")
         return local_model_inventory(Path(tmp))["sources"]["runtime_agent_config"]["status"]
+
+
+def _manifest_owned(text: str) -> list[str]:
+    from omh.install.skill_registration import manifest_owned_skill_entries
+
+    with TemporaryDirectory() as tmp:
+        skills = Path(tmp).resolve() / "store" / "skills"
+        skills.mkdir(parents=True)
+        (skills.parent / "manifest.json").write_text(text, encoding="utf-8")
+        config = f"skills:\n  external_dirs:\n    - {skills.as_posix()}\n"
+        return manifest_owned_skill_entries(config, hermes_home=Path(tmp) / ".hermes")
 
 
 def _trigger_pack_status(text: str) -> str:

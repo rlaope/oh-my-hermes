@@ -839,7 +839,8 @@ RULES = (
     "omher draws a link in a message as a link chip from its address alone: it fetches nothing from a link"
     " (no preview, title or oEmbed request).",
     "of the bot's own messenger sessions in its `state.db` (`links.places`), never a message.",
-    "A link opens only when the person clicks it, through the system opener:",
+    "A link opens only when the person clicks it. Bot Chat previews websites under rule 112.",
+    "112. A click on a Bot Chat or thread attachment opens the right panel.",
     "A link in a SESSIONS terminal's output follows the same rule, whether omher found the address in the printed text"
     " or the program marked it as a hyperlink itself (OSC 8):",
     "A plain click opens nothing, and the terminal library's own confirm-and-open path for marked hyperlinks is never used.",
@@ -1815,7 +1816,8 @@ class DocPins(unittest.TestCase):
         # 109: explicit bounded create from the local Bot Chat composer through the same Hermes Kanban runner.
         # 110: an explicit local Bot Chat task lookup through OMH's read-only summary.
         # 111: Room workspace OMH memory rules (list/lineage/approve/reject/pin) and validated named Kanban board read.
-        self.assertTrue(6 <= len(rules) <= 111, len(rules))
+        # 112: click-only file and website previews in the chat side panel.
+        self.assertTrue(6 <= len(rules) <= 112, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -2042,7 +2044,7 @@ class SignedSelfUpdateFromOneAddress(unittest.TestCase):
         # the mock app and the signing key are dev-dependencies: a production build never has them
         cargo = (ROOT / "apps" / "omher" / "src-tauri" / "Cargo.toml").read_text(encoding="utf-8")
         deps, dev = cargo.split("[dev-dependencies]", 1)
-        self.assertIn('tauri = { version = "2", features = ["tray-icon"] }', deps)
+        self.assertIn('tauri = { version = "2", features = ["tray-icon", "unstable"] }', deps)
         self.assertNotIn('"test"', deps)
         self.assertIn('tauri = { version = "2", features = ["test"] }', dev.split("\n[", 1)[0])
 
@@ -2196,7 +2198,26 @@ class TheOneInstaller(unittest.TestCase):
 
 
 class LinkChipsFetchNothing(unittest.TestCase):
-    """Rule 22: a chip is drawn from the address alone; a click opens it through the system opener."""
+    """Rules 22 and 112 keep message links inert until the person chooses to open one."""
+
+    def test_preview_has_no_app_capabilities_and_is_not_restored(self) -> None:
+        import json
+
+        capability = json.loads((SHELL.parent / "capabilities" / "default.json").read_text(encoding="utf-8"))
+        self.assertEqual(capability["webviews"], ["main"])
+        self.assertNotIn("windows", capability)
+        self.assertNotIn("remote", capability)
+        lib = (SHELL / "lib.rs").read_text(encoding="utf-8")
+        self.assertIn(".invoke_handler(web_preview::main_only(", lib)
+        guest = (SHELL / "web_preview.rs").read_text(encoding="utf-8")
+        for guard in ('webview_ref().label() == "main" && handler(request)', ".incognito(true)",
+                      ".on_navigation(allowed)", "PermissionResponse::Deny", "NewWindowResponse::Deny",
+                      ".on_download(|_, _| false)", 'EventTarget::webview("main")', "if allowed(page.url())"):
+            self.assertIn(guard, guest)
+        ui = (UI_SRC / "preview" / "ChatPreviewPane.tsx").read_text(encoding="utf-8")
+        self.assertIn('sandbox="allow-scripts"', ui)
+        self.assertIn("allowImages={false}", ui)
+        self.assertIn("panelOpen: st.ui.panelOpen && !st.ui.chatPreview", (UI_SRC / "app" / "resumeBoot.ts").read_text(encoding="utf-8"))
 
     CHIP_FILES = ("chat/parts/LinkChip.tsx", "chat/parts/linkKinds.ts", "ui/brandIcons.tsx")
 
@@ -4864,7 +4885,7 @@ class PastConversationsAreOnlyRead(unittest.TestCase):
                             ("claude_conversation", "shell: State<'_, Shell>, id: u32"),
                             ("session_shell_in_front", "shell: State<'_, Shell>, id: u32"),
                             ("session_reveal", "cwd: String"), ("session_open_terminal", "cwd: String"),
-                            ("asks_badge", "window: tauri::WebviewWindow, count: u32")):
+                            ("asks_badge", "window: tauri::Window, count: u32")):
             sig = re.search(rf"async fn {cmd}\((.*?)\) -> ", self.lib, re.S)
             self.assertIsNotNone(sig, cmd)
             self.assertEqual(sig.group(1).strip(), params, cmd)
@@ -10231,6 +10252,8 @@ class RealtimeVoiceIsRule99(unittest.TestCase):
     without ever calling `/api/audio/voice-config` or exposing provider API keys."""
 
     RULE_99 = (
+        "GPT-Live standby is off by default and applies only to the current call.",
+        "Only an explicit new call can reopen the microphone; there is no background listener.",
         "For active dictation only, a failed STT warm-up yields a nonblocking warning code, "
         "never the error text; only an explicit missing MSVCP140 or MSVCP140_1 DLL "
         "from local STT gets Windows runtime guidance.",
@@ -10257,6 +10280,16 @@ class RealtimeVoiceIsRule99(unittest.TestCase):
         text = _flat(DOC.read_text(encoding="utf-8"))
         for sentence in self.RULE_99:
             self.assertIn(_flat(sentence), text)
+
+    def test_live_reconnect_keeps_outstanding_work_in_chat(self) -> None:
+        rule = DOC.read_text(encoding="utf-8").split("99. Realtime voice", 1)[1].split("\n100.", 1)[0]
+        for phrase in (
+            "bounded, settled text from the current chat session",
+            "Manual reconnect shows outstanding work as status only",
+            "never resubmits it, takes ownership or automatically speaks its late result",
+            "A fresh delegation can start after the chat settles",
+        ):
+            self.assertIn(phrase, _flat(rule))
 
     def test_ws_relays_use_loopback_and_interactive_subprotocol_tickets(self) -> None:
         ws_ticket = self._body("voice_ws_ticket_for")

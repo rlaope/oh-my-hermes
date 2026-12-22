@@ -17,11 +17,12 @@
 //! window with what is already there ([`merge`]). Nothing is sent anywhere and no token is read.
 
 use std::ffi::OsString;
+use std::fs::{File, TryLockError};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
@@ -31,6 +32,9 @@ pub const RELAY_FLAG: &str = "--statusline-relay";
 pub const DEFAULT_ACCOUNT: &str = "default";
 /// A temporary record file older than this was left by a write that never finished, and is removed.
 const STALE_TMP: Duration = Duration::from_secs(60);
+/// A reading waits at most this long for another writer, then is dropped: a chat's reader and the person's status line
+/// wait on it.
+const LOCK_WAIT: Duration = Duration::from_millis(200);
 
 fn now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
@@ -183,13 +187,31 @@ fn sweep_tmp(dir: &Path) {
     }
 }
 
+/// The folder's lock (`.lock`, an empty file), held until dropped: the app's chats and every relay are writers in
+/// processes of their own. The system lets go of it when its holder ends, however it ends. `None` when it is not free
+/// within [`LOCK_WAIT`].
+fn lock(dir: &Path) -> std::io::Result<Option<File>> {
+    let f = File::options().read(true).write(true).create(true).truncate(false).open(dir.join(".lock"))?;
+    let until = Instant::now() + LOCK_WAIT;
+    loop {
+        match f.try_lock() {
+            Ok(()) => return Ok(Some(f)),
+            Err(TryLockError::Error(e)) => return Err(e),
+            Err(TryLockError::WouldBlock) if Instant::now() >= until => return Ok(None),
+            Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(5)),
+        }
+    }
+}
+
 /// Lay `record` over `account`'s record ([`merge`]) and replace the file: written to a temporary file beside it, then
-/// renamed over it. Nothing is written when the windows and status are what the file already holds (`Ok(false)`).
+/// renamed over it, all under the folder's [`lock`]. Nothing is written when the windows and status are what the file
+/// already holds, or when another writer keeps the lock (`Ok(false)`).
 pub fn write_record(home: &Path, account: &str, record: &Value, now: f64) -> Result<bool, String> {
     static SEQ: AtomicU32 = AtomicU32::new(0);
     let file = record_path(home, account).ok_or("bad account")?;
     let dir = file.parent().ok_or("no folder")?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let Some(_lock) = lock(dir).map_err(|e| e.to_string())? else { return Ok(false) };
     sweep_tmp(dir);
     let old = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).filter(Value::is_object);
     let merged = merge(old.as_ref(), record, now);
@@ -527,7 +549,7 @@ mod tests {
         std::fs::remove_file(&fresh).unwrap();
         let mut names: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         names.sort();
-        assert_eq!(names, ["default.json", "work.json"], "no temporary file is left");
+        assert_eq!(names, [".lock", "default.json", "work.json"], "no temporary file is left");
         for bad in ["", "../x", "Work", "a/b", "..", "default/.."] {
             assert!(write_record(&home, bad, &r(1.0, 1.0), 0.0).is_err(), "{bad:?}");
         }
@@ -766,5 +788,49 @@ mod tests {
         }
         // input that is not JSON records nothing
         assert!(!home.join(".omher/usage/claude/default.json").exists());
+    }
+
+    fn five_hour(pct: f64) -> Value {
+        json!({"at": 1.0, "windows": {"five_hour": {"used_percent": pct, "resets_at": 1795000100.0}}, "status": null, "source": "terminal"})
+    }
+
+    /// Another writer (the relay is its own process) holds the folder's lock: a reading is dropped after a short wait
+    /// instead of being laid over a file that is about to change; once the holder is gone the next one is written.
+    #[test]
+    fn a_reading_never_writes_past_another_writers_lock() {
+        let home = tmp("lock");
+        write_record(&home, "default", &five_hour(20.0), 0.0).unwrap();
+        let held = std::fs::File::options().read(true).write(true).create(true).truncate(false).open(home.join(".omher/usage/claude/.lock")).unwrap();
+        held.lock().unwrap();
+        let began = std::time::Instant::now();
+        assert!(!write_record(&home, "default", &five_hour(80.0), 0.0).unwrap(), "wrote without the lock");
+        assert!(began.elapsed() < Duration::from_secs(5), "waited {:?}", began.elapsed());
+        assert_eq!(read(&home, "default"), five_hour(20.0));
+        drop(held);
+        assert!(write_record(&home, "default", &five_hour(80.0), 0.0).unwrap());
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// Writers at the same moment: what one wrote is never lowered by another that read the file before it.
+    #[test]
+    fn overlapping_readings_keep_the_highest() {
+        let home = tmp("overlap");
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|s| {
+            for t in 0..8 {
+                let (home, start) = (&home, &start);
+                s.spawn(move || {
+                    start.wait();
+                    for i in 0..12 {
+                        let pct = f64::from(i * 8 + t);
+                        if write_record(home, "default", &five_hour(pct), 0.0).unwrap() {
+                            let now = read(home, "default")["windows"]["five_hour"]["used_percent"].as_f64().unwrap();
+                            assert!(now >= pct, "{pct} was written, then lowered to {now}");
+                        }
+                    }
+                });
+            }
+        });
+        std::fs::remove_dir_all(home).unwrap();
     }
 }

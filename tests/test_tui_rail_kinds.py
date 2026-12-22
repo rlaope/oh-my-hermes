@@ -360,7 +360,7 @@ class ShortTitleTests(unittest.TestCase):
         feed(roster, "tool", 11.0, "sa-a", tool_count=3)
         row = line_text(roster.list_lines(80, THEME, MAIN_ID, 0, 6, 22.0)[0][1])
         self.assertTrue(row.startswith("  ") and "Rebase PR 94647" in row and "DELIVERABLE" not in row, row)
-        self.assertTrue(row.endswith("  gpt-6.1-sol · 12s · 3 tools"), row)
+        self.assertTrue(row.endswith("  gpt-6.1-sol     12s   3 tools"), row)
 
 
 class SlashTokenTests(unittest.TestCase):

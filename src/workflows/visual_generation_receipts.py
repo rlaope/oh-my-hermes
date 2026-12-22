@@ -75,6 +75,7 @@ from ..system.paths import OmhPaths
 from .visual_summary import (
     SUPPORTED_IMAGE_MIME_TYPES,
     VISUAL_GENERATION_BINDING_KEYS,
+    contains_card_prompt_text,
     valid_visual_id,
     validate_visual_observation,
 )
@@ -837,14 +838,16 @@ def parse_usage_arg(value: str) -> tuple[str, dict[str, Any]]:
 def bounded_receipt_summary(value: str) -> str:
     """One bounded metadata line, or nothing.
 
-    A summary that carries a link, a path, a secret, or a control character is
-    dropped rather than truncated: the value is not a summary that ran long, it
-    is the wrong kind of value.
+    A summary that carries a link, a path, a secret, a control character, or a
+    pasted card prompt is dropped rather than truncated: the value is not a
+    summary that ran long, it is the wrong kind of value. Only OMH's own prompt
+    wording gives a paste away. The user's headline or section copy pasted alone
+    looks like any other sentence and is stored.
     """
     text = " ".join(str(value or "").split())
     if not text:
         return ""
-    if is_unsafe_metadata_line(text):
+    if is_unsafe_metadata_line(text) or contains_card_prompt_text(text):
         return "[redacted]"
     return text[:MAX_SUMMARY_CHARS]
 

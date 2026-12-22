@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import type { Bot } from "../../lib/protocol";
+import type { Bot, VoiceLiveHistoryMessage } from "../../lib/protocol";
 import type { Action, MessageItem } from "../../state/store";
 import type { VoiceLiveHandlers, LiveTranscriptFragment } from "./voiceLive";
 import { useVoiceCall } from "./useVoiceCall";
@@ -10,6 +10,9 @@ const env = vi.hoisted(() => ({
   handlers: null as VoiceLiveHandlers | null,
   mode: "gpt-live",
   cleanups: [] as (() => void)[], listeners: new Set<() => void>(),
+  start: vi.fn<(history: VoiceLiveHistoryMessage[]) => Promise<void>>().mockResolvedValue(undefined),
+  exchange: null as null | ((sdp: string, history: VoiceLiveHistoryMessage[]) => Promise<unknown>),
+  liveSession: vi.fn(async () => ({ sdp: "answer", session_id: "live" })),
   speak: vi.fn(() => true), close: vi.fn(), update: vi.fn(),
 }));
 vi.mock("react", async (load) => ({
@@ -22,10 +25,12 @@ vi.mock("react", async (load) => ({
 }));
 vi.mock("../../state/store", async load => ({
   mustHold: (await load<typeof import("../../state/store")>()).mustHold,
+  subagentEnded: (await load<typeof import("../../state/store")>()).subagentEnded,
+  askOpen: (await load<typeof import("../../state/store")>()).askOpen,
   getStore: () => ({
     getState: () => ({ chats: { bot: env.chat } }),
     subscribe: (fn: () => void) => { env.listeners.add(fn); return () => env.listeners.delete(fn); },
-    actions: { voiceLiveStatus: async () => ({ mode: env.mode, supported: true, available: true }) },
+    actions: { voiceLiveStatus: async () => ({ mode: env.mode, supported: true, available: true }), voiceLiveSession: env.liveSession },
   }),
 }));
 vi.mock("../../app/remote", () => ({ useServerMode: () => ({ mode: "local" }) }));
@@ -34,8 +39,11 @@ vi.mock("./voice", () => ({ canRecord: () => true, voiceAllowed: () => true, all
 vi.mock("./voiceLive", async (load) => ({
   ...await load<typeof import("./voiceLive")>(),
   VoiceLiveSession: class {
-    constructor(handlers: VoiceLiveHandlers) { env.handlers = handlers; }
-    async start() {}
+    constructor(handlers: VoiceLiveHandlers, exchange: typeof env.exchange) {
+      env.handlers = handlers;
+      env.exchange = exchange;
+    }
+    start = env.start;
     think = vi.fn(() => true);
     speak = env.speak;
     close = env.close;
@@ -51,6 +59,7 @@ afterEach(() => {
   vi.clearAllMocks();
   env.chat = { items: [], turn: null };
   env.handlers = null;
+  env.exchange = null;
   env.mode = "gpt-live";
 });
 
@@ -88,6 +97,294 @@ async function call() {
   vi.advanceTimersByTime(1500);
   return live;
 }
+
+it("seeds only settled chat text, filtering before the history budget", async () => {
+  Object.assign(env.chat, { loaded: true });
+  row("user", "  same   request ");
+  row("assistant", "saved answer");
+  for (const flags of [
+    { error: "failed" }, { held: true }, { wait: "queued" }, { wait: "dropped" }, { waiting: true },
+    { goalWait: "notice" }, { steerPending: true }, { steerUnknown: true }, { steerUnused: true },
+    { id: "local-unconfirmed" },
+  ]) {
+    row("user", "not settled");
+    Object.assign(env.chat.items.at(-1)!, flags);
+  }
+  row("user", "normal");
+  Object.assign(env.chat.items.at(-1)!, { id: "local-read", readAt: 1 });
+  row("assistant", "confirmed");
+  row("user", "same request");
+  for (const flags of [{ previewOnly: true }, { watch: { name: "job", ts: 1 } }, { command: "/usage" }, { id: "clarify-note-1" }]) {
+    row("assistant", "not an answer");
+    Object.assign(env.chat.items.at(-1)!, flags);
+  }
+  for (let i = 0; i < 30; i++) {
+    row("user", "failed");
+    env.chat.items.at(-1)!.error = "offline";
+  }
+  await connect();
+  expect(env.start).toHaveBeenCalledExactlyOnceWith([
+    { type: "message", role: "user", content: [{ type: "input_text", text: "same request" }] },
+    { type: "message", role: "assistant", content: [{ type: "output_text", text: "saved answer" }] },
+    { type: "message", role: "user", content: [{ type: "input_text", text: "normal" }] },
+    { type: "message", role: "assistant", content: [{ type: "output_text", text: "confirmed" }] },
+  ]);
+});
+
+it.each([{ stale: true }, { openError: "offline" }, { loaded: false }])("does not seed an untrusted snapshot: %j", async state => {
+  row("user", "old question");
+  row("assistant", "old answer");
+  Object.assign(env.chat, { loaded: true }, state);
+  await connect();
+  expect(env.start).toHaveBeenCalledExactlyOnceWith([]);
+});
+
+it.each(["optimistic", "receipt", "running", "before end"])("manual reconnect reflects existing work: %s", async when => {
+  const dispatch = await reducerChat(true);
+  const bot = "bot", id = "local-chat";
+  dispatch({ type: "chat.opened", bot, now: 1000, res: { session_id: "s", running: false, model: "m", provider: "p", reasoning: "high",
+    messages: [{ role: "user", text: "same", ts: 0, id: "old" }, { role: "assistant", text: "settled", ts: 1, id: "answer" }] } });
+  dispatch({ type: "local.user", bot, id, text: "same", now: 1100 });
+  const receipt = () => dispatch({ type: "send.ok", bot, id, admissionKey: "chat", now: 1200 });
+  const start = () => dispatch({ type: "event", now: 1300, ev: { event: "turn.start", bot, admission_key: "chat" } });
+  const answer = () => dispatch({ type: "event", now: 1400, ev: { event: "message", bot, id: "late", text: "chat only" } });
+  if (when !== "optimistic") receipt();
+  if (when === "running" || when === "before end") start();
+  if (when === "before end") answer();
+  const { say, delegate, submit } = await connect();
+  env.handlers!.onReady?.();
+  expect.soft(env.update).toHaveBeenLastCalledWith("thinking");
+  expect(env.start).toHaveBeenCalledExactlyOnceWith([
+    { type: "message", role: "user", content: [{ type: "input_text", text: "same" }] },
+    { type: "message", role: "assistant", content: [{ type: "output_text", text: "settled" }] },
+  ]);
+  if (when === "optimistic") receipt();
+  if (when === "optimistic" || when === "receipt") start();
+  if (when !== "before end") answer();
+  vi.advanceTimersByTime(9000);
+  expect(env.update).toHaveBeenLastCalledWith("thinking");
+  dispatch({ type: "event", now: 1500, ev: { event: "turn.end", bot, outcome: "done" } });
+  vi.advanceTimersByTime(300);
+  expect(env.update).toHaveBeenLastCalledWith("listening");
+  expect(env.speak).not.toHaveBeenCalled();
+  expect(submit).not.toHaveBeenCalled();
+  say("fresh");
+  delegate("fresh");
+  vi.advanceTimersByTime(1500);
+  expect(submit).toHaveBeenCalledExactlyOnceWith("fresh", { surface: "voice-live", voice_context: "User: fresh" });
+});
+
+it.each(["unkeyed", "keyed", "missing activity", "failed", "missing final"])("keeps a reopened clarification out of live history: %s", async when => {
+  const dispatch = await reducerChat(true);
+  const bot = "bot";
+  // The bridge saves a clarification preface as ordinary assistant text, before the reconstructed activity.
+  dispatch({ type: "chat.opened", bot, now: 5000, res: { session_id: "s", running: true, model: "m", provider: "p", reasoning: "high",
+    messages: [
+      { role: "user", id: "1", ts: 1, text: "add the aliases" }, { role: "assistant", id: "2", ts: 2, text: "Saved." },
+      { role: "user", id: "3", ts: 3, text: "add the aliases", admission_key: when === "keyed" ? "new" : undefined },
+      { role: "assistant", id: "4", ts: 4, text: "Before I apply it:\n\n1) six aliases" },
+    ] } });
+  if (when === "missing activity") Object.assign(env.chat, { items: env.chat.items.filter(m => m.kind === "user" || m.kind === "assistant") });
+  if (when === "failed") dispatch({ type: "event", now: 5100, ev: { event: "turn.end", bot, outcome: "error" } });
+  if (when === "missing final") dispatch({ type: "event", now: 5100, ev: { event: "turn.end", bot, outcome: "done", answer_id: "5" } });
+  const { submit } = await connect();
+  env.handlers!.onReady?.();
+  expect(env.start.mock.calls[0][0].map(m => m.content[0].text)).toEqual(["add the aliases", "Saved."]);
+  if (when !== "failed" && when !== "missing final") {
+    expect(env.update).toHaveBeenLastCalledWith("thinking");
+    dispatch({ type: "event", now: 5200, ev: { event: "message", bot, id: "5", text: "Applied." } });
+    vi.advanceTimersByTime(300);
+    expect(env.update).toHaveBeenLastCalledWith("thinking");
+    dispatch({ type: "event", now: 5600, ev: { event: "turn.end", bot, outcome: "done" } });
+  }
+  vi.advanceTimersByTime(300);
+  expect(env.update).toHaveBeenLastCalledWith("listening");
+  expect(env.speak).not.toHaveBeenCalled();
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it.each(["running", "second outage", "failed", "finished"])("keeps the interrupted request boundary across a bridge outage: %s", async when => {
+  const dispatch = await reducerChat(true);
+  const bot = "bot";
+  const saved = { session_id: "s", model: "m", provider: "p", reasoning: "high", messages: [
+    { role: "user" as const, id: "1", ts: 1, text: "check" },
+    { role: "assistant" as const, id: "2", ts: 2, text: "Saved." },
+    { role: "user" as const, id: "3", ts: 3, text: "check" },
+  ] };
+  dispatch({ type: "conn", status: "open", now: 1000 });
+  dispatch({ type: "chat.opened", bot, now: 3000, res: { ...saved, running: false } });
+  dispatch({ type: "event", now: 3100, ev: { event: "turn.start", bot } });
+  const reopen = (now: number) => {
+    dispatch({ type: "conn", status: "closed", now });
+    dispatch({ type: "conn", status: "open", now: now + 1000 });
+    dispatch({ type: "chat.opened", bot, now: now + 1100, res: { ...saved, running: true, messages: [
+      ...saved.messages, { role: "assistant", id: "4", ts: 4, text: "Before I apply it:" },
+    ] } });
+  };
+  reopen(3500);
+  expect(env.chat.items.map(row => row.kind)).toEqual(["user", "assistant", "user", "activity", "assistant", "activity"]);
+  if (when === "second outage") reopen(5100);
+  if (when === "failed") dispatch({ type: "event", now: 5300, ev: { event: "turn.end", bot, outcome: "error" } });
+  if (when === "finished") {
+    dispatch({ type: "event", now: 5200, ev: { event: "message", bot, id: "5", text: "Applied." } });
+    dispatch({ type: "event", now: 5300, ev: { event: "turn.end", bot, outcome: "done" } });
+  }
+  const { submit } = await connect();
+  env.handlers!.onReady?.();
+  vi.advanceTimersByTime(300);
+  expect(env.start.mock.calls[0][0].map(m => m.content[0].text)).toEqual(when === "finished"
+    ? ["check", "Saved.", "check", "Applied."] : ["check", "Saved."]);
+  expect(env.speak).not.toHaveBeenCalled();
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it("preserves a completed resumed exchange when a later turn starts without a new user row", async () => {
+  const dispatch = await reducerChat(true);
+  const bot = "bot";
+  dispatch({ type: "chat.opened", bot, now: 2000, res: { session_id: "s", running: true, model: "m", provider: "p", reasoning: "high",
+    messages: [{ role: "user", id: "1", ts: 1, text: "check" }] } });
+  dispatch({ type: "event", now: 2100, ev: { event: "message", bot, id: "2", text: "Checked." } });
+  dispatch({ type: "event", now: 2200, ev: { event: "turn.end", bot, outcome: "done" } });
+  dispatch({ type: "event", now: 2300, ev: { event: "turn.start", bot } });
+  await connect();
+  expect(env.start.mock.calls[0][0].map(m => m.content[0].text)).toEqual(["check", "Checked."]);
+});
+
+it("does not let a new voice call overtake an open approval without an active turn", async () => {
+  const dispatch = await reducerChat(true);
+  const bot = "bot";
+  dispatch({ type: "chat.opened", bot, now: 1000, res: { session_id: "s", running: false, model: "m", provider: "p", reasoning: "high", messages: [] } });
+  dispatch({ type: "event", now: 1100, ev: { event: "approval.request", bot, request_id: "r", title: "Run?", command: "test", choices: ["once", "deny"] } });
+  expect(env.chat.turn).toBeNull();
+  const { submit } = await connect();
+  env.handlers!.onReady?.();
+  expect(env.update).toHaveBeenLastCalledWith("thinking");
+  dispatch({ type: "approval.resolved", bot, request_id: "r", choice: "deny" });
+  vi.advanceTimersByTime(300);
+  expect(env.update).toHaveBeenLastCalledWith("listening");
+  expect(submit).not.toHaveBeenCalled();
+  expect(env.speak).not.toHaveBeenCalled();
+});
+
+it.each(["background", "last turn", "older turn"])("waits for outstanding work on reconnect: %s", async where => {
+  const dispatch = await reducerChat(true);
+  const bot = "bot";
+  dispatch({ type: "chat.opened", bot, now: 1000, res: { session_id: "s", running: false, model: "m", provider: "p", reasoning: "high",
+    messages: [], bg_waiting: where === "background" ? 1 : 0 } });
+  const child = (state: "running" | "done", now: number) => dispatch({ type: "event", now, ev: {
+    event: "subagent", bot, id: "child", delegation: "work", index: 0, count: 1, goal: "check", state,
+  } });
+  if (where !== "background") {
+    dispatch({ type: "event", now: 1100, ev: { event: "turn.start", bot } });
+    child("running", 1200);
+    dispatch({ type: "event", now: 1300, ev: { event: "turn.end", bot, outcome: "done" } });
+    if (where === "older turn") {
+      dispatch({ type: "event", now: 1400, ev: { event: "turn.start", bot } });
+      dispatch({ type: "event", now: 1500, ev: { event: "turn.end", bot, outcome: "done" } });
+    }
+  }
+  const { say, delegate, submit } = await connect();
+  env.handlers!.onReady?.();
+  vi.advanceTimersByTime(300);
+  expect(env.update).toHaveBeenLastCalledWith("thinking");
+  expect(env.speak).not.toHaveBeenCalled();
+  say("busy aside");
+  delegate("busy");
+  if (where === "background") dispatch({ type: "event", now: 2000, ev: { event: "chat.bg", bot, bg_waiting: 0 } });
+  else child("done", 2000);
+  vi.advanceTimersByTime(1500);
+  expect(env.update).toHaveBeenLastCalledWith("listening");
+  expect(submit).not.toHaveBeenCalled();
+  expect(env.speak).toHaveBeenCalledExactlyOnceWith("busy", expect.stringContaining("still in progress"));
+  say("fresh");
+  delegate("next");
+  vi.advanceTimersByTime(1500);
+  expect(submit).toHaveBeenCalledExactlyOnceWith("fresh", { surface: "voice-live", voice_context: "User: fresh" });
+});
+
+it("does not open a replacement chat under the same key during the status lookup", async () => {
+  Object.assign(env.chat, { sessionId: "old" });
+  open();
+  Object.assign(env.chat, { sessionId: "new" });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(env.start).not.toHaveBeenCalled();
+});
+
+it.each([{ sessionId: "new" }, { resetSeq: 1 }])("checks the chat again before exchanging SDP: %j", async change => {
+  Object.assign(env.chat, { sessionId: "old" });
+  await connect();
+  Object.assign(env.chat, change);
+  await expect(env.exchange!("offer", [])).rejects.toThrow();
+  expect(env.liveSession).not.toHaveBeenCalled();
+  expect(env.close).toHaveBeenCalledOnce();
+});
+
+it("drops a seed that went stale while waiting for the microphone", async () => {
+  Object.assign(env.chat, { sessionId: "old", loaded: true });
+  row("assistant", "outdated");
+  await connect();
+  const history = env.start.mock.calls[0][0];
+  expect(history).toHaveLength(1);
+  Object.assign(env.chat, { stale: true });
+  await env.exchange!("offer", history);
+  expect(env.liveSession).toHaveBeenCalledExactlyOnceWith("bot", "offer", []);
+});
+
+it.each(["error", "interrupted", "goal notice"] as const)("excludes unsettled turns from history: %s", async outcome => {
+  const dispatch = await reducerChat(true);
+  const bot = "bot";
+  dispatch({ type: "chat.opened", bot, now: 1000, res: { session_id: "s", running: false, model: "m", provider: "p", reasoning: "high",
+    messages: [{ role: "assistant", text: "previous", ts: 1, id: "saved" }] } });
+  const notice = outcome === "goal notice";
+  dispatch({ type: "local.user", bot, id: "local-task", text: notice ? "/goal check" : "check", now: 1100 });
+  dispatch({ type: "event", now: 1200, ev: { event: "turn.start", bot, goal_pending: notice || undefined } });
+  dispatch({ type: "event", now: 1300, ev: { event: "message", bot, id: "unconfirmed", text: "In progress." } });
+  dispatch({ type: "event", now: 1400, ev: { event: "turn.end", bot, outcome: notice ? "done" : outcome } });
+  await connect();
+  expect(env.start.mock.calls[0][0].map(m => m.content[0].text)).toEqual(["previous"]);
+});
+
+it("does not let a later answer settle an earlier preview-only exchange", async () => {
+  Object.assign(env.chat, { loaded: true });
+  row("user", "unfinished task");
+  row("assistant", "draft");
+  env.chat.items.at(-1)!.previewOnly = true;
+  row("user", "other task");
+  row("assistant", "other result");
+  await connect();
+  expect(env.start.mock.calls[0][0].map(m => m.content[0].text)).toEqual(["other task", "other result"]);
+});
+
+it("does not replay busy speech when queued work settles during the reconnect hold", async () => {
+  Object.assign(env.chat, { loaded: true, sessionId: "s", queue: ["queued"] });
+  const { say, delegate, submit, end } = await connect();
+  env.handlers!.onReady?.();
+  expect(env.update).toHaveBeenLastCalledWith("thinking");
+  say("busy aside");
+  delegate("busy");
+  Object.assign(env.chat, { queue: [] });
+  vi.advanceTimersByTime(1500);
+  expect(submit).not.toHaveBeenCalled();
+  expect(env.speak).toHaveBeenCalledExactlyOnceWith("busy", expect.stringContaining("still in progress"));
+  say("fresh");
+  delegate("next");
+  vi.advanceTimersByTime(1500);
+  expect(submit).toHaveBeenCalledExactlyOnceWith("fresh", { surface: "voice-live", voice_context: "User: fresh" });
+  end();
+  expect(env.listeners.size).toBe(0);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each([false, true])("keeps the newest settled text within the history budget (long=%s)", async long => {
+  Object.assign(env.chat, { loaded: true });
+  for (let i = 0; i < 25; i++) row("assistant", `message ${i}` + (long ? "x".repeat(1300) : ""));
+  await connect();
+  const texts = env.start.mock.calls[0][0].map(m => m.content[0].text);
+  expect(texts).toHaveLength(long ? 5 : 24);
+  expect(texts[0]).toMatch(long ? /^message 20/ : /^message 1$/);
+  expect(texts.at(-1)).toMatch(/^message 24/);
+  if (long) expect(texts.join("")).toHaveLength(6000);
+});
 
 it("holds an early delegation through the last word and isolates the next request", async () => {
   const { say, delegate, submit } = await connect();
