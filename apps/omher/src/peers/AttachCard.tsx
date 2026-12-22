@@ -2,14 +2,15 @@
 //   host + label -> Check -> what was found (the exact command, the remote Hermes, its bots) -> Cancel | Connect
 // Check runs the shell's fixed `ssh` link once and reads the remote's `hello` and `bots.list` through it; nothing is
 // written. Only Connect writes `~/.omher/peers.json` (the shell's `peers_add`). Errors are said in plain words; a
-// host that wants a password is told to run `ssh-copy-id` itself, since omher never takes one.
+// rejected key gets instructions for the selected server, since omher never takes a password.
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { isEnter, probeBridge, useCheck } from "./useCheck";
 import { BridgeClient } from "../lib/bridge";
 import type { PeerProbe } from "../lib/protocol";
 import { t } from "../i18n";
 import { Spinner } from "../ui";
-import { failKey, getPeersHost, type CheckResult, type Failure, type PeerRemoteProbe, type PeerStatus } from "./host";
+import { failArgs, failKey, getPeersHost, sshCommand, type CheckResult, type Failure, type PeerRemoteProbe, type PeerStatus } from "./host";
 import { labelFor, namesThisComputer, validHost, validLabel } from "./draft";
 import { SshIcon } from "./SshMarker";
 import { markFresh } from "./links";
@@ -52,16 +53,38 @@ type Step =
   | { at: "failed"; fail: Failure }
   | { at: "connecting" };
 
-const FOCUSABLE = "button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex='-1'])";
+export function WindowsOpenSSH({ checked, disabled, onChange }: { checked: boolean; disabled: boolean; onChange: (value: boolean) => void }) {
+  return (
+    <>
+      <label className="peer-windows">
+        <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+        {t("peer.windowsOpenSSH")}
+      </label>
+      {checked && <div className="peer-k">{t("peer.windowsCheckHint")}</div>}
+    </>
+  );
+}
 
-async function probe(url: string, label: string): Promise<PeerProbe> {
-  const b = new BridgeClient();
-  try {
-    await b.connect();
-    return await b.request("peers.probe", { url, label });
-  } finally {
-    b.close();
-  }
+export function WindowsScript({ script }: { script: string }) {
+  if (!script) return null;
+  return (
+    <details className="peer-script">
+      <summary>{t("peer.windowsScript")}</summary>
+      <pre className="peer-cmd">{script}</pre>
+    </details>
+  );
+}
+
+const FOCUSABLE = "summary, button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex='-1'])";
+
+export function AuthHelp({ host, port, windows, prefix }: { host: string; port?: number; windows: boolean; prefix: string }) {
+  const cmd = sshCommand(host, port, windows ? "ssh" : "ssh-copy-id");
+  return (
+    <div className="peer-cmd-w">
+      <code className="peer-cmd" data-testid={`${prefix}-fix`}>{cmd}</code>
+      <CopyButton className="peer-copy" text={() => cmd} testId={`${prefix}-copy-fix`} />
+    </div>
+  );
 }
 
 const failOf = (e: unknown): Failure => {
@@ -71,6 +94,8 @@ const failOf = (e: unknown): Failure => {
 };
 
 export function AttachCard({ seed, onClose, onDone }: { seed: AttachSeed; onClose: () => void; onDone?: (st: PeerStatus) => void }) {
+  const [windows, setWindows] = useState(false);
+  const bootstrap = windows ? "windows" : "posix";
   const [host, setHost] = useState(seed.host ?? "");
   const [label, setLabel] = useState(seed.label ?? "");
   const [labelTouched, setLabelTouched] = useState(!!seed.label);
@@ -79,8 +104,7 @@ export function AttachCard({ seed, onClose, onDone }: { seed: AttachSeed; onClos
   const [me, setMe] = useState("");
   const [err, setErr] = useState("");
   const box = useRef<HTMLDivElement>(null);
-  const checkId = useRef<string | null>(null);
-  const gone = useRef(false);
+  const link = useCheck();
 
   useEffect(() => {
     void getPeersHost()
@@ -96,18 +120,8 @@ export function AttachCard({ seed, onClose, onDone }: { seed: AttachSeed; onClos
     box.current?.querySelector<HTMLElement>(seed.host ? "[data-testid=peer-check]" : "input")?.focus();
   }, [seed.host]);
 
-  // a Check tunnel the card opened ends when the card closes without Connect
-  // (a Check still running at that moment ends its own tunnel when it resolves: see check())
-  useEffect(() => {
-    gone.current = false;
-    return () => {
-      gone.current = true;
-      if (checkId.current) void getPeersHost().checkClose(checkId.current).catch(() => undefined);
-    };
-  }, []);
-
   const close = useRef(onClose);
-  close.current = onClose;
+  close.current = () => { if (step.at !== "connecting") onClose(); };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // a dialog over the card has the keys
@@ -141,46 +155,50 @@ export function AttachCard({ seed, onClose, onDone }: { seed: AttachSeed; onClos
   const labelOk = validLabel(shownLabel);
 
   const check = async () => {
-    if (!hostOk || !labelOk) return;
+    if (!hostOk || !labelOk || busy) return;
     setErr("");
     setStep({ at: "checking" });
+    const request = link.begin();
+    let checked = false;
     try {
-      if (checkId.current) await getPeersHost().checkClose(checkId.current).catch(() => undefined);
-      const c = await getPeersHost().check(h, seed.port);
-      if (gone.current) {
-        // the card closed while the check ran: nobody will Connect, so the tunnel it just opened ends now
-        void getPeersHost().checkClose(c.check).catch(() => undefined);
-        return;
-      }
-      checkId.current = c.check;
-      const p = await probe(c.url, shownLabel);
-      setStep({ at: "found", check: c, probe: p });
+      await request.ready;
+      if (request.signal.aborted) return;
+      const peer = getPeersHost();
+      const c = await peer.check(h, seed.port, bootstrap);
+      if (!request.own(c, (id) => peer.checkClose(id))) return;
+      checked = true;
+      const b = new BridgeClient();
+      const probe = await probeBridge(b, () => b.request("peers.probe", { url: c.url, label: shownLabel }), request.signal);
+      if (!request.signal.aborted) setStep({ at: "found", check: c, probe });
     } catch (e) {
+      if (request.signal.aborted) return;
       const f = failOf(e);
       // SSH succeeded, but Hermes is not installed on that computer: probe its environment so the person can still
       // connect it as a terminal-only machine (`mode: "ssh"`).
-      if (f.kind === "no_hermes") {
+      if (!checked && !windows && f.kind === "no_hermes") {
         const env = await getPeersHost().probeHost?.(h, seed.port).catch(() => null) ?? null;
-        if (gone.current) return;
+        if (request.signal.aborted) return;
         setStep({ at: "ssh_only", env });
         return;
       }
+      link.invalidate();
       setStep({ at: "failed", fail: f });
     }
   };
 
   const connect = async () => {
-    if (step.at !== "found" && step.at !== "ssh_only") return;
+    if (!hostOk || !labelOk || (step.at !== "found" && step.at !== "ssh_only")) return;
     const sshOnly = step.at === "ssh_only";
     const chk = step.at === "found" ? step.check.check : undefined;
     setStep({ at: "connecting" });
     try {
-      const st = await getPeersHost().add(shownLabel, h, seed.port, chk, sshOnly ? "ssh" : "hermes");
+      const st = await link.adopt(() => getPeersHost().add(shownLabel, h, seed.port, chk, sshOnly ? "ssh" : "hermes", bootstrap));
       if (!sshOnly) markFresh(st.id);
-      checkId.current = null;
+      if (!link.current()) return;
       onDone?.(st);
       onClose();
     } catch (e) {
+      if (!link.current()) return;
       setErr(failOf(e).line);
       setStep({ at: "form" });
     }
@@ -190,7 +208,7 @@ export function AttachCard({ seed, onClose, onDone }: { seed: AttachSeed; onClos
   const fail = step.at === "failed" ? step.fail : null;
 
   return createPortal(
-    <div className="upd-veil peer-veil" data-testid="peer-veil" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="upd-veil peer-veil" data-testid="peer-veil" onMouseDown={(e) => e.target === e.currentTarget && close.current()}>
       <div ref={box} className="upd-dlg peer-card" role="dialog" aria-modal="true" aria-labelledby="peer-card-t" data-testid="peer-card">
         <h2 className="upd-dlg-t peer-t" id="peer-card-t">
           <SshIcon size={13} />
@@ -208,10 +226,12 @@ export function AttachCard({ seed, onClose, onDone }: { seed: AttachSeed; onClos
             <input
               value={host}
               onChange={(e) => {
+                link.invalidate();
+                setErr("");
                 setHost(e.target.value);
                 if (step.at !== "form") setStep({ at: "form" });
               }}
-              onKeyDown={(e) => e.key === "Enter" && void check()}
+              onKeyDown={(e) => isEnter(e) && void check()}
               placeholder="user@host"
               list="peer-hosts"
               spellCheck={false}
@@ -235,13 +255,19 @@ export function AttachCard({ seed, onClose, onDone }: { seed: AttachSeed; onClos
                 setLabelTouched(true);
                 setLabel(e.target.value);
               }}
-              onKeyDown={(e) => e.key === "Enter" && void check()}
+              onKeyDown={(e) => isEnter(e) && void check()}
               placeholder={t("peer.labelPh")}
               maxLength={40}
               disabled={busy}
               data-testid="peer-label"
             />
           </label>
+          <WindowsOpenSSH checked={windows} disabled={busy} onChange={(value) => {
+            link.invalidate();
+            setWindows(value);
+            setErr("");
+            setStep({ at: "form" });
+          }} />
           {hosts.length > 0 && step.at === "form" && !h && (
             <div className="peer-sugg" data-testid="peer-suggestions">
               <span>{t("peer.fromConfig")}</span>
@@ -269,12 +295,9 @@ export function AttachCard({ seed, onClose, onDone }: { seed: AttachSeed; onClos
 
         {fail && (
           <div className="peer-fail" role="alert" data-testid="peer-fail" data-kind={fail.kind}>
-            <b>{t(failKey(fail.kind), { host: h })}</b>
+            <b>{t(failKey(fail.kind, windows), failArgs(h, seed.port))}</b>
             {fail.kind === "auth" && (
-              <div className="peer-cmd-w">
-                <code className="peer-cmd">ssh-copy-id {h}</code>
-                <CopyButton className="peer-copy" text={() => `ssh-copy-id ${h}`} testId="peer-copy-fix" />
-              </div>
+              <AuthHelp host={h} port={seed.port} windows={windows} prefix="peer" />
             )}
             {fail.line && fail.kind !== "auth" && <span className="peer-line">{fail.line}</span>}
           </div>
@@ -289,6 +312,7 @@ export function AttachCard({ seed, onClose, onDone }: { seed: AttachSeed; onClos
               </code>
               <CopyButton className="peer-copy" text={() => step.check.found.command} testId="peer-copy-command" />
             </div>
+            {windows && <WindowsScript script={step.check.found.script} />}
             <div className="peer-k">{t("peer.hermesThere")}</div>
             <div className="peer-v" data-testid="peer-hermes">
               {t("peer.hermesLine", { version: step.probe.hermes.version || "?", py: step.check.found.pyver || "?" })}
@@ -343,11 +367,11 @@ export function AttachCard({ seed, onClose, onDone }: { seed: AttachSeed; onClos
         )}
 
         <div className="upd-dlg-f">
-          <button type="button" className="upd-dlg-btn" onClick={onClose} data-testid="peer-cancel">
+          <button type="button" className="upd-dlg-btn" onClick={onClose} disabled={step.at === "connecting"} data-testid="peer-cancel">
             {t("update.cancel")}
           </button>
           {step.at === "found" || step.at === "ssh_only" || step.at === "connecting" ? (
-            <button type="button" className="upd-dlg-btn primary" onClick={() => void connect()} disabled={busy} data-testid="peer-connect">
+            <button type="button" className="upd-dlg-btn primary" onClick={() => void connect()} disabled={busy || !hostOk || !labelOk} data-testid="peer-connect">
               {step.at === "connecting" ? t("peer.connectingNow") : step.at === "ssh_only" ? t("rterm.sshOnlyConnect") : t("peer.connect")}
             </button>
           ) : (

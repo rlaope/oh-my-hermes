@@ -15,7 +15,7 @@ import { lang, t } from "../i18n";
 import { hermesInstalled } from "../onboarding/omhPrompt";
 import mark from "../assets/omher-mark.png";
 import { FirstLight, GateLanguages, firstLocalSetup } from "./FirstLight";
-import type { CheckResult, FailKind } from "../peers/host";
+import type { Bootstrap, CheckResult, FailKind } from "../peers/host";
 import { UpdateButton } from "../sidebar/UpdateButton";
 import "../sidebar/sidebar.css";
 import { CHANGE_SERVER_EVENT, noteServerMode, serverLabel } from "./remote";
@@ -49,11 +49,11 @@ export interface GateShell {
   /** `peers_hosts`: names from ~/.ssh/config. */
   hosts?(): Promise<string[]>;
   /** `remote_check`: one link up, nothing written; fails with `{kind, line}`. */
-  remoteCheck?(host: string, port?: number): Promise<CheckResult>;
+  remoteCheck?(host: string, port?: number, bootstrap?: Bootstrap): Promise<CheckResult>;
   /** `peers_check_close`: a Check link no Connect took. */
   remoteCheckClose?(check: string): Promise<void>;
   /** `remote_use`: writes ~/.omher/remote.json and switches to that server now (adopting the checked link). */
-  remoteUse?(label: string, host: string, port: number | undefined, check: string | undefined): Promise<RemoteStatus>;
+  remoteUse?(label: string, host: string, port: number | undefined, check: string | undefined, bootstrap?: Bootstrap): Promise<RemoteStatus>;
   /** `remote_leave`: deletes the file, stops the link, starts this computer's bridge again. */
   remoteLeave?(): Promise<RemoteStatus>;
   remoteStatus?(): Promise<RemoteStatus>;
@@ -73,9 +73,9 @@ async function tauriShell(): Promise<GateShell> {
       return invoke<number | null>("install_engine", { onEvent: ch });
     },
     hosts: () => invoke<string[]>("peers_hosts"),
-    remoteCheck: (host, port) => invoke<CheckResult>("remote_check", { host, port: port ?? null }),
+    remoteCheck: (host, port, bootstrap) => invoke<CheckResult>("remote_check", { host, port: port ?? null, bootstrap: bootstrap ?? "posix" }),
     remoteCheckClose: (check) => invoke<void>("peers_check_close", { check }),
-    remoteUse: (label, host, port, check) => invoke<RemoteStatus>("remote_use", { label, host, port: port ?? null, check: check ?? null }),
+    remoteUse: (label, host, port, check, bootstrap) => invoke<RemoteStatus>("remote_use", { label, host, port: port ?? null, check: check ?? null, bootstrap: bootstrap ?? "posix" }),
     remoteLeave: () => invoke<RemoteStatus>("remote_leave"),
     remoteStatus: () => invoke<RemoteStatus>("remote_status"),
   };

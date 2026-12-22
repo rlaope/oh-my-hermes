@@ -4,7 +4,7 @@
 import type { Bot } from "../lib/protocol";
 import { t } from "../i18n";
 import { usePeer } from "./links";
-import { failKey, type PeerStatus } from "./host";
+import { failArgs, failKey, type PeerStatus } from "./host";
 import "./peers.css";
 
 export const SshIcon = ({ size = 11 }: { size?: number }) => (
@@ -20,7 +20,7 @@ export function linkText(st: PeerStatus | undefined, short = false): string {
   if (st.state === "ready") return t("rterm.sshOnlyBadge");
   if (st.state === "connecting") return t("peer.connecting");
   if (st.state === "reconnecting") return t("peer.reconnecting");
-  if (st.state === "failed") return short ? t(st.kind === "auth" ? "peer.short.auth" : "peer.short.failed") : t(failKey(st.kind), { host: st.host });
+  if (st.state === "failed") return short ? t(st.kind === "auth" ? "peer.short.auth" : "peer.short.failed") : t(failKey(st.kind, st.bootstrap === "windows"), failArgs(st.host, st.port));
   return "";
 }
 
