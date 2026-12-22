@@ -36,11 +36,12 @@ class OutcomeRules(unittest.TestCase):
 
     def test_nothing_runs_before_approval_and_widening_needs_new_card(self):
         self.assertFalse((self.root / "runtime").exists())
-        path = po.approve(self.card(), self.root)
+        card = self.card()
+        path = po.approve(card, self.root)
         with self.assertRaises(PermissionError):
             po.amend(path, budget_usd=5)
-        with self.assertRaises(ValueError):
-            po.approve(self.card(), self.root)
+        with self.assertRaises(po.ApprovedBefore):  # the same card again (a new card is a new id)
+            po.approve(card, self.root)
 
     def test_record_freezes_metric_with_goalgate(self):
         record = json.loads(po.approve(self.card(), self.root).read_text())
@@ -1957,6 +1958,7 @@ class OneApprovalPerCard(unittest.TestCase):
         runbook = (Path(__file__).resolve().parents[1] / "docs" / "HERMES_AGENT_INTEGRATION_RUNBOOK.md").read_text()
         self.assertIn("cannot be approved again", runbook)
         self.assertIn("send the goal again", runbook)
+        self.assertNotIn("Approving the same\n  terms again", runbook)
 
 
 if __name__ == "__main__":

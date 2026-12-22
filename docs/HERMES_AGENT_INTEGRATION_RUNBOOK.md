@@ -197,9 +197,10 @@ While the metric stays in range, nothing is sent. Some limits apply:
 
 - The stop lives in two files in the profile's `runtime/persistent/outcomes`
   folder. If a backup restores the outcome file without its
-  `.<id>.stopped` file, the outcome can start again. Approving the same
-  terms again after a stop starts a new watch; a stop sent after that
-  stops it again.
+  `.<id>.stopped` file, the outcome can start again.
+- A stop is final for that outcome. Its card cannot be approved again.
+  To watch the same goal again, send the goal again: every card gets its
+  own id, so the new outcome has its own schedule and messages.
 - Approving changed terms creates a second outcome. The first one keeps
   running until you unwatch it.
 - A crash between creating an attempt card and saving its ID can leave

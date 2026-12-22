@@ -30,7 +30,7 @@ _SPEND = re.compile(r"(?i)\b(?:spend(?:ing)?|budget|pay)\b(?:\s+(?:" + _CAP + r"
                     r"\s*:?\s*" + _AMOUNT + r"|" + _AMOUNT + r"\s+(?:budget|to spend)\b")
 # The approved terms. The card id is their digest, so a card or record edited after rendering is a different card.
 TERMS = ("kind", "objective", "metric", "baseline", "target", "direction", "budget_usd", "max_attempts",
-         "max_minutes", "frozen", "frozen_sha", "stop_rule", "hold", "work")
+         "max_minutes", "frozen", "frozen_sha", "stop_rule", "hold", "work", "draw")
 states_outcome = persistent_input.states_outcome  # one classifier for the natural parser and the card
 
 
@@ -93,6 +93,7 @@ def propose(text: str, script: str | Path, *, target: float, direction: str, bud
     if hold:  # "keep X at least N": in band is a quiet tick, not the end of the outcome
         card.update(hold=True, stop_rule="budget out or user stop")
     card["frozen_sha"] = {path: _digest(path) for path in card["frozen"] if Path(path).is_file()}
+    card["draw"] = secrets.token_hex(8)  # each card its own id: the same goal sent again is a new outcome
     card["id"] = _card_id(card)
     return card
 
@@ -111,15 +112,14 @@ def approve(card: dict, home: str | Path, *, job_pending: bool = False) -> Path:
     path = Path(home) / "runtime" / "persistent" / "outcomes" / (card["id"] + ".json")
     path.parent.mkdir(parents=True, exist_ok=True)
     with _locked(path):
-        old = _step(_load, path, honour_stop=False)[0] if path.exists() else None
-        if path.exists() and not (_marker(path).exists() or _fields(old)["state"] == "stopped"):
-            raise ValueError("already approved; a new budget or target needs a new card")
-        if path.exists():  # stopped terms approved again: a new watch, written past every rev the old one had
-            record["rev"] = _fields(old)["rev"] + 1
-            path.unlink()
-        _marker(path).unlink(missing_ok=True)
+        if path.exists() or _marker(path).exists():  # one approval per card: a stop is final for its id
+            raise ApprovedBefore(card["id"])
         _save(path, record)
     return path
+
+
+class ApprovedBefore(ValueError):
+    """This card's id has a record or a stop marker: it is never approved again, nothing is removed."""
 
 
 def amend(path: str | Path, **changes) -> None:
@@ -448,8 +448,11 @@ def decide(home: str | Path, card_id: str, choice: str, *, deliver: str, schedul
         return f"Outcome {card_id} rejected. Nothing scheduled."
     try:
         path = approve(json.loads(pending.read_text(encoding="utf-8")), home, job_pending=True)
-    except (ValueError, RecursionError) as error:  # running terms, or a pending card json cannot read
-        return f"Outcome {card_id} not approved: {error}. Nothing changed."
+    except ApprovedBefore:
+        return (f"Outcome {card_id} was approved before and cannot be approved again. To watch this goal again, "
+                "send it again for a new card.")
+    except (ValueError, RecursionError):  # changed terms or frozen files, or a pending card json cannot read
+        return f"Outcome card {card_id} no longer matches what was shown, so it was not approved. Send the goal again."
     tick_script = Path(home) / "scripts" / f"omh-outcome-{card_id}.py"
     tick_script.parent.mkdir(parents=True, exist_ok=True)
     tick_script.write_text(_TICK_SCRIPT.format(bundle=str(Path(__file__).resolve().parent), record=str(path)),
