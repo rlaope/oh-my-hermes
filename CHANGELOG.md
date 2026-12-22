@@ -83,6 +83,9 @@ All notable changes will be documented here.
   update cannot be right** (#4068, reported by @Sefurio).
 - **omher: the disk warning recovers correctly at an extreme warn value**
   (#4069, reported by @Sefurio).
+- **Opening the omh-mobile terminal again keeps the newer session (#4056, reported by @Sefurio).**
+  When two opens overlapped, the older one could close the channel the newer one had just
+  opened. An open now closes only a channel opened before it.
 
 ## 6.0.1 - 2026-12-21
 
