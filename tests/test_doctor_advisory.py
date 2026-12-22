@@ -51,6 +51,7 @@ ADVISORY_CHECK_IDS = {
     "orphaned_project_scope_store",
     "installed_skill_context_weight",
     "workflow_engine_reach",
+    "skill_profile_reconcile_hint",
     "turn_budget_loop_exposure",
     "loop_hard_stop_disabled",
     "mode_setting_unrecognized",
@@ -466,6 +467,7 @@ class MembershipGuardrailTests(unittest.TestCase):
                 # measured; the firing case is covered in
                 # WorkflowEngineReachTests.
                 "workflow_engine_reach": "unobserved",
+                "skill_profile_reconcile_hint": "unobserved",
                 # The fixture config sets neither key, so both read as the
                 # Hermes defaults in force: a 500-turn budget and a loop
                 # detector that only warns.
