@@ -372,7 +372,8 @@ SCENARIOS = {
     "broken_stop": dict(counter=12, max_attempts=2, broken=True),
     # three waiting messages, the first printed by a stalled tick whose hand-over comes late; stop may land too
     "queued": dict(counter=12, max_attempts=2, queued=True, actors=("check_a", "check_b", "late", "stop")),
-    # the same while the value drifts, so a check may open an attempt card as the stop lands
+    # the same while the value drifts, so a check may open an attempt card as the stop lands (too many orders to run
+    # whole: random_orders.py samples it)
     "queued_drift": dict(counter=4, max_attempts=2, queued=True, actors=("check_a", "check_b", "late", "stop")),
 }
 
