@@ -845,9 +845,9 @@ def _store_card(path: str | Path, seen: dict, out: dict, *, create: bool) -> dic
                 record["card"].update(made, task=task)
                 _save(path, record)
             return dict(out, card=task)
-    # the outcome moved on while the card was being made: end the card, never leave it
-    if _step(_end_attempt, fields, dict(_fields({"card": card})["card"], task=task))[1]:
-        _step(write_text_atomic, _left(path), (_step(_left(path).read_text)[0] or "") + task + "\n")
+    # the outcome moved on while the card was being made: end the card; if that fails, the reservation stays in
+    # the record, so a later tick or a second stop finds the card again through _our_task
+    _step(_end_attempt, fields, dict(_fields({"card": card})["card"], task=task))
     return _dropped({"state": "stopped" if _marker(path).exists() else fields["state"]})
 
 
@@ -857,31 +857,17 @@ def cron_tick(path: str | Path) -> dict:
     A stopped outcome (its marker) does nothing and sends nothing, even when its record cannot be read. A write that
     a final state refuses (`StaleRecord`) is dropped quietly. A metric that fails or times out, or a lock that cannot
     be had in time, is a quiet result naming the error: a traceback on stdout would wake the agent."""
-    _step(_end_left, path)
     try:
         return _send(path, _cron_tick(path))
-    except Stopped:
+    except Stopped:  # an attempt card of this outcome still open (an archive that failed) is ended by its lookup
+        fields = _fields(_step(_load, path, honour_stop=False)[0])
+        if fields["card"]:
+            _step(_end_attempt, fields, fields["card"])
         return {"wakeAgent": False, "stopJob": True, "state": "stopped"}
     except StaleRecord as error:
         return {"wakeAgent": False, "dropped": str(error)}
     except (ValueError, OSError) as error:  # metric did not exit 0 or timed out; TimeoutError is an OSError
         return {"wakeAgent": False, "error": f"{type(error).__name__}: {error}"}
-
-
-def _left(path: str | Path) -> Path:
-    """Cards made for an outcome that had moved on, whose archive failed: every later tick tries them again."""
-    return Path(path).with_name(f".{Path(path).stem}.left")
-
-
-def _end_left(path: str | Path) -> None:
-    from hermes_cli import kanban_db, kanban_db_connect  # Hermes host modules, not bundle siblings
-    left = _left(path)
-    if not left.is_file():
-        return
-    with kanban_db_connect.connect_closing() as conn:
-        for task in left.read_text(encoding="utf-8").split():
-            kanban_db.archive_task(conn, task)  # an already ended card answers False: nothing left to do
-    left.unlink()
 
 
 def _send(path: str | Path, out: dict) -> dict:

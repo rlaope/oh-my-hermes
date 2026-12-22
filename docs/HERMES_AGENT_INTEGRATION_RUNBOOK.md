@@ -206,6 +206,9 @@ While the metric stays in range, nothing is sent. Some limits apply:
 - A crash between creating an attempt card and saving its ID can leave
   that card running after a stop. Check the board for `OMH Outcome` cards
   after a crash.
+- If you stop an outcome while it is opening an attempt card and the task
+  board then fails, that card can keep running. To end it,
+  send /persistent unwatch <id> again.
 - After the goal is met, a limit is used up, or the outcome pauses, its
   schedule stays until you send `/persistent unwatch <id>` (each of those
   messages says so). Until then it runs a quick check about once a minute
