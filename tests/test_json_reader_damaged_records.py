@@ -17,7 +17,6 @@ patch nothing: they assert the answer for the inputs this Python really rejects.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory

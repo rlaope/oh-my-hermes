@@ -1,48 +1,233 @@
 {
- "about": "Readers on main whose JSON guard misses RecursionError/ValueError when tests/test_json_reader_guard_policy.py landed. Ratchet: counts only go down.",
+ "about": "JSON readers whose guard misses RecursionError/ValueError and stay on purpose. One entry per file::function: `missing` lists what each site misses, `reason` why it is not widened. Ratchet: entries only shrink; a new site, a second site or a site that misses more fails.",
  "sites": {
-  "src/commands/chat.py::_platform_context": 1,
-  "src/commands/coding.py::cmd_coding_delegate": 1,
-  "src/commands/hermes.py::cmd_hermes_briefing": 1,
-  "src/commands/hermes.py::cmd_hermes_plan": 1,
-  "src/commands/memory_provider_posture.py::cmd_ops_memory_provider_posture": 1,
-  "src/commands/provider_profile_posture.py::cmd_ops_provider_profile_posture": 1,
-  "src/commands/quality_evidence.py::cmd_quality_evidence_agent_debug_export": 1,
-  "src/commands/realtime_voice_readiness.py::cmd_ops_realtime_voice_readiness": 1,
-  "src/commands/run_efficiency.py::cmd_runtime_efficiency_report": 1,
-  "src/commands/runtime.py::cmd_runtime_todo_set": 1,
-  "src/commands/setup.py::_installed_direct_url": 1,
-  "src/commands/setup.py::_validated_command_package_launcher": 1,
-  "src/commands/toolcall_rules.py::cmd_ops_toolcall_rules_validate": 1,
-  "src/install/plugin_loader_observation.py::_loader_command": 1,
-  "src/install/plugin_loader_observation.py::_parse_observation": 1,
-  "src/maintenance/build_identity.py::_archive_ref": 1,
-  "src/maintenance/build_identity.py::_editable_distribution_roots": 1,
-  "src/maintenance/build_identity.py::read_stamped_identity": 1,
-  "src/plugin_bundle/omh/capability_off.py::_family_cards": 1,
-  "src/plugin_bundle/omh/delegation_graph.py::state_facts": 1,
-  "src/plugin_bundle/omh/delegation_ledger.py::_delegated_from": 1,
-  "src/plugin_bundle/omh/delegation_route_restore.py::_delegate_ancestry": 1,
-  "src/plugin_bundle/omh/hermes_delegation.py::_query_state_db": 1,
-  "src/plugin_bundle/omh/kanban_board_reader.py::_reasoning_effort": 1,
-  "src/plugin_bundle/omh/live_session.py::_compaction_link": 1,
-  "src/plugin_bundle/omh/live_session.py::live_tui_session_rows": 1,
-  "src/plugin_bundle/omh/omh_identities.py::compose_identity_picker_changes": 1,
-  "src/plugin_bundle/omh/skill_shortlist.py::_index": 1,
-  "src/plugin_bundle/omh/tools/capability_tool.py::_load_standalone_capability_families": 1,
-  "src/plugin_bundle/omh/work_resume.py::_delegated": 1,
-  "src/routing/trigger_language_packs.py::shipped_trigger_language_packs": 1,
-  "src/skills/geospatial_analysis_toolkit/scripts/analyze.py::read_layer": 1,
-  "src/skills/harness_fit.py::_frontmatter": 1,
-  "src/skills/harness_fit.py::_scalar": 1,
-  "src/skills/show_reel_toolkit/scripts/qa_check.py::inspect": 1,
-  "src/surfaces/hermes_sessions.py::_current_model": 1,
-  "src/surfaces/menubar_status.py::read_process_overlay_file": 1,
-  "src/tui/launch_card.py::family_members": 1,
-  "src/tui/stock_session_projection.py::is_model_only": 1,
-  "src/workflows/agent_board.py::_parse_result": 1,
-  "src/workflows/loop_observation_input.py::read_loop_observation_json": 1,
-  "src/workflows/mcp_tool_name_compatibility.py::_read_snapshot": 1,
-  "src/workflows/permission_rehearsal.py::read_planned_calls": 1
+  "src/commands/chat.py::_platform_context": {
+   "missing": [
+    "ValueError+RecursionError"
+   ],
+   "reason": "user's own argument or input file on a one-shot CLI command: a traceback instead of a message, nothing else breaks"
+  },
+  "src/commands/coding.py::cmd_coding_delegate": {
+   "missing": [
+    "RecursionError"
+   ],
+   "reason": "handler wraps a long command body; widening it would turn a RecursionError raised by unrelated code into a one-line message the caller cannot tell apart"
+  },
+  "src/commands/hermes.py::cmd_hermes_briefing": {
+   "missing": [
+    "RecursionError"
+   ],
+   "reason": "user's own argument or input file on a one-shot CLI command: a traceback instead of a message, nothing else breaks"
+  },
+  "src/commands/hermes.py::cmd_hermes_plan": {
+   "missing": [
+    "RecursionError"
+   ],
+   "reason": "handler wraps a long command body; widening it would turn a RecursionError raised by unrelated code into a one-line message the caller cannot tell apart"
+  },
+  "src/commands/memory_provider_posture.py::cmd_ops_memory_provider_posture": {
+   "missing": [
+    "RecursionError"
+   ],
+   "reason": "user's own argument or input file on a one-shot CLI command: a traceback instead of a message, nothing else breaks"
+  },
+  "src/commands/provider_profile_posture.py::cmd_ops_provider_profile_posture": {
+   "missing": [
+    "RecursionError"
+   ],
+   "reason": "user's own argument or input file on a one-shot CLI command: a traceback instead of a message, nothing else breaks"
+  },
+  "src/commands/quality_evidence.py::cmd_quality_evidence_agent_debug_export": {
+   "missing": [
+    "RecursionError"
+   ],
+   "reason": "handler wraps a long command body; widening it would turn a RecursionError raised by unrelated code into a one-line message the caller cannot tell apart"
+  },
+  "src/commands/realtime_voice_readiness.py::cmd_ops_realtime_voice_readiness": {
+   "missing": [
+    "ValueError+RecursionError"
+   ],
+   "reason": "user's own argument or input file on a one-shot CLI command: a traceback instead of a message, nothing else breaks"
+  },
+  "src/commands/run_efficiency.py::cmd_runtime_efficiency_report": {
+   "missing": [
+    "RecursionError"
+   ],
+   "reason": "handler wraps a long command body; widening it would turn a RecursionError raised by unrelated code into a one-line message the caller cannot tell apart"
+  },
+  "src/commands/runtime.py::cmd_runtime_todo_set": {
+   "missing": [
+    "ValueError+RecursionError"
+   ],
+   "reason": "user's own argument or input file on a one-shot CLI command: a traceback instead of a message, nothing else breaks"
+  },
+  "src/commands/setup.py::_installed_direct_url": {
+   "missing": [
+    "RecursionError"
+   ],
+   "reason": "written only by a trusted producer (installer, packaging, a shipped sidecar, OMH's own probe or Hermes): pip's direct_url.json"
+  },
+  "src/commands/setup.py::_validated_command_package_launcher": {
+   "missing": [
+    "ValueError+RecursionError"
+   ],
+   "reason": "written only by a trusted producer (installer, packaging, a shipped sidecar, OMH's own probe or Hermes): the npm launcher's own package.json"
+  },
+  "src/commands/toolcall_rules.py::cmd_ops_toolcall_rules_validate": {
+   "missing": [
+    "RecursionError"
+   ],
+   "reason": "user's own argument or input file on a one-shot CLI command: a traceback instead of a message, nothing else breaks"
+  },
+  "src/install/plugin_loader_observation.py::_loader_command": {
+   "missing": [
+    "RecursionError"
+   ],
+   "reason": "written only by a trusted producer (installer, packaging, a shipped sidecar, OMH's own probe or Hermes): the Hermes launcher's --print-runtime-command"
+  },
+  "src/install/plugin_loader_observation.py::_parse_observation": {
+   "missing": [
+    "ValueError+RecursionError"
+   ],
+   "reason": "written only by a trusted producer (installer, packaging, a shipped sidecar, OMH's own probe or Hermes): OMH's own loader probe output"
+  },
+  "src/maintenance/build_identity.py::_archive_ref": {
+   "missing": [
+    "RecursionError"
+   ],
+   "reason": "written only by a trusted producer (installer, packaging, a shipped sidecar, OMH's own probe or Hermes): pip's direct_url.json"
+  },
+  "src/maintenance/build_identity.py::_editable_distribution_roots": {
+   "missing": [
+    "RecursionError"
+   ],
+   "reason": "written only by a trusted producer (installer, packaging, a shipped sidecar, OMH's own probe or Hermes): pip's direct_url.json"
+  },
+  "src/maintenance/build_identity.py::read_stamped_identity": {
+   "missing": [
+    "RecursionError"
+   ],
+   "reason": "written only by a trusted producer (installer, packaging, a shipped sidecar, OMH's own probe or Hermes): the build stamp the release writes"
+  },
+  "src/plugin_bundle/omh/capability_off.py::_family_cards": {
+   "missing": [
+    "RecursionError"
+   ],
+   "reason": "written only by a trusted producer (installer, packaging, a shipped sidecar, OMH's own probe or Hermes): capability_families.json shipped in the bundle"
+  },
+  "src/plugin_bundle/omh/delegation_graph.py::state_facts": {
+   "missing": [
+    "RecursionError"
+   ],
+   "reason": "Hermes-written sqlite column serialised from a dict (model_config / display_metadata), not user data"
+  },
+  "src/plugin_bundle/omh/delegation_ledger.py::_delegated_from": {
+   "missing": [
+    "RecursionError"
+   ],
+   "reason": "Hermes-written sqlite column serialised from a dict (model_config / display_metadata), not user data"
+  },
+  "src/plugin_bundle/omh/delegation_route_restore.py::_delegate_ancestry": {
+   "missing": [
+    "RecursionError"
+   ],
+   "reason": "Hermes-written sqlite column serialised from a dict (model_config / display_metadata), not user data"
+  },
+  "src/plugin_bundle/omh/hermes_delegation.py::_query_state_db": {
+   "missing": [
+    "RecursionError"
+   ],
+   "reason": "Hermes-written sqlite column serialised from a dict (model_config / display_metadata), not user data"
+  },
+  "src/plugin_bundle/omh/kanban_board_reader.py::_reasoning_effort": {
+   "missing": [
+    "RecursionError"
+   ],
+   "reason": "Hermes-written sqlite column serialised from a dict (model_config / display_metadata), not user data"
+  },
+  "src/plugin_bundle/omh/live_session.py::_compaction_link": {
+   "missing": [
+    "RecursionError"
+   ],
+   "reason": "Hermes-written sqlite column serialised from a dict (model_config / display_metadata), not user data"
+  },
+  "src/plugin_bundle/omh/live_session.py::live_tui_session_rows": {
+   "missing": [
+    "RecursionError"
+   ],
+   "reason": "Hermes-written sqlite column serialised from a dict (model_config / display_metadata), not user data"
+  },
+  "src/plugin_bundle/omh/skill_shortlist.py::_index": {
+   "missing": [
+    "RecursionError"
+   ],
+   "reason": "written only by a trusted producer (installer, packaging, a shipped sidecar, OMH's own probe or Hermes): skill_shortlist.json shipped in the bundle"
+  },
+  "src/plugin_bundle/omh/tools/capability_tool.py::_load_standalone_capability_families": {
+   "missing": [
+    "RecursionError"
+   ],
+   "reason": "written only by a trusted producer (installer, packaging, a shipped sidecar, OMH's own probe or Hermes): capability_families.json shipped in the bundle"
+  },
+  "src/plugin_bundle/omh/work_resume.py::_delegated": {
+   "missing": [
+    "RecursionError"
+   ],
+   "reason": "Hermes-written sqlite column serialised from a dict (model_config / display_metadata), not user data"
+  },
+  "src/routing/trigger_language_packs.py::shipped_trigger_language_packs": {
+   "missing": [
+    "RecursionError"
+   ],
+   "reason": "written only by a trusted producer (installer, packaging, a shipped sidecar, OMH's own probe or Hermes): packs shipped in the package"
+  },
+  "src/skills/harness_fit.py::_frontmatter": {
+   "missing": [
+    "ValueError+RecursionError"
+   ],
+   "reason": "input is one quoted YAML string literal rebuilt as a JSON string: it cannot nest or hold a number"
+  },
+  "src/skills/harness_fit.py::_scalar": {
+   "missing": [
+    "ValueError+RecursionError"
+   ],
+   "reason": "input is one quoted YAML string literal rebuilt as a JSON string: it cannot nest or hold a number"
+  },
+  "src/skills/show_reel_toolkit/scripts/qa_check.py::inspect": {
+   "missing": [
+    "RecursionError"
+   ],
+   "reason": "written only by a trusted producer (installer, packaging, a shipped sidecar, OMH's own probe or Hermes): ffprobe -of json output"
+  },
+  "src/surfaces/hermes_sessions.py::_current_model": {
+   "missing": [
+    "RecursionError"
+   ],
+   "reason": "Hermes-written sqlite column serialised from a dict (model_config / display_metadata), not user data"
+  },
+  "src/surfaces/menubar_status.py::read_process_overlay_file": {
+   "missing": [
+    "ValueError+RecursionError"
+   ],
+   "reason": "written only by a trusted producer (installer, packaging, a shipped sidecar, OMH's own probe or Hermes): the menubar helper's own overlay file"
+  },
+  "src/tui/launch_card.py::family_members": {
+   "missing": [
+    "RecursionError"
+   ],
+   "reason": "written only by a trusted producer (installer, packaging, a shipped sidecar, OMH's own probe or Hermes): capability_families.json shipped in the package"
+  },
+  "src/tui/stock_session_projection.py::is_model_only": {
+   "missing": [
+    "RecursionError"
+   ],
+   "reason": "Hermes-written sqlite column serialised from a dict (model_config / display_metadata), not user data"
+  },
+  "src/workflows/permission_rehearsal.py::read_planned_calls": {
+   "missing": [
+    "RecursionError"
+   ],
+   "reason": "user's own argument or input file on a one-shot CLI command: a traceback instead of a message, nothing else breaks"
+  }
  }
 }
