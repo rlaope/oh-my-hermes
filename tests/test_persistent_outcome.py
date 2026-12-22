@@ -1,6 +1,7 @@
 """Persistent Outcome v1 rules (stub model: the model never runs; decisions are code)."""
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -1989,6 +1990,138 @@ class AStopThatDidNotHoldPromisesNothing(unittest.TestCase):
                 self.assertIn("may start again", reply)
                 self.assertNotIn("will be ignored", reply)
                 self.assertNotIn("will not start", reply)
+
+
+
+_EXCEPTION_NAME = re.compile(r"\b[A-Z][A-Za-z]*(Error|Exception|Interrupt)\b")
+_RAW_TOKENS = ("budget_out", "at_least", "at_most", "settle_error", "key_taken", "money_unrecorded", "frozen",
+               "Checks have ended", "attempt key", "OMH did not")
+
+
+class EverySentenceIsTrueAndPlain(unittest.TestCase):
+    """Final review must-fix 4: a used-up budget names what ran out with its numbers; no exception names and no
+    internal words in any message or reply; an attempt that changed nothing says so; every message carries the
+    outcome's id and goal and says how to remove its schedule (Hermes keeps a no_agent job until it is removed)."""
+
+    setUp = AstraReviewProbes.setUp  # borrowed, not inherited: the parents' tests must not run twice
+    outcome = AstraReviewProbes.outcome
+    record = AstraReviewProbes.record
+    goal = "keep the counter at least 10"
+
+    def tail(self, cid):
+        return f"No more attempts will start. To remove its schedule, send /persistent unwatch {cid}."
+
+    def paused(self, cid, why, retry="send the goal again", goal=None):
+        return (f"Outcome {cid} ({goal or self.goal}) is paused: {why} No more attempts will start. To try again, "
+                f"{retry}. To remove its schedule, send /persistent unwatch {cid}.")
+
+    def ended_by(self, **record_changes):
+        card, path = self.outcome(**record_changes.pop("spec", {}))
+        record = self.record(path)
+        record.update(record_changes)
+        path.write_text(json.dumps(record))
+        with _kanban_host():
+            return card["id"], po.cron_tick(str(path)).get("message")
+
+    def test_a_used_up_budget_names_what_ran_out_with_its_numbers(self):
+        cases = {
+            "attempts": ({"attempts": 3}, "its attempt limit (3 of 3 attempts)"),
+            "minutes": ({"spent_seconds": 300.0}, "its time limit (5 of 5 minutes)"),
+            "money": ({"spent_usd": 0.5, "spec": {"text": "keep the counter at least 10, spend at most $0.50"}},
+                      "its money limit ($0.50 of $0.50)"),
+        }
+        for name, (changes, ran_out) in cases.items():
+            with self.subTest(ran_out=name):
+                self.setUp()
+                spec = changes.pop("spec", {})
+                goal = spec.get("text", self.goal)
+                card, path = self.outcome(goal) if spec else self.outcome()
+                record = self.record(path)
+                record.update(changes)
+                path.write_text(json.dumps(record))
+                with _kanban_host():
+                    message = po.cron_tick(str(path)).get("message")
+                self.assertEqual(message, f"Outcome {card['id']} ({goal}) did not meet its goal: it used {ran_out}. "
+                                          f"The value is 4 (goal: at least 10). {self.tail(card['id'])}")
+
+    def test_the_goal_met_says_the_value_and_how_to_remove_the_schedule(self):
+        card, path = self.outcome(hold=False)
+        self.counter.write_text("12")
+        with _kanban_host():
+            message = po.cron_tick(str(path))["message"]
+        self.assertEqual(message, f"Outcome {card['id']} ({self.goal}) met its goal: the value is 12 (goal: at least "
+                                  f"10) after 0 of 3 attempts. {self.tail(card['id'])}")
+
+    def settle_to(self, after, commit=None):
+        card, path = self.outcome()
+        with _kanban_host():
+            po.cron_tick(str(path))
+        self.counter.write_text(after)
+        with _kanban_host(changed=[str(self.counter)], commit=commit):
+            return card["id"], po.cron_tick(str(path))["message"]
+
+    def test_an_attempt_that_changed_nothing_says_did_not_change(self):
+        cid, message = self.settle_to("4")
+        self.assertEqual(message, self.paused(cid, f"attempt 1 did not change the value (still 4). Changed files: "
+                                                   f"{self.counter}."))
+
+    def test_a_worse_attempt_names_the_outcome_and_how_to_undo_it(self):
+        sha = "a" * 40
+        cid, message = self.settle_to("2", commit=sha)
+        self.assertEqual(message, self.paused(cid, f"attempt 1 made the value worse (4 to 2). Changed files: "
+                                                   f"{self.counter}. To undo that change: git revert {sha}."))
+
+    def test_a_result_that_could_not_be_measured_is_said_in_plain_words(self):
+        card, path = self.outcome()
+        with _kanban_host():
+            po.cron_tick(str(path))
+        with mock.patch.object(po, "measure", side_effect=ValueError("sh did not exit 0: timed_out")), _kanban_host():
+            message = po.cron_tick(str(path))["message"]
+        self.assertEqual(message, self.paused(card["id"], "the result of attempt 1 could not be measured."))
+
+    def test_changed_terms_or_measuring_files_are_said_in_plain_words(self):
+        for change, why in (("metric", "the measuring script or a file it reads was changed after approval."),
+                            ("terms", "the approved terms were changed after approval.")):
+            with self.subTest(change=change):
+                self.setUp()
+                card, path = self.outcome()
+                if change == "metric":
+                    Path(card["metric"]).write_text("echo 99\n")
+                else:
+                    record = self.record(path)
+                    record["target"] = 5.0
+                    path.write_text(json.dumps(record))
+                with _kanban_host():
+                    message = po.cron_tick(str(path))["message"]
+                self.assertEqual(message, self.paused(card["id"], why))
+
+    def test_every_message_and_reply_is_free_of_exception_names_and_internal_words(self):
+        import sqlite3
+        said = []
+        # messages from the cases above
+        said += [self.settle_to("2")[1]]
+        self.setUp()
+        _, money = self.ended_by(spec={"text": "keep the counter at least 10, spend at most $0.50"})
+        said.append(money)
+        # stop and approval replies under each fault
+        for fault in (None, sqlite3.OperationalError("locked"), [], {"success": False, "error": "Job 'x' not found."}):
+            self.setUp()
+            cid, path = StopNeverFails.approved(self)
+            cron = mock.Mock(side_effect=fault) if isinstance(fault, Exception) else mock.Mock(
+                return_value={"success": True} if fault is None else fault)
+            with mock.patch.object(po, "_cron", cron), _kanban_host():
+                said.append(po.stop_outcome(self.home, cid))
+            path.write_text("{not json")
+            with mock.patch.object(po, "_cron", cron), _kanban_host():
+                said.append(po.stop_outcome(self.home, cid))
+            card = po.card_for(self.home, self.goal, self.spec)
+            with mock.patch.object(po, "_cron", cron):
+                said.append(po.decide(self.home, card["id"], "approve", deliver="local"))
+        said.append(po.handle(self.home, "outcome", "hello", deliver="local"))
+        for sentence in said:
+            with self.subTest(sentence=sentence):
+                self.assertIsNone(_EXCEPTION_NAME.search(sentence))
+                self.assertEqual([token for token in _RAW_TOKENS if token in sentence], [])
 
 
 if __name__ == "__main__":
