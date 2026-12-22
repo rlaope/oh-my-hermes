@@ -1152,7 +1152,9 @@ pub(crate) fn safe_env_pairs(home: &Path) -> Vec<(String, String)> {
     } else {
         None
     };
-    safe_env_pairs_from(std::env::vars(), home, appdir.as_deref())
+    // `vars()` panics on a name or value that is not text; such a pair is left out
+    let vars = std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)));
+    safe_env_pairs_from(vars, home, appdir.as_deref())
 }
 
 pub(crate) fn safe_env_pairs_from<I>(vars: I, home: &Path, appdir: Option<&std::ffi::OsStr>) -> Vec<(String, String)>
@@ -1884,6 +1886,29 @@ mod tests {
             assert!(flag.load(Ordering::SeqCst), "{sent:?}");
         }
         let _ = fs::remove_dir_all(home);
+    }
+
+    /// The test runs itself as a child, so the value that is not text is in that process's environment only (#4061).
+    #[cfg(unix)]
+    #[test]
+    fn a_variable_that_is_not_text_is_left_out() {
+        use std::os::unix::ffi::OsStrExt;
+        if std::env::var_os("ENV_CASE").is_some() {
+            let pairs = safe_env_pairs(Path::new("/h"));
+            assert!(pairs.contains(&("TERM".into(), "test-term".into())));
+            assert!(!pairs.iter().any(|(k, _)| k == "EXAMPLE" || k == "LANG" || k == "ENV_CASE"), "{pairs:?}");
+            return;
+        }
+        let bad = std::ffi::OsStr::from_bytes(&[0xff]);
+        let out = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "user_device::tests::a_variable_that_is_not_text_is_left_out", "--test-threads=1"])
+            .env_clear()
+            .envs([("ENV_CASE", "child"), ("TERM", "test-term")])
+            .envs([("EXAMPLE", bad), ("LANG", bad)])
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&out.stdout);
+        assert!(log.contains("running 1 test") && out.status.success(), "{log}");
     }
 
     #[test]
