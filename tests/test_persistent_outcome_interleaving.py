@@ -372,6 +372,8 @@ SCENARIOS = {
     "broken_stop": dict(counter=12, max_attempts=2, broken=True),
     # three waiting messages, the first printed by a stalled tick whose hand-over comes late; stop may land too
     "queued": dict(counter=12, max_attempts=2, queued=True, actors=("check_a", "check_b", "late", "stop")),
+    # the same while the value drifts, so a check may open an attempt card as the stop lands
+    "queued_drift": dict(counter=4, max_attempts=2, queued=True, actors=("check_a", "check_b", "late", "stop")),
 }
 
 
@@ -429,8 +431,8 @@ def _case(name, first):
 
 
 for _name, _spec in SCENARIOS.items():
-    if _name in ("drift", "queued"):
-        continue  # drift through DRIFT_ORDERS above; queued (57k orders) runs whole in the evidence run
+    if _name in ("drift", "queued", "queued_drift"):
+        continue  # drift through DRIFT_ORDERS above; the queued scenarios run in the evidence run
     for _first in _spec.get("actors", ("check_a", "check_b", "stop")):
         if _spec.get("approve") and _first.startswith("check"):
             continue  # no check runs before the approval registered its job
