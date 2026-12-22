@@ -325,7 +325,7 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
             "deep-work",
         )
         self.assertEqual(
-            mixture_category_for("claude-opus-5-5", "max", parent_model="kimi-k3"),
+            mixture_category_for("claude-opus-5-6", "max", parent_model="kimi-k3"),
             "deep-work",
         )
         self.assertEqual(mixture_category_for("gpt-6.2-astra", "xhigh", parent_model="kimi-k3"), "")
@@ -389,14 +389,14 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # The first ended on 2026-11-10, when Fable 5.2 took
         # visual-engineering's head; visual-engineering now labels its own.
         # One more was accepted with the routing-recipe heads on 2026-10-28:
-        # (claude-opus-5-5, xhigh) heads architect and synthesize, so that
+        # (claude-opus-5-6, xhigh) heads architect and synthesize, so that
         # label reaches a child only through a route-provenance record. The
         # (gpt-6-astra, xhigh) collision of ultrabrain and forensics ended on
         # 2026-11-09, when Fable 5.1 took ultrabrain's head; forensics now
         # labels its own head. The owner's Google AI Ultra placement
         # (2026-12-10) adds one: (gemini-4-neon, high) heads deep and
         # artistry, so artistry's label reaches a child only through a
-        # route-provenance record (or through Opus 5.5 at high, second
+        # route-provenance record (or through Opus 5.6 at high, second
         # there). The review split (2026-12-10) adds another on the same
         # pair: review-wide's head is deep's head, so review-wide is a label
         # only a routed lane carries. Routing is unaffected; a new collision
@@ -419,7 +419,7 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # Kimi K3.1 Pro at medium heads no chain; since 2026-12-10 it sits
         # third in writing, fourth in unspecified-high, and fifth in capable,
         # so the shallowest slot labels it. The earlier pin,
-        # (claude-opus-5-5, medium), heads writing since 2026-10-13, so it is
+        # (claude-opus-5-6, medium), heads writing since 2026-10-13, so it is
         # no longer a membership-only model.
         self.assertEqual(
             mixture_category_for("kimi-k3.1-pro", "medium", parent_model="gpt-6-astra"),
@@ -885,11 +885,11 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
                 self.assertEqual(mixture_category_for(spelling, "xhigh", parent_model="kimi-k3"), "")
 
     def test_a_routed_architect_child_is_labeled_architect(self):
-        # Opus 5.5 at xhigh heads architect (and synthesize, which loses the
+        # Opus 5.6 at xhigh heads architect (and synthesize, which loses the
         # label to the earlier category). Fable 5.1 at xhigh labelled
         # architect until it took ultrabrain's head on 2026-11-09.
         self.assertEqual(
-            mixture_category_for("claude-opus-5-5", "xhigh", parent_model="kimi-k3"),
+            mixture_category_for("claude-opus-5-6", "xhigh", parent_model="kimi-k3"),
             "architect",
         )
 
@@ -912,7 +912,7 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # so the exact id labels its category through the reverse
         # projection and the pointer through a direct chain match.
         # Since 2026-10-13: DeepSeek sits only at `low` (it left `deep`), and
-        # (claude-opus-5-5, medium) heads writing -- capable shares that head
+        # (claude-opus-5-6, medium) heads writing -- capable shares that head
         # and loses the label to the earlier category (accepted collision).
         contracts = {
             # Astra at xhigh heads forensics alone since 2026-11-09 (GPT-6.3
@@ -921,8 +921,8 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
             "gpt-6.3-astra": ("openai", "xhigh", "forensics", "openai", "anthropic"),
             "gpt-6.2-sol": ("openai", "high", "deep", "openai", "anthropic"),
             "deepseek-v4.1-flash": ("deepseek", "low", "swarm", "deepseek", "anthropic"),
-            "claude-opus-5-5": ("anthropic", "medium", "writing", "anthropic", "openai"),
-            "claude-sonnet-5-5": ("anthropic", "medium", "writing", "anthropic", "openai"),
+            "claude-opus-5-6": ("anthropic", "medium", "writing", "anthropic", "openai"),
+            "claude-sonnet-5-6": ("anthropic", "medium", "writing", "anthropic", "openai"),
             "claude-haiku-5-5": ("anthropic", "low", "simple-work", "anthropic", "openai"),
             # Fable at `xhigh` heads ultrabrain since 2026-11-09 (Fable 5.2
             # since 2026-11-10).
@@ -939,7 +939,8 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # test above checks the same three things.
         # Claude Fable 5.1 left every shipped chain on 2026-11-10, GPT-6
         # Astra and GPT-6.1 Sol on 2026-11-18 (with them their declared
-        # `-pro` / `-fast` / `-flex` aliases), and GPT-6.2 Astra on 2026-12-12;
+        # `-pro` / `-fast` / `-flex` aliases), GPT-6.2 Astra on 2026-12-12,
+        # and Claude Opus 5.5 and Sonnet 5.5 on 2026-12-22;
         # their recognition-only provider rows are checked in
         # test_provider_entitlements.
         # Qwen4-Max (onboarded 2026-11-19) is in no shipped chain and has no
@@ -947,7 +948,7 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # Qwen4-35B-A3B (onboarded 2026-12-06) on the same terms.
         unchained = {
             "jev-1.13.0", "gpt-6.1-terra", "gpt-6-cyber", "claude-fable-5-1", "gpt-6-astra", "gpt-6.1-sol",
-            "gpt-6.2-astra", "qwen4-max", "qwen4-35b-a3b",
+            "gpt-6.2-astra", "qwen4-max", "qwen4-35b-a3b", "claude-opus-5-5", "claude-sonnet-5-5",
         }
         for model_id in (*contracts, *expected):
             contract_id = expected.get(model_id, (model_id,))[0]

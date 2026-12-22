@@ -72,7 +72,7 @@ OLD_REVIEW = [
 ]
 SHIPPED_WIDE = [
     {"model": "gemini-4-neon", "reasoning_effort": "high"},
-    {"model": "claude-opus-5-5", "reasoning_effort": "high"},
+    {"model": "claude-opus-5-6", "reasoning_effort": "high"},
 ]
 GOOGLE_FAMILY_MODELS = frozenset({"gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-3.5-flash-lite",
                                   "gemini-4-argon"})
@@ -129,9 +129,9 @@ class _NoAmbientProviders(unittest.TestCase):
 class ShippedChainsTests(unittest.TestCase):
     def test_both_lanes_ship_the_owner_chains_in_every_table(self) -> None:
         self.assertEqual(HERMES_MIXTURE_CATEGORY_CHAINS["review-deep"],
-                         (("gpt-6.2-sol", "xhigh"), ("claude-opus-5-5", "xhigh")))
+                         (("gpt-6.2-sol", "xhigh"), ("claude-opus-5-6", "xhigh")))
         self.assertEqual(HERMES_MIXTURE_CATEGORY_CHAINS["review-wide"],
-                         (("gemini-4-neon", "high"), ("claude-opus-5-5", "high")))
+                         (("gemini-4-neon", "high"), ("claude-opus-5-6", "high")))
         categories = SHIPPED_MODEL_RECOMMENDATIONS["categories"]
         for name, chain in (("review-deep", HERMES_MIXTURE_CATEGORY_CHAINS["review-deep"]),
                             ("review-wide", HERMES_MIXTURE_CATEGORY_CHAINS["review-wide"])):
@@ -147,7 +147,7 @@ class ShippedChainsTests(unittest.TestCase):
         self.assertEqual(codex["review-wide"], ({"model_id": "gpt-6.2-sol", "reasoning_effort": "high"},))
         self.assertEqual({entry["reasoning_effort"] for entry in claude["review-deep"]}, {"xhigh"})
         self.assertEqual({entry["reasoning_effort"] for entry in claude["review-wide"]}, {"high"})
-        self.assertEqual(claude["review-deep"][0]["model_id"], "claude-opus-5-5")
+        self.assertEqual(claude["review-deep"][0]["model_id"], "claude-opus-5-6")
 
     def test_a_non_google_entry_follows_the_gemini_head_of_review_wide(self) -> None:
         chain = HERMES_MIXTURE_CATEGORY_CHAINS["review-wide"]
@@ -165,7 +165,7 @@ class ShippedChainsTests(unittest.TestCase):
         # projects to forensics (third there, fifth in architect).
         self.assertEqual(mixture_category_for("gpt-6.2-sol", "xhigh"), "review-deep")
         self.assertEqual(mixture_category_for("gemini-4-neon", "high"), "deep")
-        self.assertEqual(mixture_category_for("claude-opus-5-5", "high"), "artistry")
+        self.assertEqual(mixture_category_for("claude-opus-5-6", "high"), "artistry")
         self.assertEqual(mixture_category_for("kimi-k3.1-pro", "xhigh"), "forensics")
 
     def test_the_review_role_still_resolves_through_its_own_sources(self) -> None:
@@ -245,7 +245,7 @@ class RecommendationOverrideAliasTests(unittest.TestCase):
     def test_a_recommendations_file_naming_review_reads_as_review_deep(self) -> None:
         loaded = load_recommendation_overrides(self._document({"review": [self.OPUS]}))
         self.assertEqual(list(loaded["categories"]), ["review-deep"])
-        self.assertEqual(loaded["categories"]["review-deep"][0]["model_alias"], "claude-opus-5-5")
+        self.assertEqual(loaded["categories"]["review-deep"][0]["model_alias"], "claude-opus-5-6")
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "recommendations.json"
             path.write_text(json.dumps(self._document({"review": [self.SOL]})), encoding="utf-8")
@@ -256,7 +256,7 @@ class RecommendationOverrideAliasTests(unittest.TestCase):
     def test_a_canonical_key_wins_over_review_and_unknown_keys_still_fail(self) -> None:
         loaded = load_recommendation_overrides(self._document({
             "review": [self.SOL], "review-deep": [self.OPUS]}))
-        self.assertEqual(loaded["categories"]["review-deep"][0]["model_alias"], "claude-opus-5-5")
+        self.assertEqual(loaded["categories"]["review-deep"][0]["model_alias"], "claude-opus-5-6")
         with self.assertRaises(ValueError):
             load_recommendation_overrides(self._document({"reviews": [self.SOL]}))
 
@@ -291,7 +291,7 @@ class DelegateRouteAliasTests(_NoAmbientProviders):
             self.assertEqual(routed["applied"]["model"], "gpt-6.2-sol")
             fallen = self._call(root, action="fallback", category="review")
             self.assertEqual(fallen["category"], "review-deep")
-            self.assertEqual(fallen["applied"]["model"], "claude-opus-5-5")
+            self.assertEqual(fallen["applied"]["model"], "claude-opus-5-6")
 
     def test_a_fallback_from_provenance_recorded_as_review_continues_review_deep(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -303,7 +303,7 @@ class DelegateRouteAliasTests(_NoAmbientProviders):
             self.assertEqual(load_delegation_route_provenance(root / ".omh")[-1]["category"], "review")
             fallen = self._call(root, action="fallback")
             self.assertEqual(fallen["category"], "review-deep")
-            self.assertEqual(fallen["applied"]["model"], "claude-opus-5-5")
+            self.assertEqual(fallen["applied"]["model"], "claude-opus-5-6")
 
 
 class ReviewLanesFanOutTests(unittest.TestCase):
@@ -375,7 +375,7 @@ class MigrationTests(_NoAmbientProviders):
             self.assertEqual(
                 review_split_line(result),
                 "Model chains: your `review` chain is now review-deep (gpt-6.2-sol:xhigh, claude-opus-5-5:xhigh, "
-                "gemini-4-neon:xhigh); review-wide follows the shipped chain (gemini-4-neon:high, claude-opus-5-5:high) "
+                "gemini-4-neon:xhigh); review-wide follows the shipped chain (gemini-4-neon:high, claude-opus-5-6:high) "
                 "and keeps following updates; "
                 f"the file before the split is kept as {backup}.",
             )
@@ -392,7 +392,7 @@ class MigrationTests(_NoAmbientProviders):
             path = _write(omh_home, {"review": OLD_REVIEW})
             result = migrate_review_split(omh_home, hermes_home)
             self.assertEqual(result["status"], "migrated")
-            self.assertEqual(result["review_wide_chain"], "claude-opus-5-5:high, gemini-4-neon:high")
+            self.assertEqual(result["review_wide_chain"], "claude-opus-5-6:high, gemini-4-neon:high")
             self.assertNotIn("review-wide", json.loads(path.read_text(encoding="utf-8"))["categories"])
 
     def test_keys_already_spelled_the_new_way_are_never_overwritten(self) -> None:
@@ -563,7 +563,7 @@ class MigrationSurfaceTests(_NoAmbientProviders):
             lines = stdout.splitlines()
             self.assertTrue(lines[0].startswith("Model chains: your `review` chain is now review-deep"))
             self.assertIn("  review-deep: gpt-6.2-sol:xhigh, claude-opus-5-5:xhigh, gemini-4-neon:xhigh (override)", lines)
-            self.assertIn("  review-wide: gemini-4-neon:high, claude-opus-5-5:high", lines)
+            self.assertIn("  review-wide: gemini-4-neon:high, claude-opus-5-6:high", lines)
             status, stdout, _ = run_cli(_base(root) + ["model-chains", "show"], output_json=False)
             self.assertFalse(stdout.startswith("Model chains:"))
 

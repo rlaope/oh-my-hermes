@@ -2970,7 +2970,7 @@ and ordered recommendation chains skip missing entries in favor of a confirmed
 compatible alternative, so a model that heads no chain stays a valid
 user-selected alternative. If no candidate is
 confirmed for the selected category, role-slot, and domain chains, the resolver
-consults one shared final order: Claude Opus 5.5, then GPT-6.2 Sol. These names
+consults one shared final order: Claude Opus 5.6, then GPT-6.2 Sol. These names
 remain editorial candidates filtered through caller-confirmed metadata; they
 do not prove subscription, entitlement, authentication, or runtime readiness.
 If no candidate is confirmed anywhere, the resolver records `owner_default`;
@@ -2985,28 +2985,28 @@ The shipped catalog is editorial policy, not benchmark output:
 <!-- omh:model-chain-table:begin (generated: uv run python -m omh.cli docs chain-table; source: src/coding/model_recommendations.py) -->
 | Surface | What it is for | Shipped editable order |
 | --- | --- | --- |
-| Hermes `main` suggestion | The session's own model | GPT-6.2 Sol (`high`), Claude Opus 5.5, Claude Fable 5.2, GPT-6.3 Astra (`xhigh`), Kimi K3.1 Pro |
-| `ultrabrain` | Deepest reasoning | Claude Fable 5.2 (`xhigh`), GPT-6.3 Astra (`xhigh`), Gemini 4 Carbon (`high`), Claude Opus 5.5 (`xhigh`) |
-| `deep` | Strong default tier | Gemini 4 Neon (`high`), Gemini 4 Carbon (`high`), Claude Opus 5.5 (`high`), GPT-6.2 Sol (`high`), Kimi K3.1 Pro (`high`) |
-| `architect` | Architecture and system design | Claude Opus 5.5 (`xhigh`), GPT-6.3 Astra (`xhigh`), Gemini 4 Carbon (`high`), Claude Fable 5.2 (`xhigh`), Kimi K3.1 Pro (`xhigh`) |
-| `unspecified-high` | Default working model | GPT-6.2 Sol (`medium`), Gemini 4 Hydrogen (`high`), Claude Opus 5.5 (`medium`), Kimi K3.1 Pro (`medium`) |
-| `unspecified-low` | Cheaper fallback | GLM 5.3 (`low`), Gemini 3.5 Flash-Lite (`low`), DeepSeek V4.1 Flash (`low`), GPT-6.2 Sol (`low`), Claude Sonnet 5.5 (`low`) |
+| Hermes `main` suggestion | The session's own model | GPT-6.2 Sol (`high`), Claude Opus 5.6, Claude Fable 5.2, GPT-6.3 Astra (`xhigh`), Kimi K3.1 Pro |
+| `ultrabrain` | Deepest reasoning | Claude Fable 5.2 (`xhigh`), GPT-6.3 Astra (`xhigh`), Gemini 4 Carbon (`high`), Claude Opus 5.6 (`xhigh`) |
+| `deep` | Strong default tier | Gemini 4 Neon (`high`), Gemini 4 Carbon (`high`), Claude Opus 5.6 (`high`), GPT-6.2 Sol (`high`), Kimi K3.1 Pro (`high`) |
+| `architect` | Architecture and system design | Claude Opus 5.6 (`xhigh`), GPT-6.3 Astra (`xhigh`), Gemini 4 Carbon (`high`), Claude Fable 5.2 (`xhigh`), Kimi K3.1 Pro (`xhigh`) |
+| `unspecified-high` | Default working model | GPT-6.2 Sol (`medium`), Gemini 4 Hydrogen (`high`), Claude Opus 5.6 (`medium`), Kimi K3.1 Pro (`medium`) |
+| `unspecified-low` | Cheaper fallback | GLM 5.3 (`low`), Gemini 3.5 Flash-Lite (`low`), DeepSeek V4.1 Flash (`low`), GPT-6.2 Sol (`low`), Claude Sonnet 5.6 (`low`) |
 | `quick` | Short tasks | GLM 5.3 Flash (`low`), Gemini 3.5 Flash-Lite (`low`), GPT-6 Luna (`low`), Claude Haiku 5.5 (`low`), Kimi K3.1 Pro (`low`) |
-| `writing` | Prose and docs | Claude Opus 5.5 (`medium`), Claude Sonnet 5.5 (`medium`), Kimi K3.1 Pro (`medium`), Gemini 4 Argon (`medium`) |
-| `visual-engineering` | Frontend and visual | Claude Fable 5.2 (`high`), Gemini 4 Hydrogen (`high`), Claude Opus 5.5 (`high`), Kimi K3.1 Pro (`high`) |
-| `artistry` | Unconventional work | Gemini 4 Neon (`high`), Claude Opus 5.5 (`high`), Claude Fable 5.2 (`high`), Kimi K3.1 Pro (`high`) |
-| `capable` | Strong general work | Claude Opus 5.5 (`medium`), Gemini 4 Hydrogen (`medium`), GPT-6.2 Sol (`medium`), Claude Fable 5.2 (`medium`), Kimi K3.1 Pro (`medium`) |
+| `writing` | Prose and docs | Claude Opus 5.6 (`medium`), Claude Sonnet 5.6 (`medium`), Kimi K3.1 Pro (`medium`), Gemini 4 Argon (`medium`) |
+| `visual-engineering` | Frontend and visual | Claude Fable 5.2 (`high`), Gemini 4 Hydrogen (`high`), Claude Opus 5.6 (`high`), Kimi K3.1 Pro (`high`) |
+| `artistry` | Unconventional work | Gemini 4 Neon (`high`), Claude Opus 5.6 (`high`), Claude Fable 5.2 (`high`), Kimi K3.1 Pro (`high`) |
+| `capable` | Strong general work | Claude Opus 5.6 (`medium`), Gemini 4 Hydrogen (`medium`), GPT-6.2 Sol (`medium`), Claude Fable 5.2 (`medium`), Kimi K3.1 Pro (`medium`) |
 | `simple-work` | Small everyday tasks | GPT-6 Luna (`low`), Gemini 3.5 Flash-Lite (`low`), Claude Haiku 5.5 (`low`), DeepSeek V4.1 Flash (`low`) |
-| `deep-work` | Long tasks at frontier depth | GPT-6.3 Astra (`max`), Claude Opus 5.5 (`max`), Gemini 4 Carbon (`high`), GPT-6.2 Sol (`max`) |
-| `google-search` | Research grounded in Google Search | Gemini 4 Argon (`medium`), GPT-6.2 Sol (`medium`), Claude Opus 5.5 (`medium`) |
+| `deep-work` | Long tasks at frontier depth | GPT-6.3 Astra (`max`), Claude Opus 5.6 (`max`), Gemini 4 Carbon (`high`), GPT-6.2 Sol (`max`) |
+| `google-search` | Research grounded in Google Search | Gemini 4 Argon (`medium`), GPT-6.2 Sol (`medium`), Claude Opus 5.6 (`medium`) |
 | `x-search` | Live search on X | Grok 4.7 (`high`), Gemini 4 Hydrogen (`high`), Kimi K3.1 Pro (`high`) |
-| `review-deep` | A different model tries to break the diff | GPT-6.2 Sol (`xhigh`), Claude Opus 5.5 (`xhigh`) |
+| `review-deep` | A different model tries to break the diff | GPT-6.2 Sol (`xhigh`), Claude Opus 5.6 (`xhigh`) |
 | `swarm` | Many parallel workers on separate slices | DeepSeek V4.1 Flash (`low`), GLM 5.3 Flash (`low`), GPT-6 Luna (`low`) |
-| `forensics` | Root-causing a live symptom or a captured trace | GPT-6.3 Astra (`xhigh`), Claude Opus 5.5 (`xhigh`), Kimi K3.1 Pro (`xhigh`) |
-| `synthesize` | Merging many results into one answer | Claude Opus 5.5 (`xhigh`), Gemini 4 Carbon (`high`), GPT-6.2 Sol (`xhigh`), Gemini 4 Argon (`high`) |
-| `review-wide` | Reads the code around the diff in a 1M-token window | Gemini 4 Neon (`high`), Claude Opus 5.5 (`high`) |
+| `forensics` | Root-causing a live symptom or a captured trace | GPT-6.3 Astra (`xhigh`), Claude Opus 5.6 (`xhigh`), Kimi K3.1 Pro (`xhigh`) |
+| `synthesize` | Merging many results into one answer | Claude Opus 5.6 (`xhigh`), Gemini 4 Carbon (`high`), GPT-6.2 Sol (`xhigh`), Gemini 4 Argon (`high`) |
+| `review-wide` | Reads the code around the diff in a 1M-token window | Gemini 4 Neon (`high`), Claude Opus 5.6 (`high`) |
 | `x_platform_data` affinity | X-platform data affinity | Grok Build 0.1, Kimi K3.1 Pro, Gemini 4 Argon |
-| Shared final order (`last_resort.any`) | Last resort when a chain is exhausted | Claude Opus 5.5 (`medium`), GPT-6.2 Sol (`medium`) |
+| Shared final order (`last_resort.any`) | Last resort when a chain is exhausted | Claude Opus 5.6 (`medium`), GPT-6.2 Sol (`medium`) |
 <!-- omh:model-chain-table:end -->
 
 Chain customization is a config edit, not a source edit — bare
@@ -3611,8 +3611,8 @@ not pick between two billing paths on its own. To prefer the subscription:
   the record as well (`omh model-chains provider clear <id>`, or untick it
   in `omh setup`, below);
 - or route the alias to it in `~/.omh/routing/model-providers.json`, for
-  example `"claude-opus-5-5": {"provider":
-  "claude-subscription-directsdk-experimental", "model": "claude-opus-5-5"}`;
+  example `"claude-opus-5-6": {"provider":
+  "claude-subscription-directsdk-experimental", "model": "claude-opus-5-6"}`;
 - or clear the other provider: untick it in `omh setup` (a linked one is
   written to `excluded_providers`) or remove it from the record.
 
@@ -3865,7 +3865,7 @@ documents remain accepted but cannot define `last_resort`. For example:
   "last_resort": {
     "any": [
       {
-        "model_alias": "claude-opus-5-5",
+        "model_alias": "claude-opus-5-6",
         "model_family": "claude",
         "preferred_provider_families": ["anthropic"],
         "reasoning": "Local final metadata selection."
@@ -3950,7 +3950,7 @@ implicit default.
    only when a unit's prepared handoff routed no model at all. That fallback
    lives at `~/.omh/routing/dispatch-models.json` — seeded empty only by an
    explicit "yes" to the interactive setup's maestro question, given a
-   `"claude-code": "claude-opus-5-5"` entry by the setup's provider question
+   `"claude-code": "claude-opus-5-6"` entry by the setup's provider question
    once a Claude Code subscription is confirmed and no entry exists (the head
    of the Maestro lane's Claude chain, a pinned id since 2026-10-13),
    otherwise operator-edited —
@@ -3958,11 +3958,11 @@ implicit default.
    string, e.g. `{"schema_version": "omh_dispatch_model_preferences/v1",
    "profiles": {"claude-code": "opus"}}`). Neither profile ships a shipped
    default; `"opus"` is documented here as the alias to use when the account
-   does not serve the pinned `claude-opus-5-5` id the setup seeds, or when
+   does not serve the pinned `claude-opus-5-6` id the setup seeds, or when
    the entry should follow whichever Opus the client recommends. Claude Code
-   resolves that alias to the provider's recommended Opus: Opus 5.5 needs
-   Claude Code v2.1.280 or later, and Microsoft Foundry resolves it to Opus
-   4.6 (official, code.claude.com/docs/en/model-config). A one-off
+   resolves that alias to the provider's recommended Opus. Use
+   [Claude Code v2.1.354 or later](https://code.claude.com/docs/en/model-config)
+   for Opus 5.6 and Sonnet 5.6. A one-off
    run can skip this file entirely with `omh coding run --model <id>`, which
    always outranks it. See `docs/FANOUT.md` (Dispatch-model preference) for
    the full schema.

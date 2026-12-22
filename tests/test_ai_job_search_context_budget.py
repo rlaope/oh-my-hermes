@@ -691,7 +691,8 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # Public titles and invocation guidance change only ultrawork, dag-ulw and loop.
         # Swapping those three bodies back restores the previous digest (888b9c1a...11ea).
         # Messenger reporting changes the same three skills. Restoring them reproduces 0686bdcb...17b0.
-        self.assertEqual(_digest(legacy_hashes), '3db7b4d070961f141fb92898e5d4c05dd0e4914a14040bbee0237c8a7fa2b00e')
+        # Only maestro and model-setup changed for Opus and Sonnet 5.6. Restoring both gives 3db7b4d0...b00e.
+        self.assertEqual(_digest(legacy_hashes), '78a14289c6b5fe6d17ce70c35b759e1a1821de7d24650074d428f9f01f7dbc3f')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

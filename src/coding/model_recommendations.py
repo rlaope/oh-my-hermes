@@ -94,17 +94,17 @@ _KIMI_K31_PRO = _candidate(
     ("kimi-coding", "openrouter", "opencode"),
     reasoning="Editorial general-work recommendation; not a benchmark claim.",
 )
-_OPUS_55 = _candidate(
-    "claude-opus-5-5",
+_OPUS_56 = _candidate(
+    "claude-opus-5-6",
     "claude",
     ("ccapi", "anthropic", "openrouter"),
     reasoning="Editorial strong-tier Claude recommendation; not a benchmark claim.",
 )
-# The Claude vendor order inside every chain is Opus 5.5 -> Fable (owner
+# Opus 5.6 took every Opus 5.5 slot at unchanged effort on 2026-12-22.
+# The Claude vendor order inside every chain is Opus -> Fable (owner
 # decision, 2026-10-13), reversing the 2026-09-06 Fable -> Opus rule, with two
 # explicit exceptions: Fable heads `ultrabrain` (owner decision, 2026-11-09)
-# and `visual-engineering` (owner decision, 2026-11-10; see those chains). Opus 5.5 had taken Opus 5's slots on 2026-09-23, and Opus
-# 5 left the shipped chains under the superseded-generation rule below.
+# and `visual-engineering` (owner decision, 2026-11-10; see those chains).
 # Claude Fable 5.2 took every Fable 5.1 slot at the same effort on 2026-11-10
 # (owner decision), and Fable 5.1 left the shipped chains under the same
 # rule. Claude Mythos 5.2 (like Mythos 5.1) is the same model as its Fable
@@ -121,12 +121,11 @@ _FABLE_52 = _candidate(
     ("ccapi", "anthropic", "openrouter"),
     reasoning="Editorial most-capable Claude recommendation; not a benchmark claim.",
 )
-# Claude Sonnet 5.5 (2026-09-28) was contract-only until the 2026-10-13
-# table, which places it one tier under Opus 5.5: the cheap-lane tail of
-# `unspecified-low` and second in `writing`. Families match every other
+# Sonnet 5.6 took both Sonnet 5.5 slots on 2026-12-22, preserving effort:
+# the tail of `unspecified-low` and second in `writing`. Families match every other
 # Claude entry, so the entitlement vocabulary does not widen.
-_SONNET_55 = _candidate(
-    "claude-sonnet-5-5",
+_SONNET_56 = _candidate(
+    "claude-sonnet-5-6",
     "claude",
     ("ccapi", "anthropic", "openrouter"),
     reasoning="Editorial standard-tier Claude recommendation; not a benchmark claim.",
@@ -147,7 +146,7 @@ _HAIKU_55 = _candidate(
 # 2026-09-11). The line's history: GPT-6 Sol took the slots of GPT-5.6 Sol and
 # GPT-5.6 Terra on 2026-09-23, GPT-6.1 Sol took GPT-6 Sol's on 2026-10-01, and
 # the 2026-10-13 table widened it: the head of `unspecified-high` (the one
-# measured head, see that chain), the fallback behind Opus 5.5 in `deep`,
+# measured head, see that chain), the fallback behind Opus in `deep`,
 # `capable`, and `deep-work`, and the GPT entry of `unspecified-low`. Every
 # rung it is named at (low, medium, high, xhigh, max) is on its ladder, which
 # has no `none`. Same list price as GPT-6.1 Sol, cached input included.
@@ -160,7 +159,7 @@ _SOL = _candidate(
 )
 # GPT-6.3 Astra (2026-12-11) takes every slot GPT-6.2 Astra held (forensics,
 # ultrabrain, architect, role_suggestions.main) and leads deep-work at max
-# ahead of Claude Opus 5.5 (owner decision, 2026-12-12). GPT-6.2 Astra left
+# ahead of Claude Opus (owner decision, 2026-12-12). GPT-6.2 Astra left
 # the shipped chains under the superseded-generation rule (after GPT-6 Astra
 # on 2026-11-18). It heads the frontier GPT slots; the Luna lane is a cost-tier
 # pick below it: 6.3 Astra lists at 4x 6.2 Sol and 80x Luna.
@@ -335,14 +334,14 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
     # Two chain heads share a (model, effort) pair, and `mixture_category_for`
     # labels a child by the first category in canonical order whose head
     # matches. The owner accepted the collision (2026-10-13):
-    #   (claude-opus-5-5, medium) heads writing and capable -> "writing"
+    #   (claude-opus-5-6, medium) heads writing and capable -> "writing"
     # (claude-opus-5-5, high) headed deep and visual-engineering too, labelled
     # "deep", until Fable 5.2 took visual-engineering's head on 2026-11-10.
     # Routing is unaffected, and so is a lane routed through
     # `omh_delegate_route`: its route-provenance record overrides the
     # projection, so that row keeps the lane's own category. Only a child with
     # no matching record is labelled by projection.
-    # Non-head entries move the same way: (claude-opus-5-5, medium) projects
+    # Non-head entries move the same way: (claude-opus-5-6, medium) projects
     # to writing, which covers unspecified-high's second entry and the
     # last_resort head; (kimi-k3.1-pro, high) from visual-engineering and
     # artistry projects to x-search since 2026-10-28 (to deep before), where
@@ -354,7 +353,7 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # The chain was Astra alone, so a user without OpenAI access fell
         # straight back to the parent model, against the 2026-08-19
         # cross-ecosystem rule. An explicit choice for this category: it does
-        # not change the 2026-10-13 Opus 5.5 -> Fable order elsewhere
+        # not change the 2026-10-13 Opus -> Fable order elsewhere
         # (visual-engineering is the other exception, 2026-11-10).
         # Claude Mythos stays out of every shipped chain.
         # Projection: (claude-fable-5-2, xhigh) labels "ultrabrain", and Astra
@@ -366,20 +365,19 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
             _with_effort(_FABLE_52, "xhigh"),
             _with_effort(_ASTRA, "xhigh"),
             _with_effort(_GEMINI_CARBON, "high"),
-            _with_effort(_OPUS_55, "xhigh"),
+            _with_effort(_OPUS_56, "xhigh"),
         ],
         # The strong tier across three provider ecosystems. DeepSeek V4.1
         # Flash left it: a Flash budget model does not fit the strong tier,
-        # and Opus 5.5 and Kimi K3.1 Pro now carry the cross-ecosystem fallback.
+        # and Opus 5.6 and Kimi K3.1 Pro now carry the cross-ecosystem fallback.
         # Gemini 4 Neon then Gemini 4 Carbon lead it at `high` (owner
         # decision, 2026-12-10), ahead of the unchanged Opus, Sol, Kimi run.
-        # (gemini-4-neon, high) labels "deep" as its head; (claude-opus-5-5,
-        # high), no longer a head anywhere, labels "deep" too, from third
-        # place here (third in visual-engineering, deep earlier in order).
+        # (gemini-4-neon, high) labels "deep" as its head. (claude-opus-5-6,
+        # high) projects to artistry, where it is second instead of third.
         "deep": [
             _with_effort(_GEMINI_NEON, "high"),
             _with_effort(_GEMINI_CARBON, "high"),
-            _with_effort(_OPUS_55, "high"),
+            _with_effort(_OPUS_56, "high"),
             _with_effort(_SOL, "high"),
             _with_effort(_KIMI_K31_PRO, "high"),
         ],
@@ -390,7 +388,7 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # 4 Carbon, third at `high` (owner decision, 2026-12-10), its top rung:
         # Carbon has no `xhigh`.
         "architect": [
-            _with_effort(_OPUS_55, "xhigh"),
+            _with_effort(_OPUS_56, "xhigh"),
             _with_effort(_ASTRA, "xhigh"),
             _with_effort(_GEMINI_CARBON, "high"),
             _with_effort(_FABLE_52, "xhigh"),
@@ -409,7 +407,7 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         "unspecified-high": [
             _with_effort(_SOL, "medium"),
             _with_effort(_GEMINI_HYDROGEN, "high"),
-            _with_effort(_OPUS_55, "medium"),
+            _with_effort(_OPUS_56, "medium"),
             _with_effort(_KIMI_K31_PRO, "medium"),
         ],
         # Owner rule (2026-08-19): a chain that would otherwise sit in one
@@ -418,7 +416,7 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # (observed live: a Codex-billed account 400'd every GLM child and
         # quick fell straight to inherit). GLM 5.3 leads (owner decision,
         # 2026-08-31). Opus 5.5 left the tail on 2026-10-13: a frontier model
-        # at the end of a cheap lane inverts cost order, so Sonnet 5.5 closes
+        # at the end of a cheap lane inverts cost order, so Sonnet 5.6 closes
         # it one tier down. Gemini 3.5 Flash-Lite sits second here, in quick
         # and in simple-work (owner decision, 2026-12-10).
         "unspecified-low": [
@@ -426,7 +424,7 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
             _with_effort(_GEMINI_FLASH_LITE, "low"),
             _with_effort(_DEEPSEEK_FLASH, "low"),
             _with_effort(_SOL, "low"),
-            _with_effort(_SONNET_55, "low"),
+            _with_effort(_SONNET_56, "low"),
         ],
         # Fable left the tail for the same cost-order reason; Haiku 5.5
         # is the Claude entry at this tier.
@@ -437,31 +435,31 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
             _with_effort(_HAIKU_55, "low"),
             _with_effort(_KIMI_K31_PRO, "low"),
         ],
-        # Writing keeps the (claude-opus-5-5, medium) label: it is earlier in
+        # Writing keeps the (claude-opus-5-6, medium) label: it is earlier in
         # canonical order than capable, whose head is the same pair.
         "writing": [
-            _with_effort(_OPUS_55, "medium"),
-            _with_effort(_SONNET_55, "medium"),
+            _with_effort(_OPUS_56, "medium"),
+            _with_effort(_SONNET_56, "medium"),
             _with_effort(_KIMI_K31_PRO, "medium"),
             _with_effort(_GEMINI, "medium"),
         ],
-        # Fable 5.2 heads visual-engineering ahead of Opus 5.5 (owner
-        # decision, 2026-11-10), the second explicit exception to the Opus
-        # 5.5 -> Fable order after ultrabrain. Projection: (claude-fable-5-2,
+        # Fable heads visual-engineering ahead of Opus (owner decision,
+        # 2026-11-10), the second exception to Opus before Fable after
+        # ultrabrain. Projection: (claude-fable-5-2,
         # high) heads no other chain and labels "visual-engineering". Gemini 4
         # Hydrogen replaced Argon as its Gemini entry, second (owner decision,
         # 2026-12-10).
         "visual-engineering": [
             _with_effort(_FABLE_52, "high"),
             _with_effort(_GEMINI_HYDROGEN, "high"),
-            _with_effort(_OPUS_55, "high"),
+            _with_effort(_OPUS_56, "high"),
             _with_effort(_KIMI_K31_PRO, "high"),
         ],
         # Gemini leads artistry (owner pick); Gemini 4 Neon replaced Argon as
         # that entry (owner decision, 2026-12-10).
         "artistry": [
             _with_effort(_GEMINI_NEON, "high"),
-            _with_effort(_OPUS_55, "high"),
+            _with_effort(_OPUS_56, "high"),
             _with_effort(_FABLE_52, "high"),
             _with_effort(_KIMI_K31_PRO, "high"),
         ],
@@ -475,7 +473,7 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # by projection: its head is writing's (collision above). Gemini 4
         # Hydrogen sits second (owner decision, 2026-12-10).
         "capable": [
-            _with_effort(_OPUS_55, "medium"),
+            _with_effort(_OPUS_56, "medium"),
             _with_effort(_GEMINI_HYDROGEN, "medium"),
             _with_effort(_SOL, "medium"),
             _with_effort(_FABLE_52, "medium"),
@@ -497,14 +495,14 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # would be deep's, and because a head match resolves in canonical
         # order deep-work would be a label nothing could ever carry. `max` is
         # a documented rung of every max-effort entry's ladder. GPT-6.3 Astra
-        # heads it at `max` ahead of Claude Opus 5.5 (owner decision,
+        # heads it at `max` ahead of Claude Opus (owner decision,
         # 2026-12-12), so (gpt-6.3-astra, max) labels "deep-work" as head and
-        # (claude-opus-5-5, max) keeps the "deep-work" label from second place.
+        # (claude-opus-5-6, max) keeps the "deep-work" label from second place.
         # Gemini 4 Carbon sits third at `high`, its top rung (owner decision,
         # 2026-12-10).
         "deep-work": [
             _with_effort(_ASTRA, "max"),
-            _with_effort(_OPUS_55, "max"),
+            _with_effort(_OPUS_56, "max"),
             _with_effort(_GEMINI_CARBON, "high"),
             _with_effort(_SOL, "max"),
         ],
@@ -517,7 +515,7 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # One of the six heads repeats an earlier category's head, and since a
         # head match resolves in canonical order the earlier one keeps the
         # projection label (accepted collision, 2026-10-28):
-        #   (claude-opus-5-5, xhigh) heads architect and synthesize  -> "architect"
+        #   (claude-opus-5-6, xhigh) heads architect and synthesize  -> "architect"
         # A synthesize lane routed through `omh_delegate_route` keeps its own
         # label through its route-provenance record; only an unrecorded child
         # is labelled by projection. Six other projections moved with these
@@ -536,7 +534,7 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         "google-search": [
             _with_effort(_GEMINI, "medium"),
             _with_effort(_SOL, "medium"),
-            _with_effort(_OPUS_55, "medium"),
+            _with_effort(_OPUS_56, "medium"),
         ],
         # x-search: live search on X. Grok 4.7 leads. Gemini 4 Hydrogen
         # replaced Argon as the Gemini entry (owner decision, 2026-12-10) and
@@ -557,7 +555,7 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # (kimi-k3.1-pro, xhigh) now projects to forensics.
         "review-deep": [
             _with_effort(_SOL, "xhigh"),
-            _with_effort(_OPUS_55, "xhigh"),
+            _with_effort(_OPUS_56, "xhigh"),
         ],
         # swarm: many parallel workers on separate slices, so cost leads. No
         # plan model (owner decision, 2026-12-10): parallel workers would hit
@@ -571,7 +569,7 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # head labels "forensics" since 2026-11-09 (no collision).
         "forensics": [
             _with_effort(_ASTRA, "xhigh"),
-            _with_effort(_OPUS_55, "xhigh"),
+            _with_effort(_OPUS_56, "xhigh"),
             _with_effort(_KIMI_K31_PRO, "xhigh"),
         ],
         # synthesize: merging many results into one answer. Gemini closes it
@@ -579,7 +577,7 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # at depth. Labelled "architect" by projection (collision above).
         # Gemini 4 Carbon sits second at `high` (owner decision, 2026-12-10).
         "synthesize": [
-            _with_effort(_OPUS_55, "xhigh"),
+            _with_effort(_OPUS_56, "xhigh"),
             _with_effort(_GEMINI_CARBON, "high"),
             _with_effort(_SOL, "xhigh"),
             _with_effort(_GEMINI, "high"),
@@ -588,19 +586,19 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
         # appended after synthesize by the same tie-break rule. It reads the
         # code around the diff through a 1M-token window: cross-file
         # contracts, call-site regressions, docs and tests that no longer
-        # agree with the change. Opus 5.5 follows the plan model, so the pool
+        # agree with the change. Opus 5.6 follows the plan model, so the pool
         # rule above holds. Its head is deep's head (accepted collision,
         # 2026-12-10): deep keeps the (gemini-4-neon, high) label, and
         # review-wide is a label only a routed lane carries.
         "review-wide": [
             _with_effort(_GEMINI_NEON, "high"),
-            _with_effort(_OPUS_55, "high"),
+            _with_effort(_OPUS_56, "high"),
         ],
     },
     "role_suggestions": {
         "main": [
             _with_effort(_SOL, "high"),
-            deepcopy(_OPUS_55),
+            deepcopy(_OPUS_56),
             deepcopy(_FABLE_52),
             deepcopy(_ASTRA),
             deepcopy(_KIMI_K31_PRO),
@@ -616,16 +614,10 @@ SHIPPED_MODEL_RECOMMENDATIONS: Final[dict[str, object]] = {
     # anchor: it never outranks a category, role, or domain candidate, and it
     # never rescues an unavailable explicit model.
     #
-    # Opus 5.5 names `medium` here rather than no effort (2026-09-24,
-    # editorial, unmeasured). An entry with no effort leaves the level to
-    # whatever runs it: fanout dispatch passes no effort flag and the executor
-    # CLI's own default applies, and a prepared route carries none. Anthropic's
-    # Opus 5.5 guidance is to set effort explicitly, `medium` is the rung it
-    # already carries in `unspecified-high` and `capable`, and Sol's entry beside it already
-    # names `medium`, so the row is now uniform. Named follow-up: bench arm O4
-    # (Opus 5.5 at `medium`, live-model-tools) in MODEL_OPTI.md.
+    # Preserve the explicit medium effort chosen for the Opus slot in 2026-09.
+    # Omitting effort would leave that choice to the executor's own default.
     "last_resort": {
-        "any": [_with_effort(_OPUS_55, "medium"), deepcopy(_SOL)],
+        "any": [_with_effort(_OPUS_56, "medium"), deepcopy(_SOL)],
     },
 }
 

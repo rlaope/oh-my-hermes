@@ -914,7 +914,7 @@ class EffortPickerTests(unittest.TestCase):
     def test_a_model_switch_onto_an_always_thinking_head_warns_and_still_saves(self) -> None:
         # Model-only edits are not rechecked, so the row must say what the
         # route will do with the `none` the switch carried along.
-        for target in ("claude-fable-5-2", "claude-opus-5-5"):
+        for target in ("claude-fable-5-2", "claude-opus-5-6"):
             with self.subTest(target=target):
                 _write_overrides(self.root, {"swarm": (("gpt-6-luna", "none"),)})
                 payload = _payload(self.root)
@@ -1095,7 +1095,7 @@ class EnterStaysOpenTests(unittest.TestCase):
                 ("claude-fable-5-2", "max"),
                 ("gpt-6.3-astra", "xhigh"),
                 ("gemini-4-carbon", "high"),
-                ("claude-opus-5-5", "xhigh"),
+                ("claude-opus-5-6", "xhigh"),
             ),
         )
         self.assertEqual(result.effort_edits, frozenset({"deep", "ultrabrain"}))
@@ -1111,17 +1111,17 @@ class EnterStaysOpenTests(unittest.TestCase):
                     ("claude-fable-5-2", "max"),
                     ("gpt-6.3-astra", "xhigh"),
                     ("gemini-4-carbon", "high"),
-                    ("claude-opus-5-5", "xhigh"),
+                    ("claude-opus-5-6", "xhigh"),
                 )
             },
         )
 
     def test_switching_the_head_onto_a_list_holding_the_value_also_saves(self) -> None:
         payload = _payload(self.root)
-        back_to_sonnet = [KEY_LEFT] * len(_rights_to(payload, "claude-sonnet-5-5", "gemini-4-argon"))
+        back_to_sonnet = [KEY_LEFT] * len(_rights_to(payload, "claude-sonnet-5-6", "gemini-4-argon"))
         keys = self._carry_xhigh_onto_argon(payload) + [KEY_ENTER, *back_to_sonnet, KEY_ENTER]
         result, _ = _drive(payload, keys)
-        self.assertEqual(result["deep"][0], ("claude-sonnet-5-5", "xhigh"))
+        self.assertEqual(result["deep"][0], ("claude-sonnet-5-6", "xhigh"))
 
     def test_a_row_back_to_exactly_what_is_stored_is_no_edit_to_refuse(self) -> None:
         # Argon's stored xhigh is off its list. Stepped away, pressed down and
@@ -1264,11 +1264,11 @@ class EffortSaveTests(unittest.TestCase):
 
     def test_a_model_only_switch_preserves_a_shifted_old_tail(self) -> None:
         _write_overrides(
-            self.root, {"quick": (("claude-opus-5-5", "high"), ("claude-sonnet-5-5", "low"), ("deepseek-flash", "medium"))}
+            self.root, {"quick": (("claude-opus-5-6", "high"), ("claude-sonnet-5-6", "low"), ("deepseek-flash", "medium"))}
         )
         payload = _payload(self.root)
         changes, _ = _drive(payload, _down_to(payload, "quick") + [KEY_RIGHT, KEY_ENTER])
-        expected = (("claude-sonnet-5-5", "high"), ("deepseek-flash", "medium"))
+        expected = (("claude-sonnet-5-6", "high"), ("deepseek-flash", "medium"))
         self.assertEqual(changes, {"quick": expected})
         self.assertNotIn("error", self._apply(changes))
         self.assertEqual(self._stored(), [{"model": model, "reasoning_effort": effort} for model, effort in expected])

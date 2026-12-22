@@ -60,8 +60,8 @@ class ProviderInheritanceGuardTests(unittest.TestCase):
         self.assertEqual(self._call(action="set", category="review-deep")["status"], "routed")
         result = self._call(action="fallback", category="review-deep")
         self.assertEqual(result["status"], "exhausted_to_inherit", result)
-        self.assertIn("claude-opus-5-5", [row["alias"] for row in result.get("skipped_unserved", [])], result)
-        self.assertNotEqual(read_delegation_route(self.home).get("model"), "claude-opus-5-5")
+        self.assertIn("claude-opus-5-6", [row["alias"] for row in result.get("skipped_unserved", [])], result)
+        self.assertNotEqual(read_delegation_route(self.home).get("model"), "claude-opus-5-6")
 
     def test_the_incident_is_refused_with_the_provider_that_could_serve_it(self) -> None:
         self._session_on("openai-codex")
@@ -524,7 +524,7 @@ class GeminiRouteTieTests(unittest.TestCase):
         self._home("google-ai-ultra", plan=True, key=False)
         result = self._set(category="google-search")
         self.assertEqual(result["status"], "routed", result)
-        self.assertEqual(result["applied"]["alias"], "claude-opus-5-5")
+        self.assertEqual(result["applied"]["alias"], "claude-opus-5-6")
         self.assertEqual(result["applied"]["provider"], "anthropic")
         self.assertEqual([entry["alias"] for entry in result["fallback_candidates"]][:1], ["gemini-4-argon"])
 

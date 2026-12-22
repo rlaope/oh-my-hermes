@@ -43,7 +43,7 @@ delegation:
         - name: deep-opus
           description: 'Deep work: Opus at high'
           provider: claude-proxy
-          model: claude-opus-5-5
+          model: claude-opus-5-6
           reasoning_effort: high
         - name: sol
           description: GPT Sol # trailing comment
@@ -323,7 +323,7 @@ class RouteToolPerBackendTest(unittest.TestCase):
 
     def test_model_map_without_matching_option_is_not_applied(self):
         self.config.write_text(
-            MODEL_MAP_CONFIG.replace("claude-opus-5-5\n          reasoning_effort: high", "other-model")
+            MODEL_MAP_CONFIG.replace("claude-opus-5-6\n          reasoning_effort: high", "other-model")
             .replace("openai/gpt-6.2-sol", "other/model")
             .replace("kimi-k3.1-pro", "other-kimi"),
             encoding="utf-8",
