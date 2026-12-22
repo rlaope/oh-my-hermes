@@ -1,0 +1,306 @@
+"""Tests for #4097: shared-checkout git guard and overlapping-commit settle observation."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from _local_package import load_local_package
+
+load_local_package()
+
+import test_dag_tool as dag_tests  # noqa: E402
+from _delegation_state import PARENT, homes, start  # noqa: E402
+from omh.plugin_bundle.omh import dag_run  # noqa: E402
+from omh.plugin_bundle.omh.delegation_ledger import observe_subagent_stop  # noqa: E402
+from omh.plugin_bundle.omh.hooks import nudge_budget, session_attendance  # noqa: E402
+from omh.plugin_bundle.omh.hooks.tool_hooks import pre_tool_call  # noqa: E402
+
+RUN = "feat"
+GIT_ENV = {
+    **os.environ,
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_SYSTEM": os.devnull,
+    "GIT_AUTHOR_NAME": "t",
+    "GIT_AUTHOR_EMAIL": "t@example.org",
+    "GIT_COMMITTER_NAME": "t",
+    "GIT_COMMITTER_EMAIL": "t@example.org",
+}
+
+
+def _git(root: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=root, env=GIT_ENV, capture_output=True, text=True, check=True,
+    ).stdout
+
+
+def _returned(home, name: str, tool: str = "terminal") -> None:
+    dag_tests.handoff(home, RUN, name)
+    observe_subagent_stop(
+        {
+            "parent_session_id": PARENT,
+            "parent_turn_id": "turn-3",
+            "child_session_id": f"child-{name}",
+            "child_role": "leaf",
+            "child_status": "completed",
+            "duration_ms": 1,
+            "tool_call_history": [{"tool": tool}],
+            **home.hooks(),
+        },
+        now=time.time(),
+    )
+
+
+class _SharedGitFixture(unittest.TestCase):
+    include_review = False
+
+    def setUp(self) -> None:
+        context = homes()
+        self.home = context.__enter__()
+        self.addCleanup(context.__exit__, None, None, None)
+        self.repo = (self.home.omh.parent / "repo").resolve()
+        (self.repo / "src" / "api").mkdir(parents=True)
+        (self.repo / "src" / "api.py").write_text("api = 0\n", encoding="utf-8")
+        (self.repo / "src" / "ui.py").write_text("ui = 0\n", encoding="utf-8")
+        _git(self.repo, "init", "-q", "-b", "main")
+        _git(self.repo, "add", ".")
+        _git(self.repo, "commit", "-qm", "base")
+        cwd = mock.patch.dict(os.environ, {"TERMINAL_CWD": str(self.repo)})
+        cwd.start()
+        self.addCleanup(cwd.stop)
+        session_attendance.reset_session_attendance()
+        nudge_budget.reset_nudge_budget()
+        self.addCleanup(session_attendance.reset_session_attendance)
+        self.addCleanup(nudge_budget.reset_nudge_budget)
+        dag_tests.slots_table(self.home)
+        nodes = [
+            dag_tests.node("api", scope=("src/api.py", "src/api/")),
+            dag_tests.node("ui", category="unspecified-low", scope=("src/ui.py",)),
+            dict(
+                dag_tests.node("verify", category="unspecified-high", depends_on=("api", "ui"), role="verify"),
+                read_only=True,
+            ),
+        ]
+        if self.include_review:
+            nodes.append(dict(dag_tests.node("review", category="unspecified-high", role="review"), read_only=True))
+        defined = dag_tests.call(action="define", run=RUN, goal="feature works", nodes=nodes)
+        self.assertEqual(defined["status"], "ok", defined)
+        dag_tests.call(action="ready", run=RUN)
+        dag_tests.child_started(self.home, RUN, "api")
+        dag_tests.child_started(self.home, RUN, "ui")
+        if self.include_review:
+            dag_tests.child_started(self.home, RUN, "review")
+        (self.repo / "src" / "api.py").write_text("api = 1\n", encoding="utf-8")
+        (self.repo / "src" / "ui.py").write_text("ui = 1\n", encoding="utf-8")
+
+    def run_terminal(self, session: str, command: str, *, workdir: str | None = None) -> dict | None:
+        args: dict[str, object] = {"command": command}
+        if workdir is not None:
+            args["workdir"] = workdir
+        return pre_tool_call(
+            tool_name="terminal",
+            args=args,
+            session_id=session,
+            task_id=session,
+            turn_id="turn-1",
+            **self.home.hooks(),
+        )
+
+    def assertBlocked(self, directive: dict | None, node_id: str, sibling: str = "ui") -> None:
+        self.assertIsNotNone(directive)
+        assert directive is not None
+        self.assertEqual(directive["action"], "block")
+        self.assertIn(f"DAG node {node_id} in run {RUN}", directive["message"])
+        self.assertIn(sibling, directive["message"])
+        self.assertIn("git add -- <own paths>", directive["message"])
+
+
+class SharedGitGuardTests(_SharedGitFixture):
+    def test_whole_tree_git_commands_from_issue_table_are_blocked(self) -> None:
+        commands = [
+            "git stash",
+            "git stash push -m 'wip'",
+            "git stash pop",
+            "git stash apply",
+            "git stash drop",
+            "git stash clear",
+            "git reset --hard",
+            "git reset --hard HEAD~1",
+            "git clean -f",
+            "git clean -fd",
+            "git clean -fdx",
+            "git clean --force -d",
+            "git checkout -- .",
+            "git checkout .",
+            "git checkout main",
+            "git checkout -- src/ui.py",
+            "git checkout -b other-branch",
+            "git restore .",
+            "git restore --staged .",
+            "git restore src/ui.py",
+            "git switch other",
+            "git add -A",
+            "git add --all",
+            "git add -u",
+            "git add .",
+            "git add -- .",
+            "git add src/ui.py",
+            "git add -A && git commit -qm 'api done'",
+            "git commit -a -m 'api done'",
+            "git commit --all -m 'api done'",
+            "git commit -qam 'api done'",
+        ]
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertBlocked(self.run_terminal("child-api", command), "api", "ui")
+
+    def test_plain_git_commit_blocks_when_index_holds_sibling_path_and_passes_when_clean_or_own(self) -> None:
+        # Clean index: control command passes.
+        self.assertIsNone(self.run_terminal("child-api", "git add -- src/api.py && git commit -qm 'api done'"))
+        # Own-scope path staged: plain git commit passes.
+        _git(self.repo, "add", "--", "src/api.py")
+        self.assertIsNone(self.run_terminal("child-api", "git commit -qm 'api done'"))
+        # Sibling path also staged: plain git commit is refused and names the staged path.
+        _git(self.repo, "add", "--", "src/ui.py")
+        directive = self.run_terminal("child-api", "git commit -qm 'api done'")
+        self.assertBlocked(directive, "api", "ui")
+        assert directive is not None
+        self.assertIn("src/ui.py", directive["message"])
+        # Path-limited commit of own scope only still passes even with sibling path staged.
+        self.assertIsNone(self.run_terminal("child-api", "git commit -qm 'api done' -- src/api.py"))
+
+    def test_read_only_git_and_own_scope_commands_pass(self) -> None:
+        allowed = [
+            "git status",
+            "git diff",
+            "git diff -- src/ui.py",
+            "git log -n 5",
+            "git show HEAD",
+            "git stash list",
+            "git stash show",
+            "git clean -n -d",
+            "git add -n -A",
+            "git add -- src/api.py",
+            "git add -- src/api/routes.py",
+            "git checkout -- src/api.py",
+            "git restore -- src/api.py",
+            "git reset HEAD -- src/api.py",
+            "git commit --dry-run -a -m 'check'",
+            "git commit -qm 'api done' -m 'mentions -a inside message'",
+            "git commit -qma",  # `-m` consumes `a` as its value, not `-a`
+            "echo 'git stash && git reset --hard'",
+            "git status # git stash",
+        ]
+        for command in allowed:
+            with self.subTest(command=command):
+                self.assertIsNone(self.run_terminal("child-api", command))
+
+    def test_compound_commands_subshells_wrappers_and_dash_c(self) -> None:
+        sub = self.repo / "src"
+        self.assertBlocked(self.run_terminal("child-api", "cd src && git stash"), "api", "ui")
+        self.assertBlocked(self.run_terminal("child-api", "echo hi; git reset --hard"), "api", "ui")
+        self.assertBlocked(self.run_terminal("child-api", "echo hi\ngit clean -fd"), "api", "ui")
+        self.assertBlocked(self.run_terminal("child-api", "env FOO=1 git stash"), "api", "ui")
+        self.assertBlocked(self.run_terminal("child-api", "bash -c 'git stash'"), "api", "ui")
+        self.assertBlocked(self.run_terminal("child-api", f"git -C {sub} stash"), "api", "ui")
+        self.assertBlocked(self.run_terminal("child-api", "cd src && git add -- ui.py"), "api", "ui")
+        self.assertBlocked(self.run_terminal("child-api", "git -C src add -- ui.py"), "api", "ui")
+        # Path-limited own file from subdirectory via `cd` or `git -C` passes.
+        self.assertIsNone(self.run_terminal("child-api", "cd src && git add -- api.py"))
+        self.assertIsNone(self.run_terminal("child-api", "git -C src add -- api.py"))
+        # Subshell `cd` into an unrelated directory does not hide a following git stash in the repo.
+        other = (self.home.omh.parent / "unrelated-repo").resolve()
+        other.mkdir()
+        self.assertBlocked(self.run_terminal("child-api", f"(cd {other} && echo ok) && git stash"), "api", "ui")
+        # Git targeting an unrelated checkout outside the workspace passes.
+        self.assertIsNone(self.run_terminal("child-api", f"git -C {other} stash"))
+        # Calling from `/tmp` with `git -C <workspace>` still blocks.
+        with mock.patch.dict(os.environ, {"TERMINAL_CWD": str(other)}):
+            self.assertBlocked(self.run_terminal("child-api", f"git -C {self.repo} stash"), "api", "ui")
+
+    def test_no_other_writer_parent_and_unbound_sessions_are_unchanged(self) -> None:
+        # Parent session is unchanged even while writing children are out.
+        self.assertIsNone(self.run_terminal(PARENT, "git stash"))
+        self.assertIsNone(self.run_terminal(PARENT, "git reset --hard"))
+        # Unbound child session is unchanged.
+        start(self.home, "plain-child", "sa-plain", "unrelated task", now=time.time())
+        self.assertIsNone(self.run_terminal("plain-child", "git stash"))
+        # Once sibling `ui` settles, `api` is the sole writer and behavior is unchanged.
+        _returned(self.home, "ui", "write_file")
+        settled = dag_tests.call(action="settle", run=RUN, node="ui", outcome="accepted")
+        self.assertEqual(settled["status"], "ok", settled)
+        self.assertIsNone(self.run_terminal("child-api", "git stash"))
+        self.assertIsNone(self.run_terminal("child-api", "git add -A && git commit -qm 'solo'"))
+
+
+class ReadOnlyChildSharedGitTests(_SharedGitFixture):
+    include_review = True
+
+    def test_read_only_child_is_refused_mutating_git_while_writers_are_out(self) -> None:
+        for command in (
+            "git stash",
+            "git reset --hard",
+            "git clean -fd",
+            "git checkout -- src/api.py",
+            "git restore src/api.py",
+            "git switch main",
+            "git add -- src/api.py",
+            "git commit -qm 'nope'",
+        ):
+            with self.subTest(command=command):
+                directive = self.run_terminal("child-review", command)
+                self.assertBlocked(directive, "review", "api")
+                assert directive is not None
+                self.assertIn("read-only", directive["message"])
+        # Read-only git commands still pass for the read-only child.
+        for command in ("git status", "git diff", "git log -n 1", "git stash list", "git stash show"):
+            with self.subTest(allowed=command):
+                self.assertIsNone(self.run_terminal("child-review", command))
+
+    def test_only_read_only_sibling_does_not_trigger_guard_on_sole_writer(self) -> None:
+        _returned(self.home, "ui", "write_file")
+        self.assertEqual(dag_tests.call(action="settle", run=RUN, node="ui", outcome="accepted")["status"], "ok")
+        # Only `review` (read_only=True) remains open beside `api`: no other *writing* node is out.
+        self.assertIsNone(self.run_terminal("child-api", "git stash"))
+
+
+class SettleOverlappingCommitTests(_SharedGitFixture):
+    def test_settling_node_that_committed_sibling_scope_reports_changed_not_clean(self) -> None:
+        # Simulate a child bypassing the hook (e.g. via a script or git alias) and committing both files.
+        _git(self.repo, "add", "-A")
+        _git(self.repo, "commit", "-qm", "api accidentally committed ui")
+        _returned(self.home, "api", "terminal")
+        api = dag_tests.call(action="settle", run=RUN, node="api", outcome="accepted")
+        self.assertEqual(api["status"], "ok", api)
+        api_row = next(item for item in api["nodes"] if item["id"] == "api")
+        self.assertEqual(api_row["workspace"]["state"], "changed")
+        self.assertEqual(api_row["workspace"]["paths"], ["src/ui.py"])
+        self.assertTrue(api_row["workspace"]["overlap"])
+        self.assertIn("src/ui.py", api["say"])
+        # Verdict cannot report verified before a later verify checks the reported change.
+        record = dag_run.read_run(dag_run.record_path(self.home.omh, PARENT, RUN))
+        assert record is not None
+        self.assertIn("workspace_changes_unverified", dag_run.goal_verdict(record, dag_run.derive(record, [], 0))[1])
+        # Handing out verify includes the flagged sibling path in its context brief.
+        _returned(self.home, "ui", "write_file")
+        ui = dag_tests.call(action="settle", run=RUN, node="ui", outcome="accepted")
+        self.assertEqual(ui["status"], "ok", ui)
+        self.assertIn("src/ui.py", ui["calls"][0]["tasks"][0]["context"])
+
+    def test_settling_node_that_committed_only_own_scope_stays_clean_while_sibling_is_dirty(self) -> None:
+        _git(self.repo, "add", "--", "src/api.py")
+        _git(self.repo, "commit", "-qm", "api only")
+        _returned(self.home, "api", "terminal")
+        api = dag_tests.call(action="settle", run=RUN, node="api", outcome="accepted")
+        self.assertEqual(api["status"], "ok", api)
+        api_row = next(item for item in api["nodes"] if item["id"] == "api")
+        self.assertEqual(api_row["workspace"]["state"], "clean")
+        self.assertEqual(api_row["workspace"]["paths"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

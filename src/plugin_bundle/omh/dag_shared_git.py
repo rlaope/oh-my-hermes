@@ -1,0 +1,769 @@
+"""Refuse whole-tree, index, or stash git commands from a dag-ulw child while another writer is active.
+
+Parallel dag-ulw nodes share one checkout, including its git index and stash.
+`dag_scope_guard` blocks structured `write_file`/`patch` calls outside a node's
+declared scope; this module adds the matching `terminal` guard for git commands
+that can discard (`git stash`, `git reset --hard`, `git clean -f`, broad
+`git checkout`/`restore`/`switch`) or commit (`git add -A`/`.`, `git commit -a`,
+or a plain `git commit` while out-of-scope paths are staged) a sibling writing
+node's work (#4097).
+
+The guard is active only for a bound child session while at least one other
+non-`read_only`, non-`fanout` node in the same DAG run has an open attempt.
+With no other writing node out, or for the parent's own session or an unbound
+session, nothing is blocked here. Read-only git commands (`status`, `diff`,
+`log`, `stash list`, `stash show`) and path-limited staging/commits within the
+node's own write scope continue to pass.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shlex
+from collections.abc import Callable, Iterable, Mapping
+from pathlib import Path
+from typing import Any, Final
+
+from . import dag_run
+from .dag_workspace import _comparable, _covered, _inside, staged_paths
+
+_MAX_SHELL_DEPTH: Final = 3
+_SEPARATORS: Final = frozenset({"&&", "||", "|", "|&", ";", ";;", ";&", ";;&", "&", "(", ")", "\n"})
+_REDIRECT: Final = re.compile(r"^&?[<>]+[&|]?$")
+_OPERATOR_RUN: Final = re.compile(r"^[();<>|&\n]+$")
+_ASSIGNMENT: Final = re.compile(r"^([A-Za-z_][A-Za-z_0-9]*)\+?=(.*)$")
+_WINDOWS_EXE: Final = re.compile(r"\.(?:exe|cmd|bat|com)$", re.IGNORECASE)
+_SHELLS: Final = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
+
+_WRAPPERS: Final[Mapping[str, frozenset[str]]] = {
+    "env": frozenset({"-u", "--unset", "-C", "--chdir", "-a", "--argv0"}),
+    "command": frozenset(),
+    "builtin": frozenset(),
+    "exec": frozenset({"-a"}),
+    "nohup": frozenset(),
+    "time": frozenset({"-f", "--format", "-o", "--output"}),
+    "nice": frozenset({"-n", "--adjustment"}),
+    "timeout": frozenset({"-s", "--signal", "-k", "--kill-after"}),
+    "sudo": frozenset({
+        "-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt",
+        "-C", "--close-from", "-D", "--chdir", "-U", "--other-user", "-r", "--role", "-t", "--type",
+    }),
+    "stdbuf": frozenset({"-i", "-o", "-e"}),
+}
+_WRAPPER_POSITIONALS: Final[Mapping[str, int]] = {"timeout": 1}
+
+_GIT_GLOBAL_VALUE: Final = frozenset({
+    "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--list-cmds",
+})
+_GIT_READ_ONLY: Final = frozenset({
+    "annotate", "blame", "cat-file", "check-attr", "check-ignore", "check-mailmap", "check-ref-format",
+    "cherry", "count-objects", "describe", "diff", "diff-files", "diff-index", "diff-tree",
+    "for-each-ref", "grep", "help", "log", "ls-files", "ls-remote", "ls-tree", "merge-base",
+    "name-rev", "range-diff", "reflog", "rev-list", "rev-parse", "shortlog", "show", "show-branch",
+    "show-ref", "status", "symbolic-ref", "var", "verify-commit", "verify-pack", "verify-tag",
+    "version", "whatchanged",
+})
+_STASH_READ_ONLY: Final = frozenset({"list", "show"})
+
+_CLEAN_VALUE_FLAGS: Final = frozenset({"-e", "--exclude"})
+_ADD_VALUE_FLAGS: Final = frozenset({"--chmod", "--pathspec-from-file"})
+_COMMIT_VALUE_FLAGS: Final = frozenset({
+    "-m", "--message", "-F", "--file", "-C", "--reuse-message", "-c", "--reedit-message",
+    "--fixup", "--squash", "--author", "--date", "-t", "--template", "--cleanup",
+    "-u", "--untracked-files", "-S", "--gpg-sign", "--pathspec-from-file", "--trailer",
+})
+_CHECKOUT_VALUE_FLAGS: Final = frozenset({
+    "-b", "-B", "--orphan", "--conflict", "--pathspec-from-file", "-U", "--unified",
+    "--inter-hunk-context", "--recurse-submodules", "--track",
+})
+_RESTORE_VALUE_FLAGS: Final = frozenset({
+    "-s", "--source", "--conflict", "--pathspec-from-file", "--recurse-submodules",
+})
+_RESET_VALUE_FLAGS: Final = frozenset({"--pathspec-from-file", "--recurse-submodules"})
+_RM_VALUE_FLAGS: Final = frozenset({"--pathspec-from-file"})
+
+_DYNAMIC_OR_BROAD: Final = ("$", "`")
+_GLOB_CHARS: Final = frozenset("*?[")
+_WHOLE_DOT_SPECS: Final = frozenset({".", "./", ".\\", "/", "\\"})
+
+
+def active_writing_siblings(record: Mapping[str, Any], node: Mapping[str, Any]) -> list[str]:
+    """Other nodes in this run that can write to the shared checkout and have an open attempt."""
+    if record.get("cancelled_at") is not None:
+        return []
+    states = dag_run.derive(record, (), 0.0) if record.get("repairs") else {}
+    node_id = str(node.get("id", ""))
+    siblings: list[str] = []
+    for other in record.get("nodes") or []:
+        other_id = str(other.get("id", ""))
+        if other_id == node_id or other.get("read_only") is True:
+            continue
+        attempts = other.get("attempts") or []
+        if not attempts:
+            continue
+        latest = attempts[-1]
+        if latest.get("lane") == "fanout":
+            continue
+        if latest.get("lane") == "parent" and states and states.get(other_id, {}).get("state") == "superseded":
+            continue
+        if dag_run.attempt_open(latest):
+            siblings.append(other_id)
+    return siblings
+
+
+def shared_git_directive(
+    *,
+    command: str,
+    cwd: str,
+    workdir: str,
+    record: Mapping[str, Any],
+    node: Mapping[str, Any],
+    active_siblings: Iterable[str],
+    run_command: Callable[..., Mapping[str, object]] | None = None,
+) -> dict[str, str] | None:
+    """Return a `block` directive when ``command`` risks a sibling writer's checkout state, else None."""
+    if not command or "git" not in command.lower():
+        return None
+    siblings = [str(s) for s in active_siblings if str(s)]
+    if not siblings:
+        return None
+    pinned = record.get("workspace_root")
+    base_raw = pinned if isinstance(pinned, str) and pinned else cwd
+    base = _comparable(base_raw)
+    start_cwd = os.path.join(cwd, os.path.expanduser(workdir)) if workdir else cwd
+    own_scope = [str(entry) for entry in node.get("write_scope") or []]
+    sibling_scopes = [
+        str(entry)
+        for other in record.get("nodes") or []
+        if str(other.get("id", "")) in set(siblings)
+        for entry in other.get("write_scope") or []
+    ]
+    read_only = node.get("read_only") is True
+    remote_backend = bool(record.get("backend"))
+    reason = _inspect_command(
+        command,
+        start_cwd=start_cwd,
+        base=base,
+        own_scope=own_scope,
+        sibling_scopes=sibling_scopes,
+        read_only=read_only,
+        remote_backend=remote_backend,
+        run_command=run_command,
+        depth=0,
+    )
+    if reason is None:
+        return None
+    return {
+        "action": "block",
+        "message": _refusal_message(
+            reason=reason,
+            run=str(record.get("run", "")),
+            node=node,
+            siblings=siblings,
+            own_scope=own_scope,
+            read_only=read_only,
+        ),
+    }
+
+
+def _tokenize(command: str) -> list[str]:
+    joined = command.replace("\\\r\n", "").replace("\\\n", "")
+    lexer = shlex.shlex(joined, posix=True, punctuation_chars=";&|()\n<>")
+    lexer.whitespace = " \t\r"
+    lexer.whitespace_split = True
+    lexer.commenters = "#"
+    try:
+        return list(lexer)
+    except ValueError:
+        return []
+
+
+def _split_segments(tokens: list[str]) -> list[tuple[str, list[str]]]:
+    """Return ``(control_op, words)`` items with redirections stripped, keeping ``(`` / ``)`` boundaries."""
+    items: list[tuple[str, list[str]]] = []
+    current: list[str] = []
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        index += 1
+        if token in _SEPARATORS or (_OPERATOR_RUN.match(token) and not _REDIRECT.match(token)):
+            if current:
+                items.append(("", current))
+                current = []
+            for ch in token:
+                if ch in ("(", ")"):
+                    items.append((ch, []))
+            continue
+        if _REDIRECT.match(token):
+            if current and current[-1].isdigit():
+                current.pop()
+            index += 1
+            continue
+        current.append(token)
+    if current:
+        items.append(("", current))
+    return items
+
+
+def _basename(token: str) -> str:
+    name = token.replace("\\", "/").rsplit("/", 1)[-1]
+    return _WINDOWS_EXE.sub("", name).lower()
+
+
+def _unwrap_segment(words: list[str]) -> tuple[dict[str, str], list[str]]:
+    """Strip leading env assignments and transparent command wrappers."""
+    env_vars: dict[str, str] = {}
+    index = 0
+    while index < len(words):
+        match = _ASSIGNMENT.match(words[index])
+        if match:
+            env_vars[match.group(1)] = match.group(2)
+            index += 1
+            continue
+        name = _basename(words[index])
+        if name not in _WRAPPERS:
+            return env_vars, words[index:]
+        value_opts = _WRAPPERS[name]
+        index += 1
+        positionals_needed = _WRAPPER_POSITIONALS.get(name, 0)
+        while index < len(words):
+            token = words[index]
+            if token == "--":
+                index += 1
+                break
+            if name == "env" and _ASSIGNMENT.match(token):
+                m = _ASSIGNMENT.match(token)
+                assert m is not None
+                env_vars[m.group(1)] = m.group(2)
+                index += 1
+                continue
+            if token.startswith("-") and token != "-":
+                flag, has_eq, _val = token.partition("=")
+                index += 1
+                if flag in value_opts and not has_eq and index < len(words):
+                    index += 1
+                continue
+            if positionals_needed > 0:
+                positionals_needed -= 1
+                index += 1
+                continue
+            break
+    return env_vars, []
+
+
+def _apply_cd(current_cwd: str, args: list[str]) -> str:
+    target = ""
+    index = 0
+    while index < len(args):
+        token = args[index]
+        if token == "--":
+            index += 1
+            if index < len(args):
+                target = args[index]
+            break
+        if token.startswith("-") and token != "-":
+            index += 1
+            continue
+        target = token
+        break
+    if not target or target == "-" or any(ch in target for ch in _DYNAMIC_OR_BROAD):
+        return current_cwd
+    return os.path.normpath(os.path.join(current_cwd, os.path.expanduser(target)))
+
+
+def _nested_shell_command(args: list[str]) -> str | None:
+    index = 0
+    while index < len(args):
+        token = args[index]
+        if token == "--":
+            return None
+        if token.startswith("-") and not token.startswith("--") and "c" in token[1:]:
+            return args[index + 1] if index + 1 < len(args) else None
+        if token in ("--command", "-c"):
+            return args[index + 1] if index + 1 < len(args) else None
+        if not token.startswith("-"):
+            return None
+        index += 1
+    return None
+
+
+def _inspect_command(
+    command: str,
+    *,
+    start_cwd: str,
+    base: str,
+    own_scope: list[str],
+    sibling_scopes: list[str],
+    read_only: bool,
+    remote_backend: bool,
+    run_command: Callable[..., Mapping[str, object]] | None,
+    depth: int,
+) -> str | None:
+    if depth > _MAX_SHELL_DEPTH or "git" not in command.lower():
+        return None
+    tokens = _tokenize(command)
+    if not tokens:
+        return None
+    segment_cwd = start_cwd
+    cwd_stack: list[str] = []
+    for control, words in _split_segments(tokens):
+        if control == "(":
+            cwd_stack.append(segment_cwd)
+            continue
+        if control == ")":
+            if cwd_stack:
+                segment_cwd = cwd_stack.pop()
+            continue
+        env_vars, cmd_words = _unwrap_segment(words)
+        if not cmd_words:
+            continue
+        exe = _basename(cmd_words[0])
+        if exe == "cd":
+            segment_cwd = _apply_cd(segment_cwd, cmd_words[1:])
+            continue
+        if exe in _SHELLS:
+            nested = _nested_shell_command(cmd_words[1:])
+            if nested:
+                reason = _inspect_command(
+                    nested,
+                    start_cwd=segment_cwd,
+                    base=base,
+                    own_scope=own_scope,
+                    sibling_scopes=sibling_scopes,
+                    read_only=read_only,
+                    remote_backend=remote_backend,
+                    run_command=run_command,
+                    depth=depth + 1,
+                )
+                if reason is not None:
+                    return reason
+            continue
+        if exe == "git":
+            reason = _inspect_git(
+                cmd_words[1:],
+                env_vars=env_vars,
+                segment_cwd=segment_cwd,
+                base=base,
+                own_scope=own_scope,
+                sibling_scopes=sibling_scopes,
+                read_only=read_only,
+                remote_backend=remote_backend,
+                run_command=run_command,
+            )
+            if reason is not None:
+                return reason
+    return None
+
+
+def _parse_git_global(args: list[str], env_vars: Mapping[str, str], segment_cwd: str) -> tuple[str, list[str], str, list[str]]:
+    """Consume git global options; return ``(effective_cwd, target_dirs, subcmd, subcmd_args)``."""
+    effective_cwd = segment_cwd
+    targets: list[str] = []
+    if env_vars.get("GIT_WORK_TREE"):
+        targets.append(os.path.join(effective_cwd, os.path.expanduser(env_vars["GIT_WORK_TREE"])))
+    if env_vars.get("GIT_DIR"):
+        targets.append(os.path.join(effective_cwd, os.path.expanduser(env_vars["GIT_DIR"])))
+    index = 0
+    while index < len(args):
+        token = args[index]
+        if token in ("-h", "--help", "-v", "--version"):
+            return effective_cwd, targets, "help", []
+        if not token.startswith("-") or token == "-":
+            return effective_cwd, targets, token.lower(), args[index + 1:]
+        if token == "--":
+            index += 1
+            if index < len(args):
+                return effective_cwd, targets, args[index].lower(), args[index + 1:]
+            return effective_cwd, targets, "", []
+        flag, has_eq, attached = token.partition("=")
+        if flag in _GIT_GLOBAL_VALUE:
+            if has_eq:
+                value = attached
+                index += 1
+            elif index + 1 < len(args):
+                value = args[index + 1]
+                index += 2
+            else:
+                return effective_cwd, targets, "", []
+            if flag == "-C":
+                effective_cwd = os.path.normpath(os.path.join(effective_cwd, os.path.expanduser(value)))
+            elif flag in ("--work-tree", "--git-dir"):
+                targets.append(os.path.join(effective_cwd, os.path.expanduser(value)))
+            continue
+        # Attached short global options `-C<dir>` / `-c<k=v>` without space.
+        if token.startswith("-C") and len(token) > 2:
+            value = token[2:]
+            effective_cwd = os.path.normpath(os.path.join(effective_cwd, os.path.expanduser(value)))
+            index += 1
+            continue
+        if token.startswith("-c") and len(token) > 2:
+            index += 1
+            continue
+        index += 1
+    return effective_cwd, targets, "", []
+
+
+def _touches_workspace(effective_cwd: str, extra_targets: Iterable[str], base: str) -> bool:
+    candidates = [effective_cwd, *extra_targets]
+    for raw in candidates:
+        if any(ch in raw for ch in _DYNAMIC_OR_BROAD):
+            return True
+        resolved = _comparable(raw)
+        if _inside(resolved, base) or _inside(base, resolved):
+            return True
+    return False
+
+
+def _parse_subcmd_args(
+    args: list[str], *, valued: frozenset[str] = frozenset()
+) -> tuple[set[str], list[str], list[str], bool]:
+    """Parse git subcommand options, separating operands before and after ``--``."""
+    flags: set[str] = set()
+    before_dd: list[str] = []
+    after_dd: list[str] = []
+    saw_dd = False
+    index = 0
+    while index < len(args):
+        token = args[index]
+        index += 1
+        if token == "--":
+            saw_dd = True
+            after_dd.extend(args[index:])
+            break
+        if token.startswith("--") and len(token) > 2:
+            flag, has_eq, _ = token.partition("=")
+            flags.add(flag)
+            if flag in valued and not has_eq and index < len(args):
+                index += 1
+            continue
+        if token.startswith("-") and len(token) > 1:
+            for pos, ch in enumerate(token[1:], 1):
+                short = "-" + ch
+                flags.add(short)
+                if short in valued:
+                    if pos == len(token) - 1 and index < len(args):
+                        index += 1
+                    break
+            continue
+        before_dd.append(token)
+    return flags, before_dd, after_dd, saw_dd
+
+
+def _pathspec_allowed(
+    spec: str,
+    *,
+    effective_cwd: str,
+    base: str,
+    own_scope: list[str],
+    sibling_scopes: list[str],
+    read_only: bool,
+) -> bool:
+    """True when ``spec`` stays strictly inside the node's own write scope."""
+    if read_only or not spec:
+        return False
+    stripped = spec.strip()
+    if stripped in _WHOLE_DOT_SPECS or stripped.startswith(":"):
+        return False
+    if any(ch in stripped for ch in _DYNAMIC_OR_BROAD):
+        return False
+    if any(ch in stripped for ch in _GLOB_CHARS):
+        # Allow a wildcard only when its static parent prefix is already inside a scoped directory.
+        static_prefix = re.split(r"[*?\[]", stripped, maxsplit=1)[0].rstrip("/\\")
+        if not static_prefix:
+            return False
+        prefix_target = _comparable(os.path.join(effective_cwd, os.path.expanduser(static_prefix)))
+        if not _inside(prefix_target, base):
+            return False
+        if own_scope:
+            return _covered(prefix_target, own_scope, base)
+        return not _covered(prefix_target, sibling_scopes, base)
+    target = _comparable(os.path.join(effective_cwd, os.path.expanduser(stripped)))
+    if not _inside(target, base):
+        # Relative `..` escaping above workspace root is unsafe in git commands on this repo.
+        return False
+    if target == base:
+        return False
+    if own_scope:
+        return _covered(target, own_scope, base)
+    return not _covered(target, sibling_scopes, base)
+
+
+def _staged_outside_scope(
+    *,
+    effective_cwd: str,
+    base: str,
+    own_scope: list[str],
+    sibling_scopes: list[str],
+    read_only: bool,
+    remote_backend: bool,
+    run_command: Callable[..., Mapping[str, object]] | None,
+) -> list[str]:
+    if remote_backend or run_command is None:
+        return []
+    probe_dir = Path(effective_cwd)
+    if not probe_dir.is_dir():
+        probe_dir = Path(base)
+    staged = staged_paths(probe_dir, run_command)
+    if not staged:
+        return []
+    outside: list[str] = []
+    for abs_path in staged:
+        target = _comparable(abs_path)
+        if not _inside(target, base):
+            continue
+        if read_only:
+            outside.append(os.path.relpath(target, base).replace(os.sep, "/"))
+            continue
+        if own_scope:
+            if not _covered(target, own_scope, base):
+                outside.append(os.path.relpath(target, base).replace(os.sep, "/"))
+        elif _covered(target, sibling_scopes, base):
+            outside.append(os.path.relpath(target, base).replace(os.sep, "/"))
+    return outside
+
+
+def _inspect_git(
+    args: list[str],
+    *,
+    env_vars: Mapping[str, str],
+    segment_cwd: str,
+    base: str,
+    own_scope: list[str],
+    sibling_scopes: list[str],
+    read_only: bool,
+    remote_backend: bool,
+    run_command: Callable[..., Mapping[str, object]] | None,
+) -> str | None:
+    effective_cwd, extra_targets, subcmd, sub_args = _parse_git_global(args, env_vars, segment_cwd)
+    if not subcmd or subcmd in _GIT_READ_ONLY:
+        return None
+    if not _touches_workspace(effective_cwd, extra_targets, base):
+        return None
+
+    if subcmd == "stash":
+        flags, before_dd, _after_dd, _saw_dd = _parse_subcmd_args(sub_args)
+        if flags & {"-h", "--help"}:
+            return None
+        action = before_dd[0].lower() if before_dd else "push"
+        if action in _STASH_READ_ONLY:
+            return None
+        return f"`git stash {action}` mutates the shared checkout and stash"
+
+    if subcmd == "reset":
+        flags, before_dd, after_dd, saw_dd = _parse_subcmd_args(sub_args, valued=_RESET_VALUE_FLAGS)
+        if flags & {"-h", "--help"}:
+            return None
+        if flags & {"--hard", "--merge", "--keep"}:
+            return "`git reset --hard` (or `--merge`/`--keep`) discards working-tree changes across the shared checkout"
+        if read_only:
+            return "`git reset` mutates the shared checkout from a read-only node"
+        if flags & {"--pathspec-from-file", "-p", "--patch"}:
+            return "`git reset` with interactive or file-sourced pathspecs cannot be confined to your scope"
+        if saw_dd and after_dd:
+            bad = [
+                spec for spec in after_dd
+                if not _pathspec_allowed(
+                    spec, effective_cwd=effective_cwd, base=base, own_scope=own_scope,
+                    sibling_scopes=sibling_scopes, read_only=read_only,
+                )
+            ]
+            if bad:
+                return f"`git reset` touches paths outside your scope ({', '.join(bad[:4])})"
+            return None
+        return "`git reset` without own-scope pathspecs alters the shared index or HEAD"
+
+    if subcmd == "clean":
+        flags, _before_dd, _after_dd, _saw_dd = _parse_subcmd_args(sub_args, valued=_CLEAN_VALUE_FLAGS)
+        if flags & {"-h", "--help", "-n", "--dry-run"}:
+            return None
+        if flags & {"-f", "--force", "-i", "--interactive"}:
+            return "`git clean -f` removes untracked files across the shared checkout"
+        return None
+
+    if subcmd == "switch":
+        flags, _before_dd, _after_dd, _saw_dd = _parse_subcmd_args(sub_args)
+        if flags & {"-h", "--help"}:
+            return None
+        return "`git switch` switches branches across the shared checkout"
+
+    if subcmd == "checkout":
+        flags, before_dd, after_dd, saw_dd = _parse_subcmd_args(sub_args, valued=_CHECKOUT_VALUE_FLAGS)
+        if flags & {"-h", "--help"}:
+            return None
+        if read_only:
+            return "`git checkout` mutates the shared checkout from a read-only node"
+        if flags & {"-b", "-B", "--orphan", "--detach", "--pathspec-from-file", "-p", "--patch"}:
+            return "`git checkout` changes the shared branch or whole checkout"
+        if saw_dd:
+            if not after_dd:
+                return "`git checkout --` with no pathspecs targets the shared checkout"
+            bad = [
+                spec for spec in after_dd
+                if not _pathspec_allowed(
+                    spec, effective_cwd=effective_cwd, base=base, own_scope=own_scope,
+                    sibling_scopes=sibling_scopes, read_only=read_only,
+                )
+            ]
+            if bad:
+                return f"`git checkout` touches paths outside your scope ({', '.join(bad[:4])})"
+            return None
+        if not before_dd:
+            return "`git checkout` without own-scope pathspecs affects the shared checkout"
+        if len(before_dd) == 1:
+            if _pathspec_allowed(
+                before_dd[0], effective_cwd=effective_cwd, base=base, own_scope=own_scope,
+                sibling_scopes=sibling_scopes, read_only=read_only,
+            ):
+                return None
+            return f"`git checkout {before_dd[0]}` switches branches or touches paths outside your scope"
+        # Two+ operands without `--`: either all pathspecs or `<tree-ish> <pathspecs...>`.
+        tail = before_dd if _pathspec_allowed(
+            before_dd[0], effective_cwd=effective_cwd, base=base, own_scope=own_scope,
+            sibling_scopes=sibling_scopes, read_only=read_only,
+        ) else before_dd[1:]
+        bad = [
+            spec for spec in tail
+            if not _pathspec_allowed(
+                spec, effective_cwd=effective_cwd, base=base, own_scope=own_scope,
+                sibling_scopes=sibling_scopes, read_only=read_only,
+            )
+        ]
+        if bad:
+            return f"`git checkout` touches paths outside your scope ({', '.join(bad[:4])})"
+        return None
+
+    if subcmd == "restore":
+        flags, before_dd, after_dd, saw_dd = _parse_subcmd_args(sub_args, valued=_RESTORE_VALUE_FLAGS)
+        if flags & {"-h", "--help"}:
+            return None
+        if read_only:
+            return "`git restore` mutates the shared checkout from a read-only node"
+        if flags & {"--pathspec-from-file", "-p", "--patch"}:
+            return "`git restore` with interactive or file-sourced pathspecs cannot be confined to your scope"
+        specs = after_dd if saw_dd else before_dd
+        if not specs:
+            return "`git restore` with no own-scope pathspecs affects the shared checkout"
+        bad = [
+            spec for spec in specs
+            if not _pathspec_allowed(
+                spec, effective_cwd=effective_cwd, base=base, own_scope=own_scope,
+                sibling_scopes=sibling_scopes, read_only=read_only,
+            )
+        ]
+        if bad:
+            return f"`git restore` touches paths outside your scope ({', '.join(bad[:4])})"
+        return None
+
+    if subcmd == "add":
+        flags, before_dd, after_dd, saw_dd = _parse_subcmd_args(sub_args, valued=_ADD_VALUE_FLAGS)
+        if flags & {"-h", "--help", "-n", "--dry-run"}:
+            return None
+        if read_only:
+            return "`git add` mutates the shared index from a read-only node"
+        if flags & {"-A", "--all", "-u", "--update", "--no-ignore-removal", "-i", "--interactive",
+                    "-p", "--patch", "-e", "--edit", "--pathspec-from-file"}:
+            return "`git add -A`/`-u` stages changes across the whole shared checkout"
+        specs = after_dd if saw_dd else before_dd
+        if not specs:
+            return "`git add` without own-scope pathspecs stages outside your scope"
+        bad = [
+            spec for spec in specs
+            if not _pathspec_allowed(
+                spec, effective_cwd=effective_cwd, base=base, own_scope=own_scope,
+                sibling_scopes=sibling_scopes, read_only=read_only,
+            )
+        ]
+        if bad:
+            return f"`git add` stages paths outside your scope ({', '.join(bad[:4])})"
+        return None
+
+    if subcmd == "commit":
+        flags, before_dd, after_dd, saw_dd = _parse_subcmd_args(sub_args, valued=_COMMIT_VALUE_FLAGS)
+        if flags & {"-h", "--help", "--dry-run"}:
+            return None
+        if read_only:
+            return "`git commit` mutates the shared repository from a read-only node"
+        if flags & {"-a", "--all"}:
+            return "`git commit -a` commits tracked changes across the entire shared checkout"
+        if flags & {"-i", "--include", "--interactive", "-p", "--patch", "--pathspec-from-file"}:
+            return "`git commit` with `--include`/interactive/file-sourced pathspecs can commit outside your scope"
+        specs = after_dd if saw_dd else before_dd
+        if specs:
+            bad = [
+                spec for spec in specs
+                if not _pathspec_allowed(
+                    spec, effective_cwd=effective_cwd, base=base, own_scope=own_scope,
+                    sibling_scopes=sibling_scopes, read_only=read_only,
+                )
+            ]
+            if bad:
+                return f"`git commit` names paths outside your scope ({', '.join(bad[:4])})"
+            return None
+        # Plain `git commit` commits whatever is currently staged in the shared index.
+        outside_staged = _staged_outside_scope(
+            effective_cwd=effective_cwd,
+            base=base,
+            own_scope=own_scope,
+            sibling_scopes=sibling_scopes,
+            read_only=read_only,
+            remote_backend=remote_backend,
+            run_command=run_command,
+        )
+        if outside_staged:
+            shown = ", ".join(outside_staged[:4])
+            more = f" (+{len(outside_staged) - 4} more)" if len(outside_staged) > 4 else ""
+            return f"`git commit` would commit staged paths outside your scope ({shown}{more})"
+        return None
+
+    if subcmd in ("rm", "mv"):
+        flags, before_dd, after_dd, saw_dd = _parse_subcmd_args(
+            sub_args, valued=_RM_VALUE_FLAGS if subcmd == "rm" else frozenset(),
+        )
+        if flags & {"-h", "--help", "-n", "--dry-run"}:
+            return None
+        if read_only:
+            return f"`git {subcmd}` mutates the shared checkout from a read-only node"
+        specs = after_dd if saw_dd else before_dd
+        if not specs:
+            return f"`git {subcmd}` without own-scope pathspecs affects the shared checkout"
+        bad = [
+            spec for spec in specs
+            if not _pathspec_allowed(
+                spec, effective_cwd=effective_cwd, base=base, own_scope=own_scope,
+                sibling_scopes=sibling_scopes, read_only=read_only,
+            )
+        ]
+        if bad:
+            return f"`git {subcmd}` touches paths outside your scope ({', '.join(bad[:4])})"
+        return None
+
+    return None
+
+
+def _refusal_message(
+    *,
+    reason: str,
+    run: str,
+    node: Mapping[str, Any],
+    siblings: list[str],
+    own_scope: list[str],
+    read_only: bool,
+) -> str:
+    node_id = str(node.get("id", ""))
+    active_list = ", ".join(siblings)
+    if read_only:
+        return (
+            f"OMH blocked this git command for read-only DAG node {node_id} in run {run}: {reason}, "
+            f"while sibling writing node(s) ({active_list}) are active in this shared checkout. "
+            "Use read-only git (`git status`, `git diff`, `git log`, `git stash list`, `git stash show`) "
+            "and write findings into your handoff report; only a writing node may stage its own files with "
+            "`git add -- <own paths>`."
+        )
+    scope_note = f" (your scope: {', '.join(own_scope)})" if own_scope else ""
+    return (
+        f"OMH blocked this git command for DAG node {node_id} in run {run}: {reason}, "
+        f"while sibling writing node(s) ({active_list}) are active in this shared checkout{scope_note}. "
+        "Stage and commit only your own scope paths by name (`git add -- <own paths>`, then `git commit`), "
+        "or restore only your own files with `git checkout -- <own paths>` / `git restore -- <own paths>`."
+    )
