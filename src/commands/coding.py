@@ -3916,7 +3916,7 @@ def _add_coding_commands(sub) -> None:
     prepare_input.add_argument("--units", help="JSON unit list path, or '-' for stdin.")
     prepare_input.add_argument(
         "--from-document-plan",
-        help="document_chunk_plan/v1 file (omh_document_plan output): one unit per range, each with its input budget.",
+        help="document_chunk_plan/v1 file (a saved plan file): one unit per range, each with its input budget.",
     )
     fanout_prepare.add_argument(
         "--report-dir",

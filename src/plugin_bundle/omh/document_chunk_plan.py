@@ -23,9 +23,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
 import re
-import secrets
 import time
 from pathlib import Path
 from typing import Any
@@ -59,7 +57,6 @@ MAX_LINES = 100_000_000
 MAX_OUTLINE_ENTRIES = 500
 MAX_TITLE_CHARS = 200
 MAX_SOURCE_CHARS = 1_000
-MAX_NOTE_CHARS = 500
 MAX_RANGES = 1_000
 # Hashing is a full read of the file; past this size the identity falls back
 # to size plus mtime, which a rewrite still moves, and the result says so.
@@ -91,7 +88,6 @@ LEDGER_BINDING_WARNING = (
 )
 PLAN_ID_HEX_CHARS = 12
 _PLAN_ID = re.compile(r"\A[0-9a-f]{12}\Z")
-_MAX_PLAN_FILE_BYTES = 4 * 1024 * 1024
 
 # A hash of a credential file is still a fingerprint of a secret. These names
 # are never hashed; the plan then records the label alone.
@@ -114,9 +110,6 @@ CLAIM_BOUNDARY = (
 class DocumentPlanError(ValueError):
     """The request cannot become a plan, or the stored plan cannot be trusted."""
 
-
-class DocumentPlanMissing(DocumentPlanError):
-    """No plan file exists for this id -- distinct from one that exists and cannot be read."""
 
 
 def strip_control_characters(value: object) -> str:
@@ -597,8 +590,8 @@ def delegation_hint(plan: dict[str, Any]) -> dict[str, Any]:
         "tool": "delegate_task" if fan_out else "read_file",
         "per_range_brief_template": template,
         "after_each_range": (
-            f"omh_document_plan action=mark plan_id={plan['plan_id']} chunk=<n> state=covered "
-            "(the next chunk advances to state=next)"
+            f"mark chunk <n> of plan {plan['plan_id']} covered in your notes and read the next one "
+            "(the plan file is a record; no tool updates it)"
         ),
     }
     hint["status"] = DELEGATION_HINT_STATUS
@@ -698,74 +691,6 @@ def build_document_plan(
     return plan
 
 
-def documents_root(omh_home: Path) -> Path:
-    return omh_home / "documents"
-
-
-def plan_path(omh_home: Path, plan_id: str) -> Path:
-    if not _PLAN_ID.match(plan_id):
-        raise DocumentPlanError("plan_id must be the 12-hex id a plan action returned")
-    return documents_root(omh_home) / plan_id / "plan.json"
-
-
-def _reject_symlink_ancestry(path: Path, *, root: Path) -> None:
-    current = path
-    while True:
-        if current.is_symlink():
-            raise DocumentPlanError("refusing a symlinked document plan path")
-        if current == root or current == current.parent:
-            return
-        current = current.parent
-
-
-def write_document_plan(omh_home: Path, plan: dict[str, Any]) -> Path:
-    destination = plan_path(omh_home, str(plan["plan_id"]))
-    _reject_symlink_ancestry(destination, root=omh_home)
-    temporary = destination.with_name(f".{destination.name}.{os.getpid()}-{secrets.token_hex(8)}.tmp")
-    cleanup_error: OSError | None = None
-    try:
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        _reject_symlink_ancestry(destination, root=omh_home)
-        with temporary.open("x", encoding="utf-8") as handle:
-            handle.write(json.dumps(plan, sort_keys=True, indent=2) + "\n")
-        os.replace(temporary, destination)
-    except OSError as error:
-        raise DocumentPlanError(f"document plan destination is not writable: {error.__class__.__name__}") from error
-    finally:
-        # A leftover temp file is the write's own failure; the cleanup's
-        # failure is reported the same way, never as a raw OSError.
-        if temporary.exists() and not temporary.is_symlink():
-            try:
-                temporary.unlink()
-            except OSError as error:
-                cleanup_error = error
-    if cleanup_error is not None:
-        raise DocumentPlanError(
-            f"document plan temporary file could not be removed: {cleanup_error.__class__.__name__}"
-        ) from cleanup_error
-    return destination
-
-
-def read_document_plan(omh_home: Path, plan_id: str) -> dict[str, Any]:
-    """Re-read one plan; a missing, oversized, or foreign file is a refusal."""
-    path = plan_path(omh_home, plan_id)
-    _reject_symlink_ancestry(path, root=omh_home)
-    try:
-        with path.open(encoding="utf-8") as handle:
-            raw = handle.read(_MAX_PLAN_FILE_BYTES + 1)
-    except FileNotFoundError:
-        raise DocumentPlanMissing(f"no document plan {plan_id} in this OMH home") from None
-    except OSError as error:
-        raise DocumentPlanError(f"document plan {plan_id} is unreadable: {error.__class__.__name__}") from error
-    if len(raw) > _MAX_PLAN_FILE_BYTES:
-        raise DocumentPlanError(f"document plan {plan_id} exceeds the plan file size cap")
-    try:
-        data = json.loads(raw)
-    except ValueError:
-        raise DocumentPlanError(f"document plan {plan_id} is not valid JSON") from None
-    return validate_document_plan(data, expected_plan_id=plan_id)
-
-
 def validate_document_plan(data: object, *, expected_plan_id: str | None = None) -> dict[str, Any]:
     """The shape every consumer may rely on, from the tool or from a plan file."""
     if not isinstance(data, dict):
@@ -805,51 +730,3 @@ def validate_document_plan(data: object, *, expected_plan_id: str | None = None)
     if not isinstance(data.get("delegation_hint"), dict):
         raise DocumentPlanError("document plan carries no delegation_hint")
     return data
-
-
-def mark_document_plan_chunk(
-    omh_home: Path,
-    plan_id: str,
-    chunk: object,
-    state: object,
-    note: object = "",
-    *,
-    now: str | None = None,
-) -> dict[str, Any]:
-    """Set one chunk's state and keep exactly one chunk `next` while work remains.
-
-    Marking a chunk covered advances `next` to the lowest missing chunk when
-    none is next; marking a chunk next demotes any other next chunk back to
-    missing; and while any chunk is missing exactly one is next, so a chunk
-    marked missing when nothing else is next is promoted straight back to
-    next -- it is the next thing to read. The mark records the caller's
-    statement, never an observation.
-    """
-    plan = read_document_plan(omh_home, plan_id)
-    state_text = strip_control_characters(state).casefold()
-    if state_text not in CHUNK_STATES:
-        raise DocumentPlanError("state must be one of " + ", ".join(CHUNK_STATES))
-    index = _optional_count({"chunk": chunk}, "chunk", maximum=MAX_RANGES)
-    if index is None:
-        raise DocumentPlanError("mark needs the chunk number to update")
-    if index > plan["range_count"]:
-        raise DocumentPlanError(f"chunk {index} is past the last range {plan['range_count']}")
-    note_text = strip_control_characters(note)
-    if len(note_text) > MAX_NOTE_CHARS:
-        raise DocumentPlanError(f"note is capped at {MAX_NOTE_CHARS} characters")
-    stamp = now or _utc_now()
-    ledger = plan["ledger"]
-    key = str(index)
-    if state_text == "next":
-        for other_key, entry in ledger.items():
-            if other_key != key and entry.get("state") == "next":
-                entry["state"] = "missing"
-    ledger[key] = {"state": state_text, "note": note_text, "marked_at": stamp}
-    if not any(entry.get("state") == "next" for entry in ledger.values()):
-        for other_key in sorted(ledger, key=int):
-            if ledger[other_key].get("state") == "missing":
-                ledger[other_key]["state"] = "next"
-                break
-    plan["updated_at"] = stamp
-    write_document_plan(omh_home, plan)
-    return plan

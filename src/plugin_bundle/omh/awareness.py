@@ -7378,7 +7378,7 @@ def awareness_primer_context() -> str:
                 "On a collision, prefer the OMH workflow when the result should persist or carry "
                 "evidence; natives win one-shot lookups."
             ),
-            "Use message-specific route hints when present; they should outrank this always-on rail.",
+            "The first skill the per-message skill line names is OMH's route; it outranks this rail.",
             str(payload["reply_rule"]),
             "Boundary: " + str(payload["evidence_boundary"]),
             # `tool_hints` in the context brief is not this rail: `pre_llm_call`

@@ -2841,7 +2841,8 @@ and when Hermes starts it takes that interpreter's own `site-packages` off
 interpreter yourself, even with the same `-I` flag Hermes' launcher uses, and
 is still absent for the plugin (#2415); the refusal's `off_path_install` names
 it. A check run outside Hermes cannot show what the plugin sees: ask Hermes to
-call `omh_probe` and read its `package_backend` row. Delete such a copy (the
+call `omh_loop` and read the `package_backend` block of its answer, which the
+plugin interpreter writes. Delete such a copy (the
 `omh` directory and the `oh_my_hermes-*.dist-info` beside it) so a later
 reader does not mistake it for the install the plugin uses.
 

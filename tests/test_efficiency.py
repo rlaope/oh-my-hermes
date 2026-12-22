@@ -466,7 +466,7 @@ class EfficiencyContractTests(unittest.TestCase):
         self.assertIn("tracks prepared against observed", primer_context)
         self.assertIn("otherwise native skills and tools are correct", primer_context)
         self.assertNotIn("consider OMH before generic tools", primer_context)
-        self.assertIn("Use message-specific route hints", primer_context)
+        self.assertIn("The first skill the per-message skill line names", primer_context)
         self.assertIn("not observed execution", primer_context)
         self.assertIn("the omh-routing skill", primer_context)
         self.assertIn("omh_status", primer_context)

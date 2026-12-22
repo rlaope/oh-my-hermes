@@ -50,7 +50,7 @@ _FAMILY_DEFINITIONS = (
         "not_evidence_until_observed": ("source retrieval", "source verification", "decision approval"),
         "route_summary": (
             "Name the source/synthesis split before summarizing or planning from the material. "
-            "omh_search is optional local plan/fusion/coverage processing, not retrieval or permission evidence."
+            "search planning, fusion and coverage are steps in the research skills, not retrieval or permission evidence."
         ),
     },
     {

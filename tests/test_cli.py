@@ -683,7 +683,7 @@ class CliTests(unittest.TestCase):
         self.assertIn("[OMH Awareness]", payload["prompt_context"])
         self.assertIn("[OMH Route Hint]", payload["prompt_context"])
         self.assertIn("selected=img-summary", payload["prompt_context"])
-        self.assertIn("Use message-specific route hints", payload["prompt_context"])
+        self.assertIn("The first skill the per-message skill line names", payload["prompt_context"])
         self.assertIn("not observed execution", payload["prompt_context"])
         self.assertIn("the omh-routing skill", payload["prompt_context"])
         self.assertNotIn("Pattern cards:", payload["prompt_context"])

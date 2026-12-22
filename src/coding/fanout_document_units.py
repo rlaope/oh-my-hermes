@@ -1,6 +1,6 @@
 """One fanout unit per document range, derived from a `document_chunk_plan/v1` file.
 
-`omh_document_plan` splits a long document into numbered read ranges with a
+A `document_chunk_plan/v1` file (written by the retired `omh_document_plan`) splits a long document into numbered read ranges with a
 `read_file` window each. Fanout splits work into units with a file boundary
 each. This module joins the two: every range becomes one unit whose input
 budget is the range, whose file scope is the report file that range's reader
