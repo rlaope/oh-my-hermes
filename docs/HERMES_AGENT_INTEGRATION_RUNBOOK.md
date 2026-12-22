@@ -216,6 +216,12 @@ While the metric stays in range, nothing is sent. Some limits apply:
 - A crash right after a message is printed can send that message twice,
   about two minutes apart. OMH cannot see whether Hermes delivered it; a
   failed delivery shows as the cron job's last delivery error.
+- If the measuring command gives no number three checks in a row, you get
+  one message saying so; until it gives a number again, nothing is judged
+  and no attempt starts.
+- A question the attempt's worker asks on its card does not reach you: the
+  attempt is judged by the value alone and pauses as unchanged. Read the
+  card on the task board.
 - The record lock needs a local disk. On a network drive (NFS, SMB) the
   lock or the write can fail. The check then skips that run and records
   the error in the cron job's output; no message is sent.
