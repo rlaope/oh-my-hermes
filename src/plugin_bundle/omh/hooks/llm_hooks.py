@@ -1215,7 +1215,9 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
             # F7 injects no route block, so the line carries the route's decisions, first.
             decided_workflows=decided_workflows,
         )
-        if claim_candidate_line(session_id, candidates, decided=len(decided_workflows)):
+        # Counted as shown: a decided workflow with no installed skill is not on the line (as in the branch below).
+        shown_decided = decided_candidates(decided_workflows, installed_skills)
+        if claim_candidate_line(session_id, candidates, decided=len(shown_decided)):
             context_parts.append(skill_candidate_line(candidates))
     elif include_awareness and not capability_verdict:
         # No `skill_view` here, so no candidate line; main still named the decided workflow in its route block,
