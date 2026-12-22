@@ -540,6 +540,8 @@ def stop_outcome(home: str | Path, card_id: str) -> str:
         name = "an attempt" if card is None else f"attempt {card['n'] or fields['attempts'] + 1}" + (
             f" (card {card['task']})" if card["task"] else "")
         said = f"Whether {name} is running is unknown ({error}); if it is, its result will be ignored."
+    if marker and unwritten:  # nothing holds the stop: promise nothing about the attempt
+        said = said.split(";")[0].rstrip(".") + "."
     return f"{reply} {said}"
 
 
