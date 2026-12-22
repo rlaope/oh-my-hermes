@@ -123,7 +123,9 @@ def summary(plan: dict[str, Any]) -> dict[str, Any]:
 @contextmanager
 def only_runner(root: Root) -> Iterator[None]:
     """One `run` per root at a time; a dead one leaves nothing that needs cleaning."""
-    import fcntl  # noqa: PLC0415 - the lane runs on macOS and Linux only
+    if sys.platform == "win32":
+        raise BenchError("runs need macOS or Linux: Windows has neither the file lock nor the process groups they use")
+    import fcntl  # noqa: PLC0415 - not on Windows
 
     with (root.path / "run.lock").open("w", encoding="utf-8") as handle:
         try:

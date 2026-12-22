@@ -91,6 +91,9 @@ def put_result(root: Root, slot: str, *, usable: bool = True, sha: str | None = 
         "leaks": {"hidden": [], "visible": []}, "pictures": {}, "look": None, "artifact": {"sha256": sha or slot}, **more})
 
 
+posix_only = unittest.skipIf(sys.platform == "win32", "the runner needs macOS or Linux, and refuses Windows")
+
+
 class ScratchCase(unittest.TestCase):
     def setUp(self) -> None:
         holder = tempfile.TemporaryDirectory()
@@ -337,6 +340,7 @@ class StreamTests(unittest.TestCase):
             self.assertEqual(stream.stop, expected)
 
 
+@posix_only
 class RunTests(ScratchCase):
     """The runner with the fake executor. Screens need no FFmpeg, so these run anywhere."""
 
@@ -642,6 +646,7 @@ class CheckTests(ScratchCase):
             findings, unmeasured = ask(**change)
             self.assertEqual((findings, len(unmeasured)), ([], 1), change)
 
+    @posix_only
     def test_the_page_checkers_python_may_be_a_command_of_several_words(self) -> None:
         (self.scratch / "tool.py").write_text("import json,os\nprint(json.dumps({'rows':[{'name':os.environ['WORD']}]}))", encoding="utf-8")
         checker = {"id": "c", "kind": "screen", "script": "tool.py", "python": "checker", "args": [], "ok_exit_codes": [0],
@@ -675,6 +680,7 @@ class CheckTests(ScratchCase):
         self.assertEqual(found["clean"], set())
         self.assertLessEqual({("phone_check", "phone_horizontal_overflow"), ("phone_check", "small_touch_targets"), ("page_check", "horizontal_overflow")}, found["broken"])
 
+    @posix_only
     def test_a_suspicion_without_a_crop_gets_a_tall_picture_of_its_screen(self) -> None:
         page = self.scratch / "page.html"
         page.write_text("<p>x</p>", encoding="utf-8")
@@ -687,6 +693,7 @@ class CheckTests(ScratchCase):
         size = lambda name: tuple(int.from_bytes((self.scratch / "evidence" / name).read_bytes()[at:at + 4], "big") for at in (16, 20))
         self.assertEqual((size("tablet.png"), size("phone.png")), ((820, 3000), (390, 3000)))
 
+    @posix_only
     def test_a_browser_that_ignores_the_asked_size_is_refused(self) -> None:
         page = self.scratch / "page.html"
         page.write_text("<p>x</p>", encoding="utf-8")
@@ -1023,6 +1030,11 @@ class DecisionTests(unittest.TestCase):
 
 
 class CommandLineTests(ScratchCase):
+    def test_a_run_on_windows_is_refused_with_its_reason(self) -> None:
+        with mock.patch.object(control.sys, "platform", "win32"), self.assertRaisesRegex(BenchError, "need macOS or Linux"):
+            with control.only_runner(Root(self.scratch)):
+                self.fail("the runner started")
+
     def test_validate_and_refusals(self) -> None:
         run = lambda *args: subprocess.run([sys.executable, str(LANE / "bench.py"), *args], capture_output=True, text=True, check=False,
                                            env={**os.environ, "ANTHROPIC_API_KEY": "planted"})

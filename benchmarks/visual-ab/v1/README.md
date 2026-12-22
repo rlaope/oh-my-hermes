@@ -72,7 +72,7 @@ other two. Codex runs with its own sandbox off, because it cannot start inside
 this one, and with image generation, apps, plugins, memory and browser control
 turned off.
 
-A real run needs macOS. Other systems can run the fake executor only.
+A real run needs macOS. Linux can run the fake executor only, and Windows cannot run either.
 
 ## Cost
 
