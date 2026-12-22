@@ -17,6 +17,7 @@ from . import kanban_board_reader, persistent, persistent_input, persistent_obje
 from .sqlite_readonly import connect_readonly
 
 _UNKNOWN = "No confirmed task receipt. Check Hermes Kanban before retrying."
+RECEIPT = "Hermes Kanban task "  # how a confirmed card's line opens, and no other line does
 _NO_TASK = "No matching persistent task could be confirmed. Check the task ID, board and profile."
 _BOARD = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _PROFILE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
@@ -110,7 +111,7 @@ def describe(stdout: str, returncode: int | None, *, profile: str, board: str) -
         return _UNKNOWN
     if not isinstance(profile, str) or not _PROFILE.fullmatch(profile) or not isinstance(board, str) or not _BOARD.fullmatch(board):
         return _UNKNOWN
-    return (f"Hermes Kanban task {task} · {state}. You can close this window. Keep the gateway running. "
+    return (f"{RECEIPT}{task} · {state}. You can close this window. Keep the gateway running. "
             f"Check progress from any local chat in this profile with /persistent status {task} {board}. "
             "Files in the scratch workspace are deleted on completion. "
             f"Check with hermes -p {profile} kanban --board {board} show {task}. "

@@ -278,6 +278,17 @@ This applies only while this terminal is open.
 
 In the main composer, type `/persistent start Fix the failing tests`. To
 supply the objective in the next message, enter `/persistent start` alone.
+
+A message that opens with `/dag <task>` or `/persistent start <goal>` and also
+holds the other one opens a question that shows both parts. **Start both**
+requests a separate Hermes Kanban task for the goal, as `/persistent background`
+does, and starts the DAG in this session once Hermes confirms that task. The
+background task works in its own temporary folder, so its goal needs full paths.
+**Send as one message** keeps the second command as words of the first one's
+task. Esc returns the message to the input. Without a confirmed task the DAG
+does not start and the message returns as well. A plain sentence that asks for
+both modes is not split.
+
 The directly typed legacy `/ulw-loop <goal>` shares this foreground
 controller. It cannot queue a background task. By default only an
 explicit slash command can start the mode. Set

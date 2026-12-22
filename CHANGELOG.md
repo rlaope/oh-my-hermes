@@ -12,6 +12,10 @@ All notable changes will be documented here.
 - **The TUI's running counts match your session.** With five agents running the
   wait row said `4 agents`; it now says `+4 agents` beside the first one. The
   info line no longer adds the tools of other sessions on the machine.
+- **One message can start a DAG and a Persistent goal.** Type
+  `/dag <task> /persistent start <goal>`, in either order. The TUI shows both
+  parts and asks before it starts the goal in the background and the DAG here.
+  Before, the second command became words of the first one's task.
 - **Security reports have a private form.** `SECURITY.md` and the new issue page
   link GitHub's private vulnerability form, which is now on for this repository
   (#4046, asked by @Sefurio).

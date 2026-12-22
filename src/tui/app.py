@@ -8905,7 +8905,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
 
     def _submit(
         self, text: str, shown: str = "", chips: tuple[tuple[str, str], ...] = (), images: Sequence[Attachment] = (),
-        *, direct: bool = True,
+        *, direct: bool = True, split: bool = True,
     ) -> None:
         """Send what the composer submitted; `shown` is its compact form (paste chips), which the transcript shows.
 
@@ -8925,6 +8925,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         if not seen.startswith(SHELL_PREFIX):
             invocation = parse_slash(seen)
             if invocation is not None:
+                if direct and split and seen == text and self._ask_split(text, images):
+                    return
                 if invocation.persistent:
                     if not direct:
                         self._give_back(text, images)

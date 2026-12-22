@@ -12,12 +12,13 @@ from typing import TYPE_CHECKING, Any
 from ..plugin_bundle.omh import persistent_input
 from .aura import aura_text
 from .markdown import clean_text
+from .mode_split import ModeSplit, split_modes
 from .motion import METER_CELLS, share_meter
 from .style import Line, Span
 from .theme import workflow_aura
 from .transcript import NOTICE_INFO, NOTICE_WARN, NoticeBlock, as_text
 from .turn_ends import TURN_STOPPED
-from .width import line_width, truncate_line
+from .width import line_width, truncate, truncate_line
 
 if TYPE_CHECKING:
     from concurrent.futures import Future
@@ -26,6 +27,13 @@ if TYPE_CHECKING:
 
 
 PERSISTENT_LABEL = "Persistent"
+# One message that names two modes (`mode_split`): the parts are shown before either starts.
+SPLIT_BOTH, SPLIT_ONE, SPLIT_KEEP = "Start both", "Send as one message", "Keep draft"
+SPLIT_QUESTION = ("This message names two modes.\nDAG, here: {dag}\nPersistent, in the background: {goal}\n"
+                  "The background task works in its own temporary folder, not in this one. Give it full paths.")
+SPLIT_PART_CELLS = 160  # of each part in that question
+SPLIT_HELD_NOTICE = "Nothing was started. The message is back in the input."
+SPLIT_LEFT_NOTICE = "The DAG was not started: the session changed. The message is back in the input."
 # The state in a glyph as well as a word: a loop under way, one holding for its next round, one stopped.
 PERSISTENT_MARKS = {"active": "↻", "waiting": "↻", "armed": "○", "paused": "▪"}
 
@@ -38,6 +46,9 @@ class PersistentMixin:
     suggested_input = ""
     persistent_wait: tuple[float, float] = (0.0, 0.0)  # when the countdown shown ends, and the seconds it began with
     persistent_background: tuple[str, str, Future[str]] | None = None
+    # What the person chose to send, until its question has closed: with the split, or None to send it whole.
+    split_ready: tuple[ModeSplit | None, str, tuple] | None = None
+    split_waits: tuple[str, str, tuple] | None = None  # a split message, its DAG command and images, until the receipt
 
     def _restore_persistent(self, *, requested: bool = False) -> None:
         home, hermes = self._omh_home(), self.environ.get("HERMES_HOME")
@@ -193,6 +204,47 @@ class PersistentMixin:
         if prompt:
             self._start_turn("", lambda: self._send_persistent(mode, prompt, objective))
 
+    def _ask_split(self, text: str, images: Any) -> bool:
+        """Whether `text` names a DAG and a Persistent goal, which the person then starts, sends whole or takes back."""
+        split = split_modes(text)
+        if split is None or text == self.suggested_input:
+            return False
+        kept = tuple(images)
+
+        def decided(choice: str) -> None:
+            if choice not in (SPLIT_BOTH, SPLIT_ONE):
+                self._give_back(text, kept)
+                return
+            # The question is still open here, and an open question holds a Persistent start.
+            self.split_ready = split if choice == SPLIT_BOTH else None, text, kept
+            self._wake_loop()
+
+        dag, goal = (truncate(" ".join(clean_text(part).split()), SPLIT_PART_CELLS)
+                     for part in (split.dag.split(maxsplit=1)[1], split.goal))
+        self._ask_locally(SPLIT_QUESTION.format(dag=dag, goal=goal), (SPLIT_BOTH, SPLIT_ONE, SPLIT_KEEP), decided)
+        return True
+
+    def _start_split(self, split: ModeSplit, text: str, images: tuple) -> None:
+        """The background goal first: starting it needs the idle session that the DAG is about to take."""
+        waiting = self.persistent_background
+        self._start_persistent_background(split.goal, ())
+        if self.persistent_background is None or self.persistent_background is waiting:
+            self._give_back(text, images)  # refused, and the reason is on screen
+            return
+        self.split_waits = text, split.dag, images
+
+    def _finish_split(self, *, receipt: bool, left: bool = False) -> None:
+        """The DAG once Hermes confirmed the background task; otherwise the whole message back, to try again."""
+        waits, self.split_waits = self.split_waits, None
+        if waits is None:
+            return
+        text, dag, images = waits
+        if receipt and not left:
+            self._submit(dag, images=images, split=False)
+            return
+        self._give_back(text, images)
+        self._persistent_notice(SPLIT_LEFT_NOTICE if left else SPLIT_HELD_NOTICE, NOTICE_WARN)
+
     def _start_persistent_background(self, objective: str, images: tuple, *, lookup: bool = False) -> None:
         """Inspect or submit one local request off the event loop. Only Hermes can dispatch the task."""
         if self.persistent_background is not None:
@@ -223,17 +275,28 @@ class PersistentMixin:
             self._persistent_notice("Requesting a separate Hermes Kanban task. Wait for its receipt before closing.")
 
     def _take_persistent_background(self) -> None:
+        if self.split_ready is not None:
+            (split, text, images), self.split_ready = self.split_ready, None
+            if split is None:
+                self._submit(text, images=images, split=False)
+            else:
+                self._start_split(split, text, images)
         pending = self.persistent_background
         if pending is None or not pending[2].done():
             return
         self.persistent_background = None
         session, profile, future = pending
         if session != self.stored_id or profile != self.launch_profile:
+            self._finish_split(receipt=False, left=True)
             return
         if future.cancelled() or future.exception() is not None:
             self._persistent_notice("No confirmed task receipt. Check /kanban before retrying.", NOTICE_WARN)
+            self._finish_split(receipt=False)
         else:
             self._persistent_notice(future.result())
+            from ..plugin_bundle.omh.persistent_background import RECEIPT
+
+            self._finish_split(receipt=future.result().startswith(RECEIPT))
         self.dirty = True
 
     def _interrupt_persistent(self) -> None:

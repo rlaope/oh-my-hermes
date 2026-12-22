@@ -117,6 +117,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import accumulate
 import re
+from typing import Any
 import unicodedata
 
 from .keys import (
@@ -2238,7 +2239,7 @@ class Composer:
         chip_style: Style = DEFAULT_STYLE,
         marks: Sequence[tuple[int, int]] = (),
         mark_style: Style = DEFAULT_STYLE,
-        glow: Sequence[tuple[int, int]] = (),
+        glow: Sequence[tuple[Any, ...]] = (),
         glow_style: Callable[[int, int], Style] | None = None,
         selection_style: Style = Style(reverse=True),
         diagnostics: Sequence[tuple[int, int]] = (),
@@ -2292,17 +2293,18 @@ class Composer:
 def _chip_styled(
     shown: Sequence[str], bounds: Sequence[int], start: int, end: int, chips: Sequence[tuple[int, int]], style: Style,
     marks: Sequence[tuple[int, int]] = (), mark_style: Style = DEFAULT_STYLE,
-    glow: Sequence[tuple[int, int]] = (), glow_style: Callable[[int, int], Style] | None = None,
+    glow: Sequence[tuple[Any, ...]] = (), glow_style: Callable[[int, int], Style] | None = None,
     selection: tuple[int, int] | None = None, selection_style: Style = DEFAULT_STYLE,
     diagnostics: Sequence[tuple[int, int]] = (),
 ) -> list[Span]:
     """Clusters `start` to `end` as spans, the ones inside a chip (by str index) in `style`, inside a glow range in
-    `glow_style` of their offset in it, inside a mark in `mark_style`."""
+    `glow_style` of their offset in it (or the range's own, its third item), inside a mark in `mark_style`."""
     spans: list[Span] = []
     for index in range(start, end):
         inside = any(chip_start <= bounds[index] < chip_end for chip_start, chip_end in chips)
         lit = None if inside or glow_style is None else next(
-            (glow_style(bounds[index] - lit_start, lit_end - lit_start) for lit_start, lit_end in glow
+            ((own[0] if own else glow_style)(bounds[index] - lit_start, lit_end - lit_start)
+             for lit_start, lit_end, *own in glow
              if lit_start <= bounds[index] < lit_end),
             None)
         marked = not inside and any(mark_start <= bounds[index] < mark_end for mark_start, mark_end in marks)
