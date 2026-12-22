@@ -35,10 +35,16 @@ A guard is complete when it covers both `ValueError` (or `Exception`) and
 ValueError(...)`) is complete as well: every other parse error is a `ValueError`
 already, so the caller sees one closed type.
 
-Known limits, by choice (no live site uses them on 2026-12-22): `except*`, a
-`lambda` inside `try` (the walk stops at the lambda), exception classes renamed
-with `as` or assigned to a new name, and readers reached through another
-function's parameter.
+Known limits, by choice (this is the last round of shapes):
+* `except*`, a `lambda` inside `try` (the walk stops at the lambda), exception
+  classes renamed with `as` or assigned to a new name (no live site, 2026-12-22);
+* a walrus alias of a reader (`(loads := json.loads)(s)`);
+* a helper call: `json.loads` inside a function the `try` calls is judged in the
+  helper, never against the caller's handler. Such readers are found by review
+  and pinned by `test_json_reader_damaged_records.py` instead;
+* a same-kind swap inside one function: the list keeps what each function's
+  sites miss, not their lines, so fixing one site and adding another that misses
+  the same exception in the same function passes.
 
 Sites that were on main when the gate landed and are not fixed are pinned in
 `tests/fixtures/json_reader_guard_sites.json`, one entry per `file::function`
@@ -61,9 +67,8 @@ KNOWN_SITES_PATH = REPO_ROOT / "tests" / "fixtures" / "json_reader_guard_sites.j
 _VALUE_COVER = frozenset({"ValueError", "Exception", "BaseException"})
 _RECURSION_COVER = frozenset({"RecursionError", "RuntimeError", "Exception", "BaseException"})
 _PARSE_SHAPED = frozenset({
-    "JSONDecodeError", "ValueError", "UnicodeError", "UnicodeDecodeError", "TypeError",
-    "RecursionError", "Exception", "BaseException",
-})
+    "JSONDecodeError", "ValueError", "TypeError", "RecursionError", "Exception", "BaseException",
+})  # UnicodeError/UnicodeDecodeError alone guard a text read (`read_text`, `.decode`), not the parse
 _LOAD_NAMES = frozenset({"load", "loads"})
 _DECODER_METHODS = frozenset({"decode", "raw_decode"})
 
@@ -114,10 +119,19 @@ class _FileNames:
             if isinstance(node, ast.ClassDef) and any(
                     isinstance(base, ast.Name) and base.id in self.value_errors for base in node.bases):
                 self.value_errors.add(node.name)
+        self.class_tuples: dict[str, ast.expr] = {}
         for node in tree.body:
-            if (isinstance(node, ast.Assign) and len(node.targets) == 1
-                    and isinstance(node.targets[0], ast.Name) and isinstance(node.value, ast.Tuple)):
-                self.tuples[node.targets[0].id] = node.value
+            self._collect_tuples(node, self.tuples)
+            if isinstance(node, ast.ClassDef):
+                for member in node.body:
+                    self._collect_tuples(member, self.class_tuples)
+
+    @staticmethod
+    def _collect_tuples(node: ast.stmt, into: dict[str, ast.expr]) -> None:
+        """`NAME = (...)` and `NAME: T = (...)` at module or class level."""
+        for target, value in _bindings(node) if isinstance(node, (ast.Assign, ast.AnnAssign)) else ():
+            if isinstance(value, ast.Tuple):
+                into[target] = value
 
     def is_json_load_ref(self, node: ast.AST) -> bool:
         return (isinstance(node, ast.Attribute) and node.attr in _LOAD_NAMES
@@ -155,6 +169,9 @@ class _FileNames:
                 return self.exception_names(self.tuples[node.id], seen | {node.id})
             return {node.id}
         if isinstance(node, ast.Attribute):
+            # `self.ERRORS` / `Cls.ERRORS`: a tuple a class in this file binds; otherwise the attribute's own name.
+            if node.attr in self.class_tuples and node.attr not in seen:
+                return self.exception_names(self.class_tuples[node.attr], seen | {node.attr})
             return {node.attr}
         return set()
 
@@ -178,7 +195,15 @@ def _bindings(node: ast.AST):
 
 
 def _only_reraises(handler: ast.ExceptHandler) -> bool:
-    return len(handler.body) == 1 and isinstance(handler.body[0], ast.Raise) and handler.body[0].exc is None
+    """The handler ends by re-raising what it caught (`raise` or `raise <bound name>`), after logging or not.
+
+    Such a handler lets the error out, so it guards nothing."""
+    if not handler.body or not isinstance(handler.body[-1], ast.Raise):
+        return False
+    raised = handler.body[-1]
+    if raised.exc is None:
+        return True
+    return handler.name is not None and isinstance(raised.exc, ast.Name) and raised.exc.id == handler.name
 
 
 def _converts_recursion_to_value_error(handler: ast.ExceptHandler, caught: set[str], names: _FileNames) -> bool:
@@ -376,6 +401,22 @@ class JsonReaderGuardPolicyTests(unittest.TestCase):
             "re-raising outer handler": ("import json\ndef f(s):\n    try:\n        try:\n            return json.loads(s)\n"
                                          "        except ValueError:\n            return None\n"
                                          "    except RecursionError:\n        raise\n", ["RecursionError"]),
+            "log and re-raise": ("import json, logging\ndef f(s):\n    try:\n        try:\n            return json.loads(s)\n"
+                                 "        except ValueError:\n            return None\n"
+                                 "    except RecursionError:\n        logging.warning('deep')\n        raise\n",
+                                 ["RecursionError"]),
+            "re-raise the bound error": ("import json\ndef f(s):\n    try:\n        try:\n            return json.loads(s)\n"
+                                         "        except ValueError:\n            return None\n"
+                                         "    except RecursionError as exc:\n        raise exc\n", ["RecursionError"]),
+            "annotated tuple constant": ("import json\nREAD_ERRORS: tuple[type[Exception], ...] = (OSError, json.JSONDecodeError)\n"
+                                         "def f(s):\n    try:\n        return json.loads(s)\n    except READ_ERRORS:\n        return None\n",
+                                         ["ValueError+RecursionError"]),
+            "class-level tuple constant": ("import json\nclass R:\n    ERRORS = (OSError, json.JSONDecodeError)\n"
+                                           "    def f(self, s):\n        try:\n            return json.loads(s)\n"
+                                           "        except self.ERRORS:\n            return None\n"
+                                           "    def g(self, s):\n        try:\n            return json.loads(s)\n"
+                                           "        except R.ERRORS:\n            return None\n",
+                                           ["ValueError+RecursionError", "ValueError+RecursionError"]),
         }
         for name, (source, expected) in cases.items():
             with self.subTest(shape=name):
@@ -399,6 +440,14 @@ class JsonReaderGuardPolicyTests(unittest.TestCase):
                                     "        try:\n            return json.loads(t)\n        except ValueError:\n            return None\n"),
             "a variable named json_loader": ("def read(json_loader, p):\n    try:\n        return json_loader.load(p)\n"
                                              "    except ValueError:\n        return None\n"),
+            "read_text under a UTF-8-only handler": ("import json\ndef read(p):\n    try:\n        text = p.read_text()\n"
+                                                     "    except (OSError, UnicodeDecodeError):\n        return None\n"
+                                                     "    try:\n        return json.loads(text)\n"
+                                                     "    except (ValueError, RecursionError):\n        return None\n"),
+            "UTF-8-only handler around an inline read": ("import json\ndef read(p):\n    try:\n        return json.loads(p.read_text())\n"
+                                                         "    except (OSError, UnicodeDecodeError):\n        return None\n"),
+            "annotated tuple constant, complete": ("import json\nERRS: tuple[type[Exception], ...] = (OSError, ValueError, RecursionError)\n"
+                                                   "def read(s):\n    try:\n        return json.loads(s)\n    except ERRS:\n        return None\n"),
         }
         for name, source in cases.items():
             with self.subTest(shape=name):
