@@ -34,7 +34,7 @@ from _local_package import load_local_package
 load_local_package()
 
 from omh.coding.executors import EXTERNAL_CLI_PROFILES  # noqa: E402
-from omh.commands import setup as setup_module  # noqa: E402
+from omh.commands import setup as setup_cmd  # noqa: E402
 from omh.commands.language import LANGUAGE_CODES, MESSAGES, tr  # noqa: E402
 from omh.commands.main import main  # noqa: E402
 from omh.maintenance.update_check import (  # noqa: E402
@@ -72,7 +72,7 @@ class _WizardHarness:
 
     def _paths(self, root: Path):
         args = argparse.Namespace(omh_home=str(root / ".omh"), hermes_home=str(root / ".hermes"), scope=None)
-        return setup_module._paths(args)
+        return setup_cmd._paths(args)
 
     def _config(self, paths, text: str) -> None:
         paths.hermes_config_path.parent.mkdir(parents=True, exist_ok=True)
@@ -110,7 +110,7 @@ class _WizardHarness:
 
         def multi_choice(title, *_args, **_kwargs):
             prompts.append(title)
-            return [setup_module._PROVIDER_SKIP_CHOICE]
+            return [setup_cmd._PROVIDER_SKIP_CHOICE]
 
         def single_choice(title, *_args, **_kwargs):
             prompts.append(title)
@@ -123,17 +123,17 @@ class _WizardHarness:
 
         stream = io.StringIO()
         with ExitStack() as stack:
-            stack.enter_context(patch.object(setup_module, "_detect_external_cli_profiles", return_value=detected))
-            stack.enter_context(patch.object(setup_module, "_stdin_is_tty", return_value=stdin_tty))
-            stack.enter_context(patch.object(setup_module, "_ask_yes_no", side_effect=yes_no))
-            stack.enter_context(patch.object(setup_module, "_ask_multi_choice", side_effect=multi_choice))
-            stack.enter_context(patch.object(setup_module, "_ask_single_choice", side_effect=single_choice))
+            stack.enter_context(patch.object(setup_cmd, "_detect_external_cli_profiles", return_value=detected))
+            stack.enter_context(patch.object(setup_cmd, "_stdin_is_tty", return_value=stdin_tty))
+            stack.enter_context(patch.object(setup_cmd, "_ask_yes_no", side_effect=yes_no))
+            stack.enter_context(patch.object(setup_cmd, "_ask_multi_choice", side_effect=multi_choice))
+            stack.enter_context(patch.object(setup_cmd, "_ask_single_choice", side_effect=single_choice))
             if provider_candidates is not None:
                 stack.enter_context(
-                    patch.object(setup_module, "_provider_candidates", return_value=provider_candidates)
+                    patch.object(setup_cmd, "_provider_candidates", return_value=provider_candidates)
                 )
             stack.enter_context(redirect_stdout(stream))
-            setup_module._run_setup_wizard(args, paths, "en")
+            setup_cmd._run_setup_wizard(args, paths, "en")
         output = stream.getvalue()
         headings = [
             (int(match.group(1)), int(match.group(2)), match.group(3))
@@ -234,10 +234,10 @@ class WizardProgressTests(_WizardHarness, unittest.TestCase):
             paths = self._paths(Path(tmp))
             self._config(paths, _CONFIG)
             args = argparse.Namespace(with_mcp=False, mcp_host="generic", profile=[], profile_pack=[], default_executor=None)
-            with patch.object(setup_module, "_detect_external_cli_profiles", return_value=_ALL_DETECTED), patch.object(
-                setup_module, "_stdin_is_tty", return_value=True
+            with patch.object(setup_cmd, "_detect_external_cli_profiles", return_value=_ALL_DETECTED), patch.object(
+                setup_cmd, "_stdin_is_tty", return_value=True
             ):
-                planned = setup_module._planned_wizard_questions(args, paths)
+                planned = setup_cmd._planned_wizard_questions(args, paths)
             self.assertEqual(
                 [question.key for question in planned],
                 ["maestro_delegation", "provider_entitlements", "model_chains", "update_check"],
@@ -256,7 +256,7 @@ class WizardProgressTests(_WizardHarness, unittest.TestCase):
         with TemporaryDirectory() as tmp:
             paths = self._paths(Path(tmp))
             self._config(paths, _CONFIG)
-            with patch.object(setup_module._HumanProgress, "_brief_tty_pause") as pause:
+            with patch.object(setup_cmd._HumanProgress, "_brief_tty_pause") as pause:
                 _args, headings, _prompts, _output = self._run_wizard(
                     paths, detected=_ALL_DETECTED, stdin_tty=True, with_mcp=True
                 )
@@ -266,8 +266,8 @@ class WizardProgressTests(_WizardHarness, unittest.TestCase):
         # Not vacuous: the same renderer still settles for an apply-phase step,
         # so this fails if the call is removed from `step` rather than from the
         # wizard's use of it.
-        with patch.object(setup_module._HumanProgress, "_brief_tty_pause") as pause:
-            setup_module._HumanProgress(enabled=True, use_color=False).step(1, 5, "Installing")
+        with patch.object(setup_cmd._HumanProgress, "_brief_tty_pause") as pause:
+            setup_cmd._HumanProgress(enabled=True, use_color=False).step(1, 5, "Installing")
         pause.assert_called_once()
 
         # Identical line either way: dropping the settle must not become a
@@ -275,8 +275,8 @@ class WizardProgressTests(_WizardHarness, unittest.TestCase):
         rendered = []
         for keep_pause in (True, False):
             stream = io.StringIO()
-            with patch.object(setup_module._HumanProgress, "_brief_tty_pause"), redirect_stdout(stream):
-                setup_module._HumanProgress(enabled=True, use_color=False).step(
+            with patch.object(setup_cmd._HumanProgress, "_brief_tty_pause"), redirect_stdout(stream):
+                setup_cmd._HumanProgress(enabled=True, use_color=False).step(
                     2, 4, "Setting up coding delegation", pause=keep_pause
                 )
             rendered.append(stream.getvalue())
@@ -293,10 +293,10 @@ class WizardProgressTests(_WizardHarness, unittest.TestCase):
     def test_every_group_label_key_is_a_real_message(self) -> None:
         """Re-derive the label keys from the registry instead of restating them."""
         self.assertEqual(
-            tuple(question.label_key for question in setup_module._wizard_question_groups()),
+            tuple(question.label_key for question in setup_cmd._wizard_question_groups()),
             _STEP_LABEL_KEYS,
         )
-        for question in setup_module._wizard_question_groups():
+        for question in setup_cmd._wizard_question_groups():
             self.assertIn(question.label_key, MESSAGES["en"])
 
 
@@ -331,14 +331,14 @@ class AutoResumeShellQuestionTests(_WizardHarness, unittest.TestCase):
                                   mcp_host="generic", **flags)
         stream = io.StringIO()
         with ExitStack() as stack:
-            stack.enter_context(patch.object(setup_module, "_detect_external_cli_profiles", return_value=_NONE_DETECTED))
-            stack.enter_context(patch.object(setup_module, "_stdin_is_tty", return_value=False))
-            stack.enter_context(patch.object(setup_module, "_provider_candidates", return_value=[]))
-            stack.enter_context(patch.object(setup_module, "_auto_resume_shell_terminal", return_value=terminal))
-            stack.enter_context(patch.object(setup_module, "_will_ask_model_onboarding", return_value=False))
-            stack.enter_context(patch.object(setup_module, "_ask_yes_no", side_effect=yes_no))
+            stack.enter_context(patch.object(setup_cmd, "_detect_external_cli_profiles", return_value=_NONE_DETECTED))
+            stack.enter_context(patch.object(setup_cmd, "_stdin_is_tty", return_value=False))
+            stack.enter_context(patch.object(setup_cmd, "_provider_candidates", return_value=[]))
+            stack.enter_context(patch.object(setup_cmd, "_auto_resume_shell_terminal", return_value=terminal))
+            stack.enter_context(patch.object(setup_cmd, "_will_ask_model_onboarding", return_value=False))
+            stack.enter_context(patch.object(setup_cmd, "_ask_yes_no", side_effect=yes_no))
             stack.enter_context(redirect_stdout(stream))
-            setup_module._run_setup_wizard(args, self.paths, "en")
+            setup_cmd._run_setup_wizard(args, self.paths, "en")
         return args, prompts, stream.getvalue()
 
     def test_yes_installs_the_block_and_no_writes_nothing(self) -> None:
@@ -376,7 +376,7 @@ class AutoResumeShellQuestionTests(_WizardHarness, unittest.TestCase):
         self.assertFalse(self.rc.exists())
 
     def test_it_sits_right_before_model_onboarding(self) -> None:
-        keys = [question.key for question in setup_module._wizard_question_groups()]
+        keys = [question.key for question in setup_cmd._wizard_question_groups()]
         self.assertEqual(keys[-2:], ["auto_resume_shell", "model_onboarding"])
 
     def test_strings_exist_in_every_language(self) -> None:
@@ -455,8 +455,8 @@ class UpdateCheckQuestionTests(_WizardHarness, unittest.TestCase):
             return DEFAULT_UPDATE_CHECK_MODE
 
         args = argparse.Namespace()
-        with patch.object(setup_module, "_ask_single_choice", side_effect=single_choice), redirect_stdout(io.StringIO()):
-            setup_module._ask_update_check_choice(args, paths, "en")
+        with patch.object(setup_cmd, "_ask_single_choice", side_effect=single_choice), redirect_stdout(io.StringIO()):
+            setup_cmd._ask_update_check_choice(args, paths, "en")
         return captured
 
     def test_the_preselected_option_is_the_shipped_default(self) -> None:
@@ -529,7 +529,7 @@ class NonInteractiveRunTests(unittest.TestCase):
             self.assertNotIn(tr("en", key), stdout)
 
     def _assert_no_update_check_answer(self, root: Path) -> None:
-        paths = setup_module._paths(
+        paths = setup_cmd._paths(
             argparse.Namespace(omh_home=str(root / ".omh"), hermes_home=str(root / ".hermes"), scope=None)
         )
         self.assertFalse(update_check_policy_recorded(paths))
@@ -590,7 +590,7 @@ class NonInteractiveRunTests(unittest.TestCase):
                     )
                     self.assertEqual(refusal["next_command"], next_command)
                     self.assertIn(tr("en", "setup_interactive_needs_terminal", command=next_command), stderr)
-                    paths = setup_module._paths(
+                    paths = setup_cmd._paths(
                         argparse.Namespace(omh_home=str(root / ".omh"), hermes_home=str(root / ".hermes"), scope=None)
                     )
                     self.assertFalse(update_check_policy_recorded(paths))

@@ -31,7 +31,7 @@ from _platform_support import requires_symlinks
 load_local_package()
 
 from omh.commands.setup import _sync_hermes_profiles, read_config  # noqa: E402
-from omh.commands import setup as setup_module  # noqa: E402
+from omh.commands import setup as setup_cmd  # noqa: E402
 from omh.install.config_adapter import external_dirs, plugin_omh_home_setting  # noqa: E402
 from omh.install.installer import uninstall_skill_pack  # noqa: E402
 from omh.install.lifecycle_safety import store_removal_plan  # noqa: E402
@@ -484,7 +484,7 @@ class CorruptProfileUpdateTests(_Fixture):
             dry_run=False,
         )
         with mock.patch("omh.commands.setup.read_config", side_effect=read_one_profile), mock.patch(
-            "omh.commands.setup.install_plugin_bundle", wraps=setup_module.install_plugin_bundle
+            "omh.commands.setup.install_plugin_bundle", wraps=setup_cmd.install_plugin_bundle
         ) as bundle:
             rows = self._sync_rows(args)
 

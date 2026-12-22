@@ -6817,9 +6817,9 @@ def context_query_is_budget_sense(normalized_query: str) -> bool:
 def explicit_skill_invocation(message: str, names: set[str], query: RoutingQuery | None = None) -> str | None:
     raw = executable_routing_text(message).strip()
     stripped = workflow_routing_text(raw)
-    if stripped and stripped != raw:
+    if stripped != raw and len(parts := stripped.split(maxsplit=1)) == 2:
         # Direct policy callers have not folded the installed skill labels yet.
-        command, task = stripped.split(maxsplit=1)
+        command, task = parts
         canonical = {"/ulw-work": "/ultrawork", "/ulw-loop": "/loop"}.get(command, command)
         stripped = f"{canonical} {task}"
     if not stripped:

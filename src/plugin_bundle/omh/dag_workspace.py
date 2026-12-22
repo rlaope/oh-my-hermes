@@ -37,11 +37,35 @@ def _covered(target: str, scope: Iterable[str], base: str, *, resolve: bool = Tr
         if _inside(target, normalize(os.path.join(base, os.path.expanduser(entry)))):
             return True
         if relative is not None and ("*" in entry or "?" in entry):
+            if os.path.isabs(os.path.expanduser(entry)):
+                # An absolute glob matches as the workspace-relative pattern it
+                # spells; one outside the workspace matches nothing.
+                inside = workspace_relative(entry, base, normalize)
+                if inside is None:
+                    continue
+                entry = inside
             normalized = entry.replace("\\", "/").replace(os.sep, "/")
             pattern = normalized.removeprefix("./").casefold().replace("[", "[[]")
             if fnmatch.fnmatchcase(relative, pattern):
                 return True
     return False
+
+
+def workspace_relative(entry: str, base: str, normalize: Callable[[str], str] | None = None) -> str | None:
+    """An absolute scope entry as a path relative to ``base``, or None when it is not inside it.
+
+    ``base`` is normalized the way ``normalize`` (default `_comparable`)
+    treats the entry, so links and case are handled the same on both sides.
+    A trailing separator is kept: a directory entry stays one. The write
+    guard, settle and the graph's overlap check (`dag_run.path_key`) share it.
+    """
+    expanded = os.path.expanduser(entry)
+    if not base or not os.path.isabs(expanded):
+        return None
+    path = (normalize or _comparable)(expanded)
+    if not _inside(path, base):
+        return None
+    return os.path.relpath(path, base) + ("/" if entry.endswith(("/", "\\")) else "")
 
 
 def _inside(path: str, root: str) -> bool:

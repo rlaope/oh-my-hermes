@@ -1025,5 +1025,28 @@ def note_skipped(omh_home: Path, session_id: str, fingerprint: str, reason: str,
     return _update(omh_home, session_id, mark, now=moment)
 
 
+def annotate_refused_continue(args: object, result: object, hermes_home: object) -> str | None:
+    """A continue Hermes refused for a changed provider, plus the route its own `state.db` row recorded."""
+    sid = _text(args.get("subagent_id")) if isinstance(args, dict) and args.get("action") == "continue" else ""
+    if not sid or not isinstance(result, str) or "cannot continue on the same backend" not in result:
+        return None
+    try:
+        db = connect_readonly(runtime_paths.plugin_home(hermes_home, hermes=True) / "state.db", timeout=0.25)
+        try:
+            row = db.execute("SELECT model, billing_provider, model_config FROM sessions WHERE json_valid(model_config) "
+                             "AND json_extract(model_config, '$._subagent_id') = ? ORDER BY started_at DESC LIMIT 1",
+                             (sid,)).fetchone()
+        finally:
+            db.close()
+        effort = str((json.loads(row[2] or "{}").get("reasoning_config") or {}).get("effort") or "") if row else ""
+    except (runtime_paths.RuntimeBindingError, OSError, RuntimeError, sqlite3.Error, ValueError, AttributeError):
+        return None
+    if not row or not row[0]:
+        return None
+    named = ", ".join(f"{k}={v}" for k, v in (("model", row[0]), ("provider", row[1]), ("reasoning_effort", effort)) if v)
+    return (f"{result}\n\nOMH: subagent {sid} ran on {named} (Hermes state.db). Put that route back with "
+            "omh_delegate_route set, then call delegate_task continue again.")
+
+
 # Bind the module after ledger_key exists; handlers survive Hermes' module eviction.
 from . import dag_run as _dag_run

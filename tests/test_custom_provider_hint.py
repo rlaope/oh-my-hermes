@@ -34,7 +34,7 @@ from unittest.mock import patch
 from _cli_harness import run_cli
 
 from omh.commands import provider_entitlements as writer_module
-from omh.commands import setup as setup_module
+from omh.commands import setup as setup_cmd
 from omh.plugin_bundle.omh import provider_detection as detection
 from omh.plugin_bundle.omh.hermes_delegation import (
     PROVIDER_ENTITLEMENTS_SCHEMA_VERSION,
@@ -432,26 +432,26 @@ class InterviewCannotRecordAFamilyForADetectedRowTests(unittest.TestCase):
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
             root = Path(tmp)
             args = argparse.Namespace(omh_home=str(root / ".omh"), hermes_home=str(root / ".hermes"), scope=None)
-            paths = setup_module._paths(args)
+            paths = setup_cmd._paths(args)
             _write(paths.hermes_config_path, self._CONFIG)
             typed_answers = iter([*typed, ""])
             menus: list[str] = []
             out = io.StringIO()
             with patch.object(
-                setup_module,
+                setup_cmd,
                 "_detect_external_cli_profiles",
                 return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}},
             ), patch.object(
-                setup_module,
+                setup_cmd,
                 "_ask_multi_choice",
                 # Typing a name is only offered once "other provider" is ticked.
-                return_value=[*ticked, setup_module._PROVIDER_OTHER_CHOICE] if typed else ticked,
+                return_value=[*ticked, setup_cmd._PROVIDER_OTHER_CHOICE] if typed else ticked,
             ), patch.object(
-                setup_module, "_ask_single_choice", side_effect=lambda title, *a, **k: (menus.append(title), "deepseek")[1]
+                setup_cmd, "_ask_single_choice", side_effect=lambda title, *a, **k: (menus.append(title), "deepseek")[1]
             ), patch.object(
-                setup_module, "_ask", side_effect=lambda *a, **k: next(typed_answers)
-            ), patch.object(setup_module, "_use_color", return_value=False), redirect_stdout(out):
-                setup_module._ask_provider_entitlements(argparse.Namespace(), paths, "en")
+                setup_cmd, "_ask", side_effect=lambda *a, **k: next(typed_answers)
+            ), patch.object(setup_cmd, "_use_color", return_value=False), redirect_stdout(out):
+                setup_cmd._ask_provider_entitlements(argparse.Namespace(), paths, "en")
             document = json.loads(provider_entitlements_path(paths.omh_home).read_text(encoding="utf-8"))
         return document, menus, out.getvalue()
 
@@ -484,18 +484,18 @@ class OneWriterTests(unittest.TestCase):
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
             root = Path(tmp)
             args = argparse.Namespace(omh_home=str(root / ".omh"), hermes_home=str(root / ".hermes"), scope=None)
-            paths = setup_module._paths(args)
+            paths = setup_cmd._paths(args)
             _write(paths.hermes_config_path, "providers:\n  og:\n    base_url: https://relay.mycorp.example/v1\n")
             with patch.object(
-                setup_module,
+                setup_cmd,
                 "_detect_external_cli_profiles",
                 return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}},
-            ), patch.object(setup_module, "_ask_multi_choice", return_value=["og"]), patch.object(
-                setup_module, "_ask", return_value=""
-            ), patch.object(setup_module, "_use_color", return_value=False), patch.object(
+            ), patch.object(setup_cmd, "_ask_multi_choice", return_value=["og"]), patch.object(
+                setup_cmd, "_ask", return_value=""
+            ), patch.object(setup_cmd, "_use_color", return_value=False), patch.object(
                 writer_module, "write_provider_entitlements", wraps=writer_module.write_provider_entitlements
             ) as producer, redirect_stdout(io.StringIO()):
-                setup_module._ask_provider_entitlements(argparse.Namespace(), paths, "en")
+                setup_cmd._ask_provider_entitlements(argparse.Namespace(), paths, "en")
             producer.assert_called_once()
             document = json.loads(provider_entitlements_path(paths.omh_home).read_text(encoding="utf-8"))
         self.assertEqual(document["providers"], {"og": "gateway"})

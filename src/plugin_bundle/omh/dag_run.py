@@ -1163,15 +1163,8 @@ def _require_graph(
     base = dag_workspace._comparable(workspace_root) if workspace_root else ""
 
     def path_key(entry: str) -> str:
-        if not base:
-            return entry
-        expanded = os.path.expanduser(entry)
-        if os.path.isabs(expanded):
-            path = dag_workspace._comparable(expanded)
-            if dag_workspace._inside(path, base):
-                relative = os.path.relpath(path, base)
-                return relative + ("/" if entry.endswith(("/", "\\")) else "")
-        return entry
+        relative = dag_workspace.workspace_relative(entry, base)
+        return entry if relative is None else relative
 
     overlaps = [
         f"{first} writes {', '.join(entry for entry in shared if entry in scopes[first])} and "
