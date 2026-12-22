@@ -429,8 +429,8 @@ def _case(name, first):
 
 
 for _name, _spec in SCENARIOS.items():
-    if _name == "drift":
-        continue  # DRIFT_ORDERS above; every order runs in the evidence run
+    if _name in ("drift", "queued"):
+        continue  # drift through DRIFT_ORDERS above; queued (57k orders) runs whole in the evidence run
     for _first in _spec.get("actors", ("check_a", "check_b", "stop")):
         if _spec.get("approve") and _first.startswith("check"):
             continue  # no check runs before the approval registered its job

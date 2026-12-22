@@ -1316,17 +1316,20 @@ class StopFixTwo(unittest.TestCase):
         return cid, path
 
     def test_the_stop_reply_says_an_attempt_had_already_finished(self):
-        cid, _ = self.open_attempt()
-        reply, _ = self.stop(cid, host=_kanban_host(status="done"))
+        cid, path = self.open_attempt()
+        tasks = StopHasOneBoundaryPerStep.tasks(self, path)
+        tasks["t_1"].status = "done"
+        reply, _ = self.stop(cid, host=_board(tasks))
         self.assertIn("Attempt 1 (card t_1) had already ended (done)", reply)
         self.assertNotIn("was stopped", reply)
 
     def test_the_stop_reply_says_someone_else_archived_the_attempt_in_between(self):
-        cid, _ = self.open_attempt()
+        cid, path = self.open_attempt()
+        card = StopHasOneBoundaryPerStep.tasks(self, path)["t_1"]
         statuses = iter(["running", "archived"])
         with _kanban_host():
             board = sys.modules["hermes_cli"].kanban_db
-            task = lambda conn, task_id: types.SimpleNamespace(id=task_id, status=next(statuses))  # noqa: E731
+            task = lambda conn, task_id: types.SimpleNamespace(vars(card), status=next(statuses))  # noqa: E731
             with mock.patch.object(board, "get_task", task), \
                     mock.patch.object(board, "archive_task", return_value=False), \
                     mock.patch.object(po, "_cron", return_value={"success": True}):

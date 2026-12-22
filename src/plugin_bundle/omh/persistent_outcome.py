@@ -203,11 +203,8 @@ def wake(record: dict, event: str, text: str | None = None) -> bool:
 
 
 def _tell(record: dict, text: str) -> None:
-    """Queue a sentence in the record's outbox; one still waiting stays in front of it, so both reach the person.
-    A claim on the waiting one stays too: `handed_over` drops what was printed and releases the rest."""
-    box = record.get("outbox")
-    record["outbox"] = {"text": f"{box['text']}\n\n{text}", "claimed": box.get("claimed")} if box else \
-        {"text": text, "claimed": None}
+    """Queue a message as its own entry with its own id, behind any still waiting: each reaches the person, in order."""
+    record.setdefault("outbox", []).append({"id": secrets.token_hex(8), "text": text})
 
 
 def _goal(record: dict) -> str:
@@ -272,9 +269,8 @@ def tick(path: str | Path) -> dict:
             record["failed_checks"] = record.get("failed_checks", 0) + 1
             if record["failed_checks"] == 3:
                 _tell(record, f"Outcome {record['id']} ({record['objective']}) cannot be measured: its measuring "
-                              f"command `{Path(record['metric']).read_text().strip()}` gave no number in the last 3 "
-                              "checks. Until it gives one, nothing is judged and no attempt starts. To stop watching "
-                              f"it, send /persistent unwatch {record['id']}.")
+                              "command gave no number in the last 3 checks. Until it gives one, nothing is judged "
+                              f"and no attempt starts. To stop watching it, send /persistent unwatch {record['id']}.")
             _save(path, record)
             return {"wakeAgent": False, "error": f"{type(failed).__name__}: {failed}"}
         record.pop("failed_checks", None)
@@ -467,10 +463,10 @@ package = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = package
 spec.loader.exec_module(package)
 po = importlib.import_module(spec.name + ".persistent_outcome")
-out = po.cron_tick({record!r})
+out = po.cron_tick({record!r}, hand_back=True)
 print(out.get("message") or json.dumps(out), flush=True)  # a message is not JSON, so Hermes delivers it: the one wake
 if out.get("message"):
-    po.handed_over({record!r}, out["message"])
+    po.handed_over({record!r}, out["sent"])
 """
 
 
@@ -510,7 +506,7 @@ def decide(home: str | Path, card_id: str, choice: str, *, deliver: str, schedul
         _save(path, record)
     pending.unlink(missing_ok=True)
     if not job_id:  # a create that raised or answered oddly may still have registered the job: remove it by name
-        left = isinstance(job, dict) and "success" in job or _remove_schedule(_job_name(card_id)) in (
+        left = isinstance(job, dict) and job.get("success") is False or _remove_schedule(_job_name(card_id)) in (
             "schedule removed", "its schedule was already removed")
         return f"Outcome {card_id} was not started: the scheduler did not accept its check. " + (
             "Nothing will run." if left else "A schedule may have been left; its checks do nothing because the "
@@ -539,6 +535,8 @@ def _step(fn, *args, **kwargs) -> tuple[object, str | None]:
 
 
 def _plain(error: Exception) -> str:
+    if isinstance(error, NotOurs):
+        return f"card {error} on the task board is not one this outcome made"
     if isinstance(error, sqlite3.Error):
         return "the task board could not be read"
     if isinstance(error, TimeoutError):
@@ -674,16 +672,19 @@ def _ours(task: object, nonce: str, since: float) -> bool:
 
 
 def _our_task(conn: object, kanban_db: object, record: dict, card: dict) -> object | None:
-    """The one lookup of an attempt's card, for stop and for recovery: by its stored id (only ours are stored), else
-    by key among all cards, archived ones too, accepting only one `_ours` says OMH made for this reservation."""
+    """The one lookup of an attempt's card, for stop and for recovery: by its stored id, else by key among all cards,
+    archived ones too. Either way a card counts only if it has this attempt's key and `_ours` says OMH made it for
+    this reservation; a stored id that names any other card (reused, damaged, another outcome's) raises NotOurs."""
+    def proven(task: object) -> bool:
+        return (bool(card.get("nonce")) and getattr(task, "idempotency_key", None) == _attempt_key(record, card)
+                and _ours(task, card["nonce"], card["opened"]))
     if card.get("task"):
-        return kanban_db.get_task(conn, card["task"])
-    if not card.get("nonce"):
-        return None
-    key = _attempt_key(record, card)
-    return next((task for task in kanban_db.list_tasks(conn, include_archived=True)
-                 if getattr(task, "idempotency_key", None) == key and _ours(task, card["nonce"], card["opened"])),
-                None)
+        task = kanban_db.get_task(conn, card["task"])
+        if task is not None and not proven(task):
+            raise NotOurs(card["task"])
+        return task
+    return next((task for task in kanban_db.list_tasks(conn, include_archived=True) if proven(task)), None) \
+        if card.get("nonce") else None
 
 
 def _open_card(path: str | Path, record: dict, value: float) -> dict:
@@ -874,24 +875,21 @@ def _store_card(path: str | Path, seen: dict, out: dict, *, create: bool) -> dic
                 record["card"].update(made, task=task)
                 _save(path, record)
             return dict(out, card=task)
-    # the outcome moved on while the card was being made: end the card; if that fails, the reservation stays in
-    # the record, so a later tick or a second stop finds the card again through _our_task
-    _step(_end_attempt, fields, dict(_fields({"card": card})["card"], task=task))
+    # the outcome moved on while the card was being made: end the card, proved against the record it was made for;
+    # if that fails, the reservation stays in the record, so a second stop finds the card again through _our_task
+    _step(_end_attempt, _fields(seen), dict(_fields(seen)["card"], task=task))
     return _dropped({"state": "stopped" if _marker(path).exists() else fields["state"]})
 
 
-def cron_tick(path: str | Path) -> dict:
+def cron_tick(path: str | Path, hand_back: bool = False) -> dict:
     """The no_agent cron body. Settles a finished card (keep or ask), otherwise ticks; drift opens one card.
 
     A stopped outcome (its marker) does nothing and sends nothing, even when its record cannot be read. A write that
     a final state refuses (`StaleRecord`) is dropped quietly. A metric that fails or times out, or a lock that cannot
     be had in time, is a quiet result naming the error: a traceback on stdout would wake the agent."""
     try:
-        return _send(path, _cron_tick(path))
-    except Stopped:  # an attempt card of this outcome still open (an archive that failed) is ended by its lookup
-        fields = _fields(_step(_load, path, honour_stop=False)[0])
-        if fields["card"]:
-            _step(_end_attempt, fields, fields["card"])
+        return _send(path, _cron_tick(path), hand_back)
+    except Stopped:
         return {"wakeAgent": False, "stopJob": True, "state": "stopped"}
     except StaleRecord as error:
         return {"wakeAgent": False, "dropped": str(error)}
@@ -899,34 +897,47 @@ def cron_tick(path: str | Path) -> dict:
         return {"wakeAgent": False, "error": f"{type(error).__name__}: {error}"}
 
 
-def _send(path: str | Path, out: dict) -> dict:
-    """The sentence waiting in the record's outbox goes out with this tick's output: the cron script prints it and
-    Hermes delivers a no_agent script's stdout to the approving chat. It stays in the record, claimed, until the
-    script reports it printed and flushed (`handed_over`); a claim older than _RECOVER_AFTER is a tick that died
-    first, so the sentence is sent again: at least once, twice only after such a crash."""
+def _send(path: str | Path, out: dict, hand_back: bool) -> dict:
+    """The first message waiting in the record's outbox goes out with this tick's output, so order is kept: the cron
+    script prints it, Hermes delivers a no_agent script's stdout to the approving chat, and the script hands back the
+    entry's id (`handed_over`), which alone removes it. Until then it is claimed; a claim older than _RECOVER_AFTER is
+    a tick that died first, so it is sent again. A script written before ids (no `hand_back`) cannot hand it back:
+    its entry goes when it is printed the second time, so it is sent once or twice, never lost or sent endlessly."""
     if '"outbox"' not in Path(path).read_text(encoding="utf-8"):
         return out  # the quiet tick: no lock, no write
     with _locked(path):
         record = _load(path)
-        box = record.get("outbox")
-        if not box or time.time() - (box.get("claimed") or 0) < _RECOVER_AFTER:
+        box = record.get("outbox") or [{}]
+        entry = box[0]
+        if not entry or time.time() - (entry.get("claimed") or 0) < _RECOVER_AFTER:
             return out
-        box["claimed"] = time.time()
+        entry.update(claimed=time.time(), sends=entry.get("sends", 0) + 1)
+        if not hand_back and entry["sends"] > 1:
+            _drop(record, entry["id"])
         _save(path, record)
-    return dict(out, wakeAgent=True, message=box["text"])
+    return dict(out, wakeAgent=True, message=entry["text"], **({"sent": entry["id"]} if hand_back else {}))
 
 
-def handed_over(path: str | Path, text: str | None = None) -> None:
-    """The cron script printed and flushed the message to Hermes: drop it from the outbox. Whether Hermes then
-    delivers it cannot be seen from the script (Hermes sends after the script exits); a failed send is Hermes'
-    `last_delivery_error`. If this write fails, the claim expires and the message is sent once more."""
+def _drop(record: dict, sent: object) -> bool:
+    """Remove the waiting entry with id `sent`, and nothing else; True when there was one."""
+    box = record.get("outbox") or []
+    rest = [entry for entry in box if entry.get("id") != sent]
+    if rest:
+        record["outbox"] = rest
+    else:
+        record.pop("outbox", None)
+    return len(rest) < len(box)
+
+
+def handed_over(path: str | Path, sent: object = None) -> None:
+    """The cron script printed and flushed the entry with id `sent`: remove that entry, and only it. Anything else
+    (an id no longer waiting from a late or repeated hand-over, or what a script from before ids passes) changes
+    nothing. Whether Hermes then delivers it cannot be seen from the script (Hermes sends after the script exits); a
+    failed send is Hermes' `last_delivery_error`. If this write fails, the claim expires and it is sent once more."""
     try:
         with _locked(path):
             record = _load(path, honour_stop=False)
-            box = record.pop("outbox", None)
-            if box and text and box["text"] != text and box["text"].startswith(text + "\n\n"):
-                record["outbox"] = {"text": box["text"][len(text) + 2:], "claimed": None}
-            if box:
+            if _drop(record, sent):
                 _save(path, record)
     except (OSError, ValueError):  # lock timeout, unreadable record: the resend path covers it
         pass
@@ -934,6 +945,8 @@ def handed_over(path: str | Path, text: str | None = None) -> None:
 
 def _cron_tick(path: str | Path) -> dict:
     seen = _load(path)
+    if _fields(seen)["id"] != Path(path).stem:
+        raise ValueError("the record is not this outcome's")
     card = seen.get("card")
     if seen["state"] == "active" and card:
         if card.get("task") is None:  # reserved, no card id stored: another check is opening it, or it crashed
