@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
+  - name: Report a vulnerability privately
+    url: https://github.com/rlaope/oh-my-hermes/security/advisories/new
+    about: Only the maintainers can read it. Do not use a public issue for security details.
   - name: Support
     url: https://github.com/rlaope/oh-my-hermes/issues
     about: Ask usage questions or discuss setup problems.

@@ -7,8 +7,15 @@ versioned releases are established.
 
 ## Reporting a Vulnerability
 
-Open a private security advisory on GitHub when available, or contact the
-maintainer privately before publishing details.
+Report privately through GitHub:
+[Report a vulnerability](https://github.com/rlaope/oh-my-hermes/security/advisories/new).
+Only the maintainers and the people you add can read the report, and the
+discussion stays there until a fix is out. The form needs a GitHub account and
+is also under the repository's **Security** tab.
+
+Do not put details in a public issue, pull request or chat. If the form does
+not open for you, open an issue that only asks for private contact, without
+details.
 
 Please include:
 
