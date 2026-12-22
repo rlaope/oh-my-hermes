@@ -544,7 +544,7 @@ def skill_candidates_for_turn(
     """
     if not message.strip():
         return ()
-    decided = _decided_candidates(decided_workflows, installed)
+    decided = decided_candidates(decided_workflows, installed)
     hints = (route_hint_payload or {}).get("hints")
     if isinstance(hints, list) and any(
         isinstance(hint, dict) and hint.get("id") == _DIRECT_INVOCATION_HINT_ID for hint in hints
@@ -566,7 +566,7 @@ def skill_candidates_for_turn(
     return candidates
 
 
-def _decided_candidates(workflows: tuple[str, ...], installed: frozenset[str] | None) -> tuple[tuple[str, str], ...]:
+def decided_candidates(workflows: tuple[str, ...], installed: frozenset[str] | None) -> tuple[tuple[str, str], ...]:
     """The (label, situation) pairs for the route's decided workflows, in order, once each; none outside the catalog or install."""
     index = _index()
     if index is None:
@@ -636,10 +636,42 @@ def skill_candidate_line(candidates: tuple[tuple[str, str], ...]) -> str:
     )
 
 
+# A session that cannot call `skill_view` (`-t file,terminal`, a narrowed child) gets no candidate line,
+# because that line tells the model to load a skill. Main still named the route's decision there through
+# its `[OMH Route Hint]` block; F7 removed the block, so this line names the decided skills alone, with no
+# loading instruction. For the gates, whose skill the session cannot open, it carries the gate's first step,
+# worded from main's route rules (`reason` / `fallback_action`, awareness.py at ea8c2a2d9).
+DECIDED_LINE_HEAD = "OMH routes this request to"
+_GATE_FIRST_STEP = {
+    "spend-gate": "before any money moves, ask the person: show the payee, the total with fees and the cap, and "
+                  "wait for their typed yes",
+    "workspace-file-operator": "before deleting, moving or renaming anything, ask the person: show the exact "
+                               "paths and the operation and wait for their yes",
+    "connector-operator": "before anything is sent, posted or changed in an outside app, or a secret is shown or "
+                          "pasted anywhere, ask the person: name the target, the account and the exact payload "
+                          "and wait for their yes",
+    "data-share-review": "before data leaves the team, ask the person where the file goes and what the "
+                         "destination needs; share only a minimized copy after its residual scan",
+    "provider-profile-posture": "never print, paste or move a secret; report only whether it is present, and ask "
+                                "the person before any credential changes",
+}
+
+
+def decided_skill_line(decided: tuple[tuple[str, str], ...], workflows: tuple[str, ...]) -> str:
+    """One sentence naming the route's decided skills for a session without `skill_view`; gates add their first step."""
+    if not decided:
+        return ""
+    names = ", ".join(f"{label} ({situation})" for label, situation in decided)
+    steps = [_GATE_FIRST_STEP[w] for w in dict.fromkeys(workflows) if w in _GATE_FIRST_STEP]
+    first = (" First: " + "; ".join(steps) + ".") if steps else ""
+    return f"{DECIDED_LINE_HEAD}: {names}.{first}"
+
+
 __all__ = [
     "ADMISSION_HEAD",
     "ADMISSION_MIN_ANCHORS",
     "ADMISSION_SINGLE_ANCHOR_SCORE",
+    "DECIDED_LINE_HEAD",
     "HANGUL_ADMISSION_MIN_WORDS",
     "HANGUL_ADMISSION_SCORE_FLOOR",
     "HANGUL_ADMISSION_SINGLE_WORD_SCORE",
@@ -648,6 +680,8 @@ __all__ = [
     "catalog_skill_labels",
     "catalog_skill_names",
     "claim_candidate_line",
+    "decided_candidates",
+    "decided_skill_line",
     "hangul_ranking",
     "hangul_skill_candidates",
     "hangul_terms",

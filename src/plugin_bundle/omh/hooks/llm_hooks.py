@@ -77,7 +77,13 @@ from ..omh_identities import (
 )
 from ..runtime_reader import read_omh_activity, read_omh_hud, read_omh_status
 from ..defect_fix_method import METHOD_BLOCK, asks_to_fix_code, claim_method_block
-from ..skill_shortlist import claim_candidate_line, skill_candidate_line, skill_candidates_for_turn
+from ..skill_shortlist import (
+    decided_candidates,
+    claim_candidate_line,
+    decided_skill_line,
+    skill_candidate_line,
+    skill_candidates_for_turn,
+)
 from .session_attendance import note_session_platform
 from .verify_hooks import clear_round_end_answer
 from ..consistency_trigger import note_turn_posture
@@ -1204,6 +1210,13 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
         )
         if claim_candidate_line(session_id, candidates, decided=len(decided_workflows)):
             context_parts.append(skill_candidate_line(candidates))
+    elif include_awareness and not capability_verdict:
+        # No `skill_view` here, so no candidate line; main still named the decided workflow in its route block,
+        # so the decided skills alone are named, without a loading instruction, gates with their first step.
+        decided_workflows = _decided_workflows(rendered_route_hint)
+        decided = decided_candidates(decided_workflows, installed_skills)
+        if claim_candidate_line(session_id, decided, decided=len(decided)):
+            context_parts.append(decided_skill_line(decided, decided_workflows))
     # A request to fix a code defect gets the debugging and verification
     # method itself, once per session: Hermes' skills index tells the model
     # not to open process skills, so app-debugging stays closed on exactly
