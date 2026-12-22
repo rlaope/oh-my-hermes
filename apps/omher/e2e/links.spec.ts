@@ -185,7 +185,7 @@ test("work-tool chips: Jira, Confluence, Sentry, Asana, Todoist, ClickUp, GitLab
   await expect(note).toHaveAttribute("title", "obsidian://open?vault=Work&file=Projects%2FLaunch%20Plan.md");
   expect(await note.getAttribute("href")).toBeNull();
   await note.click();
-  await b.locator('[data-testid=link-chip][data-service="jira"]').first().click();
+  await b.locator('[data-testid=link-chip][data-service="jira"]').first().click({ modifiers: ["Meta"] });
   await expect.poll(() => opened).toEqual(["https://acme.atlassian.net/browse/ACME-123"]);
   // a lookalike stays a plain link named by its real host
   await expect(b.getByTestId("link-plain")).toHaveText("gitlab.com.evil.io/acme/widgets/-/issues/1");
@@ -235,15 +235,15 @@ test("labels are readable at rest and ink on hover; no pill fill at rest", async
   await page.evaluate(() => localStorage.removeItem("omher.theme"));
 });
 
-test("a chip opens its URL through the opener, once, and a lookalike link is not routed as a service", async ({ page }) => {
+test("a modified click opens a chip through the opener, once, and a lookalike link is not routed as a service", async ({ page }) => {
   const opened = await catchOpens(page);
   await open(page);
   const chip = slackBubble(page).getByTestId("link-chip").first();
   await chip.scrollIntoViewIfNeeded();
-  await chip.click();
+  await chip.click({ modifiers: ["Meta"] });
   await expect.poll(() => opened).toEqual(["https://example.slack.com/archives/C0000000001/p1700000000000001"]);
   const yt = servicesBubble(page).locator('[data-testid=link-chip][data-service="youtube"]');
-  await yt.click();
+  await yt.click({ modifiers: ["ControlOrMeta"] });
   await expect.poll(() => opened.length).toBe(2);
   expect(opened[1]).toBe("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=83s");
   const plain = servicesBubble(page).getByTestId("link-plain");

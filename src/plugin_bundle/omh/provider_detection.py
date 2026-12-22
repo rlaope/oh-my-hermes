@@ -32,7 +32,8 @@ pickers can count a provider the moment Hermes can use it:
   `kind: model-provider`, with an `__init__.py`, and not named in
   `plugins.disabled` by its directory, `model-providers/<dir>`, or its
   manifest `name`. A model-provider plugin needs no `plugins.enabled`
-  entry. Only a plugin whose name is in `HERMES_PLUGIN_PROVIDER_KINDS`
+  entry. Only a plugin whose name (after any `HERMES_PLUGIN_PROVIDER_IDS`
+  manifest-to-provider-id translation) is in `HERMES_PLUGIN_PROVIDER_KINDS`
   counts; the manifest's `kind` and `name` are the only fields read.
 - `.env`: the variable NAMES Hermes' registry lists for its API-key
   providers. A value is only told apart from an empty one and never copied
@@ -148,12 +149,21 @@ HERMES_PROVIDER_KINDS: dict[str, str] = {
 # plugin itself no longer uses, so the auth-store read skips them.
 GOOGLE_AI_ULTRA_LEGACY_IDS: frozenset[str] = frozenset({"google-account", "solstice", "solstice-oauth"})
 
-# Model-provider plugin name -> entitlement kind. The name is the manifest
-# `name` (else the directory name), which is the provider id the plugin
-# registers with Hermes. Same rule as the table above: a plugin absent here
-# contributes nothing, and none maps to `unknown` or `gateway` on a guess.
+# Model-provider plugin manifest `name` -> registered Hermes provider id,
+# for plugins whose manifest name differs from the provider id they
+# register with Hermes (e.g. `antigravity-acp-provider` registers
+# `antigravity-acp`). Plugins whose manifest name IS their provider id
+# need no entry here.
+HERMES_PLUGIN_PROVIDER_IDS: dict[str, str] = {
+    "antigravity-acp-provider": "antigravity-acp",
+}
+
+# Registered Hermes provider id for a model-provider plugin -> entitlement
+# kind. Same rule as the table above: a plugin absent here contributes
+# nothing, and none maps to `unknown` or `gateway` on a guess.
 HERMES_PLUGIN_PROVIDER_KINDS: dict[str, str] = {
     "claude-subscription-directsdk-experimental": "anthropic",
+    "antigravity-acp": "google-ai-ultra",
 }
 
 # The manifest `kind` Hermes' provider discovery imports from a flat
@@ -817,7 +827,8 @@ def detect_linked_providers(
     names = env_key_names(home) if env_names is None else sorted(str(name) for name in env_names)
     plugin_rows = [
         (provider_id, HERMES_PLUGIN_PROVIDER_KINDS[provider_id], evidence)
-        for provider_id, evidence in installed_provider_plugins(home, config_text)
+        for plugin_name, evidence in installed_provider_plugins(home, config_text)
+        for provider_id in (HERMES_PLUGIN_PROVIDER_IDS.get(plugin_name, plugin_name),)
         if provider_id in HERMES_PLUGIN_PROVIDER_KINDS
     ]
     plugin_kinds = {provider_id: kind for provider_id, kind, _evidence in plugin_rows}

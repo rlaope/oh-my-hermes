@@ -117,8 +117,8 @@ test("a finished turn folds runs of one tool, names commands by their comment, a
 test("while it runs, the header, the sidebar row and the running step name the work, not the shell line", async ({ page }) => {
   await send(page, "/steps live");
   const live = page.locator("[data-testid=activity][data-state=live]");
-  await expect(live.getByTestId("activity-now-text")).toHaveText("Trying the capture script", { timeout: 10_000 });
-  await expect(live.getByTestId("activity-text")).toHaveText("Trying the capture script");
+  await expect(live.getByTestId("activity-text")).toHaveText("Trying the capture script", { timeout: 10_000 });
+  await expect(live.getByTestId("activity-now")).toHaveCount(0);
   await expect(page.getByTestId("bot-kami").getByTestId("tick-text")).toHaveText("Trying the capture script");
   await expect(page.getByTestId("bot-kami")).not.toContainText("node capture/director2.mjs");
   // One count pill on the live line; no individual skill-name chips.
@@ -202,14 +202,19 @@ test("the live trail is bounded, stable on expansion and still under reduced mot
     return Math.abs(face.y + face.height / 2 - (heading.y + heading.height / 2));
   })).toBeLessThan(1);
   await faceAligned();
+  const cursor = act.getByTestId("activity-glyph").locator(".act-cursor");
+  await expect(cursor).toHaveCSS("animation-name", "act-cursor");
   const y = (await title.boundingBox())!.y;
+  const gap = await title.evaluate((el) => el.closest(".thread")!.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom);
+  expect(gap).toBeGreaterThanOrEqual(64);
   await title.click();
   await expect(act.getByTestId("activity-details")).toContainText("private-argument");
-  await expect(act.getByTestId("activity-recent")).toHaveCount(0);
+  await expect(act.getByTestId("activity-recent")).toHaveText(["Read files", "Edit files"]);
   await expect.poll(async () => Math.abs((await title.boundingBox())!.y - y)).toBeLessThanOrEqual(2);
   await faceAligned();
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(act.locator(".act-scan")).toHaveCSS("animation-name", "none");
+  await expect(cursor).toHaveCSS("animation-name", "none");
   await expect(title).toContainText("Checking the layout");
   await title.click();
   await expect(act.getByTestId("activity-recent")).toHaveText(["Read files", "Edit files"]);

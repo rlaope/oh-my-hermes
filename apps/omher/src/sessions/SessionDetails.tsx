@@ -1,3 +1,4 @@
+import { clippedTitle } from "../ui/clippedTitle";
 // The top of a session's right panel: what runs in the focused pane, from what omher already knows and the harness's
 // own records. Harness mark and name, its conversation's title, folder, program, model, how long it has run, and its
 // live state (Working / Needs you / Ready, as the header reads it). A field the source did not give is left out: no
@@ -93,7 +94,7 @@ export function SessionDetails({ rec }: { rec: SessionRec }) {
         )}
       </div>
       {title && (
-        <div className="sd-title" data-testid="session-details-title" title={title}>
+        <div className="sd-title" data-testid="session-details-title" onPointerEnter={clippedTitle}>
           {title}
         </div>
       )}

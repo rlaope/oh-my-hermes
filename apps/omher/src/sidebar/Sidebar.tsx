@@ -3,7 +3,7 @@ import { getRestarts } from "./restart";
 import "./sidebar.css";
 import { getStore, selectAsks, selectSidebarBots, useStore } from "../state/store";
 import { slots } from "../features";
-import { CalendarIcon, GearIcon, GridIcon, IconButton, OmherMark, PlugIcon, PlusIcon, SearchIcon } from "../ui";
+import { CalendarIcon, CloseIcon, GearIcon, GridIcon, IconButton, OmherMark, PlugIcon, PlusIcon, SearchIcon } from "../ui";
 import { botWork, workWake } from "../state/avatarScene";
 import { useWakeAt } from "../elsewhere/useNow";
 import { BotRow } from "./BotRow";
@@ -70,6 +70,7 @@ function useRevealBot(bot: string | null, thread: string | null, inChat: boolean
 export function Sidebar() {
   const s = useStore();
   const [q, setQ] = useState("");
+  const search = useRef<HTMLInputElement>(null);
   const [sessionMenu, setSessionMenu] = useState<{ x: number; y: number; focus: HTMLElement } | null>(null);
   const closeSessionMenu = useCallback(() => setSessionMenu(null), []);
   const [adding, setAdding] = useState(false);
@@ -198,16 +199,31 @@ export function Sidebar() {
         </div>
         <div className="side-add">
           <OmhNotice />
-          <IconButton label={t("nav.addBot")} onClick={() => AddBot && setAdding((v) => !v)} aria-expanded={adding} disabled={!AddBot}>
+          <IconButton
+            className="side-add-bot"
+            title={undefined}
+            onPointerEnter={(e) => {
+              const label = e.currentTarget.querySelector("span");
+              if (label?.offsetWidth) e.currentTarget.removeAttribute("title");
+              else e.currentTarget.title = t("nav.addBot");
+            }}
+            label={t("nav.addBot")}
+            aria-haspopup="dialog"
+            onClick={() => AddBot && setAdding((v) => !v)}
+            aria-expanded={adding}
+            disabled={!AddBot}
+          >
             <PlusIcon />
+            <span>{t("nav.addBot")}</span>
           </IconButton>
           {AddBot && adding && <AddBot onClose={() => setAdding(false)} onSsh={() => setSsh(true)} />}
           {ssh && <AttachCard seed={{}} onClose={() => setSsh(false)} />}
         </div>
       </div>
-      <label className="search">
+      <div className="search">
         <SearchIcon />
         <input
+          ref={search}
           type="search"
           placeholder={t("nav.search")}
           aria-label={t("nav.searchBots")}
@@ -216,7 +232,15 @@ export function Sidebar() {
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => e.key === "Escape" && setQ("")}
         />
-      </label>
+        {q && (
+          <IconButton className="search-clear" label={t("nav.clearSearch")} onClick={() => {
+            setQ("");
+            search.current?.focus();
+          }}>
+            <CloseIcon />
+          </IconButton>
+        )}
+      </div>
       {SESSIONS_ENTRY && !focusTerminals && (
         <div className="side-mode" role="tablist" aria-label={t("set.sidebar")} data-testid="sidebar-mode">
           <button

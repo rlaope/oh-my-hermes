@@ -71,7 +71,7 @@ export function FallbackNotice({ detail }: { detail: string }) {
           aria-expanded={open}
           aria-controls={cardId}
           aria-label={accessibleLabel}
-          title={accessibleLabel}
+          title={summary.to && !open ? title : undefined}
           data-testid="backup-toggle"
           onClick={() => setOpen((v) => !v)}
         >
@@ -81,7 +81,7 @@ export function FallbackNotice({ detail }: { detail: string }) {
           </svg>
         </button>
       ) : (
-        <span className="fb-pill fb-pill-static" title={title} data-testid="backup-toggle">
+        <span className="fb-pill fb-pill-static" data-testid="backup-toggle">
           {content}
         </span>
       )}

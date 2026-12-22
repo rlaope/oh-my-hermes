@@ -96,14 +96,19 @@
   text-transform: none;
 }
 .pn-ref {
-  width: 20px;
-  height: 20px;
+  flex: none;
+  width: 24px;
+  height: 24px;
   display: grid;
   place-items: center;
   border-radius: var(--r-sm);
   color: var(--quiet);
 }
-.pn-ref:hover {
+.pn-ref:disabled {
+  opacity: 0.5;
+}
+.pn-ref:hover:not(:disabled),
+.pn-ref:focus-visible {
   background: var(--hover);
   color: var(--ink);
 }
@@ -615,6 +620,20 @@
 }
 .dc-said.bad {
   background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+
+/* The docked tool row switches panels. Keep borders for actions inside each tool. */
+.ov-tools-row .pn-actions { gap: 2px; }
+.ov-tools-row .pn-btn {
+  min-height: 26px;
+  padding: 4px 7px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+.ov-tools-row .pn-btn:is(:hover, :focus-visible, .on) {
+  background: var(--active-row);
+  color: var(--ink);
 }
 
 /* Track C: Rollback checkpoints & Live Subagents inspector panels */

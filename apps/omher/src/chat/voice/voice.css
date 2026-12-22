@@ -232,7 +232,7 @@
 .voice-call-chev {
   width: 20px;
   padding: 0;
-  margin-left: -1px;
+  margin-left: 0;
   border-top-left-radius: 0;
   border-bottom-left-radius: 0;
   color: var(--muted);

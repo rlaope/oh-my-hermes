@@ -102,9 +102,10 @@ test("live actions and elapsed time are visible before hover, arguments and skil
   expect(actions).toEqual(expect.arrayContaining(["Looking into it…", "Running a command", "Using skill", "Reading", "Searching"]));
   expect(actions.at(-1)).toBe("Working");
   expect(actions.join(" ")).not.toMatch(/git log|router\.py|502 upstream/);
-  expect(tips.length, JSON.stringify(tips)).toBeGreaterThanOrEqual(4);
+  expect(tips).not.toContain("Running a command");
+  expect(tips).not.toContain("Looking into it…");
   expect(tips).toEqual(
-    expect.arrayContaining(["Running a command", "Reading src/gateway/router.py", "Searching 502 upstream"]),
+    expect.arrayContaining(["Reading src/gateway/router.py", "Searching 502 upstream"]),
   );
 
   // click → one row per step
@@ -195,12 +196,14 @@ test("reduced motion: the line and its tip never slide or fade, and the face's r
   const ev = (event: string, extra: Record<string, unknown> = {}) => ({ event, bot: "kami", ...extra });
   await mock("mock.emit", { events: [ev("turn.start"), ev("status", { text: "Looking into it…" })] });
   const act = page.getByTestId("activity");
-  await expect(act.getByTestId("activity-now-text")).toHaveText("Looking into it…");
   await expect(act.getByTestId("activity-text")).toHaveText("Looking into it…");
+  await expect(act.getByTestId("activity-now")).toHaveCount(0);
   await mock("mock.emit", { events: [ev("tool.start", { tool_id: "r1", name: "read_file", detail: "a.txt" })] });
   await expect(act.getByTestId("activity-now-text")).toHaveText("Reading a.txt");
   await expect(act.getByTestId("activity-text")).toHaveText("Reading");
-  expect(await act.getByTestId("activity-text").evaluate((e) => getComputedStyle(e).animationName)).toBe("none");
+  await expect(act.locator(".act-scan")).toHaveCSS("animation-name", "none");
+  await expect(act.getByTestId("activity-glyph")).toHaveAttribute("data-kind", "read");
+  expect(await act.getByTestId("activity-glyph").evaluate((e) => getComputedStyle(e, "::after").animationName)).toBe("none");
   expect(parseFloat(await act.getByTestId("activity-now").evaluate((e) => getComputedStyle(e).transitionDuration))).toBeLessThan(0.01);
   await expect(page.locator(".row-activity.live-line [data-testid=face-ring]")).toHaveCSS("animation-name", "none");
   await mock("mock.emit", { events: [ev("status", { text: "Retrying", retry: { attempt: 2, max: 5 } })] });
@@ -209,7 +212,7 @@ test("reduced motion: the line and its tip never slide or fade, and the face's r
   await expect(act).toHaveAttribute("data-state", "done");
 });
 
-test("hovering the face's ring or focusing the line shows what the bot does now; the ring is omher's violet", async ({ page }) => {
+test("hovering the face or focusing the line never repeats a command label", async ({ page }) => {
   await open(page);
   const ev = (event: string, extra: Record<string, unknown> = {}) => ({ event, bot: "kami", ...extra });
   await mock("mock.emit", {
@@ -219,22 +222,14 @@ test("hovering the face's ring or focusing the line shows what the bot does now;
   const tip = live.getByTestId("activity-now");
   await expect(live.getByTestId("activity-text")).toHaveText("Running the tests");
   await expect(live).not.toContainText("pnpm test");
-  await expect(tip).toBeHidden();
-  await expect(live.getByTestId("activity-toggle")).toHaveAttribute("aria-describedby", (await tip.getAttribute("id"))!);
-  // Hover the face's ring. The tip sits above the line and the skills count remains separate.
-  await page.locator(".row-activity.live-line > .ui-ring-w").hover();
-  await expect(tip).toBeVisible();
-  await expect(live.getByTestId("activity-now-text")).toHaveText("Running the tests");
+  const toggle = live.getByTestId("activity-toggle");
   await expect(live.getByTestId("activity-skills")).toHaveText("Skills 1");
-  const [tb, lb] = await Promise.all([tip.boundingBox(), live.getByTestId("activity-toggle").boundingBox()]);
-  expect(tb!.y + tb!.height).toBeLessThanOrEqual(lb!.y + 0.5);
-  // away, it hides; keyboard focus on the line shows it again
-  await page.mouse.move(5, 5);
-  await expect(tip).toBeHidden();
-  await live.getByTestId("activity-toggle").focus();
-  await page.keyboard.press("Shift+Tab");
-  await page.keyboard.press("Tab");
-  await expect(tip).toBeVisible();
+  await page.locator(".row-activity.live-line > .ui-ring-w").hover();
+  await expect(tip).toHaveCount(0);
+  await toggle.hover();
+  await toggle.focus();
+  await expect(toggle).not.toHaveAttribute("aria-describedby");
+  await expect(tip).toHaveCount(0);
   // a click still opens the steps
   await live.getByTestId("activity-toggle").click();
   await expect(live.getByTestId("activity-step")).toHaveCount(1);
@@ -258,6 +253,35 @@ test("hovering the face's ring or focusing the line shows what the bot does now;
   await mock("mock.emit", { events: [ev("turn.end", { outcome: "done" })] });
   await expect(live).toHaveCount(0);
   await expect(page.getByTestId("activity").last().getByTestId("activity-text")).toHaveText("Running the tests");
+});
+
+test("a file path still appears on ring hover and keyboard focus, then yields to the open log", async ({ page }) => {
+  await open(page);
+  await mock("mock.emit", { events: [
+    { event: "turn.start", bot: "kami" },
+    { event: "tool.start", bot: "kami", tool_id: "read", name: "read_file", detail: "src/report.ts" },
+  ] });
+  const live = page.locator("[data-testid=activity][data-state=live]");
+  const toggle = live.getByTestId("activity-toggle");
+  const tip = live.getByTestId("activity-now");
+  await expect(live.getByTestId("activity-text")).toHaveText("Reading");
+  await expect(tip).toHaveText("Reading src/report.ts");
+  await expect(toggle).toHaveAttribute("aria-describedby", (await tip.getAttribute("id"))!);
+  await page.locator(".row-activity.live-line > .ui-ring-w").hover();
+  await expect(tip).toBeVisible();
+  const [tb, lb] = await Promise.all([tip.boundingBox(), toggle.boundingBox()]);
+  expect(tb!.y + tb!.height).toBeLessThanOrEqual(lb!.y + 0.5);
+  await page.mouse.move(5, 5);
+  await expect(tip).toBeHidden();
+  await toggle.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(tip).toBeVisible();
+  await toggle.press("Enter");
+  await expect(live.getByTestId("activity-details")).toContainText("report.ts");
+  await expect(toggle).not.toHaveAttribute("aria-describedby");
+  await expect(tip).toHaveCount(0);
+  await mock("mock.emit", { events: [{ event: "turn.end", bot: "kami", outcome: "done" }] });
 });
 
 test("a turn that ran no tool leaves no activity line", async ({ page }) => {

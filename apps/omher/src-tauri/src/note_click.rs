@@ -76,7 +76,7 @@ fn bring_up<R: Runtime>(app: &AppHandle<R>) {
     #[cfg(windows)]
     {
         use tauri::Manager;
-        if let Some(w) = app.get_webview_window("main") {
+        if let Some(w) = app.get_window("main") {
             let _ = w.set_always_on_top(true);
             let _ = w.set_always_on_top(false);
             let _ = w.set_focus();

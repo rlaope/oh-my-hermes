@@ -58,7 +58,7 @@ pub fn arrived<R: Runtime>(app: &AppHandle<R>, urls: &[String]) {
     if ids.is_empty() {
         return;
     }
-    if let Some(w) = app.get_webview_window("main") {
+    if let Some(w) = app.get_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();

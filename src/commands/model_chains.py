@@ -43,10 +43,13 @@ from ..coding.model_contracts import contract_effort_option
 from ..coding.model_routing import NON_GENERATIVE_MODEL_CLASS, REASONING_EFFORT_LADDER, model_class
 from ..local_store import atomic_replace_text, atomic_write_text
 from ..plugin_bundle.omh.hermes_delegation import (
+    ANTIGRAVITY_ACP_TERMS_NOTICE,
     APPROX_PRICE_PER_MTOK,
+    GEMINI_ROUTE_ANTIGRAVITY,
     GEMINI_ROUTE_IGNORED_STATUS,
     GEMINI_ROUTE_NOTICE,
     gemini_route_unavailable_notice,
+    is_antigravity_acp_provider,
     gemini_route_choice,
     gemini_routes_linked,
     HERMES_MIXTURE_CATEGORY_CHAINS,
@@ -71,7 +74,11 @@ from ..plugin_bundle.omh.hermes_delegation import (
     split_unknown_routes,
     unknown_route_labels,
 )
-from ..plugin_bundle.omh.provider_detection import GOOGLE_AI_ULTRA_GRANT_SECONDS, google_ai_ultra_grant_expiry
+from ..plugin_bundle.omh.provider_detection import (
+    GOOGLE_AI_ULTRA_GRANT_SECONDS,
+    HERMES_PLUGIN_PROVIDER_KINDS,
+    google_ai_ultra_grant_expiry,
+)
 from ..plugin_bundle.omh.model_chain_picker import (
     apply_picker_changes,
     chain_text,
@@ -488,7 +495,7 @@ def _google_state(entitlements, hermes_home) -> dict[str, object]:
             "notice": _gemini_route_notice(entitlements, route, chosen, plan_ids, key_ids),
         },
     }
-    if not plan_ids:
+    if not any(pid.casefold() not in HERMES_PLUGIN_PROVIDER_KINDS for pid in plan_ids):
         return payload
     expires_at = google_ai_ultra_grant_expiry(hermes_home)
     payload["google_ai_ultra_grant"] = {
@@ -500,11 +507,20 @@ def _google_state(entitlements, hermes_home) -> dict[str, object]:
 
 
 def _gemini_route_notice(entitlements, route: str, chosen: bool, plan_ids, key_ids) -> str:
+    if route == GEMINI_ROUTE_ANTIGRAVITY:
+        return gemini_route_unavailable_notice(entitlements, route)
     if plan_ids and key_ids:
         return "" if chosen else GEMINI_ROUTE_NOTICE
     if chosen and (plan_ids or key_ids):
         return gemini_route_unavailable_notice(entitlements, route)
     return ""
+
+
+_GEMINI_ROUTE_LABELS = {
+    "plan": "the Google AI Ultra plan",
+    "api_key": "the Gemini API key",
+    GEMINI_ROUTE_ANTIGRAVITY: "the Antigravity ACP plugin",
+}
 
 
 def _print_google_state(state: dict[str, object]) -> None:
@@ -513,9 +529,13 @@ def _print_google_state(state: dict[str, object]) -> None:
         return
     if route.get("notice"):
         print("  " + str(route["notice"]))
-    elif route.get("api_key_providers") and route.get("plan_providers"):
-        label = "the Google AI Ultra plan" if route.get("route") == "plan" else "the Gemini API key"
+    elif route.get("route") == GEMINI_ROUTE_ANTIGRAVITY or (
+        route.get("api_key_providers") and route.get("plan_providers")
+    ):
+        label = _GEMINI_ROUTE_LABELS[str(route.get("route"))]
         print(f"  Gemini route: {label} (chosen with `omh model-chains provider gemini-route`)")
+    if any(is_antigravity_acp_provider(pid) for pid in route.get("plan_providers") or ()):
+        print("  " + ANTIGRAVITY_ACP_TERMS_NOTICE)
     if "google_ai_ultra_grant" not in state:
         return
     grant = state.get("google_ai_ultra_grant") or {}
@@ -559,7 +579,7 @@ def _print_state(state: dict[str, object]) -> None:
         # needs the repair command too.
         print(
             "  " + str(state["entitlements_status"])[len("applied; "):] + "; fix it with "
-            "`omh model-chains provider gemini-route plan|api-key|clear`"
+            "`omh model-chains provider gemini-route plan|api-key|antigravity-acp|clear`"
         )
     if str(state["entitlements_status"]).startswith("invalid:"):
         # An invalid record yields no document: its kinds are dropped and a
@@ -1050,7 +1070,7 @@ def cmd_model_chains_provider_gemini_route(args: argparse.Namespace) -> int:
     from .provider_entitlements import record_gemini_route
 
     paths = _paths(args)
-    route = {"plan": "plan", "api-key": "api_key", "clear": None}[str(args.route)]
+    route = None if args.route == "clear" else str(args.route).replace("-", "_")
     payload = record_gemini_route(paths.omh_home, route)
     if getattr(args, "json", False):
         print(json.dumps(payload, ensure_ascii=True, separators=(",", ":"), sort_keys=True))
@@ -1069,8 +1089,10 @@ def cmd_model_chains_provider_gemini_route(args: argparse.Namespace) -> int:
         elif status == "cleared":
             print(f"Cleared the Gemini route from {payload['path']}; the Google AI Ultra plan serves the Gemini models when both are linked")
         else:
-            label = "the Google AI Ultra plan" if route == "plan" else "the Gemini API key"
-            print(f"Recorded the Gemini route in {payload['path']}: {label} serves the Gemini models when both are linked")
+            when = "when it is linked" if route == GEMINI_ROUTE_ANTIGRAVITY else "when both are linked"
+            print(f"Recorded the Gemini route in {payload['path']}: {_GEMINI_ROUTE_LABELS[str(route)]} serves the Gemini models {when}")
+        if route == GEMINI_ROUTE_ANTIGRAVITY:
+            print(ANTIGRAVITY_ACP_TERMS_NOTICE)
     return 0
 
 
@@ -1347,7 +1369,7 @@ def _add_model_chains_commands(sub) -> None:
         help="Pick which Google route serves the Gemini models when both are linked "
         "(the Google AI Ultra plan or a Gemini API key; unset uses the plan).",
     )
-    gemini_route.add_argument("route", choices=("plan", "api-key", "clear"), help="plan, api-key, or clear (back to the default, the plan).")
+    gemini_route.add_argument("route", choices=("plan", "api-key", "antigravity-acp", "clear"), help="plan, api-key, antigravity-acp (the opt-in Hermes provider plugin), or clear (back to the default, the plan).")
     gemini_route.add_argument("--json", action="store_true", help="Print the machine-readable result payload.")
     gemini_route.set_defaults(func=cmd_model_chains_provider_gemini_route)
 

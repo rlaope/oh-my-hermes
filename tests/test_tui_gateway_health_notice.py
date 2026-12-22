@@ -65,6 +65,10 @@ class GatewayHealthNoticeTests(unittest.TestCase):
         self.assertEqual((len(store), len(stale)), (1, 1))
         self.assertEqual({store[0].level, stale[0].level}, {NOTICE_WARN})
         self.assertIn("`hermes gateway restart`", store[0].text)
+        self.assertIn("`hermes gateway restart`", stale[0].text)
+        self.assertIn("waits for active turns", stale[0].text)
+        self.assertIn("all bots", stale[0].text)
+        self.assertLess(len(stale[0].text), 160)
         run.app._render()
         shown = " ".join(" ".join(run.app.terminal.screen.history()).split())  # type: ignore[attr-defined]
         self.assertEqual(shown.count(STORE), 1)
