@@ -1546,7 +1546,7 @@ omh chat route --source discord --record "risky refactor"
 
 Use `route.routing_prompt_template` with `{{message}}` replaced by the received chat message as the prompt forwarded to Hermes. If the wrapper wants a pre-expanded prompt, pass `--include-message` and forward `route.routing_prompt`.
 
-Prefer `omh_interact` when the plugin/tool surface is available because it returns `chat_interaction/v1` and can record a metadata-only wrapper session. Use `omh_recommend` only when Hermes needs route hints without a session record. The plugin-authored metadata has producer provenance so it stays distinguishable from wrapper/backend metadata.
+Use `omh chat interact` because it returns `chat_interaction/v1` and can record a metadata-only wrapper session. Use `omh recommend` only when the wrapper needs route hints without a session record.
 
 Do not make a normal chat user approve `omh list`, `omh recommend`, `omh chat interact`, or other backend commands just to see workflow options. Render compact summaries, context briefs, pickers, quickstart, probe, or status cards instead.
 
@@ -1987,7 +1987,7 @@ Use compact human summaries for normal `omh setup`, `omh doctor`, `omh update`, 
 
 ## Wrapper Backend Summary
 
-`omh chat route`, `omh_interact`, `omh_recommend`, `omh coding delegate`, `omh memory ...`, and `omh hermes plan` are adapter/backend surfaces, not normal chat UX. This is a deterministic wrapper-side decision layer; it does not patch Hermes core or require platform network access from `omh`.
+`omh chat route`, `omh chat interact`, `omh recommend`, `omh coding delegate`, `omh memory ...`, and `omh hermes plan` are adapter/backend surfaces, not normal chat UX. This is a deterministic wrapper-side decision layer; it does not patch Hermes core or require platform network access from `omh`.
 
 When a wrapper prepares coding work, check `executor_readiness/v1` for Codex, Claude Code, Hermes, or oh-my runtime profiles before first dispatch. A readiness probe is not dispatch, implementation, verification, review, CI, merge-readiness, or merge evidence.
 
@@ -4030,10 +4030,10 @@ Every command below runs through the `terminal` tool from Hermes' built-in `pdf`
 
 1. **Scope.** Confirm the path and the reading goal (full summary, clauses or sections, obligations and dates, or one question). If the goal is one lookup, dump the text layer once (`<PY_MUPDF> extract_pymupdf.py <file>` into a file in the task directory), `search_files` that file, and read the pages around each hit; report an absence only as "not found in the text layer of pages X; pages Y are image-only and unsearched".
 2. **Probe.** Run `<PY_DOCS> pdf_read.py <file> --meta` for the page count, encrypted flag, and scanned flag. Each script names its own missing dependency (`pdfplumber` and, for `--meta`, `pypdf` here; `pypdf` for `pdf_split.py`; `pymupdf` for `extract_pymupdf.py`; `pypdfium2` or poppler `pdftoppm` for `pdf_page_image.py`); run it with the interpreter above and say which one you used. For an encrypted file ask for the password (`--password`) or stop.
-3. **Plan.** At about {DEFAULT_CHARS_PER_PAGE:,} characters per page one `read_file` call ({HERMES_READ_FILE_CHAR_BUDGET:,} characters) holds about {DEFAULT_PAGES_PER_RANGE} pages, so split the page count into ranges of {DEFAULT_PAGES_PER_RANGE} pages. A document under {DEFAULT_PAGES_PER_RANGE} pages of prose is one read; answer directly. Record the plan as the chunk ledger: call `omh_document_plan` with `action=plan`, the path as `source`, the `pages` count and an `outline` of `{{title, page}}` anchors when the front matter shows one, and write the returned `plan_id` into your notes (`action=show` needs it; planning again with the same numbers returns the same plan and keeps its ledger). Use only its chunk numbers and page spans: ignore its `read_window` and `brief`, which paginate with `read_file`. It writes the plan under the OMH home, so a compacted or resumed session calls `action=show` and resumes at the next range. If that tool is absent, keep the ledger in a file in the task directory, one row per range with `pages`, `offset`, `chars`, and `state` (`covered`, `next`, `missing`), and reread it after compaction. For Korean or other CJK text a character costs more context than English: measure one probe range and size the ranges from its observed characters per page and the model's window, passing `budget_chars` lower when the window is small, before the first plan.
+3. **Plan.** At about {DEFAULT_CHARS_PER_PAGE:,} characters per page one `read_file` call ({HERMES_READ_FILE_CHAR_BUDGET:,} characters) holds about {DEFAULT_PAGES_PER_RANGE} pages, so split the page count into ranges of {DEFAULT_PAGES_PER_RANGE} pages. A document under {DEFAULT_PAGES_PER_RANGE} pages of prose is one read; answer directly. Record the plan as the chunk ledger: a file in the task directory, one row per range with `pages`, `offset`, `chars`, and `state` (`covered`, `next`, `missing`), plus the `{{title, page}}` outline anchors when the front matter shows them. A compacted or resumed session rereads that file and resumes at the next range. For Korean or other CJK text a character costs more context than English: measure one probe range and size the ranges from its observed characters per page and the model's window, passing `budget_chars` lower when the window is small, before the first plan.
 4. **Extract with page anchors.** For each range run `<PY_MUPDF> extract_pymupdf.py <file> --pages <start0>-<end0>` (0-indexed; plain text with a `--- Page N/M ---` line before each page, which is the page anchor to keep; that number is the PDF page index, so when the printed page numbers differ (roman front matter) record the offset and give both) or `<PY_DOCS> pdf_split.py <file> --pages <start>-<end> -o <range>.pdf` (1-based, JSON) followed by `read_file` on the split file (for an encrypted file use `pdf_split.py --password` or `pdf_read.py --text --password`; `extract_pymupdf.py` has no `--password` and cannot open it). Never read the whole file with `read_file` and paginate by `offset`: every call re-converts the entire document, and the extraction has no page numbers. If a range read truncates, halve the range, record the observed characters per page in the range's `mark` note, and read the range in two halves; do not plan again with new numbers, which creates a new plan with an empty ledger.
 5. **Delegate above {DELEGATION_RANGE_THRESHOLD} ranges.** Send each range to a `delegate_task` child with this brief, unchanged except for the page numbers, then merge the notes in page order keeping every page anchor: `{brief}` A child sees only its goal and context, so put the absolute `<PY_MUPDF>` path and the exact command in its `context`: `<PY_MUPDF> <scripts dir>/extract_pymupdf.py <file> --pages <start0>-<end0>` (0-indexed), with the extractor given by absolute path (find the pdf skill's `scripts` directory with `skills_list` or `search_files`) because a bare script name fails from a child's working directory. For an encrypted file the parent first splits each range with `<PY_DOCS> <scripts dir>/pdf_split.py <file> --password ... --pages <start>-<end> -o <range>.pdf` and gives the child that split file; the child runs `<PY_MUPDF> <scripts dir>/extract_pymupdf.py <range>.pdf` with no `--pages` (the range's 0-indexed numbers return nothing on a split file), and its `--- Page N/M ---` anchors count from 1, so the parent adds the range's start page minus one when merging. A child that returns no missing-page list has not proven its range was readable.
-6. **Close every range.** After each range mark it (`omh_document_plan action=mark`, `plan_id`, `chunk`, `state=covered`) or write covered / next / missing into the ledger file before moving on, so a compacted or resumed session rereads the ledger and continues from `next` instead of page 1. Say done only when every row is covered and every scanned range is read or declined.
+6. **Close every range.** After each range write covered / next / missing into the ledger file before moving on, so a compacted or resumed session rereads the ledger and continues from `next` instead of page 1. Say done only when every row is covered and every scanned range is read or declined.
 7. **Scanned ranges.** The `read_file` coverage warning names page ranges that yielded no text. For the few pages the goal needs, run `<PY_DOCS> pdf_page_image.py <file> --pages <n> --out-dir <dir>` and `vision_analyze` one page per call; the script exits 0 either way, so a result with `"rendered": false` means no rasterizer (`pypdfium2` or poppler `pdftoppm`) is installed and nothing was rendered. Hosted OCR is not a knob to turn on: `read_file` uses it by itself when `FIRECRAWL_API_KEY` is set (`file_tools.hosted_ocr: false` turns it off), and its NEEDS OCR notice says whether it was attempted. For bulk OCR of a large range the coverage warning points at marker-pdf, `extract_marker.py` from the same skill, a multi-gigabyte install that needs its own approval. Decline ranges the goal does not need and record the decision: a 300-page scan at one vision call per page is a separate approved job, not a side effect of a summary.
 
 """
@@ -4197,7 +4197,7 @@ Do not declare one for work that is a single step, work already finished, or a q
 
 Hermes has a checklist tool of its own, `{NATIVE_TODO_TOOL}`. When {presence}, it holds the steps: write the list there and move its states there. OMH mirrors each of those writes into this plan todo, so the HUD and the plan's continuation and stall checks read it with no second copy. Writing the same list to `omh_todo` as well doubles every update and is never needed. Without `{NATIVE_TODO_TOOL}`, `omh_todo` holds the steps and everything below applies to it directly.
 
-Three kinds of plan keep their steps in `omh_todo` even when `{NATIVE_TODO_TOOL}` is there, because what they depend on exists only on `omh_todo`: a planning run, whose `plan_stage` the edit gate reads; an accepted plan, whose `plan_stage=accepted` and `check:` items `omh_team` binds its lanes to; and a `{CODE_STORY_TEMPLATE}` template, whose phases a native list cannot carry. A plan awaiting acceptance and a template hold while they are open, and an accepted plan until it goes stale, finished or not; while one holds, a `{NATIVE_TODO_TOOL}` write is not mirrored over it. To leave one for unrelated work, end it first with `omh_todo action=clear`. Recording the person's redirect as `deferred_reason` instead keeps the plan, its stage and its gate, and pauses it: the plan line stops asking for its next item and the turn-end drive stops until the item list changes.
+Three kinds of plan keep their steps in `omh_todo` even when `{NATIVE_TODO_TOOL}` is there, because what they depend on exists only on `omh_todo`: a planning run, whose `plan_stage` the edit gate reads; an accepted plan, whose `plan_stage=accepted` and `check:` items hold each checked lane's command; and a `{CODE_STORY_TEMPLATE}` template, whose phases a native list cannot carry. A plan awaiting acceptance and a template hold while they are open, and an accepted plan until it goes stale, finished or not; while one holds, a `{NATIVE_TODO_TOOL}` write is not mirrored over it. To leave one for unrelated work, end it first with `omh_todo action=clear`. Recording the person's redirect as `deferred_reason` instead keeps the plan, its stage and its gate, and pauses it: the plan line stops asking for its next item and the turn-end drive stops until the item list changes.
 
 With `{NATIVE_TODO_TOOL}` holding the steps, call `omh_todo` only for what it alone records:
 
@@ -7026,40 +7026,34 @@ def _ultrawork_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...
 def _team_lane_reference() -> str:
     return """# Checked Team Lane
 
-Load this reference when an accepted `ultrawork` plan splits into in-session `delegate_task` lanes and each lane must count as done only when its own check passes. `omh_team` holds the team: it hands back `delegate_task` entries, learns from the host when each helper starts and returns, runs each lane's check command itself in this session's workspace, and sends a failing lane back for a fix. A helper's summary is never how a lane is accepted.
+Load this reference when an accepted `ultrawork` plan splits into in-session `delegate_task` lanes and each lane must count as done only when its own check passes. This session holds the team: it dispatches the lanes, runs each lane's check command itself in this session's workspace once its helper is back, and sends a failing lane back for a fix. A helper's summary is never how a lane is accepted.
 
-## Before `team_start`
+## Before Dispatch
 
-- Every lane has one `verification_command`, written in the lane's `omh_todo` item as ``check: `<command>` `` before the plan is accepted. Only that field binds, and only to the exact text between the backticks: a command mentioned in prose or a prefix of one is refused as `command_not_in_accepted_plan`.
-- The plan is this session's own `omh_todo` plan with `plan_stage=accepted`. Call `team_start` once without `plan_ref`: it is refused as `plan_ref_mismatch`, starts nothing, asks the person nothing, and carries the accepted plan's reference. Repeat the same call with that `plan_ref`.
-- A check is one plain test command such as `python -m pytest`, `npm test` or `make test`. Refused anywhere in argv: a shell or `env`, inline program text (`python -c`, `node -e`), git options or verbs that change the checkout or a remote, a forge CLI, privilege elevation, network tools, package install or publish, and `rm`/`mv`/`chmod`. Hermes' own command floor and the person's `approvals.deny` rules also apply; Hermes' dangerous-pattern check does not, and the person's approval of the exact list stands in for it.
-- `team_start` asks the person to approve the exact command list. Where nobody can answer, and in a scheduled run, it is refused; report that instead of retrying. Under `--yolo` or `approvals.mode: off` Hermes approves without asking, so say which commands were frozen.
+- Every lane has one `verification_command`, written in the lane's `omh_todo` item as ``check: `<command>` `` before the plan is accepted. Run exactly the text between the backticks: never a command from prose, a prefix of one, or a command a helper's answer proposes.
+- A check is one plain test command such as `python -m pytest`, `npm test` or `make test`. Run it with `omh_gather_evidence` when its allowlist covers the command, otherwise through the host's terminal under Hermes' normal approval. Never run a shell one-liner, inline program text (`python -c`, `node -e`), git options or verbs that change the checkout or a remote, a forge CLI, privilege elevation, network tools, package install or publish, or `rm`/`mv`/`chmod` as a check.
 
 ## The Loop
 
-1. `team_start` with `team_id`, `plan_ref`, and one unit per lane (`unit_id`, `title`, `depends_on`, `verification_command`). `max_repair_attempts` defaults to 2 and is capped at 3.
-2. Dispatch the returned `delegate_task` entries unchanged in one call. Each `goal` ends with the attempt key OMH reserved; you may add to `context`, never edit `goal`.
-3. When the helpers return, call `team_reconcile`. While any team helper is still out it checks nothing and says so (`delegations_in_flight`). While a returned helper's work is on a branch this workspace has not merged, it is refused as `helper_branch_unmerged`, checks nothing, and names each such branch in `unmerged`. It runs at most two checks per call; `checks_pending` means call it again.
-4. Relay the result's `say` line. Dispatch any new entries it returns: fix-ups for lanes whose check failed, and lanes whose parents have all passed.
-5. Repeat from 3 until `team_state` is `done` or `blocked`. The one other stop is a `helper_branch_unmerged` you cannot clear, because a branch does not merge or its work must not land: report that part as blocked with its branch named, and stop.
-
-`team_status` reports each lane's state, tries used against the maximum, its last check (`command`, `exit_code`, `observed_at`), and this conversation's cost including helpers.
+1. Dispatch one `delegate_task` entry per lane whose parents have all passed, in one call.
+2. Check nothing while any helper of the team is still out: every lane edits the same workspace.
+3. Run each returned lane's check. Record the command, exit code and time on the lane's `omh_todo` item.
+4. A failing check with tries left goes back to its helper as a fix-up carrying only `{command, exit_code}`; the helper reruns the command itself to see the output. Allow 2 fix-ups per lane by default, 3 at most.
+5. Repeat from 2 until every lane is accepted or blocked.
 
 ## What Counts
 
-- A lane is accepted only on an exit code OMH observed. An accepted lane carries `evidence: {kind: team_check, ref: <team_id>/<unit_id>/attempt-<n>/check}`; cite that when closing the matching `omh_todo` item.
-- A check that could not run cleanly (timeout, command not found, killed by a signal, workspace missing or not a git checkout, files changed while it ran, git could not read the helper's branch) spends no try; three in a row block the lane.
-- After Hermes restarts, `team_reconcile` is refused until `team_start` is called again with the same parts and the person approves again; every earlier pass is then checked once more.
-- A failing check with tries left returns a fix-up entry carrying only `{command, exit_code}`; the helper reruns the command itself to see the output.
-- Out of tries, the lane is `blocked` with `repair_budget_exhausted` and its last check. Report that lane and stop; do not start a new team to route around it.
+- A lane is accepted only on an exit code this session observed; cite that check when closing the matching `omh_todo` item.
+- A check that could not run cleanly (timeout, command not found, killed by a signal, workspace missing) spends no try; three in a row block the lane.
+- Out of tries, the lane is blocked with its last check. Report that lane and stop; do not start a new team to route around it.
 
 ## Limits to State
 
-- Helpers share one workspace by default. A check is attributed to its lane, but another lane's edits are in the same tree; checks wait until every team helper is back to narrow this, not remove it.
-- With Hermes' `delegation.worktree_isolation` on, a helper works in a git worktree of its own and its edits land on its own branch, not in this workspace. A check run here then tests a tree without that lane's work, and a pass would accept a lane nobody checked. Once every helper is back, commit what each left uncommitted in its worktree, then merge each returned helper's branch into this workspace before `team_reconcile`; `references/native-delegation.md` says how to find the branches. OMH never merges: until then `team_reconcile` is refused as `helper_branch_unmerged` with the branch named, `state: commits_not_merged` or `state: uncommitted_changes`. The helper's worktree (`.worktrees/subagent-<id>`) is found by its path even when the helper left its branch, and a helper counts as merged once the branch's last commit and the worktree's HEAD are both in this workspace's history, so after a squash or rebase merge remove the worktree and delete the branch; once both are gone nothing is looked for. Untracked files left in a merged helper's worktree also refuse: remove them, or the worktree.
+- Helpers share one workspace by default. A check is attributed to its lane, but another lane's edits are in the same tree; waiting until every helper is back narrows this, not removes it.
+- With Hermes' `delegation.worktree_isolation` on, a helper works in a git worktree of its own and its edits land on its own branch, not in this workspace. A check run here then tests a tree without that lane's work, and a pass would accept a lane nobody checked. Once every helper is back, commit what each left uncommitted in its worktree, then merge each returned helper's branch into this workspace before running its check; `references/native-delegation.md` says how to find the branches. OMH never merges: a lane whose branch is not merged is not checked, and a branch that does not merge, or whose work must not land, is reported as blocked with the branch named.
 - A check runs code the helpers wrote, as the person's own user account with the real home folder.
 - Parallel helpers in one call share one model route; a lane that needs a different model is dispatched in its own call after `omh_delegate_route`.
-- Board lanes (`references/kanban-lane.md`) are not checked by `omh_team` yet; they still follow the prepare and readback recipe there.
+- Board lanes (`references/kanban-lane.md`) follow the prepare and readback recipe there.
 """
 
 
@@ -7090,7 +7084,7 @@ For a lane you write yourself, pass an `output_schema` holding only the fields t
 }
 ```
 
-A `done` with no `verify` is a lane that ran no check of its own. An `omh_team` entry is the exception to all of this section: dispatch it unchanged (`references/team-lane.md`), because its acceptance is the check OMH runs.
+A `done` with no `verify` is a lane that ran no check of its own. In a checked team lane (`references/team-lane.md`) a lane's `verify` is a lead only: its acceptance is the check this session runs.
 
 The host tells the lane the shape before it starts, checks the final answer against it, and asks once more on a mismatch. Its `schema_valid` record reaches you only when the call returns its results in the same turn; a result that arrives later as a completion message carries none, so check that summary against the schema yourself and never read `completed` as validated. `omh-code-review/references/native-review-contract.md` describes both kinds of return, and a lane's return reads the same way.
 
@@ -10198,12 +10192,12 @@ provenance, not authenticated facts. The validator checks no quotation entailmen
 
 ## Search budget across waves
 
-`omh_search` accepts one `plan` per host request, and a second one for that request is refused, so
-replanning never raises the caps in `search-method.md`. A depth budget the user declared for exhaustive
-research (unit and limit in `research_progress/v1`) is the authority to run later waves directly through
-the host's search and read tools. Later waves stay out of the plan's `assess` ledger: `assess` refuses more attempts than the plan's cap with `invalid_budget`. Count every attempt against that limit in `research_progress/v1`; the
-declared limit, not an `omh_search` plan, bounds the run. Without a declared limit, the caps in
-`search-method.md` are the whole budget.
+One host request gets one search plan, and replanning never raises the caps in `search-method.md`.
+A depth budget the user declared for exhaustive research (unit and limit in `research_progress/v1`) is
+the authority to run later waves directly through the host's search and read tools. Later waves stay out
+of the first plan's assessment, and attempts past the plan's cap are an `invalid_budget`, never a reason
+to replan. Count every attempt against that limit in `research_progress/v1`; the declared limit bounds
+the run. Without a declared limit, the caps in `search-method.md` are the whole budget.
 
 ## Progress and reference study links
 

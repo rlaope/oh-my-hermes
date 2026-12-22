@@ -1192,7 +1192,10 @@ PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 41876
 # the producer. No headroom.
 # 561783 -> 564614: one `mobile-pair` capability row plus its separator (+2831), measured from the
 # producer. No headroom.
-FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 564614
+# 564614 -> 564604 (F7 review): running-work-board names the status board's worker rows instead of the
+# retired `omh_hud` (-8) and jev-route no longer records through the retired `omh_route_answer` (-2).
+# Measured from the producer. No headroom.
+FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 564604
 FULL_CAPABILITY_SKILL_ITEM_CHAR_LIMIT = 9000
 # 100000 -> 102070: the same three domain workflows each add one standalone
 # capability row, again measured on the merged tree; warranted growth for three

@@ -240,8 +240,11 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
             # 558711 -> 561542 and 149232 -> 150172, digests re-derived: mobile-pair adds one row to each producer
             # (+2831 and +940 with separators); dropping only that row reproduces 5ba8cba6...30c4a at 558711
             # and 99123fd6...95c94 at 149232.
-            (skill_capabilities, 561542, FULL_ROW_DELTA_CAP,
-             '15351bf6136bfa463d119fa48f8ac292bd3b77c0775be997d30304cba5d36a88',
+            # 561542 -> 561532, digest re-derived (F7): running-work-board reads the status board's worker
+            # rows instead of the retired `omh_hud` (-8) and jev-route no longer records through the retired
+            # `omh_route_answer` (-2); no other row moved, and the pin before it was 15351bf6...6a88.
+            (skill_capabilities, 561532, FULL_ROW_DELTA_CAP,
+             'e78c5c293805c97813abdca83e90177fdeb0fba9687154368f7691c84312fd58',
              release.FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT),
             (standalone_skill_capability_items, 150172, STANDALONE_ROW_DELTA_CAP,
              '70397f430abe3033ed4d1be056d2e3db332bd630fa3c922252efa7ff242f1ec4',
@@ -694,7 +697,11 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # F7: every skill outside the router and doctor gains one frontmatter line,
         # `fallback_for_tools: [skill_view]`, which hides its index row; no body text
         # moved. Dropping that line reproduces 3db7b4d0...b00e. Re-derived from the producer.
-        self.assertEqual(_digest(legacy_hashes), '905bbd5efae76c1cfd77bcf4e36362ef2b1e64338c1333bf0cd3cb2185012285')
+        # F7 review: bodies that still told the model to call a retired tool (omh_search, omh_document_plan,
+        # omh_hud, omh_route_answer, omh_team, omh_interact/omh_recommend) now give the path that still
+        # exists; only research, web-research, source-finder, paper-learning, long-document-reading,
+        # running-work-board, jev-route and oh-my-hermes move, and the pin before it was 905bbd5e...2285.
+        self.assertEqual(_digest(legacy_hashes), '55d97187b3cfe3174a765930fd289ae7f2251f15b258cb7c0d298fc835e00304')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.
@@ -732,7 +739,9 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # 87866 -> 89388: mobile-pair's Workflow Lane (342) and Runtime Evidence (1180) rails; dropping only
         # that body reproduces 87866.
         # 89388 -> 88737: the tighter dynamic reply-language tail saves 651 repeated bytes.
-        self.assertEqual(legacy['repeated']['bytes'], 88737)
+        # 88737 -> 88729 (F7 review): the shared search opening says no `omh_search` helper ships instead of
+        # offering it, 8 repeated bytes shorter; measured.
+        self.assertEqual(legacy['repeated']['bytes'], 88729)
         delta = current['repeated']['bytes'] - legacy['repeated']['bytes']
         self.assertEqual(delta, len(sections['Workflow Lane']) + len(sections['Runtime Evidence']))
         self.assertLessEqual(delta, REPEATED_DELTA_CAP)

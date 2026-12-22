@@ -2629,7 +2629,7 @@ _DEFINITIONS = [
             "Explain by chunks when the source is long; keep each chunk linked to coverage_ledger status.",
             "Set source_state from how the paper was acquired, not from the request. An entry that Hermes' bundled `arxiv` skill returned (search or id lookup) is `metadata_only` until paper text is read. Text that the bundled `pdf` skill's `pdf_read.py <file> --text` run returned is `file_text_extraction_observed` for the pages that came back with text, and a page that came back empty is listed as missing. Without those skills, the state is whatever the supplied text supports.",
             PortableLine(
-                "For a paper past one read budget, when the `long-document-reading` skill is available, take the chunks from its page ranges - its page-count probe and page-anchored extraction - instead of a second chunking scheme, and map each covered range onto the coverage ledger's sections; without it, plan numbered page ranges before reading. Record the plan once with `omh_document_plan` (see Recovery Notes) so one ledger holds the ranges.",
+                "For a paper past one read budget, when the `long-document-reading` skill is available, take the chunks from its page ranges - its page-count probe and page-anchored extraction - instead of a second chunking scheme, and map each covered range onto the coverage ledger's sections; without it, plan numbered page ranges before reading. Keep the plan in one ledger file (see Recovery Notes) so one ledger holds the ranges.",
                 "For a paper past one read budget, plan numbered page ranges before reading, and map each covered range onto the coverage ledger's sections.",
             ),
             "List missing sections and not-observed claims before presenting the explanation as complete.",
@@ -2666,7 +2666,7 @@ _DEFINITIONS = [
             "If no paper text is observed, prepare the learning card from metadata only and ask for an attachment, excerpt, or extraction evidence.",
             "If only an abstract or excerpt is supplied, label the result as excerpt explanation and list missing sections.",
             "If context is too long or the session ends mid-paper, continue section-by-section: record each chunk with `omh paper progress` and, in a new session, run `omh paper list` then `omh paper show <paper_id>` to resume from the recorded next section instead of re-reading from the abstract.",
-            "If the paper is longer than one `read_file` window, call `omh_document_plan` (action=plan with the pages, lines, and outline the first read showed) and walk its numbered ranges, marking each covered.",
+            "If the paper is longer than one `read_file` window, write numbered page or line ranges (from the pages, lines, and outline the first read showed) into a ledger file in the task directory and walk them in order, marking each covered / next / missing so a resumed session continues from `next`.",
             "If the user asks for validation, citation checking, math proof review, or reproduction, create a separate observed-evidence or coding handoff path.",
         ),
         situations=(
@@ -2687,7 +2687,7 @@ _DEFINITIONS = [
             ),
         },
         portable_override_shadows={
-            "recovery_notes": "beb1368db3764b36ffa2de84e71d13043698b6f570686d8c89aaef972b52332f",
+            "recovery_notes": "1d436f2c86f354661cc25e54621f0829e6fa6127561dd0c21103789d194b6d3c",
         },
     ),
     SkillDefinition(
@@ -9525,10 +9525,10 @@ _DEFINITIONS = [
         phase="observability",
         hermes_role="retained-operator",
         handoff_policy=(
-            "Read local dispatch and progress artifacts and, on Hermes, `omh_hud`'s delegate and kanban rows, and "
+            "Read local dispatch and progress artifacts and, on Hermes, `omh coding status-board`'s worker rows, and "
             "render the board; never dispatch, stop, or modify a unit from this workflow."
         ),
-        required_inputs=("local coding artifacts", "on Hermes, this conversation's `omh_hud` rows"),
+        required_inputs=("local coding artifacts", "on Hermes, the board's worker rows"),
         expected_outputs=(
             "per-unit runtime and model",
             "observed tokens and elapsed",
@@ -9563,16 +9563,16 @@ _DEFINITIONS = [
             "Token counts and session references are observed values or the literal unknown, never estimates.",
             "Elapsed time for an unfinished unit comes from its start marker, which cannot prove the unit is still alive.",
             "The board is labelled observed activity, not result, verification, review, CI, or merge evidence.",
-            "On Hermes, `delegate_task` children and kanban workers of this conversation come from `omh_hud` (its "
-            "`subagents` rows and `kanban` block, read from Hermes' own records) beside the OMH units, each labelled "
+            "On Hermes, `delegate_task` children and kanban workers come from the same board (its `hermes_workers` rows, "
+            "read from Hermes' own records) beside the OMH units, each labelled "
             "by source; `/agents` is the person's own Hermes list of running agents and tasks in Hermes' own "
             "terminal; the OMH TUI refuses `/agents`, and its agent list (Down on an empty composer while subagents "
             "show) shows the subagents of the running turn.",
         ),
         recovery_notes=(
             "If no units are found, say so plainly rather than implying nothing ever ran.",
-            "If `omh_hud` is not available, say delegate children and kanban workers were not read rather than "
-            "implying none are running.",
+            "If the board says a Hermes database was not available, say delegate children and kanban workers were "
+            "not read rather than implying none are running.",
             "If a marker is stale because a process died, report it as observed-start-without-end instead of claiming the unit is running.",
             "If tokens are unknown for a runtime with no structured output, say the runtime does not report them.",
         ),
@@ -10467,7 +10467,7 @@ _DEFINITIONS.append(
         recovery_notes=(
             "If a script reports a missing dependency, rerun it with the interpreter the protocol resolved (the `pdf` skill's documents or `pdf-pymupdf` environment where it gives one, else a task-local virtual environment) instead of installing anything into Hermes' interpreter; poppler `pdftoppm` is the system alternative for rendering.",
             "If a range read truncates, halve the range, record the observed characters per page in the range's ledger note, and read the range in two halves; do not plan again with new numbers, which creates a new plan with an empty ledger.",
-            "If the context was compacted or the session resumed, call `omh_document_plan action=show` (or reread the ledger file) and continue from the `next` range; do not restart from page 1.",
+            "If the context was compacted or the session resumed, reread the ledger file and continue from the `next` range; do not restart from page 1.",
             "If the document is encrypted, ask for the password or stop; `pdf_read.py` and `pdf_split.py` accept `--password`, `extract_pymupdf.py` does not, so split the ranges with `pdf_split.py --password` first.",
             "If most pages are scanned and the goal needs them all, stop and get approval for the per-page OCR job before spending one vision call per page.",
         ),

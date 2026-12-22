@@ -30,8 +30,10 @@ class ResearchLaneSkillTextTests(unittest.TestCase):
         self.assertNotIn('"$PY"', body)
         self.assertIn("`extract_pymupdf.py` has no `--password`", body)
         self.assertIn("PDF page index", body)
-        self.assertIn("ignore its `read_window` and `brief`", body)
-        self.assertIn("planning again with the same numbers returns the same plan", body)
+        # F7 retired `omh_document_plan`: the plan is a ledger file in the task directory, reread after compaction.
+        self.assertNotIn("omh_document_plan", body)
+        self.assertIn("Record the plan as the chunk ledger: a file in the task directory", body)
+        self.assertIn("A compacted or resumed session rereads that file and resumes at the next range.", body)
         limits = self.refs[("long-document-reading", "references/hermes-pdf-limits.md")]
         self.assertIn("`pdfplumber`; `--meta` also `pypdf`", limits)
 
