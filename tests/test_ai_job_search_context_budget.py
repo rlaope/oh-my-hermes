@@ -711,7 +711,9 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # F7 fix 2: rules main's route block carried and no skill held move into dag-ulw, code-review,
         # plan, ultraperf, ultrawork and maestro (final review of 23f3f0596); only those six bodies move,
         # and the pin before it was 4fc7db75...a06e.
-        self.assertEqual(_digest(legacy_hashes), '01fb6621cc0863102adeaa739a0dbb9080ec911a18acf2e1b3a066ecc1818fd8')
+        # Last review of 08675b080: code-review's checklist line now lets a required last line follow the
+        # Not checked list; only code-review moves, and the pin before it was 01fb6621...8fd8.
+        self.assertEqual(_digest(legacy_hashes), 'd91c71dac7aae310f52ac84f462da70c2f6f62ab075bf609530ec406bbe89144')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.
