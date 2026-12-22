@@ -4,6 +4,7 @@ import { bridgeErrorText } from "../lib/bridge";
 import { getStore, useStore } from "../state/store";
 import { t } from "../i18n";
 import { Spinner } from "../ui";
+import { Refresh } from "./PanelTabs";
 
 type SubagentRow = OpMap["subagents.list"]["result"]["subagents"][number];
 type DelegationStatus = OpMap["delegation.status"]["result"];
@@ -185,9 +186,7 @@ export function SubagentsTab({ bot }: { bot: Bot }) {
               {delegation.paused ? t("sa.resumeSpawns") : t("sa.pauseSpawns")}
             </button>
           )}
-          <button type="button" className="pn-btn" onClick={() => void load()} disabled={loading} data-testid="subagents-refresh">
-            {t("sa.refresh")}
-          </button>
+          <Refresh onClick={() => void load()} disabled={loading} testId="subagents-refresh" label={t("sa.refresh")} />
         </div>
       </div>
       {delegation && (

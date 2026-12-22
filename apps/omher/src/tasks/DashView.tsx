@@ -1,3 +1,4 @@
+import { clippedTitle } from "../ui/clippedTitle";
 // Tasks › GitHub, the dashboard: one screen, three columns that each scroll inside themselves. Left, the repositories
 // the person pinned ("모든 repo" first; a dot for each default branch's CI; suggestions from folders omher knows);
 // centre, the open pull requests of the repositories picked on the left, in GitHub's list style, with the tabs "전체"
@@ -27,7 +28,7 @@ function Pill({ name, color }: TaskLabel) {
   const rgb = `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`;
   const style = ok ? ({ "--lc": `#${color}`, background: `rgba(${rgb}, 0.18)`, borderColor: `rgba(${rgb}, 0.5)` } as CSSProperties) : undefined;
   return (
-    <span className="tk-pill" style={style} title={name}>
+    <span className="tk-pill" style={style} onPointerEnter={clippedTitle}>
       {name}
     </span>
   );

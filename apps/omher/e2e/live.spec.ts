@@ -297,8 +297,8 @@ test("chat: a typing bubble with the ringed face waits for the first delta, whic
   // same thing at once) and the one ringed face, in the same spot, the line in the bubble's text column
   await emit(ev("kami", "tool.start", { tool_id: "k1", name: "terminal", detail: "pnpm test" }));
   const line = tl.locator("[data-testid=activity][data-state=live]");
-  await expect(line.getByTestId("activity-now-text")).toHaveText("Running a command");
   await expect(line.getByTestId("activity-text")).toHaveText("Running a command");
+  await expect(line.getByTestId("activity-now")).toHaveCount(0);
   await expect(tl.getByTestId("typing")).toHaveCount(0);
   await expect(tl.getByTestId("typing-ring")).toHaveCount(0);
   const ring = tl.locator(".row-activity.live-line [data-testid=face-ring]");

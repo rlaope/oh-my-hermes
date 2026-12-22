@@ -56,7 +56,8 @@ test("opening Details starts as a floating Overview window without shrinking cha
   await expect(panel).toHaveAttribute("data-mode", "sidebar");
   const tabs = page.getByRole("tablist", { name: "Panel" }).getByRole("tab");
   await expect(tabs).toHaveCount(7);
-  expect(await tabs.evaluateAll((els) => els.map((e) => e.getAttribute("title")))).toEqual([
+  await expect(page.getByTestId("panel-tab-details")).not.toHaveAttribute("title");
+  expect(await tabs.evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")))).toEqual([
     "Details",
     "Terminal",
     "Schedule",

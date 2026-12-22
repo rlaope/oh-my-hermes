@@ -8,5 +8,7 @@ export async function openExternal(url: string): Promise<void> {
     await invoke("open_external", { url });
     return;
   }
+  const parsed = new URL(url);
+  if (parsed.username || parsed.password) throw new Error("Unsupported address");
   window.open(url, "_blank", "noopener");
 }

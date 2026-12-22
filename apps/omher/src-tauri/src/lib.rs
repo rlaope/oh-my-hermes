@@ -60,6 +60,7 @@ mod tray;
 mod updates;
 mod user_device;
 mod voice;
+mod web_preview;
 mod window_state;
 
 use std::path::PathBuf;
@@ -1403,7 +1404,7 @@ async fn conversation_state(agent: String, id: String, account: Option<String>) 
 /// How many asks wait on the person, on the Dock icon (macOS) or the launcher entry (Linux desktops that show
 /// counts); Windows has no count, so its taskbar button gets a small amber dot. 0 clears it.
 #[tauri::command]
-async fn asks_badge(window: tauri::WebviewWindow, count: u32) -> Result<(), String> {
+async fn asks_badge(window: tauri::Window, count: u32) -> Result<(), String> {
     #[cfg(windows)]
     {
         let icon = if count > 0 {
@@ -1432,7 +1433,7 @@ fn tray_status(app: AppHandle, working: u32, needs: u32, tooltip: Option<String>
 
 /// Close the window: the page's answer to Close Window (⌘W) when no split pane has the keyboard (app_menu.rs).
 #[tauri::command]
-fn window_close(window: tauri::WebviewWindow) -> Result<(), String> {
+fn window_close(window: tauri::Window) -> Result<(), String> {
     window.close().map_err(|e| e.to_string())
 }
 
@@ -1455,7 +1456,7 @@ fn window_prefs(app: AppHandle, hide: bool, open: Option<String>, report: Option
     if let Some(t) = tray {
         // Keep the tray visible whenever the main window is hidden (e.g. `--background` login boot with close=quit)
         // so the user is never stranded with an unreachable hidden process.
-        let main_hidden = app.get_webview_window("main").is_some_and(|w| !w.is_visible().unwrap_or(true));
+        let main_hidden = app.get_window("main").is_some_and(|w| !w.is_visible().unwrap_or(true));
         t.apply(hide || main_hidden, open.as_deref().unwrap_or(""), report.as_deref().unwrap_or(""), quit.as_deref().unwrap_or(""));
     }
 }
@@ -1687,7 +1688,7 @@ pub fn run() {
     // Windows and Linux: first, so a second launch carrying an omher:// link hands it over and quits
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-        if let Some(w) = app.get_webview_window("main") {
+        if let Some(w) = app.get_window("main") {
             let _ = w.unminimize();
             let _ = w.show();
             let _ = w.set_focus();
@@ -1721,7 +1722,10 @@ pub fn run() {
             window_state::window_event(window, event);
             tray::window_event(window, event);
         })
-        .invoke_handler(tauri::generate_handler![
+        // Only the application's own webview can reach an application command. The guest
+        // has no plugin capabilities either (capabilities/default.json is scoped by webview).
+        .invoke_handler(web_preview::main_only(tauri::generate_handler![
+            web_preview::web_preview,
             bridge_url,
             bridge_status,
             bridge_retry,
@@ -1861,7 +1865,13 @@ pub fn run() {
             user_device::user_device_cancel,
             user_device::user_device_release,
             user_device::user_device_revoke_all
-        ])
+        ]))
+        .on_page_load(|view, payload| {
+            // A reload can discard the old document before its unmount handler has run.
+            if view.label() == "main" && matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                web_preview::close_guests(view);
+            }
+        })
         .setup(|app| {
             // a keeper's terminals wait for this omher (rule 69): the old omher lets go of the run lock only as it ends,
             // which can come after this start, so the lock is waited for (at most keep::LOCK_WAIT) before it is taken
@@ -1941,7 +1951,7 @@ pub fn run() {
             // Launch at login (`--background`, rule 91): start quietly in the tray when a tray icon exists.
             let launch_args: Vec<std::ffi::OsString> = std::env::args_os().collect();
             if tray_ok && autostart::launched_in_background(&launch_args) {
-                if let Some(w) = app.get_webview_window("main") {
+                if let Some(w) = app.get_window("main") {
                     let _ = w.hide();
                 }
             }

@@ -3136,6 +3136,11 @@ const OPS = {
       return p.info === true ? out : { ...out, data_base64: mine.bytes.toString("base64") };
     }
     const name = path.split("/").pop();
+    if (named && path === "/w/gateway/README.md") {
+      const text = Buffer.from("# Gateway notes\n\nUpstream closes idle connections after **60s**.\n\n[Docs](https://example.org/docs)\n\n![External](https://example.org/hidden.png)");
+      const meta = { name, path, mime: "text/markdown", size: text.length };
+      return p.info ? meta : { ...meta, data_base64: text.toString("base64") };
+    }
     const file = join(MEDIA_DIR, name);
     let size;
     try {

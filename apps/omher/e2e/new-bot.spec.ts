@@ -31,7 +31,6 @@ const APPLY = { name: "omh-bot-template", description: "Apply one OMH bot templa
 async function openNewBot(page: Page) {
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  // the + opens New first (plan B1)
   await page.getByRole("button", { name: "Add a bot" }).click();
   await expect(page.getByTestId("addbot-new")).toBeVisible();
 }
@@ -187,4 +186,26 @@ test("a finished create whose setup step failed shows Hermes' warning and holds 
   await page.getByTestId("bot-held-bot").click({ button: "right" });
   await page.getByTestId("row-menu").getByRole("menuitem", { name: "Edit bot" }).click();
   await expect(page.getByTestId("bp-template")).toContainText("Bot template pr-review waits to be applied.");
+});
+
+test("Add a bot has a visible label and remains reachable at the minimum sidebar width", async ({ page }) => {
+  await page.goto("/");
+  const add = page.getByRole("button", { name: "Add a bot" });
+  await expect(add.locator("span")).toBeVisible();
+  await page.locator(".window").evaluate((el) => (el as HTMLElement).style.setProperty("--side-w", "204px"));
+  await expect(add.locator("span")).toBeHidden();
+  await expect(add).toBeInViewport({ ratio: 1 });
+  expect(await page.locator(".side-top").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await add.click();
+  await expect(page.getByTestId("addbot-new")).toBeVisible();
+});
+
+test("clearing a sidebar search restores the list and keeps keyboard focus", async ({ page }) => {
+  await page.goto("/");
+  const input = page.getByTestId("bot-search");
+  await input.fill("unlikely-bot-name");
+  await page.getByRole("button", { name: "Clear search" }).click();
+  await expect(input).toHaveValue("");
+  await expect(input).toBeFocused();
+  await expect(page.getByTestId("bot-kami")).toBeVisible();
 });

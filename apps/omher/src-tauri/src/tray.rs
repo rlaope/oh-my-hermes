@@ -70,7 +70,7 @@ pub fn item(id: &str) -> Item {
 
 /// Show and focus the main window (tray click, "Open omher", the Dock icon, a second launch).
 pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(w) = app.get_webview_window("main") {
+    if let Some(w) = app.get_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();

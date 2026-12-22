@@ -53,9 +53,9 @@ function snapshot(): ResumeSnap {
       view: st.ui.view,
       session: st.ui.session,
       thread: st.ui.thread,
-      panelOpen: st.ui.panelOpen,
+      panelOpen: st.ui.panelOpen && !st.ui.chatPreview,
       panelTab: st.ui.panelTab,
-      runsFull: st.ui.panelMax, // the maximised panel (the key predates it)
+      runsFull: st.ui.panelMax && !st.ui.chatPreview, // the maximised panel (the key predates it)
       runId: st.ui.runId,
       // a held message (steer queue) lives only in memory: it comes back in its chat's box, never lost
       drafts: heldDrafts(st, allDrafts()),

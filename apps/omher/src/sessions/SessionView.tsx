@@ -1,3 +1,4 @@
+import { clippedTitle } from "../ui/clippedTitle";
 // Main column for a SESSIONS entry: a header (agent mark, the session's name, the agent and folder, status, the
 // Terminal toggle and the model button) above either the chat (the bot chat's own Timeline and Composer, fed by
 // the agent's structured mode) or the agent's terminal. A New session (draft) is a chat that has not started, on the
@@ -241,9 +242,9 @@ function OwnApprovals({ agent }: { agent: AgentId }) {
 function AgentFixed({ agent }: { agent: AgentId }) {
   const label = agentLabel(agent, useSessions().agents);
   return (
-    <span className="ss-pick ro" title={label} data-testid="session-agent-fixed">
+    <span className="ss-pick ro" data-testid="session-agent-fixed">
       <AgentMark agent={agent} size={14} />
-      <span className="ss-pick-n">{label}</span>
+      <span className="ss-pick-n" onPointerEnter={clippedTitle}>{label}</span>
     </span>
   );
 }
@@ -899,7 +900,7 @@ function TermHeadState({ rec, unseen }: { rec: SessionRec; unseen: Unseen | unde
   const [cls, key]: [string, Key] = st === "busy" ? ["running", "ss.working"] : st === "bell" ? ["running idle needs", "ss.needsYou"] : ["running idle", "ss.ready"];
   const text = tr(key);
   return (
-    <span className={`ss-head-st term ${cls}`} title={text} data-testid="session-status" data-state={st ?? "idle"}>
+    <span className={`ss-head-st term ${cls}`} data-testid="session-status" data-state={st ?? "idle"}>
       {text}
     </span>
   );
@@ -1045,7 +1046,7 @@ const SessionViewBody = memo(function SessionViewBody({ ui, ss, chatKey, chat: c
         {/* two boxes that are not there on a wide header (display: contents): on a narrow one with background work
             they let the status, the label and its Stop go under the name (sessions.css) */}
         <span className={`ss-head-id${bg ? " bg" : ""}`}>
-          <span className="head-title" data-testid="session-title" title={name}>
+          <span className="head-title" data-testid="session-title" onPointerEnter={clippedTitle}>
             {name}
           </span>
           {isRemote(rec) && (

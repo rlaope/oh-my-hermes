@@ -185,7 +185,8 @@ export default function DetailsPanel({ bot, open, onClose }: SlotProps["detailsP
           type="button"
           role="tab"
           aria-selected={tab === t.id}
-          title={t.label}
+          aria-label={t.label}
+          title={tab === t.id ? undefined : t.label}
           className={`pn-tab${tab === t.id ? " on" : ""}`}
           onClick={() => {
             markTabPicked();

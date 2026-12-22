@@ -71,7 +71,10 @@
 .sk-row.on {
   background: color-mix(in srgb, var(--ink) 8%, transparent);
 }
+/* Only the selected row needs a background, just like the slash menu. */
 .sk-row .sk-pill {
+  background: transparent;
+  padding-inline: 0;
   flex: none;
   max-width: 55%;
   overflow: hidden;

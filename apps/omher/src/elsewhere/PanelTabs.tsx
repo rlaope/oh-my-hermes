@@ -321,10 +321,10 @@ function Loading({ error, empty }: { error: string | null; empty?: string }) {
   );
 }
 
-function Refresh({ onClick }: { onClick: () => void }) {
+export function Refresh({ onClick, disabled, testId, label = t("pn.refresh") }: { onClick: () => void; disabled?: boolean; testId?: string; label?: string }) {
   return (
-    <button type="button" className="pn-ref" onClick={onClick} title={t("pn.refresh")} aria-label={t("pn.refresh")}>
-      <svg viewBox="0 0 24 24" {...I} width="12" height="12">
+    <button type="button" className="pn-ref" onClick={onClick} title={label} aria-label={label} disabled={disabled} data-testid={testId}>
+      <svg viewBox="0 0 24 24" {...I} width="14" height="14" aria-hidden="true">
         <path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" />
       </svg>
     </button>
@@ -671,7 +671,7 @@ export function DiffTab({ bot, path, onPick }: { bot: Bot; path: string | null; 
                 <span>{fresh.length}</span>
               </div>
               {fresh.map((f) => (
-                <div key={f.path} className="df-l a mono" title={f.path}>
+                <div key={f.path} className="df-l a mono">
                   {f.path}
                 </div>
               ))}

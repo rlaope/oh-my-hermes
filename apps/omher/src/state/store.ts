@@ -1,3 +1,4 @@
+import type { ChatPreview } from "../preview/chatPreview";
 // The whole app view model: one reducer, one store, one React hook. UI nodes only read this and call
 // its actions; they never edit this file.
 import { SESSIONS_ENTRY } from "../sessions/entry";
@@ -774,7 +775,10 @@ export interface Look {
   aura: boolean;
 }
 export const PALETTES: Palette[] = ["omh", "graphite", "ocean", "forest", "sunset", "rose", "hermes", "amethyst"];
+
 export interface Ui {
+  /** An explicit click only. Never persisted or restored. */
+  chatPreview?: ChatPreview;
   panelOpen: boolean;
   panelTab: PanelTabId;
   /** The run the Runs tab shows (a full id, or a dag run name from a chat line); null = the first in its list. */
@@ -1961,6 +1965,7 @@ export type Action =
   /** A thread's own model changed (`chat.set_model` with its `session`): that thread's chat only. */
   | { type: "thread.model"; bot: string; thread: string; current: ModelRoute }
   | { type: "ui.panel"; open?: boolean }
+  | { type: "ui.chatPreview"; target: ChatPreview }
   | { type: "ui.panelTab"; tab: PanelTabId }
   | { type: "ui.run"; run: string | null }
   | { type: "ui.panelMax"; open: boolean; tab?: PanelTabId }
@@ -2733,8 +2738,14 @@ function seeOpen(state: AppState): AppState {
 }
 
 export function reduce(state: AppState, a: Action): AppState {
-  const next = reduceAction(state, a);
+  let next = reduceAction(state, a);
   if (next === state) return state;
+  if (state.ui.chatPreview && a.type !== "ui.chatPreview") {
+    const left = next.selectedBot !== state.selectedBot || next.ui.thread !== state.ui.thread || next.ui.view !== "chat";
+    if (left || !next.ui.panelOpen || a.type === "ui.panelTab" || a.type === "ui.run" || a.type === "ui.restore" || (a.type === "ui.panelMax" && a.tab)) {
+      next = { ...next, ui: { ...next.ui, chatPreview: undefined, ...(left ? { panelOpen: false, panelMax: false } : {}) } };
+    }
+  }
   // a running turn heard from (or the person answered its ask, so it waited on them until now): its quiet clock
   // starts again
   let key: string | null = null;
@@ -3170,6 +3181,8 @@ function reduceAction(state: AppState, a: Action): AppState {
       // closing the panel also restores it: it opens again at its own width
       return { ...state, ui: { ...state.ui, panelOpen: open, ...(open ? {} : { panelMax: false }) } };
     }
+    case "ui.chatPreview":
+      return { ...state, ui: { ...state.ui, panelOpen: true, chatPreview: a.target } };
     case "ui.panelTab":
       return { ...state, ui: { ...state.ui, panelOpen: true, panelTab: a.tab } };
     case "ui.run":

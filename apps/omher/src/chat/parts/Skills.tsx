@@ -1,3 +1,4 @@
+import { clippedRowTitle } from "../../ui/clippedTitle";
 import type { ReactNode, Ref } from "react";
 import { t } from "../../i18n";
 import { useMentions, withMentions } from "./Mention";
@@ -7,7 +8,7 @@ import { sentTokens, type SkillToken } from "./skillTokens";
 import { withLinks } from "./LinkChip";
 import "./skills.css";
 
-/** The `$` skill picker above the composer: one row per skill (name as a monospace pill, one-line description).
+/** The `$` skill picker above the composer: one row per skill (name in monospace, one-line description).
  * Keys stay in the textarea (the composer moves `active`); a row takes the mouse without taking focus. */
 export function SkillPicker({
   items,
@@ -33,7 +34,7 @@ export function SkillPicker({
             className={`sk-row${i === active ? " on" : ""}`}
             data-testid="skill-option"
             data-name={s.name}
-            title={s.description || s.name}
+            onPointerEnter={clippedRowTitle}
             onMouseDown={(e) => e.preventDefault()}
             onMouseMove={() => i !== active && onHover(i)}
             onClick={() => onPick(s)}
@@ -82,7 +83,7 @@ export function CommandPicker({
             data-testid="command-option"
             data-name={c.name}
             data-kind={c.kind}
-            title={c.description || c.name}
+            onPointerEnter={clippedRowTitle}
             onMouseDown={(e) => e.preventDefault()}
             onMouseMove={() => i !== active && onHover(i)}
             onClick={() => onPick(c)}

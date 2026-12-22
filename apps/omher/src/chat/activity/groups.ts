@@ -134,26 +134,31 @@ export function headline(label?: string) {
   return label && !/(?:^|[\s"'=(])(?:[A-Za-z]:[\\/]|~?\/|\\\\)|:\/\/|&&|\|\||\$\(|[\x60\n\r]|^(?:git|cd|pnpm|npm|bash|sh|curl|python3?)\s/i.test(label) ? label : undefined;
 }
 
-/** Use the newest unfinished action, even when a faster parallel call just ended.
- *  Keep shell input, paths, queries and subagent prompts in the details. */
-export function liveAction(steps: Step[]): string | null {
+/** The current verb, glyph and trail must agree when parallel calls finish out of order. */
+export function activeStepIndex(steps: Step[]): number {
   for (let i = steps.length - 1; i >= 0; i--) {
-    const s = steps[i];
-    if (s.endedAt !== undefined || s.stopped) continue;
-    if (s.name === "terminal") {
-      // A label heads one consecutive run of successful commands.
-      for (let j = i; j >= 0; j--) {
-        const prev = steps[j];
-        if (prev.name !== "terminal" || (j !== i && !quiet(prev))) break;
-        if (prev.label) return headline(prev.label) ?? t("live.cmd");
-      }
-      return t("live.cmd");
-    }
-    if (s.name === COMPUTER_TOOL) return computerLine(s.action, s.detail, true);
-    if (isBrowserSentence(s.name)) return browserLine(s.name, s.action, headline(s.detail) ?? "", true);
-    return liveVerb(s.name);
+    if (steps[i].endedAt === undefined && !steps[i].stopped) return i;
   }
-  return null;
+  return -1;
+}
+
+/** Keep shell input, paths, queries and subagent prompts in the details. */
+export function liveAction(steps: Step[]): string | null {
+  const i = activeStepIndex(steps);
+  if (i < 0) return null;
+  const s = steps[i];
+  if (s.name === "terminal") {
+    // A label heads one consecutive run of successful commands.
+    for (let j = i; j >= 0; j--) {
+      const prev = steps[j];
+      if (prev.name !== "terminal" || (j !== i && !quiet(prev))) break;
+      if (prev.label) return headline(prev.label) ?? t("live.cmd");
+    }
+    return t("live.cmd");
+  }
+  if (s.name === COMPUTER_TOOL) return computerLine(s.action, s.detail, true);
+  if (isBrowserSentence(s.name)) return browserLine(s.name, s.action, headline(s.detail) ?? "", true);
+  return liveVerb(s.name);
 }
 
 /** A title may stand for its own group, never for unrelated work later in the turn. */
@@ -168,13 +173,7 @@ export function completedAction(steps: Step[]): string | null {
  *  keeps the complete chronology, including failures and parallel steps. */
 export function recentActions(steps: Step[], current: string, limit = 2) {
   const recent: { id: string; name: string; title: string }[] = [];
-  let active: Step | undefined;
-  for (let i = steps.length - 1; i >= 0; i--) {
-    if (steps[i].endedAt === undefined && !steps[i].stopped) {
-      active = steps[i];
-      break;
-    }
-  }
+  const active = steps[activeStepIndex(steps)];
   const seen = new Set([current]);
   for (let i = steps.length - 1; i >= 0 && recent.length < limit; i--) {
     const step = steps[i];

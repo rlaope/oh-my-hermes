@@ -274,14 +274,21 @@
 .thread > .row-clarify {
   padding-left: calc(28px + 10px);
 }
-.thread > .row-activity {
-  --act-trail-row: 29px;
+.thread > :is(.row-activity, .row-typing) {
+  --act-trail-row: 32px;
 }
 /* while the bot works, the live line has the typing bubble's height (26px line + 2px margins inside), so its text
    takes the dots' place and nothing moves; until the answer starts it carries the ringed face in that column */
 .thread > .row-activity.live-line {
   position: relative;
   padding-block: calc((var(--fs-msg) * var(--lh-msg) + 20px - 30px) / 2);
+}
+/* Reserve the same space above the composer's aura from the first typing
+   dots. Opening the log fills it without moving the toggle or the face. */
+.thread > .row-typing:has(+ .tl-anchor-bottom),
+.thread > .row-activity.live-line:not(.awaiting-approval):has(+ .tl-anchor-bottom):has(> .act > .act-head) {
+  min-height: calc(clamp(80px, 12vh, 100px) + var(--act-trail-count, 0) * var(--act-trail-row));
+  padding-bottom: 20px;
 }
 /* The face follows the current action. A worker summary can occupy the last of the two trail rows. */
 .thread > .row-activity.live-line:has(> .act > :is(.act-recent, .act-agents) + .act-head) {
