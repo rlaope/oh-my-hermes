@@ -180,7 +180,7 @@ pub fn extract_script_nonce_csp(csp: &str) -> Option<String> {
             continue;
         }
         for tok in parts {
-            if tok.len() > 8 && tok.ends_with('\'') && tok[..7].eq_ignore_ascii_case("'nonce-") {
+            if tok.len() > 8 && tok.ends_with('\'') && tok.get(..7).is_some_and(|t| t.eq_ignore_ascii_case("'nonce-")) {
                 let val = &tok[7..tok.len() - 1];
                 if !val.is_empty()
                     && val.len() <= 256
@@ -1285,6 +1285,9 @@ mod tests {
             extract_script_nonce_csp("default-src 'nonce-fallback123'"),
             Some("fallback123".to_string())
         );
+        // An unknown word is skipped, whatever its letters (byte 7 falls inside the é, #4067)
+        assert_eq!(extract_script_nonce_csp("script-src 'resumes'"), None);
+        assert_eq!(extract_script_nonce_csp("script-src 'resumés' 'nonce-after1'"), Some("after1".to_string()));
         // Rejects unsafe quote-breaking nonce values
         assert_eq!(
             extract_script_nonce_csp("script-src 'nonce-bad\"quote'"),
