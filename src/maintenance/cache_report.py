@@ -304,7 +304,7 @@ def _read_break_events(omh_home: str | Path | None, since: float, until: float) 
             continue
         try:
             row = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if not isinstance(row, dict):
             continue
