@@ -197,7 +197,11 @@ pub fn write_peers(home: &Path, peers: &[Peer]) -> Result<(), String> {
     std::fs::rename(&tmp, &path).map_err(|e| format!("could not write {}: {e}", path.display()))
 }
 
-/// An id for a new peer from its label (`Mac mini` -> `mac-mini`), unique among `taken`.
+/// What the terminal launcher calls the server of remote-only mode (`rterm::parse_on`) and this computer: never a new
+/// peer's id. [`valid_id`] still takes them, so a row saved with one before still reads.
+const RESERVED_IDS: [&str; 2] = ["server", "local"];
+
+/// An id for a new peer from its label (`Mac mini` -> `mac-mini`), unique among `taken` and none of [`RESERVED_IDS`].
 pub fn id_for(label: &str, taken: &[String]) -> String {
     let mut slug = String::new();
     for c in label.chars().flat_map(char::to_lowercase) {
@@ -212,7 +216,7 @@ pub fn id_for(label: &str, taken: &[String]) -> String {
     if !valid_id(&base) {
         base = "peer".into();
     }
-    if !taken.contains(&base) {
+    if !taken.contains(&base) && !RESERVED_IDS.contains(&base.as_str()) {
         return base;
     }
     (2..).map(|n| format!("{base}-{n}")).find(|c| !taken.contains(c)).unwrap()
@@ -1472,6 +1476,29 @@ mod tests {
         assert_eq!(id_for("fold", &[]), "peer");
         assert_eq!(id_for("  GPU box #2 ", &[]), "gpu-box-2");
         assert!(valid_id(&id_for(&"long name ".repeat(9), &[])));
+    }
+
+    /// `server` and `local` name the server of remote-only mode and this computer in the terminal launcher.
+    #[test]
+    fn a_new_peer_never_gets_an_id_the_terminal_launcher_reserves() {
+        assert_eq!(id_for("Server", &[]), "server-2");
+        assert_eq!(id_for("Server", &["server".into(), "server-2".into()]), "server-3");
+        assert_eq!(id_for("local", &[]), "local-2");
+        assert_eq!(id_for("Local server", &[]), "local-server");
+        let home = std::env::temp_dir().join(format!("omher-peers-reserved-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let peers = Peers::new(home.clone());
+        for (label, host) in [("Server", "one.example"), ("Local", "two.example")] {
+            let id = peers.add(label, host, None, None, PeerMode::Ssh).unwrap().id;
+            assert_eq!(crate::rterm::target(&home, false, &id), Ok((host.to_string(), None)), "{label}");
+        }
+        // a row saved with one of them before still reads, can be removed, and `server` still means the server
+        write_peers(&home, &["server", "local"].map(|id| Peer { id: id.into(), label: id.into(), host: id.into(), port: None, mode: PeerMode::Ssh })).unwrap();
+        assert_eq!(read_peers(&home).iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["server", "local"]);
+        assert_eq!(crate::rterm::parse_on("server"), Some(crate::rterm::On::Server));
+        peers.remove("server").unwrap();
+        assert_eq!(peers.add("Server", "server", None, None, PeerMode::Ssh).unwrap().id, "server-2");
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
