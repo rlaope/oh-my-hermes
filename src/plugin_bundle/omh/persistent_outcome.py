@@ -69,10 +69,10 @@ def _card_id(card: dict) -> str:
 def _tampered(record: dict) -> str | None:
     """Why the yardstick or the approved terms no longer match what the person approved, else None."""
     if _card_id(record) != record.get("id"):
-        return "approved terms changed"
+        return "the approved terms were changed after approval."
     for frozen, sha in record["frozen_sha"].items():
         if not Path(frozen).is_file() or _digest(frozen) != sha:
-            return "frozen file changed"
+            return "the measuring script or a file it reads was changed after approval."
     return None
 
 
@@ -233,9 +233,6 @@ def _paused_text(record: dict, why: str, retry: str = "send the goal again") -> 
             f"To try again, {retry}. {_unwatch(record)}")
 
 
-_TAMPER_WORDS = {"approved terms changed": "the approved terms were changed after approval.",
-                 "frozen file changed": "the measuring script or a file it reads was changed after approval."}
-
 
 def tick(path: str | Path) -> dict:
     """The cron job body (no_agent script). In band -> wakeAgent false; terminal -> stop, never fire again.
@@ -257,7 +254,7 @@ def tick(path: str | Path) -> dict:
             return _dropped(record)
         reason = _tampered(record)  # again: the record or the metric may have changed while measuring
         if reason:
-            return _pause(path, record, reason, text=_paused_text(record, _TAMPER_WORDS[reason]))
+            return _pause(path, record, reason, text=_paused_text(record, reason))
         record["ticks"] += 1
         record["last"] = value
         if met(record, value) and record.get("hold"):
@@ -780,7 +777,7 @@ def _settle_card(path: str | Path, seen: dict, card: dict) -> dict:
                 "worse": lambda: (f"attempt {n} did not change the value (still {after:g})." if after == card["before"]
                                   else f"attempt {n} made the value worse ({card['before']:g} to {after:g}).")
                 + files + undo,
-                "tampered": lambda: _TAMPER_WORDS[reason],
+                "tampered": lambda: reason,
                 "settle_error": lambda: f"the result of attempt {n} could not be measured."}[kind]())
             if len(record["wakes"]) == slots:  # one pause, one wake slot: _judge may have taken it (two_discards)
                 wake(record, "permission")
