@@ -114,6 +114,7 @@ def approve(card: dict, home: str | Path, *, job_pending: bool = False) -> Path:
     with _locked(path):
         if path.exists():
             raise ValueError("already approved; a new budget or target needs a new card")
+        _marker(path).unlink(missing_ok=True)  # a stop of an earlier, removed record of the same terms
         _save(path, record)
     return path
 
@@ -144,7 +145,21 @@ TERMINAL = frozenset({"stopped", "met", "budget_out"})
 
 
 class StaleRecord(ValueError):
-    """A write from an old copy of the record, or one that would leave a terminal state: refused, never applied."""
+    """A write that would leave a terminal state: refused, never applied."""
+
+
+def _fields(record: object) -> dict:
+    """The fields a stop, a save and a reply read, from a record that may be damaged: a field that is missing or of
+    the wrong type reads as absent (None, 0), never as an error."""
+    def take(source: dict, key: str, kind: type | tuple, empty: object = None) -> object:
+        value = source.get(key)
+        return value if isinstance(value, kind) and not isinstance(value, bool) else empty
+    raw = record if isinstance(record, dict) else {}
+    card = take(raw, "card", dict)
+    return {"id": take(raw, "id", str), "state": take(raw, "state", str), "attempts": take(raw, "attempts", int, 0),
+            "rev": take(raw, "rev", int, 0),
+            "card": card and {"task": take(card, "task", str), "n": take(card, "n", int),
+                              "nonce": take(card, "nonce", str), "opened": take(card, "opened", (int, float), 0)}}
 
 
 @contextmanager
@@ -156,18 +171,14 @@ def _locked(path: str | Path) -> Iterator[str]:
 
 
 def _save(path: str | Path, record: dict) -> None:
-    """Replace the record whole, under `_locked`. Every write path goes through here, so the two rules hold for all:
-    a copy loaded before a newer write (another `rev`) is refused, and stopped, met and budget_out are final."""
+    """Replace the record whole; callers hold `_locked` and read `record` under it. Stopped, met and budget_out are
+    final for every writer. `rev` counts writes, so a measurement taken before a newer write is dropped (`_changed`)."""
     path = Path(path)
     if path.is_file():
-        current = _load(path, honour_stop=False)
-        if current.get("rev", 0) != record.get("rev", 0):
-            raise StaleRecord(f"outcome record changed since it was read (rev {current.get('rev', 0)})")
-        if current.get("state") in TERMINAL and record.get("state") != current["state"]:
-            raise StaleRecord(f"outcome is {current['state']}; that is final")
-    if _marker(path).exists() and record.get("state") not in TERMINAL:
-        raise StaleRecord("outcome was stopped; that is final")
-    record["rev"] = record.get("rev", 0) + 1
+        current = _fields(_load(path, honour_stop=False))["state"]
+        if current in TERMINAL and record.get("state") != current:
+            raise StaleRecord(f"outcome is {current}; that is final")
+    record["rev"] = _fields(record)["rev"] + 1
     write_text_atomic(path, json.dumps(record, sort_keys=True))
 
 
@@ -187,7 +198,7 @@ def tick(path: str | Path) -> dict:
     """The cron job body (no_agent script). In band -> wakeAgent false; terminal -> stop, never fire again.
 
     Measure first, with no lock held; then, under the record lock, apply the value only if the record is still
-    active and nothing was written since it was read. Otherwise the measurement is dropped."""
+    active, nothing was written since it was read, and the terms and frozen files are still the approved ones."""
     try:
         seen = _load(path)
     except Stopped:
@@ -196,12 +207,12 @@ def tick(path: str | Path) -> dict:
         return {"wakeAgent": False, "stopJob": True, "state": seen["state"]}
     if seen.get("approving"):
         return {"wakeAgent": False, "waiting": "approval"}
-    reason = _tampered(seen)
-    value = None if reason else measure(seen["metric"])
+    value = None if _tampered(seen) else measure(seen["metric"])  # never run a metric that is no longer the frozen one
     with _locked(path):
         record = _load(path)
         if _changed(record, seen):
             return _dropped(record)
+        reason = _tampered(record)  # again: the record or the metric may have changed while measuring
         if reason:
             return _pause(path, record, reason)
         record["ticks"] += 1
@@ -225,7 +236,7 @@ def tick(path: str | Path) -> dict:
 
 def _changed(record: dict, seen: dict) -> bool:
     """True when the record is no longer the active one that was read: stopped, settled or written since."""
-    return record["state"] != "active" or record.get("rev", 0) != seen.get("rev", 0)
+    return _fields(record)["rev"] != _fields(seen)["rev"]
 
 
 def _dropped(record: dict) -> dict:
@@ -246,21 +257,18 @@ def _pause(path: str | Path, record: dict, reason: str, kind: str | None = None)
 
 
 def stop(path: str | Path) -> dict:
-    """The person's stop. Final: no later write leaves it (`_save`). An outcome already met or out of budget keeps
-    that end state. Returns the record as it now stands.
-
-    The stopped marker is written first, under the lock, so a record that cannot be read is still stopped: every
-    later `_load` sees the marker (`Stopped`) before it reads the record."""
+    """Set the record to stopped under its lock (an outcome already met or out of budget keeps that end state) and
+    return its fields as `_fields` reads them. Raises when the record cannot be read as this outcome's or written."""
     path = Path(path)
     with _locked(path):
-        write_text_atomic(_marker(path), "stopped\n")
         record = _load(path, honour_stop=False)
-        if not isinstance(record, dict) or record.get("id") != path.stem or "state" not in record:
-            raise ValueError("outcome record has the wrong shape")
-        if record["state"] not in TERMINAL:
-            record["state"] = "stopped"
+        fields = _fields(record)
+        if fields["id"] != path.stem:
+            raise ValueError("the record is not this outcome's")
+        if fields["state"] not in TERMINAL:
+            record["state"] = fields["state"] = "stopped"
             _save(path, record)
-        return record
+        return fields
 
 
 def _spent(record: dict) -> bool:
@@ -440,8 +448,7 @@ def decide(home: str | Path, card_id: str, choice: str, *, deliver: str, schedul
     if not job.get("success"):
         return f"Outcome {card_id} approved but the cron job was refused: {job.get('error')}. Stopped."
     if record["state"] != "active" or _marker(path).exists():  # stopped while the job was registered: stop wins
-        _cron(action="remove", job_id=job["job_id"])
-        return f"Outcome {card_id} was stopped during approval; its cron job was removed."
+        return f"Outcome {card_id} was stopped during approval; {_remove_schedule(job['job_id'])}."
     return f"Outcome {card_id} approved. No-model check {schedule} (cron job {job['job_id']})."
 
 
@@ -450,50 +457,56 @@ def _job_name(card_id: str) -> str:
     return f"omh-outcome-{card_id}"
 
 
-# What a stop catches and reports instead of failing. A damaged record: missing, undecodable, too deeply nested,
-# the wrong shape. The cron tool: absent (ImportError), its store unreadable, or an answer that is not JSON.
-_UNREADABLE = (OSError, ValueError, RecursionError, KeyError, TypeError)
+# The cron tool: absent (ImportError), its store unreadable, or an answer that is not JSON.
 _CRON_DOWN = (ImportError, OSError, ValueError, RuntimeError, KeyError, TypeError)
 
 
+def _remove_schedule(job: str) -> str:
+    """Remove the cron job (by id or name) and say what happened; a refusal or an error is said, never raised."""
+    try:
+        done = _cron(action="remove", job_id=job)
+        if done.get("success"):
+            return "schedule removed"
+        why = done.get("error") or "refused"
+    except _CRON_DOWN as error:
+        why = type(error).__name__
+    return f"could not remove its schedule ({why}); the next check will do nothing while the stop holds"
+
+
 def stop_outcome(home: str | Path, card_id: str) -> str:
-    """The person's stop. It never fails: the stopped marker is written first (every later check honours it, even
-    when the record cannot be read), then the record is stopped under its lock, then the schedule is removed by
-    its name, then an attempt still open is archived through Hermes' own board (which ends its worker). The reply
-    says what was stopped and names whatever could not be done or checked."""
+    """The person's stop. It never raises. Four steps, each run even when an earlier one failed: the stopped marker
+    (which every later check honours, even when the record cannot be read), the record, the schedule (by its job
+    name, so the record is not needed), and an open attempt card (archived through Hermes' board, which ends its
+    worker). The reply says what happened and names whatever could not be done."""
     path = _dir(home) / (str(card_id) + ".json")
     if not re.fullmatch(r"[0-9a-f]{16}", card_id or "") or not path.is_file():
         return "No outcome with that id. Nothing changed."
-    write_text_atomic(_marker(path), "stopped\n")
-    record = unread = None
+    failed = {}
     try:
-        record = stop(path)
-    except _UNREADABLE as error:
-        unread = type(error).__name__
+        write_text_atomic(_marker(path), "stopped\n")
+    except OSError as error:  # full disk, read-only folder, a directory in the marker's place
+        failed["marker"] = type(error).__name__
+    fields = None
     try:
-        done = _cron(action="remove", job_id=_job_name(card_id))
-        schedule = "schedule removed" if done.get("success") else (
-            f"could not remove its schedule ({done.get('error') or 'refused'}); the next check will do nothing")
-    except _CRON_DOWN as error:
-        schedule = f"could not remove its schedule ({type(error).__name__}); the next check will do nothing"
-    if record is None:
-        return (f"Outcome {card_id} stopped; {schedule}. Its record could not be read ({unread}), so its attempts "
-                "and spend could not be checked, and an attempt that may be running could not be ended; its "
-                "result will be ignored.")
-    end = "stopped" if record["state"] == "stopped" else f"stopped (it had already ended: {record['state']})"
+        fields = stop(path)
+    except (OSError, ValueError, RecursionError) as error:  # unreadable, not this outcome's, or not writable
+        failed["record"] = type(error).__name__
+    schedule = _remove_schedule(_job_name(card_id))
+    if "marker" in failed and "record" in failed:
+        return (f"Outcome {card_id} could not be stopped on disk (stop marker: {failed['marker']}; record: "
+                f"{failed['record']}), so it may start again; {schedule}. Free disk space or make its folder "
+                f"writable, then send /persistent unwatch {card_id} again.")
+    if fields is None:
+        return (f"Outcome {card_id} stopped; {schedule}. Its record could not be read ({failed['record']}), so its "
+                "attempts and spend could not be checked, and an attempt that may be running could not be ended; "
+                "its result will be ignored.")
+    end = "stopped" if fields["state"] == "stopped" else f"stopped (it had already ended: {fields['state']})"
     reply = f"Outcome {card_id} {end}; {schedule}."
-    card = record.get("card")
+    if "marker" in failed:
+        reply += f" (Its stop marker could not be written: {failed['marker']}; the record holds the stop.)"
+    card = fields["card"]
     if card:
-        attempt = card.get("n", record["attempts"] + 1)
-        try:
-            task = _end_attempt(record, card)
-        except (*_BOARD_DOWN, ImportError):
-            task = card.get("task")
-        if task is not True:
-            reply += (f" Attempt {attempt}{f' (card {task})' if task else ''} is still running; "
-                      "its result will be ignored.")
-        elif card.get("task") or card.get("nonce"):
-            reply += f" Attempt {attempt} was stopped."
+        reply += " " + _end_attempt(fields, card)
     return reply
 
 
@@ -502,22 +515,27 @@ def stop_outcome(home: str | Path, card_id: str) -> str:
 _BOARD_DOWN = (sqlite3.Error, OSError, RuntimeError)
 
 
-def _end_attempt(record: dict, card: dict) -> bool | str | None:
-    """Archive the outcome's open attempt card (Hermes ends a running worker on archive). True when nothing of it is
-    left running; otherwise the card id that may still run (None when it cannot be found)."""
-    from hermes_cli import kanban_db, kanban_db_connect  # Hermes host modules, not bundle siblings
-    task_id = card.get("task")
-    with kanban_db_connect.connect_closing() as conn:
-        if task_id is None:  # reserved, and the card may exist without its id stored yet: find it by its key
-            found = [t for t in kanban_db.list_tasks(conn, include_archived=False)
-                     if getattr(t, "idempotency_key", None) == _attempt_key(record, card)]
-            if not found:
-                return True
-            task_id = found[0].id
-        task = kanban_db.get_task(conn, task_id)
-        if task is None or getattr(task, "status", None) in _ENDED:
-            return True
-        return True if kanban_db.archive_task(conn, task_id) else task_id
+def _end_attempt(fields: dict, card: dict) -> str:
+    """Archive the outcome's open attempt card if it is ours (Hermes ends a running worker on archive); return the
+    sentence for the stop reply. A board that cannot be read is said: the attempt may run, its result is ignored."""
+    attempt = f"Attempt {card['n'] or fields['attempts'] + 1}"
+    try:
+        from hermes_cli import kanban_db, kanban_db_connect  # Hermes host modules, not bundle siblings
+        with kanban_db_connect.connect_closing() as conn:
+            task = _our_task(conn, kanban_db, fields, card)
+            if task is None:
+                return f"{attempt} had not started; it will not start."
+            name = f"{attempt} (card {task.id})"
+            if getattr(task, "status", None) in _ENDED:
+                return f"{name} had already ended ({task.status})."
+            if kanban_db.archive_task(conn, task.id):
+                return f"{name} was stopped."
+            now = kanban_db.get_task(conn, task.id)  # archived or finished by someone else in between
+            if getattr(now, "status", None) in _ENDED:
+                return f"{name} had already ended ({now.status})."
+    except (*_BOARD_DOWN, ImportError):
+        name = f"{attempt} (card {card['task']})" if card["task"] else attempt
+    return f"{name} is still running; its result will be ignored."
 
 
 def handle(home: str | Path, action: str, arg: str, *, deliver: str) -> str:
@@ -543,7 +561,7 @@ class NotOurs(ValueError):
 def _attempt_key(record: dict, card: dict) -> str:
     """The attempt's idempotency key carries the reservation's random nonce, so nobody can pre-create it."""
     nonce = card.get("nonce")
-    return f"omh-outcome-{record['id']}-{card.get('n', record['attempts'] + 1)}" + (f"-{nonce}" if nonce else "")
+    return f"omh-outcome-{record['id']}-{card.get('n') or record['attempts'] + 1}" + (f"-{nonce}" if nonce else "")
 
 
 def _ours(task: object, nonce: str, since: float) -> bool:
@@ -551,6 +569,19 @@ def _ours(task: object, nonce: str, since: float) -> bool:
     reservation was written (creation time, whole seconds on the board)."""
     return (getattr(task, "created_by", None) == _CREATOR and nonce in str(getattr(task, "body", "") or "")
             and float(getattr(task, "created_at", 0) or 0) >= int(since) - 1)
+
+
+def _our_task(conn: object, kanban_db: object, record: dict, card: dict) -> object | None:
+    """The one lookup of an attempt's card, for stop and for recovery: by its stored id (only ours are stored), else
+    by key among all cards, archived ones too, accepting only one `_ours` says OMH made for this reservation."""
+    if card.get("task"):
+        return kanban_db.get_task(conn, card["task"])
+    if not card.get("nonce"):
+        return None
+    key = _attempt_key(record, card)
+    return next((task for task in kanban_db.list_tasks(conn, include_archived=True)
+                 if getattr(task, "idempotency_key", None) == key and _ours(task, card["nonce"], card["opened"])),
+                None)
 
 
 def _open_card(path: str | Path, record: dict, value: float) -> dict:
@@ -587,14 +618,11 @@ def _open_card(path: str | Path, record: dict, value: float) -> dict:
 
 
 def _find_card(record: dict, card: dict) -> str | None:
-    """The reserved attempt's card if it already exists on the board and is ours (no create)."""
+    """The reserved attempt's card if it already exists on the board and is ours (no create): `_our_task`."""
     from hermes_cli import kanban_db, kanban_db_connect  # Hermes host modules, not bundle siblings
-    key = _attempt_key(record, card)
     with kanban_db_connect.connect_closing() as conn:
-        for task in kanban_db.list_tasks(conn, include_archived=False):
-            if getattr(task, "idempotency_key", None) == key and _ours(task, card["nonce"], card["opened"]):
-                return task.id
-    return None
+        task = _our_task(conn, kanban_db, record, card)
+    return getattr(task, "id", None)
 
 
 def _card_state(task_id: str, opened: float | None = None, cap: float | None = None
@@ -633,21 +661,18 @@ def _settle_card(path: str | Path, seen: dict, card: dict) -> dict:
     the person once with before/after, the suggested `git revert <sha>` and the changed-file list.
 
     The board read and the measurement run with no lock held; the result is applied under the lock only to the
-    record they were taken for (still active, same attempt, nothing written since). A deleted card is one failed
-    attempt, with a reason."""
+    record they were taken for (still active, same attempt, nothing written since, terms and metric unchanged).
+    A card deleted or archived by a person is one failed attempt with a reason, never a verdict on the metric."""
     status, cost, seconds, edited, commit = _card_state(card["task"], card.get("opened"), card.get("cap"))
     if status not in _ENDED and status != "missing":
         return {"wakeAgent": False, "waiting": card["task"]}
     kind = reason = after = error = None
-    if status == "missing":
-        kind, reason = "deleted", "the attempt card was deleted before it finished; counted as a failed attempt"
-    else:
+    if status in ("missing", "archived"):  # the attempt was taken off the board: nothing to judge
+        kind = "deleted" if status == "missing" else "archived"
+        reason = f"the attempt card was {kind} before it finished; counted as a failed attempt"
+    elif not _tampered(seen):  # never run a metric that is no longer the frozen one
         try:
-            reason = _tampered(seen)
-            if reason:  # never settle against an edited metric or widened terms: the measurement is not trusted
-                kind = "tampered"
-            else:
-                after = measure(seen["metric"])
+            after = measure(seen["metric"])
         except (OSError, ValueError, KeyError, TypeError) as caught:  # UnicodeDecodeError is a ValueError
             error = caught
     with _locked(path):
@@ -655,8 +680,11 @@ def _settle_card(path: str | Path, seen: dict, card: dict) -> dict:
         if _changed(record, seen) or (record.get("card") or {}).get("task") != card["task"]:
             return _dropped(record)
         _account(record, cost, seconds)
-        verdict = "failed" if kind == "deleted" else "paused"
-        if kind is None and error is None:
+        verdict = "failed" if kind else "paused"
+        tampered = None if kind else _tampered(record)  # again: the record or metric may have changed meanwhile
+        if tampered:
+            kind, reason = "tampered", tampered
+        elif kind is None and error is None:
             try:
                 verdict = _judge(record, card["before"], cost, after)
                 if verdict == "worse":
@@ -665,15 +693,15 @@ def _settle_card(path: str | Path, seen: dict, card: dict) -> dict:
                     _hold_budget(record, cost)
             except (ValueError, KeyError, TypeError) as caught:
                 error = caught
-        if error is not None:
+        if error is not None and kind is None:
             kind, verdict, reason = "settle_error", "paused", f"settlement failed: {type(error).__name__}"
         woke = False
-        if kind in ("tampered", "settle_error", "worse"):  # every typed reason but a deleted card pauses
+        if kind in ("tampered", "settle_error", "worse"):  # a card taken off the board is counted, not paused
             record.update(state="paused", paused_reason=reason, paused_kind=kind)
             woke = wake(record, "permission")
         record.pop("card", None)
         record.setdefault("settled", []).append({"task": card["task"], "verdict": verdict, "kind": kind,
-                                                 "reason": reason if kind == "deleted" else None,
+                                                 "reason": reason if kind in ("deleted", "archived") else None,
                                                  "card_status": status, "after": after, "edited": edited,
                                                  "commit": commit if isinstance(commit, str) else None})
         _save(path, record)
@@ -742,10 +770,8 @@ def _store_card(path: str | Path, seen: dict, out: dict, *, create: bool) -> dic
                 record["card"] = current
                 _save(path, record)
             return dict(out, card=task)
-    try:  # the outcome moved on while the card was being made: end the card, never leave it running
-        _end_attempt(record, dict(card, task=task))
-    except (*_BOARD_DOWN, ImportError):
-        pass
+    fields = _fields(record)  # the outcome moved on while the card was being made: end the card, never leave it
+    _end_attempt(fields, dict(_fields({"card": card})["card"], task=task))
     return _dropped(dict(record, state="stopped") if _marker(path).exists() else record)
 
 
@@ -753,13 +779,16 @@ def cron_tick(path: str | Path) -> dict:
     """The no_agent cron body. Settles a finished card (keep or ask), otherwise ticks; drift opens one card.
 
     A stopped outcome (its marker) does nothing and sends nothing, even when its record cannot be read. A write that
-    lost to a newer one (`StaleRecord`) is dropped quietly: the newer write already decided."""
+    a final state refuses (`StaleRecord`) is dropped quietly. A metric that fails or times out, or a lock that cannot
+    be had in time, is a quiet result naming the error: a traceback on stdout would wake the agent."""
     try:
         return _cron_tick(path)
     except Stopped:
         return {"wakeAgent": False, "stopJob": True, "state": "stopped"}
     except StaleRecord as error:
         return {"wakeAgent": False, "dropped": str(error)}
+    except (ValueError, OSError) as error:  # metric did not exit 0 or timed out; TimeoutError is an OSError
+        return {"wakeAgent": False, "error": f"{type(error).__name__}: {error}"}
 
 
 def _cron_tick(path: str | Path) -> dict:
@@ -769,14 +798,6 @@ def _cron_tick(path: str | Path) -> dict:
         if card.get("task") is None:  # reserved, no card id stored: another check is opening it, or it crashed
             stale = time.time() - float(card.get("opened") or 0) > _RECOVER_AFTER
             return _store_card(path, seen, {"wakeAgent": False}, create=stale)
-        if any(done.get("task") == card["task"] for done in seen.get("settled", [])):
-            with _locked(path):
-                record = _load(path)
-                if _changed(record, seen):
-                    return _dropped(record)
-                record.pop("card")  # this attempt was already counted: retire the card, never count it again
-                _save(path, record)
-            return {"wakeAgent": False, "settled": "already", "state": record["state"]}
         return _settle_card(path, seen, card)
     out = tick(path)
     return _start_attempt(path, out) if out.get("drift") else out

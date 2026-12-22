@@ -650,17 +650,9 @@ class AstraFinalReviewProbes(unittest.TestCase):
         self.assertEqual([w["event"] for w in record["wakes"]], ["permission"])
         self.assertEqual(self.counter.read_bytes(), b"\xff\xfe4\x00")  # nothing judged, nothing touched
 
-    def test_a_card_already_settled_is_retired_without_a_second_count(self):
-        _, path = self.outcome()
-        with _kanban_host():
-            po.cron_tick(path)
-        record = self.record(path)
-        record["settled"] = [{"task": record["card"]["task"], "verdict": "worse"}]
-        path.write_text(json.dumps(record))
-        with _kanban_host(changed=[str(self.counter)]):
-            po.cron_tick(path)
-        record = self.record(path)
-        self.assertEqual((record["attempts"], "card" in record, len(record["settled"])), (0, False, 1))
+    # test_a_card_already_settled_is_retired_without_a_second_count was removed with the code it pinned (fix 2,
+    # review point 9): settlement drops the card and appends `settled` in one atomic save under the record lock,
+    # so a record that holds both can only be made by hand.
 
     def test_property_outside_git_no_byte_is_touched_and_each_attempt_counts_once(self):
         import random
@@ -1055,7 +1047,10 @@ class StopNeverFails(unittest.TestCase):
                 self.assertEqual(cron.call_args.kwargs, {"action": "remove", "job_id": f"omh-outcome-{cid}"})
                 self.assertIn(f"Outcome {cid} stopped", reply)
                 self.assertIn("schedule removed", reply)
-                self.assertIn("could not be read", reply)
+                if how == "missing keys":  # id kept: since fix 2 the record is read field by field and stopped
+                    self.assertEqual(self.record(path)["state"], "stopped")
+                else:
+                    self.assertIn("could not be read", reply)
                 created = {}
                 self.counter.write_text("4")  # drift: a live check would open an attempt
                 with _kanban_host(created):
@@ -1073,9 +1068,10 @@ class StopNeverFails(unittest.TestCase):
                 self.counter.write_text("4")
                 with _kanban_host():
                     self.assertEqual(po.cron_tick(str(path))["card"], "t_1")
-                with mock.patch.object(po, "_cron", return_value={"success": True}), \
-                        mock.patch.object(po, "_end_attempt", side_effect=error):
-                    reply = po.stop_outcome(self.home, cid)
+                # the board itself fails (since fix 2 _end_attempt catches board errors and words the reply)
+                with mock.patch.object(po, "_cron", return_value={"success": True}), _kanban_host():
+                    with mock.patch.object(sys.modules["hermes_cli"].kanban_db, "get_task", side_effect=error):
+                        reply = po.stop_outcome(self.home, cid)
                 self.assertEqual(self.record(path)["state"], "stopped")
                 self.assertIn("schedule removed", reply)
                 self.assertIn("Attempt 1 (card t_1) is still running; its result will be ignored.", reply)
