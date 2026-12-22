@@ -387,7 +387,7 @@ def observe_session_export(path: Path, *, export_ref: str = FILE_EXPORT_REF,
         parsed = json.loads(document, object_pairs_hook=_reject_duplicate_keys)
     except _DuplicateExportKey:
         return failed('export_duplicate_keys')
-    except ValueError:
+    except (ValueError, RecursionError):
         return failed('export_invalid_json')
     if not isinstance(parsed, dict):
         return failed('export_not_object')

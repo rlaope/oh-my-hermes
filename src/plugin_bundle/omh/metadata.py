@@ -37,6 +37,7 @@ OPTIONAL_HOOKS = (
     "post_compaction",
     "post_llm_call",
     "post_tool_call",
+    "pre_api_request",
     "pre_gateway_dispatch",
     "pre_verify",
     "subagent_start",

@@ -214,7 +214,7 @@ def read_override_document(omh_home: str | Path | None) -> dict[str, Any]:
     path = mixture_chain_overrides_path(omh_home)
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, OSError, UnicodeDecodeError, ValueError):
+    except (FileNotFoundError, OSError, UnicodeDecodeError, ValueError, RecursionError):
         raw = None
     if isinstance(raw, dict) and isinstance(raw.get("categories"), dict):
         return raw

@@ -146,7 +146,7 @@ def load_config(path: Path) -> dict:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise ConfigError(f"config not found: {path}") from None
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise ConfigError(f"config unreadable: {path}: {exc.__class__.__name__}") from None
     if not isinstance(raw, dict):
         raise ConfigError("config must be a JSON object")

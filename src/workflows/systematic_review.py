@@ -111,6 +111,8 @@ def _read_json(path: Path, what: str) -> Any:
         return json.loads(text)
     except json.JSONDecodeError as exc:
         raise ScreeningInputError(f"{what} {path} is not valid JSON (line {exc.lineno})") from exc
+    except (ValueError, RecursionError) as exc:
+        raise ScreeningInputError(f"{what} {path} is not valid JSON ({type(exc).__name__})") from exc
 
 
 def _write_new(path: Path, text: str, what: str) -> None:
@@ -206,7 +208,7 @@ def _read_records(records_path: Path) -> tuple[list[dict[str, str]], str]:
             continue
         try:
             row = json.loads(line)
-        except json.JSONDecodeError as exc:
+        except (ValueError, RecursionError) as exc:
             raise ScreeningInputError(f"records line {line_number} is not valid JSON") from exc
         if not isinstance(row, dict):
             raise ScreeningInputError(f"records line {line_number} is not a JSON object")

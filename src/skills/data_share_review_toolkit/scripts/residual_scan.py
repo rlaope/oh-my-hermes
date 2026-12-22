@@ -152,7 +152,7 @@ def scan_file(path: Path, *, free_text_sampled: bool = False) -> dict[str, objec
             else:
                 _walk_json_fields(json.loads(text), "", acc)
             fields_with_hits = {k: dict(sorted(v.items())) for k, v in sorted(acc.items())}
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
             detected_format = "text"
 
     total_hits = sum(counts.values())

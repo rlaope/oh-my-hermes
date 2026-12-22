@@ -338,7 +338,7 @@ def _parsed_call_arguments(call: dict[str, Any], function: object) -> object:
     if isinstance(raw, str):
         try:
             parsed = json.loads(raw)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             return None
         return parsed if isinstance(parsed, dict) else None
     return None

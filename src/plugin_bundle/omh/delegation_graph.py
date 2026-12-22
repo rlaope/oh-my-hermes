@@ -661,7 +661,7 @@ def state_facts(
                 ):
                     try:
                         task = json.loads(row[1]) if isinstance(row[1], str) else {}
-                    except ValueError:
+                    except (ValueError, RecursionError):
                         task = {}
                     if not isinstance(task, dict):
                         continue

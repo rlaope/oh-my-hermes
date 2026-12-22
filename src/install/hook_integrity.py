@@ -200,8 +200,21 @@ HOOK_REVIEWS: dict[str, dict[str, Any]] = {
         "reviewed_timeout_ms": 1000,
         "capability": (
             "keeping the tool-call ids of the model's latest message (ids and "
-            "tool names only), so the shell round end looks at a message's "
-            "commands only after its last one"
+            "tool names only) so the shell round end looks at a message's "
+            "commands only after its last one, and appending one bounded "
+            "metadata-only cache-break row (hashes, counts, timestamps, cause) "
+            "when an interactive session's cache reads drop sharply"
+        ),
+    },
+    "pre_api_request": {
+        "source_path": "hooks/verify_hooks.py",
+        "event_scope": ("pre_api_request",),
+        "reviewed_timeout_ms": 1000,
+        "capability": (
+            "observing per-session model, provider, system-prompt hash (skipped "
+            "when string identity and length are unchanged), and tool-list "
+            "signature in memory so post_api_request can classify interactive "
+            "cache breaks without persisting prompt, message, or tool text"
         ),
     },
     "post_llm_call": {

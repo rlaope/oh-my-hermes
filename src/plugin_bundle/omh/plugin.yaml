@@ -45,6 +45,7 @@ provides_hooks:
   - post_compaction
   - post_llm_call
   - post_tool_call
+  - pre_api_request
   - pre_gateway_dispatch
   - pre_llm_call
   - pre_tool_call

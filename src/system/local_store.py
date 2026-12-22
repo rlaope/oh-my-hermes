@@ -358,7 +358,7 @@ def read_jsonl_objects(path: Path) -> tuple[list[dict[str, Any]], list[str]]:
             continue
         try:
             record = json.loads(line)
-        except JSONDecodeError as exc:
+        except (ValueError, RecursionError) as exc:
             errors.append(f"{path}:{index}: {exc}")
             continue
         if not isinstance(record, dict):

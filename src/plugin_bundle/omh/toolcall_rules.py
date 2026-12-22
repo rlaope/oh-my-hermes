@@ -131,7 +131,7 @@ def load_toolcall_rules(path: Path) -> tuple[ToolcallRule, ...]:
             return cached[2]
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return ()
     rules = _parse_rules(raw)
     with _cache_lock:

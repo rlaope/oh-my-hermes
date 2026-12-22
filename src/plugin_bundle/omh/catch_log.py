@@ -163,7 +163,7 @@ def _read_file(path: Path) -> dict[str, Any]:
     """
     try:
         raw: Any = json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError):
+    except (FileNotFoundError, ValueError, RecursionError):
         raw = {}
     raw = raw if isinstance(raw, dict) else {}
     next_seq = raw.get("next_seq")

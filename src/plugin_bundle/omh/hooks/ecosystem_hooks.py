@@ -16,7 +16,7 @@ import sys
 import threading
 from typing import Any
 
-from .. import runtime_paths
+from .. import cache_breaks, runtime_paths
 
 _LOGGER = logging.getLogger(__name__)
 _LOCK = threading.Lock()
@@ -228,8 +228,9 @@ def on_human_input_request(**_kwargs: Any) -> dict[str, Any]:
         return dict(_HUMAN_INPUT_STATS)
 
 
-def post_compaction(**_kwargs: Any) -> dict[str, Any]:
-    """Record context compaction count and timestamp."""
+def post_compaction(**kwargs: Any) -> dict[str, Any]:
+    """Record context compaction count, timestamp, and interactive cache-break compaction flag."""
+    cache_breaks.observe_post_compaction(**kwargs)
     now = _utc_now()
     with _LOCK:
         _COMPACTION_STATS["compaction_count"] = int(_COMPACTION_STATS["compaction_count"]) + 1

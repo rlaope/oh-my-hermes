@@ -148,7 +148,7 @@ def _read_json_object(path: Path) -> dict[str, Any]:
         if not path.is_file():
             return {}
         parsed = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, UnicodeDecodeError):
+    except (OSError, ValueError, UnicodeDecodeError, RecursionError):
         # `json.JSONDecodeError` is a `ValueError`. A config file omh cannot
         # read is an unknown account, never a dispatch failure: this is read on
         # the spawn path, where raising would abort the work the tag describes.

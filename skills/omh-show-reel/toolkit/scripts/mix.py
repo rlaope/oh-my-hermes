@@ -60,7 +60,7 @@ def parse_loudnorm(text):
     for chunk in reversed(chunks):
         try:
             data = json.loads(chunk)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
             continue
         if all(k in data for k in ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")):
             result = {k: float(data[k]) for k in ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")}

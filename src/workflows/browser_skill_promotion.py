@@ -638,7 +638,8 @@ def _read_text(path: Path) -> str:
     return raw.decode("utf-8")
 def _read_json(path: Path) -> dict[str, object]:
     try: value = json.loads(_read_text(path))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc: raise BrowserSkillPromotionError("promotion JSON is malformed") from exc
+    except BrowserSkillPromotionError: raise
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc: raise BrowserSkillPromotionError("promotion JSON is malformed") from exc
     if not isinstance(value, dict): raise BrowserSkillPromotionError("promotion JSON is not an object")
     return value
 def _write_exact(path: Path, text: str, *, replace: bool, private: bool = False) -> None:

@@ -84,6 +84,35 @@ def _digest(path: Path, limit: int, index: str = "") -> str:
     return base64.urlsafe_b64encode(h.digest()[:16]).decode().rstrip("=")
 
 
+def staged_paths(root: Path, run_command: Callable[..., Mapping[str, object]], *, timeout: float = 5.0) -> list[str] | None:
+    """Absolute paths currently staged in the git index under ``root``, or None if unreadable."""
+    if not root.is_dir():
+        return None
+    top_res = run_command(
+        ["git", "--no-lazy-fetch", "-c", "core.fsmonitor=false", "rev-parse", "--show-toplevel"],
+        workdir=root, timeout=timeout, max_output_bytes=_MAX_FILE_BYTES,
+    )
+    if top_res.get("outcome") != "exited" or top_res.get("exit_code") != 0:
+        return None
+    toplevel = str(top_res.get("output") or "").strip()
+    if not toplevel:
+        return None
+    diff_res = run_command(
+        ["git", "--no-lazy-fetch", "-c", "core.fsmonitor=false", "diff", "--cached",
+         "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=none",
+         "--name-only", "-z"],
+        workdir=root, timeout=timeout, max_output_bytes=_MAX_FILE_BYTES,
+    )
+    if diff_res.get("outcome") != "exited" or diff_res.get("exit_code") != 0:
+        return None
+    raw = str(diff_res.get("output") or "")
+    if not raw:
+        return []
+    if not raw.endswith("\0"):
+        return None
+    return [os.path.join(toplevel, entry) for entry in raw[:-1].split("\0") if entry]
+
+
 def _paths(output: str) -> list[str]:
     if not output:
         return []
@@ -331,12 +360,17 @@ def _observe(record, node, attempt, tools, read):
     peers = attempt.get("overlap", [])
     active = {node["id"], *peers}
     scopes = [s for n in record["nodes"] if n["id"] in active for s in n["write_scope"]]
+    own_scope = list(node.get("write_scope") or [])
     declared = [s for n in record["nodes"] for s in n["write_scope"]]
     base = _lexical(record["workspace_root"])
     outside, refuse = [], []
     for path in sorted(changed):
         target = _lexical(os.path.join(base, path))
-        if not node.get("read_only") and _covered(target, scopes, base, resolve=False):
+        # Uncommitted edits in an overlapping sibling's scope are expected while peers share
+        # the working tree, but a commit carrying another node's scope paths must be reported
+        # instead of settling `clean` (#4097).
+        covered_scopes = own_scope if path in committed else scopes
+        if not node.get("read_only") and _covered(target, covered_scopes, base, resolve=False):
             continue
         outside.append(path)
         tracked = path in committed or any(files.get(path, "").startswith("t") for files in (first, last))

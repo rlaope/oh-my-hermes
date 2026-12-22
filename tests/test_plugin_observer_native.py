@@ -160,6 +160,20 @@ class NativeObserverTests(unittest.TestCase):
             self.assertEqual(status["compatibility"], "status_unreadable")  # Then
             self.assertNotIn("RAW_", json.dumps(status))
 
+    def test_profile_status_snapshot_nested_past_the_parser_limit_reads_as_unreadable(self):
+        from omh.plugin_bundle.omh.group_activity_status import read_group_activity_status, status_path
+        with TemporaryDirectory() as tmp:
+            with self.host(Path(tmp)) as (callback, paths):
+                self.assertTrue(callback.__self__.engine.flush())
+            snapshot = status_path(paths.omh_home, paths.hermes_home)
+            # Given: 2048 levels fit the 4096-byte cap, and Python 3.11 (the package floor) raises
+            # RecursionError on them. 3.12+ parse this depth, so the parser is made to answer as 3.11 does.
+            snapshot.write_text("[" * 2048 + "]" * 2048)
+            refused = RecursionError("maximum recursion depth exceeded while decoding a JSON array")
+            with patch("omh.plugin_bundle.omh.group_activity_status.json.loads", side_effect=refused):
+                status = read_group_activity_status(paths.omh_home, paths.hermes_home)  # When
+            self.assertEqual(status["compatibility"], "status_unreadable")  # Then
+
     def test_missing_sequence_unknown_kind_and_malformed_coordinates_are_rejected(self):
         with TemporaryDirectory() as tmp:
             with self.host(Path(tmp)) as (callback, paths):  # Given

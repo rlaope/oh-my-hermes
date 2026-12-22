@@ -43,20 +43,22 @@ What passes, on purpose: a session no ledger binds to a node (an ordinary child,
 and a parent with no fast verify node out); a node with an empty write scope and
 no `read_only`, which declared nothing to hold it to; a node already settled or
 a run cancelled, whose late calls are not this run's work any more; and a target
-outside the workspace (scratch files, another checkout). As with the evidence
-guard, a shell command is not judged (a read-only node's included), and an
-unresolvable lookup passes and warns once.
+outside the workspace (scratch files, another checkout). Shell commands are not
+judged in general, except for whole-tree, index, or stash git commands from a
+bound child while another writing node's attempt is out (`dag_shared_git`,
+#4097). An unresolvable lookup passes and warns once.
 """
 
 from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
 from . import dag_run
+from .dag_shared_git import active_writing_siblings, shared_git_directive
 from .dag_workspace import _comparable, _covered, _inside
 from .consistency_trigger import _edit_targets
 from .delegation_ledger import ROOT_WALK_LIMIT, read_ledger, root_session
@@ -69,11 +71,30 @@ _warned = False
 
 
 def dag_scope_directive(
-    *, tool_name: object, tool_input: object, session_id: object, task_id: object, omh_home: str, hermes_home: str
+    *,
+    tool_name: object,
+    tool_input: object,
+    session_id: object,
+    task_id: object,
+    omh_home: str,
+    hermes_home: str,
+    run_command: Callable[..., Mapping[str, object]] | None = None,
 ) -> dict[str, str] | None:
     """A `block` naming the node and its scope, when a node's child writes outside it; else None."""
     session = str(session_id or "").strip()
-    if str(tool_name or "") not in FILE_MUTATING_TOOLS or not isinstance(tool_input, dict) or not session or not omh_home:
+    tool = str(tool_name or "")
+    if not isinstance(tool_input, dict) or not session or not omh_home:
+        return None
+    if tool == "terminal":
+        return _shared_git_terminal_directive(
+            tool_input=tool_input,
+            session=session,
+            task_id=task_id,
+            omh_home=omh_home,
+            hermes_home=hermes_home,
+            run_command=run_command,
+        )
+    if tool not in FILE_MUTATING_TOOLS:
         return None
     try:
         home = Path(omh_home).expanduser()
@@ -107,6 +128,50 @@ def dag_scope_directive(
                 if not _covered(target, scope, base):
                     return {"action": "block", "message": dag_scope_message(requested, str(record["run"]), node, scope,
                                                                            parent_lane=parent_lane)}
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        _warn_once(exc)
+    return None
+
+
+def _shared_git_terminal_directive(
+    *,
+    tool_input: Mapping[str, Any],
+    session: str,
+    task_id: object,
+    omh_home: str,
+    hermes_home: str,
+    run_command: Callable[..., Mapping[str, object]] | None = None,
+) -> dict[str, str] | None:
+    """Refuse whole-tree, index, or stash git commands from a bound child while another writer is out."""
+    raw_cmd = tool_input.get("command")
+    if not isinstance(raw_cmd, str) or not raw_cmd.strip():
+        raw_cmd = tool_input.get("cmd")
+    if not isinstance(raw_cmd, str) or "git" not in raw_cmd.lower():
+        return None
+    try:
+        home = Path(omh_home).expanduser()
+        hermes = Path(hermes_home).expanduser()
+        root = root_session(session, hermes)
+        if root == session:
+            return None
+        bound = bound_child_node(session, root, home, hermes)
+        if bound is None:
+            return None
+        record, node, _owner, _parent_lane = bound
+        siblings = active_writing_siblings(record, node)
+        if not siblings:
+            return None
+        cwd = _workspace_root(task_id) or os.getcwd()
+        workdir = str(tool_input.get("workdir") or "").strip()
+        return shared_git_directive(
+            command=raw_cmd,
+            cwd=cwd,
+            workdir=workdir,
+            record=record,
+            node=node,
+            active_siblings=siblings,
+            run_command=run_command,
+        )
     except (OSError, ValueError, TypeError, KeyError) as exc:
         _warn_once(exc)
     return None

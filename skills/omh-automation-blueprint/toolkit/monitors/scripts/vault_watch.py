@@ -78,7 +78,7 @@ def load_config(path: Path) -> dict:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except OSError:
         raise ConfigError("config file not readable") from None
-    except ValueError:
+    except (ValueError, RecursionError):
         raise ConfigError("config file is not JSON") from None
     if not isinstance(raw, dict):
         raise ConfigError("config must be a JSON object")

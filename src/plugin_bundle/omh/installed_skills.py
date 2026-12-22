@@ -98,7 +98,7 @@ def _manifest(omh_home: str | Path) -> _Manifest | None:
 def _read_manifest_records(path: Path) -> tuple[_Record, ...]:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return ()
     records = payload.get("skills") if isinstance(payload, dict) else None
     if not isinstance(records, list):

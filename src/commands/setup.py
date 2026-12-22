@@ -4443,7 +4443,7 @@ def _hermes_main_model_set(hermes: str, env: dict[str, str], *, run: Callable[..
         return False
     try:
         value = json.loads(completed.stdout or "null")
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         return False
     if isinstance(value, str):
         return bool(value.strip())
@@ -4950,7 +4950,7 @@ def _seed_claude_code_dispatch_head(paths: OmhPaths) -> dict[str, object]:
     if path.exists():
         try:
             loaded = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        except (OSError, UnicodeDecodeError, ValueError, RecursionError):
             payload["status"] = "unreadable"
             return payload
         if (

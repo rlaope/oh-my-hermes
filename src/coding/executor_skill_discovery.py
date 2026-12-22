@@ -674,7 +674,7 @@ def _plugin_manifest(plugin_root: Path) -> dict[str, object]:
         try:
             with path.open("r", encoding="utf-8", errors="replace") as handle:
                 loaded = json.loads(handle.read(_MAX_MANIFEST_BYTES))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             continue
         if isinstance(loaded, dict):
             return loaded

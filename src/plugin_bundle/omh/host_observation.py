@@ -381,7 +381,7 @@ def _update_standalone_state(path: Path, record: dict[str, Any], runtime_readine
             loaded = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(loaded, dict):
                 current = loaded
-        except (OSError, json.JSONDecodeError):
+        except (OSError, ValueError, RecursionError):
             pass
     patch: dict[str, Any] = {
         "last_plugin_host_observation": record,

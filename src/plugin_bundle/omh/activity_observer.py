@@ -145,7 +145,7 @@ class ActivityObserver:
             self._rooms = {(room.profile, room.room, room.session): room for room in recovered}
         except FileNotFoundError:
             return
-        except (EventError, ValueError, UnicodeError):
+        except (EventError, ValueError, UnicodeError, RecursionError):
             self.reject_event("invalid_checkpoint")
             # Missing trust in a checkpoint permanently lowers subsequent intervals.
             with self._condition:

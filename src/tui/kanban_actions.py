@@ -250,7 +250,7 @@ class KanbanClient:
                 return ("none", "")
             try:
                 payload = json.loads(ev_row[0]) if isinstance(ev_row[0], str) else ev_row[0]
-            except ValueError:
+            except (ValueError, RecursionError):
                 payload = {"raw": ev_row[0]}
         expected_run_id: int | None = None
         expected_head_sha = ""
@@ -292,7 +292,7 @@ class KanbanClient:
                             if claim_row and isinstance(claim_row[0], str) and claim_row[0].strip():
                                 try:
                                     claim_payload = json.loads(claim_row[0])
-                                except ValueError:
+                                except (ValueError, RecursionError):
                                     claim_payload = None
                                 if isinstance(claim_payload, dict) and claim_payload.get("source_status") == "review":
                                     claimed_source_status[raw_run_id] = "review"
@@ -336,7 +336,7 @@ class KanbanClient:
             if block and block[0]:
                 try:
                     payload = json.loads(block[0])
-                except json.JSONDecodeError:
+                except (ValueError, RecursionError):
                     payload = None
                 if isinstance(payload, dict) and isinstance(payload.get("reason"), str):
                     reason = payload["reason"][:6000]
@@ -582,7 +582,7 @@ class KanbanClient:
         if board_json_path.is_file():
             try:
                 raw_meta = json.loads(board_json_path.read_text(encoding="utf-8"))
-            except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            except (OSError, UnicodeError, ValueError, RecursionError) as exc:
                 raise KanbanError(f"Could not read board metadata for {board!r}: {exc}") from None
             if not isinstance(raw_meta, dict):
                 raise KanbanError(f"Board metadata for {board!r} is not a JSON object.")
@@ -745,7 +745,7 @@ class KanbanClient:
 
         try:
             payload = json.loads(result.stdout)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
             raise KanbanError("Hermes did not return valid JSON for the created Kanban ticket.") from None
         if not isinstance(payload, dict) or not TASK_ID.fullmatch(str(payload.get("id") or "")):
             raise KanbanError("Hermes did not return a valid Kanban ticket ID.")

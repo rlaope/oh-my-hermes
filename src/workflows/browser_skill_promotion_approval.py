@@ -144,7 +144,7 @@ def _decode_native_preflight(raw: bytes) -> NativePromotionPreflight:
         raise BrowserSkillPromotionApprovalError("Hermes native promotion probe returned no valid observation")
     try:
         value = json.loads(lines[0][len(prefix):].decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise BrowserSkillPromotionApprovalError("Hermes native promotion probe returned no valid observation") from exc
     if isinstance(value, dict) and set(value) == {"error", "detail"} and value.get("error") == "native preflight unavailable":
         raise BrowserSkillPromotionApprovalError("native write policy is unavailable")
@@ -487,7 +487,9 @@ def _atomic_json(path: Path, value: Mapping[str, object]) -> None:
 def _read_json(path: Path) -> dict[str, object]:
     try:
         value = json.loads(_read_bytes(path).decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except BrowserSkillPromotionApprovalError:
+        raise
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise BrowserSkillPromotionApprovalError(
             "promotion approval receipt is malformed"
         ) from exc

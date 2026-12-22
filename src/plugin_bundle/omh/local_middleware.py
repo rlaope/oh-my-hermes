@@ -39,7 +39,7 @@ from types import SimpleNamespace
 from typing import Any, Final
 from urllib.parse import urlsplit
 
-from . import local_session_status
+from . import cache_breaks, local_session_status
 from .local_file_tools import compact_file_tools, file_step_hint
 from .local_long_horizon import (
     CHARS_PER_TOKEN,
@@ -95,6 +95,7 @@ def reset_local_session(**kwargs: Any) -> None:
         reset_session(sid)
         reset_patch_recovery(sid)
     local_session_status.forget(**kwargs)
+    cache_breaks.forget_session(**kwargs)
 
 
 def _prompt_chars(messages: list[Any], tools: Any, context_limit: int) -> int:

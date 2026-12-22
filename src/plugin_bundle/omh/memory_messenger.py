@@ -359,7 +359,7 @@ def _parse_approved(text: str | None) -> set[str] | None:
         return set()
     try:
         data = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(data, dict):
         return None
@@ -388,7 +388,7 @@ def _parse_lid_mapping(text: str | None) -> str:
         return ""
     try:
         return normalize_whatsapp_identifier(json.loads(text))
-    except ValueError:
+    except (ValueError, RecursionError):
         return ""
 
 

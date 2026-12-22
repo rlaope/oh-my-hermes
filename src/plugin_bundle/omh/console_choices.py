@@ -114,7 +114,7 @@ def _call_ids(row: Mapping[str, object]) -> set[str]:
 def _timed_out(content: object) -> bool:
     try:
         result = json.loads(content) if isinstance(content, str) else None
-    except ValueError:
+    except (ValueError, RecursionError):
         return False
     return isinstance(result, Mapping) and (result.get("outcome") == "timed_out" or result.get("timed_out") is True)
 

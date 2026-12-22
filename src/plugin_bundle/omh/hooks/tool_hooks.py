@@ -41,6 +41,7 @@ from ..pr_delivery_gate import (
 )
 from ..research_receipts import record_fetch_receipts
 from ..skill_ownership import managed_skill_edit_directive
+from ..tools.evidence_tool import run_verification_command
 from ..tool_bursts import (
     record_repeat_refusal,
     record_tool_call,
@@ -414,6 +415,7 @@ def _pre_tool_call(kwargs: dict[str, object], timing: _PreToolTiming) -> dict[st
         task_id=kwargs.get("task_id"),
         omh_home=omh_home,
         hermes_home=hermes_home,
+        run_command=run_verification_command,
     )
     if scope_directive is not None:
         return _route_gated(_veto_over_ask(scope_directive, pending_ask), **route_gate)

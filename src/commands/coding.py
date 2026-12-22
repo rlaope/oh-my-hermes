@@ -141,7 +141,7 @@ def _read_model_contract_inventory(path_text: str) -> dict[str, object]:
             parse_constant=_reject_model_contract_json_constant,
             parse_float=_parse_finite_model_contract_json_float,
         )
-    except (json.JSONDecodeError, ValueError) as exc:
+    except (json.JSONDecodeError, ValueError, RecursionError) as exc:
         raise OmhError("model contract audit inventory is not valid JSON") from exc
     if not isinstance(value, dict):
         raise OmhError("model contract audit inventory must contain a JSON object")
@@ -170,7 +170,7 @@ def _read_dag_spec(path_text: str) -> dict[str, object]:
             parse_constant=_reject_model_contract_json_constant,
             parse_float=_parse_finite_model_contract_json_float,
         )
-    except (json.JSONDecodeError, ValueError) as exc:
+    except (json.JSONDecodeError, ValueError, RecursionError) as exc:
         raise OmhError("DAG spec is not valid JSON") from exc
     if not isinstance(value, dict):
         raise OmhError("DAG spec must contain a JSON object")

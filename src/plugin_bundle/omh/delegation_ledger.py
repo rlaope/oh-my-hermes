@@ -794,7 +794,7 @@ def observe_delegate_call(kwargs: dict[str, object], *, now: float | None = None
     result = kwargs.get("result")
     try:
         payload = json.loads(result) if isinstance(result, str) else result
-    except ValueError:
+    except (ValueError, RecursionError):
         ledger_declines["call_result_unreadable"] += 1
         return False
     if not session or not isinstance(payload, dict):

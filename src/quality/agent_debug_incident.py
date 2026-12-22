@@ -235,7 +235,7 @@ def read_receipt(path: str | Path) -> tuple[str, Any]:
         return label, _Refused("oversized")
     try:
         return label, json.loads(raw.decode("utf-8"))
-    except ValueError:
+    except (ValueError, RecursionError):
         return label, _Refused("unreadable")
 
 

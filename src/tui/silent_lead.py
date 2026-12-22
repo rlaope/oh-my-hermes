@@ -79,7 +79,7 @@ def _called(tool_calls: object) -> set[tuple[str, str]]:
         return set()
     try:
         calls = json.loads(tool_calls)
-    except ValueError:
+    except (ValueError, RecursionError):
         return set()
     found: set[tuple[str, str]] = set()
     for call in calls if isinstance(calls, list) else ():

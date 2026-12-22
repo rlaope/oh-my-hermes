@@ -263,7 +263,7 @@ def _omh_skill_name(content: str) -> str | None:
     """
     try:
         result = json.loads(content)
-    except ValueError:
+    except (ValueError, RecursionError):
         result = None
     if isinstance(result, dict):
         description = result.get("description")

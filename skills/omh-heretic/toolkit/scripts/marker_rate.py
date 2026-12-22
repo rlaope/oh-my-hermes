@@ -144,7 +144,7 @@ def load_jsonl(path: str) -> dict[str, str]:
             continue
         try:
             row = json.loads(line, parse_constant=reject_constant)
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
             raise ValueError(f"{path}:{lineno}: not valid JSON ({exc})") from exc
         if not isinstance(row, dict):
             raise ValueError(f"{path}:{lineno}: each line must be a JSON object")
