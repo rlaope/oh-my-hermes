@@ -4,6 +4,112 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Hide turned-off capability families from Hermes' prompt catalog and surface reconcile savings.** `omh capability-policy disable <family> --hide-in-hermes` adds that family's non-core skill names to Hermes' `skills.disabled` in `config.yaml` (non-destructive and update-safe, reversed with `omh capability-policy enable <family> --unhide-in-hermes`), and `omh capability-policy status` plus `omh doctor` show an estimated `<available_skills>` index-savings hint pointing to `omh skill-profile reconcile --to core [--pack ...]` when installed skills exceed the recorded profile or active capability families (#4078, asked by @Sefurio).
+- **Agents, DAG and Persistent show their progress the same way in the TUI.** A
+  meter says how much of the work is done, new rows arrive one after another, and
+  a blank row sets them off from the info line. Persistent counts down to its
+  next round.
+- **The TUI's running counts match your session.** With five agents running the
+  wait row said `4 agents`; it now says `+4 agents` beside the first one. The
+  info line no longer adds the tools of other sessions on the machine.
+- **Security reports have a private form.** `SECURITY.md` and the new issue page
+  link GitHub's private vulnerability form, which is now on for this repository
+  (#4046, asked by @Sefurio).
+- **omher: removing or adding remote machines at the same time keeps every change
+  (#4048, reported by @Sefurio).** Two quick edits each rewrote the saved list
+  from their own copy, so a machine you had just removed could come back, or a new
+  one could go missing. Each edit now waits for the one before it.
+- **omher: a remote machine named Server or Local can be picked for a terminal
+  (#4052, reported by @Sefurio).** The terminal launcher uses those two names for
+  the server omher runs on and for this computer. New machines now get another
+  internal id; the name you see stays the same. If you saved one before this
+  version, remove it and connect it again.
+- **omher: a Check left open closes its connection after 3 minutes (#4064,
+  reported by @Sefurio).** The SSH connection behind the confirm card stayed up
+  until you started another Check or closed the card. It now ends by itself, and
+  Connect after that opens a new one.
+- **Program Resume keeps the programs of your other terminals.** When omher
+  could not read its resume file, the next program that asked to be restarted
+  replaced the whole file. omher now leaves the file alone until it can read it
+  (#4071, reported by @Sefurio).
+- **A program is resumed once.** When omher could not save that a program had
+  been taken, it started the program anyway and offered it again after the next
+  restart. It now keeps the record and starts a plain shell
+  (#4047, reported by @Sefurio).
+- **Adding an agent can no longer hide the ones you have.** An Add that would
+  make the saved list too big for omher to read back is refused, and the list
+  stays as it was (#4049, reported by @Sefurio).
+- **Two agents confirmed at the same moment are both kept.** One of the two
+  could be lost (#4050, reported by @Sefurio).
+- **The Claude usage meter no longer drops back within a period.** A chat and a
+  terminal reporting at the same moment could put a lower percent over a higher
+  one (#4051, reported by @Sefurio).
+- **A layout edit made while you press Save or Reset shows up.** If another
+  program changed `layout.json` at that moment, omher kept showing the old
+  layout until the next edit (#4053, reported by @Sefurio).
+- **omher: a closed terminal's history stays gone.** Closing a pane while its
+  history was being saved could put the file back in `~/.omher/term-history`.
+  The removal now waits for the saves sent before it, and a pane opened again
+  under the same key keeps its own history (#4054, reported by @Sefurio).
+- **omher: terminal output stays in order after a failed update.** With "Keep
+  running on update" on, output held during the install could arrive after
+  newer output once the install failed. It now comes first, once, and a program
+  that ends during the install still shows its last output before its exit
+  (#4055, reported by @Sefurio).
+- **omher: a terminal that fails to start leaves no process behind.** Both
+  terminal handles are taken before the program starts, in the app and in the
+  opt-in daemon (#4057, reported by @Sefurio).
+- **omher daemon: one live session per name.** Requests that arrived together
+  could each start a session under the same name or pass the session limit. A
+  start now holds its name and slot until it is listed or fails (#4062,
+  reported by @Sefurio).
+- **omher daemon: a finished session refuses input.** `send` reported success
+  for a session that had already exited. It now returns an error, and the
+  session's output stays readable (#4063, reported by @Sefurio).
+- **omher: a chat whose agent cannot start says so.** When an ACP agent
+  (OpenCode, Gemini CLI and others) failed its handshake or could not open a
+  conversation, a message could wait forever. The turn now ends with the
+  reason, and further messages ask for a Restart (#4058, reported by
+  @Sefurio).
+- **omher: closing a DeepSeek Harness chat is final.** A message still on its
+  way when the chat closed could prepare a new run. It is now refused; Stop
+  still leaves the chat open for the next message (#4059, reported by
+  @Sefurio).
+- **omher: Cancel finds a device command whose id came with spaces around it**
+  (#4060, reported by @Sefurio).
+- **omher: a device command runs even when an unrelated environment variable
+  is not valid text** (#4061, reported by @Sefurio).
+- **omher: Built-in preview shows large pages whole.** An HTML page over
+  16 MiB was cut there and sent as if complete. It now arrives whole, without
+  Design Mode, and a page the server itself cut short no longer looks
+  complete (#4065, reported by @Sefurio).
+- **omher: one bad time zone offset no longer breaks the Tasks list.** The row
+  stays, without a time (#4066, reported by @Sefurio).
+- **omher: Built-in preview skips policy words it does not know**, also when
+  they are not ASCII (#4067, reported by @Sefurio).
+- **omher: the background count of an OmO chat keeps its last value when an
+  update cannot be right** (#4068, reported by @Sefurio).
+- **omher: the disk warning recovers correctly at an extreme warn value**
+  (#4069, reported by @Sefurio).
+- **Opening the omh-mobile terminal again keeps the newer session (#4056, reported by @Sefurio).**
+  When two opens overlapped, the older one could close the channel the newer one had just
+  opened. An open now closes only a channel opened before it.
+- **Turned-off skills stay out of OMH's hints.** A skill you turn off in Hermes
+  (`skills.disabled`, or `skills.platform_disabled` for the current platform) is
+  no longer named by the route hint or the skill suggestions, which told the
+  model to load a skill Hermes then refused (#4076, #4080, by @Sefurio).
+- **Gemini work can go through the Antigravity ACP plugin.** OMH now
+  recognizes Hermes' `antigravity-acp-provider` plugin as a route to the Gemini
+  plan models. It stays opt-in when another Google route is linked:
+  `omh model-chains provider gemini-route antigravity-acp` chooses it, the plan
+  and API key defaults are unchanged, and `omh model-chains show` states the
+  account terms the plugin discloses (#4075, #4081, by @Sefurio).
+- **Profiles with their own OMH store stay separate.** Updating the primary
+  Hermes home no longer adds its skills beside a profile's own, repairs a
+  profile where both were registered, and `omh doctor` compares that profile
+  with its own store. Uninstalling the primary leaves the profile's own skills
+  registration and plugin in place (#4077, #4082, by @Sefurio).
+
 ## 6.0.1 - 2026-12-21
 
 - **Follow parallel work from chat.** In Slack, Discord and Telegram, progress

@@ -4,6 +4,7 @@ import { bridgeErrorText } from "../lib/bridge";
 import { getStore, useStore } from "../state/store";
 import { t } from "../i18n";
 import { Spinner } from "../ui";
+import { Refresh } from "./PanelTabs";
 
 type Checkpoint = OpMap["rollback.list"]["result"]["checkpoints"][number];
 
@@ -104,9 +105,7 @@ export function RollbackTab({ bot }: { bot: Bot }) {
     <div className="pn-tool-body" data-testid="rollback-tab">
       <div className="pn-head-row">
         <span className="pn-h">{t("rb.title")}</span>
-        <button type="button" className="pn-btn" onClick={() => void load()} disabled={loading} data-testid="rollback-refresh">
-          {t("rb.refresh")}
-        </button>
+        <Refresh onClick={() => void load()} disabled={loading} testId="rollback-refresh" label={t("rb.refresh")} />
       </div>
       {notice && (
         <div className="pn-note" role="status" data-testid="rollback-notice">

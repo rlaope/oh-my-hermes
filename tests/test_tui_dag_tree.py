@@ -208,7 +208,7 @@ class DefaultFoldTests(unittest.TestCase):
         # The owner's GIF review (2026-10-23): figures pushed to the right edge, each row's own width, read as a
         # ragged column. They start at one column two cells after the widest title, each padded to its widest value.
         app, _client = tree_app()
-        headers = [undotted(row) for row in view_text(app) if right(row)]
+        headers = [undotted(row) for row in view_text(app)[1:] if right(row)]  # under the run's row, with its meter
         separators = [[at for at, char in enumerate(row) if char == "·" and at > len(left(row))] for row in headers]
         self.assertEqual(len({row.index(right(row)) for row in headers}), 1, headers)  # one start column
         self.assertEqual(len({tuple(found[:3]) for found in separators if len(found) >= 3}), 1, headers)  # aligned
@@ -238,6 +238,29 @@ class DefaultFoldTests(unittest.TestCase):
         self.assertEqual(clamp_title("Apply review on #58281 · part two", 30), "Apply review on #58281 · part…")
         self.assertEqual(clamp_title("Apply review on #58281 part two", 24), "Apply review on #58281…")
         self.assertEqual(clamp_title("Antidisestablishmentarianism", 12), "Antidisesta…", "no word to cut at")
+
+    def test_an_absolute_path_in_the_clause_says_its_last_name(self) -> None:
+        from omh.tui.dag_tree import node_title
+
+        for summary, said in (("In /Users/demo/repo, read it", "In repo, read it"),
+                              ("Check whether ~/repo/src/tui/app.py is long", "Check whether app.py is long"),
+                              ("Read src/tui/app.py and /tmp", "Read src/tui/app.py and /tmp"),
+                              ("Say yes and/or no", "Say yes and/or no"),
+                              ("Test GET /api/v1/users/{id}/posts", "Test GET /api/v1/users/{id}/posts"),
+                              ("Lint /repo/tests/**/*.py", "Lint /repo/tests/**/*.py"),
+                              ("Fix @/components/ui/x import", "Fix @/components/ui/x import"),
+                              ("Read C:/Users/demo/x.py", "Read C:/Users/demo/x.py"),
+                              ("Fix /Users/demo/web/app/[id]/page.tsx", "Fix /Users/demo/web/app/[id]/page.tsx"),
+                              ("Fix ~/web/(auth)/login.tsx", "Fix ~/web/(auth)/login.tsx"),
+                              ("Clear /tmp/foo-*.log", "Clear /tmp/foo-*.log"),
+                              ("Edit /opt/app/$ENV/conf.yml", "Edit /opt/app/$ENV/conf.yml"),
+                              ("Read /opt/app/:id/x.ts", "Read /opt/app/:id/x.ts"),
+                              ("Read /opt/app/<id>/x.ts", "Read /opt/app/<id>/x.ts"),
+                              ("List /opt/app/, then stop", "List app, then stop"),
+                              ("POST /home/demo", "POST /home/demo"),
+                              ("Read /home/demo/app/main.py.", "Read main.py."),
+                              ("See https://example.com/a/b", "See https://example.com/a/b")):
+            self.assertEqual(node_title({"title": "Read hook", "summary": summary}), f"Read hook · {said}")
 
     def test_a_layer_the_graph_reader_cut_says_what_it_shows_of_how_many(self) -> None:
         # Under the graph's node cap a layer's count read as its total (`28 nodes` of 640).

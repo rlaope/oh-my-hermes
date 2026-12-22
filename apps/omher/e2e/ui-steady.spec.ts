@@ -369,3 +369,36 @@ test("a click at the bottom while the answer streams keeps following the stream 
   await page.waitForTimeout(1300);
   expect(await gapBelow(page), "the stream was left below the view after the hold").toBeLessThan(3);
 });
+
+test("a live work log leaves space above the composer and stays put through open and close", async ({ page }) => {
+  await mock("mock.manual", { bot: "kami" });
+  await openKami(page);
+  const input = page.getByTestId("composer");
+  await input.fill(LONG);
+  await input.press("Enter");
+  await expect(page.getByTestId("stop")).toBeVisible();
+  const events: Record<string, unknown>[] = [];
+  for (const name of ["web_search", "read_file", "patch"]) {
+    events.push({ event: "tool.start", bot: "kami", name, tool_id: name, detail: "project" },
+      { event: "tool.end", bot: "kami", name, tool_id: name, ok: true });
+  }
+  events.push({ event: "tool.start", bot: "kami", name: "terminal", tool_id: "cmd", detail: "pnpm test" });
+  await mock("mock.emit", { events });
+  const live = tl(page).locator('[data-testid="activity"][data-state="live"]');
+  const toggle = live.getByTestId("activity-toggle");
+  await expect(live.getByTestId("activity-recent")).toHaveCount(2);
+  await expect.poll(() => gapBelow(page)).toBeLessThan(3);
+  await expect.poll(() => tl(page).evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  const before = (await toggle.boundingBox())!;
+  const composer = (await page.locator(".composer-stage").first().boundingBox())!;
+  expect(composer.y - before.y - before.height).toBeGreaterThanOrEqual(64);
+  for (const expanded of [true, false]) {
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", String(expanded));
+    // Include the deferred scroll catch-up at the end of the one-second hold.
+    await page.waitForTimeout(1150);
+    expect(Math.abs((await toggle.boundingBox())!.y - before.y)).toBeLessThanOrEqual(2);
+    if (expanded) await expect(live.getByTestId("activity-details")).toBeInViewport();
+  }
+  await expect.poll(() => gapBelow(page)).toBeLessThan(3);
+});

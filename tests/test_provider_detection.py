@@ -94,6 +94,10 @@ class TableTests(unittest.TestCase):
                 self.assertNotIn(kind, (PROVIDER_KIND_UNKNOWN, detection.GATEWAY_KIND))
                 self.assertTrue(detection.PROVIDER_ID_RE.fullmatch(plugin_name))
                 self.assertTrue(_CHAIN_TOKEN_RE.fullmatch(plugin_name))
+        for manifest_name, provider_id in detection.HERMES_PLUGIN_PROVIDER_IDS.items():
+            with self.subTest(manifest_name=manifest_name):
+                self.assertTrue(detection.PROVIDER_ID_RE.fullmatch(manifest_name))
+                self.assertIn(provider_id, detection.HERMES_PLUGIN_PROVIDER_KINDS)
         self.assertEqual(
             detection.LINKED_SOURCE_ORDER,
             (
@@ -580,6 +584,40 @@ class ProviderPluginTests(unittest.TestCase):
             _write(home / "config.yaml", f"model:\n  provider: {DIRECTSDK}\n")
             self.assertEqual(self._rows(home), [(DIRECTSDK, "gateway", "config", "config.yaml")])
 
+    def test_antigravity_acp_plugin_maps_manifest_name_to_registered_provider_id(self) -> None:
+        # `antigravity-acp-provider` declares a manifest name that differs from
+        # the provider id (`antigravity-acp`) it registers with Hermes.
+        manifest_name = "antigravity-acp-provider"
+        provider_id = "antigravity-acp"
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp) / "hermes"
+            _provider_plugin(home / "plugins" / "model-providers" / provider_id, name=manifest_name)
+            self.assertEqual(
+                self._rows(home),
+                [(provider_id, "google-ai-ultra", "plugin", f"plugins/model-providers/{provider_id}")],
+            )
+            # When config.yaml also selects `antigravity-acp`, one config row
+            # wins with the plugin's family instead of a duplicate or gateway.
+            _write(home / "config.yaml", f"model:\n  provider: {provider_id}\n")
+            self.assertEqual(self._rows(home), [(provider_id, "google-ai-ultra", "config", "config.yaml")])
+            # Disabling by directory, model-providers/<dir>, or manifest name drops it.
+            for disabled_entry in (provider_id, f"model-providers/{provider_id}", manifest_name):
+                with self.subTest(disabled=disabled_entry):
+                    _write(home / "config.yaml", f"plugins:\n  disabled: [{disabled_entry}]\n")
+                    self.assertEqual(self._rows(home), [])
+        # Flat layout with manifest name and manifest-less directory layout both map to `antigravity-acp`.
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp) / "hermes"
+            _provider_plugin(home / "plugins" / "ag-acp", name=manifest_name)
+            self.assertEqual(self._rows(home), [(provider_id, "google-ai-ultra", "plugin", "plugins/ag-acp")])
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp) / "hermes"
+            _write(home / "plugins" / "model-providers" / provider_id / "__init__.py", "")
+            self.assertEqual(
+                self._rows(home),
+                [(provider_id, "google-ai-ultra", "plugin", f"plugins/model-providers/{provider_id}")],
+            )
+
 
 class LinkedEntitlementTests(unittest.TestCase):
     """`effective_provider_entitlements`: detection is the baseline, the record wins."""
@@ -623,11 +661,11 @@ class LinkedEntitlementTests(unittest.TestCase):
                 providers, ({"id": DIRECTSDK, "kind": "anthropic", "source": "plugin", "evidence": "plugins/dsdk"},)
             )
             chains = effective_mixture_category_chains(omh_home, hermes_home)
-        self.assertTrue(alias_is_served("claude-opus-5-5", entitlements))
+        self.assertTrue(alias_is_served("claude-opus-5-6", entitlements))
         self.assertFalse(alias_is_served("gpt-6.2-sol", entitlements))
         review = HERMES_MIXTURE_CATEGORY_CHAINS["review-deep"]
-        self.assertNotEqual(review[0][0], "claude-opus-5-5")
-        self.assertEqual(chains["review-deep"][0][0], "claude-opus-5-5")
+        self.assertNotEqual(review[0][0], "claude-opus-5-6")
+        self.assertEqual(chains["review-deep"][0][0], "claude-opus-5-6")
         self.assertEqual(sorted(chains["review-deep"]), sorted(review))
 
     def test_a_google_ai_ultra_sign_in_places_the_plan_models_but_not_argon(self) -> None:
@@ -816,6 +854,54 @@ class SurfaceTests(unittest.TestCase):
         self.assertIn(f"Linked Hermes providers: {DIRECTSDK} (plugin)", text)
         self.assertIn("(reordered by this machine's providers)", text)
 
+    def test_antigravity_acp_shapes_plan_models_without_7day_grant_notice(self) -> None:
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
+            root = Path(tmp)
+            hermes_home = root / "hermes"
+            omh_home = root / "omh"
+            _provider_plugin(
+                hermes_home / "plugins" / "model-providers" / "antigravity-acp",
+                name="antigravity-acp-provider",
+            )
+            entitlements, _status, providers = effective_provider_entitlements(omh_home, hermes_home)
+            self.assertEqual(entitlements, {"providers": {"antigravity-acp": "google-ai-ultra"}, "subscription_clis": []})
+            self.assertEqual(
+                providers,
+                (
+                    {
+                        "id": "antigravity-acp",
+                        "kind": "google-ai-ultra",
+                        "source": "plugin",
+                        "evidence": "plugins/model-providers/antigravity-acp",
+                    },
+                ),
+            )
+            self.assertTrue(alias_is_served("gemini-4-neon", entitlements))
+            self.assertTrue(alias_is_served("gemini-4-carbon", entitlements))
+            self.assertFalse(alias_is_served("gemini-4-argon", entitlements))
+            self.assertFalse(alias_is_served("claude-opus-5-5", entitlements))
+            homes = ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home)]
+            status, text, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
+            self.assertEqual(status, 0)
+            self.assertIn("Linked Hermes providers: antigravity-acp (plugin)", text)
+            self.assertIn("(reordered by this machine's providers)", text)
+            self.assertNotIn("the sign-in lasts 7 days", text)
+            _status, out, _stderr = run_cli([*homes, "model-chains", "show", "--json"])
+            payload = json.loads(out)
+            self.assertNotIn("google_ai_ultra_grant", payload)
+            self.assertEqual(payload["gemini_route"]["plan_providers"], ["antigravity-acp"])
+            # Choosing the plugin is opt-in, and both the choice and `show` carry its terms.
+            choose = [*homes, "model-chains", "provider", "gemini-route", "antigravity-acp"]
+            _status, chosen, _stderr = run_cli(choose, output_json=False)
+            _status, shown, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
+            self.assertIn("Gemini route: the Antigravity ACP plugin", shown)
+            for said in (chosen, shown):
+                self.assertIn("Google restricts third-party use of personal Antigravity OAuth", said)
+            # Once the official `google-ai-ultra` login is also linked, the 7-day grant notice returns.
+            _write(hermes_home / "auth.json", _auth_store(credential_pool=_PLAN_POOL))
+            _status, text_with_login, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
+            self.assertIn("the sign-in lasts 7 days", text_with_login)
+
 
 
 _PLAN_POOL = {"google-ai-ultra": [{"access_token": TOKEN, "source": "manual:loopback_pkce"}]}
@@ -994,7 +1080,7 @@ class GoogleAiUltraTests(unittest.TestCase):
             homes = ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "nowhere")]
             _status, text, _stderr = run_cli([*homes, "model-chains", "show"], output_json=False)
         self.assertIn("gemini_route ignored: None", text)
-        self.assertIn("gemini-route plan|api-key|clear", text)
+        self.assertIn("gemini-route plan|api-key|antigravity-acp|clear", text)
 
     def test_a_legacy_pool_row_is_not_a_second_plan_provider(self) -> None:
         # The plugin no longer uses a `credential_pool["solstice"]` row; it

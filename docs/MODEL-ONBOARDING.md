@@ -402,7 +402,8 @@ Rules that have held across every onboarding so far:
   Astra behind GPT-6.2 Astra and GPT-6.1 Sol behind GPT-6.2 Sol, two lines
   of one family moved in one pass, the shared final order included; and on
   2026-12-12 to GPT-6.2 Astra behind GPT-6.3 Astra, with GPT-6.3 Astra also
-  taking the head of `deep-work` at `max`).
+  taking the head of `deep-work` at `max`. On 2026-12-22 Opus 5.6 and
+  Sonnet 5.6 replaced their 5.5 predecessors at the same efforts).
   Record each retirement as a `RETIREMENT_DECISIONS` row with its
   own `decision_date`. The table is keyed by model id, so a second
   retirement of the same id rewrites its row rather than adding one: GPT-5.6
@@ -484,22 +485,22 @@ Rules that have held across every onboarding so far:
   have none for that reason. A probe
   refusal from a subscription route proves nothing about gating when an
   unknown id gets the same wording; probe a made-up id beside it.
-- The Claude vendor order inside any chain is Opus 5.5 → Fable (owner
+- The Claude vendor order inside any chain is Opus 5.6 → Fable (owner
   decision, 2026-10-13, then for Fable 5.1), which reverses the 2026-09-06
   Fable → Opus order. The Hermes lane and the Maestro lane are different
   surfaces and both follow it, with two explicit exceptions. The Hermes-lane
-  `ultrabrain` chain is Fable 5.2 → GPT-6.3 Astra → Gemini 4 Carbon → Opus 5.5
+  `ultrabrain` chain is Fable 5.2 → GPT-6.3 Astra → Gemini 4 Carbon → Opus 5.6
   (GPT-6.3 Astra in GPT-6.2 Astra's slot since 2026-12-12, after GPT-6.2 Astra
   took GPT-6 Astra's slot on 2026-11-18). It was GPT-6
   Astra alone, so the Claude entries give a user without OpenAI access a
   frontier fallback; putting Fable ahead of Astra is the owner's choice
   (2026-11-09, for Fable 5.1; Fable 5.2 took the head on 2026-11-10). The
-  Hermes-lane `visual-engineering` chain is Fable 5.2 → Opus 5.5 → Gemini 4
-  Argon → Kimi K3.1 Pro, all at `high` (owner decision, 2026-11-10). Each
+  Hermes-lane `visual-engineering` chain is Fable 5.2 → Gemini 4 Hydrogen → Opus 5.6
+  → Kimi K3.1 Pro, all at `high`. Each
   exception covers its own category only. The Maestro lane's Claude Code frontier chain
-  is `claude-opus-5-5` → `claude-fable-5-2` → `opus` (owner decision,
+  is `claude-opus-5-6` → `claude-fable-5-2` → `opus` (owner decision,
   2026-10-13, with Fable 5.2 in the Fable slot since 2026-11-10): the
-  pinned Opus 5.5 id heads it, Fable 5.2 is the fall-through, and the
+  pinned Opus 5.6 id heads it, Fable 5.2 is the fall-through, and the
   `opus` alias is the always-resolving tail. A pinned id can need a newer
   client than the alias does: a Claude Code OAuth route refused
   `claude-fable-5-2` below v2.1.290 (observed 2026-11-10), so record such a
@@ -507,17 +508,12 @@ Rules that have held across every onboarding so far:
   seeds the Claude Code `--model` preference with that head.
 - Know whether a slot names a pinned id or a vendor-tracking alias before
   deciding it needs an edit. The Hermes lane names pinned ids
-  (`claude-opus-5-5`), so a generation bump is a repo change, and since
+  (`claude-opus-5-6`), so a generation bump is a repo change, and since
   2026-10-13 so do the first two entries of the Maestro lane's Claude Code
   frontier chain. That chain's tail names the `opus` alias, which moves
-  without an OMH edit — but on the client's terms, not OMH's: Claude Code
-  resolves `opus` to Opus 5.5 only from v2.1.280, and to Opus 4.6 on
-  Microsoft Foundry
-  (official, code.claude.com/docs/en/model-config). The `sonnet` rows
-  (`unspecified-low`, `artistry`) work the same way: Claude Code resolves
-  `sonnet` to Sonnet 5.5 on the Anthropic API from v2.1.284, to Sonnet 4.6 on
-  Claude Platform on AWS, and to Sonnet 4.5 on Bedrock, Google Cloud, and
-  Foundry (official, same page, read 2026-10-01). The `haiku` rows (`quick`,
+  without an OMH edit. Claude Code resolves `opus` and `sonnet` according
+  to provider access. Anthropic recommends [v2.1.354 or later](https://code.claude.com/docs/en/model-config)
+  for Opus 5.6 and Sonnet 5.6 (read 2026-12-22). The `haiku` rows (`quick`,
   `writing`, `simple-work`) resolve to Haiku 5.5 on the Anthropic API from
   v2.1.293 and to Haiku 4.5 on Claude Platform on AWS, Bedrock, Google Cloud,
   and Foundry (official, same page, read 2026-10-13). An alias slot therefore

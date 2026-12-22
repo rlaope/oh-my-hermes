@@ -785,24 +785,74 @@ mod tests {
     #[cfg(unix)]
     static PTSNAME: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+    /// The descriptor `step` returned, now owned here; an error naming the step when it failed.
+    #[cfg(unix)]
+    fn owned(step: &str, fd: std::os::fd::RawFd) -> Result<std::os::fd::OwnedFd, String> {
+        use std::os::fd::FromRawFd;
+        if fd < 0 {
+            return Err(format!("{step}: {}", std::io::Error::last_os_error()));
+        }
+        // SAFETY: the call that made it succeeded, and nothing else owns it.
+        Ok(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
+    }
+
+    /// A copy of the name `ptsname` returned.
+    ///
+    /// # Safety
+    /// `name` is null or a terminated string that stays unchanged during the call (`PTSNAME` is held).
+    #[cfg(unix)]
+    unsafe fn pts_name(name: *const libc::c_char) -> Result<std::ffi::CString, String> {
+        if name.is_null() {
+            return Err(format!("ptsname: {}", std::io::Error::last_os_error()));
+        }
+        Ok(std::ffi::CStr::from_ptr(name).to_owned())
+    }
+
+    /// The program's stdin, stdout and stderr, each its own `dup` of the terminal side.
+    #[cfg(unix)]
+    fn stdio_of(mut dup: impl FnMut() -> std::os::fd::RawFd) -> Result<[std::os::fd::OwnedFd; 3], String> {
+        Ok([owned("dup for stdin", dup())?, owned("dup for stdout", dup())?, owned("dup for stderr", dup())?])
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_terminal_that_cannot_be_set_up_says_which_step_failed() {
+        use std::os::fd::IntoRawFd;
+        // SAFETY: null is what a failed `ptsname` returns.
+        assert!(unsafe { pts_name(std::ptr::null()) }.unwrap_err().starts_with("ptsname: "));
+        for (i, step) in ["dup for stdin", "dup for stdout", "dup for stderr"].iter().enumerate() {
+            let mut calls = 0;
+            let got = stdio_of(|| {
+                calls += 1;
+                if calls > i {
+                    return -1;
+                }
+                std::fs::File::open("/dev/null").unwrap().into_raw_fd()
+            });
+            assert!(got.unwrap_err().starts_with(&format!("{step}: ")), "{step}");
+            assert_eq!(calls, i + 1, "nothing is asked for after {step} failed");
+        }
+    }
+
     #[cfg(unix)]
     impl Term {
         fn start(argv: &[OsString], env: &[(String, OsString)], cwd: &Path) -> Term {
-            use std::os::fd::FromRawFd;
+            use std::os::fd::AsRawFd;
             use std::os::unix::process::CommandExt;
-            use std::process::{Command, Stdio};
+            use std::process::Command;
             // SAFETY: plain libc calls on descriptors this test owns; `pre_exec` runs only async-signal-safe calls.
             unsafe {
-                let m = libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY);
-                assert!(m >= 0);
+                let master = owned("posix_openpt", libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY)).unwrap();
+                let m = master.as_raw_fd();
                 assert_eq!(libc::grantpt(m), 0);
                 assert_eq!(libc::unlockpt(m), 0);
                 let name = {
                     let _one = PTSNAME.lock().unwrap();
-                    std::ffi::CStr::from_ptr(libc::ptsname(m)).to_owned()
-                };
-                let s = libc::open(name.as_ptr(), libc::O_RDWR | libc::O_NOCTTY);
-                assert!(s >= 0);
+                    pts_name(libc::ptsname(m))
+                }
+                .unwrap();
+                let slave = owned("open the terminal side", libc::open(name.as_ptr(), libc::O_RDWR | libc::O_NOCTTY)).unwrap();
+                let s = slave.as_raw_fd();
                 let ws = libc::winsize { ws_row: 24, ws_col: 200, ws_xpixel: 0, ws_ypixel: 0 };
                 libc::ioctl(s, libc::TIOCSWINSZ, &ws);
                 let mut cmd = Command::new(&argv[0]);
@@ -810,7 +860,8 @@ mod tests {
                 for (k, v) in env {
                     cmd.env(k, v);
                 }
-                cmd.stdin(Stdio::from_raw_fd(libc::dup(s))).stdout(Stdio::from_raw_fd(libc::dup(s))).stderr(Stdio::from_raw_fd(libc::dup(s)));
+                let [stdin, stdout, stderr] = stdio_of(|| libc::dup(s)).unwrap();
+                cmd.stdin(stdin).stdout(stdout).stderr(stderr);
                 cmd.pre_exec(|| {
                     if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
                         return Err(std::io::Error::last_os_error());
@@ -818,8 +869,8 @@ mod tests {
                     Ok(())
                 });
                 let child = cmd.spawn().unwrap();
-                libc::close(s);
-                let master = std::fs::File::from_raw_fd(m);
+                drop(slave);
+                let master = std::fs::File::from(master);
                 let out = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
                 let (mut r, mut w, o) = (master.try_clone().unwrap(), master.try_clone().unwrap(), out.clone());
                 std::thread::spawn(move || {

@@ -220,6 +220,15 @@ class RowTests(unittest.TestCase):
                 app, _clock, _wall = waiting_app(procs=(CI, TESTS), built=agent, cols=cols)
                 self.assertEqual([after_glyph(row) for row in wait_rows(app)], [said])
 
+    def test_agents_beside_an_agent_are_the_rest_so_the_row_and_the_view_agree(self) -> None:
+        lanes = [lane(f"c{at}", "Read a file", "quick", SONNET, "medium", "running", elapsed=30, order=at)
+                 for at in range(1, 6)]
+        built = graph([root(), *lanes], [("root", f"c{at}", "dispatch") for at in range(1, 6)])
+        for cols in (120, 80):
+            app, _clock, _wall = waiting_app(built=built, cols=cols)
+            (row,) = wait_rows(app)
+            self.assertIn(" · +4 agents)", after_glyph(row))
+
     def test_a_narrow_row_drops_the_kind_words_then_the_detail_then_reads_as_before(self) -> None:
         agent = single("quick", model="glm-5.3-flash")
         for cols, said in ((70, "Waiting for CI… (38m 0s · #2975 · +1 test run · 1 agent)"),

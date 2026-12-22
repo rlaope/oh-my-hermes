@@ -67,10 +67,11 @@ test("MEDIA lines become an image tile, a video and a file card, never literal t
   await expect(card.getByTestId("media-file-size")).toHaveText("136 B");
   await expect(card.getByTestId("media-open")).toBeVisible();
   await expect(card.getByTestId("media-reveal")).toHaveCount(0); // desktop app only
-  // Open waits for the pointer: hidden until the row is hovered, then shown in its place
+  // The icon stays visible at rest and reaches full contrast on hover.
   const acts = card.locator(".media-acts");
   await page.mouse.move(1, 1);
-  await expect.poll(() => acts.evaluate((e) => getComputedStyle(e).opacity)).toBe("0");
+  await expect(card.getByRole("button", { name: "Open", exact: true })).toBeVisible();
+  await expect.poll(() => acts.evaluate((e) => getComputedStyle(e).opacity)).toBe("0.66");
   await card.hover();
   await expect.poll(() => acts.evaluate((e) => getComputedStyle(e).opacity)).toBe("1");
   const parts = await Promise.all(
@@ -233,8 +234,12 @@ test("a file the bot sends in a thread plays in that thread, read as the bot's o
   const reads = (await mock("mock.calls")).result.calls.filter((c: any) => c.op === "media.read" && c.params.path === "/w/media/clip.mp4");
   expect(reads.length).toBeGreaterThan(0);
   for (const c of reads) expect(c.params.bot).toBe("default");
-  // a browser has nothing to open the file with: the bare player, no actions row
+  // The browser build has no Finder but still opens the player in the panel.
   await expect(pane.getByTestId("media-actions")).toHaveCount(0);
+  await pane.getByTestId("media-video-view").click();
+  const preview = page.getByTestId("chat-preview").locator("video");
+  await expect(preview).toBeVisible();
+  await expect.poll(() => preview.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(1);
 });
 
 test("an image the bot sends in a thread shows as a picture there, never as the MEDIA line", async ({ page }) => {
@@ -283,4 +288,66 @@ test("screenshots: media in the chat, dark and light", async ({ page }) => {
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.waitForTimeout(400); // let the theme transition finish
   await shoot("light");
+});
+
+test("file name and Open share a sidebar with a file-specific Changes view and isolated web links", async ({ page }) => {
+  const requests: string[] = [];
+  await page.route("https://example.org/**", (route) => {
+    requests.push(route.request().url());
+    return route.fulfill({ contentType: "text/html", body: "<h1>Documentation</h1>" });
+  });
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  const path = "/w/gateway/README.md";
+  await mock("mock.mediaNamed", { bot: "kami", path });
+  await mock("mock.emit", { events: [{ event: "message", bot: "kami", id: "m-doc", text: "Release notes\nMEDIA:" + path }] });
+  const card = page.getByTestId("media-file").filter({ hasText: "README.md" });
+  const panel = page.getByTestId("details").getByTestId("chat-preview");
+  await card.getByTestId("media-file-name").click();
+  await expect(panel.getByRole("heading")).toHaveText("Gateway notes");
+  await expect(panel.locator("strong").last()).toHaveText("60s");
+  await expect(panel.locator("img")).toHaveCount(0);
+  expect(requests).toEqual([]);
+  await panel.getByTestId("preview-changes").click();
+  await expect(panel.getByTestId("file-changes")).toContainText("+Upstream closes idle connections after 60s.");
+  await expect(panel.getByTestId("file-changes")).not.toContainText("upstream.py");
+  await panel.getByRole("button", { name: "Preview", exact: true }).click();
+  await panel.getByRole("link").click();
+  await expect(panel.frameLocator("iframe").getByRole("heading")).toHaveText("Documentation");
+  expect(requests).toEqual(["https://example.org/docs"]);
+  await expect(panel.locator("iframe")).toHaveAttribute("sandbox", "allow-scripts");
+  // The native child uses this same host rectangle and would intercept drags even under a higher DOM z-index.
+  const handle = page.getByTestId("panel-resizer");
+  await expect(handle).toBeVisible();
+  const leftInset = () => panel.locator("iframe").evaluate((site) =>
+    site.getBoundingClientRect().left - site.parentElement!.getBoundingClientRect().left,
+  );
+  expect(await leftInset()).toBeGreaterThanOrEqual((await handle.boundingBox())!.width);
+  await panel.getByTestId("panel-max").click();
+  await expect(handle).toHaveCount(0);
+  expect(await leftInset()).toBe(0);
+  await panel.getByTestId("panel-max").click();
+  await panel.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(panel.getByRole("heading")).toHaveText("Gateway notes");
+  await panel.getByRole("button", { name: /Close/ }).click();
+  await expect(panel).toHaveCount(0);
+  await expect(page.getByTestId("composer")).toBeFocused();
+  await card.hover();
+  await card.getByTestId("media-open").click();
+  await expect(panel.getByRole("heading")).toHaveText("Gateway notes");
+  await panel.getByRole("button", { name: /Close/ }).click();
+  await page.getByTestId("places").click();
+  await page.getByTestId("overview-artifact-row").filter({ hasText: "README.md" }).click();
+  await expect(panel.getByRole("heading")).toHaveText("Gateway notes");
+  await page.getByTestId("bot-default").click();
+  await expect(panel).toHaveCount(0);
+});
+
+test("archives and files outside Git show honest fallback states", async ({ page }) => {
+  const tl = await openHermes(page);
+  await tl.getByTestId("media-file").first().getByTestId("media-file-name").click();
+  const panel = page.getByTestId("chat-preview");
+  await expect(panel).toContainText("No preview for this file type");
+  await panel.getByTestId("preview-changes").click();
+  await expect(panel).toContainText("outside the bot");
 });

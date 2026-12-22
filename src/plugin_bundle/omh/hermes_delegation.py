@@ -26,7 +26,13 @@ from __future__ import annotations
 
 from . import runtime_paths
 from .live_session import conversation_segments
-from .provider_detection import detect_linked_providers, env_row_is_covered, local_route_provider_ids, route_only_provider_ids
+from .provider_detection import (
+    HERMES_PLUGIN_PROVIDER_KINDS,
+    detect_linked_providers,
+    env_row_is_covered,
+    local_route_provider_ids,
+    route_only_provider_ids,
+)
 from .sqlite_readonly import connect_readonly
 
 import json
@@ -58,7 +64,7 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
     # it through ~/.omh/routing/model-chains.json, not through the public
     # table.
     #
-    # Claude vendor order (owner decision, 2026-10-13): Opus 5.5 before Fable
+    # Opus 5.6 took every Opus 5.5 slot on 2026-12-22. Keep Opus before Fable
     # inside any chain, reversing the 2026-09-06 Fable -> Opus rule.
     # `ultrabrain` and `visual-engineering` are the exceptions (below). Fable 5.2 took every Fable
     # 5.1 slot at the same effort on 2026-11-10 (owner decision), and Fable
@@ -86,7 +92,7 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
     # Two heads collide in `mixture_category_for`, which labels a child by the
     # first category in canonical order whose head matches (model, effort).
     # The owner accepted the collision (2026-10-13):
-    #   (claude-opus-5-5, medium) heads writing and capable -> "writing"
+    #   (claude-opus-5-6, medium) heads writing and capable -> "writing"
     # (claude-opus-5-5, high) headed deep and visual-engineering too, labelled
     # "deep", until Fable 5.2 took visual-engineering's head on 2026-11-10
     # (and Gemini 4 Neon took deep's on 2026-12-10).
@@ -95,8 +101,8 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
     # projection (see the reader below), so that row keeps the lane's own
     # category. Only a child with no matching record is labelled by
     # projection.
-    # Non-head entries move the same way: (claude-opus-5-5, medium) projects
-    # to writing, which covers unspecified-high's second entry and the
+    # Non-head entries move the same way: (claude-opus-5-6, medium) projects
+    # to writing, which covers unspecified-high's third entry and the
     # last_resort head; (kimi-k3.1-pro, high) from visual-engineering and
     # artistry projects to x-search since 2026-10-28 (to deep before), where
     # it sits second; (gpt-6-luna, low) and (claude-haiku-5-5, low) reached
@@ -106,14 +112,14 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
     # alone, so a user without OpenAI access fell straight back to the parent
     # model, against the cross-ecosystem rule (2026-08-19, below). This is an
     # explicit choice for this category; it does not change the 2026-10-13
-    # Opus 5.5 -> Fable order elsewhere (visual-engineering is the other
+    # Opus -> Fable order elsewhere (visual-engineering is the other
     # exception, 2026-11-10). Claude Mythos stays out of every shipped chain
     # (above).
     # Over the shipped chains, (claude-fable-5-2, xhigh) heads ultrabrain and
     # labels "ultrabrain" (Fable at xhigh projected to architect, where it
     # sits third, before 2026-11-09); Astra at xhigh now heads only
     # forensics and labels
-    # "forensics" (see forensics below). Opus 5.5 at xhigh, third here, keeps
+    # "forensics" (see forensics below). Opus 5.6 at xhigh, fourth here, keeps
     # the architect label of the chain it heads. No other shipped pair's
     # label moves. The reader labels against the effective chains, which
     # entitlement shaping reorders: where the recorded providers serve OpenAI
@@ -123,15 +129,15 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
         ("claude-fable-5-2", "xhigh"),
         ("gpt-6.3-astra", "xhigh"),
         ("gemini-4-carbon", "high"),
-        ("claude-opus-5-5", "xhigh"),
+        ("claude-opus-5-6", "xhigh"),
     ),
     # DeepSeek V4.1 Flash left `deep`: a Flash budget model does not fit the
-    # strong tier, and Opus 5.5 and Kimi K3.1 Pro now carry its cross-ecosystem
+    # strong tier, and Opus 5.6 and Kimi K3.1 Pro now carry its cross-ecosystem
     # fallback. Gemini 4 Neon then Carbon lead it (owner decision, 2026-12-10).
     "deep": (
         ("gemini-4-neon", "high"),
         ("gemini-4-carbon", "high"),
-        ("claude-opus-5-5", "high"),
+        ("claude-opus-5-6", "high"),
         ("gpt-6.2-sol", "high"),
         ("kimi-k3.1-pro", "high"),
     ),
@@ -141,7 +147,7 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
     # pair heads: Astra at xhigh projects to forensics and Fable at xhigh to
     # ultrabrain (both since 2026-11-09).
     "architect": (
-        ("claude-opus-5-5", "xhigh"),
+        ("claude-opus-5-6", "xhigh"),
         ("gpt-6.3-astra", "xhigh"),
         ("gemini-4-carbon", "high"),
         ("claude-fable-5-2", "xhigh"),
@@ -158,7 +164,7 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
     "unspecified-high": (
         ("gpt-6.2-sol", "medium"),
         ("gemini-4-hydrogen", "high"),
-        ("claude-opus-5-5", "medium"),
+        ("claude-opus-5-6", "medium"),
         ("kimi-k3.1-pro", "medium"),
     ),
     # A chain that would otherwise sit in one provider ecosystem ends with a
@@ -170,7 +176,7 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
         ("gemini-3.5-flash-lite", "low"),
         ("deepseek-flash", "low"),
         ("gpt-6.2-sol", "low"),
-        ("claude-sonnet-5-5", "low"),
+        ("claude-sonnet-5-6", "low"),
     ),
     # Fable left the tail for the same cost-order reason; Haiku 5.5 is
     # the Claude entry at this tier.
@@ -181,32 +187,32 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
         ("claude-haiku-5-5", "low"),
         ("kimi-k3.1-pro", "low"),
     ),
-    # Writing keeps the (claude-opus-5-5, medium) label: it is earlier in
+    # Writing keeps the (claude-opus-5-6, medium) label: it is earlier in
     # canonical order than capable, whose head is the same pair. Since
     # 2026-12-10 it also carries (kimi-k3.1-pro, medium), third here.
     "writing": (
-        ("claude-opus-5-5", "medium"),
-        ("claude-sonnet-5-5", "medium"),
+        ("claude-opus-5-6", "medium"),
+        ("claude-sonnet-5-6", "medium"),
         ("kimi-k3.1-pro", "medium"),
         ("gemini-4-argon", "medium"),
     ),
-    # Fable 5.2 heads visual-engineering ahead of Opus 5.5 (owner decision,
-    # 2026-11-10), the second exception to the Opus 5.5 -> Fable order. No
+    # Fable 5.2 heads visual-engineering ahead of Opus (owner decision,
+    # 2026-11-10), the second exception to the Opus -> Fable order. No
     # other chain heads (claude-fable-5-2, high), so it labels
     # "visual-engineering" (it did before too, from second place). Gemini 4
     # Hydrogen replaced Argon as its Gemini entry (owner decision, 2026-12-10).
     "visual-engineering": (
         ("claude-fable-5-2", "high"),
         ("gemini-4-hydrogen", "high"),
-        ("claude-opus-5-5", "high"),
+        ("claude-opus-5-6", "high"),
         ("kimi-k3.1-pro", "high"),
     ),
     # Gemini 4 Neon is the Gemini entry at the head (owner decision,
     # 2026-12-10, replacing Argon). Its pair is deep's head too, so deep keeps
-    # the label; (claude-opus-5-5, high), second here, labels "artistry".
+    # the label; (claude-opus-5-6, high), second here, labels "artistry".
     "artistry": (
         ("gemini-4-neon", "high"),
-        ("claude-opus-5-5", "high"),
+        ("claude-opus-5-6", "high"),
         ("claude-fable-5-2", "high"),
         ("kimi-k3.1-pro", "high"),
     ),
@@ -220,7 +226,7 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
     # Labelled "writing" by projection: its head is writing's (accepted
     # collision).
     "capable": (
-        ("claude-opus-5-5", "medium"),
+        ("claude-opus-5-6", "medium"),
         ("gemini-4-hydrogen", "medium"),
         ("gpt-6.2-sol", "medium"),
         ("claude-fable-5-2", "medium"),
@@ -244,12 +250,12 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
     # deep's, and because a head match resolves in canonical order deep-work
     # would be a label nothing could ever carry. `max` is a documented rung of
     # every max-effort entry's ladder. GPT-6.3 Astra heads it at `max` ahead of
-    # Claude Opus 5.5 (owner decision, 2026-12-12): (gpt-6.3-astra, max) labels
-    # "deep-work" as head and (claude-opus-5-5, max) keeps the "deep-work" label
+    # Claude Opus (owner decision, 2026-12-12): (gpt-6.3-astra, max) labels
+    # "deep-work" as head and (claude-opus-5-6, max) keeps the "deep-work" label
     # from second place.
     "deep-work": (
         ("gpt-6.3-astra", "max"),
-        ("claude-opus-5-5", "max"),
+        ("claude-opus-5-6", "max"),
         ("gemini-4-carbon", "high"),
         ("gpt-6.2-sol", "max"),
     ),
@@ -260,7 +266,7 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
     #
     # One head collides with an earlier category's head. The owner kept it
     # (2026-10-28), so the earlier category keeps the label:
-    #   (claude-opus-5-5, xhigh) heads architect and synthesize  -> "architect"
+    #   (claude-opus-5-6, xhigh) heads architect and synthesize  -> "architect"
     # Routing is unaffected, and a lane routed through `omh_delegate_route`
     # keeps its own category through the route-provenance record; only a
     # child with no matching record is labelled by projection, so synthesize
@@ -281,7 +287,7 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
     "google-search": (
         ("gemini-4-argon", "medium"),
         ("gpt-6.2-sol", "medium"),
-        ("claude-opus-5-5", "medium"),
+        ("claude-opus-5-6", "medium"),
     ),
     # Grok 4.7 is a separate entry from the x_platform_data affinity, which
     # keeps Grok Build 0.1. Gemini 4 Hydrogen replaced Argon (owner decision,
@@ -301,7 +307,7 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
     # to review before.
     "review-deep": (
         ("gpt-6.2-sol", "xhigh"),
-        ("claude-opus-5-5", "xhigh"),
+        ("claude-opus-5-6", "xhigh"),
     ),
     # No Google AI Ultra plan model (owner decision, 2026-12-10): parallel
     # workers would hit the plan's per-minute limit and pooled 429 together.
@@ -318,12 +324,12 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
     # leads it (see ultrabrain).
     "forensics": (
         ("gpt-6.3-astra", "xhigh"),
-        ("claude-opus-5-5", "xhigh"),
+        ("claude-opus-5-6", "xhigh"),
         ("kimi-k3.1-pro", "xhigh"),
     ),
     # Labelled "architect" by projection: its head is architect's.
     "synthesize": (
-        ("claude-opus-5-5", "xhigh"),
+        ("claude-opus-5-6", "xhigh"),
         ("gemini-4-carbon", "high"),
         ("gpt-6.2-sol", "xhigh"),
         ("gemini-4-argon", "high"),
@@ -331,16 +337,16 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
     # review-wide: the second review lane (owner decision, 2026-12-10). It
     # reads the code around the diff through a 1M-token window: cross-file
     # contracts, call-site regressions, docs and tests that no longer agree.
-    # Appended after synthesize for the tie-break reason above. Opus 5.5
+    # Appended after synthesize for the tie-break reason above. Opus 5.6
     # closes it so a non-Google entry follows the plan model. Its head
     # (gemini-4-neon, high) is deep's head, so deep keeps that label
     # (accepted collision, 2026-12-10): review-wide is a label only a lane
-    # routed through `omh_delegate_route` carries. (claude-opus-5-5, high),
+    # routed through `omh_delegate_route` carries. (claude-opus-5-6, high),
     # second here, keeps labelling "artistry", second there and earlier in
     # order. No shipped pair's label moves.
     "review-wide": (
         ("gemini-4-neon", "high"),
-        ("claude-opus-5-5", "high"),
+        ("claude-opus-5-6", "high"),
     ),
 }
 
@@ -570,14 +576,19 @@ SUBSCRIPTION_CLI_PROFILES: tuple[str, ...] = ("claude-code",)
 # `google`). They are two billing paths for the same models (one pooled plan
 # allowance under the Unpaid Services terms, or per-token Paid Services), so
 # the operator picks: `gemini_route` in providers.json, written by
-# `omh model-chains provider gemini-route plan|api-key`. Unset, the plan
+# `omh model-chains provider gemini-route plan|api-key|antigravity-acp` (the
+# last is the opt-in provider plugin, a second way onto the plan). Unset, the plan
 # serves them (owner decision, 2026-12-10: the subscription goes first) and
 # every surface that settles the tie says so (`GEMINI_ROUTE_NOTICE`). One
 # model can still name its own route in routing/model-providers.json, which
 # wins over this setting.
 GEMINI_ROUTE_PLAN = "plan"
 GEMINI_ROUTE_API_KEY = "api_key"
-GEMINI_ROUTE_CHOICES: tuple[str, ...] = (GEMINI_ROUTE_PLAN, GEMINI_ROUTE_API_KEY)
+# The `antigravity-acp` provider plugin, a second way onto the plan models.
+# Opt-in: it serves ahead of a linked plan or key only when chosen by name.
+GEMINI_ROUTE_ANTIGRAVITY = "antigravity_acp"
+GEMINI_ROUTE_CHOICES: tuple[str, ...] = (GEMINI_ROUTE_PLAN, GEMINI_ROUTE_API_KEY, GEMINI_ROUTE_ANTIGRAVITY)
+ANTIGRAVITY_ACP_PROVIDER_ID = "antigravity-acp"
 GEMINI_ROUTE_DEFAULT = GEMINI_ROUTE_PLAN
 GEMINI_PLAN_PROVIDER_ID = "google-ai-ultra"
 GEMINI_PLAN_PROVIDER_KINDS: frozenset[str] = frozenset({GEMINI_PLAN_PROVIDER_ID})
@@ -612,6 +623,23 @@ GEMINI_ROUTE_PLAN_EXCLUDED_NOTICE = (
     "`omh model-chains provider gemini-route api-key`, or stop excluding the plan."
 )
 
+GEMINI_ROUTE_ANTIGRAVITY_NOT_LINKED_NOTICE = (
+    "The chosen Gemini route is the Antigravity ACP plugin (`gemini_route: antigravity_acp`), but Hermes does not "
+    "have it installed and enabled, or it is excluded in providers.json; another linked Google route serves the "
+    "Gemini models. Run `hermes plugins install antigravity-acp-provider`, or pick `plan` or `api-key` with "
+    "`omh model-chains provider gemini-route`."
+)
+# What the plugin's own Hermes catalog entry discloses, said where it is chosen and shown.
+ANTIGRAVITY_ACP_TERMS_NOTICE = (
+    "antigravity-acp is a community plugin, not affiliated with Google: it runs Google's Antigravity ACP server with "
+    "its own Google sign-in and sends prompts, conversation context and files it reads to Google. Google restricts "
+    "third-party use of personal Antigravity OAuth, so check your account's terms."
+)
+
+
+def is_antigravity_acp_provider(provider_id: object) -> bool:
+    return str(provider_id).casefold() == ANTIGRAVITY_ACP_PROVIDER_ID
+
 
 def gemini_route_unavailable_notice(entitlements: Mapping[str, Any] | None, route: str) -> str:
     """Why the chosen Google route cannot serve, from real link state, else ``""``.
@@ -622,6 +650,8 @@ def gemini_route_unavailable_notice(entitlements: Mapping[str, Any] | None, rout
     clears) has its own wording.
     """
     plan_ids, key_ids = gemini_routes_linked(entitlements)
+    if route == GEMINI_ROUTE_ANTIGRAVITY:
+        return "" if any(map(is_antigravity_acp_provider, plan_ids)) else GEMINI_ROUTE_ANTIGRAVITY_NOT_LINKED_NOTICE
     excluded = set(((entitlements or {}).get("excluded_provider_kinds") or {}).values())
     if route == GEMINI_ROUTE_API_KEY and not key_ids:
         if excluded & GEMINI_API_KEY_PROVIDER_KINDS:
@@ -635,7 +665,7 @@ def gemini_route_unavailable_notice(entitlements: Mapping[str, Any] | None, rout
 
 
 def normalize_gemini_route(value: object) -> str | None:
-    """`plan` / `api_key` from a recorded value (`api-key`, any case), else None."""
+    """A `GEMINI_ROUTE_CHOICES` value from a recorded one (`api-key`, any case), else None."""
     if not isinstance(value, str):
         return None
     route = value.strip().casefold().replace("-", "_")
@@ -674,9 +704,14 @@ def settle_gemini_route(
     - Only the route the operator did NOT choose is present: it still
       serves (never an error), with a notice that the chosen one is not
       linked.
+    - The Antigravity ACP plugin chosen by name: it alone stays when it is
+      linked; when it is not, the default order serves, with a notice.
 
-    Several plan ids (a canonical `google-ai-ultra` beside an id mapped to
-    the same kind) narrow to the canonical one.
+    Several non-plugin plan ids (a canonical `google-ai-ultra` beside an
+    alias mapped to the same kind) narrow to the canonical one; a model-
+    provider plugin of the same kind stays for the caller's tie-breaker so
+    recording it explicitly still selects it while an unrecorded install
+    yields to `google-ai-ultra`.
     """
     providers = (entitlements or {}).get("providers", {})
     if not isinstance(providers, Mapping) or not pinnable:
@@ -685,9 +720,15 @@ def settle_gemini_route(
     key = tuple(item for item in pinnable if providers.get(item) in GEMINI_API_KEY_PROVIDER_KINDS)
     if len(plan) + len(key) != len(pinnable):
         return pinnable, ""
-    if len(plan) > 1 and GEMINI_PLAN_PROVIDER_ID in plan:
-        plan = (GEMINI_PLAN_PROVIDER_ID,)
+    non_plugin_plan = tuple(item for item in plan if item.casefold() not in HERMES_PLUGIN_PROVIDER_KINDS)
+    if len(non_plugin_plan) > 1 and GEMINI_PLAN_PROVIDER_ID in non_plugin_plan:
+        plan = tuple(
+            item for item in plan if item == GEMINI_PLAN_PROVIDER_ID or item.casefold() in HERMES_PLUGIN_PROVIDER_KINDS
+        )
     route, chosen = gemini_route_choice(entitlements)
+    if route == GEMINI_ROUTE_ANTIGRAVITY:
+        acp = tuple(item for item in plan if is_antigravity_acp_provider(item))
+        return acp or plan or key, gemini_route_unavailable_notice(entitlements, route)
     if plan and key:
         return (plan if route == GEMINI_ROUTE_PLAN else key), ("" if chosen else GEMINI_ROUTE_NOTICE)
     if chosen and ((route == GEMINI_ROUTE_API_KEY and plan) or (route == GEMINI_ROUTE_PLAN and key)):
@@ -704,8 +745,12 @@ HERMES_MIXTURE_ALIAS_PROVIDER_FAMILIES: dict[str, tuple[str, ...]] = {
     # (`moonshotai/kimi-k3.1-pro`) and OpenCode Go for the base model only.
     # No family is claimed for a relay nobody observed serving it.
     "kimi-k3.1-pro": ("kimi-coding", "openrouter", "opencode"),
+    "claude-opus-5-6": ("ccapi", "anthropic", "openrouter"),
+    # Retired 2026-12-22. Explicit 5.5 selections keep their own eligibility.
     "claude-opus-5-5": ("ccapi", "anthropic", "openrouter"),
     "claude-fable-5-2": ("ccapi", "anthropic", "openrouter"),
+    "claude-sonnet-5-6": ("ccapi", "anthropic", "openrouter"),
+    # Retired 2026-12-22, still recognized when explicitly selected.
     "claude-sonnet-5-5": ("ccapi", "anthropic", "openrouter"),
     "claude-haiku-5-5": ("ccapi", "anthropic", "openrouter"),
     # Recognition-only: no shipped chain names Claude Mythos 5.1, but a user
@@ -852,7 +897,8 @@ EXACT_MODEL_CONTRACT_ALIASES: frozenset[str] = frozenset(
     {
         "gpt-6-astra", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.3-astra",
         "gpt-6-cyber", "gpt-6-luna",
-        "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1", "claude-fable-5-2",
+        "claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-haiku-5-5",
+        "claude-fable-5-1", "claude-fable-5-2",
         "deepseek-v4.1-flash",
         "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed", "gemini-4-argon", "grok-4.7",
         "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon", "gemini-3.5-flash-lite",
@@ -891,11 +937,17 @@ DECLARED_MODEL_ALIAS_PROJECTIONS: dict[str, tuple[str, str, str]] = {
     # although DeepSeek rejects those spellings.
     "deepseek-v4.1-flash-1017": ("deepseek-v4.1-flash", "thinking", "standard"),
     "deepseek-v4.1-flash-1214": ("deepseek-v4.1-flash", "thinking", "standard"),
+    "anthropic.claude-opus-5-6": ("claude-opus-5-6", "thinking", "standard"),
+    "global.anthropic.claude-opus-5-6": ("claude-opus-5-6", "thinking", "standard"),
+    "claude-opus-5.6": ("claude-opus-5-6", "thinking", "standard"),
     # Claude Opus 5.5's Bedrock id (the contract's `served_ids.bedrock`) and
     # its dotted gateway spelling (OpenRouter's live listing, 2026-09-23):
     # second spellings of the same model at the contract's mode and tier.
     "anthropic.claude-opus-5-5": ("claude-opus-5-5", "thinking", "standard"),
     "claude-opus-5.5": ("claude-opus-5-5", "thinking", "standard"),
+    "anthropic.claude-sonnet-5-6": ("claude-sonnet-5-6", "thinking", "standard"),
+    "global.anthropic.claude-sonnet-5-6": ("claude-sonnet-5-6", "thinking", "standard"),
+    "claude-sonnet-5.6": ("claude-sonnet-5-6", "thinking", "standard"),
     "anthropic.claude-sonnet-5-5": ("claude-sonnet-5-5", "thinking", "standard"),
     "claude-sonnet-5.5": ("claude-sonnet-5-5", "thinking", "standard"),
     "anthropic.claude-haiku-5-5": ("claude-haiku-5-5", "thinking", "standard"),
@@ -1090,7 +1142,7 @@ def parse_provider_entitlements(raw: object) -> tuple[dict[str, Any] | None, str
     if "gemini_route" in raw:
         route = normalize_gemini_route(raw["gemini_route"])
         if route is None:
-            return document, f"{GEMINI_ROUTE_IGNORED_STATUS}: {raw['gemini_route']!r} is not plan or api_key, so it counts as unset"
+            return document, f"{GEMINI_ROUTE_IGNORED_STATUS}: {raw['gemini_route']!r} is not plan, api_key or antigravity_acp, so it counts as unset"
         document["gemini_route"] = route
     return document, "applied"
 
@@ -1977,6 +2029,9 @@ APPROX_PRICE_PER_MTOK: dict[str, tuple[float, float]] = {
     # 4/20; cache read 0.05x input (APPROX_CACHE_READ_RATIO below). Cache
     # write, Batch, and fast-mode rates stay in `model_contracts.py`.
     "claude-opus-5-5": (4.0, 20.0),
+    # Anthropic Opus 5.6 overview (platform.claude.com, 2026-12): standard
+    # input/output 4/20, cache reads 0.20. Cache writes and Batch are separate.
+    "claude-opus-5-6": (4.0, 20.0),
     "claude-fable-5": (10.0, 50.0),
     "claude-fable-5-1": (10.0, 50.0),
     "claude-mythos-5-1": (10.0, 50.0),
@@ -1993,6 +2048,9 @@ APPROX_PRICE_PER_MTOK: dict[str, tuple[float, float]] = {
     # 2026-10-07 (the Haiku 5.5 launch post and the pricing page, read
     # 2026-10-13).
     "claude-sonnet-5-5": (2.0, 10.0),
+    # Anthropic Sonnet 5.6 overview (platform.claude.com, 2026-12): standard
+    # input/output 2/10, cache reads 0.10. Cache writes and Batch are separate.
+    "claude-sonnet-5-6": (2.0, 10.0),
     # Anthropic list price (platform.claude.com pricing, read 2026-10-13):
     # Haiku 5.5 0.10/0.50 for a prompt up to 100,000 tokens, cache read 0.01
     # (the default tenth). A longer prompt is billed 0.50/2.50 on its own
@@ -2380,7 +2438,9 @@ APPROX_CACHE_READ_RATIO: dict[str, float] = {
     # lowered its cache reads from $0.20 to $0.10 (the Haiku 5.5 launch post
     # and the pricing page, read 2026-10-13).
     "claude-opus-5-5": 0.05,
+    "claude-opus-5-6": 0.05,
     "claude-sonnet-5-5": 0.05,
+    "claude-sonnet-5-6": 0.05,
     "claude-fable-5-1": 0.025,
     "claude-mythos-5-1": 0.025,
     # Fable 5.2 and Mythos 5.2 read cache at $0.20 against $8 input, the

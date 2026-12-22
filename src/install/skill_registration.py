@@ -30,6 +30,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+import json
 import os
 from pathlib import Path
 import re
@@ -281,6 +282,93 @@ def _real_key(path: str | Path) -> str:
         return external_dir_key(expanded)
 
 
+_MANIFEST_OWNERSHIP_MAX_BYTES = 5 * 1024 * 1024
+
+
+def manifest_owned_skill_entries(config_text: str, *, hermes_home: Path) -> list[str]:
+    """Registered entries pointing at an OMH-managed skills dir proven by its sibling manifest.
+
+    A secondary Hermes profile configured via its own `.env` `OMH_HOME` (#1679,
+    #1973) has no `plugins.entries.omh.settings.omh_home` in `config.yaml`, so
+    `managed_skill_dir_candidates` cannot derive its store path from config
+    alone (and OMH never reads `.env` values). When its `skills.external_dirs`
+    names `<store>/skills` and `<store>/manifest.json` is a regular OMH install
+    manifest whose `skills_dir` matches that directory, this helper recognizes
+    it without touching `.env` and without misclassifying user-authored skill
+    directories. Config order is kept.
+    """
+    entries: list[str] = []
+    for entry in external_dirs(config_text):
+        anchored = _anchored(entry, hermes_home)
+        if anchored is None:
+            continue
+        try:
+            resolved = Path(os.path.realpath(anchored))
+        except OSError:
+            continue
+        manifest_path = resolved.parent / "manifest.json"
+        if manifest_path.is_symlink() or not manifest_path.is_file():
+            continue
+        try:
+            if manifest_path.stat().st_size > _MANIFEST_OWNERSHIP_MAX_BYTES:
+                continue
+            raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, ValueError):
+            continue
+        if not isinstance(raw, dict):
+            continue
+        if raw.get("package") != "oh-my-hermes" or not isinstance(raw.get("skills"), list):
+            continue
+        declared_skills_dir = raw.get("skills_dir")
+        if (
+            not isinstance(declared_skills_dir, str)
+            or not declared_skills_dir.strip()
+            or not os.path.isabs(os.path.expanduser(declared_skills_dir))
+        ):
+            continue
+        if _real_key(declared_skills_dir) == _real_key(anchored):
+            entries.append(entry)
+    return entries
+
+
+def isolated_profile_skill_entries(
+    config_text: str,
+    paths: OmhPaths,
+    *,
+    current: Path | None = None,
+) -> list[str]:
+    """Present manifest-owned skills dirs belonging to a secondary profile's own store.
+
+    Excludes the primary home's own skills paths and any shared generation pack
+    so primary-store legacy migrations (#1857) still move bot profiles onto the
+    shared pointer while isolated profiles with their own OMH store keep their
+    own skills directory on both unmanaged and managed updates.
+    """
+    primary = primary_hermes_home(paths.hermes_home)
+    if primary == paths.hermes_home:
+        return []
+    primary_store = configured_omh_home(primary)
+    primary_reals = {
+        _real_key(candidate)
+        for candidate in (
+            primary_store / "skills" if primary_store is not None else None,
+            paths.omh_home / "skills",
+            paths.skills_dir,
+            current,
+            runtime_paths.unset_launch_omh_home(primary) / "skills",
+        )
+        if candidate is not None
+    }
+    packs = set(generation_pack_entries(config_text, current, hermes_home=paths.hermes_home))
+    return [
+        entry
+        for entry in manifest_owned_skill_entries(config_text, hermes_home=paths.hermes_home)
+        if entry not in packs
+        and _anchored_real_key(entry, paths.hermes_home) not in primary_reals
+        and os.path.isdir(anchored_external_dir(entry, paths.hermes_home))
+    ]
+
+
 def registered_managed_entries(
     config_text: str,
     candidates: Iterable[Path],
@@ -308,10 +396,16 @@ def registered_managed_entries(
 
     With `current`, the shared pointer, an entry naming one generation's own
     pack is managed too (`generation_pack_entries`): beside the pointer it
-    becomes a second directory as soon as the pointer moves on.
+    becomes a second directory as soon as the pointer moves on. An entry whose
+    sibling `manifest.json` proves OMH owns that skills directory is managed
+    too (`manifest_owned_skill_entries`).
     """
     packs = generation_pack_entries(config_text, current, hermes_home=hermes_home)
-    candidates = [*candidates, *(Path(anchored_external_dir(entry, hermes_home)) for entry in packs)]
+    owned = manifest_owned_skill_entries(config_text, hermes_home=hermes_home)
+    candidates = [
+        *candidates,
+        *(Path(anchored_external_dir(entry, hermes_home)) for entry in (*packs, *owned)),
+    ]
     keys = {external_dir_key(candidate) for candidate in candidates}
     reals = {_real_key(candidate) for candidate in candidates}
     seen: set[str] = set()

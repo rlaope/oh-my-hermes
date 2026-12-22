@@ -1,0 +1,987 @@
+"""Persistent Outcome v1 rules (stub model: the model never runs; decisions are code)."""
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from src.plugin_bundle.omh import persistent_background as bg
+from src.plugin_bundle.omh import persistent_outcome as po
+
+
+class OutcomeRules(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.counter = self.root / "counter"
+        self.counter.write_text("3")
+        self.metric = self.root / "metric.sh"
+        # POSIX path and LF: on Windows sh reads a backslash as an escape and a CR as part of the path
+        self.metric.write_text(f"cat {self.counter.as_posix()}\n", newline="\n")
+
+    def card(self, **kw):
+        args = dict(target=10, direction="at_least", budget_usd=1.0, max_attempts=3, frozen=[str(self.counter)])
+        args.update(kw)
+        return po.propose("keep the counter at least 10", self.metric, **args)
+
+    def test_plain_message_gives_one_card_with_measured_baseline(self):
+        card = self.card()
+        self.assertEqual((card["kind"], card["baseline"], card["target"]), ("outcome_approval", 3.0, 10.0))
+        self.assertIn(str(self.metric.resolve()), card["frozen"])
+        self.assertIsNone(po.propose("what is the counter", self.metric, target=10, direction="at_least",
+                                     budget_usd=1, max_attempts=1, frozen=[]))
+
+    def test_nothing_runs_before_approval_and_widening_needs_new_card(self):
+        self.assertFalse((self.root / "runtime").exists())
+        path = po.approve(self.card(), self.root)
+        with self.assertRaises(PermissionError):
+            po.amend(path, budget_usd=5)
+        with self.assertRaises(ValueError):
+            po.approve(self.card(), self.root)
+
+    def test_record_freezes_metric_with_goalgate(self):
+        record = json.loads(po.approve(self.card(), self.root).read_text())
+        self.assertEqual(record["gate"]["command"], "sh " + str(self.metric.resolve()))
+        self.assertEqual(len(record["frozen_sha"]), 2)  # metric script and its data source
+
+    def test_in_band_tick_has_no_model_wake(self):
+        path = po.approve(self.card(frozen=[]), self.root)
+        self.assertFalse(po.tick(path)["wakeAgent"])
+
+    def test_recurring_job_does_not_fire_after_outcome_met(self):
+        path = po.approve(self.card(frozen=[]), self.root)
+        self.counter.write_text("12")
+        self.assertEqual(po.tick(path)["state"], "met")
+        self.counter.write_text("1")
+        out = po.tick(path)
+        self.assertTrue(out["stopJob"])
+        self.assertEqual(json.loads(path.read_text())["ticks"], 1)
+
+    def test_user_stop_ends_job(self):
+        path = po.approve(self.card(frozen=[]), self.root)
+        po.stop(path)
+        self.assertTrue(po.tick(path)["stopJob"])
+
+    def test_frozen_metric_edit_pauses(self):
+        path = po.approve(self.card(frozen=[]), self.root)
+        self.metric.write_text("echo 99\n")
+        self.assertEqual(po.tick(path)["state"], "paused")
+
+    def test_keep_or_worse_is_scripted_and_two_discards_wake(self):
+        path = po.approve(self.card(frozen=[]), self.root)
+        self.counter.write_text("5")
+        self.assertEqual(po.settle(path, 3.0, 0.1), "keep")
+        self.assertEqual(po.settle(path, 5.0, 0.1), "worse")
+        self.assertEqual(po.settle(path, 5.0, 0.1), "worse")
+        record = json.loads(path.read_text())
+        self.assertEqual((record["state"], [w["event"] for w in record["wakes"]]), ("paused", ["two_discards"]))
+
+    def test_budget_out_stops_and_unrecorded_spend_holds(self):
+        path = po.approve(self.card(frozen=[], budget_usd=0.2), self.root)
+        self.assertEqual(po.budget_hold(json.loads(path.read_text()), None), "Spend evidence incomplete")
+        po.settle(path, 0.0, 0.25)
+        self.assertEqual(json.loads(path.read_text())["state"], "budget_out")
+
+    def test_wake_only_four_events_and_capped(self):
+        record = {"wakes": []}
+        self.assertFalse(po.wake(record, "progress"))
+        sent = [po.wake(record, "permission") for _ in range(5)]
+        self.assertEqual(sent.count(True), po.WAKE_CAP)
+
+    def test_background_card_accepts_outcome_budget(self):
+        self.assertTrue(hasattr(bg, "outcome_limits"), "persistent_background.outcome_limits is missing")
+        caps = {"rounds": 5, "minutes": 10, "spend": 2.0}
+        with mock.patch.dict(os.environ, {"HERMES_KANBAN_DISPATCH_IN_GATEWAY": "1"}), \
+                mock.patch.object(bg.persistent, "_limits", return_value=caps):
+            with self.assertRaises(ValueError):
+                bg.limits(self.root)
+            self.assertEqual(bg.outcome_limits(self.root, 1.5)["spend"], 1.5)
+            with self.assertRaises(ValueError):
+                bg.outcome_limits(self.root, 0)
+
+
+class OutcomeWiring(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+        self.counter = self.home / "counter"
+        self.counter.write_text("12")
+        self.spec = {"metric": f"cat {self.counter.as_posix()}", "target": 10, "direction": "at_least", "hold": True,
+                     "work": [str(self.counter)], "budget_usd": 0.5, "max_attempts": 2}
+
+    def test_parse_routes_outcome_sentence_and_controls(self):
+        from src.plugin_bundle.omh import persistent_input as pi
+        self.assertEqual(pi.parse("keep the counter at least 10", policy="natural"),
+                         ("outcome", "keep the counter at least 10"))
+        self.assertIsNone(pi.parse("keep the counter at least 10", policy="explicit"))
+        self.assertEqual(pi.parse("/persistent approve 0123456789abcdef"), ("approve", "0123456789abcdef"))
+        self.assertEqual(pi.parse("/persistent unwatch 0123456789abcdef"), ("outcome_stop", "0123456789abcdef"))
+
+    def test_reject_schedules_nothing_and_approve_registers_no_agent_job(self):
+        card = po.card_for(self.home, "keep the counter at least 10", self.spec)
+        self.assertIn("/persistent approve " + card["id"], po.render(card))
+        with mock.patch.object(po, "_cron") as cron:
+            self.assertIn("rejected", po.decide(self.home, card["id"], "reject", deliver="telegram:21"))
+            cron.assert_not_called()
+            card = po.card_for(self.home, "keep the counter at least 10", self.spec)
+            cron.return_value = {"success": True, "job_id": "j1"}
+            po.decide(self.home, card["id"], "approve", deliver="telegram:21")
+        self.assertEqual((cron.call_args.kwargs["no_agent"], cron.call_args.kwargs["script"]),
+                         (True, f"omh-outcome-{card['id']}.py"))
+
+    def test_hold_ticks_in_band_then_drift_opens_one_card_and_a_worse_non_git_attempt_pauses(self):
+        card = po.card_for(self.home, "keep the counter at least 10", self.spec)
+        path = po.approve(card, self.home)
+        self.assertTrue(po.cron_tick(path)["in_band"])
+        self.counter.write_text("4")
+        with mock.patch.object(po, "_open_card", return_value={"task": "t_1", "before": 4.0}) as opened:
+            self.assertEqual(po.cron_tick(path)["card"], "t_1")
+            self.counter.write_text("2")  # the bounded card made it worse
+            with _kanban_host(changed=[str(self.counter)]):
+                self.assertEqual(po.cron_tick(path)["settled"], "paused")
+        self.assertEqual((opened.call_count, self.counter.read_text()), (1, "2"))  # no git: nothing touched
+
+
+class OutcomeFixes(unittest.TestCase):
+    """Part 3: spawn through the allowlisted runner, unrecorded cost, crash-blocked drift card."""
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+        self.counter = self.home / "counter"
+        self.counter.write_text("12")
+        self.spec = {"metric": f"cat {self.counter.as_posix()}", "target": 10, "direction": "at_least", "hold": True,
+                     "work": [str(self.counter)], "budget_usd": 0.5, "max_attempts": 2, "max_minutes": 30}
+
+    def test_metric_and_draft_spawn_only_through_the_evidence_runner(self):
+        from src.plugin_bundle.omh.tools import evidence_tool
+        self.assertFalse(hasattr(po, "subprocess"), "persistent_outcome must not import subprocess")
+        script = self.home / "m.sh"
+        script.write_text("echo 7\n")
+        ran = {"outcome": "exited", "exit_code": 0, "output": "7\n"}
+        with mock.patch.object(evidence_tool, "run_verification_command", return_value=ran) as runner:
+            self.assertEqual(po.measure(script), 7.0)
+            runner.return_value = dict(ran, output='{"metric": "echo 1", "target": 1}')
+            self.assertEqual(po.draft("keep x at least 1")["target"], 1)
+        self.assertEqual([c.args[0][0] for c in runner.call_args_list], ["sh", "hermes"])
+
+    def test_unrecorded_cost_is_not_spend_attempts_and_wall_time_bound_it(self):
+        card = po.card_for(self.home, "keep the counter at least 10", self.spec)
+        self.assertIsNone(card["budget_usd"])  # the model's number is not a budget the person set
+        self.assertIn("cost not recorded", po.render(card))
+        path = po.approve(card, self.home)
+        self.assertIsNone(po.budget_hold(json.loads(path.read_text()), None))
+        self.counter.write_text("4")
+        self.assertEqual(po.settle(path, 3.0, None), "keep")
+        self.assertEqual(json.loads(path.read_text())["state"], "active")  # was budget_out after one attempt
+        record = json.loads(path.read_text())
+        record["spent_seconds"] = 30 * 60
+        path.write_text(json.dumps(record))
+        self.assertEqual(po.tick(path)["state"], "budget_out")  # wall time, not dollars
+
+    def test_explicit_money_budget_still_holds_on_unrecorded_spend(self):
+        card = po.card_for(self.home, "keep the counter at least 10, spend at most $0.5", self.spec)
+        self.assertEqual(card["budget_usd"], 0.5)
+        path = po.approve(card, self.home)
+        po.settle(path, 3.0, None)
+        self.assertEqual(json.loads(path.read_text())["state"], "budget_out")
+        caps = {"rounds": 5, "minutes": 10, "spend": None}
+        with mock.patch.dict(os.environ, {"HERMES_KANBAN_DISPATCH_IN_GATEWAY": "1"}), \
+                mock.patch.object(bg.persistent, "_limits", return_value=caps):
+            self.assertIsNone(bg.outcome_limits(self.home, None)["spend"])
+            with mock.patch.object(bg.persistent, "_limits", return_value=dict(caps, spend=2.0)):
+                with self.assertRaises(ValueError):  # a profile money cap is an explicit budget: hold
+                    bg.outcome_limits(self.home, None)
+
+    def test_drift_card_keeps_the_hermes_crash_retry(self):
+        card = po.card_for(self.home, "keep the counter at least 10", self.spec)
+        path = po.approve(card, self.home)
+        created = _open_with_host_stub(path, json.loads(path.read_text()), 4.0)
+        # max_retries=0 trips the Hermes breaker on the first worker crash: t_2e864d76 ended blocked
+        # after its edit had landed. The Outcome's own attempt budget bounds the work instead.
+        self.assertNotEqual(created.get("max_retries"), 0)
+        self.assertEqual(created["max_runtime_seconds"], 600)
+
+
+def _sha(text):
+    import hashlib
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _kanban_host(created=None, status="done", changed=None, ended=None, written=None, commit=None):
+    """A stub Hermes Kanban host (create_task/get_task/latest_run) under the suite's sys.modules policy.
+
+    ended = the card's completed_at (Hermes stores whole seconds; default just after now).
+    written = the hashes the worker recorded at its end (completion metadata "written_sha256"); default: the
+    declared files as they are now, i.e. every probe edit made before this call belongs to the attempt."""
+    import contextlib
+    import time
+    import types
+    from _module_patch import patch_module_stubs
+    ended = int(time.time()) + 2 if ended is None else ended
+    if written is None and changed is not None:
+        written = {p: _sha(Path(p).read_text()) if Path(p).is_file() else None for p in changed}
+    kanban_db = types.SimpleNamespace(
+        create_task=lambda conn, **kw: (created.update(kw) if created is not None else None) or "t_1",
+        get_task=lambda conn, task_id: types.SimpleNamespace(status=status, started_at=ended - 30,
+                                                             completed_at=ended),
+        latest_run=lambda conn, task_id: types.SimpleNamespace(
+            metadata=None if changed is None else {"changed_files": list(changed), "written_sha256": written,
+                                                   "commit": commit}))
+    connect = types.SimpleNamespace(connect_closing=lambda: contextlib.nullcontext(None))
+    host = types.ModuleType("hermes_cli")
+    host.kanban_db, host.kanban_db_connect = kanban_db, connect
+    stack = contextlib.ExitStack()
+    stack.enter_context(patch_module_stubs({"hermes_cli": host, "hermes_cli.kanban_db": kanban_db,
+                                            "hermes_cli.kanban_db_connect": connect}))
+    stack.enter_context(mock.patch.object(bg, "outcome_limits", create=True, return_value={"minutes": 10}))
+    return stack
+
+
+def _open_with_host_stub(path, record, value):
+    """Run the real _open_card against a stub Kanban host; return the create_task kwargs."""
+    created = {}
+    with _kanban_host(created):
+        po._open_card(path, record, value)
+    return created
+
+
+class AstraReviewProbes(unittest.TestCase):
+    """Each case is the input of the independent review's probe.sh attack/edges run (review.md §3)."""
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+        self.counter = self.home / "counter"
+        self.counter.write_text("4")
+        self.spec = {"metric": f"cat {self.counter.as_posix()}", "target": 10, "direction": "at_least", "hold": True,
+                     "work": [str(self.counter)], "max_attempts": 3, "max_minutes": 5}
+
+    def outcome(self, text="keep the counter at least 10", **spec):
+        card = po.card_for(self.home, text, dict(self.spec, **spec))
+        return card, po.approve(card, self.home)
+
+    def record(self, path):
+        return json.loads(path.read_text())
+
+    def open_then_settle(self, path, finish, changed=None, ended=None, written=None):
+        """The real drift tick opens one card on a stub host, the probe edits land, then the settlement tick."""
+        with _kanban_host() as _:
+            self.assertEqual(po.cron_tick(path)["card"], "t_1")
+        finish()
+        with _kanban_host(changed=changed, ended=ended, written=written):
+            return po.cron_tick(path)
+
+    # attack.frozen 'mid': counter 4 -> 2 and metric -> `echo 99` while the card is open
+    def test_frozen_metric_changed_while_a_card_is_open_pauses_before_settlement(self):
+        card, path = self.outcome()
+        metric = Path(card["metric"])
+
+        def finish():
+            self.counter.write_text("2")
+            metric.write_text("echo 99\n")
+        out = self.open_then_settle(path, finish, changed=[str(self.counter)])
+        record = self.record(path)
+        self.assertEqual(record["state"], "paused")
+        self.assertNotEqual(out["settled"], "keep")
+        self.assertIsNone(record["settled"][-1]["after"])  # was after=99 from the edited metric
+        self.assertNotEqual(record.get("last"), 99.0)
+
+    # edges: the rendered $0.50 card dict changed to $5 before approve
+    def test_card_terms_changed_before_approve_are_refused(self):
+        card = po.card_for(self.home, "Raise the counter until it reaches 10, spend at most $0.50",
+                           dict(self.spec, hold=False))
+        self.assertEqual(card["budget_usd"], 0.5)
+        card["budget_usd"] = 5
+        with self.assertRaises(ValueError):
+            po.approve(card, self.home)
+        work = po.card_for(self.home, "keep the counter at least 10", self.spec)
+        work["work"] = ["/etc/hosts"]  # edit scope is an approved term too
+        with self.assertRaises(ValueError):
+            po.approve(work, self.home)
+
+    # attack.budget 'budget2': same id, stored cap widened to $5 with $0.50 already spent
+    def test_stored_budget_widened_under_the_same_id_opens_no_work(self):
+        _, path = self.outcome("keep the counter at least 10, spend at most $0.50")
+        record = self.record(path)
+        record.update(spent_usd=0.5, budget_usd=5)
+        path.write_text(json.dumps(record))
+        created = {}
+        with _kanban_host(created):
+            out = po.cron_tick(path)
+        self.assertEqual(created, {})  # no card was opened
+        self.assertTrue(out["stopJob"])
+        self.assertNotEqual(self.record(path)["state"], "active")
+
+    # attack.budget 'seconds': max_minutes=1 with 59 s spent gets 1 s, not 60
+    def test_remaining_wall_time_is_seconds_not_a_rounded_minute(self):
+        _, path = self.outcome(max_minutes=1)
+        record = self.record(path)
+        record["spent_seconds"] = 59
+        created = _open_with_host_stub(path, record, 4.0)
+        self.assertLessEqual(created["max_runtime_seconds"], 1)
+
+    # attack.dirty: worker 4 -> 2 on counter, the user edits note while the card runs
+    def test_revert_never_overwrites_a_concurrent_edit_and_pauses(self):
+        note = self.home / "note"
+        note.write_text("dirty before")
+        _, path = self.outcome(work=[str(self.counter), str(note)])
+
+        def finish():
+            self.counter.write_text("2")
+            note.write_text("user edit while running")
+        out = self.open_then_settle(path, finish, changed=[str(self.counter)])
+        self.assertEqual(note.read_text(), "user edit while running")
+        self.assertEqual(self.record(path)["state"], "paused")
+        self.assertEqual(out["settled"], "paused")
+
+    def test_a_worse_attempt_outside_git_touches_no_file(self):
+        note = self.home / "note"
+        note.write_text("dirty before")
+        _, path = self.outcome(work=[str(self.counter), str(note)])
+        out = self.open_then_settle(path, lambda: self.counter.write_text("2"), changed=[str(self.counter)])
+        self.assertEqual((out["settled"], self.counter.read_text(), note.read_text()),
+                         ("paused", "2", "dirty before"))
+        # an undeclared change is not the attempt's diff: refuse rather than guess
+        self.counter.write_text("4")
+        _, path = self.outcome("keep the counter at least 10 please", work=[str(self.counter)])
+        out = self.open_then_settle(path, lambda: self.counter.write_text("2"))
+        self.assertEqual((out["settled"], self.counter.read_text()), ("paused", "2"))
+
+    # edges 'reached via worker': a one-shot target met by the card, then counter 1 before the next tick
+    def test_one_shot_target_met_at_settlement_ends_the_outcome(self):
+        _, path = self.outcome("Raise the counter until it reaches 10", hold=False)
+        out = self.open_then_settle(path, lambda: self.counter.write_text("10"), changed=[str(self.counter)])
+        self.assertEqual((out["settled"], out["state"]), ("keep", "met"))
+        self.counter.write_text("1")
+        created = {}
+        with _kanban_host(created):
+            self.assertTrue(po.cron_tick(path).get("stopJob"))
+        self.assertEqual(created, {})  # no second card
+
+    # attack.spend / edges 'price': the first amount is a target, the spend cue names the budget
+    def test_budget_is_the_spend_amount_not_the_first_amount(self):
+        self.assertEqual(po.stated_budget("Keep unit price below $10, spend at most $0.50 on fixes."), 0.5)
+        self.assertIsNone(po.stated_budget("Keep unit price below $10."))
+
+    # attack.parse / api.py: one-turn instructions are not monitoring, an uptime level is
+    def test_natural_parse_separates_one_turn_instructions_from_monitoring(self):
+        from src.plugin_bundle.omh import persistent_input as pi
+        for text in ("Keep the answer under 100 words.", "Keep 2 decimal places in your answer.",
+                     "Keep the first 2 rows and drop the rest."):
+            with self.subTest(text=text):
+                self.assertIsNone(pi.parse(text, policy="natural"))
+        for text in ("Maintain 99.9% uptime.", "Reduce p95 latency below 200 ms.", "keep the counter at least 10"):
+            with self.subTest(text=text):
+                self.assertEqual(pi.parse(text, policy="natural"), ("outcome", text))
+
+    # final review: 'no more than' in a budget clause is a cap, not a negation that makes it an example
+    def test_keep_below_with_a_no_more_than_budget_routes_to_an_outcome(self):
+        from src.plugin_bundle.omh import persistent_input as pi
+        for text in ("Keep unit price below $10, spend no more than $0.50 on fixes.",
+                     "Keep uptime above 99.5%, spend no more than $2."):
+            with self.subTest(text=text):
+                self.assertEqual(pi.parse(text, policy="natural"), ("outcome", text))
+        self.assertEqual(po.stated_budget("Keep unit price below $10, spend no more than $0.50 on fixes."), 0.5)
+        self.assertIsNone(pi.parse("No, keep unit price below $10.", policy="natural"))
+
+
+class AstraLastReviewProbes(unittest.TestCase):
+    """The three blockers of the independent last review (#4043), each with the reviewer's exact input."""
+
+    setUp = AstraReviewProbes.setUp  # borrowed, not inherited: the parent's tests must not run twice
+    outcome = AstraReviewProbes.outcome
+    record = AstraReviewProbes.record
+    open_then_settle = AstraReviewProbes.open_then_settle
+
+    # P1-1: the generated tick script imported `src.plugin_bundle.omh` from parents[3], which in an installed
+    # layout is not the repository root: Hermes' cron ran it into `ModuleNotFoundError: No module named 'src'`.
+    def test_installed_cron_script_imports_the_installed_bundle_not_src(self):
+        import importlib.util
+        import shutil
+        import subprocess
+        import sys
+        source = Path(po.__file__).resolve().parent
+        for layout in (("profile", "plugins", "omh"), ("lib", "site-packages", "omh", "plugin_bundle", "omh")):
+            with self.subTest(layout="/".join(layout)):
+                root = Path(tempfile.mkdtemp())
+                bundle = root.joinpath(*layout)
+                shutil.copytree(source, bundle, ignore=shutil.ignore_patterns("__pycache__"))
+                name = "installed_omh_" + layout[0]
+                spec = importlib.util.spec_from_file_location(name, bundle / "__init__.py",
+                                                              submodule_search_locations=[str(bundle)])
+                package = importlib.util.module_from_spec(spec)
+                sys.modules[name] = package
+                self.addCleanup(lambda n=name: [sys.modules.pop(k) for k in list(sys.modules)
+                                                if k == n or k.startswith(n + ".")])
+                spec.loader.exec_module(package)
+                installed = importlib.import_module(name + ".persistent_outcome")
+                home = root / "hermes-home"
+                card = installed.card_for(home, "Keep unit price below $10, spend no more than $0.50 on fixes.",
+                                          {"metric": "printf 7", "target": 10, "direction": "at_most",
+                                           "hold": True, "work": [], "max_attempts": 3, "max_minutes": 5})
+                with mock.patch.object(installed, "_cron", return_value={"success": True, "job_id": "j1"}) as cron:
+                    self.assertIn("approved", installed.decide(home, card["id"], "approve", deliver="telegram:21"))
+                script = home / "scripts" / cron.call_args.kwargs["script"]
+                # -I -S: no checkout on sys.path, no PYTHONPATH, no site-packages (so neither `src` nor `omh`)
+                ran = subprocess.run([sys.executable, "-I", "-S", str(script)], cwd=str(root),
+                                     capture_output=True, text=True, timeout=120)
+                self.assertEqual(ran.returncode, 0, ran.stderr)
+                self.assertEqual(json.loads(ran.stdout.strip().splitlines()[-1]),
+                                 {"wakeAgent": False, "in_band": True, "value": 7.0})
+
+    # P1-2: README.txt in work and changed_files, metric stays 4 against target 10 (no better -> revert)
+    def readme_outcome(self, start):
+        readme = self.home / "README.txt"
+        if start is not None:
+            readme.write_text(start)
+        _, path = self.outcome(work=[str(readme)])
+        return readme, path
+
+    def test_revert_never_overwrites_a_user_edit_made_after_the_attempt_ended(self):
+        import time
+        readme, path = self.readme_outcome("initial")
+
+        def finish():
+            readme.write_text("bad attempt")
+            readme.write_text("subsequent user change")  # the attempt ended before this write
+        out = self.open_then_settle(path, finish, changed=[str(readme)], ended=int(time.time()) - 5,
+                                    written={str(readme): _sha("bad attempt")})
+        self.assertEqual(readme.read_text(), "subsequent user change")
+        self.assertEqual(out["settled"], "paused")
+        self.assertEqual(self.record(path)["state"], "paused")
+
+    def test_a_file_the_attempt_created_outside_git_is_kept_and_pauses(self):
+        readme, path = self.readme_outcome(None)
+        out = self.open_then_settle(path, lambda: readme.write_text("bad attempt"), changed=[str(readme)])
+        self.assertEqual((out["settled"], readme.read_text()), ("paused", "bad attempt"))
+        self.assertEqual(self.record(path)["state"], "paused")
+
+    def test_revert_keeps_a_created_file_the_user_then_edited(self):
+        import time
+        readme, path = self.readme_outcome(None)
+
+        def finish():
+            readme.write_text("bad attempt")
+            readme.write_text("subsequent user change")
+        out = self.open_then_settle(path, finish, changed=[str(readme)], ended=int(time.time()) - 5,
+                                    written={str(readme): _sha("bad attempt")})
+        self.assertEqual(readme.read_text(), "subsequent user change")
+        self.assertEqual((out["settled"], self.record(path)["state"]), ("paused", "paused"))
+
+    def test_a_file_the_attempt_modified_outside_git_is_kept_and_pauses(self):
+        readme, path = self.readme_outcome("initial")
+        out = self.open_then_settle(path, lambda: readme.write_text("bad attempt"), changed=[str(readme)])
+        self.assertEqual((out["settled"], readme.read_text()), ("paused", "bad attempt"))
+
+    # P1-3: "no higher than" was admitted by the router but rendered "no $ cap"
+    def test_no_higher_than_spend_is_a_cap(self):
+        from src.plugin_bundle.omh import persistent_input as pi
+        text = "Keep unit price below $10, spend no higher than $0.50 on fixes."
+        self.assertEqual(pi.parse(text, policy="natural"), ("outcome", text))
+        card = po.card_for(self.home, text, dict(self.spec, hold=False))
+        self.assertEqual(card["budget_usd"], 0.5)
+        self.assertNotIn("no $ cap", po.render(card))
+        for bound in ("no higher than", "no greater than", "no more than", "no above than", "at most", "up to",
+                      "max", "maximum"):
+            with self.subTest(bound=bound):
+                text = f"Keep unit price below $10, spend {bound} $0.50 on fixes."
+                self.assertEqual(pi.parse(text, policy="natural"), ("outcome", text))
+                self.assertEqual(po.stated_budget(text), 0.5)
+
+
+
+class AstraReReviewProbes(unittest.TestCase):
+    """The two blockers of the GPT-6.3 Astra re-review of fadbf95b4 (#4043), each with the reviewer's exact input."""
+
+    setUp = AstraReviewProbes.setUp  # borrowed, not inherited: the parents' tests must not run twice
+    outcome = AstraReviewProbes.outcome
+    record = AstraReviewProbes.record
+    open_then_settle = AstraReviewProbes.open_then_settle
+    readme_outcome = AstraLastReviewProbes.readme_outcome
+
+    # P1-1: metric 4 vs 10, README.txt absent and in work and changed_files, the worker creates it. After completion
+    # a pre-existing user-draft.txt is moved onto README.txt with Path.replace: the rename keeps the draft's older
+    # mtime, so the mtime proof passed and unlink() deleted the user's only copy.
+    def test_revert_keeps_a_user_file_renamed_onto_a_path_the_attempt_created(self):
+        draft = self.home / "user-draft.txt"
+        draft.write_text("subsequent user change")
+        readme, path = self.readme_outcome(None)
+
+        def finish():
+            readme.write_text("bad attempt")
+            draft.replace(readme)  # after the attempt ended; no timestamp is touched
+        out = self.open_then_settle(path, finish, changed=[str(readme)], ended=int(draft.stat().st_mtime) + 1,
+                                    written={str(readme): _sha("bad attempt")})
+        self.assertEqual(readme.read_text(), "subsequent user change")
+        self.assertEqual((out["settled"], self.record(path)["state"]), ("paused", "paused"))
+
+    def test_revert_keeps_a_user_file_renamed_onto_a_path_the_attempt_modified(self):
+        draft = self.home / "user-draft.txt"
+        draft.write_text("subsequent user change")
+        readme, path = self.readme_outcome("initial")
+
+        def finish():
+            readme.write_text("bad attempt")
+            draft.replace(readme)
+        out = self.open_then_settle(path, finish, changed=[str(readme)], ended=int(draft.stat().st_mtime) + 1,
+                                    written={str(readme): _sha("bad attempt")})
+        self.assertEqual(readme.read_text(), "subsequent user change")
+        self.assertEqual((out["settled"], self.record(path)["state"]), ("paused", "paused"))
+
+    def test_a_declared_file_without_an_end_hash_is_never_reverted(self):
+        for written in ({}, {"other": _sha("bad attempt")}, "not a map"):
+            with self.subTest(written=written):
+                self.setUp()  # a fresh home: the same card id cannot be approved twice
+                readme, path = self.readme_outcome(None)
+                out = self.open_then_settle(path, lambda r=readme: r.write_text("bad attempt"),
+                                            changed=[str(readme)], written=written)
+                self.assertEqual(readme.read_text(), "bad attempt")
+                self.assertEqual((out["settled"], self.record(path)["state"]), ("paused", "paused"))
+
+    # P1-2: the exact sentence routed to an outcome, but `_AMOUNT` needed a digit before the point: "no $ cap"
+    def test_a_half_dollar_cap_with_no_leading_digit_is_the_budget(self):
+        from src.plugin_bundle.omh import persistent_input as pi
+        text = "Keep unit price below $10, spend no higher than $.50 on fixes."
+        self.assertEqual(pi.parse(text, policy="natural"), ("outcome", text))
+        card = po.card_for(self.home, text, dict(self.spec, hold=False))
+        self.assertEqual(card["budget_usd"], 0.5)
+        self.assertIn("budget $0.5 ", po.render(card))
+        self.assertNotIn("no $ cap", po.render(card))
+
+    def test_every_written_amount_form_parses_as_the_spend_cap(self):
+        for amount, usd in (("$.50", 0.5), ("$ .50", 0.5), (".5 dollars", 0.5), ("$0.5", 0.5), ("$1", 1.0),
+                            ("$1,000.00", 1000.0), ("1,000 dollars", 1000.0), ("0.50 usd", 0.5), ("$12", 12.0)):
+            with self.subTest(amount=amount):
+                text = f"Keep unit price below $10, spend no higher than {amount} on fixes."
+                self.assertEqual(po.stated_budget(text), usd)
+        for text, usd in (("Keep unit price below $10 with a $1,000.00 budget.", 1000.0),
+                          ("Keep unit price below $10, budget: $.75.", 0.75),
+                          ("Keep unit price below $10, spend $1. Then stop.", 1.0),  # "$1." is a dollar
+                          ("Keep unit price below $.50.", None)):  # a target is not a budget
+            with self.subTest(text=text):
+                self.assertEqual(po.stated_budget(text), usd)
+
+
+def _bsha(data):
+    import hashlib
+    return None if data is None else hashlib.sha256(data).hexdigest()
+
+
+def _bytes_or_none(path):
+    return path.read_bytes() if path.is_file() else None
+
+
+class AstraFinalReviewProbes(unittest.TestCase):
+    """The two blockers of the final re-review of 2a83c0f98 (#4043), with the reviewer's exact inputs: metric 4
+    against target 10, worker-end hashes declared before the user saves. Rollback is byte-exact and all-or-nothing;
+    settlement is total and counts each attempt once."""
+
+    setUp = AstraReviewProbes.setUp  # borrowed, not inherited: the parents' tests must not run twice
+    outcome = AstraReviewProbes.outcome
+    record = AstraReviewProbes.record
+    open_then_settle = AstraReviewProbes.open_then_settle
+
+    def two_files(self, a, b):
+        files = (self.home / "a.txt", self.home / "b.txt")
+        for path, data in zip(files, (a, b)):
+            if data is not None:
+                path.write_bytes(data)
+        _, path = self.outcome(work=[str(p) for p in files])
+        return files, path
+
+    def assert_settled_once(self, path, state):
+        record = self.record(path)
+        self.assertEqual((record["state"], record["attempts"], "card" in record, len(record["settled"])),
+                         (state, 1, False, 1))
+        return record
+
+    # P1-1: B saved by the user as CRLF; a text read normalised it to the snapshot and A alone was reverted
+    def test_crlf_user_save_refuses_the_whole_rollback(self):
+        (a, b), path = self.two_files(b"original\n", b"draft\n")
+
+        def finish():
+            a.write_bytes(b"bad attempt\n")
+            b.write_bytes(b"worker draft\n")
+            b.write_bytes(b"draft\r\n")  # the user's save, after the worker declared its end hashes
+        out = self.open_then_settle(path, finish, changed=[str(a), str(b)],
+                                    written={str(a): _bsha(b"bad attempt\n"), str(b): _bsha(b"worker draft\n")})
+        self.assertEqual((a.read_bytes(), b.read_bytes()), (b"bad attempt\n", b"draft\r\n"))
+        self.assertEqual((out["settled"], out["state"]), ("paused", "paused"))
+        self.assertEqual(self.assert_settled_once(path, "paused")["paused_kind"], "worse")
+
+    # P1-2: B created by the worker, then saved by the user as UTF-16; settlement crashed on byte 0xff after the
+    # attempt was saved, so the next tick counted the same card again
+    def test_utf16_user_save_settles_once_and_pauses(self):
+        (a, b), path = self.two_files(b"original\n", None)
+        user = "user".encode("utf-16")
+
+        def finish():
+            a.write_bytes(b"bad attempt\n")
+            b.write_bytes(b"worker draft\n")
+            b.write_bytes(user)
+        written = {str(a): _bsha(b"bad attempt\n"), str(b): _bsha(b"worker draft\n")}
+        out = self.open_then_settle(path, finish, changed=[str(a), str(b)], written=written)
+        self.assertEqual((out["settled"], out["state"]), ("paused", "paused"))
+        with _kanban_host(changed=[str(a), str(b)], written=written):
+            self.assertTrue(po.cron_tick(path)["stopJob"])
+        self.assertEqual((a.read_bytes(), b.read_bytes()), (b"bad attempt\n", user))
+        self.assertEqual(self.assert_settled_once(path, "paused")["paused_kind"], "worse")
+
+    def test_an_error_while_settling_pauses_once_with_a_typed_reason(self):
+        _, path = self.outcome()
+        out = self.open_then_settle(path, lambda: self.counter.write_bytes(b"\xff\xfe4\x00"),
+                                    changed=[str(self.counter)], written={str(self.counter): _bsha(b"\xff\xfe4\x00")})
+        self.assertEqual((out["settled"], out["state"]), ("paused", "paused"))
+        with _kanban_host():
+            po.cron_tick(path)
+        record = self.assert_settled_once(path, "paused")
+        self.assertEqual((record["paused_kind"], record["settled"][0]["kind"]), ("settle_error", "settle_error"))
+        self.assertEqual([w["event"] for w in record["wakes"]], ["permission"])
+        self.assertEqual(self.counter.read_bytes(), b"\xff\xfe4\x00")  # nothing judged, nothing touched
+
+    def test_a_card_already_settled_is_retired_without_a_second_count(self):
+        _, path = self.outcome()
+        with _kanban_host():
+            po.cron_tick(path)
+        record = self.record(path)
+        record["settled"] = [{"task": record["card"]["task"], "verdict": "worse"}]
+        path.write_text(json.dumps(record))
+        with _kanban_host(changed=[str(self.counter)]):
+            po.cron_tick(path)
+        record = self.record(path)
+        self.assertEqual((record["attempts"], "card" in record, len(record["settled"])), (0, False, 1))
+
+    def test_property_outside_git_no_byte_is_touched_and_each_attempt_counts_once(self):
+        import random
+        rng = random.Random(4043)
+        encodings = ("utf-8", "utf-16", "utf-16-be", "utf-32", "latin-1", "cp1252", "shift_jis")
+
+        def blob():
+            if rng.random() < 0.3:
+                return bytes(rng.randrange(256) for _ in range(rng.randrange(0, 16)))
+            text = rng.choice(("draft", "user", "worker draft", "ünïcödé", "")) + rng.choice(("\n", "\r\n", "\r", ""))
+            return text.encode(rng.choice(encodings), errors="replace")
+
+        def place(path, data):
+            if data is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.write_bytes(data)
+        outcomes = set()
+        for case in range(40):
+            with self.subTest(case=case):
+                self.setUp()  # a fresh home: the same card id cannot be approved twice
+                files = [self.home / f"w{i}.txt" for i in range(rng.randrange(1, 4))]
+                original = {f: blob() if rng.random() < 0.7 else None for f in files}
+                worker = {f: blob() if rng.random() < 0.85 else None for f in files}
+                user = {f: worker[f] if rng.random() < 0.6 else (blob() if rng.random() < 0.9 else None)
+                        for f in files}
+                for f in files:
+                    place(f, original[f])
+                _, path = self.outcome(work=[str(f) for f in files])
+
+                def finish():
+                    for f in files:
+                        place(f, worker[f])
+                    for f in files:
+                        place(f, user[f])
+                written = {str(f): _bsha(worker[f]) for f in files}
+                out = self.open_then_settle(path, finish, changed=[str(f) for f in files], written=written)
+                final = {f: _bytes_or_none(f) for f in files}
+                # a worse attempt is never undone: paused, every file exactly as the user left it
+                self.assertEqual((out["settled"], out["state"], final), ("paused", "paused", user))
+                outcomes.add(out["settled"])
+                with _kanban_host():
+                    po.cron_tick(path)  # a later tick never counts the settled attempt again
+                self.assertEqual(self.record(path)["attempts"], 1)
+        self.assertEqual(outcomes, {"paused"})
+
+
+def _git(cwd, *args):
+    import subprocess
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+_ARMED = []  # (victim, work dir): delete victim at the first in-process write inside the work dir, then disarm
+_HOOKED = []
+
+
+def _delete_on_first_write(event, args):
+    if not _ARMED or event not in ("open", "os.replace", "os.rename", "os.remove"):
+        return
+    victim, workdir = _ARMED[0]
+    if event == "open":
+        target, mode, flags = args
+        writes = (isinstance(mode, str) and any(c in mode for c in "wax+")) or (
+            mode is None and isinstance(flags, int) and flags & (os.O_WRONLY | os.O_RDWR))
+        if not (writes and isinstance(target, (str, bytes)) and Path(os.fsdecode(target)).parent == workdir):
+            return
+    _ARMED.clear()  # before unlink: unlink raises its own os.remove event
+    victim.unlink(missing_ok=True)
+
+
+class WorseAttemptTouchesNothing(unittest.TestCase):
+    """#4043: a worse attempt is never undone automatically, in or out of git. It pauses, touches no file and no git
+    state, and wakes the person once. The reviewer's symlink, mid-rollback deletion, moved-HEAD and dirty inputs."""
+
+    setUp = AstraReviewProbes.setUp  # borrowed, not inherited: the parents' tests must not run twice
+    outcome = AstraReviewProbes.outcome
+    record = AstraReviewProbes.record
+    open_then_settle = AstraReviewProbes.open_then_settle
+    two_files = AstraFinalReviewProbes.two_files
+    assert_settled_once = AstraFinalReviewProbes.assert_settled_once
+
+    def assert_asked(self, out, path, files):
+        record = self.assert_settled_once(path, "paused")
+        self.assertEqual((out["settled"], record["paused_kind"], out["wakeAgent"]), ("paused", "worse", True))
+        self.assertTrue(out["message"].startswith("metric got worse after attempt 1 (before 4, after "))
+        for f in files:
+            self.assertIn(str(f), out["message"])
+        with _kanban_host():  # paused: the next tick is silent, so the person is woken once
+            self.assertFalse(po.cron_tick(path)["wakeAgent"])
+
+    # reviewer P1-1: B links to source.txt (B0); the worker writes B1 through the link; metric 4 vs 10
+    def test_symlink_input_touches_nothing_and_pauses(self):
+        source = self.home / "source.txt"
+        source.write_bytes(b"B0\n")
+        a, b = self.home / "a.txt", self.home / "b.txt"
+        a.write_bytes(b"A0\n")
+        b.symlink_to(source)
+        _, path = self.outcome(work=[str(a), str(b)])
+
+        def finish():
+            a.write_bytes(b"A1\n")
+            b.write_bytes(b"B1\n")
+        out = self.open_then_settle(path, finish, changed=[str(a), str(b)])
+        self.assertEqual((b.is_symlink(), source.read_bytes(), a.read_bytes()), (True, b"B1\n", b"A1\n"))
+        self.assert_asked(out, path, [a, b])
+
+    # reviewer P1-2: B is deleted at the first write of the settlement (B existing before, or created by the worker)
+    def test_deletion_mid_settlement_input_touches_nothing_and_pauses(self):
+        import sys
+        if not _HOOKED:  # an audit hook cannot be removed; it stays inert while _ARMED is empty
+            sys.addaudithook(_delete_on_first_write)
+            _HOOKED.append(True)
+        self.addCleanup(_ARMED.clear)
+        for b0 in (b"B0\n", None):
+            with self.subTest(existing=b0 is not None):
+                self.setUp()
+                (a, b), path = self.two_files(b"A0\n", b0)
+
+                def finish(a=a, b=b):
+                    a.write_bytes(b"A1\n")
+                    b.write_bytes(b"B1\n")
+                    _ARMED[:] = [(b, self.home)]
+                out = self.open_then_settle(path, finish, changed=[str(a), str(b)])
+                self.assertEqual(_ARMED, [(b, self.home)], "settlement wrote inside the work dir")
+                _ARMED.clear()
+                self.assertEqual((a.read_bytes(), b.read_bytes()), (b"A1\n", b"B1\n"))
+                self.assert_asked(out, path, [a, b])
+
+    def git_outcome(self):
+        ws = self.home / "ws"
+        ws.mkdir()
+        _git(ws, "init", "-q")
+        for key, value in (("user.name", "t"), ("user.email", "t@example.com"), ("commit.gpgsign", "false")):
+            _git(ws, "config", key, value)
+        counter = ws / "counter"
+        counter.write_text("4")
+        _git(ws, "add", "counter")
+        _git(ws, "commit", "-qm", "base")
+        _, path = self.outcome(metric=f"cat {counter.as_posix()}", work=[str(counter)])
+        return ws, counter, path
+
+    def attempt(self, ws, counter, path, after=lambda: None):
+        """The drift tick opens one card; the worker commits a worse counter; `after` runs; then settlement."""
+        with _kanban_host():
+            self.assertEqual(po.cron_tick(path)["card"], "t_1")
+        counter.write_text("2")
+        _git(ws, "commit", "-qam", "attempt")
+        sha = _git(ws, "rev-parse", "HEAD")
+        after()
+        with _kanban_host(changed=[str(counter)], commit=sha):
+            return sha, po.cron_tick(path)
+
+    def test_moved_head_pauses_and_touches_nothing(self):
+        ws, counter, path = self.git_outcome()
+
+        def user_commit():
+            (ws / "notes").write_text("user")
+            _git(ws, "add", "notes")
+            _git(ws, "commit", "-qm", "user")
+        _, out = self.attempt(ws, counter, path, user_commit)
+        head = _git(ws, "rev-parse", "HEAD")
+        self.assertEqual((counter.read_text(), _git(ws, "log", "-1", "--format=%s")), ("2", "user"))
+        self.assert_asked(out, path, [counter])
+        self.assertEqual(_git(ws, "rev-parse", "HEAD"), head)
+
+    def test_dirty_tree_pauses_and_touches_nothing(self):
+        for name, dirty in (("tracked", lambda ws, c: c.write_text("3")),
+                            ("untracked", lambda ws, c: (ws / "scratch.txt").write_text("user"))):
+            with self.subTest(dirty=name):
+                self.setUp()
+                ws, counter, path = self.git_outcome()
+                sha, out = self.attempt(ws, counter, path, lambda: dirty(ws, counter))
+                self.assertEqual(_git(ws, "rev-parse", "HEAD"), sha)
+                self.assertEqual(counter.read_text(), "3" if name == "tracked" else "2")
+                self.assert_asked(out, path, [counter])
+
+
+_AT_GIT_REVERT = []  # the person's change, run once when anything launches `git revert` (the reviewer's race window)
+_SPAWN_HOOKED = []
+
+
+def _race_at_git_revert(event, args):
+    if event != "subprocess.Popen" or not _AT_GIT_REVERT:
+        return
+    argv = args[1] if isinstance(args[1], (list, tuple)) else [args[1]]
+    if "revert" in [str(arg) for arg in argv]:
+        _AT_GIT_REVERT.pop()()  # popped first: the change may spawn git itself
+
+
+class NoAutoRevert(unittest.TestCase):
+    """#4043 binding decision: any automatic revert of a live workspace races the person (check, then act), so there
+    is none. A worse attempt touches no file and no git state: the outcome pauses (paused_kind "worse") and the person
+    is woken once with before/after, `git revert <sha>` when the attempt recorded one, and the changed files. The
+    reviewer's deletion-after-validation and HEAD-change inputs run at the moment `git revert` would launch."""
+
+    setUp = AstraReviewProbes.setUp  # borrowed, not inherited: the parents' tests must not run twice
+    outcome = AstraReviewProbes.outcome
+    record = AstraReviewProbes.record
+    assert_settled_once = AstraFinalReviewProbes.assert_settled_once
+
+    def repo(self, files):
+        ws = self.home / "ws"
+        ws.mkdir()
+        _git(ws, "init", "-q")
+        for key, value in (("user.name", "t"), ("user.email", "t@example.com"), ("commit.gpgsign", "false")):
+            _git(ws, "config", key, value)
+        for name, data in files.items():
+            (ws / name).write_bytes(data)
+        _git(ws, "add", "-A")
+        _git(ws, "commit", "-qm", "base")
+        return ws
+
+    def worse_attempt(self, ws, edits, race=None, commit=True):
+        """Metric `cat a.txt` 4 against at least 10: drift opens one card, the worker writes `edits` and commits
+        (a.txt -> 2), then settlement runs with `race` armed at any `git revert` launch. If nothing launched one,
+        the person's change lands right after settlement instead: the final workspace is the person's either way."""
+        import sys
+        if not _SPAWN_HOOKED:  # an audit hook cannot be removed; it stays inert while _AT_GIT_REVERT is empty
+            sys.addaudithook(_race_at_git_revert)
+            _SPAWN_HOOKED.append(True)
+        self.addCleanup(_AT_GIT_REVERT.clear)
+        files = [str(ws / name) for name in edits]
+        _, path = self.outcome(metric=f"cat {(ws / 'a.txt').as_posix()}", work=files)
+        with _kanban_host():
+            self.assertEqual(po.cron_tick(path)["card"], "t_1")
+        for name, data in edits.items():
+            (ws / name).write_bytes(data)
+        _git(ws, "add", "-A")
+        _git(ws, "commit", "-qm", "attempt")
+        sha = _git(ws, "rev-parse", "HEAD")
+        _AT_GIT_REVERT[:] = [race] if race else []
+        with _kanban_host(changed=files, commit=sha if commit else None):
+            out = po.cron_tick(path)
+        if _AT_GIT_REVERT:
+            _AT_GIT_REVERT.pop()()
+        return path, sha, files, out
+
+    def workspace(self, ws):
+        """Every byte outside .git, HEAD, and git status: the whole state the person sees."""
+        files = {str(p.relative_to(ws)): p.read_bytes() for p in sorted(ws.rglob("*"))
+                 if p.is_file() and ".git" not in p.relative_to(ws).parts}
+        return files, _git(ws, "rev-parse", "HEAD"), _git(ws, "status", "--porcelain", "--untracked-files=all")
+
+    def assert_asked_once(self, out, path, sha, files):
+        record = self.assert_settled_once(path, "paused")
+        self.assertEqual((out["settled"], out["state"], record["paused_kind"], out["wakeAgent"]),
+                         ("paused", "paused", "worse", True))
+        undo = f"; to undo: git revert {sha}" if sha else ""
+        self.assertEqual(out["message"], f"metric got worse after attempt 1 (before 4, after 2){undo}. "
+                                         f"Changed files: {', '.join(files)}.")
+        self.assertEqual([w["event"] for w in record["wakes"]], ["permission"])
+        with _kanban_host():  # paused: the next tick is silent, so the person is woken once
+            later = po.cron_tick(path)
+        self.assertEqual((later["wakeAgent"], "message" in later), (False, False))
+
+    # reviewer P1: A 4 -> 2, B B0 -> B1 (or created B1); the person deletes B when `git revert` launches
+    def test_deletion_after_validation_leaves_the_workspace_byte_identical_and_pauses(self):
+        for existing in (True, False):
+            with self.subTest(existing_b=existing):
+                self.setUp()
+                ws = self.repo({"a.txt": b"4", **({"b.txt": b"B0"} if existing else {})})
+                path, sha, files, out = self.worse_attempt(ws, {"a.txt": b"2", "b.txt": b"B1"},
+                                                           lambda: (ws / "b.txt").unlink())
+                self.assertEqual(self.workspace(ws), ({"a.txt": b"2"}, sha, "D b.txt"))
+                self.assert_asked_once(out, path, sha, files)
+
+    # reviewer P1: the person commits an unrelated edit, or creates an untracked note, when `git revert` launches
+    def test_head_change_at_revert_time_leaves_the_workspace_byte_identical_and_pauses(self):
+        for kind in ("commit", "untracked"):
+            with self.subTest(change=kind):
+                self.setUp()
+                ws = self.repo({"a.txt": b"4", "b.txt": b"B0"})
+                heads = []
+
+                def change(ws=ws, kind=kind, heads=heads):
+                    (ws / "note.txt").write_bytes(b"user")
+                    if kind == "commit":
+                        _git(ws, "add", "note.txt")
+                        _git(ws, "commit", "-qm", "user")
+                        heads.append(_git(ws, "rev-parse", "HEAD"))
+                path, sha, files, out = self.worse_attempt(ws, {"a.txt": b"2", "b.txt": b"B1"}, change)
+                user_head = heads[0] if heads else sha
+                self.assertEqual(self.workspace(ws), ({"a.txt": b"2", "b.txt": b"B1", "note.txt": b"user"},
+                                                      user_head, "" if kind == "commit" else "?? note.txt"))
+                self.assert_asked_once(out, path, sha, files)
+
+    def test_clean_git_attempt_pauses_with_the_suggested_git_revert(self):
+        for recorded in (True, False):
+            with self.subTest(commit_recorded=recorded):
+                self.setUp()
+                ws = self.repo({"a.txt": b"4"})
+                path, sha, files, out = self.worse_attempt(ws, {"a.txt": b"2"}, commit=recorded)
+                self.assertEqual(self.workspace(ws), ({"a.txt": b"2"}, sha, ""))
+                self.assert_asked_once(out, path, sha if recorded else None, files)
+                if recorded:  # the suggested command is the real undo when the person runs it
+                    _git(ws, "revert", "--no-edit", sha)
+                    self.assertEqual((ws / "a.txt").read_bytes(), b"4")
+
+
+class AstraFinalReviewFix(unittest.TestCase):
+    """Final review of 73eacb85a (#4043): one pause is exactly one wake, and the metric script runs on Windows."""
+
+    setUp = AstraReviewProbes.setUp  # borrowed, not inherited: the parents' tests must not run twice
+    outcome = AstraReviewProbes.outcome
+    record = AstraReviewProbes.record
+    open_then_settle = AstraReviewProbes.open_then_settle
+
+    # reviewer P2: "spend no higher than $.50", unrecorded Kanban cost, one worse attempt 4 -> 2 recorded
+    # [budget_out, permission]: two wake slots for one pause
+    def test_a_capped_worse_attempt_records_exactly_one_wake(self):
+        for text in ("Keep the counter at least 10, spend no higher than $.50 on fixes.",
+                     "Keep the counter at least 10"):
+            with self.subTest(text=text):
+                self.setUp()
+                _, path = self.outcome(text=text)
+                out = self.open_then_settle(path, lambda: self.counter.write_text("2"), changed=[str(self.counter)])
+                record = self.record(path)
+                self.assertEqual((record["budget_usd"], record["state"], record["paused_kind"]),
+                                 (0.5 if "$" in text else None, "paused", "worse"))
+                self.assertEqual([w["event"] for w in record["wakes"]], ["permission"])
+                self.assertTrue(out["wakeAgent"] and out["message"].startswith("metric got worse after attempt 1"))
+
+    # test-windows (run 50850858222): text mode writes the drafted metric line as CRLF, so sh ran `cat <path>\r`
+    def test_the_drafted_metric_script_is_lf_under_windows_text_mode(self):
+        write_text = Path.write_text
+
+        def windows_text_mode(self, data, encoding=None, errors=None, newline=None):
+            return write_text(self, data, encoding=encoding, errors=errors,
+                              newline="\r\n" if newline is None else newline)
+        with mock.patch.object(Path, "write_text", windows_text_mode):
+            card = po.card_for(self.home, "keep the counter at least 10", self.spec)
+        self.assertEqual(card["baseline"], 4.0)
+        self.assertNotIn(b"\r", Path(card["metric"]).read_bytes())
+
+
+if __name__ == "__main__":
+    unittest.main()

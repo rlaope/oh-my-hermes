@@ -17,7 +17,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
+use portable_pty::{native_pty_system, Child, ChildKiller, CommandBuilder, MasterPty, PtyPair, PtySize, SlavePty};
 use serde::Serialize;
 
 use crate::acp_agents::{self, AcpEntry};
@@ -1033,6 +1033,27 @@ fn clamp_size(cols: u16, rows: u16) -> PtySize {
     PtySize { cols: cols.clamp(2, 1000), rows: rows.clamp(2, 500), pixel_width: 0, pixel_height: 0 }
 }
 
+/// A program running in a new pseudo-terminal, with both of the terminal's handles.
+pub(crate) struct Started {
+    pub master: Box<dyn MasterPty + Send>,
+    pub reader: Box<dyn Read + Send>,
+    pub writer: Box<dyn Write + Send>,
+    pub child: Box<dyn Child + Send + Sync>,
+}
+
+/// Start a program in `pair` with `spawn`. The handles come first: one that cannot be had (no descriptor left) fails
+/// the start before there is a program, which nobody would wait for.
+pub(crate) fn start_in<F>(pair: PtyPair, spawn: F) -> Result<Started, anyhow::Error>
+where
+    F: FnOnce(&(dyn SlavePty + Send)) -> Result<Box<dyn Child + Send + Sync>, anyhow::Error>,
+{
+    let reader = pair.master.try_clone_reader()?;
+    let writer = pair.master.take_writer()?;
+    let child = spawn(&*pair.slave);
+    drop(pair.slave); // only the child holds the terminal side, so its exit ends our reads
+    Ok(Started { master: pair.master, reader, writer, child: child? })
+}
+
 impl Sessions {
     pub fn new() -> Arc<Sessions> {
         Arc::new(Sessions::default())
@@ -1088,10 +1109,7 @@ impl Sessions {
             cmd.env(crate::program_resume::TOKEN_ENV, token);
         }
         let pair = native_pty_system().openpty(clamp_size(cols, rows)).map_err(|e| e.to_string())?;
-        let mut child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
-        drop(pair.slave); // only the child holds the terminal side, so its exit ends our reads
-        let reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
-        let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+        let Started { master, reader, writer, mut child } = start_in(pair, |s| s.spawn_command(cmd)).map_err(|e| e.to_string())?;
         let killer = child.clone_killer();
         let pid = child.process_id();
         let exited = Arc::new(AtomicBool::new(false));
@@ -1120,13 +1138,14 @@ impl Sessions {
                     r.program_ended();
                 }
                 // what the program printed last is handed on before its exit is, whatever the page has drawn
+                out.held_to_the_end();
                 out.flow.drain(Duration::from_millis(120));
                 if let Ok(mut f) = sink.lock() {
                     f(Output::Exit(code));
                 }
             });
         }
-        self.live.lock().unwrap().insert(id, Live { master: pair.master, input, writer_done, killer, pid, exited, out, account_env: account_env.to_vec(), resume: resume_state, resume_token, start: None, shell: None, conv: None });
+        self.live.lock().unwrap().insert(id, Live { master, input, writer_done, killer, pid, exited, out, account_env: account_env.to_vec(), resume: resume_state, resume_token, start: None, shell: None, conv: None });
         Ok(id)
     }
 
@@ -1482,11 +1501,7 @@ impl Sessions {
             ids.iter().filter_map(|id| g.get(id).map(|l| l.out.clone())).collect()
         };
         for o in outs {
-            {
-                let mut b = o.hold.bytes.lock().unwrap();
-                o.hold.on.store(false, Ordering::SeqCst);
-                *o.hold.back.lock().unwrap() = Some(std::mem::take(&mut *b));
-            }
+            o.hold.call_off();
             o.flow.hold(false);
             #[cfg(target_os = "macos")]
             o.hold.wake_until(|| o.hold.back.lock().unwrap().is_none(), Duration::from_millis(200));
@@ -1602,6 +1617,7 @@ impl Sessions {
                 if let Some(r) = &resume {
                     r.program_ended();
                 }
+                out.held_to_the_end();
                 out.flow.drain(Duration::from_millis(120));
                 if let Ok(mut f) = sink.lock() {
                     f(Output::Exit(None));
@@ -1837,6 +1853,17 @@ fn spawn_reader(id: u32, mut reader: Box<dyn Read + Send>, sink: Sink, out: Arc<
                 // Once the session is closed, what is left is read and dropped instead of handed on: closing a
                 // pseudo-terminal can wait until its output has been read (ConPTY, documented for ClosePseudoConsole).
                 let mut forward = true;
+                // Program Resume reports are read here and nowhere else; the bytes go on to the page unchanged
+                let mut hand_on = |b: &[u8], forward: bool| {
+                    if let Some(t) = resume.as_mut() {
+                        t.feed(b);
+                    }
+                    osc.feed(b, &mut |ev| {
+                        let mut st = out.osc_state.lock().unwrap();
+                        *st = if ev.clear { None } else { Some(ev) };
+                    });
+                    forward && out.pipe.push(b)
+                };
                 loop {
                     // rule 69: the hand-over to the keeper stops this reader for good; a hold called off gives back
                     // what it held, first
@@ -1844,14 +1871,7 @@ fn spawn_reader(id: u32, mut reader: Box<dyn Read + Send>, sink: Sink, out: Arc<
                         break;
                     }
                     if let Some(back) = out.hold.given_back() {
-                        if let Some(t) = resume.as_mut() {
-                            t.feed(&back);
-                        }
-                        osc.feed(&back, &mut |ev| {
-                            let mut st = out.osc_state.lock().unwrap();
-                            *st = if ev.clear { None } else { Some(ev) };
-                        });
-                        forward = forward && out.pipe.push(&back);
+                        forward = hand_on(&back, forward);
                     }
                     forward = forward && out.flow.may_read();
                     let room = out.hold.room(buf.len());
@@ -1872,17 +1892,18 @@ fn spawn_reader(id: u32, mut reader: Box<dyn Read + Send>, sink: Sink, out: Arc<
                             if out.hold.take(&buf[..n]) {
                                 continue;
                             }
-                            // Program Resume reports are read here and nowhere else; the bytes go on to the page unchanged
-                            if let Some(t) = resume.as_mut() {
-                                t.feed(&buf[..n]);
+                            // the hold was called off during this read: what it held was printed before
+                            if let Some(back) = out.hold.given_back() {
+                                forward = hand_on(&back, forward);
                             }
-                            osc.feed(&buf[..n], &mut |ev| {
-                                let mut st = out.osc_state.lock().unwrap();
-                                *st = if ev.clear { None } else { Some(ev) };
-                            });
-                            forward = forward && out.pipe.push(&buf[..n]);
+                            forward = hand_on(&buf[..n], forward);
                         }
                     }
+                }
+                // the output ended: what is still held goes to the page if the hold is called off
+                out.held_to_the_end();
+                if let Some(back) = out.hold.given_back() {
+                    hand_on(&back, forward);
                 }
                 out.hold.ended.store(true, Ordering::SeqCst);
                 out.pipe.end();
@@ -1930,6 +1951,14 @@ impl Out {
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     fn drawn(&self) -> bool {
         self.pipe.state.lock().unwrap().buf.is_empty() && self.flow.state.lock().unwrap().unacked == 0
+    }
+
+    /// Wait while the session is held for the keeper: until the hold is called off, the hand-over stops the reader or
+    /// the session is closed. Returns at once without a hold.
+    fn held_to_the_end(&self) {
+        while self.hold.on.load(Ordering::SeqCst) && !self.hold.stop.load(Ordering::SeqCst) && !self.flow.state.lock().unwrap().closed {
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// The session is closed: nothing more is handed on, and nothing holds the reader back.
@@ -1990,6 +2019,15 @@ impl Hold {
 
     fn woken(&self) -> bool {
         self.waking.load(Ordering::SeqCst)
+    }
+
+    /// The hold ends and the reader gets back what was held ([`Self::given_back`]).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn call_off(&self) {
+        let mut b = self.bytes.lock().unwrap();
+        // given back before the hold ends: a reader past the end of the output looks once, as soon as it has
+        *self.back.lock().unwrap() = Some(std::mem::take(&mut *b));
+        self.on.store(false, Ordering::SeqCst);
     }
 
     /// What a hold called off gives back, once.
@@ -2392,7 +2430,7 @@ impl ProcessTree {
             if job::SetInformationJobObject(h, job::EXTENDED_LIMIT_INFORMATION, &mut info as *mut _ as *mut _, size) == 0 {
                 return None;
             }
-            if job::AssignProcessToJobObject(h, child.as_raw_handle() as job::Handle) == 0 {
+            if job::AssignProcessToJobObject(h, AsRawHandle::as_raw_handle(child) as job::Handle) == 0 {
                 return None;
             }
             Some(tree)
@@ -3218,6 +3256,117 @@ mod tests {
         assert_eq!(total, TOTAL);
         assert_eq!(got.finish(), producer.join().unwrap(), "bytes were dropped, repeated or reordered");
         assert!(full > 0, "the pipe never filled, so its limit was not exercised");
+    }
+
+    #[test]
+    fn a_terminal_handle_that_cannot_be_had_leaves_no_program_behind() {
+        for fails in [Some("reader"), Some("writer"), None] {
+            let fake = fake_pty::Fake { fails, ..Default::default() };
+            let pair = PtyPair { slave: Box::new(fake.clone()), master: Box::new(fake.clone()) };
+            let got = start_in(pair, |s| s.spawn_command(CommandBuilder::new("x")));
+            assert_eq!(got.as_ref().err().map(|e| e.to_string()), fails.map(|f| format!("no {f}")));
+            let left = fake.spawned.load(Ordering::SeqCst) - fake.waited.load(Ordering::SeqCst);
+            assert_eq!(left, u32::from(got.is_ok()), "programs nobody waits for when there is no {fails:?}");
+        }
+    }
+
+    /// What a session's reads do, in order: each fills the buffer or fails (none left: the end of the output). It gets
+    /// the session's output and what the page has so far.
+    type Step = Box<dyn FnMut(&Out, &Mutex<Vec<u8>>, &mut [u8]) -> std::io::Result<usize> + Send>;
+    struct Script(Arc<Out>, Arc<Mutex<Vec<u8>>>, std::vec::IntoIter<Step>);
+
+    impl Read for Script {
+        fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+            self.2.next().map_or(Ok(0), |mut step| step(&self.0, &self.1, b))
+        }
+    }
+
+    /// The output of a session whose reads are `steps`, held from the start when `held`: its reader's state and what
+    /// the page gets.
+    fn scripted(held: bool, steps: Vec<Step>) -> (Arc<Out>, Arc<Mutex<Vec<u8>>>) {
+        let out = Out::new((FLOW_HIGH, FLOW_LOW));
+        out.hold.on.store(held, Ordering::SeqCst);
+        out.hold.waking.store(held, Ordering::SeqCst);
+        let page = Arc::new(Mutex::new(Vec::new()));
+        let to = page.clone();
+        let sink: Sink = Arc::new(Mutex::new(Box::new(move |ev| {
+            if let Output::Data(b) = ev {
+                to.lock().unwrap().extend(b);
+            }
+        })));
+        spawn_reader(0, Box::new(Script(out.clone(), page.clone(), steps.into_iter())), sink, out.clone(), None);
+        (out, page)
+    }
+
+    /// Everything the page got, once the output has ended.
+    fn all(out: &Out, page: &Mutex<Vec<u8>>) -> String {
+        out.flow.drain(Duration::from_secs(5));
+        assert!(out.flow.state.lock().unwrap().done, "the output never ended");
+        String::from_utf8(page.lock().unwrap().clone()).unwrap()
+    }
+
+    fn put(b: &mut [u8], text: &str) -> std::io::Result<usize> {
+        b[..text.len()].copy_from_slice(text.as_bytes());
+        Ok(text.len())
+    }
+
+    #[test]
+    fn a_hold_called_off_during_a_read_hands_on_what_it_held_before_that_read() {
+        // one status report split between the two reads: it is understood only when both come in order
+        const A: &str = "A\x1b]7501;state=do";
+        const B: &str = "ne\x07B";
+        for held in [false, true] {
+            let (out, page) = scripted(held, vec![
+                Box::new(|_, _, b| put(b, A)),
+                Box::new(move |out, _, b| {
+                    if held {
+                        out.hold.call_off();
+                    }
+                    put(b, B)
+                }),
+            ]);
+            assert_eq!(all(&out, &page), format!("{A}{B}"), "held: {held}");
+            assert_eq!(out.osc_state.lock().unwrap().as_ref().map(|e| e.state), Some(crate::osc7501::Status::Done), "held: {held}");
+        }
+    }
+
+    #[test]
+    fn a_hold_called_off_with_nothing_more_to_read_still_hands_on_what_it_held_once() {
+        use std::io::{Error, ErrorKind};
+        // the reader is woken from a read that brings nothing: the page has it before the next read ends
+        let (out, page) = scripted(true, vec![
+            Box::new(|_, _, b| put(b, "A")),
+            Box::new(|out, _, _| {
+                out.hold.call_off();
+                Err(Error::from(ErrorKind::Interrupted))
+            }),
+            Box::new(|_, page, b| {
+                let until = Instant::now() + Duration::from_secs(5);
+                while page.lock().unwrap().is_empty() && Instant::now() < until {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                let n = page.lock().unwrap().len();
+                put(b, &n.to_string())
+            }),
+        ]);
+        assert_eq!(all(&out, &page), "A1");
+        // that read is the output's end, or fails
+        for last in [None, Some(ErrorKind::Other)] {
+            let (out, page) = scripted(true, vec![
+                Box::new(|_, _, b| put(b, "A")),
+                Box::new(move |out, _, _| {
+                    out.hold.call_off();
+                    last.map_or(Ok(0), |k| Err(Error::from(k)))
+                }),
+            ]);
+            assert_eq!(all(&out, &page), "A", "{last:?}");
+        }
+        // the output ended while it was still held
+        let (out, page) = scripted(true, vec![Box::new(|_, _, b| put(b, "A"))]);
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(page.lock().unwrap().len(), 0, "held");
+        out.hold.call_off();
+        assert_eq!(all(&out, &page), "A", "ended while held");
     }
 
     #[test]
@@ -4431,5 +4580,91 @@ mod tests {
         }
         eprintln!("shells with the integration looked at: {ran:?} of {:?}", s.shells().iter().map(|e| &e.path).collect::<Vec<_>>());
         let _ = std::fs::remove_dir_all(&home);
+    }
+}
+
+/// A pseudo-terminal and a program that are neither, for the tests of what starts one (here and in daemon.rs).
+#[cfg(test)]
+pub(crate) mod fake_pty {
+    use super::*;
+    use portable_pty::ExitStatus;
+
+    /// Both sides of the terminal and its program. `fails`: the handle that cannot be had.
+    #[derive(Debug, Clone, Default)]
+    pub struct Fake {
+        pub fails: Option<&'static str>,
+        pub spawned: Arc<AtomicU32>,
+        pub waited: Arc<AtomicU32>,
+    }
+
+    impl Fake {
+        fn handle(&self, name: &'static str) -> Result<(), anyhow::Error> {
+            if self.fails == Some(name) {
+                return Err(anyhow::anyhow!("no {name}"));
+            }
+            Ok(())
+        }
+    }
+
+    impl MasterPty for Fake {
+        fn resize(&self, _: PtySize) -> Result<(), anyhow::Error> {
+            Ok(())
+        }
+        fn get_size(&self) -> Result<PtySize, anyhow::Error> {
+            Ok(PtySize::default())
+        }
+        fn try_clone_reader(&self) -> Result<Box<dyn Read + Send>, anyhow::Error> {
+            self.handle("reader")?;
+            Ok(Box::new(std::io::empty()))
+        }
+        fn take_writer(&self) -> Result<Box<dyn Write + Send>, anyhow::Error> {
+            self.handle("writer")?;
+            Ok(Box::new(std::io::sink()))
+        }
+        #[cfg(unix)]
+        fn process_group_leader(&self) -> Option<libc::pid_t> {
+            None
+        }
+        #[cfg(unix)]
+        fn as_raw_fd(&self) -> Option<std::os::fd::RawFd> {
+            None
+        }
+        #[cfg(unix)]
+        fn tty_name(&self) -> Option<PathBuf> {
+            None
+        }
+    }
+
+    impl SlavePty for Fake {
+        fn spawn_command(&self, _: CommandBuilder) -> Result<Box<dyn Child + Send + Sync>, anyhow::Error> {
+            self.spawned.fetch_add(1, Ordering::SeqCst);
+            Ok(Box::new(self.clone()))
+        }
+    }
+
+    impl ChildKiller for Fake {
+        fn kill(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
+            Box::new(self.clone())
+        }
+    }
+
+    impl Child for Fake {
+        fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
+            Ok(None)
+        }
+        fn wait(&mut self) -> std::io::Result<ExitStatus> {
+            self.waited.fetch_add(1, Ordering::SeqCst);
+            Ok(ExitStatus::with_exit_code(0))
+        }
+        fn process_id(&self) -> Option<u32> {
+            None
+        }
+        #[cfg(windows)]
+        fn as_raw_handle(&self) -> Option<std::os::windows::io::RawHandle> {
+            None
+        }
     }
 }

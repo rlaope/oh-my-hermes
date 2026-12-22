@@ -1053,6 +1053,14 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
         "the `hermes_skill_visibility` doctor row and the launch card's count warning.",
     ),
     ClassifiedSite(
+        "src/plugin_bundle/omh/installed_skills.py",
+        "hermes_disabled_skill_names",
+        INTENTIONAL,
+        "Hermes' `agent.skill_utils.get_disabled_skill_names` runs inside `pre_llm_call` and may raise host-specific "
+        "errors such as `yaml.YAMLError`; an empty set keeps the turn's OMH context and names what the hint "
+        "named before this check existed.",
+    ),
+    ClassifiedSite(
         'src/plugin_bundle/omh/hooks/ecosystem_hooks.py', '_append_skill_telemetry_jsonl', INTENTIONAL,
         'A failed runtime-root lookup stops optional persistence and logs only the exception class at debug, never the exception text or a claimed write.',
     ),
@@ -1244,8 +1252,11 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
 # 138 -> 139 / 125 -> 126: dag_run.settle fails closed on a check runner error (`check_error`, depth spike).
 # 139 -> 133 / 126 -> 120: F7 deleted chat_tool, context_tool, recommend_tool (2), search_tool and
 # team_tool, whose six classified handlers went with them.
-EXPECTED_HANDLER_COUNT = 133
-EXPECTED_ANCHOR_COUNT = 120
+# 139 -> 140 / 126 -> 127: `installed_skills.hermes_disabled_skill_names` around Hermes' host disabled-skill reader
+# (a raise reads as nothing turned off, instead of dropping `pre_llm_call`).
+# Merged: 139 - 6 + 1 = 134 / 126 - 6 + 1 = 121.
+EXPECTED_HANDLER_COUNT = 134
+EXPECTED_ANCHOR_COUNT = 121
 
 
 class DerivedSite(NamedTuple):

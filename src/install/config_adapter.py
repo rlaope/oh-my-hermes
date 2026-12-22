@@ -42,6 +42,9 @@ _BARE_YAML_NULLS = {"null", "Null", "NULL", "~"}
 _EMPTY_QUOTED_FLOW_SEQUENCES = {"'[]'", '"[]"'}
 _UNSUPPORTED_EXTERNAL_DIRS_SHAPE = "unsupported skills.external_dirs shape; use a YAML block list or inline list"
 _DUPLICATE_EXTERNAL_DIRS_SHAPE = "duplicate skills.external_dirs entries are unsupported; keep one YAML block list or inline list"
+_UNSUPPORTED_DISABLED_SKILLS_SHAPE = "unsupported skills.disabled shape; use a YAML block list or inline list"
+_DUPLICATE_DISABLED_SKILLS_SHAPE = "duplicate skills.disabled entries are unsupported; keep one YAML block list or inline list"
+_HERMES_ESSENTIAL_SKILLS = frozenset({"hermes-agent"})
 _DUPLICATE_ENABLED_SHAPE = "duplicate plugins.enabled keys are unsupported; keep one YAML block list or inline list"
 # The one directive Hermes' loaders and `route_endpoint_guard.scan_config` read
 # the same way (#2917). `%YAML 1.2` and `%TAG` may resolve tags and plain
@@ -301,6 +304,13 @@ def _format_external_dirs(tokens: Iterable[str], comment: str) -> list[str]:
     return ["  external_dirs:" + comment, *[f"    - {token}" for token in tokens]]
 
 
+def _format_disabled_skills(tokens: Iterable[str], comment: str) -> list[str]:
+    items = list(tokens)
+    if not items:
+        return ["  disabled: []" + comment]
+    return ["  disabled:" + comment, *[f"    - {token}" for token in items]]
+
+
 def _external_dir_item_value(line: str) -> str | None:
     if line.startswith("    - ") or line.startswith("  - "):
         value = _yaml_code(line.strip()[2:]).strip()
@@ -316,11 +326,11 @@ def _external_dir_item_prefix(line: str) -> str | None:
     return None
 
 
-def _classify_inline_external_dirs(line: str) -> _InlineExternalDirs:
+def _classify_inline_skills_list(line: str, key: str) -> _InlineExternalDirs:
     # Readers stay non-throwing for doctor/probe stability: unsupported inline
-    # scalars mean "no valid dirs observed". Mutations remain strict and reject
+    # scalars mean "no valid entries observed". Mutations remain strict and reject
     # matched-but-unsupported shapes instead of guessing YAML semantics.
-    match = re.match(r"^  external_dirs:\s*(?P<value>\S.*)$", line)
+    match = re.match(rf"^  {re.escape(key)}:\s*(?P<value>\S.*)$", line)
     if not match:
         return _InlineExternalDirs(False, False, [])
     value = match.group("value").strip()
@@ -334,7 +344,7 @@ def _classify_inline_external_dirs(line: str) -> _InlineExternalDirs:
     if not (code.startswith("[") and code.endswith("]")):
         return unsupported
     # Keep the actual YAML tokens to preserve quoting, including strings
-    # such as 'null'. Decoded paths are for matching registrations only.
+    # such as 'null'. Decoded values are for matching entries only.
     inner = code[1:-1].strip()
     parts = _split_flow_items(inner) if inner else []
     if parts is None:
@@ -351,8 +361,20 @@ def _classify_inline_external_dirs(line: str) -> _InlineExternalDirs:
     return _InlineExternalDirs(True, True, values, tokens, comment)
 
 
+def _classify_inline_external_dirs(line: str) -> _InlineExternalDirs:
+    return _classify_inline_skills_list(line, "external_dirs")
+
+
+def _classify_inline_disabled_skills(line: str) -> _InlineExternalDirs:
+    return _classify_inline_skills_list(line, "disabled")
+
+
 def _external_dirs_block_line(line: str) -> bool:
     return re.fullmatch(r"  external_dirs:\s*(?:#.*)?", line) is not None
+
+
+def _disabled_skills_block_line(line: str) -> bool:
+    return re.fullmatch(r"  disabled:\s*(?:#.*)?", line) is not None
 
 
 def _block_header(line: str, key: str) -> bool:
@@ -561,6 +583,74 @@ def external_dirs(config_text: str) -> list[str]:
                 in_external = False
                 continue
             in_external = _external_dirs_block_line(line)
+            continue
+    return result
+
+
+def _validate_disabled_skills_entries(config_text: str) -> None:
+    """Refuse `skills.disabled` shapes whose reading here could disagree with Hermes."""
+    lines = config_text.splitlines()
+    guard = _section_shape_guard(lines, "skills")
+    if guard:
+        raise ValueError(guard)
+    if any(_references_mapping_key(line, "skills.disabled") for line in lines):
+        raise ValueError("dotted skills.disabled is user-owned; leaving it alone")
+    in_skills = False
+    first_child = False
+    disabled_declarations = 0
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if _ends_top_level_node(line):
+            in_skills = _skills_block_line(line)
+            first_child = in_skills
+            continue
+        if in_skills:
+            guard = _document_syntax_guard([line])
+            if guard:
+                raise ValueError(guard)
+        if in_skills and first_child:
+            if stripped.startswith(("{", "[")):
+                raise ValueError("flow skills configuration is user-owned; leaving it alone")
+            first_child = False
+        if in_skills and line.startswith("  ") and not line.startswith("    "):
+            inline = _classify_inline_disabled_skills(line)
+            if inline.matched or _disabled_skills_block_line(line):
+                disabled_declarations += 1
+                if disabled_declarations > 1:
+                    raise ValueError(_DUPLICATE_DISABLED_SKILLS_SHAPE)
+                if inline.matched and not inline.supported:
+                    raise ValueError(_UNSUPPORTED_DISABLED_SKILLS_SHAPE)
+
+
+def disabled_skills(config_text: str) -> list[str]:
+    """Read Hermes' `skills.disabled` list from `config.yaml` without importing PyYAML."""
+    lines = config_text.removeprefix("\ufeff").splitlines()
+    result: list[str] = []
+    in_skills = False
+    in_disabled = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            continue
+        if _ends_top_level_node(line):
+            in_skills = _skills_block_line(line)
+            in_disabled = False
+            continue
+        if in_skills and in_disabled:
+            value = _external_dir_item_value(line)
+            if value is not None:
+                result.append(value)
+                continue
+        if in_skills and line.startswith("  ") and not line.startswith("    "):
+            inline = _classify_inline_disabled_skills(line)
+            if inline.matched:
+                if inline.supported:
+                    result.extend(inline.values)
+                in_disabled = False
+                continue
+            in_disabled = _disabled_skills_block_line(line)
             continue
     return result
 
@@ -2701,6 +2791,212 @@ def _remove_external_dir_items(config_text: str, should_remove: Callable[[str], 
     if not changed:
         return ConfigChange(False, "external dir absent", config_text)
     return ConfigChange(True, "removed external dir", "\n".join(output).rstrip() + "\n")
+
+
+def _normalize_disabled_skill_names(skill_names: Iterable[str]) -> list[str]:
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in skill_names:
+        name = str(raw or "").strip()
+        if not name or name in _HERMES_ESSENTIAL_SKILLS or name in seen:
+            continue
+        seen.add(name)
+        cleaned.append(name)
+    return sorted(cleaned)
+
+
+def ensure_disabled_skills(config_text: str, skill_names: Iterable[str]) -> ConfigChange:
+    """Add `skill_names` to Hermes' `skills.disabled` list without removing existing entries."""
+    targets = _normalize_disabled_skill_names(skill_names)
+    if not targets:
+        return ConfigChange(False, "no skills to hide in Hermes config", config_text)
+    if config_text.startswith("\ufeff"):
+        change = ensure_disabled_skills(config_text[1:], targets)
+        return ConfigChange(change.changed, change.message, "\ufeff" + change.text)
+    try:
+        prefix, _body, suffix = _document_parts(config_text)
+    except ValueError:
+        present = set(disabled_skills(config_text))
+        if all(name in present for name in targets):
+            return ConfigChange(False, "skills already hidden in Hermes config", config_text)
+        raise
+    if prefix or suffix:
+        return _with_document_body(
+            config_text, lambda body: ensure_disabled_skills(body, targets), strict=True
+        )
+    _validate_disabled_skills_entries(config_text)
+    present = set(disabled_skills(config_text))
+    missing = [name for name in targets if name not in present]
+    if not missing:
+        return ConfigChange(False, "skills already hidden in Hermes config", config_text)
+    _validate_external_dirs_document(config_text)
+
+    tokens = [_external_dir_token(name) for name in missing]
+    lines = config_text.splitlines()
+    empty_root = _empty_mapping_root_index(lines)
+    if empty_root is not None:
+        lines[empty_root] = lines[empty_root][2:]
+        return ensure_disabled_skills("\n".join(lines) + "\n", targets)
+    if not lines:
+        text = "skills:\n  disabled:\n" + "".join(f"    - {token}\n" for token in tokens)
+        return ConfigChange(True, f"created skills.disabled with {len(missing)} skill(s)", text)
+
+    skills_index = next((idx for idx, line in enumerate(lines) if _skills_block_line(line)), None)
+    if skills_index is None:
+        block = "skills:\n  disabled:\n" + "".join(f"    - {token}\n" for token in tokens)
+        text = config_text.rstrip() + "\n\n" + block
+        return ConfigChange(True, f"appended skills.disabled with {len(missing)} skill(s)", text)
+
+    disabled_index = None
+    for idx in range(skills_index + 1, len(lines)):
+        line = lines[idx]
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if _ends_top_level_node(line):
+            break
+        if line.startswith("  ") and not line.startswith("    "):
+            inline = _classify_inline_disabled_skills(line)
+            if inline.matched:
+                if not inline.supported:
+                    raise ValueError(_UNSUPPORTED_DISABLED_SKILLS_SHAPE)
+                replacement = _format_disabled_skills((*inline.tokens, *tokens), inline.comment)
+                lines[idx : idx + 1] = replacement
+                return ConfigChange(
+                    True,
+                    f"added {len(missing)} skill(s) to skills.disabled",
+                    "\n".join(lines) + "\n",
+                )
+            if _disabled_skills_block_line(line):
+                disabled_index = idx
+                break
+
+    if disabled_index is None:
+        insert_at = skills_index + 1
+        for idx in range(skills_index + 1, len(lines)):
+            if _ends_top_level_node(lines[idx]):
+                break
+            if lines[idx].strip():
+                insert_at = idx + 1
+        lines[insert_at:insert_at] = ["  disabled:", *[f"    - {token}" for token in tokens]]
+        return ConfigChange(
+            True,
+            f"inserted skills.disabled with {len(missing)} skill(s)",
+            "\n".join(lines) + "\n",
+        )
+
+    insert_at = disabled_index + 1
+    item_prefix = "    - "
+    for index in range(insert_at, len(lines)):
+        line = lines[index]
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        prefix_found = _external_dir_item_prefix(line)
+        if prefix_found is None:
+            if line.lstrip().startswith("- "):
+                raise ValueError(_UNSUPPORTED_DISABLED_SKILLS_SHAPE)
+            break
+        item_prefix = prefix_found
+        insert_at = index + 1
+    for offset, token in enumerate(tokens):
+        lines.insert(insert_at + offset, f"{item_prefix}{token}")
+    return ConfigChange(
+        True,
+        f"added {len(missing)} skill(s) to skills.disabled",
+        "\n".join(lines) + "\n",
+    )
+
+
+def remove_disabled_skills(config_text: str, skill_names: Iterable[str]) -> ConfigChange:
+    """Remove `skill_names` from Hermes' `skills.disabled` list, keeping all other entries."""
+    wanted = {str(raw or "").strip() for raw in skill_names if str(raw or "").strip()}
+    if not wanted:
+        return ConfigChange(False, "no skills to unhide in Hermes config", config_text)
+    if config_text.startswith("\ufeff"):
+        change = remove_disabled_skills(config_text[1:], wanted)
+        return ConfigChange(change.changed, change.message, "\ufeff" + change.text)
+    try:
+        prefix, _body, suffix = _document_parts(config_text)
+    except ValueError:
+        if not any(value in wanted for value in disabled_skills(config_text)):
+            return ConfigChange(False, "no matching skills hidden in Hermes config", config_text)
+        raise
+    if prefix or suffix:
+        return _with_document_body(
+            config_text, lambda body: remove_disabled_skills(body, wanted), strict=True
+        )
+    _validate_disabled_skills_entries(config_text)
+    present = disabled_skills(config_text)
+    if not any(value in wanted for value in present):
+        return ConfigChange(False, "no matching skills hidden in Hermes config", config_text)
+    _validate_external_dirs_document(config_text)
+
+    lines = config_text.splitlines()
+    removed_count = 0
+    output: list[str] = []
+    in_skills = False
+    in_disabled = False
+    disabled_header_out_idx: int | None = None
+    remaining_block_items = 0
+
+    def _finalize_block_disabled() -> None:
+        nonlocal disabled_header_out_idx, remaining_block_items
+        if disabled_header_out_idx is not None and removed_count > 0 and remaining_block_items == 0:
+            header = output[disabled_header_out_idx]
+            comment = _trailing_comment(header.partition(":")[2])
+            output[disabled_header_out_idx] = "  disabled: []" + comment
+        disabled_header_out_idx = None
+        remaining_block_items = 0
+
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            output.append(line)
+            continue
+        if _ends_top_level_node(line):
+            _finalize_block_disabled()
+            in_skills = _skills_block_line(line)
+            in_disabled = False
+            output.append(line)
+            continue
+        if in_skills and in_disabled:
+            value = _external_dir_item_value(line)
+            if value is not None:
+                if value in wanted:
+                    removed_count += 1
+                    continue
+                remaining_block_items += 1
+                output.append(line)
+                continue
+        if in_skills and line.startswith("  ") and not line.startswith("    "):
+            _finalize_block_disabled()
+            inline = _classify_inline_disabled_skills(line)
+            if inline.matched:
+                if not inline.supported:
+                    raise ValueError(_UNSUPPORTED_DISABLED_SKILLS_SHAPE)
+                tokens = [token for token, value in zip(inline.tokens, inline.values) if value not in wanted]
+                removed_here = len(inline.values) - len(tokens)
+                if removed_here:
+                    removed_count += removed_here
+                    output.extend(_format_disabled_skills(tokens, inline.comment))
+                    in_disabled = False
+                    continue
+            if _disabled_skills_block_line(line):
+                in_disabled = True
+                disabled_header_out_idx = len(output)
+                remaining_block_items = 0
+            else:
+                in_disabled = False
+            output.append(line)
+            continue
+        output.append(line)
+    _finalize_block_disabled()
+    if not removed_count:
+        return ConfigChange(False, "no matching skills hidden in Hermes config", config_text)
+    return ConfigChange(
+        True,
+        f"removed {removed_count} skill(s) from skills.disabled",
+        "\n".join(output).rstrip() + "\n",
+    )
 
 
 def read_config(path: Path) -> str:

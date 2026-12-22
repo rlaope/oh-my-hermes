@@ -66,7 +66,7 @@ from _tui_lines import rule_edges
 from omh.tui.composer import PROMPT, SUBMIT, Composer
 from omh.tui.frame import MODE_ACCEPT, MODE_NORMAL, MODE_PLAN, build_frame
 from omh.tui.keys import BACKSPACE, CHAR, ENTER, ESCAPE, Key, Paste
-from omh.tui.layout import AGENT_VIEW_ROWS, agent_view_cap, choice_cap, composer_cap, slot_cap
+from omh.tui.layout import AGENT_VIEW_ROWS, AIRY_ROWS, agent_view_cap, choice_cap, composer_cap, slot_cap
 from omh.tui.modes import info_line
 from omh.tui.screen import LiveRegion
 from omh.tui.style import Line, Span
@@ -1018,10 +1018,13 @@ class AgentViewBelowTests(unittest.TestCase):
                         shown = view_rows(app)
                         self.assertEqual(shown, min(cap, running + done + 1))
                         top = next(index for index, row in enumerate(screen) if row.startswith(RULE_ROW))
-                        # The top rule, one input row, its bottom rule, the info line, then the view.
-                        self.assertEqual(top, rows - 1 - shown - 3)
-                        self.assertGreaterEqual(top, rows - 1 - cap - 3)
-                        self.assertGreaterEqual(top, rows - 1 - max(min(AGENT_VIEW_ROWS, rows // 4), rows // 3) - 3)
+                        # The top rule, one input row, its bottom rule, the info line, a blank row on a tall
+                        # terminal (the owner asked for air there, 2026-12-22), then the view.
+                        gap = int(rows >= AIRY_ROWS)
+                        self.assertEqual(top, rows - 1 - shown - 3 - gap)
+                        self.assertGreaterEqual(top, rows - 1 - cap - 3 - gap)
+                        self.assertGreaterEqual(
+                            top, rows - 1 - max(min(AGENT_VIEW_ROWS, rows // 4), rows // 3) - 3 - gap)
                         self.assertTrue(screen[top + 3].startswith("  "), screen)  # the info line, under the composer
                         self.assertTrue(screen[rows - 1], "the region ends on the screen's last row")
 

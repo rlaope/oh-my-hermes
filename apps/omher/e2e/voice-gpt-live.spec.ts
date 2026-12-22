@@ -35,23 +35,30 @@ async function connect(page: Page, bidi: boolean) {
   await page.clock.install();
   await page.addInitScript(() => {
     const audio = new AudioContext();
-    const { stream } = audio.createMediaStreamDestination();
-    Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia: async () => stream } });
-    const peer = new RTCPeerConnection();
-    window.livePeer = { peer, mic: stream.getAudioTracks()[0], frames: [] };
-    peer.ondatachannel = ({ channel }) => {
-      window.livePeer.channel = channel;
-      channel.onmessage = ({ data }) => window.livePeer.frames.push(JSON.parse(data));
+    const getUserMedia = async () => {
+      window.livePeer?.peer.close();
+      const { stream } = audio.createMediaStreamDestination();
+      const peer = new RTCPeerConnection();
+      const live: Window["livePeer"] = { peer, mic: stream.getAudioTracks()[0], frames: [] };
+      window.livePeer = live;
+      peer.ondatachannel = ({ channel }) => {
+        live.channel = channel;
+        channel.onmessage = ({ data }) => live.frames.push(JSON.parse(data));
+      };
+      return stream;
     };
-    window.addEventListener("pagehide", () => { peer.close(); void audio.close(); });
+    Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia } });
+    window.addEventListener("pagehide", () => { window.livePeer?.peer.close(); void audio.close(); });
   });
   const sends: unknown[] = [];
+  const histories: unknown[][] = [];
   await page.routeWebSocket(url => url.port === String(port), ws => {
     const server = ws.connectToServer();
     ws.onMessage(async raw => {
       const request = JSON.parse(String(raw));
       if (request.op === "chat.send") sends.push(request);
       if (request.op !== "voice.live_session") return server.send(raw);
+      histories.push(request.history ?? []);
       const sdp = await page.evaluate(async (offer: string) => {
         const { peer } = window.livePeer;
         await peer.setRemoteDescription({ type: "offer", sdp: offer });
@@ -85,7 +92,7 @@ async function connect(page: Page, bidi: boolean) {
   const delegate = bidi ? { type: "delegation.created", item } : { type: "session.delegation.created", delegation: item };
   const speech = () => page.evaluate(() => window.livePeer.frames.filter(f =>
     f.type === "session.commentary.append" || f.channel === "speakable"));
-  return { send, words, delegate, sends, speech, strip };
+  return { send, words, delegate, sends, speech, strip, histories };
 }
 
 async function hangUp(page: Page, acknowledge = true) {
@@ -160,6 +167,81 @@ for (const bidi of [false, true]) {
   });
 }
 
+for (const bidi of [false, true]) {
+  test(`idle standby (${bidi ? "frameless" : "live"}) releases media until an explicit restart`, async ({ page }) => {
+    const { strip, sends, send, words } = await connect(page, bidi);
+    const standby = page.getByTestId("voice-call-standby");
+    await expect(standby).toHaveAttribute("aria-pressed", "false");
+    await page.clock.fastForward(70_000);
+    await expect(strip).toBeVisible();
+    await standby.click();
+    await expect(standby).toHaveAttribute("aria-pressed", "true");
+    await page.clock.runFor(55_000);
+    await send(words("Still here."));
+    await expect(page.getByTestId("voice-call-caption")).toContainText("Still here.");
+    await page.clock.runFor(10_000);
+    await expect(strip).toBeVisible();
+    await page.clock.runFor(52_000);
+    await expect(page.getByTestId("voice-standby-ended")).toBeVisible();
+    await expect(strip).toBeHidden();
+    await expect.poll(() => page.evaluate(() => window.livePeer.frames.map(f => f.type))).toContain("session.close");
+    expect(await page.evaluate(() => window.livePeer.mic.readyState)).toBe("ended");
+    await page.clock.fastForward(20_000);
+    await expect.poll(() => page.evaluate(() => window.livePeer.channel!.readyState)).toBe("closed");
+    await expect(page.getByTestId("voice-call")).toHaveAttribute("data-state", "idle");
+    await page.getByTestId("voice-call").click();
+    await expect(page.getByTestId("voice-call-start")).toBeVisible();
+    expect(sends).toEqual([]);
+  });
+}
+
+test("standby protects a background child after its parent ends, then starts a fresh quiet minute", async ({ page }) => {
+  const { strip, send, words, delegate, sends, speech } = await connect(page, true);
+  await page.getByTestId("voice-call-standby").click();
+  await send(words("Check status."), delegate);
+  await expect.poll(() => sends.length).toBe(1);
+  const child = { event: "subagent", bot, id: "child", delegation: "background", index: 0, count: 1, goal: "Check status", model: "mock" };
+  await mock("mock.emit", { events: [
+    { ...child, state: "running" },
+    { event: "message", bot, id: "parent", text: "Checking in the background." },
+  ] });
+  await mock("mock.endTurn", { bot, outcome: "done" });
+  await expect.poll(speech).toHaveLength(1);
+  await page.clock.runFor(65_000);
+  await expect(strip).toBeVisible();
+  await mock("mock.emit", { events: [{ ...child, state: "done", summary: "Done." }] });
+  await page.clock.runFor(50_000);
+  await expect(strip).toBeVisible();
+  await page.clock.runFor(15_000);
+  await expect(page.getByTestId("voice-standby-ended")).toBeVisible();
+  expect(sends).toHaveLength(1);
+  expect(await speech()).toHaveLength(1);
+});
+
+test("standby waits through a late handoff and long task; turning it off cancels the deadline", async ({ page }) => {
+  const { strip, send, words, delegate, sends, speech } = await connect(page, true);
+  const standby = page.getByTestId("voice-call-standby");
+  await standby.click();
+  await expect(standby).toHaveAttribute("aria-pressed", "true");
+  await page.clock.runFor(56_000);
+  await send(words("Check status."), delegate);
+  await expect.poll(() => sends.length).toBe(1);
+  await expect(strip).toHaveAttribute("data-status", "thinking");
+  await page.clock.runFor(65_000);
+  await expect(strip).toBeVisible();
+  await mock("mock.emit", { events: [{ event: "message", bot, id: "result", text: "Finished." }] });
+  await mock("mock.endTurn", { bot, outcome: "done" });
+  await expect.poll(speech).toHaveLength(1);
+  await page.clock.runFor(5_000);
+  await standby.click();
+  await expect(standby).toHaveAttribute("aria-pressed", "false");
+  await page.clock.runFor(65_000);
+  await expect(strip).toBeVisible();
+  await hangUp(page);
+  expect(sends).toHaveLength(1);
+  expect(await speech()).toHaveLength(1);
+});
+
 test("disconnect during a task leaves the final answer in chat and does not resubmit", async ({ page }) => {
   const { strip, send, words, delegate, sends, speech } = await connect(page, true);
   await send(words("Check status."), delegate);
@@ -194,4 +276,36 @@ test("losing the microphone is not a mute: report the failure and close the chan
   await expect(page.getByTestId("voice-call-error")).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.livePeer.channel!.readyState)).toBe("closed");
   expect(sends).toEqual([]);
+});
+
+test("manual reconnect shows chat work without taking its answer or replaying its request", async ({ page }) => {
+  const { strip, send, words, delegate, sends, speech, histories } = await connect(page, true);
+  await send(words("Check inventory."), delegate);
+  await expect.poll(() => sends.length).toBe(1);
+  await expect(page.getByTestId("stop")).toBeVisible();
+  await mock("mock.emit", { events: [{ event: "delta", bot, text: "Private draft.\n" }] });
+  await expect(page.getByTestId("bubble-streaming")).toContainText("Private draft.");
+  await hangUp(page);
+  await page.getByTestId("voice-call").click();
+  await page.waitForFunction(() => window.livePeer.channel?.readyState === "open");
+  await expect(strip).toHaveAttribute("data-status", "thinking");
+  expect(histories).toHaveLength(2);
+  expect(histories[0].length).toBeGreaterThan(0);
+  expect(histories[1]).toEqual(histories[0]);
+  await mock("mock.emit", { events: [{ event: "message", bot, id: "late", text: "Inventory counted." }] });
+  await expect(page.getByTestId("bubble-bot").last()).toContainText("Inventory counted.");
+  await mock("mock.endTurn", { bot, outcome: "done" });
+  await expect(strip).toHaveAttribute("data-status", "listening");
+  await page.clock.fastForward(9000);
+  expect(sends).toHaveLength(1);
+  expect(await speech()).toEqual([]);
+  await send(words("Fresh question."), delegate);
+  await expect.poll(() => sends.length).toBe(2);
+  expect(sends[1]).toMatchObject({ bot, text: "Fresh question.", voice_context: "User: Fresh question." });
+  await mock("mock.emit", { events: [{ event: "message", bot, id: "fresh", text: "Fresh result." }] });
+  await mock("mock.endTurn", { bot, outcome: "done" });
+  await expect.poll(speech).toEqual([expect.objectContaining({ delegation_item_id: "task-1",
+    content: [{ type: "input_text", text: "Fresh result." }] })]);
+  await hangUp(page);
+  expect(sends).toHaveLength(2);
 });

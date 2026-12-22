@@ -76,8 +76,13 @@ class TreeAuraTests(unittest.TestCase):
         for before, after in zip(still, glowing):
             if text(before).lstrip().startswith(("▾ ⠋", "▸ ⠋")):
                 continue  # a running node's row
+            if text(before).lstrip().startswith("DAG"):  # a lit band runs along its meter's open cells, and only there
+                self.assertEqual(text(after), text(before))
+                self.assertEqual([span for span in after if "─" not in span.text],
+                                 [span for span in before if "─" not in span.text])
+                continue
             self.assertEqual(after, before, text(before))
-        running = [(before, after) for before, after in zip(still, glowing) if before != after]
+        running = [(before, after) for before, after in zip(still, glowing) if before != after][1:]  # the header first
         self.assertEqual(len(running), 3, "the three running nodes, and only they")
         for before, after in running:
             glyph = next(span for span in before if "⠋" in span.text)

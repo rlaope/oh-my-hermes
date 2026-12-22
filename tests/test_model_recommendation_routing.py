@@ -30,7 +30,7 @@ def _active(alias: str, provider: str, family: str) -> dict[str, object]:
 
 
 _KIMI = _active("kimi-k3.1-pro", "apitopia", "kimi")
-_OPUS = _active("claude-opus-5-5", "ccapi", "claude")
+_OPUS = _active("claude-opus-5-6", "ccapi", "claude")
 _GROK = _active("grok-build-0.1", "xai", "grok")
 _GEMINI = _active("gemini-4-argon", "google", "gemini")
 # Artistry's Gemini entry is Gemini 4 Neon since 2026-12-10 (owner decision),
@@ -38,13 +38,13 @@ _GEMINI = _active("gemini-4-argon", "google", "gemini")
 _GEMINI_NEON = _active("gemini-4-neon", "gemini", "gemini")
 # Shipped chain members (the superseded GLM 5.2 Ultrafast and Fable 5
 # entries left the chains on 2026-09-11): the quick head, the entry right
-# behind Opus 5.5 in writing (Opus 5.5 heads it since 2026-10-13), and the
+# behind Opus 5.6 in writing, and the
 # visual-engineering head, Fable 5.2 since 2026-11-10. Each category is
 # exercised on a model that its own chain ranks above Kimi K3.1 Pro, the
 # companion every chain ends on.
 _GLM_FLASH = _active("glm-5.3-flash", "zai", "glm")
 _FABLE = _active("claude-fable-5-2", "ccapi", "claude")
-_SONNET = _active("claude-sonnet-5-5", "ccapi", "claude")
+_SONNET = _active("claude-sonnet-5-6", "ccapi", "claude")
 
 
 _CATEGORY_ACTIVE = {
@@ -92,6 +92,19 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
                     "hermes", requested_model="gemini-4-neon", active_models=active, gemini_route=route
                 )
                 self.assertEqual(explicit["selected_model"], f"{provider}/gemini-4-neon")
+
+    def test_a_chosen_antigravity_acp_plugin_leads_the_plan_and_the_key(self) -> None:
+        active = [
+            _active("gemini-4-neon", provider, "gemini")
+            for provider in ("antigravity-acp", "gemini", "google-ai-ultra")
+        ]
+        for request in ({"requested_category": "deep"}, {"requested_model": "gemini-4-neon"}):
+            for models, provider in ((active, "antigravity-acp"), (active[1:], "google-ai-ultra")):
+                with self.subTest(request=request, provider=provider):
+                    route = resolve_model_route(
+                        "hermes", active_models=models, gemini_route="antigravity_acp", **request
+                    )
+                    self.assertEqual(route["selected_model"], f"{provider}/gemini-4-neon")
 
     def test_the_coding_handoff_reads_the_recorded_route(self) -> None:
         import tempfile
@@ -170,10 +183,10 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
 
         self.assertEqual(route["status"], "routed")
         self.assertEqual(route["provenance"], "recommendation_chain_head")
-        self.assertEqual(route["selected_model"], "ccapi/claude-opus-5-5")
+        self.assertEqual(route["selected_model"], "ccapi/claude-opus-5-6")
         self.assertEqual(
             [entry["model_id"] for entry in route["chain"]],
-            ["ccapi/claude-opus-5-5"],
+            ["ccapi/claude-opus-5-6"],
         )
         recommendation = route["recommendation"]
         # The default working chain heads on GPT-6.1 Sol since 2026-10-13.
@@ -187,7 +200,7 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
         # the chain entry naming its base, and the route carries the id as
         # served rather than the catalog spelling. Both 5.6 ids left the
         # shipped chains on 2026-09-23, so the rule is held on an id `deep`
-        # names (second behind Opus 5.5 since 2026-10-13); the date is a
+        # names (second behind Opus 5.6); the date is a
         # shape, not a published snapshot.
         dated = _active("gpt-6.2-sol-2026-11-17", "openai", "gpt")
         recommendation = resolve_model_recommendation(owner="hermes", active_models=[dated], category="deep")
@@ -249,7 +262,7 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
 
         self.assertEqual(route["status"], "routed")
         self.assertEqual(route["provenance"], "recommendation_chain_head")
-        self.assertEqual(route["selected_model"], "ccapi/claude-opus-5-5")
+        self.assertEqual(route["selected_model"], "ccapi/claude-opus-5-6")
         self.assertEqual(route["recommendation"]["source"], "last_resort_chain")
         outcomes = {entry["stage"]: entry["outcome"] for entry in route["attempted"]}
         self.assertEqual(outcomes["recommendation_chain"], "last_resort")
@@ -304,7 +317,7 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
                 "xai/grok-build-0.1",
                 "apitopia/kimi-k3.1-pro",
                 "google/gemini-4-argon",
-                "ccapi/claude-opus-5-5",
+                "ccapi/claude-opus-5-6",
             ],
         )
         self.assertEqual(route["selected_model"], "xai/grok-build-0.1")
@@ -387,12 +400,12 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
     def test_brain_steps_from_ultrabrain_to_deep_before_the_last_resort(self) -> None:
         # brain heads on ultrabrain; a set without an ultrabrain model steps to
         # deep, the next depth tier, and keeps deep's effort instead of the
-        # last-resort one. Opus 5.5 is in the ultrabrain chain, so it routes
+        # last-resort one. Opus 5.6 is in the ultrabrain chain, so it routes
         # there at xhigh without a step.
         astra = _active("gpt-6.3-astra", "openai-codex", "gpt")
         sol = _active("gpt-6.2-sol", "openai-codex", "gpt")
         for active, model, effort, category in (
-            ([_OPUS], "ccapi/claude-opus-5-5", "xhigh", "ultrabrain"),
+            ([_OPUS], "ccapi/claude-opus-5-6", "xhigh", "ultrabrain"),
             ([sol], "openai-codex/gpt-6.2-sol", "high", "deep"),
             ([_KIMI], "apitopia/kimi-k3.1-pro", "high", "deep"),
             ([astra, _OPUS], "openai-codex/gpt-6.3-astra", "xhigh", "ultrabrain"),
@@ -438,7 +451,7 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
         route = resolve_model_route(
             "hermes", role="brain", active_models=[jev, _OPUS], recommendation_overrides=overrides
         )
-        self.assertEqual(route["selected_model"], "ccapi/claude-opus-5-5")
+        self.assertEqual(route["selected_model"], "ccapi/claude-opus-5-6")
         self.assertEqual(route["selected_reasoning_effort"], "high")
         self.assertEqual(route["category"], "deep")
 
@@ -476,7 +489,7 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
             "hermes", role="brain", active_models=[_OPUS], recommendation_overrides=overrides
         )
         self.assertEqual(route["status"], "routed")
-        self.assertEqual(route["selected_model"], "ccapi/claude-opus-5-5")
+        self.assertEqual(route["selected_model"], "ccapi/claude-opus-5-6")
         self.assertEqual(route["selected_reasoning_effort"], "medium")
         self.assertEqual(route["recommendation"]["source"], "last_resort_chain")
         self.assertEqual(route["category"], "ultrabrain")
@@ -496,7 +509,7 @@ class HermesRecommendationRoutingTests(unittest.TestCase):
         )
         haiku = _active("claude-haiku-5-5", "ccapi", "claude")
         research = resolve_model_route("hermes", role="research", active_models=[haiku, _OPUS])
-        self.assertEqual(research["selected_model"], "ccapi/claude-opus-5-5")
+        self.assertEqual(research["selected_model"], "ccapi/claude-opus-5-6")
         self.assertEqual(research["selected_reasoning_effort"], "medium")
         self.assertEqual(research["category"], "unspecified-low")
         self.assertEqual(research["recommendation"]["source"], "last_resort_chain")

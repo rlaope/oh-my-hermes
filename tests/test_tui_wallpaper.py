@@ -93,6 +93,7 @@ def ambiguous_wide():
 
 
 ROLES = {  # each bitmap's letters, as its comment in `wallpaper` names them
+    "CLOUD": "wbc", "BREAKER": "wtbd",
     "MOON": "abc", "SPARKLE": "sw", "BLOSSOM": "pqc", "PETAL": "pq", "FLAME": "roy", "SUN": "oyw", "JELLYFISH": "ebwt",
 }
 
@@ -371,6 +372,27 @@ class RegionTests(unittest.TestCase):
     def region(self, rows=12, cols=40):
         screen = VTScreen(rows, cols)
         return screen, LiveRegion(screen.feed, at_top=True)
+
+    def test_a_scene_moves_whole_above_a_busy_row_and_withdraws_when_no_clear_space_remains(self) -> None:
+        for look in SCENES:
+            with self.subTest(look=look):
+                screen, region = self.region(30, 100)
+                art = scene(look, 100, 30, 1.0, False)
+                frame = art[0].frame
+                self.assertIsNotNone(frame)
+                lines = [(Span("short"),)] * 30
+                region.render(lines, None, 100, screen_rows=30, ambient=art)
+                self.assertEqual(set(region._paper), {(c.row, c.col) for c in art})
+                lines[frame.top + frame.rows - 1] = (Span("x" * 100),)
+                region.render(lines, None, 100, screen_rows=30, ambient=art)
+                self.assertEqual(set(region._paper), {(c.row - 1, c.col) for c in art})
+                self.assertEqual(screen.line(frame.top + frame.rows - 1), "x" * 100)
+                # Isolated gaps would let individual pixels of every multi-row picture through.
+                for row in range(8, 30, frame.rows):
+                    lines[row] = (Span("x" * 100),)
+                region.render(lines, None, 100, screen_rows=30, ambient=art)
+                self.assertFalse(region._paper)
+                self.assertTrue(all(screen.line(i) == line[0].text for i, line in enumerate(lines)))
 
     def test_cells_land_only_on_blank_cells(self) -> None:
         screen, region = self.region()
@@ -824,9 +846,8 @@ class AppWallpaperTests(unittest.TestCase):
             banner = next(row for row in range(42) if "OH-MY-HERMES v" in screen.line(row))
             self.assertLess(banner, app.region.top_row(app.size[1]), "the banner is flushed above the region")
             self.assertIn(MARK, screen.line(banner), "the launch screen's empty area beside the banner")
-            # The logo's rows are block and box-drawing characters, East Asian Ambiguous all: counted as wide as a
-            # terminal may draw them, they reach past the screen's edge and keep no tail.
-            logo = next(row for row in range(42) if "██" in screen.line(row))
+            # The logo uses one-cell solid ink, and its negative space belongs to the mark.
+            logo = next(row for row in range(42) if "##" in screen.line(row))
             self.assertNotIn(MARK, screen.line(logo))
             app._submit_prompt("first question")
             app.transcript.apply(Event("message.start", SID, {}))
@@ -912,28 +933,48 @@ class AppWallpaperTests(unittest.TestCase):
                                   if style.fg and style.bg is None and contrast_ratio(style.fg, surface) < floor]
         self.assertEqual(short[:8], [], f"{len(short)} inks under their floor")
 
+    def test_picker_has_room_for_whole_motifs_including_when_the_highlight_moves(self) -> None:
+        for cols, rows in ((80, 24), (104, 28), (150, 42), (180, 52)):
+            app = self.launch(cols=cols, rows=rows)
+            app._theme("")
+            app._render()
+            for look in SCENES:
+                with self.subTest(look=look, size=(cols, rows)):
+                    app._on_input(Key(DOWN))
+                    app._render()
+                    self.assertEqual(app._shown_look(), look)
+                    self.assertTrue(app.region._paper)
+                    self.assertEqual(len(app.region._paper), len(app._ambient()))
+            app._shutdown()
+
     def test_exit_and_a_stop_from_the_launch_screen_leave_no_glyph(self) -> None:
         # Pixels that are spaces on their colour: what is left must carry neither a glyph nor the colour.
         for way in ("exit", "stop"):
             with self.subTest(way=way), mock.patch.object(app_module, "scene", everywhere_on_cloth):
                 app = self.launch()
                 screen = app.terminal.screen
+                self.assertTrue(app.region._paper)
                 self.assertTrue(clothed(screen._attrs))
                 if way == "exit":
                     app._shutdown()
                 else:
                     with mock.patch.object(app_module.signal, "SIGTSTP", 20, create=True):
                         app._suspend()
-                self.assertFalse(clothed(screen._attrs), "nothing left to scroll into the shell's scrollback")
+                # A solid logo pixel keeps its ink on exit. Check every other cell, including
+                # the gaps within the mark, for a leftover wallpaper background.
+                self.assertFalse(app.region._paper)
+                lines = screen.lines()
+                self.assertFalse(clothed([[style for col, style in enumerate(row) if lines[i][col:col + 1] != "#"]
+                                          for i, row in enumerate(screen._attrs)]))
 
-    def launch(self):
+    def launch(self, cols=150, rows=42):
         from test_tui_app import FakePoller, ScriptedTerminal
         from test_tui_launch_card import SKILLS, StartClient
         from test_tui_modes import SID
 
         client = StartClient()
         client.skills = SKILLS
-        app = app_module.App(ScriptedTerminal(42, 150), client, WALLPAPER_ON,  # type: ignore
+        app = app_module.App(ScriptedTerminal(rows, cols), client, WALLPAPER_ON,  # type: ignore
                              poller=FakePoller(), clock=Clock(1000.0))
         app.startup()
         app.adopt_background(ANSWERED, {})

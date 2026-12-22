@@ -694,6 +694,8 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # Public titles and invocation guidance change only ultrawork, dag-ulw and loop.
         # Swapping those three bodies back restores the previous digest (888b9c1a...11ea).
         # Messenger reporting changes the same three skills. Restoring them reproduces 0686bdcb...17b0.
+        # Only maestro and model-setup changed for Opus and Sonnet 5.6. Restoring both gives 3db7b4d0...b00e.
+        # Only model-setup changed for the opt-in Antigravity ACP route. Restoring it gives 78a14289...bc3f.
         # F7: every skill outside the router and doctor gains one frontmatter line,
         # `fallback_for_tools: [skill_view]`, which hides its index row; no body text
         # moved. Dropping that line reproduces 3db7b4d0...b00e. Re-derived from the producer.
@@ -701,7 +703,9 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # omh_hud, omh_route_answer, omh_team, omh_interact/omh_recommend) now give the path that still
         # exists; only research, web-research, source-finder, paper-learning, long-document-reading,
         # running-work-board, jev-route and oh-my-hermes move, and the pin before it was 905bbd5e...2285.
-        self.assertEqual(_digest(legacy_hashes), '55d97187b3cfe3174a765930fd289ae7f2251f15b258cb7c0d298fc835e00304')
+        # Merged with main: main's Opus/Sonnet 5.6 and Antigravity ACP text in maestro and model-setup plus
+        # every F7 change above. Re-derived from the merged producer.
+        self.assertEqual(_digest(legacy_hashes), '4aba0788c84f0a611d990680c78b0c64193d225d8824ee366d16a39500bbdf51')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

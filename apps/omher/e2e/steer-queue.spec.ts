@@ -254,8 +254,8 @@ test("live line: names the action without arguments, with the full path availabl
   await mock("mock.emit", { events: [{ event: "tool.start", bot: "kami", tool_id: "ll0", name: "terminal", detail: cmd }] });
   const line = page.locator("[data-testid=activity][data-state=live]");
   const text = line.getByTestId("activity-now-text");
-  await expect(text).toHaveText("Running a command");
   await expect(line.getByTestId("activity-text")).toHaveText("Running a command");
+  await expect(text).toHaveCount(0);
   await expect(line).not.toContainText(cmd);
   const long = "/Users/you/work/api-server/src/state/store.test.ts.snapshots/reporter-verbose.txt";
   await mock("mock.emit", { events: [

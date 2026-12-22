@@ -1,3 +1,4 @@
+import { clippedTitle } from "../ui/clippedTitle";
 // The Tasks page: open issues and pull / merge requests of one repository, from GitHub or GitLab through the person's
 // own CLI (the desktop shell's tasks_* commands), read-only; Linear through the bot (connect screen). A row opens a
 // read-only drawer; "Start in thread" hands the item to a bot, "Open terminal here" opens a TERMINALS shell in the
@@ -49,9 +50,9 @@ const initials = (who: string) => (who.replace(/[^A-Za-z0-9]/g, "").slice(0, 2) 
 function LabelChip({ name, color }: { name: string; color: string }) {
   const c = /^[0-9a-fA-F]{6}$/.test(color) ? `#${color}` : "var(--quiet)";
   return (
-    <span className="tk-label" title={name}>
+    <span className="tk-label">
       <i style={{ background: c }} />
-      <span>{name}</span>
+      <span onPointerEnter={clippedTitle}>{name}</span>
     </span>
   );
 }

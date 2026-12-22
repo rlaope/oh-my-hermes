@@ -218,7 +218,7 @@ def _backend_route(
 
 
 # Anthropic models that cannot disable thinking: the Fable-tier generation
-# (Fable 5.x and its Mythos sibling), Opus 5.5, and Sonnet 5.5. A
+# (Fable 5.x and its Mythos sibling), Opus and Sonnet 5.5 and 5.6. A
 # thinking-off request is a 400 on Mythos 5.1, on Opus 5.5 (Anthropic's
 # whats-new-opus-5-5, read 2026-09-23), and on Sonnet 5.5 (its migration
 # guide, read 2026-10-01: the API's one thinking-off mode, `between_tools`,
@@ -228,10 +228,10 @@ def _backend_route(
 # `claude-mythos-` prefixes already cover both ids), so an effort that means
 # "no thinking" never reaches delegation.reasoning_effort for these models.
 # Opus 5 and Sonnet 5 still accept it, so the Opus and Sonnet entries name
-# the 5.5 generation only; the dotted spellings are a gateway's (OpenRouter's
+# 5.5 and 5.6 explicitly. The dotted spellings are a gateway's (OpenRouter's
 # `anthropic/claude-opus-5.5`, `anthropic/claude-sonnet-5.5`). The bare
-# `sonnet` word is deliberately absent: Claude Code resolves it to Sonnet 4.5
-# on Bedrock, Google Cloud, and Foundry, where thinking-off is accepted.
+# `sonnet` alias is deliberately absent because client and provider can
+# resolve it to an earlier generation where thinking-off is accepted.
 # Matched on the alias and on the wire id's model segment, after a Bedrock
 # `anthropic.` vendor prefix and any regional prefix before it
 # (`us.anthropic.claude-opus-5-5`). This guard refuses on the model name
@@ -239,8 +239,9 @@ def _backend_route(
 # declare; core routing raises the no-thinking rung on the spellings it does.
 _NO_THINKING_EFFORTS = frozenset({"none", "off", "false", "disabled"})
 _ALWAYS_THINKING_CLAUDE_PREFIXES = (
-    "claude-fable-", "claude-mythos-", "claude-opus-5-5", "claude-opus-5.5", "claude-sonnet-5-5",
-    "claude-sonnet-5.5",
+    "claude-fable-", "claude-mythos-", "claude-opus-5-6", "claude-opus-5.6",
+    "claude-opus-5-5", "claude-opus-5.5", "claude-sonnet-5-6", "claude-sonnet-5.6",
+    "claude-sonnet-5-5", "claude-sonnet-5.5",
 )
 
 

@@ -787,18 +787,13 @@ of review.
   strongest claude-code tier and knows their account carries it can set
   `"claude-code": "opus"` themselves (this codebase's own model-family alias
   set, `_CLAUDE_TIER_ALIASES` in `src/coding/model_routing.py`, recognizes
-  `opus` as a claude-family model id). Claude Code documents `opus` as an
-  alias that tracks the provider's recommended Opus rather than a pinned id:
-  it resolves to Opus 5.5 on the Anthropic API, Claude Platform on AWS,
-  Bedrock, and Google Cloud, which needs Claude Code v2.1.280 or later, and
-  to Opus 4.6 on Microsoft Foundry (official,
-  code.claude.com/docs/en/model-config, read 2026-09-23). An account on an
-  older Claude Code or on Foundry therefore runs a different Opus under the
-  same entry; name `claude-opus-5-5` to pin it. The interactive `omh setup`
-  writes this entry only after the operator confirms a Claude Code
-  subscription and only when none is set, and it writes the head of the
-  Maestro lane's Claude chain: the pinned `claude-opus-5-5` since 2026-10-13
-  (the chain is `claude-opus-5-5`, then `claude-fable-5-2`, then `opus`; the
+  `opus` as a claude-family model id). The alias tracks the provider's
+  recommended Opus. Use [Claude Code v2.1.354 or later](https://code.claude.com/docs/en/model-config)
+  for Opus 5.6 and Sonnet 5.6. Pin `claude-opus-5-6` to request that exact
+  generation. Interactive `omh setup` writes the first model in the Maestro
+  Claude chain only after the operator confirms a Claude Code subscription
+  and only when no preference exists. Since 2026-12-22 the chain is
+  `claude-opus-5-6`, then `claude-fable-5-2`, then `opus`. The
   Fable entry needs Claude Code v2.1.290 or later, observed 2026-11-10). The
   preference has no fallback walk, so an account that does not serve the
   pinned id changes the entry to `opus`. `codex` has no

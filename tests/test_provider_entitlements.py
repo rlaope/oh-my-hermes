@@ -96,6 +96,9 @@ class ParityTests(unittest.TestCase):
         "deepseek-v3.2": ("deepseek", "openrouter", "opencode"),
         "glm-5.2": ("zai", "openrouter", "opencode"),
         "glm-5.2-ultrafast": ("zai", "openrouter", "opencode"),
+        # Retired 2026-12-22 when each 5.6 successor took all its old slots.
+        "claude-sonnet-5-5": ("ccapi", "anthropic", "openrouter"),
+        "claude-opus-5-5": ("ccapi", "anthropic", "openrouter"),
         # Retired 2026-09-23 when Opus 5.5 and GPT-6 Luna took their slots.
         "claude-opus-5": ("ccapi", "anthropic", "openrouter"),
         "gpt-5.6-luna": ("openai-codex", "openai"),
@@ -321,9 +324,9 @@ class ChainSurfaceConsistencyTests(unittest.TestCase):
             self.assertTrue(architect["entitlement_shaped"])
             # The one GPT entry is served by the confirmed openai-codex
             # provider and leads; the Claude and Kimi entries follow as
-            # unserved in shipped order (Opus 5.5, Gemini 4 Carbon, Fable 5.2).
+            # unserved in shipped order (Opus 5.6, Gemini 4 Carbon, Fable 5.2).
             self.assertEqual(architect["chain"][0]["model"], "gpt-6.3-astra")
-            self.assertEqual(architect["chain"][1]["model"], "claude-opus-5-5")
+            self.assertEqual(architect["chain"][1]["model"], "claude-opus-5-6")
             self.assertEqual(architect["chain"][2]["model"], "gemini-4-carbon")
             self.assertEqual(architect["chain"][3]["model"], "claude-fable-5-2")
             self.assertTrue(architect["chain"][0]["served"])
@@ -333,7 +336,7 @@ class ChainSurfaceConsistencyTests(unittest.TestCase):
             with redirect_stdout(out):
                 _print_state(state)
             self.assertIn(
-                "architect: gpt-6.3-astra:xhigh, claude-opus-5-5:xhigh, gemini-4-carbon:high, claude-fable-5-2:xhigh,"
+                "architect: gpt-6.3-astra:xhigh, claude-opus-5-6:xhigh, gemini-4-carbon:high, claude-fable-5-2:xhigh,"
                 " kimi-k3.1-pro:xhigh",
                 out.getvalue(),
             )
@@ -365,7 +368,7 @@ class ChainSurfaceConsistencyTests(unittest.TestCase):
                 chain = next(row["chain"] for row in rows if row["category"] == "architect")
                 served = [entry["model"] for entry in chain if entry["served"]]
                 unserved = [entry["model"] for entry in chain if not entry["served"]]
-                gpt, opus = "gpt-6.3-astra", "claude-opus-5-5"
+                gpt, opus = "gpt-6.3-astra", "claude-opus-5-6"
                 tail = ["gemini-4-carbon", "claude-fable-5-2", "kimi-k3.1-pro"]
                 self.assertEqual(served, [opus, gpt, *tail] if additional else [gpt])
                 self.assertEqual(unserved, [] if additional else [opus, *tail])

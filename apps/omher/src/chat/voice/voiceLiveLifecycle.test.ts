@@ -320,3 +320,225 @@ it.each([false, true])("reports blocked playback only while the track is current
   expect(handlers.onError).toHaveBeenCalledTimes(closed ? 0 : 1);
   if (!closed) session.close();
 });
+
+function probeCall(initialState = "running") {
+  vi.useFakeTimers();
+  const live = call();
+  live.tracks.splice(1); // getUserMedia({ audio: ... }) supplies one audio track
+  const track = Object.assign(live.tracks[0], { muted: false });
+  const contexts: ProbeContext[] = [];
+  class ProbeContext {
+    state = initialState;
+    sampleRate = 32_000;
+    sample = 128;
+    resume = vi.fn(async () => {});
+    close = vi.fn(async () => {});
+    source = { connect: vi.fn(), disconnect: vi.fn() };
+    analyser = {
+      fftSize: 512, frequencyBinCount: 256, disconnect: vi.fn(), connect: vi.fn(),
+      getByteTimeDomainData: vi.fn((data: Uint8Array) => {
+        data.fill(128);
+        data[data.length - 1] = this.sample;
+      }),
+    };
+    createMediaStreamSource = vi.fn((_stream: MediaStream) => this.source);
+    idleOutput = { ...this.analyser, disconnect: vi.fn(), getByteTimeDomainData: vi.fn((data: Uint8Array) => data.fill(128)) };
+    createAnalyser = vi.fn().mockReturnValueOnce(this.analyser).mockImplementation(() => this.idleOutput);
+    constructor() { contexts.push(this); }
+  }
+  vi.stubGlobal("AudioContext", ProbeContext);
+  vi.stubGlobal("MediaStream", class {
+    constructor(private tracks: MediaStreamTrack[]) {}
+    getAudioTracks() { return this.tracks; }
+  });
+  function remoteTrack() {
+    const output = { readyState: "live", enabled: true, muted: false };
+    live.peer.dispatchEvent(Object.assign(new Event("track"), { track: output }));
+    return output;
+  }
+  return { ...live, contexts, track, ProbeContext, remoteTrack };
+}
+
+it.each([44_100, 48_000, 96_000])("covers the poll interval on both tracks at %i Hz without resizing the speaking tap", async rate => {
+  const { session, open, contexts, remoteTrack, ProbeContext, receive } = probeCall();
+  vi.stubGlobal("AudioContext", class extends ProbeContext { sampleRate = rate; });
+  await open();
+  expect(session.enableIdleProbe()).toBe(true);
+  remoteTrack();
+  const [local, remote] = contexts;
+  vi.advanceTimersByTime(400);
+  expect(session.isQuietForStandby()).toBe(true);
+  expect(remote.analyser.fftSize).toBe(512);
+  for (const node of [local.analyser, remote.idleOutput]) {
+    expect(node.fftSize).toBeGreaterThanOrEqual(rate * 0.2);
+    expect(node.getByteTimeDomainData.mock.calls[0][0]).toHaveLength(node.fftSize);
+  }
+  remote.idleOutput.getByteTimeDomainData.mockImplementationOnce(data => { data.fill(128); data[42] = 192; return data; });
+  expect(session.isQuietForStandby()).toBe(false);
+  session.disableIdleProbe();
+  expect(remote.idleOutput.disconnect).toHaveBeenCalledOnce();
+  receive({ type: "session.closed" });
+});
+
+it("only probes the existing mic on demand and stops observing without stopping the call", async () => {
+  const { session, open, contexts, stream, mic, channel, track, receive } = probeCall();
+  const tap = vi.fn();
+  setSpeechTap(tap);
+  expect(session.enableIdleProbe()).toBe(false);
+  await open();
+  expect(session.isQuietForStandby()).toBe(false);
+  expect(contexts).toHaveLength(0);
+  expect(session.enableIdleProbe()).toBe(true);
+  expect(session.enableIdleProbe()).toBe(true);
+  expect(contexts).toHaveLength(1);
+  const [local] = contexts;
+  expect(local.createMediaStreamSource).toHaveBeenCalledExactlyOnceWith(stream);
+  expect(local.source.connect).toHaveBeenCalledExactlyOnceWith(local.analyser);
+  expect(local.analyser.connect).not.toHaveBeenCalled();
+  expect(tap).not.toHaveBeenCalled();
+  expect(session.isQuietForStandby()).toBe(true);
+  expect(local.analyser.getByteTimeDomainData.mock.calls[0][0]).toHaveLength(8192);
+  local.sample = 96;
+  expect(session.isQuietForStandby()).toBe(false);
+  session.setMuted(true);
+  expect(session.isQuietForStandby()).toBe(true);
+  session.setMuted(false);
+  expect(session.isQuietForStandby()).toBe(false);
+  local.sample = 128;
+  expect(session.isQuietForStandby()).toBe(true);
+  session.disableIdleProbe();
+  session.disableIdleProbe();
+  expect(session.isQuietForStandby()).toBe(false);
+  expect(local.source.disconnect).toHaveBeenCalledOnce();
+  expect(local.analyser.disconnect).toHaveBeenCalledOnce();
+  expect(local.close).toHaveBeenCalledOnce();
+  expect(track.stop).not.toHaveBeenCalled();
+  expect(session.connected).toBe(true);
+  expect(channel.send).toHaveBeenCalledTimes(2); // only mute/unmute
+  expect(session.enableIdleProbe()).toBe(true);
+  expect(mic).toHaveBeenCalledOnce();
+  session.close();
+  expect(contexts[1].close).toHaveBeenCalledOnce();
+  expect(session.isQuietForStandby()).toBe(false);
+  expect(session.enableIdleProbe()).toBe(false);
+  receive({ type: "session.closed" });
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("requests resume on opt-in but never counts a suspended context as silence", async () => {
+  const { session, contexts, open, receive } = probeCall("suspended");
+  await open();
+  expect(session.enableIdleProbe()).toBe(true);
+  const [local] = contexts;
+  expect(local.resume).toHaveBeenCalledOnce();
+  await Promise.resolve();
+  expect(session.isQuietForStandby()).toBe(false);
+  local.state = "running";
+  expect(session.isQuietForStandby()).toBe(true);
+  local.state = "suspended";
+  expect(session.isQuietForStandby()).toBe(false);
+  receive({ type: "session.closed" });
+  expect(local.close).toHaveBeenCalledOnce();
+});
+
+it("does not mistake missing, interrupted or stale mic samples for silence", async () => {
+  const { session, contexts, track, open, receive } = probeCall();
+  await open();
+  expect(session.enableIdleProbe()).toBe(true);
+  const read = contexts[0].analyser.getByteTimeDomainData;
+  expect(session.isQuietForStandby()).toBe(true);
+  read.mockImplementationOnce(() => {});
+  expect(session.isQuietForStandby()).toBe(false);
+  read.mockImplementationOnce(() => { throw new Error("unavailable"); });
+  expect(session.isQuietForStandby()).toBe(false);
+  track.muted = true;
+  expect(session.isQuietForStandby()).toBe(false);
+  track.muted = false;
+  track.enabled = false;
+  expect(session.isQuietForStandby()).toBe(false);
+  track.enabled = true;
+  expect(session.isQuietForStandby()).toBe(true);
+  track.readyState = "ended";
+  expect(session.isQuietForStandby()).toBe(false);
+  receive({ type: "session.closed" });
+});
+
+it("fails closed without Web Audio or with partial setup, leaving the live mic alone", async () => {
+  const { session, open, track, contexts, ProbeContext, receive } = probeCall();
+  await open();
+  vi.stubGlobal("AudioContext", undefined);
+  vi.stubGlobal("webkitAudioContext", undefined);
+  expect(session.enableIdleProbe()).toBe(false);
+  expect(session.isQuietForStandby()).toBe(false);
+  vi.stubGlobal("webkitAudioContext", class extends ProbeContext {
+    constructor() {
+      super();
+      this.source.connect.mockImplementation(() => { throw new Error("unsupported"); });
+    }
+  });
+  expect(session.enableIdleProbe()).toBe(false);
+  expect(contexts[0].close).toHaveBeenCalledOnce();
+  expect(session.isQuietForStandby()).toBe(false);
+  expect(track.stop).not.toHaveBeenCalled();
+  expect(session.connected).toBe(true);
+  receive({ type: "session.closed" });
+});
+
+it("checks remote output between speaking ticks and during the speaking tail even with explicit mic mute", async () => {
+  const { session, open, contexts, remoteTrack, receive } = probeCall();
+  await open();
+  const output = remoteTrack();
+  const [remote] = contexts;
+  remote.state = "suspended";
+  session.setMuted(true);
+  expect(session.enableIdleProbe()).toBe(true);
+  expect(remote.resume).toHaveBeenCalledOnce();
+  expect(session.isQuietForStandby()).toBe(false);
+  remote.state = "running";
+  vi.advanceTimersByTime(400);
+  expect(session.isQuietForStandby()).toBe(true);
+  remote.sample = 161;
+  expect(session.isQuietForStandby()).toBe(false);
+  vi.advanceTimersByTime(100);
+  remote.sample = 128;
+  expect(session.isQuietForStandby()).toBe(false);
+  vi.advanceTimersByTime(400);
+  expect(session.isQuietForStandby()).toBe(true);
+  output.muted = true;
+  expect(session.isQuietForStandby()).toBe(false);
+  output.muted = false;
+  remote.analyser.getByteTimeDomainData.mockImplementationOnce(() => { throw new Error("lost"); });
+  expect(session.isQuietForStandby()).toBe(false);
+  session.disableIdleProbe();
+  expect(remote.close).not.toHaveBeenCalled();
+  receive({ type: "session.closed" });
+  expect(remote.close).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("never trusts a prior quiet stream when a replacement has no working monitor", async () => {
+  const { session, open, contexts, remoteTrack, receive } = probeCall();
+  await open();
+  expect(session.enableIdleProbe()).toBe(true);
+  remoteTrack();
+  vi.advanceTimersByTime(400);
+  expect(session.isQuietForStandby()).toBe(true);
+  vi.stubGlobal("AudioContext", undefined);
+  vi.stubGlobal("webkitAudioContext", undefined);
+  remoteTrack();
+  expect(session.isQuietForStandby()).toBe(false);
+  expect(contexts[1].close).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+  receive({ type: "session.closed" });
+});
+
+it("still releases the mic on hangup if an idle node cannot disconnect", async () => {
+  const { session, open, contexts, track, receive } = probeCall();
+  await open();
+  expect(session.enableIdleProbe()).toBe(true);
+  contexts[0].source.disconnect.mockImplementation(() => { throw new Error("already disconnected"); });
+  session.close();
+  expect(contexts[0].close).toHaveBeenCalledOnce();
+  expect(track.stop).toHaveBeenCalledOnce();
+  receive({ type: "session.closed" });
+});

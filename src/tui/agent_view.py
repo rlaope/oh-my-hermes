@@ -299,6 +299,7 @@ class AgentViewMixin:
         self.kanban_rows = ()
         self.kanban_room = 0
         self.tree_state = None
+        self.dock_moved = self._dock_moves()
         view = self.kanban_focus
         if view is not None and room == 0 and not view.writing:
             if not view.activity or view.has_active_draft:
@@ -332,14 +333,15 @@ class AgentViewMixin:
             viewing = self.viewing.subagent_id if self.viewing is not None else None
             if self.list_selected is not None:
                 lines, self.listed = self.roster.list_lines(
-                    cols, self.theme, self.list_selected, frame, cap, now, aura=aura,
+                    cols, self.theme, self.list_selected, frame, cap, now, aura=aura, motion=self.dock_moved,
                 )
                 return lines if viewing is None else mark_rows(lines, self.listed, viewing, self.list_selected, self.theme)
             if viewing is not None and viewing in self.roster.agents:
                 # The list's rows stay in sight, the viewed one pointed at and kept on screen (`mark_rows`).
-                lines, shown = self.roster.list_lines(cols, self.theme, viewing, frame, cap, now, aura=aura)
+                lines, shown = self.roster.list_lines(cols, self.theme, viewing, frame, cap, now, aura=aura,
+                                                      motion=self.dock_moved)
                 return mark_rows(lines, shown, viewing, None, self.theme)
-            return self.roster.view_lines(cols, self.theme, frame, cap, now, aura=aura)
+            return self.roster.view_lines(cols, self.theme, frame, cap, now, aura=aura, motion=self.dock_moved)
         if not isinstance(payload, Mapping) or payload.get("error"):
             if view is not None and view.activity and self._kanban_available():
                 if view.has_controls:
@@ -351,6 +353,10 @@ class AgentViewMixin:
         if view is None or not self._kanban_available():
             return self._hud_view(payload, cols, cap)
         return self._kanban_activity(payload, view, cols, rows, cap, room)
+
+    def _dock_moves(self) -> bool:
+        """Whether rows of the view arrive and light up: with motion on, while the window is focused."""
+        return self.motion and self.decoder.unfocused_at is None
 
     def _run_gone(self, graph: Mapping[str, Any]) -> bool:
         """Whether the view no longer draws `graph`'s dag run (the owner, 2026-10-26: a finished run stayed under the
@@ -405,7 +411,8 @@ class AgentViewMixin:
             # A fold hid the highlighted row, or its node left the graph: the nearest row above it still shown.
             self.tree_selected = _nearest_shown(self.tree_state, self.tree_selected)
             lines, self.tree_state = draw()
-        return lines
+        # A layer that opens types its rows in, as a batch of agents does.
+        return self.tree_arrival.draw(run_key(graph), lines, self.tree_state.rows, now, self.theme.user, self.dock_moved)
 
     def _tree_folds(self, graph: Mapping[str, Any]) -> dict[str, bool]:
         """The person's folds for `graph`'s run: they belong to one run (a layer's key is only its label), so a new run

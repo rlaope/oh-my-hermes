@@ -1,3 +1,4 @@
+import { clippedRowTitle } from "../../ui/clippedTitle";
 import type { Ref } from "react";
 import { t } from "../../i18n";
 import { NewThreadIcon } from "../../threads/NewThreadIcon";
@@ -13,6 +14,7 @@ export function ThreadPicker({ bot, active, onPick, popRef }: { bot: string; act
         aria-selected={active}
         className={`sk-row sk-thread${active ? " on" : ""}`}
         data-testid="thread-option"
+        onPointerEnter={clippedRowTitle}
         onMouseDown={(e) => e.preventDefault()}
         onClick={onPick}
       >

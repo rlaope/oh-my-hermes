@@ -1,4 +1,4 @@
-"""Only a live worker's title takes the Agents colours in the roster or the HUD."""
+"""Only a live worker's title takes the Agents colours in the roster or the HUD, and `● main`'s meter their glint."""
 
 from __future__ import annotations
 
@@ -56,7 +56,12 @@ class LiveAgentsColourTests(unittest.TestCase):
             feed(roster, "start", subagent_id=result, goal="Inspect the changes")
             feed(roster, "complete", subagent_id=result, status=result)
         plain = roster.view_lines(90, DEFAULT_THEME, 0, 10, 2.0)
-        self.assertEqual(roster.view_lines(90, DEFAULT_THEME, 0, 10, 2.0, aura=11), plain)
+        lit = roster.view_lines(90, DEFAULT_THEME, 0, 10, 2.0, aura=11)
+        self.assertEqual(lit[1:], plain[1:])
+        # `● main` keeps its own too, but for the band that runs along its meter's open cells while agents are out.
+        self.assertEqual(line_text(lit[0]), line_text(plain[0]))
+        was, now = ([(char, span.style) for span in row for char in span.text] for row in (plain[0], lit[0]))
+        self.assertEqual({char for (char, style), (_, new) in zip(was, now) if new != style}, {"─"})
 
     def test_no_band_without_motion_truecolour_or_contrast_and_focus_holds_the_band(self) -> None:
         clock = [1.0]

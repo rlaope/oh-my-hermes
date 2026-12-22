@@ -257,11 +257,40 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::Ordering;
+
     use super::*;
+    use crate::{with_session, AppState};
 
     #[test]
     fn login_shell_quotes() {
         assert_eq!(login_shell("omh mobile status --json"), "$SHELL -lc 'omh mobile status --json'");
         assert_eq!(login_shell("echo 'a'"), r"$SHELL -lc 'echo '\''a'\'''");
+    }
+
+    /// A session slot holding a real `Pty`; the receiver sees what its channel is told.
+    fn install(state: &AppState) -> (u32, mpsc::UnboundedReceiver<PtyCmd>) {
+        let id = state.next_session.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = mpsc::unbounded_channel();
+        *state.session.lock().unwrap() = Some((id, Pty { tx }));
+        (id, rx)
+    }
+
+    #[test]
+    fn an_older_open_leaves_the_newer_channel_open() {
+        let state = AppState::new(std::path::PathBuf::new());
+        // the older open has its id but has not closed the previous channel yet when the newer one is installed
+        let older = state.next_session.fetch_add(1, Ordering::SeqCst);
+        let (newer, mut rx) = install(&state);
+        state.close_session_before(older);
+        assert!(with_session(&state, newer, |_| ()).is_ok(), "the newer session is still usable");
+        assert!(rx.try_recv().is_err(), "the newer channel is sent nothing");
+
+        // the next open closes it, and so does an explicit close
+        state.close_session_before(newer + 1);
+        assert!(matches!(rx.try_recv(), Ok(PtyCmd::Close)));
+        let (_, mut rx) = install(&state);
+        state.close_session();
+        assert!(matches!(rx.try_recv(), Ok(PtyCmd::Close)));
     }
 }

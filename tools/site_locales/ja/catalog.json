@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "ja",
-  "source_commit": "d4940d260b4c8bff84a85f474d4428a34d7e65a0",
+  "source_commit": "e3cfbc3d6a3191d452729707135ca09d78aa0222",
   "common": {
     "home_label": "ホーム",
     "docs_label": "ドキュメント",
@@ -61,7 +61,7 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "f6bd554b88a9e7924b3b5d0deb02a61fd3b8889da9752daa569cf95322f274fd",
+        "site/index.html": "42b170b07f9fb686ff7434c6fc4bca4a15f8d16ea8c9324039c6e00a5ebfc58b",
         "site/i18n.js": "2753cd9a9c20c7bda0938bc6ccb8912e56b408267df8bed13b59c5202a6e9c01"
       },
       "metadata": {
@@ -684,7 +684,7 @@
         {
           "selector": ".codecard",
           "expect": {
-            "text": "~/.omh/routing/model-chains.json \"deep\": { \"chain\": [\"Claude Opus 5.5\", …], \"effort\": \"high\" }"
+            "text": "~/.omh/routing/model-chains.json \"deep\": { \"chain\": [\"Claude Opus 5.6\", …], \"effort\": \"high\" }"
           },
           "attrs": {
             "aria-label": "モデルチェーンの設定"
@@ -783,7 +783,7 @@
     "/guide/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/guide/index.html": "0cb80d871708f7df0c662955f39ff90efe20835e3f2635f252b5ea3fb96ea011",
+        "site/guide/index.html": "11ef0cd37649952adc1df5859d3df862958462a40883889751208d752c1c768a",
         "site/i18n.js": "2753cd9a9c20c7bda0938bc6ccb8912e56b408267df8bed13b59c5202a6e9c01",
         "site/guide/guide-i18n.js": "f0409434a94bc5dd97d2607f0715429a462141ca1ae9ca8bf10d5d4fff8e897d"
       },
@@ -1251,7 +1251,7 @@
     "/blog/": {
       "mode": "partial",
       "source_files": {
-        "site/blog/index.html": "bd21ddf59afb26c980843fac03ca1f3417ab638376bd0518aa454eac983ac123"
+        "site/blog/index.html": "50e10e59c0c63db3cfc38fb654d45024c92cc92a028c3cec2a244a4e5e295ea9"
       },
       "metadata": {
         "title": "技術ブログ | Oh My Hermes",
@@ -1266,7 +1266,7 @@
     "/blog/first-memory-save/": {
       "mode": "partial",
       "source_files": {
-        "site/blog/first-memory-save/index.html": "572362857be48aa01f8aa74c119e60d12d52691c75c6c31864240ca9ac54a310"
+        "site/blog/first-memory-save/index.html": "1910dd246f4a0d4380096c5b5b56053e7e434fd14b6b9e2b78fc4aab7560b50a"
       },
       "metadata": {
         "title": "なぜ1行の保存に1万個のファイルを開いたのか | Oh My Hermes",

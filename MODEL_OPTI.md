@@ -1201,7 +1201,7 @@ effort, in both lanes, the shared final order included.
   corpus tops out at 18 / 30 and has no read or lsp passes, so it says
   nothing about the hardest coding, where the vendor still points to Sol.
   Full tables are in the benchmark README.
-### `claude` (Fable 5.2, Mythos 5.2, Fable 5.1, Mythos 5.1, Fable 5, Opus 5.5, Opus 5, Sonnet 5.5, Sonnet 5, Haiku)
+### `claude` (Fable 5.2, Mythos 5.2, Fable 5.1, Mythos 5.1, Fable 5, Opus 5.6, Opus 5.5, Opus 5, Sonnet 5.6, Sonnet 5.5, Sonnet 5, Haiku)
 
 - **Model trait:** conscientious to a fault. Left alone it grows the
   checklist mid-run ("while I'm here…"), adds just-to-be-sure verification
@@ -1359,6 +1359,16 @@ effort, in both lanes, the shared final order included.
   `claude-fable-5-1` vs `claude-fable-5-2` at `xhigh` on
   `benchmarks/live-model-tools/v1` with the family block; it is optional and
   not run (owner decision, 2026-11-10: no paid runs for this onboarding).
+- **Opus 5.6 and Sonnet 5.6 (2026-12-22).** Both keep the Claude family
+  guidance. The [Opus](https://platform.claude.com/docs/en/models/opus-5-6/overview)
+  and [Sonnet](https://platform.claude.com/docs/en/models/sonnet-5-6/overview)
+  guides specify always-on adaptive thinking. The delegate guard catches
+  attempts to turn thinking off before dispatch. The five effort levels
+  still range from `low` to `max`, with `medium` as the API default. Each
+  5.6 model inherits its predecessor's recommendation slots and explicit
+  efforts. Existing Claude guidance already asks the model to check its
+  work against evidence. No prompt override or performance gain is inferred
+  from the release. The measurements below apply to the versions tested.
 - **Opus 5.5 (2026-09-23): no new counter, family blocks byte-stable.**
   Anthropic says "Existing Claude Opus 5 prompts should perform well without
   changes" (official, the Opus 5.5 prompting guide). Three documented traits
@@ -1706,7 +1716,7 @@ effort, in both lanes, the shared final order included.
   `omh_delegate_route` pins `delegation.provider: google-ai-ultra` (or
   `gemini`). With both linked, the owner's rule (2026-12-10) is no
   hard-coded priority: `gemini_route` in providers.json (`omh model-chains
-  provider gemini-route plan|api-key`) picks the route; unset, the plan
+  provider gemini-route plan|api-key|antigravity-acp`) picks the route; unset, the plan
   serves and the route result and `omh model-chains show` carry
   `GEMINI_ROUTE_NOTICE`. Set and fallback share the rule, and a
   `model-providers.json` route for one model still wins; the coding lanes,

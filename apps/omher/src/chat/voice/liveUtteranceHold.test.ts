@@ -23,6 +23,25 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it("blocks standby during pending handoffs, not forever for a transcript alone", () => {
+  const { hold, host, say } = setup();
+  expect(hold.pending).toBe(true);
+  vi.advanceTimersByTime(8000);
+  expect(hold.pending).toBe(false);
+  const word = say("Check");
+  expect(hold.pending).toBe(true);
+  vi.advanceTimersByTime(1500);
+  expect(hold.pending).toBe(false);
+  expect(host.submit).not.toHaveBeenCalled();
+  const last = say("Again");
+  hold.delegationCreated("new", [word, last]);
+  vi.advanceTimersByTime(1499);
+  expect(hold.pending).toBe(true);
+  vi.advanceTimersByTime(1);
+  expect(hold.pending).toBe(false);
+  expect(host.submit).toHaveBeenCalledOnce();
+});
+
 it("asks once after matching speech settles, without replaying the refused words", () => {
   const { hold, host, say } = setup();
   const word = say("delete");

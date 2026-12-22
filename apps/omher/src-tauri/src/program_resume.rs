@@ -29,7 +29,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The environment variable a program finds its token in.
@@ -556,6 +556,8 @@ pub struct Store {
 #[derive(Default)]
 struct Inner {
     records: BTreeMap<String, Record>,
+    /// `records` is what the file holds (no file holds none). Until then nothing may replace the file.
+    loaded: bool,
     /// per pid: the time of the last accepted report, and the macs of the reports accepted at that time
     last: HashMap<u32, Last>,
 }
@@ -607,6 +609,16 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
+/// The records in `<dir>/resume.json`: none when there is no file, `None` when there is one that cannot be read or
+/// parsed.
+fn load(dir: &Path) -> Option<BTreeMap<String, Record>> {
+    match std::fs::read(dir.join("resume.json")) {
+        Ok(b) => serde_json::from_slice::<File>(&b).ok().map(|f| f.records),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(BTreeMap::new()),
+        Err(_) => None,
+    }
+}
+
 /// `~/.omher/resume`.
 pub fn default_dir(home: &Path) -> PathBuf {
     home.join(".omher").join("resume")
@@ -615,7 +627,6 @@ pub fn default_dir(home: &Path) -> PathBuf {
 impl Store {
     /// The store in `dir`: its records read back, and launch files a former run left removed.
     pub fn open(dir: PathBuf) -> Arc<Store> {
-        let records = std::fs::read(dir.join("resume.json")).ok().and_then(|b| serde_json::from_slice::<File>(&b).ok()).map(|f| f.records).unwrap_or_default();
         if let Ok(rd) = std::fs::read_dir(&dir) {
             for e in rd.flatten() {
                 if e.file_name().to_str().is_some_and(|n| n.starts_with("launch-")) {
@@ -623,20 +634,40 @@ impl Store {
                 }
             }
         }
-        Arc::new(Store { dir, inner: Mutex::new(Inner { records, last: HashMap::new() }) })
+        let store = Store { dir, inner: Mutex::new(Inner::default()) };
+        drop(store.lock());
+        Arc::new(store)
+    }
+
+    /// The records, read from the file first when no read has worked yet.
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        let mut g = self.inner.lock().unwrap();
+        if !g.loaded {
+            if let Some(records) = load(&self.dir) {
+                g.records = records;
+                g.loaded = true;
+            }
+        }
+        g
     }
 
     pub fn dir(&self) -> &Path {
         &self.dir
     }
 
-    fn save(&self, records: &BTreeMap<String, Record>) {
-        if private_dir(&self.dir).is_err() {
-            return;
+    /// Make `records` the file's and then the store's. `false`: the file was never read or the save failed, and both
+    /// stay as they were.
+    fn save(&self, g: &mut Inner, records: BTreeMap<String, Record>) -> bool {
+        let file = File { records };
+        let write = || {
+            private_dir(&self.dir)?;
+            write_private(&self.dir.join("resume.json"), &serde_json::to_vec(&file)?)
+        };
+        if !g.loaded || write().is_err() {
+            return false;
         }
-        if let Ok(b) = serde_json::to_vec(&File { records: records.clone() }) {
-            let _ = write_private(&self.dir.join("resume.json"), &b);
-        }
+        g.records = file.records;
+        true
     }
 
     /// A report of `pid` at `time` with `mac` is not applied: earlier than the last accepted one, the same body as one
@@ -648,51 +679,60 @@ impl Store {
     }
 
     pub fn get(&self, key: &str) -> Option<Record> {
-        self.inner.lock().unwrap().records.get(key).cloned()
+        self.lock().records.get(key).cloned()
     }
 
+    /// Keep `r` as `key`'s record; `false` when there are [`MAX_RECORDS`] or it could not be saved (the report then
+    /// does not count as accepted: the same one may come again).
     fn put(&self, key: &str, r: Record, mac: &str) -> bool {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.lock();
         if !g.records.contains_key(key) && g.records.len() >= MAX_RECORDS {
             return false;
         }
-        g.note(r.pid, r.time, mac);
-        g.records.insert(key.to_string(), r);
-        self.save(&g.records);
+        let (pid, time) = (r.pid, r.time);
+        let mut records = g.records.clone();
+        records.insert(key.to_string(), r);
+        if !self.save(&mut g, records) {
+            return false;
+        }
+        g.note(pid, time, mac);
         true
     }
 
-    /// Remove `key`'s record when `keep` says it is the one meant.
+    /// Remove `key`'s record when `keep` says it is the one meant. One whose removal is not saved stays.
     fn remove_if(&self, key: &str, keep: impl Fn(&Record) -> bool) {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.lock();
         if g.records.get(key).is_some_and(keep) {
-            g.records.remove(key);
-            self.save(&g.records);
+            let mut records = g.records.clone();
+            records.remove(key);
+            self.save(&mut g, records);
         }
     }
 
     /// Take `key`'s record out of the store (it is gone from the file before this returns): a resume runs it once.
+    /// `None`, and the record stays, when its removal could not be saved.
     pub fn take(&self, key: &str) -> Option<Record> {
-        let mut g = self.inner.lock().unwrap();
-        let r = g.records.remove(key)?;
-        self.save(&g.records);
-        Some(r)
+        let mut g = self.lock();
+        let mut records = g.records.clone();
+        let r = records.remove(key)?;
+        self.save(&mut g, records).then_some(r)
     }
 
     /// After omher started: the records of `keep` stay and each one's program name comes back; every other record goes
     /// (a row that is gone, or one that comes back by its own CLI's id).
     pub fn restore(&self, keep: &[String]) -> Vec<(String, String)> {
-        let mut g = self.inner.lock().unwrap();
-        let before = g.records.len();
-        g.records.retain(|k, _| keep.contains(k));
-        if g.records.len() != before {
-            self.save(&g.records);
+        let mut g = self.lock();
+        let mut records = g.records.clone();
+        records.retain(|k, _| keep.contains(k));
+        let names = records.iter().map(|(k, r)| (k.clone(), label(&r.argv))).collect();
+        if records.len() != g.records.len() {
+            self.save(&mut g, records);
         }
-        g.records.iter().map(|(k, r)| (k.clone(), label(&r.argv))).collect()
+        names
     }
 
     pub fn keys(&self) -> Vec<String> {
-        self.inner.lock().unwrap().records.keys().cloned().collect()
+        self.lock().records.keys().cloned().collect()
     }
 }
 
@@ -1392,5 +1432,55 @@ mod tests {
     fn program_resume_display_is_escaped() {
         assert_eq!(label(&["/usr/bin/vi\u{202e}m".into()]), "vi\\u202Em");
         assert_eq!(escaped("a\u{1b}b"), "a\\u001Bb");
+    }
+
+    fn rec(program: &str) -> Record {
+        Record { argv: vec![program.into()], cwd: None, cwd_reported: false, pid: 1, start: 1, uid: my_uid(), time: NOW, run: 1 }
+    }
+
+    #[test]
+    fn program_resume_a_file_it_cannot_read_is_never_replaced() {
+        // not JSON: refused, and the bytes stay
+        let dir = tmp("unreadable");
+        let path = dir.join("resume.json");
+        std::fs::write(&path, b"{").unwrap();
+        let s = Store::open(dir.clone());
+        assert!(!s.put("panel-1", rec("vim"), ""), "put replaced a file it could not parse");
+        assert!(s.restore(&[]).is_empty() && s.take("panel-1").is_none());
+        assert_eq!(std::fs::read(&path).unwrap(), b"{");
+        // a read that failed only while the store opened: the next change reads the file again, and both records stay
+        std::fs::remove_file(&path).unwrap();
+        assert!(Store::open(dir.clone()).put("panel-2", rec("htop"), ""));
+        let aside = dir.join("aside");
+        std::fs::rename(&path, &aside).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let s = Store::open(dir.clone());
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::rename(&aside, &path).unwrap();
+        assert!(s.put("panel-1", rec("vim"), ""));
+        assert_eq!(Store::open(dir.clone()).keys(), ["panel-1", "panel-2"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn program_resume_a_save_that_fails_changes_neither_the_file_nor_the_records() {
+        let dir = tmp("unsaved");
+        let path = dir.join("resume.json");
+        let s = Store::open(dir.clone());
+        assert!(s.put("panel-1", rec("vim"), ""));
+        let before = std::fs::read(&path).unwrap();
+        // a folder where the temporary file goes: no save gets through
+        let block = path.with_extension(format!("tmp{}", std::process::id()));
+        std::fs::create_dir(&block).unwrap();
+        assert_eq!(s.take("panel-1"), None, "handed out a record that is still in the file");
+        assert!(!s.put("panel-2", rec("htop"), ""));
+        s.remove_if("panel-1", |_| true);
+        assert!(s.restore(&[]).is_empty(), "a row that is gone gets no name");
+        assert_eq!((s.keys(), std::fs::read(&path).unwrap()), (vec!["panel-1".to_string()], before));
+        // once saves work again the record is taken, once
+        std::fs::remove_dir(&block).unwrap();
+        assert_eq!(s.take("panel-1"), Some(rec("vim")));
+        assert!(s.take("panel-1").is_none() && Store::open(dir.clone()).keys().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
