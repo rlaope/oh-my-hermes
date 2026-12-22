@@ -189,19 +189,28 @@ bounded Kanban card only when the metric drifts. `/persistent unwatch
 <id>` stops it. A stop is final. It removes the schedule by its job name,
 so the stop still works when the outcome's file is damaged. It also
 archives an attempt card that is still open. The reply names anything it
-could not do. Some limits apply:
+could not do, and says "unknown" when it cannot tell whether an attempt is
+running. The chat that approved the outcome gets one message when the
+goal is met, when the budget is used up, when the terms or the metric
+script were changed from outside, or when an attempt could not be judged.
+While the metric stays in range, nothing is sent. Some limits apply:
 
 - The stop lives in two files in the profile's `runtime/persistent/outcomes`
-  folder. If a backup restores the outcome file without its hidden
+  folder. If a backup restores the outcome file without its
   `.<id>.stopped` file, the outcome can start again. Approving the same
-  terms again starts a new watch.
+  terms again after a stop starts a new watch; a stop sent after that
+  stops it again.
 - Approving changed terms creates a second outcome. The first one keeps
   running until you unwatch it.
 - A crash between creating an attempt card and saving its ID can leave
   that card running after a stop. Check the board for `OMH Outcome` cards
   after a crash.
+- A crash right after a message is printed can send that message twice,
+  about two minutes apart. OMH cannot see whether Hermes delivered it; a
+  failed delivery shows as the cron job's last delivery error.
 - The record lock needs a local disk. On a network drive (NFS, SMB) the
-  lock or the write can fail. The check then skips that run and says why.
+  lock or the write can fail. The check then skips that run and records
+  the error in the cron job's output; no message is sent.
 
 Hermes can deliver native notifications to Discord or Telegram DMs when
 automatic subscriptions are enabled. Check status directly in groups

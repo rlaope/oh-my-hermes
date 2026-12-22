@@ -111,9 +111,13 @@ def approve(card: dict, home: str | Path, *, job_pending: bool = False) -> Path:
     path = Path(home) / "runtime" / "persistent" / "outcomes" / (card["id"] + ".json")
     path.parent.mkdir(parents=True, exist_ok=True)
     with _locked(path):
-        if path.exists():
+        old = _step(_load, path, honour_stop=False)[0] if path.exists() else None
+        if path.exists() and not (_marker(path).exists() or _fields(old)["state"] == "stopped"):
             raise ValueError("already approved; a new budget or target needs a new card")
-        _marker(path).unlink(missing_ok=True)  # a stop of an earlier, removed record of the same terms
+        if path.exists():  # stopped terms approved again: a new watch, written past every rev the old one had
+            record["rev"] = _fields(old)["rev"] + 1
+            path.unlink()
+        _marker(path).unlink(missing_ok=True)
         _save(path, record)
     return path
 
@@ -442,7 +446,10 @@ def decide(home: str | Path, card_id: str, choice: str, *, deliver: str, schedul
     if choice == "reject":
         pending.unlink()
         return f"Outcome {card_id} rejected. Nothing scheduled."
-    path = approve(json.loads(pending.read_text(encoding="utf-8")), home, job_pending=True)
+    try:
+        path = approve(json.loads(pending.read_text(encoding="utf-8")), home, job_pending=True)
+    except ValueError as error:
+        return f"Outcome {card_id} not approved: {error}. Nothing changed."
     tick_script = Path(home) / "scripts" / f"omh-outcome-{card_id}.py"
     tick_script.parent.mkdir(parents=True, exist_ok=True)
     tick_script.write_text(_TICK_SCRIPT.format(bundle=str(Path(__file__).resolve().parent), record=str(path)),
