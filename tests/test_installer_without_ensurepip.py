@@ -2,7 +2,7 @@
 
 Debian and Ubuntu keep `ensurepip` in the separate python3-venv package, so on a
 minimal image `python3 -m venv` fails and the installer used to stop at its first
-step. No case here reaches the network: the pip wheel is a local file.
+step. No case here reaches the network: a stub `curl` hands over a local file.
 """
 
 from __future__ import annotations
@@ -38,6 +38,12 @@ fi
 exit 0
 """
 
+# `curl -fsSL -o <target> <url>`, answered from a local file.
+CURL = """#!/bin/sh
+printf 'curl %s\n' "$*" >> "$OMH_TEST_LOG"
+cp "$OMH_TEST_WHEEL" "$3"
+"""
+
 
 @unittest.skipIf(sys.platform == "win32", "install.sh is the POSIX installer; Windows Python always ships ensurepip")
 class InstallerWithoutEnsurepipTests(unittest.TestCase):
@@ -50,6 +56,11 @@ class InstallerWithoutEnsurepipTests(unittest.TestCase):
         self.log = self.root / "calls.log"
         self.wheel = self.root / "pip.whl"
         self.wheel.write_bytes(b"stub")
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        curl = self.bin / "curl"
+        curl.write_text(CURL, encoding="utf-8")
+        curl.chmod(0o755)
 
     def _python(self, body: str) -> Path:
         path = self.root / "python-under-test"
@@ -62,16 +73,16 @@ class InstallerWithoutEnsurepipTests(unittest.TestCase):
             ["sh", str(INSTALLER)],
             env={
                 "HOME": str(self.root / "home"),
-                "PATH": "/usr/bin:/bin",
+                "PATH": f"{self.bin}:/usr/bin:/bin",
                 "TMPDIR": str(self.scratch),
                 "OMH_PYTHON": str(python),
                 "OMH_VENV_DIR": str(self.root / "venv"),
                 "OMH_PACKAGE_URL": str(self.root / "omh.whl"),
-                "OMH_PIP_WHEEL_URL": self.wheel.as_uri(),
                 "OMH_LINK_COMMAND": "0",
                 "OMH_RUN_SETUP": "0",
                 "OMH_RUN_DOCTOR": "0",
                 "OMH_TEST_LOG": str(self.log),
+                "OMH_TEST_WHEEL": str(self.wheel),
                 "OMH_TEST_ENSUREPIP_EXIT": ensurepip_exit,
                 "NO_COLOR": "1",
             },
@@ -95,12 +106,12 @@ class InstallerWithoutEnsurepipTests(unittest.TestCase):
         self.assertEqual(list(self.scratch.iterdir()), [], "the downloaded wheel was left behind")
 
     def test_a_python_with_ensurepip_never_downloads_pip(self) -> None:
-        self.wheel.unlink()
-
         result = self._install(self._python(STUB), ensurepip_exit="0")
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertNotIn("--without-pip", self.log.read_text(encoding="utf-8"))
+        calls = self.log.read_text(encoding="utf-8")
+        self.assertNotIn("--without-pip", calls)
+        self.assertNotIn("curl ", calls)
 
     def test_a_wheel_with_another_digest_is_refused_before_it_runs(self) -> None:
         marker = self.root / "PWNED"

@@ -532,7 +532,7 @@ link_omh_command() {
 # it is code this script runs, and it is fetched only on such a machine.
 OMH_PIP_WHEEL_NAME="pip-26.3.1-py3-none-any.whl"
 OMH_PIP_WHEEL_SHA256="5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb"
-OMH_PIP_WHEEL_URL="${OMH_PIP_WHEEL_URL:-https://files.pythonhosted.org/packages/81/58/267b69da183283de67d6f1567dca30b7725f556a5a96451a096e426097e4/$OMH_PIP_WHEEL_NAME}"
+OMH_PIP_WHEEL_URL="https://files.pythonhosted.org/packages/81/58/267b69da183283de67d6f1567dca30b7725f556a5a96451a096e426097e4/$OMH_PIP_WHEEL_NAME"
 
 python_has_ensurepip() {
   "$1" -I -c 'import ensurepip' >/dev/null 2>&1
