@@ -54,6 +54,9 @@ CLOUD_PROXY_PROVIDERS: Final[frozenset[str]] = frozenset(
         "cliproxyapi-direct",
         # Hermes' DirectSDK Claude subscription provider (base_url process://<id>).
         "claude-subscription-directsdk-experimental",
+        # Hermes' Antigravity ACP provider plugin (base_url acp://antigravity).
+        "antigravity-acp",
+        "antigravity-acp-replay",
     }
 )
 

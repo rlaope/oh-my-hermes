@@ -71,7 +71,11 @@ from ..plugin_bundle.omh.hermes_delegation import (
     split_unknown_routes,
     unknown_route_labels,
 )
-from ..plugin_bundle.omh.provider_detection import GOOGLE_AI_ULTRA_GRANT_SECONDS, google_ai_ultra_grant_expiry
+from ..plugin_bundle.omh.provider_detection import (
+    GOOGLE_AI_ULTRA_GRANT_SECONDS,
+    HERMES_PLUGIN_PROVIDER_KINDS,
+    google_ai_ultra_grant_expiry,
+)
 from ..plugin_bundle.omh.model_chain_picker import (
     apply_picker_changes,
     chain_text,
@@ -488,7 +492,7 @@ def _google_state(entitlements, hermes_home) -> dict[str, object]:
             "notice": _gemini_route_notice(entitlements, route, chosen, plan_ids, key_ids),
         },
     }
-    if not plan_ids:
+    if not any(pid.casefold() not in HERMES_PLUGIN_PROVIDER_KINDS for pid in plan_ids):
         return payload
     expires_at = google_ai_ultra_grant_expiry(hermes_home)
     payload["google_ai_ultra_grant"] = {

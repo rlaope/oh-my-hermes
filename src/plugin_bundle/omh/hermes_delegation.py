@@ -26,7 +26,13 @@ from __future__ import annotations
 
 from . import runtime_paths
 from .live_session import conversation_segments
-from .provider_detection import detect_linked_providers, env_row_is_covered, local_route_provider_ids, route_only_provider_ids
+from .provider_detection import (
+    HERMES_PLUGIN_PROVIDER_KINDS,
+    detect_linked_providers,
+    env_row_is_covered,
+    local_route_provider_ids,
+    route_only_provider_ids,
+)
 from .sqlite_readonly import connect_readonly
 
 import json
@@ -675,8 +681,11 @@ def settle_gemini_route(
       serves (never an error), with a notice that the chosen one is not
       linked.
 
-    Several plan ids (a canonical `google-ai-ultra` beside an id mapped to
-    the same kind) narrow to the canonical one.
+    Several non-plugin plan ids (a canonical `google-ai-ultra` beside an
+    alias mapped to the same kind) narrow to the canonical one; a model-
+    provider plugin of the same kind stays for the caller's tie-breaker so
+    recording it explicitly still selects it while an unrecorded install
+    yields to `google-ai-ultra`.
     """
     providers = (entitlements or {}).get("providers", {})
     if not isinstance(providers, Mapping) or not pinnable:
@@ -685,8 +694,11 @@ def settle_gemini_route(
     key = tuple(item for item in pinnable if providers.get(item) in GEMINI_API_KEY_PROVIDER_KINDS)
     if len(plan) + len(key) != len(pinnable):
         return pinnable, ""
-    if len(plan) > 1 and GEMINI_PLAN_PROVIDER_ID in plan:
-        plan = (GEMINI_PLAN_PROVIDER_ID,)
+    non_plugin_plan = tuple(item for item in plan if item.casefold() not in HERMES_PLUGIN_PROVIDER_KINDS)
+    if len(non_plugin_plan) > 1 and GEMINI_PLAN_PROVIDER_ID in non_plugin_plan:
+        plan = tuple(
+            item for item in plan if item == GEMINI_PLAN_PROVIDER_ID or item.casefold() in HERMES_PLUGIN_PROVIDER_KINDS
+        )
     route, chosen = gemini_route_choice(entitlements)
     if plan and key:
         return (plan if route == GEMINI_ROUTE_PLAN else key), ("" if chosen else GEMINI_ROUTE_NOTICE)
