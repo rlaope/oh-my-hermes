@@ -1174,5 +1174,278 @@ class AttemptCardsAreOurs(unittest.TestCase):
                 self.assertEqual(po._card_state("t_1", 900.0, 600)[2], 45.0)
 
 
+def _quiet(fn, *args):
+    """Run fn in a thread body; keep its exception for the test instead of losing it on stderr."""
+    box = {}
+
+    def body():
+        try:
+            box["out"] = fn(*args)
+        except BaseException as error:  # handed to the test, which asserts there is none
+            box["error"] = error
+    return body, box
+
+
+class StopFixTwo(unittest.TestCase):
+    """The independent review of 26e49b0ce (review-kits/outcome-stop-wins.md section 1), one test per finding."""
+
+    setUp = AstraReviewProbes.setUp  # borrowed, not inherited: the parents' tests must not run twice
+    outcome = AstraReviewProbes.outcome
+    record = AstraReviewProbes.record
+    approved = StopNeverFails.approved
+
+    def stop(self, cid, cron=None, host=None):
+        cron = cron or mock.Mock(return_value={"success": True})
+        with mock.patch.object(po, "_cron", cron), (host or _kanban_host()):
+            return po.stop_outcome(self.home, cid), cron
+
+    def assert_removed(self, cron, cid):
+        self.assertIn(mock.call(action="remove", job_id=f"omh-outcome-{cid}"), cron.call_args_list)
+
+    def assert_nothing_starts(self, path):
+        self.counter.write_text("4")  # drift: a live check would open an attempt
+        created = {}
+        with _kanban_host(created):
+            out = po.cron_tick(str(path))
+        self.assertEqual((created, out.get("wakeAgent"), "message" in out), ({}, False, False))
+
+    # point 1: the marker and the record cannot be written (full disk); the schedule is still removed
+    def test_a_stop_that_can_write_nothing_still_removes_the_schedule_and_says_it_may_start_again(self):
+        cid, path = self.approved()
+        full = OSError(28, "No space left on device")
+        with mock.patch.object(po, "write_text_atomic", side_effect=full):
+            reply, cron = self.stop(cid)
+        self.assert_removed(cron, cid)
+        self.assertIn("may start again", reply)
+        self.assertIn(f"/persistent unwatch {cid}", reply)
+        self.assertIn("schedule removed", reply)
+
+    # point 1: a read-only outcomes folder, and a directory where the marker goes
+    def test_a_read_only_folder_or_a_marker_directory_never_makes_stop_raise(self):
+        import stat
+        for case in ("read-only folder", "marker is a directory"):
+            with self.subTest(case=case):
+                self.setUp()
+                cid, path = self.approved()
+                if case == "read-only folder":
+                    path.parent.chmod(stat.S_IRUSR | stat.S_IXUSR)
+                    self.addCleanup(path.parent.chmod, stat.S_IRWXU)
+                else:
+                    po._marker(path).mkdir()
+                reply, cron = self.stop(cid)
+                self.assert_removed(cron, cid)
+                self.assertIn(f"Outcome {cid}", reply)
+                path.parent.chmod(stat.S_IRWXU)
+                if case == "marker is a directory":
+                    self.assert_nothing_starts(path)
+
+    # point 2: the review's two records that keep id and state but lost or garbled other fields
+    def test_a_record_that_keeps_id_and_state_but_lost_other_fields_still_stops(self):
+        for damage in ({"card": {"task": "t_1"}, "drop": "attempts"}, {"card": "corrupt"}):
+            with self.subTest(damage=damage):
+                self.setUp()
+                cid, path = self.approved()
+                record = self.record(path)
+                record.pop(damage.pop("drop", "nothing"), None)
+                record.update(damage)
+                path.write_text(json.dumps(record))
+                reply, cron = self.stop(cid)
+                self.assertEqual(self.record(path)["state"], "stopped")
+                self.assert_removed(cron, cid)
+                self.assertIn(f"Outcome {cid} stopped", reply)
+
+    # point 3: the approved terms or the metric script change while a check measures (same rev)
+    def test_terms_or_the_metric_changed_while_measuring_are_caught_under_the_lock(self):
+        for change in ("terms", "metric"):
+            with self.subTest(change=change):
+                self.setUp()
+                card, path = self.outcome()
+
+                def measure(script, timeout=60, change=change, path=path, metric=Path(card["metric"])):
+                    if change == "terms":
+                        record = json.loads(path.read_text())
+                        record.update(target=100, max_attempts=99, work=["/etc/passwd"])
+                        path.write_text(json.dumps(record))
+                    else:
+                        metric.write_text("echo 99\n")
+                    return 4.0
+                created = {}
+                with mock.patch.object(po, "measure", measure), _kanban_host(created):
+                    po.cron_tick(str(path))
+                self.assertEqual((created, self.record(path)["state"]), ({}, "paused"))
+
+    def test_terms_changed_while_settling_are_caught_under_the_lock(self):
+        _, path = self.outcome()
+        with _kanban_host():
+            po.cron_tick(str(path))  # attempt 1 opens
+
+        def measure(script, timeout=60):
+            record = json.loads(path.read_text())
+            record["target"] = 5.0
+            path.write_text(json.dumps(record))
+            return 6.0
+        with mock.patch.object(po, "measure", measure), _kanban_host(changed=[str(self.counter)]):
+            po.cron_tick(str(path))
+        record = self.record(path)
+        self.assertEqual((record["state"], record["paused_kind"]), ("paused", "tampered"))
+
+    # point 4: a reserved attempt whose key a stranger's card holds
+    def test_stop_never_archives_a_card_that_is_not_ours(self):
+        cid, path = self.approved()
+        record = self.record(path)
+        record["card"] = {"n": 1, "nonce": "0123456789abcdef", "before": 4.0, "opened": time.time(), "task": None}
+        path.write_text(json.dumps(record))
+        stranger = types.SimpleNamespace(id="t_9", status="running", created_by="mallory", body="x",
+                                         created_at=int(time.time()), idempotency_key=po._attempt_key(record, record["card"]))
+        host = _kanban_host()
+        with host:
+            board = sys.modules["hermes_cli"].kanban_db
+            with mock.patch.object(board, "list_tasks", return_value=[stranger]), \
+                    mock.patch.object(board, "get_task", return_value=stranger), \
+                    mock.patch.object(board, "archive_task") as archive, \
+                    mock.patch.object(po, "_cron", return_value={"success": True}):
+                reply = po.stop_outcome(self.home, cid)
+        archive.assert_not_called()
+        self.assertNotIn("t_9", reply)
+
+    # point 5: the reply says what happened to the attempt and to the schedule
+    def open_attempt(self):
+        cid, path = self.approved()
+        self.counter.write_text("4")
+        with _kanban_host():
+            self.assertEqual(po.cron_tick(str(path))["card"], "t_1")
+        return cid, path
+
+    def test_the_stop_reply_says_an_attempt_had_already_finished(self):
+        cid, _ = self.open_attempt()
+        reply, _ = self.stop(cid, host=_kanban_host(status="done"))
+        self.assertIn("Attempt 1 (card t_1) had already ended (done)", reply)
+        self.assertNotIn("was stopped", reply)
+
+    def test_the_stop_reply_says_someone_else_archived_the_attempt_in_between(self):
+        cid, _ = self.open_attempt()
+        statuses = iter(["running", "archived"])
+        with _kanban_host():
+            board = sys.modules["hermes_cli"].kanban_db
+            task = lambda conn, task_id: types.SimpleNamespace(id=task_id, status=next(statuses))  # noqa: E731
+            with mock.patch.object(board, "get_task", task), \
+                    mock.patch.object(board, "archive_task", return_value=False), \
+                    mock.patch.object(po, "_cron", return_value={"success": True}):
+                reply = po.stop_outcome(self.home, cid)
+        self.assertIn("Attempt 1 (card t_1) had already ended (archived)", reply)
+        self.assertNotIn("still running", reply)
+
+    def test_a_stop_during_approval_says_when_the_new_schedule_could_not_be_removed(self):
+        card = po.card_for(self.home, "keep the counter at least 10", self.spec)
+        path = po._dir(self.home) / (card["id"] + ".json")
+
+        def cron(**kw):
+            if kw["action"] == "create":
+                po.stop(path)  # the person's stop lands while the job is being registered
+                return {"success": True, "job_id": "job1"}
+            return {"success": False, "error": "cron store locked"}
+        with mock.patch.object(po, "_cron", cron):
+            reply = po.decide(self.home, card["id"], "approve", deliver="local")
+        self.assertIn("could not remove its schedule (cron store locked)", reply)
+        self.assertNotIn("was removed", reply)
+
+    # point 6: Windows denies os.replace while a reader has the file open; the bundle's retry helper handles it
+    def test_the_record_replace_goes_through_the_windows_retry_and_writes_bytes(self):
+        from src.plugin_bundle.omh import memory_state_files as msf
+        calls, made = [], []
+        real_mkstemp = msf.tempfile.mkstemp
+
+        def mkstemp(*args, **kw):
+            made.append(kw.get("text", False))
+            return real_mkstemp(*args, **kw)
+        with mock.patch.object(msf, "_with_windows_retry", side_effect=lambda op: (calls.append(op), op())), \
+                mock.patch.object(msf.tempfile, "mkstemp", mkstemp):
+            msf.write_text_atomic(self.home / "r.json", "a\nb")
+        self.assertEqual((len(calls), made), (1, [False]))
+        self.assertEqual((self.home / "r.json").read_bytes(), b"a\nb")
+
+    # point 7: the lock. The interleaving scheduler runs a locked section as one step, so it cannot see a missing
+    # lock; here a real second thread (its own lock file handle, as a second process has) reads and writes while the
+    # first check is held between its read and its write. Two checks settle one worse attempt: one count, one message.
+    def test_the_record_lock_lets_only_one_of_two_checks_settle_an_attempt(self):
+        import threading
+        _, path = self.outcome()
+        with _kanban_host():
+            self.assertEqual(po.cron_tick(str(path))["card"], "t_1")
+        self.counter.write_text("2")  # worse
+        held, go, real = threading.Event(), threading.Event(), po.write_text_atomic
+
+        def hold_first_write(target, text):
+            if threading.current_thread().name == "a" and not held.is_set():
+                held.set()
+                go.wait(5)
+            return real(target, text)
+        with mock.patch.object(po, "write_text_atomic", hold_first_write), _kanban_host(changed=[str(self.counter)]):
+            body_a, box_a = _quiet(po.cron_tick, str(path))
+            body_b, box_b = _quiet(po.cron_tick, str(path))
+            a = threading.Thread(target=body_a, name="a")
+            a.start()
+            self.assertTrue(held.wait(5))
+            b = threading.Thread(target=body_b, name="b")
+            b.start()
+            b.join(0.5)  # with the lock, b waits here for a's write
+            go.set()
+            a.join(5)
+            b.join(5)
+        self.assertEqual(("error" in box_a, "error" in box_b), (False, False), (box_a, box_b))
+        messages = [box["out"].get("message") for box in (box_a, box_b) if box["out"].get("message")]
+        record = self.record(path)
+        self.assertEqual((len(messages), record["attempts"], len(record["settled"])), (1, 1, 1))
+
+    # point 7: the rev. A check measured before another check wrote; its old value must not open an attempt
+    def test_a_measurement_older_than_the_last_write_is_dropped(self):
+        _, path = self.outcome()  # counter 4: drift
+        calls = []
+
+        def measure(script, timeout=60):
+            calls.append(script)
+            if len(calls) == 1:
+                self.counter.write_text("12")
+                self.assertTrue(po.tick(path)["in_band"])  # the other check, start to end
+                return 4.0  # this check's value, taken before that write
+            return float(self.counter.read_text())
+        created = {}
+        with mock.patch.object(po, "measure", measure), _kanban_host(created):
+            po.cron_tick(str(path))
+        self.assertEqual((created, "card" in self.record(path)), ({}, False))
+
+    def test_approving_the_same_outcome_again_clears_an_old_stop_marker(self):
+        cid, path = self.approved()
+        with mock.patch.object(po, "_cron", return_value={"success": True}), _kanban_host():
+            po.stop_outcome(self.home, cid)
+        path.unlink()  # the person cleared the old outcome and approves the same terms again
+        cid2, _ = self.approved()
+        self.assertEqual(cid2, cid)
+        self.counter.write_text("4")
+        created = {}
+        with _kanban_host(created):
+            out = po.cron_tick(str(path))
+        self.assertEqual(out.get("card"), "t_1")
+
+    # point 8: an attempt card a person archived is not "metric got worse"; a metric timeout is a quiet result
+    def test_an_attempt_archived_by_a_person_is_one_failed_attempt_not_worse(self):
+        _, path = self.outcome()
+        with _kanban_host():
+            po.cron_tick(str(path))
+        with _kanban_host(status="archived"):
+            out = po.cron_tick(str(path))
+        record = self.record(path)
+        self.assertEqual((out["settled"], record["state"], record["attempts"]), ("failed", "active", 1))
+        self.assertEqual(record["settled"][-1]["kind"], "archived")
+        self.assertNotIn("message", out)
+
+    def test_a_metric_timeout_is_a_quiet_result_not_a_traceback(self):
+        _, path = self.outcome()
+        with mock.patch.object(po, "measure", side_effect=ValueError("sh did not exit 0: timed_out")), _kanban_host():
+            out = po.cron_tick(str(path))
+        self.assertEqual((out["wakeAgent"], "message" in out), (False, False))
+        self.assertIn("ValueError", out["error"])
+
+
 if __name__ == "__main__":
     unittest.main()
