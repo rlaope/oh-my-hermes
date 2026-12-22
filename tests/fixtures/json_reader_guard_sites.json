@@ -144,7 +144,6 @@
   "src/plugin_bundle/omh/tools/capability_tool.py::_load_standalone_capability_families": 1,
   "src/plugin_bundle/omh/tools/dag_tool.py::_resume_promises": 1,
   "src/plugin_bundle/omh/tools/omher_terminal_tool.py::read_status": 1,
-  "src/plugin_bundle/omh/tools/probe_tool.py::_latest_plugin_observation": 1,
   "src/plugin_bundle/omh/tools/probe_tool.py::_recorded_skills_dir": 1,
   "src/plugin_bundle/omh/truncated_read_recovery.py::annotate_truncated_read_recovery": 1,
   "src/plugin_bundle/omh/work_resume.py::_delegated": 1,

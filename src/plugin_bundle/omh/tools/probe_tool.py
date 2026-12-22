@@ -3,7 +3,6 @@ from __future__ import annotations
 from .. import runtime_paths
 
 import json
-from json import JSONDecodeError
 import os
 from pathlib import Path
 from typing import Any
@@ -545,7 +544,7 @@ def _latest_plugin_observation(home: Path) -> dict[str, Any] | None:
             continue
         try:
             record = json.loads(line)
-        except JSONDecodeError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(record, dict) and record.get("schema_version") == "omh_plugin_host_observation/v1":
             latest = record
