@@ -28,10 +28,12 @@ orchestration" — and Hermes routes to the `capability-toggle` skill.
 The backing commands, for agents, wrappers, and maintainers:
 
 ```sh
-omh capability-policy status                          # what is offered right now
-omh capability-policy disable memory --dry-run        # preview, write nothing
+omh capability-policy status                                # what is offered right now
+omh capability-policy disable memory --dry-run              # preview, write nothing
 omh capability-policy disable memory
+omh capability-policy disable memory --hide-in-hermes       # also hide in Hermes config.yaml skills.disabled
 omh capability-policy enable retain_knowledge
+omh capability-policy enable retain_knowledge --unhide-in-hermes
 ```
 
 `<family>` accepts a canonical id, its label, or a short alias
@@ -51,6 +53,16 @@ because disabling the wrong family is worse than refusing.
   and `agent-ops-review` survive every disable. They are the floor `omh doctor`
   checks for; removing them would turn a deliberate opt-out into a broken
   install.
+- **Optional Hermes `<available_skills>` hiding (`--hide-in-hermes`).** By
+  default, disabling a family sets `files_removed: false` and leaves Hermes'
+  `config.yaml` untouched. Passing `--hide-in-hermes` also adds that family's
+  non-core skill names to `skills.disabled` in Hermes' `config.yaml`
+  (non-destructive and update-safe); `--unhide-in-hermes` on `enable` removes
+  them again. When installed skills exceed active capability families or the
+  recorded skill profile, `omh capability-policy status` and `omh doctor`
+  surface an estimated `<available_skills>` index-savings hint pointing to
+  `omh skill-profile reconcile --to core [--pack ...]` (local estimate; use
+  `hermes prompt-size --json` for host-observed bytes).
 - **Is reversible.** Every change prints the command that undoes it.
 
 ## Where it is stored
