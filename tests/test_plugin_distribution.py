@@ -3630,6 +3630,111 @@ class HermesProfileSyncTests(unittest.TestCase):
             self.assertEqual(row["registered_dir"], own)
             self.assertEqual(row["retired_external_dirs"], [])
 
+    def test_update_keeps_a_secondary_profile_with_env_omh_home_and_own_manifest_isolated(self) -> None:
+        # A secondary profile that selects its own OMH store through `.env` `OMH_HOME`
+        # (#1679/#1973) has no `plugins.entries.omh.settings.omh_home` in config.yaml.
+        # Updating the primary home must recognize its sibling-manifest skills dir
+        # instead of cross-registering the primary skills dir beside it (duplicate collisions)
+        # or misclassifying it as opted out.
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            status, _, stderr = run_cli(self._base(root) + ["setup"])
+            self.assertEqual(status, 0, stderr)
+            profile = self._profile(root, "work")
+            work_store = root / ".omh-work"
+            status, _, stderr = run_cli(["--omh-home", str(work_store), "--hermes-home", str(profile), "setup"])
+            self.assertEqual(status, 0, stderr)
+            own = (work_store / "skills").resolve().as_posix()
+            # Simulate a `.env` OMH_HOME profile with no `settings.omh_home` in config.yaml.
+            (profile / ".env").write_text(f"OMH_HOME={work_store.as_posix()}\n", encoding="utf-8")
+            (profile / "config.yaml").write_text(
+                f"skills:\n  external_dirs:\n    - {own}\n",
+                encoding="utf-8",
+            )
+
+            # Unmanaged update on primary: refreshes plugin, keeps own skills dir alone.
+            status, stdout, stderr = run_cli(self._base(root) + ["update", "--json"])
+            self.assertEqual(status, 0, stderr)
+            self.assertEqual(external_dirs((profile / "config.yaml").read_text(encoding="utf-8")), [own])
+            row = json.loads(stdout)["hermes_profiles"][0]
+            self.assertEqual((row["status"], row["registration"]), ("refreshed", "unchanged"))
+            self.assertEqual(row["registered_dir"], own)
+
+            # Managed update on primary: still preserves the isolated profile's own skills dir,
+            # and heals a pre-existing cross-registration (`[own, current]`) back to `[own]`.
+            current = root / "managed" / "current" / "skills"
+            current.mkdir(parents=True)
+            with self._managed_install(current):
+                status, stdout, stderr = run_cli(self._base(root) + ["update", "--json"])
+                self.assertEqual(status, 0, stderr)
+                self.assertEqual(external_dirs((profile / "config.yaml").read_text(encoding="utf-8")), [own])
+                row = json.loads(stdout)["hermes_profiles"][0]
+                self.assertEqual((row["status"], row["registration"]), ("refreshed", "unchanged"))
+                self.assertEqual(row["registered_dir"], own)
+
+                # Pre-seed a previously cross-registered config naming both own and current.
+                (profile / "config.yaml").write_text(
+                    f"skills:\n  external_dirs:\n    - {own}\n    - {current.as_posix()}\n",
+                    encoding="utf-8",
+                )
+                status, stdout, stderr = run_cli(self._base(root) + ["update", "--json"])
+                self.assertEqual(status, 0, stderr)
+                self.assertEqual(external_dirs((profile / "config.yaml").read_text(encoding="utf-8")), [own])
+                row = json.loads(stdout)["hermes_profiles"][0]
+                self.assertEqual((row["status"], row["registration"]), ("refreshed", "migrated"))
+                self.assertEqual(row["registered_dir"], own)
+                self.assertEqual(row["retired_external_dirs"], [current.as_posix()])
+
+            # Doctor visibility check compares a `core` isolated profile against its own store,
+            # not the primary `full` store (no false missing-skill warning).
+            from omh.installer import reconcile_skill_profile
+            from omh.maintenance.doctor import run_doctor
+            from omh.paths import resolve_paths
+
+            reconcile_skill_profile(resolve_paths(work_store, profile))
+            checks = run_doctor(resolve_paths(root / ".omh", root / ".hermes"))
+            vis_warnings = [c for c in checks if c.name == "hermes_skill_visibility:work" and c.severity == "warning"]
+            self.assertEqual(vis_warnings, [], vis_warnings)
+
+            # Bootstrap case (no plugin bundle yet, config already registers own OMH skills dir):
+            # installs bundle without adding the primary skills dir beside own.
+            shutil.rmtree(profile / "plugins" / "omh")
+            status, stdout, stderr = run_cli(self._base(root) + ["update", "--json"])
+            self.assertEqual(status, 0, stderr)
+            self.assertTrue((profile / "plugins" / "omh").is_dir())
+            self.assertEqual(external_dirs((profile / "config.yaml").read_text(encoding="utf-8")), [own])
+            row = json.loads(stdout)["hermes_profiles"][0]
+            self.assertEqual((row["status"], row["registration"]), ("bootstrapped", "unchanged"))
+
+            # Opt-out (`uninstall --registration-only`) still reaches the manifest-owned entry.
+            status, _, stderr = run_cli(["--hermes-home", str(profile), "uninstall", "--registration-only"])
+            self.assertEqual(status, 0, stderr)
+            self.assertEqual(external_dirs((profile / "config.yaml").read_text(encoding="utf-8")), [])
+
+    def test_update_still_registers_primary_beside_a_user_authored_skills_dir(self) -> None:
+        # Negative case: a secondary profile registering a personal (non-OMH) skills
+        # directory must still receive the primary OMH skills registration beside it.
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            status, _, stderr = run_cli(self._base(root) + ["setup"])
+            self.assertEqual(status, 0, stderr)
+            profile = self._profile(root, "work")
+            personal = root / "my-personal-skills"
+            personal.mkdir(parents=True)
+            (profile / "config.yaml").write_text(
+                f"skills:\n  external_dirs:\n    - {personal.as_posix()}\n",
+                encoding="utf-8",
+            )
+            status, stdout, stderr = run_cli(self._base(root) + ["update", "--json"])
+            self.assertEqual(status, 0, stderr)
+            primary_skills = (root / ".omh" / "skills").resolve().as_posix()
+            self.assertEqual(
+                external_dirs((profile / "config.yaml").read_text(encoding="utf-8")),
+                [personal.as_posix(), primary_skills],
+            )
+            row = json.loads(stdout)["hermes_profiles"][0]
+            self.assertEqual((row["status"], row["registration"]), ("bootstrapped", "added"))
+
     def test_unmanaged_update_adds_the_primary_pack_when_the_profile_pack_is_missing(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

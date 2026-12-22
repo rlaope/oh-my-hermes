@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -772,6 +773,72 @@ class SkillProfileReconcileTests(unittest.TestCase):
             self.assertFalse(report["installed"])
             self.assertEqual(report["profile_state"]["effective_profile"], "none")
             self.assertEqual(report["profile_state"]["requested_profile"], "")
+
+    def test_skill_profile_commands_refuse_silently_shadowed_omh_home_env(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            default_omh = root / ".omh"
+            default_hermes = root / ".hermes"
+            work_omh = root / ".omh-work"
+            work_hermes = root / ".hermes" / "profiles" / "work"
+
+            default_paths = resolve_paths(default_omh, default_hermes)
+            work_paths = resolve_paths(work_omh, work_hermes)
+            install_skill_pack(default_paths, profile="full")
+            install_skill_pack(work_paths, profile="full")
+            default_hermes.mkdir(parents=True, exist_ok=True)
+            (default_hermes / "config.yaml").write_text(
+                f"plugins:\n  entries:\n    omh:\n      settings:\n        omh_home: {default_omh.as_posix()}\n",
+                encoding="utf-8",
+            )
+            work_hermes.mkdir(parents=True, exist_ok=True)
+            (work_hermes / "config.yaml").write_text("model:\n  default: demo\n", encoding="utf-8")
+
+            full_only = self._full_only_names()
+            default_before = _installed_names(default_paths)
+            work_before = _installed_names(work_paths)
+
+            # Without --omh-home, OMH_HOME disagrees with default Hermes' persisted setting:
+            # refuse loudly instead of silently reconciling or reporting the wrong profile.
+            shadowed_env = {"HERMES_HOME": str(default_hermes), "OMH_HOME": str(work_omh)}
+            with patch.dict(os.environ, shadowed_env, clear=False):
+                status, _stdout, stderr = run_cli(["skill-profile", "reconcile", "--to", "core"], output_json=False)
+                self.assertNotEqual(status, 0)
+                self.assertIn("OMH_HOME", stderr)
+                self.assertIn("--omh-home", stderr)
+                self.assertEqual(_installed_names(default_paths), default_before)
+                self.assertEqual(_installed_names(work_paths), work_before)
+
+                status, _stdout, stderr = run_cli(["skill-profile", "status", "--json"], output_json=False)
+                self.assertNotEqual(status, 0)
+                self.assertIn("OMH_HOME", stderr)
+
+                # Explicit --omh-home overrides and targets work_omh cleanly.
+                status, stdout, stderr = run_cli(
+                    ["--omh-home", str(work_omh), "--hermes-home", str(work_hermes), "skill-profile", "reconcile", "--to", "core", "--dry-run", "--json"],
+                    output_json=False,
+                )
+                self.assertEqual(status, 0, stderr)
+                preview = json.loads(stdout)
+                self.assertEqual(Path(preview["skills_dir"]).resolve(), work_paths.skills_dir.resolve())
+                self.assertEqual(set(preview["would_remove_skills"]), full_only)
+
+            # When HERMES_HOME has no conflicting setting, OMH_HOME works directly.
+            with patch.dict(os.environ, {"HERMES_HOME": str(work_hermes), "OMH_HOME": str(work_omh)}, clear=False):
+                status, stdout, stderr = run_cli(
+                    ["skill-profile", "reconcile", "--to", "core", "--dry-run", "--json"],
+                    output_json=False,
+                )
+                self.assertEqual(status, 0, stderr)
+                preview = json.loads(stdout)
+                self.assertEqual(Path(preview["skills_dir"]).resolve(), work_paths.skills_dir.resolve())
+
+            # An unresolvable OMH_HOME fails loudly instead of falling back to the default home.
+            with patch.dict(os.environ, {"HERMES_HOME": str(default_hermes), "OMH_HOME": "$OMH_TEST_MISSING_ENV_VAR/store"}, clear=False):
+                os.environ.pop("OMH_TEST_MISSING_ENV_VAR", None)
+                status, _stdout, stderr = run_cli(["skill-profile", "status"], output_json=False)
+                self.assertNotEqual(status, 0)
+                self.assertIn("OMH_HOME", stderr)
 
 
 if __name__ == "__main__":

@@ -82,9 +82,11 @@ from ..install.skill_registration import (
     external_dir_key,
     generation_pack_entries,
     hermes_profile_dirs,
+    isolated_profile_skill_entries,
     managed_candidate_entries,
     managed_command_runtime as _managed_command_runtime,
     managed_skill_dir_candidates,
+    manifest_owned_skill_entries,
     migrate_managed_registration,
     PROFILE_IDENTITY_MARKERS,
     linked_profile_refusal,
@@ -132,7 +134,7 @@ from ..plugin_bundle.omh.provider_detection import (
     env_key_names,
     env_row_is_covered,
 )
-from ..plugin_bundle.omh.runtime_paths import default_hermes_home
+from ..plugin_bundle.omh.runtime_paths import RuntimeBindingError, default_hermes_home, expand_path
 from ..plugin_pack import PLUGIN_NAME, PluginPackError, install_plugin_bundle
 from ..install.plugin_pack import HERMES_PLUGIN_UPDATE_COMMAND, PluginContentProtectedError
 from ..install.self_update import PROFILE_REPAIR_EXIT_CODE, names_flag, set_update_channel
@@ -1430,6 +1432,8 @@ def _home_names_managed_dir(config_text: str, paths: OmhPaths) -> bool:
         for candidate in _managed_workflow_dir_candidates(paths)
     ):
         return True
+    if manifest_owned_skill_entries(config_text, hermes_home=paths.hermes_home):
+        return True
     if not _registration_retires_older_entries(_registered_workflow_dir(paths)):
         return False
     return bool(
@@ -1470,6 +1474,7 @@ def _remove_managed_external_dirs(config_text: str, paths: OmhPaths) -> ConfigCh
         [
             *managed_candidate_entries(config_text, candidates, hermes_home=paths.hermes_home),
             *generation_pack_entries(config_text, managed_current_workflow_pack_dir(), hermes_home=paths.hermes_home),
+            *manifest_owned_skill_entries(config_text, hermes_home=paths.hermes_home),
         ],
     )
     if change.changed and not changed:
@@ -3133,19 +3138,24 @@ def _apply_result(
         # other writer's file. Keep a managed directory already on disk:
         # Hermes skips missing entries but refuses names shared by two packs.
         candidates = _managed_workflow_dir_candidates(paths)
+        current_pack = managed_current_workflow_pack_dir()
         registered_dir = preferred_dir
         if not retires:
             entries = registered_managed_entries(
-                current, candidates, hermes_home=paths.hermes_home, current=managed_current_workflow_pack_dir(),
+                current, candidates, hermes_home=paths.hermes_home, current=current_pack,
             )
             if entries:
                 registered_dir = anchor_external_dir_entry(entries[0], paths.hermes_home)
+        else:
+            isolated = isolated_profile_skill_entries(current, paths, current=current_pack)
+            if isolated:
+                registered_dir = anchor_external_dir_entry(isolated[0], paths.hermes_home)
         migration = migrate_managed_registration(
             current,
             registered_dir,
             candidates if retires else [],
             hermes_home=paths.hermes_home,
-            current=managed_current_workflow_pack_dir() if retires else None,
+            current=current_pack if retires else None,
         )
         change = ConfigChange(migration.added, migration.message, migration.text)
         retired_external_dirs = list(migration.retired)
@@ -3458,8 +3468,42 @@ def cmd_list(args: argparse.Namespace) -> int:
     return 0
 
 
+def _skill_profile_paths(args: argparse.Namespace) -> OmhPaths:
+    """Resolve paths for `skill-profile` commands without silently ignoring `OMH_HOME`.
+
+    `runtime_paths.resolve_homes` lets a Hermes home's persisted
+    `plugins.entries.omh.settings.omh_home` outrank the process `OMH_HOME`
+    (#1679). When an operator invokes `OMH_HOME=/other omh skill-profile
+    reconcile --to core` without `--omh-home`, that precedence would silently
+    target the default Hermes home's persisted store instead of `OMH_HOME` --
+    deleting skills from the wrong profile on a non-dry run. Refuse loudly
+    whenever `OMH_HOME` is set and disagrees with the resolved store.
+    """
+    paths = _paths(args)
+    if getattr(args, "omh_home", None) is not None:
+        return paths
+    scope = str(getattr(args, "scope", None) or "user").strip().lower()
+    if scope == "project":
+        return paths
+    raw_env_omh = os.environ.get("OMH_HOME")
+    if not raw_env_omh:
+        return paths
+    try:
+        requested_omh = expand_path(raw_env_omh, hermes_home=paths.hermes_home)
+    except RuntimeBindingError as exc:
+        raise OmhError(f"OMH_HOME ({raw_env_omh!r}) could not be resolved: {exc}") from exc
+    if requested_omh != paths.omh_home:
+        raise OmhError(
+            f"OMH_HOME ({requested_omh}) disagrees with {paths.hermes_config_path}'s "
+            f"{PLUGIN_OMH_HOME_KEY} ({paths.omh_home}). "
+            f"Refusing to act on the wrong OMH store; pass --omh-home {requested_omh} "
+            "(and --hermes-home <profile> if targeting another profile) or unset OMH_HOME."
+        )
+    return paths
+
+
 def cmd_skill_profile_status(args: argparse.Namespace) -> int:
-    payload = skill_profile_report(_paths(args))
+    payload = skill_profile_report(_skill_profile_paths(args))
     if _wants_json(args):
         _print_json(payload)
     else:
@@ -3468,7 +3512,7 @@ def cmd_skill_profile_status(args: argparse.Namespace) -> int:
 
 
 def cmd_skill_profile_reconcile(args: argparse.Namespace) -> int:
-    paths = _paths(args)
+    paths = _skill_profile_paths(args)
     payload = reconcile_skill_profile(
         paths,
         target_profile=str(getattr(args, "to", "core")),
