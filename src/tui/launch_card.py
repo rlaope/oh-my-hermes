@@ -489,7 +489,8 @@ def _tiles(f: Facts, s: Skills | None, p: Paint, width: int) -> Build:
             session += [(Span("last ", p.theme.muted), Span(truncate(f.last_title, max(half - 11, 1)), p.theme.text)),
                         _resume(f, p, half - 6)]
         start = key_rows(p) if drop < 7 else []
-        if stacked:
+        # Never pad an omitted shortcut list into a visible, empty second box.
+        if stacked or not start:
             top = boxed((Span("session", p.look.label),), (), session, width, p)
             if start:
                 top += boxed((Span("start here", p.look.label),), (), start, width, p)
@@ -498,9 +499,8 @@ def _tiles(f: Facts, s: Skills | None, p: Paint, width: int) -> Build:
             session += [()] * (tall - len(session))
             start += [()] * (tall - len(start))
             left = boxed((Span("session", p.look.label),), (), session, half, p)
-            top = ([(*l, Span(" "), *r) for l, r in zip(left, boxed((Span("start here", p.look.label),), (), start,
-                                                                     width - half - 1, p), strict=True)]
-                   if start else left)
+            right = boxed((Span("start here", p.look.label),), (), start, width - half - 1, p)
+            top = [(*l, Span(" "), *r) for l, r in zip(left, right, strict=True)]
         hidden = _omitted_groups(s, drop) if drop >= 7 else 0
         more = (Span(f" · +{hidden} {'group' if hidden == 1 else 'groups'}", p.theme.faint),) if hidden else ()
         title = (Span("skills", p.look.label),
@@ -529,12 +529,14 @@ def _split(f: Facts, s: Skills | None, p: Paint, width: int) -> Build:
     def build(per_group: int, drop: int) -> list[Line]:
         left_w = min(44, max(width // 3, 24))
         right_w = width - 6 - left_w - 5
+        # Without shortcuts or enough space for a skill name, use the full width for skills.
+        if drop >= 7 or right_w < COLUMN:
+            return _stack(f, s, p, width)(per_group, drop)
         left: list[Line] = []
         if f.last_id and drop < 6:
             left += [(Span("last session", p.look.label),), (Span(truncate(f.last_title, left_w), p.theme.text),),
                      _resume(f, p, left_w), ()]
-        if drop < 7:
-            left += key_rows(p)
+        left += key_rows(p)
         right = [skills_header(s, p, f)[:2] + known(s, p) + ((Span(" · ", p.theme.dim), *find_hint(p))
                                                          if s is not None or f.skill_commands else ()), ()]
         right += _skills_body(s, right_w, per_group, drop, p)

@@ -1046,6 +1046,17 @@ class NarrowDiscoveryAndThemeDetailTests(unittest.TestCase):
         self.assertIn("session", wide[0])
         self.assertIn("start here", wide[0])
 
+    def test_compact_cards_do_not_pad_missing_shortcuts_into_empty_panels(self) -> None:
+        skills = skill_rows(SKILLS, members=lambda: MEMBERS)
+        for look in ("spectrum", "aurora", "gold", "ember"):
+            with self.subTest(look=look):
+                card = launch_card(look, CardTests.FACTS, paint(look), 104, 8, skills)
+                rows = texts(card)
+                self.assertIn("DAG", "\n".join(rows))
+                self.assertNotIn("start here", rows[0])
+                self.assertTrue(all(row.count("│") <= 2 for row in rows), rows)
+                self.assertTrue(all(line_width(row) == 104 for row in card), rows)
+
     def test_tiles_keep_skill_status_and_hidden_group_counts_across_the_stacking_threshold(self) -> None:
         skills = skill_rows(SKILLS, members=lambda: MEMBERS)
         p = paint("spectrum")
