@@ -2,6 +2,7 @@
 // as the bot's card on the left, never as the person's bubble (no "Read" either; the task was the bot's words).
 //   "<Bot> handed this over from the main chat · 23:29"
 //   "You asked: “<the person's words in the main chat>”"  (a click shows that message there; no words known: no line)
+//   the pictures of that message, which went to the thread with the task
 //   the thread's title, one line
 //   "Full task · 2,021 characters ›"  (expands to the whole task)
 import "./splitTask.css";
@@ -11,6 +12,7 @@ import { botNames, chatTarget, useStore, type AppState, type SplitTaskItem } fro
 import { hhmm } from "../../app/time";
 import { t } from "../../i18n";
 import { Avatar } from "../../ui";
+import { SentFiles } from "../parts/Attach";
 import { Markdown } from "../parts/Markdown";
 import { koText } from "../parts/textLang";
 
@@ -69,6 +71,7 @@ export function SplitTaskCard({ bot, item }: { bot: Bot; item: SplitTaskItem }) 
           )}
         </div>
       )}
+      {item.files && <SentFiles files={item.files} chatKey={bot.name} />}
       {title && (
         <div className="stk-title" lang={koText(title)} data-testid="split-task-title">
           {title}

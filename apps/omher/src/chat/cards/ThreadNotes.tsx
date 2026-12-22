@@ -4,8 +4,8 @@
 //   dot when it waits on the person, check, x) and the same second line the row shows (rowPreview), in gray.
 //   Reply opens a small box under the link for a plain-text message to that same thread; Escape closes it and keeps
 //   the text, an unconnected listed thread opens first, and the status line reports only what the send observed.
-// - ThreadRouteCard: "Send this to <title>?" [Send there] [Keep here]. Nothing moves until Send there; Keep here only
-//   closes the card. Once answered it collapses to one gray line. A thread not opened in this run is opened first;
+// - ThreadRouteCard: "Send this to <title>?" [Send there] [Keep here], with the message's words and files, which go
+//   together. Nothing moves until Send there; Keep here only closes the card. Once answered it collapses to one gray line. A thread not opened in this run is opened first;
 //   when that open fails the card says so and Send there stays for another try.
 import "./cards.css";
 import { useEffect, useRef, useState } from "react";
@@ -17,6 +17,7 @@ import { StatusGlyph } from "../../threads/StatusGlyph";
 import { rowPreview, rowStatus } from "../../threads/ThreadTree";
 import { useNow } from "../../elsewhere/useNow";
 import { threadKey } from "../../threads/types";
+import { SentFiles } from "../parts/Attach";
 import { Markdown } from "../parts/Markdown";
 import { Spinner } from "../../ui";
 
@@ -291,10 +292,13 @@ export function ThreadRouteCard({ item }: { item: ThreadRouteItem }) {
       <div className="card-title">{tx("thread.routeAsk", { title: <span lang={koText(item.title)}>{item.title}</span> })}</div>
       <div className="th-route-q" data-testid="thread-route-quote">
         <span className="th-route-l">{t("thread.routeYours")}</span>
-        <span className="th-route-text" title={item.text}>
-          “{item.text}”
-        </span>
+        {item.text && (
+          <span className="th-route-text" title={item.text}>
+            “{item.text}”
+          </span>
+        )}
       </div>
+      {item.files && <SentFiles files={item.files} chatKey={item.bot} />}
       <div className="card-acts">
         <button type="button" className="card-btn primary" disabled={busy} onClick={() => void answer("send")} data-testid="thread-route-send">
           {t("thread.routeSend")}
