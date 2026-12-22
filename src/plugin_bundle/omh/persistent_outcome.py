@@ -424,7 +424,9 @@ sys.modules[spec.name] = package
 spec.loader.exec_module(package)
 po = importlib.import_module(spec.name + ".persistent_outcome")
 out = po.cron_tick({record!r})
-print(out.get("message") or json.dumps(out))  # a message is not JSON, so Hermes delivers it: the one wake
+print(out.get("message") or json.dumps(out), flush=True)  # a message is not JSON, so Hermes delivers it: the one wake
+if out.get("message"):
+    po.handed_over({record!r})
 """
 
 
@@ -816,16 +818,32 @@ def cron_tick(path: str | Path) -> dict:
 
 def _send(path: str | Path, out: dict) -> dict:
     """The sentence waiting in the record's outbox goes out with this tick's output: the cron script prints it and
-    Hermes delivers a no_agent script's stdout to the approving chat. Taken under the lock, so it goes out once."""
+    Hermes delivers a no_agent script's stdout to the approving chat. It stays in the record, claimed, until the
+    script reports it printed and flushed (`handed_over`); a claim older than _RECOVER_AFTER is a tick that died
+    first, so the sentence is sent again: at least once, twice only after such a crash."""
     if '"outbox"' not in Path(path).read_text(encoding="utf-8"):
         return out  # the quiet tick: no lock, no write
     with _locked(path):
         record = _load(path)
-        box = record.pop("outbox", None)
-        if not box:
+        box = record.get("outbox")
+        if not box or time.time() - (box.get("claimed") or 0) < _RECOVER_AFTER:
             return out
+        box["claimed"] = time.time()
         _save(path, record)
     return dict(out, wakeAgent=True, message=box["text"])
+
+
+def handed_over(path: str | Path) -> None:
+    """The cron script printed and flushed the message to Hermes: drop it from the outbox. Whether Hermes then
+    delivers it cannot be seen from the script (Hermes sends after the script exits); a failed send is Hermes'
+    `last_delivery_error`. If this write fails, the claim expires and the message is sent once more."""
+    try:
+        with _locked(path):
+            record = _load(path, honour_stop=False)
+            if record.pop("outbox", None):
+                _save(path, record)
+    except (OSError, ValueError):  # lock timeout, unreadable record: the resend path covers it
+        pass
 
 
 def _cron_tick(path: str | Path) -> dict:
