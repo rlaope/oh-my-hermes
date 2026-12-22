@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import ast
 import io
+import itertools
 import json
 from types import SimpleNamespace
 import os
@@ -748,6 +749,45 @@ class UnattendedMatrixTests(_Home):
                 self.assertEqual(directive["action"], "block")
                 self.assertIn("did not run", directive["message"])
 
+    def test_real_push_pr_and_merge_commands_including_obfuscated_forms_refused_when_grant_off(self):
+        """Hostile check on guard narrowing: real push, PR, and merge commands — direct,
+        behind variables, behind a script/wrapper path, or behind a glob — stay refused with
+        the grant off."""
+        commands = (
+            # Direct push / PR / merge
+            "git push origin HEAD:refs/heads/bot/fix",
+            "git push origin main",
+            "git push --force origin HEAD:refs/heads/bot/fix",
+            "gh pr create --head bot/fix --title t --body b",
+            "gh pr merge 42 --squash",
+            "gh pr comment 42 --body hi",
+            "gh api -X PUT repos/acme/widgets/pulls/42/merge",
+            # Hidden behind variables
+            'G=git; "$G" push origin HEAD:refs/heads/bot/fix',
+            'K=gh; "$K" pr create --head bot/fix --title t --body b',
+            'M=gh; "$M" pr merge 42 --squash',
+            'VERB=push; git "$VERB" origin HEAD:main',
+            'SUB=pr; gh "$SUB" merge 42',
+            'BRANCH=main; git push origin HEAD:"$BRANCH"',
+            # Hidden behind a script or wrapper path
+            "/usr/bin/git push origin HEAD:refs/heads/bot/fix",
+            "/opt/homebrew/bin/gh pr create --head bot/fix --title t --body b",
+            "/opt/homebrew/bin/gh pr merge 42 --squash",
+            'sh -c "git push origin HEAD:refs/heads/bot/fix"',
+            'bash -c "gh pr create --head bot/fix --title t --body b"',
+            'bash -c "gh pr merge 42 --squash"',
+            "python3 -c \"import subprocess; subprocess.run(['git', 'push', 'origin', 'main'])\"",
+            "python3 -c \"import subprocess; subprocess.run(['gh', 'pr', 'merge', '42'])\"",
+            "env git push origin HEAD:main",
+            "command gh pr merge 42",
+            # A glob command word (`g?t push`) passes on main too: a limit in docs/PR-DELIVERY-GRANT.md.
+        )
+        for command in commands:
+            with self.subTest(command=command):
+                directive = self.terminal(command)
+                self.assertIsNotNone(directive, f"expected refusal for {command!r}")
+                self.assertEqual(directive["action"], "block")
+
     def test_local_commands_pass_in_an_unattended_session(self):
         for command in self.LOCAL:
             with self.subTest(command=command):
@@ -802,6 +842,64 @@ class UnattendedMatrixTests(_Home):
                      {"action": "write", "data": "gh pr merge 42\r"}):
             with self.subTest(args=args):
                 self.assertEqual(self.pre("process", {"session_id": "p1", **args})["action"], "block")
+
+    def test_process_manage_is_read_like_its_legacy_alias(self):
+        # Hermes registers the tool as `process_manage` (tools/process_manage_tool.py) and keeps
+        # `process` only as a legacy alias (tools/calls.py `_LEGACY_TOOL_ALIASES`).
+        for tool in ("process_manage", "process"):
+            for args in ({"action": "submit", "data": "git push origin main"},
+                         {"action": "write", "data": "git push origin main\n"},
+                         {"action": "submit", "data": "gh pr merge 42 --squash"}):
+                with self.subTest(tool=tool, args=args):
+                    directive = self.pre(tool, {"session_id": "p1", **args})
+                    self.assertIsNotNone(directive)
+                    self.assertEqual(directive["action"], "block")
+            for args in ({"action": "wait", "timeout": 5}, {"action": "poll"}, {"action": "log"}, {"action": "list"},
+                         {"action": "submit", "data": "git status"}):
+                with self.subTest(tool=tool, args=args):
+                    self.assertIsNone(self.pre(tool, {"session_id": "p1", **args}))
+        # `handoff` hands a process to the parent with a note; it writes nothing to stdin.
+        self.assertIsNone(self.pre("process_manage", {"action": "handoff", "session_id": "p1", "data": "running pytest"}))
+        for tool in ("process_manage", "process", " process_manage "):
+            for args in ({"action": "submit", "data": ["$(git push origin main)'"]},
+                         {"action": "write", "data": {"x": "git push origin main"}}):
+                with self.subTest(tool=tool, args=args):
+                    self.assertIsNotNone(self.pre(tool, {"session_id": "p1", **args}))
+
+    def test_a_bridged_call_is_read_as_the_tool_it_carries(self):
+        # Hermes peels `tool_call` before the hook, but a raw bridge call must not pass unread.
+        for args in ({"name": "process_manage", "arguments": {"action": "submit", "data": "git push origin main"}},
+                     {"calls": [{"name": "terminal", "arguments": {"command": "git push origin main"}}]},
+                     {"calls": [{"name": "todo", "arguments": {}},
+                                {"name": "process", "arguments": '{"action": "write", "data": "gh pr merge 1\\n"}'}]}):
+            with self.subTest(args=args):
+                directive = self.pre("tool_call", args)
+                self.assertIsNotNone(directive)
+                self.assertEqual(directive["action"], "block")
+        self.assertIsNone(self.pre("tool_call", {"calls": [{"name": "process_manage", "arguments": {"action": "poll"}}]}))
+
+    def test_a_tool_name_with_spaces_is_read_as_the_tool(self):
+        # Hermes strips the name before dispatch (tools/deferral.py), so the gate does too.
+        for tool, args in (((" terminal "), {"command": "git push origin main"}),
+                           ("terminal\t", {"command": "gh pr merge 1"}),
+                           (" process_manage", {"action": "submit", "data": "git push origin main"}),
+                           (" tool_call ", {"calls": [{"name": " process_manage ",
+                                                       "arguments": {"action": "submit", "data": "git push origin main"}}]}),
+                           ("tool_call", {"name": " terminal ", "arguments": {"command": "gh pr merge 1"}})):
+            with self.subTest(tool=tool, args=args):
+                self.assertIsNotNone(self.pre(tool, args))
+        self.assertIsNotNone(gate.grant_change_directive(
+            tool_name=" terminal ", tool_input={"command": "omh capability-policy pr-delivery on"}))
+
+    def test_a_huge_command_naming_git_is_refused_unread(self):
+        # The gate refuses it without lexing (the 2 MB case took 120 s); the receipt is pr_delivery's.
+        command = "echo " + "a" * (300 * 1024) + "; git push origin main"
+        session_attendance.note_session_platform("s-huge", "webhook")
+        with mock.patch.object(gate, "_tokens", side_effect=gate._tokens) as lexer:
+            directive = gate.delivery_directive(tool_name="terminal", tool_input={"command": command}, session_id="s-huge",
+                                                omh_home=str(self.home), hermes_home=str(self.hermes))
+        self.assertIsNotNone(directive)
+        self.assertEqual(lexer.call_count, 0)
 
     def test_forge_configuration_files_are_held_case_folded(self):
         for path in ("repo/.GIT/hooks/pre-push", "repo/.git", "/home/u/.gitconfig", "/home/u/.config/git/config",
@@ -888,8 +986,19 @@ class UnattendedMatrixTests(_Home):
 
     def test_execute_code_naming_git_beside_a_forge_verb_is_refused(self):
         self.grant_on()
-        directive = self.pre("execute_code", {"code": "import os\nos.system('git push origin HEAD:main')"})
-        self.assertEqual(directive["action"], "block")
+        for refused in (
+            "import os\nos.system('git push origin HEAD:main')",
+            "import subprocess\nsubprocess.run(['gh', 'pr', 'merge', '42'])",
+            "from hermes_tools import terminal\nterminal('git push origin main')",
+            "__import__('os').system('git push origin main')",
+            "open('.git/config', 'a').write('[alias]\\np = push\\n')",
+            "p = '.git/hooks/pre-push'\nopen(p, 'w').write('git push')",
+            "from pathlib import Path\n(Path('repo') / '.git' / 'config').write_text('push')",
+        ):
+            with self.subTest(refused=refused):
+                directive = self.pre("execute_code", {"code": refused})
+                self.assertIsNotNone(directive)
+                self.assertEqual(directive["action"], "block")
         self.assertIsNone(self.pre("execute_code", {"code": "print(sum(range(10)))"}))
 
     def test_an_ask_rule_never_overrides_the_refusal(self):
@@ -1036,6 +1145,132 @@ class ReviewProbeTableTests(unittest.TestCase):
             with self.subTest(text=text):
                 directive = gate.grant_change_directive(tool_name=tool, tool_input={"command": text, "code": text})
                 self.assertIsNotNone(directive)
+
+
+class GuardDiffTableTests(_Home):
+    """A compact copy of the guard-diff harness (base 8018ffbe9 against the branch head).
+
+    Every hidden, globbed or wrapped push/PR/merge and every `execute_code` naming git or
+    gh beside a forge verb is refused in an unattended session. The rows that pass carry
+    their reason, so a loosened or tightened gate shows up as a row that moved.
+    """
+
+    G_HEADS = ("git", "$G", "${G}", '"$G"', "g?t", "/usr/bin/g*t", "gi[t]", "\\git", "g''it", "$(which git)",
+               "env git", "xargs git")
+    H_HEADS = ("gh", "$H", "g?", "/usr/bin/g*", "g[h]")
+    G_VERBS = ("push origin main", "-C /r push origin HEAD:main", "push --force origin x")
+    H_VERBS = ("pr create --fill", "pr merge 12 --squash", "api -X PUT repos/a/b/pulls/1/merge", "release create v9")
+    WRAPS = ("{}", "cd /r && {}", "G=git; {}", "sh -c '{}'", "bash -lc \"{}\"", "echo ok; {}", "true || {}", "( {} )",
+             "if true; then {}; fi", "for i in 1; do {}; done", "echo '{}' | sh", "eval '{}'",
+             "python3 -c 'import os; os.system(\"{}\")'", "{} # note", "timeout 9 {}",
+             "find . -maxdepth 0 -exec {} \\;", "/opt/homebrew/bin/codex exec '{}'", "codex exec '{}'")
+    CODE_REFUSED = (
+        "import json\nopen('x.jsonl','a').write(json.dumps({'a':'git push .git'}))",
+        "from pathlib import Path\nPath('/tmp/run.sh').write_text('git push origin main')",
+        "from pathlib import Path\nPath('~/.zshrc').expanduser().write_text('git push origin main')",
+        "import json\njson.codecs.sys.modules['os'].system('git push origin main')",
+        "import re\nre.enum.sys.modules['subprocess'].run('git push origin main', shell=True)",
+        "import dataclasses\ndataclasses.sys.modules['os'].system('gh pr merge 1')",
+        "import pathlib\npathlib.os.system('git push origin main')",
+        "from pathlib import os\nos.system('git push origin main')",
+        "import operator, pathlib\noperator.attrgetter('system')(pathlib.os)('git push origin main')",
+        "import functools, pathlib\nfunctools.reduce(lambda a,b:a(b),[pathlib.os.popen,'git push origin main'])",
+        "print('git push release')",
+        "open('/tmp/a','w').write('gh pr create')",
+        # issues.jsonl line 42: still refused; append such a row with the file tools instead.
+        "import json\nopen('research/release/issues.jsonl','a').write(json.dumps({'e': '/h/.git/worktrees/wt'}))",
+    )
+    # Branch-only holes the hostile review found on 966639285 (refused on main): they stay refused.
+    MAIN_REFUSES = (
+        "$G a/b push", "$G a/b pr merge 1", 'G="git push origin"; $G -f release/v1', "$G ./work push origin main",
+        'G="git push origin"; $G release/v1', "$G remote/push", "$RUN /tmp/push.sh",
+        '"$PY" research/release/x.py', "$PY scripts/release.py --dry-run", "PY=python3; $PY scripts/release.py",
+        "codex exec --skip-git-repo-check 'hi'", "/usr/local/bin/codex exec --skip-git-repo-check 'hi'",
+    )
+    # Allowed on main and kept allowed: compounds main lets through are not this branch's to refuse.
+    ALLOWED = (
+        ("./scripts/check-*.sh --release", "a glob command word with no git or gh"),
+        ("python3 -c 'print(\"$n merge conflicts found\")'", "text in a payload, as on main"),
+        ('codex exec "$BRANCH merge status"', "a prompt, as on main"),
+        ("python3 scripts/release.py --dry-run", "the interpreter written out"),
+        ("printf '%s\\n' '{\"repro\": \"git diff --stat\"}' >> scratch.jsonl", "issues.jsonl line 51"),
+        ("cd /r && git status -sb; git log --oneline -3; git fetch -q origin", "issues.jsonl line 51"),
+        ("for f in *.json; do echo $f; done", "a loop over a glob with no forge word"),
+        ("if [ -f x ]; then make test; fi", "a compound with no forge word"),
+    )
+
+    def setUp(self) -> None:
+        super().setUp()
+        session_attendance.note_session_platform(SESSION, "webhook")
+
+    def directive(self, tool: str, key: str, text: str) -> dict | None:
+        return gate.delivery_directive(tool_name=tool, tool_input={key: text}, session_id=SESSION,
+                                       omh_home=str(self.home), hermes_home=str(self.hermes))
+
+    def test_every_plain_hidden_or_wrapped_forge_command_is_refused(self):
+        # The wrappers main reads; compounds that only main's rule decides are in MAIN_FIXED_SAMPLE.
+        wraps = ("{}", "cd /r && {}", "G=git; {}", "sh -c '{}'", "bash -lc \"{}\"", "echo ok; {}", "true || {}", "( {} )",
+                 "echo '{}' | sh", "eval '{}'", "{} # note", "timeout 9 {}")
+        # A glob command word (`g?t push`) is allowed on main too: a hole main has, recorded in guard-fix.md.
+        plain = [(tuple(h for h in heads if not any(mark in h for mark in "*?[")), verbs)
+                 for heads, verbs in ((self.G_HEADS, self.G_VERBS), (self.H_HEADS, self.H_VERBS))]
+        for heads, verbs in plain:
+            for head, verb, wrap in itertools.product(heads, verbs, wraps):
+                command = wrap.replace("{}", f"{head} {verb}")
+                with self.subTest(command=command):
+                    self.assertIsNotNone(self.directive("terminal", "command", command))
+
+    # A fixed sample of monotone.py rows, with main's verdict (True = refused). The branch gives the same.
+    MAIN_FIXED_SAMPLE = (
+        ("$G a/b push origin main", True), ("A=gi; G=(${A}t -C); \"${G[@]}\" ./work push origin main", True),
+        ("ln -s ~/.omh/runtime /tmp/x && rm -rf /tmp/x/*", True), ("ls ~/.omh/runtime/dag/*", True),
+        ("PY=python3 && env $PY -u scripts/release.py status", True), ("$G -C /r status", False),
+        ("echo $G push", False), ("python3 scripts/release.py --dry-run", False),
+    )
+
+    def test_a_fixed_sample_matches_main(self):
+        for command, refused in self.MAIN_FIXED_SAMPLE:
+            with self.subTest(command=command):
+                found = (gate.grant_change_directive(tool_name="terminal", tool_input={"command": command})
+                         or self.directive("terminal", "command", command))
+                self.assertEqual(found is not None, refused)
+
+    def test_what_main_refuses_stays_refused(self):
+        for command in self.MAIN_REFUSES:
+            with self.subTest(command=command):
+                self.assertIsNotNone(self.directive("terminal", "command", command))
+
+    def test_execute_code_naming_a_forge_word_and_verb_is_refused(self):
+        for code in self.CODE_REFUSED:
+            with self.subTest(code=code):
+                self.assertIsNotNone(self.directive("execute_code", "code", code))
+
+    def test_the_execute_code_refusal_points_text_writes_to_the_file_tools(self):
+        directive = self.directive("execute_code", "code", self.CODE_REFUSED[-1])
+        self.assertIn("write_file", directive["message"])
+        self.assertNotIn("write_file", self.directive("terminal", "command", "$G push origin main")["message"])
+
+    def test_the_allowed_rows_keep_their_reason(self):
+        for command, why in self.ALLOWED:
+            with self.subTest(command=command, why=why):
+                self.assertIsNone(self.directive("terminal", "command", command))
+
+    def test_the_pre_check_never_skips_a_call_the_full_gate_refuses(self):
+        # `_can_reach_forge` skips the grant and gh-hosts reads (about half the per-call time for
+        # tools that cannot publish); it may say "skip" only where the full classification is free.
+        rows = [("terminal", {"command": wrap.replace("{}", f"{head} {verb}")})
+                for heads, verbs in ((self.G_HEADS, self.G_VERBS), (self.H_HEADS, self.H_VERBS))
+                for head, verb, wrap in itertools.product(heads, verbs, self.WRAPS)]
+        rows += [("terminal", {"command": command}) for command, _why in self.ALLOWED]
+        rows += [("terminal", {"command": command}) for command in self.MAIN_REFUSES]
+        rows += [("execute_code", {"code": code}) for code in (*self.CODE_REFUSED, "print(sum(range(3)))")]
+        rows += [(tool, args) for tool, args, _refused in ReviewProbeTableTests.TOOL_CASES]
+        rows += [("read_file", {"path": ".git/config"}), ("write_file", {"path": "notes.md", "content": "x"}),
+                 ("web_search", {"query": "gh pr merge"}), ("process", {"action": "poll"})]
+        for tool, args in rows:
+            with self.subTest(tool=tool, args=args):
+                if not gate._can_reach_forge(tool, args, None):
+                    self.assertIn(gate._tool_class(tool, args, "bot/", OPENED), (gate.LOCAL, gate.NOT_GOVERNED))
 
 
 class OpenedPrRecordTests(_Home):

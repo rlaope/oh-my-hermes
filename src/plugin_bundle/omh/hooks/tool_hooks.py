@@ -245,12 +245,13 @@ def _pre_tool_call(kwargs: dict[str, object], timing: _PreToolTiming) -> dict[st
         # request asked for Jev (`jev_consent`).
         arm_jev_tool_call(kwargs.get("session_id"), kwargs.get("turn_id"), kwargs.get("tool_call_id"))
     try:
-        omh_home = str(runtime_paths.plugin_home(kwargs.get("omh_home")))
+        omh_root, hermes_root = runtime_paths.plugin_homes(kwargs.get("omh_home"), kwargs.get("hermes_home"))
+        omh_home = str(omh_root)
         # Bound the same way as always; kept now because the plan-stage gate
         # resolves the reading session against the Hermes home, and re-binding
         # it there would be a second answer to a question this frame has
         # already asked and already degraded on.
-        hermes_home = str(runtime_paths.plugin_home(kwargs.get("hermes_home"), hermes=True))
+        hermes_home = str(hermes_root)
     except (runtime_paths.RuntimeBindingError, OSError, RuntimeError) as exc:
         # DEGRADE, for every binding fault, including the ones that named a
         # store. This narrows a recorded safety decision, so the trade-off it
@@ -445,7 +446,7 @@ def _pre_tool_call(kwargs: dict[str, object], timing: _PreToolTiming) -> dict[st
     # are empty and the predicate would answer "attended" for every session. So
     # the reader takes the recorded answer instead of asking again, and this
     # is the one place that answer is produced (#1687).
-    escalation_allowed = escalation_can_reach_a_person(session_id)
+    escalation_allowed = escalation_can_reach_a_person(session_id, omh_home=omh_home)
     repeat_directive = repeat_call_directive(
         tool_name=kwargs.get("tool_name"),
         args_digest=args_digest,
@@ -629,8 +630,9 @@ def post_tool_call(**kwargs: object) -> dict[str, object] | None:
         # no longer contests another turn's call (`jev_consent`).
         disarm_jev_tool_call(kwargs.get("session_id"), kwargs.get("tool_call_id"))
     try:
-        omh_home = str(runtime_paths.plugin_home(kwargs.get("omh_home")))
-        hermes_home = str(runtime_paths.plugin_home(kwargs.get("hermes_home"), hermes=True))
+        omh_root, hermes_root = runtime_paths.plugin_homes(kwargs.get("omh_home"), kwargs.get("hermes_home"))
+        omh_home = str(omh_root)
+        hermes_home = str(hermes_root)
     except (runtime_paths.RuntimeBindingError, OSError, RuntimeError) as exc:
         return runtime_binding_degradation(exc)
     persistent_worker.after(hermes_home, omh_home, kwargs, _tool_arguments(kwargs))

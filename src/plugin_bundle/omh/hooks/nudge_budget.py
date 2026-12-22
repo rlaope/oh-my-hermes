@@ -465,7 +465,13 @@ def session_is_delegated(session_id: object, *, omh_home: str = "") -> bool:
     and evicted it (oldest registration first; a lookup does not refresh it).
     """
     key = _session_key(session_id)
-    return bool(key) and _engagement_key(key, omh_home) in _DELEGATED_SESSIONS
+    if not key or not _DELEGATED_SESSIONS:
+        return False
+    if _engagement_key(key, omh_home) in _DELEGATED_SESSIONS:
+        return True
+    if omh_home and any(entry_session == key for _, entry_session in _DELEGATED_SESSIONS):
+        return _engagement_key(key, "") in _DELEGATED_SESSIONS
+    return False
 
 
 def plan_line_turns_on_record(session_id: object, stamp: object) -> int:
