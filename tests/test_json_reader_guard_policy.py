@@ -200,6 +200,11 @@ def _only_reraises(handler: ast.ExceptHandler) -> bool:
     Such a handler lets the error out, so it guards nothing."""
     if not handler.body or not isinstance(handler.body[-1], ast.Raise):
         return False
+    # Only plain statements (a log call, an assignment) may come before the raise. A handler that tries
+    # another way first (a loop, an `if`, a `return`, a nested `try`) recovers some input, so it does guard.
+    if not all(isinstance(stmt, (ast.Expr, ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Pass))
+               for stmt in handler.body[:-1]):
+        return False
     raised = handler.body[-1]
     if raised.exc is None:
         return True
@@ -401,6 +406,12 @@ class JsonReaderGuardPolicyTests(unittest.TestCase):
             "re-raising outer handler": ("import json\ndef f(s):\n    try:\n        try:\n            return json.loads(s)\n"
                                          "        except ValueError:\n            return None\n"
                                          "    except RecursionError:\n        raise\n", ["RecursionError"]),
+            "fallback then re-raise (kanban_guards before its fix)": (
+                "import json\ndef f(text):\n    try:\n        return json.loads(text)\n"
+                "    except json.JSONDecodeError:\n        for line in text.split('\\n'):\n"
+                "            try:\n                return json.loads(line)\n"
+                "            except json.JSONDecodeError:\n                continue\n        raise\n",
+                ["ValueError+RecursionError", "ValueError+RecursionError"]),
             "log and re-raise": ("import json, logging\ndef f(s):\n    try:\n        try:\n            return json.loads(s)\n"
                                  "        except ValueError:\n            return None\n"
                                  "    except RecursionError:\n        logging.warning('deep')\n        raise\n",
