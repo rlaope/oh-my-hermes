@@ -1961,5 +1961,35 @@ class OneApprovalPerCard(unittest.TestCase):
         self.assertNotIn("Approving the same\n  terms again", runbook)
 
 
+
+class AStopThatDidNotHoldPromisesNothing(unittest.TestCase):
+    """Final review must-fix 2: when neither the stop marker nor the record could be written, the outcome may go on,
+    so the reply never says an attempt's result will be ignored or that it will not start."""
+
+    setUp = AstraReviewProbes.setUp  # borrowed, not inherited: the parents' tests must not run twice
+    record = AstraReviewProbes.record
+    running = StopHasOneBoundaryPerStep.running
+    tasks = StopHasOneBoundaryPerStep.tasks
+    stop = StopHasOneBoundaryPerStep.stop
+
+    def test_nothing_written_never_promises_the_attempt_is_ignored_or_will_not_start(self):
+        import sqlite3
+        refused = mock.Mock(return_value={"success": False, "error": "busy"})
+        for case in ("board down", "not started", "record unreadable"):
+            with self.subTest(case=case):
+                self.setUp()
+                cid, path, tasks = self.running()
+                record = self.record(path)
+                if case == "not started":
+                    record["card"]["task"] = None
+                    tasks.clear()
+                path.write_text("{not json" if case == "record unreadable" else json.dumps(record))
+                fail = sqlite3.OperationalError("board locked") if case == "board down" else None
+                reply = self.stop(cid, tasks, refused, fail, unwritable=(path, po._marker(path)))
+                self.assertIn("may start again", reply)
+                self.assertNotIn("will be ignored", reply)
+                self.assertNotIn("will not start", reply)
+
+
 if __name__ == "__main__":
     unittest.main()
