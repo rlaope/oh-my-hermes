@@ -2392,5 +2392,28 @@ class ABrokenCheckIsSaidOnce(unittest.TestCase):
             self.assertNotIn(token, message)
 
 
+
+class AQueuedSentenceIsSentOnce(unittest.TestCase):
+    """A sentence queued while an earlier one is being printed is sent after it, and the earlier one only once."""
+
+    setUp = AstraReviewProbes.setUp  # borrowed, not inherited: the parents' tests must not run twice
+    outcome = AstraReviewProbes.outcome
+
+    def test_a_sentence_queued_during_a_print_follows_it_once(self):
+        card, path = self.outcome()
+        with po._locked(path):
+            record = po._load(path)
+            po._tell(record, "first")
+            po._save(path, record)
+        printed = po._send(path, {"wakeAgent": False})["message"]  # claimed and printing
+        with po._locked(path):
+            record = po._load(path)
+            po._tell(record, "second")  # queued while the first is printing
+            po._save(path, record)
+        self.assertNotIn("message", po._send(path, {"wakeAgent": False}))  # the claim holds: no second print
+        po.handed_over(path, printed)
+        self.assertEqual((printed, po._send(path, {"wakeAgent": False})["message"]), ("first", "second"))
+
+
 if __name__ == "__main__":
     unittest.main()

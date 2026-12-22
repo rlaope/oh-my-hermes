@@ -197,9 +197,17 @@ def wake(record: dict, event: str, text: str | None = None) -> bool:
     if event not in WAKE_EVENTS or len(record["wakes"]) >= WAKE_CAP:
         return False
     record["wakes"].append({"event": event, "at": time.time()})
-    if text:  # written in the save that moves the outcome out of active, so no later event can replace it
-        record["outbox"] = {"text": text, "claimed": None}
+    if text:
+        _tell(record, text)
     return True
+
+
+def _tell(record: dict, text: str) -> None:
+    """Queue a sentence in the record's outbox; one still waiting stays in front of it, so both reach the person.
+    A claim on the waiting one stays too: `handed_over` drops what was printed and releases the rest."""
+    box = record.get("outbox")
+    record["outbox"] = {"text": f"{box['text']}\n\n{text}", "claimed": box.get("claimed")} if box else \
+        {"text": text, "claimed": None}
 
 
 def _goal(record: dict) -> str:
@@ -247,7 +255,12 @@ def tick(path: str | Path) -> dict:
         return {"wakeAgent": False, "stopJob": True, "state": seen["state"]}
     if seen.get("approving"):
         return {"wakeAgent": False, "waiting": "approval"}
-    value = None if _tampered(seen) else measure(seen["metric"])  # never run a metric that is no longer the frozen one
+    value = failed = None
+    if not _tampered(seen):  # never run a metric that is no longer the frozen one
+        try:
+            value = measure(seen["metric"])
+        except (ValueError, OSError) as error:  # no number, not exit 0, or timed out: counted below
+            failed = error
     with _locked(path):
         record = _load(path)
         if _changed(record, seen):
@@ -255,6 +268,16 @@ def tick(path: str | Path) -> dict:
         reason = _tampered(record)  # again: the record or the metric may have changed while measuring
         if reason:
             return _pause(path, record, reason, text=_paused_text(record, reason))
+        if failed:  # silence means "in range", so the third failure in a row is said, once until a value comes back
+            record["failed_checks"] = record.get("failed_checks", 0) + 1
+            if record["failed_checks"] == 3:
+                _tell(record, f"Outcome {record['id']} ({record['objective']}) cannot be measured: its measuring "
+                              f"command `{Path(record['metric']).read_text().strip()}` gave no number in the last 3 "
+                              "checks. Until it gives one, nothing is judged and no attempt starts. To stop watching "
+                              f"it, send /persistent unwatch {record['id']}.")
+            _save(path, record)
+            return {"wakeAgent": False, "error": f"{type(failed).__name__}: {failed}"}
+        record.pop("failed_checks", None)
         record["ticks"] += 1
         record["last"] = value
         if met(record, value) and record.get("hold"):
@@ -447,7 +470,7 @@ po = importlib.import_module(spec.name + ".persistent_outcome")
 out = po.cron_tick({record!r})
 print(out.get("message") or json.dumps(out), flush=True)  # a message is not JSON, so Hermes delivers it: the one wake
 if out.get("message"):
-    po.handed_over({record!r})
+    po.handed_over({record!r}, out["message"])
 """
 
 
@@ -789,7 +812,7 @@ def _settle_card(path: str | Path, seen: dict, card: dict) -> dict:
             if len(record["wakes"]) == slots:  # one pause, one wake slot: _judge may have taken it (two_discards)
                 wake(record, "permission")
             if len(record["wakes"]) > slots:
-                record["outbox"] = {"text": text, "claimed": None}
+                _tell(record, text)
         record.pop("card", None)
         record.setdefault("settled", []).append({"task": card["task"], "verdict": verdict, "kind": kind,
                                                  "reason": reason if kind in ("deleted", "archived") else None,
@@ -893,14 +916,17 @@ def _send(path: str | Path, out: dict) -> dict:
     return dict(out, wakeAgent=True, message=box["text"])
 
 
-def handed_over(path: str | Path) -> None:
+def handed_over(path: str | Path, text: str | None = None) -> None:
     """The cron script printed and flushed the message to Hermes: drop it from the outbox. Whether Hermes then
     delivers it cannot be seen from the script (Hermes sends after the script exits); a failed send is Hermes'
     `last_delivery_error`. If this write fails, the claim expires and the message is sent once more."""
     try:
         with _locked(path):
             record = _load(path, honour_stop=False)
-            if record.pop("outbox", None):
+            box = record.pop("outbox", None)
+            if box and text and box["text"] != text and box["text"].startswith(text + "\n\n"):
+                record["outbox"] = {"text": box["text"][len(text) + 2:], "claimed": None}
+            if box:
                 _save(path, record)
     except (OSError, ValueError):  # lock timeout, unreadable record: the resend path covers it
         pass
