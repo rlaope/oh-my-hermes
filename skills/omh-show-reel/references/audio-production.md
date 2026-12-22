@@ -62,8 +62,8 @@ Mix uses explicit stereo 16-bit PCM WAV in one declared sample rate; host decode
 resample is a separate observed action. Retain narration/bed/SFX stems, authored
 gain automation, speech-aware bed ducking and recovery outside speech. Compare
 speech/non-speech intervals numerically, then listen to the actual final encoded
-mix if that capability is observed. A sample limiter is not true-peak certification.
-`--ffmpeg` on mix measures loudness, not normalization; master explicitly and
+mix if that capability is observed. `mix.py` masters to `--target-lufs` (default
+-14) under a -1.5 dBTP limit and refuses a mix that misses; still
 measure post-AAC LUFS/true peak with the chosen policy. No parse/decode/tool failure
 becomes zero or a PASS. Silent/nonfinite required-audio metrics are HOLD.
 

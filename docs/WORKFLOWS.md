@@ -2512,7 +2512,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
 
 ### img-summary
 
-[omh] Infographic card for meeting notes, a report or PR: image prompt cards - turn meetings, reports, PRs, issues, research, and releases into domain-aware image prompt cards.
+[omh] Infographic card for meeting notes, a report or PR: image prompt cards - turn meetings, reports, PRs, issues, research, and releases into faithful image prompt cards.
 
 - Category: `materials`
 - Phase: `visual-prompt-card`
@@ -2526,7 +2526,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
 - Lifecycle stage: `canonical`
 - Preferred usage: Use as an installed Hermes workflow skill when this explicit workflow is the clearest user-facing handle.
 - Handoff policy: Keep card copy shaping, source-kind selection, language mode, prompt assembly, and evidence narration in Hermes. Use wrapper-reported image generation only as an optional action; record generated image, visual QA, and delivery claims only from visual_observation/v1 evidence.
-- Why this exists: `img-summary` exists so Hermes can turn common communication work into provider-neutral image-card prompts while adapting format, domain mood, background, texture, lighting, camera, and poster grammar, and keeping generation, QA, and delivery as observed-only evidence.
+- Why this exists: `img-summary` exists so Hermes can turn common communication work into provider-neutral image-card prompts while fitting the format to the source, leaving the look to the user or the image model, and keeping generation, QA, and delivery as observed-only evidence.
 - Use when: Use when Hermes should prepare a source-specific visual or supplied-image edit prompt without claiming generation or transformation.
 - Do not use when:
   - The user needs a deck, PDF, spreadsheet, HWP, Markdown package, or binary file export plan; use `materials-package`.
@@ -2546,11 +2546,10 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
 - Quality bar:
   - Pick one canonical source kind: meeting, github_pr, issue_feedback, research_briefing, report_summary, or release_announcement.
   - Use the source-specific format profile instead of forcing every visual into the same grid.
-  - Expose the detected `domain_key` so wrappers and users can explain why a domain-specific scene and poster archetype were selected.
-  - Adapt scene, texture, depth, lighting, camera, motifs, palette, and composition to domains such as security, commerce, sports, fashion, finance, developer work, or research.
-  - Resolve a poster archetype such as Swiss grid, cinematic key-art, editorial magazine, constructivist photomontage, data infographic, product ad, technical brutalist, museum exhibition, sports event, or luxury lookbook.
-  - Let the brief govern composition. For an open direction use `visual prompt-card --minimal` to omit inferred scenery and recipes. An explicit archetype still applies. Set exact copy separately when lettering drifts.
-  - Preserve the headline, source labels, supporting details and evidence from supplied copy. A label may double as a source badge or footer. Keep the small `OMH generated` mark (on request, delete its clause from the prompt).
+  - Never infer a look from the copy. With no named style the image model chooses; look fields stay `not_specified`.
+  - Pass `--poster-archetype` only for a style the user named. `--minimal` keeps only its name. Set exact copy separately when lettering drifts.
+  - Preserve the supplied headline, source labels, details and evidence. A label may double as a footer.
+  - Add the `OMH generated` mark (`--brand-mark`) only on request.
   - Use long_scroll or extended rows for flexible document canvases. For fixed sizes, simplify the artwork or obtain shorter approved copy before rendering.
   - Keep visible card text readable and faithful to supplied source or structured sections; do not shrink paragraphs into tiny poster copy.
   - Read every visible string back from an observed card and compare it with the card copy; a misspelled name, number or date, or garbled CJK, fails the attempt: regenerate with shorter copy or add the text outside the model.
@@ -2579,11 +2578,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
   - visual_prompt_card/v1
   - image_generation_setup/v1 when generator capability is missing
   - source-specific visual format
-  - detected domain_key
-  - domain-aware visual theme
-  - poster_archetype/v1
-  - poster archetype visual grammar
-  - background, texture, camera, and lighting direction
+  - poster_archetype/v1 (only if a user names one)
   - image-safe card copy
   - generation prompt
   - image transformation brief when editing a supplied image
@@ -2929,7 +2924,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
   - The user only needs an image card or infographic prompt; use `img-summary`.
   - The user asks to mark a UI as visually passed without fresh rendered evidence; use `visual-qa` and keep PASS blocked until observed.
   - The user wants a standalone one-off HTML artifact or a page styled after a well-known public design system with no repo design-system contract or visual-QA handoff; load Hermes' bundled `claude-design` or `popular-web-designs` skill instead of this one.
-- Strong routing signals: `frontend`, `front-end`, `front end`, `frontend skill`, `in the frontend`, `on the frontend`, `to the frontend`, `web ui`, `ui ux`, `ui/ux`, `landing page`, `web app layout`, `responsive layout`, `responsive design`, `design system`, `component polish`, `layout polish`, `visual polish`, `styling`, `animation`, `motion design`, `smooth scroll`, `smooth scrolling`, `scroll animation`, `scroll animations`, `parallax scroll`, `parallax hero`, `parallax effect`, `chart styling`, `chart theming`, `chart colors`, `dashboard charts`, `style the charts`, `theme the charts`, `tooltip`, `footer design`, `better footer`, `site footer`, `website footer`, `neobrutalism`, `neobrutalism style`, `neobrutalist`, `neo brutalism`, `neo-brutalism`, `logo marquee`, `marquee animation`, `scrolling marquee`, `split text animation`, `split-text animation`, `shadcn`, `component registry`, `three.js scene`, `threejs scene`, `webgl scene`, `voxel scene`, `voxel art scene`, `accessibility`, `wcag`, `lighthouse`, `core web vitals`, `make it beautiful`, `make it premium`, `make it less ai`, `ai-looking ui`, `ai slop ui`, `slop ui`, `looks like ai slop`, `look like ai slop`, `feels like ai slop`, `screams ai slop`, `generic ui`, `broken layout`, `layout broken`, `frontend qa`, `frontend layout`, `tui design`, `terminal ui design`, `tui layout`, `figma frame`, `figma to code`, `figma design to code`, `implement this figma`, `build this figma`, `フロントエンド`, `ランディングページ`, `レスポンシブ対応`, `デザインシステム`, `画面のUI実装`, `スムーススクロール`, `スクロールアニメーション`, `パララックス`, `チャートのスタイル`, `チャートスタイル`, `フッターデザイン`, `ネオブルータリズム`, `ロゴマーキー`, `프론트엔드`, `웹 ui`, `웹 화면`, `랜딩페이지`, `레이아웃`, `레이아웃 깨짐`, `깨짐`, `디자인 자연스럽게`, `자연스러운 디자인`, `화려하게`, `고급스럽게`, `부드러운 스크롤`, `스크롤 부드럽게`, `스크롤 애니메이션`, `패럴랙스`, `ai 티`, `ai틱`, `ai 틱`, `반응형`, `차트 스타일`, `차트 스타일링`, `차트 테마`, `푸터 디자인`, `네오브루탈리즘`, `로고 마키`, `마키 애니메이션`, `스플릿 텍스트`, `сделай лендинг`, `одностраничный лендинг`, `свёрстай страницу`, `сделай веб страницу`, `веб интерфейс`, `анимация на сайте`, `сделай сайт`, `анимацию при скролле`, `сделать веб страницу`, `лендинга`, `на лендинге`, `вёрстку сайта`, `сверстать страницу`, `сделай лэндинг`, `前端`, `落地页`, `响应式布局`, `设计系统`, `平滑滚动`, `滚动动画`, `视差滚动`, `图表样式`, `页脚设计`, `新粗野主义`, `跑马灯`, `bangun antarmuka UI frontend`, `bantu bikin landing page`, `rapikan tampilan frontend`, `buat halaman yang responsif`, `implementasikan desain UI`, `rancang antarmuka terminal`, `tambahkan animasi scroll`, `desain ulang tampilan dashboard`, `xây dựng giao diện frontend`, `giúp tạo landing page`, `cải thiện giao diện frontend`, `tạo trang có bố cục responsive`, `thực hiện thiết kế UI`, `thiết kế giao diện terminal`, `thêm hiệu ứng scroll`, `thiết kế lại giao diện dashboard`
+- Strong routing signals: `frontend`, `front-end`, `front end`, `frontend skill`, `in the frontend`, `on the frontend`, `to the frontend`, `web ui`, `ui ux`, `ui/ux`, `landing page`, `web app layout`, `responsive layout`, `responsive design`, `design system`, `component polish`, `layout polish`, `visual polish`, `styling`, `animation`, `motion design`, `smooth scroll`, `smooth scrolling`, `scroll animation`, `scroll animations`, `parallax scroll`, `parallax hero`, `parallax effect`, `chart styling`, `chart theming`, `chart colors`, `dashboard charts`, `style the charts`, `theme the charts`, `tooltip`, `footer design`, `better footer`, `site footer`, `website footer`, `neobrutalism`, `neobrutalism style`, `neobrutalist`, `neo brutalism`, `neo-brutalism`, `logo marquee`, `marquee animation`, `scrolling marquee`, `split text animation`, `split-text animation`, `shadcn`, `component registry`, `three.js scene`, `threejs scene`, `webgl scene`, `voxel scene`, `voxel art scene`, `accessibility`, `wcag`, `lighthouse`, `core web vitals`, `make it beautiful`, `make it premium`, `make it less ai`, `make this page beautiful`, `make this page look better`, `polish this page`, `polish this UI`, `match this screenshot exactly`, `ai-looking ui`, `ai slop ui`, `slop ui`, `looks like ai slop`, `look like ai slop`, `feels like ai slop`, `screams ai slop`, `generic ui`, `broken layout`, `layout broken`, `frontend qa`, `frontend layout`, `tui design`, `terminal ui design`, `tui layout`, `figma frame`, `figma to code`, `figma design to code`, `implement this figma`, `build this figma`, `フロントエンド`, `ランディングページ`, `レスポンシブ対応`, `デザインシステム`, `画面のUI実装`, `スムーススクロール`, `スクロールアニメーション`, `パララックス`, `チャートのスタイル`, `チャートスタイル`, `フッターデザイン`, `ネオブルータリズム`, `ロゴマーキー`, `프론트엔드`, `웹 ui`, `웹 화면`, `랜딩페이지`, `레이아웃`, `레이아웃 깨짐`, `깨짐`, `디자인 자연스럽게`, `자연스러운 디자인`, `화려하게`, `고급스럽게`, `부드러운 스크롤`, `스크롤 부드럽게`, `스크롤 애니메이션`, `패럴랙스`, `ai 티`, `ai틱`, `ai 틱`, `반응형`, `차트 스타일`, `차트 스타일링`, `차트 테마`, `푸터 디자인`, `네오브루탈리즘`, `로고 마키`, `마키 애니메이션`, `스플릿 텍스트`, `이 페이지 예쁘게 만들어줘`, `сделай лендинг`, `одностраничный лендинг`, `свёрстай страницу`, `сделай веб страницу`, `веб интерфейс`, `анимация на сайте`, `сделай сайт`, `анимацию при скролле`, `сделать веб страницу`, `лендинга`, `на лендинге`, `вёрстку сайта`, `сверстать страницу`, `сделай лэндинг`, `前端`, `落地页`, `响应式布局`, `设计系统`, `平滑滚动`, `滚动动画`, `视差滚动`, `图表样式`, `页脚设计`, `新粗野主义`, `跑马灯`, `bangun antarmuka UI frontend`, `bantu bikin landing page`, `rapikan tampilan frontend`, `buat halaman yang responsif`, `implementasikan desain UI`, `rancang antarmuka terminal`, `tambahkan animasi scroll`, `desain ulang tampilan dashboard`, `xây dựng giao diện frontend`, `giúp tạo landing page`, `cải thiện giao diện frontend`, `tạo trang có bố cục responsive`, `thực hiện thiết kế UI`, `thiết kế giao diện terminal`, `thêm hiệu ứng scroll`, `thiết kế lại giao diện dashboard`
 - Good example:
   - Prompt: frontend 이 대시보드가 AI 티 안 나게 레이아웃과 디자인 시스템을 잡아줘.
   - Expected behavior: Prepare frontend_design_brief/v1, design_system_contract/v1, route/state matrix, implementation handoff, and visual_qa_required/v1.
@@ -3450,7 +3445,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
   - The user needs image-card prompt creation; use `img-summary`.
   - The user wants non-visual code tests, CI, or PR review only; use the coding/review workflow.
   - Open-ended bug-hunting across a web app with no page, state, and viewport matrix or target revision to judge; on Hermes, use the bundled `dogfood` skill when it is available.
-- Strong routing signals: `visual-qa`, `visual qa`, `visual QA`, `visual quality assurance`, `visual check`, `web qa`, `web visual qa`, `screenshot qa`, `screenshot check`, `analyze this screenshot`, `screenshot layout problems`, `ui layout problems`, `pixel diff`, `image diff`, `visual diff`, `render qa`, `render check`, `browser screenshot`, `browser qa`, `browser interaction qa`, `click path`, `click-path audit`, `dead link check`, `console error check`, `network failure check`, `keyboard navigation check`, `viewport check`, `responsive check`, `ui looks wrong`, `looks broken`, `layout broken`, `broken layout`, `text clipping`, `cjk clipping`, `cjk layout`, `tui check`, `terminal ui check`, `スクリーンショットで確認`, `レイアウト崩れ`, `画面崩れ`, `見た目のQA`, `비주얼 qa`, `비주얼QA`, `시각 qa`, `시각 검증`, `화면 검증`, `스크린샷 검증`, `스크린샷 ui 레이아웃`, `스크린샷 UI 레이아웃`, `스크린샷 레이아웃 문제`, `렌더 검증`, `픽셀 diff`, `픽셀 비교`, `화면 깨짐`, `레이아웃 깨짐`, `글자 잘림`, `한글 줄바꿈`, `터미널 ui`, `вёрстка съехала`, `не сломалась ли вёрстка`, `截图检查`, `页面错位`, `视觉验收`, `布局错乱`, `cek tampilan dari screenshot`, `tolong periksa layout yang berantakan`, `uji visual halaman yang sudah dirender`, `cek elemen yang terpotong di layar`, `tinjau hasil render antarmuka`, `bantu periksa tata letak dari tangkapan layar`, `kiểm tra giao diện từ ảnh chụp màn hình`, `hãy kiểm tra bố cục bị lỗi`, `kiểm tra trực quan trang đã render`, `kiểm tra các thành phần bị cắt trên màn hình`, `rà soát kết quả render của giao diện`, `giúp kiểm tra bố cục từ ảnh chụp`
+- Strong routing signals: `visual-qa`, `visual qa`, `visual QA`, `visual quality assurance`, `visual check`, `web qa`, `web visual qa`, `screenshot qa`, `screenshot check`, `analyze this screenshot`, `screenshot layout problems`, `ui layout problems`, `pixel diff`, `image diff`, `visual diff`, `render qa`, `render check`, `browser screenshot`, `browser qa`, `browser interaction qa`, `click path`, `click-path audit`, `dead link check`, `console error check`, `network failure check`, `keyboard navigation check`, `viewport check`, `responsive check`, `ui looks wrong`, `is this page good`, `does this page look good`, `review the design of this page`, `critique this page`, `critique this UI`, `looks broken`, `layout broken`, `broken layout`, `text clipping`, `cjk clipping`, `cjk layout`, `tui check`, `terminal ui check`, `スクリーンショットで確認`, `レイアウト崩れ`, `画面崩れ`, `見た目のQA`, `비주얼 qa`, `비주얼QA`, `시각 qa`, `시각 검증`, `화면 검증`, `스크린샷 검증`, `스크린샷 ui 레이아웃`, `스크린샷 레이아웃 문제`, `렌더 검증`, `픽셀 diff`, `픽셀 비교`, `화면 깨짐`, `레이아웃 깨짐`, `글자 잘림`, `한글 줄바꿈`, `터미널 ui`, `디자인 평가해줘`, `вёрстка съехала`, `не сломалась ли вёрстка`, `截图检查`, `页面错位`, `视觉验收`, `布局错乱`, `cek tampilan dari screenshot`, `tolong periksa layout yang berantakan`, `uji visual halaman yang sudah dirender`, `cek elemen yang terpotong di layar`, `tinjau hasil render antarmuka`, `bantu periksa tata letak dari tangkapan layar`, `kiểm tra giao diện từ ảnh chụp màn hình`, `hãy kiểm tra bố cục bị lỗi`, `kiểm tra trực quan trang đã render`, `kiểm tra các thành phần bị cắt trên màn hình`, `rà soát kết quả render của giao diện`, `giúp kiểm tra bố cục từ ảnh chụp`
 - Good example:
   - Prompt: visual-qa 이 랜딩페이지가 모바일/데스크톱에서 깨지는지 스크린샷 기준으로 검증해줘.
   - Expected behavior: Prepare visual_qa_plan/v1, require exact capture-to-target lineage, record render_capture_manifest/v1 and visual_diff_evidence/v1 when observed, then issue PASS/REVISE/BLOCK.
@@ -8836,10 +8831,10 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
 - Handoff policy: Keep brief, source verification, concept selection, storyboard, critique, and evidence synthesis with the current host. Use only explicitly selected available production tools in an approved workspace. Load `references/procedure.md` for the ordered method and the production references for working templates; the optional local toolkit is declared data, never automatically executed. A prepared handoff is not a render, translation review, listening check, attachment, or publication; never add a core render command.
 - Why this exists: `show-reel` owns the motion-production method for every authored video, from a 20-second idea explainer to a product film, so factual claims, visual decisions, locale timing, revision budget, measured exports, and delivery receipts cannot drift apart. It does not render inside OMH core.
 - First steps:
-  - Pick the lane first. A video from an idea with no product claim, real UI or brand asset on screen takes the idea lane in `## Idea Videos` below; a product, launch, brand or work film, or any product fact on screen, takes the full method.
-  - Read `references/brief-and-locales.md` and `references/storyboard-and-evidence.md` before proposing visuals. Recover objective, audience, channel, duration, aspect ratio, fps, size cap, source/brand permissions, and tool availability from supplied context; honor explicit format and duration, ask only for irretrievable hard facts, and label reversible creative assumptions. A shot of a UI that exists is drawn from that product's own renderer output, never a look-alike, and every product fact on screen is copied from its canonical source and cited.
+  - Pick the lane first. A video from an idea with no product claim, real UI or brand asset on screen takes the idea lane: read `## Idea Videos` below, `references/genres.md`, and `toolkit/README.md` only when `render.mjs` is the renderer, then skip to production. The other steps here name full-method files the idea lane does not need; a product, launch, brand or work film, or any product fact on screen, takes the full method.
+  - Full method: read `references/brief-and-locales.md` and `references/storyboard-and-evidence.md` before proposing visuals. Recover objective, audience, channel, duration, aspect ratio, fps, size cap, source/brand permissions, and tool availability from supplied context; honor explicit format and duration, ask only for irretrievable hard facts, and label reversible creative assumptions. A shot of a UI that exists is drawn from that product's own renderer output, never a look-alike, and every product fact on screen is copied from its canonical source and cited.
   - Resolve content language from current explicit user/audience/channel instructions, then applicable stable preferences, then user language. Keep reply_language matched to the active user or channel (with host persona voice) and separate content_locale, onscreen_text, subtitle_text, pronunciation_text, voice_policy, font_policy, and direction_policy; never replace literal IDs, commands, URLs, or trademarks.
-  - Preserve an approved direction during matching or repair. Keep verification read-only. For open work, explore independent concepts only where a choice remains. Honor the brief and budget. Read `references/craft-workflow.md` (the full upstream production method), `toolkit/README.md` under the loaded skill directory with a file reader, then `references/renderer-adapter.md` before choosing tools; a missing renderer means HOLD on a requested video, not a completed delivery.
+  - Preserve an approved direction during matching or repair. Keep verification read-only. For open work, explore independent concepts only where a choice remains. Honor the brief and budget. Full method: read `references/craft-workflow.md` (the full upstream production method), `toolkit/README.md` under the loaded skill directory with a file reader, then `references/renderer-adapter.md` before choosing tools; a missing renderer means HOLD on a requested video, not a completed delivery.
   - If the reel is captured from a game or simulation instead of authored from static assets, read `references/game-capture.md` before capture and timeline authoring: run the simulate → capture → timeline.json → finish edit pipeline with `timeline.json` as the single source of truth for events, SFX cues and titles, pin and record the source game data version/build, map every gameplay event that needs SFX to a cue in timeline.json (an unmapped event is HOLD), apply the shorts defaults (1080x1920, black letterbox bars, centered white title, fade-in, tuned BGM start offset) only as brief-overridable defaults, and record voice provenance (source clip URL, sha256, excerpt range) for any real voice — never synthesizing an impersonation of a real voice actor or person and labeling timbre-alike or synthetic voice methods honestly in credits, with performer/IP permissions handled in the existing assets-and-rights flow.
   - If the selected concept is kinetic typography for a hype launch or teaser, read `references/kinetic-type.md` before beat-sheet and scene authoring; this opt-in lane never applies to explainers or evidence films.
   - If the selected concept is a 60-120 s launch film of a product the team can run and capture, read `references/launch-film.md` before the act sheet and scene authoring. Use the single-stat brand promo recipe in `references/craft-design.md` only when the brief fits.
@@ -8865,11 +8860,11 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
   - Why: An existing file conversion is not an authored showcase.
 - Quality bar:
   - Preserve the approved direction for a match or repair. Use independent options for open decisions and record the selection, assumptions and per-segment art direction. Preserve source-grounded motion and explicit duration, format and audio requirements.
-  - Use keep/fix/rebuild critique and a weakest-scene revision budget. Require delivery-size moving evidence and check both cut boundaries after a change. Technical metrics never fill independent artistic, playback or listening verdicts.
+  - Use keep/fix/rebuild critique and a weakest-scene revision budget. Require delivery-size moving evidence and check both cut boundaries after a change. Technical metrics never fill the artistic verdict or stand for watching or hearing.
   - Read `references/assets-and-rights.md`, `references/render-qa-delivery.md` and `references/source-package.md` before export and delivery; missing required evidence keeps HOLD, never fabricated success.
 - Completion checklist:
   - Brief, source rights, selected concept and per-segment art direction exist; current explicit audience language beats stable preferences and user language, with reply and each content track kept separate.
-  - Actual style frames, draft playback, keep/fix/rebuild, weakest-scene review and delivery-size checks are observed or HOLD; codec/color/filesize, cuts, motion and locale QA are not inferred from file existence.
+  - Actual style frames, a motion-checked draft, keep/fix/rebuild, weakest-scene review and delivery-size checks are observed or HOLD; codec/color/filesize, cuts, motion and locale QA are not inferred from file existence.
   - Requested video and source package are generated and transferred only when receipts exist; source package is reproducible and rights-cleared, and every missing evidence item remains named.
 - Recovery notes:
   - If sources, rights or irretrievable audience facts conflict, HOLD and ask one decision-changing question; label creative assumptions rather than interviewing for every aesthetic choice.
@@ -8932,13 +8927,13 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
     - Criterion: A selected renderer needs observed capability and a bounded reproducible recipe with time-based seek, timeout/cancel and partial/resume policy; HOLD missing capability, pageerror or font readiness, and never install tools, download fonts or call paid APIs implicitly.
   - `reel_preview_check`
     - Required result fields: `style_frames`, `draft`, `transition_strips`, `keep_fix_rebuild`, `weakest_scene`, `revision_spend`, `delivery_size_review`, `strongest_scene`, `anti_slide_review`, `composition_variety`, `before_after_and_boundaries`, `product_gap`
-    - Criterion: Inspect actual style frames then a moving draft and transition strips at delivery-size; record keep/fix/rebuild for the weakest scene. For an observed defect in scope, repair within budget, re-render and compare. Keep a valid take. Judge a held composition against the brief's motion limits. REVISE a stagnant beat, preserve a deliberate reading hold or a continuous action. Stills alone cannot pass motion QA. When the weak part is the product being shown rather than its staging, record a product_gap naming the missing capability and report it to the user; effects do not fill a thin feature.
+    - Criterion: Inspect actual style frames, then a rendered draft through `motion_check.py`, its frame strip and transition strips at delivery-size, played where the host can; record keep/fix/rebuild for the weakest scene. For an observed defect in scope, repair within budget, re-render and compare. Keep a valid take. Judge a held composition against the brief's motion limits. REVISE a stagnant beat, preserve a deliberate reading hold or a continuous action. Isolated stills without the motion check cannot pass motion QA. When the weak part is the product being shown rather than its staging, record a product_gap naming the missing capability and report it to the user; effects do not fill a thin feature.
   - `reel_export_check`
     - Required result fields: `files_hashes`, `codec_dimensions_fps_duration`, `color_metadata`, `filesize_cap`, `audio_metrics`, `av_sync`
     - Criterion: Record measured hashes, size, duration, fps, codec, color primaries/range and channel constraints; HOLD unsupported codec, oversized output or missing measurements. Audio requires loudness/true peak and A/V sync, with STT only when speech exists; numerical results are not listening evidence.
   - `reel_qa_check`
     - Required result fields: `content_brand`, `locale_font_bidi`, `cut_motion`, `delivery_size_legibility`, `temporal_audio`, `critical_defects`, `disposition`, `evidence_refs`, `technical_verdict`, `artistic_verdict`, `playback_verdict`, `listening_verdict`, `literal_copy`
-    - Criterion: Return PASS/REVISE/HOLD per check and overall HOLD on any critical or unobserved required check; inspect actual delivery-size playback, cuts, transitions, frozen frames and flashes, native line breaks, shaping and mixed RTL/LTR runs. Read every on-screen literal against the source register: a product fact that differs from its cited source, or a count that disagrees with its noun (1 agents), is REVISE. No linguistic completeness, accessibility safety or human listening claim follows from automated metrics.
+    - Criterion: Return PASS/REVISE/HOLD per check and overall HOLD on any critical or unobserved required check; check the final file at delivery size: `playback_verdict` rests on what an agent can verify, `qa_check.py` and `motion_check.py` over every frame plus viewed frames at 1 s steps and both sides of each cut; `listening_verdict` rests on loudness, true peak, sound length and measured onsets against cues. Full-speed watching and hearing are the owner-watch item: list it as pending in `evidence_refs` unless someone watched, never as observed; pending alone does not block PASS. Check native line breaks, shaping and mixed RTL/LTR runs. Read every on-screen literal against the source register: a product fact that differs from its cited source, or a count that disagrees with its noun (1 agents), is REVISE. No linguistic completeness, accessibility safety or human listening claim follows from automated metrics.
   - `reel_delivery_check`
     - Required result fields: `generated_files`, `attachment_receipt`, `recipient_state`, `publication_approval`, `source_package`, `missing_evidence`
     - Criterion: Separate generated, attached, received and published; a local path proves no transfer. Package reproduction sources, pinned tool versions, locale variants, licenses and QA receipts without secrets/private originals. External upload, spend and publication require exact-target approval and readback; missing requested video or QA keeps delivery HOLD.
@@ -8982,7 +8977,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
     - Output refs: `show_reel_preview_review/v1`
     - Check IDs: `reel_preview_check`
     - If this step fails: tentative; still stands: `show_reel_brief/v1`, `show_reel_concept_selection/v1`, `show_reel_renderer_handoff/v1`, `show_reel_source_asset_register/v1`, `show_reel_storyboard/v1`, `show_reel_timing_map/v1`; hand back: Return show_reel_preview_review/v1 with observed previews, missing motion checks, keep/fix/rebuild findings and remaining weakest-scene work at the revision budget.
-    - Instruction: Render style frames, then draft playback and transition strips at delivery-size; record keep/fix/rebuild by scene, identify strongest and weakest scenes, preserve purposeful repetition and fix a located defect within scope. After edits re-render and compare same-time before/after plus both cut boundaries. Stop when criteria are met or budget runs out and report remaining defects.
+    - Instruction: Render style frames, then a draft checked with `motion_check.py`, its frame strip and transition strips at delivery-size; record keep/fix/rebuild by scene, identify strongest and weakest scenes, preserve purposeful repetition and fix a located defect within scope. After edits re-render and compare same-time before/after plus both cut boundaries. Stop when criteria are met or budget runs out and report remaining defects.
   - `reel_export` (`production`)
     - Input refs: `duration format and budget`, `available production tools`
     - Output refs: `show_reel_export_manifest/v1`
@@ -8994,7 +8989,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
     - Output refs: `show_reel_qa_report/v1`
     - Check IDs: `reel_qa_check`, `reel_export_check`
     - If this step fails: tentative; still stands: `show_reel_brief/v1`, `show_reel_concept_selection/v1`, `show_reel_export_manifest/v1`, `show_reel_preview_review/v1`, `show_reel_renderer_handoff/v1`, `show_reel_source_asset_register/v1`, `show_reel_storyboard/v1`, `show_reel_timing_map/v1`; hand back: Return show_reel_qa_report/v1 with evidence-linked REVISE/HOLD findings, missing required checks and separate technical, artistic, playback and listening verdicts for the next correction.
-    - Instruction: Inspect actual delivery-size playback, content/brand, localized native line breaks, glyph fallback, Arabic shaping/bidi isolation, cuts, motion and audio; return evidence-linked PASS/REVISE/HOLD, keep technical, artistic, full-speed playback and listening verdicts independent; never whole-video PASS from a screenshot, score, metric or preset.
+    - Instruction: Check the final file at delivery size over every frame and at each cut, content/brand, localized native line breaks, glyph fallback, Arabic shaping/bidi isolation, cuts, motion and audio; return evidence-linked PASS/REVISE/HOLD, keep technical, artistic, playback and listening verdicts independent, and hand full-speed viewing and hearing to the person as the owner-watch item; never whole-video PASS from a screenshot, score, metric or preset.
   - `reel_deliver` (`validation`)
     - Input refs: `objective audience and channel`, `duration format and budget`, `source brand and asset permissions`, `available production tools`
     - Output refs: `show_reel_delivery_manifest/v1`
@@ -9564,13 +9559,13 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
   - Expected behavior: Answer as a front-end styling question; do not run a sprite processor.
   - Why: Pixel and sheet vocabulary alone does not establish game-character frames.
 - Quality bar:
-  - Require a grid sheet on flat #FF00FF with exact cell division; strips and packed wide effects are regenerated, not cropped.
+  - Require a grid sheet on flat #FF00FF with every body inside its cell; strips and packed wide effects are regenerated, not cropped.
   - Record the real interpreter, Pillow version, command, exit and output hashes; QC numbers come from qc.json, not from inspection by eye.
-  - Gate on body_scale_cv <= 0.08 and anchor_y_max_dev <= 0.05; keep technical PASS distinct from art-direction approval.
+  - Gate on body_scale_cv <= 0.08, anchor_x_max_dev <= 0.15 and anchor_y_max_dev <= 0.05; keep technical PASS distinct from art-direction approval.
 - Completion checklist:
   - The source sheet is a host-generated grid on #FF00FF with a source record; real-person sources carry consent.
   - The actual helper command and exit were observed; frames, sheet and qc.json were read back and hashed, or the blocker is stated.
-  - free_frames were named before the run, never after a REGENERATE; body_scale_cv and anchor_y_max_dev are quoted from qc.json; a REGENERATE verdict led to a new sheet, not frame edits.
+  - free_frames were named before the run, never after a REGENERATE; body_scale_cv, anchor_x_max_dev and anchor_y_max_dev are quoted from qc.json; a REGENERATE verdict led to a new sheet, not frame edits.
 - Recovery notes:
   - If the sheet is a 1xN strip or packs a wide effect, ask the host image tool for a grid and a separate effect sheet; do not slice it by hand.
   - If Pillow is missing, return the refusal and an explicit optional-environment setup recipe; never synthesize frames.
@@ -9595,7 +9590,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
   - character art-direction record
 - Artifact expectations:
   - Actual `frame_000.png`... equal-size RGBA frames with feet on one shared `baseline_y` (frames named in `free_frames` keep their offset from the gated pivot), plus the re-composited aligned `sheet.png`.
-  - Authored `sprite_forge_qc/v1` in `qc.json`: frame count, grid, cell/frame size, per-frame bbox, body_scale_cv, anchor_y_max_dev, free_frames, thresholds, verdict, hashes and argv.
+  - Authored `sprite_forge_qc/v1` in `qc.json`: frame count, grid, cell/frame size, per-frame bbox, grid_fit, body_scale_cv, anchor_x_max_dev, anchor_y_max_dev, free_frames, thresholds, verdict, hashes and argv.
   - A character art-direction record: identity elements, rejected drafts with reasons, cell size + baseline, and attack-frame timing tied to game data.
 - Safety rules:
   - OMH generates no images: raw sheets come from the host's own image tool, and the helper only processes a supplied file.
@@ -9606,13 +9601,13 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
 - Procedure checks:
   - `sprite_input_check`
     - Required result fields: `grid_layout`, `background_key`, `cell_division`, `source_record`
-    - Criterion: Refuse 1xN strips, inexact cell division, oversized files and wide effects packed into a character cell; put slashes and muzzle flashes on a separate sheet.
+    - Criterion: Refuse 1xN strips, oversized files and wide effects packed into a character cell; put slashes and muzzle flashes on a separate sheet. Record `grid_fit` when the grid does not divide the sheet.
   - `sprite_backend_check`
     - Required result fields: `pillow_version`, `command`, `exit_code`, `script_sha256`
     - Criterion: Name the real interpreter and Pillow version; missing Pillow, refusal exit 2 or timeout never yields guessed frames.
   - `sprite_qc_check`
     - Required result fields: `body_scale_cv`, `anchor_y_max_dev`, `free_frames`, `verdict`, `output_hashes`
-    - Criterion: Require body_scale_cv <= 0.08 and anchor_y_max_dev <= 0.05 over the gated frames (--free-frames named before the run); a REGENERATE verdict (exit 3) means a new source sheet, never hand-patched frames.
+    - Criterion: Require body_scale_cv <= 0.08, anchor_x_max_dev <= 0.15 and anchor_y_max_dev <= 0.05 over the gated frames (--free-frames named before the run); a REGENERATE verdict (exit 3) means a new source sheet, never hand-patched frames.
 - Procedure steps:
   - `sprite_direct` (`analysis`)
     - Input refs: `grid sheet from the host image tool on flat #FF00FF`, `declared rows x cols, cell size and feet baseline`
@@ -13334,16 +13329,16 @@ Plan, hand off, and verify material-processing work across decks, PDFs, spreadsh
 
 ### img-summary
 
-Prepare source-specific, premium domain-aware, and poster-archetype-aware visual prompt cards for meetings, reports, PRs, issue feedback, research briefings, and release announcements without claiming image generation.
+Prepare source-specific visual prompt cards for meetings, reports, PRs, issue feedback, research briefings, and release announcements without claiming image generation.
 
-- Use when: Use when Hermes should turn supplied source or structured card fields into a provider-neutral image-generation prompt card with an appropriate format profile, domain theme, poster archetype, premium background plate/texture/camera direction, and stable OMH generated mark.
+- Use when: Use when Hermes should turn supplied source or structured card fields into a provider-neutral image-generation prompt card with an appropriate format profile and only the look the user asked for.
 - Quality tier: `visual-card-gated`
 - Quality bar:
   - Use meeting, PR, issue, research, report, and release format profiles instead of one fixed grid.
-  - Match the supplied subject and selected archetype. Use a premium background plate, material detail, camera treatment and lighting only where photography serves the brief.
-  - Use poster archetypes as distinct visual grammar, not color presets: sports_event should feel like an event poster, luxury_lookbook like a lookbook, technical_brutalist like a systems poster, and data_infographic like an analysis poster.
-  - Honor an isolated palette edit. For an open direction, choose the minimal prompt to leave composition free. Keep inferred styling out of that prompt. Preserve explicit direction and remove unsupported props and template headings.
-  - Use supplied labels and details for the source badge and evidence footer. Keep the OMH generated mark unless removal was requested.
+  - Never infer a look from words in the copy; with no named style, leave it to the image model.
+  - Use requested poster archetypes as distinct visual grammar, not color presets: sports_event should feel like an event poster, luxury_lookbook like a lookbook, technical_brutalist like a systems poster, and data_infographic like an analysis poster.
+  - Honor an isolated palette edit. Preserve explicit direction and remove unsupported props and template headings.
+  - Use supplied labels and details for the source badge and evidence footer. Add the OMH generated mark only when the user asks for it.
   - Keep visual card copy source-faithful and readable at the selected aspect ratio; extend only a flexible canvas. Keep fixed ratios and seek approved shorter copy when needed.
   - Represent structured sections and extractive drafts separately.
   - Never treat connected image capability as generated image evidence.
@@ -13351,7 +13346,7 @@ Prepare source-specific, premium domain-aware, and poster-archetype-aware visual
 - Inputs:
   - source kind
   - visual format
-  - poster archetype
+  - poster archetype when named
   - aspect ratio
   - audience
   - language mode
@@ -13360,11 +13355,7 @@ Prepare source-specific, premium domain-aware, and poster-archetype-aware visual
 - Outputs:
   - visual_prompt_card/v1
   - source-specific visual format
-  - detected domain_key
-  - domain-aware visual theme
-  - poster_archetype/v1
-  - poster archetype visual grammar
-  - premium background plate/scene/texture/camera/lighting direction
+  - poster_archetype/v1 (only if a user names one)
   - image-safe card copy
   - generation prompt
   - negative prompt
@@ -13376,17 +13367,14 @@ Prepare source-specific, premium domain-aware, and poster-archetype-aware visual
   - prompt card is prepared
   - copy mode is explicit
   - format profile is source-specific
-  - visual theme is domain-aware
-  - poster archetype is explicit
+  - look is user-named or not_specified
   - image generation, visual QA, and delivery remain observed-only
 - Verification:
   - validate visual_prompt_card/v1
   - check source kind and language mode
   - check visual format and aspect ratio
-  - check top-level visual_theme and style_direction domain_key mirrors
-  - check visual_theme and OMH generated format contract
-  - check poster_archetype/v1 and source/domain/archetype separation
-  - check scene_quality/background_plate/material_texture/depth_lighting/camera_treatment guidance
+  - check that look fields are not_specified unless the user named a poster archetype
+  - check that generation_prompt has no operator instructions and no OMH mark unless requested
   - ensure raw source uses extractive_draft copy mode
   - record visual_observation/v1 only for supplied generated image, QA, or delivery evidence
   - record visual_generation_receipt/v1 only from a producer report, keeping unattested route fields unknown
@@ -13394,7 +13382,7 @@ Prepare source-specific, premium domain-aware, and poster-archetype-aware visual
 - Evidence ladder:
   - `source_kind_selected`
   - `visual_format_selected`
-  - `poster_archetype_selected`
+  - `poster_archetype_selected_when_requested`
   - `card_copy_prepared`
   - `prompt_card_prepared`
   - `image_generation_capability_checked`

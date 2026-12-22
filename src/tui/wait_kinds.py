@@ -393,9 +393,10 @@ def dag_wait(name: str, lanes: Sequence[Mapping[str, Any]]) -> WaitKind:
     return WaitKind(RUN, f"Running {shown}", shown, detail)
 
 
-def count_words(waits: Sequence[Wait]) -> list[str]:
+def count_words(waits: Sequence[Wait], beside_agent: bool = False) -> list[str]:
     """The waits after the first, counted: `+N <noun>` for each named process kind in priority order, then
-    `N agent(s)` for the lanes, then the unnamed processes as `terminal`/`N terminals`."""
+    `N agent(s)` for the lanes (`+N` where the first wait is an agent too, `beside_agent`), then the unnamed
+    processes as `terminal`/`N terminals`."""
     words: list[str] = []
     named = [wait.kind.kind for wait in waits if not wait.agent and wait.kind is not None]
     for kind in COUNT_ORDER:
@@ -403,22 +404,22 @@ def count_words(waits: Sequence[Wait]) -> list[str]:
         if count:
             words.append(f"+{count} {NOUNS[kind][count != 1]}")
     agents = sum(len(wait.lanes) for wait in waits)
-    words += [agents_text(agents)] if agents else []
+    words += [agents_text(agents, beside_agent)] if agents else []
     plain = sum(1 for wait in waits if not wait.agent and wait.kind is None)
     words += [terminals_text(plain)] if plain else []
     return words
 
 
-def agents_text(count: int) -> str:
-    return f"{count} agent{'' if count == 1 else 's'}"
+def agents_text(count: int, beside_agent: bool = False) -> str:
+    return f"{'+' if beside_agent else ''}{count} agent{'' if count == 1 else 's'}"
 
 
 def terminals_text(count: int) -> str:
     return "terminal" if count == 1 else f"{count} terminals"
 
 
-def plain_counts(waits: Sequence[Wait]) -> list[str]:
+def plain_counts(waits: Sequence[Wait], beside_agent: bool = False) -> list[str]:
     """The waits counted in the row's words of before (`1 agent · terminal`): lanes, then processes."""
     agents = sum(len(wait.lanes) for wait in waits)
     terminals = sum(1 for wait in waits if not wait.agent)
-    return ([agents_text(agents)] if agents else []) + ([terminals_text(terminals)] if terminals else [])
+    return ([agents_text(agents, beside_agent)] if agents else []) + ([terminals_text(terminals)] if terminals else [])

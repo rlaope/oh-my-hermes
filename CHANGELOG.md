@@ -4,6 +4,14 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Hide turned-off capability families from Hermes' prompt catalog and surface reconcile savings.** `omh capability-policy disable <family> --hide-in-hermes` adds that family's non-core skill names to Hermes' `skills.disabled` in `config.yaml` (non-destructive and update-safe, reversed with `omh capability-policy enable <family> --unhide-in-hermes`), and `omh capability-policy status` plus `omh doctor` show an estimated `<available_skills>` index-savings hint pointing to `omh skill-profile reconcile --to core [--pack ...]` when installed skills exceed the recorded profile or active capability families (#4078, asked by @Sefurio).
+- **Agents, DAG and Persistent show their progress the same way in the TUI.** A
+  meter says how much of the work is done, new rows arrive one after another, and
+  a blank row sets them off from the info line. Persistent counts down to its
+  next round.
+- **The TUI's running counts match your session.** With five agents running the
+  wait row said `4 agents`; it now says `+4 agents` beside the first one. The
+  info line no longer adds the tools of other sessions on the machine.
 - **Security reports have a private form.** `SECURITY.md` and the new issue page
   link GitHub's private vulnerability form, which is now on for this repository
   (#4046, asked by @Sefurio).
@@ -101,6 +109,22 @@ All notable changes will be documented here.
   profile where both were registered, and `omh doctor` compares that profile
   with its own store. Uninstalling the primary leaves the profile's own skills
   registration and plugin in place (#4077, #4082, by @Sefurio).
+- **Ask for a page, a design review or a video in plain words.** Short
+  requests such as "polish this page", "critique this UI", "디자인 평가해주세요"
+  and "영상 만들어줘" now start the matching skill instead of asking what you
+  meant.
+- **Show-reel checks catch broken films.** QA reports black films, black gaps,
+  short or offset audio and silence at either end of a scored film. The mix
+  reaches -14 LUFS under a -1.5 dBTP ceiling or is refused. Rendered colours
+  match the page. Mixing now needs FFmpeg unless the film is muted or you pass
+  `--no-normalize`.
+- **Image cards leave the look to you.** OMH no longer guesses a scene from
+  words in the copy, keeps colons in section text, and adds the `OMH generated`
+  mark only with `--brand-mark`. A card prompt pasted into a receipt summary is
+  redacted. Cards saved earlier still validate.
+- **Sprite sheets are judged on the body.** A raised weapon no longer fails the
+  scale check, a sliding body does, and sheets that do not divide evenly are
+  accepted.
 
 ## 6.0.1 - 2026-12-21
 

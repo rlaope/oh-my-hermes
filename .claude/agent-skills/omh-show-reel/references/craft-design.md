@@ -1,4 +1,4 @@
-> Translated in full from revfactory/showreel@64521220a2f8e91cb9894400c48c15b7f45205d6 `showreel/references/design.md` (MIT, Copyright (c) 2026 Minho Hwang (revfactory); `toolkit/LICENSE.upstream`, provenance in `toolkit/upstream-manifest.json`). Read it for art direction per segment, predictable screens, motion principles, rhythm, typography, safe areas, transitions. `$S` is `toolkit/scripts` under the loaded skill directory. Commands here are upstream's; check the upstream command map in `toolkit/README.md` before running one. Content language follows `references/brief-and-locales.md`: Korean-first defaults apply only to Korean content, the craft bar applies to every locale; host install paths are placeholders here, upstream's default narration voice is named by role and chosen only through voice_policy, inline OMH notes mark where OMH policy overrides an upstream default, and the provider scripts are opt-in with the user's own key.
+> Translated in full from revfactory/showreel@64521220a2f8e91cb9894400c48c15b7f45205d6 `showreel/references/design.md` (MIT, Copyright (c) 2026 Minho Hwang (revfactory); `toolkit/LICENSE.upstream`, provenance in `toolkit/upstream-manifest.json`). Read it for art direction per segment, predictable screens, motion principles, rhythm, typography, safe areas, transitions. `$S` is `toolkit/scripts` under the loaded skill directory. Commands here are rewritten to the flags this kit's scripts accept. Content language follows `references/brief-and-locales.md`: Korean-first defaults apply only to Korean content, the craft bar applies to every locale; host install paths are placeholders here, upstream's default narration voice is named by role and chosen only through voice_policy, inline OMH notes mark where OMH policy overrides an upstream default, and the provider scripts are opt-in with the user's own key.
 
 # Design: art direction, motion, Hangul typography
 
@@ -69,13 +69,13 @@ The starting values are below. Change them when the art direction demands it.
 | Exit | 0.25-0.4 seconds. Finish 0.1 seconds before the cut |
 | Multiple elements | Stagger at 0.03-0.08 second intervals |
 | Shake | Amplitude 12-18px, decay 0.4 seconds. Only for big events |
-| Numbers | Count up over 1.2-1.8 seconds, outQuart. Do not roll small values; stamp them in at once (the intermediate values read as real values) |
+| Numbers | Count up over 1.2-1.8 seconds, outQuart, only when every intermediate value was true (a counted quantity, a clock, a recorded series). Stamp in everything else at its final value: small values, measured results, prices, ratios (the intermediate values read as real values) |
 | Cue sync | Key events are visible within ±3 frames of the cue |
 | Last frames | Do not put new information in the last 10 frames |
 
 ## Rhythm
 
-- Leave no accidentally frozen screen. Keep stretches in which nothing changes for more than 1 second only as intended pauses (a music stop, a breath, the end card). `motion_check.py` reports such stretches with their times. The thresholds (frozen-screen ratio, large-motion p90) are 8% and 15 for 20 seconds or shorter, 20% and 7 for 60 seconds or shorter, and 35% and 6 for longer videos.
+- Leave no accidentally frozen screen. Keep stretches in which nothing changes for more than 1 second only as intended pauses (a music stop, a breath, the end card). `motion_check.py` reports such stretches with their times. The kinetic profile also limits the frozen share of the whole film to 40% and a single freeze to 0.6 seconds.
 - When one composition lasts longer than 2 bars (4 seconds at 120 BPM), check what changes inside it, and if it is not an intended pause, change the composition or add a new event (an entrance, a rearrangement, a camera move).
 - Put contrast into the size and spacing of events. Decide the barrage sections and the empty sections to match the structure of the music, and empty out or scale down before a big event. Putting events of the same size on every beat flattens the rhythm.
 - An exit is motion too. Do not just lower the opacity: push into the next composition, transform, or become an element of the next composition. `REEL.inout` is one way to do it.
@@ -143,7 +143,7 @@ A transition is the logic that joins two segments. Design it so that the next se
 | Slats | Vertical bars open in sequence, and once all are open, swap to a single image to remove the seams | Photo montages |
 | Whip pan | 4 frames of movement on the incoming side + horizontal blur (T18) | Movement that continues in the same direction |
 | Push | The next scene pushes in while the previous scene moves -35% | Lists and sequences |
-| Stop + blackout | 0.5-1 second of blank screen together with a music stop | Turning points and twists |
+| Stop + blackout | 0.5-1 second of blank screen together with a music stop; declare it in `black_beats` in the QA policy and in the motion holds | Turning points and twists |
 | Pull back | The camera pulls back and the whole structure is revealed | Closing a system explainer, gathering a whole segment into one view |
 
 ## Flash safety

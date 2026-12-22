@@ -1,10 +1,10 @@
-> Translated in full from revfactory/showreel@64521220a2f8e91cb9894400c48c15b7f45205d6 `showreel/SKILL.md` (MIT, Copyright (c) 2026 Minho Hwang (revfactory); `toolkit/LICENSE.upstream`, provenance in `toolkit/upstream-manifest.json`). Read it for end-to-end production. `$S` is `toolkit/scripts` under the loaded skill directory. Commands here are upstream's; check the upstream command map in `toolkit/README.md` before running one. Content language follows `references/brief-and-locales.md`: Korean-first defaults apply only to Korean content, the craft bar applies to every locale; host install paths are placeholders here, upstream's default narration voice is named by role and chosen only through voice_policy, inline OMH notes mark where OMH policy overrides an upstream default, and the provider scripts are opt-in with the user's own key.
+> Translated in full from revfactory/showreel@64521220a2f8e91cb9894400c48c15b7f45205d6 `showreel/SKILL.md` (MIT, Copyright (c) 2026 Minho Hwang (revfactory); `toolkit/LICENSE.upstream`, provenance in `toolkit/upstream-manifest.json`). Read it for end-to-end production. `$S` is `toolkit/scripts` under the loaded skill directory. Commands here are rewritten to the flags this kit's scripts accept. Content language follows `references/brief-and-locales.md`: Korean-first defaults apply only to Korean content, the craft bar applies to every locale; host install paths are placeholders here, upstream's default narration voice is named by role and chosen only through voice_policy, inline OMH notes mark where OMH policy overrides an upstream default, and the provider scripts are opt-in with the user's own key.
 
 > OMH preserves approved direction and continuity. For open work, the brief and budget override concept and variation quotas.
 
 # Motion-graphics showreel production
 
-> OMH overrides, which win over anything below: fonts are explicit local files, `new_project.py PROJECT --font /path/Face.ttf` (repeatable); there is no `--fonts` flag, nothing is prepared and nothing is downloaded from Google Fonts. The music default is `synth_music.py` or supplied, licensed audio, never a paid provider unless the user asks for it with their own key. Missing tools are reported with the install command for the user to run; this skill never runs it. Libraries come from the approved dependency root, not a download. Questions follow `references/brief-and-locales.md`. Commands below that differ from this kit's flags (`synth_music.py`, `qa_check.py --audio-mode`, `mix.py`, `timeline.py`) follow the upstream command map in `toolkit/README.md`.
+> OMH overrides, which win over anything below: fonts are explicit local files, `new_project.py PROJECT --font /path/Face.ttf` (repeatable); nothing is prepared and nothing is downloaded from Google Fonts. The music default is `synth_music.py` or supplied, licensed audio, never a paid provider unless the user asks for it with their own key. Missing tools are reported with the install command for the user to run; this skill never runs it. Libraries come from the approved dependency root, not a download. Questions follow `references/brief-and-locales.md`. Commands below that differ from this kit's flags (`synth_music.py`, `qa_check.py --audio-mode`, `mix.py`, `timeline.py`) follow the upstream command map in `toolkit/README.md`.
 
 A skill that makes Korean motion-graphics videos (resume showreels, promo videos, profile videos, teasers, brand films, event promos, product introductions, educational videos, making-of films) from concept to delivery. It does not pick a preset mood or template. For each request it drafts several concept candidates and picks the strongest, sets a fresh art direction for each segment, builds the screens in code (DOM, canvas, WebGL shaders, 3D), and then repeatedly looks at the rendered frames directly and rebuilds the weak segments. It carries the work through music, sound effects, ElevenLabs narration, codex-image images, the mix, and automated QA. It asks the user only for facts that only the user knows (the subject, information that must be included, where materials are), and makes creative decisions such as mood, length, structure, and whether to use narration on its own. For requests such as '쇼릴' (showreel), '모션그래픽' (motion graphics), '애니메이션 영상 만들어줘' (make me an animated video), '홍보 영상' (promo video), '소개 영상' (introduction video), '인물 소개 영상' (person introduction video), '1분 영상' (1-minute video), 'N초 영상' (N-second video), '이력서용 쇼릴' (showreel for a resume), '놀라운 모션 그래픽 디자이너' (amazing motion graphics designer), '전력을 다해요' (give it everything you have), '키네틱 타이포' (kinetic typography), '나레이션 넣은 영상' (video with narration), '티저 영상' (teaser video), and '하네스가 어떻게 동작하는지 영상으로' (a video showing how the harness works), use this skill even when the word "video" is not mentioned. Cut editing of live-action footage, work that only trims or converts files, calling generative video models such as Sora or Veo, and work that only produces slides or PDFs are out of scope.
 
@@ -48,7 +48,7 @@ Items not in the request proceed with the values below.
 | Music | Synthesized music from `synth_music.py`, or supplied licensed audio. ElevenLabs Music only when the user asks for it and has their own key |
 | Images | Generate with codex-image only when the concept needs them. Do not generate the faces of real people; use only real photos |
 | Deliverables | Master MP4, sharing MP4, poster JPG, subtitle SRT (when there is narration), production notes |
-| Loudness | -14 LUFS. `mix.py` masters to a true peak of -2.0 dBTP, and the QA criterion is -1.0 dBTP or below |
+| Loudness | -14 LUFS. `mix.py` masters to a true peak of -1.5 dBTP, and the QA criterion is -1.0 dBTP or below |
 
 > OMH note: the narration voice and language are not defaults in OMH. They come from the brief's voice_policy and content locale (`references/brief-and-locales.md`); the verified Korean narrator above is a candidate for Korean narration only. Narration and image generation use the opt-in `eleven.py`, `narrate.py` and `codex_ref_image.sh`, run only with the user's own key or signed-in codex; without them, use the music-and-picture version and code-drawn or supplied visuals.
 
@@ -118,7 +118,7 @@ When the subject is a person, company, event, or product, hand the research to a
 
 - Leave the results in `research/research.md`. For each fact, write the source URL and the certainty (confirmed / single source / unconfirmed).
 - Use only sourced numbers and facts in the video. When information the user gave differs from the research results, follow the research results and note it under "What was applied differently from the request" in the delivery report.
-- Choose real photos from user-provided materials, official sites, and press photos, and write their sources in `research/photos.md`. Mark press photos in the delivery report as "permission to use must be confirmed before publication".
+- Use only photos the user supplied or that carry a licence allowing this use, and write the source and licence of each in `research/photos.md`. An official site or press page is not a licence; without one, ask the user.
 - Extract brand colors from the official site's CSS or from the logo. Use the official logo file only when the video is for that company, and do not draw other companies' logos.
 
 ## 4. Structure and script
@@ -179,7 +179,7 @@ Read `references/craft-engine.md` (engine API, how to write scenes, WebGL and 3D
 - Engine rule: the screen is a pure function of the time t. Do not write code that relies on `Math.random`, `Date.now`, CSS transitions or animations, or the state of the previous frame. The renderer jumps to arbitrary times, and several workers split the drawing between them. Calculations that need accumulation, such as physics simulations, are precomputed at fixed intervals in setup and read by time in render.
 - There is no limit on the means of expression. DOM and SVG, canvas 2D, WebGL2 shaders, and three.js 3D all render ("WebGL: shaders and 3D" in `craft-engine.md`).
 - Do not write times as literal numbers; use timeline cues with `REEL.cue('name')`. That way the screen follows when the audio is regenerated.
-- Place hard cuts and state changes 0.5 frames before the cue (`cue(x) - 0.5/fps`). The motion-blur shutter straddles each frame, so this is what makes the new state show exactly on the cue frame. Scene boundaries work the same way: `REEL.scene({ start: cue('scene.s02') - 0.5 / REEL.fps, end: cue('scene.s02.end') - 0.5 / REEL.fps, … })`. If you use integer-second cues as they are, the segments before and after mix on the boundary frame in a `--sub 4` render.
+- Place scene boundaries, hard cuts and instant state changes exactly on the cue, with no half-frame shift. List those times in `cuts` in `project.json`: the renderer then keeps every motion-blur sample on its own side of the cut, so the new state shows whole on the cue frame of a `--sub 4` render.
 - The concept decides how the first frame starts. If it starts with a blank screen, silence, or a fade, write the intent in `concept.md`. Do not start with an unintended blank frame.
 - Colors follow the per-segment art direction in `concept.md`. When a real brand is the subject, use the official colors (site CSS, logo). The color tokens in `reel/index.html` are gray placeholder values, so do not leave them as they are.
 - A video over 3 minutes or a showreel with many segments can be split into `scenes_sNN.js` per segment and handed out to subagents ("Splitting the build" in `craft-engine.md`).
@@ -187,41 +187,45 @@ Read `references/craft-engine.md` (engine API, how to write scenes, WebGL and 3D
 ## 9. Draft renders and critique loop
 
 ```bash
-node $S/render.mjs --dir <project>/reel --stills <start+0.5>,<cue+0.4>,<end-0.6> --outdir <project>/qa/stills_<scene>   # every time you build a scene
-node $S/render.mjs --dir <project>/reel --every 0.5 --outdir <project>/qa/stills     # full stills (after every scene exists)
+node $S/render.mjs --dir <project>/reel --stills <start+0.5>,<cue+0.4>,<end-0.6> --out <project>/qa/stills_<scene> $TOOLS   # every time you build a scene; a new folder each time
+node $S/render.mjs --dir <project>/reel --every 0.5 --out <project>/qa/stills $TOOLS     # full stills (after every scene exists)
 python3 $S/contact_sheet.py --dir <project>/qa/stills --out <project>/qa/sheet_stills.png --timeline <project>/timeline.json
-node $S/render.mjs --dir <project>/reel --out <project>/out/draft.mp4 --scale 0.5          # draft (about 30 seconds for 60 seconds of video)
+node $S/render.mjs --dir <project>/reel --out <project>/out/draft.mp4 --scale 0.5 $TOOLS          # draft
 python3 $S/contact_sheet.py --video <project>/out/draft.mp4 --every 1 --out <project>/qa/sheet_draft.png
-python3 $S/motion_check.py <project>/out/draft.mp4 --timeline <project>/timeline.json   # reports accidentally frozen stretches, lack of large motion, and excessive flashes with times and scene names
+python3 $S/motion_check.py <project>/out/draft.mp4 --ffmpeg /explicit/ffmpeg --holds <project>/intentional-holds.json   # JSON: frozen stretches and flash counts with times; add --profile kinetic for a hype launch or teaser
 python3 $S/contact_sheet.py --video <project>/out/draft.mp4 --around <segment boundary seconds> --frames 3 --out <project>/qa/sheet_cuts.png
 ```
+
+`$TOOLS` stands for `--browser /explicit/chrome-headless-shell --dependency-root /explicit/node_modules --ffmpeg /explicit/ffmpeg --ffprobe /explicit/ffprobe`.
 
 **Always open the sheets you made with Read and look at them yourself.** Do not call the work done without looking at the rendered frames.
 
 For each draft, follow "Critique" in `references/craft-qa.md` to judge each segment as keep, fix, or rebuild, and record it in `qa/critique_NN.md`. Rebuild the weakest segment by changing its direction rather than by tweaking values. Do not fix once and stop. Repeat until every segment is "keep" and the technical checklist in `craft-qa.md` passes. Before the final render, at least once, give a subagent that has no context of the making only the sheets, the frame strips, and the critique questions, get its verdict, and record it in `qa/critique_NN.md`. This is to find the problems the maker missed.
 
-When `motion_check.py` reports △, check whether that time is an intended pause, and if it is not, add an event. Fix a flash ✗ at the draft stage regardless of intent (photosensitivity). Fixing it after the final render means rendering again. Even if a draft (without motion blur) passes, in the final render (`--sub 4`) cuts blend across two frames and flashes can increase. For a segment with frequent cuts on a light background, before the final render, extract just that segment with `render.mjs --from <sec> --to <sec> --sub 4 --scale 0.5 --out <project>/out/chk_<segment>.mp4` and check it with `motion_check.py`. If the renderer exits with code 2, a page error occurred, so fix the errors in the log first.
+When `motion_check.py` reports `unannotated_stillness`, check whether that time is an intended pause, and if it is not, add an event. Fix `flash_review_required` at the draft stage regardless of intent (photosensitivity). Fixing it after the final render means rendering again. Even if a draft (without motion blur) passes, in the final render (`--sub 4`) cuts blend across two frames and flashes can increase. For a segment with frequent cuts on a light background, before the final render, extract just that segment with `render.mjs --from <sec> --to <sec> --sub 4 --scale 0.5 --out <project>/out/chk_<segment>.mp4` (plus `$TOOLS`) and check it with `motion_check.py`. If the renderer exits nonzero, fix the page error it prints first.
 
 ## 10. Final render, mix, and finishing
 
+Write `mix-spec.json` first: `duration`, `sample_rate`, `mode`, and the `music`, `narration` and `sfx` files as stereo 16-bit WAV (fields in "Audio" in `toolkit/README.md`).
+
 ```bash
-node $S/render.mjs --dir <project>/reel --out <project>/out/video.mp4 --sub 4 --format png   # motion blur. About 3-5 minutes for 60 seconds of video; run it in the background
-python3 $S/mix.py <project>/timeline.json
+node $S/render.mjs --dir <project>/reel --out <project>/out/video.mp4 --sub 4 $TOOLS   # motion blur; run it in the background
+python3 $S/mix.py <project>/mix-spec.json --out <project>/audio/mix.wav --ffmpeg /explicit/ffmpeg   # -14 LUFS, true peak at most -1.5 dBTP
 python3 $S/finish.py --video <project>/out/video.mp4 --audio <project>/audio/mix.wav \
   --name "<title>_<length>s" --outdir <project>/out --timeline <project>/timeline.json
 ```
 
-Do not put reverb on the narration. A video that used a 2.4-second hall at `--hall 0.12` drew the comment "there is too much echo on the narration". Use `--hall 0.04~0.08` only when a sense of space is truly needed, and check that the "tail reverb at line ends" that `mix.py` prints is ✓ (-32dB or below).
+Do not put reverb on the narration; `mix.py` adds none.
 
-`mix.py` shows the "narration vs. background" dB for each line. For a line marked ✗ (under 6dB), lower the nearby sound effects or move them 0.2-0.3 seconds off the key word, and mix again. When fixing only the audio, do not render the video again; run only `mix.py` and `finish.py` again.
+`mix.py` ducks the bed under speech (`duck_db` in the mix spec) and lists sound effects that the bed covers in `buried_hits`. It does not measure narration against background per line: listen to each line, and lower the nearby sound effects or move them 0.2-0.3 seconds off the key word. When fixing only the audio, do not render the video again; run only `mix.py` and `finish.py` again.
 
 ## 11. Automated QA and delivery report
 
 ```bash
-python3 $S/qa_check.py <project>/out/<name>.mp4 --audio-mode <muted|music-only|narration|narration+bed/SFX> --policy <project>/qa-policy.json   # the mode of this film; no --timeline/--script/--stt
+python3 $S/qa_check.py <project>/out/<name>.mp4 --audio-mode music-only --policy <project>/qa-policy.json   # the mode of this film: muted, music-only, narration or narration+bed/SFX
 ```
 
-In this kit it checks the format, loudness, overly dark stretches, flashes and frozen screens and prints a JSON report; it does not transcribe the finished mix and does not write `qa/qa_report.md` or a final sheet (use `contact_sheet.py` for the sheet). A finished-mix transcript check is not observed unless you ran separate approved speech-to-text tooling. Handle every "to fix" item, look at the final sheet with Read, and then deliver. For a line that STT got wrong only once, run it once more, and fix it if it is wrong both times.
+It checks format, loudness, black stretches, one-frame flashes and whether the sound is as long as the picture, and prints a JSON report with times; freezes and repeated flashing are `motion_check.py`. It writes no transcript, report file or final sheet (use `contact_sheet.py` for the sheet). A finished-mix transcript check is not observed unless you ran separate approved speech-to-text tooling. Handle every `REVISE` item, look at the final sheet with Read, and then deliver.
 
 The formats of the delivery report and `제작노트.md` (production notes) are in "Delivery" in `references/craft-qa.md`. Always include the following.
 
@@ -249,8 +253,8 @@ The formats of the delivery report and `제작노트.md` (production notes) are 
 | The video looks frozen or flat | Check whether the times `motion_check.py` reported are intended pauses. If they are not, add new events (an entrance, a rearrangement, a camera move), move the foreground and background at different speeds, and turn exits into motion that carries into the next composition |
 | Narration runs past the target length | Cut the script (60 seconds = 255 characters or fewer, fewer when there are many short lines). If it still overflows, raise speed only up to 1.05 |
 | Names or numbers misread (이훈희 -> 이후니, 2026 -> 2025) | Fix the pronunciation spelling -> break it with commas ("이공, 이육") -> `takes` 3-5 -> replace only that line with model `eleven_v3` |
-| Too much echo or reverberation on the narration | Run only `mix.py` and `finish.py` again, without `--hall` (no video re-render needed). When keeping reverb, lower `--hall` until the "tail reverb at line ends" in `mix.py` is ✓ |
-| Speech gets buried in the finished mix | Move impacts 0.2-0.3 seconds off key words, raise that line's `gain_db` by +2 to 3, `--duck` 0.8 |
+| Too much echo or reverberation on the narration | `mix.py` adds no reverb, so the echo is in the clip. Record or generate that line again, then run only `mix.py` and `finish.py` (no video re-render needed) |
+| Speech gets buried in the finished mix | Move impacts 0.2-0.3 seconds off key words, raise that line's own level by 2 to 3 dB, set a deeper `duck_db` |
 | An error JSON gets saved as an mp3 | `eleven.py` prevents this. Do not use curl directly; use the script |
 | SSL error when calling ElevenLabs from Python | Do not turn off verification. `eleven.py` uses curl, so it does not have this problem |
 | The on-screen font comes out as the default gothic (sans-serif) | Check the "font" line in the render log, and check whether `reel/fonts/fonts.css` has that weight |
@@ -264,7 +268,7 @@ The formats of the delivery report and `제작노트.md` (production notes) are 
 
 | File | When to read it |
 | --- | --- |
-| `references/craft-brief.md` | Stages 1 and 2: what to ask and what not to ask, building the concept and the `concept.md` template, time and credit estimates, research and photo-collection prompts |
+| `references/craft-brief.md` | Stages 1 and 2: what to ask and what not to ask, building the concept and the `concept.md` template, time and credit estimates, research prompt and photo rights |
 | `references/craft-story.md` | Stage 4: showreel structure, reference structures by purpose, reference values by length, copy and pronunciation spelling rules, script templates |
 | `references/craft-audio.md` | Stages 5 and 10: voices, models, and settings, ElevenLabs key and plan, music and sound effects, mix criteria |
 | `references/craft-images.md` | Stage 6: image generation, photorealistic photos, cutouts, post-processing |

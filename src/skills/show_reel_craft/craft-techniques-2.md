@@ -62,7 +62,7 @@ setup(el) {
   }
 },
 render(lt, ctx) {
-  const v = lerp(0, 256, prog(ctx.t, cue('count') - 0.9, 0.9, ease.outQuart));     // lands on the cue
+  const v = lerp(0, 256, prog(ctx.t, cue('count') - 0.9, 0.9, ease.outQuart));     // lands on the cue; only for a quantity that really passed through these values
   this.wheels.forEach((w, k) => css(w, { transform: `translateY(${-(odoPos(v, 2 - k) % 10)}em)` }));
 }
 ```
@@ -130,7 +130,7 @@ On a quarter-resolution (480x270) canvas, compute a domain-warped fbm ribbon den
 ## T18. Beat montage
 
 - Extract only the needed section of the source as a JPG sequence with ffmpeg (do not use the `<video>` element; it is not frame-accurate): `ffmpeg -ss 7.0 -i in.mp4 -frames:v 45 -vf fps=30 -q:v 2 assets/seq/a/%04d.jpg`. Preload it in setup with `REEL.img`.
-- Advance the cut on every beat. Transitions: a 1-2 frame white flash (once per bar), a zoom punch (1.08->1.00, 4 frames), a whip pan (incoming side 4 frames: 8% shift + 40px horizontal blur, outExpo).
+- Advance the cut on every beat. Transitions: a flash at opacity 0.15 or less (a deliberate full 1-2 frame white flash at most once per bar, declared in `flash_beats`), a zoom punch (1.08->1.00, 4 frames), a whip pan (incoming side 4 frames: 8% shift + 40px horizontal blur, outExpo).
 - The drop is a 3x3 grid: the cells slam in one per beat with scale 0.6->1 and a clip that opens from a horizontal line, and the center cell is accent color + a number.
 - If you put labels on the cuts, their shape, typeface, and position are set by that section's art direction.
 
@@ -151,7 +151,7 @@ How to choose with flashes in mind: measure in advance the ratio of bright pixel
 
 ## T19. Afterimage and directional blur
 
-1. For the final render use `render.mjs --sub 4` (180° shutter). In that case, put the event time of hard cuts and state changes at `E('cue')` (cue - 0.5 frame).
+1. For the final render use `render.mjs --sub 4` (180° shutter). In that case, put hard cuts and instant state changes exactly on `E('cue')` and list their times in `cuts` in `project.json`.
 2. Stylized afterimage: call the same state function again at t - 2/3 frame and t - 1/3 frame and overlay them at 15% and 30%. Use it only on elements that move more than 40px per frame.
 3. To smear just one element: the per-axis standard deviation of an SVG `feGaussianBlur` = min(26, 0.145 x speed in px/frame).
 
@@ -159,7 +159,7 @@ Using `--sub` and afterimages together smears too much. For large text over 150p
 
 ## T20. Flash-safe rhythm
 
-Follow the flash item in "Common rules". The flash verdict of `motion_check.py` (draft) and `qa_check.py` (finished cut) is based on screen area (if pixels whose brightness changed by more than 0.1 between adjacent frames cover 10% or more of the screen, that is a transition; two transitions in opposite directions make one flash; more than 3 per second fails). When a failing section appears, split the area of simultaneous change in that section. Motion blur (`--sub 4`) blends a cut across two frames, which adds transitions. In a comparison experiment, a section that passed with `--sub 1` failed in the `--sub 4` master. It passed once the cut was replaced with a diagonal wipe (6-7 frames) and the slide distance was reduced.
+Follow the flash item in "Common rules". The flash verdict of `motion_check.py` counts opposing jumps of the whole frame's mean brightness (more than 40 of 255 up and back down is one flash; more than 3 per second fails), so it can miss a flash that covers only part of the screen; judge those by eye. When a failing section appears, split the area of simultaneous change in that section. Motion blur (`--sub 4`) blends a cut across two frames, which adds transitions. In a comparison experiment, a section that passed with `--sub 1` failed in the `--sub 4` master. It passed once the cut was replaced with a diagonal wipe (6-7 frames) and the slide distance was reduced.
 
 ## T21. Dither and grain
 

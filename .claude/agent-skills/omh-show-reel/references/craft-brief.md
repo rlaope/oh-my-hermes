@@ -1,4 +1,4 @@
-> Translated in full from revfactory/showreel@64521220a2f8e91cb9894400c48c15b7f45205d6 `showreel/references/brief.md` (MIT, Copyright (c) 2026 Minho Hwang (revfactory); `toolkit/LICENSE.upstream`, provenance in `toolkit/upstream-manifest.json`). Read it for the brief and concept stage: what to ask and not ask, concept candidates and the concept.md form, time and credit estimates, research prompts. `$S` is `toolkit/scripts` under the loaded skill directory. Commands here are upstream's; check the upstream command map in `toolkit/README.md` before running one. Content language follows `references/brief-and-locales.md`: Korean-first defaults apply only to Korean content, the craft bar applies to every locale; host install paths are placeholders here, upstream's default narration voice is named by role and chosen only through voice_policy, inline OMH notes mark where OMH policy overrides an upstream default, and the provider scripts are opt-in with the user's own key.
+> Translated in full from revfactory/showreel@64521220a2f8e91cb9894400c48c15b7f45205d6 `showreel/references/brief.md` (MIT, Copyright (c) 2026 Minho Hwang (revfactory); `toolkit/LICENSE.upstream`, provenance in `toolkit/upstream-manifest.json`). Read it for the brief and concept stage: what to ask and not ask, concept candidates and the concept.md form, time and credit estimates, research prompts. `$S` is `toolkit/scripts` under the loaded skill directory. Commands here are rewritten to the flags this kit's scripts accept. Content language follows `references/brief-and-locales.md`: Korean-first defaults apply only to Korean content, the craft bar applies to every locale; host install paths are placeholders here, upstream's default narration voice is named by role and chosen only through voice_policy, inline OMH notes mark where OMH policy overrides an upstream default, and the provider scripts are opt-in with the user's own key.
 
 > OMH preserves approved direction and continuity. For open work, the brief and budget override concept and variation quotas.
 
@@ -12,7 +12,7 @@
 - concept.md template
 - Time and credit estimates
 - Research request prompt
-- Photo collection request prompt
+- Photos of a real person
 
 ## Before asking
 
@@ -161,16 +161,6 @@ Keep all working files inside the <project> folder. Do not use /tmp.
 At the end, briefly report only the file path and the TOP 10.
 ```
 
-## Photo collection request prompt
+## Photos of a real person
 
-Use this when real photos of a person are needed and the user has not provided photos. This step exists so that a person's face is not made with AI.
-
-```
-Collect real photos of <person>, save them to <project>/assets/photos/, and organize them as a table in <project>/research/photos.md.
-Keep all working files inside the <project> folder. Do not use /tmp.
-- Priority: official profile, company press releases > press article photos (og:image) > the person's public social media
-- Fetch the Naver News search result HTML with curl to extract article URLs, then fetch the og:image from the article HTML (set a browser UA and Referer)
-- Open each fetched photo directly with Read and check that it is the person (whether the caption has both the name and title), watermarks, and resolution. Discard people with the same name
-- Table: file name · original URL · article URL · resolution · content (front-facing/stage/event) · quality
-- 8 to 15 photos, long side 800px or more preferred
-```
+Use only photos the user supplied or that carry a licence allowing this use. When none exist, ask the user, with confirmation that the person agreed and that the photos may be used in this film. Do not collect photos from search results, news articles or social media: finding a photo gives no right to use it, and a wrong match shows a stranger. Without approved photos, build the segment from type, objects and the person's own words, and never make the person's face with AI.

@@ -8,6 +8,7 @@ from ..visual_summary import (
     ASPECT_RATIO_CHOICES,
     CAPABILITY_STATES,
     LANGUAGE_MODES,
+    NOT_SPECIFIED,
     OBSERVATION_TYPES,
     POSTER_ARCHETYPE_CHOICES,
     SOURCE_KINDS,
@@ -55,6 +56,7 @@ def cmd_visual_prompt_card(args: argparse.Namespace) -> int:
             visual_format=args.visual_format,
             poster_archetype=args.poster_archetype,
             minimal=args.minimal,
+            brand_mark=args.brand_mark,
             sections=sections,
             source_text=source_text,
             capability_state=args.capability_state,
@@ -234,14 +236,8 @@ def _print_prompt_card_summary(card: dict[str, object]) -> None:
     print(f"Copy mode: {card['copy_mode']}")
     print(f"Language: {', '.join(card.get('languages', []))}")
     print(f"Visual format: {card['visual_format']}")
-    theme = card.get("visual_theme", {})
-    if isinstance(theme, dict) and theme.get("label"):
-        domain_key = str(theme.get("domain_key", "")).strip()
-        suffix = f" ({domain_key})" if domain_key else ""
-        print(f"Visual domain: {theme['label']}{suffix}")
-    style = card.get("style_direction", {})
-    if isinstance(style, dict) and style.get("guidance") == "minimal":
-        print("Minimal prompt. Only an explicitly requested archetype guides composition.")
+    if card["poster_archetype"] == NOT_SPECIFIED:
+        print("Poster archetype: not specified. The image model chooses the look.")
     else:
         print(f"Poster archetype: {card['poster_archetype']}")
     print(f"Aspect ratio: {card['aspect_ratio']}")
@@ -404,10 +400,14 @@ def _add_visual_parser(sub, name: str, *, help: str, hidden: bool = False) -> No
     prompt_card.add_argument("--language", choices=LANGUAGE_MODES, default="source")
     prompt_card.add_argument("--aspect-ratio", choices=ASPECT_RATIO_CHOICES, default="auto")
     prompt_card.add_argument("--visual-format", choices=VISUAL_FORMAT_CHOICES, default="auto")
-    prompt_card.add_argument("--poster-archetype", choices=POSTER_ARCHETYPE_CHOICES, default="auto")
+    prompt_card.add_argument("--poster-archetype", choices=POSTER_ARCHETYPE_CHOICES, default="auto",
+                             help="Name a visual style. The default, auto, leaves the look to the image model.")
     prompt_card.add_argument("--minimal", action="store_true",
-                             help="Leave visual choices open. Keep the copy, format, ratio and explicitly requested archetype.")
-    prompt_card.add_argument("--section", action="append", metavar="ROLE:TITLE:TEXT")
+                             help="Shorten the prompt to the copy, format, ratio and the name of any requested archetype.")
+    prompt_card.add_argument("--brand-mark", action="store_true",
+                             help="Add a small 'OMH generated' mark to the image. Off by default.")
+    prompt_card.add_argument("--section", action="append", metavar="ROLE:TITLE:TEXT",
+                             help="Only the first two colons separate fields. TEXT may contain more.")
     prompt_card.add_argument("--from-file", default="")
     prompt_card.add_argument("--capability-state", choices=CAPABILITY_STATES, default="unknown")
     prompt_card.add_argument("--json", action="store_true")

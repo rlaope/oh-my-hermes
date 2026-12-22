@@ -204,6 +204,7 @@ RULE_A = (
     ("_FRONTEND_GUARD_EN_POLITE", "please", "please redesign the dashboard database schema", ("dispatch", "backend", "backend")),
     ("_FRONTEND_GUARD_EN_DETERMINERS", "the", "redesign the car dashboard", ("clarify", "oh-my-hermes", "skill-health")),
     ("_FRONTEND_GUARD_EN_DETERMINERS", "our", "redesign our homepage hosting setup", ("clarify", "oh-my-hermes", "buzz")),
+    ("_FRONTEND_GUARD_EN_DETERMINERS", "my", "redesign my homepage database schema", ("dispatch", "backend", "backend")),
     ("_FRONTEND_GUARD_EN_SURFACES", "dashboard", "redesign the dashboard query cache", ("clarify", "oh-my-hermes", "skill-health")),
     ("_FRONTEND_GUARD_EN_SURFACES", "landing page", "redesign the landing page tracking schema", ("dispatch", "frontend", "frontend")),
     ("_FRONTEND_GUARD_EN_SURFACES", "homepage", "redesign the homepage database schema", ("dispatch", "backend", "backend")),

@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
@@ -33,13 +34,54 @@ def _uncovered(start, end, holds):
         yield cursor, end
 
 
-def analyze_series(areas, lumas, *, fps, profile="general", holds=(), endcard=0):
+WINDOW_SECONDS = .25  # Slow travel is invisible between adjacent frames, plain across this gap.
+SECOND_WINDOW_SECONDS = .15  # A loop that repeats every 0.25 s looks unchanged across the first gap, not this one.
+SLOW_WINDOW_SECONDS = 1.  # A slow push-in changes little in 0.25 s but adds up; a freeze does not.
+WINDOW_CHANGE_AREA = .0045
+WINDOW_LUMA_THRESHOLD = 3  # After a light blur, which removes film grain but keeps a moving edge.
+
+
+def _still_flags(areas, windows):
+    """An interval is still when an unchanged window covers it; without windows, compare adjacent frames.
+
+    A window is unchanged when its two ends match, every shorter gap inside it
+    matches and no adjacent pair inside it jumps. Inside such a stretch, frames
+    about 1 s apart that differ mean slow movement around their midpoint.
+    """
+    if windows is None:
+        return [area < .015 for area in areas]
+    long, short, slow = windows
+    lag, inner = len(areas) + 1 - len(long), len(areas) + 1 - len(short)
+    flags = [False] * len(areas)
+    covered = 0
+    for start, area in enumerate(long):
+        if area < WINDOW_CHANGE_AREA and max(short[start:start + lag - inner + 1]) < WINDOW_CHANGE_AREA and max(areas[start:start + lag]) < .015:
+            for i in range(max(start, covered), start + lag):
+                flags[i] = True
+            covered = start + lag
+    reach = len(areas) + 1 - len(slow)
+    moving = []
+    for start, area in enumerate(slow):
+        if area >= WINDOW_CHANGE_AREA and all(flags[start:start + reach]):
+            # Half a gap at the ends of the stretch belongs to the nearest midpoint.
+            first = start if start == 0 or not flags[start - 1] else start + reach // 2
+            last = start + reach if start + reach == len(flags) or not flags[start + reach] else start + reach // 2 + 1
+            moving.append((first, last))
+    for first, last in moving:
+        flags[first:last] = [False] * (last - first)
+    return flags
+
+
+def analyze_series(areas, lumas, *, fps, profile="general", holds=(), endcard=0, windows=None):
     """Analyze one change-area interval per frame at ``fps`` (at most 600 s).
 
     Equal-length lumas are the mean luma of each interval's frame; the first
     brightness delta is unknown. An extra leading luma supplies that baseline
     (as used by the decoder and raw-frame wrapper). Holds subtract from still
     runs only, never from still_share. The tail is removed before all metrics.
+    ``windows`` holds three change-area series, between each frame and the ones
+    about 0.25 s, 0.15 s and 1 s later; stillness is judged on them when given, cuts
+    and flashes never.
     """
     fps = number(fps, "diagnostic fps", 1, 60)
     if profile not in ("general", "kinetic"):
@@ -50,6 +92,11 @@ def analyze_series(areas, lumas, *, fps, profile="general", holds=(), endcard=0)
     number(duration, "decoded seconds", 0, 600)
     areas = [number(a, "change area", 0, 1) for a in areas]
     lumas = [number(l, "mean luma", 0, 255) for l in lumas]
+    if windows is not None:
+        windows = [[number(a, "window change area", 0, 1) for a in series] for series in windows]
+        if len(windows) != 3 or not 1 <= len(windows[2]) <= len(windows[0]) <= len(windows[1]) <= len(areas):
+            raise ValueError("window change areas must align with the frames")
+    flags = _still_flags(areas, windows)
     endcard = number(endcard, "endcard seconds", 0, duration)
     seconds = duration - endcard
     if seconds <= 0:
@@ -82,7 +129,7 @@ def analyze_series(areas, lumas, *, fps, profile="general", holds=(), endcard=0)
         end = min((i + 1) / fps, seconds)
         weight = end - t
         area = areas[i]
-        still = area < .015
+        still = flags[i]
         if still:
             still_seconds += weight
             if run_start is None:
@@ -120,20 +167,31 @@ def analyze_series(areas, lumas, *, fps, profile="general", holds=(), endcard=0)
             if b - a > limit + 1e-9:
                 issues.append({"kind": "unannotated_stillness", "at": round(a, 9), "duration": round(b - a, 9)})
     still_share = still_seconds / seconds
+    # A frozen picture and one where only a cursor or caret moves are both still, but need different fixes.
+    detail = []
+    if windows is not None:
+        for a, b in runs:
+            if b - a >= .3 - 1e-9:
+                first, last = round(a * fps), round(b * fps)
+                peak = max(max(series[first:max(first + 1, last - (len(areas) + 1 - len(series)) + 1)] or [0.]) for series in windows[:2])
+                detail.append({"at": round(a, 3), "duration": round(b - a, 3), "kind": "small_motion_only" if peak >= .0005 else "frozen", "max_window_area": round(peak, 6)})
     if profile == "kinetic" and still_share > .40 + 1e-9:
         issues.append({"kind": "still_share_exceeded", "actual": still_share, "maximum": .40})
     if maximum > 3:
-        issues.append({"kind": "flash_review_required", "max_flashes_per_s": maximum})
+        issues.append({"kind": "flash_review_required", "max_flashes_per_s": maximum, "at": [round(start, 3) for start, _ in pairs]})
     return {
         "verdict": "REVISE" if issues else "PASS", "profile": profile,
         "metrics": {"fps": fps, "seconds": seconds, "still_share": still_share,
                     "still_runs": [[round(a, 9), round(b - a, 9)] for a, b in runs if b - a >= .3 - 1e-9],
+                    "still_run_detail": detail,
                     "longest_unannotated_still_s": round(longest, 9), "cuts_per_10s": cuts * 10 / seconds,
                     "max_flashes_per_s": maximum, "mean_change_area": area_seconds / seconds,
                     "high_motion_share": high_seconds / seconds},
         "issues": issues,
         "policy": {"fps": fps, "size": [320, 180], "luma_change_threshold": 24,
-                   "still_change_area": .015, "max_unannotated_still_s": limit,
+                   "still_change_area": .015 if windows is None else WINDOW_CHANGE_AREA,
+                   "still_window_s": None if windows is None else [round((len(areas) + 1 - len(series)) / fps, 6) for series in windows],
+                   "still_luma_threshold": 24 if windows is None else WINDOW_LUMA_THRESHOLD, "max_unannotated_still_s": limit,
                    "max_still_share": .40 if profile == "kinetic" else None,
                    "cut_change_area": .45, "cut_luma_delta": 18, "cut_area_alone": .6,
                    "flash_luma_delta": 40, "max_flashes_per_s": 3,
@@ -152,7 +210,13 @@ def analyze_frames(frames, *, fps=8, holds=()):
         raise ValueError("at least two equal nonempty decoded frames required, <=36001")
     areas = [sum(abs(a - b) > 24 for a, b in zip(left, right)) / len(left) for left, right in zip(frames, frames[1:])]
     lumas = [sum(frame) / len(frame) for frame in frames]
-    return analyze_series(areas, lumas, fps=fps, holds=holds)
+    windows = [[sum(abs(a - b) > WINDOW_LUMA_THRESHOLD for a, b in zip(left, right)) / len(left) for left, right in zip(frames, frames[lag:])]
+               for lag in _lags(fps, len(areas))]
+    return analyze_series(areas, lumas, fps=fps, holds=holds, windows=windows)
+
+
+def _lags(fps, intervals):
+    return [max(1, min(round(fps * seconds), intervals)) for seconds in (WINDOW_SECONDS, SECOND_WINDOW_SECONDS, SLOW_WINDOW_SECONDS)]
 
 
 def _artifact(path):
@@ -162,8 +226,8 @@ def _artifact(path):
     return path
 
 
-def _yavg(path, ffmpeg, filters):
-    """ffmpeg does pixel arithmetic; only bounded scalar metadata enters Python."""
+def _yavg(path, ffmpeg, filters, times=None):
+    """ffmpeg does pixel arithmetic; only bounded scalar metadata enters Python. ``times`` collects frame times."""
     result = subprocess.run([ffmpeg, "-v", "error", "-xerror", "-nostdin", "-i", str(path),
                              "-map", "0:v:0", "-an", "-sn", "-dn", "-t", "600", "-vf",
                              filters + ",signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-",
@@ -173,13 +237,23 @@ def _yavg(path, ffmpeg, filters):
     values = [float(line.partition("=")[2]) for line in result.stdout.splitlines() if line.startswith("lavfi.signalstats.YAVG=")]
     if not values or len(values) > 36001:
         raise ValueError("missing or oversized decoded motion series")
+    if times is not None:
+        times += [float(value) for value in re.findall(r"^frame:.*\bpts_time:(\S+)", result.stdout, re.M)]
     return values
+
+
+def _constant_rate(times, fps):
+    """None when frames sit on a constant clock, else the rate to lay a variable-rate file out at."""
+    if all(abs(t - times[0] - i / fps) <= 1.5 / fps for i, t in enumerate(times)):
+        return None
+    gaps = sorted(b - a for a, b in zip(times, times[1:]) if b > a)
+    return min(60., 1 / gaps[len(gaps) // 10])
 
 
 def inspect(path, *, ffmpeg, ffprobe="ffprobe", profile="general", holds=(), endcard=0):
     path = _artifact(path)
     probe = subprocess.run([ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries",
-                            "stream=avg_frame_rate,r_frame_rate,duration:format=duration", "-of", "json", str(path)],
+                            "stream=width,height,avg_frame_rate,r_frame_rate,duration:format=duration", "-of", "json", str(path)],
                            capture_output=True, text=True, check=True, timeout=30)
     data = json.loads(probe.stdout)
     streams = data.get("streams", [])
@@ -194,12 +268,33 @@ def inspect(path, *, ffmpeg, ffprobe="ffprobe", profile="general", holds=(), end
     number(float(stream.get("duration", data.get("format", {}).get("duration", "nan"))), "artifact seconds", 0, 600)
     fps = min(native_fps, 60.)
     # Preserve each native frame below the cap, including NTSC fractional rates.
-    filters = ("fps=60," if native_fps > 60 else "") + "scale=320:180:flags=area,format=gray"
-    lumas = _yavg(path, ffmpeg, filters)
+    gray = "scale=320:180:flags=area,format=gray"
+    filters = ("fps=60," if native_fps > 60 else "") + gray
+    times = []
+    lumas = _yavg(path, ffmpeg, filters, times)
+    if len(lumas) < 2:
+        raise ValueError("at least two decoded frames are needed to measure motion")
+    rate = _constant_rate(times, fps)
+    if rate is not None:  # Containers may hide a variable rate, and frame counts would then misplace every time.
+        fps = number(rate, "diagnostic fps", 1, 60)
+        filters = f"fps={fps:.6f},{gray}"
+        lumas = _yavg(path, ffmpeg, filters)
     areas = [value / 255 for value in _yavg(path, ffmpeg, filters + ",tblend=all_mode=difference,lut=y='if(gt(val,24),255,0)'")]
     if len(lumas) != len(areas) + 1:
         raise ValueError("truncated or misaligned motion decode")
-    report = analyze_series(areas, lumas, fps=fps, profile=profile, holds=holds, endcard=endcard)
+    # Scaling averages fewer grain pixels when the source is smaller, so blur those more.
+    blur = 2 if stream["width"] * stream["height"] >= 1_500_000 else 3
+    windows = []
+    for lag in _lags(fps, len(areas)):
+        # Pair by frame index (setpts=N): container timestamps are rounded and need not match across the gap.
+        series = [value / 255 for value in _yavg(path, ffmpeg, filters + f",avgblur={blur},split[base][next];[next]trim=start_frame={lag},setpts=N[later];"
+                                                 f"[base]setpts=N[now];[now][later]blend=all_mode=difference:shortest=1,lut=y='if(gt(val,{WINDOW_LUMA_THRESHOLD}),255,0)'")]
+        # shortest=1 may repeat the last pair at the end of the stream.
+        series = series[:len(lumas) - lag]
+        if len(series) != len(lumas) - lag:
+            raise ValueError("truncated or misaligned motion window decode")
+        windows.append(series)
+    report = analyze_series(areas, lumas, fps=fps, profile=profile, holds=holds, endcard=endcard, windows=windows)
     report["artifact_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
     return report
 
@@ -216,12 +311,17 @@ def main():
     args = parser.parse_args()
     sibling_probe = Path(args.ffmpeg).with_name("ffprobe" + (".exe" if Path(args.ffmpeg).suffix == ".exe" else ""))
     ffprobe = args.ffprobe or (str(sibling_probe) if sibling_probe.is_file() else shutil.which("ffprobe") or "ffprobe")
-    holds = read_spec(args.holds, list) if args.holds else []
-    report = inspect(args.artifact, ffmpeg=args.ffmpeg, ffprobe=ffprobe, profile=args.profile, holds=holds, endcard=args.endcard)
-    if args.reference:
-        # Compare like-for-like profile/tail policy, but never inherit target holds.
-        reference = inspect(args.reference, ffmpeg=args.ffmpeg, ffprobe=ffprobe, profile=args.profile, endcard=args.endcard)
-        report["reference"] = {"path": str(args.reference), "artifact_sha256": reference["artifact_sha256"], "metrics": reference["metrics"]}
+    try:
+        holds = read_spec(args.holds, list) if args.holds else []
+        report = inspect(args.artifact, ffmpeg=args.ffmpeg, ffprobe=ffprobe, profile=args.profile, holds=holds, endcard=args.endcard)
+        if args.reference:
+            # Compare like-for-like profile/tail policy, but never inherit target holds.
+            reference = inspect(args.reference, ffmpeg=args.ffmpeg, ffprobe=ffprobe, profile=args.profile, endcard=args.endcard)
+            report["reference"] = {"path": str(args.reference), "artifact_sha256": reference["artifact_sha256"], "metrics": reference["metrics"]}
+    except (OSError, ValueError, KeyError, TypeError, ZeroDivisionError, subprocess.SubprocessError) as exc:
+        detail = getattr(exc, "stderr", None)
+        report = {"verdict": "HOLD", "profile": args.profile, "metrics": None, "artistic": "not_observed",
+                  "issues": [{"kind": "motion_not_measured", "reason": (detail.strip()[-500:] if isinstance(detail, str) and detail.strip() else str(exc))}]}
     print(json.dumps(report, indent=2, allow_nan=False))
     raise SystemExit(0 if report["verdict"] == "PASS" else 1)
 

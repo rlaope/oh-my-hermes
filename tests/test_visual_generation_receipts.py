@@ -12,6 +12,7 @@ load_local_package()
 
 from omh.paths import OmhPaths
 from omh.visual_summary import (
+    ASPECT_RATIOS,
     build_visual_observation,
     build_visual_prompt_card,
     validate_visual_observation,
@@ -31,6 +32,7 @@ from omh.workflows.visual_generation_receipts import (
     VISUAL_GENERATION_ROUTE_EVIDENCE_SCHEMA_VERSION,
     VisualGenerationReceiptError,
     bind_visual_generation_receipt,
+    bounded_receipt_summary,
     build_visual_generation_receipt,
     generated_image_binding_errors,
     latest_receipt_for_effect,
@@ -337,6 +339,40 @@ class VisualGenerationReceiptContractTests(unittest.TestCase):
                 requested_route={"operation": "edit", "credential_class": "host_managed"},
                 input_lineage={"source_image_count": 1, "source_image_digests": ["/private/photo.png"]},
             )
+
+    def test_summary_redacts_any_pasted_part_of_the_card_prompt(self) -> None:
+        for archetype in ("auto", "swiss_grid"):
+            for minimal in (False, True):
+                for ratio in ASPECT_RATIOS:
+                    card = _card(aspect_ratio=ratio, poster_archetype=archetype, minimal=minimal, headline="Route")
+                    prompt = card["generation_prompt"]
+                    pastes = {
+                        "whole": prompt,
+                        "lower": prompt.lower(),
+                        "upper": prompt.upper(),
+                        "first line": prompt.split("\n")[0],
+                        "no first line": prompt.split("\n", 1)[1],
+                        "no first 10": prompt[10:],
+                        "markdown": prompt.replace("_", "\\_"),
+                        "middle": prompt[60:260],
+                        "negative": card["negative_prompt"],
+                        "negative middle": card["negative_prompt"][60:160].upper(),
+                    }
+                    for name, paste in pastes.items():
+                        with self.subTest(archetype=archetype, minimal=minimal, ratio=ratio, paste=name):
+                            self.assertEqual(bounded_receipt_summary(paste), "[redacted]")
+
+    def test_summary_keeps_honest_lines_that_share_words_with_the_prompt(self) -> None:
+        for line in (
+            "Create a square_1_1 crop succeeded",
+            "Create a square_1_1 PR review infographic succeeded",
+            "Regenerated to keep all details within the crop",
+            "Used a 9:16 mobile canvas; the headline is readable",
+            "Swiss grid poster returned on the second attempt",
+            "Copy did not fit the fixed ratio, so the artwork was simplified",
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(bounded_receipt_summary(line), line)
 
     def test_receipt_stores_no_prompt_path_credential_or_provider_body(self) -> None:
         card = _card()

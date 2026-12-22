@@ -37,6 +37,15 @@ from ..capabilities.toggles import (
     write_capability_policy,
     write_default_build_owner_policy,
 )
+from ..install.config_adapter import (
+    ConfigWriteRefused,
+    disabled_skills,
+    ensure_disabled_skills,
+    read_config,
+    remove_disabled_skills,
+    update_config,
+)
+from ..install.installer import skill_directory_name, skill_footprint_reconcile_hint
 from . import pr_delivery as _pr_delivery_cli  # the person-only checks `pr-delivery on/off` already use
 from .common import _paths, _print_json, _wants_json
 
@@ -50,11 +59,34 @@ def _family_use_for() -> dict[str, str]:
     return {str(card["id"]): str(card.get("use_for", "")) for card in capability_family_cards()}
 
 
+def _family_hermes_skill_names(family_id: str) -> list[str]:
+    workflows = disabled_family_workflows(build_capability_policy([family_id]))
+    return sorted({skill_directory_name(workflow) for workflow in workflows})
+
+
+def _safe_hermes_disabled_skills(paths) -> list[str]:
+    try:
+        return sorted(set(disabled_skills(read_config(paths.hermes_config_path))))
+    except (OSError, UnicodeDecodeError):
+        return []
+
+
 def _policy_report(paths) -> dict[str, object]:
     policy = read_capability_policy(paths)
     disabled = disabled_family_ids(policy)
     labels = family_labels_by_id()
     use_for = _family_use_for()
+    hermes_disabled = _safe_hermes_disabled_skills(paths)
+    hermes_disabled_set = set(hermes_disabled)
+    disabled_workflow_list = list(disabled_family_workflows(policy))
+    hidden_disabled_skills = sorted(
+        {
+            skill_directory_name(workflow)
+            for workflow in disabled_workflow_list
+            if skill_directory_name(workflow) in hermes_disabled_set
+        }
+    )
+    reconcile_hint = skill_footprint_reconcile_hint(paths)
     families = [
         {
             "id": family_id,
@@ -79,9 +111,12 @@ def _policy_report(paths) -> dict[str, object]:
         "policy": policy,
         "families": families,
         "disabled_families": list(disabled),
-        "disabled_workflows": list(disabled_family_workflows(policy)),
+        "disabled_workflows": disabled_workflow_list,
         "enabled_workflow_count": len(enabled_workflow_names(policy)),
         "retained_core_skills": list(retained_core_skills()),
+        "hermes_disabled_skills": hermes_disabled,
+        "hidden_disabled_family_skills": hidden_disabled_skills,
+        "reconcile_hint": reconcile_hint,
         "org_rule_source_policy": org_policy,
         "org_rule_source_enabled": org_rule_source_enabled(org_policy),
         "org_rule_source_path": org_rule_source_path(org_policy),
@@ -127,11 +162,55 @@ def _apply(args: argparse.Namespace, *, turn_on: bool) -> int:
 
     preview = build_capability_policy(sorted(disabled), files_removed=False)
     dry_run = bool(getattr(args, "dry_run", False))
-    payload = {
+    sync_hermes = bool(getattr(args, "unhide_in_hermes" if turn_on else "hide_in_hermes", False))
+    hermes_skill_names = _family_hermes_skill_names(family_id)
+    hermes_sync_payload: dict[str, object] | None = None
+
+    if sync_hermes:
+        def _sync_hermes_disabled(config_text: str) -> object:
+            if turn_on:
+                return remove_disabled_skills(config_text, hermes_skill_names)
+            return ensure_disabled_skills(config_text, hermes_skill_names)
+
+        try:
+            update = update_config(
+                paths.hermes_config_path,
+                _sync_hermes_disabled,
+                omh_home=paths.omh_home,
+                dry_run=dry_run,
+            )
+        except (ConfigWriteRefused, ValueError) as error:
+            print(str(error))
+            return 2
+
+        hermes_sync_payload = {
+            "requested": True,
+            "action": "unhide" if turn_on else "hide",
+            "config_path": str(paths.hermes_config_path),
+            "skill_names": hermes_skill_names,
+            "changed": update.changed,
+            "written": update.written,
+            "dry_run": dry_run,
+            "message": update.message,
+            "files_removed": False,
+            "update_safe": True,
+        }
+
+    effective_already = already and (not sync_hermes or not bool((hermes_sync_payload or {}).get("changed")))
+    if sync_hermes:
+        reverse_command = (
+            f"omh capability-policy disable {family_id} --hide-in-hermes"
+            if turn_on
+            else f"omh capability-policy enable {family_id} --unhide-in-hermes"
+        )
+    else:
+        reverse_command = f"omh capability-policy {'disable' if turn_on else 'enable'} {family_id}"
+
+    payload: dict[str, object] = {
         "schema_version": "omh_capability_policy_change/v1",
         "family": family_id,
         "requested_state": "enabled" if turn_on else "disabled",
-        "already_in_state": already,
+        "already_in_state": effective_already,
         "dry_run": dry_run,
         "policy_before": current,
         "policy_after": preview,
@@ -139,10 +218,14 @@ def _apply(args: argparse.Namespace, *, turn_on: bool) -> int:
             disabled_family_workflows(build_capability_policy([family_id]))
         ),
         "retained_core_skills": list(retained_core_skills()),
-        "reverse_command": (
-            f"omh capability-policy {'disable' if turn_on else 'enable'} {family_id}"
-        ),
+        "reverse_command": reverse_command,
     }
+    if hermes_sync_payload is not None:
+        payload["hermes_skills_sync"] = hermes_sync_payload
+    elif turn_on:
+        still_hidden = sorted(set(hermes_skill_names) & set(_safe_hermes_disabled_skills(paths)))
+        if still_hidden:
+            payload["still_hidden_in_hermes"] = still_hidden
     if not dry_run and not already:
         payload["policy_after"] = write_capability_policy(paths, sorted(disabled), files_removed=False)
 
@@ -172,6 +255,9 @@ def _print_capability_policy_summary(payload: dict[str, object]) -> None:
         count = len(workflows) if isinstance(workflows, list) else 0
         print(f"  Disabled families: {', '.join(str(item) for item in disabled)}")
         print(f"  Withheld workflows: {count}")
+        hidden = payload.get("hidden_disabled_family_skills", [])
+        if isinstance(hidden, list) and hidden:
+            print(f"  Hidden in Hermes skills.disabled: {len(hidden)}")
     else:
         print("  Disabled families: none")
     core = payload.get("retained_core_skills", [])
@@ -194,7 +280,10 @@ def _print_capability_policy_summary(payload: dict[str, object]) -> None:
     else:
         print("  Default dag-ulw build owner: off (per-request naming required)")
     print(_color("Next", "1;32", use_color))
-    print("  Disable one with `omh capability-policy disable <family-id>`.")
+    reconcile_hint = payload.get("reconcile_hint")
+    if isinstance(reconcile_hint, dict) and reconcile_hint.get("hint"):
+        print(f"  Hint: {reconcile_hint['hint']}")
+    print("  Disable one with `omh capability-policy disable <family-id>` (add `--hide-in-hermes` to also hide it in Hermes skills.disabled).")
     print(f"  Policy file: {payload.get('setup_profile_path', '')}")
 
 
@@ -217,6 +306,26 @@ def _print_capability_policy_change(payload: dict[str, object]) -> None:
     core = payload.get("retained_core_skills", [])
     if isinstance(core, list) and core:
         print(f"  Core skills always retained: {', '.join(str(item) for item in core)}")
+    hermes_sync = payload.get("hermes_skills_sync")
+    if isinstance(hermes_sync, dict) and hermes_sync.get("requested"):
+        action = str(hermes_sync.get("action", ""))
+        config_path = str(hermes_sync.get("config_path", ""))
+        skill_names = hermes_sync.get("skill_names", [])
+        count = len(skill_names) if isinstance(skill_names, list) else 0
+        if not hermes_sync.get("changed"):
+            print(f"  Hermes skills.disabled ({config_path}): no change ({hermes_sync.get('message', '')}).")
+        elif hermes_sync.get("dry_run"):
+            verb = "unhide" if action == "unhide" else "hide"
+            print(f"  Hermes skills.disabled ({config_path}): dry run would {verb} {count} skill(s); nothing was written.")
+        else:
+            verb = "unhidden in" if action == "unhide" else "hidden in"
+            print(f"  Hermes skills.disabled ({config_path}): {count} skill(s) {verb} config.yaml (non-destructive, update-safe).")
+    still_hidden = payload.get("still_hidden_in_hermes")
+    if isinstance(still_hidden, list) and still_hidden:
+        print(
+            f"  Note: {len(still_hidden)} skill(s) of {family} remain in Hermes skills.disabled; "
+            f"run `omh capability-policy enable {family} --unhide-in-hermes` to show them again."
+        )
     print(_color("Reverse", "1;32", use_color))
     print(f"  {payload.get('reverse_command', '')}")
 

@@ -72,6 +72,7 @@ CORE_SKILL_PROFILE = "core"
 CONTEXT_COST_WARNING_SCHEMA_VERSION = "omh_skill_profile_context_cost_warning/v1"
 SKILL_PROFILE_STATE_SCHEMA_VERSION = "omh_skill_profile_state/v1"
 SKILL_PROFILE_RECONCILE_SCHEMA_VERSION = "omh_skill_profile_reconcile/v1"
+SKILL_FOOTPRINT_HINT_SCHEMA_VERSION = "omh_skill_footprint_reconcile_hint/v1"
 SKILL_PROFILE_RECONCILE_COMMAND = "omh skill-profile reconcile --to core"
 SKILL_PROFILE_STATUS_COMMAND = "omh skill-profile status"
 NON_DESTRUCTIVE_DEFAULT_NOTE = (
@@ -1754,6 +1755,171 @@ def skill_profile_report(paths: OmhPaths) -> dict:
         "profile_state": state,
         "reconcilable_skills": plan["removable_skills"],
         "retained_skills": plan["retained_skills"],
+    }
+
+
+def _reconcile_command_for_packs(packs: Iterable[str]) -> str:
+    parts = [SKILL_PROFILE_RECONCILE_COMMAND]
+    for pack in packs:
+        if pack:
+            parts.append(f"--pack {pack}")
+    return " ".join(parts)
+
+
+def _estimated_index_bytes_for_skills(skills_dir: Path, canonical_names: Iterable[str]) -> int:
+    total = 0
+    for name in canonical_names:
+        skill_dir = _installed_skill_dir(skills_dir, name)
+        if skill_dir is None:
+            continue
+        skill_file = skill_dir / "SKILL.md"
+        if not skill_file.is_file():
+            continue
+        try:
+            total += _skill_index_line_bytes(skill_file)
+        except (OSError, UnicodeDecodeError):
+            continue
+    return total
+
+
+def skill_footprint_reconcile_hint(paths: OmhPaths) -> dict[str, object]:
+    """Compare installed skills against the recorded profile and active capability families.
+
+    Returns a read-only, OMH-local filesystem estimate (never host-observed prompt
+    accounting) naming `omh skill-profile reconcile --to core [--pack ...]` and
+    `--hide-in-hermes` when excess installed skills remain visible to Hermes.
+    """
+    from ..capabilities.toggles import (
+        build_capability_policy,
+        disabled_family_ids,
+        disabled_family_workflows,
+        read_capability_policy,
+    )
+    from .config_adapter import disabled_skills, read_config
+
+    claim_boundary = (
+        "These are OMH-local filesystem estimates of <available_skills> index lines, not "
+        "host-observed serialized prompt bytes or provider token counts. Use "
+        "`hermes prompt-size --json` for host-observed prompt accounting."
+    )
+    manifest = read_manifest(paths.manifest_path)
+    installed = installed_skill_names(paths.skills_dir)
+    if manifest is None or not installed:
+        return {
+            "schema_version": SKILL_FOOTPRINT_HINT_SCHEMA_VERSION,
+            "status": "unobserved",
+            "needs_hint": False,
+            "evidence_status": "prepared_estimate_not_host_observed",
+            "observation_command": "hermes prompt-size --json",
+            "claim_boundary": claim_boundary,
+            "hint": "",
+            "reconcile_command": SKILL_PROFILE_RECONCILE_COMMAND,
+            "reconcilable_skill_count": 0,
+            "reconcile_estimated_savings_bytes": 0,
+            "unhidden_disabled_families": [],
+            "unhidden_disabled_skill_count": 0,
+            "unhidden_disabled_skill_names": [],
+            "unhidden_disabled_estimated_bytes": 0,
+            "profile_excess": False,
+            "family_excess": False,
+        }
+
+    state = skill_profile_state(paths.skills_dir, manifest)
+    requested_packs = tuple(state.get("requested_packs") or ())
+    reconcile_command = _reconcile_command_for_packs(requested_packs)
+    plan = _reconcile_plan(paths.skills_dir, manifest, packs=requested_packs)
+    reconcilable = list(plan["removable_skills"])
+    reconcile_savings_bytes = _estimated_index_bytes_for_skills(paths.skills_dir, reconcilable)
+
+    policy = read_capability_policy(paths)
+    disabled_fams = disabled_family_ids(policy)
+    try:
+        hermes_disabled = set(disabled_skills(read_config(paths.hermes_config_path)))
+    except (OSError, UnicodeDecodeError):
+        hermes_disabled = set()
+
+    installed_set = set(installed)
+    unhidden_disabled_canonical: list[str] = []
+    unhidden_disabled_labels: list[str] = []
+    unhidden_families: list[str] = []
+    seen_canonical: set[str] = set()
+    for family_id in disabled_fams:
+        family_workflows = disabled_family_workflows(build_capability_policy([family_id]))
+        family_unhidden = False
+        for workflow in family_workflows:
+            if workflow not in installed_set or workflow in seen_canonical:
+                continue
+            label = skill_directory_name(workflow)
+            if label in hermes_disabled or workflow in hermes_disabled:
+                continue
+            seen_canonical.add(workflow)
+            unhidden_disabled_canonical.append(workflow)
+            unhidden_disabled_labels.append(label)
+            family_unhidden = True
+        if family_unhidden:
+            unhidden_families.append(family_id)
+
+    unhidden_disabled_canonical.sort()
+    unhidden_disabled_labels.sort()
+    unhidden_families.sort()
+    unhidden_disabled_bytes = _estimated_index_bytes_for_skills(paths.skills_dir, unhidden_disabled_canonical)
+
+    profile_excess = bool(state.get("retained_exception")) and bool(reconcilable)
+    family_excess = bool(unhidden_disabled_canonical)
+    needs_hint = profile_excess or family_excess
+
+    recorded_profile = str(state.get("requested_profile") or "core")
+    if profile_excess and family_excess:
+        hint = (
+            f"{len(reconcilable)} installed skill(s) exceed the recorded `{recorded_profile}` profile "
+            f"(~{reconcile_savings_bytes:,} B estimated <available_skills> index savings) and "
+            f"{len(unhidden_disabled_canonical)} skill(s) from disabled families "
+            f"(~{unhidden_disabled_bytes:,} B) remain visible to Hermes; run `{reconcile_command}` "
+            f"or `omh capability-policy disable {unhidden_families[0]} --hide-in-hermes`."
+        )
+    elif profile_excess:
+        hint = (
+            f"{len(reconcilable)} installed skill(s) exceed the recorded `{recorded_profile}` profile "
+            f"(~{reconcile_savings_bytes:,} B estimated <available_skills> index savings); "
+            f"run `{reconcile_command}`."
+        )
+    elif family_excess:
+        if reconcilable:
+            hint = (
+                f"{len(unhidden_disabled_canonical)} skill(s) from disabled families remain visible to Hermes "
+                f"(~{unhidden_disabled_bytes:,} B estimated <available_skills> index cost); hide them with "
+                f"`omh capability-policy disable {unhidden_families[0]} --hide-in-hermes` or shrink to core "
+                f"with `{reconcile_command}` (~{reconcile_savings_bytes:,} B estimated savings)."
+            )
+        else:
+            hint = (
+                f"{len(unhidden_disabled_canonical)} skill(s) from disabled families remain visible to Hermes "
+                f"(~{unhidden_disabled_bytes:,} B estimated <available_skills> index cost); hide them with "
+                f"`omh capability-policy disable {unhidden_families[0]} --hide-in-hermes`."
+            )
+    else:
+        hint = ""
+
+    return {
+        "schema_version": SKILL_FOOTPRINT_HINT_SCHEMA_VERSION,
+        "status": "advice" if needs_hint else "ok",
+        "needs_hint": needs_hint,
+        "evidence_status": "prepared_estimate_not_host_observed",
+        "observation_command": "hermes prompt-size --json",
+        "claim_boundary": claim_boundary,
+        "hint": hint,
+        "requested_profile": str(state.get("requested_profile") or ""),
+        "effective_profile": str(state.get("effective_profile") or ""),
+        "requested_packs": list(requested_packs),
+        "reconcile_command": reconcile_command,
+        "reconcilable_skill_count": len(reconcilable),
+        "reconcile_estimated_savings_bytes": reconcile_savings_bytes,
+        "unhidden_disabled_families": unhidden_families,
+        "unhidden_disabled_skill_count": len(unhidden_disabled_canonical),
+        "unhidden_disabled_skill_names": unhidden_disabled_labels,
+        "unhidden_disabled_estimated_bytes": unhidden_disabled_bytes,
+        "profile_excess": profile_excess,
+        "family_excess": family_excess,
     }
 
 
