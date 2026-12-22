@@ -3,7 +3,7 @@ import type { ChatPreview } from "../preview/chatPreview";
 // its actions; they never edit this file.
 import { SESSIONS_ENTRY } from "../sessions/entry";
 import { useSyncExternalStore } from "react";
-import { BridgeClient, type BridgeStatus } from "../lib/bridge";
+import { BridgeClient, type BridgeStatus, type OwnerScopeAttestation } from "../lib/bridge";
 import { createNoteGate, noteFor, sessionNote, sessionRings, showNote, watchMissedNote, windowWatched, type SessionNote } from "../lib/notify";
 import { appSounds, soundFor, type SoundBoard } from "../lib/sounds";
 import { stripAnsi } from "../lib/ansi";
@@ -17,7 +17,8 @@ import { headline, liveStepLabel } from "../chat/activity/groups";
 import { findTokens, toWire } from "../chat/parts/skillTokens";
 import { forBots, parseResume, RESUME_KEY, type ResumeSnap } from "../app/resume";
 import { getDraft, roomDraftKey, setDraft, takeRoomDraft } from "../app/drafts";
-import { modeIsKnown, modeKnown, remoteOnly, serverMode } from "../app/remote";
+import { modeIsKnown, modeKnown, phonePage, remoteOnly, serverMode } from "../app/remote";
+import { NARROW_QUERY } from "../app/narrow";
 import { openModelPicker } from "../lib/modelPickerEvent";
 import { moveInSidebar } from "./order";
 import { createViewUpdates } from "./viewUpdates";
@@ -92,6 +93,16 @@ import type {
   LostTurn,
   BotIncoming,
   ProcessDone,
+  ExtendedDiffResult,
+  FilesReadResult,
+  FilesSearchResult,
+  FilesTreeResult,
+  GitLogResult,
+  PrCheckLogResult,
+  PrThreadsResult,
+  PrViewResult,
+  SystemTelemetry,
+  TermQueueItem,
 } from "../lib/protocol";
 import type { AgentRunSummary, CliAgent, NodePr, RunDetail } from "../lib/runs";
 import type { KanbanBoardRead } from "../lib/kanbanBoard";
@@ -100,7 +111,14 @@ import { fromCache, localThreadCache, type ThreadCache } from "../threads/listCa
 import { doneOf, lastHeard, openAskKind, sleptFor, STALL_MS, type LastDone } from "./workStatus";
 import { clearPendingDeviceAuthorizesForBot, handleDeviceBridgeEvent, syncUserDeviceDeclaration } from "../lib/userDevice";
 
-export type PanelTabId = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "runs" | "needs" | "her";
+export const botHostKey = (bot: Bot) => (bot.host ? JSON.stringify([bot.host.peer, bot.host.host]) : "local");
+
+export type PanelTabId = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "pr" | "files" | "runs" | "needs" | "her";
+export type SessionPanelTabId = "details" | "terminal" | "worktrees" | "diff" | "pr" | "files" | "runs";
+const SESSION_PANEL_TABS: readonly SessionPanelTabId[] = ["details", "terminal", "worktrees", "diff", "pr", "files", "runs"];
+export function normalizeSessionTab(tab: PanelTabId): SessionPanelTabId {
+  return (SESSION_PANEL_TABS as readonly string[]).includes(tab) ? (tab as SessionPanelTabId) : "runs";
+}
 
 // ---- view model types -----------------------------------------------------------------------
 
@@ -781,6 +799,7 @@ export interface Ui {
   chatPreview?: ChatPreview;
   panelOpen: boolean;
   panelTab: PanelTabId;
+  sessionPanelTab: SessionPanelTabId;
   /** The run the Runs tab shows (a full id, or a dag run name from a chat line); null = the first in its list. */
   runId: string | null;
   /** The side panel is maximised in place: it takes every pixel right of the sidebar and the chat column folds to 0
@@ -790,11 +809,11 @@ export interface Ui {
   draft: { bot: string; text: string; n: number } | null;
   theme: Theme;
   look: Look;
-  /** "session" = a terminal session (SESSIONS in the sidebar) fills the main column; `session` names it.
+  /** "home" = mobile summary overview; "session" = a terminal session (SESSIONS in the sidebar) fills the main column; `session` names it.
    *  "automations", "plugins" and "apps" are the pages of the sidebar's foot. */
-  view: "chat" | "settings" | "session" | "automations" | "plugins" | "apps" | "tasks" | "threads" | "rooms";
-  /** Where a page's back arrow (and Settings' ×) returns: the chat or the session the page was opened from. */
-  back: "chat" | "session";
+  view: "home" | "chat" | "settings" | "session" | "automations" | "plugins" | "apps" | "tasks" | "threads" | "rooms";
+  /** Where a page's back arrow (and Settings' ×) returns: the chat, home, or session the page was opened from. */
+  back: "home" | "chat" | "session";
   /** Automations: the job the detail panel shows (`<bot>:<id>`); Plugins: the bot whose plugins the page shows. */
   automation: string | null;
   /** Automations: the bot the list is filtered to when the page opens (a bot page's "Open in Automations"). */
@@ -841,6 +860,11 @@ export interface FocusAsk {
 
 export interface AppState {
   conn: BridgeStatus;
+  connectionId: number;
+  /** One-time upgrade-attested local phone owner scope for the current open socket only. */
+  ownerScope: string | null;
+  /** True once the current open socket's one-time owner-scope check has settled (or is not opted-in). */
+  ownerScopeSettled: boolean;
   hello: HelloResult | null;
   lastError: string | null;
   bots: Bot[];
@@ -1177,6 +1201,9 @@ export function readTheme(): Theme {
 export function initialState(): AppState {
   return {
     conn: "closed",
+    connectionId: 0,
+    ownerScope: null,
+    ownerScopeSettled: false,
     hello: null,
     lastError: null,
     bots: [],
@@ -1203,6 +1230,7 @@ export function initialState(): AppState {
     ui: {
       panelOpen: false,
       panelTab: "details",
+      sessionPanelTab: "runs",
       runId: null,
       panelMax: false,
       draft: null,
@@ -1890,7 +1918,8 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
 // ---- reducer --------------------------------------------------------------------------------
 
 export type Action =
-  | { type: "conn"; status: BridgeStatus; now?: number }
+  | { type: "conn"; status: BridgeStatus; now?: number; ownerScope?: string | null; ownerScopeSettled?: boolean }
+  | { type: "owner.scope"; scope: string | null; settled: boolean }
   /** The machine woke from sleep: each running turn's quiet clock starts at `now` (silence while asleep is not news). */
   | { type: "woke"; now: number }
   | { type: "chat.failed"; bot: string; message: string }
@@ -1958,6 +1987,8 @@ export type Action =
   | { type: "ui.apps"; bot?: string | null }
   | { type: "ui.tasks" }
   | { type: "ui.threads" }
+  | { type: "ui.home" }
+  | { type: "ui.workspace" }
   | { type: "ui.rooms"; roomId?: string | null; create?: boolean; fromKanban?: boolean }
   | { type: "ui.lang"; lang: Lang }
   | { type: "models"; bot: string; options: ModelOptions }
@@ -2768,7 +2799,16 @@ function reduceAction(state: AppState, a: Action): AppState {
       return chats ? { ...state, chats } : state;
     }
     case "conn": {
-      if (a.status === "open" || a.status === state.conn) return { ...state, conn: a.status };
+      if (a.status === state.conn) return state;
+      if (a.status === "open") {
+        return {
+          ...state,
+          conn: a.status,
+          connectionId: state.connectionId + 1,
+          ownerScope: a.ownerScope ?? null,
+          ownerScopeSettled: a.ownerScopeSettled ?? true,
+        };
+      }
       // The bridge went away: whatever was running is no longer observed. End live turns as interrupted
       // now, so the activity line and Stop do not stay up for the whole outage (a later chat.open with
       // running:false must not turn them into "done").
@@ -2786,8 +2826,12 @@ function reduceAction(state: AppState, a: Action): AppState {
         const her = !!session && state.herSession[owner] === session;
         chats[b] = isSessionChat(b) && !thread && !her ? { ...ended, bgWaiting: 0 } : { ...ended, bgWaiting: 0, stale: true, persistentStarts: undefined, pendingTurn: null, steeredUnread: undefined, steerAck: null };
       }
-      return { ...state, conn: a.status, chats };
+      return { ...state, conn: a.status, chats, ownerScope: null, ownerScopeSettled: false };
     }
+    case "owner.scope":
+      if (state.conn !== "open") return state;
+      if (state.ownerScope === a.scope && state.ownerScopeSettled === a.settled) return state;
+      return { ...state, ownerScope: a.scope, ownerScopeSettled: a.settled };
     case "chat.failed":
       // read again (or tried): the steer queue no longer waits on a re-read that is not coming
       return touchChat(state, a.bot, (c) => ({ ...c, loaded: true, openError: a.message, stale: false }));
@@ -3184,13 +3228,35 @@ function reduceAction(state: AppState, a: Action): AppState {
     case "ui.chatPreview":
       return { ...state, ui: { ...state.ui, panelOpen: true, chatPreview: a.target } };
     case "ui.panelTab":
-      return { ...state, ui: { ...state.ui, panelOpen: true, panelTab: a.tab } };
+      return {
+        ...state,
+        ui: {
+          ...state.ui,
+          panelOpen: true,
+          panelTab: a.tab,
+          ...(state.ui.view === "session" ? { sessionPanelTab: normalizeSessionTab(a.tab) } : {}),
+        },
+      };
     case "ui.run":
-      return { ...state, ui: { ...state.ui, panelOpen: true, panelTab: "runs", runId: a.run } };
+      return { ...state, ui: { ...state.ui, panelOpen: true, panelTab: "runs", sessionPanelTab: "runs", runId: a.run } };
     case "ui.panelMax":
       return {
         ...state,
-        ui: { ...state.ui, panelMax: a.open, ...(a.open ? { panelOpen: true, ...(a.tab ? { panelTab: a.tab } : {}) } : {}) },
+        ui: {
+          ...state.ui,
+          panelMax: a.open,
+          ...(a.open
+            ? {
+                panelOpen: true,
+                ...(a.tab
+                  ? {
+                      panelTab: a.tab,
+                      ...(state.ui.view === "session" ? { sessionPanelTab: normalizeSessionTab(a.tab) } : {}),
+                    }
+                  : {}),
+              }
+            : {}),
+        },
       };
     case "ui.draft":
       return { ...state, ui: { ...state.ui, draft: { bot: a.bot, text: a.text, n: (state.ui.draft?.n ?? 0) + 1 } } };
@@ -3198,11 +3264,22 @@ function reduceAction(state: AppState, a: Action): AppState {
       return { ...state, ui: { ...state.ui, theme: a.theme } };
     case "ui.look":
       return { ...state, ui: { ...state.ui, look: { ...state.ui.look, ...a.look } } };
+    case "ui.workspace":
+      return { ...state, ui: { ...state.ui, view: "chat" } };
+    case "ui.home":
+      return { ...state, ui: { ...state.ui, view: "home", panelOpen: false, panelMax: false } };
     case "ui.settings":
       return { ...state, ui: { ...state.ui, view: "settings", back: backOf(state.ui), settingsPage: a.page ?? state.ui.settingsPage } };
     case "ui.closeSettings":
-      // back to the session the page was opened from, when it is still open; otherwise the chat
-      return { ...state, ui: { ...state.ui, view: state.ui.back === "session" && state.ui.session ? "session" : "chat", back: "chat" } };
+      // back to the session or home the page was opened from; otherwise the chat
+      return {
+        ...state,
+        ui: {
+          ...state.ui,
+          view: state.ui.back === "session" && state.ui.session ? "session" : state.ui.back === "home" ? "home" : "chat",
+          back: "chat",
+        },
+      };
     case "system.note":
       return touchChat(state, a.bot, (c) =>
         withItems(c, [...c.items, { kind: "system", id: `system-${a.now}-${c.items.length}`, ts: a.now / 1000, text: a.text }]),
@@ -3612,7 +3689,7 @@ export function stripSavedHeldFromDrafts(
  *  a send's turn has not started, or the chat is being read again after the bridge came back. */
 /** The view a page returns to: the one it was opened from, or (page to page) where the first page returns. */
 function backOf(ui: Ui): Ui["back"] {
-  return ui.view === "chat" || ui.view === "session" ? ui.view : ui.back;
+  return ui.view === "chat" || ui.view === "session" || ui.view === "home" ? ui.view : ui.back;
 }
 
 /** Hermes' run states that mean a routine failed (the bridge's FAILED_RUN). */
@@ -3892,7 +3969,7 @@ export interface Actions {
   machinesSet(params: OpMap["machines.set"]["params"]): Promise<OpMap["machines.set"]["result"]>;
   /** Voice (BOUNDARY rule 54 & rule 99): speech config, batch/streaming STT & TTS, leases, mode, and GPT-Live WebRTC. */
   voiceInfo(bot: string): Promise<VoiceInfo>;
-  voiceTranscribe(bot: string, data_base64: string, mime: string): Promise<{ transcript: string; provider: string }>;
+  voiceTranscribe(bot: string, data_base64: string, mime: string, opts?: { prompt_hint?: string; tidy?: boolean }): Promise<{ transcript: string; provider: string; tidied?: boolean }>;
   voiceSpeak(bot: string, text: string, part: number): Promise<VoiceSpeech>;
   voiceLiveStatus(bot: string): Promise<VoiceLiveStatus>;
   voiceLiveSession(bot: string, sdp: string, history?: VoiceLiveHistoryMessage[]): Promise<VoiceLiveSessionResult>;
@@ -3939,6 +4016,10 @@ export interface Actions {
   setLook(look: Partial<Look>): void;
   openSettings(page?: string): void;
   closeSettings(): void;
+  /** Open the Home summary screen (mobile drawer brand tap). */
+  showHome(): void;
+  /** Open the workspace without selecting another bot or marking a chat read. */
+  showWorkspace(): void;
   /** Sidebar row menu: pin to top (saved on this computer). */
   pinBot(bot: string, on: boolean): void;
   /** Toggle automatic Thread mode (`omher-thread` splitting) for `bot` (default ON; saved on this computer). */
@@ -3985,6 +4066,19 @@ export interface Actions {
   panelTerminal(bot: string): Promise<{ runs: TerminalRun[] }>;
   panelWorktrees(bot: string): Promise<{ worktrees: Worktree[] }>;
   panelDiff(bot: string, path: string, scope?: "uncommitted" | "branch"): Promise<WorktreeDiff>;
+  panelDiffExt(params: OpMap["panel.diff_ext"]["params"]): Promise<ExtendedDiffResult>;
+  panelGitLog(params: OpMap["panel.git_log"]["params"]): Promise<GitLogResult>;
+  panelSessionTerminal(params: OpMap["panel.session_terminal"]["params"]): Promise<{ runs: TerminalRun[] }>;
+  panelSessionWorktrees(cwd: string): Promise<{ worktrees: Worktree[] }>;
+  panelSessionDiff(cwd: string, path?: string): Promise<WorktreeDiff>;
+  panelSessionDiffExt(params: OpMap["panel.session_diff_ext"]["params"]): Promise<ExtendedDiffResult>;
+  panelSessionGitLog(params: OpMap["panel.session_git_log"]["params"]): Promise<GitLogResult>;
+  panelPrView(params: OpMap["panel.pr_view"]["params"]): Promise<PrViewResult>;
+  panelPrCheckLog(params: OpMap["panel.pr_check_log"]["params"]): Promise<PrCheckLogResult>;
+  panelPrThreads(params: OpMap["panel.pr_threads"]["params"]): Promise<PrThreadsResult>;
+  filesTree(params: OpMap["files.tree"]["params"]): Promise<FilesTreeResult>;
+  filesSearch(params: OpMap["files.search"]["params"]): Promise<FilesSearchResult>;
+  filesRead(params: OpMap["files.read"]["params"]): Promise<FilesReadResult>;
   /** The Diff tab's ship row (rule 93): each write runs on its own press, in one of the bot's own worktrees. */
   shipState(bot: string, path: string): Promise<ShipState>;
   shipCommit(bot: string, path: string, message: string, files?: string[]): Promise<ShipCommit>;
@@ -3995,6 +4089,14 @@ export interface Actions {
   /** Runs tab reads (read-only: nothing here retries or cancels a run). */
   runsList(bot: string): Promise<{ runs: AgentRunSummary[] }>;
   runsGet(bot: string, run: string): Promise<RunDetail>;
+  runsSessionList(link: string): Promise<{ runs: AgentRunSummary[] }>;
+  runsSessionGet(link: string, run: string): Promise<RunDetail>;
+  /** Terminal pending-message queue persisted on the host (`term_queue.*`). */
+  termQueueList(sessionId?: string): Promise<{ items: TermQueueItem[] }>;
+  termQueueAdd(sessionId: string, text: string, scheduledAt?: number | null): Promise<{ item: TermQueueItem; items: TermQueueItem[] }>;
+  termQueueCancel(id: string): Promise<{ removed: boolean; items: TermQueueItem[] }>;
+  /** Pure-stdlib host telemetry snapshot (`system.telemetry`). */
+  systemTelemetry(peer?: string): Promise<SystemTelemetry>;
   /** The whole Kanban board through OMH's read-only reader (rule 77), over this client's own connection (never a
    *  socket of its own); items/board.ts shares and keeps the answer. */
   kanbanBoard(): Promise<KanbanBoardRead>;
@@ -4006,7 +4108,7 @@ export interface Actions {
   /** A SESSIONS chat's title from the agent's own session files (`cli.title`). */
   cliTitle(agent: "claude" | "codex", session: string, cwd?: string): Promise<{ title: string; model?: string; started?: number }>;
   /** Subscription and local API-key usage meters (sidebar); the meter keeps its own copy. */
-  usage(sources?: Record<string, string>): Promise<UsageResult>;
+  usage(sources?: Record<string, string>, refresh?: boolean): Promise<UsageResult>;
   /** TERMINALS folder headers' git state (rule 62, folderGit.ts): the stamps of `folders`, then one folder's read. */
   gitStamps(folders: string[]): Promise<{ stamps: Record<string, string | null> }>;
   gitStatus(folder: string): Promise<{ state: FolderGitState | null; later?: boolean }>;
@@ -4141,7 +4243,10 @@ export interface Actions {
   skillsDetail(bot: string): Promise<OpMap["skills.detail"]["result"]>;
 }
 
-export type BridgeLike = Pick<BridgeClient, "connect" | "request" | "onAny" | "onStatus">;
+export type BridgeLike = Pick<BridgeClient, "connect" | "request" | "onAny" | "onStatus"> & {
+  ownerScope?: () => OwnerScopeAttestation;
+  onOwnerScope?: (handler: (a: OwnerScopeAttestation) => void) => () => void;
+};
 
 export interface Store {
   /** Settles once init has put back what was saved before a restart (or found nothing to put back). */
@@ -4174,6 +4279,7 @@ const errText = (e: unknown) =>
 
 export interface StoreOptions {
   now?: () => number;
+  startAtHome?: boolean;
   /** Called for every bridge event after it is applied; the app uses it for system notifications. */
   onEvent?: (ev: BridgeEvent, state: AppState) => void;
   /** Called for every action after it is applied, and once the first state (or a reconnect's re-read) has
@@ -4238,6 +4344,7 @@ export function onBridgeEvent(fn: (ev: BridgeEvent) => void): () => void {
 export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store {
   const now = opts.now ?? Date.now;
   let state = initialState();
+  if (opts.startAtHome) state = reduce(state, { type: "ui.home" });
   let roomsSeq = 0;
   let cloudSeq = 0;
   const listeners = new Set<() => void>();
@@ -5390,9 +5497,18 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           [wall, mono] = [w, m];
         }, 15_000);
       }
+      bridge.onOwnerScope?.((attestation) => {
+        dispatch({ type: "owner.scope", scope: attestation.scope, settled: attestation.settled });
+      });
       bridge.onStatus((status) => {
         if (status !== "open") modelWrites.clear();
-        dispatch({ type: "conn", status, now: now() });
+        const att = status === "open" ? bridge.ownerScope?.() : undefined;
+        dispatch({
+          type: "conn",
+          status,
+          now: now(),
+          ...(att ? { ownerScope: att.scope, ownerScopeSettled: att.settled } : {}),
+        });
         if (status === "open") {
           if (opened) void resync().then(() => opts.onSettled?.());
           opened = true;
@@ -5822,6 +5938,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       });
       void loadAutomations();
     },
+    showHome: () => dispatch({ type: "ui.home" }),
+    showWorkspace: () => dispatch({ type: "ui.workspace" }),
     openTasks: () => dispatch({ type: "ui.tasks" }),
     openThreads: () => dispatch({ type: "ui.threads" }),
     openRooms: (roomId, opts) => {
@@ -5925,7 +6043,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     machinesList: () => bridge.request("machines.list", {}),
     machinesSet: (params) => bridge.request("machines.set", params),
     voiceInfo: (bot) => bridge.request("voice.info", { bot }),
-    voiceTranscribe: (bot, data_base64, mime) => bridge.request("voice.transcribe", { bot, data_base64, mime }),
+    voiceTranscribe: (bot, data_base64, mime, opts) =>
+      bridge.request("voice.transcribe", {
+        bot,
+        data_base64,
+        mime,
+        ...(opts?.prompt_hint ? { prompt_hint: opts.prompt_hint } : {}),
+        ...(opts?.tidy ? { tidy: true } : {}),
+      }),
     voiceSpeak: (bot, text, part) => bridge.request("voice.speak", { bot, text, part }),
     voiceLiveStatus: (bot) => bridge.request("voice.live_status", { bot }),
     voiceLiveSession: (bot, sdp, history) =>
@@ -6141,6 +6266,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (scope === "branch" && diff.scope !== "branch") throw new Error(tr("pn.branchUnsupported"));
       return diff;
     },
+    panelDiffExt: (params) => bridge.request("panel.diff_ext", params),
+    panelGitLog: (params) => bridge.request("panel.git_log", params),
+    panelSessionTerminal: (params) => bridge.request("panel.session_terminal", params),
+    panelSessionWorktrees: (cwd) => bridge.request("panel.session_worktrees", { cwd }),
+    panelSessionDiff: (cwd, path) => bridge.request("panel.session_diff", { cwd, path: path ?? cwd }),
+    panelSessionDiffExt: (params) => bridge.request("panel.session_diff_ext", params),
+    panelSessionGitLog: (params) => bridge.request("panel.session_git_log", params),
+    panelPrView: (params) => bridge.request("panel.pr_view", params, { immediate: true, timeoutMs: 25_000 }),
+    panelPrCheckLog: (params) => bridge.request("panel.pr_check_log", params, { immediate: true, timeoutMs: 40_000 }),
+    panelPrThreads: (params) => bridge.request("panel.pr_threads", params, { immediate: true, timeoutMs: 40_000 }),
+    filesTree: (params) => bridge.request("files.tree", params),
+    filesSearch: (params) => bridge.request("files.search", params),
+    filesRead: (params) => bridge.request("files.read", params),
     shipState: (bot, path) => bridge.request("panel.ship_state", { bot, path }),
     shipCommit: (bot, path, message, files) => bridge.request("panel.commit", files ? { bot, path, message, files } : { bot, path, message }),
     shipPush: (bot, path) => bridge.request("panel.push", { bot, path }),
@@ -6153,11 +6291,21 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     runsList: (bot) => bridge.request("runs.list", { bot }),
     kanbanBoard: () => bridge.request("bots.kanban_board", {}),
     runsGet: (bot, run) => bridge.request("runs.get", { bot, run }),
+    runsSessionList: (link) => bridge.request("runs.session_list", { link }),
+    runsSessionGet: (link, run) => bridge.request("runs.session_get", { link, run }),
+    termQueueList: (sessionId) => bridge.request("term_queue.list", sessionId ? { session_id: sessionId } : {}, { immediate: true, timeoutMs: CHAT_READ_MS }),
+    termQueueAdd: (sessionId, text, scheduledAt) => bridge.request(
+      "term_queue.add",
+      scheduledAt == null ? { session_id: sessionId, text } : { session_id: sessionId, text, scheduled_at: scheduledAt },
+      { immediate: true, timeoutMs: CHAT_READ_MS },
+    ),
+    termQueueCancel: (id) => bridge.request("term_queue.cancel", { item_id: id }, { immediate: true, timeoutMs: CHAT_READ_MS }),
+    systemTelemetry: (peer) => bridge.request("system.telemetry", peer ? { peer } : {}, { immediate: true, timeoutMs: 15_000 }),
     runsPrs: (bot, run) => bridge.request("runs.prs", { bot, run }),
     threadPrs: (bot, thread, fresh) => threadReq("thread.prs", { bot, thread, ...(fresh ? { fresh } : {}) }),
     runsCli: (params = {}) => bridge.request("runs.cli", params),
     cliTitle: (agent, session, cwd) => bridge.request("cli.title", { agent, session, ...(cwd ? { cwd } : {}) }),
-    usage: (sources) => bridge.request("usage.read", sources && Object.keys(sources).length > 0 ? { sources } : {}),
+    usage: (sources, _refresh) => bridge.request("usage.read", sources && Object.keys(sources).length > 0 ? { sources } : {}),
     gitStamps: (folders) => bridge.request("term.git_stamps", { folders }),
     gitStatus: (folder) => bridge.request("term.git_status", { folder }),
     accounts: () => bridge.request("accounts.list", {}),
@@ -6555,6 +6703,7 @@ export function getStore(): Store {
     hiddenBots: () => readList("omher.hidden"),
     threadCache: typeof localStorage !== "undefined" ? localThreadCache() : undefined,
     heldQueue: sessionHeldQueueStorage,
+    startAtHome: phonePage() && typeof window !== "undefined" && Boolean(window.matchMedia?.(NARROW_QUERY).matches),
   }));
 }
 
@@ -6642,3 +6791,51 @@ export function useStore(): AppState & Actions {
   const s = getStore();
   return useSyncExternalStore(s.subscribeView, s.getSnapshot, s.getSnapshot);
 }
+
+/** A close and reopen in the same render batch still invalidates readings from the old socket. */
+export function useBridgeConnection(): number | null {
+  const s = getStore();
+  const current = () => {
+    const state = s.getState();
+    return state.conn === "open" ? state.connectionId : null;
+  };
+  return useSyncExternalStore(s.subscribe, current, current);
+}
+
+export interface BridgeAttestation {
+  connection: number | null;
+  ready: boolean;
+  ownerScope: string | null;
+}
+
+const attestationCache = new WeakMap<AppState, BridgeAttestation>();
+
+/** Current primary bridge socket's one-time upgrade owner-scope attestation. Never opens a
+ *  second socket and never carries a previous connection's scope across a replacement socket. */
+export function useBridgeAttestation(): BridgeAttestation {
+  const s = getStore();
+  const current = (): BridgeAttestation => {
+    const state = s.getState();
+    const hit = attestationCache.get(state);
+    if (hit) return hit;
+    const connection = state.conn === "open" ? state.connectionId : null;
+    const ready = connection !== null && state.ownerScopeSettled;
+    const ownerScope = ready ? state.ownerScope : null;
+    const next: BridgeAttestation = { connection, ready, ownerScope };
+    attestationCache.set(state, next);
+    return next;
+  };
+  return useSyncExternalStore(s.subscribe, current, current);
+}
+
+/** Whether the bridge's socket is open (re-renders only when that changes). A view that reads from the bridge reads
+ *  when this turns true: a phone's socket drops whenever its screen goes off, and comes back by itself. */
+export function useBridgeOpen(): boolean {
+  const s = getStore();
+  const open = () => s.getSnapshot().conn === "open";
+  return useSyncExternalStore(s.subscribe, open, open);
+}
+
+/** A request lost with the bridge's socket, or refused while it was down: no answer and no error to show, since the
+ *  socket's next open reads again. */
+export const lostWithSocket = (e: unknown): boolean => (e as { code?: string } | null)?.code === "disconnected";

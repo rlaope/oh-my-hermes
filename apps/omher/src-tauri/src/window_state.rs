@@ -487,6 +487,9 @@ fn seen<R: Runtime>(w: &tauri::Window<R>, positions: bool) -> Option<Seen> {
 /// Make the main window from the config, at the saved frame when there is a usable one, and start saving it.
 pub fn make_main<R: Runtime>(app: &AppHandle<R>, home: Option<PathBuf>) -> tauri::Result<()> {
     let conf = app.config().app.windows.iter().find(|w| w.label == "main").cloned().unwrap_or_default();
+    // remote web mode: in headless mode the main window runs remote-host.html; in coexist mode the main window
+    // stays desktop and a hidden "remote-host" window joins the local relay (remote_web.rs)
+    let conf = crate::remote_web::main_conf(conf);
     let positions = positions_work();
     let saved = home.as_deref().and_then(read);
     let monitors = app.available_monitors().unwrap_or_default();
@@ -511,7 +514,7 @@ pub fn make_main<R: Runtime>(app: &AppHandle<R>, home: Option<PathBuf>) -> tauri
     let primary = primary.and_then(|p| monitors.iter().position(|m| m.position() == p.position() && m.size() == p.size()));
     let min = (conf.min_width.unwrap_or(0.0), conf.min_height.unwrap_or(0.0));
     // the page learns how the last run ended before its first script (run_mark.rs)
-    let mut b = WebviewWindowBuilder::from_config(app, &conf)?.initialization_script(crate::run_mark::page_script());
+    let mut b = crate::remote_web::host_script(WebviewWindowBuilder::from_config(app, &conf)?.initialization_script(crate::run_mark::page_script()));
     let plan = plan(saved.as_ref(), &screens, primary, Units::HERE, min, (conf.width, conf.height), positions, RESTORE_FULLSCREEN);
     let moved = plan.and_then(|p| match p.place {
         Place::Moved { to_x, to_y, .. } => Some(tauri::PhysicalPosition::new(to_x.round() as i32, to_y.round() as i32)),
@@ -536,7 +539,7 @@ pub fn make_main<R: Runtime>(app: &AppHandle<R>, home: Option<PathBuf>) -> tauri
         Ok(w) => w,
         Err(e) => {
             eprintln!("omher: the window could not be made at its saved frame ({e}); making the default window");
-            WebviewWindowBuilder::from_config(app, &conf)?.initialization_script(crate::run_mark::page_script()).build()?
+            crate::remote_web::host_script(WebviewWindowBuilder::from_config(app, &conf)?.initialization_script(crate::run_mark::page_script())).build()?
         }
     };
     // Windows, mixed scales: the window was made hidden on the saved display; now to the saved physical corner on it
@@ -609,6 +612,7 @@ pub fn make_main<R: Runtime>(app: &AppHandle<R>, home: Option<PathBuf>) -> tauri
     });
     // once the window has settled, its frame as made is saved (a centred fallback, for one)
     app.state::<Arc<WindowState>>().bump();
+    crate::remote_web::spawn_coexist_host(app)?;
     Ok(())
 }
 

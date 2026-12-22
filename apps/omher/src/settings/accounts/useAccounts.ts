@@ -98,6 +98,37 @@ async function readVersions(groups: AccountGroup[]): Promise<Partial<Record<Acco
   return out;
 }
 
+const switching = new Set<AccountCli>();
+
+export async function chooseForNewSessions(group: AccountGroup, id: string): Promise<void> {
+  const { cli, active } = group;
+  const current = snap.groups?.find((g) => g.cli === cli);
+  const target = current?.accounts.find((a) => a.id === id && !isCpa(a) && a.state !== "login");
+  if (switching.has(cli) || !target || !current || current.active !== active) throw new Error(t("acc.changed"));
+  switching.add(cli);
+  try {
+    await getStore().actions.setActiveAccount(cli, id);
+    if (snap.groups) {
+      set({
+        groups: snap.groups.map((g) =>
+          g.cli !== cli
+            ? g
+            : {
+                ...g,
+                active: id,
+                accounts: g.accounts.map((a) =>
+                  a.state === "active" || a.state === "ready" ? { ...a, state: a.id === id ? "active" : "ready" } : a,
+                ),
+              },
+        ),
+      });
+    }
+  } finally {
+    switching.delete(cli);
+    void reloadAccounts();
+  }
+}
+
 export function reloadAccounts(): Promise<void> {
   inflight ??= (async () => {
     try {

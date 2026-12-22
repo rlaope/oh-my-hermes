@@ -3610,6 +3610,7 @@ impl ChatSessions {
         if !cwd.is_absolute() || !cwd.is_dir() {
             return Err(format!("not a folder: {}", cwd.display()));
         }
+        let folder_use = crate::worktrees::occupy(cwd)?;
         let mut cmd = command_for(&argv, cwd, path_env, account_env)?;
         let mut child = cmd.spawn().map_err(|e| format!("{}: {e}", Path::new(&argv[0]).display()))?;
         let tree = Arc::new(ProcessTree::adopt(&child));
@@ -3751,6 +3752,7 @@ impl ChatSessions {
                     }
                     thread::sleep(Duration::from_millis(40));
                 };
+                drop(folder_use);
                 exited.store(true, Ordering::SeqCst);
                 // let the readers hand over what the program printed last (stdout's events, stderr's reason)
                 let deadline = Instant::now() + Duration::from_millis(800);

@@ -22,6 +22,7 @@ import { onTermSettings, type TermSettings } from "./settings";
 import { attachLinks } from "./engine-links";
 import { attachFileLinks } from "./engine-file-links";
 import { attachInput } from "./engine-input";
+import { historyEpoch, historyParsed } from "./history";
 import { attachIme } from "./engine-ime";
 import { attachMarks } from "./engine-marks";
 import { attachOsc52 } from "./engine-osc52";
@@ -90,6 +91,7 @@ interface State {
   lastOut: number;
   /** writes the terminal has not taken yet */
   pending: number;
+  outputRevision: number;
   /** makes the terminal again after it was parked (null: its owner cannot, so it is never parked) */
   remake: Remake | null;
   el: HTMLElement;
@@ -377,6 +379,7 @@ export function afterOpen(term: Terminal, el: HTMLElement, settings: TermSetting
     hiddenAt: shown ? null : (c?.hiddenAt ?? now),
     lastOut: c?.lastOut ?? now,
     pending: 0,
+    outputRevision: 0,
     remake: remake ?? null,
     el,
     undo: () => undefined,
@@ -648,15 +651,30 @@ function writeOutput(term: Terminal, data: string | Uint8Array, done?: () => voi
   else term.write(data, done);
 }
 
+/** A prompt can be trusted only after xterm has parsed everything received so far. */
+export function screenRevision(term: Terminal, includeHidden = false): number | null {
+  term = live(term);
+  const s = states.get(term);
+  return s && !s.gone && (includeHidden || s.shown) && s.pending === 0 ? s.outputRevision : null;
+}
+
 /** Output from the program into the terminal. `done` runs once the terminal has taken these bytes. */
 export function feed(term: Terminal, data: string | Uint8Array, done?: () => void): void {
   term = live(term);
+  const received = historyEpoch();
   const s = states.get(term);
-  if (!s) return writeOutput(term, data, done);
+  if (!s) {
+    return writeOutput(term, data, () => {
+      historyParsed(term, received);
+      done?.();
+    });
+  }
   s.lastOut = Date.now();
+  s.outputRevision++;
   s.pending++;
   const cb = () => {
     s.pending--;
+    historyParsed(term, received);
     done?.();
   };
   if (s.held) s.held.push(() => writeOutput(term, data, cb));

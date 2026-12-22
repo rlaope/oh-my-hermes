@@ -151,6 +151,68 @@
   --shadow: 0 32px 96px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.06);
   --pop-shadow: 0 18px 48px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.05);
   --scrollbar: #2e313b;
+
+  /* Additive tokens used by phone CSS, bottom sheets, and narrow overlays */
+  --a1-deep: color-mix(in srgb, var(--a1) 78%, #000);
+  --g-accent-text: linear-gradient(120deg, var(--a1-deep), var(--a1));
+  --amber: #d39b2a;
+  --danger-text: var(--danger);
+  --line2: var(--line-strong);
+  --ink2: var(--body);
+  --selected: rgba(255, 255, 255, 0.09);
+  --field-line: #6e6e73;
+  --btn-hover: var(--seg-on);
+  --fs-2xs: 11px;
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-md: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 20px;
+  --fs-2xl: 28px;
+  --lh-2xs: 16px;
+  --lh-xs: 18px;
+  --lh-sm: 20px;
+  --lh-md: 22px;
+  --lh-lg: 24px;
+  --lh-xl: 28px;
+  --lh-2xl: 36px;
+  --bub-py: 8px;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-press: 100ms;
+  --dur-1: 140ms;
+  --dur-2: 200ms;
+  --dur-3: 240ms;
+  --dur-linger: 1600ms;
+  --dur-spin: 900ms;
+  --dur-pulse: 1400ms;
+  --dur-breathe: 2400ms;
+  --icon-stroke: 1.25px;
+  --ctl-sm: 26px;
+  --ctl-md: 30px;
+  --ctl-lg: 36px;
+  --ctl-x-sm: 10px;
+  --ctl-x-md: 12px;
+  --ctl-x-lg: 16px;
+  --disabled-ink: var(--quiet);
+  --disabled-fill: var(--raise);
+  --caption-case: uppercase;
+  --caption-tracking: 0.07em;
+  --r-0: 2px;
+  --r-1: 4px;
+  --r-2: 6px;
+  --r-3: 8px;
+  --r-4: 10px;
+  --r-5: 14px;
+  --r-6: 20px;
+  --r-full: 999px;
+  --shadow-modal: 0 24px 64px -12px rgba(0, 0, 0, 0.7), 0 4px 12px rgba(0, 0, 0, 0.35);
+  --shadow-low: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-pop: 0 12px 32px -8px rgba(0, 0, 0, 0.6), 0 2px 6px rgba(0, 0, 0, 0.3);
+  --shadow-up: 0 -12px 32px -8px rgba(0, 0, 0, 0.6), 0 -2px 6px rgba(0, 0, 0, 0.3);
+  --scrim: rgba(0, 0, 0, 0.5);
+  --canvas-grouped: #000000;
+  --surface-pop-solid: #16181e;
+  --surface-sheet-solid: rgba(22, 24, 30, 0.99);
 }
 
 /* the UI language's own CJK fonts first (i18n sets `<html lang>`); Latin text still takes the Latin fonts */
@@ -604,4 +666,65 @@
 [data-text="large"] {
   --fs-msg: 15px;
   --lh-msg: 1.6;
+}
+
+/* Light-mode overrides for additive overlay/sheet surfaces */
+[data-theme="light"] {
+  --selected: rgba(17, 19, 24, 0.08);
+  --scrim: rgba(17, 19, 24, 0.38);
+  --canvas-grouped: #f2f3f6;
+  --surface-pop-solid: #ffffff;
+  --surface-sheet-solid: rgba(255, 255, 255, 0.99);
+}
+
+/* Phone typography scale (< 700px) */
+.window.narrow,
+:root[data-narrow="true"] {
+  --fs-2xs: 12px;
+  --fs-xs: 13px;
+  --fs-sm: 13px;
+  --fs-md: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 20px;
+  --fs-2xl: 28px;
+  --lh-2xs: 16px;
+  --lh-xs: 18px;
+  --lh-sm: 20px;
+  --lh-md: 22px;
+  --lh-lg: 24px;
+  --lh-xl: 28px;
+  --lh-2xl: 36px;
+  --fs-msg: 14px;
+  --lh-msg: 22px;
+}
+[data-text="medium"] .window.narrow,
+:root[data-text="medium"][data-narrow="true"] {
+  --fs-msg: 15px;
+  --lh-msg: 24px;
+}
+[data-text="large"] .window.narrow,
+:root[data-text="large"][data-narrow="true"] {
+  --fs-msg: 16px;
+  --lh-msg: 26px;
+}
+.window.narrow:is(:lang(ko), :lang(ja), :lang(zh)),
+:root[data-narrow="true"]:is(:lang(ko), :lang(ja), :lang(zh)) {
+  --caption-tracking: 0;
+}
+.window.narrow .bv,
+:root[data-narrow="true"] .bv {
+  --fs-2xs: 13px;
+  --fs-xs: 13px;
+  --fs-sm: 13px;
+  --fs-md: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 20px;
+  --fs-2xl: 28px;
+  --lh-2xs: 18px;
+  --lh-xs: 18px;
+  --lh-sm: 20px;
+  --lh-md: 22px;
+  --lh-lg: 24px;
+  --lh-xl: 28px;
+  --lh-2xl: 36px;
 }

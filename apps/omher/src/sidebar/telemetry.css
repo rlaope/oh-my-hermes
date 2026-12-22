@@ -1,0 +1,424 @@
+/* Wave 9: PC Telemetry Popover, Home Quick Handoff, TermChat Pending Queue, Offline Outbox & Mobile Sidebar Controls. */
+
+.tel-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.tel-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--body);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .tel-trigger:hover {
+    color: var(--ink);
+  }
+}
+
+.tel-pop {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+
+.tel-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.tel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tel-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.tel-ref {
+  min-width: 32px;
+  min-height: 32px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--body);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.tel-peers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tel-peer-btn {
+  min-height: 32px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--body);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tel-peer-btn.on {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.tel-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.tel-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}
+
+.tel-metric-wide {
+  grid-column: 1 / -1;
+}
+
+.tel-k {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.tel-v {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.tel-ssh {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+
+.tel-ssh-h {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--body);
+}
+
+.tel-ssh-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tel-ssh-chip {
+  max-width: 100%;
+  font-size: 12px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  color: var(--body);
+}
+
+.tel-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.tel-err {
+  margin: 0;
+  font-size: 12px;
+  color: var(--danger);
+}
+
+/* Home Wave 9: 5h countdown handover card */
+.hm-handover {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--r);
+  border: 1px solid var(--line);
+  margin-bottom: 10px;
+}
+
+.hm-handover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--fs-sm);
+}
+
+.hm-handover-cd {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--needs-text, var(--accent));
+}
+
+.hm-handover-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hm-handover-btn {
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--accent);
+  background: transparent;
+  color: var(--accent);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.hm-handover-btn.secondary {
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+/* TermChat Pending Queue & Offline Outbox */
+.tq-bar,
+.oob-bar {
+  flex-shrink: 0;
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  margin: 4px 12px calc(var(--bar-h, 52px) + var(--bar-air, 12px) + 6px);
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--bg);
+  font-size: var(--fs-sm);
+}
+
+.tq-head,
+.oob-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--body);
+}
+
+.tq-list,
+.oob-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tq-item,
+.oob-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+}
+
+.tq-text,
+.oob-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-size: var(--fs-sm);
+  color: var(--ink);
+}
+
+.tq-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.tq-badge {
+  font-size: var(--fs-xs);
+  padding: 2px 6px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  color: var(--body);
+}
+
+.tq-badge.ready {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.tq-btn,
+.oob-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 9px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tq-btn.primary {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.tq-sched-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tq-sched-input {
+  min-height: 44px;
+  padding: 4px 8px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  width: 96px;
+}
+
+/* Mobile Sidebar Ergonomics: Sort & Multi-Select */
+.ss-mob-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 10px 10px 4px;
+}
+
+.ss-mob-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.ss-mob-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ss-mob-btn.on {
+  background: var(--selected);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.ss-mob-btn.danger {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.ss-mob-check-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ss-mob-check-hit {
+  display: grid;
+  place-items: center;
+  flex: 0 0 44px;
+  min-height: 44px;
+}
+
+.ss-mob-check {
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+}
+
+.ss-mob-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 10px 8px;
+  padding: 10px;
+  border-radius: var(--r);
+  border: 1px solid var(--danger);
+  font-size: var(--fs-sm);
+}
+
+.ss-mob-changed {
+  margin: 6px 12px;
+  color: var(--ink);
+  font-size: var(--fs-sm);
+}
+
+.ss-mob-confirm ul {
+  margin: 0;
+  padding: 0;
+  max-height: 25dvh;
+  overflow: auto;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.ss-mob-confirm li + li {
+  margin-top: 6px;
+}
+
+.ss-mob-confirm li > div {
+  color: var(--muted);
+}
+
+.ss-mob-confirm-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}

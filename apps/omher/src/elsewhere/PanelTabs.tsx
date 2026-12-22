@@ -1,7 +1,7 @@
 // Right panel tabs next to Details: Terminal, Schedule, Worktrees, Diff. Everything here is read-only:
 // the bot runs things, omher shows what it ran and what it changed.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
-import type { Bot, Routine, TerminalRun, Worktree, WorktreeDiff } from "../lib/protocol";
+import type { Bot, DiffExtMode, ExtendedDiffFile, ExtendedDiffResult, GitLogCommit, Routine, TerminalRun, Worktree, WorktreeDiff } from "../lib/protocol";
 import { getStore, useStore } from "../state/store";
 import { shortTime } from "../app/time";
 import { t, tx, type Key } from "../i18n";
@@ -9,19 +9,29 @@ import { SourceIcon, Spinner } from "../ui";
 import { cadence, isFailure, nextRun, sourceName, statusText } from "./format";
 import { rowMoving } from "./rowMotion";
 import { loadTrees } from "./trees";
+import { loadSessionTrees } from "../sessions/sessionTrees";
 import { HandoverCard, handBots, type HandoverFrom } from "../handover/HandoverCard";
 import { SessionMenu, MENU_W_PX, menuHeight } from "../sessions/SessionsSection";
 import { NEEDS_ICON } from "../needs/NeedsTab";
-import { useSessions } from "../sessions/sessions";
+import { useSessions, getSessions } from "../sessions/sessions";
+import { getHost } from "../sessions/host";
+import { useNarrow } from "../app/narrow";
+import { useSideMore } from "../app/sideMore";
+import { useServerMode } from "../app/remote";
+import { useLongPress } from "../lib/longPress";
 import { termActs } from "../sessions/termActivity";
 import { getTermShare } from "../sessions/termShare";
 import { parseDiff } from "./diffHunks";
 import { addComment, clearComments, commentsKey, commentsOf, diffBundle, diffStamp, removeComment, syncComments, useCommentsVersion } from "./diffComments";
 import { CommentBox, CommentNote, DiffNoteBar, DiffSendMenu, placedLine, termTargets, type TermTarget } from "./DiffNotes";
 import { DiffShip } from "./DiffShip";
+import { appendTextToDraft } from "../app/drafts";
+import { diffLangForPath, isFileViewed, isTestPath, pruneStaleViewed, useFocusDiffFile, useViewedVersion } from "./diffExt";
+import { DiffExtToolbar, DiffFileToc, FileViewedToggle, SplitFilePatch, SyntaxLine } from "./DiffExtControls";
 import "./panel.css";
+import "./diffPr.css";
 
-export type PanelTab = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "runs" | "needs" | "her";
+export type PanelTab = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "pr" | "files" | "runs" | "needs" | "her";
 
 const TAB_KEY: Record<PanelTab, Key> = {
   details: "pn.details",
@@ -29,10 +39,37 @@ const TAB_KEY: Record<PanelTab, Key> = {
   schedule: "pn.schedule",
   worktrees: "pn.worktrees",
   diff: "pn.diff",
+  pr: "prp.tab",
+  files: "files.tab",
   runs: "plans.tab",
   needs: "nd.tab",
   her: "her.name",
 };
+
+/** Keep the active panel tab scrolled into view without shifting the outer frame. */
+export function usePanelTabStrip(tab: string, narrow: boolean) {
+  const strip = useSideMore<HTMLDivElement>(tab);
+  const { ref } = strip;
+  useEffect(() => {
+    ref.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
+  }, [ref, tab]);
+  useLayoutEffect(() => {
+    const list = ref.current;
+    if (narrow || !list) return;
+    const revealFocus = () => {
+      const active = list.ownerDocument.activeElement;
+      if (active && list.contains(active)) active.scrollIntoView({ block: "nearest", inline: "nearest" });
+    };
+    const observer = new ResizeObserver(revealFocus);
+    observer.observe(list);
+    list.addEventListener("focusin", revealFocus);
+    return () => {
+      observer.disconnect();
+      list.removeEventListener("focusin", revealFocus);
+    };
+  }, [ref, narrow]);
+  return strip;
+}
 /** The tabs in order; each label is read in the current language. */
 export const TABS: { id: PanelTab; readonly label: string }[] = (Object.keys(TAB_KEY) as PanelTab[]).map((id) => ({
   id,
@@ -72,6 +109,19 @@ export const TAB_ICON: Record<PanelTab, ReactElement> = {
   diff: (
     <svg viewBox="0 0 24 24" {...I}>
       <path d="M8 3v8M4 7h8M4 18h8M15 6h6M15 18h6M15 12h6" />
+    </svg>
+  ),
+  pr: (
+    <svg viewBox="0 0 24 24" {...I}>
+      <circle cx="6" cy="6" r="2.5" />
+      <circle cx="6" cy="18" r="2.5" />
+      <circle cx="18" cy="18" r="2.5" />
+      <path d="M6 8.5v7M18 15.5V9a3 3 0 0 0-3-3h-3.5M14 3.5 11.5 6 14 8.5" />
+    </svg>
+  ),
+  files: (
+    <svg viewBox="0 0 24 24" {...I}>
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
     </svg>
   ),
   // three nodes with edges: one on the left feeding two on the right
@@ -342,9 +392,47 @@ const shortPath = (p: string) => {
 const CMD_LINES = 4;
 const leaf = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 
-export function TerminalTab({ bot }: { bot: Bot }) {
-  const running = !!useStore().chats[bot.name]?.turn;
-  const { data, error, reload } = useLoad(`t:${bot.name}`, () => act().panelTerminal(bot.name));
+export interface PanelSessionSource {
+  id: string;
+  draftKey: string;
+  label: string;
+  cwd: string;
+  linkId?: string;
+  running?: boolean;
+}
+
+export type PanelTarget =
+  | { bot: Bot; session?: never }
+  | { bot?: never; session: PanelSessionSource };
+
+type ResolvedTarget =
+  | { kind: "bot"; bot: Bot }
+  | { kind: "session"; session: PanelSessionSource };
+
+function resolveTarget(props: { bot?: Bot; session?: PanelSessionSource }): ResolvedTarget | null {
+  if (props.session) return { kind: "session", session: props.session };
+  if (props.bot) return { kind: "bot", bot: props.bot };
+  return null;
+}
+
+export function TerminalTab(props: PanelTarget) {
+  const target = resolveTarget(props);
+  const botName = target?.kind === "bot" ? target.bot.name : "";
+  const botRunning = !!useStore().chats[botName]?.turn;
+  const running = target ? (target.kind === "session" ? !!target.session.running : botRunning) : false;
+  const label = target ? (target.kind === "session" ? target.session.label : target.bot.display_name) : "";
+  const loadKey = !target
+    ? "t:none"
+    : target.kind === "session"
+      ? `ts:${target.session.id}:${target.session.linkId ?? ""}`
+      : `t:${target.bot.name}`;
+  const { data, error, reload } = useLoad(loadKey, () => {
+    if (!target) return Promise.resolve({ runs: [] as TerminalRun[] });
+    if (target.kind === "session") {
+      return target.session.linkId ? act().panelSessionTerminal({ link: target.session.linkId }) : Promise.resolve({ runs: [] as TerminalRun[] });
+    }
+    return act().panelTerminal(target.bot.name);
+  });
   // a finished turn may have run commands: re-read when the running turn ends (not on first mount,
   // where useLoad already reads)
   const was = useRef(running);
@@ -354,16 +442,17 @@ export function TerminalTab({ bot }: { bot: Bot }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [running]);
   const [open, setOpen] = useState<string | null>(null);
+  if (!target) return <Loading error={null} />;
   if (!data) return <Loading error={error} />;
   const runs: TerminalRun[] = data.runs;
   return (
     <div className="pn-body" data-testid="panel-terminal">
       <div className="pn-sec">
-        {t("pn.ran", { bot: bot.display_name })}
+        {t("pn.ran", { bot: label })}
         <span>{t("pn.ro")}</span>
         <Refresh onClick={reload} />
       </div>
-      {runs.length === 0 && <Loading error={null} empty={t("pn.noRuns", { bot: bot.display_name })} />}
+      {runs.length === 0 && <Loading error={null} empty={t("pn.noRuns", { bot: label })} />}
       {runs.map((r) => {
         const all = open === r.id;
         const long = r.output.split("\n").length > 6 || r.output.length > 360;
@@ -449,28 +538,189 @@ function toSec(v: number | string): number {
   return typeof v === "number" ? (v > 1e12 ? v / 1000 : v) : Date.parse(v) / 1000;
 }
 
-export function WorktreesTab({ bot, onOpenDiff }: { bot: Bot; onOpenDiff: (path: string) => void }) {
+function isSafeBranchName(raw: string): boolean {
+  const b = raw.trim();
+  if (!b || b.length > 120) return false;
+  if (b.startsWith("-") || b.startsWith("/") || b.endsWith("/") || b.endsWith(".") || b.endsWith(".lock") || b.includes("..") || b.includes("//") || b.includes("@{")) return false;
+  if (!/^[A-Za-z0-9._/-]+$/.test(b)) return false;
+  return b.split("/").every((seg) => seg.length > 0 && seg !== "." && seg !== ".." && !seg.startsWith(".") && !seg.endsWith(".lock"));
+}
+
+function isSafeFolderName(raw: string): boolean {
+  const f = raw.trim();
+  if (!f || f.length > 100) return false;
+  if (f === "." || f === ".." || f.startsWith("-") || f.startsWith(".") || f.includes("/") || f.includes("\\") || f.includes("..")) return false;
+  return /^[A-Za-z0-9._-]+$/.test(f);
+}
+
+function removalFailure(raw: string) {
+  if (/ignored files/i.test(raw)) return t("wt.errIgnored");
+  if (/cannot verify changes/i.test(raw)) return t("wt.errUnchecked");
+  if (/changed since confirmation/i.test(raw)) return t("wt.errChanged");
+  if (/uncommitted/i.test(raw)) return t("wt.errDirty");
+  if (/main repository root/i.test(raw)) return t("wt.errRoot");
+  if (/running session/i.test(raw)) return t("wt.errActive");
+  return raw;
+}
+
+export function WorktreesTab(props: PanelTarget & { onOpenDiff: (path: string) => void }) {
+  const { onOpenDiff } = props;
+  const target = resolveTarget(props);
+  const bot = target?.kind === "bot" ? target.bot : undefined;
+  const label = target ? (target.kind === "session" ? target.session.label : target.bot.display_name) : "";
+  const narrow = useNarrow();
+  const sessState = useSessions();
   const fresh = useRef(false); // Refresh reads again; opening the tab reuses the shared list
-  const { data, error, reload } = useLoad(`w:${bot.name}`, () => {
+  const loadKey = !target ? "w:none" : target.kind === "session" ? `ws:${target.session.cwd}` : `w:${target.bot.name}`;
+  const { data, error, reload } = useLoad(loadKey, () => {
     const f = fresh.current;
     fresh.current = false;
-    return loadTrees(bot.name, f);
+    if (!target) return Promise.resolve({ worktrees: [] as Worktree[] });
+    return target.kind === "session" ? loadSessionTrees(target.session.cwd, f) : loadTrees(target.bot.name, f);
   });
   // right-click a row: its menu ("Hand to <bot>"), then the handover card at the same place
   const [menu, setMenu] = useState<{ x: number; y: number; w: Worktree } | null>(null);
   const [hand, setHand] = useState<{ at: { x: number; y: number }; from: HandoverFrom } | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [branchInput, setBranchInput] = useState("");
+  const [folderInput, setFolderInput] = useState("");
+  const [wtBusy, setWtBusy] = useState(false);
+  const [confirmation, setConfirmation] = useState<string | null>(null);
+  const [wtMsg, setWtMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [addedTrees, setAddedTrees] = useState<Worktree[]>([]);
+  const [removedPaths, setRemovedPaths] = useState<string[]>([]);
   const invoker = useRef<HTMLElement | null>(null); // the row whose menu opened: where the keyboard goes back to
-  if (!data) return <Loading error={error} />;
-  const list: Worktree[] = data.worktrees;
-  const handCard = hand && <HandoverCard at={hand.at} from={hand.from} back={() => (invoker.current?.isConnected ? invoker.current : null)} onClose={() => setHand(null)} />;
+  const body = useRef<HTMLDivElement>(null);
+  const isLocalTarget = useServerMode().mode === "local" && (!bot || !bot.host);
   // Hand to <bot> only for a bot of this computer (a bot over SSH lists folders on another computer) and only while a
   // bot of this computer is online to take it; read, not subscribed, when the row is right-clicked
-  const canHand = () => !bot.host && handBots(getStore().getSnapshot().bots).length > 0;
+  const canHand = () => !!bot && !bot.host && handBots(getStore().getSnapshot().bots).length > 0;
+  useLongPress(
+    body,
+    (p) => {
+      if (!canHand()) return;
+      const row = p.target.closest<HTMLElement>('[data-testid="panel-tree"]');
+      const w = row && data?.worktrees.find((x) => x.path === row.dataset.path);
+      if (!row || !w) return;
+      invoker.current = row;
+      setMenu({ x: Math.max(6, Math.min(p.x, window.innerWidth - MENU_W_PX - 6)), y: Math.max(6, Math.min(p.y, window.innerHeight - menuHeight(1) - 6)), w });
+    },
+    (el) => !el.closest('[data-testid="panel-tree"]'),
+    !!data,
+  );
+  if (!data) return <Loading error={error} />;
+  const baseList: Worktree[] = data.worktrees;
+  const seenPaths = new Set(baseList.map((w) => w.path));
+  const list: Worktree[] = [...addedTrees.filter((w) => !seenPaths.has(w.path)), ...baseList].filter((w) => !removedPaths.includes(w.path));
+  const repoRoot = baseList[0]?.path ?? "";
+  const canManage = narrow && isLocalTarget && Boolean(repoRoot);
+  const identity = (w: Worktree) => JSON.stringify([loadKey, repoRoot, w.path, w.branch, w.head]);
+  const pickAgentForWorktree = () => {
+    const found = sessState.agents?.find((a) => Boolean(a.path) && a.id !== "omh");
+    return found?.id ?? "shell";
+  };
+  const onCreateWorktree = async () => {
+    setWtMsg(null);
+    const cleanBranch = branchInput.trim();
+    const cleanFolder = folderInput.trim() || cleanBranch.replace(/\//g, "-");
+    if (!isSafeBranchName(cleanBranch)) {
+      setWtMsg({ kind: "err", text: t("wt.errInvalidBranch") });
+      return;
+    }
+    if (!isSafeFolderName(cleanFolder)) {
+      setWtMsg({ kind: "err", text: t("wt.errInvalidFolder") });
+      return;
+    }
+    const host = getHost();
+    if (!host.worktreeCreate || !canManage || wtBusy) return;
+    setWtBusy(true);
+    try {
+      const created = await host.worktreeCreate(repoRoot, cleanBranch, cleanFolder);
+      setAddedTrees((prev) => [
+        {
+          path: created.path,
+          repo: baseList[0]?.repo || leaf(repoRoot),
+          branch: created.branch,
+          head: created.head,
+          dirty: 0,
+          last: Math.floor(Date.now() / 1000),
+        },
+        ...prev.filter((x) => x.path !== created.path),
+      ]);
+      setRemovedPaths((prev) => prev.filter((p) => p !== created.path));
+      setBranchInput("");
+      setFolderInput("");
+      setCreateOpen(false);
+      setWtMsg({ kind: "ok", text: t("wt.created", { branch: created.branch }) });
+      fresh.current = true;
+      reload();
+    } catch (err) {
+      setWtMsg({ kind: "err", text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setWtBusy(false);
+    }
+  };
+  const onOpenAgentInWorktree = (w: Worktree) => {
+    const agent = pickAgentForWorktree();
+    getSessions().startTerminal(agent, w.path);
+    if (narrow) getStore().actions.togglePanel(false);
+  };
+  const onConfirmRemove = async (w: Worktree) => {
+    setWtMsg(null);
+    if (w.path === repoRoot) {
+      setConfirmation(null);
+      setWtMsg({ kind: "err", text: t("wt.errRoot") });
+      return;
+    }
+    if (w.dirty !== null && w.dirty > 0) {
+      setConfirmation(null);
+      setWtMsg({ kind: "err", text: t("wt.errDirty") });
+      return;
+    }
+    const activeHere = sessState.list.some((s) => s.status === "running" && (s.cwd === w.path || s.cwd.startsWith(`${w.path}/`)));
+    if (activeHere) {
+      setConfirmation(null);
+      setWtMsg({ kind: "err", text: t("wt.errActive") });
+      return;
+    }
+    const host = getHost();
+    if (!host.worktreeRemove || wtBusy || !canManage || confirmation !== identity(w)) return;
+    setWtBusy(true);
+    try {
+      await host.worktreeRemove(repoRoot, w.path, true, w.branch, w.head);
+      setConfirmation(null);
+      setRemovedPaths((prev) => [...prev, w.path]);
+      setAddedTrees((prev) => prev.filter((x) => x.path !== w.path));
+      setWtMsg({ kind: "ok", text: t("wt.removed", { name: leaf(w.path) }) });
+      fresh.current = true;
+      reload();
+    } catch (err) {
+      setConfirmation(null);
+      const raw = err instanceof Error ? err.message : String(err);
+      setWtMsg({ kind: "err", text: removalFailure(raw) });
+    } finally {
+      setWtBusy(false);
+    }
+  };
+  const handCard = hand && <HandoverCard at={hand.at} from={hand.from} back={() => (invoker.current?.isConnected ? invoker.current : null)} onClose={() => setHand(null)} />;
   return (
-    <div className="pn-body" data-testid="panel-worktrees">
+    <div ref={body} className="pn-body" data-testid="panel-worktrees">
       <div className="pn-sec">
-        {t("pn.worked", { bot: bot.display_name })}
+        {t("pn.worked", { bot: label })}
         <span>{list.length}</span>
+        {canManage && (
+          <button
+            type="button"
+            className="wt-new-btn"
+            onClick={() => {
+              setCreateOpen((v) => !v);
+              setWtMsg(null);
+            }}
+            data-testid="worktree-new-toggle"
+          >
+            + {t("wt.new")}
+          </button>
+        )}
         <Refresh
           onClick={() => {
             fresh.current = true;
@@ -478,37 +728,123 @@ export function WorktreesTab({ bot, onOpenDiff }: { bot: Bot; onOpenDiff: (path:
           }}
         />
       </div>
-      {list.length === 0 && <div className="pn-empty">{t("pn.noTrees", { bot: bot.display_name })}</div>}
-      {list.map((w) => (
-        <button
-          key={w.path}
-          type="button"
-          className="pn-row link"
-          onClick={() => onOpenDiff(w.path)}
-          onContextMenu={(e) => {
-            if (!canHand()) return;
+      {wtMsg && (
+        <div className={`wt-msg ${wtMsg.kind}`} role="status" data-testid="worktree-feedback">
+          {wtMsg.text}
+        </div>
+      )}
+      {canManage && createOpen && (
+        <form
+          className="wt-form"
+          data-testid="worktree-create-form"
+          onSubmit={(e) => {
             e.preventDefault();
-            invoker.current = e.currentTarget;
-            // the ContextMenu key or Shift+F10 reports no pointer (0, 0): the menu opens under the row instead
-            const r = e.currentTarget.getBoundingClientRect();
-            const px = e.clientX || e.clientY ? e.clientX : r.left + 12;
-            const py = e.clientX || e.clientY ? e.clientY : r.bottom;
-            setMenu({ x: Math.max(6, Math.min(px, window.innerWidth - MENU_W_PX - 6)), y: Math.max(6, Math.min(py, window.innerHeight - menuHeight(1) - 6)), w });
+            void onCreateWorktree();
           }}
-          data-testid="panel-tree"
-          title={w.path}
         >
-          <b className="mono">{w.branch || (w.head ? t("pn.detachedAt", { sha: w.head.slice(0, 7) }) : t("pn.detached"))}</b>
-          <span className="pn-r">{shortTime(w.last)}</span>
-          <span className="pn-s">
-            {w.repo} · <span className="mono">{leaf(w.path)}</span>
-          </span>
-          <span className={`pn-st ${w.dirty ? "warn" : w.dirty === 0 ? "ok" : ""}`}>
-            {w.dirty === null ? "?" : w.dirty === 0 ? t("pn.clean") : t("pn.changed", { n: w.dirty })}
-          </span>
-        </button>
+          <input
+            type="text"
+            className="pn-input wt-field"
+            value={branchInput}
+            onChange={(e) => setBranchInput(e.target.value)}
+            placeholder={t("wt.branch")}
+            aria-label={t("wt.branch")}
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            data-testid="worktree-branch-input"
+          />
+          <input
+            type="text"
+            className="pn-input wt-field"
+            value={folderInput}
+            onChange={(e) => setFolderInput(e.target.value)}
+            placeholder={t("wt.folder")}
+            aria-label={t("wt.folder")}
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            data-testid="worktree-folder-input"
+          />
+          <div className="wt-form-actions">
+            <button type="button" className="pn-btn wt-tap" onClick={() => setCreateOpen(false)} data-testid="worktree-create-cancel">
+              {t("wt.cancel")}
+            </button>
+            <button type="submit" className="pn-btn on wt-tap" disabled={wtBusy} data-testid="worktree-create-submit">
+              {wtBusy ? t("wt.creating") : t("wt.create")}
+            </button>
+          </div>
+        </form>
+      )}
+      {list.length === 0 && <div className="pn-empty">{t("pn.noTrees", { bot: label })}</div>}
+      {list.map((w) => (
+        <div key={w.path} className={canManage ? "wt-item" : undefined}>
+          <button
+            type="button"
+            className="pn-row link"
+            onClick={() => onOpenDiff(w.path)}
+            onContextMenu={(e) => {
+              if (!canHand()) return;
+              e.preventDefault();
+              invoker.current = e.currentTarget;
+              // the ContextMenu key or Shift+F10 reports no pointer (0, 0): the menu opens under the row instead
+              const r = e.currentTarget.getBoundingClientRect();
+              const px = e.clientX || e.clientY ? e.clientX : r.left + 12;
+              const py = e.clientX || e.clientY ? e.clientY : r.bottom;
+              setMenu({ x: Math.max(6, Math.min(px, window.innerWidth - MENU_W_PX - 6)), y: Math.max(6, Math.min(py, window.innerHeight - menuHeight(1) - 6)), w });
+            }}
+            data-testid="panel-tree"
+            data-path={w.path}
+            title={w.path}
+          >
+            <b className="mono">{w.branch || (w.head ? t("pn.detachedAt", { sha: w.head.slice(0, 7) }) : t("pn.detached"))}</b>
+            <span className="pn-r">{shortTime(w.last)}</span>
+            <span className="pn-s">
+              {w.repo} · <span className="mono">{leaf(w.path)}</span>
+            </span>
+            <span className={`pn-st ${w.dirty ? "warn" : w.dirty === 0 ? "ok" : ""}`}>
+              {w.dirty === null ? "?" : w.dirty === 0 ? t("pn.clean") : t("pn.changed", { n: w.dirty })}
+            </span>
+          </button>
+          {canManage && (
+            <div className="wt-actions" data-testid="worktree-actions" data-path={w.path}>
+              <button type="button" className="wt-tap" onClick={() => onOpenAgentInWorktree(w)} data-testid="worktree-open-agent">
+                {t("wt.openAgent")}
+              </button>
+              {confirmation === identity(w) ? (
+                <>
+                  <button
+                    type="button"
+                    className="wt-tap pn-btn-danger"
+                    disabled={wtBusy}
+                    onClick={() => void onConfirmRemove(w)}
+                    data-testid="worktree-remove-confirm"
+                  >
+                    {wtBusy ? t("wt.removing") : t("wt.confirmRemove")}
+                  </button>
+                  <button type="button" className="wt-tap" disabled={wtBusy} onClick={() => setConfirmation(null)} data-testid="worktree-remove-cancel">
+                    {t("wt.cancel")}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="wt-tap pn-btn-danger"
+                  disabled={wtBusy}
+                  onClick={() => {
+                    setWtMsg(null);
+                    setConfirmation(identity(w));
+                  }}
+                  data-testid="worktree-remove-btn"
+                >
+                  {t("wt.remove")}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       ))}
-      {menu && (
+      {menu && bot && (
         <SessionMenu
           at={menu}
           name={menu.w.branch || leaf(menu.w.path)}
@@ -522,7 +858,402 @@ export function WorktreesTab({ bot, onOpenDiff }: { bot: Bot; onOpenDiff: (path:
   );
 }
 
-export function DiffTab({ bot, path, onPick }: { bot: Bot; path: string | null; onPick: (p: string) => void }) {
+export function DiffTab(props: PanelTarget & { path: string | null; onPick: (p: string) => void }) {
+  const narrow = useNarrow();
+  const targetObj = resolveTarget(props);
+  if (!targetObj) return <Loading error={null} />;
+  if (narrow || targetObj.kind === "session") {
+    return <ExtendedDiffTab targetObj={targetObj} path={props.path} onPick={props.onPick} />;
+  }
+  return <DesktopDiffTab bot={targetObj.bot} path={props.path} onPick={props.onPick} />;
+}
+
+function ExtendedDiffTab({ targetObj, path, onPick }: { targetObj: ResolvedTarget; path: string | null; onPick: (p: string) => void }) {
+  const narrow = useNarrow();
+  const bot = targetObj.kind === "bot" ? targetObj.bot : undefined;
+  const owner = targetObj.kind === "session" ? `session:${targetObj.session.id}` : targetObj.bot.name;
+  const label = targetObj.kind === "session" ? targetObj.session.label : targetObj.bot.display_name;
+  const trees = useLoad(
+    targetObj.kind === "session" ? `ws:${targetObj.session.cwd}` : `w:${targetObj.bot.name}`,
+    () => (targetObj.kind === "session" ? loadSessionTrees(targetObj.session.cwd) : loadTrees(targetObj.bot.name)),
+  );
+  const target = path ?? trees.data?.worktrees[0]?.path ?? null;
+
+  const [mode, setMode] = useState<DiffExtMode>("working");
+  const [context, setContext] = useState(3);
+  const [selectedSha, setSelectedSha] = useState("");
+  const [baseInput, setBaseInput] = useState("main");
+  const [appliedBase, setAppliedBase] = useState("");
+  const [split, setSplit] = useState(false);
+  const [wrap, setWrap] = useState(true);
+  const [hideTests, setHideTests] = useState(false);
+  const [commits, setCommits] = useState<GitLogCommit[]>([]);
+
+  useEffect(() => {
+    setMode("working");
+    setContext(3);
+    setSelectedSha("");
+    setAppliedBase("");
+    setSplit(false);
+  }, [target]);
+
+  useEffect(() => {
+    if (mode !== "commit" || !target) return;
+    let live = true;
+    const req =
+      targetObj.kind === "session"
+        ? act().panelSessionGitLog({ cwd: targetObj.session.cwd, path: target, limit: 30 })
+        : act().panelGitLog({ bot: targetObj.bot.name, path: target, limit: 30 });
+    req
+      .then((res) => {
+        if (!live) return;
+        const list = res.commits ?? [];
+        setCommits(list);
+        if (!selectedSha && list[0]) setSelectedSha(list[0].sha);
+      })
+      .catch(() => {
+        if (live) setCommits([]);
+      });
+    return () => {
+      live = false;
+    };
+  }, [mode, target, targetObj.kind, targetObj.kind === "bot" ? targetObj.bot.name : targetObj.session.cwd]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const diffKey =
+    targetObj.kind === "session"
+      ? `ds:${targetObj.session.cwd}:${target ?? ""}:${mode}:${context}:${selectedSha}:${appliedBase}`
+      : `d:${targetObj.bot.name}:${target ?? ""}:${mode}:${context}:${selectedSha}:${appliedBase}`;
+
+  const diff = useLoad<WorktreeDiff | ExtendedDiffResult | null>(diffKey, async () => {
+    if (!target) return null;
+    if (mode === "commit" && !selectedSha) return null;
+    try {
+      return targetObj.kind === "session"
+        ? await act().panelSessionDiffExt({
+            cwd: targetObj.session.cwd,
+            path: target,
+            mode,
+            sha: mode === "commit" ? selectedSha : undefined,
+            base: mode === "branch" && appliedBase ? appliedBase : undefined,
+            context,
+          })
+        : await act().panelDiffExt({
+            bot: targetObj.bot.name,
+            path: target,
+            mode,
+            sha: mode === "commit" ? selectedSha : undefined,
+            base: mode === "branch" && appliedBase ? appliedBase : undefined,
+            context,
+          });
+    } catch (err) {
+      if (mode === "working" && context === 3 && (err as { code?: string } | null)?.code === "unknown_op") {
+        return targetObj.kind === "session" ? act().panelSessionDiff(targetObj.session.cwd, target) : act().panelDiff(targetObj.bot.name, target);
+      }
+      throw err;
+    }
+  });
+
+  const extData: ExtendedDiffResult | null = diff.data && "total_adds" in diff.data ? diff.data : null;
+  const legacyData: WorktreeDiff | null = diff.data && !("total_adds" in diff.data) ? diff.data : null;
+
+  const allExtFiles: ExtendedDiffFile[] = useMemo(() => {
+    if (extData) return extData.files;
+    if (!legacyData) return [];
+    return legacyData.files.map((f) => ({
+      path: f.path,
+      status: f.untracked ? "?" : "M",
+      adds: f.add,
+      dels: f.del,
+      binary: false,
+      is_untracked: !!f.untracked,
+      patch: "",
+      content_digest: "",
+    }));
+  }, [extData, legacyData]);
+
+  const visibleExtFiles = useMemo(
+    () => (hideTests ? allExtFiles.filter((f) => !isTestPath(f.path)) : allExtFiles),
+    [allExtFiles, hideTests],
+  );
+  const visiblePathSet = useMemo(() => new Set(visibleExtFiles.map((f) => f.path)), [visibleExtFiles]);
+
+  const patchText = useMemo(() => {
+    if (extData && hideTests) {
+      return visibleExtFiles.map((f) => f.patch).filter(Boolean).join("\n");
+    }
+    return diff.data?.patch ?? "";
+  }, [extData, diff.data, hideTests, visibleExtFiles]);
+
+  const lines = useMemo(() => patchText.split("\n"), [patchText]);
+  const rows = useMemo(() => parseDiff(patchText), [patchText]);
+  const fresh = useMemo(() => (legacyData?.files ?? []).filter((f) => f.untracked), [legacyData]);
+
+  const ckey = commentsKey(owner, target ?? "");
+  const viewedScope = JSON.stringify([ckey, mode]);
+  useViewedVersion();
+  useEffect(() => {
+    if (extData) pruneStaleViewed(viewedScope, extData.files);
+    else if (diff.error || legacyData) pruneStaleViewed(viewedScope, []);
+  }, [viewedScope, extData, diff.error, legacyData]);
+
+  const focusReq = useFocusDiffFile();
+  useEffect(() => {
+    if (!focusReq || !diff.data) return;
+    const escaped = focusReq.path.replace(/"/g, '\\"');
+    document.querySelector<HTMLElement>(`[data-diff-file="${escaped}"]`)?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+  }, [focusReq, diff.data]);
+
+  useCommentsVersion();
+  const stamp = diffStamp(diff.data);
+  useEffect(() => {
+    if (diff.data) syncComments(ckey, stamp);
+  }, [ckey, stamp, diff.data]);
+  const comments = diff.data ? commentsOf(ckey, stamp) : [];
+  const [boxAt, setBoxAt] = useState<number | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [note, setNote] = useState<{ text: string; placed: boolean } | null>(null);
+  const sess = useSessions();
+  useEffect(() => {
+    setBoxAt(null);
+    setMenuOpen(false);
+    setNote(null);
+  }, [ckey, stamp]);
+
+  if (!trees.data) return <Loading error={trees.error} />;
+  if (!target) return <div className="pn-empty">{t("pn.noTrees", { bot: label })}</div>;
+  const d = diff.data;
+  const tree = trees.data.worktrees.find((w) => w.path === target);
+  const ref = d?.branch || tree?.branch || (tree?.head ? tree.head.slice(0, 7) : "");
+  const terms = bot?.host ? [] : termTargets(sess.list, sess.agents, target, (id) => termActs.get(id).cwd);
+  const lineEl = (i: number) => document.querySelector<HTMLElement>(`[data-testid="panel-diff-patch"] [data-row="${i}"]`);
+  const toBot = async () => {
+    setMenuOpen(false);
+    if (!bot) return;
+    await act().draftTo(bot.name, diffBundle(ref, comments));
+    clearComments(ckey);
+  };
+  const toSessionDraft = () => {
+    setMenuOpen(false);
+    if (targetObj.kind !== "session") return;
+    const added = appendTextToDraft(targetObj.session.draftKey, diffBundle(ref, comments)) !== null;
+    if (added) clearComments(ckey);
+    setNote({ placed: added, text: t(added ? "diff.draftInserted" : "diff.reviewFull") });
+  };
+  const toTerm = async (x: TermTarget) => {
+    setMenuOpen(false);
+    const st = await getTermShare().place(x.id, diffBundle(ref, comments));
+    const line = placedLine(x.title, st);
+    setNote(line);
+    if (line.placed) clearComments(ckey);
+  };
+  const jumpToFile = (fp: string) => {
+    requestAnimationFrame(() => {
+      const file = document.querySelector<HTMLElement>(`[data-diff-file="${CSS.escape(fp)}"]`);
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      file?.scrollIntoView({ block: "start", behavior: reduced ? "instant" : "smooth" });
+    });
+  };
+  const totalAdds = extData ? visibleExtFiles.reduce((a, f) => a + f.adds, 0) : (legacyData?.files ?? []).reduce((a, f) => a + f.add, 0);
+  const totalDels = extData ? visibleExtFiles.reduce((a, f) => a + f.dels, 0) : (legacyData?.files ?? []).reduce((a, f) => a + f.del, 0);
+  const shownFileCount = extData ? visibleExtFiles.length : (legacyData?.files.length ?? 0);
+
+  return (
+    <div className="pn-body" data-testid="panel-diff">
+      <div className="pn-pick">
+        <select value={target} onChange={(e) => onPick(e.target.value)} aria-label={t("pn.worktree")} data-testid="panel-diff-pick">
+          {trees.data.worktrees.map((w) => (
+            <option key={w.path} value={w.path}>
+              {w.branch || t("pn.detachedAt", { sha: w.head.slice(0, 7) })} · {w.repo}
+            </option>
+          ))}
+        </select>
+        <Refresh onClick={diff.reload} />
+        {d && visibleExtFiles.length > 0 && (
+          <DiffFileToc scopeKey={viewedScope} files={visibleExtFiles} adds={totalAdds} dels={totalDels} onJump={jumpToFile} />
+        )}
+      </div>
+      <DiffExtToolbar
+        mode={mode}
+        onMode={(m) => {
+          setMode(m);
+          setContext(3);
+        }}
+        split={split}
+        onToggleSplit={() => setSplit((v) => !v)}
+        wrap={wrap}
+        onToggleWrap={() => setWrap((v) => !v)}
+        hideTests={hideTests}
+        onToggleHideTests={() => setHideTests((v) => !v)}
+        context={context}
+        onExpandContext={() => setContext((c) => Math.min(200, c < 12 ? 12 : c < 30 ? 30 : c + 30))}
+        baseInput={baseInput}
+        onBaseInput={setBaseInput}
+        onApplyBase={() => setAppliedBase(baseInput.trim())}
+        commits={commits}
+        selectedSha={selectedSha}
+        onSelectCommit={setSelectedSha}
+      />
+      {!d ? (
+        <Loading error={diff.error} />
+      ) : (
+        <>
+          {shownFileCount === 0 && <div className="pn-empty">{t("pn.nothing")}</div>}
+          {!extData && fresh.length > 0 && (
+            <div className="pn-new" data-testid="panel-diff-untracked">
+              <div className="df-f">
+                {t("pn.untracked")}
+                <span>{fresh.length}</span>
+              </div>
+              {fresh.map((f) => (
+                <div key={f.path} className="df-l a mono">
+                  {f.path}
+                </div>
+              ))}
+            </div>
+          )}
+          {comments.length > 0 && (
+            <DiffNoteBar
+              n={comments.length}
+              open={menuOpen}
+              onToggle={() => setMenuOpen((o) => !o)}
+              onClear={() => {
+                setMenuOpen(false);
+                setNote(null);
+                clearComments(ckey);
+              }}
+              menu={
+                <DiffSendMenu
+                  botName={bot?.display_name}
+                  sessionDraftLabel={targetObj.kind === "session" ? t("diff.toSessionDraft") : undefined}
+                  terms={terms}
+                  onBot={bot ? () => void toBot() : undefined}
+                  onSessionDraft={targetObj.kind === "session" ? toSessionDraft : undefined}
+                  onTerm={(x) => void toTerm(x)}
+                  onClose={() => setMenuOpen(false)}
+                />
+              }
+            />
+          )}
+          {note && (
+            <div className={`dc-said${note.placed ? "" : " bad"}`} role="status" data-testid="diff-comments-note">
+              {note.text}
+            </div>
+          )}
+          {split && extData ? (
+            <div data-testid="panel-diff-patch">
+              {visibleExtFiles.map((f) => {
+                const viewed = isFileViewed(viewedScope, f.path, f.content_digest);
+                return (
+                  <div key={f.path} className="dx-file-card" data-diff-file={f.path}>
+                    <div className="dx-file-head">
+                      <span className="dx-file-name" title={f.path}>
+                        {f.path}
+                      </span>
+                      <span className="dx-file-actions">
+                        <span className="tf-stats">
+                          <i className="n-add">+{f.adds}</i> <i className="n-del">−{f.dels}</i>
+                        </span>
+                        <FileViewedToggle scopeKey={viewedScope} file={f} />
+                      </span>
+                    </div>
+                    {!viewed && <SplitFilePatch file={f} wrap={wrap} />}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className={narrow ? `pn-diff dx-patch-wrap${wrap ? "" : " nowrap"}` : "pn-diff"} data-testid="panel-diff-patch">
+              {lines.map((l, i) => {
+                const row = rows[i];
+                if (row?.kind === "line") {
+                  if (hideTests && !visiblePathSet.has(row.path)) return null;
+                  const extFile = extData ? visibleExtFiles.find((x) => x.path === row.path) : undefined;
+                  if (extFile && isFileViewed(viewedScope, extFile.path, extFile.content_digest)) return null;
+                  const cls = row.sign === "+" ? "a" : row.sign === "-" ? "d" : "";
+                  const where = `${row.path}:${row.line}`;
+                  const mine = comments.filter((c) => c.path === row.path && c.side === row.side && c.line === row.line);
+                  const lang = diffLangForPath(row.path);
+                  return (
+                    <div key={i} className="dc-row">
+                      <div
+                        className={`df-l ${cls} dc-l`}
+                        tabIndex={0}
+                        data-row={i}
+                        data-testid="diff-line"
+                        aria-label={row.side === "old" ? t("dc.lineAriaOld", { where }) : t("dc.lineAria", { where })}
+                        onKeyDown={(e) => {
+                          if (e.target !== e.currentTarget || e.metaKey || e.ctrlKey || e.altKey) return;
+                          if (e.key === "c") {
+                            e.preventDefault();
+                            setBoxAt(i);
+                          }
+                        }}
+                      >
+                        <button type="button" className="dc-add" tabIndex={-1} onClick={() => setBoxAt(i)} aria-label={t("dc.add")} title={t("dc.addTip")} data-testid="diff-line-add">
+                          +
+                        </button>
+                        {row.sign}
+                        <SyntaxLine text={row.text} lang={lang} />
+                      </div>
+                      {mine.map((c) => (
+                        <CommentNote key={c.id} c={c} onRemove={() => removeComment(ckey, c.id)} />
+                      ))}
+                      {boxAt === i && (
+                        <CommentBox
+                          where={where}
+                          onCancel={() => {
+                            setBoxAt(null);
+                            lineEl(i)?.focus();
+                          }}
+                          onSave={(body) => {
+                            addComment(ckey, stamp, { path: row.path, side: row.side, line: row.line, text: row.text, body });
+                            setBoxAt(null);
+                            setNote(null);
+                            lineEl(i)?.focus();
+                          }}
+                        />
+                      )}
+                    </div>
+                  );
+                }
+                const file = /^diff --git (?:"a\/.*"|a\/.+?) (?:"b\/(.*)"|b\/(.+))$/.exec(l);
+                if (file) {
+                  const name = file[1] ?? file[2];
+                  if (hideTests && !visiblePathSet.has(name)) return null;
+                  const f = visibleExtFiles.find((x) => x.path === name);
+                  return (
+                    <div key={i} className="df-f" data-diff-file={name}>
+                      <span>{name}</span>
+                      <span className="dx-file-actions">
+                        {f && (
+                          <span>
+                            <i className="n-add">+{f.adds}</i> <i className="n-del">−{f.dels}</i>
+                          </span>
+                        )}
+                        {f && extData && <FileViewedToggle scopeKey={viewedScope} file={f} />}
+                      </span>
+                    </div>
+                  );
+                }
+                if (/^(---|\+\+\+|index |new file|deleted file|similarity|rename )/.test(l)) return null;
+                const cls = l.startsWith("@@") ? "h" : l.startsWith("+") ? "a" : l.startsWith("-") ? "d" : "";
+                return (
+                  <div key={i} className={`df-l ${cls}`}>
+                    {l || " "}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          {d.truncated && <div className="pn-empty">{t("pn.truncated")}</div>}
+          <div className="pn-foot">{t("pn.foot", { bot: label })}</div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function DesktopDiffTab({ bot, path, onPick }: { bot: Bot; path: string | null; onPick: (p: string) => void }) {
   const trees = useLoad(`w:${bot.name}`, () => loadTrees(bot.name));
   const target = path ?? trees.data?.worktrees[0]?.path ?? null;
   const [scope, setScope] = useState<"uncommitted" | "branch">("uncommitted");

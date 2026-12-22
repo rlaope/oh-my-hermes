@@ -24,7 +24,7 @@ import { pickTitle } from "./titles";
 import { termLinkState } from "../chat/parts/TermLinkChip";
 import { agentStateOf, needsYou, type WaitKind } from "./agentState";
 import { t } from "../i18n";
-import { cleanPrompt, createDeliverer, lookWhileEnding, type DeliverIo, type DeliverState, type Front } from "./termDeliver";
+import { changed, cleanPrompt, createDeliverer, lookWhileEnding, type DeliverIo, type DeliverState, type Front } from "./termDeliver";
 import { sessionEnding } from "../app/sessionEnd";
 import { isRemote } from "./rterm";
 
@@ -191,6 +191,7 @@ export function statusOf(rec: SessionRec, agents: Parameters<typeof termFallback
 export function createTermShare(host: ShareHost, sessions: () => ReturnType<typeof getSessions>, clock: Pick<DeliverIo, "now" | "later" | "cancel"> = { now: () => Date.now(), later: (fn, ms) => setTimeout(fn, ms), cancel: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) }) {
   /** what was last written, by link id (JSON) */
   const written = new Map<string, string>();
+  const removing = new Set<string>();
   /** what came of the last request for each session, by link id: what the file says, and the latest */
   const notes = new Map<string, { told: RequestNote; latest: RequestNote }>();
   let pending: PendingRequest[] = [];
@@ -225,28 +226,51 @@ export function createTermShare(host: ShareHost, sessions: () => ReturnType<type
     emit();
   };
 
-  /** The Diff tab's deliveries in flight (`place`), by key: who hears how each ended. */
-  const placing = new Map<string, (s: DeliverState) => void>();
+  /** The Diff tab's and TermChat's deliveries in flight (`place` / `send`), by key: who hears how each ended. */
+  const placing = new Map<string, { sessionId: string; done: (s: DeliverState) => void; graceUntil?: number; timer?: unknown }>();
+  const SEND_GRACE_MS = 1500;
+  const finishPlace = (key: string, st: DeliverState) => {
+    const entry = placing.get(key);
+    if (!entry) return;
+    placing.delete(key);
+    if (entry.timer !== undefined) clock.cancel(entry.timer);
+    if (st.phase === "waiting") deliver.drop(key);
+    entry.done(st);
+  };
 
   /** The deliveries of allowed prompts (termDeliver.ts), through the terminal of sessions.ts. */
   const deliver = createDeliverer(
     {
       // no delivery while the session ends: the program is about to be stopped (sessionEnd.ts)
       look: (id) => lookWhileEnding(sessions().deliverLook(id), sessionEnding()),
-      front: (id) => sessions().deliverFront(id),
+      front: (id, allowLaunchId) => sessions().deliverFront(id, allowLaunchId),
       paste: async (id, prompt) => (await sessions().typeAllowed(id, "paste", cleanPrompt(prompt))).rev,
       enter: async (id) => sessions().typeAllowed(id, "enter").then((r) => ({ ok: r.rev !== null, dropped: r.dropped })),
       release: async (id, how) => (await sessions().typeAllowed(id, how)).dropped,
       ...clock,
     },
     (key, st) => {
-      // the Diff tab's comments (place, below): told once, never waited on
-      const done = placing.get(key);
-      if (done) {
-        if (st.phase === "typing") return;
-        placing.delete(key);
-        if (st.phase === "waiting") deliver.drop(key);
-        return done(st);
+      // the Diff tab's comments (`place`) and TermChat's `send`: told once; `send` gives transient `nobox`/`taking`
+      // redraws a brief grace window so phone resizes or fast `/model` commands do not bounce the person's message
+      const entry = placing.get(key);
+      if (entry) {
+        if (st.phase === "typing") {
+          if (entry.timer !== undefined) {
+            clock.cancel(entry.timer);
+            entry.timer = undefined;
+          }
+          return;
+        }
+        if (st.phase === "waiting" && entry.graceUntil !== undefined && (st.hold === "nobox" || st.hold === "taking")) {
+          const left = entry.graceUntil - clock.now();
+          if (left > 0) {
+            if (entry.timer === undefined) {
+              entry.timer = clock.later(() => finishPlace(key, st), left);
+            }
+            return;
+          }
+        }
+        return finishPlace(key, st);
       }
       if (st.phase === "placed") return;
       const r = pending.find((p) => p.key === key);
@@ -254,7 +278,7 @@ export function createTermShare(host: ShareHost, sessions: () => ReturnType<type
       // the person's own use of the terminal (typing, a draft, a composition) is one code to the bot: not which
       if (st.phase === "waiting") note(r.link, r.id, "waiting", IN_USE.includes(st.hold) ? "in_use" : st.hold);
       else if (st.phase === "done") note(r.link, r.id, st.outcome, st.outcome === "typed" ? "" : st.why);
-      if (st.phase === "done" && st.outcome === "typed") return drop(key);
+      if (st.phase === "done" && st.outcome === "typed" && !st.dropped) return drop(key);
       update(key, { deliver: st, failed: false });
     },
   );
@@ -267,6 +291,7 @@ export function createTermShare(host: ShareHost, sessions: () => ReturnType<type
       const base = statusOf(rec, st.agents, st.unseen[rec.id], now);
       if (!base) continue;
       seen.add(rec.linkId!);
+      removing.delete(rec.linkId!);
       const n = told(rec.linkId!, now);
       const s = n ? { ...base, request: n } : base;
       const json = JSON.stringify(s);
@@ -278,7 +303,10 @@ export function createTermShare(host: ShareHost, sessions: () => ReturnType<type
       if (seen.has(link)) continue;
       written.delete(link);
       notes.delete(link);
-      await host.remove(link).catch(() => undefined);
+      removing.add(link);
+    }
+    for (const link of removing) {
+      await host.remove(link).then(() => removing.delete(link), () => undefined);
     }
     // a request for a session that is gone goes with it
     const ids = new Set(st.list.map((r) => r.id));
@@ -344,17 +372,22 @@ export function createTermShare(host: ShareHost, sessions: () => ReturnType<type
   };
 
   /** The session's program runs and has printed since `since` (ms), within RESUME_WAIT_MS. */
-  const ready = async (id: string, since: number): Promise<boolean> => {
+  const ready = async (id: string, since: number): Promise<Front | null> => {
     const end = Date.now() + RESUME_WAIT_MS;
+    let first: Front | undefined;
     while (Date.now() < end) {
-      if (!sessions().getState().list.some((r) => r.id === id)) return false;
-      if (sessions().canType(id) && (termActs.get(id).lastOut ?? 0) >= since) {
+      const now = sessions().deliverLook(id);
+      if (!now) return null;
+      if (now.running) first ??= now.front;
+      if (first && (!now.running || changed(first, now.front))) return null;
+      if (first && (termActs.get(id).lastOut ?? 0) >= since) {
         await new Promise((res) => setTimeout(res, RESUME_SETTLE_MS));
-        return sessions().canType(id);
+        const latest = sessions().deliverLook(id);
+        return latest?.running && !changed(first, latest.front) ? latest.front : null;
       }
       await new Promise((res) => setTimeout(res, RESUME_LOOK_MS));
     }
-    return false;
+    return null;
   };
 
   /** The person's answer to request `key`. "once": deliver it (termDeliver.ts); on a terminal that takes no input now
@@ -383,13 +416,18 @@ export function createTermShare(host: ShareHost, sessions: () => ReturnType<type
       const ok = await ready(r.sessionId, since);
       if (!pending.some((p) => p.key === key)) return; // the session went meanwhile
       update(key, { busy: false, failed: !ok });
-      // the program it started is the one the card was raised for: its kind is checked, any run of it is taken
-      if (ok) deliver.allow(key, r.sessionId, r.prompt, { ...r.bound, run: -1 });
+      if (ok) deliver.allow(key, r.sessionId, r.prompt, { ...r.bound, run: ok.run, target: ok.target, conv: r.bound.conv ?? ok.conv });
       return;
     }
     if (!sessions().canType(r.sessionId)) return update(key, { failed: true });
     deliver.allow(key, r.sessionId, r.prompt, r.bound);
   };
+
+  // A direct send can still be waiting for a redraw without being active or having a bot card.
+  // Never queue another direct send behind it. The caller keeps its unsent draft.
+  const busy = (id: string) => deliver.busy().active.includes(id)
+    || [...placing.values()].some(p => p.sessionId === id)
+    || pending.some(p => p.sessionId === id && (p.deliver?.phase === "waiting" || p.deliver?.phase === "typing"));
 
   /** The person's own text (the Diff tab's review comments, BOUNDARY.md rule 81) into session `id`'s agent input: the
    *  same delivery and ready check as a bot's allowed prompt, one paste and never Enter. Not ready now: nothing is
@@ -400,15 +438,27 @@ export function createTermShare(host: ShareHost, sessions: () => ReturnType<type
     if (!sessions().canType(id)) return Promise.resolve({ phase: "waiting", hold: "closed" });
     const bound = sessions().deliverLook(id)?.front;
     if (!bound) return Promise.resolve({ phase: "done", outcome: "refused", why: "gone" });
-    // a bot's prompt is being typed or waits its turn here: this one would queue behind it, and it never waits
-    const busy = deliver.busy().active.includes(id) || pending.some((p) => p.sessionId === id && (p.deliver?.phase === "waiting" || p.deliver?.phase === "typing"));
-    if (busy) return Promise.resolve({ phase: "waiting", hold: "queued" });
+    if (busy(id)) return Promise.resolve({ phase: "waiting", hold: "queued" });
     const key = `dc${++seq}`;
     return new Promise((res) => {
-      placing.set(key, res);
+      placing.set(key, { sessionId: id, done: res });
       deliver.allow(key, id, prompt, bound, { enter: false });
     });
   };
+
+  /** The person's own message from a TERMINALS row's chat view, typed into the row's own terminal by the same delivery a
+   *  bot's allowed prompt takes (paste alone, Enter once it shows) and bound to the program and conversation in front
+   *  now. There is no card and nothing waits behind the person's back: a wait ends it at once and the caller keeps text. */
+  const send = (sessionId: string, text: string, isCurrent?: () => boolean, mode: "idle" | "steer" = "idle"): Promise<DeliverState> =>
+    new Promise((resolve) => {
+      const prompt = cleanPrompt(text);
+      const front = sessions().deliverLook(sessionId)?.front;
+      if (!prompt.trim() || !front) return resolve({ phase: "done", outcome: "refused", why: "gone" });
+      if (busy(sessionId)) return resolve({ phase: "waiting", hold: "queued" });
+      const key = `own${++seq}`;
+      placing.set(key, { sessionId, done: resolve, graceUntil: clock.now() + SEND_GRACE_MS });
+      deliver.allow(key, sessionId, prompt, front, { own: true, isCurrent, steer: mode === "steer" });
+    });
 
   return {
     publish,
@@ -416,6 +466,7 @@ export function createTermShare(host: ShareHost, sessions: () => ReturnType<type
     arrive,
     answer,
     place,
+    send,
     prune: (keep: string[]) => host.prune(keep),
     pending: () => pending,
     subscribe(fn: () => void) {

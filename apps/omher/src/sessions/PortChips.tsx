@@ -4,13 +4,15 @@
 // the row, the port and the program the person confirmed.
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
+import { useNarrow } from "../app/narrow";
 import { t } from "../i18n";
 import { openExternal } from "../lib/openExternal";
+import { isPhoneWeb } from "../preview/proxy";
 import { openPreview } from "../preview/state";
 import { getHost } from "./host";
 import { getSessions } from "./sessions";
 import { onTermSettings, readTermSettings } from "./term/settings";
-import { chipsOf, clearPorts, drawnRows, portsOf, portUrl, setPorts, startPortsPoll, useDrawnRow, useTermPorts, type PortStop, type TermPort } from "./termPorts";
+import { chipsOf, clearPorts, drawnRows, ownerOfPort, portsOf, portUrl, setPorts, startPortsPoll, useDrawnRow, useTermPorts, type PortStop, type TermPort } from "./termPorts";
 
 const NONE: TermPort[] = [];
 
@@ -43,7 +45,7 @@ function startPoll(): void {
 export function useRowPorts(id: string, live: boolean): TermPort[] {
   useDrawnRow(id, live, startPoll);
   const ports = useTermPorts(id);
-  return live ? ports : NONE;
+  return live && ports[0] && ownerOfPort(id, ports[0]) === getSessions().ptyOf(id) ? ports : NONE;
 }
 
 /** Menu rows the ports add to a row's menu: one per port and the separator under them. */
@@ -57,10 +59,11 @@ export function portsWidth(ports: readonly TermPort[]): number {
   return [...shown.map((p) => chip(`:${p.port}`, p.wide)), ...(more ? [chip(`+${more}`)] : [])].reduce((a, w) => a + w + 2, 6);
 }
 
-/** Open port `p` of this computer: when opt-in `term.preview` is enabled, opens the built-in split preview inside
- *  omher; otherwise (default OFF) opens `http://localhost:<port>` in the system browser (rule 22's link opener). */
-const openPort = (p: TermPort) => {
-  if (readTermSettings().preview) {
+/** Open port `p` of this computer: in phone/narrow or remote-web mode, or when opt-in `term.preview` is enabled,
+ *  opens the built-in preview inside omher; otherwise (desktop default OFF) opens `http://localhost:<port>` in the
+ *  system browser (rule 22's link opener). */
+const openPort = (p: TermPort, narrow: boolean) => {
+  if (narrow || isPhoneWeb() || readTermSettings().preview) {
     openPreview(p.port, p.name);
     return;
   }
@@ -72,13 +75,14 @@ const chipTip = (p: TermPort) => t("ports.chipTip", { name: p.name, port: p.port
 /** The chips at the end of a row's second line: the first two ports by number, "+N" for the rest (it opens the
  *  row's menu, which lists them all). A port other computers can reach carries a dot. */
 export function PortChips({ ports, onMore }: { ports: readonly TermPort[]; onMore: (e: MouseEvent<HTMLButtonElement>) => void }) {
+  const narrow = useNarrow();
   if (!ports.length) return null;
   const { shown, more } = chipsOf(ports);
   return (
     // a press here is a click on a chip, never the start of dragging the row
     <span className="tr-ports" role="group" aria-label={t("ports.list")} data-testid="term-ports" onPointerDown={(e) => e.stopPropagation()}>
       {shown.map((p) => (
-        <button key={p.port} type="button" className={`tr-port${p.wide ? " wide" : ""}`} data-testid="term-port" data-port={p.port} data-wide={p.wide ? "true" : undefined} title={chipTip(p)} aria-label={chipTip(p)} onClick={() => openPort(p)}>
+        <button key={p.port} type="button" className={`tr-port${p.wide ? " wide" : ""}`} data-testid="term-port" data-port={p.port} data-wide={p.wide ? "true" : undefined} title={chipTip(p)} aria-label={chipTip(p)} onClick={() => openPort(p, narrow)}>
           :{p.port}
         </button>
       ))}
@@ -93,6 +97,7 @@ export function PortChips({ ports, onMore }: { ports: readonly TermPort[]; onMor
 
 /** Every port of the row at the top of its menu: the port and its program (opens it in the browser) and its Stop. */
 export function PortMenuLines({ ports, dismiss, onStop }: { ports: readonly TermPort[]; dismiss: () => void; onStop: (p: TermPort) => void }) {
+  const narrow = useNarrow();
   return (
     <div className="row-ports" data-testid="port-menu">
       {ports.map((p) => (
@@ -106,7 +111,7 @@ export function PortMenuLines({ ports, dismiss, onStop }: { ports: readonly Term
             aria-label={`${t("ports.open", { port: p.port })} · ${p.name}${p.wide ? ` · ${t("ports.wide")}` : ""}`}
             onClick={() => {
               dismiss();
-              openPort(p);
+              openPort(p, narrow);
             }}
           >
             <span className="rp-n">:{p.port}</span>
@@ -137,10 +142,12 @@ export function PortMenuLines({ ports, dismiss, onStop }: { ports: readonly Term
  *  chips at once; the next look confirms it. */
 export async function stopPort(id: string, p: TermPort): Promise<PortStop> {
   const host = getHost();
-  const pty = getSessions().ptyOf(id);
-  if (pty === null || !host.termPortStop) return "gone";
+  const pty = ownerOfPort(id, p);
+  if (pty === undefined || pty !== getSessions().ptyOf(id) || !host.termPortStop || !readTermSettings().ports) return "gone";
   const got = await host.termPortStop(pty, p.port, p.name);
-  if (got === "stopped" || got === "gone") setPorts(id, portsOf(id).filter((x) => x.port !== p.port));
+  if (ownerOfPort(id, p) === pty && (got === "stopped" || got === "gone")) {
+    setPorts(id, portsOf(id).filter((x) => x !== p), pty);
+  }
   return got === "stopped" ? "stopped" : "gone";
 }
 
@@ -207,6 +214,7 @@ export function PortStopConfirm({ at, port, stop, back, onClose }: { at: { x: nu
                 setSt("busy");
                 try {
                   const got = await stop();
+                  if (!ref.current) return;
                   if (got === "stopped") close();
                   else setSt("gone");
                 } catch (e) {

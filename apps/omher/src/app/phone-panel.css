@@ -1,0 +1,1148 @@
+/* The phone's right panel and its pages (Settings, Automations, Plugins) as one design: a window under 700px
+   (`.window.narrow`). Content is the subject and the chrome gives way to it; sizes are the desktop's own tokens
+   (theme/tokens.css holds the phone's two floors), spacing sits on the desktop's 4px grid: 12px at the screen's sides,
+   8px 12px in a card, 6px above and below a two-line row, 12px above a section; groups are one rounded surface with
+   hairlines between rows, never a card inside a card; a finger gets 44px; every movement is a transform or an opacity
+   on --ease-out. Every rule starts with `.window.narrow` or the page's `:root[data-narrow="true"]`. */
+
+/* ---------------------------------------------------------------- the panel: one sheet that scrolls under its tab row */
+.window.narrow .details-in {
+  display: block;
+  position: relative;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-top: calc(60px + var(--pn-bot-height, 0px));
+}
+/* Only a bot has a heading above the sticky tabs. Keep focused controls below both rows. */
+.window.narrow .details-in:has(> .pn-bot-head) {
+  --pn-bot-height: 48px;
+}
+.window.narrow .details-in > .pn-scroll,
+.window.narrow .details-in > .ew-scroll {
+  overflow: visible;
+}
+.window.narrow .details-in.ew-panel,
+.window.narrow .details-in .ew-scroll {
+  padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+}
+.window.narrow .details-in:has(.rn-run.max),
+.window.narrow .details-in[data-tab="her"] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 0;
+}
+.window.narrow .details-in:has(.rn-run.max) > .pn-scroll,
+.window.narrow .details-in[data-tab="her"] > .pn-scroll {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.window.narrow .details-in:has(.rn-run.max) .pn-body.rn {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 6px 12px 0;
+}
+.window.narrow .pn-bot-head {
+  position: sticky;
+  top: 0;
+  z-index: 7;
+  height: var(--pn-bot-height);
+  min-height: var(--pn-bot-height);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 12px;
+  background: var(--side);
+  border-bottom: 1px solid var(--line-soft);
+}
+.window.narrow .pn-bot-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Neither the desktop preview nor a maximise button fits a full-screen sheet. */
+.window.narrow .ap-preview,
+.window.narrow .pn-tabs > .pn-max {
+  display: none;
+}
+/* the sideways rows (the panel's tabs, a plan's tabs, Settings' sections) show no scrollbar in an older WebKit too
+   (`scrollbar-width` hides it elsewhere) */
+.window.narrow .pn-tab-list::-webkit-scrollbar,
+.window.narrow .pl-tabs::-webkit-scrollbar,
+.window.narrow .kv-col-tabs::-webkit-scrollbar,
+.window.narrow .st-nav-list::-webkit-scrollbar {
+  display: none;
+}
+.window.narrow .pn-tabs {
+  position: sticky;
+  top: var(--pn-bot-height, 0px);
+  z-index: 6;
+  height: 44px;
+  align-items: flex-start; /* The 44px hit areas include the divider at the bottom. */
+  background: var(--side); /* the panel's own fill (.details), so what scrolls under it is hidden */
+}
+/* the tabs scroll sideways on their own beside the × */
+.window.narrow .pn-tab-list {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 44px;
+  gap: 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.window.narrow .pn-tabs > :last-child {
+  margin-left: 0;
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+/* a row that scrolls sideways on a phone fades at an end with more past it (`data-more`, app/sideMore.ts), over
+   `--more-fade` (32px; 24px on a Tasks switch, so the next segment's first letters still show) */
+.window.narrow :is(.pn-tab-list, .st-nav-list, .tk-seg)[data-more="end"] {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--more-fade, 32px)), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - var(--more-fade, 32px)), transparent);
+}
+.window.narrow :is(.pn-tab-list, .st-nav-list, .tk-seg)[data-more="start"] {
+  -webkit-mask-image: linear-gradient(to left, #000 calc(100% - var(--more-fade, 32px)), transparent);
+  mask-image: linear-gradient(to left, #000 calc(100% - var(--more-fade, 32px)), transparent);
+}
+.window.narrow :is(.pn-tab-list, .st-nav-list, .tk-seg)[data-more="both"] {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--more-fade, 32px), #000 calc(100% - var(--more-fade, 32px)), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 var(--more-fade, 32px), #000 calc(100% - var(--more-fade, 32px)), transparent);
+}
+.window.narrow .pn-tab {
+  flex: none;
+  position: relative;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  justify-content: center;
+  transition: color var(--dur-1) var(--ease-out), opacity var(--dur-1) var(--ease-out);
+}
+.window.narrow .pn-tab:active {
+  opacity: 0.6;
+}
+
+/* the panel's body: the screen's 12px at both sides */
+.window.narrow .pn-body {
+  padding: 8px 12px calc(24px + env(safe-area-inset-bottom, 0px));
+}
+.window.narrow .pn-sec {
+  margin: 12px 0 4px;
+  font-size: var(--fs-2xs);
+}
+.window.narrow .ew-sec {
+  padding: 12px 12px 4px;
+  font-size: var(--fs-2xs);
+}
+.window.narrow :not(.pn-pick) > .pn-ref {
+  width: 44px;
+  height: 44px;
+  /* in the heading's own margins (12px and the body's padding above, 4px below), so the heading's row stays 24px
+     and the button never lies over the first row; its glyph ends on the body's 12px edge, level with the heading */
+  margin: -16px -12px -4px 0;
+  padding-top: 12px;
+}
+
+/* ---------------------------------------------------------------- Details: who, where, routines */
+.window.narrow .details-id {
+  padding: 8px 12px 4px;
+  gap: 12px;
+}
+.window.narrow .details-id > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+/* a link beside a heading is a word in the link colour, a finger tall */
+.window.narrow .bp-link {
+  font-weight: 500;
+  padding: 0 8px;
+  min-height: 44px !important;
+}
+.window.narrow .bp-link:active {
+  opacity: 0.5;
+}
+/* controls drawn at the desktop's size (Edit's 24px chip, a 38px tab): the finger reaches them through a transparent
+   44px ring, as app/phone-touch.css does for its list */
+:is(.window.narrow, :root[data-narrow="true"]) :is(.details-edit, .ac-full, .rn-askb, button.it-chip, .tk-dash-tabs button) {
+  position: relative;
+}
+/* ::after, not ::before: a fold's ::before is its chevron */
+:is(.window.narrow, :root[data-narrow="true"]) :is(.details-edit, .ac-full, .rn-askb, button.it-chip, .tk-dash-tabs button)::after {
+  content: "";
+  position: absolute;
+  inset: min(0px, calc((100% - 45px) / 2));
+}
+/* the shell's 32px floor for a button would grow Edit's 24px chip, Open as chat's 20px one and an item's 24px link
+   chip past the desktop's */
+:is(.window.narrow, :root[data-narrow="true"]) :is(.details-edit, .ac-full, button.it-chip) {
+  min-height: 0;
+}
+/* a list of the desktop's rows, at the phone's width: a row's box stands 4px in, so its text (the row's own 8px
+   further) starts on the screen's 12px, under its section's caption */
+.window.narrow .ew-sess {
+  padding: 0 4px;
+  gap: 0;
+}
+/* a two-line row: 6 + 18 + 18 + 6 = 48px, its name and its second line each on the 13px size's 18px line; only a
+   row that is pressed is held to 44px */
+.window.narrow .ew-ss {
+  padding: 6px 8px;
+  gap: 0 12px;
+  align-items: center;
+  line-height: var(--lh-xs);
+}
+
+.window.narrow .ew-ss.here .t1 {
+  font-weight: 600;
+}
+.window.narrow button.ew-ss {
+  width: 100%;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  line-height: var(--lh-xs);
+  min-height: 44px;
+  transition: background-color var(--dur-1) var(--ease-out);
+}
+.window.narrow .ew-ss.link:active {
+  background: var(--hover);
+}
+.window.narrow .ew-ss .t2 {
+  gap: 0;
+}
+.window.narrow .ew-chev {
+  margin-left: auto;
+  width: 7px;
+  height: 7px;
+  border-top: 1.5px solid var(--quiet);
+  border-right: 1.5px solid var(--quiet);
+  transform: rotate(45deg);
+  transition: transform var(--dur-2) var(--ease-out);
+}
+.window.narrow [aria-expanded="true"] .ew-chev {
+  transform: rotate(135deg);
+}
+/* the row's two actions, opened under it */
+.window.narrow .ew-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  padding: 0 0 8px;
+  animation: ew-acts-in var(--dur-2) var(--ease-out) both;
+}
+@keyframes ew-acts-in {
+  from {
+    opacity: 0;
+  }
+}
+.window.narrow .ew-acts > button {
+  min-height: 44px !important;
+  padding: 0 8px;
+  color: var(--link);
+  font-weight: 500;
+}
+.window.narrow .ew-acts > button:active {
+  opacity: 0.5;
+}
+.window.narrow .ew-more {
+  min-height: 44px !important;
+  padding: 0 12px;
+  color: var(--link);
+  font-size: var(--fs-2xs);
+}
+.window.narrow .ew-note {
+  margin: 8px 12px 0;
+  padding: 8px 12px;
+  color: var(--quiet);
+  /* a sentence: the bundle's 13px floor on its own line height (the desktop sets 11.5px on 1.5) */
+  font-size: var(--fs-xs);
+  line-height: var(--lh-xs);
+}
+
+/* ---------------------------------------------------------------- Terminal, Worktrees, Schedule, Diff: the desktop's cards, one to a row */
+.window.narrow .sd-facts {
+  margin: 12px 0 0;
+  padding: 8px 12px;
+}
+.window.narrow .pn-run {
+  padding: 8px 12px;
+  overflow: visible;
+}
+
+/* a run's head on the card's edge; and a plan node's session that has nothing to show says so on the column's edge,
+   under the head's hairline and the body's 10px, not 10px further down and 8px in (the desktop's padding for an empty
+   state standing alone): 20px more of the plan over the node at 360x800. In :where() so the run head keeps its weight */
+.window.narrow :is(.pn-run-h, :where(.rn-session .ac-body > .empty)) {
+  padding: 0;
+}
+/* the output starts under the command's `$`, as on the desktop, on the card's own edge */
+.window.narrow .pn-out {
+  margin: 4px 0 0;
+  padding: 0;
+}
+.window.narrow .pn-more {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px !important;
+  margin: 0;
+  color: var(--link);
+}
+.window.narrow .pn-meta {
+  padding: 8px 0 0;
+  margin-top: 8px;
+  font-size: var(--fs-2xs);
+}
+/* marks the desktop sets under 12px: a row's status word and its folder name (10.5px), a run's command (11.5px), a
+   Tasks switch's segments and section heads (11.5px), a Tasks group's caption (10.5px), and an item's read-only,
+   source and PR marks and a plan's count and state (11.5 and 10.5px), at the phone's mark floor (DESIGN.md) */
+.window.narrow :is(.pn-st, .pn-row .pn-s .mono, .pn-cmd, .tk-seg button, .tk-dr-sh, .tk-me-sh, .it-ro, .it-src, .it-row-pr, .it-plan-sub, .pl-badge, .pl-adds span:where(:not(.need), .ap-state), .au-when small) {
+  font-size: var(--fs-2xs);
+}
+/* A worktree folder, a bot's full name and a sign-in command can contain long unbroken words. */
+.window.narrow :is(.wt-item .pn-s, .thread > .chat-empty, .cn-t, .th-ov-detail-head) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* a two-line row, as .ew-ss: its box 8px out at each side, its text on the body's 12px */
+.window.narrow .pn-row {
+  width: calc(100% + 16px);
+  margin-inline: -8px;
+  padding: 6px 8px;
+  gap: 0 12px;
+  align-items: center;
+  line-height: var(--lh-xs);
+}
+/* sentences the desktop sets at --fs-2xs (a row's second line, the Diff tab's foot, Show all, a plugin's or an app's
+   warning "needs an API key to turn on"), and the titles, labels and sentences it sets at 12.5px off the scale (a
+   routine's and a chat's row title, a plan's goal, a Tasks row, its empty state, tabs and open count, a PR's repository,
+   a run's links, the drawer's You): the phone's sentence floor, --fs-xs (DESIGN.md). The warning goes in :where() so
+   it does not raise the weight of the panel's three */
+:root[data-narrow="true"] :is(.act-skills-pop, .act-skills-title, .act-skills-content code),
+.window.narrow :is(.th-ov-card-title, .th-ov-card-sub, .th-ov-detail-body, .th-ov-primary, .th-ov-secondary, .th-ov-search, .card .card-title, .card-reason, .card-cwd, .card-cmd, .card-risk, .card-plan, .pn-s, .pn-foot, .pn-more, .rn-drawer :is(.rn-dh b, .rn-df, .rn-reason, .rn-atts, .rn-sum, .rn-md, .rn-none, .rn-ask, .rn-askb, .rn-sh, .ac-crumb, .ac-who, .ac-full, .ac-none), .pn-row b, .ew-ss .t1, .ph-goal, .tk-row, .tk-row-n, .tk-empty, .tk-dash-tabs button, .tk-dash-lh, .tk-dash-pr-repo, .lk-list, .me, .thread > .chat-empty, .msg-retry, .msg-wait, .msg-err, .rm-set-sub, .rm-set-lbl, .rm-set-hint, .rm-set-in, .rm-set-ta, .rm-set-seg-btn, .rm-reply-chip, .reply-chip, .rm-att-chip, .cn, .cn-sub code, :where(.pl-adds span.need:not(.ap-state)),
+  .pl-ds, .ap-term > span, .cu-helper, .pg-sub, .pg-sug button, .nd-empty, .au-desc, .be-desc, .be-facts.muted, .wr-via, .wr-warn, .bp-empty, .cs-step-t, .bt-v, .bp-link) {
+  font-size: var(--fs-xs);
+}
+.window.narrow .pn-row.link {
+  min-height: 44px;
+  transition: background-color var(--dur-1) var(--ease-out);
+}
+
+.window.narrow .pn-row.link:active {
+  background: var(--hover);
+}
+
+/* ---------------------------------------------------------------- a plan node's session: the desktop's hairline, heading and outlined buttons */
+/* 12px between its lines and under it: the room Open as chat's ring takes above and below its 20px box */
+:is(.window.narrow, :root[data-narrow="true"]) .ac-head {
+  gap: 12px;
+  padding-bottom: 12px;
+}
+/* a crumb is one whole piece (mark and name together), never a mark above its name; the trail wraps between crumbs */
+:is(.window.narrow, :root[data-narrow="true"]) .ac-crumb {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+/* ---------------------------------------------------------------- Automations, Plugins, Apps: the page's body */
+/* the screen's 12px at both sides, 8px above, 24px below; no phone rule set it, so the desktop's 18px 22px 28px showed */
+.window.narrow .pg-scroll {
+  padding: 8px 12px calc(24px + env(safe-area-inset-bottom, 0px));
+}
+/* ---------------------------------------------------------------- Automations */
+.window.narrow .pg-sug {
+  gap: 8px;
+  margin: -6px -12px 2px;
+  /* a scroller cuts what reaches past it: the chip's 44px ring sits inside */
+  padding: 6px 12px;
+}
+.window.narrow .pg-sug button {
+  position: relative;
+  min-height: 36px;
+  padding: 0 12px;
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+.window.narrow .pg-sug button:active {
+  opacity: 0.5;
+}
+.window.narrow .pg-filters {
+  gap: 0 6px;
+  margin-bottom: 4px;
+}
+.window.narrow .pg-chip {
+  min-height: 44px !important;
+  padding: 0 12px;
+}
+.window.narrow .pg-chip:active {
+  opacity: 0.5;
+}
+/* the summary reads on its own line; New is one filled button and the second is a word beside it */
+.window.narrow .pg-filters-end {
+  margin: 10px 0 8px;
+  width: 100%;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+}
+.window.narrow .pg-summary {
+  padding: 0;
+  white-space: normal;
+  min-width: 0;
+}
+.window.narrow .pg-new {
+  align-items: center;
+  gap: 4px;
+  flex-direction: row-reverse;
+}
+.window.narrow .pg-filters .pg-new .btn {
+  margin-left: 0;
+  padding: 0 12px;
+  color: var(--link);
+  font-weight: 500;
+}
+.window.narrow .pg-filters .pg-new .btn[data-testid="auto-new"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+.window.narrow .pg-filters .pg-new .btn:active {
+  opacity: 0.5;
+}
+
+.window.narrow .au-row {
+  padding: 8px 12px;
+  min-height: 44px;
+  transition: background-color var(--dur-1) var(--ease-out);
+}
+
+.window.narrow .au-row.on {
+  background: none;
+}
+.window.narrow .au-row:active {
+  background: var(--hover);
+}
+.window.narrow :is(.au-when, .au-st, .au-sched, .au-when small) {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------------- Plugins: the desktop's cards, one to a row */
+.window.narrow .pl-tabs {
+  gap: 4px;
+  margin: 4px -12px 12px;
+  padding: 0 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.window.narrow .pl-tabs button {
+  min-height: 44px !important;
+  padding: 0 12px 0;
+  position: relative;
+}
+
+.window.narrow :is(.kv-col-tab, .pl-tabs button, .st-nav-list > button, .pn-tab, .tk-src-b)::after {
+  content: "";
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 0;
+  height: 2px;
+  border-radius: var(--r-0);
+  background: var(--ink);
+  transform: scaleX(0.4);
+  opacity: 0;
+  transition: transform var(--dur-2) var(--ease-out), opacity var(--dur-2) var(--ease-out);
+}
+.window.narrow :is(.kv-col-tab, .pl-tabs button, .st-nav-list > button, .pn-tab, .tk-src-b).on::after {
+  transform: none;
+  opacity: 1;
+}
+/* a card: its picture, its name and words, and the switch on the title's line */
+.window.narrow .pl-card {
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  grid-template-rows: auto;
+  gap: 0 12px;
+  align-items: start;
+  padding: 8px 12px;
+}
+
+.window.narrow .pl-card .pl-pic {
+  grid-row: 1;
+  grid-column: 1;
+  width: 28px;
+  height: 28px;
+  color: var(--muted);
+}
+.window.narrow .pl-card .pl-main {
+  grid-row: 1;
+  grid-column: 2;
+}
+.window.narrow .pl-card .pl-ctl {
+  grid-row: 1;
+  grid-column: 3;
+  align-self: start;
+  margin: -6px -8px -6px 0;
+  gap: 8px;
+}
+/* the marks sit on the desktop's --raise2 chip fill, where --quiet reads under 4.5:1 (DESIGN.md): --muted */
+.window.narrow .pl-badge {
+  padding: 0;
+  color: var(--muted);
+}
+/* what the plugin adds: one quiet sentence of words, not a row of boxes, so the desktop's chip fills go with their
+   padding (a fill hugging a bare word reads as a highlight), and a state word keeps its status ink in the text token,
+   which reads 4.5:1 on the card (on its 13% tint --ok read 3.28 and the light amber 4.06) */
+.window.narrow .pl-adds {
+  gap: 0 10px;
+  margin-top: 6px;
+}
+.window.narrow .pl-main .pl-adds span {
+  padding: 0;
+  color: var(--muted);
+  background: none;
+  white-space: normal;
+}
+.window.narrow .pl-main .pl-adds span.need {
+  color: var(--needs-text);
+}
+.window.narrow .pl-main .pl-adds span.installed {
+  color: var(--ok-text);
+}
+
+.window.narrow .pl-dots {
+  width: 44px;
+  height: 44px;
+}
+.window.narrow .pl-ctl :is(.btn, .pg-btn):not([data-variant="primary"], .pri, .danger) {
+  color: var(--link);
+}
+.window.narrow .pl-card:has(.pl-ctl :is(.btn, .pg-btn, .pn-btn)) .pl-ctl {
+  grid-row: 2;
+  grid-column: 2 / -1;
+  justify-self: start;
+  margin: 8px 0 0;
+}
+
+/* ---------------------------------------------------------------- Settings */
+/* the sections: the search, a row of its own across the page, then the chips under it, a row that scrolls sideways and
+   fades at an end with more past it; 44px each */
+.window.narrow .st-nav {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 4px 0;
+  overflow: visible;
+  border-bottom: 1px solid var(--line-soft);
+}
+.window.narrow .st-nav-list {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  scroll-padding-inline: 44px;
+  --more-fade: 40px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.window.narrow .st-nav-list > * {
+  flex: none;
+  white-space: nowrap;
+}
+.window.narrow .st-nav .st-q {
+  width: auto;
+  margin: 0 12px;
+}
+.window.narrow .st-nav-list > button {
+  position: relative;
+  min-height: 44px !important;
+  padding: 0 12px;
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+.window.narrow .st-nav-list > button:active {
+  opacity: 0.5;
+}
+/* the page's own close beside the back arrow and the drawer button is a third way out: the phone keeps two */
+.window.narrow .st-x {
+  display: none;
+}
+
+.window.narrow .be-link {
+  color: var(--link);
+  font-weight: 500;
+}
+
+.window.narrow .st-upd {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.window.narrow .st-upd-note {
+  flex: 1 1 100%;
+  text-align: left;
+}
+/* a choice of three or more under its title: across the row, its choices sharing the width on one line */
+.window.narrow .st-row > .st-v > .mseg:has(> button:nth-child(3)) {
+  width: 100%;
+  flex-wrap: nowrap;
+}
+/* a plain button is outlined, not filled grey; a press still fills it (window and body portals alike). Details' Edit
+   and a code block's copy button are plain buttons too */
+:is(.window.narrow, :root[data-narrow="true"]) :is(.btn:is([data-variant="secondary"], :not([data-variant])), .details-edit, .md-pre-copy):not(:active) {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+/* a button the desktop already rims with a 1px border keeps that rim as its outline and drops only its fill; a chosen
+   one (.on) keeps its tint, and a press still fills it */
+:is(.window.narrow, :root[data-narrow="true"]) :is(.her-pick-btn, .hm-use-ref, .pn-btn:not(.on), .wt-tap:not(.on), .wt-new-btn):not(:active) {
+  background: none;
+}
+/* a button is as wide as its word, and its word wraps inside it before it ever runs out of it */
+:is(.window.narrow, :root[data-narrow="true"]) .btn {
+  max-width: 100%;
+  padding-block: 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.window.narrow .bp-bar {
+  flex-wrap: wrap;
+}
+/* the palettes: three a row, so each name ("Graphite") stays inside its swatch */
+.window.narrow .ap-sw {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+/* a card: 8px 12px (the desktop's 10px 12px) */
+.window.narrow :is(.bp-grp, .be-facts) {
+  padding: 8px 12px;
+}
+/* the facts line: a place, its count, and the date each stay whole, then wrap as pieces */
+.window.narrow .be-places {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+.window.narrow .be-since {
+  flex: 1 1 100%;
+  white-space: normal;
+  /* a sentence the desktop sets at --fs-2xs: the phone's sentence floor */
+  font-size: var(--fs-xs);
+}
+/* 12px above a section (the desktop's 16px); the page's first caption keeps its 0 */
+.window.narrow .st-gh:not(.st-gh0) {
+  margin-top: 12px;
+}
+.window.narrow .pl-nm {
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+.window.narrow .pl-nm-t {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+.window.narrow .pn-cmd {
+  padding-top: 0;
+  padding-bottom: 0;
+  padding-right: 0;
+}
+/* Full-width phone controls across Settings (Bots, Terminal, Accounts, Providers) and Plugins/Apps browse search */
+.window.narrow :is(.pl-search, .bots-q:not(.st-q), .tm-q, .tm-slot, .tm-slot .mseg) {
+  width: 100%;
+  max-width: none;
+}
+.window.narrow :is(.bots-h, .tm-bar) {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.window.narrow .tm-bar-r {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.window.narrow :is(.acc-also, .acc-msg, .acc-auto, .acc-foot) {
+  margin-left: 0;
+  padding-left: 0;
+}
+.window.narrow .pv-row .pv-slug {
+  flex: 1 0 100%;
+  order: 3;
+  padding-left: 22px;
+}
+/* ---------------------------------------------------------------- Tasks */
+/* the header is one 48px row (title, scope switch, close) wherever the scope switch fits beside the title (Korean at
+   360px). The Repository scope adds one 44px row under it (TasksPage's .tk-sub): its sources, and a find icon that
+   opens the field in their place. The row starts on the screen's 12px, not under the menu button the header's first
+   row makes room for. */
+/* a grid: the switch takes what the title and close leave. Where its segments would wrap there (English's four need
+   277px of 218 at 360px), the header wraps as the desktop's does: TasksPage sets `data-fold` and the switch takes a
+   row of its own under the title, whole, from the screen's 12px; the title and close stay on the first row */
+.window.narrow .main .tk-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: minmax(48px, auto);
+  align-items: center;
+  row-gap: 0;
+}
+.window.narrow .tk-head > .tk-scope {
+  justify-self: start;
+}
+.window.narrow .tk-head[data-fold] > .tk-scope {
+  grid-area: 2 / 1 / 3 / -1;
+  margin-left: -36px;
+}
+.window.narrow .tk-head[data-fold] > .head-right {
+  grid-area: 1 / 3;
+}
+.window.narrow :is(.tk-sub, .ss-head-right) {
+  gap: 20px;
+}
+.window.narrow .tk-sub {
+  grid-column: 1 / -1;
+  min-width: 0;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-left: -36px;
+  padding-right: 4px;
+}
+.window.narrow .tk-head .head-right:has(> .tk-search) {
+  grid-column: 1 / -1;
+  width: 100%;
+  margin-left: -36px;
+  gap: 8px;
+  justify-content: space-between;
+}
+.window.narrow .tk-search {
+  flex: 1 1 120px;
+  min-width: 120px;
+  height: 36px;
+  padding: 0 10px;
+}
+.window.narrow .tk-sub > .tk-src {
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+/* the toolbar: 4px above and below its controls, the screen's 12px at its sides */
+.window.narrow .tk-chrome {
+  gap: 4px 8px;
+  padding: 4px 12px;
+}
+/* its refresh icon (Me) ends the first line: the switches wrap in the room left of it, never the icon alone onto a
+   line of its own (centred on the first 44px line) */
+.window.narrow .tk-chrome:has(> .tk-me-refresh) {
+  position: relative;
+  padding-right: 56px;
+}
+.window.narrow .tk-chrome > .tk-me-refresh {
+  position: absolute;
+  top: 26px;
+  right: 12px;
+  transform: translateY(-50%);
+}
+/* a PR tab's count is a 12px mark on its --raise2 pill: --muted there (5.4:1 dark, 5.9:1 light), where the desktop's
+   --quiet reads 4.27:1 (DESIGN.md, "A 12px mark in --quiet never sits on --raise2"). The
+   time of the Where row the panel is on sits on the phone's --selected fill, where --quiet reads 4.44:1 dark */
+.window.narrow :is(.tk-dash-tabs .tk-dash-count, .ew-ss.here > .st) {
+  color: var(--muted);
+}
+/* amber words on a phone read in the desktop's amber text token, 4.5:1 on every surface (DESIGN.md, "Phone text
+   contrast"): a worktree's changes (#a36d0c, 4.06:1 on --side light) and "review requested" (#d4a72c, 2.24:1 on white) */
+.window.narrow :is(.pn-st.warn, .tk-dash-rv[data-tone="asked"]) {
+  color: var(--needs-text);
+}
+/* a GitHub label's words: the desktop's mix of the label's colour into --ink at 35% in place of 62%, so a light label
+   ("enhancement", #a2eeef) reads 4.5:1 on its own tint in both themes for any label colour */
+.window.narrow .tk-pill {
+  color: color-mix(in srgb, var(--lc, var(--ink)) 35%, var(--ink));
+}
+/* a chip is drawn at its own height with a 44px ring: its holder is the 44px, so a line of chips alone keeps the
+   rings off the header's row above and the switch's row below */
+.window.narrow .tk-chrome > .pg-chipwrap {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+/* a Tasks switch never shows part of a segment and never scrolls (DESIGN.md, layer 3, 8): where its segments do not
+   fit its row (the four filters and the dashboard's three panes in English) they wrap onto another line, whole, and
+   grow to fill each line, as the desktop's switches do in a narrow list (tasks.css, `@container tkmain`). Its track
+   is as wide as its segments on a line it does not fill. Lines of 44px segments stand 45px apart, so no two rings
+   overlap */
+.window.narrow :is(.tk-chrome, .tk-head, .tk-dash-bar) > .tk-seg {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+/* 6px a side, not the desktop's 8: at the phone's mark size the Korean scope switch still fits beside the title at
+   360 (it needs 229px of 228 at 8px), and each button keeps its 44px minimum */
+.window.narrow :is(.tk-chrome, .tk-head, .tk-dash-bar) > .tk-seg > button {
+  flex: 1 1 auto;
+  padding-inline: 6px;
+  white-space: nowrap;
+}
+/* a row's text starts on the screen's 12px (4px here and the row's own 8px) */
+.window.narrow .tk-list {
+  padding: 4px 4px calc(16px + env(safe-area-inset-bottom, 0px));
+}
+/* a row is pressed: 44px with one line, 6 + 18 + 18 + 6 with two. The Mentions fold is a button over its rows (a ring
+   would lie on the first of them), so it is 44px itself */
+.window.narrow .tk-row,
+.window.narrow .tk-me-fold {
+  min-height: 44px;
+  line-height: var(--lh-xs);
+}
+/* 12px above a section: these 4px and the caption's own 8px */
+.window.narrow .tk-me-sec + .tk-me-sec {
+  margin-top: 4px;
+}
+/* what is chosen shows by its weight and a hairline, never a grey fill at rest (DESIGN.md, owner decision) */
+.window.narrow :is(.st-nav-list > button.on, .pn-tab.on, .tk-src-b.on, .pv-row .pv-slug) {
+  background: none;
+}
+.window.narrow :is(.st-nav-list > button.on, .tk-src-b.on, .pg-chip.on, .tm .tm-row.on) {
+  font-weight: 600;
+}
+.window.narrow .ew-ss.here {
+  background: var(--selected);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.window.narrow .ap-swb.on {
+  background: none;
+  border-color: var(--ink);
+  font-weight: 600;
+}
+/* The footer lives in the phone drawer (40). Its anchored popup is a sibling of the app. */
+:root[data-narrow="true"] body > .tel-pop:not([data-sheet]) {
+  z-index: 41;
+}
+/* a bottom sheet: a grabber bar over it, as the run-node sheet has */
+:is(.window.narrow, :root[data-narrow="true"]) .ui-pop[data-sheet] {
+  padding: 8px 12px max(12px, env(safe-area-inset-bottom, 0px));
+}
+:is(.window.narrow, :root[data-narrow="true"]) .ui-pop[data-sheet]::before {
+  content: "";
+  display: block;
+  width: 36px;
+  height: 4px;
+  border-radius: var(--r-full);
+  background: var(--line2);
+  margin: 0 auto 8px;
+}
+.window.narrow :is(.pg-ask, .pg-botchip, .pg-ask:not(.has) .pg-send, .pv-m, .st-kbd, .btn[data-variant="danger"]:disabled, .mp-pop .mp-chip) {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+/* the ask box is a textarea on a phone (kit.tsx AskBox) that grows with its text: no grip, no scrollbar */
+.window.narrow textarea.pg-ask-in {
+  resize: none;
+  overflow: hidden;
+}
+.window.narrow :is(.pv-m.on, .mp-pop .mp-chip.on, .pg-chip.on),
+:is(.window.narrow, :root[data-narrow="true"]) :is(.mseg, .tk-seg) button.on {
+  background: var(--selected);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* ---------------------------------------------------------------- detail drawers, find bar, forms, terminal panel */
+:root[data-narrow="true"] :is(.tk-body.has-detail, .pg-body.has-detail, .th-ov-body.has-detail) {
+  position: relative;
+  grid-template-columns: minmax(0, 1fr);
+}
+:root[data-narrow="true"] .tk-body.has-detail > .tk-drawer,
+:root[data-narrow="true"] .pg-body.has-detail > .au-detail,
+:root[data-narrow="true"] .th-ov-body.has-detail > .th-ov-detail {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 4;
+  padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+}
+:root[data-narrow="true"] .tk-dash-drawer {
+  width: 100%;
+  left: 0;
+}
+:root[data-narrow="true"] .au-f-say {
+  margin-left: 0;
+}
+/* Above xterm's match outline, below a paste confirmation. */
+:root[data-narrow="true"] .term-wrap:not(:has(.tpaste)) .tfind {
+  left: 8px;
+  right: 8px;
+  z-index: 9;
+  max-width: calc(100% - 16px);
+  flex-wrap: wrap;
+  gap: 0 6px;
+}
+:root[data-narrow="true"] .tfind-q {
+  flex: 1 1 calc(100% - 100px);
+  width: auto;
+  min-width: 0;
+  height: 44px;
+}
+:root[data-narrow="true"] .tfind-b {
+  flex: 1 0 44px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+:root[data-narrow="true"] :is(.acc-add, .acc-rename) {
+  flex-wrap: wrap;
+  width: 100%;
+}
+:root[data-narrow="true"] :is(.acc-add, .acc-rename) input {
+  flex: 1 1 100%;
+  width: 100%;
+  min-width: 0;
+}
+:root[data-narrow="true"] .be-stats {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+}
+:root[data-narrow="true"] :is(.be-stat span, .mem-stat span) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+:root[data-narrow="true"] .ag-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+:root[data-narrow="true"] .ag-row > .st-v {
+  max-width: none;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+:root[data-narrow="true"] .ag-cmd {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+:root[data-narrow="true"] :is(.ag-formfoot, .ag-confirm, .mem-head, .th-ov-detail-actions) {
+  flex-wrap: wrap;
+}
+:root[data-narrow="true"] .st-res {
+  max-height: 45dvh;
+  overflow-y: auto;
+  padding: 4px 12px 8px;
+}
+:root[data-narrow="true"] .st-nav .st-res button {
+  min-height: 44px;
+  padding: 6px 10px;
+}
+:root[data-narrow="true"] .cu-acts {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+:root[data-narrow="true"] .cu-btns {
+  margin-left: 0;
+  gap: 8px;
+}
+:root[data-narrow="true"] .cu-result {
+  padding: 0 12px 8px 14px;
+}
+:root[data-narrow="true"] :is(.pn-actions, .pn-pick) {
+  gap: 8px;
+}
+/* the soft keyboard's height (Panel.tsx sets --kb while one is up): the panel stands on the keyboard, which also
+   covers the home indicator's inset */
+:root[data-narrow="true"] .termpanel {
+  max-height: 70dvh;
+  margin-bottom: var(--kb, 0px);
+  padding-bottom: max(0px, env(safe-area-inset-bottom, 0px) - var(--kb, 0px));
+}
+/* the bar: 44px plus its 1px hairline (as the key dock), drawn over the panel's resize edge so the top of every
+   control's 44px ring takes the tap; 36px controls stand 8px apart, the room two rings need not to overlap */
+:root[data-narrow="true"] .termpanel-bar {
+  position: relative;
+  z-index: 7;
+  height: 45px;
+  gap: 8px;
+}
+/* the tab row stands the bar's full height, so its scroller does not cut the rings of the tabs inside it */
+:root[data-narrow="true"] .termpanel-tabs {
+  align-self: stretch;
+  gap: 8px;
+}
+:root[data-narrow="true"] .termpanel-tab {
+  height: 36px;
+  gap: 8px;
+}
+/* a tab's name hides what runs past it, ring included, so it is drawn 44px each way itself (its tint stays the tab's) */
+:root[data-narrow="true"] .termpanel-tab-name {
+  height: 44px;
+  min-width: 44px;
+}
+:root[data-narrow="true"] :is(.termpanel-ib, .termpanel-tab-x) {
+  width: 36px;
+  height: 36px;
+}
+:root[data-narrow="true"] :is(.tk-me-keys, .card-keys) {
+  display: none;
+}
+:root[data-narrow="true"] .tk-row-title {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+/* ---------------------------------------------------------------- chat: code blocks, tables, attachments, connect */
+:root[data-narrow="true"] .md-pre > pre,
+:root[data-narrow="true"] .md table {
+  overscroll-behavior-x: contain;
+}
+:root[data-narrow="true"] .cm-recall {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  background: none;
+  color: var(--muted);
+  font-size: var(--fs-md);
+}
+:root[data-narrow="true"] .att-menu {
+  width: min(280px, calc(100vw - 36px));
+}
+:root[data-narrow="true"] .att-row {
+  min-height: 44px;
+}
+:root[data-narrow="true"] .sk-pop {
+  left: 0;
+  right: 0;
+  width: 100%;
+  max-height: min(260px, 40dvh);
+}
+:root[data-narrow="true"] .att-chips {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+:root[data-narrow="true"] .att-chip.tile {
+  width: 72px;
+  height: 72px;
+  flex: none;
+}
+:root[data-narrow="true"] .card-cwd,
+:root[data-narrow="true"] .act-step .v {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+:root[data-narrow="true"] .pane:has(> .cn) > .cw {
+  margin-top: 8px;
+}
+:root[data-narrow="true"] .pane:has(> .cn) > .thread {
+  padding-bottom: 16px;
+}
+:root[data-narrow="true"] .pane > .cn {
+  width: calc(100% - 2 * var(--side-pad));
+  margin: 8px auto 0;
+  position: relative;
+  z-index: 4;
+}
+/* Two 32px buttons can wrap over each other. Leave room for both touch rings. */
+:root[data-narrow="true"] .card-acts {
+  gap: 14px 8px;
+  padding-block: 4px;
+}
+:root[data-narrow="true"] .iv-chip {
+  min-height: 44px;
+}
+
+/* ---------------------------------------------------------------- BotPools, NeedsTab, Tasks › Items / Kanban Board, PlanCards */
+:root[data-narrow="true"] .nd {
+  padding: 8px 12px calc(24px + env(safe-area-inset-bottom, 0px));
+}
+:root[data-narrow="true"] :is(.nd-change, .nd-answered, .nd-blocked) {
+  min-height: 44px;
+}
+:root[data-narrow="true"] .it-plan-more {
+  width: 44px;
+  height: 44px;
+}
+/* an item's link chips are the desktop's 24px with a ring each: 20px between their rows keeps the rings apart */
+:root[data-narrow="true"] .it-chips {
+  row-gap: 20px;
+}
+:root[data-narrow="true"] .it-plan-body {
+  padding: 4px 12px 12px 20px;
+}
+/* the whole board on a phone (BoardView.tsx): one column at a time under a row of column tabs, each with its count
+   (the chosen one underlined by the tabs' shared rule above); the column keeps the desktop's look */
+.window.narrow .kv-mobile {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.window.narrow .kv-col-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 0 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.window.narrow .kv-col-tab {
+  position: relative;
+  flex: none;
+  min-height: 44px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.window.narrow .kv-col-tab.on {
+  color: var(--ink);
+  font-weight: 600;
+}
+.window.narrow .kv-col-n {
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
+.window.narrow .kv-col-single {
+  flex: 1;
+  margin: 8px 12px calc(16px + env(safe-area-inset-bottom, 0px));
+}
+:root[data-narrow="true"] .kv-card {
+  min-height: 44px;
+  padding: 8px 12px;
+}
+:root[data-narrow="true"] .it-compose {
+  padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+}
+:root[data-narrow="true"] :is(.acc-pool-h, .acc-pool-note, .acc-pool-ver) {
+  margin-left: 0;
+}
+:root[data-narrow="true"] .row-menu-shield {
+  position: fixed;
+  inset: 0;
+  z-index: 39;
+}

@@ -36,9 +36,9 @@ import re
 from typing import NamedTuple
 
 from ..plugin_bundle.omh import persistent_input
-from ..plugin_bundle.omh.invocation_cues import invoked_instruction
-from ..plugin_bundle.omh.name_report_cues import asks_after_the_name, asks_for_something, reports_on_the_name
-from ..plugin_bundle.omh.workflow_commands import NON_WORK, WORK_ACTION, declines_workflow, expand_workflow_command
+from ..plugin_bundle.omh.name_report_cues import asks_for_something
+from ..plugin_bundle.omh.workflow_commands import NON_WORK, WORK_ACTION, expand_workflow_command
+from .mode_split import is_objective, split_modes
 from .style import Line, Span, Style
 from .width import clusters_as_written
 
@@ -66,19 +66,12 @@ def aura_ranges(text: str) -> list[tuple[int, int]]:
 class DraftAura(NamedTuple):
     kind: str = ""
     ranges: tuple[tuple[int, int], ...] = ()
+    also: DraftAura | None = None  # the second mode's marker, when one message names two (`mode_split`)
 
 
 PLAIN = DraftAura()
 _AGENTS = re.compile(r"(?:/agents|agents:|agents|/ulw-work|ulw[- ]work)(?=[ \t]+\S)", re.I | re.ASCII)
 _PERSISTENT = re.compile(r"(?:/?persistent|/ulw-loop)(?:[ \t]+(?:start|background))?(?=[ \t]+\S)", re.I | re.ASCII)
-
-
-def _objective(task: str) -> bool:
-    """Keep lookups, quoted examples, controls and negative requests out of a new task preview."""
-    return bool(task and task[0] not in "/!>`'\"“‘「-?？" and not task.endswith(("?", "？"))
-                and not NON_WORK.search(task) and not declines_workflow(task)
-                and not invoked_instruction("loop", task)
-                and not asks_after_the_name(task, about_anything=True) and not reports_on_the_name(task))
 
 
 def draft_aura(text: str, *, policy: str = "explicit", armed: bool = False) -> DraftAura:
@@ -87,6 +80,11 @@ def draft_aura(text: str, *, policy: str = "explicit", armed: bool = False) -> D
     start = len(text) - len(draft)
     if not draft or draft[0] in "\r\n!":
         return PLAIN
+    split = split_modes(text) if policy != "off" else None
+    if split is not None:
+        both = DraftAura("dag", (split.dag_range,)), DraftAura("persistent", (split.persistent_range,))
+        first, second = sorted(both, key=lambda mode: mode.ranges)
+        return first._replace(also=second)
     if armed or policy == "natural" or draft.startswith("/"):
         control = persistent_input.parse(draft, policy=policy)
         if control is not None:
@@ -96,12 +94,12 @@ def draft_aura(text: str, *, policy: str = "explicit", armed: bool = False) -> D
             marker = _PERSISTENT.match(draft)
             # Unmarked imperatives already passed the full natural-mode grammar.
             # In particular, "don't stop until ..." is an affirmative request.
-            if marker and not _objective(goal):
+            if marker and not is_objective(goal):
                 return PLAIN
             end = marker.end() if marker else len(draft.split(maxsplit=1)[0])
             return DraftAura("persistent", ((start, start + end),))
         if armed and policy != "off" and not draft.startswith("/"):
-            if not _objective(draft.strip()):
+            if not is_objective(draft.strip()):
                 return PLAIN
             return DraftAura("persistent", ((start, start + len(draft.split(maxsplit=1)[0])),))
     marker = _AGENTS.match(draft)

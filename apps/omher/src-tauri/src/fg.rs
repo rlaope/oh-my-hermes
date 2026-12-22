@@ -915,6 +915,30 @@ pub fn walked_tree(root: u32) -> Vec<(u32, Option<u64>)> {
     tree(root).into_iter().map(|p| (p, None)).collect()
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn descendants(roots: &[u32]) -> Vec<u32> {
+    use std::collections::{HashMap, HashSet};
+    let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+    if let Ok(dir) = std::fs::read_dir("/proc") {
+        for entry in dir.flatten() {
+            let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
+            let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { continue };
+            let Some(parent) = stat.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().nth(1)).and_then(|s| s.parse::<u32>().ok()) else { continue };
+            children.entry(parent).or_default().push(pid);
+        }
+    }
+    let mut pending = roots.to_vec();
+    let mut found = HashSet::new();
+    while let Some(pid) = pending.pop() {
+        if found.insert(pid) {
+            if let Some(next) = children.remove(&pid) {
+                pending.extend(next);
+            }
+        }
+    }
+    found.into_iter().collect()
+}
+
 #[cfg(all(unix, not(target_os = "macos")))]
 pub fn walked_tree(root: u32) -> Vec<(u32, Option<u64>)> {
     let all: Vec<(u32, u32)> = std::fs::read_dir("/proc")

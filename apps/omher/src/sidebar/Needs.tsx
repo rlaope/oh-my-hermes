@@ -81,7 +81,7 @@ export function glued(text: string): ReactNode[] {
 
 /** A terminal ask's context and options, answered from the list (sessions.ts `answerTermAsk`). A click the screen no
  *  longer matches sends nothing and the entry shows what is there now. */
-function TermAskActs({ x }: { x: TermAsk }) {
+export function TermAskActs({ x }: { x: TermAsk }) {
   const m = x.menu;
   if (!m) return null;
   const answer = (pick: number | "dismiss") => void getSessions().answerTermAsk(x.session, m.key, pick);

@@ -36,12 +36,17 @@
 // keyboard protocol on (Claude Code and Codex do) would get Cmd+V as CSI 118;9 u, and xterm would cancel the key, so
 // the Edit menu's Paste never ran.
 import type { Terminal } from "@xterm/xterm";
-import { isMacPlatform } from "./engine-links";
+import { isMacPlatform, linkAt } from "./engine-links";
+import { filePathAt, getTermPlace, probeTermFile } from "./engine-file-links";
+import { phoneNotice } from "../../lib/notifyClick";
+import { phonePage } from "../../app/remote";
+import { isTouchPhone } from "../../app/narrow";
 import { readTermSettings, TERM_DEFAULTS, writeTermSettings } from "./settings";
 import { kittyKeysOn } from "./park";
 import { TERM_MENU_EVENT, type TermMenuRequest } from "./menu-event";
 import { historyChanged } from "./history";
-import { attachPasteGuard, guardedPaste, saidInto } from "./paste-guard";
+import { attachPasteGuard, pasteClipboard, saidInto } from "./paste-guard";
+import { watchLongPress } from "../../lib/longPress";
 import type { FindOptions } from "./engine-find";
 
 type KeyLike = { key: string; code?: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; getModifierState?(key: "AltGraph"): boolean };
@@ -206,9 +211,21 @@ export function programReadsKeys(target: EventTarget | null): boolean {
   return false;
 }
 
+/** Each terminal's find, by its element, while its input is attached: what Cmd/Ctrl+F and the menu's Find run. */
+const findOf = new WeakMap<HTMLElement, () => void>();
+
+/** Open the find bar of the terminal at `host` as its own Cmd/Ctrl+F does. False when none is attached there. */
+export function openFindAt(host: HTMLElement): boolean {
+  const find = findOf.get(host);
+  if (!find) return false;
+  find();
+  return true;
+}
+
 /** Keyboard and mouse handling for one terminal; `onFind` runs when the person asks for find. Returns what undoes it. */
 export function attachInput(term: Terminal, host: HTMLElement, onFind: () => void): () => void {
   termOf.set(host, term);
+  findOf.set(host, onFind);
   const os = keyOs();
   const mac = os === "mac";
   const linux = !mac && typeof navigator !== "undefined" && /Linux/.test(navigator.platform);
@@ -303,12 +320,7 @@ export function attachInput(term: Terminal, host: HTMLElement, onFind: () => voi
       // WebKitGTK has no Ctrl+Shift+V binding, so on Linux that one reads the clipboard's text and pastes it here
       if (linux && e.shiftKey && e.ctrlKey && e.type === "keydown") {
         e.preventDefault();
-        void navigator.clipboard
-          ?.readText()
-          .then((text) => {
-            if (text) guardedPaste(term, text);
-          })
-          .catch(() => undefined);
+        pasteClipboard(term);
       }
       return false;
     }
@@ -376,12 +388,7 @@ export function attachInput(term: Terminal, host: HTMLElement, onFind: () => voi
     e.preventDefault();
     e.stopPropagation();
     term.focus();
-    void navigator.clipboard
-      ?.readText()
-      .then((text) => {
-        if (text) guardedPaste(term, text);
-      })
-      .catch(() => undefined);
+    pasteClipboard(term);
   };
   // otherwise (and Ctrl+right-click with right-click pastes on) the terminal's own menu (TermMenu.tsx): copy, paste,
   // select all, find, clear, reset, split; the paste confirm keeps its own clicks
@@ -396,14 +403,100 @@ export function attachInput(term: Terminal, host: HTMLElement, onFind: () => voi
     const detail: TermMenuRequest = { term, host, x: e.clientX, y: e.clientY, find: onFind };
     host.dispatchEvent(new CustomEvent<TermMenuRequest>(TERM_MENU_EVENT, { bubbles: true, detail }));
   };
+  let longPress = 0;
+  let pendingPress: AbortController | null = null;
+  const cancelPress = () => {
+    pendingPress?.abort();
+    pendingPress = null;
+  };
+  const unwatchLong = watchLongPress(
+    host,
+    (p) => {
+      cancelPress();
+      if (term.modes.mouseTrackingMode !== "none") return;
+      const link = linkAt(term, p.x, p.y);
+      const request = ++longPress;
+      const send = (file?: TermMenuRequest["file"]) => {
+        if (request !== longPress || termOf.get(host) !== term || !host.isConnected) return;
+        const detail: TermMenuRequest = { term, host, x: p.x, y: p.y, find: onFind, ...(link ? { link } : {}), ...(file ? { file } : {}) };
+        host.dispatchEvent(new CustomEvent<TermMenuRequest>(TERM_MENU_EVENT, { bubbles: true, detail }));
+      };
+      if (!link && phonePage()) {
+        const cand = filePathAt(term, host, p.x, p.y);
+        if (cand) {
+          pendingPress = new AbortController();
+          const { signal } = pendingPress;
+          for (const event of ["pointerdown", "keydown", "focusin", "blur", "wheel", "visibilitychange", "resize", "omher-relay-down", TERM_MENU_EVENT]) {
+            window.addEventListener(event, cancelPress, { capture: true, passive: true, signal });
+          }
+          const current = () => {
+            const place = getTermPlace(host);
+            return (
+              request === longPress &&
+              host.isConnected &&
+              !document.hidden &&
+              termOf.get(host) === term &&
+              term.modes.mouseTrackingMode === "none" &&
+              readTermSettings().fileLinks &&
+              place?.pty === cand.place.pty &&
+              place.cwd === cand.place.cwd
+            );
+          };
+          void probeTermFile(host, cand.place, cand.path).then((act) => {
+            if (signal.aborted) return;
+            cancelPress();
+            if (!current() || !host.contains(document.elementFromPoint(p.x, p.y))) return;
+            if (filePathAt(term, host, p.x, p.y)?.path !== cand.path) return;
+            if (act === undefined) phoneNotice("fileProbeFailed");
+            send(act === "open" ? { ...cand, current } : undefined);
+          });
+          return;
+        }
+      }
+      send();
+    },
+    (t) => !!t.closest(".tpaste, .xterm-media-item :is(button, video)"),
+  );
+  const SKIP_TAP_FOCUS = ".tpaste, button, a, input, textarea, video";
+  let tap: { x: number; y: number; at: number } | null = null;
+  const tapStart = (e: TouchEvent) => {
+    if (!isTouchPhone() || e.touches.length !== 1 || (e.target as Element | null)?.closest?.(SKIP_TAP_FOCUS)) {
+      tap = null;
+      return;
+    }
+    tap = { x: e.touches[0]!.clientX, y: e.touches[0]!.clientY, at: Date.now() };
+  };
+  const tapMove = (e: TouchEvent) => {
+    if (!tap || e.touches.length !== 1) {
+      tap = null;
+      return;
+    }
+    if (Math.hypot(e.touches[0]!.clientX - tap.x, e.touches[0]!.clientY - tap.y) >= 10) tap = null;
+  };
+  const tapEnd = (e: TouchEvent) => {
+    const start = tap;
+    tap = null;
+    if (!start || !isTouchPhone() || term.hasSelection() || Date.now() - start.at > 400) return;
+    if ((e.target as Element | null)?.closest?.(SKIP_TAP_FOCUS)) return;
+    term.focus();
+  };
+  host.addEventListener("touchstart", tapStart, { passive: true });
+  host.addEventListener("touchmove", tapMove, { passive: true });
+  host.addEventListener("touchend", tapEnd, { passive: true });
   host.addEventListener("mousedown", press, true);
   host.addEventListener("contextmenu", menu, true);
   // Cmd/Ctrl+V and the Edit menu's Paste: a paste of several lines asks first
   const undoPaste = attachPasteGuard(term, host);
 
   return () => {
+    cancelPress();
+    unwatchLong();
     if (termOf.get(host) === term) termOf.delete(host);
+    if (findOf.get(host) === onFind) findOf.delete(host);
     undoPaste();
+    host.removeEventListener("touchstart", tapStart);
+    host.removeEventListener("touchmove", tapMove);
+    host.removeEventListener("touchend", tapEnd);
     host.removeEventListener("focusout", letGo);
     host.removeEventListener("mousedown", down);
     document.removeEventListener("mouseup", up);

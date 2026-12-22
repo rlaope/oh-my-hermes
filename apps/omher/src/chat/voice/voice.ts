@@ -10,7 +10,7 @@ export const RECORD_TYPES = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"
 /** A recording stops by itself after 3 minutes or 20 MB, whichever comes first: Opus or AAC speech is well under a
  *  megabyte a minute, but a webview that records uncompressed WAV writes about 11 MB a minute, and Hermes takes at
  *  most 25 MB. Three minutes is a long spoken message and keeps a local transcription short. */
-export const RECORD_MAX_MS = 3 * 60_000;
+export const RECORD_MAX_MS = 10 * 60_000;
 export const RECORD_MAX_BYTES = 20 * 1024 * 1024;
 
 /** Live transcription: while it records, the recording is cut into slices that go to Hermes one by one, so the words
@@ -138,6 +138,29 @@ export function allowVoice(use: VoiceUse, bot: string, store: Store | null = sto
   ok[use] = [...ok[use], bot];
   try {
     store?.setItem(VOICE_OK_KEY, JSON.stringify(ok));
+  } catch {
+    /* no storage */
+  }
+}
+
+export type BrowserVoiceChoice = "ask" | "allow" | "deny";
+const BROWSER_VOICE_KEY = "omher.voice.browser";
+
+export function browserVoiceChoice(use: "mic" | "read", store: Store | null = storage()): BrowserVoiceChoice {
+  try {
+    const raw = JSON.parse(store?.getItem(BROWSER_VOICE_KEY) ?? "{}") as Record<string, unknown>;
+    const v = raw?.[use];
+    return v === "allow" || v === "deny" ? v : "ask";
+  } catch {
+    return "ask";
+  }
+}
+
+export function setBrowserVoiceChoice(use: "mic" | "read", choice: BrowserVoiceChoice, store: Store | null = storage()): void {
+  try {
+    const raw = JSON.parse(store?.getItem(BROWSER_VOICE_KEY) ?? "{}") as Record<string, unknown>;
+    const next = { ...(typeof raw === "object" && raw ? raw : {}), [use]: choice };
+    store?.setItem(BROWSER_VOICE_KEY, JSON.stringify(next));
   } catch {
     /* no storage */
   }
