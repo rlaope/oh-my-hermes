@@ -133,7 +133,7 @@ class OwnersCaseTests(unittest.TestCase):
             with self.subTest(busy=busy):
                 app, _client = waiting_app(screenshot_run(), rows=42, cols=150, busy=busy)
                 self.assertEqual(rows_of(app), [
-                    "  DAG · 인용 영수증 (PR A) · 6 nodes · 5 edges · 1 parked · 2 waiting · 3 done",
+                    "  DAG · 인용 영수증 (PR A) · 6 nodes · 5 edges · 1 parked · 2 waiting · 3 done  ━━━━━━──────",
                     "  ▾ layer 1 · 2 nodes",
                     "    ▾ ⠋ 기준선 전체 검사 (변경 전)               quick  · sonnet-5-5:medium · parked 1m 27s   · ↓4.3k",
                     f"        › waits on {CALL} · until {until()}",

@@ -12,6 +12,7 @@ Top to bottom the region holds:
     bottom rule     the full-width rule under the composer
     menu below      the completion menu, where the app draws it under the composer instead of in the slot
     info line       the input mode or the keys that matter now, then model, context and effort
+    blank           on `AIRY_ROWS` rows or more, while there is an agent view
     agent view      the subagents (or the delegation tree) while there are any, always expanded
 
 The budget is a pure function of the terminal size, the content sizes and
@@ -86,6 +87,9 @@ AGENT_VIEW_ROWS = 7
 # The transcript rows a picker that takes the screen (`tall_cap`) leaves above itself.
 TALL_CONTEXT_ROWS = 2
 
+# From this height the agent view stands a blank row under the info line; a shorter terminal keeps the row.
+AIRY_ROWS = 36
+
 BLANK: Line = ()
 
 
@@ -102,6 +106,7 @@ class Budget:
     below: int = 0  # the menu below: between the bottom rule and the info line
     agents: int = 0  # the agent view: under the info line, the region's last rows
     gaps: tuple[int, int] = (0, 0)  # blank rows above the slot and under it
+    agents_gap: int = 0  # a blank row between the info line and the agent view
 
     @property
     def total(self) -> int:
@@ -114,6 +119,7 @@ class Budget:
             + self.bottom_rule
             + self.below
             + self.info
+            + self.agents_gap
             + self.agents
             + sum(self.gaps)
         )
@@ -183,7 +189,8 @@ def agent_view_cap(rows: int, cols: int, keep: int = 0) -> int:
 
     `min(AGENT_VIEW_ROWS, rows // 4)`, so on the bottom rows, with the view
     at that cap, a one-row composer's input row is row 16 of 24, 21 of 30 and
-    31 of 40 (the owner's complaint about Ink, 2026-10-13, was that the
+    30 of 40, where a blank row stands above the view (`AIRY_ROWS`; the owner's
+    complaint about Ink, 2026-10-13, was that the
     prompt went too far up).
     `keep` is the rows the view needs to show every running agent (with its
     header and `+N` row): it raises the cap to that, never past `rows // 3`.
@@ -220,7 +227,7 @@ def allocate(
     if composer_hidden:
         composer = bottom_rule = 0  # their rows, and the top rule's, go to the slot (`choice_cap`)
     left = room - composer - info - bottom_rule
-    rule = slot = tail = below = agents = 0
+    rule = slot = tail = below = agents = agents_gap = 0
     spaced = (0, 0)
     if composer_hidden:
         slot = min(max(slot_rows, 0), max(choice_cap(rows, cols), slot_limit), left)
@@ -238,10 +245,15 @@ def allocate(
             left -= slot
         agents = min(max(agents_rows, 0), max(left - min(max(tail_floor, 0), tail_rows), 0))
         left -= agents
+        # A tall terminal sets the view off from the info line. It goes by the terminal's height and by the working
+        # rows' room (`gap_reserve`, held whether or not a turn runs), never by the tail there is, so the gap is there
+        # from the view's first frame to its last and the composer stays put as a turn starts or ends.
+        agents_gap = int(agents > 1 and rows >= AIRY_ROWS and left > max(tail_floor, gap_reserve, 1))
+        left -= agents_gap
         # The blank rows asked for above and under a slot that has rows: only from what the slot, the agent view and
         # the whole tail leave, so they give way before any of those does and never cost a live tool row (#2342
         # review). They stand above the composer, so on the bottom rows they push the transcript up, never the
-        # composer. (None goes above the agent view: there one would move the composer up or cost the view a row.)
+        # composer.
         # `gap_reserve` is the working rows' room whether or not a turn runs, so a gap never appears as a turn ends
         # and moves the slot.
         floor = max(min(max(tail_floor, 0), tail_rows), gap_reserve, max(tail_rows, 0))
@@ -250,7 +262,7 @@ def allocate(
         spaced = (above, int(gaps[1] and slot > 0 and spare > above))
         left -= sum(spaced)
         tail = min(max(tail_rows, 0), left)
-    content = tail + slot + rule + composer + bottom_rule + below + info + agents + sum(spaced)
+    content = tail + slot + rule + composer + bottom_rule + below + info + agents_gap + agents + sum(spaced)
     return Budget(
         pad=min(max(min_height - content, 0), room - content),
         floor=min(max(tail_floor, 0), tail),
@@ -263,6 +275,7 @@ def allocate(
         below=below,
         agents=agents,
         gaps=spaced,
+        agents_gap=agents_gap,
     )
 
 
@@ -313,6 +326,7 @@ def compose(
     region.extend(list(below)[: budget.below])
     if budget.info:
         region.append(info)
+    region.extend([BLANK] * budget.agents_gap)
     region.extend(list(agents)[: budget.agents])
     return region
 

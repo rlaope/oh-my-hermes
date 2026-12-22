@@ -102,6 +102,7 @@ run never opens shut in the next.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -111,15 +112,16 @@ from typing import Any
 from .aura import aura_text
 from .dag_block import SMALL_GRAPH_LANES
 from .markdown import clean_text
-from .panels import DAG_INDENT, SPINNER_FRAMES, dag_style
+from .panels import DAG_INDENT, SETTLED_NODE_STATES, SPINNER_FRAMES, dag_style
 from .session_picker import pointer
+from .motion import batch_meter
 from .style import TRUECOLOR, Line, Span
 from .subagents import (
     COMPLETED, ENDED, FAILED_STATUSES, INTERRUPTED, LOG_PROGRESS, LOG_THINKING, LOG_TOOL, QUEUED, RUNNING, Agent, LogRow,
     Roster, short_title,
 )
-from .theme import Theme, kind_style
-from .width import cell_width, truncate, truncate_line
+from .theme import Theme, kind_style, workflow_aura
+from .width import cell_width, line_width, truncate, truncate_line
 
 OPEN = "▾ "
 SHUT = "▸ "
@@ -142,6 +144,11 @@ WAITING_STATES = frozenset({"waiting", "dispatched"})  # a row that waits: the d
 WAIT_DOTS = 3  # the dot cycle after a waiting row's figures: `·`, `··`, `···`, one step a second (`beat`)
 MIN_TITLE_CELLS = 12
 TITLE_CAP = 52  # a node title's cells at most: a PR title's length, with room left for the figure columns
+LONG_PATH = re.compile(
+    r"(?<![\w.~/@:])(?:/(?:Users|home)(?:/[\w.@+-]+){2,}"
+    r"|(?:~|/(?:private|tmp|var|opt|srv|work|repo|mnt|Volumes)(?=/))(?:/[\w.@+-]+)+)"
+    r"(?:/(?=[\s`'\"),.;]|$))?(?![\w.@+\-/{*\[(])")
+# a path under a home or another usual root: an API route or a pattern is the work itself and stays
 SHORT_LABEL = 24  # a label narrower than this reads with its prompt's first clause after it (`node_title`)
 WORD_CUT_SHARE = 7  # tenths of a title's cells a cut at a word boundary keeps at least (`clamp_title`)
 FACT_SEPARATOR = " · "
@@ -621,9 +628,10 @@ def clamp_title(text: str, cells: int) -> str:
 
 def node_title(node: Mapping[str, Any]) -> str:
     """The title the tree shows: the node's label, and the first clause of its prompt (`summary`) when the label is
-    short, in `TITLE_CAP` cells at most (`clamp_title`)."""
+    short, in `TITLE_CAP` cells at most (`clamp_title`). An absolute path in the clause is cut to its
+    last name (`Check whether /Users/demo/repo/app.py …` says `app.py`), or it would fill the cells there are."""
     label = str(node.get("title") or "untitled")
-    summary = str(node.get("summary") or "")
+    summary = LONG_PATH.sub(lambda path: path.group().rstrip("/").rpartition("/")[2], str(node.get("summary") or ""))
     if summary and cell_width(label) < SHORT_LABEL and summary.casefold() not in label.casefold():
         label = f"{label}{FACT_SEPARATOR}{summary}"
     return clamp_title(label, TITLE_CAP)
@@ -753,6 +761,18 @@ def _layer_row(item: _Item, expanded: bool, theme: Theme, hidden: int = 0, beat:
             *([Span(f" {dots}", theme.faint)] if dots else [])]
 
 
+def _run_meter(layers: Sequence[_Item], hidden: Mapping[str, Any], theme: Theme, phase: int | None) -> Line:
+    """The run's settled share, as a batch of agents shows it; none of a graph the reader cut, whose hidden nodes'
+    states are not known here."""
+    states = [item.state for layer in layers if layer.key != OTHERS_KEY for item in _walk(layer.kids)]
+    if len(states) < 2 or any(hidden.values()):
+        return ()
+    glint = workflow_aura(theme, "agents")[1]
+    done, failed = states.count("done"), states.count("failed")
+    stopped = sum(state in SETTLED_NODE_STATES for state in states) - done - failed
+    return batch_meter(done, failed, len(states), theme, glint[-1] if glint else theme.running, phase, stopped)
+
+
 def _settled_row(run: _Item, expanded: bool, theme: Theme) -> list[Span]:
     """`▸ ✓ layers 1–3 · 3 done`: a run of settled layers on one row."""
     labels = [layer.label for layer in run.kids]
@@ -840,6 +860,9 @@ def tree_lines(
             spans = [Span(DAG_INDENT), Span(header_text(graph), dag_style("header", theme))]
             if paused:
                 spans.append(Span(f" · {PAUSED_MARK}", theme.warn))
+            meter = _run_meter(layers, hidden_by_group, theme, aura if alive else None)
+            if line_width(spans) + line_width(meter) + 2 <= width:
+                spans += [Span("  "), *meter]
         elif kind == "blank" or item is None:
             spans = []
         elif kind == "settled":

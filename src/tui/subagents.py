@@ -49,6 +49,13 @@ thinking line, the first line of `subagent.complete`'s summary, or a tail's
 last line), its latest progress line (`Agent.progress`), and which of the two
 came last (`Agent.progress_newest`).
 
+The rows. `● main` sums the batch (`motion.batch_meter`, the counts in words,
+the batch's time, calls and tokens), and each agent hangs from it on a tree
+branch: its mark, its title, what it does now or how it ended (`activity`) and
+its figures in shared columns. With motion on a new row types itself in at its
+final height, a batch's rows one after another (`Agent.enters_at`), and a
+frame soon after an agent's end draws its title lit (`motion`).
+
 The fold. An agent is keyed by `subagent_id`; a frame without a usable one
 changes nothing. The id is stored as it arrived and is never drawn: rows show
 the goal and `Agent.name`. A frame that shows life (`start`, `tool`, `thinking`,
@@ -95,11 +102,12 @@ from ..plugin_bundle.omh.hud_text import compact_count, elapsed_text
 from . import gateway_contract as contract
 from .aura import GLINT_CELLS, aura_text
 from .markdown import clean_text, wrap_prefixed
+from .motion import ENTER_SECONDS, ENTER_SPREAD, ENTER_STAGGER, SETTLE_SECONDS, batch_meter, entered, entering
 from .panels import SPINNER_FRAMES
 from .prompts import CHOICE_MARK
 from .style import Line, Span
 from .theme import Theme, kind_style, workflow_aura
-from .width import cell_width, clusters_as_written, truncate, truncate_line, wrap_line
+from .width import cell_width, clusters_as_written, line_width, truncate, truncate_line, wrap_line
 
 QUEUED = "queued"
 RUNNING = "running"
@@ -146,6 +154,17 @@ KEEP_RANK = {RUNNING: 0, QUEUED: 1, **{status: 2 for status in FAILED_STATUSES},
 SELECTED_MARK = CHOICE_MARK  # the pointer every menu marks its row with; `▸` here is a folded row
 UNSELECTED_MARK = "  "
 COLUMN_GAP = "  "
+BRANCH = "├─ "  # an agent hangs from `● main`; the last one drawn closes the tree
+LAST_BRANCH = "└─ "
+MIN_BRANCH_CELLS = 40  # a narrower row gives its branch's cells to the title
+# What an agent does now, between its title and its figures: only where the title keeps its share and this has room.
+MIN_ACTIVITY_CELLS = 18
+TITLE_SHARE = 0.42  # of the row, the most a title takes beside its activity
+STARTING = "starting…"
+# The figures' columns, each at least this wide, so a count that grows a digit moves nothing beside it.
+ELAPSED_CELLS = 6
+TOOLS_CELLS = 8
+TOKENS_CELLS = 6
 FACT_SEPARATOR = " · "
 CUT_MARK = "…"
 TOOL_MARK = "● "  # dim: the log keeps no call's outcome; the name is in its family's hue, as in the transcript
@@ -209,6 +228,7 @@ class Agent:
     progress: LogRow | None = None  # its latest progress line, the names of its last calls
     progress_newest: bool = False  # `progress` came after `said`
     reply: tuple[str, ...] = ()  # its `subagent.complete` summary, line by line: its reply, or its error
+    enters_at: float | None = None  # when its row starts to arrive: a batch's rows one after another
 
     @property
     def name(self) -> str:
@@ -399,6 +419,45 @@ def _log_row(row: LogRow, width: int, theme: Theme) -> list[Line]:
     return wrap_line((Span(row.text, theme.text),), width)
 
 
+OPENING_MARKS = re.compile(r"\A\s*(?:(?:#{1,6}|[-*•>])\s+)*")
+RULE_LINE = re.compile(r"[-*_#>•\s]*")
+BOLD_PAIR = re.compile(r"\*\*(\S(?:[^*]*\S)?)\*\*(?![\w*])")
+CODE_PAIR = re.compile(r"`([^`]+)`")
+
+
+def _plain_said(text: str) -> str:
+    """A reply's line for a one-line cell: without the marks that open a heading, a quote or a list, and without the
+    pairs around bold or code. A line of marks alone (a rule) says nothing. Everything else is the reply's own."""
+    said = OPENING_MARKS.sub("", text)
+    return "" if RULE_LINE.fullmatch(said) else CODE_PAIR.sub(r"\1", BOLD_PAIR.sub(r"\1", said)).strip()
+
+
+def activity(agent: Agent, theme: Theme) -> Line:
+    """What an agent does now, or how it ended: its newest call (the name in its family's hue, then its preview) or
+    line while it runs, the first line of its reply once it finished, its error in red once it failed."""
+    if agent.status == QUEUED:
+        return ()
+    if agent.status in FINISHED_STATUSES:
+        said = next((line for line in map(_plain_said, agent.reply) if line), "")
+        return (Span(said, theme.error if agent.status in FAILED_STATUSES else theme.muted),) if said else ()
+    if not agent.log:
+        return (Span(STARTING, theme.faint),)
+    newest = agent.log[-1]
+    if newest.kind == LOG_TOOL:
+        detail = f" {newest.detail}" if newest.detail else ""
+        return (Span(newest.text, kind_style(newest.text, theme)), Span(detail, theme.muted))
+    return (Span(_plain_said(newest.text), theme.thinking if newest.kind == LOG_THINKING else theme.muted),)
+
+
+class _Columns(NamedTuple):
+    """The cells the shown agents' rows share, so their activities and their figures line up."""
+
+    title: int = 0
+    model: int = 0
+    tokens: bool = False
+    elapsed: int = 0  # the widest clock, so a row left with only its clock still lines up
+
+
 # ── the roster ────────────────────────────────────────────────────────────
 
 
@@ -552,7 +611,9 @@ class Roster:
         agent = self.agents.get(subagent_id)
         if agent is None:
             self._make_room()
+            newest = max((held.enters_at for held in self.agents.values() if held.enters_at is not None), default=None)
             agent = self.agents[subagent_id] = Agent(subagent_id, status, now)
+            agent.enters_at = now if newest is None else min(max(now, newest + ENTER_STAGGER), now + ENTER_SPREAD)
         elif agent.status in FINISHED_STATUSES:
             return None
         elif agent.status == QUEUED and status == RUNNING:
@@ -615,9 +676,23 @@ class Roster:
         """`MAIN_ID`, then every agent in roster order: the rows of the list, top to bottom."""
         return (MAIN_ID, *self.agents)
 
+    def arriving(self, now: float) -> bool:
+        """Whether a row is still arriving: frames are due at the arrival's pace."""
+        return any(agent.enters_at is not None and now < agent.enters_at + ENTER_SECONDS
+                   for agent in self.agents.values())
+
+    def settling(self, now: float) -> bool:
+        """Whether an agent finished so lately that its row is still lit (`SETTLE_SECONDS`)."""
+        return any(agent.finished_at is not None and now < agent.finished_at + SETTLE_SECONDS
+                   for agent in self.agents.values())
+
     def running_count(self) -> int:
         """How many agents are still running."""
         return sum(1 for agent in self.agents.values() if agent.status == RUNNING)
+
+    def open_count(self) -> int:
+        """How many agents run or wait for a worker: their rows' clocks count on."""
+        return sum(1 for agent in self.agents.values() if agent.status not in FINISHED_STATUSES)
 
     def count_text(self) -> str:
         """`2 agents`, `1 agent`, or `64+ agents` once the cap pushed some out; "" with no agent."""
@@ -628,11 +703,13 @@ class Roster:
 
     def view_lines(
         self, width: int, theme: Theme, spinner_frame: int, max_rows: int, now: float, *, aura: int | None = None,
+        motion: bool = False,
     ) -> list[Line]:
         """The agent view under the info line while no key is the list's: the list's own rows, none highlighted.
 
         `● main`, then each agent in roster order, as `list_lines` draws them,
-        so Down highlights a row without moving one. More agents than
+        so Down highlights a row without moving one; `motion` lets an arriving
+        row type itself in and a just finished one show lit. More agents than
         `max_rows` holds collapse into one last row: running agents are kept
         first, then those waiting for a worker, then failed, interrupted and
         done ones, and the last row counts the rest, `✓ 3 done` when every one
@@ -652,24 +729,26 @@ class Roster:
             kept = set(ranked[:room])
             shown = (*main, *(key for key in self.agents if key in kept))
             cut = [agent for key, agent in self.agents.items() if key not in kept]
-        rows = [self._list_row(row_id, False, width, theme, spinner_frame, now, aura, index)
-                for index, row_id in enumerate(shown)]
+        rows = self._rows(shown, None, width, theme, spinner_frame, now, aura, motion, 0, closes=not cut)
         if cut:
             rows.append(truncate_line(_collapsed_row(cut, theme), width))
         return rows
 
     def list_lines(
         self, width: int, theme: Theme, selected: str, spinner_frame: int, max_rows: int, now: float, *,
-        aura: int | None = None,
+        aura: int | None = None, motion: bool = False,
     ) -> tuple[list[Line], tuple[str, ...]]:
         """One row for main and one per agent, and the id each row is for (`MAIN_ID` for main).
 
-        A row is its selection marker, status glyph and title (`short_title`
-        of its goal, muted once the agent finished), with `model · elapsed ·
-        N tools · ↓N` at the right edge (the model once a frame named it, the
-        tokens once there is a count; `waiting <elapsed>` for an agent still
-        waiting for a worker); the `selected` row is one `menu_current` bar
-        across `width`. More rows than `max_rows` scroll just far enough to
+        Main's row is `_main_row`'s batch summary. An agent's row is its
+        selection marker, tree branch (none under `MIN_BRANCH_CELLS`), status
+        glyph and title (`short_title` of its goal, muted once the agent
+        finished), then its `activity` where the whole figures and at least
+        `MIN_ACTIVITY_CELLS` for it fit, and at the right edge its model,
+        elapsed time, tool count and tokens in columns (the model once a frame
+        named it, the tokens once one of the shown agents has a count;
+        `waiting <elapsed>` for an agent still waiting for a worker); the
+        `selected` row is one `menu_current` bar across `width`. More rows than `max_rows` scroll just far enough to
         keep the selected one on screen. Where the title would be left less
         than `MIN_GOAL_CELLS`, the token count goes first, then the tool
         count, then, with the time alone left beside it, the model, and then
@@ -683,49 +762,135 @@ class Roster:
         index = ids.index(selected) if selected in ids else 0
         start = min(max(index - max_rows + 1, 0), max(len(ids) - max_rows, 0))
         shown = ids[start : start + max_rows]
-        rows = [self._list_row(row_id, row_id == selected, width, theme, spinner_frame, now, aura, index)
-                for index, row_id in enumerate(shown, start)]
+        rows = self._rows(shown, selected, width, theme, spinner_frame, now, aura, motion, start,
+                          closes=start + len(shown) == len(ids))
         return rows, shown
+
+    def _rows(
+        self, shown: tuple[str, ...], selected: str | None, width: int, theme: Theme, spinner_frame: int, now: float,
+        aura: int | None, motion: bool, start: int, *, closes: bool,
+    ) -> list[Line]:
+        """`shown`'s rows, their columns sized together; `closes`: the last of them ends the tree."""
+        agents = [self.agents[row_id] for row_id in shown if row_id in self.agents]
+        titles = max((cell_width(short_title(agent.goal) or UNNAMED) for agent in agents), default=0)
+        columns = _Columns(
+            title=max(min(titles, int(width * TITLE_SHARE)), MIN_GOAL_CELLS),
+            model=max((cell_width(agent.model) for agent in agents), default=0),
+            tokens=any(agent.output_tokens for agent in agents),
+            elapsed=max((cell_width(elapsed_text(agent.elapsed(now))) for agent in agents if agent.status != QUEUED),
+                        default=0),
+        )
+        last = len(shown) - 1 if closes else -1
+        return [self._list_row(row_id, row_id == selected, width, theme, spinner_frame, now, aura, motion,
+                               start + index, columns, last=index == last)
+                for index, row_id in enumerate(shown)]
+
+    def _main_row(self, current: bool, width: int, theme: Theme, now: float, aura: int | None) -> Line:
+        """`● main`, then its batch: the share that settled as a meter, the counts in words, and at the right edge
+        what the batch took so far (its clock, its calls, its tokens). A narrow row drops the right edge first, then
+        the meter, then all but the first count: the meter's colours alone never tell what failed."""
+        agents = list(self.agents.values())
+        counts = [
+            (sum(1 for agent in agents if agent.status == RUNNING), "running", theme.running),
+            (sum(1 for agent in agents if agent.status == QUEUED), WAITING, theme.muted),
+            (sum(1 for agent in agents if agent.status in FAILED_STATUSES), "failed", theme.error),
+            (sum(1 for agent in agents if agent.status in (COMPLETED, INTERRUPTED, ENDED)), "done", theme.muted),
+        ]
+        failed, done = counts[2][0], sum(1 for agent in agents if agent.status == COMPLETED)
+        glint = workflow_aura(theme, "agents")[1]
+        live = counts[0][0] + counts[1][0]
+        meter = batch_meter(done, failed, len(agents), theme, glint[-1] if glint else theme.running,
+                            aura if live else None, counts[3][0] - done)
+        words: list[Span] = []
+        for count, word, style in counts:
+            if count:
+                words += [*([Span(FACT_SEPARATOR, theme.dim)] if words else []), Span(f"{count} {word}", style)]
+        ends = [agent.finished_at for agent in agents if agent.finished_at is not None]
+        took = (now if live or not ends else max(ends)) - min(agent.started_at for agent in agents)
+        tokens = _tokens_text(sum(agent.output_tokens or 0 for agent in agents)).removesuffix(ROW_TOKENS_WORD)
+        figures = FACT_SEPARATOR.join(part for part in (
+            elapsed_text(max(took, 0.0)), _tools_text(sum(agent.tool_count for agent in agents)), tokens) if part)
+        head: Line = (Span(SELECTED_MARK if current else UNSELECTED_MARK), Span(MAIN_MARK, theme.running),
+                      Span(f" {MAIN_NAME}", theme.text))
+        gap = Span(COLUMN_GAP)
+        middle: Line = ()
+        forms = ((gap, *meter, gap, *words), (gap, *words), (gap, *words[:1]), ())
+        for form in forms:
+            if line_width(head) + line_width(form) <= width:
+                middle = form
+                break
+        used = line_width(head) + line_width(middle)
+        room = width - used - cell_width(figures)
+        fits = middle == forms[0] and room >= cell_width(COLUMN_GAP)  # gone once, the figures never come back
+        right: Line = (Span(" " * room), Span(figures, theme.muted)) if fits else ()
+        if current:
+            text = "".join(span.text for span in (*head, *middle, *right))
+            return truncate_line((Span(text + " " * max(width - cell_width(text), 0), theme.menu_current),), width)
+        return truncate_line((*head, *middle, *right), width)
 
     def _list_row(
         self, row_id: str, current: bool, width: int, theme: Theme, spinner_frame: int, now: float,
-        aura: int | None, index: int,
+        aura: int | None, motion: bool, index: int, columns: _Columns, *, last: bool,
     ) -> Line:
         agent = self.agents.get(row_id)
         if agent is None:
-            mark, label, figures = Span(MAIN_MARK, theme.running), MAIN_NAME, [""]
+            return self._main_row(current, width, theme, now, aura)
+        elapsed = elapsed_text(agent.elapsed(now))
+        mark, label = _mark(agent, theme, spinner_frame), short_title(agent.goal) or UNNAMED
+        model = agent.model + " " * (columns.model - cell_width(agent.model)) if columns.model else ""
+        if agent.status == QUEUED:  # its clock is the wait: a row that never changes reads as a dead one
+            said = f"{WAITING} {elapsed}"
+            wide = ELAPSED_CELLS + cell_width(COLUMN_GAP) + TOOLS_CELLS
+            wide += cell_width(COLUMN_GAP) + TOKENS_CELLS if columns.tokens else 0
+            forms = [said.rjust(wide), said, elapsed]
         else:
-            elapsed = elapsed_text(agent.elapsed(now))
-            mark, label = _mark(agent, theme, spinner_frame), short_title(agent.goal) or UNNAMED
-            if agent.status == QUEUED:  # its clock is the wait: a row that never changes reads as a dead one
-                figures = [f"{WAITING} {elapsed}", elapsed, ""]
-            else:
-                tools = f"{elapsed}{FACT_SEPARATOR}{_tools_text(agent.tool_count)}"
-                tokens = _tokens_text(agent.output_tokens).removesuffix(ROW_TOKENS_WORD)
-                figures = [*([f"{tools}{FACT_SEPARATOR}{tokens}"] if tokens else []), tools, elapsed, ""]
-            if agent.model:  # the model leads and stays longest: all of it, no tokens, model and time, model alone
-                led = figures[:1] if agent.status == QUEUED else figures[:-1]  # a wait keeps its word: `waiting 35s`
-                figures = [*(f"{agent.model}{FACT_SEPARATOR}{figure}" for figure in led), agent.model, ""]
+            tools = _tools_text(agent.tool_count)
+            tokens = _tokens_text(agent.output_tokens).removesuffix(ROW_TOKENS_WORD)
+            timed = f"{elapsed:>{ELAPSED_CELLS}}{COLUMN_GAP}{tools:>{TOOLS_CELLS}}"
+            forms = [*([f"{timed}{COLUMN_GAP}{tokens:>{TOKENS_CELLS}}"] if columns.tokens else []), timed,
+                     elapsed.rjust(columns.elapsed)]
+        if agent.model:  # the model leads and stays longest: all of it, no tokens, model and time, model alone
+            led = forms[:-1] if agent.status == QUEUED else forms  # a wait keeps its word: `waiting 35s`
+            figures = [*(f"{model}{COLUMN_GAP}{form}" for form in led), agent.model, ""]
+        else:
+            figures = [*forms, ""]
         lead = SELECTED_MARK if current else UNSELECTED_MARK
-        fixed = cell_width(f"{lead}{mark.text} ")
+        branch = "" if width < MIN_BRANCH_CELLS else LAST_BRANCH if last else BRANCH
+        # What fits is decided as if the branch were there: losing it to a narrow row never brings a figure back.
+        spared = cell_width(BRANCH) - cell_width(branch)
+        fixed = cell_width(f"{lead}{BRANCH}{mark.text} ")
         for figure in figures:  # ends on "", which always stays
             room = width - fixed - (cell_width(f"{COLUMN_GAP}{figure}") if figure else 0)
             if room >= MIN_GOAL_CELLS:
                 break
+        room += spared
+        spare = room - columns.title - cell_width(COLUMN_GAP)
+        doing: Line = ()
+        if figure == figures[0] and spare >= MIN_ACTIVITY_CELLS:
+            room = columns.title
+            doing = truncate_line(activity(agent, theme), spare)
         label = truncate(label, room)
         pad = " " * (room - cell_width(label))
-        right = f"{pad}{COLUMN_GAP}{figure}" if figure else ""
+        tail = " " * (spare - line_width(doing)) if room == columns.title and spare >= MIN_ACTIVITY_CELLS else ""
+        between = COLUMN_GAP if tail or doing else ""
+        right = f"{tail}{COLUMN_GAP}{figure}" if figure else tail
         if current:
-            return truncate_line((Span(f"{lead}{mark.text} {label}{right or pad}", theme.menu_current),), width)
-        # A finished agent's goal is muted, as Claude Code dims an idle one: what still runs reads first.
-        finished = agent is not None and agent.status in FINISHED_STATUSES
-        if aura is not None and agent is not None and agent.status == RUNNING and agent.goal and not agent.dag_node:
+            said = "".join(span.text for span in doing)
+            text = f"{lead}{branch}{mark.text} {label}{pad}{between}{said}{right}"
+            return truncate_line((Span(text, theme.menu_current),), width)
+        # A finished agent's goal is muted, as Claude Code dims an idle one: what still runs reads first. The moment
+        # it finishes its row is lit instead, so an end is seen before it recedes.
+        finished = agent.status in FINISHED_STATUSES
+        lit = motion and finished and agent.finished_at is not None and now - agent.finished_at < SETTLE_SECONDS
+        if aura is not None and agent.status == RUNNING and agent.goal and not agent.dag_node:
             # Stagger adjacent bands even when workers start together. Keep the spinner and figures in their own hues.
             base, glint = workflow_aura(theme, "agents")
             title = [Span(" ", theme.text), *aura_text(label, base, glint, aura + 2 * GLINT_CELLS * index)]
         else:
-            title = [Span(f" {label}", theme.muted if finished else theme.text)]
-        return truncate_line((Span(lead), mark, *title, Span(right, theme.muted)), width)
+            title = [Span(f" {label}", mark.style if lit else theme.muted if finished else theme.text)]
+        row = truncate_line((Span(f"{lead}{branch}", theme.dim), mark, *title, Span(pad + between), *doing,
+                             Span(right, theme.muted)), width)
+        return entering(row, entered(agent.enters_at, now) if motion else 1.0, theme.user, keep=1)
 
     def log_lines(self, subagent_id: str, width: int, theme: Theme, now: float) -> list[Line]:
         """An agent's log view: its goal, `status · elapsed · N tools · ↓N tokens · model`, a blank row, its log.
