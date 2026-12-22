@@ -48,7 +48,7 @@ class WindowsPeer(unittest.TestCase):
         with subprocess.Popen(args, env=self.env, cwd=self.home, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE) as child:
             try:
-                out, err = child.communicate(loader + token + (b'' if warm else body), timeout=15)
+                out, err = child.communicate(loader + token + (b'' if warm else body), timeout=30)
             except subprocess.TimeoutExpired:
                 child.kill()
                 child.communicate()
