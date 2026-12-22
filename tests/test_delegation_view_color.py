@@ -127,6 +127,15 @@ def aura_app(phase: int) -> App:
     return app
 
 
+def arrived_view(app: App) -> list:
+    """The agent view once its rows have typed themselves in: it was first drawn ten seconds ago."""
+    clock = app.clock
+    app.clock = lambda: clock() - 10.0
+    app._agent_view(100, 40)
+    app.clock = clock
+    return app._agent_view(100, 40)
+
+
 def luminance(rgb: tuple[int, int, int]) -> float:
     return contrast_ratio("#" + "".join(f"{channel:02X}" for channel in rgb), BLACK)
 
@@ -343,7 +352,7 @@ class PaintTests(unittest.TestCase):
                                        "received_at": None})()
             with self.subTest(environ=environ):
                 self.assertEqual(app.color_depth, expected)
-                lines = app._agent_view(100, 40)  # the agent view under the info line draws it
+                lines = arrived_view(app)  # the agent view under the info line draws it
                 # A running node's title is a span a character in the aura where it moves (truecolor, motion on).
                 self.assertIn("Refresh HUD docs", graph_text(lines))
                 self.assertTrue(all(span.style.depth == expected for span in graph_spans(lines)))
@@ -355,7 +364,7 @@ class PaintTests(unittest.TestCase):
         for phase in range(2 * cycle):
             app = aura_app(phase)
             self.assertEqual(app._aura_phase(), phase)
-            lines = app._agent_view(100, 40)
+            lines = arrived_view(app)
             rows = graph_text(lines)
             painted_rows = "\n".join(strip_escapes(paint_line(line, line_width(line))) for line in lines)
             for title in RUNNING_TITLES:

@@ -5,6 +5,7 @@
 // streams back over the negotiated data channel for the live voice to paraphrase aloud.
 import type { VoiceLiveHistoryMessage, VoiceLiveSessionResult } from "../../lib/protocol";
 import { setLiveSpeechTap } from "./speech";
+import { MAX_POLL_GAP_MS } from "./liveStandby";
 
 export interface LiveTranscriptFragment {
   speaker: "assistant" | "user";
@@ -149,6 +150,39 @@ function waitForIceGathering(connection: RTCPeerConnection, signal: AbortSignal)
   });
 }
 
+function audioContextConstructor() {
+  return globalThis.AudioContext || (globalThis as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+}
+
+function releaseProbe(context: AudioContext | null, ...nodes: (AudioNode | null)[]): void {
+  // Optional Web Audio teardown must never prevent the live mic tracks from stopping.
+  for (const node of nodes) {
+    try { node?.disconnect(); } catch { /* already detached */ }
+  }
+  try { void context?.close().catch(() => {}); } catch { /* unavailable */ }
+}
+
+function idleWindow(context: AudioContext) {
+  // Overlap reads even across audio render quanta. Never truncate a high-rate input.
+  const samples = context.sampleRate * MAX_POLL_GAP_MS / 1000 + 256;
+  if (!(samples > 256 && samples <= 32768)) throw new Error("Unsupported standby sample rate");
+  const analyser = context.createAnalyser();
+  if (typeof analyser.getByteTimeDomainData !== "function") throw new Error("Audio sensing unavailable");
+  analyser.fftSize = 2 ** Math.ceil(Math.log2(samples));
+  return { analyser, buffer: new Uint8Array(analyser.fftSize) };
+}
+
+function quietWindow(analyser: AnalyserNode, buffer: Uint8Array<ArrayBuffer>): boolean {
+  try {
+    analyser.getByteTimeDomainData(buffer);
+    return buffer.length > 0 && buffer.every((sample) => Math.abs(sample - 128) <= 2);
+  } catch {
+    return false;
+  } finally {
+    buffer.fill(0); // Discard samples; a partial or missing next read cannot look like silence (128).
+  }
+}
+
 export class VoiceLiveSession {
   readonly audio: HTMLAudioElement;
   private readonly handlers: VoiceLiveHandlers;
@@ -168,7 +202,15 @@ export class VoiceLiveSession {
   private speakingProbe: number | null = null;
   private analyser: AnalyserNode | null = null;
   private audioContext: AudioContext | null = null;
-  private lastSpeaking = false;
+  private lastSpeaking: boolean | null = null;
+  private idleOutput: ReturnType<typeof idleWindow> | null = null;
+  private idleProbe: {
+    context: AudioContext;
+    track: MediaStreamTrack;
+    source: MediaStreamAudioSourceNode;
+    analyser: AnalyserNode;
+    buffer: Uint8Array<ArrayBuffer>;
+  } | null = null;
   sessionId: string | null = null;
   activeDelegationId: string | null = null;
 
@@ -309,26 +351,102 @@ export class VoiceLiveSession {
     events.addEventListener("open", onOpen);
   }
 
-  private armSpeakingProbe(stream: MediaStream): void {
+  /** Called from the opt-in click. Tap the existing mic only; no playback or speech tap. */
+  enableIdleProbe(): boolean {
+    if (!this.connected || !this.microphone) return false;
+    if (this.idleProbe) return true;
+    // A MediaStreamAudioSourceNode observes only one track. Don't infer silence for other inputs.
+    const tracks = this.microphone.getAudioTracks();
+    if (tracks.length !== 1 || tracks[0].readyState !== "live") return false;
+    let context: AudioContext | null = null;
     try {
-      const AC =
-        (globalThis as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext }).AudioContext ||
-        (globalThis as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      const AC = audioContextConstructor();
+      if (!AC) return false;
+      if (this.audioContext?.state === "suspended") void this.audioContext.resume().catch(() => {});
+      context = new AC();
+      if (context.state === "suspended") void context.resume().catch(() => {});
+      const source = context.createMediaStreamSource(this.microphone);
+      const local = idleWindow(context);
+      source.connect(local.analyser);
+      this.idleProbe = { context, track: tracks[0], source, ...local };
+      this.armIdleOutput();
+      return true;
+    } catch {
+      releaseProbe(context);
+      return false;
+    }
+  }
+
+  // Keep the small lip-sync analyser unchanged. The remote track may arrive after opt-in.
+  private armIdleOutput(): void {
+    if (!this.idleProbe || !this.analyser || !this.audioContext) return;
+    try {
+      const output = idleWindow(this.audioContext);
+      this.analyser.connect(output.analyser);
+      this.idleOutput = output;
+    } catch { /* With a remote track, missing output samples block standby. */ }
+  }
+
+  private stopIdleOutput(): void {
+    if (!this.idleOutput) return;
+    try { this.analyser?.disconnect(this.idleOutput.analyser); } catch { /* already detached */ }
+    releaseProbe(null, this.idleOutput.analyser);
+    this.idleOutput = null;
+  }
+
+  disableIdleProbe(): void {
+    this.stopIdleOutput();
+    const probe = this.idleProbe;
+    if (!probe) return;
+    this.idleProbe = null;
+    releaseProbe(probe.context, probe.source, probe.analyser);
+  }
+
+  isQuietForStandby(): boolean {
+    const probe = this.idleProbe;
+    if (!this.connected || !probe || probe.context.state !== "running") return false;
+    const tracks = this.microphone?.getAudioTracks();
+    if (tracks?.length !== 1 || tracks[0] !== probe.track || probe.track.readyState !== "live") return false;
+    const localQuiet = this.muted ? !probe.track.enabled
+      : probe.track.enabled && !probe.track.muted && quietWindow(probe.analyser, probe.buffer);
+    if (!localQuiet) return false;
+
+    // No remote track yet is fine. Once attached, require both the speaking tail and a fresh sample.
+    const stream = this.audio.srcObject;
+    if (!stream) return true;
+    if (!this.analyser || this.audioContext?.state !== "running" || this.lastSpeaking !== false) return false;
+    if (!(stream instanceof MediaStream)) return false;
+    const output = stream.getAudioTracks?.();
+    if (output?.length !== 1 || output[0].readyState !== "live" || !output[0].enabled || output[0].muted) return false;
+    return !!this.idleOutput && quietWindow(this.analyser, probe.buffer.subarray(0, this.analyser.fftSize)) &&
+      quietWindow(this.idleOutput.analyser, this.idleOutput.buffer);
+  }
+
+  private armSpeakingProbe(stream: MediaStream): void {
+    this.stopSpeakingProbe(); // Never use a previous track's silence for a replacement.
+    try {
+      const AC = audioContextConstructor();
       if (!AC) return;
       const context = new AC();
+      this.audioContext = context;
       if (context.state === "suspended") void context.resume().catch(() => {});
       const source = context.createMediaStreamSource(stream);
       const analyser = context.createAnalyser();
       analyser.fftSize = 512;
       source.connect(analyser);
-      this.audioContext = context;
       this.analyser = analyser;
+      this.armIdleOutput();
       setLiveSpeechTap(analyser);
       const buffer = new Uint8Array(analyser.frequencyBinCount);
       let quietFrames = 0;
 
       this.speakingProbe = window.setInterval(() => {
-        analyser.getByteTimeDomainData(buffer);
+        try {
+          analyser.getByteTimeDomainData(buffer);
+        } catch {
+          this.lastSpeaking = null;
+          return;
+        }
         let peak = 0;
         for (let i = 0; i < buffer.length; i += 1) peak = Math.max(peak, Math.abs(buffer[i] - 128));
         const loud = peak > 6;
@@ -340,6 +458,7 @@ export class VoiceLiveSession {
         }
       }, 100);
     } catch {
+      this.stopSpeakingProbe();
       /* speaking indicator and lip-sync are optional */
     }
   }
@@ -461,18 +580,24 @@ export class VoiceLiveSession {
     }
   }
 
-  private stopMedia(): void {
-    if (this.lifetime.signal.aborted) return;
-    this.lifetime.abort();
+  private stopSpeakingProbe(): void {
+    this.stopIdleOutput();
+    this.lastSpeaking = null;
     if (this.speakingProbe !== null) {
       window.clearInterval(this.speakingProbe);
       this.speakingProbe = null;
     }
     if (this.analyser) setLiveSpeechTap(null);
-    this.analyser?.disconnect();
+    releaseProbe(this.audioContext, this.analyser);
     this.analyser = null;
-    void this.audioContext?.close().catch(() => {});
     this.audioContext = null;
+  }
+
+  private stopMedia(): void {
+    if (this.lifetime.signal.aborted) return;
+    this.lifetime.abort();
+    this.disableIdleProbe();
+    this.stopSpeakingProbe();
     this.microphone?.getTracks().forEach((tr) => tr.stop());
     this.microphone = null;
     this.audio.srcObject = null;

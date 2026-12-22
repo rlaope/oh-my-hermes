@@ -11,8 +11,10 @@ and resource materialization only read inert text; OMH generates no images.
   the cell with margin. A 1xN or Nx1 strip is refused; regenerate it as a grid.
 - Wide effects (slashes, muzzle flash, dust) go on a separate sheet, never into
   an oversized character cell.
-- The sheet must divide exactly into rows x cols cells. Files over 64 MiB or a
-  side over 8192 px are refused before any output is written.
+- The grid need not divide the sheet: 1024x576 at 2x3 gets cell edges rounded to
+  whole pixels, with no padding or resampling, recorded as `grid_fit` in qc.json.
+  Check that `--rows`/`--cols` match the drawn grid; division no longer does. Files
+  over 64 MiB or a side over 8192 px are refused before any output is written.
 - A sheet with real transparency is used as-is (opaque = alpha >= 128);
   otherwise pixels within `--tolerance` (default 30) of `--key` are background.
 
@@ -29,11 +31,12 @@ python <skill_dir>/toolkit/scripts/forge.py process --input sheet.png --rows 2 -
 
 The helper keeps the largest component per cell plus components >= 5% of it,
 applies one common scale (nearest-neighbor), pins every body's lowest row to
-one baseline and centres it. Frames that leave the ground on purpose (jump,
+one baseline and puts every body axis on the frame's centre column, so a prop on
+one side does not push the feet. Frames that leave the ground on purpose (jump,
 fall, lunge) are named before the run from the art-direction record with
 `--free-frames 2,5`: those keep their offset from the gated frames' pivot and are
-excluded from the feet and scale-drift gates (their height must still stay within
-30% of the gated median), every other frame stays gated. At most one frame in
+excluded from the feet, axis and scale-drift gates (their body scale must still stay
+within 30% of the gated median), every other frame stays gated. At most one frame in
 three may be freed and at least two stay gated. A pass with freed frames is
 `PASS_FREE_FRAMES`, never a bare PASS. The helper cannot see the order of events,
 so the rule is structural: the freed frames are the record's list, and a
@@ -46,16 +49,28 @@ Exit codes: 0 PASS or PASS_FREE_FRAMES, 2 refusal (no outputs), 3 REGENERATE (ou
 evidence). On exit 0 or 3, read `qc.json` (`sprite_forge_qc/v1`), every
 `frame_NNN.png` and `sheet.png`, and recompute their sha256 against the receipt.
 
-- `body_scale_cv` <= 0.08 and `anchor_y_max_dev` <= 0.05 give PASS. `anchor_y_max_dev`
+- `body_scale_cv` <= 0.08, `anchor_x_max_dev` <= 0.15 and `anchor_y_max_dev` <= 0.05
+  give PASS. `anchor_y_max_dev`
   is the largest distance of any gated frame's feet row from the median feet
   row in the SOURCE cells, as a share of the cell height (output alignment
   would hide it, and a standard deviation dilutes one lifted frame). REGENERATE
   on it means a pose stands off the baseline in the source image; the output
   frames themselves are aligned.
-- `body_scale_cv` compares body heights over the gated frames, so a crouch or
-  hit-react pose raises it. Put such poses on their own sheet, or name them in
-  `--free-frames` before the run when the record says they leave the baseline on
-  purpose; there is no after-the-fact accepted-drift path.
+- `anchor_x_max_dev` is how far a gated frame's legs sit off their usual place under
+  the body axis, as a share of the body height, measured in the SOURCE cells. A
+  walk moves it, so a slide under 0.15 passes: with planted feet, also read each
+  frame's `anchor_x_dev`, which should be near 0.
+- `review.frames` in qc.json names frames the gate cannot judge: height and mass
+  disagree (a crouch, a wide cape, or a smaller body behind a cape) or the body stood
+  far off its usual place in the cell. The CLI then prints `PASS, review frames N`.
+  Look at each named frame, say what you saw, and regenerate if the body changed
+  size; never report it as a clean PASS.
+- `body_scale_cv` compares body scale over the gated frames without thin props: a
+  raised sword, a cape or a mild crouch passes, a body drawn at another size does
+  not. A thick raised prop or a deep crouch can still raise it. Put such poses on
+  their own sheet, or name them in `--free-frames` before the run when the record
+  says they leave the baseline on purpose; there is no after-the-fact
+  accepted-drift path.
 - `key_spill_share` in qc.json is reported, not gated, and is null on alpha
   input. It has no fixed threshold: compare it with a clean sheet of the same
   character and look at the edge on a dark ground. A fringe or a costume colour

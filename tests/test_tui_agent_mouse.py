@@ -34,7 +34,7 @@ from test_tui_agent_list import INTERRUPTED_PROMPT, REFUSED_VIEW, delegating_sce
 from test_tui_agent_view import STARTS, agent_app, relay
 from test_tui_app import LIVE_ID, NO_TERMIOS, AppTestCase, FakePoller, ScriptedTerminal, Step, info_index
 from test_tui_modes import SID, RecordingClient, composer_index, drawn, make_app, type_text
-from test_tui_subagents import FIRST, FRAMES, SECOND
+from test_tui_subagents import FIRST, FRAMES, SECOND, main_row
 from omh.commands.theme_picker import KEY_DOWN, KEY_NONE, KEY_QUIT
 from omh.tui import keys as keys_module
 from omh.tui import terminal as terminal_module
@@ -509,7 +509,8 @@ class ListClickTests(unittest.TestCase):
                 self.assertEqual(app.log_agent, f"sa-extra-{number}")
                 app._on_input(Key(CHAR, "q"))
                 self.assertEqual(app.list_selected, f"sa-extra-{number}")
-        self.assertEqual(under_the_frame(app)[0], "  ● main")  # scrolled back up to the highlight on task 0
+        # Scrolled back up to the highlight on task 0.
+        self.assertEqual(under_the_frame(app)[0], main_row("─────────  9 running", "0s · 0 tools"))
         click(app, 10, row_of(app, "read the diff for risks"))
         self.assertEqual(app.log_agent, SECOND)
 
@@ -1245,8 +1246,12 @@ class MouseReplayTests(AppTestCase):
         hit = Step(when=listed, capture="ignored", label="ignored")
 
         def aim() -> bool:
-            """Aim at the second agent's row where the screen shows it (a report counts rows from 1)."""
-            y = aimed[0] = next(index for index, row in enumerate(terminal.screen.lines()) if SECOND_ROW in row) + 1
+            """Aim at the second agent's row where the screen shows it (a report counts rows from 1), once it has
+            arrived: a row types itself in."""
+            shown = [index for index, row in enumerate(terminal.screen.lines()) if SECOND_ROW in row]
+            if not shown:
+                return False
+            y = aimed[0] = shown[0] + 1
             near_misses.data = b"".join(f"\x1b[<{code};{x};{y}M".encode("ascii") for code in (64, 65, 35, 2)) + (
                 f"\x1b[<0;{x};{y}m\x1b[<0;{x};{y + 1}M\x1b[<0;{x};{y + 2}M".encode("ascii")
             )

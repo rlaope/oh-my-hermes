@@ -1,4 +1,4 @@
-> Translated in full from revfactory/showreel@64521220a2f8e91cb9894400c48c15b7f45205d6 `showreel/references/story.md` (MIT, Copyright (c) 2026 Minho Hwang (revfactory); `toolkit/LICENSE.upstream`, provenance in `toolkit/upstream-manifest.json`). Read it for structure and script: showreel structure, reference structures by use, length benchmarks, copy and pronunciation rules, script.json. `$S` is `toolkit/scripts` under the loaded skill directory. Commands here are upstream's; check the upstream command map in `toolkit/README.md` before running one. Content language follows `references/brief-and-locales.md`: Korean-first defaults apply only to Korean content, the craft bar applies to every locale; host install paths are placeholders here, upstream's default narration voice is named by role and chosen only through voice_policy, inline OMH notes mark where OMH policy overrides an upstream default, and the provider scripts are opt-in with the user's own key.
+> Translated in full from revfactory/showreel@64521220a2f8e91cb9894400c48c15b7f45205d6 `showreel/references/story.md` (MIT, Copyright (c) 2026 Minho Hwang (revfactory); `toolkit/LICENSE.upstream`, provenance in `toolkit/upstream-manifest.json`). Read it for structure and script: showreel structure, reference structures by use, length benchmarks, copy and pronunciation rules, script.json. `$S` is `toolkit/scripts` under the loaded skill directory. Commands here are rewritten to the flags this kit's scripts accept. Content language follows `references/brief-and-locales.md`: Korean-first defaults apply only to Korean content, the craft bar applies to every locale; host install paths are placeholders here, upstream's default narration voice is named by role and chosen only through voice_policy, inline OMH notes mark where OMH policy overrides an upstream default, and the provider scripts are opt-in with the user's own key.
 
 > OMH preserves approved direction and continuity. For open work, the brief and budget override concept and variation quotas.
 
@@ -71,8 +71,8 @@ Example: "방송. 음악. 아티스트. 그리고, 콘텐츠." (Broadcasting. Mu
 | Problem statement | The problem customers face, as numbers or scenes (a pile of contracts, a warning clock) |
 | Brand reveal | Logo pieces assembling, a light sweep, the slogan |
 | Technology and solution | The core technology as diagrams and particles |
-| Product demo | Draw a UI mockup in code and show the actual usage flow (scan -> highlight -> suggested fix) |
-| Evidence | Number count-ups (sourced ones only), client names (text instead of logos) |
+| Product demo | Capture the real UI and show the actual usage flow (scan -> highlight -> suggested fix) |
+| Evidence | Sourced numbers (count up only when every intermediate value was true), client names (text instead of logos) |
 | Vision and CTA | One-sentence vision -> logo -> URL |
 
 A 100-second brand film is extended to 6 acts (chaos -> arrival -> technology -> product -> proof -> vision), with a 2.39:1 letterbox in acts 1 and 6.

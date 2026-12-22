@@ -45,14 +45,12 @@ def main():
     row("node", code == 0, out.splitlines()[0] if code == 0 else "not found", "install Node.js LTS yourself")
     code, out = run([a.ffmpeg, "-hide_banner", "-filters"])
     has_ff = code == 0
-    flt = {f: (f" {f} " in out) for f in ("loudnorm", "ebur128", "tmix", "freezedetect", "signalstats", "zscale")}
+    flt = {f: (f" {f} " in out) for f in ("loudnorm", "ebur128", "tmix", "signalstats", "blackdetect", "alimiter")}
     code_enc, enc = run([a.ffmpeg, "-hide_banner", "-encoders"])
     x264 = code_enc == 0 and " libx264 " in enc
-    row("ffmpeg", has_ff and x264 and all(v for k, v in flt.items() if k != "zscale"),
+    row("ffmpeg", has_ff and x264 and all(flt.values()),
         ("filters " + ", ".join(k for k, v in flt.items() if v) + (", libx264" if x264 else ", NO libx264")) if has_ff else "not found",
-        "an FFmpeg with libx264 and loudnorm/ebur128/tmix/freezedetect/signalstats")
-    if has_ff and not flt["zscale"]:
-        row("ffmpeg zscale", False, "absent: render.mjs needs --color swscale (matrix/range conversion, as upstream)")
+        "an FFmpeg with libx264 and loudnorm/ebur128/tmix/signalstats/blackdetect/alimiter")
     code, out = run([a.ffprobe, "-version"])
     row("ffprobe", code == 0, out.splitlines()[0][:60] if code == 0 else "not found")
     browser = Path(a.browser) if a.browser else None

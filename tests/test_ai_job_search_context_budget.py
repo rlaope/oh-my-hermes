@@ -240,8 +240,10 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
             # 558711 -> 561542 and 149232 -> 150172, digests re-derived: mobile-pair adds one row to each producer
             # (+2831 and +940 with separators); dropping only that row reproduces 5ba8cba6...30c4a at 558711
             # and 99123fd6...95c94 at 149232.
+            # Digest re-derived for the visual-skill defect fixes: only frontend, img-summary, show-reel,
+            # sprite-forge and visual-qa rows moved, their sizes cancel out, and the pin before it was 15351bf6...6a88.
             (skill_capabilities, 561542, FULL_ROW_DELTA_CAP,
-             '15351bf6136bfa463d119fa48f8ac292bd3b77c0775be997d30304cba5d36a88',
+             '53f653fdc58df80513e38402c6267e9f6d57bcdd43c14b220865e38cb4d329ba',
              release.FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT),
             (standalone_skill_capability_items, 150172, STANDALONE_ROW_DELTA_CAP,
              '70397f430abe3033ed4d1be056d2e3db332bd630fa3c922252efa7ff242f1ec4',
@@ -692,7 +694,10 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # Swapping those three bodies back restores the previous digest (888b9c1a...11ea).
         # Messenger reporting changes the same three skills. Restoring them reproduces 0686bdcb...17b0.
         # Only maestro and model-setup changed for Opus and Sonnet 5.6. Restoring both gives 3db7b4d0...b00e.
-        self.assertEqual(_digest(legacy_hashes), '78a14289c6b5fe6d17ce70c35b759e1a1821de7d24650074d428f9f01f7dbc3f')
+        # Only model-setup changed for the opt-in Antigravity ACP route. Restoring it gives 78a14289...bc3f.
+        # The visual-skill defect fixes change only frontend, img-summary, show-reel, sprite-forge and
+        # visual-qa. Restoring those five gives e8d6254c...199e.
+        self.assertEqual(_digest(legacy_hashes), '96fb4dfe341593da9400965242ef511f7b561fc477016a4cfd2c5e1cd6a35bf8')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

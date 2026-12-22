@@ -10,10 +10,12 @@
 //!
 //! For `text/html` responses, the proxy drops `X-Frame-Options`, restricts `frame-ancestors` in CSP strictly to Tauri
 //! and loopback origins, and injects a same-origin `<script src="/__omher_design_bridge_<token>.js">` tag (attaching
-//! any upstream `script-src` CSP nonce) before `</body>`. Non-HTML responses pass through unmodified, and `Upgrade`
+//! any upstream `script-src` CSP nonce) before `</body>`. Non-HTML responses pass through unmodified, as does the body of
+//! an HTML page that is over [`MAX_HTML_BYTES`] or that the server cut short (its own framing says so), and `Upgrade`
 //! requests (such as Vite / Next.js HMR WebSockets) are tunnelled bidirectionally with half-close propagation and
 //! immediate shutdown on proxy stop/quit.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -25,6 +27,7 @@ use std::time::Duration;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const IO_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_HEADER_BYTES: usize = 64 * 1024;
+/// The most of an HTML response (as sent, chunk framing included) held in memory to inject the bridge into.
 const MAX_HTML_BYTES: usize = 16 * 1024 * 1024;
 const MAX_REQ_BODY_BYTES: usize = 16 * 1024 * 1024;
 
@@ -180,7 +183,7 @@ pub fn extract_script_nonce_csp(csp: &str) -> Option<String> {
             continue;
         }
         for tok in parts {
-            if tok.len() > 8 && tok.ends_with('\'') && tok[..7].eq_ignore_ascii_case("'nonce-") {
+            if tok.len() > 8 && tok.ends_with('\'') && tok.get(..7).is_some_and(|t| t.eq_ignore_ascii_case("'nonce-")) {
                 let val = &tok[7..tok.len() - 1];
                 if !val.is_empty()
                     && val.len() <= 256
@@ -269,7 +272,7 @@ pub fn decode_chunked(input: &[u8]) -> Result<Vec<u8>, String> {
         if size == 0 {
             return Ok(out);
         }
-        if pos + size > input.len() {
+        if size > input.len() - pos {
             return Err("truncated chunk body".into());
         }
         out.extend_from_slice(&input[pos..pos + size]);
@@ -278,7 +281,19 @@ pub fn decode_chunked(input: &[u8]) -> Result<Vec<u8>, String> {
             pos += 2;
         }
     }
-    Ok(out)
+    Err("no last chunk".into())
+}
+
+/// The whole page in `raw`, what was read of an HTML response body. `None` when `raw` is not all of it: it is over
+/// [`MAX_HTML_BYTES`], or the server closed before the end its framing (chunks, or a `declared` length) announced.
+fn whole_page(raw: &[u8], chunked: bool, declared: Option<u64>) -> Option<Cow<'_, [u8]>> {
+    if raw.len() > MAX_HTML_BYTES {
+        None
+    } else if chunked {
+        decode_chunked(raw).ok().map(Cow::Owned)
+    } else {
+        declared.is_none_or(|n| raw.len() as u64 >= n).then_some(Cow::Borrowed(raw))
+    }
 }
 
 fn find_crlf(buf: &[u8]) -> Option<usize> {
@@ -991,24 +1006,23 @@ fn handle_connection(client: TcpStream, cfg: &ProxyConfig) -> io::Result<()> {
         None
     };
 
+    let declared_len = resp_headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+        .and_then(|(_, v)| v.parse::<u64>().ok());
+
     let mut client_out = client;
 
+    // What was read of an HTML body, and the page with the bridge when that was all of it.
+    let mut raw_body = Vec::new();
+    let mut page = None;
     if is_html && !is_compressed && !method.eq_ignore_ascii_case("HEAD") {
-        let mut raw_body = Vec::new();
-        let mut limited = up_reader.take((MAX_HTML_BYTES + 1) as u64);
-        limited.read_to_end(&mut raw_body)?;
+        up_reader.by_ref().take((MAX_HTML_BYTES + 1) as u64).read_to_end(&mut raw_body)?;
+        page = whole_page(&raw_body, is_chunked, declared_len)
+            .map(|body| inject_design_bridge(&body, &cfg.token, script_nonce.as_deref()));
+    }
 
-        let decoded = if raw_body.len() <= MAX_HTML_BYTES {
-            let body = if is_chunked {
-                decode_chunked(&raw_body).unwrap_or(raw_body)
-            } else {
-                raw_body
-            };
-            inject_design_bridge(&body, &cfg.token, script_nonce.as_deref())
-        } else {
-            raw_body
-        };
-
+    if let Some(decoded) = page {
         let mut head = format!("{status_line}\r\n");
         let mut saw_csp = false;
         for (k, v) in &resp_headers {
@@ -1053,7 +1067,8 @@ fn handle_connection(client: TcpStream, cfg: &ProxyConfig) -> io::Result<()> {
         return Ok(());
     }
 
-    // Non-HTML (or compressed / HEAD) passthrough: preserve body bytes unmodified.
+    // Non-HTML (or compressed / HEAD / not a whole page) passthrough: preserve body bytes and their framing unmodified,
+    // so a body the server cut short still reads as cut short.
     let mut head = format!("{status_line}\r\n");
     let mut saw_csp = false;
     for (k, v) in &resp_headers {
@@ -1089,6 +1104,7 @@ fn handle_connection(client: TcpStream, cfg: &ProxyConfig) -> io::Result<()> {
     }
     head.push_str("Connection: close\r\n\r\n");
     client_out.write_all(head.as_bytes())?;
+    client_out.write_all(&raw_body)?;
     let _ = io::copy(&mut up_reader, &mut client_out);
     let _ = client_out.flush();
     Ok(())
@@ -1291,6 +1307,9 @@ mod tests {
             extract_script_nonce_csp("default-src 'nonce-fallback123'"),
             Some("fallback123".to_string())
         );
+        // An unknown word is skipped, whatever its letters (byte 7 falls inside the é, #4067)
+        assert_eq!(extract_script_nonce_csp("script-src 'resumes'"), None);
+        assert_eq!(extract_script_nonce_csp("script-src 'resumés' 'nonce-after1'"), Some("after1".to_string()));
         // Rejects unsafe quote-breaking nonce values
         assert_eq!(
             extract_script_nonce_csp("script-src 'nonce-bad\"quote'"),
@@ -1464,6 +1483,81 @@ mod tests {
 
         proxies.stop(upstream_port);
         server_thread.join().unwrap();
+    }
+
+    /// The head and body the browser gets when the previewed server answers with `headers` and `body`, then closes.
+    fn through_proxy(headers: &str, body: &[u8]) -> (String, Vec<u8>) {
+        let upstream = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = upstream.local_addr().unwrap().port();
+        let mut resp = format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n{headers}\r\n\r\n").into_bytes();
+        resp.extend_from_slice(body);
+        let server = thread::spawn(move || {
+            let (mut s, _) = upstream.accept().unwrap();
+            read_http_head(&mut BufReader::new(s.try_clone().unwrap())).unwrap();
+            let _ = s.write_all(&resp);
+        });
+        let proxies = PreviewProxies::default();
+        let (proxy_port, token) = parse_proxy_url(&proxies.start(port, None).unwrap());
+        let mut c = TcpStream::connect(("127.0.0.1", proxy_port)).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+        c.write_all(format!("GET /?{TOKEN_QUERY_KEY}={token} HTTP/1.1\r\nHost: 127.0.0.1:{proxy_port}\r\n\r\n").as_bytes()).unwrap();
+        let mut got = Vec::new();
+        c.read_to_end(&mut got).unwrap();
+        proxies.stop_all();
+        server.join().unwrap();
+        let at = got.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let body = got.split_off(at + 4);
+        (String::from_utf8(got).unwrap(), body)
+    }
+
+    /// A page of `wire` bytes on the wire in either framing: its framing header and those bytes.
+    fn page(wire: usize, chunked: bool) -> (String, Vec<u8>) {
+        const END: &str = "<p>the end</p></body></html>";
+        const START: &str = "<html><body>";
+        let html = |n: usize| format!("{START}{}{END}", " ".repeat(n - START.len() - END.len()));
+        if chunked {
+            let n = wire - "00000000\r\n\r\n0\r\n\r\n".len();
+            ("Transfer-Encoding: chunked".into(), format!("{n:08x}\r\n{}\r\n0\r\n\r\n", html(n)).into_bytes())
+        } else {
+            (format!("Content-Length: {wire}"), html(wire).into_bytes())
+        }
+    }
+
+    #[test]
+    fn a_page_over_the_limit_arrives_whole_as_the_server_sent_it() {
+        for chunked in [false, true] {
+            let (framing, sent) = page(MAX_HTML_BYTES, chunked);
+            let (head, body) = through_proxy(&framing, &sent);
+            assert!(head.contains(&format!("Content-Length: {}\r\n", body.len())), "{head}");
+            let tail = String::from_utf8_lossy(&body[body.len() - 300..]).into_owned();
+            assert!(tail.contains("<p>the end</p>") && tail.contains(BRIDGE_MARKER) && tail.ends_with("</body></html>"), "{tail}");
+            for over in [1, 1024 * 1024] {
+                let (framing, sent) = page(MAX_HTML_BYTES + over, chunked);
+                let (head, body) = through_proxy(&framing, &sent);
+                assert!(body == sent, "{over} over, chunked {chunked}: {} of {} bytes", body.len(), sent.len());
+                assert!(head.contains(&framing) && head.matches("Content-Length").count() == usize::from(!chunked), "{head}");
+                assert!(head.contains(ALLOWED_FRAME_ANCESTORS), "{head}");
+            }
+        }
+    }
+
+    /// A server that closes before its page is complete: the browser gets the framing that shows it, never a new
+    /// length that fits what arrived.
+    #[test]
+    fn a_page_the_server_cut_short_is_not_passed_off_as_whole() {
+        for wire in [200, MAX_HTML_BYTES + 1024] {
+            for chunked in [false, true] {
+                let (framing, mut sent) = page(wire, chunked);
+                // chunked: only the last chunk is missing
+                sent.truncate(wire - 5);
+                let (head, body) = through_proxy(&framing, &sent);
+                assert!(head.contains(&framing) && head.matches("Content-Length").count() == usize::from(!chunked), "{head}");
+                assert!(body == sent, "chunked {chunked}: {} of {} bytes", body.len(), sent.len());
+            }
+        }
+        // a chunk cut in the middle, and a size no page can have
+        assert!(decode_chunked(b"5\r\nHel").is_err());
+        assert!(decode_chunked(b"ffffffffffffffff\r\nHel").is_err());
     }
 
     #[test]

@@ -276,6 +276,7 @@ mod imp {
     use serde_json::{json, Value};
 
     use crate::osc7501::{Scanner, Status};
+    use crate::sessions::{start_in, Started};
 
     fn now_secs() -> u64 {
         SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
@@ -506,7 +507,13 @@ mod imp {
             (output, count, state, alive)
         }
 
+        /// Queue `bytes` for the program. Refused once its exit is recorded; the lock keeps that from happening between
+        /// the check and the queue.
         fn write_input(&self, bytes: Vec<u8>) -> Result<usize, String> {
+            let g = self.inner.lock().unwrap();
+            if g.child_exited {
+                return Err("session has exited".into());
+            }
             let n = bytes.len();
             self.input
                 .try_send(bytes)
@@ -569,8 +576,25 @@ mod imp {
     struct Registry {
         home: Option<PathBuf>,
         sessions: Mutex<HashMap<String, Arc<DaemonSession>>>,
+        /// The names of the starts under way, each holding its slot too ([`Claim`]). Locked after `sessions`, never before.
+        starting: Mutex<Vec<Option<String>>>,
         next_id: AtomicU64,
         stop: AtomicBool,
+    }
+
+    /// A start's name and slot, held from its check until its session is listed or it fails.
+    struct Claim<'a> {
+        reg: &'a Registry,
+        name: Option<String>,
+    }
+
+    impl Drop for Claim<'_> {
+        fn drop(&mut self) {
+            let mut g = self.reg.starting.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(i) = g.iter().position(|n| *n == self.name) {
+                g.swap_remove(i);
+            }
+        }
     }
 
     impl Registry {
@@ -578,6 +602,7 @@ mod imp {
             Arc::new(Self {
                 home,
                 sessions: Mutex::new(HashMap::new()),
+                starting: Mutex::new(Vec::new()),
                 next_id: AtomicU64::new(1),
                 stop: AtomicBool::new(false),
             })
@@ -621,6 +646,25 @@ mod imp {
             }
         }
 
+        /// Take a slot and `name` for a session about to start, or say why not.
+        fn claim(&self, name: Option<&str>) -> Result<Claim<'_>, String> {
+            let mut g = self.sessions.lock().unwrap();
+            let mut starting = self.starting.lock().unwrap();
+            Self::evict_exited_to_cap(&mut g, MAX_SESSIONS.saturating_sub(starting.len()));
+            if g.len() + starting.len() >= MAX_SESSIONS {
+                return Err(format!("maximum {MAX_SESSIONS} daemon sessions reached"));
+            }
+            if let Some(n) = name {
+                let live = g.values().any(|s| s.name.as_deref() == Some(n) && s.inner.lock().unwrap().alive);
+                if live || starting.iter().any(|s| s.as_deref() == Some(n)) {
+                    return Err(format!("a live session named \"{n}\" already exists"));
+                }
+            }
+            let name = name.map(str::to_string);
+            starting.push(name.clone());
+            Ok(Claim { reg: self, name })
+        }
+
         fn spawn(
             &self,
             name: Option<String>,
@@ -644,18 +688,7 @@ mod imp {
                     return Err("invalid session name (use [A-Za-z0-9._-], max 64 chars)".into());
                 }
             }
-            {
-                let mut g = self.sessions.lock().unwrap();
-                Self::evict_exited_to_cap(&mut g, MAX_SESSIONS);
-                if g.len() >= MAX_SESSIONS {
-                    return Err(format!("maximum {MAX_SESSIONS} daemon sessions reached"));
-                }
-                if let Some(n) = &clean_name {
-                    if g.values().any(|s| s.name.as_deref() == Some(n.as_str()) && s.inner.lock().unwrap().alive) {
-                        return Err(format!("a live session named \"{n}\" already exists"));
-                    }
-                }
-            }
+            let claim = self.claim(clean_name.as_deref())?;
 
             let cwd_path = match cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                 Some(d) => PathBuf::from(d),
@@ -678,14 +711,8 @@ mod imp {
             let pair = native_pty_system()
                 .openpty(clamp_pty(cols, rows))
                 .map_err(|e| format!("openpty failed: {e}"))?;
-            let mut child = pair
-                .slave
-                .spawn_command(cmd)
-                .map_err(|e| format!("spawn failed: {e}"))?;
-            drop(pair.slave);
-
-            let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
-            let mut writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+            let Started { master, mut reader, mut writer, mut child } =
+                start_in(pair, |s| s.spawn_command(cmd)).map_err(|e| format!("spawn failed: {e}"))?;
             let killer = child.clone_killer();
             let pid = child.process_id();
 
@@ -720,7 +747,7 @@ mod imp {
                 }),
                 changed: Condvar::new(),
                 input: tx_in,
-                master: Mutex::new(pair.master),
+                master: Mutex::new(master),
                 killer: Mutex::new(killer),
             });
 
@@ -815,7 +842,9 @@ mod imp {
             });
 
             let info = session.info();
-            self.sessions.lock().unwrap().insert(id, session);
+            let mut g = self.sessions.lock().unwrap();
+            g.insert(id, session);
+            drop(claim); // under the same lock, so no other start sees this one twice or not at all
             Ok(info)
         }
 
@@ -1545,6 +1574,88 @@ mod imp {
         }
         done.store(true, Ordering::SeqCst);
         Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::sessions::fake_pty::Fake;
+
+        #[test]
+        fn starts_at_once_under_one_name_leave_one_session() {
+            let reg = Registry::new(None);
+            let dir = std::env::temp_dir().to_string_lossy().into_owned();
+            let start = |cwd: &str| reg.spawn(Some("same".into()), Some(cwd.into()), vec!["/bin/cat".into()], None, None);
+            // a start that fails keeps neither the name nor a slot
+            assert!(start("/no/such/folder").unwrap_err().starts_with("not a directory"));
+            let gate = std::sync::Barrier::new(8);
+            let started = thread::scope(|s| {
+                let all: Vec<_> = (0..8).map(|_| s.spawn(|| (gate.wait(), start(&dir)).1)).collect();
+                all.into_iter().map(|t| t.join().unwrap()).filter(Result::is_ok).count()
+            });
+            let listed = reg.list().len();
+            reg.kill_all();
+            assert_eq!((started, listed), (1, 1));
+        }
+
+        #[test]
+        fn starts_under_way_count_toward_the_limit_until_they_fail() {
+            let reg = Registry::new(None);
+            let mut under_way: Vec<Claim> = (1..MAX_SESSIONS).map(|i| reg.claim((i % 2 == 0).then(|| format!("n{i}")).as_deref()).unwrap()).collect();
+            under_way.push(reg.claim(Some("last")).unwrap());
+            assert!(reg.claim(Some("other")).is_err_and(|e| e.contains("maximum")));
+            under_way.pop();
+            assert!(reg.claim(Some("n2")).is_err_and(|e| e.contains("already exists")));
+            assert!(reg.claim(Some("last")).is_ok());
+            drop(under_way);
+            assert!(reg.starting.lock().unwrap().is_empty());
+        }
+
+        #[test]
+        fn a_session_that_ended_takes_no_input_and_still_reads() {
+            let (input, queued) = mpsc::sync_channel(4);
+            let s = DaemonSession {
+                id: "s1".into(),
+                seq_num: 1,
+                name: None,
+                cwd: String::new(),
+                argv: vec![],
+                created_at: 0,
+                inner: Mutex::new(SessionInner {
+                    pid: None,
+                    reaped: false,
+                    status: Status::Working,
+                    app: None,
+                    label: None,
+                    alive: true,
+                    child_exited: false,
+                    reader_done: false,
+                    exit_code: None,
+                    updated_at: 0,
+                    seq: 0,
+                    ring: b"kept".iter().copied().collect(),
+                    subscribers: vec![],
+                }),
+                changed: Condvar::new(),
+                input,
+                master: Mutex::new(Box::new(Fake::default())),
+                killer: Mutex::new(Box::new(Fake::default())),
+            };
+            assert_eq!(s.write_input(vec![1]), Ok(1));
+            assert_eq!(queued.try_recv(), Ok(vec![1]));
+            // the waiter records the exit first, and that the session is over once its output is read
+            for alive in [true, false] {
+                {
+                    let mut g = s.inner.lock().unwrap();
+                    g.child_exited = true;
+                    g.alive = alive;
+                }
+                let sent = s.write_input(vec![2]);
+                assert_eq!(queued.try_recv(), Err(mpsc::TryRecvError::Empty), "queued after the exit (alive: {alive})");
+                assert!(sent.is_err(), "accepted after the exit (alive: {alive})");
+            }
+            assert_eq!(s.read_tail(10).0, "kept");
+        }
     }
 }
 

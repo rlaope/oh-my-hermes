@@ -300,6 +300,7 @@ class InfoLineContrastTests(unittest.TestCase):
         payload["repeat"] = {"status": "observed", "consecutive": 4, "period": 2, "intercepted": 1, "stage": stage}
         payload["activity"].update(live=True, post_tool_call_observed=True, open_call_count=2, oldest_open_elapsed_seconds=12)
         app.hud = HudSnapshot(app.stored_id, payload, 0.0)
+        app.transcript.open_calls = lambda _now: (2, 12.0)
         app.approvals_off = app.plan_mode = True  # both labels, in the modes' colours
         app.model, app.context_percent, app.effort = "some/model", 96.0, "high"
         return list(app._info_line(200)), surface_for(skin, background)  # type: ignore[arg-type]

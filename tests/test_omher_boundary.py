@@ -10268,6 +10268,8 @@ class RealtimeVoiceIsRule99(unittest.TestCase):
     without ever calling `/api/audio/voice-config` or exposing provider API keys."""
 
     RULE_99 = (
+        "GPT-Live standby is off by default and applies only to the current call.",
+        "Only an explicit new call can reopen the microphone; there is no background listener.",
         "For active dictation only, a failed STT warm-up yields a nonblocking warning code, "
         "never the error text; only an explicit missing MSVCP140 or MSVCP140_1 DLL "
         "from local STT gets Windows runtime guidance.",
@@ -10294,6 +10296,16 @@ class RealtimeVoiceIsRule99(unittest.TestCase):
         text = _flat(DOC.read_text(encoding="utf-8"))
         for sentence in self.RULE_99:
             self.assertIn(_flat(sentence), text)
+
+    def test_live_reconnect_keeps_outstanding_work_in_chat(self) -> None:
+        rule = DOC.read_text(encoding="utf-8").split("99. Realtime voice", 1)[1].split("\n100.", 1)[0]
+        for phrase in (
+            "bounded, settled text from the current chat session",
+            "Manual reconnect shows outstanding work as status only",
+            "never resubmits it, takes ownership or automatically speaks its late result",
+            "A fresh delegation can start after the chat settles",
+        ):
+            self.assertIn(phrase, _flat(rule))
 
     def test_ws_relays_use_loopback_and_interactive_subprotocol_tickets(self) -> None:
         ws_ticket = self._body("voice_ws_ticket_for")

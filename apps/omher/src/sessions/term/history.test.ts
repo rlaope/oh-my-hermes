@@ -183,6 +183,56 @@ describe("terminal history", () => {
     t.dispose();
   });
 
+  it("a terminal closed while its save is on its way has its history removed after that save, and one opened again under its key saves", async () => {
+    const { flushHistory, forgetHistory, trackHistory } = await import("./history");
+    const kept = new Map<string, string>();
+    const gates: (() => void)[] = [];
+    // the shell runs a save on a worker, so it may start only after a removal sent later has run
+    const h: HistoryHost = {
+      ...host(null),
+      historySave: (k, text) => new Promise<void>((done) => gates.push(() => (kept.set(k, text), done()))),
+      historyRemove: async (k) => void kept.delete(k),
+    };
+    const settled = () => new Promise((r) => setTimeout(r, 0));
+    const ts = ["one", "two"].map(() => new Terminal({ cols: 20, rows: 3, allowProposedApi: true }));
+    try {
+      await write(ts[0], "old");
+      await write(ts[1], "other");
+      const [a, other] = [trackHistory(h, "s8", () => ts[0]), trackHistory(h, "s9", () => ts[1])];
+      // the serializer loads on first use
+      await new Promise((r) => setTimeout(r, 50));
+      a.touch();
+      other.touch();
+      flushHistory();
+      expect(gates).toHaveLength(2);
+      forgetHistory(h, "s8");
+      // opened again under the same key before that save ran: its own save waits for the removal
+      await write(ts[0], " new");
+      trackHistory(h, "s8", () => ts[0]).touch();
+      flushHistory();
+      await settled();
+      for (const run of gates.splice(0)) run();
+      await settled();
+      expect([...kept.keys()]).toEqual(["s9"]);
+      for (const run of gates.splice(0)) run();
+      await settled();
+      expect(kept.get("s8")).toBe("old new");
+      // closed for good, with a save on its way again
+      await write(ts[0], "!");
+      trackHistory(h, "s8", () => ts[0]).touch();
+      flushHistory();
+      forgetHistory(h, "s8");
+      await settled();
+      for (const run of gates.splice(0)) run();
+      await settled();
+      expect([...kept]).toEqual([["s9", "other"]]);
+    } finally {
+      forgetHistory(h, "s8");
+      forgetHistory(h, "s9");
+      for (const t of ts) t.dispose();
+    }
+  });
+
   it("the 30-s tick saves each changed terminal in a task of its own, not all of them at once", async () => {
     const { trackHistory, watchHistorySetting } = await import("./history");
     const saved: string[] = [];

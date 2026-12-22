@@ -135,6 +135,9 @@ def make_app(*, busy: bool = False, rows: int = 24, cols: int = 80, **options: o
     app = App(ScriptedTerminal(rows, cols), client, environ, poller=FakePoller(), **options)  # type: ignore[arg-type]
     app.sid = SID
     app.turn_pending = busy
+    # A dag tree's rows are all there from their first frame: most of these clocks stand still, so a row that types
+    # itself in never would be (`tests/test_tui_live_dock.py` pins the arrival, with the app's own `Arrival`).
+    app.tree_arrival.draw = lambda _of, lines, *_rest: list(lines)  # type: ignore[method-assign]
     app.launch_layout = False  # a session past its launch; the launch's full-screen frame is OpeningTests' (real loop)
     return app, client
 

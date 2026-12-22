@@ -2246,7 +2246,7 @@ _SURFACE_PLAYBOOKS = (
     _surface_playbook(
         "img-summary",
         "Image summary card",
-        "Prepare source-specific, domain-aware, poster-archetype-aware visual prompt cards without claiming image generation.",
+        "Prepare source-specific visual prompt cards that leave the look to the brief without claiming image generation.",
         "Use when a chat request asks for an image card, poster, infographic, one-pager, PR card, issue card, briefing card, or release announcement visual.",
         (
             "img-summary",

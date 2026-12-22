@@ -133,6 +133,13 @@ export function historyParsed(term: Terminal, received: number): void {
   for (const tr of tracked.values()) if (tr.term() === term) markPast(tr);
 }
 
+/** Each terminal's saves the shell has not answered yet. */
+const saving = new Map<string, Set<Promise<void>>>();
+/** Each closed terminal's removal the shell has not answered yet. The shell runs saves and removals in any order, so a
+ *  removal is asked for once the saves sent before it are done, and a terminal opened again under the same key is
+ *  saved and read once that removal is. */
+const removing = new Map<string, Promise<void>>();
+
 /** Save terminal `key` if it changed; settles when the shell has it. */
 function save(key: string, tr: Tracked): Promise<void> {
   if (!Ser || !host || !historyOn() || tracked.get(key) !== tr || clearFailed) return Promise.resolve();
@@ -149,9 +156,12 @@ function save(key: string, tr: Tracked): Promise<void> {
     return Promise.resolve();
   }
   tr.dirty = false;
+  const [h, since] = [host, onSince];
+  const send = () => h.historySave(key, text, since);
+  const sent = saving.get(key) ?? new Set();
+  saving.set(key, sent);
   try {
-    const pending = host
-      .historySave(key, text, onSince)
+    const done: Promise<void> = (removing.get(key)?.then(send) ?? send())
       .then(
         () => {
           tr.failed = false;
@@ -161,9 +171,14 @@ function save(key: string, tr: Tracked): Promise<void> {
           tr.dirty = true;
         },
       )
-      .finally(() => writing.delete(key));
-    writing.set(key, pending);
-    return pending;
+      .finally(() => {
+        if (writing.get(key) === done) writing.delete(key);
+        sent.delete(done);
+        if (!sent.size && saving.get(key) === sent) saving.delete(key);
+      });
+    writing.set(key, done);
+    sent.add(done);
+    return done;
   } catch {
     tr.failed = true;
     tr.dirty = true;
@@ -263,6 +278,7 @@ export async function keptHistory(h: HistoryHost, key: string) {
   try {
     const started = epoch;
     if (clearing) await clearing;
+    if (removing.has(key)) await removing.get(key);
     if (started !== epoch || clearFailed || !historyOn()) return null;
     const got = await h.historyRead(key, onSince);
     return started === epoch && historyOn() ? got : null;
@@ -279,8 +295,16 @@ export async function restoredText(h: HistoryHost, key: string): Promise<string>
 }
 
 function remove(h: HistoryHost, key: string): void {
+  const since = onSince;
+  const send = () => h.historyRemove(key, since);
+  const before = [...(saving.get(key) ?? []), ...(removing.has(key) ? [removing.get(key)] : [])];
   try {
-    void h.historyRemove(key, onSince).catch(() => undefined);
+    const done: Promise<void> = (before.length ? Promise.all(before).then(send) : send())
+      .catch(() => undefined)
+      .then(() => {
+        if (removing.get(key) === done) removing.delete(key);
+      });
+    removing.set(key, done);
   } catch {
     /* an older shell */
   }
@@ -301,12 +325,7 @@ export function forgetHistory(h: HistoryHost, key: string): void {
     closedInEnd.set(key, h);
     return;
   }
-  const pending = writing.get(key);
-  if (pending)
-    void pending.then(() => {
-      if (!tracked.has(key) && historyOn()) remove(h, key);
-    });
-  else remove(h, key);
+  remove(h, key);
 }
 
 onEndCleared(() => {

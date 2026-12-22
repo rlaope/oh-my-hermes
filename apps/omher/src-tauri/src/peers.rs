@@ -197,7 +197,11 @@ pub fn write_peers(home: &Path, peers: &[Peer]) -> Result<(), String> {
     std::fs::rename(&tmp, &path).map_err(|e| format!("could not write {}: {e}", path.display()))
 }
 
-/// An id for a new peer from its label (`Mac mini` -> `mac-mini`), unique among `taken`.
+/// What the terminal launcher calls the server of remote-only mode (`rterm::parse_on`) and this computer: never a new
+/// peer's id. [`valid_id`] still takes them, so a row saved with one before still reads.
+const RESERVED_IDS: [&str; 2] = ["server", "local"];
+
+/// An id for a new peer from its label (`Mac mini` -> `mac-mini`), unique among `taken` and none of [`RESERVED_IDS`].
 pub fn id_for(label: &str, taken: &[String]) -> String {
     let mut slug = String::new();
     for c in label.chars().flat_map(char::to_lowercase) {
@@ -212,7 +216,7 @@ pub fn id_for(label: &str, taken: &[String]) -> String {
     if !valid_id(&base) {
         base = "peer".into();
     }
-    if !taken.contains(&base) {
+    if !taken.contains(&base) && !RESERVED_IDS.contains(&base.as_str()) {
         return base;
     }
     (2..).map(|n| format!("{base}-{n}")).find(|c| !taken.contains(c)).unwrap()
@@ -1066,13 +1070,74 @@ struct Link {
     up: Option<Up>,
 }
 
+/// The links Checks made that nobody has taken or closed yet, by check id. Each stops by itself after `ttl`; whoever
+/// takes its entry out of the map (the timer, Connect, the card's close, app exit) is the only one to stop it. [`Up`]
+/// is the real link; tests use a stand-in.
+struct Checks<L> {
+    ttl: Duration,
+    held: Arc<Mutex<HashMap<String, Held<L>>>>,
+}
+
+struct Held<L> {
+    link: L,
+    until: Instant,
+    /// Dropped with the entry: its timer thread wakes and ends at once.
+    _timer: mpsc::Sender<()>,
+}
+
+impl<L: crate::remote::Link + 'static> Checks<L> {
+    fn new(ttl: Duration) -> Checks<L> {
+        Checks { ttl, held: Arc::new(Mutex::new(HashMap::new())) }
+    }
+
+    fn hold(&self, id: String, link: L) {
+        let (timer, gone) = mpsc::channel();
+        self.held.lock().unwrap().insert(id.clone(), Held { link, until: Instant::now() + self.ttl, _timer: timer });
+        let (held, ttl) = (Arc::downgrade(&self.held), self.ttl);
+        thread::spawn(move || {
+            if gone.recv_timeout(ttl) == Err(mpsc::RecvTimeoutError::Timeout) {
+                if let Some(held) = held.upgrade() {
+                    Self::stop(&held, &id);
+                }
+            }
+        });
+    }
+
+    /// The link of a check still within its limit at `now`; one past it is stopped, even when its timer has not run.
+    fn take(&self, id: &str, now: Instant) -> Option<L> {
+        let h = self.held.lock().unwrap().remove(id)?;
+        if now < h.until {
+            return Some(h.link);
+        }
+        Box::new(h.link).stop();
+        None
+    }
+
+    fn stop(held: &Mutex<HashMap<String, Held<L>>>, id: &str) {
+        let h = held.lock().unwrap().remove(id);
+        if let Some(h) = h {
+            Box::new(h.link).stop();
+        }
+    }
+
+    fn close(&self, id: &str) {
+        Self::stop(&self.held, id);
+    }
+
+    fn drain(&self) -> Vec<L> {
+        self.held.lock().unwrap().drain().map(|(_, h)| h.link).collect()
+    }
+}
+
 pub struct Peers {
     home: PathBuf,
     script: Mutex<Option<PathBuf>>,
     links: Mutex<HashMap<String, Link>>,
     sinks: Mutex<Vec<Sink>>,
-    checks: Mutex<HashMap<String, (Up, Instant)>>,
+    checks: Checks<Up>,
     generation: Mutex<u64>,
+    /// Held over the whole read, edit and write of peers.json, and over nothing else (no link, sink or forward).
+    edits: Mutex<()>,
     /// A peer bot's localhost links opened through a forward of one port (rule 63, forward.rs).
     pub forwards: Arc<crate::forward::Forwards>,
 }
@@ -1084,8 +1149,9 @@ impl Peers {
             script: Mutex::new(None),
             links: Mutex::new(HashMap::new()),
             sinks: Mutex::new(Vec::new()),
-            checks: Mutex::new(HashMap::new()),
+            checks: Checks::new(CHECK_TTL),
             generation: Mutex::new(0),
+            edits: Mutex::new(()),
             forwards: crate::forward::Forwards::new(),
         })
     }
@@ -1264,19 +1330,18 @@ impl Peers {
     /// Check a host before it is saved: bring a link up, keep it for the card (the UI reads the remote's bots
     /// through it), and say what was found. Writes nothing on this computer.
     pub fn check(&self, host: &str, port: Option<u16>) -> Result<(String, String, Found), Failure> {
-        self.reap_checks();
         let script = self.script_bytes()?;
         let up = connect(host, port, &script)?;
         let id = format!("c{}", self.next_generation());
         let (url, found) = (up.url.clone(), up.found.clone());
-        self.checks.lock().unwrap().insert(id.clone(), (up, Instant::now()));
+        self.checks.hold(id.clone(), up);
         Ok((id, url, found))
     }
 
     /// Hand a Check's link over (remote-only mode's Connect keeps it as its one link) instead of closing it. A check
-    /// of another host or port is closed, not handed over.
+    /// of another host or port, or one past [`CHECK_TTL`], is closed, not handed over.
     pub fn take_check(&self, id: &str, host: &str, port: Option<u16>) -> Option<Up> {
-        let (up, _) = self.checks.lock().unwrap().remove(id)?;
+        let up = self.checks.take(id, Instant::now())?;
         if up.host == host && up.port == port {
             Some(up)
         } else {
@@ -1286,21 +1351,7 @@ impl Peers {
     }
 
     pub fn check_close(&self, id: &str) {
-        let up = self.checks.lock().unwrap().remove(id);
-        if let Some((up, _)) = up {
-            up.stop();
-        }
-    }
-
-    fn reap_checks(&self) {
-        let old: Vec<Up> = {
-            let mut checks = self.checks.lock().unwrap();
-            let gone: Vec<String> = checks.iter().filter(|(_, (_, at))| at.elapsed() > CHECK_TTL).map(|(k, _)| k.clone()).collect();
-            gone.into_iter().filter_map(|k| checks.remove(&k).map(|(u, _)| u)).collect()
-        };
-        for up in old {
-            up.stop();
-        }
+        self.checks.close(id);
     }
 
     /// The confirm card's Connect: the one write of peers.json that adds a row. A check tunnel the card used is
@@ -1317,21 +1368,25 @@ impl Peers {
         if let Some(c) = check {
             self.check_close(c);
         }
-        let mut peers = peers_for_edit(&self.home)?;
         // the same computer under another name is refused too: read from the ssh config the host field's
         // suggestions come from (read only), and the account running omher as ssh's default user
         let config = read_ssh_config(&self.home);
         let me = local_user();
-        if let Some(p) = peers.iter().find(|p| same_target(&config, &me, (&p.host, p.port), (host, port))) {
-            return Err(format!("that computer is already connected as {}", p.label));
-        }
-        if peers.len() >= MAX_PEERS {
-            return Err(format!("at most {MAX_PEERS} remote machines"));
-        }
-        let taken: Vec<String> = peers.iter().map(|p| p.id.clone()).collect();
-        let peer = Peer { id: id_for(label, &taken), label: label.to_string(), host: host.to_string(), port, mode };
-        peers.push(peer.clone());
-        write_peers(&self.home, &peers)?;
+        let peer = {
+            let _edit = self.edits.lock().unwrap();
+            let mut peers = peers_for_edit(&self.home)?;
+            if let Some(p) = peers.iter().find(|p| same_target(&config, &me, (&p.host, p.port), (host, port))) {
+                return Err(format!("that computer is already connected as {}", p.label));
+            }
+            if peers.len() >= MAX_PEERS {
+                return Err(format!("at most {MAX_PEERS} remote machines"));
+            }
+            let taken: Vec<String> = peers.iter().map(|p| p.id.clone()).collect();
+            let peer = Peer { id: id_for(label, &taken), label: label.to_string(), host: host.to_string(), port, mode };
+            peers.push(peer.clone());
+            write_peers(&self.home, &peers)?;
+            peer
+        };
         if mode == PeerMode::Ssh {
             let st = PeerStatus::of(&peer, "ready");
             self.publish(st.clone());
@@ -1343,10 +1398,14 @@ impl Peers {
 
     /// Remove a peer: its row leaves peers.json and its link stops (the remote bridge ends on stdin EOF).
     pub fn remove(&self, id: &str) -> Result<(), String> {
-        let mut peers = peers_for_edit(&self.home)?;
-        let Some(peer) = peers.iter().find(|p| p.id == id).cloned() else { return Err("no such remote machine".into()) };
-        peers.retain(|p| p.id != id);
-        write_peers(&self.home, &peers)?;
+        let peer = {
+            let _edit = self.edits.lock().unwrap();
+            let mut peers = peers_for_edit(&self.home)?;
+            let Some(peer) = peers.iter().find(|p| p.id == id).cloned() else { return Err("no such remote machine".into()) };
+            peers.retain(|p| p.id != id);
+            write_peers(&self.home, &peers)?;
+            peer
+        };
         let link = self.links.lock().unwrap().remove(id);
         if let Some(up) = link.and_then(|l| l.up) {
             up.stop();
@@ -1366,8 +1425,7 @@ impl Peers {
     pub fn stop_all(&self) {
         self.forwards.stop_all();
         let ups: Vec<Up> = self.links.lock().unwrap().drain().filter_map(|(_, l)| l.up).collect();
-        let checks: Vec<Up> = self.checks.lock().unwrap().drain().map(|(_, (u, _))| u).collect();
-        for up in ups.into_iter().chain(checks) {
+        for up in ups.into_iter().chain(self.checks.drain()) {
             up.stop();
         }
     }
@@ -1461,6 +1519,29 @@ mod tests {
         assert_eq!(id_for("fold", &[]), "peer");
         assert_eq!(id_for("  GPU box #2 ", &[]), "gpu-box-2");
         assert!(valid_id(&id_for(&"long name ".repeat(9), &[])));
+    }
+
+    /// `server` and `local` name the server of remote-only mode and this computer in the terminal launcher.
+    #[test]
+    fn a_new_peer_never_gets_an_id_the_terminal_launcher_reserves() {
+        assert_eq!(id_for("Server", &[]), "server-2");
+        assert_eq!(id_for("Server", &["server".into(), "server-2".into()]), "server-3");
+        assert_eq!(id_for("local", &[]), "local-2");
+        assert_eq!(id_for("Local server", &[]), "local-server");
+        let home = std::env::temp_dir().join(format!("omher-peers-reserved-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let peers = Peers::new(home.clone());
+        for (label, host) in [("Server", "one.example"), ("Local", "two.example")] {
+            let id = peers.add(label, host, None, None, PeerMode::Ssh).unwrap().id;
+            assert_eq!(crate::rterm::target(&home, false, &id), Ok((host.to_string(), None)), "{label}");
+        }
+        // a row saved with one of them before still reads, can be removed, and `server` still means the server
+        write_peers(&home, &["server", "local"].map(|id| Peer { id: id.into(), label: id.into(), host: id.into(), port: None, mode: PeerMode::Ssh })).unwrap();
+        assert_eq!(read_peers(&home).iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["server", "local"]);
+        assert_eq!(crate::rterm::parse_on("server"), Some(crate::rterm::On::Server));
+        peers.remove("server").unwrap();
+        assert_eq!(peers.add("Server", "server", None, None, PeerMode::Ssh).unwrap().id, "server-2");
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
@@ -2052,6 +2133,121 @@ mod tests {
         peers.remove("other").unwrap();
         assert!(read_peers(&home).is_empty());
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn overlapping_adds_and_removes_each_keep_their_edit() {
+        let home = std::env::temp_dir().join(format!("omher-peers-overlap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let row = |id: String| Peer { label: id.clone(), host: id.clone(), id, port: None, mode: PeerMode::Ssh };
+        for round in 0..10 {
+            write_peers(&home, &(0..8).map(|n| row(format!("old-{n}"))).collect::<Vec<_>>()).unwrap();
+            let peers = Peers::new(home.clone());
+            let gate = std::sync::Barrier::new(16);
+            let edits: Vec<Result<(), String>> = thread::scope(|s| {
+                let (peers, gate) = (&peers, &gate);
+                let started: Vec<_> = (0..16)
+                    .map(|n| {
+                        s.spawn(move || {
+                            gate.wait();
+                            if n < 8 {
+                                peers.remove(&format!("old-{n}"))
+                            } else {
+                                let new = format!("new-{n}");
+                                peers.add(&new, &new, None, None, PeerMode::Ssh).map(|_| ())
+                            }
+                        })
+                    })
+                    .collect();
+                started.into_iter().map(|t| t.join().unwrap()).collect()
+            });
+            let left: std::collections::BTreeSet<String> = read_peers(&home).into_iter().map(|p| p.id).collect();
+            assert_eq!(left, (8..16).map(|n| format!("new-{n}")).collect(), "round {round}: {edits:?}");
+            assert!(edits.iter().all(Result::is_ok), "{edits:?}");
+        }
+        // what the page hears comes after the edit, with the list free for the next one
+        let peers = Peers::new(home.clone());
+        let (tx, rx) = mpsc::channel();
+        let me = Arc::downgrade(&peers);
+        peers.watch(Arc::new(move |st| tx.send((st.state, me.upgrade().unwrap().edits.try_lock().is_ok())).unwrap()));
+        peers.add("last", "last", None, None, PeerMode::Ssh).unwrap();
+        peers.remove("last").unwrap();
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [("ready", true), ("removed", true)]);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A Check's link with no process: it counts its stops.
+    struct Inert(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl crate::remote::Link for Inert {
+        fn url(&self) -> String {
+            String::new()
+        }
+        fn ended(&mut self) -> Option<Vec<String>> {
+            None
+        }
+        fn stop(self: Box<Self>) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// One held check `c1` and its count of stops.
+    fn one_check(ttl: Duration) -> (Checks<Inert>, impl Fn() -> usize) {
+        let stops = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let checks = Checks::new(ttl);
+        checks.hold("c1".into(), Inert(Arc::clone(&stops)));
+        (checks, move || stops.load(std::sync::atomic::Ordering::SeqCst))
+    }
+
+    fn soon(done: impl Fn() -> bool) -> bool {
+        let until = Instant::now() + Duration::from_secs(10);
+        while !done() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(5));
+        }
+        done()
+    }
+
+    #[test]
+    fn an_unused_check_stops_once_at_its_limit_with_no_other_action() {
+        let (checks, stops) = one_check(Duration::from_millis(20));
+        assert!(soon(|| stops() == 1), "still open past its limit");
+        assert!(checks.take("c1", Instant::now()).is_none());
+        checks.close("c1");
+        assert!(checks.drain().is_empty());
+        assert_eq!(stops(), 1);
+    }
+
+    #[test]
+    fn a_late_connect_never_takes_an_expired_check() {
+        let (checks, stops) = one_check(CHECK_TTL);
+        assert!(checks.take("c1", Instant::now() + CHECK_TTL).is_none(), "an expired link was handed over");
+        assert_eq!(stops(), 1);
+        checks.close("c1");
+        assert_eq!(stops(), 1);
+    }
+
+    #[test]
+    fn a_check_taken_in_time_stays_open() {
+        let before = Instant::now();
+        let (checks, stops) = one_check(CHECK_TTL);
+        let link = checks.take("c1", before + CHECK_TTL - Duration::from_millis(1));
+        assert!(link.is_some());
+        checks.close("c1"); // what the limit does, arriving late
+        assert_eq!((checks.drain().len(), stops()), (0, 0));
+    }
+
+    #[test]
+    fn no_check_timer_outlives_its_check() {
+        for end in [
+            |c: &Checks<Inert>| drop(c.take("c1", Instant::now())),
+            |c: &Checks<Inert>| c.close("c1"),
+            |c: &Checks<Inert>| drop(c.drain()), // app exit
+        ] {
+            let (checks, _) = one_check(CHECK_TTL);
+            assert_eq!(Arc::weak_count(&checks.held), 1, "the timer waits");
+            end(&checks);
+            assert!(soon(|| Arc::weak_count(&checks.held) == 0), "the timer still waits");
+        }
     }
 
     #[test]
