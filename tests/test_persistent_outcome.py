@@ -1831,10 +1831,10 @@ class AMessageSurvivesACrash(unittest.TestCase):
     def test_a_message_handed_over_is_not_sent_again(self):
         _, path = self.met()
         with _kanban_host():
-            first = po.cron_tick(str(path))
-            po.handed_over(str(path))
+            first = po.cron_tick(str(path), hand_back=True)
+            po.handed_over(str(path), first["sent"])
             with mock.patch.object(po.time, "time", return_value=time.time() + po._RECOVER_AFTER + 1):
-                later = po.cron_tick(str(path))
+                later = po.cron_tick(str(path), hand_back=True)
         self.assertIn("message", first)
         self.assertNotIn("message", later)
         self.assertNotIn("outbox", self.record(path))
@@ -1856,7 +1856,7 @@ class AMessageSurvivesACrash(unittest.TestCase):
     def test_a_stopped_outcome_sends_nothing_afterwards(self):
         cid, path = StopNeverFails.approved(self)
         record = self.record(path)
-        record["outbox"] = {"text": "the goal was met", "claimed": None}
+        record["outbox"] = [{"id": "a" * 16, "text": "the goal was met", "claimed": None, "sends": 0}]
         path.write_text(json.dumps(record))
         with mock.patch.object(po, "_cron", return_value={"success": True}), _kanban_host():
             po.stop_outcome(self.home, cid)
@@ -1949,10 +1949,10 @@ class OneApprovalPerCard(unittest.TestCase):
         self.approve(second["id"])
         path2 = po._dir(self.home) / (second["id"] + ".json")
         record = self.record(path2)
-        record["outbox"] = {"text": "the second watch's message", "claimed": None}
+        record["outbox"] = [{"id": "a" * 16, "text": "the second watch's message", "claimed": None, "sends": 0}]
         path2.write_text(json.dumps(record))
-        po.handed_over(po._dir(self.home) / (first["id"] + ".json"))
-        self.assertEqual(self.record(path2)["outbox"]["text"], "the second watch's message")
+        po.handed_over(po._dir(self.home) / (first["id"] + ".json"), "a" * 16)
+        self.assertEqual(self.record(path2)["outbox"][0]["text"], "the second watch's message")
 
     def test_the_runbook_says_a_stopped_goal_is_watched_again_through_a_new_card(self):
         runbook = (Path(__file__).resolve().parents[1] / "docs" / "HERMES_AGENT_INTEGRATION_RUNBOOK.md").read_text()
@@ -2179,21 +2179,18 @@ class ACardLeftRunningIsFoundByItsOwnLookup(unittest.TestCase):
         self.assertEqual(tasks["t_1"].status, "running")
         return cid, path, tasks
 
-    def test_stop_sent_again_or_a_later_tick_ends_it_and_touches_nothing_else(self):
-        for again in ("stop sent again", "a later tick"):
-            with self.subTest(again=again):
-                self.setUp()
-                cid, path, tasks = self.leave_a_card_running()
-                files = sorted(p.name for p in path.parent.iterdir())
-                with _board(tasks), mock.patch.object(po, "_cron", return_value={"success": True}):
-                    reply = po.stop_outcome(self.home, cid) if again == "stop sent again" else None
-                    if reply is None:
-                        po.cron_tick(str(path))
-                self.assertEqual((tasks["t_1"].status, tasks["t_human"].status), ("archived", "running"))
-                if reply:
-                    self.assertIn("Attempt 1 (card t_1) was stopped.", reply)
-                self.assertEqual(sorted(p.name for p in path.parent.iterdir()), files)
-                self.assertNotIn(f".{cid}.left", files)
+    def test_a_later_tick_touches_no_card_and_a_second_stop_ends_it(self):
+        cid, path, tasks = self.leave_a_card_running()
+        files = sorted(p.name for p in path.parent.iterdir())
+        with _board(tasks):
+            po.cron_tick(str(path))
+        self.assertEqual((tasks["t_1"].status, tasks["t_human"].status), ("running", "running"))
+        with _board(tasks), mock.patch.object(po, "_cron", return_value={"success": True}):
+            reply = po.stop_outcome(self.home, cid)
+        self.assertEqual((tasks["t_1"].status, tasks["t_human"].status), ("archived", "running"))
+        self.assertIn("Attempt 1 (card t_1) was stopped.", reply)
+        self.assertEqual(sorted(p.name for p in path.parent.iterdir()), files)
+        self.assertNotIn(f".{cid}.left", files)
 
     # reviewer input 1: a file beside the record that names other cards is never read
     def test_a_file_naming_other_cards_is_never_acted_on(self):
@@ -2210,6 +2207,7 @@ class ACardLeftRunningIsFoundByItsOwnLookup(unittest.TestCase):
     def test_the_runbook_names_what_stays_uncovered(self):
         runbook = (Path(__file__).resolve().parents[1] / "docs" / "HERMES_AGENT_INTEGRATION_RUNBOOK.md").read_text()
         self.assertIn("send /persistent unwatch <id> again", runbook)
+        self.assertIn("until its time limit ends it", runbook)
 
 
 
@@ -2322,18 +2320,17 @@ class ABrokenCheckIsSaidOnce(unittest.TestCase):
     record = AstraReviewProbes.record
 
     def said(self, cid, card):
-        command = Path(card["metric"]).read_text().strip()
-        return (f"Outcome {cid} (keep the counter at least 10) cannot be measured: its measuring command `{command}` "
-                f"gave no number in the last 3 checks. Until it gives one, nothing is judged and no attempt starts. "
-                f"To stop watching it, send /persistent unwatch {cid}.")
+        return (f"Outcome {cid} (keep the counter at least 10) cannot be measured: its measuring command gave no "
+                f"number in the last 3 checks. Until it gives one, nothing is judged and no attempt starts. To stop "
+                f"watching it, send /persistent unwatch {cid}.")
 
     def checks(self, path, n):
         sent = []
         for _ in range(n):
             with _kanban_host():
-                out = po.cron_tick(str(path))
+                out = po.cron_tick(str(path), hand_back=True)
             if out.get("message"):
-                po.handed_over(path)
+                po.handed_over(path, out["sent"])
             sent.append(out.get("message"))
         return sent
 
@@ -2374,14 +2371,17 @@ class ABrokenCheckIsSaidOnce(unittest.TestCase):
         card, path = self.outcome("get the counter to at least 10", hold=False)
         self.counter.write_text("not a number")
         self.checks(path, 2)
-        with mock.patch.object(po, "_send", lambda path, out: out), _kanban_host():
+        with mock.patch.object(po, "_send", lambda path, out, *rest: out), _kanban_host():
             po.cron_tick(str(path))  # the third failure: its tick died before printing
         self.counter.write_text("12")  # then the goal is met
+        sent = []
         with _kanban_host():
-            message = po.cron_tick(str(path))["message"]
-        command = Path(card["metric"]).read_text().strip()
-        self.assertIn(f"its measuring command `{command}` gave no number", message)
-        self.assertIn("met its goal", message)
+            for _ in range(2):
+                out = po.cron_tick(str(path), hand_back=True)
+                sent.append(out["message"])
+                po.handed_over(path, out["sent"])
+        self.assertIn("its measuring command gave no number", sent[0])
+        self.assertIn("met its goal", sent[1])
 
     def test_the_broken_check_message_is_plain(self):
         card, path = self.outcome()
@@ -2405,14 +2405,214 @@ class AQueuedSentenceIsSentOnce(unittest.TestCase):
             record = po._load(path)
             po._tell(record, "first")
             po._save(path, record)
-        printed = po._send(path, {"wakeAgent": False})["message"]  # claimed and printing
+        printed = po._send(path, {"wakeAgent": False}, True)  # claimed and printing
         with po._locked(path):
             record = po._load(path)
             po._tell(record, "second")  # queued while the first is printing
             po._save(path, record)
-        self.assertNotIn("message", po._send(path, {"wakeAgent": False}))  # the claim holds: no second print
-        po.handed_over(path, printed)
-        self.assertEqual((printed, po._send(path, {"wakeAgent": False})["message"]), ("first", "second"))
+        self.assertNotIn("message", po._send(path, {"wakeAgent": False}, True))  # the claim holds: no second print
+        po.handed_over(path, printed["sent"])
+        self.assertEqual((printed["message"], po._send(path, {"wakeAgent": False}, True)["message"]),
+                         ("first", "second"))
+
+
+
+class OnlyCardsItCanProveAreEnded(unittest.TestCase):
+    """Last short review of 18a576147, must-fix 3: a stored card id is proved with the same `_ours` rule as the
+    lookup by key, and a reader that ends a card checks the record is this outcome's. A reused id, a damaged record,
+    another outcome's or another profile's card is never touched; the reply says unknown, not stopped."""
+
+    setUp = AstraReviewProbes.setUp  # borrowed, not inherited: the parents' tests must not run twice
+    record = AstraReviewProbes.record
+    running = StopHasOneBoundaryPerStep.running
+    tasks = StopHasOneBoundaryPerStep.tasks
+    stop = StopHasOneBoundaryPerStep.stop
+
+    def stranger(self, owner):
+        if owner == "human":
+            return types.SimpleNamespace(id="t_1", status="running", created_by="human", body="x",
+                                         created_at=int(time.time()), idempotency_key=None)
+        return types.SimpleNamespace(id="t_1", status="running", created_by="omh-outcome",
+                                     body="x (OMH outcome attempt 0123456789abcdef)", created_at=int(time.time()),
+                                     idempotency_key="omh-outcome-ffffffffffffffff-1-0123456789abcdef")
+
+    # (a) stop once, then t_1 on the board is a different card (reused id); a second stop or a tick
+    def test_a_stored_id_that_now_names_another_card_is_never_ended(self):
+        for owner in ("human", "another profile"):
+            with self.subTest(owner=owner):
+                self.setUp()
+                cid, path, tasks = self.running()
+                self.assertIn("(card t_1) was stopped.", self.stop(cid, tasks))
+                tasks["t_1"] = self.stranger(owner)
+                reply = self.stop(cid, tasks)
+                with _board(tasks):
+                    po.cron_tick(str(path))
+                self.assertEqual(tasks["t_1"].status, "running")
+                self.assertNotIn("was stopped.", reply)
+                self.assertIn("unknown", reply)
+
+    # (a) a damaged record whose card id points at a card this outcome did not make
+    def test_a_damaged_card_id_pointing_at_another_card_is_never_ended(self):
+        for owner in ("human", "another profile"):
+            with self.subTest(owner=owner):
+                self.setUp()
+                cid, path, tasks = self.running()
+                tasks = {"t_1": self.stranger(owner)}
+                reply = self.stop(cid, tasks)
+                self.assertEqual(tasks["t_1"].status, "running")
+                self.assertIn("unknown", reply)
+
+    # (b) a stopped record damaged into another outcome's JSON, with that outcome's card running
+    def test_a_record_holding_another_outcomes_data_never_ends_that_outcomes_card(self):
+        cid, path, _ = self.running()
+        self.stop(cid, self.tasks(path))
+        other = dict(self.record(path), id="b" * 16, card={"task": None, "n": 1, "nonce": "nonce_b",
+                                                           "opened": time.time() - 5})
+        path.write_text(json.dumps(other))
+        tasks = {"t_b1": types.SimpleNamespace(
+            id="t_b1", status="running", created_by="omh-outcome", body="x (OMH outcome attempt nonce_b)",
+            created_at=int(time.time()), idempotency_key=po._attempt_key(other, other["card"]))}
+        with _board(tasks):
+            po.cron_tick(str(path))
+        reply = self.stop(cid, tasks)
+        self.assertEqual(tasks["t_b1"].status, "running")
+        self.assertIn("unknown", reply)
+
+
+class AMessageLeavesOnlyWhenPrinted(unittest.TestCase):
+    """Last short review of 18a576147, must-fix 1 and 2: each waiting message is its own entry with its own id; the
+    script hands back the id it printed and only that entry goes. A late or repeated hand-over changes nothing else;
+    a script from before this change (no id) may send a message twice, never loses one and never sends endlessly."""
+
+    setUp = AstraReviewProbes.setUp  # borrowed, not inherited: the parents' tests must not run twice
+    outcome = AstraReviewProbes.outcome
+    record = AstraReviewProbes.record
+
+    def queue(self, path, *texts):
+        with po._locked(path):
+            record = po._load(path)
+            for text in texts:
+                po._tell(record, text)
+            po._save(path, record)
+
+    def tick(self, path, later=0, **kw):
+        with mock.patch.object(po.time, "time", return_value=time.time() + later), _kanban_host():
+            return po.cron_tick(str(path), **kw)
+
+    def quiet(self):
+        card, path = self.outcome()
+        self.counter.write_text("12")  # in range: every tick is quiet unless a message waits
+        return card, path
+
+    # must-fix 1: a slow tick's late hand-over after the message was sent again and a new one queued
+    def test_a_late_hand_over_never_drops_or_cuts_a_newer_message(self):
+        for first, second in (("M1_broken_check", "M2_goal_met"), ("Part1", "Part1\n\nPart2_important")):
+            with self.subTest(second=second):
+                self.setUp()
+                _, path = self.quiet()
+                self.queue(path, first)
+                slow = self.tick(path, hand_back=True)  # tick 1 claims it, then stalls
+                again = self.tick(path, po._RECOVER_AFTER + 1, hand_back=True)  # tick 2 sends it again
+                po.handed_over(path, again["sent"])
+                self.queue(path, second)
+                po.handed_over(path, slow["sent"])  # tick 1, late
+                po.handed_over(path, slow["sent"])  # and repeated
+                self.assertEqual((slow["message"], again["message"]), (first, first))
+                self.assertEqual(self.tick(path, hand_back=True)["message"], second)
+
+    # must-fix 2: a script from before this change hands back no id (or the text), or nothing at all
+    def test_a_script_without_ids_sends_each_message_once_or_twice_in_order_and_then_stops(self):
+        for hand_over in ("no id", "the text", "nothing"):
+            with self.subTest(hand_over=hand_over):
+                self.setUp()
+                _, path = self.quiet()
+                self.queue(path, "M1")
+                printed = []
+                for n in range(8):
+                    out = self.tick(path, n * (po._RECOVER_AFTER + 1))
+                    if n == 0:
+                        self.queue(path, "M2")  # arrives while M1 is being printed
+                    if out.get("message"):
+                        printed.append(out["message"])
+                        if hand_over != "nothing":
+                            po.handed_over(path, *([] if hand_over == "no id" else [out["message"]]))
+                self.assertIn(printed, (["M1", "M2"], ["M1", "M1", "M2"], ["M1", "M2", "M2"],
+                                        ["M1", "M1", "M2", "M2"]))
+                self.assertNotIn("outbox", self.record(path))
+
+    def test_the_current_script_resends_until_handed_back_in_order(self):
+        _, path = self.quiet()
+        self.queue(path, "A", "B", "C")
+        printed = [self.tick(path, n * (po._RECOVER_AFTER + 1), hand_back=True)["message"] for n in range(3)]
+        self.assertEqual(printed, ["A", "A", "A"])  # three ticks died before handing back: A is still not lost
+        for _ in range(3):
+            out = self.tick(path, 4 * (po._RECOVER_AFTER + 1), hand_back=True)
+            printed.append(out["message"])
+            po.handed_over(path, out["sent"])
+        self.assertEqual(printed[3:], ["A", "B", "C"])
+        self.assertNotIn("outbox", self.record(path))
+
+    def test_an_unknown_id_changes_nothing(self):
+        _, path = self.quiet()
+        self.queue(path, "M1", "M2")
+        before = path.read_text()
+        po.handed_over(path, "0000000000000000")
+        po.handed_over(path, "M1")
+        self.assertEqual(path.read_text(), before)
+
+
+class NoMessageRepeatsTheMeasuringCommand(unittest.TestCase):
+    """Last short review of 18a576147, must-fix 4: the measuring command (which may hold a token) is shown on the
+    approval card only, never in a message sent later; and the review's note on a job created without an id."""
+
+    setUp = AstraReviewProbes.setUp  # borrowed, not inherited: the parents' tests must not run twice
+    record = AstraReviewProbes.record
+    secret = "API_TOKEN=s3cr3t-token"
+
+    def outcome(self, **spec):
+        card = po.card_for(self.home, "keep the counter at least 10",
+                           dict(self.spec, metric=f"{self.secret} cat {self.counter.as_posix()}", **spec))
+        return card, po.approve(card, self.home)
+
+    def test_the_card_shows_the_command_and_no_later_message_does(self):
+        said = []
+        card, path = self.outcome()
+        self.assertIn(self.secret, po.render(card))
+        self.counter.write_text("not a number")
+        for _ in range(3):
+            with _kanban_host():
+                said.append(po.cron_tick(str(path)).get("message"))
+        self.setUp()
+        card, path = self.outcome(hold=False)
+        self.counter.write_text("12")
+        with _kanban_host():
+            said.append(po.cron_tick(str(path)).get("message"))
+        self.setUp()
+        card, path = self.outcome()
+        record = self.record(path)
+        record["attempts"] = 3
+        path.write_text(json.dumps(record))
+        with _kanban_host():
+            said.append(po.cron_tick(str(path)).get("message"))
+        said = [s for s in said if s]
+        self.assertEqual(len(said), 3)
+        for sentence in said:
+            self.assertNotIn("s3cr3t", sentence)
+            self.assertNotIn("cat ", sentence)
+
+    # note: the scheduler answers success but no job id; then the removal by name is refused
+    def test_a_success_without_a_job_id_is_not_nothing_will_run(self):
+        calls = []
+
+        def cron(**kw):
+            calls.append(kw["action"])
+            return {"success": True} if kw["action"] == "create" else {"success": False, "error": "busy"}
+        card = po.card_for(self.home, "keep the counter at least 10", self.spec)
+        with mock.patch.object(po, "_cron", cron):
+            reply = po.decide(self.home, card["id"], "approve", deliver="local")
+        self.assertEqual(calls, ["create", "remove"])
+        self.assertNotIn("Nothing will run", reply)
+        self.assertIn("may have been left", reply)
 
 
 if __name__ == "__main__":

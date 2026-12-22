@@ -27,6 +27,12 @@ _WAIT = 30  # seconds one handoff may take before the run is called a hang: a gu
 TERMINAL = ("stopped", "met", "budget_out")
 
 
+NONCE = "0123456789abcdef"
+QUEUED = [{"id": "a" * 16, "text": "A", "claimed": 1.0, "sends": 1},  # printed by a tick that stalled
+          {"id": "b" * 16, "text": "B", "claimed": None, "sends": 0},
+          {"id": "c" * 16, "text": "C", "claimed": None, "sends": 0}]
+
+
 class Hang(RuntimeError):
     pass
 
@@ -134,13 +140,14 @@ class Interleavings:
     """One outcome, one set of actors, every order of their steps."""
 
     def __init__(self, *, counter, max_attempts, open_card=None, actors=("check_a", "check_b", "stop"),
-                 approve=False, broken=False):
+                 approve=False, broken=False, queued=False):
         self.sched = Scheduler()
         self.board = Board(self.sched)
         self.home = Path(tempfile.mkdtemp(prefix="omh-interleave-"))
         self.counter = self.home / "counter"
         self.counter.write_text(str(counter))
         self.open_card, self.names, self.approve, self.broken = open_card, actors, approve, broken
+        self.queued, self.printed = queued, []
         self.cron_created = False
         self.left_terminal = []
         self.stack = contextlib.ExitStack()
@@ -155,8 +162,10 @@ class Interleavings:
             po.approve(self.card, self.home)
             record = json.loads(self.path.read_text(encoding="utf-8"))
             if open_card:
-                record["card"] = {"task": "t_0", "before": 4.0, "opened": time.time() - 60}
+                record["card"] = {"task": "t_0", "n": 1, "nonce": NONCE, "before": 4.0, "opened": time.time() - 60}
             record["job_id"] = "job1"
+            if queued:
+                record["outbox"] = QUEUED
             if broken:  # two failed checks already: either check's failure is the third
                 record["failed_checks"] = 2
                 self.counter.write_text("not a number")
@@ -210,12 +219,14 @@ class Interleavings:
 
     def reset(self):
         self.board.tasks.clear()
-        self.cron_created, self.left_terminal = False, []
+        self.cron_created, self.left_terminal, self.printed = False, [], []
         marker = getattr(po, "_marker", None)  # the person's stop marker from the previous order (absent on main)
         if marker:
             marker(self.path).unlink(missing_ok=True)
         if self.open_card:
-            self.board.add("t_0", self.open_card, idempotency_key=f"omh-outcome-{self.card['id']}-1")
+            self.board.add("t_0", self.open_card, idempotency_key=f"omh-outcome-{self.card['id']}-1-{NONCE}",
+                           created_by="omh-outcome", body=f"attempt (OMH outcome attempt {NONCE})",
+                           created_at=int(time.time()) - 60)
         if self.approve:
             self.path.unlink(missing_ok=True)
             self.pending.parent.mkdir(parents=True, exist_ok=True)
@@ -226,12 +237,24 @@ class Interleavings:
     def actors(self):
         out = {}
         for name in self.names:
-            if name.startswith("check"):
+            if name.startswith("check") and self.queued:
+                out[name] = self.check_and_hand_back
+            elif name.startswith("check"):
                 out[name] = lambda: po.cron_tick(str(self.path))
+            elif name == "late":  # the stalled tick that printed A hands it back now
+                out[name] = lambda: po.handed_over(self.path, QUEUED[0]["id"])
             elif name == "stop":
                 out[name] = lambda: po.stop_outcome(self.home, self.card["id"])
             else:
                 out[name] = lambda: po.decide(self.home, self.card["id"], "approve", deliver="local")
+        return out
+
+    def check_and_hand_back(self):
+        """What the cron script does: tick, print the message, hand back the id it printed."""
+        out = po.cron_tick(str(self.path), hand_back=True)
+        if out.get("message"):
+            self.printed.append(out["message"])
+            po.handed_over(self.path, out["sent"])
         return out
 
     def enabled(self, name):
@@ -271,7 +294,12 @@ class Interleavings:
             bad.append(f"counted wrong: attempts {record['attempts']}, settled {settled}")
         messages = [out.get("message") for out in results.values() if isinstance(out, dict) and out.get("message")]
         broken = self.broken  # the third failure in a row: its sentence is outside the wake cap
-        if len(messages) > 1 or len(messages) > len(record.get("wakes", [])) + broken:
+        if self.queued:
+            waiting = [entry.get("text") for entry in record.get("outbox") or []]
+            bad += [f"message lost: {text}" for text in ("B", "C") if text not in self.printed + waiting]
+            if "C" in self.printed and "B" not in self.printed[:self.printed.index("C")]:
+                bad.append(f"order: sent {self.printed}")
+        elif len(messages) > 1 or len(messages) > len(record.get("wakes", [])) + broken:
             bad.append(f"{len(messages)} messages for {len(record.get('wakes', []))} recorded wakes")
         if broken and "stop" not in results and len(messages) != 1:
             bad.append(f"broken check said {len(messages)} times: the third failure in a row is said once")
@@ -342,6 +370,8 @@ SCENARIOS = {
     "broken": dict(counter=12, max_attempts=2, broken=True, actors=("check_a", "check_b")),
     # the same while the person says stop: the stop holds and nothing is said after it
     "broken_stop": dict(counter=12, max_attempts=2, broken=True),
+    # three waiting messages, the first printed by a stalled tick whose hand-over comes late; stop may land too
+    "queued": dict(counter=12, max_attempts=2, queued=True, actors=("check_a", "check_b", "late", "stop")),
 }
 
 
