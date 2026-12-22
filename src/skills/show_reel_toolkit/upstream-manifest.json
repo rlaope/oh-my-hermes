@@ -128,7 +128,7 @@
     "scripts/eleven.py": {
       "classification": "modified_derivative",
       "license": "MIT",
-      "local_sha256": "85c27191aef2d08135a665d14e0330f30842bbd90d6e1bd89110cd68b8313de7",
+      "local_sha256": "0b8206a8aa10e8b5af7a5cc57e5977a57e16f6c9db6b0286078ef1d4815877ec",
       "modification_notice": "Opt-in provider client run only by the user: key from ELEVENLABS_API_KEY only (no .env/home/config lookup), on curl stdin; no default voice or language; curl -q and --form-string; English messages; tool paths overridable (default from PATH)",
       "upstream": [
         {
@@ -159,7 +159,7 @@
     "scripts/mix.py": {
       "classification": "modified_derivative",
       "license": "MIT",
-      "local_sha256": "481664087918ed94757bb917bfcc794c159531ea292bb136fb0333085145635a",
+      "local_sha256": "c7e3b8d078f545fc3b917daa8dd58babcc1535bdf02f52010a6b8a6adac6f29f",
       "modification_notice": "Cue placement, speech ducking and gain automation adapted to stdlib PCM; required tracks fail closed; reports SFX buried under the bed",
       "upstream": [
         {
