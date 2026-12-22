@@ -148,6 +148,11 @@ _CODE_REVIEW_NOT_CHECKED_BAR = (
 _NOT_CHECKED_CHECKLIST = (
     "The result ends with a `Not checked` list, one reason per entry, or `Not checked: none` when coverage was complete."
 )
+# code-review's checklist form, matching `_CODE_REVIEW_NOT_CHECKED_BAR`: a last line the person required follows the list.
+_CODE_REVIEW_NOT_CHECKED_CHECKLIST = (
+    "The review body closes with a `Not checked` list, one reason per entry, or `Not checked: none` when coverage was "
+    "complete; only a reply format the person set, such as a required last line, comes after it."
+)
 
 # Shared by ralplan's Hermes quality_bar and its portable override, which
 # replaces that section wholesale; one literal keeps the two from drifting.
@@ -8214,7 +8219,7 @@ _DEFINITIONS = [
             "Both axes appear in the report: correctness/risk findings, and a spec-axis verdict naming its Claim source or the `not_assessed` reason.",
             "No-issue reviews still name residual risk, missing tests, and independent review evidence if unavailable.",
             "The closing carries the checked-and-clean list and the could-not-assess list, each naming its surfaces.",
-            _NOT_CHECKED_CHECKLIST,
+            _CODE_REVIEW_NOT_CHECKED_CHECKLIST,
             "The dispatch schema matches the return, candidate validation states remain distinct, and selected checks are not reported as observed coverage.",
             "Fix implementation, architecture follow-up, and CI/merge claims stay separate from the review result.",
             "A reply to the person uses plain words: the verdict as whether anything found blocks the change (blocking issues "
