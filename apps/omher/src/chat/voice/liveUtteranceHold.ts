@@ -129,6 +129,10 @@ export class LiveUtteranceHold {
     this.arm();
   }
 
+  get pending() {
+    return !!this.held || !!this.orphan || this.timer !== null;
+  }
+
   dispose() {
     this.disposed = true;
     this.clearOrphan();
