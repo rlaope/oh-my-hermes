@@ -87,7 +87,7 @@ def summarize_codex_jsonl_text(
             continue
         try:
             item = json.loads(line)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
             malformed_count += 1
             item = {"type": "process_output", "message": line}
         if isinstance(item, dict):

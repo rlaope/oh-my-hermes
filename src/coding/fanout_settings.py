@@ -49,7 +49,7 @@ def read_fanout_settings(omh_home: Path) -> dict[str, object]:
         if not path.is_file():
             return {}
         document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise ValueError(f"fanout settings at {path} could not be read: {type(exc).__name__}") from exc
     if not isinstance(document, dict) or document.get("schema_version") != FANOUT_SETTINGS_SCHEMA_VERSION:
         raise ValueError(f"fanout settings at {path} must be an object with schema_version {FANOUT_SETTINGS_SCHEMA_VERSION}")
