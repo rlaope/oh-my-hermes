@@ -1876,5 +1876,48 @@ class AMessageSurvivesACrash(unittest.TestCase):
         self.assertNotIn("message", out)
 
 
+class ApprovingStoppedTermsAgain(unittest.TestCase):
+    """Second review must-fix 4: the runbook says approving the same terms again starts a new watch. A later stop
+    still wins, a running outcome is never replaced, and a check that read the old record never applies to the new."""
+
+    setUp = AstraReviewProbes.setUp  # borrowed, not inherited: the parents' tests must not run twice
+    record = AstraReviewProbes.record
+
+    def approve(self):
+        card = po.card_for(self.home, "keep the counter at least 10", self.spec)
+        with mock.patch.object(po, "_cron", return_value={"success": True, "job_id": "job1"}):
+            return card["id"], po.decide(self.home, card["id"], "approve", deliver="local")
+
+    def stop(self, cid):
+        with mock.patch.object(po, "_cron", return_value={"success": True}), _kanban_host():
+            return po.stop_outcome(self.home, cid)
+
+    def test_stopped_terms_approved_again_start_a_new_watch_and_a_later_stop_still_wins(self):
+        cid, _ = self.approve()
+        path = po._dir(self.home) / (cid + ".json")
+        old_rev = self.record(path)["rev"]
+        self.stop(cid)
+        again_id, reply = self.approve()
+        self.assertEqual(again_id, cid)
+        self.assertIn("approved", reply)
+        record = self.record(path)
+        self.assertEqual((record["state"], record["attempts"], record.get("wakes")), ("active", 0, []))
+        self.assertGreater(record["rev"], old_rev + 1)  # a check that read the old record sees a change
+        self.counter.write_text("4")
+        with _kanban_host():
+            self.assertEqual(po.cron_tick(str(path))["card"], "t_1")
+        self.assertIn(f"Outcome {cid} stopped", self.stop(cid))
+        created = {}
+        with _kanban_host(created):
+            out = po.cron_tick(str(path))
+        self.assertEqual((created, "message" in out, self.record(path)["state"]), ({}, False, "stopped"))
+
+    def test_running_terms_are_not_approved_twice(self):
+        cid, _ = self.approve()
+        _, reply = self.approve()
+        self.assertIn("already", reply)
+        self.assertEqual(self.record(po._dir(self.home) / (cid + ".json"))["state"], "active")
+
+
 if __name__ == "__main__":
     unittest.main()
