@@ -1,7 +1,10 @@
 """Persistent Outcome v1 rules (stub model: the model never runs; decisions are code)."""
 import json
 import os
+import sys
 import tempfile
+import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -219,10 +222,20 @@ def _kanban_host(created=None, status="done", changed=None, ended=None, written=
     ended = int(time.time()) + 2 if ended is None else ended
     if written is None and changed is not None:
         written = {p: _sha(Path(p).read_text()) if Path(p).is_file() else None for p in changed}
+    made = {}  # what create_task stored, so get_task returns the card OMH made (creator, body, creation time)
+
+    def create_task(conn, **kw):
+        if created is not None:
+            created.update(kw)
+        made.update(kw, created_at=int(time.time()))
+        return "t_1"
     kanban_db = types.SimpleNamespace(
-        create_task=lambda conn, **kw: (created.update(kw) if created is not None else None) or "t_1",
-        get_task=lambda conn, task_id: types.SimpleNamespace(status=status, started_at=ended - 30,
-                                                             completed_at=ended),
+        create_task=create_task,
+        get_task=lambda conn, task_id: types.SimpleNamespace(
+            id=task_id, status=status, started_at=ended - 30, completed_at=ended, created_by=made.get("created_by"),
+            body=made.get("body"), created_at=made.get("created_at"), idempotency_key=made.get("idempotency_key")),
+        list_tasks=lambda conn, **kw: [],
+        archive_task=lambda conn, task_id, **kw: True,
         latest_run=lambda conn, task_id: types.SimpleNamespace(
             metadata=None if changed is None else {"changed_files": list(changed), "written_sha256": written,
                                                    "commit": commit}))
@@ -705,9 +718,16 @@ _HOOKED = []
 
 
 def _delete_on_first_write(event, args):
+    """Delete the victim at the first in-process write inside the work dir.
+
+    An outcome-record write does not count: the record lives under runtime/persistent/outcomes and is replaced
+    atomically (a `.<name>.*.tmp` beside it, then os.replace), the same exemption as omh/outcome-parent-card
+    3e529c35c. That rename is the product's own bookkeeping outside the work dir, not a write to the attempt's files."""
     if not _ARMED or event not in ("open", "os.replace", "os.rename", "os.remove"):
         return
     victim, workdir = _ARMED[0]
+    if event in ("os.replace", "os.rename") and Path(os.fsdecode(args[1])).parent.name in ("outcomes", "pending"):
+        return
     if event == "open":
         target, mode, flags = args
         writes = (isinstance(mode, str) and any(c in mode for c in "wax+")) or (
@@ -956,17 +976,28 @@ class AstraFinalReviewFix(unittest.TestCase):
     open_then_settle = AstraReviewProbes.open_then_settle
 
     # reviewer P2: "spend no higher than $.50", unrecorded Kanban cost, one worse attempt 4 -> 2 recorded
-    # [budget_out, permission]: two wake slots for one pause
+    # [budget_out, permission]: two wake slots for one pause. Since stop-wins.md point 4 the money case starts no
+    # attempt at all (the approval card says the money limit is held while cost is unrecorded): it pauses once.
     def test_a_capped_worse_attempt_records_exactly_one_wake(self):
         for text in ("Keep the counter at least 10, spend no higher than $.50 on fixes.",
                      "Keep the counter at least 10"):
             with self.subTest(text=text):
                 self.setUp()
                 _, path = self.outcome(text=text)
+                if "$" in text:
+                    created = {}
+                    with _kanban_host(created):
+                        out = po.cron_tick(path)
+                    record = self.record(path)
+                    self.assertEqual((created, record["state"], record["paused_kind"]),
+                                     ({}, "paused", "money_unrecorded"))
+                    self.assertEqual([w["event"] for w in record["wakes"]], ["permission"])
+                    self.assertTrue(out["wakeAgent"])
+                    continue
                 out = self.open_then_settle(path, lambda: self.counter.write_text("2"), changed=[str(self.counter)])
                 record = self.record(path)
                 self.assertEqual((record["budget_usd"], record["state"], record["paused_kind"]),
-                                 (0.5 if "$" in text else None, "paused", "worse"))
+                                 (None, "paused", "worse"))
                 self.assertEqual([w["event"] for w in record["wakes"]], ["permission"])
                 self.assertTrue(out["wakeAgent"] and out["message"].startswith("metric got worse after attempt 1"))
 
@@ -981,6 +1012,166 @@ class AstraFinalReviewFix(unittest.TestCase):
             card = po.card_for(self.home, "keep the counter at least 10", self.spec)
         self.assertEqual(card["baseline"], 4.0)
         self.assertNotIn(b"\r", Path(card["metric"]).read_bytes())
+
+
+class StopNeverFails(unittest.TestCase):
+    """A stop must never fail (stop-wins.md, owner rule): a damaged record, a locked board or a refused schedule
+    removal still stops the outcome, and the reply says what was stopped and what could not be checked."""
+
+    setUp = AstraReviewProbes.setUp  # borrowed, not inherited: the parents' tests must not run twice
+    outcome = AstraReviewProbes.outcome
+    record = AstraReviewProbes.record
+
+    def approved(self, text="keep the counter at least 10"):
+        card = po.card_for(self.home, text, self.spec)
+        with mock.patch.object(po, "_cron", return_value={"success": True, "job_id": "job1"}):
+            po.decide(self.home, card["id"], "approve", deliver="local")
+        return card["id"], po._dir(self.home) / (card["id"] + ".json")
+
+    def damage(self, path, how):
+        record = self.record(path)
+        if how == "missing keys":
+            for key in ("state", "metric", "attempts"):
+                record.pop(key)
+            path.write_text(json.dumps(record))
+        elif how == "unreadable":
+            path.write_bytes(b"\xff\xfe{not json")
+        elif how == "deeply nested":
+            path.write_text("[" * 100000 + "]" * 100000)
+        elif how == "another card":
+            record["id"] = "0123456789abcdef"
+            path.write_text(json.dumps(record))
+        elif how == "not a dict":
+            path.write_text("[1, 2]")
+
+    def test_a_damaged_record_still_stops_removes_the_schedule_and_every_later_check_honours_it(self):
+        for how in ("missing keys", "unreadable", "deeply nested", "another card", "not a dict"):
+            with self.subTest(damage=how):
+                self.setUp()
+                cid, path = self.approved()
+                self.damage(path, how)
+                with mock.patch.object(po, "_cron", return_value={"success": True}) as cron:
+                    reply = po.stop_outcome(self.home, cid)
+                self.assertEqual(cron.call_args.kwargs, {"action": "remove", "job_id": f"omh-outcome-{cid}"})
+                self.assertIn(f"Outcome {cid} stopped", reply)
+                self.assertIn("schedule removed", reply)
+                self.assertIn("could not be read", reply)
+                created = {}
+                self.counter.write_text("4")  # drift: a live check would open an attempt
+                with _kanban_host(created):
+                    out = po.cron_tick(str(path))
+                self.assertEqual((created, out.get("wakeAgent"), out.get("stopJob")), ({}, False, True))
+                self.assertNotIn("message", out)
+
+    def test_a_locked_or_missing_board_still_stops_and_names_the_running_attempt(self):
+        import sqlite3
+        for error in (sqlite3.OperationalError("database is locked"), FileNotFoundError("kanban.db"),
+                      RuntimeError("KanbanDbCorruptError")):
+            with self.subTest(error=type(error).__name__):
+                self.setUp()
+                cid, path = self.approved()
+                self.counter.write_text("4")
+                with _kanban_host():
+                    self.assertEqual(po.cron_tick(str(path))["card"], "t_1")
+                with mock.patch.object(po, "_cron", return_value={"success": True}), \
+                        mock.patch.object(po, "_end_attempt", side_effect=error):
+                    reply = po.stop_outcome(self.home, cid)
+                self.assertEqual(self.record(path)["state"], "stopped")
+                self.assertIn("schedule removed", reply)
+                self.assertIn("Attempt 1 (card t_1) is still running; its result will be ignored.", reply)
+
+    def test_a_refused_schedule_removal_is_said_and_the_next_check_does_nothing(self):
+        cid, path = self.approved()
+        with mock.patch.object(po, "_cron", return_value={"success": False, "error": "cron store locked"}):
+            reply = po.stop_outcome(self.home, cid)
+        self.assertIn("could not remove its schedule (cron store locked)", reply)
+        self.assertEqual(self.record(path)["state"], "stopped")
+        self.counter.write_text("4")
+        created = {}
+        with _kanban_host(created):
+            out = po.cron_tick(str(path))
+        self.assertEqual((created, out["wakeAgent"], out["stopJob"]), ({}, False, True))
+        # a cron tool that raises is the same refusal, never a failed stop
+        cid, path = self.approved("keep the counter at least 10 again")
+        with mock.patch.object(po, "_cron", side_effect=ImportError("no cron tool")):
+            reply = po.stop_outcome(self.home, cid)
+        self.assertIn("could not remove its schedule (ImportError)", reply)
+        self.assertEqual(self.record(path)["state"], "stopped")
+
+
+class AttemptCardsAreOurs(unittest.TestCase):
+    """stop-wins.md 2-5: a card someone else made with the attempt key is never adopted, a deleted attempt is one
+    failed attempt, a money limit with no recorded cost starts nothing, and a clock step never bills past the run."""
+
+    setUp = AstraReviewProbes.setUp  # borrowed, not inherited: the parents' tests must not run twice
+    outcome = AstraReviewProbes.outcome
+    record = AstraReviewProbes.record
+
+    def test_a_card_someone_else_made_with_the_attempt_key_is_not_adopted(self):
+        _, path = self.outcome()
+        stranger = types.SimpleNamespace(id="t_9", status="done", created_by="mallory", body="anything",
+                                         created_at=int(time.time()), idempotency_key=None)
+        with _kanban_host():
+            with mock.patch.object(sys.modules["hermes_cli"].kanban_db, "create_task", return_value="t_9"), \
+                    mock.patch.object(sys.modules["hermes_cli"].kanban_db, "get_task", return_value=stranger):
+                out = po.cron_tick(str(path))
+        record = self.record(path)
+        self.assertEqual((record["state"], record["attempts"], "card" in record), ("paused", 0, False))
+        self.assertEqual(record["paused_kind"], "key_taken")
+        self.assertTrue(out["wakeAgent"])
+        self.assertIn("t_9", out["message"])
+
+    def test_the_attempt_key_is_not_guessable_from_the_card_id(self):
+        _, path = self.outcome()
+        created = {}
+        with _kanban_host(created):
+            po.cron_tick(str(path))
+        record = self.record(path)
+        self.assertNotEqual(created["idempotency_key"], f"omh-outcome-{record['id']}-1")
+        self.assertTrue(created["idempotency_key"].startswith(f"omh-outcome-{record['id']}-1-"))
+        self.assertEqual(created["created_by"], "omh-outcome")
+
+    def test_a_deleted_attempt_card_counts_as_one_failed_attempt_after_one_check(self):
+        _, path = self.outcome()
+        with _kanban_host():
+            po.cron_tick(str(path))
+        with _kanban_host():
+            with mock.patch.object(sys.modules["hermes_cli"].kanban_db, "get_task", return_value=None):
+                out = po.cron_tick(str(path))
+        record = self.record(path)
+        self.assertEqual((out["settled"], record["attempts"], "card" in record), ("failed", 1, False))
+        self.assertEqual(record["settled"][-1]["kind"], "deleted")
+        self.assertIn("deleted", record["settled"][-1]["reason"])
+
+    def test_a_money_limit_with_unrecorded_cost_starts_nothing_and_asks_once(self):
+        _, path = self.outcome("keep the counter at least 10, spend at most $0.50")
+        created = {}
+        with _kanban_host(created):
+            first = po.cron_tick(str(path))
+            second = po.cron_tick(str(path))
+        record = self.record(path)
+        self.assertEqual((created, record["state"], record["paused_kind"]), ({}, "paused", "money_unrecorded"))
+        self.assertTrue(first["wakeAgent"])
+        self.assertIn("attempt or time limit", first["message"])
+        self.assertNotIn("message", second)
+
+    def test_a_clock_step_never_bills_below_zero_or_past_the_runtime_cap(self):
+        for started, ended, billed in ((2000, 1970, 0.0), (2000, 2000 + 10 * 3600, 600.0)):
+            with self.subTest(started=started, ended=ended):
+                with _kanban_host():
+                    host = sys.modules["hermes_cli"].kanban_db
+                    task = types.SimpleNamespace(status="done", started_at=started, completed_at=ended)
+                    with mock.patch.object(host, "get_task", return_value=task):
+                        self.assertEqual(po._card_state("t_1", 1990.0, 600)[2], billed)
+
+    def test_the_runs_own_duration_wins_over_the_cards_wall_clock(self):
+        with _kanban_host():
+            host = sys.modules["hermes_cli"].kanban_db
+            task = types.SimpleNamespace(status="done", started_at=1000, completed_at=9000)
+            run = types.SimpleNamespace(started_at=5000, ended_at=5045, metadata=None)
+            with mock.patch.object(host, "get_task", return_value=task), \
+                    mock.patch.object(host, "latest_run", return_value=run):
+                self.assertEqual(po._card_state("t_1", 900.0, 600)[2], 45.0)
 
 
 if __name__ == "__main__":
