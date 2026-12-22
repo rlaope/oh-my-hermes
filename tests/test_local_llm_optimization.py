@@ -143,6 +143,31 @@ class LocalRuntimeAndLeanToolsetTests(unittest.TestCase):
         )
         self.assertTrue(posture["active"])
 
+    def test_antigravity_acp_provider_is_cloud_not_local_inference(self) -> None:
+        # Antigravity ACP uses `acp://antigravity` whose host has no dot;
+        # its registered provider ids must override the generic local base_url rule.
+        base_url = "acp://antigravity"
+        self.assertTrue(local_runtime.is_local_base_url(base_url))
+        for provider_id in ("antigravity-acp", "antigravity-acp-replay"):
+            for provider in (provider_id, f"custom:{provider_id}", f"  CUSTOM: {provider_id.upper()}  "):
+                with self.subTest(provider=provider):
+                    self.assertTrue(local_runtime.is_known_cloud_proxy_provider_id(provider))
+                    (self.home / "config.yaml").write_text(
+                        f"model:\n  provider: {json.dumps(provider)}\n  default: gemini-4-neon\n"
+                        f"  base_url: {base_url}\n",
+                        encoding="utf-8",
+                    )
+                    posture = local_runtime.read_local_runtime_posture(self.home)
+                    self.assertFalse(posture["active"])
+                    self.assertFalse(posture["detected_local"])
+                    self.assertEqual(posture["reasons"], [])
+                    self.assertEqual(posture["toolset_mode"], "full")
+                    self.assertTrue(local_runtime.local_tool_enabled("omh_dag", hermes_home=self.home))
+                    self.assertFalse(is_local_option({"provider": provider, "base_url": base_url}))
+        for non_proxy in ("custom:custom:antigravity-acp", "antigravity-acp-extra", "antigravity"):
+            with self.subTest(non_proxy_provider=non_proxy):
+                self.assertFalse(local_runtime.is_known_cloud_proxy_provider_id(non_proxy))
+
     def test_known_cloud_proxy_providers_keep_cloud_posture_and_expose_omh_dag(self) -> None:
         # Exact aliases, single custom: prefix, and case/whitespace variants stay cloud even on loopback.
         for provider in (
