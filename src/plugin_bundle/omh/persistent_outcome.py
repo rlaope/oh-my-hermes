@@ -496,7 +496,7 @@ def decide(home: str | Path, card_id: str, choice: str, *, deliver: str, schedul
         return f"Outcome {card_id} was stopped during approval; {_remove_schedule(job_id)}."
     keep = record.get("hold")
     return (f"Outcome {card_id} approved: its value is checked {schedule}, without a model. You get a message "
-            + ("if an attempt or a limit needs you; nothing is sent while the value stays in range." if keep else
+            + ("when a limit is used up or it needs you; nothing is sent while the value stays in range." if keep else
                "when the goal is met, a limit is used up, or it needs you."))
 
 
