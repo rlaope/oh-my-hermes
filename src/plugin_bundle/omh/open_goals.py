@@ -27,7 +27,7 @@ _EVERY, _DAY, _WEEK, _RUNS_A_DAY = 1800, 86400, 7 * 86400, 6
 _MUTE = 2 ** 62  # a subscription that has seen every event there will be
 MARKS = _SAID, _HEARD = "unasked", "answered"  # beside what each chat was told
 _QUESTIONS = ("blocked", "block_loop_detected", "review_requested")
-_NEXT = re.compile(r"^Next look: (\S+)$", re.MULTILINE)
+_NEXT = re.compile(r"^Next look: (\S+)\Z", re.MULTILINE)  # OMH's own line, the last; a worker may write one too
 WORKER = ("This card is an open goal, and you are one run of it: see how things stand now, do the next useful piece and show it. When the "
           "goal is reached, call kanban_complete; one with `no end` never is. Otherwise call kanban_schedule: `reason` says what you did, how "
           "things stand and what comes next, `until` is when another look is worth it. The person hears of this goal only through "
@@ -228,16 +228,23 @@ def _step(conn: sqlite3.Connection, board: str, card: sqlite3.Row, now: float) -
         return f"reached; {news}" if news else ""
     if event["kind"] in _QUESTIONS:
         return f"paused: it waits for the person{news and '; '}{news}"
-    reason, due = str(payload.get("reason") or payload.get("error") or ""), event["created_at"] + _DAY
-    if found := _NEXT.search(reason):
-        due = strict_fromisoformat(found[1]).timestamp()
-    last = f"{_NEXT.sub('', reason).strip()[:300] or 'no word from the last run'}{news and '; '}{news}"
+    reason = str(payload.get("reason") or payload.get("error") or "")
+    due = _due(reason) or event["created_at"] + _DAY
+    last = f"{' '.join(_NEXT.sub('', reason).split())[:300] or 'no word from the last run'}{news and '; '}{news}"
     if now < due:
         return f"nothing to do before {_at(due)}. Last: {last}"
     runs = [row[0] for row in conn.execute("SELECT started_at FROM task_runs WHERE task_id = ? AND started_at > ? ORDER BY id DESC", (task, now - _DAY))]
     if len(runs) >= _RUNS_A_DAY:
         return f"over the limit of {_RUNS_A_DAY} runs in 24 hours, next after {_at(runs[_RUNS_A_DAY - 1] + _DAY)}. Last: {last}"
     return f"woken, a worker goes on. Last: {last}" if kanban_db.unblock_task(conn, task) else "not woken: it changed a moment ago"
+
+
+def _due(reason: str) -> float | None:
+    found = _NEXT.search(reason)
+    try:
+        return strict_fromisoformat(found[1]).timestamp() if found else None
+    except ValueError:
+        return None
 
 
 def _tell(conn: sqlite3.Connection, board: str, task: str, event: int) -> str:

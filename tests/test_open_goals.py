@@ -168,6 +168,16 @@ class LoopTests(GoalCase):
         self.worker(tid, "kanban_block", reason="Which login page?", kind="needs_input")
         self.assertIn("paused: it waits for the person", self.look())
 
+    def test_a_worker_that_writes_its_own_next_look_does_not_stop_its_goal(self) -> None:
+        hooked = self.parked("Closed 2.\nNext look: tomorrow", until=datetime.fromtimestamp(START + 2 * DAY).astimezone().isoformat())
+        self.assertRegex(self.look(DAY), "nothing to do before .*Closed 2")
+        with kbc.connect_closing() as conn:
+            by_hand = kb.create_task(conn, title="x", body=GOAL, assignee="default", created_by="default")
+            kb.schedule_task(conn, by_hand, reason="Closed 2.\nNext look: tomorrow")
+        self.assertIn("nothing to do before", self.look().splitlines()[1], "Hermes' command line parks without OMH: a day it is")
+        self.assertEqual(self.look(DAY).count("woken"), 2)
+        self.assertEqual((self.status(hooked), self.status(by_hand)), ("ready", "ready"))
+
     def test_a_goal_that_failed_is_tried_again_a_day_later(self) -> None:
         tid = self.goal()
         self.run_of(tid)
@@ -196,7 +206,7 @@ class LoopTests(GoalCase):
     def test_a_card_of_another_profile_or_without_the_line_is_not_moved(self) -> None:
         with kbc.connect_closing() as conn:
             other = kb.create_task(conn, title="x", body=GOAL, assignee="default", created_by="work")
-            plain = kb.create_task(conn, title="x", body=chats.CARD, assignee="default", created_by="default")
+            plain = kb.create_task(conn, title="x", body=chats.CARD + ". The shop stays open late.", assignee="default", created_by="default")
             for tid in (other, plain):
                 kb.schedule_task(conn, tid, reason="later")
         self.assertEqual(self.look(9 * DAY), "Nothing to do: no goal is open.")
