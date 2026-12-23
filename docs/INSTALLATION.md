@@ -5011,8 +5011,9 @@ chats, but not Hermes' own terminal chat (`hermes`).
 - A worker's question reaches you as it stands, and only you can answer it.
 
 The command sets these in the profile's `config.yaml`, all of them or none. A
-value of your own stays, and `off` takes back only what the command wrote. When a
-setting of yours stands against it, nothing changes and the command says which.
+value of your own stays, and `off` takes back only what the command noted that it
+wrote, plus the switch itself. When a setting of yours stands against it, or `off`
+could not give the file back, nothing changes and the command says why.
 
 | Setting | Value | What for |
 | --- | --- | --- |
@@ -5034,8 +5035,12 @@ The project has to be a git repository, since a check counts for a commit. A
 platform without a list of its own in `platform_toolsets`, such as Matrix, keeps
 doing the work in the chat. Do not shorten `platform_toolsets.cli` for this,
 because the app, the terminal and every worker read it. Without the board tools a
-chat keeps all its tools. Open a new chat after switching. Hermes' gateway starts
-the worker; `omh doctor` says when none can take a card, and what to do.
+chat keeps all its tools. Open a new chat after switching.
+
+The main profile's gateway (`hermes gateway start`) starts every worker. While it
+does not run, or the board lets nothing start, the chat does the work itself with
+all its tools, and hands over again from the first message after that. Each message
+asks Hermes anew. `omh doctor` names the reason and what helps.
 
 ### Build identity
 

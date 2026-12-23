@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 from unittest import mock
@@ -14,6 +15,7 @@ from omh.install import config_adapter as adapter, hand_over
 from omh.maintenance.doctor import hand_over_checks
 from omh.paths import OmhPaths
 from omh.plugin_bundle.omh import card_contract, main_session
+from omh.runtime.artifacts import update_state
 
 # What Hermes' installer writes, cut to the parts that matter here.
 FRESH = ("model:\n  default: claude-sonnet-5-6\nplugins:\n  enabled:\n    - omh\nplatform_toolsets:\n  cli: [hermes-cli]\n"
@@ -51,8 +53,14 @@ class HandOverCase(unittest.TestCase):
 class SwitchTests(HandOverCase):
     def test_on_sets_everything_and_off_gives_the_file_back(self) -> None:
         block = FRESH.replace("[hermes-cli]", "\n  - hermes-cli").replace("cli: \n", "cli:\n")
-        for name, before in {"fresh": FRESH, "small": SMALL, "block lists": block, "document": f"---\n{FRESH}",
-                             "kanban there": f"{FRESH}\nkanban:\n  max_spawn: 2\n"}.items():
+        for name, before in {
+                "fresh": FRESH, "small": SMALL, "block lists": block, "document": f"---\n{FRESH}",
+                "kanban there": f"{FRESH}\nkanban:\n  max_spawn: 2\n",
+                "a comment on a list's key": FRESH.replace("telegram: [hermes-telegram]  # phone", "telegram: # work\n    - hermes-telegram  # phone"),
+                "comments between": block.replace("  - hermes-cli\n", "  - hermes-cli\n# mine\n").replace("auth:", "# a note\nauth:  # login"),
+                "quotes": FRESH.replace("[hermes-cli]", "['hermes-cli', \"web\"]").replace("omh\n", "'omh'\n"),
+                "block text": f"{FRESH}agent:\n  prompt: |\n    kanban:\n      # not a comment\n    end\n",
+                "a name for the assignee list": f"{FRESH}\nkanban:\n  dispatch_profiles: [Default, sage]\n"}.items():
             with self.subTest(name=name):
                 self.write(before)
                 self.assertEqual(hand_over.switch(self.paths, True)["status"], "on")
@@ -64,7 +72,8 @@ class SwitchTests(HandOverCase):
                 self.assertIn("auto_decompose: false", text)
                 lists = hand_over.tool_lists(text)
                 self.assertTrue(all("kanban" in tools for tools in lists.values()), lists)
-                self.assertEqual(lists["cli"], ["hermes-cli", "kanban", "x_search"], "an xAI login keeps its X search")
+                self.assertEqual(lists["cli"], ["hermes-cli", "web", "kanban"] if name == "quotes" else ["hermes-cli", "kanban", "x_search"],
+                                 "an xAI login keeps its X search")
                 self.assertFalse(hand_over.switch(self.paths, True)["changed"], "twice changes nothing")
                 self.assertEqual(self.text(), text)
                 self.assertEqual(hand_over.switch(self.paths, False)["status"], "off")
@@ -94,7 +103,13 @@ class SwitchTests(HandOverCase):
 
     def test_a_setting_that_stands_against_it_changes_nothing(self) -> None:
         settings = "  entries:\n    omh:\n      settings:\n        {}\nplatform_toolsets:"
+        older = settings.replace("settings:", "config:")
         for name, text, needle in (
+                ("chat keeps its work, said the older way", FRESH.replace("platform_toolsets:", older.format("main_session: 'off'")), "main_session"),
+                ("no card check, said the older way", FRESH.replace("platform_toolsets:", older.format("card_contract: 'off'")), "card_contract"),
+                ("off for every platform, on one line", f"{FRESH}agent:\n  disabled_toolsets: kanban\n", "hermes tools enable kanban"),
+                ("nobody on the dispatcher's list", f"{FRESH}kanban:\n  dispatch_profiles:\n", "dispatch_profiles"),
+                ("no worker at a time", f"{FRESH}kanban:\n  max_spawn: 0\n", "max_spawn"),
                 ("chat keeps its work", FRESH.replace("platform_toolsets:", settings.format("main_session: 'off'")), "main_session"),
                 ("no card check", FRESH.replace("platform_toolsets:", settings.format("card_contract: 'off'")), "card_contract"),
                 ("unchecked in hermes tools", f"{FRESH}known_builtin_toolsets:\n  cli:\n    - kanban\n", "hermes tools enable kanban"),
@@ -121,15 +136,32 @@ class SwitchTests(HandOverCase):
         hand_over.switch(self.paths, False)
         self.assertEqual(self.text(), f"{FRESH}\nkanban:\n  default_assignee: coder\n")
 
-    def test_a_clone_of_the_main_profile_can_switch_it_off_too(self) -> None:
+    def test_off_takes_out_only_what_is_noted_and_the_switch(self) -> None:
         hand_over.switch(self.paths, True)
-        clone = self.write(self.text(), "clone")
-        self.assertEqual(hand_over.switch(clone, True), {"status": "on", "changed": False})
-        hand_over.switch(clone, False)
-        self.assertEqual(self.text(clone), FRESH)
-        own = self.write(f"{FRESH}\nkanban:\n  auto_decompose: false\n", "own")
-        hand_over.switch(own, False)
-        self.assertIn("auto_decompose: false", self.text(own), "never switched on here, so it is theirs")
+        free = "  entries:\n    omh:\n      settings:\n        main_session: free  # my choice\nplatform_toolsets:"
+        own = self.write(FRESH.replace("platform_toolsets:", free).replace("[hermes-cli]", "[web, kanban]"), "own")
+        self.assertEqual(hand_over.switch(own, False), {"status": "off", "changed": True, "unrecorded": True})
+        self.assertIsNone(card_contract.setting(own.hermes_home, "main_session"))
+        self.assertIn("cli: [web, kanban]", self.text(own), "the main profile's note says nothing about this one")
+
+    def test_what_a_person_wrote_into_omhs_sections_stays_or_nothing_changes(self) -> None:
+        hand_over.switch(self.paths, True)
+        on = self.text()
+        self.write(on.replace("main_session: free", "main_session: free  # use worker").replace("kanban:\n", "kanban:\n# mine\n  max_spawn: 1\n"))
+        self.assertEqual(hand_over.switch(self.paths, False)["status"], "off")
+        self.assertEqual(self.text(), f"{FRESH}\nkanban:\n# mine\n  max_spawn: 1\n")
+        self.write(FRESH)
+        hand_over.switch(self.paths, True)
+        moved = "plugins: {enabled: [omh], entries: {omh: {settings: {main_session: free}}}}\nmodel:\n  default: m\n"
+        self.write(moved)
+        self.assertEqual(hand_over.switch(self.paths, False)["status"], "refused", "a shape it cannot follow is left as it is")
+        self.assertEqual(self.text(), moved)
+
+    def test_no_note_no_change(self) -> None:
+        state = self.paths.runtime_state_path
+        state.mkdir(parents=True)
+        self.refused(str(state))
+        state.rmdir()
 
     def test_the_terminal_names_the_main_profile_as_worker(self) -> None:
         # `omh` runs on a profile of its own that nobody gives work to.
@@ -158,6 +190,21 @@ class SwitchTests(HandOverCase):
                 self.assertEqual(card_contract.setting(self.root, "main_session"), "free")
                 hand_over.switch(self.paths, False)
                 self.assertEqual(self.text(), FRESH)
+        own = FRESH.replace("[hermes-cli]", "[hermes-cli, kanban]")
+        for on, off in (("before the config", own), ("after the config", FRESH)):
+            with self.subTest(then_off=on):
+                step = on
+                self.write(FRESH)
+                with mock.patch.object(adapter, "update_config", cut), self.assertRaises(KeyboardInterrupt):
+                    hand_over.switch(self.paths, True)
+                self.write(own if step == "before the config" else self.text())
+                if step == "before the config":  # a setup that is refused in between changes nothing about that
+                    self.write(f"{own}kanban:\n  max_spawn: 0\n")
+                    self.assertEqual(hand_over.at_setup(self.paths)["status"], "refused")
+                    self.assertEqual(hand_over.at_setup(self.paths)["status"], "off", "said once, not tried again")
+                    self.write(own)
+                hand_over.switch(self.paths, False)
+                self.assertEqual(self.text(), off, "what the person added after a run that wrote nothing is theirs")
 
 
 class DoctorTests(HandOverCase):
@@ -209,11 +256,60 @@ class CommandTests(HandOverCase):
         self.assertEqual(self.setup()["status"], "off")
         self.assertIsNone(card_contract.setting(self.root, "main_session"), "off stays off")
         self.run_omh("handover", "on")
+        text = self.text()
+        self.assertIn("Dry run, nothing changed", self.run_omh("handover", "off", "--dry-run")[1])
+        self.assertEqual(self.text(), text)
         self.write(self.text().replace("  enabled:\n", "  disabled: [omh]\n  enabled:\n"))
         self.assertIn("hermes plugins enable omh", self.run_omh("handover", "on")[1])
         self.assertEqual(self.run_omh("uninstall", "--all")[0], 0)
         self.assertNotIn("kanban", self.text())
         self.assertNotIn("oneshot_max_children", self.text())
+
+    def test_the_line_says_what_is_missing_while_nothing_starts_a_worker(self) -> None:
+        self.write(FRESH.replace("  enabled:\n    - omh\n", "  enabled: []\n"))
+        self.assertIn("hermes gateway start", self.run_omh("setup", "--no-interactive", "--no-menubar")[1])
+        self.assertIn("until then it does the work itself", self.run_omh("handover", "on")[1])
+        with mock.patch.object(setup_command, "gateway_is_running", return_value=True):
+            self.assertNotIn("hermes gateway start", self.run_omh("handover", "on")[1])
+
+    def test_a_trace_of_omh_or_a_choice_from_before_is_not_new(self) -> None:
+        new, home = FRESH.replace("  enabled:\n    - omh\n", "  enabled: []\n"), self.paths.omh_home
+
+        def earlier() -> None:  # what OMH 1.0.0 leaves after `omh uninstall`
+            home.joinpath("runtime").mkdir(parents=True)
+            home.joinpath("runtime/state.json").write_text('{"schema_version": 1, "last_setup": {"ok": true}}', encoding="utf-8")
+
+        for name, text, before in (("off before the first setup", new, lambda: self.run_omh("handover", "off")),
+                                   ("switched on in Hermes", FRESH, lambda: None), ("a setup from before", new, earlier)):
+            with self.subTest(name=name):
+                shutil.rmtree(home, ignore_errors=True)
+                self.write(text)
+                before()
+                self.assertNotEqual(self.setup()["status"], "on")
+                self.assertIsNone(card_contract.setting(self.root, "main_session"))
+
+    def test_uninstall_leaves_a_choice_it_did_not_write(self) -> None:
+        free = "  entries:\n    omh:\n      settings:\n        main_session: free\nplatform_toolsets:"
+        self.write(FRESH.replace("platform_toolsets:", free))
+        self.setup()
+        self.assertEqual(self.run_omh("uninstall", "--all")[0], 0)
+        self.assertEqual(card_contract.setting(self.root, "main_session"), "free")
+
+    def test_new_is_read_before_the_first_question(self) -> None:
+        self.write(FRESH.replace("  enabled:\n    - omh\n", "  enabled: []\n"))
+
+        def answered(_args, paths, _language) -> None:
+            update_state(paths, {"update_check": "off"})
+            if leaves:
+                raise KeyboardInterrupt
+
+        with mock.patch.object(setup_command, "_setup_should_interact", return_value=True), mock.patch.object(
+                setup_command, "_run_setup_wizard", side_effect=answered):
+            leaves = True
+            with self.assertRaises(KeyboardInterrupt):
+                self.run_omh("setup", "--no-menubar", "--json")
+            leaves = False
+            self.assertEqual(self.setup()["status"], "on", "also after a first run that was left at a question")
 
     def test_an_install_that_is_there_already_is_only_told(self) -> None:
         self.write(SMALL.replace("  - omh\n", "  - other\n"))
@@ -251,7 +347,8 @@ class CommandTests(HandOverCase):
         self.assertIn("default_assignee: shop", self.text(shop))
         self.assertEqual(self.run_omh("handover", "off", "--profile", "shop")[0], 0)
         self.assertEqual((self.text(shop), self.text()), (before, main_text))
-        self.assertEqual(self.run_omh("handover", "on", "--profile", "nobody")[0], 2)
+        code, out = self.run_omh("handover", "on", "--profile", "nobody", "--json")
+        self.assertEqual((code, json.loads(out)["status"]), (2, "refused"))
 
 
 if __name__ == "__main__":

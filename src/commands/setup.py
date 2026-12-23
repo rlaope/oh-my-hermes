@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable, Iterable
+from contextlib import suppress
 import json
 import os
 from pathlib import Path
@@ -107,7 +108,7 @@ from ..install.skill_registration import (
 from ..doctor import DEFAULT_DOCTOR_NEXT_ACTION, doctor_ok, recommended_next_action, run_doctor
 from ..maintenance.build_identity import probe_build_identity
 from ..maintenance.doctor import run_doctor_advisories
-from ..maintenance.hermes_gateway import gateway_restart_hint, gateway_restart_hints, refresh_skill_dir_caches
+from ..maintenance.hermes_gateway import gateway_is_running, gateway_restart_hint, gateway_restart_hints, refresh_skill_dir_caches
 from ..executors import CODING_EXECUTOR_TARGETS
 from ..hashutil import sha256_file
 from ..installer import (
@@ -1620,7 +1621,12 @@ def _unregister_and_reverse(
             record_is_complete=bool(owned),
         )
         return ConfigChange(change.changed or cleanup.changed, change.message, cleanup.text), []
-    handed = hand_over.turn_off(change.text, hand_over.recorded_in(record, paths.hermes_home))
+    homes = cast(dict[str, Any], record.get(hand_over.STATE_KEY) or {})
+    left = []
+    try:
+        handed = hand_over.turn_off(change.text, hand_over.written(change.text, homes.get(str(paths.hermes_config_path))))
+    except ValueError as why:
+        handed, left = ConfigChange(False, "", change.text), [{"key": hand_over.STATE_KEY, "status": "kept", "detail": str(why)}]
     reversal, rows = reverse_managed_config(
         handed.text,
         record,
@@ -1629,7 +1635,7 @@ def _unregister_and_reverse(
     )
     return (
         ConfigChange(change.changed or handed.changed or reversal.changed, change.message, reversal.text),
-        [row.as_dict() for row in rows],
+        [*left, *(row.as_dict() for row in rows)],
     )
 
 
@@ -2949,27 +2955,35 @@ def _cmd_apply_profile(args: argparse.Namespace) -> int:
 
 def cmd_handover(args: argparse.Namespace) -> int:
     """`omh handover on|off [--profile <name>]`: the chat gives project work to a worker, or does it itself again."""
-    paths, name, where = _paths(args), args.bot_profile, ""
+    paths, name, where, why, dry_run = _paths(args), args.bot_profile, "", "", bool(args.dry_run)
     if name not in (None, "default"):
-        profile_dir, refusal = named_hermes_profile(paths.hermes_home, str(name))
-        if profile_dir is None:
-            raise OmhError(refusal)
-        paths, where = _paths(_profile_clone(args, paths, profile_dir)), f" --profile {name}"
-    if args.state == "on" and (omh := _omh_switch(paths)) != "on":
+        profile_dir, why = named_hermes_profile(paths.hermes_home, str(name))
+        if profile_dir is not None:
+            paths, where, why = _paths(_profile_clone(args, paths, profile_dir)), f" --profile {name}", ""
+    if not why and args.state == "on" and (omh := _omh_switch(paths)) != "on":
         off = f"OMH is off in the profile {name}; `omh apply{where}` turns it on or says why it cannot"
-        raise OmhError(off if where else _main_home_left_alone(paths, omh))
-    result = hand_over.switch(paths, args.state == "on", dry_run=bool(args.dry_run))
-    refused = result["status"] == "refused"
+        why = off if where else _main_home_left_alone(paths, omh)
+    result = {"status": "refused", "reason": why, "changed": False} if why else _with_gateway(
+        paths, hand_over.switch(paths, args.state == "on", dry_run=dry_run))
+    refused, chat = result["status"] == "refused", "Dry run, nothing changed. With the change, the chat" if dry_run else "The chat"
     if _wants_json(args):
-        _print_json({"schema_version": "omh_handover/v1", "profile": name or "default", **result, "dry_run": bool(args.dry_run)})
+        _print_json({"schema_version": "omh_handover/v1", "profile": name or "default", **result, "dry_run": dry_run})
     elif refused:
         print(f"omh: nothing changed: {result['reason']}", file=sys.stderr)
     elif args.state == "off":
-        print("The chat does project work itself again.")
+        print(f"{chat} does project work itself again." + (
+            " Only `main_session: free` goes from config.yaml: OMH has no note of writing anything else there." if result.get("unrecorded") else ""))
     else:
-        print("The chat gives project work to a worker and brings back one checked result. Open a new chat to use it; "
-              f"`omh handover off{where}` turns this off.")
+        print(f"{chat} gives project work to a worker " + (
+            "once Hermes' background service runs (`hermes gateway start`); until then it does the work itself. " if result.get("waits") else
+            "and brings back one checked result. ") + f"Open a new chat to use it; `omh handover off{where}` turns this off.")
     return 2 if refused else 0
+
+
+def _with_gateway(paths: OmhPaths, handed: dict[str, Any]) -> dict[str, Any]:
+    """`waits`: switched on, but nothing starts a worker now. The main profile's gateway does that for every profile."""
+    waits = handed["status"] == "on" and not gateway_is_running(primary_hermes_home(paths.hermes_home))
+    return {**handed, **({"waits": True} if waits else {})}
 
 
 def _carry_theme_choice(
@@ -3927,10 +3941,26 @@ def cmd_setup(args: argparse.Namespace) -> int:
         if not stdout_is_terminal:
             _print_json(refusal)
         return _setup_exit_code(refusal)
-    if _setup_should_interact(args):
-        if not _setup_paths_were_explicit(args) and not getattr(args, "scope", None):
-            args.scope = _ask_setup_scope(use_color=_use_color(), language=language)
-            paths = _paths(args)
+    asks = _setup_should_interact(args)
+    if asks and not _setup_paths_were_explicit(args) and not getattr(args, "scope", None):
+        args.scope = _ask_setup_scope(use_color=_use_color(), language=language)
+        paths = _paths(args)
+    # Setup asks for OMH in the main home, but not over a config that disables it: that home stays as it is.
+    try:
+        main_off = PLUGIN_NAME in plugin_enablement(read_config(paths.hermes_config_path))["disabled"]
+    except (OSError, UnicodeError) as exc:
+        if not args.skip_apply:
+            raise OmhError(f"OMH cannot read {paths.hermes_config_path} ({exc}); repair that file and run `omh setup` again") from exc
+        main_off = False
+    registers = not (args.skip_apply or main_off)
+    is_main = primary_hermes_home(paths.hermes_home) == paths.hermes_home
+    # Before the wizard, whose answers are the first trace of OMH here.
+    new_home = (registers and is_main and hand_over.ON_FOR_NEW_INSTALLS and _omh_switch(paths) == "new"
+                and hand_over.is_new(paths, read_config(paths.hermes_config_path)))
+    if new_home and not args.dry_run:
+        with suppress(OSError):  # `switch` says it
+            hand_over.remember(paths, {"pending": "on"})
+    if asks:
         _run_setup_wizard(args, paths, language)
     if getattr(args, "star", False):
         _star_github_repo(language=language, use_color=_use_color(), dry_run=bool(args.dry_run))
@@ -3946,18 +3976,6 @@ def cmd_setup(args: argparse.Namespace) -> int:
     setup_menubar = _setup_should_attempt_menubar(args)
     total_steps = 5 + (1 if args.with_mcp else 0) + (1 if args.profile_pack else 0) + (1 if setup_menubar else 0)
     step_index = 1
-    # Setup asks for OMH in the main home, but not over a config that disables it: that home stays as it is.
-    try:
-        main_off = PLUGIN_NAME in plugin_enablement(read_config(paths.hermes_config_path))["disabled"]
-    except (OSError, UnicodeError) as exc:
-        if not args.skip_apply:
-            raise OmhError(f"OMH cannot read {paths.hermes_config_path} ({exc}); repair that file and run `omh setup` again") from exc
-        main_off = False
-    registers = not (args.skip_apply or main_off)
-    is_main = primary_hermes_home(paths.hermes_home) == paths.hermes_home
-    new_home = registers and is_main and hand_over.ON_FOR_NEW_INSTALLS and _omh_switch(paths) == "new"
-    if new_home and not args.dry_run:
-        hand_over.remember(paths, {"pending": True})
 
     progress.step(step_index, total_steps, tr(language, "step_install_skills"))
     steps: dict[str, object] = {"install": _install_result(args)}
@@ -3985,7 +4003,7 @@ def cmd_setup(args: argparse.Namespace) -> int:
     plugin_smoke_cache: dict[tuple[object, ...], dict[str, object]] = {}
     steps["plugin"] = {"status": "off"} if main_off else _plugin_setup_result(args, paths, smoke_cache=plugin_smoke_cache)
     if registers:
-        steps["hand_over"] = hand_over.at_setup(paths, new=new_home, dry_run=bool(args.dry_run))
+        steps["hand_over"] = _with_gateway(paths, hand_over.at_setup(paths, new=new_home, dry_run=bool(args.dry_run)))
         steps["desktop_themes"] = _desktop_themes_result(args, paths)
     # Every install gets the editable mixture-chain override document so
     # customizing routing is a config edit, not a source edit.
@@ -6191,7 +6209,8 @@ def _print_setup_summary(payload: dict[str, object], *, language: str = "en") ->
     _print_memory_provider_summary(steps, language)
     handed = cast(dict[str, Any], steps.get("hand_over", {}))
     if handed.get("changed") or handed.get("status") in ("available", "refused"):
-        print(f"  {tr(language, 'hand_over_' + str(handed['status']), reason=handed.get('reason', ''))}")
+        key = "waits" if handed.get("waits") else handed["status"]
+        print(f"  {tr(language, f'hand_over_{key}', reason=handed.get('reason', ''))}")
 
     menubar = steps.get("menubar")
     if isinstance(menubar, dict) and str(menubar.get("status", "not_requested")) != "not_requested":

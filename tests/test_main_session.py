@@ -17,11 +17,12 @@ import unittest
 from unittest import mock
 
 from _module_patch import patch_modules
+from omh.install import hand_over
 from omh.plugin_bundle.omh import card_contract, chat_card, kanban_lifecycle, main_session
 from omh.plugin_bundle.omh.hooks import llm_hooks, result_transforms, tool_hooks
 
 try:
-    from gateway import session_context
+    from gateway import session_context, status as gateway_status
     from hermes_cli import kanban_db as kb, kanban_db_boards, kanban_db_connect as kbc, kanban_db_dispatch as kbd
     from hermes_cli import kanban_db_notify as kbn, plugin_session
     from hermes_state import SessionDB
@@ -120,9 +121,10 @@ class Case(unittest.TestCase):
         self.home = Path(folder.name).resolve() / "hermes"
         self.home.mkdir()
         self.choose("free")
-        env = mock.patch.dict(os.environ, {"OMH_HOME": str(self.home / "omh")})
-        env.start()
-        self.addCleanup(env.stop)
+        for patcher in (mock.patch.dict(os.environ, {"OMH_HOME": str(self.home / "omh")}),
+                        mock.patch.object(main_session, "_nobody", return_value="")):  # a worker takes the cards
+            patcher.start()
+            self.addCleanup(patcher.stop)
         self.addCleanup(main_session._turns.clear)
         self.addCleanup(main_session._earlier.clear)
         self.turns, self.opened = 0, ""
@@ -550,6 +552,69 @@ class BoardCase(Case):
     def state(self, tid: str, board: str | None = None) -> tuple[str, list[str]]:
         with kbc.connect_closing(board=board) as conn:
             return kb.get_task(conn, tid).status, [c.body for c in kb.list_comments(conn, tid)]
+
+
+class NobodyTests(BoardCase):
+    """Work is handed over only when something takes it. The gateway is this test, by Hermes' own lock and record."""
+
+    def setUp(self) -> None:
+        ask = main_session._nobody
+        super().setUp()
+        for patcher in (mock.patch.object(main_session, "_nobody", ask), mock.patch.object(gateway_status, "_read_process_cmdline", return_value="")):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.addCleanup(self.gateway, False)
+
+    def gateway(self, runs: bool) -> None:
+        gateway_status.release_gateway_runtime_lock()
+        (self.home / "gateway.pid").unlink(missing_ok=True)
+        if runs:
+            with mock.patch.object(gateway_status, "_record_argv", return_value=["hermes_cli/main.py", "gateway", "run"]):
+                self.assertTrue(gateway_status.acquire_gateway_runtime_lock())
+                gateway_status.write_pid_file()
+
+    def handed_over(self) -> bool:
+        """One turn of the person's: whether the chat gives work away, which it does exactly when it has no shell."""
+        with self.chat():
+            self.said = (self.open("add a --shout flag to my repo") or {}).get("context", "")
+            names, refused = self.names(), self.before("terminal", {"command": "ls"})
+        self.assertEqual(names is None, refused is None, "what is offered and what is allowed go together")
+        return names is not None
+
+    def test_the_chat_works_itself_while_no_gateway_runs(self) -> None:
+        self.assertFalse(self.handed_over())
+        self.assertEqual(self.said, "", "and is told nothing new")
+        self.gateway(True)
+        self.assertTrue(self.handed_over(), "the next turn hands over again, with nothing to switch")
+        task = self.task("Add --shout")
+        self.gateway(False)
+        self.assertFalse(self.handed_over())
+        for part in (task, "Add --shout", "Nobody works on", "hermes gateway start"):
+            self.assertIn(part, self.said, "what it says about the waiting card is true")
+
+    def test_a_board_that_lets_nothing_run_is_the_same(self) -> None:
+        self.gateway(True)
+        free = (self.home / "config.yaml").read_text(encoding="utf-8")
+        for kanban, taken in (("dispatch_in_gateway: false", False), ("max_spawn: 0", False), ("max_spawn: 1", True), ("dispatch_profiles: []", False),
+                              ("dispatch_profiles:", False), ("dispatch_profiles: sage", False), ("dispatch_profiles: [Default]", True),
+                              ("default_assignee: ghost", False), ("auto_decompose: false", True)):
+            with self.subTest(kanban=kanban):
+                text = f"{free}kanban:\n  {kanban}\n"
+                (self.home / "config.yaml").write_text(text, encoding="utf-8")
+                self.assertEqual(self.handed_over(), taken)
+                self.assertEqual(not hand_over.worker_problem(self.home, text), taken, "setup and doctor give the same answer")
+
+    def test_the_main_profile_answers_for_every_other_one(self) -> None:
+        main, shop = self.home, self.home / "profiles" / "shop"
+        shop.mkdir(parents=True)
+        clone = f"{(main / 'config.yaml').read_text(encoding='utf-8')}kanban:\n  default_assignee: default\n"
+        (shop / "config.yaml").write_text(clone, encoding="utf-8")
+        with mock.patch.object(self, "home", shop), mock.patch.dict(os.environ, {"HERMES_HOME": str(shop)}):
+            self.assertFalse(self.handed_over())
+        self.gateway(True)
+        self.assertEqual(main_session._nobody(shop), "")
+        self.choose(None)
+        self.assertIn("omh doctor", main_session._nobody(shop), "the main profile checks no cards any more")
 
 
 class NewsTests(BoardCase):

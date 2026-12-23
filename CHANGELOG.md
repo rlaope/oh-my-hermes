@@ -12,7 +12,8 @@ All notable changes will be documented here.
   in an install that is there already: `omh handover on` turns it on, and
   `--profile <name>` names a bot profile. A setting of yours is never overwritten;
   when one stands against it, nothing changes and the command says which.
-  `omh doctor` says when the chat hands work over and no worker can take it.
+  While nothing takes a card, such as without Hermes' background service, the chat
+  does the work itself; `omh doctor` names the reason.
 - **One line is enough, and the chat stays free.** With
   `plugins.entries.omh.settings.main_session: free` and Hermes'
   `kanban` tools, the omher main chat, the `omh` terminal and messaging chats do

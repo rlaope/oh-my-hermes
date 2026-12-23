@@ -158,6 +158,28 @@ def _hand_over(home: Path) -> str:
             "task exists.")
 
 
+def _nobody(home: Path) -> str:
+    """Why nobody takes and checks a card of this chat now, as Hermes' board code answers for the main profile; "" when somebody does.
+
+    The main profile's gateway starts every card. A chat's own gateway proves nothing: it starts cards only when no other did at its start.
+    """
+    from hermes_cli import kanban, kanban_db_dispatch
+    from hermes_constants import reset_hermes_home_override, set_hermes_home_override
+
+    root, worker = kanban_board_reader.hermes_root(home), card_contract.worker(home)
+    scope = set_hermes_home_override(root)
+    try:
+        started, why = kanban._check_dispatcher_presence(root)
+        limit, takes = kanban_db_dispatch.resolve_dispatch_caps()["max_spawn"], kanban_db_dispatch._profile_exists_fn()
+    finally:
+        reset_hermes_home_override(scope)
+    if not started:
+        return why
+    if limit is not None and limit < 1 or takes and not takes(worker):
+        return f"Hermes starts no card for {worker}; `omh doctor` says why."
+    return "" if card_contract.enabled(home, worker) else f"OMH checks no cards of {worker}; `omh doctor` says what helps."
+
+
 def open_turn(**kwargs: Any) -> dict[str, str] | None:
     """`pre_llm_call`: the whole answer to board news, or a note for this turn's context (`alone`: and no other note)."""
     return _safe(_open, kwargs)
@@ -176,7 +198,11 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
     message = _flatten(kwargs.get("user_message"))[0]
     if (chat := _chat(home, str(kwargs.get("session_id") or ""))) is None:
         return None
-    turn = _turns[str(kwargs["turn_id"])] = _Turn(chat, home, _hand_over(home), turn_origin())
+    turn = _Turn(chat, home, _hand_over(home), turn_origin())
+    if turn.origin != "kanban_wake" and (why := _safe(_nobody, home, failed="")):  # cannot tell: hand over
+        left = [f"- {task} \"{rows[-1]['title']}\"" for (_, task), rows in _events(turn, "t.status = 'ready'", kinds=("created",)).items()]
+        return {"context": "\n".join([f"[OMH main session] Nobody works on these tasks now. {why}", *left])} if left else None
+    _turns[str(kwargs["turn_id"])] = turn
     while len(_turns) > 500:
         del _turns[next(iter(_turns))]
     if turn.origin == "kanban_wake":
@@ -209,20 +235,20 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
                        "person's place."}
 
 
-def _events(turn: _Turn, where: str, *values: str) -> dict[tuple[str, str], list[sqlite3.Row]]:
+def _events(turn: _Turn, where: str, *values: str, kinds: tuple[str, ...] = _NEWS) -> dict[tuple[str, str], list[sqlite3.Row]]:
     """(board, task) -> its news so far, oldest first. `ping`: the last event Hermes' plain notice told; a local chat shows none."""
     found: dict[tuple[str, str], list[sqlite3.Row]] = {}
     query = ("SELECT e.id, e.run_id, e.kind, e.payload, r.summary, t.id AS task, t.title, t.body, t.status, "
              "CASE s.platform WHEN 'local' THEN 0 ELSE s.last_ping_event_id END AS ping "
              "FROM kanban_notify_subs s JOIN tasks t ON t.id = s.task_id JOIN task_events e ON e.task_id = t.id "
              "LEFT JOIN task_runs r ON r.id = e.run_id WHERE s.platform = ? AND s.chat_id = ? AND "
-             f"COALESCE(s.thread_id, '') = ? AND e.kind IN ({','.join('?' * len(_NEWS))}) AND {where} ORDER BY e.id")
+             f"COALESCE(s.thread_id, '') = ? AND e.kind IN ({','.join('?' * len(kinds))}) AND {where} ORDER BY e.id")
     for board in kanban_board_reader.board_slugs(turn.home):
         if path := kanban_board_reader.kanban_db_path(turn.home, board):
             try:
                 with closing(connect_readonly(path, timeout=1.0)) as db:
                     db.row_factory = sqlite3.Row
-                    for row in db.execute(query, (*turn.chat, *_NEWS, *values)):
+                    for row in db.execute(query, (*turn.chat, *kinds, *values)):
                         found.setdefault((board, row["task"]), []).append(row)
             except sqlite3.Error:
                 continue

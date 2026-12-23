@@ -107,6 +107,7 @@ from ..plugin_pack import PLUGIN_NAME, inspect_plugin_bundle
 from ..install.plugin_pack import HERMES_PLUGIN_UPDATE_COMMAND, host_managed_plugin
 from ..install.config_reversal import MANAGED_CONFIG_WRITES_STATE_KEY, PLUGIN_OMH_HOME_KEY, load_managed_config_writes
 from ..install.hand_over import worker_problem
+from ..install.lifecycle_safety import primary_hermes_home
 from ..runtime.artifacts import read_state, read_state_error
 from ..skill_pack import CORE_SKILLS, builtin_skill_templates
 from ..system.security_posture import SECURITY_POSTURE_ENV_VAR, STRICT_POSTURE, resolve_security_posture
@@ -1000,13 +1001,13 @@ def hand_over_checks(paths: OmhPaths, config_text: str) -> list[Check]:
             problem = worker_problem(home.hermes_home, text)
         except (OSError, ValueError) as exc:
             problem = str(exc)
-        if not problem and not any(gateway_is_running(other.hermes_home) for _name, other, _text in homes):
+        if not problem and not gateway_is_running(primary_hermes_home(paths.hermes_home)):
             problem = "Hermes' gateway starts the worker, and it is not running. `hermes gateway start` starts it"
         why, _, action = problem.partition(". ")
         chat = f"the chat of profile {name}" if name else "the chat"
         checks.append(Check(
             f"hand_over:{name}" if name else "hand_over", True,
-            f"{chat} gives project work to a worker, but none takes it: {why}" if problem else f"{chat} gives project work to a worker",
+            f"{chat} does project work itself for now, since no worker takes it: {why}" if problem else f"{chat} gives project work to a worker",
             severity="warning" if problem else "ok", next_action=action,
         ))
     return checks
