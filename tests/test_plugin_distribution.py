@@ -1386,10 +1386,8 @@ print(json.dumps(observed, ensure_ascii=False))
                     "DYLD_INSERT_LIBRARIES": "/tmp/inject.dylib",
                 },
                 clear=False,
-            ), mock.patch.object(evidence_tool.subprocess, "run") as run:
-                run.return_value.returncode = 0
-                run.return_value.stdout = ""
-                run.return_value.stderr = ""
+            ), mock.patch.object(evidence_tool.subprocess, "Popen") as run:
+                run.return_value.__enter__.return_value = mock.Mock(returncode=0, communicate=lambda timeout: ("", ""))
                 safe = json.loads(
                     evidence_handler(
                         {

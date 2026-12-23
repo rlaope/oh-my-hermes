@@ -322,9 +322,9 @@ comment when the check fails, cannot run yet or takes longer, and none when file
 were uncommitted or an earlier run of the card may have worked already. If the
 check changes files that git does not ignore, OMH says nothing. In a worktree or
 scratch folder of the card it puts them back; in a `dir:` folder it leaves them,
-because they could be somebody else's work. After 10 seconds OMH stops the check,
-but tests that `npm test`, `uv run pytest` or a script started in a process of
-their own run on to their end next to the worker.
+because they could be somebody else's work. After 10 seconds OMH ends the check
+and the processes it started. Only a program that detached itself, such as a
+server a script leaves in the background, can go on.
 
 Contracts registered with `register_task_contract` or `compile-dag --register`
 follow the same rule but may name any other program. They now also accept

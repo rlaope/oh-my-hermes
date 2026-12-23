@@ -557,7 +557,8 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
         "network call, and runs entirely inside a TemporaryDirectory."
     ),
     "src/plugin_bundle/omh/tools/evidence_tool.py": (
-        "allowlisted local verification-command runner; its allowlist is itself gated below."
+        "allowlisted local verification-command runner; its allowlist is itself gated below. To end a command "
+        "with all it started, it also runs a fixed `ps -axo pid=,ppid=` (Windows: `taskkill /PID <that command> /T /F`)."
     ),
     "src/surfaces/menubar_app.py": (
         "`swiftc` compile plus `launchctl` load for the opt-in macOS menubar helper install."
