@@ -608,6 +608,27 @@ class WorkspaceTests(unittest.TestCase):
             self.assertTrue(dag_workspace._covered(inside, [r".\src\*.py"], base, resolve=False))
             self.assertFalse(dag_workspace._covered(other, [r".\src\*.py"], base, resolve=False))
 
+    def test_an_absolute_glob_through_a_link_covers_no_more_than_the_relative_one(self):
+        """A link inside the workspace (`sub -> ..`) once turned `<workspace>/src/api/sub/*.py` into `src/*.py`."""
+        from omh.plugin_bundle.omh import dag_workspace
+        with homes() as home:
+            real = (home.omh.parent / "ws").resolve()
+            (real / "src" / "api").mkdir(parents=True)
+            try:
+                os.symlink("..", real / "src" / "api" / "sub", target_is_directory=True)
+                os.symlink(".", real / "root", target_is_directory=True)
+            except OSError as error:  # Windows without the symlink right
+                self.skipTest(f"no symlinks here: {error}")
+            for resolve, normalize in ((True, dag_workspace._comparable), (False, dag_workspace._lexical)):
+                base = normalize(str(real))
+                for relative, scope in (("src/ui.py", "src/api/sub/*.py"), ("secret/vault.rs", "root/*.rs"),
+                                        ("vault.rs", "root/*.rs"), ("src/api/a.py", "src/*/")):
+                    with self.subTest(resolve=resolve, scope=scope):
+                        target = normalize(str(real / relative))
+                        self.assertFalse(dag_workspace._covered(target, [scope], base, resolve=resolve))
+                        absolute = f"{real}/{scope}"
+                        self.assertFalse(dag_workspace._covered(target, [absolute], base, resolve=resolve))
+
     def test_an_absolute_glob_inside_the_workspace_covers_the_nodes_own_files(self):
         """su-depth (2026-12-08): `<workspace>/src/ported_*.rs` matched nothing, so the guard refused its own files."""
         from omh.plugin_bundle.omh import dag_workspace

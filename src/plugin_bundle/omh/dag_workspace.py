@@ -40,7 +40,7 @@ def _covered(target: str, scope: Iterable[str], base: str, *, resolve: bool = Tr
             if os.path.isabs(os.path.expanduser(entry)):
                 # An absolute glob matches as the workspace-relative pattern it
                 # spells; one outside the workspace matches nothing.
-                inside = workspace_relative(entry, base, normalize)
+                inside = _spelled_inside(entry, base, normalize)
                 if inside is None:
                     continue
                 entry = inside
@@ -51,18 +51,27 @@ def _covered(target: str, scope: Iterable[str], base: str, *, resolve: bool = Tr
     return False
 
 
-def workspace_relative(entry: str, base: str, normalize: Callable[[str], str] | None = None) -> str | None:
+def _spelled_inside(entry: str, base: str, normalize: Callable[[str], str]) -> str | None:
+    """What an absolute glob spells below the workspace. Links that lead to ``base`` are
+    followed, links inside it never are: they would turn a narrow glob into a wide one."""
+    path = Path(os.path.normpath(os.path.expanduser(entry)))
+    for root in reversed(path.parents):
+        if normalize(str(root)) == base:
+            return path.relative_to(root).as_posix() + ("/" if entry.endswith(("/", "\\")) else "")
+    return None
+
+
+def workspace_relative(entry: str, base: str) -> str | None:
     """An absolute scope entry as a path relative to ``base``, or None when it is not inside it.
 
-    ``base`` is normalized the way ``normalize`` (default `_comparable`)
-    treats the entry, so links and case are handled the same on both sides.
-    A trailing separator is kept: a directory entry stays one. The write
-    guard, settle and the graph's overlap check (`dag_run.path_key`) share it.
+    Links and case are resolved, so two spellings of one path overlap in the
+    graph's check (`dag_run.path_key`). A trailing separator is kept: a
+    directory entry stays one.
     """
     expanded = os.path.expanduser(entry)
     if not base or not os.path.isabs(expanded):
         return None
-    path = (normalize or _comparable)(expanded)
+    path = _comparable(expanded)
     if not _inside(path, base):
         return None
     return os.path.relpath(path, base) + ("/" if entry.endswith(("/", "\\")) else "")
