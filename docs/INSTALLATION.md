@@ -5009,12 +5009,17 @@ chats, but not Hermes' own terminal chat (`hermes`).
   model and writes one line for each: started, busy, nothing to do yet, waiting
   for you, over the limit of 6 runs in 24 hours, or failed. The lines are kept
   with the schedule's runs (`hermes cron`).
-- You hear of a goal when it is reached or cannot go on without you: one message
-  in 24 hours for all goals and Outcomes together, and none for 7 days after one
-  you did not answer. Its workers cannot use another way to message you. In
-  between, ask the chat how it stands. A goal that only waits for a file closes on
-  the worker's report, without the `✓ OMH` line.
+- A goal that cannot go on without you asks you at once, one question at a time,
+  and waits for your answer. Other news of goals and Outcomes is one message in 24
+  hours for all of them together, and none for 7 days after one you did not
+  answer. In between, ask the chat how it stands. A worker's other known ways to
+  message you are refused; a script it writes itself is not looked into.
+- "Done" is OMH's own check here too. A goal that waits for a file from outside
+  needs no commit for it: OMH looks at the file where it is, and the `✓ OMH` line
+  says that no commit holds it.
 - "Stop that" ends a goal for good, also while a worker is on it.
+- All of this needs Hermes' gateway to run. While it is off nothing starts and
+  nobody is messaged; goals wait on the board and go on when it is back.
 
 Settings of the profile's `config.yaml`:
 

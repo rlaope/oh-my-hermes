@@ -394,7 +394,7 @@ def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | Non
         return _refuse(f"This chat hands work over, so {name} does not run here. Give the work to the board with {_CREATE}.")
     if name == _STOP and (stopped := _safe(open_goals.stop, args.get("board"), str(args.get("task_id")))):
         return _refuse(stopped)
-    if name == "cronjob_manage" and args.get("job_id") and _safe(open_goals.is_loop, turn.home, args["job_id"]):
+    if name == "cronjob_manage" and args.get("job_id") and _safe(open_goals._loop, args["job_id"]):
         return _refuse(f"This schedule moves every open goal. To stop one, call {_STOP} with the task_id of its card (kanban_list).")
     if name == _ANSWER:
         return _safe(_answer, turn, args, failed=_refuse("The answer could not be passed on. Tell the person."))
@@ -476,20 +476,13 @@ def result_note(kwargs: Mapping[str, Any]) -> str | None:
 
 def after_tool(kwargs: Mapping[str, Any], args: object) -> None:
     turn, name, result = _turns.get(str(kwargs.get("turn_id"))), kwargs.get("tool_name"), str(kwargs.get("result"))
-    if turn and turn.words and name == "kanban_show" and isinstance(args, Mapping) and '"task": {' in result:
-        _safe(_shown, turn, str(args.get("task_id")))
+    if turn is None and name == "kanban_block" and '"ok": true' in result:
+        _safe(open_goals.asked, runtime_paths.plugin_home(kwargs.get("hermes_home"), hermes=True))
     if turn and isinstance(args, Mapping) and '"ok": true' in result:
         if name == _CREATE:
             _safe(_filed, turn, args, result)
         elif name == _STOP:
             _safe(_stopped, turn, str(args.get("task_id")))
-
-
-def _shown(turn: _Turn, task: str) -> None:
-    """The person asked how a goal stands and read its question before the loop told it: now it can be answered."""
-    for (board, _), rows in _events(turn, "t.status IN ('blocked', 'triage') AND t.id = ?", task).items():
-        if rows[-1]["kind"] in _QUESTIONS and open_goals.seen(board, task, rows[-1]["id"]):
-            _mark({_key(turn, board, task): rows[-1]["id"]})
 
 
 def _filed(turn: _Turn, args: Mapping[str, Any], result: str) -> None:

@@ -38,12 +38,12 @@ _SENDS = re.compile(
     r"discord\w*|react_to_message|cronjob_manage|kanban_create|"
     r"(?:mcp|connectors)__[\w-]+?__(?!(?:[A-Z]+_)?(?:get|list|search|read|find|fetch)_)\w*(?:send|message|reply|forward|notify|sms)\w*", re.IGNORECASE)
 _SHELL = re.compile(r"\bhermes(?:_cli)?\b[^\n]*?\b(?:send|chat|(?:cron|kanban) (?!list|show))")
-_OURS = '".open_goals").look('
+_FILE = "omh-goals-by-oh-my-hermes.py"  # what the loop runs, and how it is known; a person may call a schedule or a script `omh-goals` too
 _SCRIPT = """import json, pathlib, sys
 if not pathlib.Path({bundle!r}).is_dir():  # OMH was removed
     from tools.cronjob_tools import cronjob
     jobs = json.loads(cronjob(action="list", include_disabled=True))["jobs"]
-    sys.exit(print(*(cronjob(action="remove", job_id=job["job_id"]) for job in jobs if job.get("script") == pathlib.Path(__file__).name)))
+    sys.exit(print(*(cronjob(action="remove", job_id=job["job_id"]) for job in jobs if job.get("script") == {file!r})))
 {load}print(importlib.import_module(spec.name + ".open_goals").look(pathlib.Path({home!r})))
 """
 _loops: set[Path] = set()
@@ -64,13 +64,14 @@ def _at(when: float) -> str:
 
 def person_wrote(home: Path) -> None:
     """A person's turn: it makes the loop when there is none, and it answers the last message nobody asked for."""
-    script, bundle, new, now = _script(home), str(Path(__file__).resolve().parent), False, int(time.time())
+    script, bundle, new, now = home / "scripts" / _FILE, str(Path(__file__).resolve().parent), False, int(time.time())
     if home not in _loops or not script.exists():
         script.parent.mkdir(parents=True, exist_ok=True)
         with state_file_lock(main_session.told_path()):  # the gateway and a terminal chat may both be at their first message
-            script.write_text(_SCRIPT.format(bundle=bundle, load=persistent_outcome.LOAD_BUNDLE.format(bundle=bundle), home=str(home)), encoding="utf-8")
-            if (new := _loop(home) is None) and not persistent_outcome._cron(
-                    action="create", schedule=f"every {_EVERY // 60}m", name=LOOP, script=script.name, no_agent=True, deliver="local").get("success"):
+            load = persistent_outcome.LOAD_BUNDLE.format(bundle=bundle)
+            script.write_text(_SCRIPT.format(bundle=bundle, file=_FILE, load=load, home=str(home)), encoding="utf-8")
+            if (new := not _loop()) and not persistent_outcome._cron(
+                    action="create", schedule=f"every {_EVERY // 60}m", name=LOOP, script=_FILE, no_agent=True, deliver="local").get("success"):
                 raise RuntimeError("the scheduler did not take the loop")
         _loops.add(home)
     if _SAID not in (told := main_session._told()):  # nothing was ever said, or the record was lost: then count from now
@@ -79,22 +80,10 @@ def person_wrote(home: Path) -> None:
         main_session._mark({_HEARD: max(now, told[_SAID] + 1)})
 
 
-def _script(home: Path) -> Path:
-    """The loop's own file. A person's file of that name stays as it is."""
-    names = (home / "scripts" / f"{LOOP}{end}.py" for end in ("", *(f"-{number}" for number in range(2, 100))))
-    return next(path for path in names if not path.exists() or _OURS in path.read_text(encoding="utf-8", errors="replace"))
-
-
-def _jobs() -> list[dict[str, Any]]:
-    return persistent_outcome._cron(action="list", include_disabled=True).get("jobs", [])
-
-
-def _loop(home: Path) -> str | None:
-    return next((job["job_id"] for job in _jobs() if job.get("script") == _script(home).name), None)
-
-
-def is_loop(home: Path, name: object) -> bool:
-    return [job["job_id"] for job in _jobs() if name in (job["job_id"], job["name"])] == [_loop(home)]
+def _loop(name: object = None) -> str | None:
+    """The id of the schedule that is the loop; with a name or an id, only when it is that one."""
+    jobs = persistent_outcome._cron(action="list", include_disabled=True).get("jobs", [])
+    return next((job["job_id"] for job in jobs if job.get("script") == _FILE and name in (None, job["job_id"], job["name"])), None)
 
 
 def stop(board: Any, task: str) -> str:
@@ -112,18 +101,6 @@ def stop(board: Any, task: str) -> str:
     lives = end and (how := json.loads(end[0])).get("prev_pid") and not how.get("terminated")
     return ("Done, not an error: this goal is stopped for good and no worker comes back to it. Tell the person in one line." + (
         " Say too that its last worker still runs: Hermes could not end it, and OMH refuses its next tool call." if lives else ""))
-
-
-def seen(board: Any, task: str, event: int) -> bool:
-    """The person read a goal's question in the chat before the loop let it out, so nothing is left to tell. False for a card that is no goal."""
-    from hermes_cli import kanban_db, kanban_db_connect, kanban_db_notify
-
-    with kanban_db_connect.connect_closing(board=board) as conn:
-        if not card_contract.goal(conn, task, kanban_db.get_task(conn, task).body):
-            return False
-        for sub in kanban_db_notify.list_notify_subs(conn, task):
-            _let_out(conn, sub, event)
-    return True
 
 
 # ---- a run of a goal ----
@@ -168,16 +145,24 @@ def _no_question(home: Path, card: Mapping[str, Any], until: str, kind: object) 
     checks = (kanban_lifecycle.load_task_contract(**where) or {}).get("verify_commands") or ()
     if not kanban_lifecycle.passes_now(Path(card["workspace_path"] or ""), checks):
         return ""
-    run, receipt = card["current_run_id"], kanban_lifecycle.load_task_receipt(**where) or {}
-    if until != "no end" and receipt.get("ok") and receipt["run_id"] == run and kanban_lifecycle.evaluate_completion_gate(
-            **where, tool_name="kanban_complete")[0]:
-        return ("OMH ran this card's check and it passed, so the goal is reached and nothing is left to ask: call kanban_complete. What the "
-                "person should know goes into its summary.")
-    if run in _sent_back:
+    run = card["current_run_id"]
+    reached = until != "no end" and kanban_lifecycle.evaluate_completion_gate(**where, tool_name="kanban_complete")[0]
+    if not reached and run in _sent_back:
         return ""
     _sent_back.add(run)
-    way = "park the card with kanban_schedule" if until == "no end" else "commit what you changed, run `omh coding verify-task` and call kanban_complete"
-    return f"The command in Done when passes now. If that settles it, {way}. If the goal cannot go on without the person, call kanban_block again."
+    way = ("park the card with kanban_schedule" if until == "no end" else "call kanban_complete; what the person should know goes into its summary"
+           if reached else "commit what you changed, run `omh coding verify-task` and call kanban_complete")
+    return f"The command in Done when passes now, so {way}." + (
+        "" if reached else " Only if the goal cannot go on without the person, call kanban_block again.")
+
+
+def asked(home: Path) -> None:
+    """A question goes out as soon as it is on the board. One that this misses goes out at the next look."""
+    from hermes_cli import kanban_db_connect
+
+    if this_run(home):
+        with kanban_db_connect.connect_closing() as conn:
+            _step(conn, conn.execute("SELECT * FROM tasks WHERE id = ?", (os.environ["HERMES_KANBAN_TASK"],)).fetchone(), time.time())
 
 
 def _park(args: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -233,8 +218,8 @@ def look(home: Path) -> str:
     from hermes_cli import kanban_db_connect
 
     if not _on(home):
-        persistent_outcome._cron(action="remove", job_id=_loop(home))
-        _script(home).unlink(missing_ok=True)
+        persistent_outcome._cron(action="remove", job_id=_loop())
+        (home / "scripts" / _FILE).unlink(missing_ok=True)
         return "`main_session: free` is switched off, so the loop removed itself. Open goals stay on the board and wait."
     now, lines = time.time(), []
     for board in kanban_board_reader.board_slugs(home):
@@ -246,15 +231,15 @@ def look(home: Path) -> str:
                 if json.loads(card["made"])["home"] == str(home) and card_contract.stays_open(card["body"]):
                     line = main_session._safe(_step, conn, card, now, failed="failed: OMH could not read or move this card")
                     lines += [f"- {card['title']} ({card['id']}): {line}"] if line else []
-    return "\n".join([*(main_session._safe(_before, home) or ()), *(lines or ["Nothing to do: no goal is open."])])
+    return "\n".join([*(main_session._safe(_before) or ()), *(lines or ["Nothing to do: no goal is open."])])
 
 
-def _before(home: Path) -> list[str]:
+def _before() -> list[str]:
     """What Hermes' own ledger says of the time before this look, when that was no finished look."""
     from cron import executions
 
     return [f"Before this look Hermes was off or paused: {row['error']}." if row["status"] == "missed" else "The look before this one failed."
-            for row in executions.list_executions(job_id=_loop(home) or LOOP, limit=2)[1:] if row["status"] != "completed"]
+            for row in executions.list_executions(job_id=_loop() or LOOP, limit=2)[1:] if row["status"] != "completed"]
 
 
 def _step(conn: sqlite3.Connection, card: sqlite3.Row, now: float) -> str:
@@ -316,19 +301,12 @@ def _tell(conn: sqlite3.Connection, task: str, event: int, asks: bool) -> str:
     """Let the notice of `event` out of the card, once; "" when Hermes has collected it. Only news waits for its turn."""
     from hermes_cli import kanban_db_notify
 
-    subs = kanban_db_notify.list_notify_subs(conn, task)
-    if not subs:
+    if not (subs := kanban_db_notify.list_notify_subs(conn, task)):
         return "nobody hears of it: Hermes keeps no chat for this card"
-    if event <= subs[0]["last_event_id"] < _MUTE:
+    if event <= (cursor := subs[0]["last_event_id"]) < _MUTE:
         return ""
-    if subs[0]["last_event_id"] == _MUTE:
+    if cursor == _MUTE:
         if not asks and (why := hold_back()):
             return f"not told yet: {why}"
-        _let_out(conn, subs[0], event - 1)
+        kanban_db_notify.rewind_notify_cursor(conn, task_id=task, **{key: subs[0][key] for key in _CHAT}, claimed_cursor=_MUTE, old_cursor=event - 1)
     return "on its way to the person"
-
-
-def _let_out(conn: sqlite3.Connection, sub: Mapping[str, Any], cursor: int) -> None:
-    from hermes_cli import kanban_db_notify
-
-    kanban_db_notify.rewind_notify_cursor(conn, task_id=sub["task_id"], **{key: sub[key] for key in _CHAT}, claimed_cursor=_MUTE, old_cursor=cursor)

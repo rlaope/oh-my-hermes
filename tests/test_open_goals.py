@@ -103,13 +103,17 @@ class GoalCase(chats.BoardCase):
         self.runs[tid] = str(run.current_run_id)
         ecosystem_hooks.kanban_task_claimed(task_id=tid, board="default", assignee="default", run_id=run.current_run_id)
 
-    def worker(self, tid: str, tool: str, **args) -> dict:
-        """One tool call of the card's worker, through OMH's hook into Hermes' own handler."""
+    def worker(self, tid: str, tool: str, hooked: bool = True, **args) -> dict:
+        """One tool call of the card's worker, through OMH's hooks and Hermes' own handler; not `hooked`: it dies before the second hook."""
         with mock.patch.dict(os.environ, {"HERMES_KANBAN_TASK": tid, "HERMES_KANBAN_RUN_ID": self.runs.get(tid, ""), "HERMES_PROFILE": "default"}):
             said = self.asked(tid, tool, args)
             if said and said["action"] == "block":
                 return {"refused": said["message"]}
-            return json.loads(kanban_tools.registry.dispatch(tool, {**args, **(said or {}).get("args", {})}))
+            result = kanban_tools.registry.dispatch(tool, {**args, **(said or {}).get("args", {})})
+            if hooked:
+                tool_hooks.post_tool_call(tool_name=tool, args=args, result=result, session_id="worker", tool_call_id="w1", turn_id="worker-1",
+                                          hermes_home=str(self.home), omh_home=str(self.home / "omh"))
+            return json.loads(result)
 
     def asked(self, tid: str, tool: str, args: dict | None = None) -> dict | None:
         """What OMH says to that call; None lets it run as it is."""
@@ -336,7 +340,7 @@ class LoopTests(GoalCase):
 
     def test_the_loops_script_runs_by_itself_and_ends_with_omh(self) -> None:
         self.person("hello")
-        script = self.home / "scripts" / f"{open_goals.LOOP}.py"
+        script = self.home / "scripts" / open_goals._FILE
 
         def run() -> str:
             done = subprocess.run([sys.executable, "-B", str(script)], capture_output=True, text=True, timeout=60)
@@ -500,30 +504,40 @@ class StopTests(GoalCase):
 class QuestionTests(GoalCase):
     """A goal that cannot go on without the person asks at once; what only looks like a question is news."""
 
-    def asks(self, tid: str, reason: str = "Which login page?", kind: str = "needs_input") -> dict:
-        return self.worker(tid, "kanban_block", reason=reason, kind=kind)
+    def asks(self, tid: str, reason: str = "Which login page?", kind: str = "needs_input", **more) -> dict:
+        return self.worker(tid, "kanban_block", reason=reason, kind=kind, **more)
 
-    def asked_one(self, **goal) -> str:
+    def asked_one(self, hooked: bool = True, **goal) -> str:
         tid = self.goal(**goal)
         self.run_of(tid)
-        self.assertTrue((said := self.asks(tid)).get("ok"), said)
+        self.assertTrue((said := self.asks(tid, hooked=hooked)).get("ok"), said)
         return tid
 
-    def test_it_goes_out_at_the_next_look_whatever_was_said_before_and_once(self) -> None:
+    def answers(self, tid: str, words: str) -> None:
+        self.person(words, platform="discord")
+        with self.chat("discord"):
+            self.assertEqual(self.before("kanban_unblock", {"task_id": tid})["action"], "modify")
+        with kbc.connect_closing() as conn:
+            self.assertTrue(kb.unblock_task(conn, tid))
+
+    def test_it_goes_out_at_once_whatever_was_said_before_and_once(self) -> None:
         self.reached("Site")
         self.look()
         self.told()  # and no answer: seven days without news
         tid = self.asked_one()
-        self.assertEqual(self.told(), [], "the loop alone lets a goal speak")
-        self.assertIn("paused: it waits for the person; on its way to the person", self.look(HOUR / 2))
         self.assertEqual(self.told(), [tid])
         for _ in range(10):
-            self.assertNotIn("way", self.look(DAY))
+            self.assertRegex(self.look(DAY), r"paused: it waits for the person(\n|$)")
             self.assertEqual(self.told(), [])
+
+    def test_one_whose_worker_died_goes_out_at_the_next_look(self) -> None:
+        tid = self.asked_one(hooked=False)
+        self.assertEqual(self.told(), [])
+        self.assertIn("paused: it waits for the person; on its way to the person", self.look(HOUR / 2))
+        self.assertEqual((self.told(), self.look(DAY).count("way"), self.told()), ([tid], 0, []))
 
     def test_it_neither_uses_nor_starts_the_limit(self) -> None:
         self.asked_one()
-        self.look()
         self.told()
         site = self.reached("Site")
         self.look()
@@ -531,7 +545,6 @@ class QuestionTests(GoalCase):
         shop = self.reached("Shop")
         self.look(3 * DAY)
         self.asked_one()
-        self.look()
         self.assertEqual(len(self.told()), 1)
         self.look(4 * DAY - HOUR)
         self.assertEqual(self.told(), [])
@@ -540,7 +553,6 @@ class QuestionTests(GoalCase):
 
     def test_the_next_one_needs_an_answer_to_this_one(self) -> None:
         tid = self.asked_one()
-        self.look()
         self.assertEqual(self.told(), [tid])
         other = self.task("Fix the login")
         self.run_of(other)
@@ -548,21 +560,19 @@ class QuestionTests(GoalCase):
         with kbc.connect_closing() as conn:
             kb.recompute_ready(conn)
             self.assertIsNone(kb.claim_task(conn, tid))
-        self.person("the new one", platform="discord")
-        with self.chat("discord"):
-            self.assertEqual(self.before("kanban_unblock", {"task_id": tid})["action"], "modify")
-        with kbc.connect_closing() as conn:
-            kb.unblock_task(conn, tid)
+        self.answers(tid, "the new one")
         self.run_of(tid)
         self.assertEqual(self.told(), [], "the open subscription is mute again once a run starts")
         self.asks(tid, "And which button?")
-        self.look(HOUR / 2)
-        self.assertEqual(self.told(), [tid])
-        self.assertIn("And which button?", self.person("the blue one", platform="discord"))
+        self.assertEqual((self.told(), self.status(tid)), ([tid], "triage"), "Hermes files a second question so")
+        self.assertIn("And which button?", self.person("which one was it?", platform="discord"))
+        self.person("the blue one", platform="discord")
+        with self.chat("discord"):
+            self.assertIn("runs again", self.before("kanban_unblock", {"task_id": tid})["message"])
+        self.assertIn("busy: it waits for a free worker", self.look())
 
     def test_one_that_waits_for_the_gateway_is_not_sent_again_and_takes_no_news(self) -> None:
         tid = self.asked_one()
-        self.look()
         self.assertIn("on its way", self.look(HOUR))
         self.assertEqual(main_session._told()[open_goals._SAID], 0)
         self.assertEqual((self.told(), self.told()), ([tid], []))
@@ -570,25 +580,11 @@ class QuestionTests(GoalCase):
     def test_the_board_alone_says_what_was_told(self) -> None:
         for mode in ("wake", "notify"):
             tid = self.asked_one(mode=mode)
-            self.look()
             self.assertEqual(self.fetched(), [tid])
             for damage in (None, "{", "[]"):
                 main_session.told_path().unlink(missing_ok=True) if damage is None else main_session.told_path().write_text(damage, encoding="utf-8")
                 self.assertNotIn("on its way", self.look(30 * DAY))
                 self.assertEqual(self.fetched(), [])
-
-    def test_asked_for_before_the_loop_looks_it_can_be_answered_and_does_not_come_again(self) -> None:
-        tid = self.asked_one()
-        with self.chat("discord"):
-            for args in ({"task_id": tid, "board": "no-such-board"}, {"task_id": tid}):
-                self.assertNotIn("Which login page?", self.person("how do the issues stand?", platform="discord"))
-                main_session.after_tool({"tool_name": "kanban_show", "turn_id": f"turn-{self.turns}",
-                                         "result": kanban_tools.registry.dispatch("kanban_show", args)}, args)
-        self.assertNotIn("on its way", self.look(DAY))
-        self.assertEqual(self.told(), [])
-        self.assertIn("Which login page?", self.person("the new one", platform="discord"))
-        with self.chat("discord"):
-            self.assertEqual(self.before("kanban_unblock", {"task_id": tid})["action"], "modify")
 
     def project(self, body: str) -> str:
         """A goal in a repository whose check fails until app.py says 2, with its worker at work."""
@@ -613,7 +609,6 @@ class QuestionTests(GoalCase):
                 _commit_file(self.repo, "app.py", "VALUE = 2\n", "two")
                 self.assertIn(way, self.asks(tid, "All right so?")["refused"])
                 self.assertTrue(self.asks(tid, "Which domain?").get("ok"))
-                self.look()
                 self.assertEqual(self.told(), [tid])
 
     def test_a_question_before_the_goal_is_reached_is_not_held_up(self) -> None:
