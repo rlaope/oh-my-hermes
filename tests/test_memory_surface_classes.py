@@ -301,7 +301,8 @@ class KanbanWorkerTests(_Homes):
             # setUp pins review-first policy, so this reaches admission rather than failing as shared_surface_writes_refused.
             self.assertEqual(captured["status"], "pending_review", captured)
             self.assertEqual(captured["review_reason"], "policy_review_first", captured)
-            # Even with gateway chat kwargs, platform="kanban" never enters messenger classification.
+            # With gateway chat kwargs, platform="kanban" fails closed to shared rather than
+            # promoting a messenger-scoped context to operator_console.
             with_chat = self.start(
                 "kanban-gateway-chat-kwargs",
                 platform="kanban",
@@ -310,11 +311,65 @@ class KanbanWorkerTests(_Homes):
                 chat_id="123456",
                 user_id="999",
             )
-            self.assertEqual(read_session_lens(self.home, "kanban-gateway-chat-kwargs")["surface_class"], SURFACE_OPERATOR_CONSOLE)
+            self.assertEqual(read_session_lens(self.home, "kanban-gateway-chat-kwargs")["surface_class"], SURFACE_SHARED)
             with_chat.shutdown()
             worker.on_session_end([])
             worker.shutdown()
             self.assertEqual(self.worker_state(), before)
+
+    def test_kanban_worker_stays_shared_when_profile_authorizes_multiple_messenger_users(self) -> None:
+        # When a profile allows multiple messenger users (e.g. two Telegram users who can submit
+        # `/persistent` Kanban cards), a Kanban worker must NOT gain operator-private memory.
+        from omh.plugin_bundle.omh.memory_session_lens import memory_surface_class
+
+        # Direct classifier fails closed without explicit operator ownership.
+        self.assertEqual(memory_surface_class(platform="kanban", agent_context="primary"), SURFACE_SHARED)
+        self.assertEqual(
+            memory_surface_class(platform="kanban", agent_context="primary", kanban_operator_owned=True),
+            SURFACE_OPERATOR_CONSOLE,
+        )
+
+        # Single-owner messenger allowlist still allows operator Kanban recall.
+        (self.hermes / ".env").write_text("TELEGRAM_ALLOWED_USERS=111\n", encoding="utf-8")
+        single = self.start("kanban-single-owner", platform="kanban", cwd=self.repo)
+        self.assertEqual(read_session_lens(self.home, "kanban-single-owner")["surface_class"], SURFACE_OPERATOR_CONSOLE)
+        self.assertEqual(self.tool("recall", "kanban-single-owner", self.repo, query="release suite")["status"], "found")
+        # Pairing a second user mid-session immediately tightens the worker on its next turn.
+        pairing_dir = self.hermes / "pairing"
+        pairing_dir.mkdir(parents=True, exist_ok=True)
+        (pairing_dir / "telegram-approved.json").write_text(json.dumps({"111": {}, "222": {}}), encoding="utf-8")
+        single.on_turn_start(2, "release suite")
+        self.assertEqual(read_session_lens(self.home, "kanban-single-owner")["surface_class"], SURFACE_SHARED)
+        self.assertEqual(self.tool("recall", "kanban-single-owner", self.repo, query="release suite")["status"], "nothing_found")
+        single.shutdown()
+
+        # Two-user `.env` allowlist confines both `platform="kanban"` and CLI-spawned Kanban workers,
+        # while leaving an interactive operator `cli` session unaffected.
+        (pairing_dir / "telegram-approved.json").unlink()
+        (self.hermes / ".env").write_text("TELEGRAM_ALLOWED_USERS=111,222\n", encoding="utf-8")
+        multi_gw = self.start("kanban-two-users-gw", platform="kanban", cwd=self.repo)
+        self.assertEqual(read_session_lens(self.home, "kanban-two-users-gw")["surface_class"], SURFACE_SHARED)
+        self.assertEqual(self.tool("recall", "kanban-two-users-gw", self.repo, query="release suite")["status"], "nothing_found")
+        refused = self.tool("capture", "kanban-two-users-gw", self.repo, summary="The depot board belongs to h2.")
+        self.assertEqual((refused["status"], refused["reason"]), ("refused", "shared_surface_writes_refused"))
+        multi_gw.shutdown()
+
+        with patch.dict(os.environ, {"HERMES_KANBAN_TASK": "t_7f3a", "HERMES_SESSION_SOURCE": "kanban"}):
+            multi_cli = self.start("kanban-two-users-cli", platform="cli", cwd=self.repo)
+            self.assertEqual(read_session_lens(self.home, "kanban-two-users-cli")["surface_class"], SURFACE_SHARED)
+            self.assertEqual(self.tool("recall", "kanban-two-users-cli", self.repo, query="release suite")["status"], "nothing_found")
+            multi_cli.shutdown()
+
+        # Interactive CLI without Kanban markers stays operator_console even on a multi-user profile.
+        interactive = self.start("cli-two-users-interactive", platform="cli", cwd=self.repo)
+        self.assertEqual(read_session_lens(self.home, "cli-two-users-interactive")["surface_class"], SURFACE_OPERATOR_CONSOLE)
+        interactive.shutdown()
+
+        # Open allow-all or multi-user Discord also fails closed for Kanban workers.
+        (self.hermes / ".env").write_text("DISCORD_ALLOWED_USERS=10000001,20000002\n", encoding="utf-8")
+        multi_discord = self.start("kanban-two-discord", platform="kanban", cwd=self.repo)
+        self.assertEqual(read_session_lens(self.home, "kanban-two-discord")["surface_class"], SURFACE_SHARED)
+        multi_discord.shutdown()
 
 
 class ConsoleRecallTests(_Homes):

@@ -139,7 +139,12 @@ _SURFACE_FLAGS = {
 
 
 def memory_surface_class(
-    *, platform: object, agent_context: object, shared_surface: object = False, messenger_class: object = ""
+    *,
+    platform: object,
+    agent_context: object,
+    shared_surface: object = False,
+    messenger_class: object = "",
+    kanban_operator_owned: object = False,
 ) -> str:
     """The class of the surface Hermes initialized a provider for.
 
@@ -148,15 +153,19 @@ def memory_surface_class(
     never lifts a background run's write ban. ``messenger_class`` is what
     `memory_messenger` verified for a gateway session (owner DM, DM or
     channel); it never applies to a console platform, and an unverified
-    gateway session passes none and stays shared.
+    gateway session passes none and stays shared. ``kanban_operator_owned``
+    must be explicitly established before a Kanban worker platform receives
+    operator-console access, so multi-user messenger profiles fail closed.
     """
     if str(agent_context or "") not in PRIMARY_AGENT_CONTEXTS:
         return SURFACE_BACKGROUND
     if shared_surface:
         return SURFACE_SHARED
     platform_name = str(platform or "")
-    if platform_name in OPERATOR_CONSOLE_PLATFORMS or platform_name in KANBAN_WORKER_PLATFORMS:
+    if platform_name in OPERATOR_CONSOLE_PLATFORMS:
         return SURFACE_OPERATOR_CONSOLE
+    if platform_name in KANBAN_WORKER_PLATFORMS:
+        return SURFACE_OPERATOR_CONSOLE if kanban_operator_owned else SURFACE_SHARED
     if messenger_class in (SURFACE_OWNER_DIRECT, SURFACE_DIRECT, SURFACE_CHANNEL):
         return str(messenger_class)
     return SURFACE_SHARED
