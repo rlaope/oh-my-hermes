@@ -87,6 +87,7 @@ def small_checkout(clone):
 
 
 def install(shell, checkout, host, cwd, *, user=False, env=None):
+    env = env or {**os.environ, "HOME": str(cwd), "USERPROFILE": str(cwd)}  # never the home of whoever runs the tests
     if shell == "sh":
         command = ["sh", str(checkout / f".{host}/install.sh"), *(["--user"] if user else [])]
     else:
