@@ -342,3 +342,11 @@ there, held by tests that run on every platform through fakes.
 - A commit message or command argument that reads as a forge command, or
   holds a `$`, can be refused in an unattended session. This is the
   fail-closed direction.
+- The gate reads a command as text, so it stops accidents and plain
+  attempts, not a determined program. These pass it: words fed to a
+  program on stdin (`xargs git <<< "push origin main"`), characters erased
+  while typing into a terminal (`gix<DEL>t push` through `process_manage`),
+  a glob or brace that spells the command word (`g?t push`), words joined
+  at run time inside `execute_code` (`'g'+'it'`), and a variable, function
+  or alias defined in an earlier call. A command naming git or gh over
+  256 KB is refused unread.

@@ -53,6 +53,7 @@ import json
 import os
 import re
 import shlex
+import threading
 import tokenize
 from collections.abc import Mapping
 from pathlib import Path
@@ -66,7 +67,13 @@ from .hooks.session_attendance import UNATTENDED_APPROVAL_PLATFORMS, is_single_q
 
 TERMINAL_TOOL: Final = "terminal"
 CODE_TOOL: Final = "execute_code"
-PROCESS_TOOL: Final = "process"
+# Hermes registers `process_manage`; `process` is its legacy alias (tools/calls.py `_LEGACY_TOOL_ALIASES`).
+PROCESS_TOOL: Final = "process_manage"
+PROCESS_TOOLS: Final = frozenset({PROCESS_TOOL, "process"})
+# The Tool Search bridge: Hermes peels it before the hook, but a raw one is read as the tools it carries.
+BRIDGE_TOOL: Final = "tool_call"
+# Over this size a command naming git or gh is refused unread: the lexer is quadratic on one long token.
+_MAX_READ_CHARS: Final = 256 * 1024
 FILE_TOOLS: Final = frozenset({"write_file", "patch"})
 
 # Command classes.
@@ -370,16 +377,28 @@ def _gh_hosts_path() -> Path:
     return base / "gh" / "hosts.yml"
 
 
+_GH_HOSTS_CACHE_LOCK = threading.Lock()
+_GH_HOSTS_CACHE: dict[tuple[str, str], tuple[tuple[int, int, int, int], str]] = {}
+
+
 def _gh_authenticated_login(host: str = _DEFAULT_HOST) -> str:
     """Read the active `user:` for ``host`` from gh's local hosts.yml. Never raises; never reads tokens."""
+    target = host.strip().lower()
     try:
         path = _gh_hosts_path()
-        if path.stat().st_size > _MAX_HOSTS_YML_BYTES:
+        st = path.stat()
+        if st.st_size > _MAX_HOSTS_YML_BYTES:
             return ""
+        sig = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
+        cache_key = (str(path), target)
+        with _GH_HOSTS_CACHE_LOCK:
+            cached = _GH_HOSTS_CACHE.get(cache_key)
+            if cached is not None and cached[0] == sig:
+                return cached[1]
         text = path.read_text(encoding="utf-8")
     except (OSError, RuntimeError, ValueError, UnicodeDecodeError):
         return ""
-    target = host.strip().lower()
+    login = ""
     in_host = False
     child_indent: int | None = None
     for raw_line in text.splitlines():
@@ -398,8 +417,13 @@ def _gh_authenticated_login(host: str = _DEFAULT_HOST) -> str:
             child_indent = indent
         if indent == child_indent and stripped.startswith("user:"):
             value = stripped.split(":", 1)[1].split("#", 1)[0].strip().strip("'\"")
-            return value.lower() if _GH_LOGIN.match(value) else ""
-    return ""
+            login = value.lower() if _GH_LOGIN.match(value) else ""
+            break
+    with _GH_HOSTS_CACHE_LOCK:
+        if len(_GH_HOSTS_CACHE) >= 8:
+            _GH_HOSTS_CACHE.clear()
+        _GH_HOSTS_CACHE[cache_key] = (sig, login)
+    return login
 
 
 def _has_expandable_dollar(command: str) -> bool:
@@ -433,17 +457,17 @@ def _has_expandable_dollar(command: str) -> bool:
     return False
 
 
-def nobody_can_answer(session_id: object) -> bool:
+def nobody_can_answer(session_id: object, *, omh_home: str = "") -> bool:
     """This gate's own unattended predicate: wider than the ask rules', because cron is held here."""
-    if session_is_delegated(session_id):
+    if session_is_delegated(session_id, omh_home=omh_home):
         return True
     if is_single_query_session(session_id):
         return True
     return session_platform(session_id) in UNATTENDED_PLATFORMS
 
 
-def _delegated(session_id: object) -> bool:
-    return session_is_delegated(session_id) or session_platform(session_id) == "subagent"
+def _delegated(session_id: object, *, omh_home: str = "") -> bool:
+    return session_is_delegated(session_id, omh_home=omh_home) or session_platform(session_id) == "subagent"
 
 
 def _tokens(command: str) -> list[str]:
@@ -504,6 +528,8 @@ def _classify(command: object, context: _Context, depth: int) -> str:
     if not isinstance(command, str) or not command.strip():
         return LOCAL
     if depth > _MAX_DEPTH:
+        return UNCLASSIFIED
+    if len(command) > _MAX_READ_CHARS and _FORGE_WORD.search(command):
         return UNCLASSIFIED
     command = _join_continuations(command)
     mentions_forge = _FORGE_WORD.search(command.replace("\\", "/")) is not None
@@ -1278,13 +1304,18 @@ def _text_arg(tool_input: object, key: str) -> str:
     return value if isinstance(value, str) else ""
 
 
-def _process_data(tool_input: object) -> str | None:
-    """The stdin a `process` call sends to a background process, else None.
+def _process_data(tool_input: object, tool: str = "process") -> str | None:
+    """The stdin a process call sends to a background process, else None.
 
-    `write` and `submit` send it; any other action that carries `data` is
-    read the same way rather than trusted to ignore it.
+    `write` and `submit` send it; any other action that carries `data` is read the same way
+    rather than trusted to ignore it, except `process_manage`'s `handoff`, whose `data` is a
+    note for the parent (Hermes tools/process_registry_handoff.py). Data that is not a string
+    is read as Hermes sends it, `str(data)`.
     """
-    data = _text_arg(tool_input, "data")
+    if tool != "process" and _text_arg(tool_input, "action") == "handoff":
+        return None
+    raw = tool_input.get("data") if isinstance(tool_input, Mapping) else None
+    data = "" if raw is None else raw if isinstance(raw, str) else str(raw)
     if _text_arg(tool_input, "action") in ("write", "submit") or data:
         return data
     return None
@@ -1693,11 +1724,13 @@ def _names_grant_change(command: str, depth: int = 0, *, near_store_hint: bool =
 
 def grant_change_directive(*, tool_name: object, tool_input: object) -> dict[str, str] | None:
     """Refuse, in every session, a tool call that would turn the grant on or off."""
-    tool = str(tool_name or "")
+    tool = str(tool_name or "").strip()
+    if tool == BRIDGE_TOOL:
+        return _first_bridged(grant_change_directive, tool_name=tool, tool_input=tool_input)
     if tool == TERMINAL_TOOL:
         named = _names_grant_change(_text_arg(tool_input, "command"))
-    elif tool == PROCESS_TOOL:
-        data = _process_data(tool_input)
+    elif tool in PROCESS_TOOLS:
+        data = _process_data(tool_input, tool)
         named = data is not None and _names_grant_change(data)
     elif tool == CODE_TOOL:
         code = _text_arg(tool_input, "code").lower()
@@ -1749,11 +1782,13 @@ def _names_owner_change(command: str, depth: int = 0) -> bool:
 
 def default_build_owner_change_directive(*, tool_name: object, tool_input: object) -> dict[str, str] | None:
     """Refuse, in every session, a tool call that would set or clear the standing default build owner."""
-    tool = str(tool_name or "")
+    tool = str(tool_name or "").strip()
+    if tool == BRIDGE_TOOL:
+        return _first_bridged(default_build_owner_change_directive, tool_name=tool, tool_input=tool_input)
     if tool == TERMINAL_TOOL:
         named = _names_owner_change(_text_arg(tool_input, "command"))
-    elif tool == PROCESS_TOOL:
-        data = _process_data(tool_input)
+    elif tool in PROCESS_TOOLS:
+        data = _process_data(tool_input, tool)
         named = data is not None and _names_owner_change(data)
     elif tool == CODE_TOOL:
         code = _LEXER_MARKS.sub("", _text_arg(tool_input, "code").lower())
@@ -1792,8 +1827,8 @@ def _tool_class(tool: str, tool_input: object, prefix: str, opened: frozenset[tu
     if tool == TERMINAL_TOOL:
         return classify_command(_text_arg(tool_input, "command"), prefix=prefix, opened=opened, gh_login=gh_login,
                                 upstreams=upstreams)
-    if tool == PROCESS_TOOL:
-        data = _process_data(tool_input)
+    if tool in PROCESS_TOOLS:
+        data = _process_data(tool_input, tool)
         if data is None:
             return LOCAL
         if data.rstrip("\r\n").endswith("\\"):
@@ -1839,28 +1874,113 @@ def _windows_part(part: str) -> str:
     return part.split(":", 1)[0].rstrip(". ")
 
 
+def _can_reach_forge(tool: str, tool_input: object, task_id: object) -> bool:
+    """Cheap necessary check before reading grant/opened/gh-hosts files on every pre_tool_call."""
+    if tool == TERMINAL_TOOL:
+        return bool(_text_arg(tool_input, "command").strip())
+    if tool in PROCESS_TOOLS:
+        return _process_data(tool_input, tool) is not None
+    if tool == CODE_TOOL:
+        code = _text_arg(tool_input, "code")
+        return bool(_FORGE_WORD.search(code) and _FORGE_VERB.search(code))
+    if tool in FILE_TOOLS:
+        targets = _edit_targets(tool, dict(tool_input) if isinstance(tool_input, Mapping) else {})
+        return any(_configures_forge(target) or _configures_forge(_resolved(target, task_id)) for target in targets)
+    lowered = tool.lower()
+    return (lowered.startswith("mcp") or "github" in lowered or "gitlab" in lowered) and bool(_MCP_FORGE_WRITE.search(tool))
+
+
+def _bridged_calls(tool_input: object) -> list[tuple[str, object]] | None:
+    """The `(name, arguments)` a raw `tool_call` carries, the shapes Hermes accepts; None when unreadable.
+
+    `{"calls": [{"name", "arguments"}, ...]}` (also as a JSON string) or the single
+    `{"name", "arguments"}`; each `arguments` may be a JSON string. Legacy names are kept
+    as written: the readers below accept both spellings.
+    """
+    if not isinstance(tool_input, Mapping):
+        return None
+    raw = tool_input.get("calls")
+    if raw is None:
+        raw = [{"name": tool_input.get("name"), "arguments": tool_input.get("arguments")}]
+    try:
+        if isinstance(raw, str):
+            raw = json.loads(raw, strict=False)
+        if isinstance(raw, Mapping):
+            raw = [raw]
+        if not isinstance(raw, list):
+            return None
+        calls: list[tuple[str, object]] = []
+        for entry in raw:
+            if not isinstance(entry, Mapping) or not isinstance(entry.get("name"), str):
+                return None
+            arguments = entry.get("arguments")
+            if isinstance(arguments, str):
+                arguments = json.loads(arguments, strict=False) if arguments.strip() else {}
+            calls.append((entry["name"].strip(), {} if arguments is None else arguments))
+    except (ValueError, RecursionError):
+        return None
+    return calls
+
+
+def _first_bridged(directive, *, tool_name: object, tool_input: object, **kwargs: object) -> dict[str, str] | None:
+    """Run ``directive`` on every call a raw `tool_call` carries; an unreadable bridge with a forge word is refused."""
+    calls = _bridged_calls(tool_input)
+    if calls is None:
+        text = json.dumps(tool_input, default=str) if not isinstance(tool_input, str) else tool_input
+        if _FORGE_WORD.search(text) and _FORGE_VERB.search(text):
+            return {"action": "block", "message": _refusal(UNCLASSIFIED, {}, "", False)}
+        return None
+    for name, arguments in calls:
+        if name == BRIDGE_TOOL:
+            continue  # Hermes does not nest the bridge
+        found = directive(tool_name=name, tool_input=arguments, **kwargs)
+        if found is not None:
+            return found
+    return None
+
+
 def delivery_directive(
     *, tool_name: object, tool_input: object, session_id: str, omh_home: str, hermes_home: str,
     task_id: object = None,
 ) -> dict[str, str] | None:
     """The block for a forge command an unattended session may not run, else None."""
-    tool = str(tool_name or "")
-    if not nobody_can_answer(session_id):
+    tool = str(tool_name or "").strip()
+    if tool == BRIDGE_TOOL:
+        if not nobody_can_answer(session_id, omh_home=omh_home):
+            return None
+        return _first_bridged(delivery_directive, tool_name=tool, tool_input=tool_input, session_id=session_id,
+                              omh_home=omh_home, hermes_home=hermes_home, task_id=task_id)
+    if not nobody_can_answer(session_id, omh_home=omh_home):
+        return None
+    if not _can_reach_forge(tool, tool_input, task_id):
         return None
     grant = pr_delivery.read_grant(omh_home, hermes_home)
     prefix = pr_delivery.branch_prefix(grant)
-    opened = pr_delivery.opened_prs(omh_home, hermes_home) if tool in (TERMINAL_TOOL, PROCESS_TOOL) else frozenset()
-    gh_login = _gh_authenticated_login() if tool in (TERMINAL_TOOL, PROCESS_TOOL) else ""
+    reads_commands = tool == TERMINAL_TOOL or tool in PROCESS_TOOLS
+    opened = pr_delivery.opened_prs(omh_home, hermes_home) if reads_commands else frozenset()
+    gh_login = _gh_authenticated_login() if reads_commands else ""
     upstreams = pr_delivery.upstream_repos(grant)
     forge_class = _tool_class(tool, tool_input, prefix, opened, task_id, gh_login=gh_login, upstreams=upstreams)
     if forge_class in (LOCAL, NOT_GOVERNED):
         return None
-    delegated = _delegated(session_id)
+    if tool == CODE_TOOL:
+        # Python cannot be read for what it runs, so any code naming git or gh beside a forge verb
+        # is held; a text write that only mentions one belongs to the file tools.
+        return {"action": "block", "message": _CODE_REFUSAL}
+    delegated = _delegated(session_id, omh_home=omh_home)
     if forge_class in GRANT_COVERED and grant.get("state") == "on" and not delegated:
         if forge_class != OPEN_PR or pr_delivery.opened_count(omh_home, hermes_home, session_id) < 1:
             return None
         return {"action": "block", "message": _refusal(forge_class, grant, prefix, delegated, capped=True)}
     return {"action": "block", "message": _refusal(forge_class, grant, prefix, delegated)}
+
+
+_CODE_REFUSAL: Final = (
+    "[OMH PR delivery] Nobody can answer a confirmation in this session, so OMH did not run execute_code that "
+    "names git or gh beside a forge verb: OMH cannot read what Python code runs. To write text that only "
+    "mentions such a command (a log line, an issues.jsonl row), use write_file or patch; run git and gh as "
+    "plain terminal commands of their own, or hand the step to a person's turn. " + _BLOCK_SUFFIX
+)
 
 
 def _refusal(forge_class: str, grant: Mapping[str, object], prefix: str, delegated: bool, capped: bool = False) -> str:
@@ -1883,7 +2003,8 @@ def _refusal(forge_class: str, grant: Mapping[str, object], prefix: str, delegat
     elif forge_class == UNCLASSIFIED:
         detail = ("OMH cannot read what this command publishes. Run git and gh as plain commands of their own, "
                   "without a shell wrapper, eval, variable, alias, script, `-c` or GIT_/GH_ setting, and run "
-                  "`gh pr create` alone; or hand the step to a person's turn.")
+                  "`gh pr create` alone; write an interpreter's name or path out (`python3 x.py`, not `$PY x.py`); or "
+                  "hand the step to a person's turn.")
     else:
         detail = ("That is never run without a person, whatever the PR delivery grant says "
                   f"(state: {grant.get('state', 'off')}). Hand it to a person's turn with the evidence.")
