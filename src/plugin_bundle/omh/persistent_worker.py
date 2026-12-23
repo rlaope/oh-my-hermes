@@ -9,6 +9,7 @@ from collections.abc import Mapping
 import os
 from pathlib import Path
 import sqlite3
+import threading
 import time
 
 from . import dag_run, persistent, persistent_background, persistent_claim, persistent_evidence, persistent_input
@@ -20,6 +21,85 @@ from .tools import dag_tool
 
 _FAULTS = (OSError, ValueError, TypeError, KeyError, IndexError, RuntimeError, OverflowError, sqlite3.Error, dag_run.DagRefusal)
 _HOLD = "Persistent checkpoint or claim unavailable. Check this card in Hermes Kanban before continuing."
+_ACTIVE_EXEC_LOCK = threading.Lock()
+_ACTIVE_EXECUTE_CODE: dict[tuple[str, str, str, str, str], set[str]] = {}
+
+
+def _exec_scope_key(
+    hermes: Path, claim: persistent_claim.Claim, dispatch: str, turn_id: object
+) -> tuple[str, str, str, str, str]:
+    return (str(hermes.resolve()), claim.board, claim.key, dispatch, str(turn_id or ""))
+
+
+def _record_active_execute_code(scope_key: tuple[str, str, str, str, str], token: str) -> None:
+    with _ACTIVE_EXEC_LOCK:
+        _ACTIVE_EXECUTE_CODE.setdefault(scope_key, set()).add(token)
+
+
+def _clear_active_execute_code(scope_key: tuple[str, str, str, str, str], token: str) -> None:
+    with _ACTIVE_EXEC_LOCK:
+        tokens = _ACTIVE_EXECUTE_CODE.get(scope_key)
+        if not tokens:
+            return
+        tokens.discard(token)
+        if not tokens:
+            _ACTIVE_EXECUTE_CODE.pop(scope_key, None)
+
+
+def _has_active_execute_code(scope_key: tuple[str, str, str, str, str], pending: list[str]) -> bool:
+    with _ACTIVE_EXEC_LOCK:
+        tokens = _ACTIVE_EXECUTE_CODE.get(scope_key)
+        if not tokens:
+            return False
+        live = {tok for tok in tokens if tok in pending}
+        if not live:
+            _ACTIVE_EXECUTE_CODE.pop(scope_key, None)
+            return False
+        tokens.intersection_update(live)
+        return True
+
+
+def _post_tool_call_suppressed() -> bool:
+    """True when Hermes' outer executor suppressed inner ``post_tool_call`` hooks in this context."""
+    try:
+        from tools import calls as host_calls
+    except ImportError:
+        return False
+    flag = getattr(host_calls, "_post_tool_call_hook_suppressed", None)
+    getter = getattr(flag, "get", None)
+    return callable(getter) and bool(getter())
+
+
+def _inside_execute_code_sandbox() -> bool:
+    """True while Hermes ``code_execution_rpc.dispatch_sandbox_call`` runs an inner tool call."""
+    try:
+        from tools.builtin.files.tracking import is_programmatic_read
+    except (ImportError, AttributeError):
+        return False
+    return callable(is_programmatic_read) and bool(is_programmatic_read())
+
+
+def _covered_by_active_execute_code(
+    tool: str,
+    scope_key: tuple[str, str, str, str, str],
+    pending: list[str],
+) -> bool:
+    """True for an inner ``execute_code`` sandbox call whose ``post_tool_call`` Hermes suppresses.
+
+    In Hermes <= 1.0.8 (NousResearch/hermes-agent#163221), ``dispatch_sandbox_call`` runs inside
+    the outer ``execute_code`` call's ``suppress_post_tool_call_hook()`` context, so inner calls
+    fire ``pre_tool_call`` without ``post_tool_call``. Because the enclosing ``execute_code`` call
+    already holds a pending reservation in ``row["pending"]`` (and all policy gates above still
+    run on the inner call), skip appending a second token that can never be cleared. Once Hermes
+    stops suppressing inner ``post_tool_call`` hooks, normal per-call tracking resumes automatically.
+    """
+    if tool in ("execute_code", "omh_dag"):
+        return False
+    return (
+        _post_tool_call_suppressed()
+        and _inside_execute_code_sandbox()
+        and _has_active_execute_code(scope_key, pending)
+    )
 
 
 def _block(message: str) -> dict[str, str]:
@@ -176,6 +256,7 @@ def before(hermes_home: str, omh_home: str, kwargs: dict, args: object) -> dict[
         if tool == "kanban_block":
             return None
         now = time.time()
+        recorded_exec: tuple[tuple[str, str, str, str, str], str] | None = None
         with objectives.checkpoint(hermes, claim.board, claim.key) as row:
             if (row["dispatch"] != _binding(claim) or not session or session not in row["sessions"]
                     or row["state"] != "running"):
@@ -192,10 +273,17 @@ def before(hermes_home: str, omh_home: str, kwargs: dict, args: object) -> dict[
             elif tool in ("kanban_create", "kanban_reclaim", "kanban_unblock", "kanban_archive", "kanban_schedule"):
                 return _block("Use the current objective. Do not create, restart or reschedule unattended work.")
             elif tool == "omh_dag" or persistent.may_write(tool, args, [v["run"] for v in row["runs"]]):
+                scope_key = _exec_scope_key(hermes, claim, row["dispatch"], kwargs.get("turn_id"))
+                if _covered_by_active_execute_code(tool, scope_key, row["pending"]):
+                    return None
                 token = _token(kwargs)
                 if token in row["pending"]:
                     return _block("This tool call is already pending.")
                 row["pending"].append(token)
+                if tool == "execute_code":
+                    recorded_exec = (scope_key, token)
+        if recorded_exec is not None:
+            _record_active_execute_code(*recorded_exec)
     except _FAULTS:
         return _block(_HOLD)
     return None
@@ -211,6 +299,7 @@ def after(hermes_home: str, omh_home: str, kwargs: dict, args: object) -> None:
         if not claim:
             return
         session = reading_session_id(hermes, str(kwargs.get("session_id") or ""))
+        cleared_exec: tuple[tuple[str, str, str, str, str], str] | None = None
         with objectives.checkpoint(hermes, claim.board, claim.key) as row:
             if row["dispatch"] != _binding(claim) or row["state"] != "running" or session not in row["sessions"]:
                 return
@@ -243,9 +332,13 @@ def after(hermes_home: str, omh_home: str, kwargs: dict, args: object) -> None:
                                             "defined_at": found[0].get("defined_at")})
                     if result.get("state") == "stopped" and persistent_input.policy(hermes) != "off":
                         _assess(row, hermes, home, session, now)
-            elif not result.get("no_change"):
+            elif tool == "execute_code" or not result.get("no_change"):
                 row.update(code=True, last_write=now, review="pending")
             row["pending"].remove(token)
+            if tool == "execute_code":
+                cleared_exec = (_exec_scope_key(hermes, claim, row["dispatch"], kwargs.get("turn_id")), token)
+        if cleared_exec is not None:
+            _clear_active_execute_code(*cleared_exec)
     except _FAULTS:
         # A reserved call remains unconfirmed. Neither restart nor completion can consume it.
         return
