@@ -57,6 +57,7 @@ def _returned(home, name: str, tool: str = "terminal") -> None:
 
 class _SharedGitFixture(unittest.TestCase):
     include_review = False
+    include_unscoped = False
 
     def setUp(self) -> None:
         context = homes()
@@ -87,6 +88,8 @@ class _SharedGitFixture(unittest.TestCase):
         ]
         if self.include_review:
             nodes.append(dict(dag_tests.node("review", category="unspecified-high", role="review"), read_only=True))
+        if self.include_unscoped:
+            nodes.append(dag_tests.node("free", category="unspecified-high"))
         defined = dag_tests.call(action="define", run=RUN, goal="feature works", nodes=nodes)
         self.assertEqual(defined["status"], "ok", defined)
         dag_tests.call(action="ready", run=RUN)
@@ -94,6 +97,8 @@ class _SharedGitFixture(unittest.TestCase):
         dag_tests.child_started(self.home, RUN, "ui")
         if self.include_review:
             dag_tests.child_started(self.home, RUN, "review")
+        if self.include_unscoped:
+            dag_tests.child_started(self.home, RUN, "free")
         (self.repo / "src" / "api.py").write_text("api = 1\n", encoding="utf-8")
         (self.repo / "src" / "ui.py").write_text("ui = 1\n", encoding="utf-8")
 
@@ -479,6 +484,25 @@ class SharedGitGuardTests(_SharedGitFixture):
         # A folder that is no worktree of this repository shares the main checkout's index.
         (self.repo / ".worktrees" / "plain" / "src").mkdir(parents=True)
         self.assertBlocked(self.run_terminal("child-api", "git add -- src/api.py", workdir=".worktrees/plain"), "api")
+
+
+class UnscopedChildSharedGitTests(_SharedGitFixture):
+    include_unscoped = True
+
+    def test_a_siblings_file_is_refused_in_a_linked_worktree_as_in_the_main_checkout(self) -> None:
+        tree = self.repo / ".worktrees" / "free"
+        _git(self.repo, "worktree", "add", "-q", "-b", "wt-free", str(tree))
+        for folder in (self.repo, tree):
+            for command in ("git add -- src/ui.py", "git commit -qm x -- src/ui.py", "git add -- 'src/api/*.py'"):
+                with self.subTest(folder=folder.name, refused=command):
+                    self.assertBlocked(self.run_terminal("child-free", command, workdir=str(folder)), "free")
+            with self.subTest(folder=folder.name, allowed="its own file"):
+                self.assertIsNone(self.run_terminal("child-free", "git add -- src/free.py", workdir=str(folder)))
+                self.assertIsNone(self.run_terminal("child-free", "git commit -qm x", workdir=str(folder)))
+            (folder / "src" / "ui.py").write_text("ui = 2\n", encoding="utf-8")
+            _git(folder, "add", "src/ui.py")
+            with self.subTest(folder=folder.name, refused="a plain commit with it staged"):
+                self.assertBlocked(self.run_terminal("child-free", "git commit -qm x", workdir=str(folder)), "free")
 
 
 class ReadOnlyChildSharedGitTests(_SharedGitFixture):

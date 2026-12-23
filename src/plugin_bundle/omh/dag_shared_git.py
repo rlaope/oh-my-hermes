@@ -17,8 +17,8 @@ there to lose. Read-only git commands (`status`, `diff`,
 `log`, `stash list`, `stash show`) and path-limited staging/commits within the
 node's own write scope continue to pass, as do `add -A`/`-u`, `clean -f` and
 `reset` when every path they name is inside that scope. In a linked worktree of
-the repository the scope also counts from that worktree's root, as it does for
-a file write (#4120).
+the repository every node's scope also counts from that worktree's root, as it
+does for a file write (#4120).
 
 A heredoc body is data, not commands, unless the command also runs a shell,
 `eval`, `source` or an expansion that could execute it. A script, an alias,
@@ -168,17 +168,17 @@ def shared_git_directive(
     ]
     remote_backend = bool(record.get("backend"))
 
-    def scope_at(folder: str) -> list[str]:
-        """The node's scope for git run in ``folder``."""
+    def scopes_at(folder: str) -> list[list[str]]:
+        """The node's own scope and its siblings', for git run in ``folder``."""
         root = worktree_root(os.path.join(os.path.realpath(folder), ".git"), os.path.realpath(base_raw), base)
-        return own_scope + [os.path.join(root, entry) for entry in own_scope] if root else own_scope
+        return [scope + [os.path.join(root, entry) for entry in scope] if root else scope
+                for scope in (own_scope, sibling_scopes)]
 
     reason = _inspect_command(
         command,
         start_cwd=start_cwd,
         base=base,
-        scope_at=scope_at,
-        sibling_scopes=sibling_scopes,
+        scopes_at=scopes_at,
         read_only=read_only,
         remote_backend=remote_backend,
         run_command=run_command,
@@ -423,8 +423,7 @@ def _inspect_command(
     *,
     start_cwd: str,
     base: str,
-    scope_at: Callable[[str], list[str]],
-    sibling_scopes: list[str],
+    scopes_at: Callable[[str], list[list[str]]],
     read_only: bool,
     remote_backend: bool,
     run_command: Callable[..., Mapping[str, object]] | None,
@@ -463,8 +462,7 @@ def _inspect_command(
                     nested,
                     start_cwd=segment_cwd,
                     base=base,
-                    scope_at=scope_at,
-                    sibling_scopes=sibling_scopes,
+                    scopes_at=scopes_at,
                     read_only=read_only,
                     remote_backend=remote_backend,
                     run_command=run_command,
@@ -479,8 +477,7 @@ def _inspect_command(
                 env_vars=env_vars,
                 segment_cwd=segment_cwd,
                 base=base,
-                scope_at=scope_at,
-                sibling_scopes=sibling_scopes,
+                scopes_at=scopes_at,
                 read_only=read_only,
                 remote_backend=remote_backend,
                 run_command=run_command,
@@ -682,8 +679,7 @@ def _inspect_git(
     env_vars: Mapping[str, str],
     segment_cwd: str,
     base: str,
-    scope_at: Callable[[str], list[str]],
-    sibling_scopes: list[str],
+    scopes_at: Callable[[str], list[list[str]]],
     read_only: bool,
     remote_backend: bool,
     run_command: Callable[..., Mapping[str, object]] | None,
@@ -693,7 +689,7 @@ def _inspect_git(
         return None
     if not _touches_workspace(effective_cwd, extra_targets, base):
         return None
-    own_scope = scope_at(effective_cwd)
+    own_scope, sibling_scopes = scopes_at(effective_cwd)
 
     if subcmd == "stash":
         flags, _before_dd, _after_dd, _saw_dd = _parse_subcmd_args(sub_args, valued=_STASH_VALUE_FLAGS)
