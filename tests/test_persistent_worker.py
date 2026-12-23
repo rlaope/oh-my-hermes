@@ -2,15 +2,18 @@
 from __future__ import annotations
 
 from contextlib import closing
+from contextvars import ContextVar
 import json
 import os
 import sqlite3
 import time
+import types
 from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import patch
 
 from _local_package import load_local_package
+from _module_patch import patch_modules
 
 load_local_package()
 
@@ -102,6 +105,7 @@ class ObjectiveWorker(unittest.TestCase):
             "HERMES_KANBAN_CLAIM_LOCK": "token", "HERMES_KANBAN_GOAL_MODE": "1"}))
         self.owned = self.enterContext(patch.object(persistent_claim, "_owned", return_value=self.task))
         self.call_id = 0
+        self.addCleanup(persistent_worker._ACTIVE_EXECUTE_CODE.clear)
 
     def change(self, sql, *args):
         with closing(sqlite3.connect(self.db)) as db:
@@ -330,3 +334,114 @@ class ObjectiveWorker(unittest.TestCase):
         with patch.object(time, "time", return_value=self.checkpoint()["started"] + 7201):
             self.assertEqual(self.turn(2)["action"], "block")
         self.assertEqual(self.checkpoint()["turns"], 1)
+
+    def _sandbox_host_modules(self, *, suppressed: bool, programmatic: bool):
+        tools_pkg = types.ModuleType("tools")
+        calls_mod = types.ModuleType("tools.calls")
+        suppressed_var: ContextVar[bool] = ContextVar("test_post_suppressed", default=suppressed)
+        calls_mod._post_tool_call_hook_suppressed = suppressed_var
+        builtin_pkg = types.ModuleType("tools.builtin")
+        files_pkg = types.ModuleType("tools.builtin.files")
+        tracking_mod = types.ModuleType("tools.builtin.files.tracking")
+        tracking_mod.is_programmatic_read = lambda: programmatic
+        return patch_modules({
+            "tools": tools_pkg,
+            "tools.calls": calls_mod,
+            "tools.builtin": builtin_pkg,
+            "tools.builtin.files": files_pkg,
+            "tools.builtin.files.tracking": tracking_mod,
+        })
+
+    def test_execute_code_suppressed_inner_sandbox_calls_do_not_orphan_pending_entries(self):
+        # Issue #4138: Hermes <= 1.0.8 suppresses post_tool_call on inner sandbox calls inside execute_code.
+        self.turn(1)
+        self.assertIsNone(self.before("execute_code", {"code": "from hermes_tools import terminal\nterminal(command='cd . && pwd')"}))
+        outer = dict(self.current)
+        self.assertEqual(len(self.checkpoint()["pending"]), 1)
+
+        with self._sandbox_host_modules(suppressed=True, programmatic=True):
+            # Inner calls fire pre_tool_call (with None or unique tool_call_id) but never receive post_tool_call.
+            for inner_id, tool, args in (
+                (None, "terminal", {"command": "cd . && pwd"}),
+                (None, "terminal", {"command": "echo hi && pwd"}),
+                ("inner-unique-1", "write_file", {"path": "app.py", "content": "x = 1\n"}),
+                ("inner-unique-2", "patch", {"path": "app.py", "patch": "..."}),
+            ):
+                with self.subTest(inner_id=inner_id, tool=tool):
+                    directive = pre_tool_call(
+                        session_id=PARENT, turn_id="turn-1", tool_call_id=inner_id,
+                        tool_name=tool, args=args, **self.h.hooks(),
+                    )
+                    self.assertIsNone(directive)
+            # Only the enclosing execute_code token stays pending; policy guards still block forbidden inner writes.
+            self.assertEqual(len(self.checkpoint()["pending"]), 1)
+            protected = self.h.hermes / "omh-persistent" / "tamper.json"
+            self.assertEqual(
+                pre_tool_call(
+                    session_id=PARENT, turn_id="turn-1", tool_call_id=None,
+                    tool_name="write_file", args={"path": str(protected)}, **self.h.hooks(),
+                )["action"],
+                "block",
+            )
+
+        # Outer execute_code settles: even if a payload included no_change, code=True and pending=[] are recorded.
+        post_tool_call(**outer, status="success", result=json.dumps({"status": "success", "output": "/tmp\n", "no_change": True}))
+        row = self.checkpoint()
+        self.assertEqual(row["pending"], [])
+        self.assertTrue(row["code"])
+        self.assertEqual(row["review"], "pending")
+
+        # Subsequent turn does not pause on uncertain delivery, and completion reaches normal DAG review instead of pending block.
+        self.assertIn("context", self.turn(2))
+        block = self.before("kanban_complete")
+        self.assertIsNotNone(block)
+        self.assertNotIn("Wait for pending work to settle", block["message"])
+
+    def test_execute_code_interruption_and_non_sandbox_calls_still_fail_closed(self):
+        # 1. Interrupted execute_code (no outer post_tool_call): outer token stays pending and pauses next turn.
+        self.turn(1)
+        self.assertIsNone(self.before("execute_code", {"code": "terminal(command='cd . && pwd')"}))
+        with self._sandbox_host_modules(suppressed=True, programmatic=True):
+            self.assertIsNone(pre_tool_call(
+                session_id=PARENT, turn_id="turn-1", tool_call_id=None,
+                tool_name="terminal", args={"command": "cd . && pwd"}, **self.h.hooks(),
+            ))
+        self.assertEqual(len(self.checkpoint()["pending"]), 1)
+        self.assertEqual(self.before("kanban_complete")["action"], "block")
+        self.assertIn("Wait for pending work to settle", self.before("kanban_complete")["message"])
+        self.assertEqual(self.turn(2)["action"], "block")
+        self.assertEqual(self.checkpoint()["state"], "paused")
+
+    def test_direct_and_unsuppressed_inner_calls_keep_per_call_pending_tracking(self):
+        # 1. Direct call with no active execute_code keeps per-call pending even if host flags are mocked true.
+        self.turn(1)
+        with self._sandbox_host_modules(suppressed=True, programmatic=True):
+            self.assertIsNone(self.before("terminal", {"command": "cd . && pwd"}))
+        self.assertEqual(len(self.checkpoint()["pending"]), 1)
+        self.after({"exit_code": 0})
+        self.assertEqual(self.checkpoint()["pending"], [])
+
+        # 2. When Hermes does not suppress post_tool_call (fixed Hermes), inner calls track and clear normally.
+        self.assertIsNone(self.before("execute_code", {"code": "terminal(command='cd . && pwd')"}))
+        outer = dict(self.current)
+        with self._sandbox_host_modules(suppressed=False, programmatic=True):
+            inner_kw = dict(
+                session_id=PARENT, turn_id="turn-1", tool_call_id="inner-1",
+                tool_name="terminal", args={"command": "cd . && pwd"}, **self.h.hooks(),
+            )
+            self.assertIsNone(pre_tool_call(**inner_kw))
+            self.assertEqual(len(self.checkpoint()["pending"]), 2)
+            post_tool_call(**inner_kw, status="success", result=json.dumps({"exit_code": 0}))
+            self.assertEqual(len(self.checkpoint()["pending"]), 1)
+        # 3. Non-programmatic suppressed call (not from execute_code sandbox) still tracks per call.
+        with self._sandbox_host_modules(suppressed=True, programmatic=False):
+            bridge_kw = dict(
+                session_id=PARENT, turn_id="turn-1", tool_call_id="bridge-1",
+                tool_name="terminal", args={"command": "cd . && pwd"}, **self.h.hooks(),
+            )
+            self.assertIsNone(pre_tool_call(**bridge_kw))
+            self.assertEqual(len(self.checkpoint()["pending"]), 2)
+            post_tool_call(**bridge_kw, status="success", result=json.dumps({"exit_code": 0}))
+            self.assertEqual(len(self.checkpoint()["pending"]), 1)
+        post_tool_call(**outer, status="success", result=json.dumps({"status": "success", "output": ""}))
+        self.assertEqual(self.checkpoint()["pending"], [])
