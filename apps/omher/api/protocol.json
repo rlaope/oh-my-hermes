@@ -654,6 +654,10 @@
         "session": {
           "optional": true,
           "type": "string"
+        },
+        "snapshot": {
+          "optional": true,
+          "type": "string"
         }
       }
     },
@@ -2714,6 +2718,10 @@
       "params": {
         "bot": {
           "optional": false,
+          "type": "string"
+        },
+        "snapshot": {
+          "optional": true,
           "type": "string"
         }
       },

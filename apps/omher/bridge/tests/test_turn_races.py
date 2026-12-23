@@ -47,6 +47,7 @@ class TurnRaces(unittest.IsolatedAsyncioTestCase):
             with self.subTest(thread=thread, mode=mode):
                 conn, chat = self.connect(thread)
                 client = conn.client
+                self.bridge.conns[conn.name] = conn
                 self.bridge._recovering.add(conn.name)
                 pump = conn.pump = asyncio.create_task(self.bridge._pump(conn))
                 tag = {"session": chat.id} if chat else {}

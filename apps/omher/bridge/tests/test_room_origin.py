@@ -255,7 +255,9 @@ class ElsewhereDisbandedRoomTests(unittest.TestCase):
         self.addCleanup(setattr, ob, "read_session_facts", ob_read)
 
     def _ids(self) -> list[str]:
-        return [a["id"] for a in asyncio.run(self.bridge._elsewhere(_FakeConn()))]
+        conn = ob.Conn(_FakeConn.bot)
+        conn.main_id = _FakeConn.main_id
+        return [a["id"] for a in asyncio.run(self.bridge._elsewhere(conn))]
 
     def test_a_disbanded_rooms_bot_room_row_is_hidden_and_the_list_is_cached(self) -> None:
         self.assertEqual(self._ids(), ["s-live", "s-tg"])

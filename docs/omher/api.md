@@ -184,7 +184,7 @@ Protocol version 1: 177 ops, 60 events. `?` marks an optional param. Types are T
 | `device.respond` | `bot`, `request_id`, `result?`, `error?` | `DeviceRespondResult` |
 | `display.status` | `bot` | `{ supported: boolean; installed: boolean; running: boolean; geometry: string; display: string; blocker: string }` |
 | `display.thumbnail` | `bot` | `{ data_url: string; suppressed: boolean }` |
-| `elsewhere.list` | `bot` | `{ sessions: Away[] }` |
+| `elsewhere.list` | `bot`, `snapshot?` | `{ sessions: Away[] }` |
 | `fallback.get` | `bot` | `BackupChain` |
 | `fallback.set` | `bot`, `chain`, `base` | `BackupSet` |
 | `files.read` | `bot?`, `cwd?`, `path`, `offset?`, `length?` | `FilesReadResult` |
@@ -321,7 +321,7 @@ Every event also carries `bot` and, for a folder chat, `session`.
 | `device.exec` | `peer_host?`, `request_id`, `device_id`, `session_key?`, `exec_id`, `grant`, `command`, `login`, `timeout_s`, `stdin?`, `cwd?` |
 | `device.expired` | `peer_host?`, `request_id`, `reason` |
 | `device.release` | `peer_host?`, `request_id`, `device_id`, `grant` |
-| `elsewhere.update` | `peer_host?` |
+| `elsewhere.update` | `peer_host?`, `snapshot?` |
 | `folder.closed` | `peer_host?`, `reason?` |
 | `message` | `peer_host?`, `id`, `text`, `watch?`, `settles_progress?` |
 | `message.dropped` | `peer_host?`, `id` |
