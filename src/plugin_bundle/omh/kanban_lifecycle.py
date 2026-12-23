@@ -141,6 +141,9 @@ _FORBIDDEN_PROGRAMS: Final = frozenset(
 _FORBIDDEN_WRAPPERS: Final = frozenset(
     {"env", "xargs", "nohup", "nice", "timeout", "time", "command", "exec", "stdbuf", "busybox"}
 )
+# A project's own test script, as `make test` runs one. Every other verb of these installs, publishes or runs anything.
+_PACKAGE_RUNNERS: Final = frozenset({"npm", "pnpm", "yarn"})
+_PACKAGE_TEST_RE: Final = re.compile(r"(?:run )?test(?::[\w:.-]+)?(?: -- .+)?")
 _PYTHON_HEAD_RE: Final = re.compile(r"python[0-9.]*")
 _FORBIDDEN_GIT_VERBS: Final = frozenset(
     {
@@ -347,6 +350,10 @@ def validate_verification_argv(argv: Sequence[str]) -> str | None:
         if _SHELL_METACHAR_RE.search(token):
             return "shell_metacharacters_not_allowed"
     head = Path(argv[0]).name.lower()
+    if head == "uv" and len(argv) > 2 and argv[1] == "run" and not argv[2].startswith("-"):
+        return validate_verification_argv(argv[2:])
+    if head in _PACKAGE_RUNNERS and _PACKAGE_TEST_RE.fullmatch(" ".join(argv[1:])):
+        return None
     if head in _FORBIDDEN_PROGRAMS or head in _FORBIDDEN_WRAPPERS:
         return f"forbidden_program:{head}"
     for token in argv[1:]:

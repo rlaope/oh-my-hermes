@@ -70,6 +70,19 @@ class CardTextTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertIn(why, _read(CARD.replace("git grep -q \"VALUE = 2\" -- app.py", command))[0])
 
+    def test_a_projects_own_test_command_may_be_the_check(self) -> None:
+        """`make test` always could; these run a script the project names in the same way."""
+        refuse = kanban_lifecycle.validate_verification_argv
+        for command in ("npm test", "npm run test", "npm run test:unit", "pnpm test -- --run", "yarn test",
+                        "uv run pytest -q", "uv run python -m unittest", "uv run make test"):
+            with self.subTest(command):
+                self.assertIsNone(refuse(command.split()))
+        for command in ("npm install", "npm publish", "npm run deploy", "npm run testnet", "npm --prefix x test",
+                        "npm test --prefix x", "npm", "pnpm add x", "yarn", "uv sync", "uv pip install x",
+                        "uv run --with x pytest", "uv run bash x.sh", "uv run uv publish", "uv run"):
+            with self.subTest(command):
+                self.assertTrue(refuse(command.split()))
+
     def test_headings_lists_and_plain_labels_read_alike(self) -> None:
         plain = CARD.replace("**", "")
         fenced = CARD.replace("`git grep -q \"VALUE = 2\" -- app.py`", "\n```sh\ngit grep -q \"VALUE = 2\" -- app.py\n```")
