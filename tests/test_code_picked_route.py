@@ -23,6 +23,7 @@ import test_dag_tool as dag_tests  # noqa: E402  (helpers only)
 from _delegation_state import PARENT, start  # noqa: E402
 from test_card_review import GEMINI, OPUS, run  # noqa: E402
 
+from omh.plugin_bundle.omh import dag_run, runtime_paths  # noqa: E402
 from omh.plugin_bundle.omh.delegation_ledger import read_ledger  # noqa: E402
 from omh.plugin_bundle.omh.delegation_provider import OmhDelegationProvider  # noqa: E402
 from omh.plugin_bundle.omh.delegation_route_restore import dispatch_route_directive  # noqa: E402
@@ -173,6 +174,13 @@ class ReviewerTest(_Routes):
                 self.assertNotIndependent()
                 self.home.execute("DELETE FROM messages WHERE session_id = ? AND tool_calls LIKE '%write_file%'", (child,))
                 self.assertIndependent()
+
+    def test_a_mark_no_run_knows_lets_no_file_through(self) -> None:
+        self.define(dag_tests.node("check", category="review-deep", role="review"))
+        self.child("c-ghost", GPT, goal="Review the parser [dag:feat/ghost]", tools=("terminal",))
+        self.assertIndependent()
+        self.wrote("c-ghost", str(dag_run.handoff_path(runtime_paths.plugin_home(), PARENT, "feat", "ghost")))
+        self.assertNotIndependent()
 
     def wrote(self, session: str, path: str) -> None:
         self.arguments(session, "write_file", {"path": path, "content": "x"})

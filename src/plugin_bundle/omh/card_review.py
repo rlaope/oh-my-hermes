@@ -10,10 +10,10 @@ comment. Comments wake nobody and send no message.
 (a run of the card, or a session delegated from one, however deep) is a clean
 review when it was asked to review, completed, delegated nothing, called only
 tools in ``_READS`` and at least one, and has a model with a known maker on
-record for every segment. A dag child's own report is no writing. Every other conversation counts as writing. The card
-is independent when the maker of a clean review wrote nothing on it and the
-maker of everything written is known. What a terminal command changed is not
-on record.
+record for every segment. A dag child's own report is no writing. Every other
+conversation counts as writing. The card is independent when the maker of a
+clean review wrote nothing on it and the maker of everything written is known.
+What a terminal command changed is not on record.
 """
 
 from __future__ import annotations
@@ -96,7 +96,7 @@ def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outco
                 if leading_check_role(child_title(child["subagent_id"])) == "review" or (
                         route.get("origin") == OMH_BACKEND and route.get("category") in REVIEW_CATEGORIES):
                     asked.add(name)
-                if node:
+                if node and node.get("attempt"):  # only a node the run's record knows
                     reports[name] = {str(handoff_path(omh_home, segment, node["run"], node["node"]))
                                      for segment in conversations[0][0]}
                 if "stop" in child:
