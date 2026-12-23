@@ -282,7 +282,7 @@ def _git_read(workdir: Path, argv: list[str]) -> tuple[int | None, str]:
 def _not_in_commit(ws: Path, argv: Sequence[str]) -> str | None:
     """Why a card's own script is not a file of the project, or None. An ignored one leaves the worktree clean."""
     script = check_command.project_file(argv)
-    if not script or _git_read(ws, ["git", "ls-files", "--error-unmatch", "--", script])[0] == 0:
+    if not script or not (ws / script).exists() or _git_read(ws, ["git", "ls-files", "--error-unmatch", "--", script])[0] == 0:
         return None
     return f"{script} is not in the commit"
 

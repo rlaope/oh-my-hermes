@@ -114,12 +114,13 @@ class NothingFromOutsideTests(unittest.TestCase):
 
     def test_a_known_tool_does_not_install_or_publish_through_an_option(self) -> None:
         for command in ("mypy --install-types --non-interactive x", "python3 -m mypy --install-types x", "pytest --pastebin=all",
-                        "coverage run -m pip install x", "make --eval=x test", "git grep --open=sh x"):
+                        "coverage run -m pip install x", "make --eval=x test", "make -ESHELL=true test", "git grep --open=sh x"):
             self.assert_refused(*command.split())
 
     def test_a_card_stays_inside_the_project_and_with_programs_omh_knows(self) -> None:
         for command in ("python3 /tmp/x.py", "python3 ../x.py", "make -C /tmp test", "pytest --rootdir=/tmp", "/tmp/check.sh -v",
                         "make test SHELL=true", "terraform validate", "osascript -e x", "tox -e py311", "python3 -m mypkg.check", "python3 --version",
+                        "node --import file:///tmp/x.mjs test.js", "node --import=file:///tmp/x.mjs test.js",
                         "node_modules/.bin/tsx -e 1", "a/../../x.sh -v", "playwright install chromium", "cargo run --release", "go run ./x -v"):
             with self.subTest(command=command):
                 self.assertIn("OMH cannot run", _card(f"`{command}`")[0])

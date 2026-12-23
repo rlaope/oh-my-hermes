@@ -35,7 +35,7 @@ _GIT_WRITES: Final = frozenset({
 _INSTALL_VERBS: Final = frozenset({"install", "i", "ci", "add", "remove", "uninstall", "update", "upgrade", "publish", "upload",
                                    "sync", "login", "yank", "get"})
 # Options that hold code, or install or publish on their own.
-_REFUSED_OPTIONS: Final = {"cargo": ("--config",), "go": ("-exec", "-toolexec", "-vettool"), "make": ("--eval",),
+_REFUSED_OPTIONS: Final = {"cargo": ("--config",), "go": ("-exec", "-toolexec", "-vettool"), "make": ("--eval", "-E"),
                            "git": ("--open-files-in-pager", "--config", "--exec-path", "--output"),
                            "mypy": ("--install-types",), "pytest": ("--pastebin",), "eslint": ("--init",), "jest": ("--init",)}
 # Per interpreter: the option letters that take code, and those that take a value.
@@ -158,7 +158,7 @@ def _card_refusal(head: str, name: str, rest: list[str]) -> Refusal | None:
 
 def _outside(word: str) -> bool:
     path = re.sub(r"^(?:--?[\w-]+=|-\w)", "", word)
-    return path[:1] in ("/", "~") or ".." in path.split("/") or bool(_REMOTE.search(word))
+    return path[:1] in ("/", "~") or path[:5].lower() == "file:" or ".." in path.split("/") or bool(_REMOTE.search(word))
 
 
 def _refused_option(name: str, rest: list[str]) -> bool:
@@ -169,6 +169,7 @@ def _refused_option(name: str, rest: list[str]) -> bool:
         return True
     words = [word.split("=")[0] for word in rest if word[0] == "-"]
     return any(word.lstrip("-") == option.lstrip("-") or (word[:2] == "--" and len(word) > 3 and option.startswith(word))
+               or (len(option) == 2 and word.startswith(option))
                for option in _REFUSED_OPTIONS.get(name, ()) for word in words)
 
 
@@ -234,8 +235,12 @@ def _uv_command(rest: list[str]) -> list[str]:
 
 def project_file(argv: Sequence[str]) -> str:
     """The file of the project this check starts, or "" when it starts an installed program."""
-    if inner := _inner(program(argv[0]), list(argv[1:])):
+    name, rest = program(argv[0]), list(argv[1:])
+    if inner := _inner(name, rest):
         return project_file(inner)
+    if name in _INTERPRETERS:
+        kind, words = _reads(name, rest)
+        return words[0] if kind == "file" else ""
     return argv[0] if "/" in argv[0] and program(argv[0]) not in TOOLS | _MACHINE else ""
 
 

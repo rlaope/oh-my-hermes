@@ -359,6 +359,14 @@ class CardGateTests(unittest.TestCase):
         _git(self.repo, "commit", "-q", "-m", "hold it")
         self.assertTrue(self.verify())
 
+    def test_a_file_an_interpreter_runs_must_be_in_the_commit_too(self) -> None:
+        (self.repo / "ignored.py").write_text("", encoding="utf-8")
+        _commit_file(self.repo, ".gitignore", "ignored.py\n", "ignore it")
+        self.claim(CARD.replace("git grep -q \"VALUE = 2\" -- app.py", "python3 ignored.py"))
+        self.assertFalse(self.verify())
+        self.claim(CARD.replace("git grep -q \"VALUE = 2\" -- app.py", "python3 app.py"), run=2)
+        self.assertTrue(self.verify())
+
     def test_a_workspace_without_git_says_what_to_do(self) -> None:
         shutil.rmtree(self.repo / ".git")
         self.claim()
