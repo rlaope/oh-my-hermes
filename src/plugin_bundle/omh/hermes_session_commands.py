@@ -660,6 +660,56 @@ def _kanban_worker_request(text: str) -> tuple[str, bool] | None:
     return None
 
 
+# -- Hermes multi-bot room prompt (`gateway/hosted_room_discussion.py`, `_build_prompt`) --
+#
+# Hermes writes one user turn per bot: the `[Discussion: "<room>"]` opening, the
+# room purpose and shared notes, the new messages since that bot's last turn,
+# and the room rules. Only the new messages the user wrote are the request.
+_ROOM_OPENING = re.compile(r'\A\[Discussion: "[^\n]*"\] You are @[^\n]*, one participant with [^\n]* and the user\.\n')
+_ROOM_NEW_MESSAGES = "\nNew messages in this thread since your last turn (oldest first):\n"
+_ROOM_RULES = "\n\nRules for this Discussion:\n"
+_ROOM_USER_LINE = "  User (user): "
+_ROOM_ENTRY_LINE = re.compile(
+    r"  (?:User \(user\): |@[^\s:]+: |Scheduled job |\[Earlier content omitted"
+    r" to fit this turn\.\])"
+)
+
+
+def _room_discussion_request(text: str, *, opening_removed: bool) -> str | None:
+    """The user's new messages when `text` is a Hermes multi-bot room turn, else None.
+
+    `opening_removed` says the shared-session sender prefix step already took the
+    `[Discussion: "<room>"] ` opening for a sender name. A turn without the
+    new-messages heading or the closing room rules is left as it was. Lines the user
+    wrote are joined in order; other bots' replies, scheduled posts and the omitted-content marker are
+    not the user's words. A later line of a multi-line message that itself looks
+    like a new entry starts a new entry.
+    """
+    normalized = text.replace("\r\n", "\n")
+    if opening_removed:
+        if not normalized.startswith("You are @"):
+            return None
+    elif _ROOM_OPENING.match(normalized) is None:
+        return None
+    rules_at = normalized.rfind(_ROOM_RULES)
+    heading_at = normalized.find(_ROOM_NEW_MESSAGES)
+    if rules_at == -1 or heading_at == -1 or heading_at > rules_at:
+        return None
+    block = normalized[heading_at + len(_ROOM_NEW_MESSAGES):rules_at]
+    said: list[str] = []
+    current: list[str] | None = None
+    for line in block.split("\n"):
+        if _ROOM_ENTRY_LINE.match(line):
+            if current is not None:
+                said.append("\n".join(current))
+            current = [line[len(_ROOM_USER_LINE):]] if line.startswith(_ROOM_USER_LINE) else None
+        elif current is not None:
+            current.append(line)
+    if current is not None:
+        said.append("\n".join(current))
+    return "\n".join(part.strip() for part in said if part.strip())
+
+
 def person_request_text(message: str, *, messaging: bool = False) -> str:
     """The words the person wrote in this turn, which is all OMH routes on.
 
@@ -687,19 +737,29 @@ def person_request_text(message: str, *, messaging: bool = False) -> str:
     as its `## Body` (falling back to the task title when the body is empty),
     so board metadata and quoted comments never drive workflow selection.
 
+    A Hermes multi-bot room turn (`_room_discussion_request`) is read as the
+    new messages the user wrote, so the room purpose, shared notes, room rules
+    and other participants' posts never drive workflow selection.
+
     Only what decides a route reads this. What OMH hands on -- a forwarded
     routing prompt, a coding handoff, a plan -- carries the whole turn, so the
     quote, an attachment's path and the backfill still reach it as context.
     """
     text = _after_gateway_material(message)
+    opening_removed = False
     if messaging and not text.startswith(HOST_BLOCK_OPENERS) and not _opens_with_frame(_fold(text)):
-        text = text[_display_name_prefix_end(text):]
+        prefix_end = _display_name_prefix_end(text)
+        opening_removed = prefix_end > 0 and text.startswith('[Discussion: "')
+        text = text[prefix_end:]
     invocation = _skill_invocation(text, after_sender=messaging)
     if invocation is not None and invocation[1] is not False:
         return invocation[0]
     kanban = _kanban_worker_request(text)
     if kanban is not None:
         return kanban[0]
+    room = _room_discussion_request(text, opening_removed=opening_removed)
+    if room is not None:
+        return room
     return text
 
 
@@ -721,6 +781,12 @@ def host_context_removed(message: str) -> bool:
     pointing at.
     """
     text = _after_gateway_material(message)
+    if _room_discussion_request(text, opening_removed=False) is not None:
+        return True
+    if text.startswith('[Discussion: "') and _room_discussion_request(
+        text[_display_name_prefix_end(text):], opening_removed=True
+    ) is not None:
+        return True
     removed = message[: len(message) - len(text)] if message.endswith(text) else message
     if BACKFILL_SEPARATOR in removed and not any(opener in removed for opener in _CONTEXT_BLOCK_OPENERS[:-1]):
         backfill, after = removed.rsplit(BACKFILL_SEPARATOR, 1)
