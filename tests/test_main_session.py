@@ -224,6 +224,18 @@ class ToolTests(Case):
         self.assertIsNone(self.request(chat_tools("terminal", "read_file", "web_search")))
         self.assertIsNone(self.before("terminal"))
 
+    def test_looking_things_up_ends_before_it_becomes_the_work(self) -> None:
+        self.open("hello")
+        self.names()
+        for _ in range(main_session._LOOKS):
+            self.assertIsNone(self.before("read_file"))
+        for name in ("read_file", "web_search", "search_files", "web_extract"):
+            self.assertIn("kanban_create", self.before(name)["message"])
+        self.assertIsNone(self.before("kanban_create"))
+        self.open("the next message")
+        self.names()
+        self.assertIsNone(self.before("read_file"))
+
     def test_the_instruction_travels_on_the_tool_it_names(self) -> None:
         folder = Path("/work/shop-app")
         with mock.patch.object(main_session.runtime_paths, "runtime_cwd", return_value=folder):

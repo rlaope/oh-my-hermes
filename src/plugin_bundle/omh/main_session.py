@@ -30,6 +30,8 @@ from .turn_authorship import turn_opened_by_person
 _LOG = logging.getLogger("omh.main_session")
 _CREATE, _STOP, _ANSWER, _NOTE = "kanban_create", "kanban_block", "kanban_unblock", "kanban_comment"
 _READS = frozenset({"read_file", "search_files"})
+_LOOKUPS = _READS | {"web_search", "web_extract"}
+_LOOKS = 12
 # The worker's tools. A connected one goes by its server's name: a word that stands for one thing counts anywhere in it, `terminal`
 # only as the whole name (Stripe has one too), and GitHub and its like go by what the tool writes. In doubt the chat keeps the tool.
 _WORK = re.compile(
@@ -89,6 +91,7 @@ class _Turn:
     results: int = 0  # finished cards this turn tells about
     below: list[str] = field(default_factory=list)  # what goes under that answer as it stands
     marks: dict[str, int] = field(default_factory=dict)  # what counts as told once that answer is out
+    looks: int = 0
     replies: dict[str, str] = field(default_factory=dict)  # tool call -> what the chat wrote above its card for the person
     words: str = ""  # what the person just wrote
     waiting: dict[str, tuple[str, int]] = field(default_factory=dict)  # task -> board and event of a question shown before
@@ -386,6 +389,9 @@ def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | Non
             if problem := _safe(chat_card.already_passes, card, folder):
                 return _refuse(f"OMH did not create this card: {problem}.")
         return {"action": "modify", "args": changed} if changed else None
+    turn.looks += name in _LOOKUPS
+    if name in _LOOKUPS and turn.looks > _LOOKS:
+        return _refuse(f"Enough looked up in the chat. Answer with what you have, or give the rest to a worker with {_CREATE}.")
     return None
 
 
