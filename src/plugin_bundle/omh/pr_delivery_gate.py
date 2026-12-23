@@ -1462,6 +1462,7 @@ def _may_name_store(token: str) -> bool:
 # a store-shaped glob such as pr_*. A ripgrep mask is not a shell expansion.
 _RG_TREE_EXCLUSION: Final = re.compile(r"(?:--i?glob=|-g)?!\*\*/[\w.-]+(?:/[\w.-]+)*/\*\*")
 _PLAIN_ECHO: Final = re.compile(r"echo(?:[ \t]+(?:[a-z0-9]+|\*))+[ \t]*")
+_CURL_ACCEPT_ANY_HEADER: Final = re.compile(r"accept:[ \t]*\*/\*", re.IGNORECASE)
 
 
 def _tokens_name_store(
@@ -1488,6 +1489,13 @@ def _tokens_name_store(
             tokens[start] == "rg" and index > start
             and (tokens[index - 1] in {"-g", "--glob", "--iglob"} or token.startswith("-"))
             and _STORE_DIR not in token.lower() and _RG_TREE_EXCLUSION.fullmatch(token)
+        ):
+            continue
+        if (
+            tokens[start] == "curl"
+            and index > start
+            and tokens[index - 1] in {"-H", "--header"}
+            and _CURL_ACCEPT_ANY_HEADER.fullmatch(token)
         ):
             continue
         if _names_store(token, near_store, allow_anchored=allow_anchored):
