@@ -826,9 +826,10 @@ class ChangeTests(BoardCase):
         running, crashed = self.task("Convert the files"), self.task("Crash")
         self.work(crashed, crash=True)
         self.assertIn("News", self.wake(crashed)["context"])
-        with self.chat(origin="kanban_wake"):
-            self.names()
-            self.assertEqual(self.before("kanban_comment", {"task_id": running, "body": f"Title: New\n{NEW}"})["action"], "block")
+        for origin, why in (("kanban_wake", "Nobody typed"), (None, "Only what the person just wrote")):  # then the person writes into that turn
+            with self.chat(origin=origin):
+                self.names()
+                self.assertIn(why, self.before("kanban_comment", {"task_id": running, "body": f"Title: New\n{NEW}"})["message"])
 
 
 class AnswerTests(BoardCase):
