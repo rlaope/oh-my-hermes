@@ -1553,10 +1553,12 @@ def _ready(
     # One completion per call (Hermes' default): the nodes of a category go apart where one finishing first lets
     # other work start (`dag_run.calls_for`). With a completion per node there is nothing to wait for in a call.
     read_workspace = dag_workspace.reader(record, omh_home, kanban_dag_evidence)
+    # A joined turn (a card) runs its calls one after the other: only tasks of one call run at the same time.
+    together = (backend or {}).get("backend") == "omh" and _joined_turn()
     calls, held = ([], []) if waits or isolated else dag_run.calls_for(
         record, derived, free_slots=slots["free"], per_call=slots["cap"], omh_home=omh_home, now=now, skip=coding,
         task_budget=task_budget, backend=backend, limits=limits, read_workspace=read_workspace,
-        separate=not slots["independent_completions"])
+        separate=not slots["independent_completions"] and not together, together=together)
     # With the one-shot budget spent, a held node never gets a child: once nothing else is out, it is the parent's.
     spent_out = task_budget is not None and held and task_budget - sum(len(call["tasks"]) for call in calls) <= 0
     mine: list[str] = []
@@ -1647,7 +1649,7 @@ def _ready(
                 extra["lint"] = [*extra["lint"], "no_goal_criteria"]
             # A graph that could have run fast is told so once, on the reply that defined it.
             extra["lint"] = [*extra["lint"], *dag_run.define_fast_lint(record)]
-            if joined:
+            if joined and not together:
                 extra["lint"] = [*extra["lint"], *dag_run.joined_batch_lint(record)]
     if carry is not None:
         extra["carry_forward"] = dict(carry)
