@@ -1373,5 +1373,125 @@ def ob_main() -> str:
     return MAIN_STORED
 
 
+class SpacesProjectsAndMove(BridgeCase):
+    """#4112: `projects.list` (via Hermes `projects.tree`), optional `project` on `omher-thread`, and `thread.move`."""
+
+    def test_parser_accepts_optional_project_and_rejects_bad_project(self):
+        good = {"title": "Weekly goals", "task": "Build the goal picker", "project": "Fitness App"}
+        got, route, shown = ob.split_blocks(f"On it.\n\n{block(good)}")
+        self.assertEqual(got, [good])
+        self.assertIsNone(route)
+        self.assertEqual(shown, "On it.")
+        for bad in (
+            {"title": "T", "task": "X", "project": ""},
+            {"title": "T", "task": "X", "project": "bad\nline"},
+            {"title": "T", "task": "X", "project": 123},
+            {"title": "T", "task": "X", "project": "x" * 81},
+            {"title": "T", "task": "X", "project": "Ok", "cwd": "/tmp"},
+        ):
+            with self.subTest(bad=bad):
+                self.assertEqual(ob.split_blocks(block(bad))[0], [])
+
+    async def test_projects_list_and_graceful_fallback_without_projects_rpc(self):
+        async with ThreadEnv(HermesStore()) as env:
+            s = await self.open(env)
+            ok(await s.req("chat.open", bot="kami"))
+            c = env.clients["kami"]
+            fit_dir = env.home / "fitness-app"
+            fit_dir.mkdir()
+            c.answers["projects.tree"] = {
+                "projects": [
+                    {
+                        "id": "prj-fit",
+                        "label": "Fitness App",
+                        "path": str(fit_dir),
+                        "folders": [str(fit_dir)],
+                        "isAuto": False,
+                        "sessionIds": ["stored-th-1"],
+                    },
+                    {
+                        "id": "__no_project__",
+                        "label": "No project",
+                        "isNoProject": True,
+                        "sessionIds": ["stored-th-9"],
+                    },
+                ],
+                "active_id": "prj-fit",
+            }
+            res = ok(await s.req("projects.list", bot="kami"))
+            self.assertTrue(res["supported"])
+            self.assertEqual([p["name"] for p in res["projects"]], ["Fitness App"])
+            self.assertEqual(res["projects"][0]["path"], str(fit_dir))
+            self.assertEqual(res["session_projects"], {"stored-th-1": "prj-fit"})
+
+            # Older Hermes without `projects.tree` degrades cleanly to supported=False and empty list.
+            c.answers.pop("projects.tree", None)
+            c.lacks.add("projects.tree")
+            fallback = ok(await s.req("projects.list", bot="kami"))
+            self.assertEqual(fallback, {"supported": False, "projects": [], "session_projects": {}})
+
+    async def test_split_block_with_project_starts_in_listed_folder_and_ignores_unknown(self):
+        async with ThreadEnv(HermesStore()) as env:
+            s = await self.open(env)
+            ok(await s.req("chat.open", bot="kami"))
+            c = env.clients["kami"]
+            fit_dir = env.home / "fitness-app"
+            other_dir = env.home / "secret-other"
+            fit_dir.mkdir()
+            other_dir.mkdir()
+            c.answers["projects.tree"] = {
+                "projects": [
+                    {"id": "prj-fit", "label": "Fitness App", "path": str(fit_dir), "folders": [str(fit_dir)]},
+                ],
+            }
+            await said(s, "Work on Fitness App and another task")
+            answer = "\n\n".join([
+                block({"title": "Goal picker", "task": "Build picker", "project": "Fitness App"}),
+                block({"title": "Unknown proj", "task": "Run check", "project": "Not A Project"}),
+                # Raw filesystem path in `project` must NEVER be treated as a cwd directly.
+                block({"title": "Raw path", "task": "Try path", "project": str(other_dir)}),
+            ])
+            c.push("message.start")
+            c.push("message.complete", {"text": answer, "status": "complete"})
+            await s.until(lambda ev: sum(1 for e in ev if e["event"] == "thread.split") == 3)
+            creates = [params for method, params in c.calls if method == "session.create"
+                       and str(params.get("title", "")).startswith(ob.THREAD_PREFIX)]
+            self.assertEqual(len(creates), 3)
+            self.assertEqual(creates[0].get("cwd"), str(fit_dir))
+            self.assertTrue(creates[0].get("cwd_explicit"))
+            self.assertNotIn("cwd", creates[1])
+            self.assertNotIn("cwd", creates[2])
+            splits = [e for e in s.events if e["event"] == "thread.split"]
+            self.assertEqual(splits[0].get("cwd"), str(fit_dir))
+
+    async def test_thread_move_uses_session_workspace_move_and_refuses_unknown_sessions(self):
+        async with ThreadEnv(HermesStore()) as env:
+            s = await self.open(env)
+            ok(await s.req("chat.open", bot="kami"))
+            c = env.clients["kami"]
+            target_dir = env.home / "shop-site"
+            target_dir.mkdir()
+            made = ok(await s.req("thread.create", bot="kami", title="Fix cart"))
+            tid = made["thread"]
+            c.answers["session.workspace.move"] = {"cwd": str(target_dir), "branch": "main"}
+            moved = ok(await s.req("thread.move", bot="kami", thread=tid, cwd=str(target_dir)))
+            self.assertEqual(moved["thread"], tid)
+            self.assertEqual(moved["cwd"], str(target_dir))
+            self.assertEqual(moved["branch"], "main")
+            move_calls = [params for method, params in c.calls if method == "session.workspace.move"]
+            self.assertEqual(move_calls, [{"session_key": tid, "cwd": str(target_dir)}])
+            await s.until(lambda ev: any(e["event"] == "thread.moved" and e["thread"] == tid and e["cwd"] == str(target_dir) for e in ev))
+
+            # Refuses unknown session id, main chat id, and non-existent folder.
+            for bad in (
+                {"bot": "kami", "thread": "not-a-thread", "cwd": str(target_dir)},
+                {"bot": "kami", "thread": ob_main(), "cwd": str(target_dir)},
+                {"bot": "kami", "thread": tid, "cwd": str(env.home / "missing-dir")},
+            ):
+                with self.subTest(bad=bad):
+                    res = await s.req("thread.move", **bad)
+                    self.assertFalse(res["ok"])
+
+
 if __name__ == "__main__":
     unittest.main()

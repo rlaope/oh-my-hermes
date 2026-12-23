@@ -784,6 +784,7 @@ let restartNext, restartRefused, pluginLoadNext;
 let threadCreateRule = null; // mock.threadCreate: {delay_ms, line}
 let threadOpenDelay = 0; // mock.threadOpen: ms a thread.open takes to answer
 let threadListRule = { delay_ms: 0, fails: 0, bot: "" }; // mock.threadList: thread.list's delay and failures still to come
+let botProjects = {}; // bot -> { supported, projects, session_projects } (mock.projects)
 const STANDALONE = new Set(["omh-tui"]);
 const gatewayOf = (name) => (STANDALONE.has(name) ? name : "default");
 const gatewayBots = (gw) => Object.values(bots).filter((x) => gatewayOf(x.name) === gw);
@@ -1341,6 +1342,7 @@ function reset() {
   kanbanReset();
   memoryReset();
   v1AdoptionReset();
+  botProjects = {};
   goneTrees.clear();
   shipped.clear();
   shipFail = null;
@@ -2042,6 +2044,37 @@ const OPS = {
   "mock.threadList": (p) => {
     threadListRule = { delay_ms: Number(p.delay_ms) || 0, fails: Number(p.fails) || 0, bot: typeof p.bot === "string" ? p.bot : "" };
     return {};
+  },
+  "mock.projects": (p) => {
+    const b = needBot(p);
+    botProjects[b.name] = {
+      supported: p.supported !== false,
+      projects: Array.isArray(p.projects) ? p.projects : [],
+      session_projects: p.session_projects && typeof p.session_projects === "object" ? p.session_projects : {},
+    };
+    return {};
+  },
+  "projects.list": (p) => {
+    const b = needBot(p);
+    const entry = botProjects[b.name];
+    if (!entry) return { supported: true, projects: [], session_projects: {} };
+    return {
+      supported: entry.supported,
+      projects: entry.projects,
+      session_projects: entry.session_projects,
+    };
+  },
+  "thread.move": (p) => {
+    const b = needBot(p);
+    if (b.host) throw remoteRefusal(b, "thread.move");
+    const thread = needStr(p, "thread");
+    const cwd = needStr(p, "cwd");
+    const f = folders.get(thread);
+    if (!f || !f.thread || f.bot !== b.name || f.archived) throw new OpError("not_found", "no such thread");
+    f.cwd = cwd;
+    f.listedCwd = cwd;
+    setTimeout(() => broadcast({ event: "thread.moved", bot: b.name, thread, cwd }), 0);
+    return { thread, cwd };
   },
   "her.open": (p) => {
     const b = needBot(p);

@@ -1823,7 +1823,8 @@ class DocPins(unittest.TestCase):
         # 116: safe Git worktree create/remove with occupancy locks, and narrow sequential close without close_all.
         # 117: strictly read-only Workspace Files (flock-leased active-roots + secret block) and Extended Diff/PR.
         # 118: TermChat, ordered term_queue, agents.catalog, VAD/tidy/browser-speech voice, stdlib telemetry, local cache.
-        self.assertTrue(6 <= len(rules) <= 118, len(rules))
+        # 119: Spaces shows Hermes project threads alongside terminals, starts threads in project folder, moves via session.workspace.move.
+        self.assertTrue(6 <= len(rules) <= 119, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -10707,3 +10708,21 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         self.assertIn('("worktrees.rs", "run_git", Site::Gated)', se_src)
         sessions_sec = (self.omher / "src" / "sessions" / "SessionsSection.tsx").read_text(encoding="utf-8")
         self.assertNotIn("session_close_all", sessions_sec)
+
+    def test_rule_119_spaces_projects_and_thread_move_boundary(self) -> None:
+        text = _flat(DOC.read_text(encoding="utf-8"))
+        for snippet in (
+            "119. Spaces reads Hermes projects per bot profile through Hermes' read-only `projects.tree` (`projects.list` in `GUARDED_READ_OPS`)",
+            "each bot lists only the projects Hermes assigns to its own profile.",
+            "An `omher-thread` block accepts an optional `project` name validated strictly against the projects listed for that bot's profile",
+            "Moving a thread (`thread.move`, triggered only by an explicit person action \"Move to project…\") calls Hermes' own `session.workspace.move` strictly on a recorded thread of that bot",
+        ):
+            self.assertIn(_flat(snippet), text)
+        self.assertIn('"projects.list"', self.src)
+        self.assertIn('"thread.move"', self.src)
+        move_body = ast.unparse(self.fns["op_thread_move"])
+        self.assertIn("self._thread_known(conn", move_body)
+        self.assertIn("session.workspace.move", move_body)
+        resolve_body = ast.unparse(self.fns["_resolve_bot_project_cwd"])
+        self.assertIn("conn.projects", resolve_body)
+        self.assertIn("os.path.isdir", resolve_body)
