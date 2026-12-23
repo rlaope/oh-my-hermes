@@ -10,6 +10,7 @@ import unittest
 from _tui_lines import line_text, lines_text
 from omh.tui import prompts
 from omh.tui.keys import CHAR, DOWN, ENTER, ESCAPE, LEFT, RIGHT, UP, Key, Paste
+from omh.tui.screen import without_controls
 from omh.tui.style import Span, fill, is_fill
 from omh.tui.theme import DEFAULT_THEME, theme_named
 from omh.tui.width import line_width
@@ -329,6 +330,17 @@ CUT_SHAPES = (
     ("sudo", {"command": "apt install " + "pkg " * 40}),
     ("secret", {"env_var": "A_VERY_LONG_ENVIRONMENT_VARIABLE_NAME_FOR_THE_TOKEN"}),
 )
+
+
+class TabTests(unittest.TestCase):
+    def test_a_tab_in_an_approval_command_still_separates_its_words(self) -> None:
+        for command in ("rm -rf build\t/data", "cd /tmp && rm -rf build\t/data"):
+            for width in (40, 80):
+                with self.subTest(command=command, width=width):
+                    opened = slot("approval", {**APPROVAL, "command": command, "description": "recursive delete"})
+                    rows = opened.lines(width, DEFAULT_THEME, 30)
+                    painted = "\n".join(unbarred(line_text(without_controls(line))) for line in rows)
+                    self.assertRegex(painted, r"build +/data")
 
 
 class CutMarkerTests(unittest.TestCase):

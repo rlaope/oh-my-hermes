@@ -1814,6 +1814,9 @@ rest of this page says.
   image; put twice, the image goes twice. Each edit command is one undo step;
   an insertion (`i`, `a`, `I`, `A`, `o`, `O`) or change (`c`, `s`, `S`, `C`)
   and what you type after it until Esc are one, including counted copies.
+  Deleting a word or to a line's start or end in INSERT (Ctrl+W, Ctrl+U,
+  Ctrl+K and the by-word Backspace and Delete) starts a new step, so `u` brings
+  the deleted text back.
 - On a terminal that sends no key reports, an Esc and the key after it in
   the same read arrive as Alt and that key. In INSERT that is Esc and then
   the key: NORMAL, and the key as its command (Esc then `h` moves left).
