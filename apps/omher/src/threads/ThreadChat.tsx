@@ -20,6 +20,7 @@ import { StatusGlyph } from "./StatusGlyph";
 import { ThreadPrCard, useThreadPrs } from "./ThreadPrs";
 import { namedPrs, withState } from "./prs";
 import { useServerMode } from "../app/remote";
+import { MoveToProjectButton } from "../spaces/MoveToProjectMenu";
 
 export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
   const s = useStore();
@@ -72,6 +73,9 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           {title}
         </span>
         <div className="head-right" data-testid="thread-head-right">
+          {bot.status !== "offline" && !bot.host && (
+            <MoveToProjectButton bot={bot.name} thread={thread} currentCwd={row?.cwd} />
+          )}
           {/* the bot's right panel (Details, Plans), as in its main chat: a thread's work runs under the same bot */}
           <PanelButton bot={bot} />
         </div>
