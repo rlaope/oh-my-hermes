@@ -1722,19 +1722,36 @@ def _names_grant_change(command: str, depth: int = 0, *, near_store_hint: bool =
     return "`" in command and _GRANT_GROUP in command.lower()
 
 
+def _raw_tool_input_text(tool_input: object) -> str:
+    return json.dumps(tool_input, default=str) if not isinstance(tool_input, str) else tool_input
+
+
+def _code_names_grant_change(code: str) -> bool:
+    folded = code.replace("\\", "/").lower()
+    plain = _LEXER_MARKS.sub("", code.lower())
+    return (
+        _STORE_PATH.search(folded) is not None
+        or "pr_delivery/" in folded
+        or _STORE_DIR in plain
+        or _GRANT_GROUP in plain
+    )
+
+
 def grant_change_directive(*, tool_name: object, tool_input: object) -> dict[str, str] | None:
     """Refuse, in every session, a tool call that would turn the grant on or off."""
     tool = str(tool_name or "").strip()
     if tool == BRIDGE_TOOL:
-        return _first_bridged(grant_change_directive, tool_name=tool, tool_input=tool_input)
-    if tool == TERMINAL_TOOL:
+        calls = _bridged_calls(tool_input)
+        if calls is not None:
+            return _first_bridged(grant_change_directive, calls=calls)
+        named = _code_names_grant_change(_raw_tool_input_text(tool_input))
+    elif tool == TERMINAL_TOOL:
         named = _names_grant_change(_text_arg(tool_input, "command"))
     elif tool in PROCESS_TOOLS:
         data = _process_data(tool_input, tool)
         named = data is not None and _names_grant_change(data)
     elif tool == CODE_TOOL:
-        code = _text_arg(tool_input, "code").lower()
-        named = _STORE_PATH.search(code.replace("\\", "/")) is not None or "pr_delivery/" in code or _GRANT_GROUP in code
+        named = _code_names_grant_change(_text_arg(tool_input, "code"))
     else:
         return None
     if not named:
@@ -1780,19 +1797,26 @@ def _names_owner_change(command: str, depth: int = 0) -> bool:
     return False
 
 
+def _code_names_owner_change(code: str) -> bool:
+    plain = _LEXER_MARKS.sub("", code.lower())
+    return _OWNER_COMMAND in plain or _OWNER_WRITER in plain or (_SETUP_PROFILE in plain and _OWNER_KEY in plain)
+
+
 def default_build_owner_change_directive(*, tool_name: object, tool_input: object) -> dict[str, str] | None:
     """Refuse, in every session, a tool call that would set or clear the standing default build owner."""
     tool = str(tool_name or "").strip()
     if tool == BRIDGE_TOOL:
-        return _first_bridged(default_build_owner_change_directive, tool_name=tool, tool_input=tool_input)
-    if tool == TERMINAL_TOOL:
+        calls = _bridged_calls(tool_input)
+        if calls is not None:
+            return _first_bridged(default_build_owner_change_directive, calls=calls)
+        named = _code_names_owner_change(_raw_tool_input_text(tool_input))
+    elif tool == TERMINAL_TOOL:
         named = _names_owner_change(_text_arg(tool_input, "command"))
     elif tool in PROCESS_TOOLS:
         data = _process_data(tool_input, tool)
         named = data is not None and _names_owner_change(data)
     elif tool == CODE_TOOL:
-        code = _LEXER_MARKS.sub("", _text_arg(tool_input, "code").lower())
-        named = _OWNER_COMMAND in code or _OWNER_WRITER in code or (_SETUP_PROFILE in code and _OWNER_KEY in code)
+        named = _code_names_owner_change(_text_arg(tool_input, "code"))
     elif tool in FILE_TOOLS:
         arguments = dict(tool_input) if isinstance(tool_input, Mapping) else {}
         targets = _edit_targets(tool, arguments)
@@ -1837,7 +1861,9 @@ def _tool_class(tool: str, tool_input: object, prefix: str, opened: frozenset[tu
             # A partial line is joined with the next write by the program
             # reading it, so no single write can be judged.
             return UNCLASSIFIED
-        return classify_command(data, prefix=prefix, opened=opened, gh_login=gh_login, upstreams=upstreams)
+        result = classify_command(data, prefix=prefix, opened=opened, gh_login=gh_login, upstreams=upstreams)
+        # Background stdin has no synchronous exit_code/stdout for observe_opened_pr to record or cap a PR.
+        return UNCLASSIFIED if result == OPEN_PR else result
     if tool == CODE_TOOL:
         code = _text_arg(tool_input, "code")
         return UNCLASSIFIED if _FORGE_WORD.search(code) and _FORGE_VERB.search(code) else LOCAL
@@ -1922,14 +1948,8 @@ def _bridged_calls(tool_input: object) -> list[tuple[str, object]] | None:
     return calls
 
 
-def _first_bridged(directive, *, tool_name: object, tool_input: object, **kwargs: object) -> dict[str, str] | None:
-    """Run ``directive`` on every call a raw `tool_call` carries; an unreadable bridge with a forge word is refused."""
-    calls = _bridged_calls(tool_input)
-    if calls is None:
-        text = json.dumps(tool_input, default=str) if not isinstance(tool_input, str) else tool_input
-        if _FORGE_WORD.search(text) and _FORGE_VERB.search(text):
-            return {"action": "block", "message": _refusal(UNCLASSIFIED, {}, "", False)}
-        return None
+def _first_bridged(directive, *, calls: list[tuple[str, object]], **kwargs: object) -> dict[str, str] | None:
+    """Run ``directive`` on every call a raw `tool_call` carries."""
     for name, arguments in calls:
         if name == BRIDGE_TOOL:
             continue  # Hermes does not nest the bridge
@@ -1941,15 +1961,23 @@ def _first_bridged(directive, *, tool_name: object, tool_input: object, **kwargs
 
 def delivery_directive(
     *, tool_name: object, tool_input: object, session_id: str, omh_home: str, hermes_home: str,
-    task_id: object = None,
+    task_id: object = None, _bridged: bool = False,
 ) -> dict[str, str] | None:
     """The block for a forge command an unattended session may not run, else None."""
     tool = str(tool_name or "").strip()
     if tool == BRIDGE_TOOL:
         if not nobody_can_answer(session_id, omh_home=omh_home):
             return None
-        return _first_bridged(delivery_directive, tool_name=tool, tool_input=tool_input, session_id=session_id,
-                              omh_home=omh_home, hermes_home=hermes_home, task_id=task_id)
+        calls = _bridged_calls(tool_input)
+        if calls is None:
+            text = _raw_tool_input_text(tool_input)
+            if _FORGE_WORD.search(text) and _FORGE_VERB.search(text):
+                return {"action": "block", "message": _refusal(UNCLASSIFIED, {}, "", False)}
+            return None
+        return _first_bridged(
+            delivery_directive, calls=calls, session_id=session_id,
+            omh_home=omh_home, hermes_home=hermes_home, task_id=task_id, _bridged=True,
+        )
     if not nobody_can_answer(session_id, omh_home=omh_home):
         return None
     if not _can_reach_forge(tool, tool_input, task_id):
@@ -1961,6 +1989,9 @@ def delivery_directive(
     gh_login = _gh_authenticated_login() if reads_commands else ""
     upstreams = pr_delivery.upstream_repos(grant)
     forge_class = _tool_class(tool, tool_input, prefix, opened, task_id, gh_login=gh_login, upstreams=upstreams)
+    if _bridged and forge_class == OPEN_PR:
+        # A raw `tool_call` is neither observed by `observe_opened_pr` nor capped across batched calls.
+        forge_class = UNCLASSIFIED
     if forge_class in (LOCAL, NOT_GOVERNED):
         return None
     if tool == CODE_TOOL:
@@ -2021,7 +2052,7 @@ def observe_opened_pr(
     only a zero exit; only a URL on the output's last line, which is where
     `gh pr create` prints it.
     """
-    if str(tool_name or "") != TERMINAL_TOOL:
+    if str(tool_name or "").strip() != TERMINAL_TOOL:
         return False
     grant = pr_delivery.read_grant(omh_home, hermes_home)
     if grant.get("state") != "on":
