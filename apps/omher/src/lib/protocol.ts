@@ -1914,6 +1914,8 @@ export interface UsageActivity {
   day: UsageActivityBucket;
   week: UsageActivityBucket;
   model?: string | null;
+  /** True when legacy unmarked Anthropic rows were routed via the signed-in Claude OAuth heuristic. */
+  inferred?: boolean;
 }
 
 export interface ApiUsageWindow {
@@ -1937,7 +1939,7 @@ export interface UsageResult {
 }
 
 export interface UsageProvider {
-  id: "codex" | "claude" | "grok" | "gemini" | "agy";
+  id: "codex" | "claude" | "grok" | "gemini" | "agy" | "other";
   plan?: string;
   windows: UsageWindow[];
   state: UsageState;
