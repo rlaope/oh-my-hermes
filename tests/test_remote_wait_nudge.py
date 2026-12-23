@@ -139,6 +139,7 @@ class RemoteWaitTestCase(unittest.TestCase):
         tool: str = "terminal",
         background: object = None,
         arm: dict[str, object] | None = None,
+        omh_home: str = "",
     ) -> str | None:
         args: dict[str, object] = {"command": command}
         if background is not None:
@@ -152,6 +153,7 @@ class RemoteWaitTestCase(unittest.TestCase):
             session_id=session,
             turn_id=turn,
             hermes_home=str(self.home),
+            omh_home=omh_home,
         )
 
     def directive(self, *args: object, **kwargs: object) -> str:
@@ -335,6 +337,24 @@ class SessionArmsWatchersTests(RemoteWaitTestCase):
         )
         self.assertIsNotNone(self.fire("git push", session="s2", turn="t1"))
 
+    def test_the_latch_is_scoped_to_omh_home(self) -> None:
+        profile_a = Path(self._tmp.name) / "omh-a"
+        profile_b = Path(self._tmp.name) / "omh-b"
+        self.assertIsNone(
+            self.fire("gh pr checks 1 --watch", session="s1", turn="t1", background=True,
+                      result=self.spawn_result(notify_on_complete=True), omh_home=str(profile_a))
+        )
+        self.assertIsNone(self.fire("git push", session="s1", turn="t2", omh_home=str(profile_a)))
+        self.assertEqual(remote_wait_declines().get("session_arms_watchers"), 1)
+        # Same session id in a different OMH profile must not inherit profile_a's latch.
+        self.assertIsNotNone(self.fire("git push", session="s1", turn="t2", omh_home=str(profile_b)))
+        # Record-observed arming must also stay scoped to its OMH profile.
+        self.arm(self.watcher("s2"))
+        self.assertIsNone(self.fire("git push", session="s2", turn="t1", omh_home=str(profile_a)))
+        self.arm()
+        self.assertIsNone(self.fire("git push", session="s2", turn="t2", omh_home=str(profile_a)))
+        self.assertIsNotNone(self.fire("git push", session="s2", turn="t2", omh_home=str(profile_b)))
+
 
 class CheckpointWriteOrderTests(RemoteWaitTestCase):
     """The row of a just-armed watcher has no flags yet (#1738 review F1).
@@ -429,6 +449,27 @@ class DelegatedChildTests(RemoteWaitTestCase):
         # refuse the session that created it.
         subagent_start(child_session_id="child-1")
         self.assertIsNotNone(self.fire("git push", session="s1"))
+
+    def test_a_delegated_child_registered_for_profile_omh_home_is_not_nudged(self) -> None:
+        profile_a = Path(self._tmp.name) / "omh-a"
+        profile_b = Path(self._tmp.name) / "omh-b"
+        subagent_start(child_session_id="child-1", omh_home=str(profile_a))
+        self.assertIsNone(self.fire("git push", session="child-1", omh_home=str(profile_a)))
+        self.assertEqual(remote_wait_declines().get("delegated_session"), 1)
+        self.assertIsNone(
+            transform_tool_result(
+                tool_name="terminal",
+                args={"command": "git push"},
+                result=OK_RESULT,
+                session_id="child-1",
+                turn_id="t2",
+                hermes_home=str(self.home),
+                omh_home=str(profile_a),
+            )
+        )
+        self.assertEqual(remote_wait_declines().get("delegated_session"), 2)
+        # Isolation: another profile with the same session id is still nudged.
+        self.assertIsNotNone(self.fire("git push", session="child-1", turn="t3", omh_home=str(profile_b)))
 
 
 class NoPromiseTests(RemoteWaitTestCase):
