@@ -109,16 +109,16 @@ def read(body: object) -> tuple[str, list[dict[str, Any]]]:
                 argv = code.split()
             if not argv or _cannot_fail(argv) or (len(argv) == 1 and argv[0] not in check_command.ONE_WORD and argv[0][:2] != "./"):
                 continue
-            if not (fenced or argv[0][:2] == "./" or argv[0] in check_command.TOOLS or shutil.which(argv[0])
+            if not (fenced or argv[0][:2] == "./" or check_command.program(argv[0]) in check_command.KNOWN or shutil.which(argv[0])
                     or any(word[0:1] == "-" or word in _COMMAND_WORDS for word in argv[1:])):
                 continue  # a phrase in code marks
             refusal = check_command.judge(argv, card=True)
-            if refusal is None and not check_command.installed(argv[0]):
-                refusal = check_command.Refusal(f"no program {argv[0]} here")
             if refusal and refusal.never and not fenced:
                 mentioned = mentioned or f"OMH cannot run `{code}` ({refusal.reason})"
             elif refusal:
                 refused = refused or f"OMH cannot run `{code}` ({refusal.reason}); {_instead(argv)}"
+            elif not check_command.installed(argv[0]):
+                refused = refused or f"OMH cannot run `{code}` (no program {argv[0]} here); install {argv[0]} or name another check"
             elif all(check["argv"] != argv for check in checks):
                 checks.append({"check_id": shlex.join(argv), "tier": "integration", "argv": argv,
                                "timeout_s": _CHECK_TIMEOUT_SECONDS})
