@@ -33,8 +33,7 @@ SHELL_OWN = (
     "AppData/Local/Microsoft/Windows/Caches/", "AppData/Local/Microsoft/CLR_v4.0/UsageLogs/",
 )
 # Three committed skills: bodies, references, and support data the installers
-# must not overwrite. `ulw-work/SKILL.md` is not the last row, so dropping or
-# moving it leaves the inventory valid JSON.
+# must not overwrite.
 SMALL_PACK = (
     "omh-ask/SKILL.md", "omh-show-reel/SKILL.md", "omh-show-reel/references/brief-and-locales.md",
     "omh-show-reel/toolkit/README.md", "omh-show-reel/toolkit/scripts/timeline.py",
@@ -119,7 +118,8 @@ def tamper(case, clone, mutation, pack="agent-skills"):
         return next(line for line in lines if line.startswith(f'    "{name}": '))
 
     if mutation == "modified":
-        path.write_bytes(path.read_bytes() + b"tampered")
+        last = path.parent / "references/details.md"  # of all rows
+        last.write_bytes(last.read_bytes() + b"tampered")
         return
     if mutation == "missing":
         path.unlink()
