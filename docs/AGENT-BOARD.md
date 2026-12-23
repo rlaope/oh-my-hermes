@@ -320,9 +320,8 @@ was done. For this, OMH runs the check once in the card's workspace before the
 worker's first turn, and the worker waits for it, 10 seconds at most. There is no
 comment when the check fails, cannot run yet or takes longer, and none when files
 were uncommitted or an earlier run of the card may have worked already. If the
-check changes files that git does not ignore, OMH says nothing. In a worktree or
-scratch folder of the card it puts them back; in a `dir:` folder it leaves them,
-because they could be somebody else's work. After 10 seconds OMH ends the check
+check changes files that git does not ignore, OMH says nothing and leaves them, as
+when the worker runs the check itself. After 10 seconds OMH ends the check
 and the processes it started. Only a program that detached itself, such as a
 server a script leaves in the background, can go on.
 

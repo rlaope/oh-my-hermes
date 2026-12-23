@@ -596,7 +596,7 @@ def _end(proc: subprocess.Popen) -> None:
         else:
             table = subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True, timeout=5).stdout.splitlines()
             for parent in family:
-                family += [int(pid) for pid, ppid in map(str.split, table) if int(ppid) == parent]
+                family += [int(pid) for pid, ppid in map(str.split, table) if int(ppid) == parent and int(pid) not in family]
     except (OSError, ValueError, subprocess.SubprocessError):
         pass
     proc.kill()
@@ -689,6 +689,7 @@ def run_verification_command(tokens: list[str], *, workdir: Path, timeout: float
         return {"outcome": "not_found", "exit_code": None, "output": ""}
     except subprocess.TimeoutExpired:
         return {"outcome": "timeout", "exit_code": None, "output": ""}
+    stdout, stderr = stdout or "", stderr or ""  # None on Windows for output that is no text
     # unittest writes progress to stderr. Application stdout must not extend its marker line.
     marker = "\n[unittest stderr]\n" if _has_pair(tokens, "-m", "unittest") and stdout and stderr else ""
     return {"outcome": "exited", "exit_code": proc.returncode, "output": stdout + marker + stderr, "stdout": stdout}

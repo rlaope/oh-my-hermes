@@ -1420,13 +1420,9 @@ def _look_before_work(omh_home: str | Path, hermes_home: str | Path, board: str,
             _not_in_commit(ws, check["argv"]) is None
             and _check_passed(check["argv"], run_check(check["argv"], workdir=ws, timeout=max(0, end - time.monotonic())))
             for check in contract["verify_commands"])
-        if _git_head_sha(ws) != head or not _git_is_clean(ws)[0]:
-            # What the check wrote now would judge the work later, a snapshot for example. Put it back, but only in the folder
-            # Hermes made for this card: in a shared one somebody else may have saved or committed meanwhile.
-            if task_id in ws.parts:
-                _git_read(ws, ["git", "-c", "core.fsmonitor=false", "add", "--all"])  # so that `reset` removes new files too
-                _git_read(ws, ["git", "-c", "core.fsmonitor=false", "reset", "--hard", "--quiet", head])
-        elif passed:
+        # A check that wrote files or committed says nothing about the state before the work. What it wrote stays, as it does when
+        # the worker runs it: a reset here could erase what a person or another card saved meanwhile.
+        if passed and _git_head_sha(ws) == head and _git_is_clean(ws)[0]:
             from hermes_cli import kanban_db, kanban_db_connect  # Hermes host modules, not bundle siblings
             checks = " and ".join(f"`{shlex.join(check['argv'])}`" for check in contract["verify_commands"])
             with kanban_db_connect.connect_closing(board=board) as conn:

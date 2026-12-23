@@ -2581,16 +2581,6 @@ GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
         "`git log -1 --format=%ct <HEAD>` before a Kanban worker's first turn (`card_contract: on`): whether HEAD is "
         "older than the card's first run. Read-only local object lookup, names no remote, writes nothing"
     ),
-    ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "add")): (
-        "`git add --all`, only in the folder Hermes made for this card, and only when the card's own check, run by "
-        "OMH before the worker's first turn, changed it although it was clean seconds before: so that the `reset` "
-        "below removes new files as well. Local, names no remote, commits nothing"
-    ),
-    ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "reset")): (
-        "`git reset --hard --quiet <HEAD from before the check>`, right after that `add`: the worker starts from "
-        "the state it would have had without OMH's run. The one place OMH writes into a card's workspace; the "
-        "worker has not started yet. Local, names no remote"
-    ),
     ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "merge-base")): (
         "`git -c core.fsmonitor=false --no-optional-locks merge-base --is-ancestor <parent_sha> HEAD` "
         "in the Kanban lifecycle verifier and completion gate, run through `run_verification_command`: "

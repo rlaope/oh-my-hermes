@@ -727,6 +727,34 @@ class EndedCommandTests(unittest.TestCase):
         self.assertEqual(self.run_parent(timeout=15, max_output_bytes=10)["outcome"], "output_limit")
         self.assert_child_ended()
 
+    @unittest.skipIf(os.name == "nt", "Windows does not use ps")
+    def test_a_process_table_that_goes_in_a_circle_ends(self) -> None:
+        """Process numbers are used again, so a stale table can name a process as its own ancestor."""
+        real, real_kill, killed = subprocess.run, os.kill, []
+
+        def kill(pid: int, signal: int) -> None:
+            killed.append(pid)
+            if pid == started[0].pid:
+                real_kill(pid, signal)
+
+        def circle(command: list[str], **kwargs: object) -> object:
+            if command[0] != "ps":
+                return real(command, **kwargs)
+            parent = started[0].pid
+            return types.SimpleNamespace(stdout=f"{parent} {parent}\n999999 {parent}\n{parent} 999999\n")
+
+        started = [subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"])]
+        with patch.object(subprocess, "run", circle), patch.object(os, "kill", kill):
+            evidence_tool._end(started[0])
+        started[0].wait(timeout=5)
+        self.assertEqual(killed, [started[0].pid, 999999])
+
+    def test_output_windows_could_not_read_is_empty(self) -> None:
+        for given, expected in (((None, "err"), "err"), (("out", None), "out"), ((None, None), "")):
+            with self.subTest(given=given), patch.object(subprocess.Popen, "communicate", return_value=given), patch.object(evidence_tool, "_end"):
+                result = evidence_tool.run_verification_command([sys.executable, "-c", ""], workdir=self.folder, timeout=5)
+            self.assertEqual((result["outcome"], result["output"]), ("exited", expected))
+
     def test_when_the_waiting_process_is_interrupted(self) -> None:
         wait = subprocess.Popen.communicate
         interrupted = []
