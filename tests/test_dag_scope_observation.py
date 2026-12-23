@@ -617,12 +617,15 @@ class WorkspaceTests(unittest.TestCase):
             try:
                 os.symlink("..", real / "src" / "api" / "sub", target_is_directory=True)
                 os.symlink(".", real / "root", target_is_directory=True)
+                os.symlink(home.omh.parent, real / "out", target_is_directory=True)
             except OSError as error:  # Windows without the symlink right
                 self.skipTest(f"no symlinks here: {error}")
             for resolve, normalize in ((True, dag_workspace._comparable), (False, dag_workspace._lexical)):
                 base = normalize(str(real))
                 for relative, scope in (("src/ui.py", "src/api/sub/*.py"), ("secret/vault.rs", "root/*.rs"),
-                                        ("vault.rs", "root/*.rs"), ("src/api/a.py", "src/*/")):
+                                        ("vault.rs", "root/*.rs"), ("src/api/a.py", "src/*/"),
+                                        ("src/ui.py", "src/api/../*.py"), ("vault.rs", "out/../*.rs"),
+                                        ("src/ui.py", "../ws/src/*.py")):
                     with self.subTest(resolve=resolve, scope=scope):
                         target = normalize(str(real / relative))
                         self.assertFalse(dag_workspace._covered(target, [scope], base, resolve=resolve))

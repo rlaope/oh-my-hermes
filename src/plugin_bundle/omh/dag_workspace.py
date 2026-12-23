@@ -52,9 +52,11 @@ def _covered(target: str, scope: Iterable[str], base: str, *, resolve: bool = Tr
 
 
 def _spelled_inside(entry: str, base: str, normalize: Callable[[str], str]) -> str | None:
-    """What an absolute glob spells below the workspace. Links that lead to ``base`` are
-    followed, links inside it never are: they would turn a narrow glob into a wide one."""
-    path = Path(os.path.normpath(os.path.expanduser(entry)))
+    """What an absolute glob spells below the workspace. Links inside it are not followed and
+    ``..`` matches nothing, as in a relative glob: both could turn a narrow glob into a wide one."""
+    path = Path(os.path.expanduser(entry))
+    if ".." in path.parts:
+        return None
     for root in reversed(path.parents):
         if normalize(str(root)) == base:
             return path.relative_to(root).as_posix() + ("/" if entry.endswith(("/", "\\")) else "")
