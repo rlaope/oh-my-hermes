@@ -11,6 +11,7 @@ metadata:
     role: researcher
     quality_tier: source-gated
     related_skills: [omh-doctor, omh-skill, omh-model-setup]
+    fallback_for_tools: [skill_view]
 ---
 
 # OMH Docs

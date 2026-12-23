@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: workflow-surface-gated
     related_skills: [omh-external-connector-readiness, omh-toolbelt-readiness, omh-model-setup]
+    fallback_for_tools: [skill_view]
 ---
 
 # Provider Profile Posture

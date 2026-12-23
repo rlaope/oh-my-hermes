@@ -11,6 +11,7 @@ metadata:
     role: handoff-guide
     quality_tier: handoff-gated
     related_skills: [omh-executor-runtime-readiness, ulw-work, claude-code, codex, opencode]
+    fallback_for_tools: [skill_view]
 ---
 
 # Maestro
@@ -145,6 +146,7 @@ Safety rules:
 - Never route a Hermes-owned lane through this engine; the Hermes harness stays the default coding path.
 - Never carry a discovered skill's description text into a composed prompt -- only its name and invocation string ever leave discovery; the description stays inside the classifier.
 - Never dispatch without an explicit user dispatch command; the fanout-dispatch bridge -- `omh coding fanout dispatch` or its `omh coding run` single-run entry -- is the only executing surface.
+- When the person authorized a merge or deploy, carry it as the prepared step after verification, still gated on observed evidence; never turn an authorized merge or deploy into 'no merge'. Keep continuity in the .omh/goals ledger: a delegated subtask finishing is not the goal finishing, and never write continuity into the product repo's `.omo` or `.omx` runtime-evidence dirs.
 
 ## Runtime Evidence
 

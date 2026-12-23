@@ -1,6 +1,6 @@
 """The one DAG core (`plugin_bundle/omh/dag_core.py`) and the callers that decide topology through it.
 
-`omh_dag`, `omh_team`, the fanout contract, the delegation graph's dag runs
+`omh_dag`, the fanout contract, the delegation graph's dag runs
 and the view's drawing read a graph's references, cycles, layers and shared
 write scopes here. These tests pin the core's answers and that each caller
 still refuses or draws exactly what it did, wording included. Two walks stay
@@ -22,7 +22,6 @@ from omh.coding.fanout_contracts import FanoutContractError  # noqa: E402
 from omh.plugin_bundle.omh import dag_core  # noqa: E402
 from omh.plugin_bundle.omh.delegation_graph import _layers as graph_layers  # noqa: E402
 from omh.plugin_bundle.omh.delegation_view import _layers as view_layers  # noqa: E402
-from omh.workflows import team  # noqa: E402
 
 DIAMOND = {"a": [], "b": ["a"], "c": ["a"], "d": ["b", "c"]}
 
@@ -131,13 +130,6 @@ class SharedScopeTests(unittest.TestCase):
 
 class CallerTests(unittest.TestCase):
     """Each caller decides through the core and keeps its own refusal."""
-
-    def test_team_refuses_cycles_and_bad_references(self) -> None:
-        units = [{"unit_id": "a", "depends_on": ["b"]}, {"unit_id": "b", "depends_on": ["a"]}]
-        with self.assertRaises(team.TeamRefusal) as caught:
-            team._require_acyclic(units)
-        self.assertEqual(caught.exception.reason, "dependency_cycle")
-        team._require_acyclic([{"unit_id": "a", "depends_on": []}, {"unit_id": "b", "depends_on": ["a"]}])
 
     def test_fanout_messages_are_unchanged(self) -> None:
         units = [

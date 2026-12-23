@@ -11,6 +11,7 @@ metadata:
     role: reviewer
     quality_tier: criteria-derived-severity
     related_skills: [omh-finance-analysis, omh-legal-compliance-review, omh-production-audit, omh-tech-debt-audit]
+    fallback_for_tools: [skill_view]
 ---
 
 # Internal Audit

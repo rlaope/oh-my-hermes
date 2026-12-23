@@ -11,6 +11,7 @@ metadata:
     role: tracker
     quality_tier: evidence-gated
     related_skills: [omh-mobile-release]
+    fallback_for_tools: [skill_view]
 ---
 
 # Mobile Pair

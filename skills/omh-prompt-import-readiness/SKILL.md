@@ -11,6 +11,7 @@ metadata:
     role: guide
     quality_tier: workflow-surface-gated
     related_skills: [omh-external-connector-readiness, omh-toolbelt-readiness, omh-skill-scout]
+    fallback_for_tools: [skill_view]
 ---
 
 # Prompt Import Readiness

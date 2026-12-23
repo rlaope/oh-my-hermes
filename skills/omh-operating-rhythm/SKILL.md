@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: operations-gated
     related_skills: [omh-meeting-brief, omh-ops-review, omh-report-package, omh-reliability-review]
+    fallback_for_tools: [skill_view]
 ---
 
 # Operating Rhythm

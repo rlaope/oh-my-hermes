@@ -9,7 +9,7 @@ object. A test that patches one and calls through the other then patches a
 module nobody reads.
 
 That is how #1885's `--workers 2` run failed the hash-cap test in
-`test_document_plan_tool`: `host_session()` registers the plugin inside such a
+`test_document_plan_tool` (since retired): `host_session()` registers the plugin inside such a
 block, which imports every tool, and the victim module was imported after it
 in the same process. The serial runner imports every test module before
 running any test, so the order never arose there.

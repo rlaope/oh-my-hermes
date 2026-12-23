@@ -11,6 +11,7 @@ metadata:
     role: reviewer
     quality_tier: production-readiness-gated
     related_skills: [omh-reliability-review, omh-code-review]
+    fallback_for_tools: [skill_view]
 ---
 
 # Production Audit

@@ -408,7 +408,7 @@ whatever its own class -- is never attended.
 A coding handoff built for a chat (a wrapper session, a chat interaction, a
 lifecycle start, `omh coding delegate` away from a terminal) carries only what
 that chat may see, by the lens of the Hermes session it names. In process --
-the `omh_interact` tool -- that is the tool's own `session_id`, which Hermes
+a plugin tool -- that is the tool's own `session_id`, which Hermes
 passes every plugin tool; `HERMES_SESSION_ID` is never read there, because in
 a gateway it is process-wide and belongs to whichever agent was built or
 compressed last. Only a command Hermes starts (`omh coding delegate`,

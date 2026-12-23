@@ -562,7 +562,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(status, 0, stderr)
         self.assertEqual(stderr, "")
         self.assertIn(
-            "Catalog question: opening the workflow picker via omh_capabilities",
+            "Catalog question: opening the workflow picker via skill_view",
             stdout,
         )
         self.assertNotIn("(`show_workflow_picker`)", stdout)
@@ -590,9 +590,9 @@ class CliTests(unittest.TestCase):
         self.assertIn("[OMH Awareness]", payload["prompt_context"])
         self.assertIn("[OMH Route Hint]", payload["prompt_context"])
         self.assertIn("selected=img-summary", payload["prompt_context"])
-        self.assertIn("Use message-specific route hints", payload["prompt_context"])
+        self.assertIn("The first skill the per-message skill line names", payload["prompt_context"])
         self.assertIn("not observed execution", payload["prompt_context"])
-        self.assertIn("omh_context", payload["prompt_context"])
+        self.assertIn("the omh-routing skill", payload["prompt_context"])
         self.assertNotIn("Pattern cards:", payload["prompt_context"])
         self.assertNotIn("Common cues:", payload["prompt_context"])
         self.assertNotIn("Tools:", payload["prompt_context"])
@@ -627,8 +627,9 @@ class CliTests(unittest.TestCase):
         self.assertEqual(catalog_question["schema_version"], "omh_catalog_question_hint/v1")
         self.assertEqual(catalog_question["status"], "matched")
         self.assertEqual(catalog_question["next_action"], "show_workflow_picker")
-        self.assertEqual(catalog_question["recommended_tool"], "omh_capabilities")
-        self.assertEqual(catalog_question["recommended_tool_args"], {"action": "summary"})
+        self.assertEqual(catalog_question["recommended_tool"], "skill_view")
+        self.assertEqual(catalog_question["recommended_tool_args"],
+                         {"name": "omh-routing", "file_path": "references/catalog-index.md"})
         self.assertIn("omh_skill_picker/v1", catalog_question["wrapper_contracts"])
         self.assertIn("omh_capability_summary/v1", catalog_question["wrapper_contracts"])
         self.assertIn("./omh", catalog_question["direct_invocation_aliases"])

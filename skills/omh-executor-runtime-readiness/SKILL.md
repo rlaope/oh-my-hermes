@@ -11,6 +11,7 @@ metadata:
     role: handoff-guide
     quality_tier: workflow-surface-gated
     related_skills: [omh-external-connector-readiness, omh-toolbelt-readiness]
+    fallback_for_tools: [skill_view]
 ---
 
 # Executor Runtime Readiness

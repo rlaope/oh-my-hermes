@@ -43,7 +43,7 @@ from __future__ import annotations
 
 from . import runtime_paths
 # The one attendance answer every OMH gate that can ask a person reads: the
-# repeat guard's approval stage, the plan-stage and team gates, and an ask
+# repeat guard's approval stage, the plan-stage gate, and an ask
 # rule here. A second predicate could disagree about the same session.
 from .hooks.session_attendance import escalation_can_reach_a_person
 

@@ -11,6 +11,7 @@ metadata:
     role: planner
     quality_tier: db-lock-and-rollback-gated
     related_skills: [omh-backend, ulw-perf, omh-data-analysis, omh-deploy-and-monitor]
+    fallback_for_tools: [skill_view]
 ---
 
 # Relational Db

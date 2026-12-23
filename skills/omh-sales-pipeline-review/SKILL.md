@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: decision-gated
     related_skills: [omh-sales-development, omh-ops-review, omh-finance-analysis, omh-data-analysis, omh-feedback-triage, omh-apps]
+    fallback_for_tools: [skill_view]
 ---
 
 # Sales Pipeline Review

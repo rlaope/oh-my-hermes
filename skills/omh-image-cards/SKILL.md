@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: visual-card-gated
     related_skills: [omh-materials-package, omh-report-package, baoyu-infographic]
+    fallback_for_tools: [skill_view]
 ---
 
 # Img Summary

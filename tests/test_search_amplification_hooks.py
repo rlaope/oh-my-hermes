@@ -14,7 +14,7 @@ from _local_package import load_local_package
 load_local_package()
 
 from omh.plugin_bundle.omh import register  # noqa: E402
-from test_search_tool import SearchContext  # noqa: E402
+from _plugin_context import SearchContext  # noqa: E402
 
 
 class SearchHookTests(unittest.TestCase):
@@ -63,9 +63,10 @@ class SearchHookTests(unittest.TestCase):
             return result
 
     def test_research_route_loads_search_helper(self):
+        # The line is main's, less the clause on the `omh_search` tool F7 retired (08675b080).
         result = self.hook("find datasets for browser agent benchmarks")
         self.assertIn("[OMH Search]", result.get("context", ""))
-        self.assertIn("omh_search", result["context"])
+        self.assertNotIn("omh_search", result["context"])
         self.assertNotIn("$defs", result["context"])
 
     def test_translation_request_does_not_activate_search(self):

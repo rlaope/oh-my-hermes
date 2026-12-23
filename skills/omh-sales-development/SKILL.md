@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: decision-gated
     related_skills: [omh-decide, omh-sales-pipeline-review, omh-content-operator, omh-apps, ulw-research]
+    fallback_for_tools: [skill_view]
 ---
 
 # Sales Development

@@ -10,6 +10,7 @@ metadata:
     phase: failure-signal-audit
     role: reviewer
     quality_tier: workflow-surface-gated
+    fallback_for_tools: [skill_view]
 ---
 
 # Failure Signal Audit

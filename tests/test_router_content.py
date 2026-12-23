@@ -465,13 +465,7 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn("name collides", router.content)
 
     def test_context_surfaces_stay_within_compact_budgets(self) -> None:
-        from omh.plugin_bundle.omh.tools.capability_tool import OMH_CAPABILITIES_SCHEMA
-        from omh.plugin_bundle.omh.tools.chat_tool import OMH_INTERACT_SCHEMA
-        from omh.plugin_bundle.omh.tools.context_tool import OMH_CONTEXT_SCHEMA
         from omh.plugin_bundle.omh.tools.evidence_tool import OMH_EVIDENCE_SCHEMA
-        from omh.plugin_bundle.omh.tools.hud_tool import OMH_HUD_SCHEMA
-        from omh.plugin_bundle.omh.tools.probe_tool import OMH_PROBE_SCHEMA
-        from omh.plugin_bundle.omh.tools.recommend_tool import OMH_RECOMMEND_SCHEMA
         from omh.plugin_bundle.omh.tools.role_tool import OMH_ROLE_SCHEMA
         from omh.plugin_bundle.omh.tools.status_tool import OMH_STATUS_SCHEMA
         from omh.wrapper.contract import build_chat_interaction_payload
@@ -560,13 +554,7 @@ class RouterContentTests(unittest.TestCase):
             self.assertLess(len(template.content.encode("utf-8")), limit, template.relative_path)
 
         schemas = (
-            OMH_CAPABILITIES_SCHEMA,
-            OMH_CONTEXT_SCHEMA,
             OMH_EVIDENCE_SCHEMA,
-            OMH_HUD_SCHEMA,
-            OMH_INTERACT_SCHEMA,
-            OMH_PROBE_SCHEMA,
-            OMH_RECOMMEND_SCHEMA,
             OMH_ROLE_SCHEMA,
             OMH_STATUS_SCHEMA,
         )
@@ -3461,14 +3449,17 @@ class RouterContentTests(unittest.TestCase):
                 for item in definitions["ultrawork"].final_checklist
             )
         )
-        # The todo rule stays off the shared `planning` harness and off the lighter
-        # `plan` skill on purpose: `plan`, `curriculum-design`, and `product-brief`
-        # share that harness and should not gain a HUD checklist obligation. Both
-        # carriers are checked; a rule that changed section must not slip the guard.
-        self.assertFalse(
+        # The todo rule stays off the shared `planning` harness on purpose:
+        # `curriculum-design` and `product-brief` share it and should not gain a HUD
+        # checklist obligation. The `plan` skill itself carries the one-tool rule
+        # since F7: main's route block told every `plan` route to declare its
+        # checklist (`plan_todo`, 654157617), and with no block that rule must live
+        # in the skill (final review of 23f3f0596). It is checked as that rule,
+        # not as any mention of the tool.
+        self.assertTrue(
             any(
-                "omh_todo" in item
-                for item in definitions["plan"].quality_bar + definitions["plan"].opening_steps
+                "in ONE tool, never both" in item and "never execution evidence" in item
+                for item in definitions["plan"].quality_bar
             )
         )
         planning_harness = next(item for item in builtin_harnesses() if item.name == "planning")
@@ -3579,7 +3570,7 @@ class RouterContentTests(unittest.TestCase):
         # #954 stage 5: the retired reference contract no longer belongs to a
         # primer lane roster; its rendered reference falls back to the router
         # guidance line.
-        self.assertIn("Use `omh_recommend` or the `omh-routing` router", skills["ultragoal"].content)
+        self.assertIn("Use the `omh-routing` skill for workflow choice", skills["ultragoal"].content)
         self.assertIn("hand back to `omh-routing`", skills["ultragoal"].content)
         self.assertIn("Prepared OMH routing", skills["ultragoal"].content)
         self.assertIn("OMH Context Rail", common_rail)
@@ -4561,7 +4552,9 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn('id="wrappers"', site_docs)
         self.assertIn('id="memory"', site_docs)
         self.assertIn('id="evidence"', site_docs)
-        self.assertIn("omh_interact", site_docs)
+        # F7 retired the `omh_interact` plugin tool; the wrapper contract is the CLI's now.
+        self.assertIn("omh chat interact", site_docs)
+        self.assertNotIn("omh_interact", site_docs)
         self.assertIn("chat_response/v1", site_docs)
         self.assertIn("coding_runtime_handoff/v1", site_docs)
         self.assertIn("harness_progress/v1", site_docs)
@@ -4695,8 +4688,8 @@ class RouterContentTests(unittest.TestCase):
             "src/runtime/artifacts.py",
             "src/runtime/records.py",
             "src/mcp_bridge.py",
-            "src/plugin_bundle/omh/tools/chat_tool.py",
-            "src/plugin_bundle/omh/tools/recommend_tool.py",
+            "src/plugin_bundle/omh/hooks/llm_hooks.py",
+            "src/plugin_bundle/omh/skill_shortlist.py",
             "src/hermes_ops.py",
             "src/commands/ops.py",
             "src/skills/catalog.py",
@@ -5029,7 +5022,9 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn("generic `ack`", text)
         self.assertIn('id="wrappers"', site_docs)
         self.assertIn("Render contracts instead of scraping prose.", site_docs)
-        self.assertIn("omh_interact", site_docs)
+        # F7 retired the `omh_interact` plugin tool; the wrapper contract is the CLI's now.
+        self.assertIn("omh chat interact", site_docs)
+        self.assertNotIn("omh_interact", site_docs)
         self.assertIn("chat_response/v1", site_docs)
         self.assertIn("runtime_observation/v1", site_docs)
 

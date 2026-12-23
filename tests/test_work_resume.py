@@ -1,4 +1,8 @@
-"""`omh_resume`: pick up this person's earlier work from another surface.
+"""Pick up this person's earlier work from another surface (`work_resume`).
+
+F7 retired the `omh_resume` tool, which only bound the homes and the host
+session and called this reader; the compatibility gate's `--resume-check`
+reads through it the same way, so its contract is kept here unchanged.
 
 The plans and checkpoints are declared through the real `omh_todo` tool into a
 temp OMH home, and the sessions that declared them are rows in a temp Hermes
@@ -22,7 +26,6 @@ from _local_package import load_local_package
 load_local_package()
 
 from omh.plugin_bundle.omh import work_resume  # noqa: E402
-from omh.plugin_bundle.omh.tools.resume_tool import omh_resume_handler  # noqa: E402
 from omh.plugin_bundle.omh.tools.todo_tool import omh_todo_handler  # noqa: E402
 
 _COLUMNS = (
@@ -97,7 +100,7 @@ class WorkResumeTest(unittest.TestCase):
         self.assertEqual(result["status"], "written", result)
 
     def resume(self, session: str, **args) -> dict:
-        return json.loads(omh_resume_handler(args, session_id=session))
+        return work_resume.read_work_resume(self.omh, self.hermes, session, **args)
 
     def test_desktop_session_picks_up_the_tui_plan(self):
         _state_db(self.hermes, [
@@ -217,9 +220,7 @@ class WorkResumeTest(unittest.TestCase):
         _state_db(self.hermes, [{"id": "tui-1", "source": "tui"}])
         self.declare("tui-1")
         self.assertEqual(self.resume("never-recorded")["status"], "session_not_observed")
-        self.assertEqual(json.loads(omh_resume_handler({}))["status"], "no_session")
-        # The model cannot name a session: only the host dispatch kwarg counts.
-        self.assertEqual(json.loads(omh_resume_handler({"session_id": "tui-1"}))["status"], "no_session")
+        self.assertEqual(self.resume("")["status"], "no_session")
 
     def test_missing_state_db_is_unavailable_not_empty(self):
         self.declare("tui-1")

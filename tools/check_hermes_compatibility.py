@@ -27,6 +27,7 @@ import argparse
 import functools
 import inspect
 import hashlib
+import importlib
 import json
 import os
 from pathlib import Path
@@ -353,11 +354,13 @@ def _resume_failure(probe: dict[str, Any], arm: str) -> str | None:
 
 
 def _work_resume(manager: Any, home: Path, *, normalized: bool) -> dict[str, object]:
-    """Use Hermes' own write path and registered tools, keeping only check outcomes.
+    """Use Hermes' own write path, the registered plan tool and the bundle's resume reader.
 
     Compare direct creation with a routing row written before the creator.
     The next session must recover exactly the attended session's plan,
-    never the automation's.
+    never the automation's. The `omh_resume` tool was retired (F7); the
+    recovery is read through the same staged-bundle `work_resume` reader and
+    home binding that tool wrapped, so the host contract is still checked.
     """
     result: dict[str, object] = {"ok": False, "stage": "host_store"}
     try:
@@ -370,7 +373,13 @@ def _work_resume(manager: Any, home: Path, *, normalized: bool) -> dict[str, obj
             return result
         result["stage"] = "registration"
         todo = registry.get_entry("omh_todo", scope=manager.scope_key).handler
-        resume = registry.get_entry("omh_resume", scope=manager.scope_key).handler
+        bundle = todo.__module__.rsplit(".tools.", 1)[0]
+        bound_homes = importlib.import_module(bundle + ".runtime_paths").resolve_homes
+        read_work_resume = importlib.import_module(bundle + ".work_resume").read_work_resume
+
+        def resume(session_id: str) -> dict[str, Any]:
+            return read_work_resume(*bound_homes(), session_id)
+
         items = [{"text": "Read input", "state": "done"}, {"text": "Verify output", "state": "active"}]
         prefix = "gateway" if normalized else "direct"
         owner, reader, other = (f"compat-{prefix}-{key}" for key in ("owner", "reader", "cron"))
@@ -400,12 +409,12 @@ def _work_resume(manager: Any, home: Path, *, normalized: bool) -> dict[str, obj
                     return result
         result["normalized_local"] = normalized
         result["stage"] = "isolation"
-        denied = json.loads(resume({}, session_id=other))
+        denied = resume(other)
         if denied.get("status") != "unlinked_surface" or denied.get("work") != []:
             return result
         result["automation_excluded"] = True
         result["stage"] = "resume"
-        restored = json.loads(resume({}, session_id=reader))
+        restored = resume(reader)
         status = restored.get("status")
         result["resume_status"] = status if status in ("found", "none", "unlinked_surface") else "unexpected"
         work = restored.get("work")
@@ -420,7 +429,7 @@ def _work_resume(manager: Any, home: Path, *, normalized: bool) -> dict[str, obj
         result["stage"] = "archive"
         with open_persistence(scope) as store:
             store.sessions.set_archived(owner, True)
-        archived = json.loads(resume({}, session_id=reader))
+        archived = resume(reader)
         if archived.get("status") != "none" or archived.get("work") != []:
             return result
         result.update(ok=True, stage="complete", archived_excluded=True)

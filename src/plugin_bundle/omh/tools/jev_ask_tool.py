@@ -159,7 +159,7 @@ OMH_JEV_ASK_SCHEMA = {
             "route_question": {
                 "type": "object",
                 "description": (
-                    "A route_question/v1 block from omh_interact, passed unchanged; its options are "
+                    "A route_question/v1 block from an OMH route, passed unchanged; its options are "
                     "sent as the Choice criteria and its question_digest is echoed back."
                 ),
             },

@@ -11,6 +11,7 @@ metadata:
     role: guide
     quality_tier: receipt-gated-spend
     related_skills: [omh-browser, omh-feedback-triage, omh-finance-analysis, omh-provider-profile-posture]
+    fallback_for_tools: [skill_view]
 ---
 
 # Spend Gate

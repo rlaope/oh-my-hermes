@@ -25,7 +25,6 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from omh.capabilities.families import capability_family_projection
-from omh.mcp.bridge import _call_tool as mcp_call_tool
 from omh.capabilities.toggles import (
     build_capability_policy,
     disabled_family_workflows,
@@ -37,10 +36,9 @@ from omh.plugin_bundle.omh import capability_off, skill_shortlist
 from omh.plugin_bundle.omh.awareness import capability_family_verdict, capability_off_hint_context
 from omh.plugin_bundle.omh.hooks import llm_hooks
 from omh.plugin_bundle.omh.installed_skills import reset_installed_skill_cache
-from omh.plugin_bundle.omh.tools import recommend_tool
-from omh.plugin_bundle.omh.tools.route_answer_tool import _verify_digest
 from omh.quality.routing_precision import ROUTING_INTERVENTION_CASES, ROUTING_PRECISION_CASES
-from omh.routing.chat import public_chat_route_payload, recommend_route_summary, route_chat_message
+from omh.routing.chat import public_chat_route_payload, recommend_route_summary
+from omh.mcp.bridge import _call_tool as mcp_call_tool
 from omh.routing.route_plan import public_workflow_identifier
 from omh.skills.catalog import CORE_SKILLS, installable_skill_names, omh_skill_display_name
 from omh.wrapper.contract import build_chat_interaction_payload
@@ -373,7 +371,8 @@ class PreLlmCallTests(unittest.TestCase):
             bare = _paths(Path(tmp) / "bare")
             paths = _home(Path(tmp) / "off", FAMILY)
 
-            self.assertIn("selected=ulw-research", self._context(bare, PARAPHRASED, "s-bare"))
+            # F7: no route hint is injected; the bare home's turn names no selection.
+            self.assertNotIn("selected=", self._context(bare, PARAPHRASED, "s-bare"))
             self.assertIn("omh-lifecycle-growth", self._context(bare, CANDIDATE_MESSAGE, "s-bare-c"))
 
             asked = self._context(paths, NATURAL, "s-natural")
@@ -463,31 +462,6 @@ class PreLlmCallTests(unittest.TestCase):
 
 
 class OtherSurfaceTests(unittest.TestCase):
-    def test_a_route_question_built_with_the_family_off_verifies(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _home(Path(tmp), FAMILY)
-            disabled = capability_off.disabled_skill_families(paths.omh_home)
-            question = route_chat_message(QUESTION_MESSAGE, disabled_skills=disabled)["route_question"]
-            plain = route_chat_message(QUESTION_MESSAGE)["route_question"]
-            self.assertNotEqual(question["question_digest"], plain["question_digest"])
-            verified = _verify_digest(
-                {
-                    "message": QUESTION_MESSAGE,
-                    "question_digest": question["question_digest"],
-                    "omh_home": str(paths.omh_home),
-                }
-            )
-        self.assertEqual(verified[:3], (True, "matched", False))
-
-    def test_the_mcp_recommend_tool_lists_no_turned_off_skill(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _home(Path(tmp), FAMILY)
-            disabled = capability_off.disabled_skill_families(paths.omh_home)
-            result = mcp_call_tool(paths, "omh_recommend", {"message": EXPLICIT})
-        payload = result["payload"]
-        self.assertEqual([row["skill"] for row in payload["recommendations"] if row["skill"] in disabled], [])
-        self.assertEqual(payload["route"]["capability_family_off"]["family"], FAMILY)
-
     def test_the_route_hint_command_neither_hints_nor_routes_the_family(self) -> None:
         with TemporaryDirectory() as tmp:
             paths = _home(Path(tmp), FAMILY)
@@ -501,15 +475,12 @@ class OtherSurfaceTests(unittest.TestCase):
         workflows = {hint["workflow"] for hint in hinted["route_hint"].get("hints", [])}
         self.assertEqual(workflows & _spellings(disabled), set())
 
-
-class RecommendToolTests(unittest.TestCase):
-    def test_the_recommend_tool_lists_no_turned_off_skill(self) -> None:
+    def test_the_mcp_recommend_tool_lists_no_turned_off_skill(self) -> None:
         with TemporaryDirectory() as tmp:
             paths = _home(Path(tmp), FAMILY)
             disabled = capability_off.disabled_skill_families(paths.omh_home)
-            payload = json.loads(
-                recommend_tool.omh_recommend_handler({"message": NATURAL, "omh_home": str(paths.omh_home)})
-            )
+            result = mcp_call_tool(paths, "omh_recommend", {"message": EXPLICIT})
+        payload = result["payload"]
         self.assertEqual([row["skill"] for row in payload["recommendations"] if row["skill"] in disabled], [])
         self.assertEqual(payload["route"]["capability_family_off"]["family"], FAMILY)
 

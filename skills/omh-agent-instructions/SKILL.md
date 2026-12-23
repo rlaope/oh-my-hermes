@@ -11,6 +11,7 @@ metadata:
     role: planner
     quality_tier: verified-command-and-region-gated
     related_skills: [omh-rules-distill, omh-codebase-onboarding, ulw-context, omh-docs]
+    fallback_for_tools: [skill_view]
 ---
 
 # Agent Instructions

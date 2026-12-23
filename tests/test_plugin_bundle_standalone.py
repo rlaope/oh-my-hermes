@@ -224,7 +224,6 @@ class EvictedBundleModulesTests(unittest.TestCase):
         # What `register()` imports when Hermes loads the plugin.
         self.tool = importlib.import_module(f"{EVICTED_PACKAGE}.tools.agent_board_tool")
         self.hooks = importlib.import_module(f"{EVICTED_PACKAGE}.hooks.tool_hooks")
-        self.team = importlib.import_module(f"{EVICTED_PACKAGE}.tools.team_tool")
         self.jev = importlib.import_module(f"{EVICTED_PACKAGE}.tools.jev_ask_tool")
         self.bridge = importlib.import_module(f"{EVICTED_PACKAGE}.agent_board_bridge")
         self._forget()  # the eviction
@@ -248,16 +247,6 @@ class EvictedBundleModulesTests(unittest.TestCase):
 
     def test_the_tool_call_hooks_still_reach_the_bridge(self) -> None:
         self.assertIs(self.hooks._agent_board_bridge(), self.bridge)
-
-    def test_the_team_tool_still_reaches_its_siblings(self) -> None:
-        from unittest.mock import patch
-
-        with patch.dict("os.environ", {}, clear=False) as environ:
-            environ.pop(self.team.KANBAN_TASK_ENV, None)
-            result = json.loads(self.team.omh_team_handler({"action": "team_status", "team_id": "t"}))
-        # No host session in the call: the handler got past every sibling it
-        # reads and refused on the request itself.
-        self.assertEqual(result["reason"], "session_required", result)
 
     def test_the_jev_ask_check_still_reaches_its_store(self) -> None:
         from unittest.mock import patch
@@ -498,16 +487,6 @@ class UnavailableBoardDetailTests(unittest.TestCase):
             result = json.loads(tool.omh_agent_board_handler({"action": "status", "request_id": "r"}))
         self.assertEqual(result["reason"], "omh_agent_board_core_unavailable")
         self.assertEqual(result["detail"], f"board_bridge_unimportable:{LANE_PACKAGE}.agent_board_bridge")
-
-
-class UnavailableTeamDetailTests(unittest.TestCase):
-    def test_an_unimportable_sibling_names_the_module(self) -> None:
-        with hermes_memory_lane_bundle():
-            sys.modules[f"{LANE_PACKAGE}.cost_receipt"] = None  # import of it raises ImportError
-            tool = importlib.import_module(f"{LANE_PACKAGE}.tools.team_tool")
-            result = json.loads(tool.omh_team_handler({"action": "team_status", "team_id": "t"}))
-        self.assertEqual(result["reason"], "omh_team_core_unavailable")
-        self.assertEqual(result["detail"], f"bundle_module_unimportable:{LANE_PACKAGE}.cost_receipt")
 
 
 if __name__ == "__main__":

@@ -336,9 +336,7 @@ upstream at 3 retries and a 300-second timeout.
 
 ## Contract Surfaces
 
-The wrapper normally starts with `chat_interaction/v1`. If the OMH plugin is
-available, use `omh_interact` so Hermes can receive the same envelope and record
-a metadata-only wrapper session without asking for shell approval.
+The wrapper normally starts with `chat_interaction/v1` from `omh chat interact`.
 
 ```sh
 omh chat interact --source discord --event-json event.json
@@ -400,7 +398,7 @@ runtime run exists and the wrapper needs a compact progress card.
    dialect. Use
    `fallback_body_text` when relaying a rich response into a narrower chat
    surface, or pass `--render-profile limited_markdown` when calling
-  plugin `omh_interact` or `omh chat interact`. Render the prefix once per response, not on every
+  `omh chat interact`. Render the prefix once per response, not on every
    paragraph; repeat it only when the adapter posts a long response as separate
    message chunks.
 5. After every body chunk, post each element of

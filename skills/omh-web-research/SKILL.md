@@ -11,6 +11,7 @@ metadata:
     role: researcher
     quality_tier: source-gated
     related_skills: [ulw-research, omh-source-finder, omh-research-brief, omh-market-research, omh-research-department, omh-websearch-setup, omh-codebase-onboarding, grounded-citations, arxiv, blocked-page-recovery]
+    fallback_for_tools: [skill_view]
 ---
 
 # Web Research
@@ -31,7 +32,7 @@ Design research → `references/design-study.md`
 
 ## First Steps
 
-- Check tools and authorization. Follow `references/search-method.md` to plan, search and read on the host, merge, assess and bound retries. Use `omh_search` when available or report the skill-only fallback. Keep direct file lookups direct.
+- Check tools and authorization. Follow `references/search-method.md` to plan, search and read on the host, merge, assess and bound retries. No `omh_search` helper ships; use the skill-only fallback. Keep direct file lookups direct.
 
 Contract: `references/full-contract.md` (examples, sibling boundaries, full artifact details).
 

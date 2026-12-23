@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: delivery-gated
     related_skills: [ulw-work]
+    fallback_for_tools: [skill_view]
 ---
 
 # Idea To Deploy

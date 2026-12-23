@@ -38,14 +38,11 @@ omh capabilities project "prepare a coding handoff for this issue"
 omh context brief "make an image card for this PR" --json
 ```
 
-The Hermes plugin exposes the same contract through the metadata-only
-`omh_capabilities` tool, exposes `omh_context` when Hermes needs the compact
-OMH mental model, generic-tool checkpoint, and optional message route hint in
-one payload, exposes `omh_interact` when Hermes needs a renderable
-`chat_interaction/v1` plus a metadata-only wrapper session record, exposes
-`omh_recommend` when Hermes only needs route hints, and exposes `omh_probe`
-when Hermes needs local setup/runtime status or a capability roadmap without
-asking the user to approve a shell command.
+The Hermes plugin no longer registers `omh_capabilities`, `omh_context`,
+`omh_interact`, `omh_recommend` or `omh_probe` (retired in F7, unused in
+30 days of real sessions). Their contracts stay on the CLI: `omh capabilities`,
+`omh context brief`, `omh chat interact`, `omh recommend` and `omh probe`;
+`omh_recommend` and `omh_probe` are also tools of the MCP bridge below.
 Use `action=summary` when Hermes needs to answer "what can OMH do?" or render a
 small workflow picker/card without asking the user to approve a shell catalog
 command. `summary` is also what the tool returns when no `action` is given;
@@ -199,11 +196,7 @@ evidence only.
 
 The managed plugin bridge has the same split. Local install/import/register
 smoke proves the bundle is present and importable, including tools such as
-`omh_interact`, `omh_context`, `omh_recommend`, `omh_capabilities`,
-`omh_probe`, `omh_hud`, `omh_status`, and `omh_todo`.
-`omh_probe` can return the same capability roadmap shape as `omh probe
---roadmap`; in standalone plugin-bundle mode it returns a degraded roadmap that
-only uses local files and metadata. Host or wrapper evidence that Hermes
+`omh_status` and `omh_todo`. Host or wrapper evidence that Hermes
 actually loaded or used the plugin is recorded separately with
 `omh plugin observe-host`, or self-recorded by an invoked plugin tool/hook when
 the host passes bounded `observation` metadata, as

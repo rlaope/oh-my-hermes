@@ -10,6 +10,7 @@ metadata:
     phase: configuration
     role: tracker
     quality_tier: evidence-gated
+    fallback_for_tools: [skill_view]
 ---
 
 # Capability Toggle

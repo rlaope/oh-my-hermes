@@ -11,6 +11,7 @@ metadata:
     role: researcher
     quality_tier: source-acquisition-gated
     related_skills: [ulw-research, omh-research-brief, omh-web-research, omh-paper-learning, omh-research-department, omh-materials-package, omh-deliverable-package, omh-image-cards]
+    fallback_for_tools: [skill_view]
 ---
 
 # Source Finder
@@ -25,7 +26,7 @@ Visual sources → `references/design-study.md`
 
 ## First Steps
 
-- Check tools and authorization. Follow `references/search-method.md` to plan, search and read on the host, merge, assess and bound retries. Use `omh_search` when available or report the skill-only fallback. Keep direct file lookups direct.
+- Check tools and authorization. Follow `references/search-method.md` to plan, search and read on the host, merge, assess and bound retries. No `omh_search` helper ships; use the skill-only fallback. Keep direct file lookups direct.
 
 Contract: `references/full-contract.md` (examples, sibling boundaries, full artifact details).
 

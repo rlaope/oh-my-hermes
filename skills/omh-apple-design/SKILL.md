@@ -10,6 +10,7 @@ metadata:
     phase: apple-design
     role: operator
     quality_tier: apple-design-gated
+    fallback_for_tools: [skill_view]
 ---
 
 # Apple Design

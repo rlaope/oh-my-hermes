@@ -11,6 +11,7 @@ metadata:
     role: planner
     quality_tier: baseline-comparison-gated
     related_skills: [omh-model-optimization, omh-inference-serving, omh-llm-app-dev, omh-workflow-learning, omh-model-compression, omh-heretic]
+    fallback_for_tools: [skill_view]
 ---
 
 # Model Finetuning

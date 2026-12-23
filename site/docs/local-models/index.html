@@ -184,7 +184,7 @@ omh model-chains preset hybrid-saver \
             (override with <code>OMH_LOCAL_PROFILE=on|off</code>).
           </p>
           <div class="docs-value-rail">
-            <article><span>01</span><strong>Lean 5-tool surface</strong><p>Exposes <code>omh_todo</code>, <code>omh_status</code>, <code>omh_memory</code>, <code>omh_recommend</code>, and <code>omh_delegate_route</code> instead of the full eager schema list, protecting small context windows and KV prefill latency.</p></article>
+            <article><span>01</span><strong>Lean 4-tool surface</strong><p>Exposes <code>omh_todo</code>, <code>omh_status</code>, <code>omh_memory</code>, and <code>omh_delegate_route</code> instead of the full eager schema list, protecting small context windows and KV prefill latency.</p></article>
             <article><span>02</span><strong>Leaked tool-call recovery</strong><p>Unpacks complete leaked tool batches outside thinking spans: <code>&lt;tool_call&gt;</code>, Gemma 4 calls, Qwen XML <code>&lt;function=...&gt;</code>, Harmony <code>{"calls": [...]}</code>, fenced JSON, and DeepSeek DSML blocks.</p></article>
             <article><span>03</span><strong>Effort &amp; thinking safety</strong><p>Strips unsupported <code>reasoning_effort</code> on non-thinking models, clamps over-range levels (such as <code>gpt-oss</code> capping <code>xhigh</code> to <code>high</code> and Nemotron 3 Super capping at <code>medium</code>), and honors explicit thinking opt-outs.</p></article>
             <article><span>04</span><strong>Loop &amp; completion guard</strong><p>Breaks identical repeat loops, shows closest matching lines when a patch misses, and flags premature &ldquo;done&rdquo; claims right after a failed test.</p></article>

@@ -11,6 +11,7 @@ metadata:
     role: planner
     quality_tier: codegraph-gated
     related_skills: [omh-codebase-onboarding, ulw-work, omh-frontend, omh-visual-qa]
+    fallback_for_tools: [skill_view]
 ---
 
 # Codegraph Refresh

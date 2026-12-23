@@ -11,6 +11,7 @@ metadata:
     role: handoff-guide
     quality_tier: behavior-lock-gated
     related_skills: [omh-ai-slop-cleaner, omh-frontend, omh-code-review, omh-refactor-plan, ulw-plan]
+    fallback_for_tools: [skill_view]
 ---
 
 # Frontend Refactor

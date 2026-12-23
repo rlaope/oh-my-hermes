@@ -11,6 +11,7 @@ metadata:
     role: tracker
     quality_tier: workflow-surface-gated
     related_skills: [ulw-work, omh-running-work-board, sdlc-review]
+    fallback_for_tools: [skill_view]
 ---
 
 # Agent Board

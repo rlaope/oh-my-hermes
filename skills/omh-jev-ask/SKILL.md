@@ -11,6 +11,7 @@ metadata:
     role: guide
     quality_tier: evidence-gated
     related_skills: [omh-ask, omh-decide, omh-model-setup]
+    fallback_for_tools: [skill_view]
     requires_tools: [omh_jev_ask]
 ---
 

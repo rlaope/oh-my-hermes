@@ -11,11 +11,12 @@ metadata:
     role: tracker
     quality_tier: evidence-gated
     related_skills: [omh-agent-board]
+    fallback_for_tools: [skill_view]
 ---
 
 # Running Work Board
 
-Required: local coding artifacts, on Hermes, this conversation's `omh_hud` rows. Output: per-unit runtime and model, observed tokens and elapsed, on Hermes, delegate children and kanban workers, labelled by source, explicit unknowns.
+Required: local coding artifacts, on Hermes, the board's worker rows. Output: per-unit runtime and model, observed tokens and elapsed, on Hermes, delegate children and kanban workers, labelled by source, explicit unknowns.
 
 ## Why This Exists
 
@@ -50,7 +51,7 @@ Quality bar:
 
 Handoff policy:
 
-Read local dispatch and progress artifacts and, on Hermes, `omh_hud`'s delegate and kanban rows, and render the board; never dispatch, stop, or modify a unit from this workflow.
+Read local dispatch and progress artifacts and, on Hermes, `omh coding status-board`'s worker rows, and render the board; never dispatch, stop, or modify a unit from this workflow.
 
 Safety rules:
 
@@ -64,12 +65,12 @@ Safety rules:
 - Token counts and session references are observed values or the literal unknown, never estimates.
 - Elapsed time for an unfinished unit comes from its start marker, which cannot prove the unit is still alive.
 - The board is labelled observed activity, not result, verification, review, CI, or merge evidence.
-- On Hermes, `delegate_task` children and kanban workers of this conversation come from `omh_hud` (its `subagents` rows and `kanban` block, read from Hermes' own records) beside the OMH units, each labelled by source; `/agents` is the person's own Hermes list of running agents and tasks in Hermes' own terminal; the OMH TUI refuses `/agents`, and its agent list (Down on an empty composer while subagents show) shows the subagents of the running turn.
+- On Hermes, `delegate_task` children and kanban workers come from the same board (its `hermes_workers` rows, read from Hermes' own records) beside the OMH units, each labelled by source; `/agents` is the person's own Hermes list of running agents and tasks in Hermes' own terminal; the OMH TUI refuses `/agents`, and its agent list (Down on an empty composer while subagents show) shows the subagents of the running turn.
 
 ## Recovery Notes
 
 - If no units are found, say so plainly rather than implying nothing ever ran.
-- If `omh_hud` is not available, say delegate children and kanban workers were not read rather than implying none are running.
+- If the board says a Hermes database was not available, say delegate children and kanban workers were not read rather than implying none are running.
 - If a marker is stale because a process died, report it as observed-start-without-end instead of claiming the unit is running.
 - If tokens are unknown for a runtime with no structured output, say the runtime does not report them.
 

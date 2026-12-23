@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: frontend-design-gated
     related_skills: [omh-visual-qa, omh-decision-prototype, omh-materials-package, omh-deliverable-package, omh-image-cards, claude-design, popular-web-designs]
+    fallback_for_tools: [skill_view]
 ---
 
 # Frontend

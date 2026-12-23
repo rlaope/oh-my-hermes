@@ -143,7 +143,7 @@ console rule (user-global and the thread, no project entry required). A
 handoff follows the rule of the surface it came from: a wrapper's chat-sourced
 handoff (every `CHAT_SOURCES` name) or one whose caller states no surface
 carries what the chat's own Hermes session may see by its published lens --
-the session the caller names: the `omh_interact` tool's own `session_id` in
+the session the caller names: a plugin tool's own `session_id` in
 process, and `HERMES_SESSION_ID` only in a command Hermes started (`omh coding
 delegate`, `omh coding lifecycle start`, `omh chat interact`, `omh chat session
 start` and `prepare-handoff`). The owner's messenger DM reads like

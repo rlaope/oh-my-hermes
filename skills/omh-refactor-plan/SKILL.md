@@ -11,6 +11,7 @@ metadata:
     role: planner
     quality_tier: plan-gated
     related_skills: [ulw-plan, omh-ai-slop-cleaner, omh-verification-gate, omh-security-event-response]
+    fallback_for_tools: [skill_view]
 ---
 
 # Refactor Plan

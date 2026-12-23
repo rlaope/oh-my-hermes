@@ -15,7 +15,6 @@ Four contracts, each pinned from both sides:
 from __future__ import annotations
 
 import json
-import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -37,16 +36,13 @@ from omh.plugin_bundle.omh.route_question_mode import (  # noqa: E402
     read_route_question_mode,
     route_question_config_path,
 )
-from omh.plugin_bundle.omh.tools.route_answer_tool import omh_route_answer_handler  # noqa: E402
 from omh.quality.reported_rate import reported_rate_shape_errors  # noqa: E402
 from omh.quality.route_question_shadow_report import (  # noqa: E402
     DECLARED_TURN_SHAPE,
     JOIN_RULES,
-    ROUTE_QUESTION_OBSERVED_EVENT,
     build_route_question_shadow_report,
     format_route_question_shadow_report,
 )
-from omh.wrapper.sessions import ROUTE_QUESTION_OBSERVED_EVENT as SESSION_EVENT  # noqa: E402
 from omh.quality.routing_precision import (  # noqa: E402
     ROUTE_QUESTION_ASKED,
     ROUTING_INTERVENTION_CASES,
@@ -64,6 +60,7 @@ from omh.routing.chat import route_chat_message, route_question_decline_reason  
 from omh.routing.route_question import ROUTE_QUESTION_DECLINE_REASONS, message_digest  # noqa: E402
 from omh.wrapper.contract import build_chat_interaction_payload  # noqa: E402
 from omh.wrapper.route_hints import build_chat_route_hint_payload  # noqa: E402
+from omh.wrapper.sessions import ROUTE_QUESTION_OBSERVED_EVENT as SESSION_EVENT  # noqa: E402
 
 UNDECIDABLE_MESSAGE = "main पर बिल्ड क्यों फेल हो रहा है"
 
@@ -212,28 +209,6 @@ class ShadowPayloadIsTheRoutersPayloadTests(unittest.TestCase):
         self.assertEqual(observation["message_sha256"], message_digest(UNDECIDABLE_MESSAGE))
         shadow["route"].pop("route_question")
         self.assertEqual(self._emitted(off), self._emitted(shadow))
-
-    def test_the_tool_emits_the_same_bytes_in_shadow_and_without_the_seam(self) -> None:
-        from omh.plugin_bundle.omh.tools.chat_tool import omh_interact_handler
-
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            env = {"OMH_HOME": str(root / ".omh"), "HERMES_HOME": str(root / ".hermes")}
-            messages = [case.message for case in ROUTING_PRECISION_CASES[::10]]
-
-            def emit() -> list[str]:
-                with patch.dict(os.environ, env):
-                    return [
-                        omh_interact_handler({"message": message, "source": "discord", "record_session": False})
-                        for message in messages
-                    ]
-
-            shadow = emit()
-            reader, applier = _seam_removed()
-            with reader, applier:
-                removed = emit()
-        self.assertEqual(shadow, removed)
-        self.assertTrue(any('"route_question"' in text for text in shadow))
 
     def test_off_withholds_the_question_and_changes_nothing_else(self) -> None:
         """The negative half, over every negative control: `off` moves the payload only by the question."""
@@ -441,77 +416,6 @@ class InvalidAnswerTests(unittest.TestCase):
         self.assertEqual((accepted["mode"], accepted["mode_source"]), ("unknown", "not_read"))
 
 
-class RouteAnswerToolModeAndVerdictTests(unittest.TestCase):
-    def _call(self, root: Path, arguments: dict[str, object]) -> dict[str, object]:
-        with patch.dict(os.environ, {"OMH_HOME": str(root / ".omh"), "HERMES_HOME": str(root / ".hermes")}):
-            return json.loads(omh_route_answer_handler(dict(arguments), session_id="session-1"))
-
-    def _question(self) -> dict[str, object]:
-        return route_chat_message(UNDECIDABLE_MESSAGE, source="hermes")["route_question"]
-
-    def test_every_record_carries_the_mode_read_from_the_home_it_lands_in(self) -> None:
-        question = self._question()
-        for config, expected in (
-            (None, {"mode": "shadow", "mode_source": "default"}),
-            ('{"mode": "off"}', {"mode": "off", "mode_source": "omh_config"}),
-            ("{broken", {"mode": "unknown", "mode_source": "omh_config", "mode_error": "not_json"}),
-        ):
-            with self.subTest(config=config), TemporaryDirectory() as tmp:
-                root = Path(tmp).resolve()
-                if config is not None:
-                    _write_mode(root / ".omh", config)
-                payload = self._call(
-                    root,
-                    {"question_digest": question["question_digest"], "answered_by": "main_model", "route_choice": "none"},
-                )
-                self.assertEqual(payload["status"], "recorded")
-                record = payload["record"]
-                self.assertEqual(
-                    {key: record[key] for key in ("mode", "mode_source", "mode_error") if key in record},
-                    expected,
-                )
-
-    def test_a_mode_argument_from_the_caller_is_not_read(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            payload = self._call(
-                root,
-                {
-                    "question_digest": self._question()["question_digest"],
-                    "answered_by": "main_model",
-                    "route_choice": "none",
-                    "mode": "off",
-                    "mode_source": "omh_config",
-                },
-            )
-        self.assertEqual((payload["record"]["mode"], payload["record"]["mode_source"]), ("shadow", "default"))
-
-    def test_a_self_contradicting_answer_is_refused_as_no_opinion_and_counted(self) -> None:
-        question = self._question()
-        options = sorted(question["questions"]["route_choice"]["options"])
-        skill = next(option for option in options if option != "none")
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            payload = self._call(
-                root,
-                {
-                    "question_digest": question["question_digest"],
-                    "answered_by": "main_model",
-                    "route_choice": skill,
-                    # Only two of the offered options: coverage, verified
-                    # against the question the message re-derives.
-                    "choice_probabilities": {skill: 0.8, "none": 0.2},
-                    "message": UNDECIDABLE_MESSAGE,
-                    "source": "hermes",
-                },
-            )
-            written = list((root / ".omh" / "runtime" / "route-questions").glob("*.json"))
-        self.assertEqual(payload["status"], "invalid_answer")
-        self.assertIn("continue the turn", payload["error"])
-        self.assertEqual(payload["record"]["invalid_answer_reasons"], ["coverage"])
-        self.assertEqual(len(written), 1)
-
-
 class ScorerInvalidAnswerTests(unittest.TestCase):
     """The same verdict on the offline scorer, over both shipped corpora."""
 
@@ -558,15 +462,24 @@ class ShadowReportTests(unittest.TestCase):
         status, _, stderr = run_cli(base + ["chat", "route", "--source", "discord", "--record", message])
         self.assertEqual(status, 0, stderr)
 
-    def _answer(self, root: Path, message: str, arguments: dict[str, object]) -> dict[str, object]:
+    def _answer(self, root: Path, message: str, arguments: dict[str, object], *, options: bool = True) -> dict:
+        """Write one answer through the store, the way the retired `omh_route_answer` tool built it.
+
+        The question is re-derived from the message, so coverage is checked against its options unless
+        `options=False`, and the mode is read from the home the record lands in.
+        """
         question = route_chat_message(message, source="discord")["route_question"]
-        with patch.dict(os.environ, {"OMH_HOME": str(root / ".omh"), "HERMES_HOME": str(root / ".hermes")}):
-            return json.loads(
-                omh_route_answer_handler(
-                    {"question_digest": question["question_digest"], "message": message, "source": "discord", **arguments},
-                    session_id="session-report",
-                )
-            )
+        record = build_route_answer_record(
+            question_digest=question["question_digest"],
+            session_ref="session-report",
+            message_sha256=message_digest(message),
+            digest_verified=options,
+            mode_reading=read_route_question_mode(root / ".omh"),
+            question_options=sorted(question["questions"]["route_choice"]["options"]) if options else None,
+            **arguments,
+        )
+        write_route_answer(root / ".omh", record)
+        return record
 
     def test_the_report_joins_answers_to_recorded_routes_and_every_rate_is_well_formed(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -578,14 +491,13 @@ class ShadowReportTests(unittest.TestCase):
             self._record_route(base, declined)
             self._record_route(base, "run omh doctor")
             deterministic = route_chat_message(kept, source="discord")
-            self.assertEqual(
-                self._answer(root, kept, {"answered_by": "main_model", "route_choice": deterministic["candidate_skill"], "fits": {deterministic["candidate_skill"]: 0.6}})["status"],
-                "recorded",
-            )
-            self.assertEqual(
-                self._answer(root, declined, {"answered_by": "main_model", "route_choice": "none", "choice_probabilities": {"doctor": 0.9, "none": 0.1}})["status"],
-                "invalid_answer",
-            )
+            candidate = deterministic["candidate_skill"]
+            accepted = self._answer(root, kept, {"answered_by": "main_model", "route_choice": candidate,
+                                                 "fits": {candidate: 0.6}})
+            self.assertEqual(accepted["answer_verdict"], "accepted")
+            invalid = self._answer(root, declined, {"answered_by": "main_model", "route_choice": "none",
+                                                    "choice_probabilities": {"doctor": 0.9, "none": 0.1}})
+            self.assertEqual(invalid["answer_verdict"], "invalid_answer")
             status, stdout, stderr = run_cli(
                 base + ["chat", "route-questions", "report", "--since", "", "--model", "gpt-6-astra", "--json"]
             )
@@ -618,47 +530,35 @@ class ShadowReportTests(unittest.TestCase):
         self.assertIn("Join rule: The join ignores the route's source surface", text)
         self.assertIn("one request routed twice counts twice", " ".join(report["join_rules"]))
 
-    def test_a_live_interaction_turn_is_a_route_the_report_joins(self) -> None:
-        """The live lane: `omh_interact` with its default session recording."""
-        from omh.plugin_bundle.omh.tools.chat_tool import omh_interact_handler
-
-        kept = "review my patch for the export feature"
+    def test_an_answer_whose_coverage_was_not_checked_is_excluded_from_agreement(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
-            env = {"OMH_HOME": str(root / ".omh"), "HERMES_HOME": str(root / ".hermes")}
-            with patch.dict(os.environ, env):
-                interaction = json.loads(omh_interact_handler({"message": kept, "source": "discord"}))
-                decided = json.loads(omh_interact_handler({"message": "run omh doctor", "source": "discord"}))
-            self.assertIn("route_question", interaction["route"])
-            self.assertNotIn("route_question", decided["route"])
-            candidate = interaction["route"]["candidate_skill"]
-            self.assertEqual(
-                self._answer(root, kept, {"answered_by": "main_model", "route_choice": candidate, "fits": {candidate: 0.6}})["status"],
-                "recorded",
+            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            kept = "review my patch for the export feature"
+            self._record_route(base, kept)
+            question = route_chat_message(kept, source="discord")["route_question"]
+            options = sorted(question["questions"]["route_choice"]["options"])
+            # No options re-derived: coverage is unchecked.
+            record = self._answer(root, kept, {"answered_by": "main_model", "route_choice": options[0],
+                                               "choice_probabilities": {options[0]: 1.0}}, options=False)
+            report = build_route_question_shadow_report(
+                root / ".omh" / "runtime" / "route-questions", root / ".omh" / "runtime" / "runs", since=""
             )
-            status, stdout, stderr = run_cli(
-                ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes"),
-                 "chat", "route-questions", "report", "--since", "", "--json"]
+        self.assertEqual((record["answer_verdict"], record["coverage_checked"]), ("accepted", False))
+        self.assertEqual(report["answers"]["coverage_unchecked"], 1)
+        self.assertEqual(report["rates"]["agreement_rate"]["denominator"], 0)
+        self.assertIn("coverage_unchecked", report["rates"]["agreement_rate"]["excluded"])
+
+    def test_an_answer_with_no_recorded_route_is_unjoined_not_agreeing(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            self._answer(root, UNDECIDABLE_MESSAGE, {"answered_by": "main_model", "route_choice": "none"})
+            report = build_route_question_shadow_report(
+                root / ".omh" / "runtime" / "route-questions", root / ".omh" / "runtime" / "runs", since=""
             )
-            self.assertEqual(status, 0, stderr)
-            report = json.loads(stdout)
-            events = [
-                json.loads(line)
-                for path in (root / ".omh" / "runtime" / "wrapper_sessions").glob("*/events.jsonl")
-                for line in path.read_text(encoding="utf-8").splitlines()
-            ]
-        self.assertEqual(ROUTE_QUESTION_OBSERVED_EVENT, SESSION_EVENT)
-        observed = [event for event in events if event["event"] == SESSION_EVENT]
-        # One line for the undecidable turn, none for the decided one, and no text.
-        self.assertEqual(len(observed), 1)
-        data = observed[0]["data"]
-        self.assertEqual(data["message_sha256"], message_digest(kept))
-        self.assertEqual(data["route_question"]["mode"], "shadow")
-        self.assertTrue(data["route_question"]["built"])
-        self.assertNotIn(kept, json.dumps(observed))
-        self.assertEqual(report["routes"]["by_lane"], {"route_record": 0, "wrapper_session": 1})
-        self.assertEqual(report["answers"]["joined"], 1)
-        self.assertEqual((report["rates"]["agreement_rate"]["numerator"], report["rates"]["agreement_rate"]["denominator"]), (1, 1))
+        self.assertEqual(report["answers"]["unjoined"], 1)
+        self.assertEqual(report["rates"]["agreement_rate"]["denominator"], 0)
+        self.assertIsNone(report["rates"]["agreement_rate"]["percent"])
 
     def test_wrapper_routes_and_answers_share_an_inclusive_window(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -736,34 +636,6 @@ class ShadowReportTests(unittest.TestCase):
         self.assertEqual(report["rates"]["agreement_rate"]["numerator"], 1)
         self.assertEqual(report["rates"]["agreement_rate"]["denominator"], 1)
 
-    def test_an_answer_whose_coverage_was_not_checked_is_excluded_from_agreement(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
-            kept = "review my patch for the export feature"
-            self._record_route(base, kept)
-            question = route_chat_message(kept, source="discord")["route_question"]
-            options = sorted(question["questions"]["route_choice"]["options"])
-            with patch.dict(os.environ, {"OMH_HOME": str(root / ".omh"), "HERMES_HOME": str(root / ".hermes")}):
-                # No `message`: the options cannot be re-derived, so coverage is unchecked.
-                payload = json.loads(omh_route_answer_handler(
-                    {
-                        "question_digest": question["question_digest"],
-                        "answered_by": "main_model",
-                        "route_choice": options[0],
-                        "choice_probabilities": {options[0]: 1.0},
-                        "message_sha256": message_digest(kept),
-                    },
-                    session_id="session-report",
-                ))
-            report = build_route_question_shadow_report(
-                root / ".omh" / "runtime" / "route-questions", root / ".omh" / "runtime" / "runs", since=""
-            )
-        self.assertEqual((payload["status"], payload["record"]["coverage_checked"]), ("recorded", False))
-        self.assertEqual(report["answers"]["coverage_unchecked"], 1)
-        self.assertEqual(report["rates"]["agreement_rate"]["denominator"], 0)
-        self.assertIn("coverage_unchecked", report["rates"]["agreement_rate"]["excluded"])
-
     def test_an_empty_window_reports_unmeasured_rates_not_zero(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -774,17 +646,6 @@ class ShadowReportTests(unittest.TestCase):
         self.assertIsNone(report["cost"]["per_turn_usd"])
         self.assertEqual(report["cost"]["basis"], "no_model_named")
         self.assertIn("unmeasured", format_route_question_shadow_report(report))
-
-    def test_an_answer_with_no_recorded_route_is_unjoined_not_agreeing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            self._answer(root, UNDECIDABLE_MESSAGE, {"answered_by": "main_model", "route_choice": "none"})
-            report = build_route_question_shadow_report(
-                root / ".omh" / "runtime" / "route-questions", root / ".omh" / "runtime" / "runs", since=""
-            )
-        self.assertEqual(report["answers"]["unjoined"], 1)
-        self.assertEqual(report["rates"]["agreement_rate"]["denominator"], 0)
-        self.assertIsNone(report["rates"]["agreement_rate"]["percent"])
 
     def test_off_is_recorded_as_built_but_not_asked(self) -> None:
         with TemporaryDirectory() as tmp:

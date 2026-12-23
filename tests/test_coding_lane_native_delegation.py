@@ -111,9 +111,10 @@ class NativeDelegation(unittest.TestCase):
         )
 
     def test_a_team_entry_is_dispatched_unchanged(self) -> None:
+        # F7 retired `omh_team`: the session runs each lane's check itself, so a lane's own `verify` is a lead only.
         self.assertIn(
-            "An `omh_team` entry is the exception to all of this section: dispatch it unchanged "
-            "(`references/team-lane.md`), because its acceptance is the check OMH runs.",
+            "In a checked team lane (`references/team-lane.md`) a lane's `verify` is a lead only: its acceptance is "
+            "the check this session runs.",
             _reference("ultrawork", "references/native-delegation.md"),
         )
 
@@ -166,7 +167,7 @@ class NativeDelegation(unittest.TestCase):
         self.assertIn(
             "A check run here then tests a tree without that lane's work, and a pass would accept a lane nobody "
             "checked. Once every helper is back, commit what each left uncommitted in its worktree, then merge each "
-            "returned helper's branch into this workspace before `team_reconcile`;",
+            "returned helper's branch into this workspace before running its check;",
             _reference("ultrawork", "references/team-lane.md"),
         )
 

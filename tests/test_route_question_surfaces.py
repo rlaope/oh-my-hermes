@@ -36,7 +36,6 @@ from omh.plugin_bundle.omh.route_answerers import (  # noqa: E402
     _bounded_items,
 )
 from omh.plugin_bundle.omh.tool_bursts import jev_tool_observed_at, record_tool_call  # noqa: E402
-from omh.plugin_bundle.omh.tools.chat_tool import omh_interact_handler  # noqa: E402
 from omh.quality.routing_precision import ROUTING_INTERVENTION_CASES, ROUTING_PRECISION_CASES  # noqa: E402
 from omh.routing.chat import (  # noqa: E402
     public_chat_route_payload,
@@ -206,57 +205,6 @@ class RouteHintSurfaceTests(unittest.TestCase):
         self.assertEqual([rung["answerer"] for rung in rungs], ["jev_plugin", "main_model", "none"])
         self.assertEqual(rungs[0]["status"], "installed")
         self.assertEqual(rungs[0]["tools"], ["jev_decide"])
-
-
-class InteractSurfaceTests(unittest.TestCase):
-    def test_the_plugin_tool_carries_the_question_and_the_ladder(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            with patch.dict(
-                os.environ,
-                {"OMH_HOME": str(root / ".omh"), "HERMES_HOME": str(root / ".hermes")},
-            ):
-                payload = json.loads(
-                    omh_interact_handler(
-                        {
-                            "message": UNDECIDABLE_MESSAGE,
-                            "source": "slack",
-                            "record_session": False,
-                            "omh_home": str(root / ".omh"),
-                            "hermes_home": str(root / ".hermes"),
-                        }
-                    )
-                )
-
-        self.assertEqual(
-            payload["route"]["route_question"]["schema_version"], ROUTE_QUESTION_SCHEMA_VERSION
-        )
-        self.assertEqual(
-            [rung["answerer"] for rung in payload["route_question_answerers"]],
-            ["main_model", "none"],
-        )
-
-    def test_a_decidable_message_gets_no_ladder_on_the_tool_either(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            with patch.dict(
-                os.environ,
-                {"OMH_HOME": str(root / ".omh"), "HERMES_HOME": str(root / ".hermes")},
-            ):
-                payload = json.loads(
-                    omh_interact_handler(
-                        {
-                            "message": DECIDABLE_MESSAGE,
-                            "source": "slack",
-                            "record_session": False,
-                            "omh_home": str(root / ".omh"),
-                            "hermes_home": str(root / ".hermes"),
-                        }
-                    )
-                )
-
-        self.assertNotIn("route_question", payload["route"])
-        self.assertNotIn("route_question_answerers", payload)
 
 
 class InjectedTextIsUnchangedTests(unittest.TestCase):

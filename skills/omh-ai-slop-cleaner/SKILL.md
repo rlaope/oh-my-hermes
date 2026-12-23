@@ -11,6 +11,7 @@ metadata:
     role: handoff-guide
     quality_tier: regression-gated
     related_skills: [ulw-work, omh-refactor-plan, ulw-plan, omh-code-review, omh-failure-signal-audit, simplify-code]
+    fallback_for_tools: [skill_view]
 ---
 
 # Ai Slop Cleaner

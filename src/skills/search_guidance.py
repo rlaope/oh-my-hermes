@@ -9,8 +9,8 @@ from __future__ import annotations
 SEARCH_SKILLS = ('web-research', 'source-finder', 'research')
 SEARCH_OPENING = (
     "Check tools and authorization. Follow `references/search-method.md` to plan, "
-    "search and read on the host, merge, assess and bound retries. Use `omh_search` "
-    "when available or report the skill-only fallback. Keep direct file lookups direct."
+    "search and read on the host, merge, assess and bound retries. No `omh_search` "
+    "helper ships; use the skill-only fallback. Keep direct file lookups direct."
 )
 
 METHOD = """# Search method
@@ -34,8 +34,8 @@ Translation, quoted requests and building search software are not search intent.
 
 ## Plan
 
-When `omh_search` is available with its package backend, call it with
-`{"action":"plan","payload":{"spec":SPEC,"capabilities":SNAPSHOT}}`.
+The `omh_search` helper is not shipped, so every step below runs as the
+skill-only fallback: write the plan yourself as `{"spec":SPEC,"capabilities":SNAPSHOT}`.
 These uppercase names are explanatory bindings, not copyable JSON: exact fields
 and complete examples are in the two sibling references. Decompose only as needed;
 reserve round-1 queries up front. Budgets (total initial + follow-up):
@@ -65,8 +65,8 @@ separately; no capability is not a completed search returning zero results.
 
 ## Merge
 
-Call `omh_search` with `{"action":"merge","payload":{"candidate_sets":SETS,
-"scope":CONTEXT}}`. CONTEXT is the `search_merge_context/v1` envelope containing
+Merge the candidate sets yourself as `{"candidate_sets":SETS,
+"scope":CONTEXT}`. CONTEXT is the `search_merge_context/v1` envelope containing
 scope and a newly checked capability snapshot, not a naked grant. Preserve the
 bound plan's capability identity/tool and intersect planned/current operations;
 the current checked_at cannot precede the plan. New capability IDs or previously
@@ -80,8 +80,8 @@ occurrence; a host rerank failure preserves the deterministic merged order.
 
 ## Assess
 
-Supply explicit host/model judgments and call `omh_search` with
-`{"action":"assess","payload":{"plan":PLAN,"observations":ENVELOPE}}`.
+Supply explicit host/model judgments and assess them yourself as
+`{"plan":PLAN,"observations":ENVELOPE}`.
 ENVELOPE is `search_observations/v1`: current capabilities, assessed_at,
 previous_state and the full cumulative append-only observations ledger, not an
 array. Use exactly the returned plan and last returned state (null on first

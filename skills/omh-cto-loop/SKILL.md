@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: decision-gated
     related_skills: [omh-decide, omh-production-audit, ulw-work, omh-idea-to-deploy]
+    fallback_for_tools: [skill_view]
 ---
 
 # Cto Loop

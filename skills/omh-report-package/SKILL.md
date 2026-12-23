@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: report-gated
     related_skills: [omh-reliability-review, omh-materials-package]
+    fallback_for_tools: [skill_view]
 ---
 
 # Report Package

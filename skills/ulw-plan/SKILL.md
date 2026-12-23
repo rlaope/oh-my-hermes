@@ -11,6 +11,7 @@ metadata:
     role: planner
     quality_tier: reviewed-plan-gated
     related_skills: [ulw-interview, ulw-work, omh-ai-slop-cleaner, omh-refactor-plan, omh-decision-prototype, omh-plan, ulw-context]
+    fallback_for_tools: [skill_view]
 ---
 
 # Ralplan

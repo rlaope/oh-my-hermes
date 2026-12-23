@@ -11,6 +11,7 @@ metadata:
     role: reviewer
     quality_tier: build-failure-triage-gated
     related_skills: [omh-verification-gate, omh-code-review, omh-production-audit, omh-reliability-review, omh-app-debugging]
+    fallback_for_tools: [skill_view]
 ---
 
 # Build Failure Triage

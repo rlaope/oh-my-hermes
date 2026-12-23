@@ -77,6 +77,7 @@ Quality bar:
 - Where the repository declares non-negotiable principles, load `references/project-constitution.md` and record the check: a plan conflicting with a MUST is resolved by changing the plan, never by reinterpreting the principle.
 - Keep draft plans unapproved until the user accepts; a wrapper must carry their answer.
 - Only prepare coding handoff guidance after the plan is accepted.
+- Declare the run's checklist before the first step in ONE tool, never both: `omh_todo` for a planning run, an accepted plan or a code-story template, else `todo_list` when `todo_list` is in your tool list or tool_search finds it (OMH mirrors it), else `omh_todo`. Keep exactly one item active as steps land; todo items are declarations, never execution evidence.
 - When a planning stage dispatches a planner or critic child, run it on the host's deepest reasoning tier.
 - Start with local facts and existing evidence. Skip new research when they settle the decision. Use `omh-web-research` for one missing current fact and `ulw-research` for contested evidence or implementation comparisons.
 - Check evidence for freshness and fit to the target. When using a `ulw-research` dossier, cite decision drivers and corroborated claim IDs or study references for viable choices. Link rejections to evidence and explain counterevidence, constraints or gaps. Never use unresolved or refuted claims as support. For a gap that could reverse a choice, defer only that choice and name the smallest check and outcome to settle it.

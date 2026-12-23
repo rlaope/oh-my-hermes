@@ -10,6 +10,7 @@ metadata:
     phase: decision-recall
     role: memory-keeper
     quality_tier: workflow-surface-gated
+    fallback_for_tools: [skill_view]
 ---
 
 # Decision Recall

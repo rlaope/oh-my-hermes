@@ -72,7 +72,7 @@ Required inputs:
 Expected outputs:
 
 - Jev's Choice and fit probabilities
-- an `omh_route_answer` record with `answered_by: omh_jev_ask`
+- the returned `ask_id` beside the block's `question_digest`
 - a clarification offered to the user
 
 Artifact expectations:

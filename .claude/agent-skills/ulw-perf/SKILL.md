@@ -105,6 +105,7 @@ Safety rules:
 - Do not claim a profile, benchmark, measurement, or CI budget gate ran without observed evidence.
 - Do not begin optimization edits before an evaluator command and its pass/fail contract exist.
 - Ask for the workload, environment, and acceptable tolerance before declaring a budget.
+- Declare the run's checklist before the first step in ONE tool, never both: `omh_todo` for a planning run, an accepted plan or a code-story template, else `todo_list` when `todo_list` is in your tool list or tool_search finds it (OMH mirrors it), else `omh_todo`. Keep exactly one item active as steps land; todo items are declarations, never execution evidence.
 
 ## Runtime Evidence
 

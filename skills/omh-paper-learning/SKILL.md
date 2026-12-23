@@ -11,6 +11,7 @@ metadata:
     role: researcher
     quality_tier: paper-learning-gated
     related_skills: [omh-materials-package, omh-research-department, ulw-research, omh-image-cards]
+    fallback_for_tools: [skill_view]
 ---
 
 # Paper Learning
@@ -50,7 +51,7 @@ Quality bar:
 - Preserve the coverage policy `coverage_preserving_not_lossy_summary` through a section-by-section ledger.
 - Explain by chunks when the source is long; keep each chunk linked to coverage_ledger status.
 - Set source_state from how the paper was acquired, not from the request. An entry that Hermes' bundled `arxiv` skill returned (search or id lookup) is `metadata_only` until paper text is read. Text that the bundled `pdf` skill's `pdf_read.py <file> --text` run returned is `file_text_extraction_observed` for the pages that came back with text, and a page that came back empty is listed as missing. Without those skills, the state is whatever the supplied text supports.
-- For a paper past one read budget, when the `omh-long-document-reading` skill is available, take the chunks from its page ranges - its page-count probe and page-anchored extraction - instead of a second chunking scheme, and map each covered range onto the coverage ledger's sections; without it, plan numbered page ranges before reading. Record the plan once with `omh_document_plan` (see Recovery Notes) so one ledger holds the ranges.
+- For a paper past one read budget, when the `omh-long-document-reading` skill is available, take the chunks from its page ranges - its page-count probe and page-anchored extraction - instead of a second chunking scheme, and map each covered range onto the coverage ledger's sections; without it, plan numbered page ranges before reading. Keep the plan in one ledger file (see Recovery Notes) so one ledger holds the ranges.
 - List missing sections and not-observed claims before presenting the explanation as complete.
 
 Handoff policy:
@@ -77,7 +78,7 @@ Safety rules:
 - If no paper text is observed, prepare the learning card from metadata only and ask for an attachment, excerpt, or extraction evidence.
 - If only an abstract or excerpt is supplied, label the result as excerpt explanation and list missing sections.
 - If context is too long or the session ends mid-paper, continue section-by-section: record each chunk with `omh paper progress` and, in a new session, run `omh paper list` then `omh paper show <paper_id>` to resume from the recorded next section instead of re-reading from the abstract.
-- If the paper is longer than one `read_file` window, call `omh_document_plan` (action=plan with the pages, lines, and outline the first read showed) and walk its numbered ranges, marking each covered.
+- If the paper is longer than one `read_file` window, write numbered page or line ranges (from the pages, lines, and outline the first read showed) into a ledger file in the task directory and walk them in order, marking each covered / next / missing so a resumed session continues from `next`.
 - If the user asks for validation, citation checking, math proof review, or reproduction, create a separate observed-evidence or coding handoff path.
 
 ## Runtime Evidence

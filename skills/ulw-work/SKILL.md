@@ -11,6 +11,7 @@ metadata:
     role: handoff-guide
     quality_tier: handoff-gated
     related_skills: [omh-plan, ulw-plan, omh-decision-prototype, ulw-loop]
+    fallback_for_tools: [skill_view]
 ---
 
 # Agents
@@ -23,6 +24,7 @@ Use `/agents <task>` in OMH to coordinate workers. The installed skill is `ulw-w
 
 ## First Steps
 
+- On evidence, never turn an authorized merge or deploy into 'no merge'; a delegated subtask finishing is not the goal finishing; never write continuity into the product repo's `.omo` or `.omx`.
 - Initialize the phase todo before engine work (todo init) in ONE tool, never both: `todo_list` when `todo_list` is in your tool list or tool_search finds it (OMH mirrors it), else `omh_todo`; an accepted plan stays in `omh_todo`. Declare numbered phases in delivery order — bootstrap, one implement/verify/deliver task per lane or work unit, independent review lanes, and an evidence-and-cleanup close, one task per observable outcome — keep exactly one item active, and update states as lanes complete, so the run walks a bounded checklist. Phase names and task titles are written in English as short labels even when the conversation runs in another language (the HUD is an operator surface).
 
 ## Do Not Use When

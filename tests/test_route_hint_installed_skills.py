@@ -98,13 +98,13 @@ class PreLlmCallTests(_Reset):
             route = _context(paths, WORKFLOW_LEARNING_MESSAGE, "s-route")
             candidates = _context(paths, CANDIDATE_MESSAGE, "s-candidates")
 
-            self.assertIn("[OMH Route Hint]", route)
+            self.assertNotIn("[OMH Route Hint]", route)
             emitted = _emitted_skill_names(route) | _emitted_skill_names(candidates)
             self.assertTrue(emitted, route)
             self.assertEqual(sorted(emitted - _core_names()), [])
             # The full-only selection fell through to the next ranked hint.
             self.assertNotIn("workflow-learning", route)
-            self.assertIn("selected=doctor", route)
+            self.assertNotIn("selected=", route)
             self.assertNotIn("omh-lifecycle-growth", candidates)
 
     def test_a_full_install_emits_what_a_home_without_a_manifest_emits(self) -> None:
@@ -120,7 +120,6 @@ class PreLlmCallTests(_Reset):
                 unfiltered = _context(bare, message, f"s-{index}")
                 self.assertTrue(unfiltered)
                 self.assertEqual(installed, unfiltered)
-            self.assertIn("workflow-learning", _context(full, WORKFLOW_LEARNING_MESSAGE, "s-again"))
 
     def test_an_unreadable_manifest_falls_back_to_the_whole_catalog(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -130,7 +129,7 @@ class PreLlmCallTests(_Reset):
 
             route = _context(paths, WORKFLOW_LEARNING_MESSAGE, "s-route")
 
-            self.assertIn("selected=workflow-learning", route)
+            self.assertNotIn("selected=", route)
 
 
 class InstalledSetTests(_Reset):

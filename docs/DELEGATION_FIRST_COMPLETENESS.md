@@ -31,7 +31,7 @@ evidence exists.
 
 | Surface | Current role | Evidence |
 | --- | --- | --- |
-| plugin `omh_interact`, `omh chat interact` | Compose route, plan, delegation, and status into one wrapper-native `chat_interaction/v1` response for Discord, Slack, and hosted Hermes adapters. The plugin path can also record a metadata-only wrapper session. | `src/plugin_bundle/omh/tools/chat_tool.py`, `src/wrapper/contract.py`, `tests/test_plugin_capabilities.py`, `tests/test_wrapper_contract.py`, `tests/test_cli.py` |
+| `omh chat interact` | Compose route, plan, delegation, and status into one wrapper-native `chat_interaction/v1` response for Discord, Slack, and hosted Hermes adapters. (The plugin tool `omh_interact` was retired in F7.) | `src/wrapper/contract.py`, `tests/test_plugin_capabilities.py`, `tests/test_wrapper_contract.py`, `tests/test_cli.py` |
 | `omh chat session` | Persists metadata-only chat session decisions, executor/runtime selection, plan acceptance/revision/cancel state, prompt-only handoffs, runtime handoffs, and accepted Codex lifecycle links. | `src/wrapper/sessions.py`, `tests/test_wrapper_sessions.py`, `tests/test_cli.py` |
 | `omh chat session open-executor`, `attach-executor`, `record-executor`, `request-verification` | Backend actions for wrapper-rendered buttons such as Start Codex session, Start Claude Code session, Attach coding session, Refresh status, Record completed, Record blocked, and Ask Hermes to verify. They write `executor_session/v1` metadata after Hermes or the wrapper observes a coding-session event; OMH itself does not launch hidden executors. | `src/wrapper/executor_sessions.py`, `tests/test_wrapper_sessions.py`, `tests/test_cli.py` |
 | `omh chat route` | Deterministically routes plain chat into a workflow decision before wrapper dispatch. | `src/routing/chat.py`, `tests/test_cli.py` |
@@ -53,12 +53,12 @@ evidence exists.
 | `omh conformance check --run <run-id>` | Projects existing runtime validation, delegated-status evidence, and runtime-owned claim vocabulary into one safe-claim verdict, such as prepared-only, execution observed, verification missing, or merge-ready. This is not a new ledger; it answers which claim is currently allowed. | `src/conformance/checker.py`, `src/runtime/artifacts.py`, `src/runtime/claims.py`, `tests/test_conformance.py` |
 | `omh chat session mission-control <session-id>` | Projects one wrapper session into `mission_control/v1`: selected executor, current task journey, safe recovery state, capability observation, and quality-evidence boundary. It is read-only. Until review/CI evidence is bound to a source tree, it explicitly refuses to present a merge decision. | `src/wrapper/mission_control.py`, `src/commands/chat.py`, `tests/test_mission_control.py`, `tests/test_cli.py` |
 | `omh goal board` | Projects goal ledgers, fanout contracts and their dispatch summaries, and the runtime observation journal into one ordered `coordination_board/v1`: blocked, dependency-gated, active, next-ready, prepared, and evidence-complete work with owners, declared dependencies, blocker reasons, and the missing evidence kinds. It is read-only and adds no second ledger. A generic `done`, `completed`, or `merge_ready` status word moves an item out of the ready lanes and never satisfies execution, verification, review, CI, or merge; only matching observed journal events do. `board_digest` covers the ordered items and excludes `observed_at`, so identical artifacts hash identically. | `src/workflows/coordination_board.py`, `src/commands/goal.py`, `tests/test_coordination_board.py` |
-| `examples/wrapper-golden/` | Provides platform-neutral golden chat responses for wrapper button/thread/status UX, including plugin-native `omh_interact` examples. | `examples/wrapper-golden/status-ladder.json`, `examples/wrapper-golden/plugin-interact.json`, `tests/test_wrapper_golden_examples.py` |
+| `examples/wrapper-golden/` | Provides platform-neutral golden chat responses for wrapper button/thread/status UX, including the `--plugin-interact` examples, a deprecated alias of the retired `omh_interact` plugin tool that now renders through `omh chat interact`. | `examples/wrapper-golden/status-ladder.json`, `examples/wrapper-golden/plugin-interact.json`, `tests/test_wrapper_golden_examples.py` |
 
 The strongest existing path is:
 
 1. A Discord or Slack wrapper receives a plain user message.
-2. The wrapper or Hermes plugin calls `omh_interact` or `omh chat interact` and
+2. The wrapper calls `omh chat interact` and
    renders the returned `chat_response/v1` in the original channel or thread.
 3. If the wrapper needs restart recovery and did not use plugin session
    recording, it records the turn with `omh chat session start`.
@@ -230,7 +230,7 @@ Behavior:
   --event-json`. Surfaces that do not: `omh chat session start` and `omh chat
   session prepare` (they record the turn's text and derive nothing, so a
   session-recorded PDF turn carries no `input_representation`), the plugin's
-  `omh_interact`, `omh_chat`, and `omh_delegate_route` tools (they receive
+  `omh_chat` and `omh_delegate_route` tools (they receive
   message text, not the platform event), and fanout units, which carry only
   what their contract declares. Bounds: every
   attachment row on the event is classified, however many there are; each

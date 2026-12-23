@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: material-gated
     related_skills: [omh-report-package, omh-operating-rhythm, omh-wiki, pdf, docx, powerpoint, xlsx, microsoft-office]
+    fallback_for_tools: [skill_view]
 ---
 
 # Materials Package
