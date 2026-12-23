@@ -76,6 +76,7 @@ _VALID_CHECK_STATUSES: Final = frozenset({"passed", "failed"})
 _VALID_LIFECYCLE_GATED_TOOLS: Final = frozenset({"kanban_complete", "kanban_request_review"})
 _CLI_GATED: Final = {"complete": "kanban_complete", "request-review": "kanban_request_review"}
 _CARD_UNREADABLE: Final = "the card cannot be read"
+_COMMIT_FIRST: Final = "commit the work there (`git init` first in a new folder)"
 _GIT_READ_TIMEOUT_SECONDS: Final = 15
 _MAX_RECORD_BYTES: Final = 262_144
 _MAX_OUTPUT_EXCERPT_CHARS: Final = 1_200
@@ -957,7 +958,7 @@ def verify_kanban_task(
         ws = ws.resolve(strict=True)
     head_before = _git_head_sha(ws)
     if not head_before:
-        raise ValueError(f"git_head_unreadable:{clean_tid}")
+        raise ValueError(f"git_head_unreadable:{clean_tid}; {_COMMIT_FIRST}")
     clean_before, clean_err = _git_is_clean(ws)
     if not clean_before:
         return _persist_and_return_receipt(
@@ -1290,7 +1291,7 @@ def evaluate_completion_gate(
         return False, "workspace_unavailable", f"task {clean_tid} has no readable git workspace"
     current_head = _git_head_sha(ws)
     if not current_head:
-        return False, "git_head_unreadable", f"could not resolve HEAD in workspace for {clean_tid}; commit the work there (`git init` first in a new folder)"
+        return False, "git_head_unreadable", f"could not resolve HEAD in workspace for {clean_tid}; {_COMMIT_FIRST}"
     clean_now, clean_err = _git_is_clean(ws)
     if not clean_now:
         return False, clean_err or "dirty_worktree", f"workspace for {clean_tid} has uncommitted or untracked changes"

@@ -271,6 +271,24 @@ class CardGateTests(unittest.TestCase):
         self.close(run=2)
         self.assertEqual(self.status(), "done")
 
+    def test_a_checked_card_stays_closed_after_hermes_removed_its_scratch_workspace(self) -> None:
+        self.claim()
+        self.fix()
+        self.assertTrue(self.verify())
+        shutil.rmtree(self.repo)  # Hermes does this before it fires the hook
+        self.close()
+        self.assertEqual(self.status(), "done")
+        self.claim(run=2)
+        self.close(run=2)
+        self.assertEqual(self.status(), "blocked")
+
+    def test_a_workspace_without_git_says_what_to_do(self) -> None:
+        shutil.rmtree(self.repo / ".git")
+        self.claim()
+        with self.assertRaisesRegex(ValueError, "git init"):
+            self.verify()
+        self.assertIn("git init", self.refusal("kanban_complete", {"task_id": TASK, "summary": "done"}))
+
     def test_editing_the_card_during_the_work_does_not_change_its_check(self) -> None:
         self.claim()
         self.sql("UPDATE tasks SET body = ? WHERE id = ?", CARD.replace("VALUE = 2", "VALUE = 1"), TASK)
