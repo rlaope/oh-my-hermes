@@ -1064,17 +1064,16 @@ class WrapperContractTests(unittest.TestCase):
         self.assertNotIn(message, json.dumps(payload))
         self.assertNotIn("secret-token-123", json.dumps(payload))
 
-    def test_design_quality_gate_chat_uses_design_gate_action(self) -> None:
+    def test_retired_design_quality_phrase_opens_the_visual_qa_card(self) -> None:
         payload = build_chat_interaction_payload("ui ux pro max website design and layout validation", source="discord")
 
         response = payload["chat_response"]
         actions = {action["id"]: action for action in response["actions"]}
-        self.assertEqual(response["kind"], "design_quality_gate")
-        self.assertEqual(response["state"]["selected_workflow"], "design-quality-gate")
-        self.assertEqual(response["state"]["next_action"], "prepare_design_quality_gate")
-        self.assertIn("prepare_design_quality_gate", actions)
-        self.assertEqual(actions["prepare_design_quality_gate"]["label"], "Prepare design gate")
-        self.assertIn("design-quality-gate", response["state"]["workflow_explanation"]["primary_action_hint"])
+        self.assertEqual(response["kind"], "visual_qa")
+        self.assertEqual(response["state"]["selected_workflow"], "visual-qa")
+        self.assertEqual(response["state"]["next_action"], "prepare_visual_qa")
+        self.assertIn("prepare_visual_qa", actions)
+        self.assertNotIn("prepare_design_quality_gate", actions)
         self.assertNotIn("prepare_material_package", actions)
 
     def test_route_hint_payload_has_picker_fallback_when_no_hint_matches(self) -> None:

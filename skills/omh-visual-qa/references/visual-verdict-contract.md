@@ -76,7 +76,7 @@ So the diff localizes hotspots; it does not score:
   fields from the verdict, because they answer a different question.
 
 The score comes from the rubric instead: the axes in
-`omh-design-quality-gate/references/design-critique-rubric.md`, judged against
+`references/design-critique-rubric.md`, judged against
 the declared target, with `differences` as the working record of every
 deduction.
 

@@ -1027,7 +1027,7 @@ def _canonical_dag_category(category: str) -> str:
 
 def _infer_category_for_skills(skills: list[str], *, default: str = "deep") -> str:
     joined = " ".join(skills).lower()
-    if any(token in joined for token in ("frontend", "visual", "design", "apple-design", "award-bar", "ui")):
+    if any(token in joined for token in ("frontend", "visual", "design", "apple-design", "ui")):
         return _canonical_dag_category("visual-engineering")
     if any(token in joined for token in ("debug", "triage", "incident", "failure-signal", "forensic")):
         return _canonical_dag_category("forensics")

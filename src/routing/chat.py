@@ -50,6 +50,7 @@ from .domain_signals import (
 )
 from .display_names import canonical_display_mentions
 from .input_language import routing_input_language
+from ..plugin_bundle.omh.whole_request_cues import whole_request_key
 from ..plugin_bundle.omh.workflow_commands import workflow_routing_text
 from ..plugin_bundle.omh.dag_ulw_cues import (
     DAG_ULW,
@@ -110,7 +111,7 @@ from .policy import (
 from .policy import _doctor_health_guard_applies, monitor_trigger_guard_applies
 from .policy import asks_to_produce_materials, command_request_is_failure_or_agent_question, guard_label_dispatch_trust
 from .policy import _explicit_skill_candidate_is_negated, employer_hiring_intent
-from .policy import EXPLICIT_INVOCATION_PREFIXES, bare_name_reports_or_asks
+from .policy import EXPLICIT_INVOCATION_PREFIXES, KOREAN_NOUN_PARTICLES, RETIRED_SKILL_TARGETS, bare_name_reports_or_asks
 from .policy import _greenfield_project_bootstrap_requested
 from .policy import _hermes_setup_guide_requested
 from .policy import _github_event_ops_guard_applies
@@ -1718,7 +1719,6 @@ def route_chat_message(
     limit: int = 3,
     min_confidence: str = "high",
     skill_policy: dict[str, object] | None = None,
-    active_design_direction_iteration: Mapping[str, object] | None = None,
     disabled_skills: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
     message = message.strip()
@@ -1737,7 +1737,6 @@ def route_chat_message(
         limit,
         min_confidence,
         skill_policy=skill_policy,
-        active_design_direction_iteration=active_design_direction_iteration,
         disabled_skills=disabled_skills,
     )
 
@@ -1888,15 +1887,14 @@ def _enriched_route(
     min_confidence: str,
     *,
     skill_policy: dict[str, object] | None,
-    active_design_direction_iteration: Mapping[str, object] | None = None,
     disabled_skills: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
     """The cached decision plus everything every consumer must see.
 
     Both public entries share the static route details, including the
-    input language and candidate handoff. Resolve the active design context
-    before any cache lookup, and apply current policy to a private copy
-    afterwards so one profile's restrictions never become another's.
+    input language and candidate handoff. Current policy applies to a private
+    copy of the cached route so one profile's restrictions never become
+    another's.
 
     Both decide on the person's own words (`person_request_text`): the
     trigger note, reply pointer, backfill and, from a messaging source, the
@@ -1907,18 +1905,9 @@ def _enriched_route(
     below is built from it.
     """
     request = person_request_text(message, messaging=source in MESSAGING_CHAT_SOURCES)
-    route = _contextual_design_direction_iteration_route(
-        request,
-        source=source,
-        min_confidence=min_confidence,
-        context=active_design_direction_iteration,
+    route = _clone_jsonish(
+        _route_chat_message_cached(request, source, limit, min_confidence, "" if message == request else message)
     )
-    if route:
-        _add_route_details(route, request, message)
-    else:
-        route = _clone_jsonish(
-            _route_chat_message_cached(request, source, limit, min_confidence, "" if message == request else message)
-        )
     if disabled_skills:
         # Last, so a turned-off skill is taken out of every list built above
         # (`capability_off`); a home with nothing off never reaches it.
@@ -2084,54 +2073,6 @@ def route_question_decline_reason(route: Mapping[str, object], message: str) -> 
     return ""
 
 
-def _contextual_design_direction_iteration_route(
-    message: str,
-    *,
-    source: str,
-    min_confidence: str,
-    context: Mapping[str, object] | None,
-) -> dict[str, object] | None:
-    if not isinstance(context, Mapping):
-        return None
-    iteration_id = str(context.get("iteration_id") or "")
-    revision_digest = str(context.get("revision_digest") or "")
-    normalized = normalized_phrase(executable_routing_text(message))
-    tokens = routing_tokens(normalized)
-    if (
-        not re.fullmatch(r"design-direction-iteration-[a-z0-9-]{1,128}", iteration_id)
-        or not re.fullmatch(r"[0-9a-f]{64}", revision_digest)
-        or not ("revise" in tokens or contains_cue_phrase(normalized, ("another feedback round",)))
-        or not contains_cue_phrase(normalized, ("direction", "directions", "design direction"))
-        or not contains_cue_phrase(normalized, ("feedback", "notes", "comment"))
-    ):
-        return None
-    definition = _skill_definition_by_name("design-quality-gate")
-    reason = "Trusted active design iteration context binds this feedback to the rendered current revision."
-    recommendation = recommendation_for_definition(
-        definition,
-        message,
-        matched=("context:design_direction_iteration", "cue:revision_feedback"),
-        score=12,
-        why=reason,
-    )
-    return {
-        **_dispatch_decision(
-            source=source,
-            selected_skill=definition.name,
-            score=12,
-            threshold=min_confidence,
-            reason=reason,
-            message=message,
-            recommendations=(recommendation,),
-            route_next_action="revise_design_direction_iteration",
-        ).to_dict(),
-        "design_direction_iteration": {
-            "iteration_id": iteration_id,
-            "revision_digest": revision_digest,
-        },
-    }
-
-
 def public_chat_route_payload(
     message: str,
     *,
@@ -2140,7 +2081,6 @@ def public_chat_route_payload(
     min_confidence: str = "high",
     include_message: bool = False,
     skill_policy: dict[str, object] | None = None,
-    active_design_direction_iteration: Mapping[str, object] | None = None,
     disabled_skills: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
     message = message.strip()
@@ -2152,7 +2092,7 @@ def public_chat_route_payload(
         raise ValueError("chat route --limit must be at least 1")
     if min_confidence not in CONFIDENCE_LEVELS:
         raise ValueError(f"unsupported chat route confidence threshold: {min_confidence}")
-    if skill_policy is not None or active_design_direction_iteration is not None or disabled_skills:
+    if skill_policy is not None or disabled_skills:
         return public_route_payload(
             route_chat_message(
                 message,
@@ -2160,7 +2100,6 @@ def public_chat_route_payload(
                 limit=limit,
                 min_confidence=min_confidence,
                 skill_policy=skill_policy,
-                active_design_direction_iteration=active_design_direction_iteration,
                 disabled_skills=disabled_skills,
             ),
             include_message=include_message,
@@ -2216,6 +2155,9 @@ def _canonical_skill_by_display_name() -> dict[str, str]:
     for definition in routable_definitions():
         for alias in historical_skill_display_names(definition.name):
             mapping.setdefault(alias, definition.name)
+    for label, target in RETIRED_SKILL_TARGETS.items():
+        if label.startswith("omh-"):
+            mapping.setdefault(label, target)
     return mapping
 
 
@@ -4002,6 +3944,77 @@ def _instinct_ledger_history_phrase_spoken(text: str, phrase: str) -> bool:
     return _INSTINCT_LEDGER_LESSON_CUE.search(text) is not None
 
 
+# Design words about a screen. Making one better is `frontend`; saying how good
+# one is, is `visual-qa`. The words are the same ones said of a poster, a
+# recipe or a message queue, so a request starts either skill only when it
+# also names a screen; see `_screen_design_match`.
+_SCREEN_WORDS = frozenset(
+    {
+        "page", "pages", "screen", "screens", "site", "website", "homepage", "webpage", "app", "ui", "dashboard",
+        "storefront", "carousel", "slider", "navbar",
+    }
+)
+_KOREAN_SCREEN_ENDINGS = tuple(
+    noun + particle
+    for noun in ("페이지", "화면", "사이트", "대시보드", "프론트엔드", "웹", "앱", "ui")
+    for particle in ("", "의", "에서", *KOREAN_NOUN_PARTICLES)
+)
+_DESIGN_QUALITY_CUES = (
+    "beautiful website",
+    "website beautiful",
+    "premium design",
+    "high quality design",
+    "award winning",
+    "award-winning",
+    "look polished",
+    "look less generic",
+    "look premium",
+    "디자인 품질",
+    "퍼블리싱 품질",
+    "어워드 수준",
+    "수상작 수준",
+    "고퀄",
+    "더 뛰어나게",
+)
+# These carry the asking in their own ending.
+_DESIGN_MAKE_CUES = (
+    "이쁘고 잘나오게",
+    "예쁘고 잘 나오게",
+    "ai 티 안 나게",
+    "어워드 받을만하게",
+    "수상 가능한 디자인으로",
+)
+_DESIGN_JUDGE_CUES = (
+    "design review of",
+    "rate the design",
+    "score the design",
+    "디자인 평가",
+    "디자인 검토",
+    "디자인 점수",
+    "디자인 어떤지",
+    "디자인 봐",
+)
+# Quality named with nothing to make is a verdict, screen or not.
+_DESIGN_VERDICT_CUES = ("디자인 품질", "퍼블리싱 품질", "this design award winning", "this design award-winning")
+# Said with no object, these are about whatever screen is open.
+_BARE_DESIGN_REQUESTS = {
+    whole_request_key(phrase): phrase
+    for phrase in (
+        "make this look polished",
+        "make this look less generic",
+        "디자인 품질 올려줘",
+        "디자인 품질 높여줘",
+        "디자인 품질 개선해줘",
+        "더 뛰어나게 만들어줘",
+        "이쁘고 잘나오게 해줘",
+        "ai 티 안 나게 해줘",
+        "수상 가능한 디자인으로 바꿔줘",
+    )
+}
+_MAKE_WORDS = frozenset({"make", "build", "create", "redesign", "need", "needs", "want", "give", "turn", "please"})
+_KOREAN_MAKE_STEMS = ("만들", "올려", "높여", "끌어올려", "개선해", "바꿔")
+
+
 _OPERATOR_SURFACE_FAST_PATH_RULES: tuple[tuple[str, tuple[str, ...], str, str], ...] = (
     (
         "ralplan",
@@ -4143,30 +4156,6 @@ _OPERATOR_SURFACE_FAST_PATH_RULES: tuple[tuple[str, tuple[str, ...], str, str], 
         "Clear meeting-record or operating-rhythm request; prepare the operating record without scoring every workflow.",
     ),
     (
-        "design-quality-gate",
-        (
-            "design quality gate",
-            "design qa",
-            "layout qa",
-            "visual design review",
-            "make this look polished",
-            "make this look less generic",
-            "make this ui look premium",
-            "premium publishing quality",
-            "디자인 품질",
-            "디자인 qa",
-            "디자인 검증",
-            "레이아웃 qa",
-            "레이아웃 검증",
-            "디자인 레이아웃 qa",
-            "이쁘고 잘나오게",
-            "예쁘고 잘 나오게",
-            "ai 티 안 나게",
-        ),
-        "operator_surface_fast_path:design_quality",
-        "Clear design-quality or layout-polish request; prepare the quality gate before implementation or visual PASS claims.",
-    ),
-    (
         "frontend",
         (
             "frontend handoff",
@@ -4182,6 +4171,13 @@ _OPERATOR_SURFACE_FAST_PATH_RULES: tuple[tuple[str, tuple[str, ...], str, str], 
             "웹페이지 레이아웃",
             "웹 ui 레이아웃",
             "반응형 프론트엔드",
+            "design ownership",
+            "handle this product design",
+            "take on the design",
+            "디자인 맡겨",
+            "디자인 맡겨줘",
+            "디자인 전체 맡겨",
+            "프로덕트 디자인 맡겨",
         ),
         "operator_surface_fast_path:frontend",
         "Clear frontend design or implementation-handoff request; prepare frontend scope, states, breakpoints, and visual-QA follow-up boundaries.",
@@ -4288,23 +4284,23 @@ _OPERATOR_SURFACE_FAST_PATH_RULES: tuple[tuple[str, tuple[str, ...], str, str], 
             "픽셀 diff",
             "픽셀 차이",
             "시각 qa",
+            "design quality gate",
+            "design pro max",
+            "ui ux pro max",
+            "design awards",
+            "design qa",
+            "layout qa",
+            "visual design review",
+            "premium publishing quality",
+            "디자인 qa",
+            "디자인 검증",
+            "레이아웃 qa",
+            "레이아웃 검증",
+            "디자인 레이아웃 qa",
+            "the publishing quality of",
         ),
         "operator_surface_fast_path:visual_qa",
         "Clear rendered visual QA request; prepare screenshot, diff, viewport, CJK, and verdict evidence slots.",
-    ),
-    (
-        "design-orchestration",
-        (
-            "design ownership",
-            "handle this product design",
-            "take on the design",
-            "디자인 맡겨",
-            "디자인 맡겨줘",
-            "디자인 전체 맡겨",
-            "프로덕트 디자인 맡겨",
-        ),
-        "operator_surface_fast_path:design_orchestration",
-        "Broad design-ownership request; prepare intent, direction, lane composition, executor-neutral handoff, and observed-only visual evidence requirements.",
     ),
     (
         "web-research",
@@ -5548,7 +5544,37 @@ def _operator_surface_fast_path_match(
             continue
         if normalized_pattern in text or (normalized_compact and normalized_compact in compact):
             return skill, phrase, marker, reason
-    return None
+    skill, phrase = _screen_design_match(text)
+    if not skill or only_skill not in (None, skill):
+        return None
+    return next((skill, phrase, row[4], row[5]) for row in _operator_surface_fast_path_patterns() if row[0] == skill)
+
+
+def _screen_design_match(text: str) -> tuple[str, str]:
+    """`frontend` for making a named screen look better, `visual-qa` for judging one, and the cue that said so."""
+    bare = _BARE_DESIGN_REQUESTS.get(whole_request_key(text))
+    if bare:
+        return "frontend", bare
+    words = [word.strip(".,!?;:()\"'") for word in text.split() if word != "좀"]
+    spoken = " ".join(words)
+
+    def said(cues: tuple[str, ...]) -> str:
+        return next((cue for cue in cues if phrase_is_spoken(spoken, cue)), "")
+
+    quality = said(_DESIGN_QUALITY_CUES)
+    making = bool(said(("design a", "design our", "design my"))) or any(
+        (word in _MAKE_WORDS and previous not in ("don't", "not")) or word.startswith(_KOREAN_MAKE_STEMS)
+        for previous, word in zip(("", *words), words)
+    )
+    if _SCREEN_WORDS.intersection(words) or any(word.endswith(_KOREAN_SCREEN_ENDINGS) for word in words):
+        judged = said(_DESIGN_JUDGE_CUES) or (quality if words[0] in ("is", "are", "does") and not making else "")
+        if judged:
+            return "visual-qa", judged
+        made = said(_DESIGN_MAKE_CUES) or (quality if making else "")
+        if made:
+            return "frontend", made
+    verdict = "" if making else said(_DESIGN_VERDICT_CUES)
+    return ("visual-qa", verdict) if verdict else ("", "")
 
 
 @lru_cache(maxsize=1)

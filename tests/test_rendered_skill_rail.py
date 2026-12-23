@@ -137,7 +137,7 @@ class RenderedSkillRailTests(unittest.TestCase):
                 self.assertIn("Required result fields: `backend`", text(projection, "geospatial-analysis", "references/procedure.md"))
                 # An upstream project's skill is credited by its own name.
                 self.assertIn("`frontend` skill of `code-yeongyu/oh-my-openagent@", text(projection, "frontend", "references/design-system-contract.md"))
-                self.assertIn("`frontend` skill of `code-yeongyu/oh-my-openagent@", text(projection, "design-quality-gate", "references/design-critique-rubric.md"))
+                self.assertIn("`frontend` skill of `code-yeongyu/oh-my-openagent@", text(projection, "visual-qa", "references/design-critique-rubric.md"))
         # A Hermes config key in a body, and a real one-word pointer.
         for bodies in (self.hermes, self.portable):
             for name, content in bodies.items():

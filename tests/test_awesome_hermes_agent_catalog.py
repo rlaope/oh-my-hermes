@@ -290,7 +290,6 @@ class AwesomeHermesAgentCatalogTests(unittest.TestCase):
         self.assertEqual(candidate.status, "partial")
         self.assertEqual(candidate.matched_rule_id, "terminal_visual_overlay")
         self.assertIn("visual-qa", candidate.omh_surfaces)
-        self.assertIn("design-quality-gate", candidate.omh_surfaces)
 
     def test_popular_agent_skill_candidates_have_specific_readiness_surfaces(self) -> None:
         expectations = {

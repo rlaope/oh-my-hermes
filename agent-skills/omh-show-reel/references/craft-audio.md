@@ -85,7 +85,7 @@ Ways to use it:
 python3 $S/narrate.py <project>/script.json --stt
 ```
 
-> OMH note: each command here that reaches ElevenLabs (`narrate.py`, `eleven.py`) spends the user's own credits. Run it only after `omh-spend-gate`'s card, which names the lines, voice and model, or the job and its length, with the expected credits from ElevenLabs' own price for that model, and the person's typed yes to that card. `synth_music.py`, `music_tools.py` and `timeline.py` run locally and spend nothing.
+> OMH note: each command here that reaches ElevenLabs (`narrate.py`, `eleven.py`) spends the user's own credits. Run it only after `omh-spend-gate`'s card, which names the lines, voice and model, or the job and its length, with the expected credits from ElevenLabs' own price for that model, and the person's typed yes to that card. `music_tools.py`, `timeline.py` and `sound_cues.py` run locally and spend nothing.
 
 - Each line is generated with `/with-timestamps`, and the character-level alignment (`<id>.align.json`) is saved. For Korean, use `alignment`. `normalized_alignment` returns Hangul romanized.
 - `--stt`: transcribes with Scribe and compares against whichever of the on-screen spelling and the pronunciation spelling is closer. A similarity below 0.85 or a differing number is ✗.
@@ -106,9 +106,11 @@ Changing stability or swapping the model wholesale had no effect.
 
 ## Music
 
-### 1) One spec, two paths
+Music comes from the user's own file, then a licensed library track, then a paid music API after the spend gate. With none of these, deliver the film without music: no music is better than a synthetic placeholder.
 
-Write `audio/music/spec.json` once, and both the ElevenLabs plan and the synthesized music can be made from it.
+### 1) The spec for a generated track
+
+`music_tools.py plan` makes the ElevenLabs plan from `audio/music/spec.json`.
 
 ```json
 {"duration": 60, "mood": "cinematic", "bpm": 90, "key": "D", "minor": true,
@@ -122,7 +124,7 @@ Write `audio/music/spec.json` once, and both the ElevenLabs plan and the synthes
 ```
 
 - The character of the track is decided in the concept. Write the genre, instruments, and texture in English, like `"global_styles": ["glitchy breakbeat with janggu percussion", "crisp clicks", "instrumental"]`, and the ElevenLabs plan uses that wording. Set what to exclude with `"negative_styles"` and the ending of the last section with `"ending"` (default "final big hit then long reverb ring out").
-- Without `global_styles`, the default wording for the mood is used: `cinematic` (orchestra and taiko, trailer-like) / `pulse` (electronic pulse) / `soft` (piano and strings) / `playful` (upbeat pop). The `synth_music.py` fallback path can make only these four, so write the mood as well for the fallback path.
+- Without `global_styles`, the default wording for the mood is used: `cinematic` (orchestra and taiko, trailer-like) / `pulse` (electronic pulse) / `soft` (piano and strings) / `playful` (upbeat pop).
 - For a showreel, align the sections with the segments in `concept.md`. If the sonic texture must change per segment, write the instrument change in the section `style`.
 - The energy (0 to 1) of sections sets the number of layers. In the plan it becomes a sentence that fits the mood ("orchestra" does not get into a tech mood).
 - Set sections in 4-bar units (8 seconds at bpm 120, 10.67 seconds at 90). If a boundary does not fall on a bar, `plan` warns. The API does not accept sections shorter than 3 seconds, so `plan` pushes the boundary to the 3-second point or merges it into the previous section.
@@ -135,26 +137,17 @@ python3 $S/music_tools.py plan audio/music/spec.json            # → audio/musi
 python3 $S/eleven.py music audio/music/music.mp3 --plan audio/music/plan.json
 ```
 
-> OMH note: each command here that reaches ElevenLabs (`narrate.py`, `eleven.py`) spends the user's own credits. Run it only after `omh-spend-gate`'s card, which names the lines, voice and model, or the job and its length, with the expected credits from ElevenLabs' own price for that model, and the person's typed yes to that card. `synth_music.py`, `music_tools.py` and `timeline.py` run locally and spend nothing.
+> OMH note: each command here that reaches ElevenLabs (`narrate.py`, `eleven.py`) spends the user's own credits. Run it only after `omh-spend-gate`'s card, which names the lines, voice and model, or the job and its length, with the expected credits from ElevenLabs' own price for that model, and the person's typed yes to that card. `music_tools.py`, `timeline.py` and `sound_cues.py` run locally and spend nothing.
 
 - Sections must be 3 seconds or longer. `plan` merges short sections into the previous section.
 - **Do not include artist, composer, or track names.** "Hans Zimmer style" was rejected twice with 400. When rejected, `eleven.py` shows the alternative prompt from the response.
 - Generation takes 1 to 2 minutes for a 60-second track. With the same plan you can change `--seed` to make two tracks and choose. Giving `--prompt` and `--seed` together returns 422, so `eleven.py` sends without the seed.
-- On 402, go to synthesized music.
 - The generated track length can differ from the request (a case where a 10-second request produced 7 seconds). Fit it to the video length with `music_tools.py fit`, then analyze.
 - Generated tracks are usually flat (in evaluation, 82 to 85% of both tracks was within 3dB of maximum loudness). When `analyze` warns, pull down the music before a big hit in the mix. If you write [seconds, dB] rows in `music` in `mix-spec.json`, like `"automation": [[0, 0], [21.5, 0], [23.7, -10], [24, 0]]`, `mix.py` changes the music volume along that curve. Copy the seconds from the cues in `timeline.json`. Pulling down to -8 to -12dB 2 to 3 seconds before a hit and returning to 0dB on the hit frame makes an anticipation -> impact structure audible even in the same track.
 - When writing the spec, put contrast in section energy. Keep the climax (0.9 or above) within 25% of the whole, one breakdown of 0.3 to 0.45 around the middle, and write instrument changes in `style` for neighboring sections (e.g. "strings drop out, only ticking pulse", "add brass stabs and choir"). `plan` warns about a flat spec.
 - A stop (silence effect) in the plan was often ignored (confirmed on a 2-minute track). After generation, find the first beat of the next phrase with `analyze` and cut up to that point: `python3 $S/music_tools.py gap audio/music/music.mp3 audio/music/music_edit.wav 103.2-103.97`. Change `music.file` in `script.json` to `audio/music/music_edit.wav` and rerun from `timeline.py`.
 
-### 3) Synthesized music (fallback path)
-
-```bash
-python3 $S/synth_music.py audio/music/spec.json --out audio/music/music.wav
-```
-
-It is made with numpy, without source audio. The same input gives the same sound, and it finishes in a few seconds. It is simpler than ElevenLabs Music, so state in the delivery report that it is synthesized music.
-
-### 4) Analyze, then fit the scenes
+### 3) Analyze, then fit the scenes
 
 **ElevenLabs Music does not keep the plan's section lengths.** It usually converges on 4-bar phrases (8 seconds at 120 BPM). Always analyze after generation.
 
@@ -176,18 +169,19 @@ python3 $S/music_tools.py analyze audio/music/music_edit.wav   # re-analyze and 
 ## Sound effects
 
 ```bash
-python3 $S/eleven.py sfx-kit audio/sfx --names impact,whoosh,riser,logo_hit,glitch,ui_blip   # ElevenLabs
-# synthesized SFX (free, instant): add tick/boom/whoosh events to the synth_music.py spec and render it with --out; there is no `sfx` subcommand in this kit
+python3 $S/eleven.py sfx "soft paper slide, close, dry" audio/sfx/paper.mp3 --dur 1   # ElevenLabs; describe the material on screen
+ffmpeg -i audio/sfx/paper.mp3 -ac 2 -ar 48000 -c:a pcm_s16le audio/sfx/paper.wav       # mix.py reads stereo 16-bit WAV
+python3 $S/sound_cues.py timeline.json --video out/draft.mp4 --sounds sounds.json --check
 ```
 
-> OMH note: each command here that reaches ElevenLabs (`narrate.py`, `eleven.py`) spends the user's own credits. Run it only after `omh-spend-gate`'s card, which names the lines, voice and model, or the job and its length, with the expected credits from ElevenLabs' own price for that model, and the person's typed yes to that card. `synth_music.py`, `music_tools.py` and `timeline.py` run locally and spend nothing.
+> OMH note: each command here that reaches ElevenLabs (`narrate.py`, `eleven.py`) spends the user's own credits. Run it only after `omh-spend-gate`'s card, which names the lines, voice and model, or the job and its length, with the expected credits from ElevenLabs' own price for that model, and the person's typed yes to that card. `music_tools.py`, `timeline.py` and `sound_cues.py` run locally and spend nothing.
 
-Preset names and prompts are in `assets/sfx_presets.json`: sub_boom, impact, braam, logo_hit, final_hit, riser, reverse_swell, whoosh, whoosh_deep, glitch, shimmer, ui_blip, ui_ticks, typing, stamp, shutter, counter, heartbeat, clock_tick, crowd, pop, ding, chime, drone. Make a new sound effect with `eleven.py sfx "prompt" out.mp3 --dur 2`. Length is 0.5 to 30 seconds.
+Length is 0.5 to 30 seconds.
 
 Placement principles:
 
 - **Do not repeat the same whoosh on every transition.** Putting the same sound on every scene sounds repetitive and monotonous. Make sounds that match the material on screen (paper, glass, liquid, metal, electronic) separately with `eleven.py sfx "prompt"`, and use the generic whoosh only at a few big transitions.
-- Align impact sounds (impact, logo_hit) to the on-screen hit frame with `align: peak`, but **keep them 0.2 to 0.3 seconds off the key word of the narration.** There was a case where a logo hit covered "커넥트" (Connect) and STT transcribed it as "Summit".
+- Align impact sounds (impact, logo_hit) to the on-screen hit frame with `align: onset` (the default), so the hit is heard on the frame even when the file starts with silence, but **keep them 0.2 to 0.3 seconds off the key word of the narration.** There was a case where a logo hit covered "커넥트" (Connect) and STT transcribed it as "Summit".
 - Use `align: end` for risers so the end lands on the hit time. Start 1 to 2 seconds earlier.
 - If there is an object on screen that makes a sound (a counter, a keyboard), put that sound on the same frame.
 - The same event must be on screen and in sound together. Hang sound effect times on cues in `script.json`, using the same numbers as the screen (`REEL.cue`).
@@ -206,7 +200,7 @@ python3 $S/mix.py <project>/mix-spec.json --out <project>/audio/mix.wav --ffmpeg
 | Music | `gain_db` -6 to -10; `duck_db` in the spec sets how far speech lowers it (default -12) |
 | Sound effects | Not ducked under speech; keep them off the key words and set each `gain_db` |
 | Per-line narration vs background | 9dB or more is comfortable, under 6dB is lost. Not measured by the script; compare the `_narration`, `_bed` and `_sfx` stems, and listen |
-| Master | Two loudness passes to -14 LUFS with one constant gain, then a true-peak limiter at -1.5 dBTP; `mix.py` refuses the mix if it misses. The peak rises 0.5 to 0.9dB after AAC encoding, and the share file is encoded once more, so leave headroom (`finish.py` re-measures the share file's peak and lowers it if it is over) |
+| Master | Two loudness passes to -14 LUFS with one constant gain, then a true-peak limiter at -1.5 dBTP; `mix.py` refuses the mix if it misses. `effects` mode has no loudness target: one constant gain puts the true peak at -1.5 dBTP. The peak rises 0.5 to 0.9dB after AAC encoding, and the share file is encoded once more, so leave headroom (`finish.py` re-measures the share file's peak and lowers it if it is over) |
 | Sound effects vs music | `mix.py` lists in `buried_hits` each effect quieter than the bed it lands on, with both levels. Impact sounds need +3dB or more to be heard |
 
 Order for fixing a covered line: lower the `gain_db` of sound effects near that line or move their time -> that line's own level +2 to 3 dB -> a deeper `duck_db`. If the cause is unclear, listen to the stems one at a time.
@@ -218,7 +212,7 @@ Order for fixing a covered line: lower the `gain_db` of sound effects near that 
 | `CERTIFICATE_VERIFY_FAILED` in Python | A certificate problem with the python.org distribution. Do not turn off verification. `eleven.py` uses curl |
 | The mp3 does not play ("Failed to find two consecutive MPEG audio frames") | An error JSON was saved under the mp3 name. `eleven.py` checks the HTTP status and content to prevent it |
 | TTS call with empty text | Returns 200 and a silent mp3. `eleven.py` blocks it in advance |
-| Sound effect is nearly silent | `sfx-kit` changes the prompt and regenerates when the peak is below -24dB |
+| Sound effect is nearly silent | `eleven.py sfx` exits 2 when the peak is below -24dB; change the prompt and generate again |
 | Music section 422 | The section is shorter than 3 seconds. `music_tools.py plan` merges it |
 | Too much echo or ringing on the narration | `mix.py` adds no reverb, so it is in the clip. ElevenLabs source clips drop to -60dBFS within 0.1 seconds after speech ends; replace the clip that does not, then rerun `mix.py` -> `finish.py` |
 | Narration length differs from the alignment data | A clip whose length changed in post-processing (reverb, apad) needs its alignment recomputed. Do not modify the source clip; handle it in the mixer |

@@ -44,8 +44,10 @@ NEGATIVE = (
     "iOS 앱 화면 디자인 리뷰해줘",
     "랜딩 페이지 소개 영상 만들어줘",
     "대시보드가 뭐야?",
-    "디자인 규칙을 빌드에서 검사하게 해줘",
 )
+# The bare word 디자인 named four skills equally until three of them retired, so
+# frontend is the one the question can still offer. It must stay a question.
+DESIGN_WORD_ONLY_ASKS = "디자인 규칙을 빌드에서 검사하게 해줘"
 # Recorded video beside a UI surface. The guard reads none of these, and no
 # rule withdraws frontend from them: an earlier commit of this change did, by
 # the co-occurrence of record, video and edit words, and it took frontend away
@@ -247,6 +249,11 @@ class FrontendKoreanDesignRoutingTests(unittest.TestCase):
                 self.assertNotEqual(selected, "frontend")
                 self.assertNotEqual(top, "frontend")
                 self.assertEqual(tier(message), "")
+
+    def test_the_bare_design_word_asks_and_starts_no_frontend_work(self):
+        action, selected, _ = verdict(DESIGN_WORD_ONLY_ASKS)
+        self.assertEqual((action, selected), ("clarify", "oh-my-hermes"))
+        self.assertEqual(tier(DESIGN_WORD_ONLY_ASKS), "")
 
     def test_recorded_video_beside_a_surface_keeps_base_route(self):
         for message, expected in RECORDED_VIDEO_KEEPS_BASE:

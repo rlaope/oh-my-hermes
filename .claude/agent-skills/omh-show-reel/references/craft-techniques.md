@@ -177,7 +177,7 @@ const L = 1 + 6 * Math.min(1, sp / 1500);
 g.lineWidth = 3.2 / Math.sqrt(L); g.beginPath(); g.moveTo(x, y); g.lineTo(x - (sp > 1 ? vx / sp * 3 * L : 1), y - (sp > 1 ? vy / sp * 3 * L : 0)); g.stroke();
 ```
 
-The calculation for the simplest form (inflow -> letter swap) is in the setup and render code of the end card in `reel/_example_scenes.js`. Do not copy its color, typeface, or composition. Caution: random pairing tangles the paths (pair particles by radius rank). Large particles flying close to the screen look like confetti, so draw them thinner the more they stretch. Above 10,000 particles it takes tens of ms per frame.
+Caution: random pairing tangles the paths (pair particles by radius rank). Large particles flying close to the screen look like confetti, so draw them thinner the more they stretch. Above 10,000 particles it takes tens of ms per frame.
 
 ## T05. Hangul jamo assembly
 

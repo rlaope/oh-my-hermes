@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>page_check defects</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px; font: 16px/1.5 system-ui, sans-serif; color: #1c1c1c; background: #fff; }
+  section { margin: 0 0 24px; }
+  .hero { padding: 24px; background: linear-gradient(90deg, #12324a, #dfe8ee); color: #fff; font-size: 20px; }
+  .cut { display: block; width: 96px; height: 40px; overflow: hidden; white-space: nowrap; border: 1px solid #555;
+         background: #fff; color: #1c1c1c; font: 16px/38px system-ui, sans-serif; padding: 0 8px; }
+  .low { height: 14px; overflow: hidden; line-height: 24px; }
+  .spill { display: inline-block; width: 90px; border: 1px solid #555; white-space: nowrap; }
+  .bare:focus { outline: none; }
+  .faint:focus { outline: 2px solid #f0f0f0; }
+  .spin { width: 24px; height: 24px; background: #12324a; animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .muted { color: #5b5b5b; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #161616; color: #ededed; }
+    /* .muted keeps its light-mode colour: unreadable only here. */
+  }
+</style>
+</head>
+<body>
+<section class="hero" id="gradient"><p>The end of this white line runs onto the pale side of the gradient background</p></section>
+<section><button class="cut" id="cut-x">변경 사항 저장하고 계속하기</button></section>
+<section><div class="low" id="cut-y">결제 수단을 확인하세요</div></section>
+<section><span class="spill" id="spill">배송지 정보 변경하기</span></section>
+<section><p class="muted" id="dark-only">Billed monthly until you cancel.</p></section>
+<section><button class="bare" id="no-focus">Delete project</button> <button class="faint" id="faint-focus">Archive</button></section>
+<section><div class="spin" id="spinner"></div></section>
+<img src="missing.png" alt="" width="10" height="10">
+<div id="wide" style="width: 900px; height: 8px; background: #888"></div>
+<script>console.error('boom');</script>
+</body>
+</html>
