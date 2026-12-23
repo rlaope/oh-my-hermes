@@ -476,11 +476,20 @@ def result_note(kwargs: Mapping[str, Any]) -> str | None:
 
 def after_tool(kwargs: Mapping[str, Any], args: object) -> None:
     turn, name, result = _turns.get(str(kwargs.get("turn_id"))), kwargs.get("tool_name"), str(kwargs.get("result"))
+    if turn and turn.words and name == "kanban_show" and isinstance(args, Mapping):
+        _safe(_shown, turn, str(args.get("task_id")))
     if turn and isinstance(args, Mapping) and '"ok": true' in result:
         if name == _CREATE:
             _safe(_filed, turn, args, result)
         elif name == _STOP:
             _safe(_stopped, turn, str(args.get("task_id")))
+
+
+def _shown(turn: _Turn, task: str) -> None:
+    """The person asked how a goal stands, and its question was held back until then: now it can be answered."""
+    for (board, _), rows in _events(turn, "t.status IN ('blocked', 'triage') AND t.id = ?", task).items():
+        if rows[-1]["kind"] in _QUESTIONS and card_contract.stays_open(rows[-1]["body"]):
+            _mark({_key(turn, board, task): rows[-1]["id"]})
 
 
 def _filed(turn: _Turn, args: Mapping[str, Any], result: str) -> None:

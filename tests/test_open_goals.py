@@ -14,7 +14,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from omh.plugin_bundle.omh import card_contract, main_session, open_goals, persistent_outcome
+from omh.plugin_bundle.omh import card_contract, kanban_lifecycle, main_session, open_goals, persistent_outcome
 from omh.plugin_bundle.omh.hooks import ecosystem_hooks, tool_hooks
 import test_main_session as chats
 
@@ -182,6 +182,14 @@ class LoopTests(GoalCase):
         said = self.look(2 * DAY).splitlines()
         self.assertEqual([re.split("[:,]", line)[1].strip() for line in said], ["failed", "woken"])
         self.assertEqual(self.status(fine), "ready")
+
+    def test_a_goal_that_waits_for_a_file_needs_no_commit(self) -> None:
+        def held(body: str) -> bool:
+            return kanban_lifecycle._card_contract(self.home, "default", self.goal(body=body)) is not None
+
+        look = BY_FRIDAY.replace("python3 -m unittest test_auth", "test -s data/june.csv")
+        self.assertEqual((held(look), held(BY_FRIDAY), held(look.partition("\n")[2])), (False, True, True))
+        self.assertTrue(held(look.replace("Evidence: the run", "Evidence:")), "a card that says too little still does not start")
 
     def test_a_card_of_another_profile_or_without_the_line_is_not_moved(self) -> None:
         with kbc.connect_closing() as conn:
@@ -359,6 +367,22 @@ class MessageTests(GoalCase):
         self.worker(tid, "kanban_block", reason="And which button?", kind="needs_input")
         self.assertEqual(self.told(), [], "the open subscription is mute again once a run starts")
         self.assertIn("not told yet: one message in 24 hours", self.look(HOUR))
+
+    def test_a_question_that_is_held_back_can_be_asked_for_and_answered(self) -> None:
+        self.reached("Site")
+        self.look()
+        self.told()
+        tid = self.goal()
+        self.run_of(tid)
+        self.worker(tid, "kanban_block", reason="Which login page?", kind="needs_input")
+        self.assertIn("not told yet", self.look())
+        self.assertNotIn("Which login page?", self.person("how do the issues stand?", platform="discord"))
+        with self.chat("discord"):
+            main_session.after_tool({"tool_name": "kanban_show", "turn_id": f"turn-{self.turns}", "result": "{}"}, {"task_id": tid})
+        self.assertIn("Which login page?", self.person("the new one", platform="discord"))
+        with self.chat("discord"):
+            self.assertEqual(self.before("kanban_unblock", {"task_id": tid})["action"], "modify")
+        self.assertEqual(self.look(30 * DAY).count("told"), 0, "the person knows it already")
 
     def test_a_message_that_was_lost_is_offered_again(self) -> None:
         tid = self.reached("Site")

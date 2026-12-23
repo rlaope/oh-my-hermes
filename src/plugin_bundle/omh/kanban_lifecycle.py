@@ -624,6 +624,9 @@ def _card_contract(hermes_home: str | Path, board: str, task_id: str) -> dict[st
             or card_contract.opened_by_omh(hermes_home, board, snap.get("idempotency_key"))):
         return None
     problem, commands = card_contract.read(snap.get("body")) if snap else (_CARD_UNREADABLE, [])
+    if not problem and card_contract.stays_open(snap.get("body")) and all(
+            check_command.program(check["argv"][0]) in check_command.READERS for check in commands):
+        return None  # a goal that waits for a file from outside: that one is in no commit
     return {"card": True, "card_problem": problem, "verify_required": True, "verify_commands": commands,
             "checks_digest": compute_checks_digest(commands) if commands else ""}
 
