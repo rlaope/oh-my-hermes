@@ -799,15 +799,15 @@ def _bootstrap_tui_surface(
     Update and setup must converge on the same machine state (owner decision,
     2026-08-20): a user who only ever runs `omh update` still ends with the
     plugin bundle installed, OMH registered and enabled in the Hermes config,
-    and the chain-override document seeded. A home OMH's own record says had
-    the plugin files is not one: somebody deleted them, and it stays off.
+    and the chain-override document seeded. A home whose config OMH's own
+    record says it wrote is not one: somebody deleted the files, and it stays off.
 
     Returns the registration pass's result, or None when the bundle or the
     config could not be written (each says why on stderr).
     """
     paths = _paths(args)
-    installed = (read_state_result(paths)[0] or {}).get("last_plugin_distribution")
-    if isinstance(installed, dict) and installed.get("plugin_dir") == str(paths.hermes_plugin_dir):
+    writes = (read_state_result(paths)[0] or {}).get(MANAGED_CONFIG_WRITES_STATE_KEY)
+    if load_managed_config_writes(writes, config_path=paths.hermes_config_path):
         return _refresh_hermes_registration(args)
     try:
         result = install_plugin_bundle(paths, force=args.force, dry_run=args.dry_run, smoke_cache=smoke_cache)

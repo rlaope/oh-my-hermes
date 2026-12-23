@@ -428,6 +428,8 @@ class ProfilesThatDidNotAskTests(unittest.TestCase):
             with self.subTest(how=how):
                 shutil.rmtree(self.root, ignore_errors=True)
                 self._setup()
+                # A second home on the same OMH store is set up later: the record of the first one must hold.
+                run_cli(["--omh-home", str(self.omh_home), "--hermes-home", str(self.root / "other"), "setup"])
                 switch_off(self.hermes_home)
                 before = self._homes()
                 for _run in (1, 2):

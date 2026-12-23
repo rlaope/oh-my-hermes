@@ -12,7 +12,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _cli_harness import run_cli, turn_omh_on
 from _legacy_display import brand_legacy_home, legacy_branded_display
 from omh.local_store import utc_now
 from _platform_support import requires_posix
@@ -12811,8 +12811,8 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             root = Path(tmp)
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
-            # Every profile shares the primary's OMH home, so one setup run
-            # writes the same runtime/state.json once per Hermes home.
+            # Every profile shares the primary's OMH home, so each home's
+            # record lands in the same runtime/state.json.
             (hermes_home / "profiles" / "bot").mkdir(parents=True, exist_ok=True)
             # A real named profile has host identity; an empty shell is ignored.
             (hermes_home / "profiles" / "bot" / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
@@ -12820,6 +12820,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             config_path = hermes_home / "config.yaml"
 
             self.assertEqual(run_cli(base + ["setup", "--with-plugin", "--yes"])[0], 0)
+            turn_omh_on(base)
             state = json.loads((omh_home / "runtime" / "state.json").read_text(encoding="utf-8"))
             recorded = state["hermes_config_writes"]
             # Keyed by the resolved path the resolver hands every command,
@@ -12853,7 +12854,8 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 config.write_text(before, encoding="utf-8", newline="")
 
             self.assertEqual(run_cli(base + ["setup", "--with-plugin", "--yes"])[0], 0)
-            # Setup writes the same keys to the profile home.
+            turn_omh_on(base)
+            # `omh apply --profile` writes the same keys to the profile home.
             self.assertIn("provider: omh", (profile / "config.yaml").read_text(encoding="utf-8"))
 
             status, stdout, stderr = run_cli(base + ["uninstall"])
@@ -12888,6 +12890,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             base = ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home)]
 
             self.assertEqual(run_cli(base + ["setup", "--with-plugin", "--yes"])[0], 0)
+            turn_omh_on(base)
             config = profile / "config.yaml"
             config.write_text(
                 config.read_text(encoding="utf-8").replace("  provider: omh", "  provider: honcho"),
