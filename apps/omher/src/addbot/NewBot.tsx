@@ -48,7 +48,7 @@ const aliasCmd = (bot: string) => `hermes profile alias ${bot}`;
 type Step =
   | { kind: "form"; line?: string; made?: string }
   | { kind: "creating" }
-  | { kind: "done"; bot: string; applied: boolean; notes: string[]; held?: boolean; picture?: string; omhOff?: boolean }
+  | { kind: "done"; bot: string; applied: boolean; sent?: boolean; notes: string[]; held?: boolean; picture?: string; omhOff?: boolean }
   | { kind: "unconfirmed"; line: string }
   | { kind: "waiting"; bot: string; template: string; again?: boolean };
 
@@ -239,19 +239,20 @@ export function NewBot({ onDone, links }: { onDone: () => void; links?: ReactNod
       await addToList(getStore(), bot, { open: !again && (!template || skill) });
       // exactly one first message: the apply line with the role and style after it, or the role and style alone (a
       // template the bot cannot see yet waits for Apply template, which sends its line by itself later)
-      let applied = false;
-      if (template && skill) applied = await applyTemplate(bot, template, text);
+      let sent = false;
+      if (template && skill) sent = await applyTemplate(bot, template, text);
       else {
         if (template) setPendingTemplate(bot, template);
-        if (text) applied = await sendOnce(bot, text);
+        if (text) sent = await sendOnce(bot, text);
       }
-      if (text && !applied) addPendingStep(bot, message);
+      if (text && !sent) addPendingStep(bot, message);
+      const applied = skill && sent;
       if (template && !applied && !again) {
         setStep({ kind: "waiting", bot, template });
         return;
       }
       if (again && !r.omh_off && !r.incomplete) return reset(bot); // a warning about this bot shows before the next one
-      setStep({ kind: "done", bot, applied, notes, picture, omhOff: r.omh_off });
+      setStep({ kind: "done", bot, applied, sent, notes, picture, omhOff: r.omh_off });
     } catch (e) {
       setStep({ kind: "form", line: refusalLine((e ?? {}) as { code?: string; message?: string }, name) });
     } finally {
@@ -324,7 +325,7 @@ export function NewBot({ onDone, links }: { onDone: () => void; links?: ReactNod
       <div className="ab-new" data-testid="addbot-done">
         <div className="ab-h">{t("ab.new")}</div>
         <div className="ab-line">
-          {t(step.held ? "ab.held" : step.applied ? (pick ? "ab.createdApplied" : "nb.createdSent") : "ab.created", { name: step.bot })}
+          {t(step.held ? "ab.held" : step.applied ? "ab.createdApplied" : step.sent ? "nb.createdSent" : "ab.created", { name: step.bot })}
         </div>
         {step.notes.length > 0 && (
           <div className="ab-err" data-testid="addbot-notes">

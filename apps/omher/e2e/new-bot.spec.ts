@@ -146,6 +146,26 @@ test("a plain bot oh-my-hermes could not be turned on in names the one command t
   await expect(done.locator("code").first()).toHaveText("omh apply --profile off-bot");
 });
 
+test("a template that waits is never said to be applied, though the role message went out", async ({ page }) => {
+  await openNewBot(page);
+  for (const [bot, button, shows] of [
+    ["one-bot", "addbot-create", "addbot-waiting"],
+    ["two-bot", "addbot-create-another", "addbot-done"],
+  ]) {
+    await mock("mock.createNext", { line: "omh apply failed", omh_off: true });
+    await page.getByTestId("addbot-template-pr-review").click();
+    await page.getByTestId("addbot-role").fill("Reviews my PRs");
+    await page.getByTestId("addbot-name").fill(bot);
+    await page.getByTestId(button).click();
+    const shown = page.getByTestId(/^addbot-(waiting|done)$/);
+    await expect(shown.locator("code", { hasText: `omh apply --profile ${bot}` })).toBeVisible();
+    await expect(shown).not.toContainText("it shows its plan for the template");
+    await expect(page.getByTestId(shows)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Add a bot" }).click();
+  }
+});
+
 test("Create and make another stops on a warning about the bot it made, not on the next empty form", async ({ page }) => {
   await openNewBot(page);
   await mock("mock.createNext", { line: "omh apply failed", omh_off: true });
