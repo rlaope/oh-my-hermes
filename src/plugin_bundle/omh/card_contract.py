@@ -115,8 +115,9 @@ def read(body: object) -> tuple[str, list[dict[str, Any]]]:
                 continue
             if not argv or _cannot_fail(argv) or (len(argv) == 1 and argv[0] not in check_command.ONE_WORD and argv[0][:2] != "./"):
                 continue
-            if not (fenced or argv[0][:2] == "./" or check_command.program(argv[0]) in check_command.KNOWN or shutil.which(argv[0])
-                    or any(word[0:1] == "-" or word in _COMMAND_WORDS for word in argv[1:])):
+            if not (fenced or argv[0][:2] == "./" or argv[0] in check_command.TOOLS or shutil.which(argv[0])
+                    or any(word[0:1] == "-" or word in _COMMAND_WORDS for word in argv[1:])
+                    or (argv[0] in check_command.KNOWN and any("." in word for word in argv[1:]))):
                 continue  # a phrase in code marks
             refusal = check_command.judge(argv, card=True)
             if refusal and refusal.never and not fenced:

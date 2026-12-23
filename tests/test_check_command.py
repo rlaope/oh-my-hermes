@@ -180,6 +180,23 @@ class WhatAPersonWritesTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertIn("names no command", _card(f"`{command}`")[0])
 
+    def test_a_package_script_is_not_suggested_as_a_program_of_that_name(self) -> None:
+        for command in ("npm --silent test --run", "pnpm -s test --watch", "yarn --silent test --run", "npm run --silent test --run",
+                        "pnpm -s test -f foo", "npm --silent test -f package.json", "npm run ls -la"):
+            with self.subTest(command=command):
+                problem = _card(f"`{command}`")[0]
+                self.assertNotRegex(problem, r"write `(test|ls) ")
+                if "write `" in problem:
+                    self.assertEqual(_card(f"`{problem.split('write `')[1].split('`')[0]}`")[0], "")
+        self.assertNotIn("write `test", _card("`npm test --run`", missing="npm")[0])
+
+    def test_a_phrase_that_begins_like_a_tool_is_no_check(self) -> None:
+        for phrase in ("Black theme", "Coverage report", "Ruff config", "Pytest fixture", "docs/make notes", "api/node route",
+                       "Yarn lockfile", "src/go handler", "Python 3", "Go client", "Cargo manifest", "node list", "go client"):
+            with self.subTest(phrase=phrase), mock.patch.object(card_contract.shutil, "which", return_value=None):
+                problem, checks = card_contract.read(CARD.format(f"`{phrase}` is there and `./check.sh` passes"))
+                self.assertEqual((problem, [check["check_id"] for check in checks]), ("", ["./check.sh"]))
+
     def test_a_git_command_that_only_prints_is_no_check(self) -> None:
         for command in ("git diff --stat", "git diff", "git status", "git log -1", "git show HEAD:workflows/NN.yaml", "git ls-files"):
             with self.subTest(command=command):

@@ -295,7 +295,10 @@ def write_instead(argv: Sequence[str]) -> str:
     if name in _FETCHERS:
         while rest and (rest[0] in _RUN_VERBS or rest[0][:1] == "-"):
             rest = rest[2 if rest[0] in _TAKES_VALUE else 1:]
-        tries.append(["uv", "run", *rest] if name in ("uv", "uvx") else rest)
+        if name in ("uv", "uvx"):
+            tries.append(["uv", "run", *rest])
+        elif rest and rest[0] in TOOLS:  # a package's own script is no program: `npm -s test --run` is not `test --run`
+            tries.append(rest)
     fits = (words for words in tries if words and (len(words) > 1 or words[0] in ONE_WORD or words[0][:2] == "./")
             and judge(words, card=True) is None and installed(words[0]))
     return shlex.join(next(fits, [OWN_SCRIPT]))
