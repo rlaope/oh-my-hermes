@@ -180,7 +180,7 @@ def look(home: Path) -> str:
     if not _on(home):
         persistent_outcome._cron(action="remove", job_id=LOOP)
         return "`main_session: free` is switched off, so the loop removed itself. Open goals stay on the board and wait."
-    now, lines = time.time(), [line for line in [main_session._safe(_gap, time.time())] if line]
+    now, lines = time.time(), []
     for board in kanban_board_reader.board_slugs(home):
         if (path := kanban_board_reader.kanban_db_path(home, board)) is None or not path.is_file():
             continue
@@ -190,19 +190,15 @@ def look(home: Path) -> str:
                 if card_contract.stays_open(card["body"]):
                     line = main_session._safe(_step, conn, board, card, now, failed="failed: OMH could not read or move this card")
                     lines += [f"- {card['title']} ({card['id']}): {line}"] if line else []
-    return "\n".join(lines) or "Nothing to do: no goal is open."
+    return "\n".join([*(main_session._safe(_before) or ()), *(lines or ["Nothing to do: no goal is open."])])
 
 
-def _gap(now: float) -> str:
+def _before() -> list[str]:
+    """What Hermes' own ledger says of the time before this look, when that was no finished look."""
     from cron import executions
 
-    earlier = executions.list_executions(job_id=_loop() or LOOP, limit=2)[1:]
-    if not earlier:
-        return ""
-    then = strict_fromisoformat(earlier[0]["claimed_at"]).timestamp()
-    if earlier[0]["status"] != "completed":
-        return f"The look at {_at(then)} failed: it did not come to its end."
-    return f"No look since {_at(then)}: Hermes was off or paused." if now - then > 2 * _EVERY else ""
+    return [f"Before this look Hermes was off or paused: {row['error']}." if row["status"] == "missed" else "The look before this one failed."
+            for row in executions.list_executions(job_id=_loop() or LOOP, limit=2)[1:] if row["status"] != "completed"]
 
 
 def _step(conn: sqlite3.Connection, board: str, card: sqlite3.Row, now: float) -> str:

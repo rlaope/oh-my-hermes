@@ -239,14 +239,15 @@ class LoopTests(GoalCase):
     def test_a_look_that_died_and_a_time_without_looks_are_named(self) -> None:
         self.person("hello")
         [job] = jobs.load_jobs()
-        for status, later, said in (("failed", HOUR / 2, "failed: it did not come to its end"), ("completed", HOUR / 2, "Nothing to do"),
-                                    ("completed", 9 * HOUR, "Hermes was off or paused")):
-            with self.subTest(status=status, later=later):
-                stamp = [datetime.fromtimestamp(self.clock.now - ago).astimezone().isoformat() for ago in (0, later)]
-                rows = [{"claimed_at": stamp[0], "status": "running"}, {"claimed_at": stamp[1], "status": status}]
-                with mock.patch.object(executions, "list_executions", return_value=rows) as asked:
-                    self.assertIn(said, self.look().splitlines()[0])
-                self.assertEqual(asked.call_args.kwargs["job_id"], job["id"])
+        nothing = "Nothing to do: no goal is open."
+        self.assertEqual(self.look(), nothing)
+        executions.record_missed_occurrences(job["id"], count=49, first_instant=None, detail="collapsed into one catch-up run")
+        for dead, said in ((False, "Hermes was off or paused: missed ×49"), (True, "The look before this one failed.")):
+            with self.subTest(dead=dead):
+                self.clock.now += HOUR
+                row = executions.create_execution(job["id"], source="builtin")
+                self.assertRegex(self.look(), f"^.*{said}.*\n{nothing}$")
+                executions.finish_execution(row["id"], success=False, error="killed")
 
 
 class StopTests(GoalCase):
