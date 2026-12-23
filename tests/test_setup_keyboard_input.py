@@ -28,7 +28,7 @@ from _local_package import load_local_package
 
 load_local_package()
 
-from omh.commands import setup as setup_module  # noqa: E402
+from omh.commands import setup as setup_cmd  # noqa: E402
 
 try:  # POSIX only; Windows has no pty and no termios.
     import pty
@@ -95,7 +95,7 @@ class RawKeyReadTests(unittest.TestCase):
 
         def run() -> None:
             try:
-                result.append(setup_module._read_tui_key())
+                result.append(setup_cmd._read_tui_key())
             except (OSError, ValueError):  # the fd closed under an abandoned read
                 pass
 
@@ -208,7 +208,7 @@ class RawKeyReadTests(unittest.TestCase):
         self.press(b"\x1b[" + b"1" * 200)
         key = self.read_key()
         self.assertIsNotNone(key, "an unterminated parameter run blocked the prompt")
-        self.assertEqual(len(key), 1 + setup_module._ESCAPE_SEQUENCE_MAX_CHARACTERS)
+        self.assertEqual(len(key), 1 + setup_cmd._ESCAPE_SEQUENCE_MAX_CHARACTERS)
 
     def test_the_terminal_mode_is_restored_after_every_read(self) -> None:
         # Including VMIN/VTIME, which the tail read changes and the caller

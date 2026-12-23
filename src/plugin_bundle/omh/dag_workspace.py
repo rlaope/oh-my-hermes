@@ -37,11 +37,46 @@ def _covered(target: str, scope: Iterable[str], base: str, *, resolve: bool = Tr
         if _inside(target, normalize(os.path.join(base, os.path.expanduser(entry)))):
             return True
         if relative is not None and ("*" in entry or "?" in entry):
+            if os.path.isabs(os.path.expanduser(entry)):
+                # An absolute glob matches as the workspace-relative pattern it
+                # spells; one outside the workspace matches nothing.
+                inside = _spelled_inside(entry, base, normalize)
+                if inside is None:
+                    continue
+                entry = inside
             normalized = entry.replace("\\", "/").replace(os.sep, "/")
             pattern = normalized.removeprefix("./").casefold().replace("[", "[[]")
             if fnmatch.fnmatchcase(relative, pattern):
                 return True
     return False
+
+
+def _spelled_inside(entry: str, base: str, normalize: Callable[[str], str]) -> str | None:
+    """What an absolute glob spells below the workspace. Links inside it are not followed and
+    ``..`` matches nothing, as in a relative glob: both could turn a narrow glob into a wide one."""
+    path = Path(os.path.expanduser(entry))
+    if ".." in path.parts:
+        return None
+    for root in reversed(path.parents):
+        if normalize(str(root)) == base:
+            return path.relative_to(root).as_posix() + ("/" if entry.endswith(("/", "\\")) else "")
+    return None
+
+
+def workspace_relative(entry: str, base: str) -> str | None:
+    """An absolute scope entry as a path relative to ``base``, or None when it is not inside it.
+
+    Links and case are resolved, so two spellings of one path overlap in the
+    graph's check (`dag_run.path_key`). A trailing separator is kept: a
+    directory entry stays one.
+    """
+    expanded = os.path.expanduser(entry)
+    if not base or not os.path.isabs(expanded):
+        return None
+    path = _comparable(expanded)
+    if not _inside(path, base):
+        return None
+    return os.path.relpath(path, base) + ("/" if entry.endswith(("/", "\\")) else "")
 
 
 def _inside(path: str, root: str) -> bool:

@@ -119,8 +119,8 @@ class DesignStudyTests(unittest.TestCase):
             prepare_design_study("interaction", "verify", pattern="unknown")
 
     def test_one_installed_skill_can_load_its_own_method(self):
-        expected = {"design-orchestration", "design-quality-gate", "frontend", "img-summary", "visual-qa",
-                    "accessibility-audit", "apple-design", "award-bar-score", "show-reel", "sprite-forge",
+        expected = {"frontend", "img-summary", "visual-qa",
+                    "accessibility-audit", "apple-design", "show-reel", "sprite-forge",
                     "materials-package", "report-package", "deliverable-package", "codebase-uml",
                     "agent-evaluation", "browser-operator", "ultraqa", "content-operator",
                     "source-finder", "research", "web-research", "curriculum-design", "idea-to-deploy"}
@@ -147,7 +147,7 @@ class DesignStudyTests(unittest.TestCase):
                         self.assertIn(INTERACTION_REFERENCE, body)
                         self.assertNotIn(INTERACTION_METHODS, body + reference)
                         self.assertEqual(INTERACTION_METHODS in files[path], name in {
-                            "design-orchestration", "frontend", "apple-design", "decision-prototype",
+                            "frontend", "apple-design", "decision-prototype",
                         })
                         for trial in INTERACTION_TRIALS.values():
                             self.assertIn(trial.interrupt, files[path])
@@ -155,13 +155,13 @@ class DesignStudyTests(unittest.TestCase):
                     for surface in surfaces:
                         study = STUDIES[surface]
                         self.assertIn(study.challenge, reference)
-                        if name in {"visual-qa", "design-quality-gate", "ultraqa", "browser-operator", "media-input-operator"}:
+                        if name in {"visual-qa", "ultraqa", "browser-operator", "media-input-operator"}:
                             self.assertFalse(any(option in reference for option in study.techniques))
                         if name in {"frontend", "show-reel", "img-summary", "sprite-forge", "apple-design"}:
                             self.assertTrue(all(option in reference for option in study.techniques))
                         for probe in study.probes:
                             self.assertIn(probe.check, reference)
-                    if name in {"design-orchestration", "skill-eval", "visual-qa"}:
+                    if name in {"skill-eval", "visual-qa"}:
                         self.assertIn("Retire any holdout", reference)
                         self.assertIn("swap order", reference)
                     if name == "frontend":
@@ -169,7 +169,7 @@ class DesignStudyTests(unittest.TestCase):
 
     def test_editing_methods_are_on_demand_and_review_does_not_prescribe_a_style(self):
         for name in ("frontend", "content-operator", "localization-review", "show-reel",
-                     "design-quality-gate", "visual-qa", "data-analysis", "source-finder", "ai-slop-cleaner"):
+                     "visual-qa", "data-analysis", "source-finder", "ai-slop-cleaner"):
             record = skill_record(name)
             for target in ("hermes", "agent-skills"):
                 with self.subTest(skill=name, target=target):
@@ -182,7 +182,7 @@ class DesignStudyTests(unittest.TestCase):
                         "frontend", "content-operator", "localization-review", "show-reel",
                     })
                     self.assertEqual(COLOR_METHODS in ref, name in {"frontend", "show-reel", "data-analysis"})
-                    if name in {"visual-qa", "design-quality-gate", "ai-slop-cleaner"}:
+                    if name in {"visual-qa", "ai-slop-cleaner"}:
                         self.assertIn("negation, deadlines and exceptions", ref)
                         self.assertIn("without hue", ref)
                         self.assertIn("omh design contrast", ref)

@@ -200,7 +200,7 @@ DEFINITION = SkillDefinition(
         "The decision is already made and the request is an implementation plan with acceptance criteria; use `ralplan` and consume the decision receipt there.",
         "The user wants the feature built, reviewed, or shipped rather than one question answered; use `ultrawork` after an accepted plan.",
         "The request is UI creation, redesign, or polish of a real surface rather than a throwaway wireframe that answers one interaction question; use `frontend`.",
-        "The request is a premium content, layout, or visual quality gate on deliverables; use `design-quality-gate`.",
+        "The request is a premium content, layout, or visual quality verdict on deliverables; use `visual-qa`.",
         "The uncertainty is whether customers have the problem or would adopt the solution, which needs customer evidence rather than a technical or interaction spike; use `product-discovery-validation`.",
         "The request needs QA certification, production-readiness evidence, or a performance baseline for release; prototype results do not generalize beyond their declared fixture and environment.",
         HermesSkillLine(

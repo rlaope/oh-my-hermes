@@ -31,7 +31,7 @@ class AppleDesignSkillTests(unittest.TestCase):
         )
         state = payload["chat_response"]["state"]
         self.assertEqual(state["selected_workflow"], "apple-design")
-        self.assertEqual(state["next_action"], "prepare_design_orchestration")
+        self.assertEqual(state["next_action"], "prepare_apple_design_brief")
         self.assertEqual(state["workflow_explanation"]["workflow_context_id"], "materials_and_visuals")
 
         product_visual_payload = build_chat_interaction_payload(

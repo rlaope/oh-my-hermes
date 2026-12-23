@@ -2,7 +2,11 @@
 # Modified for OMH from revfactory/showreel@64521220a2f8e91cb9894400c48c15b7f45205d6
 # scripts/qa_check.py: local audio-mode-aware decode/measurements, no STT/client/hearing assumption.
 # Full permission/warranty: ../LICENSE.upstream. Standalone, never imported by OMH core.
-"""Strict local technical report; PASS means only the listed measured technical checks."""
+"""Strict local technical report; PASS means only the listed measured technical checks.
+
+--aspect takes a ratio (16:9, 9:16, 1:1, 4:5 or any W:H) or a channel name, and compares it with the
+picture a player shows: coded size, sample aspect ratio and rotation together.
+"""
 from __future__ import annotations
 
 import argparse
@@ -16,7 +20,7 @@ import subprocess
 import sys
 
 from mix import MODES, measure_loudness
-from new_project import no_links
+from new_project import CHANNELS, no_links
 from timeline import number, read_spec
 
 MAX_EDGE_BLACK_S = 1.0  # a fade from/to black at either end of the film
@@ -31,6 +35,36 @@ SILENCE_DB = -90  # digital silence: a fade or a ringing hit is still sound well
 BLACK_LEVEL = .03
 BLACK_SHARE = .99995
 FLASH_FRAMES = 2
+# Film grain and a near-black fill hide a black hole from that test, so it runs again on smoothed
+# frames, where up to code 9 is blank; common dark backgrounds start at #0a0a0a. Averaging frames
+# keeps a faint still line, averaging pixels a small moving mark; a frame is blank when both are.
+EMPTY_FILTER = "split[over][across];[over]tmix=frames=5,avgblur=1[still];[across]avgblur=4[moving];[still][moving]blend=all_mode=lighten,"
+EMPTY_LEVEL = .0373
+EMPTY_FRAMES = 5
+ASPECT_TOLERANCE = .01  # 854x480 is 16:9
+
+
+def aspect_ratio(value):
+    """'W:H' text and number for a ratio or channel name."""
+    text = CHANNELS.get(value, value)
+    match = re.fullmatch(r"([1-9]\d{0,4}):([1-9]\d{0,4})", text) if isinstance(text, str) else None
+    if match is None:
+        raise ValueError(f"aspect must be W:H or one of {', '.join(CHANNELS)}")
+    return text, int(match[1]) / int(match[2])
+
+
+def display_size(stream):
+    """The size a player shows: coded size, then sample aspect ratio, then rotation."""
+    match = re.fullmatch(r"(\d+):(\d+)", str(stream.get("sample_aspect_ratio", "")))
+    sample = Fraction(int(match[1]), int(match[2])) if match and int(match[1]) and int(match[2]) else Fraction(1)
+    turns = [side["rotation"] for side in stream.get("side_data_list", []) if "rotation" in side]
+    rotation = int(float(turns[0] if turns else (stream.get("tags") or {}).get("rotate", 0))) % 360
+    if rotation % 90:
+        raise ValueError(f"rotation metadata of {rotation} degrees is not a quarter turn")
+    width, height = round(stream["width"] * sample), stream["height"]
+    if rotation in (90, 270):
+        width, height = height, width
+    return {"width": width, "height": height, "aspect": round(width / height, 4), "sample_aspect_ratio": f"{sample.numerator}:{sample.denominator}", "rotation": rotation}
 
 
 def run_tool(command):
@@ -47,9 +81,9 @@ def decode_errors(command):
     return text or (f"decoder exited {result.returncode}" if result.returncode else "")
 
 
-def stretches(path, ffmpeg, end, *, white=False, share=BLACK_SHARE, level=None):
+def stretches(path, ffmpeg, end, *, white=False, share=BLACK_SHARE, level=None, before=""):
     """[start, end] runs whose frames are at least ``share`` near-black (or near-white) pixels."""
-    invert = "lutyuv=y=negval," if white else ""
+    invert = before + ("lutyuv=y=negval," if white else "")
     level = level or (.10 if white else BLACK_LEVEL)
     text = run_tool([ffmpeg, "-v", "error", "-nostdin", "-i", path, "-map", "0:v:0", "-an", "-vf",
                      f"{invert}blackdetect=d=0:pic_th={share}:pix_th={level},metadata=print:file=-", "-f", "null", "-"])
@@ -81,6 +115,15 @@ def picture_faults(path, ffmpeg, *, duration, fps, black_beats, flash_beats, edg
     allowed = lambda run, rows: any(row["start"] - slack <= run[0] and run[1] <= row["end"] + slack for row in rows)
     short = lambda run: run[1] - run[0] <= (FLASH_FRAMES + .5) / fps
     black = stretches(path, ffmpeg, duration)
+    # Averaged frames look back, so a hole shows only after its first four frames.
+    lead = (EMPTY_FRAMES - 1) / fps
+    empty = [[max(0., run[0] - lead), run[1]] for run in stretches(path, ffmpeg, duration, level=EMPTY_LEVEL, before=EMPTY_FILTER)]
+    runs, black = sorted(black + empty), []
+    for run in runs:
+        if black and run[0] <= black[-1][1]:
+            black[-1][1] = max(black[-1][1], run[1])
+        else:
+            black.append(run)
     faults = []
     for run in black:
         first, last = run[0] <= slack, run[1] >= duration - slack
@@ -104,11 +147,12 @@ def silences(path, ffmpeg, start, end, level):
     text = run_tool([ffmpeg, "-v", "error", "-nostdin", "-i", path, "-map", "0:a:0", "-vn", "-af",
                      f"silencedetect=noise={level}dB:duration=0.5,ametadata=print:file=-", "-f", "null", "-"])
     # A track muxed late decodes to nothing before its start, which the filter cannot see.
-    runs = [[0., start]] if start > .1 else []
+    late = start > .1
+    runs = [[0., start]] if late else []
     for key, value in re.findall(r"^lavfi\.silence_(start|end)=(\S+)", text, re.M):
         if key == "start":
             begin = max(0., float(value))
-            if runs and begin <= runs[-1][1] + .1:
+            if late and len(runs) == 1 and begin <= start + .1:
                 runs[-1][1] = end
             else:
                 runs.append([begin, end])
@@ -165,7 +209,7 @@ def inspect(artifact, *, audio_mode, ffprobe="ffprobe", ffmpeg="ffmpeg", policy=
             raise ValueError("invalid/unbounded video duration/fps/frame observations")
         run_tool([ffmpeg, "-v", "error", "-xerror", "-nostdin", "-i", path, "-f", "null", "-"])
         measurements = {"duration": duration, "fps": fps, "frames": frames, "bytes": path.stat().st_size,
-                        "width": video["width"], "height": video["height"], "codec": video["codec_name"],
+                        "width": video["width"], "height": video["height"], "display": display_size(video), "codec": video["codec_name"],
                         "h264_level": video.get("level") if video["codec_name"] == "h264" and isinstance(video.get("level"), int) and video["level"] > 0 else None,
                         "color": {k: video.get(k) for k in ("color_range", "color_space", "color_transfer", "color_primaries")}}
         report["measurements"] = measurements
@@ -173,6 +217,12 @@ def inspect(artifact, *, audio_mode, ffprobe="ffprobe", ffmpeg="ffmpeg", policy=
         failures = []
         holds = []
         policy = dict(policy or {})
+        if "aspect" in policy:
+            expected, ratio = aspect_ratio(policy.pop("aspect"))
+            shown = measurements["display"]
+            matches = abs(shown["width"] / shown["height"] / ratio - 1) <= ASPECT_TOLERANCE
+            report["checks"].append({"name": "aspect", "status": "PASS" if matches else "REVISE", "expected": expected, "shown": f"{shown['width']}x{shown['height']}",
+                                     "coded": f"{video['width']}x{video['height']}", "sample_aspect_ratio": shown["sample_aspect_ratio"], "rotation": shown["rotation"]})
         black, faults = picture_faults(
             path, ffmpeg, duration=duration, fps=fps, black_beats=declared(policy, "black_beats"), flash_beats=declared(policy, "flash_beats"),
             edge_black=number(policy.pop("max_edge_black_s", MAX_EDGE_BLACK_S), "max_edge_black_s", 0, 10))
@@ -200,8 +250,8 @@ def inspect(artifact, *, audio_mode, ffprobe="ffprobe", ffmpeg="ffmpeg", policy=
             sound_start, sound_end = float(audio.get("start_time", 0)), audio_end or video_end
             quiet = silences(path, ffmpeg, sound_start, sound_end, QUIET_DB)
             measurements["silences"] = [{"start": round(a, 3), "end": round(b, 3)} for a, b in quiet]
-            # A voice alone may rest at either end; music that stops early is a fault.
-            edges = [] if audio_mode == "narration" else edge_silences(quiet, silences(path, ffmpeg, sound_start, sound_end, SILENCE_DB), min(sound_end, video_end))
+            # A voice or effects alone may rest at either end; music that stops early is a fault.
+            edges = [] if audio_mode in ("narration", "effects") else edge_silences(quiet, silences(path, ffmpeg, sound_start, sound_end, SILENCE_DB), min(sound_end, video_end))
             for name, a, b in edges:
                 if not any(row["start"] - .1 <= a and b <= row["end"] + .1 for row in silent_beats):
                     report["checks"].append({"name": name, "status": "REVISE", "start": round(a, 3), "end": round(b, 3)})
@@ -226,6 +276,8 @@ def inspect(artifact, *, audio_mode, ffprobe="ffprobe", ffmpeg="ffmpeg", policy=
             elif key == "max_bytes":
                 if measurements["bytes"] > expected:
                     failures.append("max_bytes")
+            elif key == "lufs" and audio_mode == "effects":
+                report["limitations"].append("policy lufs not applied: mix.py levels effects alone by true peak")
             elif key == "lufs":
                 if actual is None or abs(actual-expected) > 1:
                     failures.append("lufs outside +/-1")
@@ -250,8 +302,12 @@ def main():
     parser.add_argument("--ffmpeg", default="ffmpeg")
     parser.add_argument("--ffprobe", default="ffprobe")
     parser.add_argument("--policy", type=Path)
+    parser.add_argument("--aspect", help="expected picture shape: W:H or " + ", ".join(CHANNELS) + "; also a policy key")
     args = parser.parse_args()
-    report = inspect(args.artifact, audio_mode=args.audio_mode, ffmpeg=args.ffmpeg, ffprobe=args.ffprobe, policy=read_spec(args.policy) if args.policy else None)
+    policy = read_spec(args.policy) if args.policy else {}
+    if args.aspect:
+        policy["aspect"] = args.aspect
+    report = inspect(args.artifact, audio_mode=args.audio_mode, ffmpeg=args.ffmpeg, ffprobe=args.ffprobe, policy=policy)
     print(json.dumps(report, indent=2))
     raise SystemExit(0 if report["verdict"] == "PASS" else 1)
 

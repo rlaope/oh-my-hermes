@@ -46,11 +46,15 @@ is the fail-closed direction). Only `git` and `gh` are recognized forge CLIs.
 
 from __future__ import annotations
 
+import ast
 import fnmatch
+import io
 import json
 import os
 import re
 import shlex
+import threading
+import tokenize
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Final
@@ -63,7 +67,13 @@ from .hooks.session_attendance import UNATTENDED_APPROVAL_PLATFORMS, is_single_q
 
 TERMINAL_TOOL: Final = "terminal"
 CODE_TOOL: Final = "execute_code"
-PROCESS_TOOL: Final = "process"
+# Hermes registers `process_manage`; `process` is its legacy alias (tools/calls.py `_LEGACY_TOOL_ALIASES`).
+PROCESS_TOOL: Final = "process_manage"
+PROCESS_TOOLS: Final = frozenset({PROCESS_TOOL, "process"})
+# The Tool Search bridge: Hermes peels it before the hook, but a raw one is read as the tools it carries.
+BRIDGE_TOOL: Final = "tool_call"
+# Over this size a command naming git or gh is refused unread: the lexer is quadratic on one long token.
+_MAX_READ_CHARS: Final = 256 * 1024
 FILE_TOOLS: Final = frozenset({"write_file", "patch"})
 
 # Command classes.
@@ -320,6 +330,17 @@ _RUNTIME_DIR: Final = "runtime"  # the store's parent, `<omh_home>/runtime/pr_de
 # `.omh-benchmark-answer.json` or `test_runtime.py` do not flag every `*` in the command, while
 # shell separators (`;`, `&&`, `"${OMH_HOME}"`, `${OMH_HOME}/*/*`) still match.
 _NEAR_STORE_RE: Final = re.compile(r"(?<![a-z0-9_.-])(?:\.omh|omh_home|runtime)(?![a-z0-9_.-])")
+_OMH_HOME_RE: Final = re.compile(r"(?<![a-z0-9_.-])omh_home(?![a-z0-9_.-])")
+_ANCHOR_UNSAFE_MARK: Final = frozenset("*?[{}$%`()")
+_SYMLINK_COMMANDS: Final = frozenset({"ln", "mklink", "new-item", "ni"})
+_PYTHON_EXEC_RE: Final = re.compile(r"^(?:.*/)?python(?:\d+(?:\.\d+)*)?(?:\.exe)?$", re.IGNORECASE)
+_PYTHON_FLAG_WITH_ARG: Final = frozenset({"-W", "-X"})
+_PYTHON_SAFE_BOOL_FLAGS: Final = frozenset("bBdEiIOPqSsuvx")
+_HEREDOC_SEPARATORS: Final = frozenset({"&&", "||", ";"})
+_HEREDOC_FORBIDDEN_OPS: Final = frozenset({"|", "|&", "&", "(", ")", ";;", ";&", ";;&"})
+_QUOTED_HEREDOC_RE: Final = re.compile(
+    r"""^(?P<head>[^\n|&;<>]*?)(?P<op><<-?)[ \t]*(?:(?P<q>['"])(?P<tag1>[A-Za-z_][A-Za-z0-9_]*)(?P=q)|\\(?P<tag2>[A-Za-z_][A-Za-z0-9_]*))(?P<tail>[^\n]*)$"""
+)
 _SINGLE_CHAR_CLASS: Final = re.compile(r"\[([a-z0-9_])\]")
 _MIN_STORE_GLOB_STEM: Final = 3
 
@@ -356,16 +377,28 @@ def _gh_hosts_path() -> Path:
     return base / "gh" / "hosts.yml"
 
 
+_GH_HOSTS_CACHE_LOCK = threading.Lock()
+_GH_HOSTS_CACHE: dict[tuple[str, str], tuple[tuple[int, int, int, int], str]] = {}
+
+
 def _gh_authenticated_login(host: str = _DEFAULT_HOST) -> str:
     """Read the active `user:` for ``host`` from gh's local hosts.yml. Never raises; never reads tokens."""
+    target = host.strip().lower()
     try:
         path = _gh_hosts_path()
-        if path.stat().st_size > _MAX_HOSTS_YML_BYTES:
+        st = path.stat()
+        if st.st_size > _MAX_HOSTS_YML_BYTES:
             return ""
+        sig = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
+        cache_key = (str(path), target)
+        with _GH_HOSTS_CACHE_LOCK:
+            cached = _GH_HOSTS_CACHE.get(cache_key)
+            if cached is not None and cached[0] == sig:
+                return cached[1]
         text = path.read_text(encoding="utf-8")
     except (OSError, RuntimeError, ValueError, UnicodeDecodeError):
         return ""
-    target = host.strip().lower()
+    login = ""
     in_host = False
     child_indent: int | None = None
     for raw_line in text.splitlines():
@@ -384,8 +417,13 @@ def _gh_authenticated_login(host: str = _DEFAULT_HOST) -> str:
             child_indent = indent
         if indent == child_indent and stripped.startswith("user:"):
             value = stripped.split(":", 1)[1].split("#", 1)[0].strip().strip("'\"")
-            return value.lower() if _GH_LOGIN.match(value) else ""
-    return ""
+            login = value.lower() if _GH_LOGIN.match(value) else ""
+            break
+    with _GH_HOSTS_CACHE_LOCK:
+        if len(_GH_HOSTS_CACHE) >= 8:
+            _GH_HOSTS_CACHE.clear()
+        _GH_HOSTS_CACHE[cache_key] = (sig, login)
+    return login
 
 
 def _has_expandable_dollar(command: str) -> bool:
@@ -419,17 +457,17 @@ def _has_expandable_dollar(command: str) -> bool:
     return False
 
 
-def nobody_can_answer(session_id: object) -> bool:
+def nobody_can_answer(session_id: object, *, omh_home: str = "") -> bool:
     """This gate's own unattended predicate: wider than the ask rules', because cron is held here."""
-    if session_is_delegated(session_id):
+    if session_is_delegated(session_id, omh_home=omh_home):
         return True
     if is_single_query_session(session_id):
         return True
     return session_platform(session_id) in UNATTENDED_PLATFORMS
 
 
-def _delegated(session_id: object) -> bool:
-    return session_is_delegated(session_id) or session_platform(session_id) == "subagent"
+def _delegated(session_id: object, *, omh_home: str = "") -> bool:
+    return session_is_delegated(session_id, omh_home=omh_home) or session_platform(session_id) == "subagent"
 
 
 def _tokens(command: str) -> list[str]:
@@ -490,6 +528,8 @@ def _classify(command: object, context: _Context, depth: int) -> str:
     if not isinstance(command, str) or not command.strip():
         return LOCAL
     if depth > _MAX_DEPTH:
+        return UNCLASSIFIED
+    if len(command) > _MAX_READ_CHARS and _FORGE_WORD.search(command):
         return UNCLASSIFIED
     command = _join_continuations(command)
     mentions_forge = _FORGE_WORD.search(command.replace("\\", "/")) is not None
@@ -1264,13 +1304,18 @@ def _text_arg(tool_input: object, key: str) -> str:
     return value if isinstance(value, str) else ""
 
 
-def _process_data(tool_input: object) -> str | None:
-    """The stdin a `process` call sends to a background process, else None.
+def _process_data(tool_input: object, tool: str = "process") -> str | None:
+    """The stdin a process call sends to a background process, else None.
 
-    `write` and `submit` send it; any other action that carries `data` is
-    read the same way rather than trusted to ignore it.
+    `write` and `submit` send it; any other action that carries `data` is read the same way
+    rather than trusted to ignore it, except `process_manage`'s `handoff`, whose `data` is a
+    note for the parent (Hermes tools/process_registry_handoff.py). Data that is not a string
+    is read as Hermes sends it, `str(data)`.
     """
-    data = _text_arg(tool_input, "data")
+    if tool != "process" and _text_arg(tool_input, "action") == "handoff":
+        return None
+    raw = tool_input.get("data") if isinstance(tool_input, Mapping) else None
+    data = "" if raw is None else raw if isinstance(raw, str) else str(raw)
     if _text_arg(tool_input, "action") in ("write", "submit") or data:
         return data
     return None
@@ -1327,13 +1372,60 @@ def _glob_names_store(part: str, parent: str, near_store: bool) -> bool:
     return near_store or parent_matches_runtime
 
 
-def _names_store(token: str, near_store: bool = False) -> bool:
+def _anchored_outside_store(parts: list[str], index: int) -> bool:
+    """Whether `parts[index]` sits under an explicit root outside `.omh` and `runtime`.
+
+    Requires an explicit root (`/...`, `~/...`, `~user/...`, or `C:/...`), at least
+    one concrete non-store leading directory before any glob, and no `.omh`, `runtime`,
+    `..`, or shell expansion anywhere in `parts[:index]`.
+    """
+    if index <= 0:
+        return False
+    prefix = parts[:index]
+    root = prefix[0]
+    is_root = (
+        root == ""
+        or (root.startswith("~") and not any(ch in _ANCHOR_UNSAFE_MARK for ch in root))
+        or (len(root) == 2 and root[0].isalpha() and root[1] == ":")
+    )
+    if not is_root:
+        return False
+    leading_literal = False
+    seen_glob = False
+    for seg in prefix[1:]:
+        if not seg or seg == ".":
+            continue
+        norm = _windows_part(seg)
+        if seg == ".." or not norm or norm in {".omh", _RUNTIME_DIR, _STORE_DIR}:
+            return False
+        if any(ch in "$%`()" for ch in seg):
+            return False
+        if any(ch in _STORE_GLOB for ch in seg):
+            if "{" in seg or any(
+                fnmatch.fnmatchcase(protected, norm)
+                for protected in (".omh", _RUNTIME_DIR, _STORE_DIR)
+            ):
+                return False
+            seen_glob = True
+        elif not seen_glob:
+            leading_literal = True
+    return leading_literal
+
+
+def _names_store(token: str, near_store: bool = False, *, allow_anchored: bool = True) -> bool:
     lowered = token.replace("\\", "/").lower()
     if "pr_delivery/" in lowered or lowered.endswith("/pr_delivery") or _STORE_PATH.search(lowered):
         return True
     # A glob that the shell would expand to the store's directory (`pr_deliver?/`, `pr_*`, `runtime/*`).
     parts = lowered.split("/")
-    return any(_glob_names_store(part, parts[i - 1] if i else "", near_store) for i, part in enumerate(parts))
+    return any(
+        _glob_names_store(
+            part,
+            parts[i - 1] if i else "",
+            near_store and not (allow_anchored and _anchored_outside_store(parts, i)),
+        )
+        for i, part in enumerate(parts)
+    )
 
 
 # The mark every true answer below needs somewhere in the command's text, and
@@ -1372,7 +1464,9 @@ _RG_TREE_EXCLUSION: Final = re.compile(r"(?:--i?glob=|-g)?!\*\*/[\w.-]+(?:/[\w.-
 _PLAIN_ECHO: Final = re.compile(r"echo(?:[ \t]+(?:[a-z0-9]+|\*))+[ \t]*")
 
 
-def _tokens_name_store(tokens: list[str], near_store: bool, *, nested: bool) -> bool:
+def _tokens_name_store(
+    tokens: list[str], near_store: bool, *, nested: bool, allow_anchored: bool = True
+) -> bool:
     """Discount data stars only at their argument positions, never a whole command."""
     # A quoted query reaches the recursive pass as its own text, including
     # inside a Python string in a here-document or a remote shell command.
@@ -1396,12 +1490,177 @@ def _tokens_name_store(tokens: list[str], near_store: bool, *, nested: bool) -> 
             and _STORE_DIR not in token.lower() and _RG_TREE_EXCLUSION.fullmatch(token)
         ):
             continue
-        if _names_store(token, near_store):
+        if _names_store(token, near_store, allow_anchored=allow_anchored):
             return True
     return False
 
 
-def _names_grant_change(command: str, depth: int = 0) -> bool:
+def _has_symlink_command(tokens: list[str], folded: str) -> bool:
+    if "symlink" in folded:
+        return True
+    for segment in _segments(tokens):
+        if not segment:
+            continue
+        unwrapped = _unwrap(segment)
+        if isinstance(unwrapped, str):
+            return True  # unreadable wrapper (e.g. `env -S ...`) fails closed
+        _, words, _ = unwrapped
+        if not words:
+            continue
+        head = _basename(words[0]).lower()
+        if head in _SYMLINK_COMMANDS or head in _SHELLS or head in _WINDOWS_SHELLS or head == "eval":
+            return True
+    return False
+
+
+def _python_dash_c_index(segment: list[str]) -> int | None:
+    """Index of the Python source argument in `python3 [flags] -c <code>`, else None."""
+    if not segment or not _PYTHON_EXEC_RE.match(segment[0].replace("\\", "/")):
+        return None
+    i = 1
+    while i < len(segment):
+        tok = segment[i]
+        if tok == "-c":
+            return i + 1 if i + 1 < len(segment) else None
+        if tok in _PYTHON_FLAG_WITH_ARG:
+            i += 2
+            continue
+        if tok.startswith("-") and tok != "-":
+            i += 1
+            continue
+        return None
+    return None
+
+
+def _extract_python_tail_args(tail: str) -> list[str] | None:
+    """Return non-redirection argv tokens from a heredoc opener tail's first command, else None."""
+    stripped = tail.strip()
+    if not stripped:
+        return []
+    tail_tokens = _tokens(stripped)
+    if not tail_tokens:
+        return None
+    args: list[str] = []
+    i = 0
+    while i < len(tail_tokens):
+        tok = tail_tokens[i]
+        if tok in _HEREDOC_SEPARATORS:
+            break
+        if tok in _HEREDOC_FORBIDDEN_OPS or tok.startswith("<<"):
+            return None
+        if _REDIRECT.fullmatch(tok):
+            if i + 1 >= len(tail_tokens) or _OPERATOR_RUN.fullmatch(tail_tokens[i + 1]):
+                return None
+            i += 2
+            continue
+        if tok.isdigit() and i + 1 < len(tail_tokens) and _REDIRECT.fullmatch(tail_tokens[i + 1]):
+            if i + 2 >= len(tail_tokens) or _OPERATOR_RUN.fullmatch(tail_tokens[i + 2]):
+                return None
+            i += 3
+            continue
+        if _OPERATOR_RUN.fullmatch(tok):
+            return None
+        args.append(tok)
+        i += 1
+    if any(tok in _HEREDOC_FORBIDDEN_OPS for tok in tail_tokens[i:]):
+        return None
+    return args
+
+
+def _valid_python_stdin_args(args: list[str]) -> bool:
+    """Whether Python argv reads source from stdin (never `-c`, `-m`, combined `-uc`, or a script path)."""
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok == "-":
+            return True
+        if tok in _PYTHON_FLAG_WITH_ARG:
+            if i + 1 >= len(args):
+                return False
+            i += 2
+            continue
+        if tok.startswith("-") and len(tok) > 1 and not tok.startswith("--"):
+            if all(ch in _PYTHON_SAFE_BOOL_FLAGS for ch in tok[1:]):
+                i += 1
+                continue
+            return False
+        return False
+    return True
+
+
+def _split_quoted_python_heredoc(command: str) -> tuple[str, str] | None:
+    """Split a quoted Python heredoc (`python3 - <<'TAG' ... TAG`) into `(shell_lines, python_body)`."""
+    if "\n" not in command or "<<" not in command:
+        return None
+    lines = command.splitlines()
+    match = _QUOTED_HEREDOC_RE.match(lines[0])
+    if match is None:
+        return None
+    head = match.group("head").strip()
+    tail = match.group("tail")
+    head_tokens = _tokens(head)
+    if not head_tokens or not _PYTHON_EXEC_RE.match(head_tokens[0].replace("\\", "/")):
+        return None
+    tail_args = _extract_python_tail_args(tail)
+    if tail_args is None:
+        return None
+    if not _valid_python_stdin_args(head_tokens[1:] + tail_args):
+        return None
+    tag = match.group("tag1") or match.group("tag2")
+    strip_tabs = match.group("op") == "<<-"
+    end_idx = None
+    for idx in range(1, len(lines)):
+        candidate = lines[idx].lstrip("\t") if strip_tabs else lines[idx]
+        if candidate == tag:
+            end_idx = idx
+            break
+    if end_idx is None:
+        return None
+    body = "\n".join(lines[1:end_idx])
+    shell_parts = [f"{head} {tail}".strip()]
+    if end_idx + 1 < len(lines):
+        shell_parts.extend(lines[end_idx + 1 :])
+    return "\n".join(part for part in shell_parts if part), body
+
+
+def _python_source_names_grant_change(
+    source: str, *, near_store: bool, allow_anchored: bool, depth: int
+) -> bool:
+    """Inspect Python source via Python's lexer so unquoted `*` (e.g. `"=" * 80`) is not a shell glob."""
+    folded = source.replace("\\", "/").lower()
+    if "pr_delivery/" in folded or _STORE_PATH.search(folded) or _GRANT_GROUP in folded:
+        return True
+    src_near = near_store or _NEAR_STORE_RE.search(folded) is not None
+    src_anchored = allow_anchored and _OMH_HOME_RE.search(folded) is None and "symlink" not in folded
+    fstring_middle = getattr(tokenize, "FSTRING_MIDDLE", None)
+    try:
+        toks = list(tokenize.generate_tokens(io.StringIO(source).readline))
+    except (tokenize.TokenError, IndentationError):
+        return True  # fail closed on malformed Python
+    for tok_type, tok_str, _, _, _ in toks:
+        if tok_type == tokenize.STRING:
+            try:
+                val = ast.literal_eval(tok_str)
+            except (SyntaxError, ValueError):
+                # Python 3.11 f-strings emit a single STRING token starting with f/F.
+                val = re.sub(r'^[rRuUbBfF]*("""|\'\'\'|"|\')', "", tok_str)
+                val = re.sub(r'("""|\'\'\'|"|\')$', "", val)
+            if isinstance(val, bytes):
+                val = val.decode("utf-8", errors="ignore")
+            if not isinstance(val, str):
+                continue
+        elif fstring_middle is not None and tok_type == fstring_middle:
+            val = tok_str
+        else:
+            continue
+        if _may_name_store(val) and _names_store(val, src_near, allow_anchored=src_anchored):
+            return True
+        if depth < _MAX_DEPTH and " " in val and _names_grant_change(val, depth + 1):
+            return True
+    return False
+
+
+def _names_grant_change(command: str, depth: int = 0, *, near_store_hint: bool = False) -> bool:
     """Whether a command line would change the grant or touch its store."""
     command = _join_continuations(command)
     folded = command.replace("\\", "/").lower()
@@ -1409,38 +1668,69 @@ def _names_grant_change(command: str, depth: int = 0) -> bool:
         return True  # a store path in any spelling, a Windows one included, which the lexer would unescape
     if _GRANT_TEXT_MARK.search(_LEXER_MARKS.sub("", command.lower())) is None:
         return False  # no path below can answer true without one of these marks
+    if depth == 0:
+        heredoc = _split_quoted_python_heredoc(command)
+        if heredoc is not None:
+            shell_lines, python_body = heredoc
+            combined_near = near_store_hint or _NEAR_STORE_RE.search(folded) is not None
+            shell_tokens = _tokens(shell_lines) if shell_lines else []
+            allow_anchored = (
+                _OMH_HOME_RE.search(folded) is None
+                and not _has_symlink_command(shell_tokens, folded)
+            )
+            if shell_lines and _names_grant_change(shell_lines, depth + 1, near_store_hint=combined_near):
+                return True
+            return _python_source_names_grant_change(
+                python_body, near_store=combined_near, allow_anchored=allow_anchored, depth=depth
+            )
     tokens = _tokens(command)
     if not tokens:
         lowered = command.lower()
         return _GRANT_COMMAND in lowered or "pr_delivery" in lowered
     # `cd ~/.omh/runtime && rm -rf *`, `cd ~/.omh && rm -rf */*`: a bare glob there still names the store.
     # A standalone echo of plain words has no path, redirect or second command.
-    near_store = _NEAR_STORE_RE.search(folded) is not None and not _PLAIN_ECHO.fullmatch(folded)
+    near_store = near_store_hint or (
+        _NEAR_STORE_RE.search(folded) is not None and not _PLAIN_ECHO.fullmatch(folded)
+    )
+    allow_anchored = (
+        _OMH_HOME_RE.search(folded) is None
+        and not _has_symlink_command(tokens, folded)
+    )
     # Include redirection targets even when a read-only query precedes them.
-    if _tokens_name_store(tokens, near_store, nested=depth > 0):
+    if _tokens_name_store(tokens, near_store, nested=depth > 0, allow_anchored=allow_anchored):
         return True
     # Windows backslash paths (`del C:\Users\u\.omh\runtime\*`) are unescaped by
     # POSIX shlex above, so also check tokens tokenized from `folded`.
     if "\\" in command:
         folded_tokens = _tokens(folded)
-        if _tokens_name_store(folded_tokens, near_store, nested=depth > 0):
+        if _tokens_name_store(folded_tokens, near_store, nested=depth > 0, allow_anchored=allow_anchored):
             return True
     for segment in _segments(tokens):
         lowered = [token.lower() for token in segment]
         if _GRANT_GROUP in lowered and (_GRANT_COMMAND in lowered or any("$" in t or "`" in t for t in lowered)):
             return True
-        if depth < _MAX_DEPTH and any(" " in token and _names_grant_change(token, depth + 1) for token in segment):
-            return True
+        py_code_idx = _python_dash_c_index(segment)
+        if depth < _MAX_DEPTH:
+            for idx, token in enumerate(segment):
+                if idx == py_code_idx:
+                    if _python_source_names_grant_change(
+                        token, near_store=near_store, allow_anchored=allow_anchored, depth=depth
+                    ):
+                        return True
+                elif " " in token and _names_grant_change(token, depth + 1):
+                    return True
     return "`" in command and _GRANT_GROUP in command.lower()
 
 
 def grant_change_directive(*, tool_name: object, tool_input: object) -> dict[str, str] | None:
     """Refuse, in every session, a tool call that would turn the grant on or off."""
-    tool = str(tool_name or "")
+    tool = str(tool_name or "").strip()
+    if tool == BRIDGE_TOOL:
+        return _first_bridged(grant_change_directive, tool_name=tool, tool_input=tool_input)
     if tool == TERMINAL_TOOL:
         named = _names_grant_change(_text_arg(tool_input, "command"))
-    elif tool == PROCESS_TOOL:
-        data = _process_data(tool_input)
+    elif tool in PROCESS_TOOLS:
+        data = _process_data(tool_input, tool)
         named = data is not None and _names_grant_change(data)
     elif tool == CODE_TOOL:
         code = _text_arg(tool_input, "code").lower()
@@ -1492,11 +1782,13 @@ def _names_owner_change(command: str, depth: int = 0) -> bool:
 
 def default_build_owner_change_directive(*, tool_name: object, tool_input: object) -> dict[str, str] | None:
     """Refuse, in every session, a tool call that would set or clear the standing default build owner."""
-    tool = str(tool_name or "")
+    tool = str(tool_name or "").strip()
+    if tool == BRIDGE_TOOL:
+        return _first_bridged(default_build_owner_change_directive, tool_name=tool, tool_input=tool_input)
     if tool == TERMINAL_TOOL:
         named = _names_owner_change(_text_arg(tool_input, "command"))
-    elif tool == PROCESS_TOOL:
-        data = _process_data(tool_input)
+    elif tool in PROCESS_TOOLS:
+        data = _process_data(tool_input, tool)
         named = data is not None and _names_owner_change(data)
     elif tool == CODE_TOOL:
         code = _LEXER_MARKS.sub("", _text_arg(tool_input, "code").lower())
@@ -1535,8 +1827,8 @@ def _tool_class(tool: str, tool_input: object, prefix: str, opened: frozenset[tu
     if tool == TERMINAL_TOOL:
         return classify_command(_text_arg(tool_input, "command"), prefix=prefix, opened=opened, gh_login=gh_login,
                                 upstreams=upstreams)
-    if tool == PROCESS_TOOL:
-        data = _process_data(tool_input)
+    if tool in PROCESS_TOOLS:
+        data = _process_data(tool_input, tool)
         if data is None:
             return LOCAL
         if data.rstrip("\r\n").endswith("\\"):
@@ -1582,28 +1874,113 @@ def _windows_part(part: str) -> str:
     return part.split(":", 1)[0].rstrip(". ")
 
 
+def _can_reach_forge(tool: str, tool_input: object, task_id: object) -> bool:
+    """Cheap necessary check before reading grant/opened/gh-hosts files on every pre_tool_call."""
+    if tool == TERMINAL_TOOL:
+        return bool(_text_arg(tool_input, "command").strip())
+    if tool in PROCESS_TOOLS:
+        return _process_data(tool_input, tool) is not None
+    if tool == CODE_TOOL:
+        code = _text_arg(tool_input, "code")
+        return bool(_FORGE_WORD.search(code) and _FORGE_VERB.search(code))
+    if tool in FILE_TOOLS:
+        targets = _edit_targets(tool, dict(tool_input) if isinstance(tool_input, Mapping) else {})
+        return any(_configures_forge(target) or _configures_forge(_resolved(target, task_id)) for target in targets)
+    lowered = tool.lower()
+    return (lowered.startswith("mcp") or "github" in lowered or "gitlab" in lowered) and bool(_MCP_FORGE_WRITE.search(tool))
+
+
+def _bridged_calls(tool_input: object) -> list[tuple[str, object]] | None:
+    """The `(name, arguments)` a raw `tool_call` carries, the shapes Hermes accepts; None when unreadable.
+
+    `{"calls": [{"name", "arguments"}, ...]}` (also as a JSON string) or the single
+    `{"name", "arguments"}`; each `arguments` may be a JSON string. Legacy names are kept
+    as written: the readers below accept both spellings.
+    """
+    if not isinstance(tool_input, Mapping):
+        return None
+    raw = tool_input.get("calls")
+    if raw is None:
+        raw = [{"name": tool_input.get("name"), "arguments": tool_input.get("arguments")}]
+    try:
+        if isinstance(raw, str):
+            raw = json.loads(raw, strict=False)
+        if isinstance(raw, Mapping):
+            raw = [raw]
+        if not isinstance(raw, list):
+            return None
+        calls: list[tuple[str, object]] = []
+        for entry in raw:
+            if not isinstance(entry, Mapping) or not isinstance(entry.get("name"), str):
+                return None
+            arguments = entry.get("arguments")
+            if isinstance(arguments, str):
+                arguments = json.loads(arguments, strict=False) if arguments.strip() else {}
+            calls.append((entry["name"].strip(), {} if arguments is None else arguments))
+    except (ValueError, RecursionError):
+        return None
+    return calls
+
+
+def _first_bridged(directive, *, tool_name: object, tool_input: object, **kwargs: object) -> dict[str, str] | None:
+    """Run ``directive`` on every call a raw `tool_call` carries; an unreadable bridge with a forge word is refused."""
+    calls = _bridged_calls(tool_input)
+    if calls is None:
+        text = json.dumps(tool_input, default=str) if not isinstance(tool_input, str) else tool_input
+        if _FORGE_WORD.search(text) and _FORGE_VERB.search(text):
+            return {"action": "block", "message": _refusal(UNCLASSIFIED, {}, "", False)}
+        return None
+    for name, arguments in calls:
+        if name == BRIDGE_TOOL:
+            continue  # Hermes does not nest the bridge
+        found = directive(tool_name=name, tool_input=arguments, **kwargs)
+        if found is not None:
+            return found
+    return None
+
+
 def delivery_directive(
     *, tool_name: object, tool_input: object, session_id: str, omh_home: str, hermes_home: str,
     task_id: object = None,
 ) -> dict[str, str] | None:
     """The block for a forge command an unattended session may not run, else None."""
-    tool = str(tool_name or "")
-    if not nobody_can_answer(session_id):
+    tool = str(tool_name or "").strip()
+    if tool == BRIDGE_TOOL:
+        if not nobody_can_answer(session_id, omh_home=omh_home):
+            return None
+        return _first_bridged(delivery_directive, tool_name=tool, tool_input=tool_input, session_id=session_id,
+                              omh_home=omh_home, hermes_home=hermes_home, task_id=task_id)
+    if not nobody_can_answer(session_id, omh_home=omh_home):
+        return None
+    if not _can_reach_forge(tool, tool_input, task_id):
         return None
     grant = pr_delivery.read_grant(omh_home, hermes_home)
     prefix = pr_delivery.branch_prefix(grant)
-    opened = pr_delivery.opened_prs(omh_home, hermes_home) if tool in (TERMINAL_TOOL, PROCESS_TOOL) else frozenset()
-    gh_login = _gh_authenticated_login() if tool in (TERMINAL_TOOL, PROCESS_TOOL) else ""
+    reads_commands = tool == TERMINAL_TOOL or tool in PROCESS_TOOLS
+    opened = pr_delivery.opened_prs(omh_home, hermes_home) if reads_commands else frozenset()
+    gh_login = _gh_authenticated_login() if reads_commands else ""
     upstreams = pr_delivery.upstream_repos(grant)
     forge_class = _tool_class(tool, tool_input, prefix, opened, task_id, gh_login=gh_login, upstreams=upstreams)
     if forge_class in (LOCAL, NOT_GOVERNED):
         return None
-    delegated = _delegated(session_id)
+    if tool == CODE_TOOL:
+        # Python cannot be read for what it runs, so any code naming git or gh beside a forge verb
+        # is held; a text write that only mentions one belongs to the file tools.
+        return {"action": "block", "message": _CODE_REFUSAL}
+    delegated = _delegated(session_id, omh_home=omh_home)
     if forge_class in GRANT_COVERED and grant.get("state") == "on" and not delegated:
         if forge_class != OPEN_PR or pr_delivery.opened_count(omh_home, hermes_home, session_id) < 1:
             return None
         return {"action": "block", "message": _refusal(forge_class, grant, prefix, delegated, capped=True)}
     return {"action": "block", "message": _refusal(forge_class, grant, prefix, delegated)}
+
+
+_CODE_REFUSAL: Final = (
+    "[OMH PR delivery] Nobody can answer a confirmation in this session, so OMH did not run execute_code that "
+    "names git or gh beside a forge verb: OMH cannot read what Python code runs. To write text that only "
+    "mentions such a command (a log line, an issues.jsonl row), use write_file or patch; run git and gh as "
+    "plain terminal commands of their own, or hand the step to a person's turn. " + _BLOCK_SUFFIX
+)
 
 
 def _refusal(forge_class: str, grant: Mapping[str, object], prefix: str, delegated: bool, capped: bool = False) -> str:
@@ -1626,7 +2003,8 @@ def _refusal(forge_class: str, grant: Mapping[str, object], prefix: str, delegat
     elif forge_class == UNCLASSIFIED:
         detail = ("OMH cannot read what this command publishes. Run git and gh as plain commands of their own, "
                   "without a shell wrapper, eval, variable, alias, script, `-c` or GIT_/GH_ setting, and run "
-                  "`gh pr create` alone; or hand the step to a person's turn.")
+                  "`gh pr create` alone; write an interpreter's name or path out (`python3 x.py`, not `$PY x.py`); or "
+                  "hand the step to a person's turn.")
     else:
         detail = ("That is never run without a person, whatever the PR delivery grant says "
                   f"(state: {grant.get('state', 'off')}). Hand it to a person's turn with the evidence.")

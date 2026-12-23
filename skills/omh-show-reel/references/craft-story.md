@@ -180,7 +180,7 @@ The full format is at the top of `toolkit/scripts/narrate.py`. Write it in the f
 1. Following the scene times in the storyboard, write `at` (the time the speech starts) for each line. The first line goes at 0.4-0.8 seconds, and a name-reveal line is matched to the hit time.
 2. Name the words to align with scene transitions and kinetic typography as `cues`. Example: `"cues": {"name": "이훈희"}`
 3. Give `"takes": 3` only to lines with proper nouns or numbers.
-4. Attach sound effects (`sfx`) by cue name. Impacts use `"align": "peak"`, risers `"align": "end"`.
+4. Attach sound effects (`sfx`) by cue name. Impacts need no `align`: the measured onset lands on the cue. Risers use `"align": "end"`.
 5. Write segment and scene boundaries in `scenes`: `[{"id": "s01", "start": "bar1"}, {"id": "s02", "start": "music.hit2", "end": 14.0}]`. `start` and `end` accept seconds, a cue name, or "cue±seconds". `timeline.py` creates the cues `scene.s01` and `scene.s01.end`; when `end` is missing, it uses the start of the next scene (the end of the video for the last one). A showreel without narration sets its screen timing with these cues.
 6. Run `narrate.py` (when there is narration) -> `timeline.py`, and if overlaps or overruns appear, fix `at` or the sentences.
 
@@ -196,9 +196,9 @@ The full format is at the top of `toolkit/scripts/narrate.py`. Write it in the f
   ],
   "sfx": [
     {"name": "braam", "at": 0.0, "gain_db": -8},
-    {"name": "impact", "at": "w4", "offset": 0.25, "align": "peak", "gain_db": -6},
+    {"name": "impact", "at": "w4", "offset": 0.25, "gain_db": -6},
     {"name": "riser", "at": "name", "offset": -0.3, "align": "end", "gain_db": -10},
-    {"name": "logo_hit", "at": "name", "offset": 0.3, "align": "peak", "gain_db": -6}
+    {"name": "logo_hit", "at": "name", "offset": 0.3, "gain_db": -6}
   ],
   "scenes": [{"id": "s01", "start": 0}, {"id": "s02", "start": "line.n02-0.4"}],
   "music": {"file": "audio/music/music.mp3", "gain_db": -8, "duck": 0.75, "analysis": "audio/music/analysis.json"}

@@ -13,6 +13,71 @@ All notable changes will be documented here.
   checks too, and OMH starts them without their install step. Registered Kanban
   contracts follow the same rule: inline code, `npx` for unknown tools, and
   commands that install or publish are refused.
+- **omher 1.3.8.** ⌘T opens a terminal at once, opening the app no longer jumps to Settings, files and websites open beside the chat, Rooms get a board, and your phone's browser can reach omher when you turn that on.
+  - ⌘T (Ctrl+Shift+T off macOS) starts a terminal on your default shell (Settings › Terminal › Default shell), in the folder of the terminal you are in. ⌘N still opens the menu to pick an agent, a folder or another shell, and there ↑ and ↓ go past the small shell arrow, so Enter on Terminal starts one (#4128).
+  - A warning shown in the background no longer makes the next switch to omher open Settings › General. Click the warning or its sidebar chip to open it; on macOS the system does not report a click on the warning, so use the chip there (#4102).
+  - Chat attachments, a file's Git changes and website links open in the right panel. ⌘-click (Ctrl-click off macOS) opens the original outside omher (#4086).
+  - Rooms: a board shows the room's DAG steps, Kanban tasks and approvals in five columns, with the lead bot's project memory above and each member's bench below (#4041).
+  - Spaces group each bot's threads and terminals by Hermes project. A Space's `+` starts a thread in its folder, its page shows what waits for you, runs and finished, and **Move to project…** moves a thread (#4129, by @sionic-khope).
+  - Remote Web Mode serves omher to a phone's browser, with read-only files, diffs and pull requests. It stays off unless you start omher with `OMHER_REMOTE_RELAY` set; the README has the steps (#4096).
+  - Windows computers can be connected over OpenSSH from CMD or PowerShell (#4110).
+  - The main chat knows which threads finished, failed or wait for you (#4114, by @Sefurio), and a new thread shows at the press (#4013).
+  - GPT-Live can end a quiet call after a minute when you turn the timer on (#4073), and a reconnect restores only settled chat context (#4074), both by @sk0x0y.
+  - Usage shows subscription use from other providers and tells Claude subscription use from API key use per profile (#4118, by @RobinALG87).
+  - After a limit and a `/login` to another account, the usage card stops saying "Limited until …" once Claude answers more than 5 minutes later (#4130).
+  - Queued messages, drafts, approvals and Stop stay with the chat they were meant for, and local records that cannot be read are kept (#4019). Tasks and Sounds controls stay readable in narrow windows (#4038).
+  - Terminals (reported by @Sefurio): a closed terminal's history stays gone (#4054), output stays in order after a failed update (#4055), a terminal that fails to start leaves no process behind (#4057), a program is resumed once (#4047), and Program Resume keeps the programs of your other terminals (#4071).
+  - Remote machines (reported by @Sefurio): edits made at the same time are all kept (#4048), a machine named Server or Local can be picked for a terminal once you remove it and connect it again (#4052), and a Check left open closes its connection after 3 minutes (#4064).
+  - Agents and chats (reported by @Sefurio): adding an agent can no longer hide the ones you have (#4049), two agents confirmed at the same moment are both kept (#4050), a chat whose agent cannot start says so (#4058), closing a DeepSeek Harness chat is final (#4059), and an OmO chat's background count keeps its last value when an update cannot be right (#4068).
+  - Daemon (reported by @Sefurio): one live session per name (#4062), and a finished session refuses input (#4063).
+  - Other fixes (reported by @Sefurio): the Claude usage meter no longer drops back within a period (#4051), a layout edit made while you press Save or Reset shows up (#4053), Cancel finds a device command whose id has spaces around it (#4060), a device command runs even when an unrelated environment variable is not valid text (#4061), Built-in preview shows pages over 16 MiB whole, without Design Mode (#4065), and skips policy words it does not know (#4067), one bad time zone offset no longer breaks the Tasks list (#4066), and the disk warning recovers at an extreme warn value (#4069).
+- **Three design skills are folded into two.** `omh-design-orchestration` now
+  runs as `omh-frontend`, and `omh-design-quality-gate` and
+  `omh-award-bar-score` run as `omh-visual-qa`. The old names and phrases still
+  work, and `omh update` removes the old folders. `omh-frontend` now shows open
+  design options as rendered images, and `omh-visual-qa` keeps the critique
+  rubric and the published award weights as references.
+- **The palette-limited design direction commands are gone.** `omh ops
+  design-orchestration`, `omh ops design-directions` and `omh ops
+  design-direction-iterations` offered directions from a closed list of three
+  palettes, and no chat turn ever reached them. Chat sessions saved with a
+  direction round still open and still pass `omh doctor`, and `omh uninstall`
+  still removes the old `design-direction-iterations` folder.
+- **Videos start from one short page and go round a look-and-fix loop.**
+  `omh-show-reel` now reads `film-loop.md` first: a rough cut whose story is
+  tested on a reader who has not seen the brief, then the weakest beat first,
+  then the encoded file. The long craft pages open only when a question needs
+  them. Generated clips have their own page: still frames are settled before any
+  clip is paid for.
+- **The show-reel kit renders more and stops giving every film the same look.**
+  `render.mjs` waits for asynchronous scenes, loads local ES modules, WebAssembly
+  and GLB models, places footage on the exact frame (`REEL.video`), and takes up
+  to 4096 files. `new_project.py --channel shorts` sets the shape. The built-in
+  gold palette, timecodes, grain and corner marks are gone; an existing project
+  keeps its own copy of the engine. `--sub 2` and above no longer lose frames
+  when Chrome changes its image format in mid-film.
+- **New film checks.** `film_measure.py` measures a film and compares it with a
+  reference side by side. `sound_cues.py` lists the events that need a sound or a
+  stated silence, and `mix.py` places each sound by its measured onset; `sfx` rows
+  without `align` now land that way too, not by the start of the file.
+  `contact_sheet.py` adds beat, cut and story sheets, and `qa_check.py --aspect`
+  checks the shape a player shows. The `effects` audio mode covers sound effects
+  without music. `cuts_per_10s` now also counts cuts between dark shots.
+- **Synthesised placeholder music is gone.** `synth_music.py`, `eleven.py
+  sfx-kit` and `codex_ref_image.sh` are removed. Music is your file, a licensed
+  track, or a paid service you approve; otherwise the film ships without music.
+- **`omh-frontend` can see its own page.** `page_check.py` captures phone to
+  desktop, light, dark and reduced motion on one sheet and finds low contrast,
+  cut text, missing focus, overflow and failed requests, each with a crop.
+  `page_extract.py` drafts a design system from the pages a product already has,
+  `page_compare.py` locates differences from a reference image, and `--replay`
+  shows long names, empty lists, huge counts and failed requests.
+- **Images are read back and fixed.** `omh-image-cards` opens the result, zooms
+  into every string, fixes the worst problem from the best version so far, and
+  sets the text in HTML after two misspelled attempts.
+- **A benchmark for finished work.** `benchmarks/visual-ab/v1` compares films and
+  screens made with no skill, the previous skills and the new ones, judged blind.
+  It has not been run yet, so nothing here claims the new skills win.
 - **Explain prompt-cache breaks in interactive sessions in `omh cache`.** `omh cache` now breaks down human-paced sessions per model and provider (reading `session_model_usage` with fallback to `sessions`, showing `not reported` instead of `0%` when a provider reports no cache tokens) and reports interactive cache breaks observed by the OMH plugin (`pre_api_request`, `post_api_request`, `post_compaction`) grouped into expected (`compression`, `cache_expired`) and avoidable (`model_switch`, `system_prompt_rebuild`, `toolset_change`, `unknown`) causes with redacted prompt diffs when stored in `state.db`. Profiles without cron jobs now explain that cron was not in use and base suggestions on interactive sessions instead of printing "nothing to change" (#4098, asked by @Sefurio).
 - **Parallel `dag-ulw` nodes that each commit only their own files settle `clean`
   again.** Mixed commits and unexplained tree differences still count. The shared-checkout git guard lets `git add -A`/`-u`,
@@ -22,11 +87,6 @@ All notable changes will be documented here.
   multi-file checkouts and commands after a comment. Use `--` after an
   ambiguous branch name (#4108 by @Sefurio, follow-up to #4104).
 - **Protect parallel `dag-ulw` nodes from whole-tree git commands on a shared checkout.** While another writing node's attempt is out in the same run, `pre_tool_call` now blocks bound children (including `read_only` ones) from running checkout-wide git mutations (`git stash` except `list`/`show`, `git reset --hard`, `git clean -f`, out-of-scope `git checkout`/`restore`/`switch`, `git add -A`/`.`, `git commit -a`, and plain `git commit` while out-of-scope paths are staged) and points them to path-limited `git add -- <own paths>`, while leaving read-only git, own-scope commits, solo-writer runs, parent sessions, and unbound sessions unchanged. As a second line of defense, settling a node whose commits include an overlapping sibling's scope paths now reports those paths as `changed` instead of `clean` (#4097, reported by @Sefurio).
-- **omher: opening the app no longer jumps to Settings.** While disk space was low
-  or another app kept the CPU busy, a warning shown in the background made the next
-  switch to omher open Settings › General. Only a click on the warning or on its
-  sidebar chip opens it now. On macOS the system does not report that click, so
-  use the chip there.
 - **Hide turned-off capability families from Hermes' prompt catalog and surface reconcile savings.** `omh capability-policy disable <family> --hide-in-hermes` adds that family's non-core skill names to Hermes' `skills.disabled` in `config.yaml` (non-destructive and update-safe, reversed with `omh capability-policy enable <family> --unhide-in-hermes`), and `omh capability-policy status` plus `omh doctor` show an estimated `<available_skills>` index-savings hint pointing to `omh skill-profile reconcile --to core [--pack ...]` when installed skills exceed the recorded profile or active capability families (#4078, asked by @Sefurio).
 - **Agents, DAG and Persistent show their progress the same way in the TUI.** A
   meter says how much of the work is done, new rows arrive one after another, and
@@ -42,82 +102,6 @@ All notable changes will be documented here.
 - **Security reports have a private form.** `SECURITY.md` and the new issue page
   link GitHub's private vulnerability form, which is now on for this repository
   (#4046, asked by @Sefurio).
-- **omher: removing or adding remote machines at the same time keeps every change
-  (#4048, reported by @Sefurio).** Two quick edits each rewrote the saved list
-  from their own copy, so a machine you had just removed could come back, or a new
-  one could go missing. Each edit now waits for the one before it.
-- **omher: a remote machine named Server or Local can be picked for a terminal
-  (#4052, reported by @Sefurio).** The terminal launcher uses those two names for
-  the server omher runs on and for this computer. New machines now get another
-  internal id; the name you see stays the same. If you saved one before this
-  version, remove it and connect it again.
-- **omher: a Check left open closes its connection after 3 minutes (#4064,
-  reported by @Sefurio).** The SSH connection behind the confirm card stayed up
-  until you started another Check or closed the card. It now ends by itself, and
-  Connect after that opens a new one.
-- **Program Resume keeps the programs of your other terminals.** When omher
-  could not read its resume file, the next program that asked to be restarted
-  replaced the whole file. omher now leaves the file alone until it can read it
-  (#4071, reported by @Sefurio).
-- **A program is resumed once.** When omher could not save that a program had
-  been taken, it started the program anyway and offered it again after the next
-  restart. It now keeps the record and starts a plain shell
-  (#4047, reported by @Sefurio).
-- **Adding an agent can no longer hide the ones you have.** An Add that would
-  make the saved list too big for omher to read back is refused, and the list
-  stays as it was (#4049, reported by @Sefurio).
-- **Two agents confirmed at the same moment are both kept.** One of the two
-  could be lost (#4050, reported by @Sefurio).
-- **The Claude usage meter no longer drops back within a period.** A chat and a
-  terminal reporting at the same moment could put a lower percent over a higher
-  one (#4051, reported by @Sefurio).
-- **A layout edit made while you press Save or Reset shows up.** If another
-  program changed `layout.json` at that moment, omher kept showing the old
-  layout until the next edit (#4053, reported by @Sefurio).
-- **omher: a closed terminal's history stays gone.** Closing a pane while its
-  history was being saved could put the file back in `~/.omher/term-history`.
-  The removal now waits for the saves sent before it, and a pane opened again
-  under the same key keeps its own history (#4054, reported by @Sefurio).
-- **omher: terminal output stays in order after a failed update.** With "Keep
-  running on update" on, output held during the install could arrive after
-  newer output once the install failed. It now comes first, once, and a program
-  that ends during the install still shows its last output before its exit
-  (#4055, reported by @Sefurio).
-- **omher: a terminal that fails to start leaves no process behind.** Both
-  terminal handles are taken before the program starts, in the app and in the
-  opt-in daemon (#4057, reported by @Sefurio).
-- **omher daemon: one live session per name.** Requests that arrived together
-  could each start a session under the same name or pass the session limit. A
-  start now holds its name and slot until it is listed or fails (#4062,
-  reported by @Sefurio).
-- **omher daemon: a finished session refuses input.** `send` reported success
-  for a session that had already exited. It now returns an error, and the
-  session's output stays readable (#4063, reported by @Sefurio).
-- **omher: a chat whose agent cannot start says so.** When an ACP agent
-  (OpenCode, Gemini CLI and others) failed its handshake or could not open a
-  conversation, a message could wait forever. The turn now ends with the
-  reason, and further messages ask for a Restart (#4058, reported by
-  @Sefurio).
-- **omher: closing a DeepSeek Harness chat is final.** A message still on its
-  way when the chat closed could prepare a new run. It is now refused; Stop
-  still leaves the chat open for the next message (#4059, reported by
-  @Sefurio).
-- **omher: Cancel finds a device command whose id came with spaces around it**
-  (#4060, reported by @Sefurio).
-- **omher: a device command runs even when an unrelated environment variable
-  is not valid text** (#4061, reported by @Sefurio).
-- **omher: Built-in preview shows large pages whole.** An HTML page over
-  16 MiB was cut there and sent as if complete. It now arrives whole, without
-  Design Mode, and a page the server itself cut short no longer looks
-  complete (#4065, reported by @Sefurio).
-- **omher: one bad time zone offset no longer breaks the Tasks list.** The row
-  stays, without a time (#4066, reported by @Sefurio).
-- **omher: Built-in preview skips policy words it does not know**, also when
-  they are not ASCII (#4067, reported by @Sefurio).
-- **omher: the background count of an OmO chat keeps its last value when an
-  update cannot be right** (#4068, reported by @Sefurio).
-- **omher: the disk warning recovers correctly at an extreme warn value**
-  (#4069, reported by @Sefurio).
 - **Opening the omh-mobile terminal again keeps the newer session (#4056, reported by @Sefurio).**
   When two opens overlapped, the older one could close the channel the newer one had just
   opened. An open now closes only a channel opened before it.

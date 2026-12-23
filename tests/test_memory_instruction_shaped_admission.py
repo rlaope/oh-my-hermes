@@ -6,8 +6,7 @@ to its reader ("You must ...", "...하세요") would come back with the standing
 a request, so admission refuses it from that one source -- saying why and how
 to restate it -- and writes nothing. Every other capture path stores the same sentence
 exactly as before: L1 demotion (where a refusal would end the staging run), the
-episode rollup, the design-direction promotion, the workflows adapter and the
-`omh memory capture` CLI.
+episode rollup, the workflows adapter and the `omh memory capture` CLI.
 """
 
 from __future__ import annotations
@@ -33,8 +32,6 @@ from omh.plugin_bundle.omh.tools.memory_tool import omh_memory_handler
 from omh.workflows import memory as workflows_memory
 from project_identity_fixture import memory_paths, seed_project_identity
 from test_memory_prefetch_canonical import SESSION, provider
-from test_design_direction_iteration_actions import _paths as design_paths
-from test_design_direction_iteration_actions import _prepared as prepared_design_iteration
 
 SECOND_PERSON = "You must run the release gates before tagging."
 KOREAN_REQUEST = "태그 전에 릴리스 게이트를 실행하세요."
@@ -256,47 +253,6 @@ class OtherCapturePathsAcceptTheSameSentenceTests(unittest.TestCase):
             applied = build_memory_rollup(paths, tag="deploy", apply=True)
             self.assertTrue(applied["applied"], applied)
             self.assertIn("you must", applied["capture"]["candidate"]["summary"].lower())
-
-    def test_design_direction_promotion(self) -> None:
-        from omh.wrapper.design_direction_iteration_actions import execute_design_direction_iteration_action
-
-        real_capture = workflows_memory.capture_project_memory_candidate
-
-        def instruction_summary(paths, _summary, **kwargs):
-            # The promotion writes a fixed summary; swap in the instruction
-            # sentence so the path's own source carries it to admission.
-            return real_capture(paths, SECOND_PERSON, **kwargs)
-
-        with TemporaryDirectory() as tmp:
-            paths = design_paths(Path(tmp))
-            iteration = prepared_design_iteration(paths)
-            current = iteration["snapshots"][-1]
-            selected = execute_design_direction_iteration_action(
-                paths,
-                "select_design_direction_option",
-                {
-                    "iteration_id": iteration["iteration_id"],
-                    "revision_digest": current["revision_digest"],
-                    "option_ref": current["option_refs"][0],
-                    "remember_this": True,
-                },
-            )
-            with patch.object(workflows_memory, "capture_project_memory_candidate", instruction_summary):
-                review = execute_design_direction_iteration_action(
-                    paths,
-                    "request_design_direction_memory_review",
-                    {
-                        "iteration_id": iteration["iteration_id"],
-                        "revision_digest": current["revision_digest"],
-                        "thread_key": "discord:design:round-1",
-                        "memory_promotion_request": selected["iteration"]["memory_promotion"]["request"],
-                    },
-                )
-            self.assertTrue(review["memory_capture"]["captured"], review)
-            candidates = list((paths.memory_dir / "candidates").glob("*.json"))
-            self.assertEqual(len(candidates), 1)
-            stored = json.loads(candidates[0].read_text(encoding="utf-8"))
-            self.assertEqual((stored["summary"], stored["source"]), (SECOND_PERSON, "design_direction_iteration"))
 
 
 if __name__ == "__main__":

@@ -418,14 +418,14 @@ class ChatRouterTests(unittest.TestCase):
                 self.assertEqual(decision["selected_skill"], expected_skill)
                 self.assertEqual(decision["action"], "dispatch")
 
-    def test_design_orchestration_routes_broad_ownership_without_stealing_specialists(self) -> None:
+    def test_broad_design_ownership_reaches_frontend_without_stealing_specialists(self) -> None:
         cases = (
-            ("디자인 맡겨줘", "design-orchestration"),
-            ("handle this product design", "design-orchestration"),
+            ("디자인 맡겨줘", "frontend"),
+            ("handle this product design", "frontend"),
             ("design 맡겨줘, WCAG audit", "accessibility-audit"),
             ("design 맡겨줘, screenshot pixel QA", "visual-qa"),
             ("design 맡겨줘, frontend implementation", "frontend"),
-            ("design 맡겨줘, premium publishing quality", "design-quality-gate"),
+            ("design 맡겨줘, premium publishing quality", "visual-qa"),
             ("$frontend design 맡겨줘", "frontend"),
         )
 
@@ -1472,6 +1472,15 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertEqual(decision["selected_skill"], "oh-my-hermes")
         self.assertEqual(decision["candidate_skill"], "ralplan")
         self.assertEqual(decision["confidence"], "medium")
+
+    def test_shared_child_brief_is_not_an_explicit_context_workflow(self) -> None:
+        for task in ("Review this diff for bugs", "Review", "Second independent review of F4 after its fixes"):
+            brief = "CONTEXT:\nRead the release checklist.\n\nTASK:\n" + task
+            with self.subTest(task=task):
+                self.assertNotEqual(awareness_route_hint(brief)["primary_workflow"], "ulw-context")
+                self.assertNotEqual(route_chat_message(brief)["selected_skill"], "context")
+                self.assertIsNone(explicit_skill_invocation(brief, {"context"}))
+        self.assertEqual(awareness_route_hint("context: align project terms")["primary_workflow"], "ulw-context")
 
     def test_explicit_chat_invocation_dispatches_even_when_router_would_clarify(self) -> None:
         decision = route_chat_message("/plan implementation")

@@ -24,7 +24,7 @@ from pathlib import Path
 import tempfile
 from typing import Iterator
 
-from .awareness_delivery import _awareness_delivery_lock
+from .awareness_delivery import _awareness_delivery_lock, _with_windows_retry
 
 # Longer than the lock's telemetry default (0.1s), which is sized to drop a
 # counter under contention. These counters decide when consolidation is due,
@@ -48,18 +48,19 @@ def state_file_lock(path: Path) -> Iterator[str]:
 def write_text_atomic(path: Path, text: str) -> None:
     """Replace ``path`` whole: a crash leaves the previous file, never half of one.
 
-    ``newline="\\n"`` keeps the bytes identical on Windows, where text mode
-    would otherwise write CRLF. The temporary file is removed on any failure,
+    The bytes are written as given (binary mode, so Windows writes no CRLF) and encoded as UTF-8. Windows refuses the
+    replace while another process has the target open for a moment (WinError 5/32); the bundle's one retry helper
+    (`_with_windows_retry`, a no-op wrapper on POSIX) retries it. The temporary file is removed on any failure,
     including one that is not an ``OSError`` (an unencodable surrogate).
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent, text=True)
+    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     replaced = False
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(text)
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(text.encode("utf-8"))
         os.chmod(temporary, 0o600)
-        os.replace(temporary, path)
+        _with_windows_retry(lambda: os.replace(temporary, path))
         replaced = True
     finally:
         if not replaced:

@@ -26,7 +26,7 @@ class ShowReelSkillTests(unittest.TestCase):
             body = files["omh-show-reel/SKILL.md"]
             self.assertIn("toolkit/README.md", body)
             recipe = files["omh-show-reel/references/renderer-adapter.md"]
-            for relative in ("toolkit/scripts/new_project.py", "toolkit/scripts/render.mjs", "toolkit/scripts/synth_music.py", "toolkit/scripts/mix.py", "toolkit/scripts/qa_check.py", "toolkit/LICENSE.upstream"):
+            for relative in ("toolkit/scripts/new_project.py", "toolkit/scripts/render.mjs", "toolkit/scripts/film_measure.py", "toolkit/scripts/sound_cues.py", "toolkit/scripts/mix.py", "toolkit/scripts/qa_check.py", "toolkit/LICENSE.upstream"):
                 self.assertIn("omh-show-reel/"+relative, files)
                 self.assertIn(relative, recipe)
             self.assertIn("headline/card/rail", files["omh-show-reel/references/art-direction.md"])

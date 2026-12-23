@@ -8,7 +8,7 @@
 //    selected row scrolls into view, the region divider stays put, "Show N more" kept, the dock (bots only, while
 //    BOTS is scrolled) ends below TERMINALS; a tile brings its bot back into view;
 // 4. a short window keeps one row of dock tiles (the dock's bots-only rules: wire.spec.ts);
-// 5. ⌘N/⌘T open the + menu, ⌘⇧] / ⌘⇧[ step through terminals.
+// 5. ⌘N opens the + menu, ⌘⇧] / ⌘⇧[ step through terminals.
 // Shots (taken first): OMHER_SHOTS=<dir> -> termsessions-{sidebar-dark,sidebar-light,many-scroll,plus-menu}.png,
 // sidebar-dock-{dark,light}.png, terminals-groups-{dark,light}.png
 import { expect, test, type Page } from "@playwright/test";
@@ -396,7 +396,7 @@ test("a short window keeps one row of tiles", async ({ page }) => {
   expect(h).toBeLessThan(44 * 2);
 });
 
-test("⌘N / ⌘T open the TERMINALS + menu and arrow keys move focus", async ({ page }) => {
+test("⌘N opens the TERMINALS + menu and arrow keys move focus", async ({ page }) => {
   await open(page);
   const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
   const mod = mac ? "Meta" : "Control";
@@ -404,12 +404,6 @@ test("⌘N / ⌘T open the TERMINALS + menu and arrow keys move focus", async ({
   await page.keyboard.press(`${mod}+n`);
   await expect(page.getByTestId("session-menu")).toBeVisible();
   await expect(page.getByTestId("session-agent-shell")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(page.getByTestId("session-menu")).toHaveCount(0);
-
-  // ⌘T on macOS / Ctrl+Shift+T elsewhere opens the same launcher menu
-  await page.keyboard.press(mac ? "Meta+t" : "Control+Shift+T");
-  await expect(page.getByTestId("session-menu")).toBeVisible();
   const initialFocus = await page.evaluate(() => document.activeElement?.getAttribute("data-testid") ?? "");
   await page.keyboard.press("ArrowDown");
   const nextFocus = await page.evaluate(() => document.activeElement?.getAttribute("data-testid") ?? "");

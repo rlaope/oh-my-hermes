@@ -105,6 +105,24 @@ def expand_workflow_command(text: str) -> str:
     return text[:match.start("command")] + command + tail
 
 
+DELEGATED_CONTEXT_PREFIX = "CONTEXT:\n"
+DELEGATED_TASK_DELIMITER = "\n\nTASK:\n"
+
+
+def delegated_task_text(text: str) -> str:
+    """Return the task body after Hermes's `CONTEXT:\\n...\\n\\nTASK:\\n` brief prefix.
+
+    Shared by routing (`workflow_routing_text`) and opener extraction (`delegation_graph`)
+    so both split on the LAST `\\n\\nTASK:\\n` delimiter when a shared brief quotes an
+    example `TASK:` block.
+    """
+    if text.startswith(DELEGATED_CONTEXT_PREFIX):
+        _, sep, tail = text.rpartition(DELEGATED_TASK_DELIMITER)
+        if sep:
+            return tail
+    return text
+
+
 def workflow_routing_text(text: str) -> str:
     """Project a direct invocation for workflow matching only. Never submit this as user input.
 
@@ -112,6 +130,9 @@ def workflow_routing_text(text: str) -> str:
     may offer the goal planner, never start a loop for a lookup or grant a
     background task. A reserved control closes matching for this message.
     """
+    # Hermes child_task_message puts the cacheable sibling brief first. Its
+    # CONTEXT: header is not an invocation of the terminology workflow.
+    text = delegated_task_text(text)
     if not _ROUTING_MARKER.match(text):
         return text
     start = _PERSISTENT_TASK.match(text)

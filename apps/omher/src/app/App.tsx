@@ -28,6 +28,7 @@ import { RoomsPage } from "../pages/Rooms";
 import { AppsPage } from "../apps/AppsPage";
 import { TasksPage } from "../tasks/TasksPage";
 import { ThreadsOverview } from "../threads/ThreadsOverview";
+import { SpacePage } from "../spaces/SpacePage";
 import { useLookAttributes, useThemeAttribute } from "./theme";
 import { applyDocumentZoom, useUiZoom } from "./zoom";
 import { useShortcuts } from "./shortcuts";
@@ -372,6 +373,8 @@ export function App() {
               <TasksPage />
             ) : s.ui.view === "threads" ? (
               <ThreadsOverview />
+            ) : s.ui.view === "space" && s.ui.spaceId ? (
+              <SpacePage spaceId={s.ui.spaceId} />
             ) : s.ui.view === "rooms" ? (
               <RoomsPage />
             ) : s.ui.view === "session" ? (

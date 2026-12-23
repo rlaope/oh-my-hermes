@@ -15,6 +15,7 @@ import unittest
 from unittest import mock
 
 from _local_package import load_local_package
+from _module_patch import patch_modules
 
 load_local_package()
 
@@ -261,6 +262,105 @@ class PadDiffLinesTest(unittest.TestCase):
         transformed = diff_presentation.transform_tool_result(tool_name="patch", result=result)
         self.assertIsNotNone(transformed)
         self.assertEqual(json.loads(transformed)["diff"], pad_diff_lines(diff))
+
+
+class PreToolHotPathCostTest(unittest.TestCase):
+    def test_non_forge_tools_and_process_wait_skip_delivery_store_reads(self):
+        import tempfile
+        from pathlib import Path
+        from omh.plugin_bundle.omh import pr_delivery
+        from omh.plugin_bundle.omh.hooks import nudge_budget, session_attendance, tool_hooks
+
+        with tempfile.TemporaryDirectory() as tmp:
+            omh_home = Path(tmp) / "omh"
+            hermes_home = Path(tmp) / "hermes"
+            omh_home.mkdir()
+            hermes_home.mkdir()
+            nudge_budget.reset_nudge_budget()
+            session_attendance.reset_session_attendance()
+            try:
+                nudge_budget.note_delegated_session("sub-1", omh_home=str(omh_home))
+                session_attendance.note_session_platform("sub-1", "subagent")
+                with (
+                    mock.patch.object(pr_delivery, "read_grant", side_effect=pr_delivery.read_grant) as read_grant,
+                    mock.patch.object(pr_delivery, "opened_prs", side_effect=pr_delivery.opened_prs) as opened_prs,
+                    mock.patch.object(gate, "_gh_authenticated_login", side_effect=gate._gh_authenticated_login) as gh_login,
+                ):
+                    for tool_name, args in (
+                        ("read_file", {"path": str(Path(tmp) / "a.txt")}),
+                        ("search_files", {"pattern": "foo"}),
+                        ("process_manage", {"action": "wait", "session_id": "proc_1", "timeout": 30}),
+                        ("process_manage", {"action": "poll", "session_id": "proc_1"}),
+                        ("execute_code", {"code": "print(1 + 1)"}),
+                        ("write_file", {"path": str(Path(tmp) / "note.txt"), "content": "hi"}),
+                    ):
+                        with self.subTest(tool=tool_name, args=args):
+                            result = tool_hooks.pre_tool_call(
+                                tool_name=tool_name,
+                                args=args,
+                                session_id="sub-1",
+                                turn_id="t1",
+                                tool_call_id=f"c-{tool_name}",
+                                omh_home=str(omh_home),
+                                hermes_home=str(hermes_home),
+                            )
+                            self.assertIsNone(result)
+                self.assertEqual(read_grant.call_count, 0)
+                self.assertEqual(opened_prs.call_count, 0)
+                self.assertEqual(gh_login.call_count, 0)
+            finally:
+                nudge_budget.reset_nudge_budget()
+                session_attendance.reset_session_attendance()
+
+    def test_pre_tool_call_does_not_re_resolve_default_omh_home_in_downstream_gates(self):
+        import tempfile
+        from pathlib import Path
+        from omh.plugin_bundle.omh import runtime_paths
+        from omh.plugin_bundle.omh.hooks import nudge_budget, session_attendance, tool_hooks
+
+        with tempfile.TemporaryDirectory() as tmp:
+            omh_home = Path(tmp) / "omh"
+            hermes_home = Path(tmp) / "hermes"
+            omh_home.mkdir()
+            hermes_home.mkdir()
+            nudge_budget.reset_nudge_budget()
+            session_attendance.reset_session_attendance()
+            try:
+                with mock.patch.object(runtime_paths, "default_omh_home", side_effect=AssertionError("redundant default_omh_home")):
+                    result = tool_hooks.pre_tool_call(
+                        tool_name="read_file",
+                        args={"path": str(Path(tmp) / "a.txt")},
+                        session_id="sess-1",
+                        turn_id="t1",
+                        tool_call_id="c1",
+                        omh_home=str(omh_home),
+                        hermes_home=str(hermes_home),
+                    )
+                self.assertIsNone(result)
+            finally:
+                nudge_budget.reset_nudge_budget()
+                session_attendance.reset_session_attendance()
+
+    def test_approval_bypass_read_uses_fstat_cache_for_unchanged_file(self):
+        import tempfile
+        import types
+        from pathlib import Path
+        from omh.plugin_bundle.omh import approval_bypass
+
+        fake_tools = types.ModuleType("tools")
+        fake_approval = types.ModuleType("tools.approval")
+        fake_approval.is_approval_bypass_active = lambda: False  # type: ignore[attr-defined]
+        with tempfile.TemporaryDirectory() as tmp:
+            omh_home = Path(tmp) / "omh"
+            omh_home.mkdir()
+            with patch_modules({"tools": fake_tools, "tools.approval": fake_approval}):
+                approval_bypass.record_approval_bypass(omh_home=str(omh_home), session_id="s1", now=1000.0)
+                path = approval_bypass.approval_bypass_path(str(omh_home))
+                self.assertTrue(path.exists())
+                with mock.patch.object(json, "loads", side_effect=json.loads) as loads:
+                    for tick in (1001.0, 1002.0, 1003.0):
+                        approval_bypass.record_approval_bypass(omh_home=str(omh_home), session_id="s1", now=tick)
+                self.assertEqual(loads.call_count, 0)
 
 
 if __name__ == "__main__":

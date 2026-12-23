@@ -106,7 +106,7 @@ import type {
 } from "../lib/protocol";
 import type { AgentRunSummary, CliAgent, NodePr, RunDetail } from "../lib/runs";
 import type { KanbanBoardRead } from "../lib/kanbanBoard";
-import { firstWords, hideSplitBlocks, threadEvent, threadKey, type ThreadOps, type ThreadRow } from "../threads/types";
+import { firstWords, hideSplitBlocks, threadEvent, threadKey, type BotProjectsState, type ThreadOps, type ThreadRow } from "../threads/types";
 import { fromCache, localThreadCache, type ThreadCache } from "../threads/listCache";
 import { doneOf, lastHeard, openAskKind, sleptFor, STALL_MS, type LastDone } from "./workStatus";
 import { clearPendingDeviceAuthorizesForBot, handleDeviceBridgeEvent, syncUserDeviceDeclaration } from "../lib/userDevice";
@@ -811,7 +811,9 @@ export interface Ui {
   look: Look;
   /** "home" = mobile summary overview; "session" = a terminal session (SESSIONS in the sidebar) fills the main column; `session` names it.
    *  "automations", "plugins" and "apps" are the pages of the sidebar's foot. */
-  view: "home" | "chat" | "settings" | "session" | "automations" | "plugins" | "apps" | "tasks" | "threads" | "rooms";
+  view: "home" | "chat" | "settings" | "session" | "automations" | "plugins" | "apps" | "tasks" | "threads" | "space" | "rooms";
+  /** Space selected when `view` is "space" (project id, folder key, or `__no_project__`). */
+  spaceId: string | null;
   /** Where a page's back arrow (and Settings' ×) returns: the chat, home, or session the page was opened from. */
   back: "home" | "chat" | "session";
   /** Automations: the job the detail panel shows (`<bot>:<id>`); Plugins: the bot whose plugins the page shows. */
@@ -899,6 +901,8 @@ export interface AppState {
   threads: Record<string, ThreadRow[]>;
   /** Bots whose `thread.list` failed again after its retries: one quiet line with Retry under the bot row. */
   threadsFailed: Record<string, true>;
+  /** Per bot: Hermes projects assigned to that profile (`projects.list` <- `projects.tree`). */
+  projects: Record<string, BotProjectsState>;
   /** Per bot: oh-my-her's dedicated separate KakaoTalk companion session id (`her.open`), absent until opened. */
   herSession: Record<string, string>;
   ui: Ui;
@@ -1226,6 +1230,7 @@ export function initialState(): AppState {
     replyTo: {},
     threads: {},
     threadsFailed: {},
+    projects: {},
     herSession: {},
     ui: {
       panelOpen: false,
@@ -1237,6 +1242,7 @@ export function initialState(): AppState {
       theme: readTheme(),
       look: readLook(),
       view: "chat",
+      spaceId: null,
       back: "chat",
       settingsPage: "general",
       pinned: readList("omher.pinned"),
@@ -1987,6 +1993,7 @@ export type Action =
   | { type: "ui.apps"; bot?: string | null }
   | { type: "ui.tasks" }
   | { type: "ui.threads" }
+  | { type: "ui.space"; id: string }
   | { type: "ui.home" }
   | { type: "ui.workspace" }
   | { type: "ui.rooms"; roomId?: string | null; create?: boolean; fromKanban?: boolean }
@@ -2026,6 +2033,8 @@ export type Action =
   | { type: "threads.cached"; threads: Record<string, ThreadRow[]> }
   /** A bot's thread.list failed after its retries (true), or was read again (false). */
   | { type: "threads.failed"; bot: string; failed: boolean }
+  /** Per-bot Hermes project list read from `projects.list` (`projects.tree`). */
+  | { type: "projects"; bot: string; data: BotProjectsState }
   /** One thread joined (made here, or the bot opened one) or changed (named, active). */
   | { type: "thread.upsert"; bot: string; row: ThreadRow }
   | { type: "thread.swap"; bot: string; from: string; row: ThreadRow }
@@ -2892,6 +2901,8 @@ function reduceAction(state: AppState, a: Action): AppState {
       const { [a.bot]: _was, ...rest } = state.threadsFailed;
       return { ...state, threadsFailed: a.failed ? { ...rest, [a.bot]: true } : rest };
     }
+    case "projects":
+      return { ...state, projects: { ...state.projects, [a.bot]: a.data } };
     case "thread.upsert": {
       const list = state.threads[a.bot] ?? [];
       const i = list.findIndex((r) => r.thread === a.row.thread);
@@ -3147,6 +3158,8 @@ function reduceAction(state: AppState, a: Action): AppState {
       return { ...state, ui: { ...state.ui, view: "tasks", back: backOf(state.ui) } };
     case "ui.threads":
       return { ...state, ui: { ...state.ui, view: "threads", back: backOf(state.ui) } };
+    case "ui.space":
+      return { ...state, ui: { ...state.ui, view: "space", spaceId: a.id, back: backOf(state.ui) } };
     case "ui.rooms": {
       const nextRoom =
         a.roomId !== undefined
@@ -3918,6 +3931,8 @@ export interface Actions {
   openTasks(): void;
   /** Open the at-a-glance overview of all bots' threads (read-only over store state). */
   openThreads(): void;
+  /** Open one Space's detail page (a filtered view over existing store state). */
+  openSpace(spaceId: string): void;
   /** Open Multi-Bot Rooms on `roomId` (or open the create card when `opts.create` is true). */
   openRooms(roomId?: string | null, opts?: { create?: boolean; fromKanban?: boolean }): void;
   /** Refresh hosted Multi-Bot Rooms into the shared store (used by Sidebar and RoomsPage). */
@@ -4132,10 +4147,15 @@ export interface Actions {
   reloadPlugins(bot: string, name?: string): Promise<OpMap["plugins.reload"]["result"]>;
   /** Re-read a bot's threads (`thread.list`). */
   loadThreads(bot: string): Promise<void>;
+  /** Re-read a bot's Hermes projects (`projects.list`, degrades cleanly when unsupported). */
+  loadProjects(bot: string): Promise<void>;
   /** The failed-list line's Retry: read the bot's threads again, with its short retries. */
   retryThreads(bot: string): Promise<void>;
-  /** A new, empty thread under `bot`, opened in the main column (the composer takes focus). */
-  newThread(bot: string): Promise<string | null>;
+  /** A new, empty thread under `bot`, opened in the main column (the composer takes focus). Optional `cwd` starts
+   *  the thread in that Space's folder. */
+  newThread(bot: string, opts?: { cwd?: string; title?: string }): Promise<string | null>;
+  /** Re-home an existing recorded thread to `cwd` through Hermes' own `session.workspace.move`. */
+  moveThread(bot: string, thread: string, cwd: string): Promise<void>;
   /** `./thread <text>`: a new thread under `bot`, opened, with `first` sent as its first message (it names the
    *  thread); an empty `first` is the same as newThread. Nothing goes to the bot's main chat. */
   newThreadWith(bot: string, first: string): Promise<string | null>;
@@ -5304,8 +5324,20 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     firstLists.set(bot, first);
     return first;
   };
+  const loadProjects = async (bot: string): Promise<void> => {
+    try {
+      const data = await threadReq("projects.list", { bot });
+      dispatch({ type: "projects", bot, data });
+    } catch {
+      // Older bridges / gateways without `projects.*` degrade quietly to folder grouping.
+      if (!state.projects[bot]) {
+        dispatch({ type: "projects", bot, data: { supported: false, projects: [], session_projects: {} } });
+      }
+    }
+  };
   const readThreads = async (bot: string) => {
     threadsInFlight.set(bot, (threadsInFlight.get(bot) ?? 0) + 1);
+    void loadProjects(bot);
     try {
       let r: Awaited<ReturnType<typeof listThreads>>;
       try {
@@ -5390,24 +5422,31 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   // `title` (a task's) names the thread until Hermes gives it one.
   // `pending`: the row and its chat show at the press, marked starting (send held), while thread.create is out (a bot
   // whose gateway is not running yet takes ~10 s to answer); the reply swaps the real row into its place.
-  const createThread = async (bot: string, title?: string, pending = false): Promise<string | null> => {
+  const createThread = async (bot: string, title?: string, pending = false, cwd?: string): Promise<string | null> => {
     const intent = ++navigation;
     const key = `t${Date.now().toString(36)}${(threadSeq += 1)}`;
     const temp = `pending-${key}`;
     const from = { bot: state.selectedBot, view: state.ui.view, thread: state.ui.thread };
     if (pending) {
       const at = now() / 1000;
-      const row: ThreadRow = { thread: temp, title: title ?? "", cwd: "", started_at: at, running: false, needs: false, message_count: 0, pending: true, last: at };
+      const row: ThreadRow = { thread: temp, title: title ?? "", cwd: cwd ?? "", started_at: at, running: false, needs: false, message_count: 0, pending: true, last: at };
       dispatch({ type: "thread.upsert", bot, row });
       dispatch({ type: "chat.opened", bot: threadRoute(bot, temp), res: { session_id: temp, messages: [], running: false, model: "", provider: "", reasoning: "" }, now: now() });
       dispatch({ type: "ui.thread", bot, thread: temp });
     }
     try {
-      const r = await threadReq("thread.create", title === undefined ? { bot, key } : { bot, key, title });
+      const reqParams = {
+        bot,
+        key,
+        ...(title === undefined ? {} : { title }),
+        ...(cwd ? { cwd } : {}),
+      };
+      const r = await threadReq("thread.create", reqParams);
       const { model, provider, reasoning, reasoning_wire, reasoning_levels, ...row } = r;
-      const real = { ...row, ...(title === undefined ? {} : { title: row.title || title }), last: now() / 1000 };
+      const real = { ...row, cwd: row.cwd || cwd || "", ...(title === undefined ? {} : { title: row.title || title }), last: now() / 1000 };
       if (pending) dispatch({ type: "thread.swap", bot, from: temp, row: real });
       else dispatch({ type: "thread.upsert", bot, row: real });
+      if (cwd) void loadProjects(bot);
       const ck = threadRoute(bot, row.thread);
       dispatch({ type: "chat.opened", bot: ck, res: { session_id: row.thread, messages: [], running: false, model, provider, reasoning, reasoning_wire, reasoning_levels }, now: now() });
       if (intent === navigation) dispatch({ type: "ui.thread", bot, thread: row.thread });
@@ -5575,14 +5614,20 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             goneThreads.add(key);
             for (const [id, p] of held) if (p.bot === key) held.delete(id);
             dispatch({ type: "thread.gone", bot: tev.bot, thread: tev.thread });
-          }
-          else if (tev.event === "thread.split") {
+          } else if (tev.event === "thread.moved") {
+            const known = (state.threads[tev.bot] ?? []).find((r) => r.thread === tev.thread);
+            if (known) {
+              dispatch({ type: "thread.upsert", bot: tev.bot, row: { ...known, cwd: tev.cwd } });
+            }
+            void loadProjects(tev.bot);
+          } else if (tev.event === "thread.split") {
             // the bot opened a thread from its answer: the row at once (the list re-read confirms it), a link line
             const known = (state.threads[tev.bot] ?? []).find((r) => r.thread === tev.thread);
             const row: ThreadRow = known
-              ? { ...known, title: known.title || tev.title, last: now() / 1000, split: true }
-              : { thread: tev.thread, title: tev.title, cwd: "", started_at: now() / 1000, running: false, needs: false, message_count: 0, last: now() / 1000, split: true };
+              ? { ...known, title: known.title || tev.title, cwd: tev.cwd || known.cwd, last: now() / 1000, split: true }
+              : { thread: tev.thread, title: tev.title, cwd: tev.cwd ?? "", started_at: now() / 1000, running: false, needs: false, message_count: 0, last: now() / 1000, split: true };
             dispatch({ type: "thread.upsert", bot: tev.bot, row });
+            if (tev.cwd) void loadProjects(tev.bot);
             const key = threadRoute(tev.bot, tev.thread);
             // its task already went to Hermes (the bridge says so only after that send): until that turn starts here,
             // what the person types in the thread is held and then steered into it, never sent ahead of the task
@@ -5942,6 +5987,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     showWorkspace: () => dispatch({ type: "ui.workspace" }),
     openTasks: () => dispatch({ type: "ui.tasks" }),
     openThreads: () => dispatch({ type: "ui.threads" }),
+    openSpace: (id) => dispatch({ type: "ui.space", id }),
     openRooms: (roomId, opts) => {
       dispatch({ type: "ui.rooms", roomId, create: opts?.create, fromKanban: opts?.fromKanban });
     },
@@ -6334,17 +6380,27 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     restartScope: (bot) => bridge.request("bots.restart_scope", { bot }),
     reloadPlugins: (bot, name) => bridge.request("plugins.reload", name ? { bot, name } : { bot }),
     loadThreads,
+    loadProjects,
     async retryThreads(bot) {
       dispatch({ type: "threads.failed", bot, failed: false });
       await loadThreads(bot);
     },
-    newThread(bot) {
+    newThread(bot, opts) {
       // one press = one thread: a second press while the create is out reuses it (a fresh key would make a second thread)
-      const out = newThreads.get(bot);
+      const dedupeKey = opts?.cwd ? `${bot}\u0000${opts.cwd}` : bot;
+      const out = newThreads.get(dedupeKey);
       if (out) return out;
-      const made = createThread(bot, undefined, true).finally(() => newThreads.delete(bot));
-      newThreads.set(bot, made);
+      const made = createThread(bot, opts?.title, true, opts?.cwd).finally(() => newThreads.delete(dedupeKey));
+      newThreads.set(dedupeKey, made);
       return made;
+    },
+    async moveThread(bot, thread, cwd) {
+      const res = await threadReq("thread.move", { bot, thread, cwd });
+      const known = (state.threads[bot] ?? []).find((r) => r.thread === thread);
+      if (known) {
+        dispatch({ type: "thread.upsert", bot, row: { ...known, cwd: res.cwd } });
+      }
+      void loadProjects(bot);
     },
     async newThreadWith(bot, first) {
       const thread = await createThread(bot); // not the guarded + press: each submission carries its own first message

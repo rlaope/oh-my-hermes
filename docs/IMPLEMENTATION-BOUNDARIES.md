@@ -162,8 +162,7 @@ check-then-use window remains under the per-user temp root.
   `NETWORK_CLIENT_BRIDGES`; only `src/commands/local_setup.py` may import it.
 - **Show-reel provider scripts**: `src/skills/show_reel_toolkit/scripts/eleven.py`
   and `narrate.py` (ElevenLabs TTS/STT/SFX/music by spawning `curl`, key from
-  `ELEVENLABS_API_KEY` only, passed on curl's stdin) and `codex_ref_image.sh`
-  (the user's signed-in codex CLI) ship as inert package data. Only the user
+  `ELEVENLABS_API_KEY` only, passed on curl's stdin) ship as inert package data. Only the user
   runs them, with their own credential; without it they exit 2 and send
   nothing. OMH core, install, update, routing and doctor never import or
   execute them; `eleven.py` is in INVARIANT 1's `PROCESS_SPAWN_ALLOWLIST`, and
@@ -496,10 +495,9 @@ The one-line form of the same exceptions, formerly under What This Repo Is in
   mode spends no token and reads OMH's own state. The TUI and omher (its bridge
   reads the same contract, BOUNDARY rule 96) only fill their empty composer
   (Tab or Right); nothing sends it.
-- The `show-reel` toolkit scripts `toolkit/scripts/eleven.py`, `narrate.py`
-  (ElevenLabs, by spawning `curl` with the key on stdin) and
-  `codex_ref_image.sh` (the user's codex CLI): package data the user runs with
-  their own `ELEVENLABS_API_KEY` or codex login. OMH never imports or runs
+- The `show-reel` toolkit scripts `toolkit/scripts/eleven.py` and `narrate.py`
+  (ElevenLabs, by spawning `curl` with the key on stdin): package data the user
+  runs with their own `ELEVENLABS_API_KEY`. OMH never imports or runs
   them; without the credential they exit 2. `eleven.py` is in INVARIANT 1's
   `PROCESS_SPAWN_ALLOWLIST`.
 - The `github-event-ops` toolkit scripts `toolkit/scripts/pr_watch.py` (a

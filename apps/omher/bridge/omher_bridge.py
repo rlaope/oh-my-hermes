@@ -61,6 +61,7 @@ from datetime import date, datetime, time as datetime_time, timezone
 from http import HTTPStatus
 from itertools import chain
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 try:  # the folder chat record's lock (`folder-chats.lock`): fcntl on POSIX, msvcrt on Windows
@@ -72,7 +73,7 @@ try:
 except ImportError:
     msvcrt = None
 
-VERSION = "1.3.7"
+VERSION = "1.3.8"
 # How this bridge names itself on each gateway connection (`client.capabilities`); Hermes stamps its turns with it.
 OMHER_CLIENT = {"name": "omher", "version": VERSION}
 BOT_CHAT_TITLE = "Bot Chat"
@@ -504,7 +505,7 @@ GUARDED_READ_OPS = frozenset({
     "hello", "bots.list", "bots.info", "bots.page", "bots.avatar", "bots.platforms", "bots.templates",
     "bots.kanban_board", "bots.kanban_board_named", "bots.routes", "bots.restart_scope", "bots.ready", "commands.list", "skills.list",
     "skills.detail", "links.places", "routines.list", "automations.list", "automations.proof", "runs.list",
-    "runs.get", "runs.prs", "runs.cli", "runs.node_session", "tasks.linear", "thread.list", "thread.prs",
+    "runs.get", "runs.prs", "runs.cli", "runs.node_session", "tasks.linear", "thread.list", "thread.prs", "projects.list",
     "elsewhere.list", "inbox.list", "rooms.list", "rooms.state", "rooms.log", "panel.terminal", "panel.worktrees",
     "panel.diff", "panel.ship_state", "media.read", "usage.read", "accounts.list", "accounts.pool", "fallback.get",
     "models.options", "mcp.status", "plugins.list", "plugins.catalog", "plugins.audit", "display.status",
@@ -4211,6 +4212,7 @@ def read_commands(profile_dir: Path | None = None) -> list[dict]:
 
 USAGE_FILES = 5               # newest session files read per CLI
 USAGE_TAIL = 512 * 1024       # bytes read from the end of each file
+CLAUDE_ANSWER_AFTER = 300     # an answer this many seconds after a refused request was asked for after it
 AGY_USAGE_FILES = 32          # newest Antigravity transcripts scanned
 AGY_USAGE_DAYS = 7            # window for Antigravity local activity
 AGY_MODEL_MAX = 80
@@ -4224,6 +4226,8 @@ _CLAUDE_WINDOWS = {"five_hour": "5 hours", "seven_day": "Weekly", "seven_day_opu
 # account limited or near: a weekly Opus limit leaves Sonnet sessions working. Whether it limits the account for a
 # session is the app's decision, from the models its running sessions use (Settings › Accounts' auto-switch).
 _CLAUDE_MODEL_WINDOWS = {"seven_day_opus": "opus", "seven_day_sonnet": "sonnet"}
+# The windows known to hold for every model: any Claude answer after a refusal on one shows that refusal is over.
+_CLAUDE_ACCOUNT_WINDOWS = ("five_hour", "seven_day")
 # Codex's shared limit in its `rate_limits` events (`limit_id`); another id is one model's own bucket.
 _CODEX_SHARED_LIMIT = "codex"
 
@@ -4342,13 +4346,41 @@ def _find_key(obj, key: str, depth: int = 0):
     return None
 
 
-def _claude_limit_hit(root: Path) -> tuple[float, dict] | None:
+def _claude_answered_after(files, since: float) -> bool:
+    """Whether a Claude model answered in one of `files` later than `since` (Claude Code's own error lines carry the
+    model `<synthetic>` and do not count)."""
+    for _, path in files:
+        for line in _tail_lines(path, '"assistant"'):
+            try:
+                ev = json.loads(line)
+            except (ValueError, RecursionError):
+                continue
+            if not isinstance(ev, dict) or ev.get("type") != "assistant":
+                continue
+            try:
+                ts = datetime.fromisoformat(str(ev.get("timestamp"))).timestamp()
+            except ValueError:
+                continue  # not `_to_ts`: a time that cannot be read is no answer from just now
+            if ts <= since:
+                break
+            message = ev.get("message")
+            model = message.get("model") if isinstance(message, dict) else None
+            if not ev.get("isApiErrorMessage") and isinstance(model, str) and model.startswith("claude-"):
+                return True
+    return False
+
+
+def _claude_limit_hit(root: Path) -> tuple[float, dict, bool] | None:
     """The newest request that hit a limit in Claude Code's transcripts (`rate_limit_info`: a state and a reset
-    time, no %), as (event time, provider before `_finish`). Claude Code writes it only when a request was refused."""
+    time, no %), as (event time, provider before `_finish`, whether it is over). Claude Code writes it only when a
+    request was refused. The transcripts do not say which login was refused, and `/login` keeps the folder: once
+    Claude answers again after a 5-hour or weekly refusal, that limit is another login's or has lifted, so it is over.
+    An answer paid with an API key looks the same in the transcripts and ends it too; the next refusal brings it back."""
     if not root.is_dir():
         return None
     best = None  # (event ts, mtime, rate_limit_info)
-    for mtime, path in _newest(root.glob("*/*.jsonl")):
+    files = _newest(root.glob("*/*.jsonl"))
+    for mtime, path in files:
         for line in _tail_lines(path, '"rate_limit_info"'):
             try:
                 ev = json.loads(line)
@@ -4371,13 +4403,14 @@ def _claude_limit_hit(root: Path) -> tuple[float, dict] | None:
     status = str(info.get("status"))
     state = "limited" if status == "rejected" else "near" if status == "allowed_warning" else "ok"
     model = _CLAUDE_MODEL_WINDOWS.get(kind)
+    over = state == "limited" and kind in _CLAUDE_ACCOUNT_WINDOWS and _claude_answered_after(files, ts + CLAUDE_ANSWER_AFTER)
     if model:
         # a request refused on one model's window: that window is limited (it has no %), the account is not
         window["model"] = model
         if state == "limited":
             window["limited"] = True
         state = "ok"
-    return ts, {"id": "claude", "windows": [window], "state": state, "source_mtime": mtime}
+    return ts, {"id": "claude", "windows": [window], "state": state, "source_mtime": mtime}, over
 
 
 def _claude_label(kind: str) -> str:
@@ -4425,9 +4458,18 @@ def _claude_record(user_home: Path, account: str) -> tuple[float, dict] | None:
 
 
 def _claude_usage(user_home: Path, now: float, root: Path | None = None, account: str = "default") -> dict | None:
-    """The newer of omher's own record for `account` and the last limit hit in that login's transcripts."""
-    found = [r for r in (_claude_record(user_home, account),
-                         _claude_limit_hit(root or user_home / ".claude" / "projects")) if r]
+    """The newer of omher's own record for `account` and the last limit hit in that login's transcripts. A hit that is
+    over goes, and so does a record of the same limit: one from before it, or one written just after it that still has
+    the refused window's reset time."""
+    record = _claude_record(user_home, account)
+    hit = _claude_limit_hit(root or user_home / ".claude" / "projects")
+    if hit and hit[2]:
+        at, refused = hit[0], hit[1]["windows"][0].get("resets_at")
+        if record and (record[0] <= at or record[0] <= at + CLAUDE_ANSWER_AFTER and refused is not None and any(
+                w.get("resets_at") == refused for w in record[1]["windows"] if "model" not in w)):
+            record = None
+        hit = None
+    found = [r for r in (record, hit) if r]
     if not found:
         return None
     return _finish(max(found, key=lambda r: r[0])[1], now)
@@ -4736,6 +4778,41 @@ def _subscription_bucket_for_provider(provider: str) -> str:
     return "other"
 
 
+def _classify_subscription_row_with_source(
+    provider: str,
+    mode: str,
+    cost_status: str,
+    actual: float | None,
+    *,
+    claude_oauth_signed_in: bool,
+    allow_claude_oauth_fallback: bool = True,
+) -> tuple[str | None, bool]:
+    """Return ``(bucket, inferred)`` for a `session_model_usage` row.
+
+    ``bucket`` is the subscription meter id (`claude`/`codex`/`agy`/`gemini`/`other`)
+    when the row reflects OAuth/subscription usage rather than pay-as-you-go API billing,
+    else `None`. ``inferred`` is `True` only when the row fell back to the legacy
+    `claude_oauth_signed_in` heuristic rather than carrying a positive subscription signal.
+    """
+    if mode in _SUBSCRIPTION_BILLING_MODES or cost_status == "included":
+        return _subscription_bucket_for_provider(provider), False
+    if provider in _SUBSCRIPTION_API_PROVIDERS or provider.endswith(("-oauth", "_oauth")):
+        return _subscription_bucket_for_provider(provider), False
+    # Legacy Hermes builds logged Claude Code OAuth turns under `billing_provider="anthropic"`
+    # with blank `billing_mode`, `actual_cost_usd=0.0`, and `cost_status="estimated"`. Only apply
+    # this heuristic when allowed by the per-DB cutoff (before the first marked anthropic row).
+    if (
+        provider == "anthropic"
+        and claude_oauth_signed_in
+        and allow_claude_oauth_fallback
+        and mode not in _PAYG_BILLING_MODES
+    ):
+        has_actual = actual is not None and math.isfinite(actual) and actual > 0
+        if not has_actual:
+            return "claude", True
+    return None, False
+
+
 def _classify_subscription_row(
     provider: str,
     mode: str,
@@ -4743,22 +4820,19 @@ def _classify_subscription_row(
     actual: float | None,
     *,
     claude_oauth_signed_in: bool,
+    allow_claude_oauth_fallback: bool = True,
 ) -> str | None:
     """Return the subscription meter id (`claude`/`codex`/`agy`/`gemini`/`other`) when a `session_model_usage`
     row reflects OAuth/subscription usage rather than pay-as-you-go API billing, else `None`."""
-    if mode in _SUBSCRIPTION_BILLING_MODES or cost_status == "included":
-        return _subscription_bucket_for_provider(provider)
-    if provider in _SUBSCRIPTION_API_PROVIDERS or provider.endswith(("-oauth", "_oauth")):
-        return _subscription_bucket_for_provider(provider)
-    # Hermes logs Claude Code OAuth turns under `billing_provider="anthropic"` with blank `billing_mode`,
-    # `actual_cost_usd=0.0`, and `cost_status="estimated"`. When Claude Code OAuth is signed in and the row
-    # has no real invoice (`actual_cost_usd > 0`) and no explicit pay-as-you-go `billing_mode`, treat it as
-    # Claude Code subscription activity rather than a fake Anthropic API bill.
-    if provider == "anthropic" and claude_oauth_signed_in and mode not in _PAYG_BILLING_MODES:
-        has_actual = actual is not None and math.isfinite(actual) and actual > 0
-        if not has_actual:
-            return "claude"
-    return None
+    bucket, _ = _classify_subscription_row_with_source(
+        provider,
+        mode,
+        cost_status,
+        actual,
+        claude_oauth_signed_in=claude_oauth_signed_in,
+        allow_claude_oauth_fallback=allow_claude_oauth_fallback,
+    )
+    return bucket
 
 
 def _read_hermes_usage_tables(
@@ -4782,8 +4856,8 @@ def _read_hermes_usage_tables(
     cutoff_day = now_ts - 86400
 
     # Deduplicate identical session_model_usage primary-key rows across scanned DBs (when session_id is present).
-    deduped: dict[tuple, tuple[float, int, str, str | None, str, int, int, int, int, float | None]] = {}
-    anonymous_rows: list[tuple[float, int, str, str | None, str, int, int, int, int, float | None]] = []
+    deduped: dict[tuple, tuple[float, int, str, str | None, bool, str, int, int, int, int, float | None]] = {}
+    anonymous_rows: list[tuple[float, int, str, str | None, bool, str, int, int, int, int, float | None]] = []
 
     for db in _api_db_paths(home):
         sidecars = [Path(f"{db}{sfx}") for sfx in ("-wal", "-shm", "-journal")]
@@ -4818,6 +4892,39 @@ def _read_hermes_usage_tables(
                 "cost_status" if "cost_status" in cols else "''",
                 "last_seen",
             ]
+            # Per-DB cutoff for the legacy `claude_oauth_signed_in` heuristic: once this state.db
+            # contains any positively marked anthropic subscription row (`billing_mode` in
+            # `_SUBSCRIPTION_BILLING_MODES` or `cost_status == 'included'`), unmarked anthropic
+            # rows at or after that timestamp are real API-key spend, not OAuth turns.
+            # Prefer immutable `first_seen` over mutable `last_seen` so ongoing subscription
+            # sessions advancing `last_seen` never shift the cutoff forward over API-key rows.
+            first_marked_anthropic_ts: float | None = None
+            if "billing_mode" in cols or "cost_status" in cols:
+                conds: list[str] = []
+                params: list[object] = []
+                if "billing_mode" in cols:
+                    modes_sql = ", ".join("?" for _ in _SUBSCRIPTION_BILLING_MODES)
+                    conds.append(f"lower(trim(COALESCE(billing_mode, ''))) IN ({modes_sql})")
+                    params.extend(sorted(_SUBSCRIPTION_BILLING_MODES))
+                if "cost_status" in cols:
+                    conds.append("lower(trim(COALESCE(cost_status, ''))) = 'included'")
+                ts_expr = (
+                    "CASE WHEN typeof(first_seen) IN ('integer', 'real') AND first_seen > 0 "
+                    "THEN first_seen ELSE last_seen END"
+                    if "first_seen" in cols
+                    else "last_seen"
+                )
+                marked_row = con.execute(
+                    f"SELECT MIN({ts_expr}) FROM session_model_usage "
+                    "WHERE lower(trim(COALESCE(billing_provider, ''))) = 'anthropic' "
+                    f"AND typeof({ts_expr}) IN ('integer', 'real') "
+                    f"AND ({' OR '.join(conds)})",
+                    tuple(params),
+                ).fetchone()
+                if marked_row is not None:
+                    cand = _num(marked_row[0])
+                    if cand is not None and math.isfinite(cand):
+                        first_marked_anthropic_ts = cand
             # Release the SQLite reader before processing a large profile, then discard raw rows as
             # their normalized entries are retained. A failed read still skips the profile as a unit.
             rows = deque(con.execute(
@@ -4861,12 +4968,14 @@ def _read_hermes_usage_tables(
             total_tok = inp + out + cache
             actual = _num(raw_actual)
             est = _num(raw_est)
-            sub_bucket = _classify_subscription_row(
+            allow_fallback = first_marked_anthropic_ts is None or seen < first_marked_anthropic_ts
+            sub_bucket, sub_inferred = _classify_subscription_row_with_source(
                 provider,
                 mode,
                 cost_status,
                 actual,
                 claude_oauth_signed_in=claude_oauth_signed_in,
+                allow_claude_oauth_fallback=allow_fallback,
             )
             row_cost: float | None = None
             if sub_bucket is None:
@@ -4877,7 +4986,7 @@ def _read_hermes_usage_tables(
             if total_tok <= 0 and calls <= 0 and row_cost is None:
                 continue
             model = _clean_short_model(raw_model) or ""
-            entry = (seen, total_tok, provider, sub_bucket, model, calls, inp, out, cache, row_cost)
+            entry = (seen, total_tok, provider, sub_bucket, sub_inferred, model, calls, inp, out, cache, row_cost)
             sid_text = str(sid or "").strip()
             if sid_text:
                 pk = (sid_text, str(raw_model or ""), str(raw_prov or ""), str(raw_url or ""), mode, str(raw_task or ""))
@@ -4889,9 +4998,9 @@ def _read_hermes_usage_tables(
 
     by_provider: dict[str, dict] = {}
     sub_buckets: dict[str, dict] = {}
-    for seen, total_tok, provider, sub_bucket, model, calls, inp, out, cache, row_cost in chain(deduped.values(), anonymous_rows):
+    for seen, total_tok, provider, sub_bucket, sub_inferred, model, calls, inp, out, cache, row_cost in chain(deduped.values(), anonymous_rows):
         if sub_bucket is not None:
-            if seen >= cutoff_week and sub_bucket != "other":
+            if seen >= cutoff_week:
                 sb = sub_buckets.get(sub_bucket)
                 if sb is None:
                     sb = {
@@ -4900,8 +5009,11 @@ def _read_hermes_usage_tables(
                         "latest_ts": 0.0,
                         "latest_model": None,
                         "source_mtime": 0.0,
+                        "inferred": False,
                     }
                     sub_buckets[sub_bucket] = sb
+                if sub_inferred:
+                    sb["inferred"] = True
                 sb["week"]["calls"] += calls
                 sb["week"]["tokens"] += total_tok
                 sb["week"]["input_tokens"] += inp
@@ -4983,13 +5095,16 @@ def _read_hermes_usage_tables(
     for pid, sb in sub_buckets.items():
         if sb["week"]["tokens"] <= 0 and sb["week"]["calls"] <= 0:
             continue
+        activity: dict = {
+            "day": sb["day"],
+            "week": sb["week"],
+            "model": sb["latest_model"],
+        }
+        if sb["inferred"]:
+            activity["inferred"] = True
         sub_activity[pid] = {
             "source_mtime": sb["source_mtime"] or None,
-            "activity": {
-                "day": sb["day"],
-                "week": sb["week"],
-                "model": sb["latest_model"],
-            },
+            "activity": activity,
         }
     return result, sub_activity
 
@@ -5117,9 +5232,9 @@ def read_usage(user_home: Path | None = None, *, now: float | None = None, which
                             existing["source_mtime"] = sub_act["source_mtime"]
                         if existing.get("state") == "connected" and not existing.get("windows"):
                             existing["state"] = "ok"
-                elif pid == "claude" and claude_oauth_signed_in:
+                elif pid == "other" or (pid == "claude" and claude_oauth_signed_in):
                     providers.append({
-                        "id": "claude",
+                        "id": pid,
                         "windows": [],
                         "state": "ok",
                         "source_mtime": sub_act.get("source_mtime"),
@@ -8684,6 +8799,7 @@ VOICE_AUDIO_B64_MAX = (VOICE_AUDIO_MAX + 2) // 3 * 4
 VOICE_MIME = re.compile(r"(?:audio/[a-z0-9][a-z0-9.+-]{0,40}|video/webm)")  # what Hermes' transcribe route accepts
 VOICE_B64 = re.compile(r"[A-Za-z0-9+/]*={0,2}")
 VOICE_DETAIL = 300       # characters of Hermes' own error text passed on
+VOICE_PROMPT_HINT_MAX = 1000  # characters of the page's prompt hint passed on (`PROMPT_HINT_MAX` in tidy.ts)
 TRANSCRIPT_MAX = 20000   # characters of a transcript passed on
 # Read aloud: Hermes' speak route answers with its first audio file only, and on a host without ffmpeg each provider
 # chunk is its own file (Edge 5000, OpenAI 4096, an unknown provider 4000, NeuTTS and KittenTTS 2000 characters:
@@ -17260,7 +17376,7 @@ PEER_FORWARD = frozenset({
     "subagents.roster", "delegation.status", "delegation.pause",
     "approval.respond", "clarify.respond", "device.declare", "device.respond", "chat.attach",
     "chat.set_model", "models.options", "bots.ready", "bots.rename", "bots.avatar", "bots.set_avatar", "bots.info", "skills.list",
-    "commands.list", "bots.page", "thread.create", "thread.list", "thread.open", "thread.remove", "her.open",
+    "commands.list", "bots.page", "thread.create", "thread.list", "thread.open", "thread.remove", "projects.list", "her.open",
     "links.places", "tasks.linear", "elsewhere.list", "routines.list", "runs.list", "runs.get", "runs.prs",
     "runs.node_session",
     "panel.terminal", "panel.worktrees", "panel.diff", "media.read", "automations.add", "automations.pause",
@@ -17828,12 +17944,19 @@ def _split_block(kind: str, body: str) -> dict | None:
     if not isinstance(obj, dict):
         return None
     if kind == "omher-thread":
-        if set(obj) != {"title", "task"} or not all(isinstance(obj[k], str) for k in obj):
+        keys = set(obj)
+        if keys not in ({"title", "task"}, {"title", "task", "project"}) or not all(isinstance(obj[k], str) for k in obj):
             return None
         title, task = obj["title"].strip(), obj["task"].strip()
         if not title or len(title) > SPLIT_TITLE or "\n" in title or not task or len(task) > SPLIT_TASK:
             return None
-        return {"title": title, "task": task}
+        out = {"title": title, "task": task}
+        if "project" in obj:
+            proj = obj["project"].strip()
+            if not proj or len(proj) > SPLIT_TITLE or "\n" in proj or any(ord(ch) < 32 for ch in proj):
+                return None
+            out["project"] = proj
+        return out
     if set(obj) != {"thread"} or not isinstance(obj["thread"], str) or not obj["thread"].strip():
         return None
     return {"thread": obj["thread"].strip()}
@@ -19188,6 +19311,7 @@ class Conn:
         self.resuming: dict[str, asyncio.Future] = {}
         self.main_lock = asyncio.Lock()  # finds or makes the Bot Chat one request at a time: never two of them
         self.threads: dict[str, dict] = {}  # threads `thread.list` found (stored id -> row): what `thread.open` takes
+        self.projects: list[dict] | None = None  # Hermes projects listed for this bot profile (`projects.tree`)
         self.archiving_threads: set[str] = set()  # refuse a stale open while its archive is being committed
         self.threads_shown = False  # an app that shows threads read them: main-chat turns carry the threads note
         self.thread_ids: set[str] = set()  # the ids omher's record holds for this bot, plus the threads made this run
@@ -19471,7 +19595,9 @@ class Bridge:
             "folder.open": self.op_folder_open, "folder.close": self.op_folder_close,
             "folder.resume": self.op_folder_resume,
             "thread.create": self.op_thread_create, "thread.list": self.op_thread_list,
-            "thread.open": self.op_thread_open, "thread.remove": self.op_thread_remove, "thread.prs": self.op_thread_prs,
+            "thread.open": self.op_thread_open, "thread.remove": self.op_thread_remove,
+            "thread.move": self.op_thread_move, "thread.prs": self.op_thread_prs,
+            "projects.list": self.op_projects_list,
             "her.open": self.op_her_open,
             "panel.terminal": self.op_panel_terminal, "panel.worktrees": self.op_panel_worktrees,
             "panel.diff": self.op_panel_diff, "media.read": self.op_media_read,
@@ -23037,7 +23163,8 @@ class Bridge:
             except OSError as e:  # the thread works now; after a restart it is not listed
                 log.error("thread %s NOT recorded in %s: %s", stored, self.omher_home / THREADS_FILE, e)
             if announce:  # a split thread is announced by `thread.split`, once its task is Hermes'
-                await self.emit("thread.added", conn.name, thread=chat.id, title=chat.title)
+                await self.emit("thread.added", conn.name, thread=chat.id, title=chat.title,
+                                **({"cwd": chat.cwd} if chat.cwd else {}))
         return {**self._thread_row(chat), **self._thread_model(conn, info)}
 
     async def _stored_thread_rows(self, conn: Conn) -> tuple[list[dict], bool]:
@@ -23617,11 +23744,15 @@ class Bridge:
         tag = uuid.uuid5(uuid.NAMESPACE_URL, f"omher-split:{conn.name}:{mid}").hex[:20]
         said = _one_line(asked["text"], SPLIT_ASKED_MAX) if asked else ""
         for n, block in enumerate(creates):
-            stage, tid, title, err = "create", "", block["title"], ""
+            stage, tid, title, err, resolved_cwd = "create", "", block["title"], "", None
             try:
-                made = await self.op_thread_create({"bot": conn.name, "title": block["title"], "key": f"split-{tag}-{n}"},
-                                                   announce=False)
+                if block.get("project"):
+                    resolved_cwd = await self._resolve_bot_project_cwd(conn, block["project"])
+                create_params = {"bot": conn.name, "title": block["title"], "key": f"split-{tag}-{n}",
+                                 **({"cwd": resolved_cwd} if resolved_cwd else {})}
+                made = await self.op_thread_create(create_params, announce=False)
                 tid, title = made["thread"], made["title"] or block["title"]
+                resolved_cwd = made.get("cwd") or resolved_cwd
                 chat = conn.folders.get(tid)
                 if chat is not None:
                     chat.split = True
@@ -23642,12 +23773,136 @@ class Bridge:
                 err = mask_secrets(_one_line(str(e) or type(e).__name__, 200))
             if tid:  # the thread exists (even when its task could not be sent): its row and the link line
                 await self.emit("thread.split", conn.name, thread=tid, title=title, message=mid, task=block["task"],
+                                **({"cwd": resolved_cwd} if resolved_cwd else {}),
                                 **({"asked": said} if said else {}))
             if stage:
                 await self.emit("thread.split_failed", conn.name, title=block["title"], message=mid, stage=stage,
                                 error=err, **({"thread": tid} if tid else {}))
             elif tid in conn.split_threads:
                 await self._record_split(conn, tid)
+
+    async def _fetch_bot_projects(self, conn: Conn) -> tuple[bool, list[dict], dict[str, str]]:
+        """Read Hermes' profile-scoped `projects.tree` for ``conn``; degrade cleanly when Hermes lacks `projects.*`."""
+        try:
+            res = await self._call(conn, "projects.tree")
+        except Exception as e:
+            if _named(e, "GatewayRPCError"):
+                conn.projects = []
+                return False, [], {}
+            raise
+        raw_nodes = res.get("projects") if isinstance(res, dict) else None
+        if not isinstance(raw_nodes, list):
+            conn.projects = []
+            return True, [], {}
+        projects: list[dict] = []
+        session_projects: dict[str, str] = {}
+        for node in raw_nodes:
+            if not isinstance(node, dict) or node.get("isNoProject"):
+                continue
+            pid = str(node.get("id") or "").strip()
+            name = str(node.get("label") or node.get("name") or "").strip()
+            if not pid or not name:
+                continue
+            raw_path = node.get("path")
+            primary = raw_path.strip() if isinstance(raw_path, str) and raw_path.strip() else None
+            folders: list[str] = []
+            if primary:
+                folders.append(primary)
+            raw_folders = node.get("folders")
+            if isinstance(raw_folders, list):
+                for item in raw_folders:
+                    f = item.strip() if isinstance(item, str) else (
+                        item.get("path", "").strip() if isinstance(item, dict) and isinstance(item.get("path"), str) else ""
+                    )
+                    if f and f not in folders:
+                        folders.append(f)
+            sids: set[str] = set()
+            for sid in (node.get("sessionIds") or []):
+                if isinstance(sid, str) and sid:
+                    sids.add(sid)
+            for row in (node.get("previewSessions") or []):
+                if isinstance(row, dict):
+                    sid = str(row.get("id") or row.get("session_id") or "")
+                    if sid:
+                        sids.add(sid)
+            for repo in (node.get("repos") or []):
+                if not isinstance(repo, dict):
+                    continue
+                for lane in (repo.get("groups") or []):
+                    if not isinstance(lane, dict):
+                        continue
+                    for row in (lane.get("sessions") or []):
+                        if isinstance(row, dict):
+                            sid = str(row.get("id") or row.get("session_id") or "")
+                            if sid:
+                                sids.add(sid)
+            for sid in sids:
+                session_projects[sid] = pid
+            projects.append({
+                "id": pid,
+                "name": name,
+                "path": primary or (folders[0] if folders else None),
+                "folders": folders,
+                "is_auto": bool(node.get("isAuto", False)),
+                **({"color": node["color"]} if isinstance(node.get("color"), str) and node["color"] else {}),
+                **({"icon": node["icon"]} if isinstance(node.get("icon"), str) and node["icon"] else {}),
+            })
+        conn.projects = projects
+        return True, projects, session_projects
+
+    async def _resolve_bot_project_cwd(self, conn: Conn, project_ref: str) -> str | None:
+        """Resolve an `omher-thread` project name strictly against projects Hermes listed for ``conn``'s profile."""
+        needle = project_ref.strip().casefold()
+        if not needle:
+            return None
+        if conn.projects is None:
+            try:
+                await self._fetch_bot_projects(conn)
+            except Exception as e:
+                log.debug("projects.tree during split %s: %s", conn.name, e)
+                return None
+        for proj in (conn.projects or ()):
+            if proj["name"].casefold() == needle or proj["id"].casefold() == needle:
+                candidates = ([proj["path"]] if proj.get("path") else []) + list(proj.get("folders") or ())
+                for folder in candidates:
+                    if isinstance(folder, str) and os.path.isabs(folder) and os.path.isdir(folder):
+                        return folder
+                return None
+        return None
+
+    async def op_projects_list(self, p) -> dict:
+        """Hermes projects assigned to this bot's profile (`projects.tree`, read-only; empty when unsupported)."""
+        conn = await self._conn(p.get("bot"))
+        supported, projects, session_projects = await self._fetch_bot_projects(conn)
+        return {"supported": supported, "projects": projects, "session_projects": session_projects}
+
+    async def op_thread_move(self, p) -> dict:
+        """Move one recorded thread to another workspace folder through Hermes' own `session.workspace.move`."""
+        conn = await self._conn(p.get("bot"))
+        tid = self._thread_known(conn, p.get("thread"))
+        cwd = p.get("cwd")
+        if not isinstance(cwd, str) or not os.path.isabs(cwd) or not os.path.isdir(cwd):
+            raise BridgeError("bad_request", "cwd must be an existing folder")
+        try:
+            res = await self._call(conn, "session.workspace.move", session_key=tid, cwd=cwd)
+        except Exception as e:
+            if _named(e, "GatewayRPCError"):
+                raise BridgeError("unsupported", mask_secrets(_one_line(str(e) or "session.workspace.move failed", 200)))
+            raise
+        new_cwd = str((res.get("cwd") if isinstance(res, dict) else None) or cwd)
+        if tid in conn.threads:
+            conn.threads[tid] = {**conn.threads[tid], "cwd": new_cwd}
+        chat = conn.folders.get(tid)
+        if chat is not None:
+            chat.cwd = new_cwd
+        await self.emit("thread.moved", conn.name, thread=tid, cwd=new_cwd)
+        out = {"thread": tid, "cwd": new_cwd}
+        if isinstance(res, dict):
+            if isinstance(res.get("branch"), str):
+                out["branch"] = res["branch"]
+            if isinstance(res.get("git_repo_root"), str):
+                out["git_repo_root"] = res["git_repo_root"]
+        return out
 
     async def op_thread_remove(self, p) -> dict:
         """Take a thread out of the bot's list: interrupt it when it runs, withdraw the asks it holds, then archive it

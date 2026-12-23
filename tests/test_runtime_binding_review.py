@@ -142,7 +142,10 @@ class RuntimeBindingReviewTests(unittest.TestCase):
                         if hermes == (home_key == 'hermes_home'):
                             raise paths.RuntimeBindingError('PRIVATE_PATH')
                         return self.home if hermes else self.store
+                    def bind_both(omh_home=None, hermes_home=None):  # the tool hooks bind both homes in one call
+                        return bind(omh_home), bind(hermes_home, hermes=True)
                     with patch.object(paths, 'plugin_home', side_effect=bind), \
+                            patch.object(paths, 'plugin_homes', side_effect=bind_both), \
                             patch.object(module, 'observe_plugin_hook_call') as observer:
                         result = getattr(module, name)(tool_name='read_file', host='host', session_id='s')
                     observer.assert_not_called()
@@ -166,7 +169,7 @@ class RuntimeBindingReviewTests(unittest.TestCase):
         for error in (paths.RuntimeBindingError('PRIVATE_PATH'), OSError('PRIVATE_PATH'),
                       RuntimeError('PRIVATE_PATH'), paths.UnattributableSessionError('PRIVATE_PATH')):
             with self.subTest(error=type(error).__name__):
-                with patch.object(paths, 'plugin_home', side_effect=error), \
+                with patch.object(paths, 'plugin_homes', side_effect=error), \
                         patch.object(tool_hooks, 'observe_plugin_hook_call') as observer:
                     result = tool_hooks.pre_tool_call(tool_name='read_file', session_id='s')
                 observer.assert_not_called()
@@ -354,6 +357,8 @@ class RuntimeBindingReviewTests(unittest.TestCase):
             with self.subTest(hook=name):
                 with patch.object(paths, 'plugin_home',
                                   side_effect=paths.UnattributableSessionError('PRIVATE_PATH')), \
+                        patch.object(paths, 'plugin_homes',
+                                     side_effect=paths.UnattributableSessionError('PRIVATE_PATH')), \
                         patch.object(module, 'observe_plugin_hook_call') as observer:
                     result = getattr(module, name)(tool_name='read_file', host='host', session_id='s')
                 observer.assert_not_called()

@@ -36,6 +36,8 @@ const ALLOWED = new Set([
   "hello",
   // the sidebar reads each listed bot's threads (a read)
   "thread.list",
+  // Spaces reads each bot's Hermes projects through read-only `projects.tree` (BOUNDARY rule 119)
+  "projects.list",
   // every bot's automations, read from files (no gateway)
   "automations.list",
   // multi-bot rooms metadata list (read-only)

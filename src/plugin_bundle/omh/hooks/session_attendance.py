@@ -210,7 +210,7 @@ def is_single_query_session(session_id: object) -> bool:
     )
 
 
-def escalation_can_reach_a_person(session_id: object) -> bool:
+def escalation_can_reach_a_person(session_id: object, *, omh_home: str = "") -> bool:
     """Whether a human-approval prompt raised here has somebody to answer it.
 
     False for a delegated child, for the three programmatic platforms the
@@ -218,7 +218,7 @@ def escalation_can_reach_a_person(session_id: object) -> bool:
     sessions, including interactive gateways, unknown platforms and cron,
     retain the ask rules' escalation behavior.
     """
-    if session_is_delegated(session_id):
+    if session_is_delegated(session_id, omh_home=omh_home):
         return False
     if is_single_query_session(session_id):
         return False

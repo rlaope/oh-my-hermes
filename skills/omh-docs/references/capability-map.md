@@ -40,7 +40,7 @@ Representative exact public skills across the catalog:
 | Area | Public skill examples |
 | --- | --- |
 | Operations | `omh-support-operations`, `omh-deploy-and-monitor` |
-| Design | `omh-design-orchestration`, `omh-design-quality-gate` |
+| Design | `omh-apple-design`, `omh-visual-qa` |
 | Frontend | `omh-frontend`, `omh-frontend-refactor` |
 | Budget variance, cash and close risk | `omh-finance-analysis` |
 | Planning | `ulw-plan`, `ulw-interview`, `ulw-context` |

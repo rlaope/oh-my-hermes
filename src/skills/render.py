@@ -1929,7 +1929,7 @@ Compact lane map:
 - Intent -> plan: `deep-interview`, `ralplan`, `plan`, `dag-ulw`, `loop`.
 - Research and company ops: `research`, `source-finder`, `research-department`, `paper-learning`, `feedback-triage`, `strategy-brief`, `meeting-brief`.
 - Retained knowledge: `wiki`.
-- Materials and visual summaries: `design-quality-gate`, `frontend`, `accessibility-audit`, `visual-qa`, `materials-package`, `img-summary`, `report-package`, `deliverable-package`.
+- Materials and visual summaries: `frontend`, `accessibility-audit`, `visual-qa`, `materials-package`, `img-summary`, `report-package`, `deliverable-package`.
 - Operations and evidence gates: `workspace-audit`, `production-audit`, `verification-gate`, `agent-evaluation`, `rules-distill`, `agent-ops-review`, `harness-session-inventory`, `ops-observability-card`, `instinct-ledger`, `workflow-learning`.
 - Coding handoff and review: `idea-to-deploy`, `code-review`, `ultrawork`, `ultraqa`.
 
@@ -3588,16 +3588,16 @@ def _progressive_workflow_body(definition: SkillDefinition, name: str) -> str:
 
 An explainer, motion graphics, kinetic type, a logo or title intro, a 3D scene, a data-viz animation, a music visual or a short, with no product claim, real UI or brand asset on screen, takes this lane. It skips the source register, the rights register and the full concept comparison; it never skips a render.
 
-- Defaults, each labeled as an assumption and overridden by anything the user said: 16:9 1920x1080, 30 fps, 20-30 s when no duration is given (about 2.5 s per beat), muted unless music is asked for, on-screen text in the user's language. Ask only for a fact that cannot be recovered.
-- Choose a concept from the brief and record its assumptions. Use `references/genres.md` for optional techniques. Then probe the renderer, because the file you write depends on it.
-- Probe the renderer read-only, in the order `references/genres.md` gives: the `hyperframes` CLI only when `command -v hyperframes` finds it (`npx` would download it), then `toolkit/scripts/render.mjs` (setup in `toolkit/README.md`: `skill_view(name='omh-show-reel', file_path='toolkit/README.md')`) with a local Chrome, `puppeteer-core` and FFmpeg, then a frame renderer already installed (such as Python with Pillow) piped to FFmpeg. If none runs, HOLD with the exact install command and ask for consent once; never install, download fonts or call a paid API on your own.
+- Defaults, each labeled as an assumption and overridden by anything the user said: the channel's shape (9:16 for a Reel, Short or TikTok, else 16:9 1920x1080), 30 fps, 20-30 s when no duration is given, muted unless music is asked for, on-screen text in the user's language. Ask only for a fact that cannot be recovered.
+- Probe the renderer read-only before writing, because the file you write depends on it: the `hyperframes` CLI only when `command -v hyperframes` finds it (`npx` would download it), then `toolkit/scripts/render.mjs` (setup in `toolkit/README.md`: `skill_view(name='omh-show-reel', file_path='toolkit/README.md')`) with a local Chrome, `puppeteer-core` and FFmpeg, then a frame renderer already installed (such as Python with Pillow) piped to FFmpeg. If none runs, HOLD with the exact install command and ask for consent once; never install, download fonts or call a paid API on your own.
 - Author for the renderer found, with a deterministic seek and no `Math.random()` or wall clock: HyperFrames takes `data-*` timing and a paused GSAP timeline; `render.mjs` renders only a `new_project.py NEW --font FILE` scaffold, not a standalone HTML.
-- Inspect style frames at the riskiest beats, render a short draft, run `motion_check.py` and read its frame strip; play it where the host can. Keep valid beats. For a specific defect, revise within budget, replay the affected transition and check what must stay intact. Export, then measure codec, dimensions, fps, duration, size and sha256 with `ffprobe`; deliver the path with those facts. A storyboard or an HTML file alone is HOLD, not delivery.
-- Compose for the target crop. Tie each accent and camera move to a reading cue. Hold the camera still when the action carries the beat. Remove decorative meta text (window titles, dimension labels, invented paths).
-- Choose cuts by purpose. Keep required dates, captions and evidence readable even in a short clip. Reserve the single-stat brand promo recipe in `references/craft-design.md` for the matching brief.
+- Work through `references/film-loop.md`: story on a rough cut, worst beat first, then the encoded file. Measure codec, dimensions, fps, duration, size and sha256 with `ffprobe` and deliver the path with those facts. A storyboard or an HTML file alone is HOLD, not delivery.
+- Hold the camera still when the action carries the beat, keep required dates, captions and evidence readable, and leave out decorative meta text (window titles, dimension labels, invented paths).
 - A product claim, a real UI or a brand asset on screen moves the video to the full method below.
 
 {bundled_boundary}## Production Method
+
+This section is for product, launch, brand and work films. An idea video needs none of its files, registers or manifests: `references/film-loop.md` and the checks it names are the whole method.
 
 Read `references/procedure.md` for the ordered brief → source verification → concept selection → segment direction → measured timing → authored motion → critique/revision → export → QA → delivery method. `references/full-contract.md` owns boundaries, quality and completion criteria; read it before production, not after export.
 
@@ -3615,7 +3615,7 @@ Category: `{definition.category}`. Phase: `{definition.phase}`. Hermes role: `{d
 
 ## Completion Checklist
 
-- Load the full-contract checklist and `references/render-qa-delivery.md` before claiming completion; separate generated, attached, received and published.
+- For the full method, load the full-contract checklist and `references/render-qa-delivery.md` before claiming completion. For every film, separate generated, attached, received and published.
 - Preserve the user's stop conditions, language choices and literal tokens. Keep conversation reply language and host voice independent of content language.
 - Report actual files, source package, observed checks and every missing required check; publication needs separate exact-target approval, and every paid call on the user's own credits or plan (ElevenLabs narration, voice, STT, SFX or music; codex images or `codex exec` text runs) runs only after `omh-spend-gate`'s card and their typed yes to it.
 
@@ -8991,7 +8991,7 @@ Representative exact public skills across the catalog:
 | Area | Public skill examples |
 | --- | --- |
 | Operations | `omh-support-operations`, `omh-deploy-and-monitor` |
-| Design | `omh-design-orchestration`, `omh-design-quality-gate` |
+| Design | `omh-apple-design`, `omh-visual-qa` |
 | Frontend | `omh-frontend`, `omh-frontend-refactor` |
 | Budget variance, cash and close risk | `omh-finance-analysis` |
 | Planning | `ulw-plan`, `ulw-interview`, `ulw-context` |
@@ -14981,15 +14981,13 @@ brief does not prove coding, accessibility, visual QA, or Apple certification.
 
 ## Compose remediation
 
-- Use `design-orchestration` for broad direction and alternatives.
-- Use `frontend` for Apple-inspired web or selected-owner implementation briefs.
-- Use `design-quality-gate` for a broad craft and content bar.
+- Use `frontend` for broad direction, alternatives, and Apple-inspired web or
+  selected-owner implementation briefs.
 - Use `accessibility-audit` for semantic, keyboard, VoiceOver, WCAG, and
   assistive-technology evidence.
-- Use `visual-qa` for fresh captured states, viewports, motion, and visual
-  PASS/REVISE/BLOCK.
-- Use `award-bar-score` only for an external web-award rubric, never as Apple
-  compliance.
+- Use `visual-qa` for fresh captured states, viewports, motion, the craft and
+  content bar, and visual PASS/REVISE/BLOCK. Its web-award rubric is never
+  Apple compliance.
 
 The selected coding owner remains the implementation owner; do not substitute
 one by default. Return the smallest applicable handoff and the missing checks
@@ -15031,7 +15029,7 @@ def _design_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
             _screenshot_loop_reference(),
         ),
         SkillReferenceTemplate(
-            "design-quality-gate",
+            "visual-qa",
             "references/design-critique-rubric.md",
             _design_critique_rubric_reference(),
         ),
@@ -15327,15 +15325,15 @@ read as references; the wording here is OMH's own.
 """
 
 
-def award_bar_score_reference_templates() -> list[SkillReferenceTemplate]:
-    return list(_award_bar_score_reference_templates_cached())
+def award_judging_reference_templates() -> list[SkillReferenceTemplate]:
+    return list(_award_judging_reference_templates_cached())
 
 
 @lru_cache(maxsize=1)
-def _award_bar_score_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
+def _award_judging_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
     return (
         SkillReferenceTemplate(
-            "award-bar-score",
+            "visual-qa",
             "references/award-judging-model.md",
             _award_judging_model_reference(),
         ),
@@ -16171,7 +16169,7 @@ So the diff localizes hotspots; it does not score:
   fields from the verdict, because they answer a different question.
 
 The score comes from the rubric instead: the axes in
-`omh-design-quality-gate/references/design-critique-rubric.md`, judged against
+`references/design-critique-rubric.md`, judged against
 the declared target, with `differences` as the working record of every
 deduction.
 

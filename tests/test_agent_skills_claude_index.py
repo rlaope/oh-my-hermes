@@ -56,7 +56,8 @@ class ClaudeDescriptionProducerTests(unittest.TestCase):
     def test_no_skill_added_or_removed_and_only_skill_files_differ(self):
         self.assertEqual(self.claude.keys(), self.portable.keys())
         # heretic and mobile-pair each add one skill (124 -> 126).
-        self.assertEqual(len(self.skills), 126)
+        # Three design skills folded into frontend and visual-qa (126 -> 123).
+        self.assertEqual(len(self.skills), 123)
         for relative, content in self.portable.items():
             if relative not in self.skills:
                 self.assertEqual(self.claude[relative], content, relative)
@@ -119,6 +120,20 @@ class ClaudeDescriptionProducerTests(unittest.TestCase):
         self.assertEqual(cut, "[omh] Check the build output and report every failure…")
         tail = shorten_description("[omh] " + "word " * 12 + "and the", 40)
         self.assertTrue(tail.endswith("word…"), tail)
+
+    def test_frontmatter_description_preserves_unicode_line_separators_and_ignores_malformed_json(self):
+        from omh.install.agent_skills_projection import _frontmatter_description, claude_skill_files
+
+        for sep in ("\u2028", "\u2029", "\u0085"):
+            desc = f"First{sep}second."
+            skill = f"---\nname: sample\ndescription: {json.dumps(desc, ensure_ascii=False)}\n---\nBody\n"
+            with self.subTest(sep=repr(sep)):
+                self.assertEqual(_frontmatter_description(skill), desc)
+                projected = claude_skill_files({"sample/SKILL.md": skill})
+                self.assertEqual(_frontmatter_description(projected["sample/SKILL.md"]), desc)
+        malformed = "---\nname: sample\ndescription: not valid json\n---\nBody\n"
+        self.assertIsNone(_frontmatter_description(malformed))
+        self.assertEqual(claude_skill_files({"sample/SKILL.md": malformed})["sample/SKILL.md"], malformed)
 
 
 class CommittedPackTests(unittest.TestCase):

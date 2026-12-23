@@ -238,6 +238,8 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "thread.create": { send: "without", field: "cwd", key: FOLDER, why: "cwd would be a folder of this computer; a plain thread sends none" },
   "thread.list": ok("bot name only"),
   "thread.open": ok("a thread id the server listed"),
+  "thread.move": { send: "never", key: FOLDER, why: "cwd is a folder path; moving a thread's workspace stays on the computer hosting the bot" },
+  "projects.list": ok("bot name only"),
   "thread.remove": ok("a thread id the server listed"),
   "thread.prs": ok("a thread id the server listed"),
   "runs.node_session": ok("run, node or ref ids the server's own reads named"),

@@ -274,13 +274,12 @@ class PageColourTests(ToolCase):
 
 
 class LoudnessTests(ToolCase):
-    def test_default_synth_mix_finish_chain_meets_its_own_spec(self):
-        spec = {"duration": 6, "sample_rate": 48000, "seed": 3, "sections": [{"start": 0, "end": 6, "notes": [48, 55, 60], "energy": .6}], "events": [{"kind": "boom", "at": 3}]}
-        (self.root / "music.json").write_text(json.dumps(spec), encoding="utf-8")
+    def test_default_mix_finish_chain_meets_its_own_spec(self):
+        # A quiet supplied track with one loud hit: far from -14 LUFS, and with peaks the limiter must hold.
+        ffmpeg("-f", "lavfi", "-i", "aevalsrc='0.05*sin(2*PI*130*t)+0.05*sin(2*PI*196*t)+if(gte(t,3),0.7*exp(-7*(t-3))*sin(2*PI*60*(t-3)),0)':d=6:s=48000",
+               "-ac", "2", "-c:a", "pcm_s16le", self.root / "score.wav")
         (self.root / "mix.json").write_text(json.dumps({"duration": 6, "sample_rate": 48000, "mode": "music-only", "music": {"file": "score.wav"}}), encoding="utf-8")
         run = lambda script, *args: subprocess.run([sys.executable, str(KIT / "scripts" / script), *map(str, args)], capture_output=True, text=True, timeout=180)
-        made = run("synth_music.py", self.root / "music.json", "--out", self.root / "score.wav")
-        self.assertEqual(made.returncode, 0, made.stderr)
         mixed = run("mix.py", self.root / "mix.json", "--out", self.root / "mix.wav", "--ffmpeg", FFMPEG)
         self.assertEqual(mixed.returncode, 0, mixed.stderr)
         receipt = json.loads((self.root / "mix.receipt.json").read_text(encoding="utf-8"))

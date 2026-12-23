@@ -3032,7 +3032,7 @@ body.split-dragging .xterm {
   color: var(--ink);
 }
 
-/* ---- Centered 500px Cmd+T New Terminal Launcher (GotoPicker aesthetic, 1-depth device rail) ---- */
+/* ---- Centered 500px Cmd+N New Terminal Launcher (GotoPicker aesthetic, 1-depth device rail) ---- */
 .ss-launcher-veil {
   position: fixed;
   inset: 0;
@@ -3452,7 +3452,7 @@ body.split-dragging .xterm {
   flex: none;
 }
 
-/* Hermes Cloud machines in sidebar & Cmd+T launcher (rule 88) */
+/* Hermes Cloud machines in sidebar & Cmd+N launcher (rule 88) */
 .tg-dev-dot {
   width: 6px;
   height: 6px;

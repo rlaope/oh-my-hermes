@@ -22,8 +22,10 @@ MOCK_ONLY: dict[str, str] = {}
 
 # Ops the bridge serves that are not in protocol.json: op -> where the window types it.
 BRIDGE_EXTRAS: dict[str, str] = {
+    "projects.list": "src/threads/types.ts ThreadOps",
     "thread.create": "src/threads/types.ts ThreadOps",
     "thread.list": "src/threads/types.ts ThreadOps",
+    "thread.move": "src/threads/types.ts ThreadOps",
     "thread.open": "src/threads/types.ts ThreadOps",
     "thread.prs": "src/threads/types.ts ThreadOps",
     "thread.remove": "src/threads/types.ts ThreadOps",

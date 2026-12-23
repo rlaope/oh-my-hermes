@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>page_check near misses</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px; font: 16px/1.5 system-ui, sans-serif; color: #1c1c1c; background: #fff; }
+  section { margin: 0 0 24px; }
+  .hero { padding: 24px; background: linear-gradient(90deg, #12324a, #5b7486); color: #fff; font-size: 20px; }
+  .edge { color: #767676; }                       /* 4.54:1, just above 4.5 */
+  .large { color: #949494; font-size: 24px; }     /* 3.03:1, enough at 24 px */
+  .fits { height: 20px; overflow: hidden; line-height: 20px; }
+  .tight { height: 15px; overflow: hidden; line-height: 15px; }  /* trims the line box, not the glyphs */
+  .dots { width: 120px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .two { max-width: 200px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .carousel { display: flex; gap: 12px; overflow-x: auto; }
+  .carousel > div { flex: 0 0 220px; padding: 12px; border: 1px solid #777; }
+  .slider { overflow: hidden; }
+  .slider > div { display: flex; gap: 12px; }
+  .slider > div > div { flex: 0 0 70%; padding: 12px; border: 1px solid #777; white-space: nowrap; }
+  .hidden-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .ring:focus-visible { outline: none; box-shadow: 0 0 0 3px #1a5fd0; }
+  .line:focus-visible { outline: none; text-decoration: underline; text-decoration-thickness: 2px; }
+  .spin { width: 24px; height: 24px; background: #12324a; animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+  .muted { color: #5b5b5b; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #161616; color: #ededed; }
+    .edge, .large, .muted { color: #a6a6a6; }
+    .ring:focus-visible { box-shadow: 0 0 0 3px #7fb0ff; }
+  }
+</style>
+</head>
+<body>
+<section class="hero"><p>White text that stays readable across the whole gradient</p></section>
+<section><p class="edge">Just above the body limit</p><p class="large">Large text has a lower limit</p></section>
+<section><div class="fits">결제 수단을 확인하세요</div><div class="tight">결제 수단을 확인하세요</div></section>
+<section><div class="dots" title="아주 긴 프로젝트 이름은 말줄임으로 표시">아주 긴 프로젝트 이름은 말줄임으로 표시</div>
+<div class="two">두 줄까지만 보여 주는 설명 문장입니다. 나머지는 상세 화면에서 이어서 읽을 수 있습니다. 여기부터는 보이지 않습니다.</div></section>
+<section class="carousel"><div>첫 번째 카드 내용</div><div>두 번째 카드 내용</div><div>세 번째 카드 내용</div><div>네 번째 카드 내용</div><div>다섯 번째 카드 내용</div><div>여섯 번째 카드 내용</div><div>일곱 번째 카드 내용</div></section>
+<section class="slider"><div><div>첫 번째 슬라이드 제목입니다</div><div>두 번째 슬라이드 제목입니다</div><div>세 번째 슬라이드 제목입니다</div></div></section>
+<section><span class="hidden-label">Skip to the main content of this page</span><p class="muted">Billed monthly until you cancel.</p></section>
+<section><button class="ring">Delete project</button> <a class="line" href="#top">Archive this project</a></section>
+<section><div class="spin"></div></section>
+</body>
+</html>
