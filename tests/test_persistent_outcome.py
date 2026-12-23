@@ -2309,7 +2309,8 @@ class TheApprovalSaysWhatReallyHappens(unittest.TestCase):
                 mock.patch.object(po, "_cron", return_value={"success": True}), _kanban_host():
             reply = po.stop_outcome(self.home, cid)
         self.assertIn("the disk is full", reply)
-        self.assertIn("a file could not be used", reply)
+        # The marker is a folder here: Windows answers that with "permission denied", other systems with "is a directory".
+        self.assertIn("no permission to write there" if os.name == "nt" else "a file could not be used", reply)
 
 
 
