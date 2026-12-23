@@ -233,10 +233,10 @@ def _transform_tool_result(**kwargs: Any) -> str | None:
     if hinted is not None:
         annotated = hinted
         kwargs = {**kwargs, "result": hinted}
-    short = main_session.reply_hint(kwargs)
-    if short is not None:
-        annotated = short
-        kwargs = {**kwargs, "result": short}
+    noted = main_session.result_note(kwargs)
+    if noted is not None:
+        annotated = noted
+        kwargs = {**kwargs, "result": noted}
     waited = annotate_remote_wait(
         tool_name=kwargs.get("tool_name"),
         args=kwargs.get("args"),

@@ -48,6 +48,8 @@ _CHANGE = ("[OMH main session] For what the person adds to or changes about a ta
            "file a second task for that. The worker starts again from the card you write here. To drop a task call kanban_block.")
 _NEW_CARD = ("The whole card as it has to read now, not a note: a line `Reply:` as in kanban_create, a line `Title:` with the new title, "
              "then the five labels. The old wish is out of it, and the command in Done when fails until the new wish is done.")
+_NEXT = ("If the person's message asks for something to be made, changed or fixed, or complains or hints that something is wrong here, the next "
+         "step is a card (kanban_create, or kanban_comment for a task that exists), not an answer. A question gets its answer.")
 _ACK = "If the person asked nothing else, your whole answer is this line, word for word: "
 _SHORT = "Tell the person what they will have, in at most two short sentences. No cause, no list: the card holds the rest."
 _JUDGE = ("[OMH main session] A worker finished. Write the person the one message they get about it: at most five short lines in the "
@@ -401,17 +403,21 @@ def _answer(turn: _Turn, args: object) -> dict[str, Any]:
     return {"action": "modify", "args": {"board": board}}
 
 
-def reply_hint(kwargs: Mapping[str, Any]) -> str | None:
-    """`transform_tool_result`: how short the acknowledgement is, said where the chat reads that its card is filed or changed."""
-    turn = _turns.get(str(kwargs.get("turn_id")))
-    if turn is None or not turn.narrowed or kwargs.get("tool_name") not in (_CREATE, _NOTE):
+def result_note(kwargs: Mapping[str, Any]) -> str | None:
+    """`transform_tool_result`: what comes next, said where the chat has just read. The same words on the tools themselves lose
+    against a found cause: 1 of 12 answers was a diagnosis and no card."""
+    turn, tool = _turns.get(str(kwargs.get("turn_id"))), kwargs.get("tool_name")
+    looked = tool in ("read_file", "search_files")
+    if turn is None or not turn.narrowed or not (tool in (_CREATE, _NOTE) or (looked and turn.words and not turn.replies)):
         return None
     try:
         payload = json.loads(kwargs.get("result") or "")
     except (TypeError, ValueError):
         return None
-    if not isinstance(payload, dict) or payload.get("ok") is not True:
+    if not isinstance(payload, dict) or not (looked or payload.get("ok") is True):
         return None
+    if looked:
+        return json.dumps({**payload, "omh_next": _NEXT}, ensure_ascii=False)
     reply = turn.replies.get(str(kwargs.get("tool_call_id")))
     return json.dumps({**payload, "omh_reply": f"{_ACK}{reply}" if reply else _SHORT}, ensure_ascii=False)
 

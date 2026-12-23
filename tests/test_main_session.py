@@ -234,6 +234,24 @@ class ToolTests(Case):
             with self.subTest(args=args):
                 self.assertIsNone(self.before("tool_call", args), "Hermes answers for a call that names no tool")
 
+    def test_a_look_into_the_project_ends_in_a_card(self) -> None:
+        def seen(tool: str, result: str) -> str:
+            return result_transforms.transform_tool_result(tool_name=tool, args={}, result=result, session_id=SESSION, tool_call_id="c9",
+                                                           turn_id=f"turn-{self.turns}", hermes_home=str(self.home)) or result
+
+        found = '{"content": "1|import os"}'
+        self.open("people stay logged in too long")
+        self.assertNotIn("omh_next", seen("read_file", found), "before the chat is known to be free")
+        self.names()
+        for tool in ("read_file", "search_files"):
+            note = main_session.json.loads(seen(tool, found))
+            self.assertEqual(note["content"], "1|import os")
+            self.assertIn("kanban_create", note["omh_next"])
+        for tool, result in (("web_search", found), ("read_file", "no json"), ("read_file", "[1]"), ("kanban_list", found)):
+            self.assertNotIn("omh_next", seen(tool, result))
+        self.before("kanban_create", {"title": "t", "body": CARD})
+        self.assertNotIn("omh_next", seen("read_file", found), "the card is written")
+
     def test_the_choice_brings_the_check_with_it(self) -> None:
         self.assertTrue(card_contract.enabled(self.home))
         config = self.home / "config.yaml"
