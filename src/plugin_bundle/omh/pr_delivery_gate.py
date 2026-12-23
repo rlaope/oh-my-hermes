@@ -325,9 +325,12 @@ _RUNTIME_DIR: Final = "runtime"  # the store's parent, `<omh_home>/runtime/pr_de
 _NEAR_STORE_RE: Final = re.compile(r"(?<![a-z0-9_.-])(?:\.omh|omh_home|runtime)(?![a-z0-9_.-])")
 _OMH_HOME_RE: Final = re.compile(r"(?<![a-z0-9_.-])omh_home(?![a-z0-9_.-])")
 _ANCHOR_UNSAFE_MARK: Final = frozenset("*?[{}$%`()")
-_SYMLINK_COMMANDS: Final = frozenset({"ln", "mklink", "new-item"})
+_SYMLINK_COMMANDS: Final = frozenset({"ln", "mklink", "new-item", "ni"})
 _PYTHON_EXEC_RE: Final = re.compile(r"^(?:.*/)?python(?:\d+(?:\.\d+)*)?(?:\.exe)?$", re.IGNORECASE)
 _PYTHON_FLAG_WITH_ARG: Final = frozenset({"-W", "-X"})
+_PYTHON_SAFE_BOOL_FLAGS: Final = frozenset("bBdEiIOPqSsuvx")
+_HEREDOC_SEPARATORS: Final = frozenset({"&&", "||", ";"})
+_HEREDOC_FORBIDDEN_OPS: Final = frozenset({"|", "|&", "&", "(", ")", ";;", ";&", ";;&"})
 _QUOTED_HEREDOC_RE: Final = re.compile(
     r"""^(?P<head>[^\n|&;<>]*?)(?P<op><<-?)[ \t]*(?:(?P<q>['"])(?P<tag1>[A-Za-z_][A-Za-z0-9_]*)(?P=q)|\\(?P<tag2>[A-Za-z_][A-Za-z0-9_]*))(?P<tail>[^\n]*)$"""
 )
@@ -1361,11 +1364,17 @@ def _anchored_outside_store(parts: list[str], index: int) -> bool:
     for seg in prefix[1:]:
         if not seg or seg == ".":
             continue
-        if seg in {".omh", _RUNTIME_DIR, ".."}:
+        norm = _windows_part(seg)
+        if seg == ".." or not norm or norm in {".omh", _RUNTIME_DIR, _STORE_DIR}:
             return False
         if any(ch in "$%`()" for ch in seg):
             return False
         if any(ch in _STORE_GLOB for ch in seg):
+            if "{" in seg or any(
+                fnmatch.fnmatchcase(protected, norm)
+                for protected in (".omh", _RUNTIME_DIR, _STORE_DIR)
+            ):
+                return False
             seen_glob = True
         elif not seen_glob:
             leading_literal = True
@@ -1459,10 +1468,17 @@ def _has_symlink_command(tokens: list[str], folded: str) -> bool:
     if "symlink" in folded:
         return True
     for segment in _segments(tokens):
-        if segment:
-            head = segment[0].replace("\\", "/").rsplit("/", 1)[-1].lower()
-            if head in _SYMLINK_COMMANDS:
-                return True
+        if not segment:
+            continue
+        unwrapped = _unwrap(segment)
+        if isinstance(unwrapped, str):
+            return True  # unreadable wrapper (e.g. `env -S ...`) fails closed
+        _, words, _ = unwrapped
+        if not words:
+            continue
+        head = _basename(words[0]).lower()
+        if head in _SYMLINK_COMMANDS or head in _SHELLS or head in _WINDOWS_SHELLS or head == "eval":
+            return True
     return False
 
 
@@ -1485,6 +1501,62 @@ def _python_dash_c_index(segment: list[str]) -> int | None:
     return None
 
 
+def _extract_python_tail_args(tail: str) -> list[str] | None:
+    """Return non-redirection argv tokens from a heredoc opener tail's first command, else None."""
+    stripped = tail.strip()
+    if not stripped:
+        return []
+    tail_tokens = _tokens(stripped)
+    if not tail_tokens:
+        return None
+    args: list[str] = []
+    i = 0
+    while i < len(tail_tokens):
+        tok = tail_tokens[i]
+        if tok in _HEREDOC_SEPARATORS:
+            break
+        if tok in _HEREDOC_FORBIDDEN_OPS or tok.startswith("<<"):
+            return None
+        if _REDIRECT.fullmatch(tok):
+            if i + 1 >= len(tail_tokens) or _OPERATOR_RUN.fullmatch(tail_tokens[i + 1]):
+                return None
+            i += 2
+            continue
+        if tok.isdigit() and i + 1 < len(tail_tokens) and _REDIRECT.fullmatch(tail_tokens[i + 1]):
+            if i + 2 >= len(tail_tokens) or _OPERATOR_RUN.fullmatch(tail_tokens[i + 2]):
+                return None
+            i += 3
+            continue
+        if _OPERATOR_RUN.fullmatch(tok):
+            return None
+        args.append(tok)
+        i += 1
+    if any(tok in _HEREDOC_FORBIDDEN_OPS for tok in tail_tokens[i:]):
+        return None
+    return args
+
+
+def _valid_python_stdin_args(args: list[str]) -> bool:
+    """Whether Python argv reads source from stdin (never `-c`, `-m`, combined `-uc`, or a script path)."""
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok == "-":
+            return True
+        if tok in _PYTHON_FLAG_WITH_ARG:
+            if i + 1 >= len(args):
+                return False
+            i += 2
+            continue
+        if tok.startswith("-") and len(tok) > 1 and not tok.startswith("--"):
+            if all(ch in _PYTHON_SAFE_BOOL_FLAGS for ch in tok[1:]):
+                i += 1
+                continue
+            return False
+        return False
+    return True
+
+
 def _split_quoted_python_heredoc(command: str) -> tuple[str, str] | None:
     """Split a quoted Python heredoc (`python3 - <<'TAG' ... TAG`) into `(shell_lines, python_body)`."""
     if "\n" not in command or "<<" not in command:
@@ -1495,24 +1567,13 @@ def _split_quoted_python_heredoc(command: str) -> tuple[str, str] | None:
         return None
     head = match.group("head").strip()
     tail = match.group("tail")
-    if "|" in tail:
-        return None
     head_tokens = _tokens(head)
     if not head_tokens or not _PYTHON_EXEC_RE.match(head_tokens[0].replace("\\", "/")):
         return None
-    # Allow only interpreter flags or `-` (stdin) before the heredoc, never a script or `-c`.
-    i = 1
-    while i < len(head_tokens):
-        tok = head_tokens[i]
-        if tok == "-":
-            i += 1
-            continue
-        if tok in _PYTHON_FLAG_WITH_ARG:
-            i += 2
-            continue
-        if tok.startswith("-") and tok != "-c" and tok != "-m":
-            i += 1
-            continue
+    tail_args = _extract_python_tail_args(tail)
+    if tail_args is None:
+        return None
+    if not _valid_python_stdin_args(head_tokens[1:] + tail_args):
         return None
     tag = match.group("tag1") or match.group("tag2")
     strip_tabs = match.group("op") == "<<-"
