@@ -130,7 +130,8 @@ All notable changes will be documented here.
 - **The push guard no longer refuses `sh x.sh a -s b`.** A `-s` after a script
   file belongs to the script. The guard now also refuses other spellings of a
   shell that reads its commands from stdin, such as `bash -xs a` and
-  `sh /dev/stdin`.
+  `sh /dev/stdin`. When it refuses Python code that names git or gh, it says in
+  one sentence what to use instead.
 
 ## 6.0.1 - 2026-12-21
 

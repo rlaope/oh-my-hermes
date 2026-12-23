@@ -2001,10 +2001,9 @@ def delivery_directive(
 
 
 _CODE_REFUSAL: Final = (
-    "[OMH PR delivery] Nobody can answer a confirmation in this session, so OMH did not run execute_code that "
-    "names git or gh beside a forge verb: OMH cannot read what Python code runs. To write text that only "
-    "mentions such a command (a log line, an issues.jsonl row), use write_file or patch; run git and gh as "
-    "plain terminal commands of their own, or hand the step to a person's turn. " + _BLOCK_SUFFIX
+    "[OMH PR delivery] Nobody can answer a confirmation in this session, so OMH did not run this Python "
+    "code: it names git or gh with a word such as push or merge, and OMH cannot see what Python code runs. "
+    "To change a file, use write_file or patch; to run git or gh, use a terminal command of its own. " + _BLOCK_SUFFIX
 )
 
 

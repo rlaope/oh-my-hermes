@@ -1310,7 +1310,8 @@ class GuardDiffTableTests(_Home):
 
     def test_the_execute_code_refusal_points_text_writes_to_the_file_tools(self):
         directive = self.directive("execute_code", "code", self.CODE_REFUSED[-1])
-        self.assertIn("write_file", directive["message"])
+        self.assertIn(" To change a file, use write_file or patch; to run git or gh, use a terminal command of its own. ",
+                      directive["message"])
         self.assertNotIn("write_file", self.directive("terminal", "command", "$G push origin main")["message"])
 
     def test_the_allowed_rows_keep_their_reason(self):
