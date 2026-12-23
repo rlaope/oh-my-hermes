@@ -423,7 +423,7 @@ def _git_is_clean(workdir: Path) -> tuple[bool, str]:
     )
     if code != 0:
         return False, "git_status_failed"
-    if out.strip():
+    if any(not _evidence_tool.is_card_copy(line.removeprefix("?? ")) for line in out.splitlines()):
         return False, "dirty_worktree"
     return True, ""
 
