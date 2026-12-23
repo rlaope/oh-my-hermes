@@ -3911,8 +3911,12 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             ) as plugin_refresh,
             patch.object(
                 setup_commands,
-                "_refresh_hermes_registration",
+                "_apply_result",
             ) as registration_refresh,
+            patch.object(
+                setup_commands,
+                "_sync_hermes_profiles",
+            ) as profile_refresh,
             patch.object(
                 setup_commands,
                 "_refresh_installed_menubar_app",
@@ -3923,6 +3927,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertEqual(status, 0)
         plugin_refresh.assert_not_called()
         registration_refresh.assert_not_called()
+        profile_refresh.assert_not_called()
         menubar_refresh.assert_called_once_with(args)
 
     def test_update_refreshes_an_existing_native_menubar_install(self) -> None:

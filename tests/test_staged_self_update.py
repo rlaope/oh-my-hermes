@@ -2181,7 +2181,8 @@ class ManagedWorkflowRegistrationTests(unittest.TestCase):
                     }
                 ],
             )
-            self.assertEqual(len(applied), 1)
+            # One write, after the same registration as a dry run.
+            self.assertEqual([bool(profile_args.dry_run) for profile_args in applied], [True, False])
 
     def test_migrated_uninstall_removes_current_registration_from_primary_and_profiles(self) -> None:
         with TemporaryDirectory() as temporary:

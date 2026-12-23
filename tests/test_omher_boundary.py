@@ -7958,7 +7958,7 @@ class NewBotThroughHermesOwnCreate(unittest.TestCase):
         # and style alone, built from fixed sentences with the person's text quoted (roleMessage)
         self.assertEqual(newbot.count("applyTemplate(bot, template, text)"), 1)
         self.assertEqual(newbot.count("sendOnce(bot, text)"), 1)
-        self.assertIn("if (template && skill) applied = await applyTemplate(bot, template, text);\n      else {", newbot)
+        self.assertIn("if (template && skill) sent = await applyTemplate(bot, template, text);\n      else {", newbot)
         ts = (self.ADDBOT / "templates.ts").read_text(encoding="utf-8")
         self.assertIn("parts.push(`Your role: ${quoted(r)}.`);", ts)
         # bots.create carries the name and the role line only
