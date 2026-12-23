@@ -292,14 +292,12 @@ Report:
 - which selectors received explicit model bindings and which kept their
   owner/executor default model.
 
-Bot profiles are synced automatically: setup and update apply the same
-managed registration to every Hermes profile home under
-`~/.hermes/profiles/<name>`, and a bot created later is bootstrapped by the
-next `omh update`. Verify per profile with `hermes -p <name> skills list`,
-and restart Hermes Desktop so bot chats reload their skills. A profile
-deliberately unregistered via
-`omh --hermes-home ~/.hermes/profiles/<name> uninstall --registration-only`
-is never re-registered.
+Each Hermes profile under `~/.hermes/profiles/<name>` decides for itself:
+setup and update refresh OMH only where it is on, change nothing in any other
+profile, and name those in one line. Do not turn OMH on in a profile the person
+did not name. When they ask for one, run `omh apply --profile <name>`, verify
+with `hermes -p <name> skills list`, and restart Hermes Desktop so its chats
+reload their skills.
 
 Bare `hermes` is stock Hermes and bare `omh` opens the OMH TUI. `omh doctor`'s
 `omh_tui_support` row says whether the OMH TUI can open on this machine
@@ -383,8 +381,8 @@ reference, and cannot prove that no external process is using the store.
 
 For normal managed refresh, `omh update --json` emits exactly one final JSON
 document after plugin, registration and profile processing, preserving existing
-install fields. Inspect `hermes_profiles` for refreshed, bootstrapped,
-`host_managed`, `unregistered_kept` and failed rows, not just installed skills.
+install fields. Inspect `hermes_profiles` for `refreshed`, `host_managed`,
+`off` and `failed` rows, not just installed skills.
 An unreadable/invalid-UTF-8 or protected profile is named as failed; later healthy
 profiles still synchronize, without rewriting the unreadable config. A required
 refresh failure produces `status: partial`, `failures`, `exit_code: 1` and a
