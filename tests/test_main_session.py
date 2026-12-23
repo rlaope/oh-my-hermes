@@ -365,8 +365,17 @@ class NewsTests(BoardCase):
         with kbc.connect_closing() as conn:
             self.assertTrue(kb.complete_task(conn, tid, summary="Finished on retry #2"))
         self.judged(self.wake(tid), "Flaky job", "Finished on retry #2")
+        main_session.answered(turn_id=f"turn-{self.turns}")
         main_session._turns.clear()  # a restart between the two wakes
         self.assertEqual(self.wake(tid), SILENT)
+
+    def test_a_result_whose_answer_never_came_is_told_again(self) -> None:
+        tid = self.task("Fix the login")
+        self.work(tid, done="Fixed.")
+        self.judged(self.wake(tid), "Fixed.")
+        main_session._turns.clear()  # the gateway died while the model wrote
+        main_session.answered(turn_id=f"turn-{self.turns}")
+        self.judged(self.wake(tid), "Fixed.")
 
     def test_several_tasks_in_one_wake_are_all_told(self) -> None:
         first, second, third, fourth = self.task("Alpha"), self.task("Beta"), self.task("Gamma"), self.task("Delta")

@@ -636,10 +636,11 @@ def register(ctx: _PluginContext) -> None:
         register_omh_native_surfaces(ctx)
     # Pre-boundary memory flush (`memory_flush`) + opt-in warm-cache reviewer
     # (`warm_reviewer: on`): both use `ctx.fork_session` and fail open.
-    from . import cache_breaks, memory_flush
+    from . import cache_breaks, main_session, memory_flush
     from .memory_flush import post_llm_call as memory_flush_post_llm_call
 
     def _omh_post_llm_call(*args: object, **kwargs: object) -> object:
+        main_session.answered(**kwargs)
         res = memory_flush_post_llm_call(ctx, *args, **kwargs)
         maybe_run_warm_reviewer(
             ctx,

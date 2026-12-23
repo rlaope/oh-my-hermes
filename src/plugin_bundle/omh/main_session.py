@@ -57,6 +57,7 @@ class _Turn:
     hand_over: str
     narrowed: bool = False
     judging: bool = False  # a finished task's result: one answer, no tool
+    marks: dict[str, int] = field(default_factory=dict)  # what counts as told once that answer is out
     looks: int = 0
     words: str = ""  # the person's; "" when nobody typed this turn
     waiting: dict[str, tuple[str, int]] = field(default_factory=dict)  # task -> board and event of a question shown before
@@ -221,12 +222,19 @@ def _news(turn: _Turn, wake: str) -> dict[str, Any] | None:
                 marks[_key(turn, board, task)] = last["id"]
     if not tasks or (others and not done and not asks):
         return None
-    _safe(_mark, marks)
     if not done:
+        _safe(_mark, marks)
         return {"action": "block", "message": "\n\n".join(asks + others) or "[SILENT]"}
-    turn.judging = True
+    turn.judging, turn.marks = True, marks
     more = ["Add this below your message, word for word:", *asks, *others] if asks or others else []
     return {"context": "\n\n".join([_JUDGE, *done, *more]), "alone": True}
+
+
+def answered(**kwargs: Any) -> None:
+    """`post_llm_call`, which only a turn with an answer reaches: a result lost with its turn is told by the next wake."""
+    turn = _turns.get(str(kwargs.get("turn_id")))
+    if turn and turn.marks:
+        _safe(_mark, turn.marks)
 
 
 def _finished(turn: _Turn, board: str, row: sqlite3.Row) -> str:
