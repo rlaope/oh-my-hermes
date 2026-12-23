@@ -2581,9 +2581,9 @@ GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
         "older than the card's first run. Read-only local object lookup, names no remote, writes nothing"
     ),
     ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "add")): (
-        "`git add --all`, only when the card's own check, run by OMH before the worker's first turn, changed a "
-        "workspace that was clean seconds before: git keeps the content before the `reset` below removes it. "
-        "Local, names no remote, commits nothing"
+        "`git add --all`, only in the folder Hermes made for this card, and only when the card's own check, run by "
+        "OMH before the worker's first turn, changed it although it was clean seconds before: so that the `reset` "
+        "below removes new files as well. Local, names no remote, commits nothing"
     ),
     ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "reset")): (
         "`git reset --hard --quiet <HEAD from before the check>`, right after that `add`: the worker starts from "

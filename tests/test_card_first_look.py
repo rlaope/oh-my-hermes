@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import errno
-import hashlib
 import os
 import sqlite3
 import time
@@ -11,7 +10,6 @@ import unittest
 from unittest import mock
 
 from _local_package import load_local_package
-from _platform_support import requires_posix
 from test_card_contract import CARD, CHECK, TASK, CardBoard
 from test_kanban_lifecycle_e2e import _commit_file, _git
 
@@ -30,6 +28,10 @@ class FirstLookTests(CardBoard):
     def script(self, text: str) -> None:
         """A committed Python file that is the check: it starts on Windows too."""
         _commit_file(self.repo, "check.py", text, "check")
+
+    def own_folder(self) -> None:
+        """Hermes names the worktree or the scratch folder it makes for a card after the card."""
+        self.repo = self.repo.rename(self.repo.with_name(TASK))
 
     def assert_quiet(self, answer: dict | None) -> None:
         self.assertNotEqual((answer or {}).get("action"), "block")
@@ -84,15 +86,32 @@ class FirstLookTests(CardBoard):
 
     def test_what_a_check_changes_is_put_back_and_gets_no_line(self) -> None:
         """A snapshot written before the work would judge the work later."""
+        self.own_folder()
         self.script("import pathlib\npathlib.Path('app.py').write_text('VALUE = 3\\n')\npathlib.Path('new').mkdir()\npathlib.Path('new/x.snap').write_text('old')\n")
         self.card("python3 check.py")
         self.assert_quiet(self.worker_turn())
         self.assertEqual((self.repo / "app.py").read_text(encoding="utf-8"), "VALUE = 1\n")
         self.assertFalse((self.repo / "new").exists())
-        # Should it have been a person's file, saved in these seconds, then git still has it.
-        self.assertEqual(_git(self.repo, "cat-file", "-p", hashlib.sha1(b"blob 3\0old").hexdigest()), "old")
+
+    def test_in_a_shared_folder_nothing_is_put_back(self) -> None:
+        """Another card or a person may have saved or committed there while the check ran."""
+        self.fix()
+        run_check = kanban_lifecycle.run_check
+
+        def meanwhile(*args, **kwargs):
+            _commit_file(self.repo, "theirs.py", "THEIRS = 1\n", "their commit")
+            (self.repo / "theirs.py").write_text("THEIRS = 2\n", encoding="utf-8")
+            return run_check(*args, **kwargs)
+
+        self.claim()
+        with mock.patch.object(kanban_lifecycle, "run_check", side_effect=meanwhile):
+            self.worker_turn()
+        self.assertEqual((self.status(), self.lines()), ("running", []))
+        self.assertEqual(_git(self.repo, "log", "-1", "--format=%s"), "their commit")
+        self.assertEqual((self.repo / "theirs.py").read_text(encoding="utf-8"), "THEIRS = 2\n")
 
     def test_a_check_that_commits_is_put_back_too(self) -> None:
+        self.own_folder()
         self.script("import subprocess\nsubprocess.run(['git', '-c', 'user.name=x', '-c', 'user.email=x@example.com', 'commit', '-q', '--allow-empty', '-m', 'x'], check=True)\n")
         head = _git(self.repo, "rev-parse", "HEAD")
         self.card("python3 check.py")
@@ -100,6 +119,7 @@ class FirstLookTests(CardBoard):
         self.assertEqual(_git(self.repo, "rev-parse", "HEAD"), head)
 
     def test_a_slow_check_holds_the_worker_for_the_limit_only(self) -> None:
+        self.own_folder()
         self.script("import pathlib, time\npathlib.Path('app.py').write_text('')\ntime.sleep(30)\n")
         self.card("python3 check.py")
         with mock.patch.object(kanban_lifecycle, "_FIRST_LOOK_SECONDS", 1):
@@ -160,8 +180,8 @@ class FirstLookTests(CardBoard):
             self.assert_quiet(self.worker_turn())
         self.assertFalse(ran.called)
 
-    @requires_posix
     def test_a_folder_inside_the_repository_is_put_back_as_well(self) -> None:
+        self.own_folder()
         _commit_file(self.repo, "sub/check.py", "import pathlib\npathlib.Path('../app.py').write_text('')\npathlib.Path('../new').write_text('')\n", "check")
         self.card("python3 check.py")
         self.sql("UPDATE tasks SET workspace_path = ?", str(self.repo / "sub"))

@@ -1412,7 +1412,7 @@ def _look_before_work(omh_home: str | Path, hermes_home: str | Path, board: str,
         if not ws.is_absolute() or not ws.is_dir() or not _git_is_clean(ws)[0]:
             return
         head = _git_head_sha(ws)
-        _, committed = _git_read(ws, ["git", "-c", "core.fsmonitor=false", "log", "-1", "--format=%ct", head])
+        _, committed = _git_read(ws, ["git", "-c", "core.fsmonitor=false", "log", "-1", "--no-show-signature", "--format=%ct", head])
         if int(committed) > task["first_started_at"]:
             return  # an earlier run of this card may have worked already
         end = time.monotonic() + _FIRST_LOOK_SECONDS
@@ -1421,9 +1421,11 @@ def _look_before_work(omh_home: str | Path, hermes_home: str | Path, board: str,
             and _check_passed(check["argv"], run_check(check["argv"], workdir=ws, timeout=max(0, end - time.monotonic())))
             for check in contract["verify_commands"])
         if _git_head_sha(ws) != head or not _git_is_clean(ws)[0]:
-            # What the check wrote now would judge the work later, a snapshot for example. `add` first: git keeps a copy of all of it.
-            _git_read(ws, ["git", "-c", "core.fsmonitor=false", "add", "--all"])
-            _git_read(ws, ["git", "-c", "core.fsmonitor=false", "reset", "--hard", "--quiet", head])
+            # What the check wrote now would judge the work later, a snapshot for example. Put it back, but only in the folder
+            # Hermes made for this card: in a shared one somebody else may have saved or committed meanwhile.
+            if task_id in ws.parts:
+                _git_read(ws, ["git", "-c", "core.fsmonitor=false", "add", "--all"])  # so that `reset` removes new files too
+                _git_read(ws, ["git", "-c", "core.fsmonitor=false", "reset", "--hard", "--quiet", head])
         elif passed:
             from hermes_cli import kanban_db, kanban_db_connect  # Hermes host modules, not bundle siblings
             checks = " and ".join(f"`{shlex.join(check['argv'])}`" for check in contract["verify_commands"])
