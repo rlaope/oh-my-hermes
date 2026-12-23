@@ -5375,6 +5375,59 @@ class Usage(unittest.TestCase):
         p = ob._claude_usage(h, 1794200000.0)
         self.assertEqual((p["state"], p["windows"]), ("ok", [{"label": "Weekly", "used_percent": 3.0, "resets_at": 1794800000.0}]))
 
+    def test_claude_limit_hit_is_dropped_once_claude_answers_again(self):
+        # `/login` to another account keeps ~/.claude/projects, so the old login's refusal stays in the transcripts
+        def answer(at: str, model="claude-opus-4-6", **extra) -> str:
+            return json.dumps({"type": "assistant", "timestamp": at, "message": {"model": model, "role": "assistant"}, **extra})
+
+        now = 1794200000.0  # the refusal is at 2026-11-09T04:06:43Z
+        limited = ("limited", [{"label": "Weekly", "resets_at": 1794211200.0}])
+        for name, lines, dropped in (
+                ("answered later", [answer("2026-11-09T04:20:00Z")], True),
+                ("already on its way when the other request was refused", [answer("2026-11-09T04:08:00Z")], False),
+                ("a time that cannot be read", [answer("soon")], False),
+                ("answered before", [answer("2026-11-09T03:00:00Z")], False),
+                ("another error", [answer("2026-11-09T04:20:00Z", "<synthetic>", isApiErrorMessage=True)], False),
+                ("another provider's model", [answer("2026-11-09T04:20:00Z", "glm-5")], False)):
+            for other_file in (False, True):
+                with self.subTest(name, other_file=other_file):
+                    h = self.home()
+                    self.write(h / ".claude/projects/-w-repo/s1.jsonl", CLAUDE_LINE, *([] if other_file else lines))
+                    if other_file:
+                        self.write(h / ".claude/projects/-w-other/s2.jsonl", *lines)
+                    p = ob._claude_usage(h, now)
+                    if dropped:
+                        self.assertIsNone(p)
+                    else:
+                        self.assertEqual((p["state"], p["windows"]), limited)
+        # one model's own limit stays, and so does a kind omher does not know: another model may have answered
+        later = answer("2026-11-09T04:20:00Z", "claude-sonnet-4-6")
+        h = self.home()
+        self.write(h / ".claude/projects/-w-repo/s1.jsonl", CLAUDE_LINE.replace("seven_day", "seven_day_opus"), later)
+        self.assertTrue(ob._claude_usage(h, now)["windows"][0]["limited"])
+        h = self.home()
+        self.write(h / ".claude/projects/-w-repo/s1.jsonl", CLAUDE_LINE.replace("seven_day", "seven_day_other"), later)
+        self.assertEqual(ob._claude_usage(h, now)["state"], "limited")
+
+    def test_claude_limit_that_is_over_takes_the_old_login_s_record_with_it(self):
+        hit, reset, other = 1794197203.709, 1794211200, 1794800000  # the refusal in CLAUDE_LINE
+        answered = json.dumps({"type": "assistant", "timestamp": "2026-11-09T04:20:00Z", "message": {"model": "claude-opus-4-6"}})
+        for name, at, pct, resets_at, status, kept in (
+                ("full just before", hit - 2, 100.0, reset, None, False),
+                ("refused in a chat", hit - 2, 40.0, reset, "rejected", False),
+                ("near a minute before", hit - 60, 97.0, reset, None, False),
+                ("another window, before", hit - 60, 97.0, other, None, False),
+                ("full just after, the same window", hit + 20, 100.0, reset, None, False),
+                ("the new login's, just after", hit + 40, 20.0, other, None, True),
+                ("the new login's, later", hit + 900, 20.0, other, None, True),
+                ("the same login's after its limit lifted", hit + 900, 5.0, reset, None, True)):
+            with self.subTest(name):
+                h = self.home()
+                self.write(h / ".claude/projects/-w-repo/s1.jsonl", CLAUDE_LINE, answered)
+                self.record(h, "default", at, {"seven_day": {"used_percent": pct, "resets_at": resets_at}}, status=status)
+                p = ob._claude_usage(h, 1794200000.0)
+                self.assertEqual(None if p is None else (p["state"], p["windows"][0]["used_percent"]), ("ok", pct) if kept else None)
+
     def test_codex_reads_the_shared_codex_limit_never_a_model_s_own_bucket(self):
         h = self.home()
         model = CODEX_LINE.replace("2026-11-04T02:33:18", "2026-11-04T03:00:00").replace(

@@ -4211,6 +4211,7 @@ def read_commands(profile_dir: Path | None = None) -> list[dict]:
 
 USAGE_FILES = 5               # newest session files read per CLI
 USAGE_TAIL = 512 * 1024       # bytes read from the end of each file
+CLAUDE_ANSWER_AFTER = 300     # an answer this many seconds after a refused request was asked for after it
 AGY_USAGE_FILES = 32          # newest Antigravity transcripts scanned
 AGY_USAGE_DAYS = 7            # window for Antigravity local activity
 AGY_MODEL_MAX = 80
@@ -4224,6 +4225,8 @@ _CLAUDE_WINDOWS = {"five_hour": "5 hours", "seven_day": "Weekly", "seven_day_opu
 # account limited or near: a weekly Opus limit leaves Sonnet sessions working. Whether it limits the account for a
 # session is the app's decision, from the models its running sessions use (Settings › Accounts' auto-switch).
 _CLAUDE_MODEL_WINDOWS = {"seven_day_opus": "opus", "seven_day_sonnet": "sonnet"}
+# The windows known to hold for every model: any Claude answer after a refusal on one shows that refusal is over.
+_CLAUDE_ACCOUNT_WINDOWS = ("five_hour", "seven_day")
 # Codex's shared limit in its `rate_limits` events (`limit_id`); another id is one model's own bucket.
 _CODEX_SHARED_LIMIT = "codex"
 
@@ -4342,13 +4345,41 @@ def _find_key(obj, key: str, depth: int = 0):
     return None
 
 
-def _claude_limit_hit(root: Path) -> tuple[float, dict] | None:
+def _claude_answered_after(files, since: float) -> bool:
+    """Whether a Claude model answered in one of `files` later than `since` (Claude Code's own error lines carry the
+    model `<synthetic>` and do not count)."""
+    for _, path in files:
+        for line in _tail_lines(path, '"assistant"'):
+            try:
+                ev = json.loads(line)
+            except (ValueError, RecursionError):
+                continue
+            if not isinstance(ev, dict) or ev.get("type") != "assistant":
+                continue
+            try:
+                ts = datetime.fromisoformat(str(ev.get("timestamp"))).timestamp()
+            except ValueError:
+                continue  # not `_to_ts`: a time that cannot be read is no answer from just now
+            if ts <= since:
+                break
+            message = ev.get("message")
+            model = message.get("model") if isinstance(message, dict) else None
+            if not ev.get("isApiErrorMessage") and isinstance(model, str) and model.startswith("claude-"):
+                return True
+    return False
+
+
+def _claude_limit_hit(root: Path) -> tuple[float, dict, bool] | None:
     """The newest request that hit a limit in Claude Code's transcripts (`rate_limit_info`: a state and a reset
-    time, no %), as (event time, provider before `_finish`). Claude Code writes it only when a request was refused."""
+    time, no %), as (event time, provider before `_finish`, whether it is over). Claude Code writes it only when a
+    request was refused. The transcripts do not say which login was refused, and `/login` keeps the folder: once
+    Claude answers again after a 5-hour or weekly refusal, that limit is another login's or has lifted, so it is over.
+    An answer paid with an API key looks the same in the transcripts and ends it too; the next refusal brings it back."""
     if not root.is_dir():
         return None
     best = None  # (event ts, mtime, rate_limit_info)
-    for mtime, path in _newest(root.glob("*/*.jsonl")):
+    files = _newest(root.glob("*/*.jsonl"))
+    for mtime, path in files:
         for line in _tail_lines(path, '"rate_limit_info"'):
             try:
                 ev = json.loads(line)
@@ -4371,13 +4402,14 @@ def _claude_limit_hit(root: Path) -> tuple[float, dict] | None:
     status = str(info.get("status"))
     state = "limited" if status == "rejected" else "near" if status == "allowed_warning" else "ok"
     model = _CLAUDE_MODEL_WINDOWS.get(kind)
+    over = state == "limited" and kind in _CLAUDE_ACCOUNT_WINDOWS and _claude_answered_after(files, ts + CLAUDE_ANSWER_AFTER)
     if model:
         # a request refused on one model's window: that window is limited (it has no %), the account is not
         window["model"] = model
         if state == "limited":
             window["limited"] = True
         state = "ok"
-    return ts, {"id": "claude", "windows": [window], "state": state, "source_mtime": mtime}
+    return ts, {"id": "claude", "windows": [window], "state": state, "source_mtime": mtime}, over
 
 
 def _claude_label(kind: str) -> str:
@@ -4425,9 +4457,18 @@ def _claude_record(user_home: Path, account: str) -> tuple[float, dict] | None:
 
 
 def _claude_usage(user_home: Path, now: float, root: Path | None = None, account: str = "default") -> dict | None:
-    """The newer of omher's own record for `account` and the last limit hit in that login's transcripts."""
-    found = [r for r in (_claude_record(user_home, account),
-                         _claude_limit_hit(root or user_home / ".claude" / "projects")) if r]
+    """The newer of omher's own record for `account` and the last limit hit in that login's transcripts. A hit that is
+    over goes, and so does a record of the same limit: one from before it, or one written just after it that still has
+    the refused window's reset time."""
+    record = _claude_record(user_home, account)
+    hit = _claude_limit_hit(root or user_home / ".claude" / "projects")
+    if hit and hit[2]:
+        at, refused = hit[0], hit[1]["windows"][0].get("resets_at")
+        if record and (record[0] <= at or record[0] <= at + CLAUDE_ANSWER_AFTER and refused is not None and any(
+                w.get("resets_at") == refused for w in record[1]["windows"] if "model" not in w)):
+            record = None
+        hit = None
+    found = [r for r in (record, hit) if r]
     if not found:
         return None
     return _finish(max(found, key=lambda r: r[0])[1], now)
