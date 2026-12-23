@@ -31,6 +31,7 @@ load_local_package()
 from omh.workflows.memory_evaluation import (
     RETRIEVAL_EVALUATION_SCHEMA_VERSION,
     RETRIEVAL_IDENTITY_FIELDS,
+    _retrieval_totals,
     compare_retrieval_reports,
     retrieval_report_identity,
     run_memory_evaluation,
@@ -246,6 +247,18 @@ class SeededRegressionTests(unittest.TestCase):
         self.assertFalse(report["passed"])
         self.assertGreater(report["summary"]["missing_inclusion_count"], 0)
         self.assertLess(report["summary"]["expected_hit_count"], report["summary"]["expected_included_count"])
+
+    def test_the_totals_count_every_case_of_the_corpus(self) -> None:
+        """The seeded faults below run on a few cases, so a sum that stops early passes there."""
+        cases = _retained_report()["cases"]
+        for case in cases:
+            case["contamination"] = {name: 1 for name in case["contamination"]}
+            case["budget_violations"] = [{}]
+
+        totals = _retrieval_totals(cases)
+
+        self.assertEqual({totals[f"{name}_contamination"] for name in CONTAMINATION_CLASSES}, {len(RETRIEVAL_CASES)})
+        self.assertEqual(totals["budget_violation_count"], len(RETRIEVAL_CASES))
 
     def test_a_seeded_scope_leak_increments_the_scope_counter_and_fails(self) -> None:
         builder = _leak_builder("mem_r51_other_scope", "scope_lens_isolates_a_foreign_scope")

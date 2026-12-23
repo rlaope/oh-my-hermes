@@ -12620,7 +12620,6 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(doctor_status, 0)
             self.assertTrue(json.loads(doctor_stdout)["ok"])
 
-    @small_release()
     def test_uninstall_defaults_to_full_managed_cleanup_and_preserves_unrelated_hermes_files(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

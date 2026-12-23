@@ -33,10 +33,13 @@ SHELL_OWN = (
     "AppData/Local/Microsoft/Windows/Caches/", "AppData/Local/Microsoft/CLR_v4.0/UsageLogs/",
 )
 # Three committed skills: bodies, references, and support data the installers
-# must not overwrite.
+# must not overwrite, with one file of every kind the catalog ships.
 SMALL_PACK = (
     "omh-ask/SKILL.md", "omh-show-reel/SKILL.md", "omh-show-reel/references/brief-and-locales.md",
-    "omh-show-reel/toolkit/README.md", "omh-show-reel/toolkit/scripts/timeline.py",
+    "omh-show-reel/toolkit/LICENSE.upstream", "omh-show-reel/toolkit/README.md",
+    "omh-show-reel/toolkit/assets/engine/fx.js", "omh-show-reel/toolkit/assets/engine/index.html",
+    "omh-show-reel/toolkit/examples/timing.json", "omh-show-reel/toolkit/scripts/font-coverage.mjs",
+    "omh-show-reel/toolkit/scripts/timeline.py", "omh-show-reel/toolkit/scripts/tools/cutout.swift",
     "ulw-work/SKILL.md", "ulw-work/references/details.md",
 )
 
@@ -50,7 +53,7 @@ FOREIGN = "my-skill/SKILL.md"
 # cases are JSON a reader of the copied receipt accepts, so a row the installer
 # skipped or invented would change which files that receipt claims to own.
 TAMPERING = (
-    "modified", "missing", "extra", "inventory_missing", "inventory_row_dropped",
+    "modified", "modified_body", "missing", "extra", "inventory_missing", "inventory_row_dropped",
     "row_six_space", "row_no_space", "row_top_level_four_space", "row_outside_files",
     "row_parent_escape", "row_dot_alias", "row_extra", "row_duplicate", "row_case_variant",
 )
@@ -117,9 +120,9 @@ def tamper(case, clone, mutation, pack="agent-skills"):
     def row(name):
         return next(line for line in lines if line.startswith(f'    "{name}": '))
 
-    if mutation == "modified":
-        last = path.parent / "references/details.md"  # of all rows
-        last.write_bytes(last.read_bytes() + b"tampered")
+    if mutation in ("modified", "modified_body"):
+        changed = path if mutation == "modified_body" else path.parent / "references/details.md"  # The last row.
+        changed.write_bytes(changed.read_bytes() + b"tampered")
         return
     if mutation == "missing":
         path.unlink()
@@ -205,7 +208,7 @@ class HostAdapterTests(unittest.TestCase):
 
     def _destination_type_conflicts(self, shell):
         for host in ROOT_HOSTS:
-            for conflict in ("ancestor", "root", "nested_parent", "leaf", "receipt"):
+            for conflict in ("ancestor", "root", "nested_parent", "support", "leaf", "receipt"):
                 with self.subTest(host=host, conflict=conflict), tempfile.TemporaryDirectory() as tmp:
                     root = Path(tmp).resolve()
                     target = root / (".claude/skills" if host == "claude" else ".agents/skills")
@@ -218,7 +221,7 @@ class HostAdapterTests(unittest.TestCase):
                             path = target / relative
                             path.parent.mkdir(parents=True, exist_ok=True)
                             path.write_bytes(b"ORIGINAL MUST SURVIVE REFUSAL")
-                        relative = {"nested_parent": "omh-show-reel/toolkit/scripts", "leaf": "ulw-work/references/details.md", "receipt": ".omh-agent-skills-manifest.json"}[conflict]
+                        relative = {"nested_parent": "omh-show-reel/toolkit/scripts", "support": "omh-show-reel/toolkit/scripts/timeline.py", "leaf": "ulw-work/references/details.md", "receipt": ".omh-agent-skills-manifest.json"}[conflict]
                         block = target / relative
                         block.parent.mkdir(parents=True, exist_ok=True)
                         if conflict == "nested_parent":
@@ -320,6 +323,7 @@ class HostAdapterTests(unittest.TestCase):
                         self.assertEqual(tree(home.parent / pack), expected)
                         self.assertEqual(result.stdout.splitlines()[1:], ["omh-ask", "omh-show-reel", "ulw-work"])
                     self.assertEqual([path for path in tree(home.parent) if not path.startswith((f"{pack}/", *own))], [])
+                    self.assertFalse(((repo if user else home) / pack.split("/", 1)[1]).exists())  # Not even empty.
 
     def _home_and_project(self, tmp):
         home, repo = Path(tmp).resolve() / "home", Path(tmp).resolve() / "project"

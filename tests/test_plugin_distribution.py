@@ -1184,15 +1184,17 @@ print(json.dumps(observed, ensure_ascii=False))
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
             self.assertEqual(run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup", "--with-plugin"])[0], 0)
-            last_file = hermes_home / "plugins" / "omh" / "workflow_intent.py"  # sorts last
-            last_file.write_text(last_file.read_text(encoding="utf-8") + "\n# local edit\n", encoding="utf-8")
+            for name in ("plugin.yaml", "workflow_intent.py"):  # The second sorts last.
+                with self.subTest(name=name):
+                    edited = hermes_home / "plugins" / "omh" / name
+                    edited.write_text(edited.read_text(encoding="utf-8") + "\n# local edit\n", encoding="utf-8")
 
-            status, _, stderr = run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup", "--with-plugin"])
+                    status, _, stderr = run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup", "--with-plugin"])
 
-            self.assertEqual(status, 2)
-            self.assertIn("OMH status helper files were changed outside OMH", stderr)
-            self.assertIn("omh setup --force", stderr)
-            self.assertEqual(run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup", "--with-plugin", "--force"])[0], 0)
+                    self.assertEqual(status, 2)
+                    self.assertIn("OMH status helper files were changed outside OMH", stderr)
+                    self.assertIn("omh setup --force", stderr)
+                    self.assertEqual(run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup", "--with-plugin", "--force"])[0], 0)
 
     @small_catalog()
     def test_doctor_reports_stale_plugin_bundle_as_plain_setup_refresh(self) -> None:
