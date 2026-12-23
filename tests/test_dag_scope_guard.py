@@ -9,6 +9,7 @@ write goes through the real hook entry with the child's session id.
 from __future__ import annotations
 
 import os
+import stat
 import subprocess
 import time
 import unittest
@@ -441,8 +442,11 @@ class LinkedWorktreeScopeTest(_Run):
         self.assertIsNone(self.write("child-api", str(wt_custom / "src" / "api.py")))
         self.assertBlocked(self.write("child-api", str(wt_custom / "src" / "ui.py")), "api")
 
-        rel_gitdir = os.path.relpath(self.workspace / ".git" / "worktrees" / "api", self.wt_api)
-        (self.wt_api / ".git").write_text(f"gitdir: {rel_gitdir}\n", encoding="utf-8")
+        dot_git = self.wt_api / ".git"
+        rel_gitdir = os.path.relpath(self.workspace / ".git" / "worktrees" / "api", self.wt_api).replace(os.sep, "/")
+        os.chmod(dot_git, stat.S_IWRITE | stat.S_IREAD)
+        dot_git.unlink()
+        dot_git.write_text(f"gitdir: {rel_gitdir}\n", encoding="utf-8")
         self.assertIsNone(self.write("child-api", str(self.wt_api / "src" / "api.py")))
         self.assertBlocked(self.write("child-api", str(self.wt_api / "src" / "ui.py")), "api")
 
