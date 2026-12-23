@@ -151,7 +151,7 @@ class ToolTests(Case):
         with mock.patch.object(main_session.runtime_paths, "runtime_cwd", return_value=Path("/work/shop-app")):
             self.open("hello")
         text = next(t for t in self.request() if t["function"]["name"] == "kanban_create")["function"]["description"]
-        for part in ("/work/shop-app", "`default`", "own words", "kanban_create text"):
+        for part in ("/work/shop-app, or the folder the person names", "`default`", "own words", "kanban_create text"):
             self.assertIn(part, text)
         example = "\n".join(line for line in text.splitlines() if ": " in line and line[0].isupper())
         with mock.patch.object(card_contract.shutil, "which", return_value="/usr/bin/x"):

@@ -121,7 +121,7 @@ def _chat(home: Path, session: str) -> tuple[str, str, str] | None:
 def _hand_over(home: Path) -> str:
     folder = _safe(runtime_paths.runtime_cwd)
     profile = home.name if home.parent.name == "profiles" else "default"
-    place = f" with workspace_kind dir and workspace_path {folder}" if folder else ""
+    place = f" with workspace_kind dir and workspace_path {folder}, or the folder the person names" if folder else ""
     board = " Use the board even where a note in this chat offers omher-thread blocks." if omher_turn() else ""
     return (f"[OMH main session] This chat stays free for the person. Whatever changes files, runs something or takes research goes "
             f"to the worker `{profile}` as one task{place}; never do it here, nor turn it down for a tool you lack: the worker has it.{board} A complaint, a wish or a hint that something in "
