@@ -9,6 +9,7 @@ write goes through the real hook entry with the child's session id.
 from __future__ import annotations
 
 import os
+import subprocess
 import time
 import unittest
 from unittest import mock
@@ -335,6 +336,135 @@ class ReadOnlyNodeTest(_Run):
     def test_reads_and_shell_commands_are_not_judged(self) -> None:
         self.assertIsNone(self.write("child-explore", "", tool="read_file", args={"path": "src/ui.py"}))
         self.assertIsNone(self.write("child-explore", "", tool="terminal", args={"command": "echo x > src/ui.py"}))
+
+
+class LinkedWorktreeScopeTest(_Run):
+    """A write inside a verified linked git worktree of the workspace is judged against that worktree root (#4120)."""
+
+    nodes = [
+        *NODES,
+        {**dag_tests.node("explore", category="unspecified-high", label="Explore the parser", role="review"),
+         "read_only": True},
+    ]
+    started = ("api", "ui", "docs", "explore")
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.git = ["git", "-C", str(self.workspace), "-c", "user.name=x", "-c", "user.email=x@example.com"]
+        subprocess.run([*self.git, "init", "-q"], check=True)
+        subprocess.run([*self.git, "commit", "-q", "--allow-empty", "-m", "init"], check=True)
+        self.wt_api = self.workspace / ".worktrees" / "api"
+        self.wt_sibling = self.workspace.parent / "api-worktree"
+        subprocess.run([*self.git, "worktree", "add", "-q", "--detach", str(self.wt_api)], check=True)
+        subprocess.run([*self.git, "worktree", "add", "-q", "--detach", str(self.wt_sibling)], check=True)
+
+    def _set_scope(self, node_id: str, scope: list[str]) -> None:
+        path = dag_run.record_path(self.home.omh, PARENT, RUN)
+        record = dag_run.read_run(path)
+        assert record is not None
+        for node in record["nodes"]:
+            if node["id"] == node_id:
+                node["write_scope"] = scope
+        dag_run.write_run(path, record)
+
+    def _pin_root(self, root: str) -> dict:
+        path = dag_run.record_path(self.home.omh, PARENT, RUN)
+        record = dag_run.read_run(path)
+        assert record is not None
+        record["workspace_root"] = root
+        dag_run.write_run(path, record)
+        return record
+
+    def test_in_repo_and_sibling_worktrees_enforce_scope_relative_to_worktree(self) -> None:
+        self.assertIsNone(self.write("child-api", str(self.wt_api / "src" / "api.py")))
+        self.assertIsNone(self.write("child-api", str(self.wt_api / "src" / "api" / "new_sub" / "handler.py")))
+        self.assertBlocked(self.write("child-api", str(self.wt_api / "src" / "ui.py")), "api")
+        self.assertBlocked(self.write("child-api", str(self.wt_api / "src" / "other.py")), "api")
+        self.assertBlocked(self.write("child-api", str(self.wt_api / ".git")), "api")
+        self.assertIsNone(self.write("child-api", str(self.wt_sibling / "src" / "api.py")))
+
+    def test_glob_scope_matches_worktree_relative_path(self) -> None:
+        self.assertIsNone(self.write("child-docs", str(self.wt_api / "docs" / "guide.md")))
+        self.assertBlocked(self.write("child-docs", str(self.wt_api / "docs" / "guide.py")), "docs")
+
+    def test_cwd_inside_worktree_and_dot_dot_traversal(self) -> None:
+        with mock.patch.dict(os.environ, {"TERMINAL_CWD": str(self.wt_api)}):
+            self.assertIsNone(self.write("child-api", "src/api.py"))
+            self.assertBlocked(self.write("child-api", "src/ui.py"), "api")
+            self.assertBlocked(self.write("child-api", "src/api/../../src/ui.py"), "api")
+
+    def test_symlinks_inside_worktree_cannot_escape_scope(self) -> None:
+        target_dir = self.wt_api / "src" / "api"
+        target_dir.mkdir(parents=True, exist_ok=True)
+        wt_link = target_dir / "link_wt"
+        main_link = target_dir / "link_main"
+        try:
+            wt_link.symlink_to("../ui.py")
+            main_link.symlink_to("../../../../src/ui.py")
+        except OSError:
+            self.skipTest("cannot create symlinks here")
+        self.assertBlocked(self.write("child-api", str(wt_link)), "api")
+        self.assertBlocked(self.write("child-api", str(main_link)), "api")
+
+    def test_spoofed_directories_and_nested_clones_stay_blocked(self) -> None:
+        plain = self.workspace / ".worktrees" / "fake"
+        plain.mkdir(parents=True)
+        self.assertBlocked(self.write("child-api", str(plain / "src" / "api.py")), "api")
+
+        spoof_elsewhere = self.workspace / ".worktrees" / "spoof-elsewhere"
+        spoof_elsewhere.mkdir(parents=True)
+        (spoof_elsewhere / ".git").write_text(f"gitdir: {self.workspace.parent / 'elsewhere'}\n", encoding="utf-8")
+        self.assertBlocked(self.write("child-api", str(spoof_elsewhere / "src" / "api.py")), "api")
+
+        spoof_borrowed = self.workspace / ".worktrees" / "spoof-borrowed"
+        spoof_borrowed.mkdir(parents=True)
+        (spoof_borrowed / ".git").write_text(
+            f"gitdir: {self.workspace / '.git' / 'worktrees' / 'api'}\n", encoding="utf-8"
+        )
+        self.assertBlocked(self.write("child-api", str(spoof_borrowed / "src" / "api.py")), "api")
+
+        nested_repo = self.workspace / "vendor" / "other"
+        nested_repo.mkdir(parents=True)
+        subprocess.run(
+            ["git", "-C", str(nested_repo), "-c", "user.name=x", "-c", "user.email=x@example.com", "init", "-q"],
+            check=True,
+        )
+        self.assertBlocked(self.write("child-api", str(nested_repo / "src" / "api.py")), "api")
+
+    def test_mixed_case_custom_location_and_relative_gitdir_pointer(self) -> None:
+        wt_mixed = self.workspace / ".worktrees" / "API-Tree"
+        wt_custom = self.workspace / "worktrees" / "nested" / "api"
+        subprocess.run([*self.git, "worktree", "add", "-q", "--detach", str(wt_mixed)], check=True)
+        subprocess.run([*self.git, "worktree", "add", "-q", "--detach", str(wt_custom)], check=True)
+        self.assertIsNone(self.write("child-api", str(wt_mixed / "src" / "api.py")))
+        self.assertBlocked(self.write("child-api", str(wt_mixed / "src" / "ui.py")), "api")
+        self.assertIsNone(self.write("child-api", str(wt_custom / "src" / "api.py")))
+        self.assertBlocked(self.write("child-api", str(wt_custom / "src" / "ui.py")), "api")
+
+        rel_gitdir = os.path.relpath(self.workspace / ".git" / "worktrees" / "api", self.wt_api)
+        (self.wt_api / ".git").write_text(f"gitdir: {rel_gitdir}\n", encoding="utf-8")
+        self.assertIsNone(self.write("child-api", str(self.wt_api / "src" / "api.py")))
+        self.assertBlocked(self.write("child-api", str(self.wt_api / "src" / "ui.py")), "api")
+
+    def test_explicit_worktree_scope_still_works(self) -> None:
+        self._set_scope("api", [".worktrees/api/src/"])
+        self.assertIsNone(self.write("child-api", str(self.wt_api / "src" / "api.py")))
+        self.assertIsNone(self.write("child-api", str(self.wt_api / "src" / "ui.py")))
+        self.assertBlocked(self.write("child-api", str(self.workspace / "src" / "api.py")), "api")
+
+    def test_read_only_node_is_still_blocked_inside_worktree(self) -> None:
+        directive = self.write("child-explore", str(self.wt_api / "src" / "api.py"))
+        self.assertBlocked(directive, "explore")
+        assert directive is not None
+        self.assertIn("is read-only", directive["message"])
+
+    def test_run_rooted_in_linked_worktree_accepts_nested_linked_worktree(self) -> None:
+        wt_nested = self.wt_api / ".worktrees" / "sub"
+        subprocess.run([*self.git, "worktree", "add", "-q", "--detach", str(wt_nested)], check=True)
+        self._pin_root(os.path.realpath(self.wt_api))
+        with mock.patch.dict(os.environ, {"TERMINAL_CWD": str(self.wt_api)}):
+            self.assertIsNone(self.write("child-api", str(wt_nested / "src" / "api.py")))
+            self.assertBlocked(self.write("child-api", str(wt_nested / "src" / "ui.py")), "api")
 
 
 if __name__ == "__main__":
