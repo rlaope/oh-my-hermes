@@ -1,5 +1,6 @@
 """What a card needs beyond its contract when a person's chat writes it (`main_session: free`).
 
+`head`: the lines above a card that are for OMH, not for the worker: the acknowledgement and a new title.
 `already_passes`: the command of a card has to fail on the project as it is, or OMH would confirm work nobody did.
 `change`: the person's new wish replaces the card's text and check in whatever state the card is; whoever works on the
 old wish is stopped first.
@@ -20,9 +21,20 @@ from .tools import evidence_tool
 
 # Hermes ends a tool hook after 30 seconds, and stopping a worker may take ten of them.
 _SECONDS: Final = 12.0
+_HEAD: Final = re.compile(r"[\s#*]*(reply|title)[*\s]*:[*\s]*(.*?)[*\s]*", re.IGNORECASE)
 _CODE_FILE: Final = re.compile(r"[^:]+\.(?:py|[cm]?[jt]sx?|rb|php|go|rs)")
 # For the copy: nobody's git settings or hooks, and nothing is fetched.
 _BARE_GIT: Final = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_NO_LAZY_FETCH": "1", "GIT_LFS_SKIP_SMUDGE": "1"}
+
+
+def head(body: object) -> tuple[str, str, str]:
+    """(the acknowledgement, cut to two sentences; the title; the card without those lines)."""
+    found, lines = {"reply": "", "title": ""}, body.splitlines() if isinstance(body, str) else []
+    while lines and ((line := _HEAD.fullmatch(lines[0])) or (any(found.values()) and not lines[0].strip())):
+        if line:
+            found[line[1].lower()] = line[2]
+        lines.pop(0)
+    return " ".join(re.split(r"(?<=[.!?。])\s+", found["reply"])[:2]), found["title"], "\n".join(lines)
 
 
 def already_passes(body: object, folder: object) -> str:
@@ -87,11 +99,12 @@ def _one_fails_in_a_copy(checks: Sequence[Sequence[str]], place: Path, until: fl
         return any(_passes(argv, copy, until) is False for argv in checks)
 
 
-def change(home: Path, board: Any, task: str, title: object, body: object, *, start: bool = True) -> str | None:
-    """Put the person's new wish on a card, or say why not. None for a card another part of OMH wrote and closes itself.
+def change(home: Path, board: Any, task: str, title: str, body: str) -> str | None:
+    """Put the person's new wish on a card and let it run again, or say why not. None for a card another part of OMH
+    wrote and closes itself.
 
-    With ``start`` the card runs again from its new text. Text and check change first, so a worker that ends in between
-    cannot close the card with the old ones; its run is over once Hermes takes the card back."""
+    Text and check change first, so a worker that ends in between cannot close the card with the old ones; its run is
+    over once Hermes takes the card back."""
     from hermes_cli import kanban_db, kanban_db_connect, kanban_db_dispatch
 
     with kanban_db_connect.connect_closing(board=board) as conn:
@@ -100,15 +113,14 @@ def change(home: Path, board: Any, task: str, title: object, body: object, *, st
             return "There is no such open task. File what the person wants as a new one with kanban_create."
         if card.idempotency_key:
             return None
-        if not (isinstance(title, str) and title.strip() and isinstance(body, str) and body.strip()):
-            return "Pass card_title and card_body too: the whole card as it has to read now."
-        if card_contract.enabled(home, card.assignee):
-            if problem := card_contract.read(body)[0] or already_passes(body, card.workspace_path):
-                return f"OMH did not change this card: {problem}."
-        kanban_db.edit_task(conn, task, title=title.strip(), body=body, board=board)
+        problem = card_contract.read(body)[0] or already_passes(body, card.workspace_path)
+        if not problem.startswith("missing") and not card_contract.enabled(home, card.assignee):
+            problem = ""
+        if problem or not title:
+            return (f"OMH did not change this card: {problem or 'missing a line `Title: ...` above it'}. `body` has to be the whole card as "
+                    "it reads now. If the person only answers a worker's question, call kanban_unblock; to drop the task, kanban_block.")
+        kanban_db.edit_task(conn, task, title=title, body=body, board=board)
         kanban_lifecycle.unpin_card(omh_home=runtime_paths.plugin_home(), hermes_home=home, board=board, task_id=task)
-        if not start:
-            return ""
         kanban_db.reclaim_task(conn, task)  # stops a worker; without one it does nothing
         again = {"review": kanban_db.reopen_review_task, "blocked": kanban_db.unblock_task, "triage": kanban_db.specify_triage_task,
                  "done": kanban_lifecycle.reopen_card}.get(kanban_db.get_task(conn, task).status)
@@ -121,7 +133,7 @@ def change(home: Path, board: Any, task: str, title: object, body: object, *, st
     return ""
 
 
-def comment(text: object, words: str) -> str:
+def comment(words: str) -> str:
     """What the next worker reads beside the changed card, without a link Hermes would take for an open pull request."""
-    return re.sub(r"https?://(?=github\.com/)", "", f"{text}\n\nThe person's words: {words}\n\nThe card says what counts now. What an "
+    return re.sub(r"https?://(?=github\.com/)", "", f"The person changed their wish: {words}\n\nThe card says what counts now. What an "
                   "earlier attempt left and the card no longer asks for has to go.", flags=re.IGNORECASE)

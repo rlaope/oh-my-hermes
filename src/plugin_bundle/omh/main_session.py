@@ -45,15 +45,11 @@ _REPORT = ("[OMH main session] A chat reads your kanban_complete summary and hol
            "kanban_block reason reaches the person as it stands: one whole question with its choices (background goes in a "
            "kanban_comment before it). Write both in the language of the request.")
 _CHANGE = ("[OMH main session] For what the person adds to or changes about a task that exists, also one that runs or is finished; never "
-           "file a second task for that. `body` says what changed. `card_title` and `card_body` are the whole card as it has to read now, "
-           "with its five labels: the old wish is out of it, and the command in Done when fails until the new wish is done. The worker "
-           "starts again from that card. To drop a task call kanban_block.")
-_WHOLE_CARD = {name: {"type": "string", "description": text} for name, text in (
-    ("card_title", "The task's title as it has to read now."),
-    ("card_body", "The whole card as it has to read now, under the five labels of kanban_create. With kanban_unblock only when the answer "
-                  "changes what the card asks for."))}
-_ACK = ("Tell the person now, in one or two short sentences, what you filed or changed, and what you decided for them if anything. No "
-        "diagnosis, no list: the card holds the rest.")
+           "file a second task for that. The worker starts again from the card you write here. To drop a task call kanban_block.")
+_NEW_CARD = ("The whole card as it has to read now, not a note: a line `Reply:` as in kanban_create, a line `Title:` with the new title, "
+             "then the five labels. The old wish is out of it, and the command in Done when fails until the new wish is done.")
+_ACK = "If the person asked nothing else, your whole answer is this line, word for word: "
+_SHORT = "Tell the person what they will have, in at most two short sentences. No cause, no list: the card holds the rest."
 _JUDGE = ("[OMH main session] A worker finished. Write the person the one message they get about it: a few short lines in the "
           "language they wrote in, without a tool. Say first what they have now. Then hold the report against the card's Done "
           "when and name what is weak, was not checked or was decided for them. What holds needs no word. Only the line about "
@@ -69,6 +65,7 @@ class _Turn:
     judging: bool = False  # a finished task's result: one answer, no tool
     marks: dict[str, int] = field(default_factory=dict)  # what counts as told once that answer is out
     looks: int = 0
+    replies: dict[str, str] = field(default_factory=dict)  # tool call -> what the chat wrote above its card for the person
     words: str = ""  # the person's; "" when nobody typed this turn
     waiting: dict[str, tuple[str, int]] = field(default_factory=dict)  # task -> board and event of a question shown before
     before: _Turn | None = None  # the person's turn before it, when a question waited then and got no answer
@@ -129,18 +126,20 @@ def _hand_over(home: Path) -> str:
             "hand the person a diagnosis or a list of things to check. Conversation and questions that want an answer, about "
             "files, the web, tasks or how one would do something, are not work: answer those here.\n"
             "First look up what the card needs, in a few quick reads: the project, your memory, earlier tasks. Then write the body "
-            "under these five labels, in the person's language:\n"
+            "in the person's language, under these labels:\n"
+            "Reply: your whole answer to the person once this is filed, one line of at most two short sentences: what they will have, "
+            "and what you decided for them. No cause, no file names; the worker does not see this line\n"
             "Goal: what the person has afterwards\n"
             "Constraints: what has to stay as it is, and what you decided where they left it open\n"
             "Done when: what anybody can see once it works (When/Then is fine), and in code marks the command that proves it in the "
             "project folder. It fails today and passes once the work is right, so name what is not there yet: a new test by its name, "
             "such as `pytest tests/test_name.py::test_what_it_does`, or `test -s docs/name.md` for a new document. What has to be gone "
-            "goes into a test too. Put no other command in code marks here\n"
+            "goes into a test too. One plain command without `&&`, and no other command in code marks here\n"
             "Evidence: what the worker shows for each point\n"
             "Known facts: the person's own words, then what you found and in which file\n"
             "Leave out steps and design, the worker chooses them. Decide small things yourself. Only when nothing here can answer "
             "and a wrong guess would waste the work, ask one question with options instead. Write nothing to the person before the "
-            "task exists, then confirm it in one or two short sentences; what you found belongs in the card.")
+            "task exists.")
 
 
 def open_turn(**kwargs: Any) -> dict[str, str] | None:
@@ -179,7 +178,8 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
     _earlier[chat] = replace(turn, before=None)  # the same `waiting`: what this turn answers leaves both
     return {"context": "[OMH main session] Workers wait for the person's answer:\n" + "\n".join(lines) + "\nIf this message answers "
                        f"one, call {_ANSWER} with its task_id: the worker gets the person's own words. If it could mean more than "
-                       "one, or may not be an answer, ask which one is meant. Never answer in the person's place."}
+                       f"one, or may not be an answer, ask which one is meant. If it changes what a card asks for, call {_NOTE}. Never answer in the "
+                       "person's place."}
 
 
 def _events(turn: _Turn, where: str, *values: str) -> dict[tuple[str, str], list[sqlite3.Row]]:
@@ -254,7 +254,7 @@ def _finished(turn: _Turn, board: str, row: sqlite3.Row) -> str:
     receipt = kanban_lifecycle.load_task_receipt(
         omh_home=runtime_paths.plugin_home(), board=board, task_id=row["task"], hermes_home=turn.home) or {}
     checks = ", ".join(f"`{check['check_id']}`" for check in receipt.get("checks", ())) if receipt.get("ok") is True else ""
-    seen = f"OMH ran {checks} itself on commit {receipt['commit_sha'][:10]}, and it passed." if checks else "OMH ran no check for this card."
+    seen = f"OMH, not you, ran {checks} on commit {receipt['commit_sha'][:10]}, and it passed." if checks else "OMH ran no check for this card."
     # Hermes moves a note over 10,000 characters to a file, which this turn could not open.
     return (f"Card \"{row['title']}\":\n{(row['body'] or '')[:3500]}\n\n{seen}\n\n"
             f"The worker's report:\n{_text(row)[:4500] or '(none)'}")
@@ -300,15 +300,14 @@ def _narrow(request: Any, turn: _Turn | None) -> dict[str, Any] | None:
     for at, tool in enumerate(kept):
         inner = tool.get("function") or tool
         name = inner["name"][len(wire):]
-        if name in (_CREATE, _NOTE, _ANSWER):  # the hand-over text sits on the tool, so a chat without it is told nothing
-            text = {_CREATE: f"{turn.hand_over}\n\n", _NOTE: f"{_CHANGE}\n\n"}.get(name, "")
-            inner = {**inner, "description": f"{text}{inner.get('description') or ''}"}
+        if name in (_CREATE, _NOTE):  # the hand-over text sits on the tool, so a chat without it is told nothing
+            text = turn.hand_over if name == _CREATE else _CHANGE
+            inner = {**inner, "description": f"{text}\n\n{inner.get('description') or ''}"}
             for key in {"parameters", "input_schema"} & inner.keys():
                 fields = inner[key].get("properties") or {}
-                fields = {field: fields[field] for field in fields if field in _CARD_FIELDS} if name == _CREATE else {**fields, **_WHOLE_CARD}
+                fields = {field: fields[field] for field in fields if field in _CARD_FIELDS} if name == _CREATE else {
+                    **fields, "body": {"type": "string", "description": _NEW_CARD}}
                 inner[key] = {**inner[key], "properties": fields}
-                if name == _NOTE:
-                    inner[key]["required"] = [*inner[key].get("required", ()), *_WHOLE_CARD]
             kept[at] = {**tool, "function": inner} if "function" in tool else inner
     mark = next((tool["cache_control"] for tool in tools if "cache_control" in tool), None)
     if mark is not None and not any("cache_control" in tool for tool in kept):
@@ -327,11 +326,15 @@ def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | Non
         return _refuse(f"This chat hands work over, so {name} does not run here. Give the work to the board with {_CREATE}.")
     if name == _ANSWER:
         return _safe(_answer, turn, args, failed=_refuse("The answer could not be passed on. Tell the person."))
-    if name == _NOTE:
-        return _safe(_change, turn, args, failed=_refuse("The task could not be changed. Tell the person."))
-    if name == _CREATE and isinstance(args, Mapping) and card_contract.enabled(turn.home, args.get("assignee")):
-        problem = _safe(chat_card.already_passes, args.get("body"), args.get("workspace_path"))
-        return _refuse(f"OMH did not create this card: {problem}.") if problem else None
+    if name in (_NOTE, _CREATE):
+        reply, title, card = chat_card.head(args.get("body") if isinstance(args, Mapping) else None)
+        turn.replies[str(kwargs.get("tool_call_id"))] = reply
+        if name == _NOTE:
+            return _safe(_change, turn, args, title, card, failed=_refuse("The task could not be changed. Tell the person."))
+        if card and card_contract.enabled(turn.home, args.get("assignee")):
+            if problem := _safe(chat_card.already_passes, card, args.get("workspace_path")):
+                return _refuse(f"OMH did not create this card: {problem}.")
+        return {"action": "modify", "args": {"body": card}} if reply or title else None
     turn.looks += name in _LOOKUPS
     if name in _LOOKUPS and turn.looks > _LOOKS:
         return _refuse(f"Enough looked up in the chat. Answer with what you have, or give the rest to a worker with {_CREATE}.")
@@ -353,29 +356,25 @@ def _refuse(message: str) -> dict[str, str]:
     return {"action": "block", "message": message}
 
 
-def _change(turn: _Turn, args: object) -> dict[str, Any] | None:
+def _change(turn: _Turn, args: object, title: str, card: str) -> dict[str, Any] | None:
     task = _task_of(args)
-    if not turn.words or not task or task in turn.waiting:
-        return _refuse(f"Only what the person just wrote goes on a task. If a worker waits for their answer, call {_ANSWER}, with "
-                       "card_title and card_body if it also changes what the card asks for.")
-    why = chat_card.change(turn.home, args.get("board"), task, args.get("card_title"), args.get("card_body"))
-    if why:
-        return _refuse(why)
-    return {"action": "modify", "args": {"body": chat_card.comment(args.get("body") or "", turn.words)}} if why == "" else None
+    if not turn.words or not task:
+        return _refuse("Only what the person just wrote changes a task, named by its task_id.")
+    why = chat_card.change(turn.home, args.get("board"), task, title, card)
+    if why is None:
+        return None
+    turn.waiting.pop(task, None)
+    return _refuse(why) if why else {"action": "modify", "args": {"body": chat_card.comment(turn.words)}}
 
 
 def _answer(turn: _Turn, args: object) -> dict[str, Any]:
     task = _task_of(args)
-    board, event = turn.waiting.get(task, ("", 0))
+    board, event = turn.waiting.pop(task, ("", 0))
     rows = _events(turn, "t.id = ?", task).get((board, task))
     if not turn.words or not rows or rows[-1]["id"] != event:
         return _refuse("Only the person answers a worker, with a message sent after they saw its question. Ask them.")
-    if args.get("card_title") or args.get("card_body"):
-        if why := chat_card.change(turn.home, board, task, args.get("card_title"), args.get("card_body"), start=False):
-            return _refuse(why)
     from hermes_cli import kanban_db, kanban_db_connect
 
-    turn.waiting.pop(task)
     _earlier.pop(turn.chat, None)
     words, before = turn.words, turn.before
     if before and before.words and before.waiting.get(task) == (board, event):  # "which one?" was asked in between
@@ -399,7 +398,8 @@ def reply_hint(kwargs: Mapping[str, Any]) -> str | None:
         return None
     if not isinstance(payload, dict) or payload.get("ok") is not True:
         return None
-    return json.dumps({**payload, "omh_reply": _ACK}, ensure_ascii=False)
+    reply = turn.replies.get(str(kwargs.get("tool_call_id")))
+    return json.dumps({**payload, "omh_reply": f"{_ACK}{reply}" if reply else _SHORT}, ensure_ascii=False)
 
 
 def after_tool(kwargs: Mapping[str, Any], args: object) -> None:

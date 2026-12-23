@@ -4984,9 +4984,16 @@ terminal, Hermes Desktop and messaging chats. Hermes' own terminal chat
   with a goal, constraints, a "done when" with a command, evidence and known
   facts. It asks only when nothing there can answer, and then one question with
   options.
+- The command in "done when" has to fail before the work starts. OMH tries it
+  while the card is filed, for at most 12 seconds and on a copy of the last
+  commit where it could change files, and refuses a card whose check passes
+  already.
+- Change your mind in one line, at any time. The card gets your new wish and a
+  new check. A worker that is on the old wish is stopped and starts again; a
+  card that just finished runs again. You get the result of the new wish only.
 - It can read files, search the web and answer questions about them, at most 12
-  lookups per message. It can also look up a task, add your detail to it, stop
-  it and pass on your answer. It loses shell, code, file changes, browser,
+  lookups per message. It can also look up a task, change it, stop it and pass
+  on your answer. It loses shell, code, file changes, browser,
   skills, MCP tools and helper agents. omher threads and folder chats, board
   workers, scheduled runs and `delegate_task` children keep every tool.
 - The card closes only after its command passed on the final commit

@@ -78,9 +78,9 @@ class Case(unittest.TestCase):
         kept = self.request(tools)
         return kept if kept is None else [(t.get("function") or t)["name"] for t in kept]
 
-    def before(self, tool: str, args: object = None) -> dict | None:
+    def before(self, tool: str, args: object = None, call: str = "c1") -> dict | None:
         with mock.patch.object(tool_hooks, "_pre_tool_call", return_value=None):
-            return tool_hooks.pre_tool_call(tool_name=tool, args={} if args is None else args, session_id=SESSION,
+            return tool_hooks.pre_tool_call(tool_name=tool, args={} if args is None else args, session_id=SESSION, tool_call_id=call,
                                             turn_id=f"turn-{self.turns}", hermes_home=str(self.home))
 
 
@@ -170,27 +170,32 @@ class ToolTests(Case):
             self.assertEqual((schema["type"], list(schema["properties"])), ("object", ["title", "body", "assignee", "workspace_path"]))
         self.assertEqual(len(fields), 7, "Hermes' own schema is not edited")
 
-    def test_a_change_and_an_answer_take_the_whole_card(self) -> None:
+    def test_a_change_takes_the_whole_card_in_hermes_own_field(self) -> None:
         self.open("hello")
-        for key, name in (("parameters", "kanban_comment"), ("input_schema", "mcp__kanban_comment"), ("parameters", "kanban_unblock")):
-            wire = name.partition("kanban")[0]
-            fields = {"task_id": {"type": "string"}, "body": {"type": "string"}}
-            tools = [{"name": f"{wire}kanban_create"}, {"name": name, key: {"type": "object", "properties": fields, "required": ["task_id"]}}]
-            schema = self.request(tools)[1][key]
-            self.assertEqual(list(schema["properties"]), ["task_id", "body", "card_title", "card_body"])
-            self.assertEqual(schema["required"], ["task_id"] if "unblock" in name else ["task_id", "card_title", "card_body"])
-            self.assertEqual(len(fields), 2, "Hermes' own schema is not edited")
+        for key, name in (("parameters", "kanban_comment"), ("input_schema", "mcp__kanban_comment")):
+            fields = {"task_id": {"type": "string"}, "body": {"type": "string", "description": "Comment."}}
+            tools = [{"name": name.replace("comment", "create")}, {"name": name, key: {"type": "object", "properties": fields}}]
+            tool = self.request(tools)[1]
+            self.assertEqual(list(tool[key]["properties"]), ["task_id", "body"], "Hermes refuses a field it does not know")
+            self.assertIn("whole card", tool[key]["properties"]["body"]["description"])
+            self.assertEqual(fields["body"]["description"], "Comment.", "Hermes' own schema is not edited")
 
-    def test_the_acknowledgement_is_asked_for_where_the_card_is_filed(self) -> None:
-        def told(tool: str, result: str) -> str:
-            return result_transforms.transform_tool_result(
-                tool_name=tool, args={}, result=result, session_id=SESSION, turn_id=f"turn-{self.turns}", hermes_home=str(self.home)) or result
+    def test_the_acknowledgement_is_the_line_above_the_card(self) -> None:
+        def told(tool: str, result: str, call: str = "c1") -> str:
+            return result_transforms.transform_tool_result(tool_name=tool, args={}, result=result, session_id=SESSION, tool_call_id=call,
+                                                           turn_id=f"turn-{self.turns}", hermes_home=str(self.home)) or result
 
+        filed = '{"ok": true, "task_id": "t_1"}'
         self.open("hello")
-        self.assertNotIn("omh_reply", told("kanban_create", '{"ok": true}'), "before the chat is known to be free")
+        self.assertNotIn("omh_reply", told("kanban_create", filed), "before the chat is known to be free")
         self.names()
-        for tool in ("kanban_create", "kanban_comment"):
-            self.assertIn("one or two short sentences", main_session.json.loads(told(tool, '{"ok": true, "task_id": "t_1"}'))["omh_reply"])
+        for call, line, said in (("c1", "Reply: Tokens stop on time. I kept one hour. Also, auth.py is wrong.\n\n", "Tokens stop on time. I kept one hour."),
+                                 ("c2", "**Reply:** 넘겼습니다. 한 시간은 그대로 둡니다.\n", "넘겼습니다. 한 시간은 그대로 둡니다.")):
+            changed = self.before("kanban_create", {"title": "t", "body": line + CARD}, call=call)
+            self.assertEqual(changed, {"action": "modify", "args": {"body": CARD}}, "the line is not part of the card")
+            self.assertTrue(main_session.json.loads(told("kanban_create", filed, call))["omh_reply"].endswith(f": {said}"))
+        self.assertIsNone(self.before("kanban_create", {"title": "t", "body": CARD}, call="c3"))
+        self.assertIn("two short sentences", told("kanban_create", filed, "c3"))
         for tool, result in (("kanban_create", '{"error": "no"}'), ("kanban_create", "no json"), ("kanban_list", '{"ok": true}')):
             self.assertNotIn("omh_reply", told(tool, result))
 
@@ -530,10 +535,15 @@ NEW = CARD.replace("test_auth", "test_json")
 class ChangeTests(BoardCase):
     """The person changed their mind: the card and its check hold the new wish, and nobody finishes the old one."""
 
-    def change(self, tid: str, words: str = "as JSON, please", **args) -> dict | None:
+    def change(self, tid: str, words: str = "as JSON, please", body: object = f"Reply: You get JSON.\nTitle: New\n\n{NEW}", **more) -> dict:
+        """The chat's call as Hermes runs it: OMH's hook, then Hermes' own tool with what the hook left."""
+        from tools.kanban_tools import _handle_comment
+
         self.person(words)
+        args = {"task_id": tid, "body": body, **more}
         with self.chat():
-            return self.before("kanban_comment", {"task_id": tid, "body": "JSON now", "card_title": "New", "card_body": NEW, **args})
+            told = self.before("kanban_comment", args) or {}
+            return told if told.get("action") == "block" else main_session.json.loads(_handle_comment({**args, **told.get("args", {})}))
 
     def claim(self, tid: str) -> int:
         """A worker starts: Hermes claims the card and OMH pins its check."""
@@ -552,9 +562,8 @@ class ChangeTests(BoardCase):
 
     def test_a_card_nobody_started(self) -> None:
         tid = self.task("Old")
-        told = self.change(tid)
-        self.assertEqual(told["action"], "modify")
-        self.assertIn("as JSON, please", told["args"]["body"], "the person's own words go along")
+        self.assertTrue(self.change(tid)["ok"])
+        self.assertIn("as JSON, please", self.state(tid)[1][-1], "the person's own words go along")
         self.changed(tid)
 
     def test_a_running_worker_is_stopped_and_cannot_close_the_old_wish(self) -> None:
@@ -565,7 +574,7 @@ class ChangeTests(BoardCase):
         self.addCleanup(worker.kill)
         with kbc.connect_closing() as conn, kb.write_txn(conn):
             conn.execute("UPDATE tasks SET worker_pid = ? WHERE id = ?", (worker.pid, tid))
-        self.assertEqual(self.change(tid)["action"], "modify")
+        self.assertTrue(self.change(tid)["ok"])
         self.assertIsNotNone(worker.wait(5))
         self.changed(tid)
         with kbc.connect_closing() as conn:
@@ -580,7 +589,7 @@ class ChangeTests(BoardCase):
         self.claim(tid)
         with kbc.connect_closing() as conn:
             kb.complete_task(conn, tid, summary="CSV is done")
-        self.assertEqual(self.change(tid)["action"], "modify")
+        self.assertTrue(self.change(tid)["ok"])
         self.changed(tid)
         self.assertEqual(self.state(child)[0], "todo", "what builds on it waits again")
         self.assertEqual(self.wake(tid), SILENT, "the old result is no news any more")
@@ -599,48 +608,58 @@ class ChangeTests(BoardCase):
                 self.assertTrue(kb.request_review(conn, tid, summary="look", expected_run_id=run))
                 if reviewer_works:
                     self.assertIsNotNone(kb.claim_review_task(conn, tid))
-            self.assertEqual(self.change(tid)["action"], "modify")
+            self.assertTrue(self.change(tid)["ok"])
             self.changed(tid)
 
-    def test_a_question_the_person_did_not_see_and_a_second_one(self) -> None:
+    def test_a_card_that_waits_for_an_answer(self) -> None:
         for again in (False, True):
-            tid = self.task("Old")
-            self.work(tid, ask="CSV or JSON?")
-            if again:
-                with kbc.connect_closing() as conn:
-                    kb.unblock_task(conn, tid)
+            for seen in (False, True):
+                tid = self.task("Old")
                 self.work(tid, ask="CSV or JSON?")
-            self.assertEqual(self.change(tid)["action"], "modify")
-            self.changed(tid)
-            self.assertEqual(self.wake(tid), SILENT)
+                if again:
+                    with kbc.connect_closing() as conn:
+                        kb.unblock_task(conn, tid)
+                    self.work(tid, ask="CSV or JSON?")
+                if seen:
+                    self.wake(tid)
+                self.assertTrue(self.change(tid)["ok"])
+                self.changed(tid)
+                self.assertIn("as JSON, please", self.state(tid)[1][-1])
+                self.assertEqual(self.wake(tid), SILENT)
+                self.assertNotIn(tid, self.person("thanks"), "nothing waits any more")
 
     def test_an_old_pull_request_link_does_not_hold_the_card_back(self) -> None:
         tid, link = self.task("Old"), "https://github.com/o/r/pull/7"
         self.claim(tid)
         with kbc.connect_closing() as conn, kb.write_txn(conn):
             kb._insert_comment(conn, tid, "worker", f"opened {link}", int(time.time()) - 60)
-        told = self.change(tid, body=f"as in {link}", words=f"as in {link}")
-        with kbc.connect_closing() as conn:
-            kb.add_comment(conn, tid, "chat", told["args"]["body"])
+        self.assertTrue(self.change(tid, words=f"as in {link}")["ok"])
+        self.assertIn("github.com/o/r/pull/7", self.state(tid)[1][-1])
         self.changed(tid)
 
     def test_what_is_not_changed(self) -> None:
-        running, waiting = self.task("Old"), self.task("Refunds")
-        self.work(waiting, ask="Which table?")
-        self.wake(waiting)
-        self.assertIn("kanban_unblock", self.change(waiting)["message"])
-        for args in ({"card_body": None}, {"card_title": " "}, {"card_body": "Goal: new"}, {"task_id": "t_00000000"}, {"board": "../x"}):
-            self.assertEqual(self.change(running, **args)["action"], "block")
+        running, archived = self.task("Old"), self.task("Gone")
+        for body in ("JSON now", f"Title: New\n{NEW}".replace("Goal: ", "Aim: "), NEW, f"Title: New\n{NEW.replace('unittest', 'pip install')}", None, 7):
+            self.assertEqual(self.change(running, body=body)["action"], "block")
+        for more in ({"task_id": "t_00000000"}, {"task_id": None}, {"board": "../x"}):
+            self.assertEqual(self.change(running, **more)["action"], "block")
         with self.chat():
             for odd in (None, "text", {}):
                 self.assertEqual(self.before("kanban_comment", odd)["action"], "block")
         with kbc.connect_closing() as conn:
-            self.assertEqual((kb.get_task(conn, running).title, kb.get_task(conn, waiting).title), ("Old", "Refunds"))
+            self.assertEqual((kb.get_task(conn, running).title, kb.get_task(conn, running).body), ("Old", CARD))
             goal = kb.create_task(conn, title="Goal", assignee="default", idempotency_key="omh-persistent-1")
-            gone = self.task("Gone")
-            kb.archive_task(conn, gone)
-        self.assertIsNone(self.change(goal), "a card another part of OMH wrote takes the comment only")
-        self.assertIn("kanban_create", self.change(gone)["message"])
+            kb.archive_task(conn, archived)
+        self.assertTrue(self.change(goal, body="hurry")["ok"], "a card another part of OMH wrote takes the comment only")
+        self.assertEqual(self.state(goal)[1], ["hurry"])
+        self.assertIn("kanban_create", self.change(archived)["message"])
+
+    def test_without_the_contract_a_note_is_still_no_card(self) -> None:
+        config = self.home / "config.yaml"
+        config.write_text(config.read_text(encoding="utf-8") + "        card_contract: off\n", encoding="utf-8")
+        tid = self.task("Old")
+        self.assertIn("missing", self.change(tid, body="Title: New\nJSON now")["message"])
+        self.assertTrue(self.change(tid, body=f"Title: New\n{NEW.replace('`', '')}")["ok"], "no command is asked for")
 
     def test_nobody_but_the_person_changes_a_card(self) -> None:
         running, crashed = self.task("Convert the files"), self.task("Crash")
@@ -648,7 +667,7 @@ class ChangeTests(BoardCase):
         self.assertIsNone(self.wake(crashed))
         with self.chat(origin="kanban_wake"):
             self.names()
-            self.assertEqual(self.before("kanban_comment", {"task_id": running, "body": "x", "card_title": "New", "card_body": NEW})["action"], "block")
+            self.assertEqual(self.before("kanban_comment", {"task_id": running, "body": f"Title: New\n{NEW}"})["action"], "block")
 
 
 class AnswerTests(BoardCase):
@@ -738,19 +757,6 @@ class AnswerTests(BoardCase):
         self.person("March")
         self.assertIn("runs again", self.answer(tid)["message"])
         self.assertEqual(self.state(tid), ("ready", ["March"]))
-
-    def test_an_answer_that_changes_the_wish_changes_the_card(self) -> None:
-        tid = self.ask()
-        self.wake(tid)
-        self.person("the ledger, and write it as JSON")
-        with self.chat():
-            told = self.before("kanban_unblock", {"task_id": tid, "card_title": "New", "card_body": "Goal: new"})
-            self.assertIn("missing", told["message"], "half a card")
-            self.assertEqual(self.before("kanban_unblock", {"task_id": tid, "card_title": "New", "card_body": NEW})["action"], "modify")
-        with kbc.connect_closing() as conn:
-            card = kb.get_task(conn, tid)
-        self.assertEqual((card.title, card.body, card.status), ("New", NEW, "blocked"), "Hermes' own tool starts it")
-        self.assertEqual(self.state(tid)[1], ["the ledger, and write it as JSON"])
 
     def test_every_waiting_question_is_named_with_the_persons_message(self) -> None:
         first, second = self.ask("One", "Red or blue?"), self.ask("Two", "Left or right?")
