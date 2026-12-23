@@ -67,6 +67,36 @@ What should someone remember at a glance, and what must they find up close?
 - **pixels** — Name the first read at thumbnail size, then transcribe every visible string and compare it with the source at final size. Check punctuation, units and CJK glyphs. If unavailable, request a fresh render and a crop from the same revision.
 - **export** — Check the requested dimensions and safe crop on the delivered file. For print, use the printer's trim, bleed and profile requirements. If unavailable, request a reopened export and its inspected properties.
 
+## Deck
+
+What decision does the audience make after this sequence?
+
+
+**Optional stress test** — Read only titles in sequence, then remove the dominant illustration. If the argument breaks, repair the order or the evidence before restyling.
+
+- **pixels** — Review all slides as a sequence and inspect the densest at presentation size for glyph loss, clipping and visible source labels. If unavailable, request a fresh render and a crop from the same revision.
+- **export** — Reopen the final deck and exported pages. Check fonts, builds, editable charts and page count against the requested formats. If unavailable, request a reopened export and its inspected properties.
+
+## Print
+
+How will the reader find evidence and navigate the physical or exported page?
+
+
+**Optional stress test** — Replace a short heading with a long translation and cross a page break. Keep numbers with units and table headers with data. A screen preview cannot prove print color.
+
+- **pixels** — Inspect the rendered spread, every page edge and the smallest caption at intended reading size. If unavailable, request a fresh render and a crop from the same revision.
+- **export** — Reopen the output and inspect page boxes, embedded fonts, image resolution at placed size, reading order and the requested color profile. If unavailable, request a reopened export and its inspected properties.
+
+## Identity
+
+What must still identify the organization when the medium, size or palette changes?
+
+
+**Optional stress test** — Cover the name on a working copy. Compare what remains with a neighboring brand and a different item in the same series. Record confusion or lost distinctions.
+
+- **pixels** — Inspect the smallest intended use on light and dark grounds. Compare counters, clear space and approved color roles with the master. If unavailable, request a fresh render and a crop from the same revision.
+- **export** — Reopen the delivered variants. Check view boxes, clipping, embedded assets, curves and the specified color space. If unavailable, request a reopened export and its inspected properties.
+
 ## Sprite
 
 Which key pose makes the action legible at game scale?

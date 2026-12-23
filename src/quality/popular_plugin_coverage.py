@@ -112,7 +112,7 @@ POPULAR_PLUGIN_FAMILIES: tuple[PopularPluginFamily, ...] = (
             "spreadsheet-analysis-brief",
             "deliverable-package",
             "img-summary-poster",
-            "design-quality-gate",
+            "design-layout-qa",
             "frontend-handoff",
             "accessibility-audit",
             "content-operator",

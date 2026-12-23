@@ -8,7 +8,7 @@ sibling routing boundaries, and expanded input/output/artifact lists.
 
 ## Do Not Use When
 
-- The user needs a broad premium-quality gate across web, deck, PDF, poster, or publishing outputs; use `omh-design-quality-gate`.
+- The user needs an existing page, deck, PDF, or poster judged against a premium bar or a design-award rubric; use `omh-visual-qa`.
 - The user wants a disposable wireframe or mocked interaction to settle one interaction question before planning; use `omh-decision-prototype`.
 - The user only needs a file, deck, PDF, spreadsheet, HWP, or attachment package; use `omh-materials-package` or `omh-deliverable-package`.
 - The user only needs an image card or infographic prompt; use `omh-image-cards`.

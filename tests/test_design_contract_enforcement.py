@@ -15,12 +15,12 @@ from omh.skills.render import (
     _design_system_contract_reference,
     _reference_token_extraction_reference,
 )
+from omh.skills.skill_record import project, skill_record
 
-_ORCHESTRATION_LINES = (
-    "The options in `design_direction_set/v1` are shown as rendered images; "
-    "an option described only in words is not yet an option.",
-    "Running to the end without asking is for runs nobody can answer "
-    "(scheduled, batch) or when the user handed the choice over.",
+_OPTIONS_LINE = (
+    "When the direction is still open, show two to four options that differ in layout or concept as "
+    "rendered images; an option described only in words is not yet an option. Choose for the user only "
+    "when nobody can answer (scheduled, batch) or they handed the choice over."
 )
 
 
@@ -34,11 +34,11 @@ def _section(body: str, heading: str) -> str:
     return _flat(match.group(1))
 
 
-def _orchestration():
+def _frontend():
     for definition in builtin_definitions():
-        if definition.name == "design-orchestration":
+        if definition.name == "frontend":
             return definition
-    raise AssertionError("design-orchestration definition missing")
+    raise AssertionError("frontend definition missing")
 
 
 class ContractRulesTest(unittest.TestCase):
@@ -128,19 +128,17 @@ class RegistryLicenceTest(unittest.TestCase):
         self.assertIn("restricts redistributing the components themselves", body)
 
 
-class OrchestrationBarTest(unittest.TestCase):
-    def test_lines_sit_after_the_existing_items(self) -> None:
-        bar = _orchestration().quality_bar
-        for line in _ORCHESTRATION_LINES:
-            self.assertEqual(bar.count(line), 1)
-        self.assertEqual(bar[-2:], _ORCHESTRATION_LINES)
-        # The capability rows read bar[:4]; the original three keep their places.
-        self.assertTrue(bar[0].startswith("Make the design job"))
-        self.assertTrue(bar[2].startswith("Require the selected executor"))
+class RenderedOptionsBarTest(unittest.TestCase):
+    """The rule kept from the retired `design-orchestration`, stated where it now runs."""
 
-    def test_no_portable_override_to_splice(self) -> None:
-        overrides = _orchestration().portable_overrides or {}
-        self.assertNotIn("quality_bar", overrides)
+    def test_frontend_states_that_options_are_rendered_images_once(self) -> None:
+        self.assertEqual(_frontend().quality_bar.count(_OPTIONS_LINE), 1)
+
+    def test_the_rule_reaches_both_projections(self) -> None:
+        record = skill_record("frontend")
+        for target in ("hermes", "agent-skills"):
+            with self.subTest(target=target):
+                self.assertIn(_OPTIONS_LINE, "\n".join(project(record, target).values()))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 /* MIT; Copyright (c) 2026 Minho Hwang (revfactory).
  * From revfactory/showreel@64521220a2f8e91cb9894400c48c15b7f45205d6 assets/engine/engine.js.
- * Upstream engine, unmodified below this notice.
+ * Modified for OMH: seek() may return a promise the renderer awaits; REEL.video, REEL.safe and REEL.fit are added;
+ * an init failure sets window.__error; the preview comment names a server this toolkit has.
  * Full permission/warranty: toolkit/LICENSE.upstream. Not imported or executed by OMH core. */
 /* showreel 엔진 — 화면 전체가 시간 t(초)의 순수 함수다.
  *
@@ -13,15 +14,17 @@
  *   REEL.config({ duration, fps, width, height, audio, push })   영상 길이·프레임률·해상도(9:16이면 1080×1920)·미리보기 오디오·장면 기본 푸시
  *   REEL.scene({ id, start, end, push, setup(el), render(lt, ctx) })   push: 장면 동안 천천히 확대할 비율(기본 config.push, 예 0.03)
  *       setup(el)        한 번 호출. el은 무대 크기의 <section>. DOM·SVG·canvas를 여기서 만든다.
- *       render(lt, ctx)  매 프레임 호출. lt = 장면 안 시간(초), ctx = { t, dur, p }.
+ *       render(lt, ctx)  매 프레임 호출. lt = 장면 안 시간(초), ctx = { t, dur, p }. May return a promise; the renderer waits for it.
  *       start/end는 숫자 또는 큐 이름 문자열(timeline.js의 TL.cues). 장면 구간은 겹쳐도 된다(전환).
  *       나중에 등록한 장면이 위에 그려진다. 구간 밖 장면은 display:none 이라 비용이 들지 않는다.
  *   REEL.overlay(fn, { layer: 'back' | 'cam' | 'top' })   모든 프레임에 호출되는 전역 레이어 fn(t). back 은 장면 뒤, cam 은 장면 위(카메라와 함께 움직임), top 은 맨 위
  *   REEL.preload(promise) / REEL.img(src)        준비 작업. 모두 끝나야 __ready = true
+ *   REEL.video(parent, src, { at, in, out, speed, time, fit })   footage drawn at the exact time for t (see video() below)
+ *   REEL.safe / REEL.fit(el, w, h, { min, max })   area clear of app UI for the canvas shape / largest font size that fits a box
  *   REEL.cue(name, fallback)                     timeline.js 의 큐 시각(초). 없으면 fallback
  *   window.__seek(t), window.__ready, window.__meta   렌더러 진입점(직접 바꾸지 않는다)
  *
- * 미리보기: 브라우저로 index.html 을 연다(또는 node render.mjs --serve). 스페이스 재생, ←→ 1초, Shift+←→ 1프레임,
+ * 미리보기: 프로젝트 폴더에서 python3 -m http.server 를 띄우고 /reel/ 을 연다. 스페이스 재생, ←→ 1초, Shift+←→ 1프레임,
  *          숫자키 n×10%, ?t=12.5 로 시점 지정, M 으로 소리 켜기/끄기. 렌더 시에는 ?render=1 이 붙어 UI가 숨는다.
  */
 (function () {
@@ -295,21 +298,133 @@
     return im;
   }
 
+  // Footage layer. Declare the file in project.json render_files, then in a scene's setup:
+  //   this.clip = REEL.video(el, '../assets/clip.mp4', { at: 2, in: 1.5, out: 4, speed: 1 })
+  //   at     film time (seconds or cue name) where the clip starts; default: the scene's start
+  //   in/out source seconds; the picture holds on the first frame before `at` and on the last one before `out`
+  //   speed  2 = twice as fast, 0.5 = half, negative = backwards from `out`
+  //   time   (lt, t) => source seconds, for ramps, freezes and loops; replaces speed. It must be a pure function
+  //   fit    object-fit of the canvas (default cover)
+  // Returns { canvas, width, height, duration, ready }. The canvas holds the frame for t before render() runs, so it can
+  // also feed a WebGL texture. The renderer extracts source frames with FFmpeg and never plays the file; each output frame
+  // shows one source frame, also under --sub (sub-frame samples do not blend footage). The browser preview seeks a <video>.
+  const videos = [];
+  const rendering = () => new URLSearchParams(location.search).has('render');
+  const live = (v, t) => !v.owner || (t >= v.owner._s && t < v.owner._e);
+  function sourceTime(v, t) {
+    const end = v.out ?? v.duration;
+    const s = v.time ? v.time(t - v.at, t) : (v.speed < 0 ? end : v.in) + (t - v.at) * v.speed;
+    if (!Number.isFinite(s)) throw new Error('REEL.video: time() gave ' + s + ' at t=' + t);
+    return clamp(s, v.in, end);
+  }
+  // Source frame on screen at source time s: the last one whose timestamp has come. 1 ms absorbs container rounding.
+  function sourceFrame(v, t) {
+    const upTo = s => { let lo = 0, hi = v.times.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (v.times[mid] <= s) lo = mid + 1; else hi = mid; } return Math.max(0, lo - 1); };
+    const first = upTo(v.in + 0.001), last = Math.max(first, upTo((v.out ?? v.duration) - 0.001));
+    return clamp(upTo(sourceTime(v, t) + 0.001), first, last);
+  }
+  function video(parent, src, o = {}) {
+    if (!parent || !parent.isConnected) throw new Error('REEL.video: parent must already be in the page: ' + src);
+    const owner = scenes.find(x => x.el && x.el.contains(parent)) || null;
+    const v = { owner, at: o.at == null ? (owner ? owner._s : 0) : when(o.at), in: o.in ?? 0, out: o.out, speed: o.speed ?? 1, time: o.time, shown: -1 };
+    if (!(v.in >= 0) || (v.out !== undefined && !(v.out > v.in)) || !Number.isFinite(v.speed)) throw new Error('REEL.video: needs 0 <= in < out and a finite speed: ' + src);
+    v.canvas = h('canvas', 'a', parent);
+    css(v.canvas, { left: 0, top: 0, width: '100%', height: '100%', objectFit: o.fit || 'cover' });
+    const g = v.canvas.getContext('2d');
+    const size = (w, hgt, d) => {
+      Object.assign(v, { width: w, height: hgt, duration: d });
+      if (v.in >= d || (v.out ?? 0) > d + 0.001) throw new Error(`REEL.video: in/out is outside the ${d.toFixed(3)} s source: ${src}`);
+      Object.assign(v.canvas, { width: w, height: hgt });
+    };
+    if (rendering()) {
+      const key = decodeURIComponent(new URL(src, location.href).pathname).slice(1).normalize('NFC');
+      const meta = (window.__videos || {})[key];
+      if (!meta) throw new Error('REEL.video: not a declared video, add it to render_files in project.json: ' + key);
+      v.id = meta.id; v.times = meta.times;
+      size(meta.width, meta.height, meta.duration);
+      v.ready = Promise.resolve();
+      v.draw = async t => {
+        const i = sourceFrame(v, t);
+        if (i === v.shown) return;
+        const res = await fetch(`/__video/${v.id}/${i}.png`);
+        if (!res.ok) throw new Error(`REEL.video: source frame ${i} of ${key} is missing`);
+        const bmp = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none' });
+        g.clearRect(0, 0, v.width, v.height);
+        g.drawImage(bmp, 0, 0);
+        bmp.close();
+        v.shown = i;
+      };
+    } else {
+      const el = document.createElement('video');
+      el.muted = true; el.playsInline = true; el.preload = 'auto';
+      const paint = () => { g.clearRect(0, 0, v.width, v.height); g.drawImage(el, 0, 0); if (v.want != null && Math.abs(el.currentTime - v.want) > 0.001) el.currentTime = v.want; };
+      el.addEventListener('seeked', paint);
+      v.ready = new Promise((res, rej) => {
+        el.onloadeddata = () => { try { size(el.videoWidth, el.videoHeight, el.duration); paint(); res(); } catch (e) { rej(e); } };
+        el.onerror = () => rej(new Error('REEL.video: the browser cannot play ' + src));
+      });
+      // A blob URL can be sought even when the static server has no range support.
+      fetch(src).then(r => r.blob()).then(b => { el.src = URL.createObjectURL(b); });
+      v.draw = t => { if (v.width) { v.want = Math.min(sourceTime(v, t), v.duration - 0.001); if (!el.seeking) el.currentTime = v.want; } };
+    }
+    waits.push(v.ready);
+    videos.push(v);
+    return v;
+  }
+  // The renderer asks which source frames the film needs ([sample time, output frame time] pairs), extracts them, then opens.
+  window.__video = {
+    open: false,
+    plan(pairs) {
+      const need = {};
+      for (const [t, frame] of pairs) for (const v of videos) if (live(v, t)) (need[v.id] ||= new Set()).add(sourceFrame(v, frame));
+      return Object.fromEntries(Object.entries(need).map(([id, set]) => [id, [...set].sort((a, b) => a - b)]));
+    },
+  };
+
   let stage, cam, back, top;
-  function seek(t) {
+  // t is the sample time; frame is the output frame's own time (they differ only under --sub), which picks the footage frame.
+  function seek(t, frame = t) {
+    const draws = window.__video.open || !rendering() ? videos.filter(v => live(v, t)).map(v => v.draw(frame)).filter(Boolean) : [];
+    return draws.length ? Promise.all(draws).then(() => paint(t)) : paint(t);
+  }
+  function paint(t) {
+    const pending = [];
     for (const sc of scenes) {
       const on = t >= sc._s && t < sc._e;
       if (on !== sc._on) { sc.el.style.display = on ? '' : 'none'; sc._on = on; }
       if (on && sc.render) {
         const dur = sc._e - sc._s;
-        sc.render.call(sc, t - sc._s, { t, dur, p: (t - sc._s) / dur });
+        pending.push(sc.render.call(sc, t - sc._s, { t, dur, p: (t - sc._s) / dur }));
       }
       // 장면 전체를 천천히 민다(scale 속성은 장면 코드의 transform 과 겹치지 않는다). 장면별 push 가 config 값보다 우선
       const push = sc.push ?? cfg.push ?? 0;
       if (on && push) sc.el.style.scale = (1 + push * clamp((t - sc._s) / (sc._e - sc._s))).toFixed(5);
     }
-    for (const o of overlays) o.fn(t);
+    for (const o of overlays) pending.push(o.fn(t));
     window.__t = t;
+    const waiting = pending.filter(x => x && typeof x.then === 'function');
+    return waiting.length ? Promise.all(waiting).then(() => undefined) : undefined;
+  }
+
+  // Area clear of app UI. Tall canvases (Shorts, Reels, TikTok) lose about 250 px at the top and 420 px at the bottom of
+  // 1080x1920 to the player's own controls; other shapes keep a 5% margin.
+  function safeArea() {
+    const W = cfg.width, H = cfg.height, tall = H / W > 1.5;
+    const x = Math.round(W * (tall ? 60 / 1080 : 0.05)), y = Math.round(H * (tall ? 250 / 1920 : 0.05));
+    const b = Math.round(H * (tall ? 420 / 1920 : 0.05));
+    return { x, y, w: W - 2 * x, h: H - y - b };
+  }
+  // Largest font size (px) at which el's text fits w x h with its own line-breaking rules. Sets el's width and font size;
+  // call it in setup, where fonts are loaded and the scene is measurable. Text that does not fit at min is an error.
+  function fit(el, w, hgt, { min = 12, max = 400 } = {}) {
+    el.style.width = w + 'px';
+    const fits = px => { el.style.fontSize = px + 'px'; return el.scrollWidth <= Math.ceil(w) && el.scrollHeight <= Math.ceil(hgt); };
+    if (!fits(min)) throw new Error(`REEL.fit: "${el.textContent.slice(0, 40)}" does not fit ${w}x${hgt} at ${min}px`);
+    let lo = min, hi = max;
+    while (hi - lo > 0.5) { const mid = (lo + hi) / 2; if (fits(mid)) lo = mid; else hi = mid; }
+    lo = Math.floor(lo * 2) / 2;
+    el.style.fontSize = lo + 'px';
+    return lo;
   }
 
   async function init() {
@@ -346,7 +461,7 @@
     window.__fonts = [...new Set([...document.fonts].filter(f => f.status === 'loaded').map(f => `${f.family.replace(/"/g, '')} ${f.weight}`))];
     window.__meta = { duration: cfg.duration, fps: cfg.fps, width: cfg.width, height: cfg.height, fonts: window.__fonts, scenes: scenes.map(s => [s.id, s._s, s._e]) };
     const params = new URLSearchParams(location.search);
-    seek(Number(params.get('t') || 0));
+    await seek(Number(params.get('t') || 0));
     window.__ready = true;
     if (!params.has('render')) preview();
   }
@@ -417,9 +532,10 @@
     scene(def) { scenes.push(def); return def; },
     overlay(fn, opts = {}) { overlays.push({ fn, layer: opts.layer || 'top', setup: opts.setup }); },
     preload(p) { waits.push(p); },
-    img, cue, when, level, bar, beat,
+    get safe() { return safeArea(); },
+    img, video, fit, cue, when, level, bar, beat,
     ease, bezier, prog, win, kf, spring, clamp, lerp, map, rand, noise, split, stagger, inout, charTimes, sayChars, count, scramble, shake, pulse,
     css, h, s, set,
   };
-  addEventListener('load', init);
+  addEventListener('load', () => init().catch(e => { window.__error = String((e && e.stack) || e); console.error(e); }));
 })();

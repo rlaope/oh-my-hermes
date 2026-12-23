@@ -18,6 +18,7 @@ type ShellCall = { op: string; id?: number; cwd?: string | null; shell?: string 
 const shellStarts = (page: Page) =>
   page.evaluate(() => ((window as unknown as { __omherShellCalls?: ShellCall[] }).__omherShellCalls ?? []).filter((c) => c.op === "start").map((c) => c.shell ?? null));
 const term = (page: Page, id: string) => page.locator(`[data-testid="terminal"][data-session="${id}"]`);
+const rows = (page: Page) => page.locator("[data-testid=session-list] .ss-row");
 const mac = (page: Page) => page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
 
 async function shot(page: Page, name: string) {
@@ -87,8 +88,8 @@ test("Shell ▸ lists this computer's shells, the default marked; picking zsh/fi
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("session-shells")).toHaveCount(0);
   await expect(page.getByTestId("session-menu")).toBeVisible();
-  await expect(more).toBeFocused();
-  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("session-agent-shell")).toBeFocused();
+  await page.keyboard.press("ArrowRight");
   await expect(picks.first()).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
@@ -102,6 +103,86 @@ test("Shell ▸ lists this computer's shells, the default marked; picking zsh/fi
   await plusMenu(page);
   await page.getByTestId("session-agent-shell").click();
   await expect.poll(() => shellStarts(page)).toEqual(["unix:/bin/zsh", "unix:/opt/homebrew/bin/fish", null]);
+});
+
+test("⌘T starts the default shell at once, with no menu; Settings › Terminal › Default shell changes what it runs", async ({ page }) => {
+  await open(page);
+  const newShell = (await mac(page)) ? "Meta+t" : "Control+Shift+T";
+  await page.keyboard.press(newShell);
+  await openTerm(page);
+  await expect(page.getByTestId("session-menu")).toHaveCount(0);
+  await expect(rows(page)).toHaveCount(1);
+  expect(await shellStarts(page)).toEqual([null]);
+  await shot(page, "new-shell-key");
+
+  // the setting decides, not the shell of the terminal the key was pressed in
+  const settings = (await mac(page)) ? "Meta+," : "Control+,";
+  const setShell = async (id: string) => {
+    await page.locator("body").click({ position: { x: 640, y: 12 } });
+    await page.keyboard.press(settings);
+    await page.getByTestId("settings-tab-terminal").or(page.getByRole("button", { name: /^Terminal$/ })).first().click();
+    await page.getByTestId("term-default-shell").selectOption(id);
+    await page.keyboard.press("Escape");
+  };
+  await setShell("unix:/bin/bash");
+  await page.keyboard.press(newShell);
+  await expect.poll(() => shellStarts(page)).toEqual([null, "unix:/bin/bash"]);
+  await setShell("unix:/opt/homebrew/bin/fish");
+  // from inside a focused terminal running bash
+  await rows(page).first().click();
+  await page.locator('[data-testid="terminal"]:visible .xterm-helper-textarea').focus();
+  await page.keyboard.press(newShell);
+  await expect.poll(() => shellStarts(page)).toEqual([null, "unix:/bin/bash", "unix:/opt/homebrew/bin/fish"]);
+
+  // with the + menu open it closes the menu and starts one terminal
+  await plusMenu(page);
+  await page.keyboard.press(newShell);
+  await expect(page.getByTestId("session-menu")).toHaveCount(0);
+  await expect(rows(page)).toHaveCount(4);
+});
+
+test("⌘T with auto-tile on splits the pane and still runs the default shell; a dialog on screen keeps it from starting one", async ({ page }) => {
+  await open(page);
+  const newShell = (await mac(page)) ? "Meta+t" : "Control+Shift+T";
+  await page.evaluate(() => localStorage.setItem("omher.term", JSON.stringify({ autoTileSplit: true, defaultShell: "unix:/opt/homebrew/bin/fish" })));
+  await page.reload();
+  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await page.evaluate((f) => (window as unknown as { __omherSessions: { startTerminal(a: string, c: string, s?: string): string } }).__omherSessions.startTerminal("shell", f, "unix:/bin/bash"), FOLDER);
+  await openTerm(page);
+  await page.keyboard.press(newShell);
+  await expect(page.getByTestId("session-split")).toHaveAttribute("data-panes", "2");
+  await expect.poll(() => shellStarts(page)).toEqual(["unix:/bin/bash", "unix:/opt/homebrew/bin/fish"]);
+
+  await page.evaluate(() => document.body.insertAdjacentHTML("beforeend", '<div id="ask" role="dialog" aria-modal="true"></div>'));
+  await page.keyboard.press(newShell);
+  await page.waitForTimeout(500);
+  expect((await shellStarts(page)).length).toBe(2);
+  await page.evaluate(() => document.getElementById("ask")!.remove());
+  await page.keyboard.press(newShell);
+  await expect.poll(async () => (await shellStarts(page)).length).toBe(3);
+});
+
+test("⌘T on a terminal of another computer starts one here, on the default shell", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("omher.mockPeers", JSON.stringify([{ id: "mini", label: "Mac mini", host: "demo@mini" }])));
+  await open(page);
+  await page.evaluate(() => (window as unknown as { __omherSessions: { startRemote(on: string, label: string): string } }).__omherSessions.startRemote("mini", "Mac mini"));
+  await expect(rows(page)).toHaveCount(1);
+  await page.keyboard.press((await mac(page)) ? "Meta+t" : "Control+Shift+T");
+  await expect.poll(() => shellStarts(page)).toEqual([null]);
+  await expect(rows(page)).toHaveCount(2);
+});
+
+test("in the + menu ↑ and ↓ pass over the shell chevron, so Enter on Terminal starts one", async ({ page }) => {
+  await open(page);
+  await plusMenu(page);
+  await page.getByTestId("session-agent-shell").focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByTestId("session-agent-claude")).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(page.getByTestId("session-agent-shell")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("session-menu")).toHaveCount(0);
+  await expect.poll(() => shellStarts(page)).toEqual([null]);
 });
 
 test("one shell only: no chevron", async ({ page }) => {

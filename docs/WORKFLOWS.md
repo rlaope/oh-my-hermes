@@ -2552,6 +2552,8 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
   - Add the `OMH generated` mark (`--brand-mark`) only on request.
   - Use long_scroll or extended rows for flexible document canvases. For fixed sizes, simplify the artwork or obtain shorter approved copy before rendering.
   - Keep visible card text readable and faithful to supplied source or structured sections; do not shrink paragraphs into tiny poster copy.
+  - When the user wants the image itself and an image tool is connected, follow `references/image-loop.md`: open the result, zoom into every string, fix the worst problem from the best version so far, and set text in HTML or SVG after two misspelled attempts.
+  - Finish and accept one image before making a set; pass it as the reference for the rest and judge the set on one sheet.
   - Read every visible string back from an observed card and compare it with the card copy; a misspelled name, number or date, or garbled CJK, fails the attempt: regenerate with shorter copy or add the text outside the model.
   - Separate prompt prepared, image generated, visual QA passed, and delivered states.
   - Bind an image result to the card digest, action, attempt, and content digest, then warn on route mismatch, unknown route, stale card, digest drift, and response reuse rather than resolving any of them.
@@ -2658,7 +2660,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
   - apple_visual_direction/v1
   - apple_design_finding/v1 with severity, location/evidence, impact, source/applicability, fix, owner, and missing checks
   - two to four design directions before visual work when direction is open
-  - composed remediation route to `frontend`, `design-quality-gate`, `accessibility-audit`, `visual-qa`, or `award-bar-score`
+  - composed remediation route to `frontend`, `accessibility-audit`, or `visual-qa`
 - Artifact expectations:
   - prepared Apple design brief with observations and hypotheses distinguished
   - prepared product-visual handoff when no authorized execution path exists
@@ -2678,226 +2680,27 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
 
 ### design-orchestration
 
-[omh] Entire product design problem to delegate: prepare a bounded design direction, existing-lane composition, and executor-neutral handoff.
+`omh-design-orchestration` is retired; this intent now runs as `omh-frontend`. Install or invoke `omh-frontend` (canonical `frontend`) instead.
 
-- Category: `materials`
-- Phase: `design-orchestration`
-- Hermes role: `operator`
-- Quality tier: `design-orchestration-gated`
-- Reasoning demand: `standard`
-- Exposure: `workflow_skill`
-- Install visibility: `true`
-- Docs visibility: `primary_workflow_skill`
-- Compatibility alias: `false`
-- Lifecycle stage: `canonical`
-- Preferred usage: Use as an installed Hermes workflow skill for broad design ownership before handing a narrowed concern to design-quality-gate, frontend, accessibility-audit, or visual-qa.
-- Handoff policy: Keep design intent, opaque project context references, deliberate direction, and existing-lane composition in Hermes; prepare an executor-neutral handoff only. The selected executor owns implementation, while existing visual-QA and web-QA paths own observed rendered evidence.
-- Why this exists: `design-orchestration` lets Hermes users say that they want design handled without making them manually compose four specialist lanes or confusing preparation with completed visual work.
-- Use when: Use when Hermes should take broad ownership of a design problem before a narrower quality, frontend, accessibility, or visual-QA lane is known.
-- Do not use when:
-  - The request is directly about premium multi-format quality or publishing; use `design-quality-gate`.
-  - The request is directly about frontend implementation, layout, responsive behavior, or a design system; use `frontend`.
-  - The request is directly about WCAG, keyboard, screen-reader, or semantic accessibility; use `accessibility-audit`.
-  - The request is directly about screenshots, visual regression, pixel diff, rendered layout, or a verdict; use `visual-qa`.
-- Strong routing signals: `design-orchestration`, `design orchestration`, `design ownership`, `handle this product design`, `take on the design`, `デザインを任せる`, `デザイン全体を任せ`, `プロダクトデザインを任せ`, `디자인 맡겨`, `디자인 맡겨줘`, `디자인 전체 맡겨`, `프로덕트 디자인 맡겨`, `设计交给你`, `整体设计交给你`, `产品设计交给你`, `tangani desain produk ini secara menyeluruh`, `koordinasikan seluruh proses desain`, `bantu urus desain produk dari awal`, `siapkan arahan desain untuk tim eksekusi`, `susun handoff desain produk`, `xử lý thiết kế sản phẩm này toàn diện`, `phối hợp toàn bộ quy trình thiết kế`, `giúp phụ trách thiết kế sản phẩm từ đầu`, `chuẩn bị chỉ đạo thiết kế cho đội thực thi`, `lập bàn giao thiết kế sản phẩm`
-- Good example:
-  - Prompt: 디자인 맡겨줘. 기존 프로젝트 맥락을 먼저 보고, 방향과 구현·검증의 다음 단계를 잡아줘.
-  - Expected behavior: Prepare design_orchestration/v1 with opaque context references, deliberate direction, existing-lane composition, executor_selection_required, and not_observed visual evidence requirements.
-  - Why: The request delegates broad design ownership while leaving implementation and observed QA to the appropriate owners.
-- Bad example:
-  - Prompt: design-orchestration already rendered and visually passed the new page.
-  - Expected behavior: Keep rendering and visual PASS not_observed; route the required capture and verdict work to `visual-qa`.
-  - Why: A prepared orchestration contract cannot create implementation or rendered evidence.
-- Quality bar:
-  - Make the design job, context boundary, direction, downstream lane ownership, and visual evidence requirements readable before handoff.
-  - Judge hierarchy, palette, typography, layout and identity against the audience's task. Use `omh-frontend/references/taste-foundations.md` for possible directions. Preserve a deliberate convention or propose a different solution when the brief warrants it.
-  - Require the selected executor and fresh visual evidence separately before any implementation or quality completion claim.
-  - The options in `design_direction_set/v1` are shown as rendered images; an option described only in words is not yet an option.
-  - Running to the end without asking is for runs nobody can answer (scheduled, batch) or when the user handed the choice over.
-- Completion checklist:
-  - The bounded intent, opaque context references, direction vocabulary, and avoid patterns are explicit.
-  - The four downstream lanes retain their direct ownership and the executor is still selection-required.
-  - The visual evidence contract keeps visual_verdict not_observed until fresh captures are recorded by the visual-QA owner.
-- Recovery notes:
-  - If only a raw brief exists, let Hermes retain it in chat and create an opaque user-supplied reference instead of storing the brief.
-  - If the request narrows to implementation, accessibility, or rendered QA, route to the existing specialist rather than expanding this orchestration surface.
-- Required inputs:
-  - bounded target surface, audience, and primary task
-  - at least one opaque project, user, or Hermes context reference
-  - direction vocabulary and avoid-pattern selection
-  - executor selection and observed visual evidence remain pending
-- Expected outputs:
-  - design_orchestration/v1
-  - design_direction_set/v1 when the direction is still open
-  - design intent and opaque context-reference boundary
-  - prepared direction vocabulary
-  - downstream composition: `design-quality-gate`, `frontend`, `accessibility-audit`, `visual-qa`
-  - executor-neutral handoff with executor_selection_required
-  - visual evidence requirements with visual_verdict not_observed
-- Artifact expectations:
-  - design_orchestration/v1 with prepared_not_observed status
-  - design_direction_set/v1 offers two to four directions with chosen_option empty until the user picks
-  - a static self-contained preview file when one is written; no server, port, or browser launch
-  - no raw project source, prompt, asset, path, or URL retention
-  - no executor target, dispatch, implementation, render, QA PASS, review, CI, deployment, or merge claim
-- Safety rules:
-  - Preserve the existing direct owners: `design-quality-gate` for premium multi-format quality, `omh-frontend` for web implementation/design-system work, `accessibility-audit` for semantic access review, and `visual-qa` for fresh rendered verdicts.
-  - Do not use a prepared direction to claim code, screenshots, browser QA, accessibility PASS, review, CI, deployment, or merge.
-  - Keep free-form briefs in Hermes conversation context; persist only closed vocabulary and opaque reference metadata in the deterministic artifact.
-  - Do not call Claude Design, Figma, Open Design, an image provider, browser, network service, daemon, or executor from OMH core.
+- Lifecycle stage: `retired`
+- Target home: `frontend`
+- Migration release: `6.0.2`
 
 ### design-quality-gate
 
-[omh] Deliverable demands premium polish: enforce superior content, design, layout, publishing, and visual QA gates.
+`omh-design-quality-gate` is retired; this intent now runs as `omh-visual-qa`. Install or invoke `omh-visual-qa` (canonical `visual-qa`) instead.
 
-- Category: `materials`
-- Phase: `design-quality-gate`
-- Hermes role: `operator`
-- Quality tier: `design-pro-gated`
-- Reasoning demand: `standard`
-- Exposure: `workflow_skill`
-- Install visibility: `true`
-- Docs visibility: `primary_workflow_skill`
-- Compatibility alias: `false`
-- Lifecycle stage: `canonical`
-- Preferred usage: Use as an installed Hermes workflow skill when a visual, web, frontend, deck, PDF, poster, or publishing deliverable must meet a superior design/content/layout QA bar.
-- Handoff policy: Keep the quality brief, reference selection, design rubric, content-structure review, and QA checklist in Hermes; delegate implementation or binary generation only after the surface, owner, references, and observed QA path are explicit.
-- Why this exists: `design-quality-gate` makes high-stakes visual deliverables premium and trustworthy by treating taste, content, layout, accessibility, and render QA as first-class evidence.
-- Use when: Use when web UI, decks, PDFs, posters, or visual packages must beat ordinary output on content, taste, layout, accessibility, and render QA.
-- Do not use when:
-  - Basic image prompt card only; use `img-summary`.
-  - The artifact is a throwaway probe whose quality is irrelevant to the decision it answers; use `decision-prototype`.
-  - Ordinary file packaging/export plan only; use `materials-package` or `deliverable-package`.
-  - Pure backend, CLI, data, or text-only research with no visual surface.
-  - The user asks to claim deployment, export, publication, or visual QA without evidence.
-- Strong routing signals: `design-quality-gate`, `design quality gate`, `ui ux pro max`, `design pro max`, `frontend pro max`, `visual qa pro`, `premium design`, `high quality design`, `beautiful website`, `frontend publishing`, `publishing quality`, `layout validation`, `ppt design quality`, `pdf design quality`, `デザイン品質ゲート`, `公開品質のデザイン`, `デザインの品質基準`, `웹사이트 디자인`, `프론트엔드 퍼블리싱`, `레이아웃 검증`, `더 뛰어나게`, `고퀄`, `премиальный дизайн сайта`, `полировка дизайна`, `设计质量门禁`, `发布级设计`, `设计质量标准`, `pastikan desain memenuhi standar premium`, `tingkatkan kualitas desain sebelum publikasi`, `tolong poles desain sampai siap dipublikasikan`, `cek standar kualitas desain ini`, `rapikan konten dan tata letak agar layak terbit`, `đảm bảo thiết kế đạt tiêu chuẩn chất lượng cao`, `nâng cao chất lượng thiết kế trước khi xuất bản`, `hãy tinh chỉnh thiết kế cho sẵn sàng xuất bản`, `kiểm tra tiêu chuẩn chất lượng của thiết kế này`, `chỉnh sửa nội dung và bố cục cho đạt mức xuất bản`
-- Good example:
-  - Prompt: design-quality-gate make this landing page and deck premium and verified.
-  - Expected behavior: Prepare design_quality_gate/v1 with references, comparative_quality_rubric/v1, surface_quality_matrix/v1, hierarchy, layout plan, visual QA checklist, route, and evidence boundaries.
-  - Why: The request asks for superior visual quality and publishing readiness.
-- Bad example:
-  - Prompt: design-quality-gate say the PDF and website look amazing because the plan says so.
-  - Expected behavior: Require rendered PDF/page screenshots or mark visual QA as not_observed.
-  - Why: A quality brief is not render, visual QA, export, deployment, or delivery evidence.
-- Quality bar:
-  - Judge clear hierarchy, legible detail and a distinctive response to the brief against the audience's task. Load `references/design-critique-rubric.md` and cite evidence for each applicable axis. Keep subjective preference separate.
-  - State why the result should be better than ordinary output, including content depth, visual hierarchy, spacing, typography, and interaction or export polish.
-  - Review content accuracy and hierarchy before visual polish.
-  - Use design-system/reference rules for web, deck, PDF, and poster surfaces.
-  - Challenge weak hierarchy, cramped copy, unexplained repetition and unverified exports. Judge restraint or richness against the brief.
-  - For a composed frame, map the roles of authored colors, preserve brand colors and check semantic states and data series independently. Check text contrast of at least 4.5:1, or 3:1 for large type where applicable, on the actual background. Verify the worst crop or frame before accepting it (`references/design-critique-rubric.md`).
-  - Require fresh visual QA for pages, slides, states, viewports, and CJK-heavy regions before PASS.
-- Completion checklist:
-  - The surface, audience, source content, baseline/reference bar, and artifact type are named.
-  - The comparative_quality_rubric/v1 explains how the result must beat ordinary output.
-  - The surface_quality_matrix/v1 covers web, deck/PPT, PDF/poster, accessibility, and CJK-relevant checks as applicable.
-  - Prepared quality gates, generated artifacts, visual QA, export, publication, approval, and delivery remain separate states.
-  - The next action names whether to revise content, prepare implementation/export handoff, gather render evidence, or report blocked QA.
-- Recovery notes:
-  - If the baseline or references are missing, prepare the gate with an explicit comparative-quality gap instead of calling the result premium.
-  - If render QA is unavailable, keep PASS unavailable and ask for the smallest screenshot, deck/PDF render, or operator observation that proves the target surface.
-- Required inputs:
-  - surface/channel
-  - audience and purpose
-  - source content or gaps
-  - style references
-  - ordinary-output baseline or competitor/reference quality bar
-  - viewport/page/export constraints
-  - observed render QA for completion claims
-- Expected outputs:
-  - design_quality_gate/v1
-  - content_quality_review/v1
-  - surface_quality_matrix/v1
-  - comparative_quality_rubric/v1
-  - layout_validation_plan/v1
-  - visual_qa_evidence/v1 when observed
-  - publishing_readiness/v1
-  - downstream route: `omh-frontend`, `materials-package`, `img-summary`, or `deliverable-package`
-- Artifact expectations:
-  - design_quality_gate/v1 when prepared
-  - surface_quality_matrix/v1 with web: responsive viewport, deck/PPT: slide rhythm, PDF/poster: print-safe, and accessibility/CJK checks
-  - comparative_quality_rubric/v1 that names how this should be better than ordinary output
-  - visual_qa_evidence/v1 only from fresh screenshots/renders/observations
-  - export/publish evidence only when observed
-- Safety rules:
-  - Require references/rubric plus fresh render QA before PASS.
-  - Never claim PPTX, PDF, deployment, poster export, image generation, or publication without observed evidence.
-  - Separate content, taste, layout, accessibility, render fidelity, and delivery checks.
-  - Route web to `frontend`, binary files to `materials-package` or `deliverable-package`, and image cards to `img-summary`.
-  - For Korean/CJK text, awkward breaks, clipped glyphs, orphan particles, or tiny copy block visual QA.
-  - Do not call a result high-quality unless it is compared against a named ordinary-output baseline or references.
+- Lifecycle stage: `retired`
+- Target home: `visual-qa`
+- Migration release: `6.0.2`
 
 ### award-bar-score
 
-[omh] Aiming for design-award quality: score a web surface against published design-award judging axes and name the binding constraint.
+`omh-award-bar-score` is retired; this intent now runs as `omh-visual-qa`. Install or invoke `omh-visual-qa` (canonical `visual-qa`) instead.
 
-- Category: `materials`
-- Phase: `award-bar-score`
-- Hermes role: `operator`
-- Quality tier: `design-orchestration-gated`
-- Reasoning demand: `standard`
-- Exposure: `direct_skill`
-- Install visibility: `true`
-- Docs visibility: `primary_workflow_skill`
-- Compatibility alias: `false`
-- Lifecycle stage: `canonical`
-- Preferred usage: Use as an installed Hermes workflow skill when this explicit workflow is the clearest user-facing handle.
-- Handoff policy: Keep axis scoring, the weighted total, the binding-constraint call, and the tradeoff ledger in Hermes. Route implementation to `frontend`, WCAG evidence to `accessibility-audit`, and rendered captures to `visual-qa`; never score an axis from a description of a page instead of the page.
-- Why this exists: `award-bar-score` gives "make it award-winning" a measurable meaning: published axes, published weights, a published threshold, and the likely impact of a change on the score.
-- Use when: Use when a web surface must be judged against an external award bar: per-axis scores for the axes the chosen award body publishes, the weighted total against the published threshold, and the axis or axes holding the score down.
-- Do not use when:
-  - The request is broad premium quality across decks, PDFs, or posters; use `design-quality-gate`.
-  - The request is frontend implementation, layout, or design-system work; use `frontend`.
-  - The request is WCAG, keyboard, or screen-reader conformance; use `accessibility-audit`.
-  - The request is a rendered capture or a pixel verdict; use `visual-qa`.
-  - The award is a business, sales, or team award with no judged web surface.
-- Strong routing signals: `award-bar-score`, `award bar score`, `award winning`, `award-winning`, `award winning website`, `award-winning website`, `award winning design`, `award ready`, `make it award winning`, `design award`, `design awards`, `css design awards`, `cssda`, `awwwards`, `site of the day`, `website of the day`, `wotd`, `score my site`, `어워드`, `디자인 어워드`, `어워드 수준`, `수상작 수준`, `수상 가능한 디자인`, `어워드 받을만한`, `올해의 사이트`
-- Good example:
-  - Prompt: score our landing page against the css design awards bar and tell me what is holding it back
-  - Expected behavior: Prepare award_bar_score/v1 with per-axis UI/UX/innovation scores from rendered evidence, the weighted total against the 8.0 threshold, the binding constraint, and the accessibility/performance tradeoff ledger.
-  - Why: The request asks for a measured comparison against a published external bar, not a general polish pass.
-- Bad example:
-  - Prompt: award-bar-score confirm this site will win website of the day
-  - Expected behavior: Score the axes against the published model and refuse the outcome claim; a jury scores submissions and OMH does not.
-  - Why: A rubric self-assessment cannot predict a jury result.
-- Quality bar:
-  - Score each axis separately with named rendered evidence, then compute the weighted total; an overall impression is not a score and hides which axis is failing.
-  - Estimate how each plausible change affects the total under the stated weights. Identify coupled weaknesses or uncertainty when a single binding constraint cannot be established. Report task failures even far from the threshold.
-  - Load `references/award-judging-model.md` for dated observations and confirm the applicable rules. Keep the sample separate from the criteria. Award no points for adopting a tool or copying an entry.
-  - Check the proposed change with reduced motion and the performance budget before recommending it. Record any tradeoff independently of the score.
-- Completion checklist:
-  - Each axis the chosen body publishes carries its own score and the rendered evidence it was read from.
-  - The weighted total is computed from the stated weights and compared against the published threshold.
-  - The binding constraint or remaining uncertainty is grounded in evidence and the stated weights.
-  - Any innovation move that costs accessibility or performance budget is recorded as a tradeoff the user chooses.
-  - No award, jury, placement, or selection outcome is claimed.
-- Recovery notes:
-  - If no rendered evidence exists, keep every axis not_observed and route the capture to `visual-qa` before scoring.
-  - If the body is neither CSSDA nor Awwwards, ask for its published rules URL and score only the axes it publishes.
-  - If the award body publishes no weights, score the axes separately and report the total as unweighted rather than inventing a ratio.
-- Required inputs:
-  - the target URL, route, or rendered capture being judged
-  - the award body (CSSDA or Awwwards) and its published axes, weights, and threshold
-  - the surface's own accessibility and performance budgets
-  - audience and primary user task
-- Expected outputs:
-  - award_bar_score/v1
-  - per-axis scores with named evidence for each axis the chosen body publishes (UI, UX and innovation for CSSDA)
-  - the weighted total and its distance from the published threshold
-  - the binding constraint when identifiable, otherwise the competing contributions and uncertainty
-  - tradeoff_ledger/v1 when an innovation move costs accessibility or performance budget
-  - downstream route: `omh-frontend`, `accessibility-audit`, `visual-qa`, or `design-quality-gate`
-- Artifact expectations:
-  - award_bar_score/v1 with prepared_not_observed status
-  - every axis score cites the rendered evidence it was read from, or stays not_observed
-  - the weighted total is arithmetic over the stated weights, never an impression
-  - no claim that a submission would win, place, or be selected
-- Safety rules:
-  - A self-assessment against a published rubric is never an award, a jury outcome, or a prediction of one; juries score submissions, and OMH does not.
-  - Never score an axis without rendered evidence; an unrendered page keeps every axis not_observed.
-  - Quote axis weights and thresholds only from the award body's published rules, and name the body and the date they were read.
-  - Accessibility and performance budgets outrank the innovation axis; when a move breaks one, record the tradeoff and let the user choose rather than defaulting to the score.
-  - Do not call a browser, network service, screenshot tool, or executor from OMH core.
+- Lifecycle stage: `retired`
+- Target home: `visual-qa`
+- Migration release: `6.0.2`
 
 ### frontend
 
@@ -2918,13 +2721,13 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
 - Why this exists: `frontend` gives OMH a first-class web UI creation and polishing workflow so Hermes can prepare high-quality layout, design-system, accessibility, performance, and visual-QA handoffs without becoming the hidden coding or browser runtime.
 - Use when: Use when Hermes should shape or improve a web/frontend or terminal (TUI) surface before implementation: layout, design system, responsive states, accessibility, performance, motion, and anti-generic visual quality.
 - Do not use when:
-  - The user needs a broad premium-quality gate across web, deck, PDF, poster, or publishing outputs; use `design-quality-gate`.
+  - The user needs an existing page, deck, PDF, or poster judged against a premium bar or a design-award rubric; use `visual-qa`.
   - The user wants a disposable wireframe or mocked interaction to settle one interaction question before planning; use `decision-prototype`.
   - The user only needs a file, deck, PDF, spreadsheet, HWP, or attachment package; use `materials-package` or `deliverable-package`.
   - The user only needs an image card or infographic prompt; use `img-summary`.
   - The user asks to mark a UI as visually passed without fresh rendered evidence; use `visual-qa` and keep PASS blocked until observed.
   - The user wants a standalone one-off HTML artifact or a page styled after a well-known public design system with no repo design-system contract or visual-QA handoff; load Hermes' bundled `claude-design` or `popular-web-designs` skill instead of this one.
-- Strong routing signals: `frontend`, `front-end`, `front end`, `frontend skill`, `in the frontend`, `on the frontend`, `to the frontend`, `web ui`, `ui ux`, `ui/ux`, `landing page`, `web app layout`, `responsive layout`, `responsive design`, `design system`, `component polish`, `layout polish`, `visual polish`, `styling`, `animation`, `motion design`, `smooth scroll`, `smooth scrolling`, `scroll animation`, `scroll animations`, `parallax scroll`, `parallax hero`, `parallax effect`, `chart styling`, `chart theming`, `chart colors`, `dashboard charts`, `style the charts`, `theme the charts`, `tooltip`, `footer design`, `better footer`, `site footer`, `website footer`, `neobrutalism`, `neobrutalism style`, `neobrutalist`, `neo brutalism`, `neo-brutalism`, `logo marquee`, `marquee animation`, `scrolling marquee`, `split text animation`, `split-text animation`, `shadcn`, `component registry`, `three.js scene`, `threejs scene`, `webgl scene`, `voxel scene`, `voxel art scene`, `accessibility`, `wcag`, `lighthouse`, `core web vitals`, `make it beautiful`, `make it premium`, `make it less ai`, `make this page beautiful`, `make this page look better`, `polish this page`, `polish this UI`, `match this screenshot exactly`, `ai-looking ui`, `ai slop ui`, `slop ui`, `looks like ai slop`, `look like ai slop`, `feels like ai slop`, `screams ai slop`, `generic ui`, `broken layout`, `layout broken`, `frontend qa`, `frontend layout`, `tui design`, `terminal ui design`, `tui layout`, `figma frame`, `figma to code`, `figma design to code`, `implement this figma`, `build this figma`, `フロントエンド`, `ランディングページ`, `レスポンシブ対応`, `デザインシステム`, `画面のUI実装`, `スムーススクロール`, `スクロールアニメーション`, `パララックス`, `チャートのスタイル`, `チャートスタイル`, `フッターデザイン`, `ネオブルータリズム`, `ロゴマーキー`, `프론트엔드`, `웹 ui`, `웹 화면`, `랜딩페이지`, `레이아웃`, `레이아웃 깨짐`, `깨짐`, `디자인 자연스럽게`, `자연스러운 디자인`, `화려하게`, `고급스럽게`, `부드러운 스크롤`, `스크롤 부드럽게`, `스크롤 애니메이션`, `패럴랙스`, `ai 티`, `ai틱`, `ai 틱`, `반응형`, `차트 스타일`, `차트 스타일링`, `차트 테마`, `푸터 디자인`, `네오브루탈리즘`, `로고 마키`, `마키 애니메이션`, `스플릿 텍스트`, `이 페이지 예쁘게 만들어줘`, `сделай лендинг`, `одностраничный лендинг`, `свёрстай страницу`, `сделай веб страницу`, `веб интерфейс`, `анимация на сайте`, `сделай сайт`, `анимацию при скролле`, `сделать веб страницу`, `лендинга`, `на лендинге`, `вёрстку сайта`, `сверстать страницу`, `сделай лэндинг`, `前端`, `落地页`, `响应式布局`, `设计系统`, `平滑滚动`, `滚动动画`, `视差滚动`, `图表样式`, `页脚设计`, `新粗野主义`, `跑马灯`, `bangun antarmuka UI frontend`, `bantu bikin landing page`, `rapikan tampilan frontend`, `buat halaman yang responsif`, `implementasikan desain UI`, `rancang antarmuka terminal`, `tambahkan animasi scroll`, `desain ulang tampilan dashboard`, `xây dựng giao diện frontend`, `giúp tạo landing page`, `cải thiện giao diện frontend`, `tạo trang có bố cục responsive`, `thực hiện thiết kế UI`, `thiết kế giao diện terminal`, `thêm hiệu ứng scroll`, `thiết kế lại giao diện dashboard`
+- Strong routing signals: `frontend`, `front-end`, `front end`, `frontend skill`, `in the frontend`, `on the frontend`, `to the frontend`, `web ui`, `ui ux`, `ui/ux`, `landing page`, `web app layout`, `responsive layout`, `responsive design`, `design system`, `component polish`, `layout polish`, `visual polish`, `styling`, `animation`, `motion design`, `smooth scroll`, `smooth scrolling`, `scroll animation`, `scroll animations`, `parallax scroll`, `parallax hero`, `parallax effect`, `chart styling`, `chart theming`, `chart colors`, `dashboard charts`, `style the charts`, `theme the charts`, `tooltip`, `footer design`, `better footer`, `site footer`, `website footer`, `neobrutalism`, `neobrutalism style`, `neobrutalist`, `neo brutalism`, `neo-brutalism`, `logo marquee`, `marquee animation`, `scrolling marquee`, `split text animation`, `split-text animation`, `shadcn`, `component registry`, `three.js scene`, `threejs scene`, `webgl scene`, `voxel scene`, `voxel art scene`, `accessibility`, `wcag`, `lighthouse`, `core web vitals`, `make it beautiful`, `make it premium`, `make it less ai`, `make this page beautiful`, `make this page look better`, `polish this page`, `polish this UI`, `match this screenshot exactly`, `ai-looking ui`, `ai slop ui`, `slop ui`, `looks like ai slop`, `look like ai slop`, `feels like ai slop`, `screams ai slop`, `generic ui`, `broken layout`, `layout broken`, `frontend qa`, `frontend layout`, `tui design`, `terminal ui design`, `tui layout`, `figma frame`, `figma to code`, `figma design to code`, `implement this figma`, `build this figma`, `design-orchestration`, `design orchestration`, `design ownership`, `handle this product design`, `take on the design`, `beautiful website`, `frontend publishing`, `frontend pro max`, `premium design`, `high quality design`, `award winning`, `award-winning`, `award winning website`, `award-winning website`, `award winning design`, `make it award winning`, `フロントエンド`, `ランディングページ`, `レスポンシブ対応`, `デザインシステム`, `画面のUI実装`, `スムーススクロール`, `スクロールアニメーション`, `パララックス`, `チャートのスタイル`, `チャートスタイル`, `フッターデザイン`, `ネオブルータリズム`, `ロゴマーキー`, `デザインを任せる`, `デザイン全体を任せ`, `プロダクトデザインを任せ`, `프론트엔드`, `웹 ui`, `웹 화면`, `랜딩페이지`, `레이아웃`, `레이아웃 깨짐`, `깨짐`, `디자인 자연스럽게`, `자연스러운 디자인`, `화려하게`, `고급스럽게`, `부드러운 스크롤`, `스크롤 부드럽게`, `스크롤 애니메이션`, `패럴랙스`, `ai 티`, `ai틱`, `ai 틱`, `반응형`, `차트 스타일`, `차트 스타일링`, `차트 테마`, `푸터 디자인`, `네오브루탈리즘`, `로고 마키`, `마키 애니메이션`, `스플릿 텍스트`, `이 페이지 예쁘게 만들어줘`, `디자인 맡겨`, `디자인 전체 맡겨`, `웹사이트 디자인`, `프론트엔드 퍼블리싱`, `고퀄`, `더 뛰어나게`, `сделай лендинг`, `одностраничный лендинг`, `свёрстай страницу`, `сделай веб страницу`, `веб интерфейс`, `анимация на сайте`, `сделай сайт`, `анимацию при скролле`, `сделать веб страницу`, `лендинга`, `на лендинге`, `вёрстку сайта`, `сверстать страницу`, `сделай лэндинг`, `премиальный дизайн сайта`, `полировка дизайна`, `前端`, `落地页`, `响应式布局`, `设计系统`, `平滑滚动`, `滚动动画`, `视差滚动`, `图表样式`, `页脚设计`, `新粗野主义`, `跑马灯`, `设计交给你`, `整体设计交给你`, `产品设计交给你`, `bangun antarmuka UI frontend`, `bantu bikin landing page`, `rapikan tampilan frontend`, `buat halaman yang responsif`, `implementasikan desain UI`, `rancang antarmuka terminal`, `tambahkan animasi scroll`, `desain ulang tampilan dashboard`, `tangani desain produk ini secara menyeluruh`, `koordinasikan seluruh proses desain`, `bantu urus desain produk dari awal`, `siapkan arahan desain untuk tim eksekusi`, `susun handoff desain produk`, `tolong poles desain sampai siap dipublikasikan`, `tingkatkan kualitas desain sebelum publikasi`, `rapikan konten dan tata letak agar layak terbit`, `xây dựng giao diện frontend`, `giúp tạo landing page`, `cải thiện giao diện frontend`, `tạo trang có bố cục responsive`, `thực hiện thiết kế UI`, `thiết kế giao diện terminal`, `thêm hiệu ứng scroll`, `thiết kế lại giao diện dashboard`, `xử lý thiết kế sản phẩm này toàn diện`, `phối hợp toàn bộ quy trình thiết kế`, `giúp phụ trách thiết kế sản phẩm từ đầu`, `chuẩn bị chỉ đạo thiết kế cho đội thực thi`, `lập bàn giao thiết kế sản phẩm`, `nâng cao chất lượng thiết kế trước khi xuất bản`, `hãy tinh chỉnh thiết kế cho sẵn sàng xuất bản`, `chỉnh sửa nội dung và bố cục cho đạt mức xuất bản`
 - Good example:
   - Prompt: frontend 이 대시보드가 AI 티 안 나게 레이아웃과 디자인 시스템을 잡아줘.
   - Expected behavior: Prepare frontend_design_brief/v1, design_system_contract/v1, route/state matrix, implementation handoff, and visual_qa_required/v1.
@@ -2938,6 +2741,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
   - Aim for clear hierarchy, legible detail and a distinctive response to the brief. Judge the result against the audience's task. Load `references/taste-foundations.md` for copy and critique. A familiar pattern can be the best solution.
   - Start from the content, brand and existing system. When a design feels generic, locate the problem in the reading path, hierarchy or action. Test the smallest useful change before replacing tokens. Check actual CJK text with fallback fonts.
   - For a terminal UI, load `references/tui-craft.md`. Test focus, selection, keyboard use and fallback rendering at supported sizes. Start with 80x24 and 120x40 when unspecified. Keep default widgets that serve the task.
+  - When the direction is still open, show two to four options that differ in layout or concept as rendered images; an option described only in words is not yet an option. Choose for the user only when nobody can answer (scheduled, batch) or they handed the choice over.
   - Use references and domain fit to avoid generic AI-looking frontend output; when the user supplies a visual reference, load `references/reference-token-extraction.md` and extract tokens into the contract instead of eyeballing.
   - Design to code: when the reference is a Figma frame (a figma.com link with a node id), read it through Figma's MCP server, on Hermes the `figma` catalog entry (tools `mcp__figma__*`; when they are not in your tool list, say so and stop, naming `hermes mcp install figma`), and follow the Figma frame section of `references/reference-token-extraction.md`; the frame becomes DESIGN.md tokens and a frontend handoff to the coding owner the person chose, never a pixel copy.
   - Prepare a concrete design-system contract before implementation handoff: load `references/design-system-contract.md` and write DESIGN.md before the first component — no component code before the contract exists. A new DESIGN.md is Google's DESIGN.md format (YAML token front matter, its sections in its order) plus OMH's own sections; a file in OMH's earlier numbered layout stays valid and is converted only when the user asks. When Hermes' bundled `design-md` skill is available, author, lint, diff, or export a file in the format through it, never a file in the earlier layout; lint is evidence only from a run that executed, otherwise `not_observed`.
@@ -2955,6 +2759,9 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
   - State performance as a budget, not an adjective: load `references/web-vitals-budgets.md`, name one metric with its published bar (LCP, INP, CLS), the device and network class it is judged on, the route and load shape, and the baseline captured under that same profile - before the change. A budget chosen after seeing the result describes what happened instead of gating it.
   - Attribute before optimizing: name the LCP element and its dominant phase, the interaction that produced the worst INP and where the time went, or the node that shifted and what moved above it. A list of optimizations with no attribution is folklore, and a change that improved a different element than the one attributed did not fix the metric.
   - Keep field and lab apart: a p75 claim needs field data, a lab audit is a diagnostic sample on one device profile, and a lab pass is never a statement about real users.
+  - Build in a loop: after a change that affects what renders, run `toolkit/scripts/page_check.py URL --out NEW_DIR` (phone to desktop, light and dark, reduced motion on one sheet), open the sheet yourself, fix the worst finding and run it again. Zero findings means no measured defect, not a good page; `only_partly_checked` means raise `--screens`.
+  - An existing product without a design document is not a reason to stop: run `toolkit/scripts/page_extract.py` on two or more of its pages, draft DESIGN.md from the tokens and components in use, and ask only about the conflicts it shows. With a reference image, `toolkit/scripts/page_compare.py` locates the regions that differ.
+  - A data screen is judged on its extremes: replay long names, an empty list, very large counts and failed requests with `page_check.py --replay` (`toolkit/examples/replay-map.json`). When the screen needs a picture, make it now through `omh-image-cards/references/image-loop.md` instead of leaving a placeholder.
   - While building, look at each change that affects what renders as a coherent unit. Capture the affected state before moving to another problem. For a 3D scene check the default camera and declared presets (`references/screenshot-loop.md`, section `During implementation`).
   - Use `references/screenshot-loop.md` on the running UI at target widths and risky breakpoints. Start with 1440/768/375px if unspecified. Compare against the supplied target or DESIGN.md. Triage Blocker/High/Medium/Nit with captures. Track approved differences separately. Recapture fixes and report outstanding defects at the budget limit.
   - Judge each capture against the reference at the size and density people will see it (the real viewport, the real icon size such as a 24 px toolbar slot), not only a large render; exercise an interactive result with the actions it supports before calling it done.
@@ -3355,7 +3162,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
 - Do not use when:
   - The user needs initial frontend design or redesign planning before accessibility-specific review; use `frontend` first.
   - The user needs rendered layout, screenshot, CJK, or pixel-diff QA rather than accessibility semantics; use `visual-qa`.
-  - The user needs a broad premium-quality gate across web, deck, PDF, or posters; use `design-quality-gate`.
+  - The user needs a premium-quality verdict on a web page, deck, PDF, or poster; use `visual-qa`.
   - The user asks to implement accessibility fixes directly; prepare a selected executor/runtime handoff after the audit or use the coding workflow.
 - Strong routing signals: `accessibility-audit`, `accessibility audit`, `a11y audit`, `a11y architect`, `wcag audit`, `wcag 2.2`, `wcag 2.2 aa`, `accessibility pass`, `accessibility check`, `screen reader`, `screenreader`, `aria audit`, `keyboard navigation`, `focus order`, `focus appearance`, `focus trap`, `tab order`, `touch target`, `target size`, `color contrast`, `contrast ratio`, `reflow`, `400% zoom`, `accessible name`, `name role value`, `aria`, `アクセシビリティ監査`, `アクセシビリティ確認`, `スクリーンリーダー`, `キーボード操作`, `フォーカス順序`, `タッチターゲット`, `접근성 감사`, `접근성 검토`, `접근성 검사`, `스크린리더`, `키보드 내비게이션`, `포커스 순서`, `포커스 표시`, `터치 타깃`, `타깃 크기`, `색 대비`, `명도 대비`, `аудит доступности`, `доступность сайта`, `доступность страницы`, `проверь контраст текста`, `доступность для скринридера`, `无障碍审查`, `无障碍检查`, `屏幕阅读器`, `键盘导航`, `焦点顺序`, `触控目标`, `audit aksesibilitas`, `tolong periksa aksesibilitas situs ini`, `cek kepatuhan WCAG`, `uji navigasi keyboard`, `cek urutan fokus`, `uji dengan pembaca layar`, `kiểm tra accessibility`, `kiểm thử WCAG`, `kiểm tra điều hướng với bàn phím`, `kiểm tra thứ tự tiêu điểm`, `kiểm tra screen reader`
 - Good example:
@@ -3441,11 +3248,10 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
 - Use when: Use after or during visual surface work when Hermes must define the render evidence, viewport/state coverage, diff review, oracle review, and PASS/REVISE/BLOCK verdict without fabricating QA.
 - Do not use when:
   - The user needs initial frontend design or redesign planning before implementation; use `frontend`.
-  - The user needs a broad visual quality rubric before generation; use `design-quality-gate`.
   - The user needs image-card prompt creation; use `img-summary`.
   - The user wants non-visual code tests, CI, or PR review only; use the coding/review workflow.
   - Open-ended bug-hunting across a web app with no page, state, and viewport matrix or target revision to judge; on Hermes, use the bundled `dogfood` skill when it is available.
-- Strong routing signals: `visual-qa`, `visual qa`, `visual QA`, `visual quality assurance`, `visual check`, `web qa`, `web visual qa`, `screenshot qa`, `screenshot check`, `analyze this screenshot`, `screenshot layout problems`, `ui layout problems`, `pixel diff`, `image diff`, `visual diff`, `render qa`, `render check`, `browser screenshot`, `browser qa`, `browser interaction qa`, `click path`, `click-path audit`, `dead link check`, `console error check`, `network failure check`, `keyboard navigation check`, `viewport check`, `responsive check`, `ui looks wrong`, `is this page good`, `does this page look good`, `review the design of this page`, `critique this page`, `critique this UI`, `looks broken`, `layout broken`, `broken layout`, `text clipping`, `cjk clipping`, `cjk layout`, `tui check`, `terminal ui check`, `スクリーンショットで確認`, `レイアウト崩れ`, `画面崩れ`, `見た目のQA`, `비주얼 qa`, `비주얼QA`, `시각 qa`, `시각 검증`, `화면 검증`, `스크린샷 검증`, `스크린샷 ui 레이아웃`, `스크린샷 레이아웃 문제`, `렌더 검증`, `픽셀 diff`, `픽셀 비교`, `화면 깨짐`, `레이아웃 깨짐`, `글자 잘림`, `한글 줄바꿈`, `터미널 ui`, `디자인 평가해줘`, `вёрстка съехала`, `не сломалась ли вёрстка`, `截图检查`, `页面错位`, `视觉验收`, `布局错乱`, `cek tampilan dari screenshot`, `tolong periksa layout yang berantakan`, `uji visual halaman yang sudah dirender`, `cek elemen yang terpotong di layar`, `tinjau hasil render antarmuka`, `bantu periksa tata letak dari tangkapan layar`, `kiểm tra giao diện từ ảnh chụp màn hình`, `hãy kiểm tra bố cục bị lỗi`, `kiểm tra trực quan trang đã render`, `kiểm tra các thành phần bị cắt trên màn hình`, `rà soát kết quả render của giao diện`, `giúp kiểm tra bố cục từ ảnh chụp`
+- Strong routing signals: `visual-qa`, `visual qa`, `visual QA`, `visual quality assurance`, `visual check`, `web qa`, `web visual qa`, `screenshot qa`, `screenshot check`, `analyze this screenshot`, `screenshot layout problems`, `ui layout problems`, `pixel diff`, `image diff`, `visual diff`, `render qa`, `render check`, `browser screenshot`, `browser qa`, `browser interaction qa`, `click path`, `click-path audit`, `dead link check`, `console error check`, `network failure check`, `keyboard navigation check`, `viewport check`, `responsive check`, `ui looks wrong`, `is this page good`, `does this page look good`, `review the design of this page`, `critique this page`, `critique this UI`, `looks broken`, `layout broken`, `broken layout`, `text clipping`, `cjk clipping`, `cjk layout`, `tui check`, `terminal ui check`, `design-quality-gate`, `design quality gate`, `ui ux pro max`, `design pro max`, `visual qa pro`, `publishing quality`, `layout validation`, `ppt design quality`, `pdf design quality`, `award-bar-score`, `award bar score`, `award ready`, `design award`, `design awards`, `css design awards`, `cssda`, `awwwards`, `site of the day`, `website of the day`, `wotd`, `score my site`, `スクリーンショットで確認`, `レイアウト崩れ`, `画面崩れ`, `見た目のQA`, `デザイン品質ゲート`, `デザイン品質ゲートを実行`, `公開品質のデザイン`, `デザインの品質基準`, `비주얼 qa`, `비주얼QA`, `시각 qa`, `시각 검증`, `화면 검증`, `스크린샷 검증`, `스크린샷 ui 레이아웃`, `스크린샷 레이아웃 문제`, `렌더 검증`, `픽셀 diff`, `픽셀 비교`, `화면 깨짐`, `레이아웃 깨짐`, `글자 잘림`, `한글 줄바꿈`, `터미널 ui`, `디자인 평가해줘`, `레이아웃 검증`, `어워드`, `디자인 어워드`, `어워드 수준`, `수상작 수준`, `수상 가능한 디자인`, `어워드 받을만한`, `올해의 사이트`, `вёрстка съехала`, `не сломалась ли вёрстка`, `截图检查`, `页面错位`, `视觉验收`, `布局错乱`, `设计质量门禁`, `运行设计质量门禁`, `发布级设计`, `设计质量标准`, `cek tampilan dari screenshot`, `tolong periksa layout yang berantakan`, `uji visual halaman yang sudah dirender`, `cek elemen yang terpotong di layar`, `tinjau hasil render antarmuka`, `bantu periksa tata letak dari tangkapan layar`, `pastikan desain memenuhi standar premium`, `cek standar kualitas desain ini`, `kiểm tra giao diện từ ảnh chụp màn hình`, `hãy kiểm tra bố cục bị lỗi`, `kiểm tra trực quan trang đã render`, `kiểm tra các thành phần bị cắt trên màn hình`, `rà soát kết quả render của giao diện`, `giúp kiểm tra bố cục từ ảnh chụp`, `đảm bảo thiết kế đạt tiêu chuẩn chất lượng cao`, `kiểm tra tiêu chuẩn chất lượng của thiết kế này`
 - Good example:
   - Prompt: visual-qa 이 랜딩페이지가 모바일/데스크톱에서 깨지는지 스크린샷 기준으로 검증해줘.
   - Expected behavior: Prepare visual_qa_plan/v1, require exact capture-to-target lineage, record render_capture_manifest/v1 and visual_diff_evidence/v1 when observed, then issue PASS/REVISE/BLOCK.
@@ -3463,6 +3269,10 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
   - Compare against the reference at the size and density people will see it: the real viewport, the real icon or toolbar size (a 24 px toolbar slot), the real slide or card dimensions, not only an enlarged render, where detail that reads at large size can vanish. An interactive result is exercised with the actions it supports (click, type, scroll, key) before any verdict.
   - For a 3D or canvas scene, capture the first frame exactly as booted, each camera preset and each advertised time of day. Check a reveal at its promised moment. Record obscured details and unsupported claims in `differences`. Keep intentional crops and unlit styles when they serve the brief (`omh-frontend/references/rendered-scene-craft.md`).
   - A game or interactive scene passes only when captures show it boots (first frame neither blank nor one flat colour), answers its declared input (the frame after a key, click or touch differs from the frame before it where the input should move something), keeps running (frames seconds apart differ while idle, background-only animation not counting) and logs zero console errors across boot and input; a missing capture is BLOCK, reading code never passes it, and a run without a WebGL context is recorded as `environment: no_webgl`, not judged blank (`references/playable-check.md`).
+  - Judge against the audience's task: review content accuracy and hierarchy before polish, then cite evidence for each applicable axis of `references/design-critique-rubric.md`, including its contrast floor at the worst crop or frame. In a deck or print file every slide or page is a state: check slide rhythm, print-safe edges, and the exported file itself.
+  - Call a result premium or high quality only against a named baseline or reference, and say what makes it better.
+  - For a deck or PDF, name the quality bar and its baseline before it is made.
+  - When the user names a design award, load `references/award-judging-model.md`: score each axis that body publishes, under its applicable rules, from rendered evidence, report the weighted total against its threshold, and record any move that costs an accessibility or performance budget as the user's choice. If that body publishes no weights, report the total as unweighted. It is a self-assessment, never a predicted award.
   - Separate design-system consistency, functional integrity, visual fidelity, responsive behavior, accessibility visibility, and CJK/text precision.
   - Score every round through `references/visual-verdict-contract.md`: integer 0-100 score, PASS/REVISE/BLOCK, and a differences list pairing each observed problem with the smallest fix.
   - For animated or simulated output, use `references/motion-continuity.md`. Check authored transitions against intended timing. In simulations check spawn, displacement and velocity change against net force or impulse after camera correction. For games replay each relevant phase and reconcile resource bars with declared events. Record frame indices or timestamps. A technical pass is never visual approval.
@@ -3510,6 +3320,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
   - dual_oracle_visual_review/v1 when observed
   - cjk_layout_findings/v1 when applicable
   - visual_qa_verdict/v1
+  - award_bar_score/v1 when a design-award body is named
   - retry_or_blocker/v1
 - Artifact expectations:
   - visual_qa_plan/v1 with pages, states, viewports, references, and exact target repository/revision lineage
@@ -4085,7 +3896,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
 - Do not use when:
   - The user needs a narrative first-read tour of an unfamiliar repo; use `codebase-onboarding`.
   - The user already has accepted implementation criteria and wants code changes; use `ultrawork` or a coding handoff.
-  - The user asks for visual, frontend, or rendered UI QA; use `frontend`, `design-quality-gate`, or `visual-qa`.
+  - The user asks for visual, frontend, or rendered UI QA; use `frontend` or `visual-qa`.
 - Strong routing signals: `codegraph-refresh`, `codegraph refresh`, `refresh codegraph`, `update codegraph`, `codegraph stale`, `stale codegraph`, `codegraph handoff`, `codegraph summary`, `codemap`, `codemaps`, `update codemaps`, `refresh codemap`, `code map`, `code maps`, `stale code index`, `refresh code index`, `codegraph index`, `codegraph index refresh`, `codemap index`, `코드그래프`, `코드그래프 갱신`, `코드맵`, `코드맵 갱신`, `코드 인덱스`, `코드 인덱스 갱신`
 - Good example:
   - Prompt: codegraph-refresh update codemaps and prepare a handoff for the routing package before the next coding pass.
@@ -8118,7 +7929,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
   - The decision is already made and the request is an implementation plan with acceptance criteria; use `ralplan` and consume the decision receipt there.
   - The user wants the feature built, reviewed, or shipped rather than one question answered; use `ultrawork` after an accepted plan.
   - The request is UI creation, redesign, or polish of a real surface rather than a throwaway wireframe that answers one interaction question; use `frontend`.
-  - The request is a premium content, layout, or visual quality gate on deliverables; use `design-quality-gate`.
+  - The request is a premium content, layout, or visual quality verdict on deliverables; use `visual-qa`.
   - The uncertainty is whether customers have the problem or would adopt the solution, which needs customer evidence rather than a technical or interaction spike; use `product-discovery-validation`.
   - The request needs QA certification, production-readiness evidence, or a performance baseline for release; prototype results do not generalize beyond their declared fixture and environment.
   - The user wants an idea's feasibility probed across several questions with throwaway spikes, with no single decision for a plan to consume; load Hermes' bundled `spike` skill instead of this one.
@@ -8831,14 +8642,14 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
 - Handoff policy: Keep brief, source verification, concept selection, storyboard, critique, and evidence synthesis with the current host. Use only explicitly selected available production tools in an approved workspace. Load `references/procedure.md` for the ordered method and the production references for working templates; the optional local toolkit is declared data, never automatically executed. A prepared handoff is not a render, translation review, listening check, attachment, or publication; never add a core render command.
 - Why this exists: `show-reel` owns the motion-production method for every authored video, from a 20-second idea explainer to a product film, so factual claims, visual decisions, locale timing, revision budget, measured exports, and delivery receipts cannot drift apart. It does not render inside OMH core.
 - First steps:
-  - Pick the lane first. A video from an idea with no product claim, real UI or brand asset on screen takes the idea lane: read `## Idea Videos` below, `references/genres.md`, and `toolkit/README.md` only when `render.mjs` is the renderer, then skip to production. The other steps here name full-method files the idea lane does not need; a product, launch, brand or work film, or any product fact on screen, takes the full method.
-  - Full method: read `references/brief-and-locales.md` and `references/storyboard-and-evidence.md` before proposing visuals. Recover objective, audience, channel, duration, aspect ratio, fps, size cap, source/brand permissions, and tool availability from supplied context; honor explicit format and duration, ask only for irretrievable hard facts, and label reversible creative assumptions. A shot of a UI that exists is drawn from that product's own renderer output, never a look-alike, and every product fact on screen is copied from its canonical source and cited.
+  - Read `references/film-loop.md` first, for every film: it names the one or two method files this film needs besides the renderer's own README, the cheap draft and the checks of each round. Open the remaining references when a question comes up, not up front.
+  - Pick the lane. A video from an idea with no product claim, real UI or brand asset on screen takes the idea lane: `## Idea Videos` below and `references/genres.md`. A product, launch, brand or work film, or any product fact on screen, takes the full method: read `references/brief-and-locales.md` and `references/storyboard-and-evidence.md` before proposing visuals.
+  - Recover objective, audience, channel, duration, aspect ratio, fps, size cap, source/brand permissions and tool availability from supplied context; honor explicit format and duration, ask only for irretrievable hard facts, and label reversible creative assumptions. A shot of a UI that exists is drawn from that product's own renderer output, never a look-alike, and every product fact on screen is copied from its canonical source and cited.
   - Resolve content language from current explicit user/audience/channel instructions, then applicable stable preferences, then user language. Keep reply_language matched to the active user or channel (with host persona voice) and separate content_locale, onscreen_text, subtitle_text, pronunciation_text, voice_policy, font_policy, and direction_policy; never replace literal IDs, commands, URLs, or trademarks.
-  - Preserve an approved direction during matching or repair. Keep verification read-only. For open work, explore independent concepts only where a choice remains. Honor the brief and budget. Full method: read `references/craft-workflow.md` (the full upstream production method), `toolkit/README.md` under the loaded skill directory with a file reader, then `references/renderer-adapter.md` before choosing tools; a missing renderer means HOLD on a requested video, not a completed delivery.
-  - If the reel is captured from a game or simulation instead of authored from static assets, read `references/game-capture.md` before capture and timeline authoring: run the simulate → capture → timeline.json → finish edit pipeline with `timeline.json` as the single source of truth for events, SFX cues and titles, pin and record the source game data version/build, map every gameplay event that needs SFX to a cue in timeline.json (an unmapped event is HOLD), apply the shorts defaults (1080x1920, black letterbox bars, centered white title, fade-in, tuned BGM start offset) only as brief-overridable defaults, and record voice provenance (source clip URL, sha256, excerpt range) for any real voice — never synthesizing an impersonation of a real voice actor or person and labeling timbre-alike or synthetic voice methods honestly in credits, with performer/IP permissions handled in the existing assets-and-rights flow.
-  - If the selected concept is kinetic typography for a hype launch or teaser, read `references/kinetic-type.md` before beat-sheet and scene authoring; this opt-in lane never applies to explainers or evidence films.
-  - If the selected concept is a 60-120 s launch film of a product the team can run and capture, read `references/launch-film.md` before the act sheet and scene authoring. Use the single-stat brand promo recipe in `references/craft-design.md` only when the brief fits.
-  - If the film is a cut-driven sequence written as a shot contract for a builder or a text-to-video generator, or a remake of a supplied reference video, read `references/cut-sheet.md` before writing shots: contract line, subject lock, one row per cut, sound with the rows, measured reference timing, numbered FIX rounds. The brief, rights and required copy take precedence.
+  - Preserve an approved direction during matching or repair. Keep verification read-only. For open work, explore independent concepts only where a choice remains. Honor the brief and budget. Read `toolkit/README.md` under the loaded skill directory with a file reader when `render.mjs` is the renderer, and `references/renderer-adapter.md` for any other; a missing renderer means HOLD on a requested video, not a completed delivery.
+  - A shot of people, places or weather can be a generated clip when `video_generate` is in your tool list or tool_search finds it: read `references/generated-clips.md`, take the whole shot table through `omh-spend-gate`, and settle the still frames first. Without the tool, use supplied footage or a drawn shot and say so.
+  - If the reel is captured from a game or simulation instead of authored from static assets, read `references/game-capture.md` before capture and timeline authoring: `timeline.json` is the single source of truth for events, SFX cues and titles, the source game version is pinned and recorded, a gameplay event that needs SFX and has no cue is HOLD, and a real voice keeps its provenance and is never impersonated by synthesis.
+  - A remake of a supplied reference video, or a sequence written as a shot contract, starts from `references/cut-sheet.md` and a measurement of the reference. `references/kinetic-type.md` (hype type, never for explainers or evidence films) and `references/launch-film.md` (a 60-120 s launch film of a product the team can run) are optional methods, and the single-stat brand promo recipe in `references/craft-design.md` is for the brief that fits it; the brief, rights and required copy take precedence.
 - Use when: Use when a user wants a video authored from an idea or a product: an explainer of how something works, motion graphics or kinetic type, a logo or title intro, a 3D scene, a data-viz animation, a music visual, a short or vertical version, or a product, launch or work showcase, from the brief to a rendered, measured MP4, localized variants and source delivery.
 - Do not use when:
   - Only a static infographic or summary card is needed; use `img-summary`.
@@ -8846,7 +8657,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
   - Summarizing or transcribing a recording that already exists; use `media-input-operator`. Trimming, converting or burning in captions is plain ffmpeg through `command-operator`.
   - A math proof, equation or algorithm animation in the 3Blue1Brown style belongs to Hermes' bundled `manim-video` skill; converting existing footage to ASCII art belongs to `ascii-video`.
   - The output is a deck, PDF, spreadsheet or office document; use `materials-package`.
-  - Only a premium layout quality assessment is wanted; use `design-quality-gate`.
+  - Only a premium layout quality assessment is wanted; use `visual-qa`.
   - The user already has rendered frames and needs a visual verdict, not new production; use `visual-qa`.
   - Routine trimming, file conversion, live broadcasting, fishing equipment, tape storage, film criticism and social posting alone do not need this method.
 - Strong routing signals: `show-reel`, `show reel`, `showreel`, `product showcase video`, `animated product film`, `motion showcase`, `animated portfolio`, `launch film`, `product teaser video`, `promo video`, `promotional video`, `launch video`, `product launch video`, `product video`, `teaser video`, `sizzle reel`, `hyperframes video`, `motion graphics`, `kinetic typography`, `logo intro animation`, `music visualizer`, `製品ショーケース動画`, `제품 쇼케이스 영상`, `产品展示短片`
@@ -8905,7 +8716,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
   - No automatic network/model/API calls, subprocess execution, dependency installation, font downloads, account discovery, voice cloning or paid defaults inside core; every chosen external action needs scope and authority.
   - A renderer unavailable, timeout, pageerror, missing font or partial export is HOLD or failed, never successful delivery. Never invent a tool receipt, translation, listening review or product capture.
   - Use user/official/rights-cleared assets first; generated visuals carry generation provenance and concept labels. Publish/spend/voice cloning requires separate explicit consent and exact-target approval.
-  - A paid call billed to the user's own subscription credits or plan usage (`eleven.py` and `narrate.py` narration, voice, STT, SFX or music; every codex image run, `codex_imagegen_batch.sh` and `codex_ref_image.sh` alike; every `codex exec` text run, the script review and concept candidates, with its spend-only cap set in calls) goes through `omh-spend-gate` first: its card names the exact target (the lines, voice and model, or the job and its length) with the expected credits read from the provider's own price for that model, `references/craft-brief.md`'s estimates serving only as a rough guide, or says the cost is unknown so the gate's spend-only cap applies; the person's typed yes to that card is the exact-target spend approval for that run only.
+  - A paid call billed to the user's own subscription credits or plan usage (`eleven.py` and `narrate.py` narration, voice, STT, SFX or music; every codex image run through `codex_imagegen_batch.sh`; every `codex exec` text run, the script review and concept candidates, with its spend-only cap set in calls) goes through `omh-spend-gate` first: its card names the exact target (the lines, voice and model, or the job and its length) with the expected credits read from the provider's own price for that model, `references/craft-brief.md`'s estimates serving only as a rough guide, or says the cost is unknown so the gate's spend-only cap applies; the person's typed yes to that card is the exact-target spend approval for that run only.
 - Procedure checks:
   - `reel_brief_check`
     - Required result fields: `objective`, `audience_channel`, `format_duration_budget`, `locale_precedence`, `language_tracks`, `literal_tokens`, `unknowns`
@@ -8921,7 +8732,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
     - Criterion: Every segment must bind time, message, source/asset IDs, medium, palette, typography, texture, composition, movement and transition. Distinguish independent portfolio pieces through their own subject, composition or movement. Keep useful repetition for comparison. For a continuous action, preserve subject identity and screen direction as the state changes. HOLD invented product UI or unsupported claims unless visibly labeled concept. Before the first style frame, size a product-led shot from the subtitle mode (`references/craft-design.md`): with no subtitles it is full-bleed, the full frame minus the 46 px edge inset (at least about 988 px tall at 1080p) with the 9:16 UI zones still clear; with subtitles it fills at least 90% of the width and height of the body safe area and the subtitle band stays clear; text rows are at least 2% of the frame's shorter side; keep at least one of its own text rows between a logo or identity mark and the frame or window edge, intentional crops excepted; add no meta text the product does not render (window title, dimension label, invented path); list every hue family and its role, including semantic states and data series. Preserve brand colors. For one focal claim start with at most one extra accent family.
   - `reel_timing_check`
     - Required result fields: `audio_mode`, `measured_cues`, `reading_time`, `pronunciation_approval`, `voice_rights`, `sync_status`
-    - Criterion: Use measured native-script reading and actual utterance timing, not a fixed character-per-minute formula. When narration is needed require pronunciation, supported locale, voice consent and measured word cues before scene locking; music-only uses beat cues, muted channels need no audio or STT.
+    - Criterion: Use measured native-script reading and actual utterance timing, not a fixed character-per-minute formula. When narration is needed require pronunciation, supported locale, voice consent and measured word cues before scene locking; music-only uses beat cues, effects need no music, muted channels need no audio or STT.
   - `reel_adapter_check`
     - Required result fields: `selected_executor`, `capabilities`, `workspace_scope`, `deterministic_time`, `commands_timeout_cancel`, `partial_resume`, `font_readiness`, `toolkit_provenance`, `source_bound_run`
     - Criterion: A selected renderer needs observed capability and a bounded reproducible recipe with time-based seek, timeout/cancel and partial/resume policy; HOLD missing capability, pageerror or font readiness, and never install tools, download fonts or call paid APIs implicitly.
@@ -8965,19 +8776,19 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
     - Output refs: `show_reel_timing_map/v1`
     - Check IDs: `reel_timing_check`
     - If this step fails: unresolved; still stands: `show_reel_brief/v1`, `show_reel_concept_selection/v1`, `show_reel_source_asset_register/v1`, `show_reel_storyboard/v1`; hand back: Return show_reel_timing_map/v1 with available measured cues, missing reading or pronunciation evidence and unresolved voice rights, leaving scene times unlocked.
-    - Instruction: Select muted, music-only or narration mode only as needed; measure reading, approved pronunciation and word/beat cues before locking scene times, keep literal onscreen text separate, and HOLD unsupported voice locales or consent.
+    - Instruction: Select muted, effects, music-only or narration mode only as needed; measure reading, approved pronunciation and word/beat cues before locking scene times, keep literal onscreen text separate, and HOLD unsupported voice locales or consent.
   - `reel_author_motion` (`production`)
     - Input refs: `objective audience and channel`, `duration format and budget`, `source brand and asset permissions`, `available production tools`
     - Output refs: `show_reel_renderer_handoff/v1`
     - Check IDs: `reel_adapter_check`
     - If this step fails: not_observed; still stands: `show_reel_brief/v1`, `show_reel_concept_selection/v1`, `show_reel_source_asset_register/v1`, `show_reel_storyboard/v1`, `show_reel_timing_map/v1`; hand back: Return show_reel_renderer_handoff/v1 with the bounded recipe, missing capability or font evidence, timeout/cancel limits and partial-resume boundaries, without claiming a render.
-    - Instruction: Read the installed `toolkit/README.md`, `references/motion-techniques.md`, `references/craft-engine.md` and `references/craft-techniques.md` with ordinary file tools; write scenes fresh from the segment art direction with the engine or another observed host-tool recipe. Bind toolkit provenance and source-bound run receipts, safe inputs/cwd, versions, deterministic seek, commands, timeout/cancel and font readiness; serial capture has no resume/chunk claim. Author motion without hidden installs or core subprocesses.
+    - Instruction: Read the installed `toolkit/README.md` with ordinary file tools, and `references/craft-engine.md` when you write scenes for its engine; write scenes fresh from the segment art direction with the engine or another observed host-tool recipe. Bind toolkit provenance and source-bound run receipts, safe inputs/cwd, versions, deterministic seek, commands, timeout/cancel and font readiness; serial capture has no resume/chunk claim. Author motion without hidden installs or core subprocesses.
   - `reel_review_revise` (`validation`)
     - Input refs: `objective audience and channel`, `duration format and budget`, `available production tools`
     - Output refs: `show_reel_preview_review/v1`
     - Check IDs: `reel_preview_check`
     - If this step fails: tentative; still stands: `show_reel_brief/v1`, `show_reel_concept_selection/v1`, `show_reel_renderer_handoff/v1`, `show_reel_source_asset_register/v1`, `show_reel_storyboard/v1`, `show_reel_timing_map/v1`; hand back: Return show_reel_preview_review/v1 with observed previews, missing motion checks, keep/fix/rebuild findings and remaining weakest-scene work at the revision budget.
-    - Instruction: Render style frames, then a draft checked with `motion_check.py`, its frame strip and transition strips at delivery-size; record keep/fix/rebuild by scene, identify strongest and weakest scenes, preserve purposeful repetition and fix a located defect within scope. After edits re-render and compare same-time before/after plus both cut boundaries. Stop when criteria are met or budget runs out and report remaining defects.
+    - Instruction: Follow `references/film-loop.md`: test the story on a rough full-length cut with a reader who has not seen the brief, then render style frames and a draft checked with `motion_check.py`, its frame strip and transition strips at delivery-size; record keep/fix/rebuild by scene, identify strongest and weakest scenes, preserve purposeful repetition and fix a located defect within scope. After edits re-render and compare same-time before/after plus both cut boundaries. Stop when criteria are met or budget runs out and report remaining defects.
   - `reel_export` (`production`)
     - Input refs: `duration format and budget`, `available production tools`
     - Output refs: `show_reel_export_manifest/v1`
@@ -13414,89 +13225,6 @@ Prepare source-specific visual prompt cards for meetings, reports, PRs, issue fe
   - A generated image observation does not prove visual QA or delivery.
 - Fallback: If image capability is unavailable, show choose/setup image tool fallback actions plus copy/revise/status actions, and keep generation prompt-only until capability is connected.
 
-### design-quality-gate
-
-Prepare superior visual quality gates for web, deck, PDF, poster, and publishing surfaces.
-
-- Use when: Use when design direction, content hierarchy, layout validation, accessibility, render QA, or publishing readiness must be explicit.
-- Quality tier: `design-pro-gated`
-- Quality bar:
-  - Define superior design quality with references, audience, hierarchy, constraints, and channel.
-  - Require comparative evidence for why the result is better than ordinary output.
-  - Review content correctness before polish.
-  - Require design-system or page/slide/poster layout rules.
-  - Validate pages, viewports, states, and CJK-heavy regions with fresh render evidence before PASS.
-  - Keep gates separate from implementation, export, QA, approval, deployment, attachment, and delivery.
-- Inputs:
-  - target surface/channel
-  - audience and purpose
-  - source content or gaps
-  - style references
-  - ordinary-output baseline or competitor/reference quality bar
-  - viewport/page/export constraints
-  - fresh render QA for completion claims
-- Outputs:
-  - design_quality_gate/v1
-  - content_quality_review/v1
-  - surface_quality_matrix/v1
-  - comparative_quality_rubric/v1
-  - layout_validation_plan/v1
-  - visual_qa_evidence/v1 when observed
-  - publishing_readiness/v1
-  - downstream route
-- Stop conditions:
-  - quality brief is prepared
-  - content gaps are explicit
-  - comparative quality bar is explicit
-  - surface quality matrix covers the target artifact type
-  - layout plan covers target pages/states/viewports
-  - visual QA evidence remains observed-only
-- Verification:
-  - validate design_quality_gate/v1
-  - check references, comparative quality bar, hierarchy, layout, and route
-  - check the surface quality matrix for web, deck/PPT, PDF, poster, accessibility, and CJK requirements
-  - record visual QA only after render evidence
-  - record export/deployment/approval/delivery only when observed
-- Evidence ladder:
-  - `design_quality_scope_recorded`
-  - `reference_packet_selected`
-  - `comparative_quality_rubric_prepared`
-  - `content_hierarchy_reviewed`
-  - `surface_quality_matrix_prepared`
-  - `layout_validation_plan_prepared`
-  - `downstream_generation_route_selected`
-  - `visual_qa_observed_when_available`
-  - `publishing_readiness_observed_when_available`
-- Wrapper actions:
-  - `prepare_design_quality_gate`
-  - `show_design_quality_gate`
-  - `record_design_reference`
-  - `record_content_qa`
-  - `record_layout_qa`
-  - `record_surface_quality_matrix`
-  - `record_visual_qa`
-  - `prepare_frontend_handoff`
-  - `prepare_material_package`
-  - `prepare_visual_prompt_card`
-  - `show_status`
-- Artifact events:
-  - `design_quality_scope_recorded`
-  - `reference_packet_selected`
-  - `content_hierarchy_reviewed`
-  - `layout_validation_plan_prepared`
-  - `downstream_generation_route_selected`
-  - `visual_qa_observed_when_available`
-  - `publishing_readiness_observed_when_available`
-- Delegation expectation: Record Design Quality Gate as Hermes-retained quality orchestration; implementation/export/QA/delivery need evidence.
-- Privacy default: `metadata_only`
-- Overclaim guards:
-  - A design_quality_gate/v1 brief is not implementation, export, deployment, image generation, or publishing evidence.
-  - A comparative_quality_rubric/v1 artifact is not proof the rendered artifact beats the baseline until visual QA evidence is observed.
-  - A surface_quality_matrix/v1 artifact is a prepared checklist, not proof that viewports, slides, pages, posters, accessibility, or CJK rendering passed.
-  - A layout plan is not visual QA until fresh render/screenshot/deck/PDF/operator evidence exists.
-  - A generated/exported artifact does not prove content quality, accessibility, visual QA, approval, or delivery.
-- Fallback: If references, content, surface, or render evidence are missing, prepare the gate and expose the blocker.
-
 ### frontend
 
 Prepare design-system-driven web UI creation, redesign, polish, accessibility, performance, and visual-QA handoffs.
@@ -15337,7 +15065,7 @@ Apple platform-aware design/review/improvement direction.
   - `findings_prepared`
   - `visual_when_observed`
 - Wrapper actions:
-  - `prepare_design_orchestration`
+  - `prepare_apple_design_brief`
   - `choose_executor`
   - `prepare_accessibility_audit`
   - `prepare_visual_qa`
@@ -15349,47 +15077,6 @@ Apple platform-aware design/review/improvement direction.
 - Privacy default: `metadata_only`
 - Overclaim guards:
   - An Apple design brief is not certification, implementation, accessibility PASS, or visual-QA evidence.
-- Fallback: If a required target, credential, runtime, or observation is missing, show a blocker or confirmation action instead of claiming completion.
-
-### design-orchestration
-
-Direction.
-
-- Use when: Use for design.
-- Quality tier: `design-gated`
-- Quality bar:
-  - Name the workflow objective, owner, input boundary, next action, and stop condition.
-  - Represent prepared, observed, blocked, and missing evidence as separate states.
-  - Never upgrade a card, blueprint, or readiness check into external execution proof.
-- Inputs:
-  - intent
-  - context
-- Outputs:
-  - design_orchestration/v1
-  - design_direction_set/v1
-- Stop conditions:
-  - card is prepared or a missing decision is surfaced
-  - observed evidence is separated from prepared guidance
-- Verification:
-  - validate required fields
-  - check not-evidence boundaries
-  - record only observed external actions
-- Evidence ladder:
-  - `intent`
-  - `direction`
-  - `visual_when_available`
-- Wrapper actions:
-  - `prepare_design_orchestration`
-  - `choose_executor`
-  - `prepare_visual_qa`
-- Artifact events:
-  - `design-orchestration_scoped`
-  - `design-orchestration_card_prepared`
-  - `design-orchestration_status_recorded`
-- Delegation expectation: Record this harness as Hermes-retained orchestration; external runtime/platform/file/memory/connector evidence requires a separate observed artifact.
-- Privacy default: `metadata_only`
-- Overclaim guards:
-  - Not implementation or visual-QA evidence.
 - Fallback: If a required target, credential, runtime, or observation is missing, show a blocker or confirmation action instead of claiming completion.
 
 ### github-event-ops

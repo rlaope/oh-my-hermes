@@ -1,0 +1,76 @@
+{
+  "schema_version": "omh_visual_ab_checkers/v1",
+  "checkers": [
+    {
+      "id": "qa_check",
+      "kind": "film",
+      "script": "src/skills/show_reel_toolkit/scripts/qa_check.py",
+      "python": "runner",
+      "args": ["{artifact}", "--audio-mode", "{audio_mode}", "--ffmpeg", "{ffmpeg}", "--ffprobe", "{ffprobe}"],
+      "ok_exit_codes": [0, 1],
+      "rules": [
+        {"list": "checks", "where": {"status": "HOLD"}, "code": "name", "unmeasured": true},
+        {
+          "list": "checks",
+          "where": {"status": "REVISE"},
+          "code": "name",
+          "severity": {
+            "all_black": "critical",
+            "black_stretch": "suspect",
+            "audio_length": "suspect",
+            "default": "defect"
+          }
+        }
+      ]
+    },
+    {
+      "id": "motion_check",
+      "kind": "film",
+      "script": "src/skills/show_reel_toolkit/scripts/motion_check.py",
+      "python": "runner",
+      "args": ["{artifact}", "--ffmpeg", "{ffmpeg}", "--ffprobe", "{ffprobe}"],
+      "ok_exit_codes": [0, 1],
+      "rules": [
+        {"list": "issues", "where": {"kind": "motion_not_measured"}, "code": "kind", "unmeasured": true},
+        {"list": "issues", "code": "kind", "severity": {"default": "defect"}}
+      ]
+    },
+    {
+      "id": "phone_check",
+      "kind": "screen",
+      "script": "src/skills/frontend_toolkit/scripts/phone_check.py",
+      "python": "checker",
+      "args": ["{artifact}", "--browser", "{browser}"],
+      "ok_exit_codes": [0],
+      "rules": [
+        {"number": "horizontal_overflow_px", "above": 1, "code": "phone_horizontal_overflow", "severity": "suspect"},
+        {"number": "small_targets.count", "above": 0, "code": "small_touch_targets", "severity": "defect"},
+        {"number": "small_inputs.count", "above": 0, "code": "small_inputs", "severity": "defect"},
+        {"list": "console_errors", "code": "source", "severity": {"default": "defect"}}
+      ]
+    },
+    {
+      "id": "desktop_check",
+      "kind": "screen",
+      "script": "src/skills/frontend_toolkit/scripts/phone_check.py",
+      "python": "checker",
+      "args": ["{artifact}", "--desktop", "--browser", "{browser}"],
+      "ok_exit_codes": [0],
+      "rules": [
+        {"number": "horizontal_overflow_px", "above": 1, "code": "desktop_horizontal_overflow", "severity": "suspect"}
+      ]
+    },
+    {
+      "id": "page_check",
+      "kind": "screen",
+      "script": "src/skills/frontend_toolkit/scripts/page_check.py",
+      "python": "checker",
+      "args": ["{artifact}", "--out", "{out}", "--offline", "--browser", "{browser}"],
+      "report": "{out}/report.json",
+      "ok_exit_codes": [0],
+      "rules": [
+        {"list": "findings", "code": "check", "severity": {"clipped_text": "suspect", "horizontal_overflow": "suspect", "default": "defect"}}
+      ]
+    }
+  ]
+}

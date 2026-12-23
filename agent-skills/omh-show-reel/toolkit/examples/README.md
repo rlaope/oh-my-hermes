@@ -1,10 +1,9 @@
 # Worked local examples
 
-`new_project.py` copies upstream's API example to `reel/_example_scenes.js`
-(not loaded). It shows the engine calls; do not start a film from its screens.
-`timing.json` demonstrates explicit multilingual cue IDs without narration;
-`music-spec.json` is a local authored synthesis example for `synth_music.py`
-(and `music_tools.py plan`).
+`new_project.py` starts `reel/scenes.js` with one placeholder scene; delete it
+before writing the film.
+`timing.json` demonstrates explicit multilingual cue IDs without narration. A new
+project does not need it: the scaffold writes `script.json`.
 
 Example mix-spec (save beside a rights-cleared `score.wav`):
 

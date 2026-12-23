@@ -22,9 +22,9 @@ def load(name):
         sys.path.pop(0)
 
 
-class SynthTests(unittest.TestCase):
+class WavTests(unittest.TestCase):
     def test_pcm_output_refuses_parent_symlink_before_writing(self):
-        api = load("synth_music.py")
+        api = load("mix.py")
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             real = root / "outside"
@@ -37,21 +37,6 @@ class SynthTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 api["write_wav"](link / "escape.wav", array.array("f", [.1, .1]), 8000)
             self.assertFalse((real / "escape.wav").exists())
-
-    def test_seeded_section_score_sfx_repeat_and_align_samples(self):
-        api = load("synth_music.py")
-        spec = {"duration": .2, "sample_rate": 8000, "seed": 17, "sections": [{"start": 0, "end": .2, "notes": [48, 55, 60], "energy": .6}], "events": [{"kind": "tick", "at": .1, "align": "peak", "gain_db": -12}]}
-        a, stems = api["synthesize"](spec)
-        b, _ = api["synthesize"](spec)
-        self.assertEqual(a.tobytes(), b.tobytes())
-        self.assertEqual(len(a), 3200)
-        self.assertGreater(max(abs(v) for v in a), 0)
-        event = stems["sfx"]
-        self.assertEqual(max(range(len(event) // 2), key=lambda i: abs(event[2*i]) + abs(event[2*i+1])), 800)
-        other, _ = api["synthesize"]({**spec, "seed": 18})
-        self.assertNotEqual(a.tobytes(), other.tobytes())
-        with self.assertRaises(ValueError):
-            api["synthesize"]({**spec, "events": [{"kind": "unknown", "at": .1}]})
 
 
 class MixTests(unittest.TestCase):

@@ -215,7 +215,10 @@ CONCEPTUAL_AWARENESS_SURFACES = ("request-to-handoff", "executor selection", "co
 # no headroom.
 # 13293 -> 13367: one `mobile-pair` index line plus newline (+74), measured
 # from the producer; no headroom.
-SKILL_INDEX_CHAR_LIMIT = 13367
+# 13367 -> 13110: three index lines leave with `design-orchestration` (92),
+# `design-quality-gate` (84) and `award-bar-score` (81), newlines included;
+# measured from the producer; no headroom.
+SKILL_INDEX_CHAR_LIMIT = 13110
 # The longest single skill line in that index. Every description is already cut
 # to 60 characters, so what moves this is a longer skill name.
 # 100 -> 99: same word-boundary cut as above, measured from the producer.
@@ -1189,7 +1192,10 @@ PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 65411
 # the producer. No headroom.
 # 561783 -> 564614: one `mobile-pair` capability row plus its separator (+2831), measured from the
 # producer. No headroom.
-FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 564614
+# 564614 -> 553156: the rows of `design-orchestration` (3966), `design-quality-gate` (3348) and
+# `award-bar-score` (4098) leave with their separators; apple-design's row names fewer owners and a
+# shorter action (-42), and frontend and visual-qa move +1 each. Measured from the producer. No headroom.
+FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 553156
 FULL_CAPABILITY_SKILL_ITEM_CHAR_LIMIT = 9000
 # 100000 -> 102070: the same three domain workflows each add one standalone
 # capability row, again measured on the merged tree; warranted growth for three
@@ -1311,7 +1317,9 @@ FULL_CAPABILITY_SKILL_ITEM_CHAR_LIMIT = 9000
 # scoring scripts stay in its bundled toolkit.
 # 150167 -> 151107: one 938-character standalone `mobile-pair` row plus
 # separator (+940), measured from the producer.
-STANDALONE_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 151107
+# 151107 -> 148173: the standalone rows of `design-orchestration` (982), `design-quality-gate` (979) and
+# `award-bar-score` (967) leave with their separators; no other row moved. Measured from the producer.
+STANDALONE_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 148173
 STANDALONE_CAPABILITY_SKILL_ITEM_CHAR_LIMIT = 2200
 # ULW fold context ceiling (issue #954, PR D). The limit is the pre-D measured
 # value of the full profile's `skill_body` chars on `main` @ acb9a060, in the

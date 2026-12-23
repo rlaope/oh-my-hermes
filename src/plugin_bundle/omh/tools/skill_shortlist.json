@@ -84,7 +84,7 @@
 }
 },
 {
-"anchors":"applicabl blocker book cours creator gap highest hit immediat immediately jit knowledg leverag payoff podcast recommend resourc right specific target topic unblock",
+"anchors":"applicabl blocker book cours creator gap highest hit immediat immediately jit knowledg leverag payoff podcast problem recommend resourc right specific target topic unblock",
 "hangul":"강의 당장 도움 되는 리에 리프 목표 브리 스트 에이 용할 이터 적용 주제 캐스 크리 팟캐 학습",
 "hangul_anchors":"강의 당장 도움 되는 리에 리프 목표 브리 에이 용할 이터 적용 주제 캐스 크리 팟캐 학습",
 "label":"omh-jit-learn",
@@ -100,7 +100,7 @@
 }
 },
 {
-"anchors":"accept big coordinat cycl fan finish green high implement integrat lane modul multi multipl parallel part persistent process red refactor several singl split throughput ultrawork ulw until worker",
+"anchors":"accept big coordinat cycl end fan finish green high implement integrat lane modul multi multipl parallel part persistent process red refactor several singl split throughput ultrawork ulw until worker",
 "hangul":"",
 "hangul_anchors":"",
 "label":"ulw-work",
@@ -300,7 +300,7 @@
 }
 },
 {
-"anchors":"actual burn cash cfo expens explain financ forecast month quarter rate runway varianc vs",
+"anchors":"actual burn cash cfo end expens explain financ forecast month quarter rate runway varianc vs",
 "hangul":"대비 마감 분석 실적 예산 월마 재무",
 "hangul_anchors":"대비 마감 분석 실적 예산 월마 재무",
 "label":"omh-finance-analysis",
@@ -351,7 +351,7 @@
 {
 "anchors":"angry cannot draft email engineer escalation refund reply respons ticket urgent",
 "hangul":"고객 답변 레이 분류 스컬 에스 이션 지원 초안 컬레 티켓",
-"hangul_anchors":"고객 답변 분류 스컬 에스 이션 지원 초안 컬레 티켓",
+"hangul_anchors":"고객 답변 레이 분류 스컬 에스 이션 지원 초안 컬레 티켓",
 "label":"omh-support-operations",
 "name":"support-operations",
 "situation":"Support ticket your team must answer or escalate",
@@ -380,7 +380,7 @@
 }
 },
 {
-"anchors":"checklist consistency copy fit glossary i18n japanes korean localization market string translation",
+"anchors":"checklist consistency copy fit glossary i18n japanes korean localization market qa string translation",
 "hangul":"검토 번역 어집 용어 지화 현지",
 "hangul_anchors":"검토 번역 어집 용어 지화 현지",
 "label":"omh-localization-review",
@@ -478,7 +478,7 @@
 }
 },
 {
-"anchors":"agency attach binary clean convert csv deck differenc docx excel export extract hwp item keynot korean layout material monthly outlin pdf powerpoint ppt pptx proposal pull render sheet spreadsheet tabl word xlsx",
+"anchors":"agency attach binary clean convert csv deck differenc docx excel export extract hwp item keynot korean layout material monthly outlin pdf powerpoint ppt pptx proposal pull qa render sheet spreadsheet tabl word xlsx",
 "hangul":"고서 노트 드시 디에 레드 렌더 리프 문서 보고 부한 분석 브리 비교 생성 셀을 스프 시트 안서 에프 엑셀 워드 월간 자료 제안 처리 첨부 추출 키노 키지 파일 패키 표를 프레 피디 한글",
 "hangul_anchors":"고서 노트 드시 디에 레드 렌더 리프 문서 보고 부한 분석 브리 비교 생성 셀을 스프 시트 안서 에프 엑셀 워드 월간 자료 제안 처리 첨부 추출 키노 키지 파일 패키 표를 프레 피디 한글",
 "label":"omh-materials-package",
@@ -528,68 +528,19 @@
 }
 },
 {
-"anchors":"direction don figur handl know orchestration ownership take",
-"hangul":"덕트 디자 로덕 맡겨 자인 전체 프로",
-"hangul_anchors":"덕트 디자 로덕 맡겨 자인 전체",
-"label":"omh-design-orchestration",
-"name":"design-orchestration",
-"situation":"Entire product design problem to delegate",
-"terms":{
-"1":"accessibility befor bound broad composition delegat entir executor exist frontend handoff herm known narrower neutral prepar qa quality visual",
-"2":"app don end figur handl know lane problem start",
-"3":"direction ownership",
-"5":"orchestration product take",
-"9":"design"
-}
-},
-{
-"anchors":"beautiful brochur cheap deck finish frontend high layout look max pdf polish ppt premium print pro professional publish ui ux validation visual websit",
-"hangul":"검증 고퀄 나게 디자 뛰어 레이 론트 리싱 블리 사이 아웃 어나 엔드 웹사 이아 이트 자인 트엔 퍼블 프론",
-"hangul_anchors":"검증 고퀄 나게 디자 뛰어 론트 리싱 블리 사이 아웃 어나 엔드 웹사 이아 이트 자인 트엔 퍼블 프론",
-"label":"omh-design-quality-gate",
-"name":"design-quality-gate",
-"situation":"Deliverable demands premium polish",
-"terms":{
-"1":"accessibility beat deliverabl demand enforc ordinary output packag poster render superior tast web",
-"2":"beautiful brochur cheap check content finish frontend high look max ppt print pro professional ready ux validation",
-"3":"deck polish publish ui",
-"4":"layout qa visual websit",
-"5":"pdf premium quality",
-"6":"gate",
-"8":"design"
-}
-},
-{
-"anchors":"awwward contender cssda daily hold innovation land priz rate ui ux wotd",
-"hangul":"가능 능한 디자 만한 받을 사이 상작 수상 수준 어워 올해 워드 을만 이트 자인 해의",
-"hangul_anchors":"가능 능한 디자 만한 받을 사이 상작 수상 수준 어워 올해 워드 을만 이트 자인 해의",
-"label":"omh-award-bar-score",
-"name":"award-bar-score",
-"situation":"Aiming for design-award quality",
-"terms":{
-"1":"aiming axis bind body chosen constraint external name quality threshold total weight",
-"2":"against axe back contender css cssda daily day innovation judg land page priz publish rate ready surfac ui ux web wotd",
-"3":"hold",
-"4":"awwward site websit win",
-"5":"design",
-"6":"bar",
-"9":"award scor"
-}
-},
-{
-"anchors":"accessibility ai animation beautiful broken brutalism component core front frontend generic js land layout library lighthous market motion neobrutalism neobrutalist parallax polish premium react responsiv shadcn slop styl system terminal threej tooltip tui ui ux visual vital wcag webgl",
-"hangul":"고급 급스 깨짐 네오 니메 드러 드럽 디자 딩페 랙스 랜딩 러운 럴랙 럽게 레이 려하 로고 론트 루탈 리즘 마키 메이 반응 부드 브루 쁘게 스러 스럽 스크 스타 스트 스플 아웃 애니 엔드 연스 예쁘 오브 응형 이션 이아 이지 일링 자연 자인 차트 크롤 타일 탈리 테마 텍스 트엔 패럴 페이 푸터 프론 플릿 하게 화려 화면",
-"hangul_anchors":"고급 급스 깨짐 네오 니메 드러 드럽 디자 딩페 랙스 랜딩 러운 럴랙 럽게 려하 로고 론트 루탈 리즘 마키 메이 반응 부드 브루 쁘게 스러 스럽 스타 스플 아웃 애니 엔드 연스 예쁘 오브 응형 이션 이아 이지 일링 자연 자인 차트 크롤 타일 탈리 테마 텍스 트엔 패럴 페이 푸터 프론 플릿 하게 화려 화면",
+"anchors":"accessibility ai animation broken brutalism component core direction end figur front frontend generic js land layout library lighthous market motion neobrutalism neobrutalist parallax polish qa react responsiv shadcn slop styl system terminal threej tooltip tui ui ux visual vital wcag webgl",
+"hangul":"고급 고퀄 급스 깨짐 나게 네오 니메 드러 드럽 디자 딩페 뛰어 랙스 랜딩 러운 럴랙 럽게 레이 려하 로고 론트 루탈 리싱 리즘 마키 맡겨 메이 반응 부드 브루 블리 쁘게 사이 스러 스럽 스크 스타 스트 스플 아웃 애니 어나 엔드 연스 예쁘 오브 웹사 응형 이션 이아 이지 이트 일링 자연 자인 전체 차트 크롤 타일 탈리 테마 텍스 트엔 패럴 퍼블 페이 푸터 프론 플릿 하게 화려 화면",
+"hangul_anchors":"고급 고퀄 급스 깨짐 나게 네오 니메 드러 드럽 디자 딩페 뛰어 랙스 랜딩 러운 럴랙 럽게 레이 려하 로고 론트 루탈 리싱 리즘 마키 맡겨 메이 반응 부드 브루 블리 쁘게 사이 스러 스럽 스타 스플 아웃 애니 어나 엔드 연스 예쁘 오브 웹사 응형 이션 이아 이지 이트 일링 자연 자인 전체 차트 크롤 타일 탈리 테마 텍스 트엔 패럴 퍼블 페이 푸터 프론 플릿 하게 화려 화면",
 "label":"omh-frontend",
 "name":"frontend",
 "situation":"Building or polishing a web or terminal UI",
 "terms":{
 "1":"anti befor creation driven handoff herm implementation improv prepar quality redesign shap stat surfac",
-"2":"add ai animation art beautiful better broken brutalism chang chart code color core end feel figma footer fram front implement js land library lighthous logo market marquee neo neobrutalism neobrutalist parallax performanc premium react registry scen scream set shadcn site slop smooth split text them three threej tooltip ux vital voxel wcag webgl websit",
+"2":"add ai animation art award beautiful better broken brutalism chang chart code color core direction end feel figma figur footer fram front handl implement js land library lighthous logo market marquee max neo neobrutalism neobrutalist orchestration ownership parallax performanc premium pro publish react registry scen scream set shadcn site slop smooth split text them three threej tooltip ux vital voxel wcag webgl websit win",
 "3":"motion polish qa ui",
-"4":"accessibility app component dashboard design effect hero look page scroll styl system tui visual web",
+"4":"accessibility app component dashboard effect hero look page product scroll styl system take tui visual web",
 "5":"build generic layout responsiv",
-"6":"frontend terminal"
+"6":"design frontend terminal"
 }
 },
 {
@@ -610,9 +561,9 @@
 }
 },
 {
-"anchors":"auth authentication authorization backend connection databas db deprecat deprecation endpoint flow graphql grpc handler idempotency messag migration old openapi orm pagination pool postgr queu receiver respons rest retir rule schedul schema server side sunset tabl webhook",
+"anchors":"auth authentication authorization backend connection databas db deprecat deprecation end endpoint flow graphql grpc handler idempotency messag migration old openapi orm pagination pool postgr queu receiver respons rest retir rule schedul schema server side sunset tabl webhook",
 "hangul":"개발 권한 그레 드포 디비 레이 마이 백엔 서버 설계 스키 엔드 이그 이션 인증 인트 체크 키마 포인 흐름",
-"hangul_anchors":"개발 권한 그레 드포 디비 마이 백엔 서버 설계 스키 엔드 이그 이션 인증 인트 체크 키마 포인 흐름",
+"hangul_anchors":"개발 권한 그레 드포 디비 레이 마이 백엔 서버 설계 스키 엔드 이그 이션 인증 인트 체크 키마 포인 흐름",
 "label":"omh-backend",
 "name":"backend",
 "situation":"Designing an API, server, or data-layer change",
@@ -676,18 +627,17 @@
 }
 },
 {
-"anchors":"analyz assuranc broken browser button cjk click clip consol cut dead imag interaction keyboard layout link look mobil navigation network pixel regression render responsiv right screenshot terminal tui ui viewport visual wrong",
-"hangul":"가해 검증 글자 깨짐 디자 레이 렌더 린샷 문제 미널 바꿈 비교 비주 스크 시각 아웃 이아 자인 잘림 주얼 줄바 크린 터미 평가 픽셀 한글 화면",
-"hangul_anchors":"가해 검증 글자 깨짐 디자 렌더 린샷 문제 미널 바꿈 비교 비주 시각 아웃 이아 자인 잘림 주얼 줄바 크린 터미 평가 픽셀 한글 화면",
+"anchors":"analyz assuranc awwward brochur broken browser button cheap cjk click clip consol cssda cut dead finish imag interaction interfac keyboard layout link look mobil navigation network pixel polish print priz problem qa regression render responsiv right screenshot terminal tui ui ux viewport visual wotd wrong",
+"hangul":"가능 가해 검증 글자 깨짐 능한 디자 레이 렌더 린샷 만한 문제 미널 바꿈 받을 비교 비주 사이 상작 수상 수준 스크 시각 아웃 어워 올해 워드 을만 이아 이트 자인 잘림 주얼 줄바 크린 터미 평가 픽셀 한글 해의 화면",
+"hangul_anchors":"가능 가해 검증 글자 깨짐 능한 디자 레이 렌더 린샷 만한 문제 미널 바꿈 받을 비교 비주 사이 상작 수상 수준 시각 아웃 어워 올해 워드 을만 이아 이트 자인 잘림 주얼 줄바 크린 터미 평가 픽셀 한글 해의 화면",
 "label":"omh-visual-qa",
 "name":"visual-qa",
 "situation":"Rendered UI needing a visual verdict",
 "terms":{
-"1":"block coverag defin document during evidenc fabricat frontend gate herm need observ oracl pass prepar review revis stat without work",
-"2":"analyz assuranc audit befor broken button cjk click clip compar consol cut dead error failur interaction keyboard link mobil navigation network page path pixel problem quality regression responsiv right surfac terminal verdict verify wrong",
-"3":"after diff imag tui viewport web",
-"4":"browser check layout look render screenshot text",
-"5":"ui",
+"1":"block coverag defin document during evidenc fabricat frontend herm need observ oracl pass prepar review revis stat without work",
+"2":"analyz assuranc audit award awwward bar befor brochur broken button cheap cjk click clip compar consol css cssda cut day dead error failur finish interaction interfac keyboard link max mobil navigation network page path pdf pixel polish premium print priz pro problem quality regression responsiv right scor surfac terminal ux validation verdict verify websit win wotd wrong",
+"3":"after diff gate imag tui ui viewport web",
+"4":"browser check design layout look ready render screenshot site text",
 "7":"qa",
 "9":"visual"
 }
@@ -906,7 +856,7 @@
 }
 },
 {
-"anchors":"bootstrap complet deployment empty idea mvp scaffold scratch take",
+"anchors":"bootstrap complet deployment empty end idea mvp scaffold scratch take",
 "hangul":"가보 기획 까지 디어 루프 배포 보자 부터 비스 서비 스로 시까 아이 어를 어부 완제 운영 이디 제품 출시 포까 획부",
 "hangul_anchors":"가보 기획 까지 디어 루프 배포 보자 부터 비스 서비 스로 시까 아이 어를 어부 완제 운영 이디 제품 출시 포까 획부",
 "label":"omh-idea-to-deploy",
@@ -941,9 +891,9 @@
 }
 },
 {
-"anchors":"act cto dev engineer lead leadership operat ops pm risky roadmap security several tech technical together tradeoff",
+"anchors":"act cto dev engineer lead leadership operat ops pm qa risky roadmap security several tech technical together tradeoff",
 "hangul":"구조 기술 더십 드맵 드오 레이 로드 리더 아키 오프 이드 준비 출시 키텍 텍처 트레",
-"hangul_anchors":"구조 기술 더십 드맵 드오 로드 리더 아키 오프 이드 출시 키텍 텍처 트레",
+"hangul_anchors":"구조 기술 더십 드맵 드오 레이 로드 리더 아키 오프 이드 출시 키텍 텍처 트레",
 "label":"omh-cto-loop",
 "name":"cto-loop",
 "situation":"Engineering leadership over roadmap and risk",
@@ -974,7 +924,7 @@
 }
 },
 {
-"anchors":"adversarial break case e2e edge flow hostil input installer nasty real scenario throw try ultraqa wizard world",
+"anchors":"adversarial break case e2e edge end flow hostil input installer nasty qa real scenario throw try ultraqa wizard world",
 "hangul":"검증 네티 리스 리즈 릴리 버네 상황 스트 장애 적절 절히 진단 체크 쿠버 크리 티스",
 "hangul_anchors":"검증 네티 리스 리즈 릴리 버네 상황 장애 적절 절히 진단 체크 쿠버 크리 티스",
 "label":"ulw-qa",
@@ -1090,7 +1040,7 @@
 }
 },
 {
-"anchors":"clean cleanup quick rank win worst",
+"anchors":"clean cleanup problem quick rank win worst",
 "hangul":"감사 개선 기술 드베 베이 부채 사해 선해 술부 아키 원장 이스 장부 점검 코드 키텍 텍처",
 "hangul_anchors":"감사 개선 기술 드베 베이 부채 사해 선해 술부 아키 원장 이스 장부 점검 키텍 텍처",
 "label":"omh-tech-debt-audit",
@@ -1186,7 +1136,7 @@
 }
 },
 {
-"anchors":"abort cancel everyth kill progress stop",
+"anchors":"abort cancel end everyth kill progress stop",
 "hangul":"",
 "hangul_anchors":"",
 "label":"omh-cancel",
@@ -1233,7 +1183,7 @@
 {
 "anchors":"capability disabl don enabl family offer orchestration switch toggl trim",
 "hangul":"관리 기능 끄기 레이 메모 모리 비활 성화 스트 오케 이션 케스 코딩 트레 활성",
-"hangul_anchors":"관리 기능 끄기 메모 모리 비활 성화 오케 이션 케스 코딩 트레 활성",
+"hangul_anchors":"관리 기능 끄기 레이 메모 모리 비활 성화 오케 이션 케스 코딩 트레 활성",
 "label":"omh-capability-toggle",
 "name":"capability-toggle",
 "situation":"Tailoring enabled OMH families",
@@ -1584,7 +1534,7 @@
 }
 },
 {
-"anchors":"actually automatically base botch dpo favor finetun format higher improv lora matter one qlora rated regress reply rlvr sft solv teach thousand train untun well word worth",
+"anchors":"actually automatically base botch dpo favor finetun format higher improv lora matter one problem qlora rated regress reply rlvr sft solv teach thousand train untun well word worth",
 "hangul":"",
 "hangul_anchors":"",
 "label":"omh-model-finetuning",
@@ -1684,7 +1634,7 @@
 }
 },
 {
-"anchors":"big migration modul parallel part several whol",
+"anchors":"big end migration modul parallel part several whol",
 "hangul":"",
 "hangul_anchors":"",
 "label":"dag-ulw",
@@ -1750,7 +1700,7 @@
 }
 },
 {
-"anchors":"assumption demand discovery guid hypothesis idea interview kill pay peopl persever pivot portfolio prd riskiest solution startup validat validation willingness worth zero",
+"anchors":"assumption demand discovery guid hypothesis idea interview kill pay peopl persever pivot portfolio prd problem riskiest solution startup validat validation willingness worth zero",
 "hangul":"가정 검증 결정 고객 발견 스트 지속 테스 피벗",
 "hangul_anchors":"가정 검증 결정 고객 발견 지속 테스 피벗",
 "label":"omh-product-discovery-validation",
@@ -2350,7 +2300,7 @@
 {
 "anchors":"3d arm automation camera control cultivation devic equipment gated hardwar heat home iot klipper lab moonraker mushroom physical pi print printer raspberry relay robot robotic safety sensor snapmaker vla",
 "hangul":"드웨 레이 로봇 린터 릴레 물리 센서 안전 웨어 장비 제어 준비 프린 하드",
-"hangul_anchors":"드웨 로봇 린터 릴레 물리 센서 안전 웨어 장비 제어 프린 하드",
+"hangul_anchors":"드웨 레이 로봇 린터 릴레 물리 센서 안전 웨어 장비 제어 프린 하드",
 "label":"omh-physical-device-readiness",
 "name":"physical-device-readiness",
 "situation":"Agent control of a robot, 3D printer, or IoT relay",
@@ -2367,7 +2317,7 @@
 {
 "anchors":"announcement audienc changelog content copy draft email executiv guid land linkedin newsletter plain publish rewrit social tone voic word",
 "hangul":"가이 객용 고객 공지 글쓰 널별 노트 뉴스 레이 레터 리즈 릴리 메일 문체 스레 쓰기 오퍼 요약 워크 이드 이메 이터 즈노 지문 채널 초안 콘텐 크플 텐츠 퍼레 플로",
-"hangul_anchors":"가이 객용 고객 공지 글쓰 널별 노트 뉴스 레터 리즈 릴리 메일 문체 스레 쓰기 오퍼 워크 이드 이메 이터 즈노 지문 채널 초안 콘텐 크플 텐츠 퍼레 플로",
+"hangul_anchors":"가이 객용 고객 공지 글쓰 널별 노트 뉴스 레이 레터 리즈 릴리 메일 문체 스레 쓰기 오퍼 워크 이드 이메 이터 즈노 지문 채널 초안 콘텐 크플 텐츠 퍼레 플로",
 "label":"omh-content-operator",
 "name":"content-operator",
 "situation":"Product or company copy to publish or rewrite",

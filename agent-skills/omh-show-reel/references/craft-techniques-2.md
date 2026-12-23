@@ -131,7 +131,7 @@ On a quarter-resolution (480x270) canvas, compute a domain-warped fbm ribbon den
 
 ## T18. Beat montage
 
-- Extract only the needed section of the source as a JPG sequence with ffmpeg (do not use the `<video>` element; it is not frame-accurate): `ffmpeg -ss 7.0 -i in.mp4 -frames:v 45 -vf fps=30 -q:v 2 assets/seq/a/%04d.jpg`. Preload it in setup with `REEL.img`.
+- Declare the source clip in `render_files` and draw it with `REEL.video(el, src, { in, out })`. Do not use a `<video>` element; the renderer refuses it.
 - Advance the cut on every beat. Transitions: a flash at opacity 0.15 or less (a deliberate full 1-2 frame white flash at most once per bar, declared in `flash_beats`), a zoom punch (1.08->1.00, 4 frames), a whip pan (incoming side 4 frames: 8% shift + 40px horizontal blur, outExpo).
 - The drop is a 3x3 grid: the cells slam in one per beat with scale 0.6->1 and a clip that opens from a horizontal line, and the center cell is accent color + a number.
 - If you put labels on the cuts, their shape, typeface, and position are set by that section's art direction.

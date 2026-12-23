@@ -10,36 +10,33 @@ from .design_interaction import INTERACTION_METHODS
 
 REFERENCE = "references/design-study.md"
 INTERACTION_REFERENCE = "references/interaction-engineering.md"
-_INSPECTION_ONLY = {"visual-qa", "browser-operator", "ultraqa", "design-quality-gate", "media-input-operator"}
-_INTERACTION_CREATORS = {"frontend", "apple-design", "decision-prototype", "design-orchestration"}
+_INSPECTION_ONLY = {"visual-qa", "browser-operator", "ultraqa", "media-input-operator"}
+_INTERACTION_CREATORS = {"frontend", "apple-design", "decision-prototype"}
 _COPY = {
-    "content-operator", "localization-review", "frontend", "apple-design", "design-orchestration",
+    "content-operator", "localization-review", "frontend", "apple-design",
     "img-summary", "show-reel", "materials-package", "report-package", "curriculum-design",
 }
 _COLOR = {
-    "design-orchestration", "frontend", "apple-design", "img-summary", "show-reel", "sprite-forge",
+    "frontend", "apple-design", "img-summary", "show-reel", "sprite-forge",
     "materials-package", "report-package", "codebase-uml", "data-analysis", "geospatial-analysis",
     "decision-prototype", "curriculum-design",
 }
 _CHECK_COPY_COLOR = {
-    "design-quality-gate", "visual-qa", "accessibility-audit", "frontend-refactor",
+    "visual-qa", "accessibility-audit", "frontend-refactor",
     "ai-slop-cleaner", "localization-review", "ultraqa",
 }
 
 # Local pointers also work when a host installs just one skill. Adjacent
 # workflows take this branch only when their deliverable has a visual surface.
 FOCUS = {
-    "design-orchestration": ("Let the brief set the direction. Keep the model free to invent a better approach within the locked constraints.", ("interaction",)),
-    "design-quality-gate": ("Choose the format's proof and a counterexample before grading polish.", ("poster", "photo", "web", "motion", "deck", "print", "identity", "type", "scene", "interaction")),
     "frontend": ("Choose layout by task and test a real state change across the wrap breakpoint.", ("web", "terminal", "type", "scene", "chart", "interaction")),
     "frontend-refactor": ("For visible changes, preserve the task, focus and scroll through the refactor.", ("web", "interaction")),
     "apple-design": ("Test the same action through a size change and a change in accessibility settings.", ("native", "photo", "identity", "interaction")),
     "img-summary": ("Separate exact copy from art direction and protect unchanged areas in photo edits.", ("poster", "photo", "type", "identity")),
     "show-reel": ("Choose a cut or continuous shot by what the viewer needs to follow. Verify the final encode.", ("motion", "photo", "scene", "type")),
     "sprite-forge": ("Prove the key pose, contact and pivot through the loop at game scale.", ("sprite",)),
-    "visual-qa": ("Challenge the weakest state and separate missing evidence from a located defect.", ("web", "motion", "photo", "poster", "sprite", "scene", "type", "terminal", "native", "interaction")),
+    "visual-qa": ("Challenge the weakest state and separate missing evidence from a located defect.", ("web", "motion", "photo", "poster", "deck", "print", "identity", "sprite", "scene", "type", "terminal", "native", "interaction")),
     "accessibility-audit": ("Test recovery and announcements independently of the visual check.", ("access", "interaction")),
-    "award-bar-score": ("For visual judging, separate disqualifying faults from preference and check for order bias.", ()),
     "materials-package": ("For visual materials, fit the hierarchy to viewing distance and reopen the final format.", ("deck", "print", "poster")),
     "report-package": ("For visual reports, preserve the comparison and its source across page breaks.", ("chart", "print")),
     "deliverable-package": ("For visual exports, check the delivered format against the approved source.", ("print", "deck", "motion")),
@@ -194,7 +191,7 @@ def design_study_reference(name: str) -> str:
     if name in _COLOR or name in _CHECK_COPY_COLOR:
         lines.extend(["", _CONTRAST])
     lines.extend(["", _REVIEW.rstrip()])
-    if not surfaces or name in {"design-quality-gate", "visual-qa", "design-orchestration", "decision-prototype"}:
+    if not surfaces or name in {"visual-qa", "decision-prototype"}:
         lines.append(_EVALUATION.rstrip())
     return "\n".join(lines) + "\n"
 

@@ -713,6 +713,7 @@ export const ko: Record<Key, string> = {
   "key.nextAsk": "다음 승인이나 질문",
   "key.ownMessages": "내 이전 또는 다음 메시지 (입력창 밖, 대화에서)",
   "key.newSession": "새 터미널",
+  "key.newSessionPick": "새 터미널에서 열 것 고르기",
   "key.cardKeys": "거부 · 이번만 허용 · 이 세션 동안 허용 (선택한 카드)",
   "key.stop": "진행 중인 답변 멈추기",
   "look.theme": "테마",

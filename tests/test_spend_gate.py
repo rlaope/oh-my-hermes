@@ -389,7 +389,7 @@ class SpendGateContractTests(unittest.TestCase):
         # A run step is the command form (`$S/eleven.py tts`, `.../scripts/codex_imagegen_batch.sh`);
         # `eleven.py check` and `voices` only read the account. Headings inside a code fence
         # are shell comments, so a section starts only at a heading that begins with a capital or digit.
-        paid = re.compile(r"\$S/(?:eleven\.py (?!check|voices)|narrate\.py|codex_ref_image\.sh)|scripts/codex_imagegen_batch\.sh")
+        paid = re.compile(r"\$S/(?:eleven\.py (?!check|voices)|narrate\.py)|scripts/codex_imagegen_batch\.sh")
         for skill, templates in (
             ("show-reel", builtin_skill_reference_templates()),
             ("omh-show-reel", agent_skill_reference_templates()),
@@ -456,7 +456,7 @@ class SpendGateContractTests(unittest.TestCase):
         # `codex exec` script review and concept candidates are spends like the image
         # runs, and with no price their spend-only cap is counted in calls.
         runs_codex = re.compile(
-            r"\bcodex exec\b|\bcodex CLI is available\b|\$S/codex_ref_image\.sh|scripts/codex_imagegen_batch\.sh"
+            r"\bcodex exec\b|\bcodex CLI is available\b|scripts/codex_imagegen_batch\.sh"
         )
         text_runs = re.compile(r"\bcodex exec\b|\bcodex CLI is available\b")
         for skill, templates in (

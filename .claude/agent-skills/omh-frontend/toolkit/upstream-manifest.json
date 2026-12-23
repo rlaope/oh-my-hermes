@@ -14,10 +14,30 @@
       "classification": "original_omh",
       "copyright": "Copyright (c) 2026 oh-my-hermes contributors",
       "license": "MIT",
-      "local_sha256": "14268dfdf4162cbd385f006ceb5467aac03889a22561a3bbc2f52e6439507708",
+      "local_sha256": "2c1a9c7ed8d9f69945b10643f20c9b7a74ec21a9c48b1ec328e2feaabae297a3",
       "modification_notice": "Original OMH helper, synthetic example or guidance; no upstream source copied.",
       "source_path": "src/skills/frontend_toolkit/README.md",
-      "source_sha256": "14268dfdf4162cbd385f006ceb5467aac03889a22561a3bbc2f52e6439507708",
+      "source_sha256": "2c1a9c7ed8d9f69945b10643f20c9b7a74ec21a9c48b1ec328e2feaabae297a3",
+      "upstream": []
+    },
+    "examples/page-clean.html": {
+      "classification": "original_omh",
+      "copyright": "Copyright (c) 2026 oh-my-hermes contributors",
+      "license": "MIT",
+      "local_sha256": "824aa0b2aef286cdbfa98e3685a921fa5e2969cc7d30f80f373a745bc0af47b0",
+      "modification_notice": "Original OMH helper, synthetic example or guidance; no upstream source copied.",
+      "source_path": "src/skills/frontend_toolkit/examples/page-clean.html",
+      "source_sha256": "824aa0b2aef286cdbfa98e3685a921fa5e2969cc7d30f80f373a745bc0af47b0",
+      "upstream": []
+    },
+    "examples/page-defects.html": {
+      "classification": "original_omh",
+      "copyright": "Copyright (c) 2026 oh-my-hermes contributors",
+      "license": "MIT",
+      "local_sha256": "ed1a1e0a6365670218ed6a58a068c18440c0e1e07f042274ed4a0fb812b9a27d",
+      "modification_notice": "Original OMH helper, synthetic example or guidance; no upstream source copied.",
+      "source_path": "src/skills/frontend_toolkit/examples/page-defects.html",
+      "source_sha256": "ed1a1e0a6365670218ed6a58a068c18440c0e1e07f042274ed4a0fb812b9a27d",
       "upstream": []
     },
     "examples/phone-clean.html": {
@@ -40,14 +60,64 @@
       "source_sha256": "be1d24b1f07e0e9c06cb5599f0cc401f83292182c3c7fef78664b81a88920903",
       "upstream": []
     },
+    "examples/replay-map.json": {
+      "classification": "original_omh",
+      "copyright": "Copyright (c) 2026 oh-my-hermes contributors",
+      "license": "MIT",
+      "local_sha256": "c6597a68de7fe31a542e7bcd348795734313a5713e9e5a5f0a19fcddab6ac8de",
+      "modification_notice": "Original OMH helper, synthetic example or guidance; no upstream source copied.",
+      "source_path": "src/skills/frontend_toolkit/examples/replay-map.json",
+      "source_sha256": "c6597a68de7fe31a542e7bcd348795734313a5713e9e5a5f0a19fcddab6ac8de",
+      "upstream": []
+    },
+    "scripts/page_check.py": {
+      "classification": "original_omh",
+      "copyright": "Copyright (c) 2026 oh-my-hermes contributors",
+      "license": "MIT",
+      "local_sha256": "0c4ee6edbe31bf552d12f237a908172a143ba51e1d989f13971fc33b218e43e3",
+      "modification_notice": "Original OMH helper, synthetic example or guidance; no upstream source copied.",
+      "source_path": "src/skills/frontend_toolkit/scripts/page_check.py",
+      "source_sha256": "0c4ee6edbe31bf552d12f237a908172a143ba51e1d989f13971fc33b218e43e3",
+      "upstream": []
+    },
+    "scripts/page_common.py": {
+      "classification": "original_omh",
+      "copyright": "Copyright (c) 2026 oh-my-hermes contributors",
+      "license": "MIT",
+      "local_sha256": "7cbfa729d0d475d0e3fccfee95f04f5046d08680f4c6a2db97940f492b2b1a30",
+      "modification_notice": "Original OMH helper, synthetic example or guidance; no upstream source copied.",
+      "source_path": "src/skills/frontend_toolkit/scripts/page_common.py",
+      "source_sha256": "7cbfa729d0d475d0e3fccfee95f04f5046d08680f4c6a2db97940f492b2b1a30",
+      "upstream": []
+    },
+    "scripts/page_compare.py": {
+      "classification": "original_omh",
+      "copyright": "Copyright (c) 2026 oh-my-hermes contributors",
+      "license": "MIT",
+      "local_sha256": "824db61fa5c857f62cc6b4e71e70a3055174e001b54f56f618faedfa628bf77f",
+      "modification_notice": "Original OMH helper, synthetic example or guidance; no upstream source copied.",
+      "source_path": "src/skills/frontend_toolkit/scripts/page_compare.py",
+      "source_sha256": "824db61fa5c857f62cc6b4e71e70a3055174e001b54f56f618faedfa628bf77f",
+      "upstream": []
+    },
+    "scripts/page_extract.py": {
+      "classification": "original_omh",
+      "copyright": "Copyright (c) 2026 oh-my-hermes contributors",
+      "license": "MIT",
+      "local_sha256": "c18096c0414cbfb6b393ce702a89cbddfdfd7051dcad6a0651ab9d978193ced2",
+      "modification_notice": "Original OMH helper, synthetic example or guidance; no upstream source copied.",
+      "source_path": "src/skills/frontend_toolkit/scripts/page_extract.py",
+      "source_sha256": "c18096c0414cbfb6b393ce702a89cbddfdfd7051dcad6a0651ab9d978193ced2",
+      "upstream": []
+    },
     "scripts/phone_check.py": {
       "classification": "original_omh",
       "copyright": "Copyright (c) 2026 oh-my-hermes contributors",
       "license": "MIT",
-      "local_sha256": "71f9a6f2ad14e9bd86f6c0e3805da5c13b50fc2219255b308f7fec7f2b79f4bc",
+      "local_sha256": "cc1ae3b780feb08a2d0399613d5307415a5d57d21863798fb7949a8e4c8f214b",
       "modification_notice": "Original OMH helper, synthetic example or guidance; no upstream source copied.",
       "source_path": "src/skills/frontend_toolkit/scripts/phone_check.py",
-      "source_sha256": "71f9a6f2ad14e9bd86f6c0e3805da5c13b50fc2219255b308f7fec7f2b79f4bc",
+      "source_sha256": "cc1ae3b780feb08a2d0399613d5307415a5d57d21863798fb7949a8e4c8f214b",
       "upstream": []
     }
   },

@@ -5772,6 +5772,11 @@ class Usage(unittest.TestCase):
         self.assertEqual(claude_p["activity"]["day"]["tokens"], 1521000)
         self.assertEqual(claude_p["activity"]["week"]["calls"], 22)
         self.assertEqual(claude_p["activity"]["week"]["tokens"], 2026000)
+        self.assertTrue(claude_p["activity"]["inferred"])
+        # `custom` with cost_status='included' surfaces under `other` (exactly one view, not API)
+        other_p = next(p for p in with_cc["providers"] if p["id"] == "other")
+        self.assertEqual(other_p["activity"]["day"]["calls"], 3)
+        self.assertEqual(other_p["activity"]["day"]["tokens"], 22000)
 
         # If a user ALSO has a real invoiced Anthropic API call (actual_cost_usd > 0), that row stays in API usage
         con = sqlite3.connect(str(db))
@@ -5784,6 +5789,104 @@ class Usage(unittest.TestCase):
         mixed = ob.read_usage(h, now=now, which=lambda _: None, hermes_home=hermes)
         self.assertEqual([r["provider"] for r in mixed["api_providers"]], ["anthropic", "og"])
         self.assertEqual(mixed["api_providers"][0]["month"]["cost_usd"], 0.42)
+
+    def test_anthropic_oauth_per_db_cutoff_and_other_bucket_visibility(self):
+        import sqlite3
+        h = self.home()
+        hermes = h / ".hermes"
+        now = 1796558400.0
+        self.write(h / ".claude.json", json.dumps({"oauthAccount": {"emailAddress": "dev@example.com"}}))
+
+        def create_db(path: Path, rows: list[tuple]) -> None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            con = sqlite3.connect(str(path))
+            con.execute(
+                """CREATE TABLE session_model_usage (
+                    session_id TEXT, model TEXT, billing_provider TEXT, billing_base_url TEXT,
+                    billing_mode TEXT, task TEXT, api_call_count INTEGER, input_tokens INTEGER,
+                    output_tokens INTEGER, cache_read_tokens INTEGER,
+                    estimated_cost_usd REAL, actual_cost_usd REAL, cost_status TEXT, last_seen REAL
+                )"""
+            )
+            con.executemany(
+                "INSERT INTO session_model_usage VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                rows,
+            )
+            con.commit()
+            con.close()
+
+        # Root DB: a legacy unmarked row before the first marked anthropic row (inferred),
+        # a marked subscription_included row (positive signal), an unmarked row at/after the cutoff
+        # (real API-key spend, stays in api_providers), plus xai-oauth and custom+subscription_included
+        # (must appear in `other`, not in api_providers).
+        cutoff = now - 3600
+        create_db(hermes / "state.db", [
+            ("s-legacy", "claude-sonnet-4-6", "anthropic", "https://api.anthropic.com", "", "", 2, 10000, 1000, 0, 1.25, 0.0, "estimated", cutoff - 1800),
+            ("s-marked", "claude-opus-4-6", "anthropic", "https://api.anthropic.com", "subscription_included", "", 4, 20000, 2000, 0, 0.0, 0.0, "included", cutoff),
+            ("s-api-after", "claude-opus-4-6", "anthropic", "https://api.anthropic.com", "", "", 3, 15000, 1500, 0, 2.50, 0.0, "estimated", cutoff + 600),
+            ("s-xai", "grok-4", "xai-oauth", "", "", "", 5, 30000, 3000, 0, 0.0, 0.0, "unpriced", now - 1200),
+            ("s-custom-sub", "qwen-max", "custom", "", "subscription_included", "", 6, 40000, 4000, 0, 0.0, 0.0, "included", now - 900),
+        ])
+        # Second DB whose marked anthropic row is older than the 30-day window: recent unmarked row stays API.
+        create_db(hermes / "profiles" / "old-cutoff" / "state.db", [
+            ("p-old-marked", "claude-opus-4-6", "anthropic", "", "", "", 1, 1000, 100, 0, 0.0, 0.0, "included", now - 40 * 86400),
+            ("p-new-api", "claude-opus-4-6", "anthropic", "", "", "", 2, 5000, 500, 0, 1.00, 0.0, "estimated", now - 1000),
+        ])
+        # Third DB with NO marked anthropic rows yet: legacy heuristic still applies and marks inferred.
+        create_db(hermes / "profiles" / "legacy-only" / "state.db", [
+            ("l-only", "claude-sonnet-4-6", "anthropic", "", "", "", 1, 4000, 400, 0, 0.75, 0.0, "estimated", now - 500),
+        ])
+
+        res = ob.read_usage(h, now=now, which=lambda _: None, hermes_home=hermes)
+        api_by_p = {r["provider"]: r for r in res["api_providers"]}
+        self.assertEqual(list(api_by_p), ["anthropic"])
+        self.assertEqual(api_by_p["anthropic"]["month"]["calls"], 5)  # s-api-after (3) + p-new-api (2)
+        self.assertEqual(api_by_p["anthropic"]["month"]["cost_usd"], 3.5)
+
+        prov_by_id = {p["id"]: p for p in res["providers"]}
+        self.assertEqual(prov_by_id["claude"]["activity"]["week"]["calls"], 7)  # s-legacy (2) + s-marked (4) + l-only (1)
+        self.assertTrue(prov_by_id["claude"]["activity"]["inferred"])
+        self.assertEqual(prov_by_id["other"]["activity"]["week"]["calls"], 11)  # s-xai (5) + s-custom-sub (6)
+        self.assertEqual(prov_by_id["other"]["activity"]["week"]["tokens"], 77000)
+        self.assertNotIn("inferred", prov_by_id["other"]["activity"])
+        self.assertNotIn("xai-oauth", api_by_p)
+        self.assertNotIn("custom", api_by_p)
+
+        # Updating `last_seen` on an existing marked subscription row must not shift the cutoff
+        # forward over earlier unmarked API-key rows when `first_seen` is present.
+        stable_db = hermes / "profiles" / "stable-cutoff" / "state.db"
+        stable_db.parent.mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(str(stable_db))
+        con.execute(
+            """CREATE TABLE session_model_usage (
+                session_id TEXT, model TEXT, billing_provider TEXT, billing_base_url TEXT,
+                billing_mode TEXT, task TEXT, api_call_count INTEGER, input_tokens INTEGER,
+                output_tokens INTEGER, cache_read_tokens INTEGER,
+                estimated_cost_usd REAL, actual_cost_usd REAL, cost_status TEXT,
+                first_seen REAL, last_seen REAL
+            )"""
+        )
+        con.executemany(
+            "INSERT INTO session_model_usage VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [
+                ("s-marked-ongoing", "claude-opus-4-6", "anthropic", "https://api.anthropic.com",
+                 "subscription_included", "", 4, 20000, 2000, 0, 0.0, 0.0, "included", cutoff, cutoff),
+                ("s-api-between", "claude-opus-4-6", "anthropic", "https://api.anthropic.com",
+                 "", "", 2, 12000, 1200, 0, 1.80, 0.0, "estimated", cutoff + 300, cutoff + 300),
+            ],
+        )
+        # Ongoing marked session receives more calls, advancing its cumulative `last_seen` past `s-api-between`.
+        con.execute(
+            "UPDATE session_model_usage SET api_call_count = 6, last_seen = ? WHERE session_id = 's-marked-ongoing'",
+            (cutoff + 1800,),
+        )
+        con.commit()
+        con.close()
+
+        after_update = ob.read_usage(h, now=now, which=lambda _: None, hermes_home=hermes)
+        api_after = {r["provider"]: r for r in after_update["api_providers"]}
+        self.assertEqual(api_after["anthropic"]["month"]["calls"], 7)  # 5 existing + s-api-between (2)
+        self.assertAlmostEqual(api_after["anthropic"]["month"]["cost_usd"], 5.3)  # 3.5 + 1.80
 
     def test_agy_parse_hour_24_spellings_tiebreaker_and_huge_ints(self):
         from datetime import datetime as real_datetime, timedelta

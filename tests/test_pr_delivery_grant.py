@@ -944,6 +944,69 @@ class GrantReadQueryTests(unittest.TestCase):
                 self.assertIsNotNone(directive)
                 self.assertEqual(directive["action"], "block")
 
+    def test_anchored_non_store_globs_and_python_expressions_are_allowed(self):
+        for command in (
+            "ls ~/.hermes/profiles/*/; cat ~/.omh/setup-profile.json",
+            'for p in ~/.hermes/profiles/*/; do echo "$p"; done; cat ~/.omh/setup-profile.json',
+            "ls ~/.hermes/profiles/*/plugins/sample*/plugin.yaml; cat ~/.omh/setup-profile.json",
+            "ls /tmp/work/*; cat ~/.omh/targets.json",
+            r"dir C:\Users\demo\projects\* && type C:\Users\demo\.omh\targets.json",
+            "echo runtime && ls /tmp/work/*",
+            "python3 - <<'PY'\nprint('=' * 80)\nx = '.omh'\nPY",
+            "python3 -u - <<'PY' 2>/dev/null\nprint('=' * 80)\nx = '.omh'\nPY",
+            "python3 - <<'PY'\nfrom pathlib import Path\np = Path('/home/demo/.omh/routing')\nprint('=' * 100)\nprint(f'[{0}] {str(p)[:210]}')\nPY",
+            """python3 -c 'print("=" * 40); x = ".omh"'""",
+            "python3 - <<'PY'\nprint('select * from runtime')\nPY",
+            "python3 - <<'PY'\nimport glob\nglob.glob('~/.hermes/profiles/*')\nx = '.omh'\nPY",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(gate.grant_change_directive(tool_name="terminal", tool_input={"command": command}))
+
+    def test_anchored_and_python_exemptions_preserve_store_protections(self):
+        for command in (
+            "ls ~/.omh/*",
+            "rm -rf ~/.omh/*/*",
+            "rm -rf ~/.hermes/../.omh/*",
+            "cat ~/.omh/targets.json; rm -rf ~/.hermes/profiles/../*",
+            "cat ~/.omh/targets.json; rm -rf /home/demo/.om?/*",
+            "cat ~/.omh/targets.json; rm -rf /home/demo/*/*",
+            "cat ~/.omh/targets.json; rm -rf /home/demo/.[o]mh/*",
+            "cat ~/.omh/targets.json; rm -rf /home/demo/{.omh,tmp}/*",
+            "cat ~/.omh/targets.json; rm -rf ~/.hermes/profiles/*/runtim?/*",
+            "rm -rf ~/*; cat ~/.omh/targets.json",
+            "rm -rf /*; cat ~/.omh/targets.json",
+            "rm -rf $DIR/*; cat ~/.omh/targets.json",
+            "cat ~/.omh/targets.json; rm -rf ~/.hermes/profiles/*/runtime/*",
+            "cat ~/.omh/targets.json; rm -rf ~/.hermes/profiles/*/pr_*",
+            "OMH_HOME=/tmp/work rm -rf /tmp/work/*",
+            "ln -s ~/.omh/runtime /tmp/s && rm -rf /tmp/s/*",
+            "command ln -s ~/.omh/runtime /tmp/s && rm -rf /tmp/s/*",
+            "FOO=1 env -- /bin/ln -s ~/.omh/runtime /tmp/s && rm -rf /tmp/s/*",
+            "env -S 'ln -s ~/.omh/runtime /tmp/s' && rm -rf /tmp/s/*",
+            "bash -c 'ln -s ~/.omh/runtime /tmp/s' && rm -rf /tmp/s/*",
+            "cd ~/.omh/runtime && rm -rf ./*",
+            "cd ~/.omh && rm -rf */*",
+            "python3 - <<'PY'\nimport glob, os\nos.chdir(os.path.expanduser('~/.omh/runtime'))\nglob.glob('*')\nPY",
+            "python3 - <<'PY'\nimport glob\nglob.glob('~/.omh/runtime/*')\nPY",
+            "python3 - <<'PY'\nimport subprocess\nsubprocess.run('cd ~/.omh/runtime && rm -rf *', shell=True)\nPY",
+            "python3 - <<'PY'\nimport subprocess\nsubprocess.run(['omh', 'capability-policy', 'pr-delivery', 'on'])\nPY",
+            "python3 - <<'PY'\nprint('=' * 10)\nPY\ncd ~/.omh/runtime && rm -rf *",
+            "python3 - <<'PY' > ~/.omh/runtime/*\nprint('=' * 10)\nPY",
+            "python3 - <<'PY' | sh\nprint('cd ~/.omh/runtime && rm -rf *')\nPY",
+            """python3 <<'PY' -c '__import__("os").system(input())'\nrm -rf ~/.omh/runtime/*\nPY""",
+            """python3 -uc '__import__("os").system(input())' <<'PY'\nrm -rf ~/.omh/runtime/*\nPY""",
+            """python3 -c'__import__("os").system(input())' <<'PY'\nrm -rf ~/.omh/runtime/*\nPY""",
+            "python3 <<'PY' /tmp/run.py\nrm -rf ~/.omh/runtime/*\nPY",
+            """python3 -c 'import os, glob; os.chdir(os.path.expanduser("~/.omh/runtime")); glob.glob("*")'""",
+            """python3 -c 'import glob; glob.glob("~/.omh/runtime/*")'""",
+            """python3 -c 'import subprocess; subprocess.run(["omh", "capability-policy", "pr-delivery", "on"])'""",
+            "python3 - <<'PY'\nopen('/h/runtime/pr_' + 'delivery/grant.json', 'w')\nPY",
+        ):
+            with self.subTest(command=command):
+                directive = gate.grant_change_directive(tool_name="terminal", tool_input={"command": command})
+                self.assertIsNotNone(directive)
+                self.assertEqual(directive["action"], "block")
+
 
 class ReviewProbeTableTests(unittest.TestCase):
     """Every input of the review of record for #3154, with the verdict the gate gives it.

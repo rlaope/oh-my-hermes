@@ -18,11 +18,11 @@ class DesignMotionFitTests(unittest.TestCase):
         for target in ("hermes", "agent-skills"):
             with self.subTest(target=target):
                 reel = project(skill_record("show-reel"), target)
-                critique = project(skill_record("design-quality-gate"), target)
+                critique = project(skill_record("visual-qa"), target)
                 for text in (
                     reel["omh-show-reel/SKILL.md"],
                     reel["omh-show-reel/references/craft-design.md"],
-                    critique["omh-design-quality-gate/references/design-critique-rubric.md"],
+                    critique["omh-visual-qa/references/design-critique-rubric.md"],
                 ):
                     self.assertIn("single-stat brand promo", text)
 

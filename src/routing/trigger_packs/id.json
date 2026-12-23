@@ -55,20 +55,6 @@
       "urai kebutuhan yang masih ambigu",
       "klarifikasi permintaan ini lewat tanya jawab"
     ],
-    "design-orchestration": [
-      "tangani desain produk ini secara menyeluruh",
-      "koordinasikan seluruh proses desain",
-      "bantu urus desain produk dari awal",
-      "siapkan arahan desain untuk tim eksekusi",
-      "susun handoff desain produk"
-    ],
-    "design-quality-gate": [
-      "pastikan desain memenuhi standar premium",
-      "tingkatkan kualitas desain sebelum publikasi",
-      "tolong poles desain sampai siap dipublikasikan",
-      "cek standar kualitas desain ini",
-      "rapikan konten dan tata letak agar layak terbit"
-    ],
     "frontend": [
       "bangun antarmuka UI frontend",
       "bantu bikin landing page",
@@ -77,7 +63,15 @@
       "implementasikan desain UI",
       "rancang antarmuka terminal",
       "tambahkan animasi scroll",
-      "desain ulang tampilan dashboard"
+      "desain ulang tampilan dashboard",
+      "tangani desain produk ini secara menyeluruh",
+      "koordinasikan seluruh proses desain",
+      "bantu urus desain produk dari awal",
+      "siapkan arahan desain untuk tim eksekusi",
+      "susun handoff desain produk",
+      "tolong poles desain sampai siap dipublikasikan",
+      "tingkatkan kualitas desain sebelum publikasi",
+      "rapikan konten dan tata letak agar layak terbit"
     ],
     "llm-app-dev": [
       "bangun aplikasi berbasis LLM",
@@ -155,7 +149,9 @@
       "uji visual halaman yang sudah dirender",
       "cek elemen yang terpotong di layar",
       "tinjau hasil render antarmuka",
-      "bantu periksa tata letak dari tangkapan layar"
+      "bantu periksa tata letak dari tangkapan layar",
+      "pastikan desain memenuhi standar premium",
+      "cek standar kualitas desain ini"
     ]
   }
 }

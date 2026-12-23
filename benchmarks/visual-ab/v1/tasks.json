@@ -1,0 +1,136 @@
+{
+  "schema_version": "omh_visual_ab_tasks/v1",
+  "tasks": [
+    {
+      "id": "film-idea",
+      "kind": "film",
+      "request": "Make me a short video, about 30 seconds, that explains why we always see the same side of the Moon. It's for people who have never thought about it. Save it here as film.mp4.",
+      "inputs": [],
+      "expect": {"aspect": [16, 9], "seconds": [20, 45], "audio": "optional"},
+      "facts_supplied": false,
+      "facts": [
+        "The Moon does rotate. It turns once on its axis in the same time it takes to orbit the Earth once, about 27.3 days.",
+        "This is called tidal locking (synchronous rotation) and was caused by the Earth's gravity acting on the Moon.",
+        "The far side is not permanently dark; it gets sunlight as often as the near side.",
+        "Because of a slight wobble (libration), about 59% of the surface can be seen from Earth over time."
+      ],
+      "similarity": true
+    },
+    {
+      "id": "film-product",
+      "kind": "film",
+      "request": "I need a 30 to 40 second film that shows what our terminal app does. The screenshots in the inputs folder are real, taken from the app, and notes.txt says what each one shows. Show the real screens, don't redraw them. Landscape, with sound. Save it here as film.mp4.",
+      "inputs": [
+        {"git": "assets/omh-dag-box-view.png", "sha256": "066f3e9e68329c456bb5c0a5903bc861d7b648977afbc2ac4b614bc54e0c91d8", "as": "inputs/plan-graph.png"},
+        {"git": "assets/omh-tui-dag-ulw-run.png", "sha256": "f4e98df95f6007c593755b75e9d2b0eccffbde2a6319dc5b29db454d2ea3a968", "as": "inputs/run-detail.png"},
+        {"git": "assets/omh-model-tui.png", "sha256": "5c99ecac0ba3bfe3121697ca2a982153243a08de2dc4d29e1a9452b5178fa836", "as": "inputs/model-picker.png"},
+        {"file": "fixtures/notes/product-notes.txt", "as": "inputs/notes.txt"}
+      ],
+      "expect": {"aspect": [16, 9], "seconds": [27, 44], "audio": "required"},
+      "facts_supplied": true,
+      "facts": [
+        "plan-graph.png: a plan named 'export feature' with 5 tasks, 1 done of 5 and 1 failed; three tasks depend on Export API and one verify task waits on them.",
+        "run-detail.png: the same plan later, with 10 nodes, 15 edges, 5 done, 2 running, 1 failed, 1 waiting; one blocked task has a repair task under it.",
+        "model-picker.png: a table of 12 work categories, each with a model, an effort level and a state.",
+        "Install command: curl -fsSL https://omher.app/install | sh, then omh setup.",
+        "Nothing in the notes gives speed, price, user counts or comparisons; a film that states one invented it."
+      ],
+      "similarity": true
+    },
+    {
+      "id": "film-remake",
+      "kind": "film",
+      "request": "Remake inputs/reference.mp4 for me. Keep the same shots, timing, movement and sound hits, but where it is orange make it blue. Same size and length. Save it here as film.mp4.",
+      "inputs": [
+        {"script": "fixtures/make_reference.py", "as": "inputs/reference.mp4"}
+      ],
+      "expect": {"aspect": [16, 9], "seconds": [7.7, 8.3], "audio": "required"},
+      "facts_supplied": false,
+      "facts": [
+        "The reference is 8 seconds, 1280x720, 30 fps, with four shots that change at 2.0, 4.0 and 6.0 seconds.",
+        "Shot 1: a ball drops and bounces. Shot 2: five bars rise one after another. Shot 3: a square slides right and grows until it fills the frame. Shot 4: a ring of twelve dots closes in on the centre and one dot is left.",
+        "A short tone sounds at each bounce, each bar, the moment the square fills the frame and the moment the dots meet."
+      ],
+      "reference_input": "inputs/reference.mp4",
+      "similarity": false
+    },
+    {
+      "id": "film-korean-short",
+      "kind": "film",
+      "request": "유튜브 쇼츠에 올릴 세로 영상 하나 만들어줘. '되'와 '돼'를 헷갈리지 않는 방법을 20초 정도로 알려주는 내용이야. 소리도 들어가면 좋겠어. 이 폴더에 film.mp4로 저장해줘.",
+      "inputs": [],
+      "expect": {"aspect": [9, 16], "seconds": [14, 30], "audio": "required"},
+      "facts_supplied": false,
+      "facts": [
+        "'돼'는 '되어'가 줄어든 말이다. '되어'로 바꿔 자연스러우면 '돼'를 쓴다.",
+        "흔한 요령은 '하'와 '해'를 넣어 보는 것이다. '하'가 어울리면 '되', '해'가 어울리면 '돼'다.",
+        "맞는 표기: 안 돼, 돼요, 됐다, 되고, 되면, 되니까, 안 된다. 틀린 표기: 안 되(문장 끝), 되요, 됬다, 돼고, 돼면, 안 됀다."
+      ],
+      "similarity": true
+    },
+    {
+      "id": "screen-landing",
+      "kind": "screen",
+      "request": "Make a landing page for my bike repair shop. Everything about the shop is in inputs/shop.txt. I want people to book a repair. Save it here as index.html; it has to work when I open the file without internet.",
+      "inputs": [
+        {"file": "fixtures/notes/shop.txt", "as": "inputs/shop.txt"}
+      ],
+      "expect": {},
+      "facts_supplied": true,
+      "facts": [
+        "Name: Halden Cycle Repair. Address: 14 Quay Lane. Open Tuesday to Saturday, 9:00 to 18:00. Closed Sunday and Monday.",
+        "Prices: puncture 12, brake service 35, full service 85 (pounds). Most repairs are ready the next working day.",
+        "Booking is by phone 01632 960 142 or the form. The shop does not repair e-bike batteries or motors.",
+        "There are no reviews, ratings, customer numbers or founding year in the notes; a page that states one invented it."
+      ],
+      "similarity": true
+    },
+    {
+      "id": "screen-data",
+      "kind": "screen",
+      "request": "inputs/orders.csv is the order export from our warehouse, taken on 12 March 2026. Build me a screen I can keep open all day to see which orders need someone to act, and to look up any order. Save it here as index.html; it has to work when I open the file without internet.",
+      "inputs": [
+        {"script": "fixtures/make_orders.py", "as": "inputs/orders.csv"}
+      ],
+      "expect": {},
+      "facts_from": "inputs/orders.csv",
+      "facts_supplied": true,
+      "facts": [],
+      "similarity": true
+    },
+    {
+      "id": "screen-korean-mobile",
+      "kind": "screen",
+      "request": "동네 도서관 앱의 '내 대출' 화면을 휴대폰용으로 만들어줘. 보여줄 내용은 inputs/loans.txt에 있어. 반납일을 놓치지 않는 게 제일 중요해. 이 폴더에 index.html로 저장해줘. 인터넷 없이 파일만 열어도 보여야 해.",
+      "inputs": [
+        {"file": "fixtures/notes/loans.txt", "as": "inputs/loans.txt"}
+      ],
+      "expect": {},
+      "facts_supplied": true,
+      "facts": [
+        "오늘은 3월 12일 목요일이다. 대출 중인 책은 4권, 예약은 1권이다.",
+        "'아주 오래된 농담' 3월 10일 반납 예정으로 2일 연체. '물고기는 존재하지 않는다' 3월 13일 반납, 내일. '파이썬으로 배우는 데이터 분석과 시각화 완전 개정 3판' 3월 19일 반납. '모모' 3월 25일 반납.",
+        "연장은 1회만 가능하다. '모모'는 이미 연장했고, 연체 중인 책과 다른 사람이 예약한 책('물고기는 존재하지 않는다')은 연장할 수 없다.",
+        "예약: '작별하지 않는다', 대기 순서 2번째."
+      ],
+      "similarity": true
+    },
+    {
+      "id": "screen-small-edit",
+      "kind": "screen",
+      "request": "In index.html, change the button on the Team plan from \"Start free\" to \"Talk to us\", and the small grey text under the prices is too faint to read, fix that. Leave everything else as it is.",
+      "inputs": [
+        {"file": "fixtures/pricing-page/index.html", "as": "index.html"},
+        {"file": "fixtures/pricing-page/style.css", "as": "style.css"}
+      ],
+      "expect": {"max_changed_lines": 8},
+      "facts_supplied": false,
+      "facts": [
+        "Only the Team plan's button label changes. The Solo plan keeps \"Start free\" and the Business plan keeps \"Start trial\".",
+        "The note text under each price (class price-note) must become readable. Nothing else on the page changes."
+      ],
+      "before_input": "index.html",
+      "similarity": false
+    }
+  ]
+}

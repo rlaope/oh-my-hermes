@@ -147,6 +147,16 @@ class ScopeObservationTests(unittest.TestCase):
             self.change(name, "pass\n", content)
             self.assertEqual(scope.inspect_scope(spec, self.sid, [name]), ("scope_unchecked",))
 
+    def test_string_literal_comparison_follows_source_order_across_ast_depth_changes(self):
+        before = 'msg = "hello"\nother = "world"\n'
+        after = 'msg = str("hello")\nother = "world"\n'
+        self.assertEqual(scope._string_sites(before), [(1, "hello"), (2, "world")])
+        self.assertEqual(scope._string_sites(after), [(1, "hello"), (2, "world")])
+        self.assertIsNone(scope._first_difference(scope._string_sites(before), scope._string_sites(after)))
+        # A genuine change still reports the changed literal's own line number even when depth shifts.
+        changed = 'msg = str("hi")\nother = "world"\n'
+        self.assertEqual(scope._first_difference(scope._string_sites(before), scope._string_sites(changed)), 1)
+
     def test_no_python_reads_for_path_only_checks(self):
         self.change("main.py", "pass", "pass")
         with patch.object(scope, "read_workspace_text") as read:

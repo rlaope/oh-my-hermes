@@ -10,7 +10,7 @@ metadata:
     phase: codegraph-refresh
     role: planner
     quality_tier: codegraph-gated
-    related_skills: [omh-codebase-onboarding, ulw-work, omh-frontend, omh-design-quality-gate, omh-visual-qa]
+    related_skills: [omh-codebase-onboarding, ulw-work, omh-frontend, omh-visual-qa]
 ---
 
 # Codegraph Refresh
@@ -25,7 +25,7 @@ This is a Hermes-native `codegraph-refresh` workflow skill.
 
 - The user needs a narrative first-read tour of an unfamiliar repo; use `omh-codebase-onboarding`.
 - The user already has accepted implementation criteria and wants code changes; use `ulw-work` or a coding handoff.
-- The user asks for visual, frontend, or rendered UI QA; use `omh-frontend`, `omh-design-quality-gate`, or `omh-visual-qa`.
+- The user asks for visual, frontend, or rendered UI QA; use `omh-frontend` or `omh-visual-qa`.
 
 ## Examples
 

@@ -918,6 +918,33 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(len(prepared_events), 2)
             self.assertEqual(prepared_events[-1]["data"]["message_sha256"], follow_up_sha)
 
+    def test_session_written_with_the_retired_direction_binding_still_loads_and_validates(self) -> None:
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            started = create_or_resume_wrapper_session(paths, "polish this page", source="discord")
+            session_id = str(started["session"]["session_id"])
+            session_path = paths.runtime_wrapper_sessions_dir / session_id / "session.json"
+            on_disk = json.loads(session_path.read_text(encoding="utf-8"))
+            on_disk["route"]["design_direction_iteration"] = {
+                "iteration_id": "design-direction-iteration-1234567890abcdef",
+                "revision_digest": "a" * 64,
+            }
+            session_path.write_text(json.dumps(on_disk), encoding="utf-8")
+
+            self.assertEqual(validate_wrapper_session_record(on_disk), [])
+            self.assertTrue(validate_runtime(paths)["ok"], validate_runtime(paths))
+            resumed = create_or_resume_wrapper_session(paths, "polish this page", source="discord")
+            self.assertTrue(resumed["resumed"])
+            self.assertEqual(resumed["session"]["session_id"], session_id)
+
+            rewritten = write_wrapper_session(paths, resumed["session"])
+            self.assertNotIn("design_direction_iteration", rewritten["route"])
+            self.assertEqual(rewritten["route"]["selected_skill"], on_disk["route"]["selected_skill"])
+            self.assertEqual(validate_wrapper_session_record(rewritten), [])
+
+            unknown = {**on_disk, "route": {**on_disk["route"], "direction_iteration": {}}}
+            self.assertIn("unsupported keys", validate_wrapper_session_record(unknown)[0])
+
     def test_write_wrapper_session_preserves_legacy_prompt_handoff_without_local_capability_strategy(self) -> None:
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")

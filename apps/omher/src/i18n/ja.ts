@@ -713,6 +713,7 @@ export const ja: Record<Key, string> = {
   "key.nextAsk": "次の承認または質問",
   "key.ownMessages": "自分の前後のメッセージ (入力欄の外、会話の中で)",
   "key.newSession": "新しいターミナル",
+  "key.newSessionPick": "新しいターミナルで開くものを選ぶ",
   "key.cardKeys": "拒否 · 今回のみ許可 · このセッション中は許可（選択中のカード）",
   "key.stop": "回答中の処理を止める",
   "look.theme": "テーマ",

@@ -3,7 +3,9 @@
 ## Observable review ladder
 
 Tools: `render.mjs --stills`/`--every` for style frames, `contact_sheet.py` for
-`--every`, `--times` and `--around` cut strips, `motion_check.py` for unintended
+`--every`, `--times`, `--around` cut strips, `--beats` (one still per beat), `--cuts`
+(the frames either side of every cut) and `--story` (unlabelled frames for a reviewer who
+has not seen the brief), `motion_check.py` for unintended
 freezes and flashes, `finish.py` for master/share/poster/SRT. The critique method,
 technical checklist, how to read a sheet and the delivery report form are in
 `references/craft-qa.md`.
@@ -35,6 +37,9 @@ SECONDS`, then measure the candidate with `--reference REFERENCE`. Compare like
 ranges and disclose differing crops/fps/end cards; reference measurements are
 context and never change the candidate verdict. Only a selected kinetic-type
 launch/teaser uses `--profile kinetic`; explainers and evidence films use general.
+`film_measure.py compare REFERENCE CANDIDATE --sheet PNG` measures both by the same code:
+cut rate, motion, brightness, onsets, onset-to-cut distance and loudness, and pairs their
+frames. It describes differences and awards no score.
 
 The checker decodes at native fps capped at 60, area-scales to 320x180 grayscale,
 and measures `change_area`: the fraction of pixels with a luma change > 24 from
@@ -43,11 +48,13 @@ counts as motion: a stretch is still when, after a light blur against
 grain, under 0.45% of pixels change by more than 3 luma levels across that gap and
 across 0.15 s, which exposes a loop that repeats every 0.25 s. A slow push-in
 still counts as motion, because frames 1 s apart differ. A cut has area > 0.45
-and either an absolute mean-luma change > 18 or area > 0.6. These are frame-change
+with an absolute mean-luma change > 18, or area > 0.6; a smaller change counts when it
+stands out from its neighbours, which also finds cuts between dark shots, and a run of
+six or more such frames is a whip pan, not cuts. These are frame-change
 heuristics, not optical flow, camera speed or semantic edit detection. There is
 no median-flow gate. Report `fps`, `seconds`, `still_share`, `still_runs` (runs
 at least 0.3 s), `still_run_detail` (each run `frozen` or `small_motion_only`, such
-as a lone cursor), `longest_unannotated_still_s`, `cuts_per_10s`,
+as a lone cursor), `longest_unannotated_still_s`, `cuts_per_10s`, `cut_times_s`,
 `max_flashes_per_s`, `mean_change_area` and `high_motion_share` (area > 0.12).
 
 - `general` revises an unannotated still run longer than 1.0 s; it has no
@@ -82,7 +89,7 @@ With audio measure integrated loudness, true peak and A/V sync; STT only when
 speech exists. Metrics decide `listening_verdict`; hearing stays a pending
 owner-watch item until someone listens. No audio means checks not_applicable with reason, not fabricated zeros.
 
-Use `qa_check.py FINAL --audio-mode muted|music-only|narration|narration+bed/SFX --policy policy.json` with the chosen delivery limits (`--audio-mode` is required).
+Use `qa_check.py FINAL --audio-mode muted|effects|music-only|narration|narration+bed/SFX --policy policy.json` with the chosen delivery limits (`--audio-mode` is required).
 `max_h264_level` compares ffprobe's stream `level` (42 means Level 4.2, 52 means
 Level 5.2; select for the intended 1080p/4K target). It fails on non-H.264 rather
 than pretending that codec has a comparable H.264 level. Measurements include
@@ -141,7 +148,7 @@ Each name below is printed by the kit's own checkers. Find its row, make the
 edit, export again and run the same check on the new file. A policy value
 changes only when the brief's delivery target changed; moving a limit to clear
 a row leaves the same file. A printed name that is not below is a policy key
-outside the set `toolkit/README.md` lists: correct the key.
+outside the set `toolkit/REFERENCE.md` lists: correct the key.
 
 | Printed name | What it found | The edit |
 | --- | --- | --- |
@@ -150,10 +157,11 @@ outside the set `toolkit/README.md` lists: correct the key.
 | `lufs outside +/-1` | Integrated loudness is more than 1 LU from the policy `lufs`, or was not measured. | Master the mix to the target again, encode and measure the encoded file. |
 | `true_peak ceiling` | True peak is above the policy `true_peak`, or was not measured. | Lower the master, leaving room for the encoder to raise peaks, and measure the encoded file. |
 | `all_black` | No frame shows anything but black (code 7 or darker; a mark under 0.005% of the frame does not count). | Fix the render: a scene, asset or mux is missing. No declaration clears it. |
-| `black_stretch` | Black longer than 0.25 s inside the film, or than `max_edge_black_s` (1 s) at an end; `start` and `end` place it. | Fill the gap or shorten the fade. A black beat the storyboard planned goes in the policy's `black_beats` with `start`, `end` and `reason`. |
+| `aspect` | The shape a player shows, after sample aspect ratio and rotation, is more than 1% off the ordered one; `shown`, `coded`, `sample_aspect_ratio` and `rotation` say why. | Set the canvas with `new_project.py --ratio` or `--channel` and render again, or remove the wrong rotation or sample aspect ratio when muxing. |
+| `black_stretch` | Black (up to code 9, also under film grain) longer than 0.25 s inside the film, or than `max_edge_black_s` (1 s) at an end; `start` and `end` place it. | Fill the gap or shorten the fade. A black beat the storyboard planned goes in the policy's `black_beats` with `start`, `end` and `reason`. |
 | `black_flash`, `white_flash` | One or two full black or white frames between normal ones. | Look at the cut there for a missing scene boundary. A planned hit goes in `flash_beats` the same way. |
 | `audio_length` | The sound ends more than `max_av_difference_s` (0.25 s) before or after the picture. HOLD when the container records no audio duration. | Rebuild the mix at the film's duration and mux again. |
-| `leading_silence`, `trailing_silence` | In a mode with music, more than 1 s of digital silence (below -90 dB) before or after the sound, or 3 s when it fades there; `start` and `end` place it. Narration-only silence is listed, not failed. | Extend or loop the music (`mix.py` lists the gap in `uncovered_music`). A planned silence goes in the policy's `silent_beats` with `start`, `end` and `reason`. |
+| `leading_silence`, `trailing_silence` | In a mode with music, more than 1 s of digital silence (below -90 dB) before or after the sound, or 3 s when it fades there; `start` and `end` place it. In `narration` and `effects` modes silence is listed, not failed. | Extend or loop the music (`mix.py` lists the gap in `uncovered_music`). A planned silence goes in the policy's `silent_beats` with `start`, `end` and `reason`. |
 | `motion_not_measured` | HOLD: `motion_check.py` could not decode or measure the file, and `reason` says why. | Fix the file or tool path and run it again. |
 | `max_bytes` | The file is larger than the size cap. | Encode the share copy at a lower rate and repeat every final-file check on it. |
 | `max_h264_level` | Defined under Measured export above. | Encode as H.264 at a level the delivery target plays. |
@@ -162,7 +170,7 @@ outside the set `toolkit/README.md` lists: correct the key.
 | `probe_decode_measure` | HOLD: the file could not be probed, decoded or measured, and `reason` says why. | Fix the tool path or the export that `reason` names. Nothing counts as measured until it runs clean. |
 | `unannotated_stillness` | Defined under Measure motion above; `at` and `duration` place it. | Add an event there or shorten the stretch (`references/craft-workflow.md`, Common problems, lists the kinds). A hold the brief's `motion_limits` planned goes in `--holds` with its reason. |
 | `still_share_exceeded` | Defined under Measure motion above, for the kinetic profile; holds do not lower it. | Cut or shorten the rests before the end card, and pass the end card's measured length to `--endcard`. |
-| `FAIL` on a `finish.py` row | That output is not yuv420p in tv range, or its loudness or peak is outside the target `finish.py` prints beside the flag. | Colour: encode through `render.mjs` and `finish.py` only. Loudness or peak: master again as in the `lufs` and `true_peak` rows. |
+| `FAIL` on a `finish.py` row | That output is not yuv420p in tv range, or its loudness or peak is outside the target `finish.py` prints beside the flag. | Colour: encode through `render.mjs` and `finish.py` only. Loudness or peak: master again as in the `lufs` and `true_peak` rows. For an `effects` mix, keep the `mix.py` receipt beside `--audio`; without it `finish.py` expects -14 LUFS. |
 | `flash_review_required` | Defined under Measure motion above; `at` lists when each flash starts. | Look at those times on `contact_sheet.py --around` strips of the cuts, split the area that changes at once or soften the flip into a wipe (`references/craft-techniques-2.md`, T20), render that range with the final `--sub` setting and measure again. |
 
 ## Delivery: show_reel_delivery_manifest/v1

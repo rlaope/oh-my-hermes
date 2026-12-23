@@ -1,0 +1,34 @@
+{
+  "schema_version": "omh_visual_ab_benchmark/v1",
+  "benchmark_id": "visual-ab/v1",
+  "question": "Does the same agent, given the same plain request, make a better film or screen with the new visual skills than with the current ones, and than with none?",
+  "baseline_ref": "f50c68e74",
+  "pack_dir": "agent-skills",
+  "required_skills": ["omh-show-reel", "omh-frontend", "omh-visual-qa"],
+  "skills": [
+    "omh-show-reel",
+    "omh-frontend",
+    "omh-frontend-refactor",
+    "omh-visual-qa",
+    "omh-image-cards",
+    "omh-sprite-forge",
+    "omh-apple-design",
+    "omh-design-orchestration",
+    "omh-design-quality-gate",
+    "omh-award-bar-score",
+    "omh-accessibility-audit",
+    "omh-media-input",
+    "omh-spend-gate",
+    "omh-materials-package",
+    "omh-report-package",
+    "omh-deliverable-package"
+  ],
+  "comparisons": [["new", "current"], ["new", "none"]],
+  "decision": {"comparison": ["new", "current"], "pairs": 16, "wins_needed": 12, "critical_defects_allowed": 0},
+  "limits": {
+    "film": {"seconds": 3600, "tokens": 3000000},
+    "screen": {"seconds": 1800, "tokens": 1500000}
+  },
+  "shared_home_paths": ["Library/Caches/ms-playwright"],
+  "claim_boundary": "Results describe these eight requests, these two models, this skill pack and this machine. One film or screen per arm, task and model: the difference on one task is not an effect. The token and time limits stop a runaway run; they were chosen, not measured. The checkers are scripts of the new skills, and the new arm can run them on its own work before it hands it over: fewer findings there do not show better work, so defect counts are no comparison between arms."
+}
