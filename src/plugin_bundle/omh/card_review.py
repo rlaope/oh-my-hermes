@@ -7,8 +7,8 @@ on it as a comment. Comments wake nobody and send no message.
 ``independent`` is said only when the records show it plainly. A conversation
 (a run of the card, or a session delegated from one, however deep) is a clean
 review when it was asked to review, completed, delegated nothing, called only
-tools in ``_READS`` and at least one, and has a model with a known maker on
-record for every segment. Every other conversation counts as writing. The card
+tools in ``_READS`` and at least one, wrote no file but its own DAG report, and
+has a model with a known maker on record for every segment. Every other conversation counts as writing. The card
 is independent when the maker of a clean review wrote nothing on it and the
 maker of everything written is known. What a terminal command changed is not
 on record.
@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from contextlib import closing
+import json
 import logging
 from pathlib import Path
 import re
@@ -25,7 +26,7 @@ import sqlite3
 from typing import Any, Final
 
 from . import runtime_paths
-from .dag_run import leading_check_role
+from .dag_run import DAG_DIRNAME, leading_check_role
 from .delegation_ledger import child_title, read_ledger
 from .hermes_delegation import _conversation_session_ids
 from .kanban_board_reader import _worker_state_db, hermes_root
@@ -44,6 +45,15 @@ _READS: Final = frozenset({
 def _maker(model: str) -> str:
     found = set(_MAKERS.findall(model.casefold()))
     return found.pop() if len(found) == 1 else ""
+
+
+def _own_report(tool: str, arguments: Any, omh_home: Path) -> bool:
+    """Whether a call wrote a DAG node's handoff report, which every such child is told to write."""
+    try:
+        path = Path(json.loads(arguments)["path"]).resolve()
+    except (KeyError, TypeError, ValueError, OSError):
+        return False
+    return tool == "write_file" and path.suffix == ".md" and path.is_relative_to((omh_home / "runtime" / DAG_DIRNAME).resolve())
 
 
 def _rows(db: sqlite3.Connection, sql: str, segments: set[str]) -> set[tuple[Any, ...]]:
@@ -93,11 +103,12 @@ def review_line(runs: Iterable[Any], review_runs: set[int | None], hermes_home: 
                 if segments - {name for name, _ in usage}:
                     models.add(_UNKNOWN)
                 # Hermes saves the calls before it runs them, so the batch that closes the card is on record too.
-                tools = {name for name, in _rows(
-                    db, "SELECT json_extract(value, '$.function.name') FROM messages, json_each(messages.tool_calls) "
-                        "WHERE role = 'assistant' AND session_id IN ({})", segments)}
+                calls = _rows(
+                    db, "SELECT json_extract(value, '$.function.name'), json_extract(value, '$.function.arguments') "
+                        "FROM messages, json_each(messages.tool_calls) WHERE role = 'assistant' AND session_id IN ({})", segments)
                 clean = (asked & segments and {status for name, status in stops if name in segments} == {"completed"}
-                         and not delegated and tools and tools <= _READS and all(map(_maker, models)))
+                         and not delegated and calls and all(map(_maker, models))
+                         and all(tool in _READS or _own_report(tool, arguments, omh_home) for tool, arguments in calls))
                 (reviews if clean else writers).append(models)
     wrote = set().union(*writers) or {_UNKNOWN}
     makers = set(map(_maker, wrote))
