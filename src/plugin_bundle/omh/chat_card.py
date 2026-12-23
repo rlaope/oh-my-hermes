@@ -22,7 +22,7 @@ from .tools import evidence_tool
 # Hermes ends a tool hook after 30 seconds, and stopping a worker may take ten of them.
 _SECONDS: Final = 12.0
 _HEAD: Final = re.compile(r"[\s#*]*(reply|title)[*\s]*:[*\s]*(.*?)[*\s]*", re.IGNORECASE)
-_CODE_FILE: Final = re.compile(r"[^:]+\.(?:py|[cm]?[jt]sx?|rb|php|go|rs)")
+_CODE_FILE: Final = re.compile(r"[^:]+\.(?:py|[cm]?[jt]sx?|rb|php|go|rs|sh)")
 # For the copy: a folder of this machine and nothing else, without anybody's git settings or hooks.
 _BARE_GIT: Final = {"GIT_ALLOW_PROTOCOL": "file", "GIT_NO_LAZY_FETCH": "1", "GIT_LFS_SKIP_SMUDGE": "1",
                     "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
@@ -46,6 +46,9 @@ def already_passes(body: object, folder: object) -> str:
         return ""
     fails, unknown = False, []
     for argv in checks:
+        script = place / argv[0]
+        if argv[0][:2] == "./" and not _CODE_FILE.fullmatch(argv[0]) and (script.suffix or not script.is_file()):
+            return f"`{argv[0]}` in code marks is a script OMH would run, and there is none; leave the marks off what is no command"
         if check_command.program(argv[0]) in check_command.READERS:
             passed = _passes(argv, place, until)
             if passed:

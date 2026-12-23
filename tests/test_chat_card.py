@@ -44,6 +44,13 @@ class CheckTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertIn(f"`{command}`", self.why("test -s docs/new.md", command))
 
+    def test_a_name_in_code_marks_is_no_script(self) -> None:
+        for name in ("./empty", "./tests", "./README.md", "./a/one.txt"):
+            with self.subTest(name=name):
+                self.assertIn(f"`{name}`", self.why("pytest tests/test_new.py::test_empty_folders_are_kept", name))
+        (self.project / "check").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        self.assertEqual(self.why("test -s docs/new.md", "./check"), "", "a script that is there needs no ending")
+
     def test_a_check_that_fails_today_is_taken(self) -> None:
         for command in ("test -s docs/new.md", "grep -q goodbye README.md", "pytest tests/test_new.py", "./check.sh", "python3 new.py",
                         "pytest tests/test_green.py::T::test_new", "python3 -m unittest tests.test_new", "python3 -m unittest tests.test_red",

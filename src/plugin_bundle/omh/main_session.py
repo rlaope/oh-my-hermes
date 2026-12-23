@@ -134,7 +134,7 @@ def _hand_over(home: Path) -> str:
             "Done when: what anybody can see once it works (When/Then is fine), and in code marks the command that proves it in the "
             "project folder. It fails today and passes once the work is right, so name what is not there yet: a new test by its name, "
             "such as `pytest tests/test_name.py::test_what_it_does`, or `test -s docs/name.md` for a new document. What has to be gone "
-            "goes into a test too. One plain command without `&&`, and no other command in code marks here\n"
+            "goes into a test too. One plain command without `&&`, and nothing else in code marks here\n"
             "Evidence: what the worker shows for each point\n"
             "Known facts: the person's own words, then what you found and in which file\n"
             "Leave out steps and design, the worker chooses them. Decide small things yourself. Only when nothing here can answer "
