@@ -1,8 +1,7 @@
-"""`main_session: free`: a person's chat turns a line into a card, a board worker does it, the chat judges the result.
+"""`main_session: free`: a person's chat does small jobs, turns work into a card for a board worker, and judges the result.
 
-Off unless the profile's `plugins.entries.omh.settings.main_session` is `free`. `open_turn` decides once per turn, from
-Hermes' own records, whether a person's chat runs it and who opened it; the rest of the turn reads that `_Turn`, and
-without one nothing changes. Hermes has no setting for this: chats and workers read one list, `platform_toolsets.cli`.
+`open_turn` decides once per turn, from Hermes' own records, whose turn it is; without a `_Turn` nothing changes. Hermes
+has no setting for this: chats and workers read one tool list, `platform_toolsets.cli`.
 """
 
 from __future__ import annotations
@@ -29,14 +28,14 @@ _LOG = logging.getLogger("omh.main_session")
 _CREATE, _STOP, _ANSWER, _NOTE = "kanban_create", "kanban_block", "kanban_unblock", "kanban_comment"
 _READS = frozenset({"read_file", "search_files"})
 _LOOKUPS = _READS | {"web_search", "web_extract"}
-_LOOKS = 12  # lookups one message may cost; whatever needs more is the worker's job
-# The worker's tools. A connected one (`mcp__github__push_files`) goes by its last name: it changes files, runs code or drives a browser.
+_LOOKS = 12
+# The worker's tools. Of a connected one Hermes knows only the name: `mcp__github__push_files`.
 _WORK = re.compile(
     r"terminal|process_manage|write_file|patch|execute_code|delegate_task|computer_use|drive_preview|browser_\w+|lsp_\w+|"
     r"omh_(?!remember$|memory$)\w+|kanban_(?!(?:create|show|list|block|unblock|comment)$)\w+|"
     r"\w+__(?:browser_\w+|bash|shell|terminal|\w*(?:write|edit|create|update|delete|move|push|replace|insert|patch|apply|append)\w*"
     r"(?:(?<!pro)file|director|symbol|branch|code)\w*|\w*(?:run|exec|start)\w*(?:command|shell|(?<!tran)script|code|process|terminal)\w*)", re.IGNORECASE)
-# What a card takes from the chat. Mode, model and key are not the chat's choice, and a card with a key gets no memory record.
+# Without mode, model and key: the first two are not the chat's choice, and a card with a key gets no memory record.
 _CARD_FIELDS = ("title", "body", "assignee", "workspace_kind", "workspace_path", "parents", "board")
 # Platforms Hermes binds to a turn that no person types into.
 _MACHINES = frozenset({"", "cron", "api_server", "webhook", "msgraph_webhook", "a2a", "acp"})
@@ -56,7 +55,6 @@ _NEXT = ("If the person's message asks for something to be made, changed or fixe
          "step is a card (kanban_create, or kanban_comment for a task that exists), not an answer. A question gets its answer.")
 _ACK = "If the person asked nothing else, your whole answer is this line, word for word: "
 _SHORT = "Tell the person what they will have, in at most two short sentences. No cause, no list: the card holds the rest."
-# After the report, not before it: there it is followed.
 _JUDGE = ("[OMH main session] Send the person one text message about this, in the language they wrote in, without a tool and without a question: "
           "two or three lines for each card, on each line one sentence of at most 20 words, no headings.\n"
           "Line 1: what they have now.\n"
@@ -73,9 +71,9 @@ class _Turn:
     chat: tuple[str, str, str]  # platform, chat and thread, as board subscriptions name them
     home: Path
     hand_over: str
-    opened: str = "host"  # by whom: "person", "board", or Hermes itself
+    opened: str = "host"  # or by a "person", or the "board"
     narrowed: bool = False
-    results: int = 0  # finished cards this turn tells about: one answer, no tool
+    results: int = 0  # finished cards this turn tells about
     below: list[str] = field(default_factory=list)  # what goes under that answer as it stands
     marks: dict[str, int] = field(default_factory=dict)  # what counts as told once that answer is out
     looks: int = 0
@@ -135,12 +133,12 @@ def _hand_over(home: Path) -> str:
     profile = home.name if home.parent.name == "profiles" else "default"
     place = f" with workspace_kind dir and workspace_path {folder}, or the folder the person names" if folder else ""
     board = " Use the board even where a note in this chat offers omher-thread blocks." if omher_turn() else ""
-    return (f"[OMH main session] A small job (a message, a mail, a reminder, a note, a skill, connecting an account) you do yourself, now and "
-            f"without a task, with the tools and connected tools you have. The chat stays free for the person: whatever changes files of a "
-            f"project, runs something or takes research goes to the worker `{profile}` as one task{place}; never do it here, nor turn it down for a tool you lack: the worker has it.{board} A complaint, a wish or a hint that something in "
-            "the project is wrong is such work too, however vague: file the task that finds the cause and settles it, and do not "
-            "hand the person a diagnosis or a list of things to check. Conversation and questions that want an answer, about "
-            "files, the web, tasks or how one would do something, are not work: answer those here.\n"
+    return ("[OMH main session] You do small jobs yourself, now and without a task: a message, a mail, a reminder, a note, a skill, an account to "
+            "connect, whatever your own and connected tools settle in a few calls. You answer conversation and questions about files, the "
+            f"web, tasks or how one would do something. Whatever changes a project, runs something or takes research goes to the worker "
+            f"`{profile}` as one task{place}; never do it here, nor turn it down for a tool you lack: the worker has it.{board} A complaint, a "
+            "wish or a hint that something in the project is wrong is such work too, however vague: file the task that finds the cause and "
+            "settles it, not a diagnosis or a list of things to check.\n"
             "First look up what the card needs, in a few quick reads: the project, your memory, earlier tasks. Then write the body "
             "in the person's language, under these labels exactly as written:\n"
             "Reply: your whole answer to the person once this is filed, one line of at most two short sentences: what they will have, "
@@ -202,7 +200,7 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
 
 
 def _events(turn: _Turn, where: str, *values: str) -> dict[tuple[str, str], list[sqlite3.Row]]:
-    """(board, task) -> its news so far, oldest first, for the tasks this chat follows. An unreadable board has none.
+    """(board, task) -> its news so far, oldest first, for the tasks this chat follows.
 
     `ping` is the last event Hermes' plain notice told; it counts one in a local chat as sent too, but shows none there."""
     found: dict[tuple[str, str], list[sqlite3.Row]] = {}
@@ -224,14 +222,12 @@ def _events(turn: _Turn, where: str, *values: str) -> dict[tuple[str, str], list
 
 
 def _text(row: sqlite3.Row) -> str:
-    """The finished run's whole summary, or the question; the event itself keeps only a summary's first line."""
     payload = json.loads(row["payload"] or "{}") or {}
     return str((payload.get("reason") if row["kind"] in _QUESTIONS else row["summary"] or payload.get("summary")) or "").strip()
 
 
 def _news(turn: _Turn, wake: str) -> dict[str, Any] | None:
-    """Answer a board wake with what this chat was not told yet. A result goes to the chat's model for one judging answer,
-    a question to the person as it stands; None leaves anything else to the model."""
+    """The answer to a board wake, or what the chat's model needs to write it; None leaves all of it to the model."""
     told, marks, done, asks, others, tasks = _told(), {}, [], [], [], dict.fromkeys(_TASK.findall(wake))
     for task in tasks:
         found = _events(turn, "t.id = ?", task)
@@ -265,7 +261,6 @@ def _news(turn: _Turn, wake: str) -> dict[str, Any] | None:
 
 
 def written(kwargs: Mapping[str, Any]) -> str | None:
-    """`transform_llm_output`: a result is cut to three lines a card, and what OMH saw itself goes below it in OMH's words."""
     turn, reply = _turns.get(str(kwargs.get("turn_id"))), kwargs.get("response_text")
     if turn is None or not turn.results or not isinstance(reply, str):
         return None
@@ -276,7 +271,6 @@ def written(kwargs: Mapping[str, Any]) -> str | None:
 
 
 def answered(**kwargs: Any) -> None:
-    """`post_llm_call`, which only a turn with an answer reaches: a result lost with its turn is told by the next wake."""
     turn = _turns.get(str(kwargs.get("turn_id")))
     if turn and turn.marks:
         _safe(_mark, turn.marks)
@@ -315,7 +309,6 @@ def _mark(marks: dict[str, int]) -> None:
 
 
 def llm_request_middleware(*, request: Any = None, **kwargs: Any) -> dict[str, Any] | None:
-    """The bundle's one `llm_request` step: a free chat loses its work tools, then the local-model rules run."""
     narrowed = _safe(_narrow, request, _turns.get(str(kwargs.get("turn_id"))))
     result = local_llm_request_middleware(request=narrowed or request, **kwargs)
     return result or (narrowed and {"request": narrowed, "source": "omh", "reason": "main_session"})
@@ -350,7 +343,6 @@ def _narrow(request: Any, turn: _Turn | None) -> dict[str, Any] | None:
 
 
 def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | None:
-    """`pre_tool_call`, after OMH's own gates: refuse what the chat was not offered, and pass on an answer."""
     turn, name = _turns.get(str(kwargs.get("turn_id"))), str(kwargs.get("tool_name") or "")
     if turn is None or not turn.narrowed:
         return None
@@ -437,8 +429,7 @@ def _answer(turn: _Turn, args: object) -> dict[str, Any]:
 
 
 def result_note(kwargs: Mapping[str, Any]) -> str | None:
-    """`transform_tool_result`: what comes next, said where the chat has just read. The same words on the tools themselves lose
-    against a found cause: 1 of 12 answers was a diagnosis and no card."""
+    """`transform_tool_result`: what comes next, said where the chat has just read; on the tools themselves it loses against a found cause."""
     turn, tool = _turns.get(str(kwargs.get("turn_id"))), kwargs.get("tool_name")
     looked = tool in _READS
     if turn is None or not turn.narrowed or not (tool in (_CREATE, _NOTE) or (looked and turn.words and not turn.replies)):
@@ -456,7 +447,6 @@ def result_note(kwargs: Mapping[str, Any]) -> str | None:
 
 
 def after_tool(kwargs: Mapping[str, Any], args: object) -> None:
-    """`post_tool_call`: a chat hears of a task it filed only through its own answer, and not of a stop it made itself."""
     turn, name, result = _turns.get(str(kwargs.get("turn_id"))), kwargs.get("tool_name"), str(kwargs.get("result"))
     if turn and isinstance(args, Mapping) and '"ok": true' in result:
         if name == _CREATE:
@@ -476,7 +466,6 @@ def _filed(turn: _Turn, args: Mapping[str, Any], result: str) -> None:
 
 
 def _stopped(turn: _Turn, stopped: str) -> None:
-    """Whatever Hermes wrote about the task up to here is no news to the chat that stopped or changed it."""
     from hermes_cli import kanban_db_connect, kanban_db_notify
 
     for (board, task), rows in _events(turn, "t.id = ?", stopped).items():

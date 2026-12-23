@@ -4974,62 +4974,45 @@ setting.
 
 ### A main chat that stays free
 
-Off by default. When a profile chooses it, one line in the chat is enough: the
-chat writes the task itself, a Hermes board worker does it, and you get one
-acknowledgement of at most two sentences and one result. It covers the omher app's main chat, the `omh`
-terminal, Hermes Desktop and messaging chats. Hermes' own terminal chat
-(`hermes`) stays as it is: it does not say which of its turns are board news.
+Off by default. When a profile chooses it, one line in the chat is enough. The
+chat does small jobs itself: a message, a mail, a reminder, a note, a skill, an
+account to connect. Work on a project becomes one task for a Hermes board worker,
+and you get one acknowledgement and one result. You never name a mode. It covers
+the omher app's main chat, the `omh` terminal, Hermes Desktop and messaging
+chats, but not Hermes' own terminal chat (`hermes`).
 
-- The chat reads the project, its memory and earlier tasks, then files one card
-  with a goal, constraints, a "done when" with a command, evidence and known
-  facts. It asks only when nothing there can answer, and then one question with
-  options.
-- The command in "done when" has to fail before the work starts. OMH tries it
-  while the card is filed, for at most 12 seconds and on a copy of the last
-  commit where it could change files, and refuses a card whose check passes
-  already.
-- Change your mind in one line, at any time. The card gets your new wish and a
-  new check. A worker that is on the old wish is stopped and starts again; a
-  card that just finished runs again. You get the result of the new wish only,
-  and no word about the stop.
-- It can read files, search the web and answer questions about them, at most 12
-  lookups per message. It can also look up a task, change it, stop it and pass
-  on your answer. It loses shell, code, file changes, browser,
-  skills, MCP tools and helper agents. omher threads and folder chats, board
-  workers, scheduled runs and `delegate_task` children keep every tool.
-- The card closes only after its command passed on the final commit
-  ([the card's contract](AGENT-BOARD.md#hold-a-card-to-its-own-contract)). Then
-  the chat's model compares the result with "done when" and sends you one
-  message: what you have now, and at most two things that are weak, unchecked or
-  were decided for you, one line each. Below it OMH writes which check it ran
-  itself and on which commit. The rest is on the card.
-- A worker's question reaches you as it stands. Only a message you send after
-  you saw it can answer it, and the worker gets your own words. If several
-  workers wait, the chat asks which one you mean.
-- A task you stop through the chat is confirmed once.
-- The chat does not continue on its own when a task ends. Ask for linked tasks
-  when one step has to follow another.
+- The chat has no shell, no code, no file changes, no browser and no helper
+  agents. It also loses a connected tool that, by its name, changes files or runs
+  code, such as `push_files`. OMH cannot see what a tool with a harmless name
+  does, and a skill that needs the shell runs in a worker.
+- Only a message you type makes the chat act. A turn that opens with board news or
+  a worker's report sends and changes nothing.
+- The task has a goal, constraints, a "done when" with a command, evidence and
+  known facts. The command has to fail before the work starts and to pass on the
+  final commit ([the card's contract](AGENT-BOARD.md#hold-a-card-to-its-own-contract)).
+- Change your mind in one line, at any time: the task gets your new wish and a new
+  check, and you get the result of the new wish only.
+- The result says what you have now and at most two things that are weak,
+  unchecked or were decided for you. The line `✓ OMH` below it is the check OMH
+  ran itself. The rest is on the card.
+- A worker's question reaches you as it stands, and only you can answer it.
 
 Settings of the profile's `config.yaml`:
 
 | Setting | Value | What it changes for workers |
 | --- | --- | --- |
 | `plugins.entries.omh.settings.main_session` | `free` | cards are held to their contract, and one reminder line says who reads the report. `card_contract: off` beside it lifts the contract |
-| `model.default` | `claude-sonnet-5-5` | the worker runs the same model. A smaller one is not recommended: Haiku got 4 of 12 follow-up messages right, Sonnet 12 |
+| `model.default` | `claude-sonnet-5-6` | the worker runs the same model. A smaller one is not recommended: Haiku got 4 of 12 follow-up messages right, Sonnet 12 |
 | `toolsets` | keep the list and add `kanban` | nothing; a worker has the board tools already. Scheduled and API sessions gain them |
 | `kanban.dispatch_interval_seconds` | `2` (Hermes' default is 60) | a worker starts within about 2 seconds of the hand-over instead of up to a minute |
 | `kanban.auto_decompose` | `false` | a worker's second question waits for you. With Hermes' default, `true`, Hermes plans such a task anew and runs it without your answer |
 | `display.platforms.<platform>.tool_progress` and `.interim_assistant_messages` | `off` and `false`, messaging chats only | nothing; the chat sends only the two messages |
 
 The project has to be a git repository, since a check counts for a commit. A
-task you file yourself with `/kanban create` needs the five fields too, and its
-result comes as Hermes' own notice, cut at 200 characters.
-
-A profile with its own `platform_toolsets.<platform>` list needs `kanban` in that
-list instead. Without the board tools a chat keeps all its tools, because it
-could not hand anything over. Do not shorten `platform_toolsets.cli` for this:
-the app, the terminal and every worker read that one list. The tools change at
-the next message; start a new chat after changing `toolsets`.
+profile with its own `platform_toolsets.<platform>` list needs `kanban` in that
+list instead; do not shorten `platform_toolsets.cli` for this, because the app,
+the terminal and every worker read it. Without the board tools a chat keeps all
+its tools. Start a new chat after changing `toolsets`.
 
 ### Build identity
 

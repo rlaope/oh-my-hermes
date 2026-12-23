@@ -1,10 +1,4 @@
-"""What a card needs beyond its contract when a person's chat writes it (`main_session: free`).
-
-`head`: the lines above a card that are for OMH, not for the worker: the acknowledgement and a new title.
-`already_passes`: the command of a card has to fail on the project as it is, or OMH would confirm work nobody did.
-`change`: the person's new wish replaces the card's text and check in whatever state the card is; whoever works on the
-old wish is stopped first.
-"""
+"""What a card needs beyond its contract when a person's chat writes it (`main_session: free`)."""
 
 from __future__ import annotations
 
@@ -44,7 +38,7 @@ def head(body: object) -> tuple[str, str, str]:
 
 
 def already_passes(body: object, folder: object) -> str:
-    """Why the card's checks could not tell finished work from none, or "". One nobody saw fail is taken as passing."""
+    """Why the card's checks could not tell finished work from none, or ""."""
     place, until = Path(str(folder or "")), time.monotonic() + _SECONDS
     checks = [check["argv"] for check in card_contract.read(body)[1]]
     if not folder or not checks or not place.is_dir():
@@ -80,7 +74,6 @@ def _passes(argv: Sequence[str], where: Path, until: float) -> bool | None:
 
 
 def _not_there_yet(argv: Sequence[str], place: Path) -> bool:
-    """The check names a script, a test file or a test of the project that the work has yet to write."""
     if script := check_command.project_file(argv):
         return not (place / script).exists()
     for word in argv[1:]:
@@ -109,11 +102,7 @@ def _one_fails_in_a_copy(checks: Sequence[Sequence[str]], place: Path, until: fl
 
 
 def change(home: Path, board: Any, task: str, title: str, body: str) -> str | None:
-    """Put the person's new wish on a card and let it run again, or say why not. None for a card another part of OMH
-    wrote and closes itself.
-
-    Text and check change first, so a worker that ends in between cannot close the card with the old ones; its run is
-    over once Hermes takes the card back."""
+    """Put the person's new wish on a card and let it run again, or say why not. None: another part of OMH closes this card."""
     from hermes_cli import kanban_db, kanban_db_connect, kanban_db_dispatch
 
     with kanban_db_connect.connect_closing(board=board) as conn:
