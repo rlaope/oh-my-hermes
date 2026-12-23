@@ -12,9 +12,11 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
 import omher_bridge as ob  # noqa: E402
+from symlink_support import CAN_SYMLINK  # noqa: E402
 
 PROMPT = ("You judge new posts from a watched channel for one condition:\nposts about an outage.\n\n"
           "The Script Output block holds the posts.")
@@ -162,7 +164,8 @@ class WatchRows(unittest.TestCase):
             (outside / "x.json").write_text(json.dumps({"platform": "slack", "channels": ["#secret"]}), encoding="utf-8")
             cfg = self.p / "channel_watch" / "og-outage.json"
             cfg.unlink()
-            cfg.symlink_to(outside / "x.json")
+            if CAN_SYMLINK:
+                cfg.symlink_to(outside / "x.json")
             self.jobs(job())
             self.assertEqual(self.watch()["channels"], [])
             self.assertEqual(ob._watch_runs(self.p, "../w1"), [])
@@ -246,7 +249,8 @@ class WatchRows(unittest.TestCase):
             (outside / "secret.txt").write_text("error reason=leaked_secret\n", encoding="utf-8")
             d = self.p / "cron" / "output" / "w4"
             d.mkdir(parents=True, exist_ok=True)
-            (d / "monitor_last_output.txt").symlink_to(outside / "secret.txt")
+            if CAN_SYMLINK:
+                (d / "monitor_last_output.txt").symlink_to(outside / "secret.txt")
             self.assertIsNone(ob._watch_monitor_output(self.p, "w4"))
             self.assertIsNone(ob._watch_monitor_output(self.p, "../w4"))
         finally:

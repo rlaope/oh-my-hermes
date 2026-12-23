@@ -21,9 +21,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
 import omher_bridge as ob  # noqa: E402
+from symlink_support import CAN_SYMLINK  # noqa: E402
 
 DID = "5e" * 32  # a delivery id: 64 lowercase hex characters, as Hermes makes them
 DID2 = "7a" * 32
@@ -434,7 +436,7 @@ class Receipt(unittest.TestCase):
         self.assertEqual(ob.delivery_sender(self.home, "../x", BOTS), (False, None))         # not a delivery id
         receipt(self.home, delivery_id=DID2)
         self.assertEqual(ob.delivery_sender(self.home, DID, BOTS), (False, None))            # another delivery's
-        if hasattr(os, "symlink"):
+        if CAN_SYMLINK:
             real = receipt(self.home, did=DID2)
             link = real.parent / f"{DID}.json"
             link.unlink()
