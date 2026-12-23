@@ -14,7 +14,8 @@
 //!
 //! The record is `~/.omher/usage/claude/<account id or "default">.json`, replaced whole through a temporary file:
 //! `{at, windows: {<window>: {used_percent, resets_at}}, status, source: "chat" | "terminal"}`, merged window by
-//! window with what is already there ([`merge`]). Nothing is sent anywhere and no token is read.
+//! window with what is already there ([`merge`]); after a `/login` it also has `left: [windows, ...]`, the last numbers
+//! of the logins before. Nothing is sent anywhere and no token is read.
 
 use std::ffi::OsString;
 use std::fs::{File, TryLockError};
@@ -35,6 +36,10 @@ const STALE_TMP: Duration = Duration::from_secs(60);
 /// A reading waits at most this long for another writer, then is dropped: a chat's reader and the person's status line
 /// wait on it.
 const LOCK_WAIT: Duration = Duration::from_millis(200);
+/// Two reset times at most this many seconds apart are the same one.
+const SAME_RESET: f64 = 60.0;
+/// The most logins whose last windows a record keeps after `/login` moved on from them.
+const LEFT_LOGINS: usize = 4;
 
 fn now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
@@ -125,33 +130,110 @@ pub fn record_path(home: &Path, account: &str) -> Option<PathBuf> {
     valid_account(account).then(|| home.join(".omher").join("usage").join("claude").join(format!("{account}.json")))
 }
 
+/// A window's reset time in a record.
+fn reset(w: &Value) -> Option<f64> {
+    w.get("resets_at").and_then(Value::as_f64)
+}
+
+fn pct(w: &Value) -> Option<f64> {
+    w.get("used_percent").and_then(Value::as_f64)
+}
+
+fn windows_of(r: &Value) -> Map<String, Value> {
+    r.get("windows").and_then(Value::as_object).cloned().unwrap_or_default()
+}
+
+/// The windows of `a` and `b` that both still run at `now`, as (`a`'s, `b`'s, whether their reset times agree).
+fn running_in_both(a: &Map<String, Value>, b: &Map<String, Value>, now: f64) -> Vec<(Value, Value, bool)> {
+    a.iter()
+        .filter_map(|(name, x)| {
+            let y = b.get(name)?;
+            let (rx, ry) = (reset(x).filter(|r| *r > now)?, reset(y).filter(|r| *r > now)?);
+            Some((x.clone(), y.clone(), (rx - ry).abs() <= SAME_RESET))
+        })
+        .collect()
+}
+
+/// Whether `a` and `b` are taken for two logins' windows. One login's window normally gets its next reset time only once
+/// the last one has passed, so two different reset times that are both still ahead mean another login (`/login` keeps
+/// the folder). Should a reset time move for one login, the newer reading is still the one to show.
+fn other_login(a: &Map<String, Value>, b: &Map<String, Value>, now: f64) -> bool {
+    running_in_both(a, b, now).iter().any(|(_, _, same)| !same)
+}
+
+/// Whether the windows `a` and `b` that still run have the same reset times.
+fn same_login(a: &Map<String, Value>, b: &Map<String, Value>, now: f64) -> bool {
+    let both = running_in_both(a, b, now);
+    !both.is_empty() && both.iter().all(|(_, _, same)| *same)
+}
+
+/// Whether `new` only repeats the numbers a login had when it was left (`l`): of its windows that still run, at least one
+/// is in `l`, and each that is in `l` has the reset time and no more than the percent it had there. A window that
+/// started again since is a new answer.
+fn repeats(l: &Map<String, Value>, new: &Map<String, Value>, now: f64) -> bool {
+    let mut seen = false;
+    for (name, is) in new {
+        let (Some(r), Some(was)) = (reset(is).filter(|r| *r > now), l.get(name)) else { continue };
+        let risen = matches!((pct(was), pct(is)), (Some(a), Some(b)) if b > a);
+        if risen || reset(was).is_none_or(|w| (w - r).abs() > SAME_RESET) {
+            return false;
+        }
+        seen = true;
+    }
+    seen
+}
+
 /// `new` laid over `old`, window by window, so two readers (a chat and a terminal, two sessions) never make the meter
 /// jump back: a later `resets_at` (a new period) replaces the window; the same one keeps the larger `used_percent`;
-/// an earlier one (an older reading) changes nothing; a window `new` lacks stays while its reset is ahead of `now`.
-/// The status is `new`'s, else the old one unless a window started a new period.
+/// an earlier one (an older reading) changes nothing; a window `new` lacks stays while its reset is ahead of `now`, and
+/// one only `new` has is taken only while its reset is. The status is `new`'s, else the old one unless a window started
+/// a new period.
+///
+/// A reading of another login ([`other_login`], or one that was left) replaces the record whole, and the windows it
+/// replaces are kept in `left`: a terminal that has not asked anything since `/login` still hands its status line the
+/// last login's numbers, and such a reading ([`repeats`]) changes nothing. The reading does not say which login it is
+/// of, so a terminal's first answers after a return to a login count only once a window recorded when it was left has
+/// risen or started again, and an answer that login still gives after `/login` brings it back until the next answer of
+/// the new one. A chat's event comes with an answer, so it always counts.
 pub fn merge(old: Option<&Value>, new: &Value, now: f64) -> Value {
-    let none = Map::new();
-    let windows_of = |r: Option<&Value>| r.and_then(|r| r.get("windows")).and_then(Value::as_object).cloned().unwrap_or_else(|| none.clone());
-    let (old_w, new_w) = (windows_of(old), windows_of(Some(new)));
-    let reset = |w: &Value| w.get("resets_at").and_then(Value::as_f64);
-    let pct = |w: &Value| w.get("used_percent").and_then(Value::as_f64);
+    let old_w = old.map(windows_of).unwrap_or_default();
+    let new_w = windows_of(new);
+    let runs = |l: &Map<String, Value>| l.values().any(|w| reset(w).is_some_and(|r| r > now));
+    let mut left: Vec<Map<String, Value>> = old.and_then(|o| o.get("left")).and_then(Value::as_array).into_iter().flatten()
+        .filter_map(Value::as_object).filter(|l| runs(l)).cloned().collect();
+    if let Some(old) = old {
+        if new.get("source").and_then(Value::as_str) == Some("terminal") && left.iter().any(|l| repeats(l, &new_w, now)) {
+            return old.clone();
+        }
+    }
+    let returned = !same_login(&old_w, &new_w, now) && left.iter().any(|l| same_login(l, &new_w, now));
+    let switched = returned || other_login(&old_w, &new_w, now);
+    if switched {
+        left.retain(|l| !same_login(l, &new_w, now));
+        if runs(&old_w) {
+            left.push(old_w.clone());
+            left.drain(..left.len().saturating_sub(LEFT_LOGINS));
+        }
+    }
+    let old_w = if switched { Map::new() } else { old_w };
     let mut out = Map::new();
-    let mut new_period = false;
+    let mut new_period = switched;
     for (name, w) in &new_w {
         let kept = match old_w.get(name) {
+            None if old.is_some() && reset(w).is_some_and(|r| r <= now) => continue,
             None => w.clone(),
             Some(o) => match (reset(o), reset(w)) {
-                (Some(a), Some(b)) if b > a => {
+                (Some(a), Some(b)) if b > a + SAME_RESET => {
                     new_period = true;
                     w.clone()
                 }
-                (Some(a), Some(b)) if b < a => o.clone(),
+                (Some(a), Some(b)) if b < a - SAME_RESET => o.clone(),
                 _ => {
                     let mut same = w.clone();
                     if let Some(p) = pct(o).into_iter().chain(pct(w)).reduce(f64::max) {
                         same["used_percent"] = json!(p);
                     }
-                    if let (None, Some(r)) = (reset(w), reset(o)) {
+                    if let Some(r) = reset(o).into_iter().chain(reset(w)).reduce(f64::max) {
                         same["resets_at"] = json!(r);
                     }
                     same
@@ -170,8 +252,12 @@ pub fn merge(old: Option<&Value>, new: &Value, now: f64) -> Value {
         None if new_period => Value::Null,
         None => old.and_then(|o| o.get("status")).cloned().unwrap_or(Value::Null),
     };
-    json!({"at": new.get("at").cloned().unwrap_or(Value::Null), "windows": out, "status": status,
-           "source": new.get("source").cloned().unwrap_or(Value::Null)})
+    let mut merged = json!({"at": new.get("at").cloned().unwrap_or(Value::Null), "windows": out, "status": status,
+                            "source": new.get("source").cloned().unwrap_or(Value::Null)});
+    if !left.is_empty() {
+        merged["left"] = json!(left);
+    }
+    merged
 }
 
 /// Temporary record files left by a write that never finished (`.<account>.<pid>.<n>.tmp`, over a minute old).
@@ -570,17 +656,133 @@ mod tests {
         let m = merge(Some(&held), &rec(11.0, json!({"seven_day": w(30.0, 5000.0)}), Value::Null), now);
         assert_eq!(m["windows"]["seven_day"], w(40.0, 5000.0));
         assert_eq!(m["status"], json!("allowed_warning"));
-        // a reading of the period before (an earlier reset): nothing changes
-        let m = merge(Some(&held), &rec(12.0, json!({"seven_day": w(90.0, 4000.0)}), Value::Null), now);
+        // a reading of the period before (a reset that has passed): nothing changes
+        let m = merge(Some(&held), &rec(12.0, json!({"seven_day": w(90.0, 900.0)}), Value::Null), now);
         assert_eq!(m["windows"]["seven_day"], w(40.0, 5000.0));
-        // a new period (a later reset): the window starts again, and the old status goes with it
-        let m = merge(Some(&held), &rec(13.0, json!({"seven_day": w(2.0, 9000.0)}), Value::Null), now);
+        // a new period (a later reset, once the last one has passed): the window starts again, and the old status goes
+        let m = merge(Some(&held), &rec(13.0, json!({"seven_day": w(2.0, 9000.0)}), Value::Null), 5001.0);
         assert_eq!(m["windows"]["seven_day"], w(2.0, 9000.0));
-        assert_eq!(m["status"], Value::Null);
+        assert_eq!((m["status"].clone(), m.get("left")), (Value::Null, None));
+        // the same reset time told a few seconds apart is one window
+        let m = merge(Some(&held), &rec(13.0, json!({"seven_day": w(41.0, 4998.0)}), Value::Null), now);
+        assert_eq!((m["windows"]["seven_day"].clone(), m.get("left")), (w(41.0, 5000.0), None));
         // higher in the same window: it rises
         let m = merge(Some(&held), &rec(14.0, json!({"seven_day": w(55.0, 5000.0)}), json!("allowed")), now);
         assert_eq!((m["windows"]["seven_day"].clone(), m["status"].clone(), m["at"].clone()), (w(55.0, 5000.0), json!("allowed"), json!(14.0)));
         assert_eq!(merge(None, &held, now), held);
+    }
+
+    #[test]
+    fn another_login_replaces_the_record_whichever_resets_first() {
+        let w = |pct: f64, reset: f64| json!({"used_percent": pct, "resets_at": reset});
+        let rec = |at: f64, windows: Value, status: Value, source: &str| json!({"at": at, "windows": windows, "status": status, "source": source});
+        let now = 1000.0;
+        let full = rec(10.0, json!({"five_hour": w(80.0, 2000.0), "seven_day": w(100.0, 9000.0)}), json!("rejected"), "chat");
+        for (source, week) in [("terminal", 5000.0), ("chat", 5000.0), ("terminal", 12000.0)] {
+            // `/login`: the new login's week resets before or after the full one's, and nothing of the full one stays
+            let m = merge(Some(&full), &rec(11.0, json!({"seven_day": w(20.0, week)}), Value::Null, source), now);
+            assert_eq!((m["windows"].clone(), m["status"].clone()), (json!({"seven_day": w(20.0, week)}), Value::Null));
+            assert_eq!(m["left"], json!([full["windows"]]));
+        }
+    }
+
+    #[test]
+    fn a_terminal_still_showing_the_last_login_does_not_bring_it_back() {
+        let home = tmp("left-login");
+        let w = |pct: f64, reset: f64| json!({"used_percent": pct, "resets_at": reset});
+        let rec = |at: f64, windows: Value, source: &str| json!({"at": at, "windows": windows, "status": null, "source": source});
+        let (a, b) = (json!({"five_hour": w(30.0, 2000.0), "seven_day": w(100.0, 9000.0)}), json!({"five_hour": w(5.0, 2500.0), "seven_day": w(20.0, 5000.0)}));
+        let put = |r: Value, now: f64| write_record(&home, "default", &r, now).unwrap();
+        assert!(put(rec(1.0, a.clone(), "terminal"), 1000.0));
+        assert!(put(rec(2.0, b.clone(), "terminal"), 1000.0));
+        // an idle terminal of login A draws its line again: nothing is written
+        assert!(!put(rec(3.0, a.clone(), "terminal"), 1000.0));
+        assert_eq!(read(&home, "default")["windows"], b);
+        // also after B rose, and once A's 5-hour window has passed
+        assert!(put(rec(4.0, json!({"five_hour": w(6.0, 2500.0), "seven_day": w(21.0, 5000.0)}), "terminal"), 1000.0));
+        assert!(!put(rec(5.0, a.clone(), "terminal"), 2100.0));
+        assert_eq!(read(&home, "default")["windows"]["seven_day"], w(21.0, 5000.0));
+        // back to A for real: a chat's answer counts at once, and B is now the one left
+        assert!(put(rec(6.0, json!({"seven_day": w(100.0, 9000.0)}), "chat"), 2100.0));
+        let r = read(&home, "default");
+        assert_eq!((r["windows"].clone(), r["left"].as_array().unwrap().len()), (json!({"seven_day": w(100.0, 9000.0)}), 1));
+        // a terminal of the login that was left counts again once its number has risen
+        assert!(!put(rec(7.0, json!({"seven_day": w(21.0, 5000.0)}), "terminal"), 2100.0));
+        assert!(put(rec(8.0, json!({"seven_day": w(22.0, 5000.0)}), "terminal"), 2100.0));
+        assert_eq!(read(&home, "default")["windows"], json!({"seven_day": w(22.0, 5000.0)}));
+        // a login whose windows have all passed is forgotten
+        assert!(put(rec(9.0, json!({"seven_day": w(1.0, 20000.0)}), "terminal"), 9001.0));
+        assert_eq!(read(&home, "default").get("left"), None);
+    }
+
+    /// `(source, time, windows)` readings merged in turn, each window as `(name, percent, reset)`.
+    fn after(readings: &[(&str, f64, &[(&str, f64, f64)])]) -> Value {
+        readings.iter().fold(None, |held: Option<Value>, (source, at, windows)| {
+            let w: Map<String, Value> = windows.iter().map(|(n, p, r)| (n.to_string(), json!({"used_percent": p, "resets_at": r}))).collect();
+            Some(merge(held.as_ref(), &json!({"at": at, "windows": w, "status": null, "source": source}), *at))
+        }).unwrap()
+    }
+
+    #[test]
+    fn a_return_to_a_login_whose_five_hours_started_again_counts_at_once() {
+        let a: &[_] = &[("five_hour", 100.0, 2000.0), ("seven_day", 40.0, 9000.0)];
+        let b: &[_] = &[("five_hour", 5.0, 2500.0), ("seven_day", 20.0, 5000.0)];
+        let back: &[_] = &[("five_hour", 1.0, 4000.0), ("seven_day", 40.0, 9000.0)];
+        let m = after(&[("terminal", 1000.0, a), ("terminal", 1100.0, b), ("terminal", 2100.0, back)]);
+        assert_eq!(m["windows"], after(&[("terminal", 2100.0, back)])["windows"]);
+        assert_eq!(m["left"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_idle_terminal_brings_nothing_back_when_the_new_login_s_week_has_passed() {
+        let a: &[_] = &[("five_hour", 80.0, 2000.0), ("seven_day", 100.0, 9000.0)];
+        let b: &[_] = &[("five_hour", 5.0, 2500.0), ("seven_day", 20.0, 5000.0)];
+        let held = after(&[("terminal", 1000.0, a), ("terminal", 1100.0, b)]);
+        assert_eq!(after(&[("terminal", 1000.0, a), ("terminal", 1100.0, b), ("terminal", 5001.0, a)]), held);
+        // B's next week: the record starts again, and A stays the one login that was left
+        let next: &[_] = &[("seven_day", 1.0, 15000.0)];
+        let m = after(&[("terminal", 1000.0, a), ("terminal", 1100.0, b), ("terminal", 5001.0, a), ("terminal", 5002.0, next)]);
+        assert_eq!((m["windows"].clone(), m["left"].as_array().unwrap().len()), (after(&[("chat", 5002.0, next)])["windows"].clone(), 1));
+    }
+
+    #[test]
+    fn an_idle_terminal_adds_no_window_of_its_own_login() {
+        let a: &[_] = &[("five_hour", 95.0, 3000.0), ("seven_day", 60.0, 1500.0)];
+        let b: &[_] = &[("seven_day", 20.0, 5000.0)];
+        assert_eq!(after(&[("terminal", 1000.0, a), ("chat", 1100.0, b), ("terminal", 1600.0, a)])["windows"], after(&[("chat", 1100.0, b)])["windows"]);
+    }
+
+    #[test]
+    fn two_logins_whose_weeks_reset_together_are_told_apart_by_their_five_hours() {
+        let a: &[_] = &[("five_hour", 80.0, 2000.0), ("seven_day", 40.0, 9000.0)];
+        let b: &[_] = &[("five_hour", 5.0, 2500.0), ("seven_day", 20.0, 9000.0)];
+        let week: &[_] = &[("seven_day", 21.0, 9000.0)];
+        let b_now: &[_] = &[("five_hour", 5.0, 2500.0), ("seven_day", 21.0, 9000.0)];
+        let m = after(&[("terminal", 1000.0, a), ("terminal", 1100.0, b), ("chat", 1200.0, week), ("terminal", 1210.0, a), ("terminal", 1220.0, b_now)]);
+        assert_eq!(m["windows"], after(&[("terminal", 1220.0, b_now)])["windows"]);
+    }
+
+    #[test]
+    fn a_window_that_has_passed_is_not_added_back() {
+        let both: &[_] = &[("five_hour", 100.0, 2000.0), ("seven_day", 50.0, 9000.0)];
+        let week: &[_] = &[("seven_day", 51.0, 9000.0)];
+        assert_eq!(after(&[("terminal", 1000.0, both), ("chat", 2100.0, week), ("terminal", 2101.0, both)])["windows"], after(&[("chat", 2100.0, week)])["windows"]);
+    }
+
+    #[test]
+    fn a_left_login_with_no_percent_does_not_come_back() {
+        let a = json!({"at": 1.0, "windows": {"seven_day": {"resets_at": 9000.0}}, "status": "rejected", "source": "chat"});
+        let week = |pct: f64, reset: f64| json!({"at": 2.0, "windows": {"seven_day": {"used_percent": pct, "resets_at": reset}}, "status": null, "source": "terminal"});
+        let b = merge(Some(&a), &week(20.0, 5000.0), 1000.0);
+        assert_eq!((b["windows"].clone(), b["status"].clone()), (week(20.0, 5000.0)["windows"].clone(), Value::Null));
+        assert_eq!(merge(Some(&b), &week(100.0, 9000.0), 1000.0), b);
+    }
+
+    #[test]
+    fn a_record_keeps_only_the_last_few_logins() {
+        let week = |reset: f64| json!({"at": 1.0, "windows": {"seven_day": {"used_percent": 9.0, "resets_at": reset}}, "status": null, "source": "chat"});
+        let last = (1..=9).fold(None, |held: Option<Value>, n| Some(merge(held.as_ref(), &week(1000.0 * f64::from(n)), 10.0))).unwrap();
+        assert_eq!(last["left"].as_array().unwrap().iter().map(|l| l["seven_day"]["resets_at"].as_f64().unwrap()).collect::<Vec<_>>(), [5000.0, 6000.0, 7000.0, 8000.0]);
     }
 
     #[test]
