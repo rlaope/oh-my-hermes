@@ -5799,6 +5799,42 @@ class Usage(unittest.TestCase):
         self.assertNotIn("xai-oauth", api_by_p)
         self.assertNotIn("custom", api_by_p)
 
+        # Updating `last_seen` on an existing marked subscription row must not shift the cutoff
+        # forward over earlier unmarked API-key rows when `first_seen` is present.
+        stable_db = hermes / "profiles" / "stable-cutoff" / "state.db"
+        stable_db.parent.mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(str(stable_db))
+        con.execute(
+            """CREATE TABLE session_model_usage (
+                session_id TEXT, model TEXT, billing_provider TEXT, billing_base_url TEXT,
+                billing_mode TEXT, task TEXT, api_call_count INTEGER, input_tokens INTEGER,
+                output_tokens INTEGER, cache_read_tokens INTEGER,
+                estimated_cost_usd REAL, actual_cost_usd REAL, cost_status TEXT,
+                first_seen REAL, last_seen REAL
+            )"""
+        )
+        con.executemany(
+            "INSERT INTO session_model_usage VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [
+                ("s-marked-ongoing", "claude-opus-4-6", "anthropic", "https://api.anthropic.com",
+                 "subscription_included", "", 4, 20000, 2000, 0, 0.0, 0.0, "included", cutoff, cutoff),
+                ("s-api-between", "claude-opus-4-6", "anthropic", "https://api.anthropic.com",
+                 "", "", 2, 12000, 1200, 0, 1.80, 0.0, "estimated", cutoff + 300, cutoff + 300),
+            ],
+        )
+        # Ongoing marked session receives more calls, advancing its cumulative `last_seen` past `s-api-between`.
+        con.execute(
+            "UPDATE session_model_usage SET api_call_count = 6, last_seen = ? WHERE session_id = 's-marked-ongoing'",
+            (cutoff + 1800,),
+        )
+        con.commit()
+        con.close()
+
+        after_update = ob.read_usage(h, now=now, which=lambda _: None, hermes_home=hermes)
+        api_after = {r["provider"]: r for r in after_update["api_providers"]}
+        self.assertEqual(api_after["anthropic"]["month"]["calls"], 7)  # 5 existing + s-api-between (2)
+        self.assertAlmostEqual(api_after["anthropic"]["month"]["cost_usd"], 5.3)  # 3.5 + 1.80
+
     def test_agy_parse_hour_24_spellings_tiebreaker_and_huge_ints(self):
         from datetime import datetime as real_datetime, timedelta
         # Simulate Python 3.14 lenient hour-24 parsing so the post-parse guard is exercised on Python 3.11-3.13 too.

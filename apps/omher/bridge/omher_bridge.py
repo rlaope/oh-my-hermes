@@ -4854,6 +4854,8 @@ def _read_hermes_usage_tables(
             # contains any positively marked anthropic subscription row (`billing_mode` in
             # `_SUBSCRIPTION_BILLING_MODES` or `cost_status == 'included'`), unmarked anthropic
             # rows at or after that timestamp are real API-key spend, not OAuth turns.
+            # Prefer immutable `first_seen` over mutable `last_seen` so ongoing subscription
+            # sessions advancing `last_seen` never shift the cutoff forward over API-key rows.
             first_marked_anthropic_ts: float | None = None
             if "billing_mode" in cols or "cost_status" in cols:
                 conds: list[str] = []
@@ -4864,10 +4866,16 @@ def _read_hermes_usage_tables(
                     params.extend(sorted(_SUBSCRIPTION_BILLING_MODES))
                 if "cost_status" in cols:
                     conds.append("lower(trim(COALESCE(cost_status, ''))) = 'included'")
+                ts_expr = (
+                    "CASE WHEN typeof(first_seen) IN ('integer', 'real') AND first_seen > 0 "
+                    "THEN first_seen ELSE last_seen END"
+                    if "first_seen" in cols
+                    else "last_seen"
+                )
                 marked_row = con.execute(
-                    "SELECT MIN(last_seen) FROM session_model_usage "
+                    f"SELECT MIN({ts_expr}) FROM session_model_usage "
                     "WHERE lower(trim(COALESCE(billing_provider, ''))) = 'anthropic' "
-                    "AND typeof(last_seen) IN ('integer', 'real') "
+                    f"AND typeof({ts_expr}) IN ('integer', 'real') "
                     f"AND ({' OR '.join(conds)})",
                     tuple(params),
                 ).fetchone()

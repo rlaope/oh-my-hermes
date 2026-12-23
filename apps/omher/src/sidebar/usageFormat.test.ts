@@ -1,4 +1,12 @@
 import { describe, expect, it } from "vitest";
+import {
+  ALL_USAGE_METER_IDS,
+  moveMeterOrder,
+  readUsagePrefs,
+  resetUsagePrefs,
+  setMeterVisible,
+  writeUsagePrefs,
+} from "./usagePrefs";
 import type { ApiUsageProvider, UsageProvider } from "../lib/protocol";
 import {
   API_METER_ID,
@@ -310,5 +318,36 @@ describe("multi-provider overflow budgeting and +N prioritization", () => {
     const custom = partitionUsageMeters([codex, claude, gemini, agy], api, 3, [API_METER_ID, "agy", "codex", "claude", "gemini"]);
     expect(custom.inline.map((m) => m.id)).toEqual([API_METER_ID, "agy"]);
     expect(custom.overflow.map((m) => m.id)).toEqual(["codex", "claude", "gemini"]);
+
+    // `other` is a first-class meter in usagePrefs so Settings can hide and reorder it.
+    expect(ALL_USAGE_METER_IDS).toContain("other");
+    const other: UsageProvider = {
+      id: "other",
+      state: "ok",
+      source_mtime: NOW,
+      windows: [],
+      activity: {
+        day: { calls: 2, tokens: 12000, input_tokens: 10000, output_tokens: 2000, cache_read_tokens: 0 },
+        week: { calls: 2, tokens: 12000, input_tokens: 10000, output_tokens: 2000, cache_read_tokens: 0 },
+        model: "grok-4",
+      },
+    };
+    resetUsagePrefs();
+    setMeterVisible("other", false);
+    expect(readUsagePrefs().hidden).toContain("other");
+    setMeterVisible("other", true);
+    expect(readUsagePrefs().hidden).not.toContain("other");
+    moveMeterOrder("other", -1);
+    const moved = readUsagePrefs().order;
+    expect(moved).toContain("other");
+    expect(moved.indexOf("other")).toBeLessThan(moved.indexOf("grok"));
+    writeUsagePrefs({ hidden: ["other"], order: ["other", "codex"], sources: {} });
+    expect(readUsagePrefs()).toEqual({ hidden: ["other"], order: ["other", "codex"], sources: {} });
+    resetUsagePrefs();
+
+    const hiddenOther = applyUsagePrefs([codex, other], [], { hidden: ["other"], order: [] });
+    expect(hiddenOther.providers.map((p) => p.id)).toEqual(["codex"]);
+    const orderedOther = applyUsagePrefs([codex, other], [], { hidden: [], order: ["other", "codex"] });
+    expect(orderedOther.providers.map((p) => p.id)).toEqual(["other", "codex"]);
   });
 });

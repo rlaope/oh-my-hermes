@@ -5,7 +5,7 @@ import { API_METER_ID } from "./usageFormat";
 
 export const USAGE_PREFS_KEY = "omher.usage.prefs";
 
-export const ALL_USAGE_METER_IDS = ["codex", "claude", "agy", "gemini", "grok", API_METER_ID] as const;
+export const ALL_USAGE_METER_IDS = ["codex", "claude", "agy", "gemini", "grok", "other", API_METER_ID] as const;
 export type UsageMeterId = (typeof ALL_USAGE_METER_IDS)[number];
 export type UsageSourcePref = "auto" | "local" | "ocx" | "cli";
 
