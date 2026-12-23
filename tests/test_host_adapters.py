@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 from _cli_harness import run_cli
+from _installer_home import InstallerNeedsItsOwnHome
 
 ROOT = Path(__file__).resolve().parents[1]
 # A whole-pack install.sh/install.ps1 forks or copies per file; Windows runners
@@ -92,21 +93,6 @@ def small_checkout(clone):
         (clone / f".{host}").mkdir(exist_ok=True)
         for name in ADAPTER_FILES:
             shutil.copyfile(ROOT / f".{host}" / name, clone / f".{host}" / name)
-
-
-class InstallerNeedsItsOwnHome(subprocess.Popen):
-    """Refuses to start an installer that would see the home of whoever runs the tests."""
-
-    RUNNER = {name: os.environ.get(name) for name in ("HOME", "USERPROFILE")}
-
-    def __init__(self, args, *rest, env=None, **options):
-        words = [args] if isinstance(args, (str, os.PathLike)) else args
-        # `git check-attr` names the installers and starts none.
-        if words[0] != "git" and any(str(word).endswith(("install.sh", "install.ps1")) for word in words):
-            for name, runner in self.RUNNER.items():
-                if not (env or {}).get(name) or env[name] == runner:
-                    raise AssertionError(f"give this installer its own {name}: {args}")
-        super().__init__(args, *rest, env=env, **options)
 
 
 def install(shell, checkout, host, cwd, *, user=False, env=None):
