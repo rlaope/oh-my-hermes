@@ -4334,8 +4334,17 @@ OMH is on in a home when its plugin folder is there, `omh` is in
 `plugins.enabled` and not in `plugins.disabled`, and the config registers an
 OMH skills folder. Take away any of the three, with `hermes plugins disable
 omh` or by hand, and OMH stays off there until you ask for it again. The
-primary home follows the same rule for `omh update`, which then prints the
-command that turns it on.
+primary home follows the same rule for `omh update`, which then says how to
+turn it on. `omh setup` is asking for OMH in the primary home, unless
+`plugins.disabled` names `omh`: then setup leaves that home as it is too.
+
+OMH reads `config.yaml` without a YAML parser. Comments, quotes, any indent
+and one-line `[a, b]` or `{key: [a]}` values read as Hermes reads them. Where
+`plugins` or `skills` uses an alias, a merge key, an anchor on the section or
+a bracketed value over several lines, OMH cannot tell whether it is on: it
+changes nothing in that home (status `unreadable`), and setup and update say
+so and what to do, on a line of its own. `omh setup` on such a primary home
+stops with the reason.
 
 `omh apply --profile <name>` runs the same per-profile pass for that one
 profile and nothing else, and takes `omh` out of `plugins.disabled` there. It
@@ -4355,8 +4364,8 @@ profile deleted or swapped for a link in between is refused too. It also
 refuses before `omh setup` has installed OMH's skills. A second run changes
 nothing.
 
-Before a bot's first bundle goes in, the registration runs as a dry run, so a
-config OMH cannot edit (`skills.external_dirs` that is not a list, say) fails
+Before anything is written, the registration runs as a dry run, so a config
+OMH cannot edit (`skills.external_dirs` that is not a list, say) fails
 the profile before anything is written to it; a write that still fails after
 the bundle went in removes that bundle again. Repair the config and run the
 command again.

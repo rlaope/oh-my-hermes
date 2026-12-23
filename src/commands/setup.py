@@ -46,6 +46,7 @@ from ..config_adapter import (
     anchor_external_dir_entry,
     anchored_external_dir,
     childless_containers,
+    config_is_readable,
     display_read_refusal,
     display_skin_selection,
     ensure_plugin_enabled,
@@ -55,6 +56,7 @@ from ..config_adapter import (
     maybe_set_memory_provider,
     memory_provider_selection,
     plugin_enablement,
+    plugin_enablement_is_readable,
     plugin_is_enabled,
     plugin_omh_home_setting,
     read_config,
@@ -650,16 +652,22 @@ def cmd_update(args: argparse.Namespace) -> int:
     primary_registration: dict[str, object] | None = None
     plugin_smoke_cache: dict[tuple[object, ...], dict[str, object]] = {}
     try:
-        plugin_dir = _paths(args).hermes_plugin_dir
-        if plugin_dir.is_dir() or is_directory_link(plugin_dir):
+        paths = _paths(args)
+        switch = _omh_switch(paths)
+        if switch == "on":
             plugin = _refresh_installed_plugin_bundle(args, smoke_cache=plugin_smoke_cache)
             payload["plugin_bundle"] = plugin
             if plugin is None:
                 failures.append({"phase": "plugin_bundle", "error": "plugin refresh refused; preserve local changes and run `omh setup --force` after reviewing them"})
-            primary_registration = _refresh_hermes_registration(args)
-            _seed_model_chains_result(_paths(args), dry_run=bool(args.dry_run))
-        else:
+            primary_registration = _apply_result(args)
+            _seed_model_chains_result(paths, dry_run=bool(args.dry_run))
+        elif switch == "new":
             primary_registration = _bootstrap_tui_surface(args, smoke_cache=plugin_smoke_cache)
+        else:
+            primary_registration = {"omh": switch, "note": _main_home_left_alone(paths, switch)}
+            if switch == "off":
+                # OMH's own widget and skin files still go: they drew the OMH HUD inside Hermes' terminal.
+                primary_registration["display_release"] = _unregistered_display_release(paths, args)
         if primary_registration is None:
             failures.append({"phase": "registration", "error": "primary Hermes registration failed; run `omh setup` after repairing its config"})
     except (OSError, UnicodeError, ValueError, OmhError, PluginPackError) as exc:
@@ -707,8 +715,8 @@ def cmd_update(args: argparse.Namespace) -> int:
             count = agent_skills["refreshed_files"]
             print(f"Agent Skills (Codex/.agents): refreshed {count} files" if count
                   else "Agent Skills (Codex/.agents): already up to date")
-        if primary_registration and primary_registration.get("turn_on_command"):
-            print(f"  OMH is off in the main Hermes profile and stays off; `{primary_registration['turn_on_command']}` turns it on.")
+        if primary_registration and primary_registration.get("note"):
+            print(f"  {primary_registration['note']}")
         _print_display_release_lines(primary_registration, profile_results)
         _print_registration_migrations(primary_registration, profile_results)
         _print_dangling_link_repairs(
@@ -799,16 +807,13 @@ def _bootstrap_tui_surface(
     Update and setup must converge on the same machine state (owner decision,
     2026-08-20): a user who only ever runs `omh update` still ends with the
     plugin bundle installed, OMH registered and enabled in the Hermes config,
-    and the chain-override document seeded. A home whose config OMH's own
-    record says it wrote is not one: somebody deleted the files, and it stays off.
+    and the chain-override document seeded. Only for a home that is `new` to
+    OMH (`_omh_switch`): one that knew it had its files deleted by somebody.
 
     Returns the registration pass's result, or None when the bundle or the
     config could not be written (each says why on stderr).
     """
     paths = _paths(args)
-    writes = (read_state_result(paths)[0] or {}).get(MANAGED_CONFIG_WRITES_STATE_KEY)
-    if load_managed_config_writes(writes, config_path=paths.hermes_config_path):
-        return _refresh_hermes_registration(args)
     try:
         result = install_plugin_bundle(paths, force=args.force, dry_run=args.dry_run, smoke_cache=smoke_cache)
     except PluginPackError as exc:
@@ -906,9 +911,10 @@ def _sync_hermes_profiles(
 ) -> list[dict[str, object]]:
     """Refresh OMH in every bot-profile home where it is on, and touch no other.
 
-    Each profile is its own Hermes home and decides for itself (`_omh_is_on`):
+    Each profile is its own Hermes home and decides for itself (`_omh_switch`):
     one without OMH, or switched off in any way, is an `off` row and stays
-    byte for byte as it is. `omh apply --profile <name>` turns one on.
+    byte for byte as it is, and so does an `unreadable` one, where OMH cannot
+    tell. `omh apply --profile <name>` turns one on.
     """
     primary = _paths(args)
     cache = {} if smoke_cache is None else smoke_cache
@@ -918,18 +924,53 @@ def _sync_hermes_profiles(
     ]
 
 
-def _omh_is_on(paths: OmhPaths) -> bool:
-    """Whether this home has OMH on: the plugin files, the switch Hermes loads it by, and OMH's skills registered.
+def _plugin_files_there(paths: OmhPaths) -> bool:
+    return paths.hermes_plugin_dir.is_dir() or is_directory_link(paths.hermes_plugin_dir)
 
-    All three, because taking out any one is how a person switches it off:
-    the files deleted, `hermes plugins disable omh` or the `plugins.enabled`
-    entry removed, `omh uninstall --registration-only`. The config is not
-    read where there are no files: a home OMH is not in cannot fail a run.
+
+def _omh_switch(paths: OmhPaths) -> str:
+    """Whether this home has OMH `on` or `off`, is `new` to it, or has a config that leaves it `unreadable`.
+
+    On takes the plugin files, the switch Hermes loads them by, and OMH's
+    skills registered, because taking out any one is how a person switches
+    it off: the files deleted, `hermes plugins disable omh` or the
+    `plugins.enabled` entry removed, `omh uninstall --registration-only`.
+    A home without the files is new only when neither OMH's record nor the
+    config knows OMH. A shape the config reader does not follow is never
+    taken for off, or for new.
     """
-    if not (paths.hermes_plugin_dir.is_dir() or is_directory_link(paths.hermes_plugin_dir)):
-        return False
+    installed = _plugin_files_there(paths)
+    writes = (read_state_result(paths)[0] or {}).get(MANAGED_CONFIG_WRITES_STATE_KEY)
+    if not installed and load_managed_config_writes(writes, config_path=paths.hermes_config_path):
+        return "off"
     config_text = read_config(paths.hermes_config_path)
-    return plugin_is_enabled(config_text, PLUGIN_NAME) and _home_names_managed_dir(config_text, paths)
+    if not plugin_enablement_is_readable(config_text):
+        return "unreadable"
+    listed = plugin_enablement(config_text)
+    if PLUGIN_NAME in listed["disabled"] or installed and PLUGIN_NAME not in listed["enabled"]:
+        return "off"
+    if _home_names_managed_dir(config_text, paths):
+        return "on" if installed else "off"
+    if not config_is_readable(config_text):
+        return "unreadable"
+    return "off" if installed else "new"
+
+
+def _main_home_left_alone(paths: OmhPaths, switch: str) -> str:
+    """What setup and update say of a main home they did not change, and what the person can do there."""
+    config = paths.hermes_config_path
+    if switch == "unreadable":
+        return (
+            f"OMH cannot tell whether it is on in the main Hermes profile, and nothing there was changed. Write `plugins` "
+            f"and `skills` in {config} as plain YAML lists and run `omh update` again."
+        )
+    if PLUGIN_NAME not in plugin_enablement(read_config(config))["disabled"]:
+        how = "`omh setup` turns it on"
+    elif _plugin_files_there(paths):
+        how = "`hermes plugins enable omh` turns it on"
+    else:
+        how = f"to turn it on, take `omh` out of `plugins.disabled` in {config} and run `omh setup`"
+    return f"OMH is off in the main Hermes profile and stays off; {how}."
 
 
 def _profile_write_refusal(hermes_home: Path, name: str, profile_dir: Path) -> str:
@@ -963,11 +1004,11 @@ def _sync_hermes_profile(
     on where it is off. A refusal is the row's `failed` status, never an
     exception: the update goes on to the next home.
 
-    A bootstrap (no plugin bundle yet) first runs the registration as a dry
-    run, so a config OMH cannot edit fails the row before anything is
-    written into the profile; a pass that still fails after the bundle went
-    in takes that bundle back. Right before the first write a profile that
-    was `asked` for is checked again (`_profile_write_refusal`).
+    The registration first runs as a dry run, so a config OMH cannot edit
+    fails the row before anything is written into the profile; a bootstrap
+    (no plugin bundle yet) that still fails after the bundle went in takes
+    that bundle back. Right before the first write a profile that was
+    `asked` for is checked again (`_profile_write_refusal`).
     """
     entry: dict[str, object] = {"profile": name}
     profile_paths: OmhPaths | None = None
@@ -975,11 +1016,13 @@ def _sync_hermes_profile(
     try:
         clone = _profile_clone(args, primary, profile_dir)
         profile_paths = _paths(clone)
-        if not asked and not _omh_is_on(profile_paths):
-            return {"profile": name, "status": "off"}
+        # A home without the files is off whatever its config says, and an unreadable one cannot fail the run.
+        switch = "on" if asked else _omh_switch(profile_paths) if _plugin_files_there(profile_paths) else "off"
+        if switch != "on":
+            return {"profile": name, "status": switch}
         entry = {
             "profile": name,
-            "status": "refreshed" if profile_paths.hermes_plugin_dir.is_dir() else "bootstrapped",
+            "status": "bootstrapped" if asked and not profile_paths.hermes_plugin_dir.is_dir() else "refreshed",
             # What the registration pass did to this home's config, so the
             # update output can say a profile MOVED off the pre-pointer path
             # (#1857) rather than folding that into "refreshed".
@@ -995,7 +1038,7 @@ def _sync_hermes_profile(
             "bind_omh_home": not _profile_env_names_omh_home(profile_dir),
             "theme_home": _profile_theme_home(profile_paths, profile_dir),
         }
-        if not bundle_was_there and not bool(args.dry_run):
+        if not bool(args.dry_run):
             # Preflight: the same registration as a dry run raises what the
             # real one would, before anything is written.
             _apply_result(argparse.Namespace(**{**vars(clone), "dry_run": True}), **how)
@@ -1184,13 +1227,14 @@ _PROFILE_STATUS_LABELS = {
 def _print_hermes_profiles_line(results: list[dict[str, object]], *, language: str) -> None:
     summary = ", ".join(
         f"{entry.get('profile')} ({_PROFILE_STATUS_LABELS.get(str(entry.get('status')), str(entry.get('status')))})"
-        for entry in results if entry.get("status") != "off"
+        for entry in results if entry.get("status") not in ("off", "unreadable")
     )
     if summary:
         print(f"  {tr(language, 'hermes_profiles_synced', summary=summary)}")
-    off = ", ".join(str(entry.get("profile")) for entry in results if entry.get("status") == "off")
-    if off:
-        print(f"  {tr(language, 'hermes_profiles_off', names=off)}")
+    for status in ("off", "unreadable"):
+        names = ", ".join(str(entry.get("profile")) for entry in results if entry.get("status") == status)
+        if names:
+            print(f"  {tr(language, f'hermes_profiles_{status}', names=names)}")
 
 
 def _print_dangling_link_repairs(
@@ -1595,26 +1639,6 @@ def _external_dir_registered(config: str, path: Path, *, hermes_home: Path) -> b
 
 def _external_dir_key(path: str | Path) -> str:
     return external_dir_key(path)
-
-
-def _refresh_hermes_registration(args: argparse.Namespace) -> dict[str, object] | None:
-    """Carry the main home forward to what the running version needs.
-
-    `omh setup` is a one-time act: a key a release adds to Hermes' config
-    lands with the update, never the memory slot, which is the person's.
-
-    Only where OMH is on (`_omh_is_on`): somebody who switched it off must not
-    have update put it back. Such a home still loses the widget and skin files
-    an earlier version left (`_unregistered_display_release`).
-    """
-    paths = _paths(args)
-    if _omh_is_on(paths):
-        return _apply_result(args)
-    disabled = PLUGIN_NAME in plugin_enablement(read_config(paths.hermes_config_path))["disabled"]
-    return {
-        "turn_on_command": "hermes plugins enable omh" if disabled else "omh setup",
-        "display_release": _unregistered_display_release(paths, args),
-    }
 
 
 def _refresh_installed_plugin_bundle(
@@ -3192,10 +3216,13 @@ def _apply_result(
         display_rows = [row.as_dict() for row in rows]
         # Same reasoning one layer down: a provider Hermes never selects never
         # runs. Claimed on a home's first pass, or for a `--memory-mode` named
-        # now; after that an empty slot is the person's answer. Only a free one:
+        # now; after that an empty slot is the person's answer, and so is a
+        # home that disables OMH. Only a free one:
         # `set_memory_provider` refuses when another product holds it, because
         # Hermes runs exactly one.
-        if requested or not (written_before or _home_names_managed_dir(current, paths)):
+        if plugin_is_enabled(plugin_enable.text, PLUGIN_NAME) and (
+            requested or not (written_before or _home_names_managed_dir(current, paths))
+        ):
             memory_provider = maybe_set_memory_provider(display_release.text, MEMORY_PROVIDER_NAME, memory_mode)
         else:
             memory_provider = ConfigChange(False, "memory.provider stays as this home has it", display_release.text)
@@ -3882,6 +3909,9 @@ def cmd_setup(args: argparse.Namespace) -> int:
     setup_menubar = _setup_should_attempt_menubar(args)
     total_steps = 5 + (1 if args.with_mcp else 0) + (1 if args.profile_pack else 0) + (1 if setup_menubar else 0)
     step_index = 1
+    # Setup asks for OMH in the main home, but not over a config that disables it: that home stays as it is.
+    main_off = PLUGIN_NAME in plugin_enablement(read_config(paths.hermes_config_path))["disabled"]
+    registers = not (args.skip_apply or main_off)
 
     progress.step(step_index, total_steps, tr(language, "step_install_skills"))
     steps: dict[str, object] = {"install": _install_result(args)}
@@ -3894,6 +3924,9 @@ def cmd_setup(args: argparse.Namespace) -> int:
     if args.skip_apply:
         steps["apply"] = {"skipped": True, "message": "Skipped Hermes config registration because --skip-apply was set."}
         progress.skip(tr(language, "skip_by_flag", flag="--skip-apply"))
+    elif main_off:
+        steps["apply"] = {"skipped": True, "message": _main_home_left_alone(paths, "off")}
+        progress.skip("plugins.disabled")
     else:
         applied = _apply_result(args)
         steps["apply"] = applied
@@ -3904,8 +3937,8 @@ def cmd_setup(args: argparse.Namespace) -> int:
 
     progress.step(step_index, total_steps, tr(language, "step_plugin"))
     plugin_smoke_cache: dict[tuple[object, ...], dict[str, object]] = {}
-    steps["plugin"] = _plugin_setup_result(args, paths, smoke_cache=plugin_smoke_cache)
-    if not args.skip_apply:
+    steps["plugin"] = {"status": "off"} if main_off else _plugin_setup_result(args, paths, smoke_cache=plugin_smoke_cache)
+    if registers:
         steps["desktop_themes"] = _desktop_themes_result(args, paths)
     # Every install gets the editable mixture-chain override document so
     # customizing routing is a config edit, not a source edit.
@@ -3958,12 +3991,12 @@ def cmd_setup(args: argparse.Namespace) -> int:
         paths,
         source="setup",
         dry_run=args.dry_run,
-        ensure_config=not args.skip_apply,
+        ensure_config=registers,
         # Reuse the directory apply kept or registered, not a second pack.
         registered_dir=applied_dir,
         setup_context={
-            "apply_skipped": bool(args.skip_apply),
-            "with_plugin": True,
+            "apply_skipped": not registers,
+            "with_plugin": not main_off,
             "with_menubar": bool(setup_menubar),
             "with_mcp": bool(args.with_mcp),
             "profile_packs": list(args.profile_pack),
@@ -4002,15 +4035,17 @@ def cmd_setup(args: argparse.Namespace) -> int:
     if args.dry_run:
         bootstrap_final_state = (
             "dry run would install generated skills and register the managed OMH skills directory for Hermes discovery"
-            if not args.skip_apply
+            if registers
             else "dry run would install generated skills, but Hermes discovery registration would be skipped"
         )
-    elif args.skip_apply:
+    elif not registers:
         bootstrap_final_state = "generated skills are installed, but Hermes discovery registration was skipped"
     else:
         bootstrap_final_state = "generated skills are installed in the managed OMH skills directory and registered for Hermes discovery"
     discovery_status = (
-        "dry_run_not_observed"
+        "main_home_off"
+        if main_off
+        else "dry_run_not_observed"
         if args.dry_run
         else "not_registered_skip_apply"
         if args.skip_apply
@@ -4024,10 +4059,10 @@ def cmd_setup(args: argparse.Namespace) -> int:
         "schema_version": "hermes_native_setup/v2",
         "mode": "omh_bootstrap",
         "dry_run": bool(args.dry_run),
-        "observed": not args.dry_run and not args.skip_apply,
+        "observed": not args.dry_run and registers,
         "observed_scope": "local install/apply steps only; this does not prove Hermes reloaded or used the skill",
         "discovery_status": discovery_status,
-        "requires_hermes_reload": not args.skip_apply,
+        "requires_hermes_reload": registers,
         "normal_user_surface": "Hermes Agent chat and installed Hermes skills",
         "setup_scope": _setup_scope(args),
         # The tap only. A hub install lands in the Hermes home's own skills
@@ -4055,7 +4090,7 @@ def cmd_setup(args: argparse.Namespace) -> int:
         state_patch: dict[str, object] = {
             "last_setup": {
                 "ok": setup_ok,
-                "apply_skipped": bool(args.skip_apply),
+                "apply_skipped": not registers,
                 "hermes_native": hermes_native,
                 "operator_summary": operator_summary,
                 "setup_profile": steps["profile"],
@@ -6088,6 +6123,8 @@ def _print_setup_summary(payload: dict[str, object], *, language: str = "en") ->
         print(f"  {tr(language, 'registration_dry_run')}")
     elif discovery_status == "not_registered_skip_apply":
         print(f"  {tr(language, 'registration_skipped')}")
+    elif discovery_status == "main_home_off":
+        print(f"  {steps['apply']['message']}")
     else:
         print(f"  {tr(language, 'registration_unknown', status=discovery_status or 'unknown')}")
 

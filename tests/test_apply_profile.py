@@ -9,6 +9,7 @@ profile byte-identical.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
@@ -19,7 +20,7 @@ from unittest import mock
 
 from _cli_harness import run_cli
 from omh.commands import setup as _setup_module
-from omh.config_adapter import memory_provider_selection, plugin_is_enabled
+from omh.config_adapter import external_dirs, memory_provider_selection, plugin_is_enabled
 from omh.install.skill_registration import hermes_profile_dirs, named_hermes_profile
 
 
@@ -344,6 +345,7 @@ class ProfilesThatDidNotAskTests(unittest.TestCase):
     _profile = ApplyProfileTests._profile
     _apply = ApplyProfileTests._apply
     _update = ApplyProfileTests._update
+    _skills_dir = ApplyProfileTests._skills_dir
 
     def _homes(self) -> dict[str, bytes]:
         """Every file of the main home and its profiles, but for OMH's own TUI profile, which update builds."""
@@ -368,6 +370,79 @@ class ProfilesThatDidNotAskTests(unittest.TestCase):
                 self.assertEqual((status, stderr), (0, ""), command)
                 rows = {row["profile"]: row["status"] for row in json.loads(stdout).get("hermes_profiles", [])}
                 yield f"{command[0]} {run}", rows
+
+    # Ordinary YAML with OMH on, as people and other tools write it.
+    READ = {
+        "a comment on the item": "plugins:\n  enabled:\n    - omh # my helper\nskills:\n  external_dirs:\n    - {dir} # OMH\n",
+        "a quoted item with a comment": "plugins:\n  enabled:\n    - \"omh\" # my helper\nskills:\n  external_dirs:\n    - {dir}\n",
+        "a comment above the item": "plugins:\n  enabled:\n  # keep\n    - omh\nskills:\n  external_dirs:\n    - {dir}\n",
+        "a BOM": "\ufeffplugins:\n  enabled:\n    - omh\nskills:\n  external_dirs:\n    - {dir}\n",
+        "four spaces": "plugins:\n    enabled:\n        - omh\nskills:\n    external_dirs:\n        - {dir}\n",
+        "a flow skills node": "plugins:\n  enabled:\n    - omh\nskills: {{external_dirs: [{dir}]}}\n",
+    }
+    # OMH is on in these too, in shapes its line reader does not follow.
+    NOT_READ = {
+        "an anchor": "plugins: &p\n  enabled:\n    - omh\nskills:\n  external_dirs:\n    - {dir}\n",
+        "a flow node over lines": "plugins: {{\n  enabled: [omh]\n}}\nskills:\n  external_dirs:\n    - {dir}\n",
+        "a directory that is no list": "plugins:\n  enabled:\n    - omh\nskills:\n  external_dirs: {dir}\n",
+    }
+
+    def _turned_on(self) -> tuple[Path, Path]:
+        """The main home and one bot profile, both with OMH on and an older release's plugin files."""
+        self._setup()
+        bot = self._profile("demo-bot")
+        self._apply("--profile", "demo-bot")
+        return self.hermes_home, bot
+
+    def _config(self, home: Path, text: str) -> None:
+        (home / "config.yaml").write_text(text.format(dir=self._skills_dir()), encoding="utf-8")
+
+    def test_ordinary_yaml_reads_as_on_and_the_plugin_files_are_refreshed(self) -> None:
+        homes = self._turned_on()
+        for how, text in self.READ.items():
+            for home in homes:
+                self._config(home, text)
+            for command in (["update", "--no-restart-gateway"], ["setup"]):
+                with self.subTest(how=how, command=command[0]):
+                    old = [_age_plugin(home) for home in homes]
+                    _status, stdout, _stderr = run_cli(self._base() + [*command, "--json"], output_json=False)
+                    payload = json.loads(stdout)
+                    (row,) = payload.get("hermes_profiles") or payload["steps"]["hermes_profiles"]
+                    self.assertEqual(row["status"], "refreshed")
+                    self.assertEqual([_tree(home / "plugins" / "omh") == files for home, files in zip(homes, old)], [False, False])
+                    for home in homes:
+                        config = (home / "config.yaml").read_text(encoding="utf-8")
+                        self.assertTrue(plugin_is_enabled(config, "omh"), config)
+                        self.assertEqual(external_dirs(config), [self._skills_dir()], config)
+
+    def test_a_config_omh_cannot_read_is_named_and_not_called_off(self) -> None:
+        homes = self._turned_on()
+        good = (self.hermes_home / "config.yaml").read_text(encoding="utf-8")
+        for how, text in self.NOT_READ.items():
+            for home in homes:
+                self._config(home, text)
+                _age_plugin(home)
+            before = self._homes()
+            with self.subTest(how=how):
+                status, stdout, stderr = run_cli(self._base() + ["update", "--no-restart-gateway"], output_json=False)
+                self.assertEqual((status, stderr), (0, ""))
+                self.assertEqual(self._homes(), before)
+                self.assertNotIn("OMH is off", stdout)
+                self.assertIn("OMH cannot tell whether it is on in demo-bot", stdout)
+                self.assertIn("OMH cannot tell whether it is on in the main Hermes profile", stdout)
+                self.assertIn("plain YAML lists", stdout)
+                # Setup on this main home is refused with the reason, before the plugin files.
+                status, stdout, stderr = run_cli(self._base() + ["setup"], output_json=False)
+                self.assertEqual((status, self._homes()), (2, before), stderr)
+                # The person asking for the profile by name gets the reason, and nothing half done.
+                status, payload, _stderr = self._apply("--profile", "demo-bot")
+                self.assertEqual((status, payload["status"], self._homes()), (1, "failed", before))
+                (self.hermes_home / "config.yaml").write_text(good, encoding="utf-8")
+                bot = _tree(homes[1])
+                status, stdout, _stderr = run_cli(self._base() + ["setup"], output_json=False)
+                self.assertEqual((status, _tree(homes[1])), (0, bot))
+                self.assertIn("OMH cannot tell whether it is on in demo-bot", stdout)
+                self.assertNotIn("OMH is off", stdout)
 
     def test_a_profile_without_omh_is_left_byte_for_byte(self) -> None:
         configs = {
@@ -416,12 +491,17 @@ class ProfilesThatDidNotAskTests(unittest.TestCase):
     def test_apply_says_so_when_it_cannot_take_omh_out_of_the_disabled_list(self) -> None:
         self._setup()
         bot = self._profile("demo-bot")
-        (bot / "config.yaml").write_text("plugins: {disabled: [omh]}\n", encoding="utf-8")
-        before = _tree(bot)
-        status, payload, _stderr = self._apply("--profile", "demo-bot")
-        self.assertEqual((status, payload["status"]), (1, "failed"))
-        self.assertIn("hermes plugins enable omh", str(payload["error"]))
-        self.assertEqual(_tree(bot), before)
+        for files_there in (False, True):
+            if files_there:
+                self.assertEqual(self._apply("--profile", "demo-bot")[0], 0)
+                _age_plugin(bot)
+            (bot / "config.yaml").write_text("plugins: {disabled: [omh]}\n", encoding="utf-8")
+            before = _tree(bot)
+            status, payload, _stderr = self._apply("--profile", "demo-bot")
+            self.assertEqual((status, payload["status"]), (1, "failed"))
+            self.assertIn("hermes plugins enable omh", str(payload["error"]))
+            self.assertEqual(_tree(bot), before)
+            (bot / "config.yaml").write_text("model: x\n", encoding="utf-8")
 
     def test_update_leaves_the_main_home_off_too(self) -> None:
         for how, switch_off in self.SWITCHES_OFF.items():
@@ -430,6 +510,8 @@ class ProfilesThatDidNotAskTests(unittest.TestCase):
                 self._setup()
                 # A second home on the same OMH store is set up later: the record of the first one must hold.
                 run_cli(["--omh-home", str(self.omh_home), "--hermes-home", str(self.root / "other"), "setup"])
+                if (self.hermes_home / "plugins" / "omh").is_dir():
+                    _age_plugin(self.hermes_home)
                 switch_off(self.hermes_home)
                 before = self._homes()
                 for _run in (1, 2):
@@ -437,6 +519,37 @@ class ProfilesThatDidNotAskTests(unittest.TestCase):
                     self.assertEqual((status, stderr), (0, ""))
                     self.assertEqual(self._homes(), before)
                 self.assertIn("OMH is off in the main Hermes profile", stdout)
+
+    def test_a_main_home_whose_config_disables_omh_gets_no_plugin_and_no_memory(self) -> None:
+        config = "memory:\n  provider: ''\nplugins:\n  enabled: []\n  disabled:\n    - omh\n"
+        for how in ("nothing of OMH", "files deleted, no record", "files there"):
+            with self.subTest(how=how):
+                shutil.rmtree(self.root, ignore_errors=True)
+                self.hermes_home.mkdir(parents=True)
+                if how != "nothing of OMH":
+                    self._setup()
+                    _forget_config_writes(self.omh_home)
+                    _age_plugin(self.hermes_home)
+                if how == "files deleted, no record":
+                    shutil.rmtree(self.hermes_home / "plugins" / "omh")
+                (self.hermes_home / "config.yaml").write_text(config, encoding="utf-8")
+                before = self._homes()
+                for run in (["update", "--no-restart-gateway"], ["setup"], ["setup", "--memory-mode", "auto-safe"]):
+                    status, stdout, stderr = run_cli(self._base() + run, output_json=False)
+                    self.assertEqual((status, stderr), (0, ""), run)
+                    self.assertEqual(self._homes(), before, run)
+                    self.assertIn("OMH is off in the main Hermes profile", stdout, run)
+                    # Hermes enables only a plugin whose files are there.
+                    self.assertIn("hermes plugins enable omh" if how == "files there" else "plugins.disabled", stdout, run)
+
+    def test_deleted_files_stay_deleted_without_a_record_of_omh(self) -> None:
+        self._setup()
+        _forget_config_writes(self.omh_home)  # an install from before OMH kept one
+        shutil.rmtree(self.hermes_home / "plugins" / "omh")
+        before = self._homes()
+        status, stdout, stderr = run_cli(self._base() + ["update", "--no-restart-gateway"], output_json=False)
+        self.assertEqual((status, stderr, self._homes()), (0, "", before))
+        self.assertIn("OMH is off in the main Hermes profile", stdout)
 
     def test_a_memory_provider_chosen_or_emptied_is_never_changed_again(self) -> None:
         self._setup()
@@ -474,6 +587,51 @@ class ProfilesThatDidNotAskTests(unittest.TestCase):
         self._profile("demo-bot")
         _status, stdout, _stderr = run_cli(self._base() + ["doctor", "--json"], output_json=False)
         self.assertNotIn("plugin_omh_home_binding:demo-bot", [check["name"] for check in json.loads(stdout)["checks"]])
+
+    def test_doctor_sends_no_switched_off_profile_to_update(self) -> None:
+        self._setup()
+        pack = self.root / "old-store" / "skills"  # another OMH store's skills, by its own manifest
+        shutil.copytree(self.omh_home / "skills", pack)
+        manifest = json.loads((self.omh_home / "manifest.json").read_text(encoding="utf-8"))
+        (pack.parent / "manifest.json").write_text(json.dumps({**manifest, "skills_dir": str(pack.resolve())}), encoding="utf-8")
+        for index, switch_off in enumerate(self.SWITCHES_OFF.values()):
+            bot = self._profile(f"bot-{index}")
+            self._apply("--profile", bot.name)
+            # Two of OMH's directories and no store named: each is a finding `omh update` would repair where OMH is on.
+            _edit(bot, f"    - {self._skills_dir()}\n", f"    - {self._skills_dir()}\n    - {pack.resolve().as_posix()}\n")
+            switch_off(bot)
+            config = (bot / "config.yaml").read_text(encoding="utf-8")
+            (bot / "config.yaml").write_text(re.sub(r"(?m)^ +omh_home: .*\n", "", config), encoding="utf-8")
+        _status, stdout, _stderr = run_cli(self._base() + ["doctor", "--json"], output_json=False)
+        for check in json.loads(stdout)["checks"]:
+            if check["name"].startswith(("plugin_omh_home_binding:", "external_dir_ambiguity:")):
+                self.assertNotIn(":bot-", check["name"], check)
+
+    def test_doctor_reads_past_a_profile_it_cannot_read(self) -> None:
+        self._setup()
+        (self._profile("demo-bot") / "config.yaml").write_bytes(b"model: \xff\n")
+        status, stdout, stderr = run_cli(self._base() + ["doctor", "--json"], output_json=False)
+        self.assertEqual((status, stderr), (0, ""))
+        self.assertTrue(json.loads(stdout)["checks"])
+
+
+def _age_plugin(home: Path) -> dict[str, bytes]:
+    """Make the installed plugin an older release's: one file, and its recorded hash, differ from this version's."""
+    plugin = home / "plugins" / "omh"
+    module, manifest = plugin / "awareness.py", plugin / ".omh-plugin-manifest.json"
+    record = manifest.read_text(encoding="utf-8")
+    new = hashlib.sha256(module.read_bytes()).hexdigest()
+    module.write_text("# an older release\n", encoding="utf-8", newline="\n")
+    assert new in record
+    manifest.write_text(record.replace(new, hashlib.sha256(module.read_bytes()).hexdigest()), encoding="utf-8")
+    return _tree(plugin)
+
+
+def _forget_config_writes(omh_home: Path) -> None:
+    state = next(path for path in omh_home.rglob("state.json") if "hermes_config_writes" in path.read_text(encoding="utf-8"))
+    record = json.loads(state.read_text(encoding="utf-8"))
+    del record["hermes_config_writes"]
+    state.write_text(json.dumps(record), encoding="utf-8")
 
 
 def _edit(home: Path, old: str, new: str) -> None:

@@ -382,7 +382,9 @@ reference, and cannot prove that no external process is using the store.
 For normal managed refresh, `omh update --json` emits exactly one final JSON
 document after plugin, registration and profile processing, preserving existing
 install fields. Inspect `hermes_profiles` for `refreshed`, `host_managed`,
-`off` and `failed` rows, not just installed skills.
+`off`, `unreadable` and `failed` rows, not just installed skills. An
+`unreadable` profile was not changed because OMH cannot tell from its config
+whether it is on there: tell the person, and do not call it off.
 An unreadable/invalid-UTF-8 or protected profile is named as failed; later healthy
 profiles still synchronize, without rewriting the unreadable config. A required
 refresh failure produces `status: partial`, `failures`, `exit_code: 1` and a
