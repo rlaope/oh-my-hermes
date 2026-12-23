@@ -146,6 +146,22 @@ test("a plain bot oh-my-hermes could not be turned on in names the one command t
   await expect(done.locator("code").first()).toHaveText("omh apply --profile off-bot");
 });
 
+test("Create and make another stops on a warning about the bot it made, not on the next empty form", async ({ page }) => {
+  await openNewBot(page);
+  await mock("mock.createNext", { line: "omh apply failed", omh_off: true });
+  await page.getByTestId("addbot-name").fill("off-bot");
+  await page.getByTestId("addbot-create-another").click();
+  await expect(page.getByTestId("addbot-done").locator("code").first()).toHaveText("omh apply --profile off-bot");
+});
+
+test("Create and make another also stops when Hermes' own setup step failed", async ({ page }) => {
+  await openNewBot(page);
+  await mock("mock.createNext", { line: "⚠ Could not seed bundled skills", incomplete: true });
+  await page.getByTestId("addbot-name").fill("half-bot");
+  await page.getByTestId("addbot-create-another").click();
+  await expect(page.getByTestId("addbot-notes")).toContainText("Could not seed bundled skills");
+});
+
 test("without oh-my-hermes, or one that gives no templates, the gallery says so and a plain bot still works", async ({ page }) => {
   await mock("mock.templates", { omh: "missing" });
   await openNewBot(page);

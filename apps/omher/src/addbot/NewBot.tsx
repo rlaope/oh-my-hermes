@@ -232,7 +232,6 @@ export function NewBot({ onDone, links }: { onDone: () => void; links?: ReactNod
         setPendingTemplate(bot, template);
         if (text) addPendingStep(bot, message);
         await addToList(getStore(), bot, { open: !again });
-        if (again) return reset(bot);
         setStep({ kind: "done", bot, applied: false, notes, held: true, picture, omhOff: r.omh_off });
         return;
       }
@@ -251,7 +250,7 @@ export function NewBot({ onDone, links }: { onDone: () => void; links?: ReactNod
         setStep({ kind: "waiting", bot, template });
         return;
       }
-      if (again) return reset(bot);
+      if (again && !r.omh_off && !r.incomplete) return reset(bot); // a warning about this bot shows before the next one
       setStep({ kind: "done", bot, applied, notes, picture, omhOff: r.omh_off });
     } catch (e) {
       setStep({ kind: "form", line: refusalLine((e ?? {}) as { code?: string; message?: string }, name) });
