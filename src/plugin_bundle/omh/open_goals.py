@@ -18,6 +18,7 @@ import time
 from typing import Any
 
 from . import card_contract, kanban_board_reader, kanban_lifecycle, main_session, persistent_outcome, runtime_paths
+from .iso_datetime import strict_fromisoformat
 from .memory_state_files import state_file_lock
 
 LOOP = "omh-goals"
@@ -198,7 +199,7 @@ def _gap(now: float) -> str:
     earlier = executions.list_executions(job_id=_loop() or LOOP, limit=2)[1:]
     if not earlier:
         return ""
-    then = datetime.fromisoformat(earlier[0]["claimed_at"]).timestamp()
+    then = strict_fromisoformat(earlier[0]["claimed_at"]).timestamp()
     if earlier[0]["status"] != "completed":
         return f"The look at {_at(then)} failed: it did not come to its end."
     return f"No look since {_at(then)}: Hermes was off or paused." if now - then > 2 * _EVERY else ""
@@ -226,7 +227,7 @@ def _step(conn: sqlite3.Connection, board: str, card: sqlite3.Row, now: float) -
         return f"paused: it waits for the person{news and '; '}{news}"
     reason, due = str(payload.get("reason") or payload.get("error") or ""), event["created_at"] + _DAY
     if found := _NEXT.search(reason):
-        due = datetime.fromisoformat(found[1]).timestamp()
+        due = strict_fromisoformat(found[1]).timestamp()
     last = f"{_NEXT.sub('', reason).strip()[:300] or 'no word from the last run'}{news and '; '}{news}"
     if now < due:
         return f"nothing to do before {_at(due)}. Last: {last}"

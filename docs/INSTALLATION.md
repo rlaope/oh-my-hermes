@@ -5002,6 +5002,18 @@ chats, but not Hermes' own terminal chat (`hermes`).
   unchecked or were decided for you. The line `✓ OMH` below it is the check OMH
   ran itself. The rest is on the card.
 - A worker's question reaches you as it stands, and only you can answer it.
+- What one go cannot settle stays open: "keep the open issues below 10", "get the
+  site ready by Friday". It is one task on the board with a line `Stays open:`,
+  and workers come back to it, also after a restart or a day without Hermes. A
+  schedule named `omh-goals` looks at all of them every 30 minutes without a
+  model and writes one line for each: started, busy, nothing to do yet, waiting
+  for you, over the limit of 6 runs in 24 hours, or failed. The lines are kept
+  with the schedule's runs (`hermes cron`).
+- You hear of a goal when it is reached or cannot go on without you: one message
+  in 24 hours for all goals and Outcomes together, and none for 7 days after one
+  you did not answer. Its workers cannot message anybody in another way. In
+  between, ask the chat how it stands.
+- "Stop that" ends a goal for good, also while a worker is on it.
 
 Settings of the profile's `config.yaml`:
 
