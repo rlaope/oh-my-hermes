@@ -1329,7 +1329,7 @@ class StopFixTwo(unittest.TestCase):
         statuses = iter(["running", "archived"])
         with _kanban_host():
             board = sys.modules["hermes_cli"].kanban_db
-            task = lambda conn, task_id: types.SimpleNamespace(vars(card), status=next(statuses))  # noqa: E731
+            task = lambda conn, task_id: types.SimpleNamespace(**{**vars(card), "status": next(statuses)})  # noqa: E731
             with mock.patch.object(board, "get_task", task), \
                     mock.patch.object(board, "archive_task", return_value=False), \
                     mock.patch.object(po, "_cron", return_value={"success": True}):
