@@ -37,6 +37,9 @@ _LABEL: Final = re.compile(
 _FENCE: Final = re.compile(r"\s*(?:```|~~~)")
 _CODE: Final = re.compile(r"`([^`\n]+)`")
 _CANNOT_FAIL: Final = frozenset({"true", ":", "echo", "printf"})
+# What makes a git command answer with its exit code. Any other only prints, and passes whatever the work did.
+_GIT_ANSWERS: Final = {"grep": "grep", "diff": "--exit-code --quiet --check", "ls-files": "--error-unmatch", "rev-parse": "--verify",
+                       "cat-file": "-e", "merge-base": "--is-ancestor"}
 _COMMAND_WORDS: Final = check_command.ONE_WORD | {"test", "run", "check"}
 _CHECK_TIMEOUT_SECONDS: Final = 1800
 _STEP: Final = re.compile(r"\s*(?:\d+[.)]|step\s+\d+)\s", re.IGNORECASE)
@@ -103,7 +106,7 @@ def read(body: object) -> tuple[str, list[dict[str, Any]]]:
     missing = [field for field in _FIELDS
                if all(text.strip(" \t*_:-.?").lower() in {"", "tbd", "todo"} for _, text in found.get(field, []))]
     checks: list[dict[str, Any]] = []
-    refused = mentioned = ""
+    refused = mentioned = prints = ""
     for fenced, text in found.get("done when", []):
         for code in [text] if fenced else _CODE.findall(text):
             code = code.strip().removeprefix("$ ")
@@ -111,18 +114,22 @@ def read(body: object) -> tuple[str, list[dict[str, Any]]]:
                 argv = shlex.split(code, comments=fenced)
             except ValueError:
                 argv = code.split()
+            if argv and _only_prints(argv):
+                prints = prints or f"`{code}` passes whatever the work did; name a command that fails until the work is done"
+                continue
             if not argv or _cannot_fail(argv) or (len(argv) == 1 and argv[0] not in check_command.ONE_WORD and argv[0][:2] != "./"):
                 continue
             if not (fenced or argv[0][:2] == "./" or argv[0] in check_command.TOOLS or shutil.which(argv[0])
-                    or any(word[0:1] == "-" or word in _COMMAND_WORDS for word in argv[1:])):
+                    or any(word[0:1] == "-" or word in _COMMAND_WORDS for word in argv[1:])
+                    or (argv[0] in check_command.KNOWN and any("." in word for word in argv[1:]))):
                 continue  # a phrase in code marks
             refusal = check_command.judge(argv, card=True)
-            if refusal is None and not check_command.installed(argv[0]):
-                refusal = check_command.Refusal(f"no program {argv[0]} here")
             if refusal and refusal.never and not fenced:
                 mentioned = mentioned or f"OMH cannot run `{code}` ({refusal.reason})"
             elif refusal:
                 refused = refused or f"OMH cannot run `{code}` ({refusal.reason}); {_instead(argv)}"
+            elif not check_command.installed(argv[0]):
+                refused = refused or f"OMH cannot run `{code}` (no program {argv[0]} here); install {argv[0]} or name another check"
             elif all(check["argv"] != argv for check in checks):
                 checks.append({"check_id": shlex.join(argv), "tier": "integration", "argv": argv,
                                "timeout_s": _CHECK_TIMEOUT_SECONDS})
@@ -130,7 +137,7 @@ def read(body: object) -> tuple[str, list[dict[str, Any]]]:
     if refused or (mentioned and not checks):
         problems.append(refused or mentioned)
     elif not checks and "done when" not in missing:
-        problems.append("done when names no command that can run here; put one in code marks, like `python3 -m unittest`")
+        problems.append(prints or "done when names no command that can run here; put one in code marks, like `python3 -m unittest`")
     return "; ".join(problems), checks
 
 
@@ -138,6 +145,12 @@ def _cannot_fail(argv: list[str]) -> bool:
     """`echo ok`, and a `test` that looks at no file."""
     name = check_command.program(argv[0])
     return name in _CANNOT_FAIL or (name == "test" and not any(re.fullmatch(r"-[a-hprsuwxLOGSN]", word) for word in argv[1:]))
+
+
+def _only_prints(argv: list[str]) -> bool:
+    if check_command.program(argv[0]) != "git" or check_command.judge(argv, card=True):
+        return False  # a refused one says so itself
+    return not set(_GIT_ANSWERS.get(argv[1], "").split()) & set(argv[1:])
 
 
 def _instead(argv: list[str]) -> str:

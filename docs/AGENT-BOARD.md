@@ -300,8 +300,9 @@ installs it in the workspace first.
 | Another test tool | `npx jest`, `cargo test`, `go test ./...`, `make test` |
 | Anything else | a committed script: `./check.sh` |
 
-A card may name the usual test tools and linters, reading commands such as
-`git diff` and `grep`, or a file in the commit. Code on the command line,
+A card may name the usual test tools and linters, reading commands that answer
+with their exit code such as `git diff --exit-code` and `grep -q`, or a file in
+the commit. A command that only prints, such as `git diff --stat`, is no check. Code on the command line,
 shells, installs and paths outside the project are refused, and the refusal
 gives the text to write instead.
 

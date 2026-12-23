@@ -28,6 +28,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import tempfile
@@ -36,7 +37,7 @@ from pathlib import Path
 from unittest import mock
 
 from _local_package import load_local_package
-from _platform_support import requires_secure_dir_io
+from _platform_support import requires_posix, requires_secure_dir_io
 
 load_local_package()
 
@@ -218,6 +219,20 @@ class PureOmhUnifiedKanbanLifecycleTests(unittest.TestCase):
         self._env.stop()
         session_attendance.reset_session_attendance()
         nudge_budget.reset_nudge_budget()
+
+    @requires_posix
+    def test_a_warning_git_prints_is_neither_a_change_nor_a_commit(self) -> None:
+        shim = self.root / "bin" / "git"
+        shim.parent.mkdir()
+        shim.write_text(f'#!/bin/sh\necho "warning: a setting git does not know" >&2\nexec "{shutil.which("git")}" "$@"\n', encoding="utf-8")
+        shim.chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": f"{shim.parent}{os.pathsep}{os.environ['PATH']}"}):
+            self.assertIn("warning:", kanban_lifecycle._evidence_tool.run_verification_command(
+                ["git", "status"], workdir=self.repo, timeout=10)["output"])  # the shim is what runs
+            self.assertEqual(kanban_lifecycle._git_is_clean(self.repo), (True, ""))
+            self.assertEqual(kanban_lifecycle._git_head_sha(self.repo), self.base_sha)
+            (self.repo / "scratch.txt").write_text("untracked\n", encoding="utf-8")
+            self.assertEqual(kanban_lifecycle._git_is_clean(self.repo), (False, "dirty_worktree"))
 
     def _init_db(self) -> None:
         conn = sqlite3.connect(self.db_path)

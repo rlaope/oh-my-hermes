@@ -30,9 +30,9 @@ def _refusal(*argv: str) -> str:
     return kanban_lifecycle.validate_verification_argv(list(argv)) or ""
 
 
-def _card(done_when: str) -> tuple[str, list[str]]:
-    """What a card is told, and the checks it may start with. Every program counts as installed."""
-    with mock.patch.object(card_contract.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"):
+def _card(done_when: str, missing: str = "") -> tuple[str, list[str]]:
+    """What a card is told, and the checks it may start with. Every program but ``missing`` counts as installed."""
+    with mock.patch.object(card_contract.shutil, "which", side_effect=lambda name: None if name == missing else f"/usr/bin/{name}"):
         problem, checks = card_contract.read(CARD.format(done_when))
     return problem, [check["check_id"] for check in checks]
 
@@ -141,15 +141,30 @@ class WhatAPersonWritesTests(unittest.TestCase):
 
     def test_a_refusal_names_the_text_to_write(self) -> None:
         for command, write in (("npx --yes jest --ci", "jest --ci"), ("npx --yes cowsay hi", "./check.sh"), ("npx jest@29", "./check.sh"), ("bunx jest", "jest"),
+                               ("npx -p jest jest --ci", "jest --ci"), ("npx --package vitest vitest run", "vitest run"), ("bash '' x", "./check.sh"),
                                ("pnpm exec vitest run", "vitest run"), ("uvx ruff check", "uv run ruff check"),
                                ("npm test --run", "npm test -- --run"), ("npm run test:unit --run", "npm run test:unit -- --run"),
-                               ("pnpm run build", "pnpm test"), ("pnpm --filter a test", "./check.sh"), ("uv run --with x pytest", "uv run pytest"),
+                               ("npm run lint", "./check.sh"), ("npm run build", "./check.sh"), ("pnpm run build", "./check.sh"), ("yarn lint", "./check.sh"),
+                               ("pnpm --filter a test", "./check.sh"), ("uv run --with x pytest", "uv run pytest"),
+                               ("uv run --with pytest pytest", "uv run pytest"), ("uv run --with=x --with pytest pytest -q", "uv run pytest -q"),
+                               ("uvx --with mypy ruff check", "uv run ruff check"), ("uv run --isolated pytest -q", "uv run pytest -q"),
+                               ("uv run --directory sub pytest", "./check.sh"), ("uv tool run ruff check", "uv run ruff check"),
                                ("bash check.sh -v", "./check.sh -v"), ("sh scripts/check.sh", "./scripts/check.sh"),
                                ("npm ci && npm test", "npm test"), ("uv sync && uv run pytest", "uv run pytest"),
                                ("npm run build && npm test", "./check.sh"), ("pytest | tee log", "./check.sh"), ("bash -c true", "./check.sh"), ("curl -f localhost", "./check.sh"), ("tox", "./check.sh")):
             with self.subTest(command=command):
                 self.assertIn(f"write `{write}`", _card(f"`{command}`")[0])
                 self.assertEqual(_card(f"`{write}`")[0], "")
+
+    def test_a_missing_program_is_not_told_to_write_itself(self) -> None:
+        self.assertEqual(_card("`yarn test`", missing="yarn")[0],
+                         "OMH cannot run `yarn test` (no program yarn here); install yarn or name another check")
+        self.assertNotIn("write `npm", _card("`npm test --run`", missing="npm")[0])
+
+    def test_a_known_program_is_a_command_also_where_it_is_missing(self) -> None:
+        self.assertEqual(_card("`python test_app.py`", missing="python"), ("", ["python test_app.py"]))
+        self.assertIn("no program node here", _card("`node test.js`", missing="node")[0])
+        self.assertIn("names no command", _card("the `users table` has rows", missing="users")[0])
 
     def test_a_command_that_is_never_a_check_may_be_mentioned_beside_one(self) -> None:
         for words in ("never runs `rm -rf`; check with `pytest`", "after `npm install` the command `pytest` passes",
@@ -164,6 +179,33 @@ class WhatAPersonWritesTests(unittest.TestCase):
         for command in ("/bin/echo ok", "echo ok", "true", "test 1 = 1"):
             with self.subTest(command=command):
                 self.assertIn("names no command", _card(f"`{command}`")[0])
+
+    def test_a_package_script_is_not_suggested_as_a_program_of_that_name(self) -> None:
+        for command in ("npm --silent test --run", "pnpm -s test --watch", "yarn --silent test --run", "npm run --silent test --run",
+                        "pnpm -s test -f foo", "npm --silent test -f package.json", "npm run ls -la"):
+            with self.subTest(command=command):
+                problem = _card(f"`{command}`")[0]
+                self.assertNotRegex(problem, r"write `(test|ls) ")
+                if "write `" in problem:
+                    self.assertEqual(_card(f"`{problem.split('write `')[1].split('`')[0]}`")[0], "")
+        self.assertNotIn("write `test", _card("`npm test --run`", missing="npm")[0])
+
+    def test_a_phrase_that_begins_like_a_tool_is_no_check(self) -> None:
+        for phrase in ("Black theme", "Coverage report", "Ruff config", "Pytest fixture", "docs/make notes", "api/node route",
+                       "Yarn lockfile", "src/go handler", "Python 3", "Go client", "Cargo manifest", "node list", "go client"):
+            with self.subTest(phrase=phrase), mock.patch.object(card_contract.shutil, "which", return_value=None):
+                problem, checks = card_contract.read(CARD.format(f"`{phrase}` is there and `./check.sh` passes"))
+                self.assertEqual((problem, [check["check_id"] for check in checks]), ("", ["./check.sh"]))
+
+    def test_a_git_command_that_only_prints_is_no_check(self) -> None:
+        for command in ("git diff --stat", "git diff", "git status", "git log -1", "git show HEAD:workflows/NN.yaml", "git ls-files"):
+            with self.subTest(command=command):
+                self.assertIn(f"`{command}` passes whatever the work did", _card(f"`{command}`")[0])
+                self.assertEqual(_card(f"`pytest`, and `{command}` shows only app.py"), ("", ["pytest"]))
+        for command in ("git diff --exit-code", "git diff --quiet HEAD -- app.py", "git diff --check", "git grep -q VALUE",
+                        "git ls-files --error-unmatch app.py", "git cat-file -e HEAD:app.py"):
+            with self.subTest(command=command):
+                self.assertEqual(_card(f"`{command}`"), ("", [command]))
 
     def test_a_registered_contract_keeps_what_worked(self) -> None:
         for command in ("python3 -B -m unittest test_app.py", "python3 -m mypkg.check", "python3 /opt/checks/x.py", "python3 -W error -X dev t.py",

@@ -50,6 +50,7 @@ _TOOL_DIRS: Final = (".venv/bin", "node_modules/.bin")
 _MODULES: Final = frozenset({"unittest", "doctest", "compileall", "py_compile"})
 _READERS: Final = frozenset({"git", "grep", "test", "diff", "cmp", "ls"})
 _MACHINE: Final = _READERS | {"python", "node", "npm", "pnpm", "yarn", "uv", "make", "cargo", "go"}
+KNOWN: Final = TOOLS | _MACHINE
 _CARD_VERBS: Final = {
     "git": frozenset({"grep", "diff", "status", "log", "show", "ls-files", "ls-tree", "rev-parse", "cat-file", "merge-base"}),
     "cargo": frozenset({"test", "check", "clippy", "build", "fmt", "nextest"}), "go": frozenset({"test", "vet", "build"})}
@@ -68,6 +69,9 @@ _UV_RUN: Final = ("run", "--no-sync", "--offline", "--no-python-downloads", "--"
 _UV_PLAIN: Final = frozenset({"--no-sync", "--offline", "--frozen", "--locked", "--no-python-downloads", "--dev", "--no-dev",
                               "--all-extras", "--all-groups", "-q", "--quiet"})
 _UV_VALUED: Final = frozenset({"--group", "--extra", "--package"})
+# For the text to write instead: what stands before the program in `npx -p jest jest` or `uv tool run --with x ruff`.
+_RUN_VERBS: Final = frozenset({"run", "tool", "exec", "dlx", "x"})
+_TAKES_VALUE: Final = _UV_VALUED | {"--with", "-w", "--with-editable", "--with-requirements", "--python", "-p", "--from"}
 _ENVIRONMENT: Final = {"cargo": {"CARGO_NET_OFFLINE": "true", "RUSTUP_AUTO_INSTALL": "0"}, "go": {"GOPROXY": "off", "GONOPROXY": "none"}}
 
 
@@ -142,7 +146,7 @@ def _card_refusal(head: str, name: str, rest: list[str]) -> Refusal | None:
     """The narrower half of the rule: programs OMH knows, files inside the project."""
     if "/" in head and _outside(head):
         return Refusal("outside the project")
-    if name not in TOOLS and name not in _MACHINE:
+    if name not in KNOWN:
         installed = {"node_modules", ".venv"} & set(head.split("/"))
         return None if "/" in head and not installed else Refusal("not a test program OMH knows")
     if name in _CARD_VERBS and rest[:1] and rest[0] not in _CARD_VERBS[name]:
@@ -241,7 +245,7 @@ def project_file(argv: Sequence[str]) -> str:
     if name in _INTERPRETERS:
         kind, words = _reads(name, rest)
         return words[0] if kind == "file" else ""
-    return argv[0] if "/" in argv[0] and program(argv[0]) not in TOOLS | _MACHINE else ""
+    return argv[0] if "/" in argv[0] and program(argv[0]) not in KNOWN else ""
 
 
 def installed(word: str) -> bool:
@@ -284,15 +288,17 @@ def write_instead(argv: Sequence[str]) -> str:
         parts = [shlex.split(part) for part in shlex.join(argv).split(" '&&' ")]
         kept = [part for part in parts if not ((refusal := judge(part)) and refusal.never)]
         name, rest, tries = "", [], kept if len(kept) == 1 else []
-    if name in _SHELLS and rest and rest[0][0] != "-" and not _outside(rest[0]):
+    if name in _SHELLS and rest and rest[0][:1] not in ("", "-") and not _outside(rest[0]):
         tries.append([rest[0] if rest[0].startswith("./") else f"./{rest[0]}", *rest[1:]])
     elif name == "npm" and (words := rest[1:] if rest[:1] == ["run"] else rest):
         tries.append([*argv[:len(argv) - len(words) + 1], "--", *words[1:]])
-    if name in ("uv", "uvx"):
-        tries += [["uv", "run", *rest[at:]] for at in range(len(rest))]
-    elif name in _FETCHERS:
-        tries += [rest[at:] for at in range(len(rest))]
-    if name in _PACKAGE_RUNNERS and rest and rest[0][0] != "-":
-        tries.append([name, "test"])
-    fits = (words for words in tries if (len(words) > 1 or words[0] in ONE_WORD or words[0][:2] == "./") and judge(words, card=True) is None)
+    if name in _FETCHERS:
+        while rest and (rest[0] in _RUN_VERBS or rest[0][:1] == "-"):
+            rest = rest[2 if rest[0] in _TAKES_VALUE else 1:]
+        if name in ("uv", "uvx"):
+            tries.append(["uv", "run", *rest])
+        elif rest and rest[0] in TOOLS:  # a package's own script is no program: `npm -s test --run` is not `test --run`
+            tries.append(rest)
+    fits = (words for words in tries if words and (len(words) > 1 or words[0] in ONE_WORD or words[0][:2] == "./")
+            and judge(words, card=True) is None and installed(words[0]))
     return shlex.join(next(fits, [OWN_SCRIPT]))

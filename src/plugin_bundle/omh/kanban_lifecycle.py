@@ -276,7 +276,8 @@ def _git_read(workdir: Path, argv: list[str]) -> tuple[int | None, str]:
     if run.get("outcome") != "exited":
         return None, str(run.get("output") or "")
     code = run.get("exit_code")
-    return (code if isinstance(code, int) else None), str(run.get("output") or "")
+    # Without stderr: a warning git prints there is no changed file and no commit id.
+    return (code if isinstance(code, int) else None), str(run.get("stdout", run.get("output")) or "")
 
 
 def _not_in_commit(ws: Path, argv: Sequence[str]) -> str | None:

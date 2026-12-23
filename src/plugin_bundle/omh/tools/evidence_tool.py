@@ -646,6 +646,7 @@ def run_verification_command(tokens: list[str], *, workdir: Path, timeout: float
     workdir cannot stand in for the stdlib module; `-m unittest` keeps the
     working directory on ``sys.path`` because it imports test modules by name.
     ``settings`` are added to that environment (`check_command.started`).
+    ``stdout`` repeats that part of ``output`` alone, for a caller that parses it.
     """
     try:
         with tempfile.TemporaryDirectory(prefix="omh-evidence-pycache-") as pycache_dir:
@@ -673,7 +674,7 @@ def run_verification_command(tokens: list[str], *, workdir: Path, timeout: float
     stdout, stderr = proc.stdout or "", proc.stderr or ""
     if _has_pair(tokens, "-m", "unittest") and stdout and stderr:
         stdout += "\n[unittest stderr]\n"
-    return {"outcome": "exited", "exit_code": proc.returncode, "output": stdout + stderr}
+    return {"outcome": "exited", "exit_code": proc.returncode, "output": stdout + stderr, "stdout": proc.stdout or ""}
 
 
 def _run_command(command_text: str, tokens: list[str], *, workdir: Path, timeout: int) -> dict[str, object]:
