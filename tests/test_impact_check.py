@@ -310,6 +310,11 @@ class RoundTripTests(_Root):
         self.edit(turn="t2")  # 1.6 s share: skipped
         self.assertEqual(len(self.fake.calls), 2)
 
+    def test_a_clock_that_rounds_up_does_not_stretch_the_budget(self):
+        with mock.patch.object(impact_check.time, "monotonic", lambda: 60.002):  # (60.002 + 8.0) - 60.002 > 8.0
+            self.edit()
+        self.assertEqual(self.fake.calls[0][2], 8.0)
+
     def test_no_time_left_after_the_scan_records_nothing(self):
         clock = iter([0.0, 7.5, 7.5, 7.5, 7.5, 7.5, 7.5, 7.5, 7.5, 7.5, 7.5, 7.5])
         with mock.patch.object(impact_check.time, "monotonic", lambda: next(clock, 7.5)):

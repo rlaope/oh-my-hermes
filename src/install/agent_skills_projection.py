@@ -83,9 +83,12 @@ def _frontmatter_description(content: str) -> str | None:
     """The JSON-quoted `description:` value of a generated SKILL.md, or None."""
     if not content.startswith("---\n"):
         return None
-    for line in content.split("\n---\n", 1)[0].splitlines()[1:]:
+    for line in content.split("\n---\n", 1)[0].split("\n")[1:]:
         if line.startswith("description: "):
-            value = json.loads(line.removeprefix("description: "))
+            try:
+                value = json.loads(line.removeprefix("description: "))
+            except (ValueError, RecursionError):
+                return None
             return value if isinstance(value, str) else None
     return None
 
@@ -126,12 +129,13 @@ def claude_skill_files(files: dict[str, str] | None = None) -> dict[str, str]:
     result = dict(source)
     for relative, content in source.items():
         name, _, rest = relative.partition("/")
-        if rest != "SKILL.md" or _frontmatter_description(content) is None:
+        description = _frontmatter_description(content) if rest == "SKILL.md" else None
+        if description is None:
             continue
         head, separator, body = content.partition("\n---\n")
         lines = head.split("\n")
         at = next(index for index, line in enumerate(lines) if line.startswith("description: "))
-        text = shorten_description(_frontmatter_description(content) or "")
+        text = shorten_description(description)
         lines[at] = f"description: {json.dumps(text, ensure_ascii=False)}"
         result[relative] = "\n".join(lines) + separator + body
     return result

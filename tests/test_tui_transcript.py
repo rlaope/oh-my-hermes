@@ -940,6 +940,25 @@ class ReasoningAndToolTests(LoopTestCase):
         self.assertEqual(tool_result_status("plain text result"), "ok")
         self.assertEqual(tool_result_status(None), "ok")
 
+    def test_a_ticket_put_on_blocked_is_no_denial(self) -> None:
+        # Hermes' kanban tools answer `ok: true` beside the status the ticket landed in (`_ok_landed`).
+        blocked = {"ok": True, "task_id": "t_f3a82d32", "run_id": 1, "status": "blocked", "block_kind": "needs_input"}
+        created = {"ok": True, "task_id": "t_0a1b2c3d", "status": "blocked", "workspace_kind": "scratch", "gated": False}
+        for result in (blocked, created):
+            self.assertEqual(tool_result_status(result), "ok")
+        # A refusal says no `ok: true`: a tool of OMH's that would not run, or the board that refused the change.
+        self.assertEqual(tool_result_status({"status": "blocked", "reason": "foreign_owner"}), "denied")
+        self.assertEqual(tool_result_status({"error": "could not block t_f3a82d32"}), "error")
+        self.step(ev("message.start"))
+        self.step(ev("tool.start", tool_id="k", name="kanban_block", args={"task_id": "t_f3a82d32"}))
+        self.step(ev("tool.complete", tool_id="k", name="kanban_block", args={"task_id": "t_f3a82d32"},
+                     duration_s=0.01, result=json.dumps(blocked)))
+        self.step(ev("message.complete", text="Blocked.", status="complete"))
+        history = "\n".join(self.history())
+        self.assertIn("kanban_block", history)
+        self.assertNotIn("✗", history)
+        self.assertNotIn("denied", history)
+
     def test_tool_rows_stay_one_line_and_keep_the_duration(self) -> None:
         self.step(ev("message.start"))
         self.step(ev("tool.start", tool_id="a", name="terminal", context="x" * 200))

@@ -479,6 +479,14 @@ class Ops(unittest.TestCase):
         self.hermes.reply = lambda path, body: answer(200, {"ok": True, "transcript": "", "provider": "local"})
         self.assertEqual(self.op("transcribe", data_base64=AUDIO_B64, mime="audio/mp4")["transcript"], "")
 
+    def test_a_prompt_hint_goes_out_as_one_line_of_at_most_1000_characters(self):
+        self.hermes.reply = lambda path, body: answer(200, {"ok": True, "transcript": "hi", "provider": "local"})
+        for hint, sent in (("lang:ko en\n/review  src/app.ts", "lang:ko en /review src/app.ts"), ("x" * 1000, "x" * 1000),
+                           ("x" * 1001, "x" * 999 + "…"), ("", None), (" \n", None), (7, None)):
+            with self.subTest(hint=str(hint)[:20]):
+                self.assertEqual(self.op("transcribe", data_base64=AUDIO_B64, mime="audio/webm", prompt_hint=hint)["transcript"], "hi")
+                self.assertEqual(json.loads(self.hermes.seen[-1]["body"]).get("prompt"), sent)
+
     def test_the_page_names_no_address_path_host_or_header(self):
         # whatever else the page puts in the frame is never read: the request is the bridge's own
         self.op("transcribe", data_base64=AUDIO_B64, mime="audio/ogg", url="http://evil.example/", path="/api/audio/voice-config",

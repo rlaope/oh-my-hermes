@@ -27,7 +27,7 @@ from _local_package import load_local_package
 load_local_package()
 
 from omh.coding.executors import EXTERNAL_CLI_PROFILES  # noqa: E402
-from omh.commands import setup as setup_module  # noqa: E402
+from omh.commands import setup as setup_cmd  # noqa: E402
 from omh.commands.language import LANGUAGE_CODES, MESSAGES, tr  # noqa: E402
 from omh.maintenance.update_check import write_update_check_policy  # noqa: E402
 
@@ -39,14 +39,14 @@ _HERMES = "/fake/bin/hermes"
 
 def _paths(root: Path):
     args = argparse.Namespace(omh_home=str(root / ".omh"), hermes_home=str(root / ".hermes"), scope=None)
-    return setup_module._paths(args)
+    return setup_cmd._paths(args)
 
 
 def _machine(stack: ExitStack, *, stdin=True, stdout=True, platform="darwin", hermes=_HERMES, blocker="") -> None:
-    stack.enter_context(patch.object(setup_module, "_stdin_is_tty", return_value=stdin))
-    stack.enter_context(patch.object(setup_module, "_stdout_is_tty", return_value=stdout))
-    stack.enter_context(patch.object(setup_module.sys, "platform", platform))
-    stack.enter_context(patch.object(setup_module.shutil, "which", return_value=hermes))
+    stack.enter_context(patch.object(setup_cmd, "_stdin_is_tty", return_value=stdin))
+    stack.enter_context(patch.object(setup_cmd, "_stdout_is_tty", return_value=stdout))
+    stack.enter_context(patch.object(setup_cmd.sys, "platform", platform))
+    stack.enter_context(patch.object(setup_cmd.shutil, "which", return_value=hermes))
     stack.enter_context(patch("omh.tui.launch.omh_tui_blocker", return_value=blocker))
 
 
@@ -82,19 +82,19 @@ class AskedMatrixTests(unittest.TestCase):
             for machine, expected in cases:
                 with self.subTest(**{k: str(v) for k, v in machine.items()}), ExitStack() as stack:
                     _machine(stack, **machine)
-                    self.assertIs(setup_module._will_ask_model_onboarding(argparse.Namespace(), paths), expected)
+                    self.assertIs(setup_cmd._will_ask_model_onboarding(argparse.Namespace(), paths), expected)
 
     def test_group_is_last_and_defaults_to_yes(self) -> None:
-        groups = setup_module._wizard_question_groups()
+        groups = setup_cmd._wizard_question_groups()
         self.assertEqual(groups[-1].key, "model_onboarding")
         self.assertEqual(groups[-1].label_key, "wizard_step_model_onboarding")
         with TemporaryDirectory() as tmp, ExitStack() as stack:
             paths = _paths(Path(tmp))
             _machine(stack)
-            ask = stack.enter_context(patch.object(setup_module, "_ask_yes_no", return_value=True))
+            ask = stack.enter_context(patch.object(setup_cmd, "_ask_yes_no", return_value=True))
             args = argparse.Namespace()
-            setup_module._ask_model_onboarding_choice(args, paths, "en")
-            setup_module._ask_model_onboarding_choice(args, paths, "en")
+            setup_cmd._ask_model_onboarding_choice(args, paths, "en")
+            setup_cmd._ask_model_onboarding_choice(args, paths, "en")
         self.assertEqual(ask.call_count, 1)
         self.assertEqual(ask.call_args.args[0], tr("en", "model_onboarding_prompt"))
         self.assertTrue(ask.call_args.kwargs["default"])
@@ -105,9 +105,9 @@ class AskedMatrixTests(unittest.TestCase):
         with TemporaryDirectory() as tmp, ExitStack() as stack:
             paths = _paths(Path(tmp))
             _machine(stack, platform="win32")
-            ask = stack.enter_context(patch.object(setup_module, "_ask_yes_no"))
+            ask = stack.enter_context(patch.object(setup_cmd, "_ask_yes_no"))
             args = argparse.Namespace()
-            setup_module._ask_model_onboarding_choice(args, paths, "en")
+            setup_cmd._ask_model_onboarding_choice(args, paths, "en")
         ask.assert_not_called()
         self.assertIsNone(args._model_onboarding_choice)
 
@@ -119,24 +119,24 @@ class AskedMatrixTests(unittest.TestCase):
                 with self.subTest(**{k: str(v) for k, v in machine.items()}), ExitStack() as stack:
                     _machine(stack, **machine)
                     args = argparse.Namespace()
-                    self.assertIs(setup_module._will_ask_model_chains_interview(args, paths), chains)
+                    self.assertIs(setup_cmd._will_ask_model_chains_interview(args, paths), chains)
 
     def test_wizard_plan_ends_with_onboarding_and_drops_chains(self) -> None:
         with TemporaryDirectory() as tmp, ExitStack() as stack:
             paths = _paths(Path(tmp))
             _machine(stack)
-            stack.enter_context(patch.object(setup_module, "_detect_external_cli_profiles", return_value=_NONE_DETECTED))
-            stack.enter_context(patch.object(setup_module, "_provider_candidates", return_value=[]))
+            stack.enter_context(patch.object(setup_cmd, "_detect_external_cli_profiles", return_value=_NONE_DETECTED))
+            stack.enter_context(patch.object(setup_cmd, "_provider_candidates", return_value=[]))
             prompts: list[str] = []
             stack.enter_context(patch.object(
-                setup_module, "_ask_yes_no", side_effect=lambda prompt, **_k: prompts.append(prompt) or True))
+                setup_cmd, "_ask_yes_no", side_effect=lambda prompt, **_k: prompts.append(prompt) or True))
             stack.enter_context(patch.object(
-                setup_module, "_ask_single_choice", side_effect=lambda title, *_a, **_k: prompts.append(title) or "off"))
+                setup_cmd, "_ask_single_choice", side_effect=lambda title, *_a, **_k: prompts.append(title) or "off"))
             args = argparse.Namespace(profile=[], profile_pack=[], default_executor=None, with_mcp=False,
                                       mcp_host="generic")
             out = io.StringIO()
             with redirect_stdout(out):
-                setup_module._run_setup_wizard(args, paths, "en")
+                setup_cmd._run_setup_wizard(args, paths, "en")
         self.assertEqual(prompts, [tr("en", "update_check_title"), tr("en", "model_onboarding_prompt")])
         self.assertIn("[2/2] " + tr("en", "wizard_step_model_onboarding"), out.getvalue())
         self.assertIsNone(args._model_chains_interview_choice)
@@ -147,8 +147,8 @@ class AskedMatrixTests(unittest.TestCase):
             with self.subTest(flags=flags), TemporaryDirectory() as tmp, ExitStack() as stack:
                 root = Path(tmp)
                 _machine(stack)
-                ask = stack.enter_context(patch.object(setup_module, "_ask_yes_no"))
-                launch = stack.enter_context(patch.object(setup_module, "_launch_model_onboarding"))
+                ask = stack.enter_context(patch.object(setup_cmd, "_ask_yes_no"))
+                launch = stack.enter_context(patch.object(setup_cmd, "_launch_model_onboarding"))
                 status, _out, stderr = run_cli(
                     ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes"), "setup", *flags],
                     output_json=False,
@@ -163,14 +163,14 @@ class AskedMatrixTests(unittest.TestCase):
                 root = Path(tmp)
                 write_update_check_policy(_paths(root), mode="off")
                 _machine(stack)
-                stack.enter_context(patch.object(setup_module, "_detect_external_cli_profiles",
+                stack.enter_context(patch.object(setup_cmd, "_detect_external_cli_profiles",
                                                  return_value=_NONE_DETECTED))
-                stack.enter_context(patch.object(setup_module, "_provider_candidates", return_value=[]))
-                stack.enter_context(patch.object(setup_module, "_wizard_has_terminal", return_value=True))
+                stack.enter_context(patch.object(setup_cmd, "_provider_candidates", return_value=[]))
+                stack.enter_context(patch.object(setup_cmd, "_wizard_has_terminal", return_value=True))
                 prompts: list[str] = []
                 stack.enter_context(patch.object(
-                    setup_module, "_ask_yes_no", side_effect=lambda prompt, **_k: prompts.append(prompt) or True))
-                launch = stack.enter_context(patch.object(setup_module, "_launch_model_onboarding", return_value=0))
+                    setup_cmd, "_ask_yes_no", side_effect=lambda prompt, **_k: prompts.append(prompt) or True))
+                launch = stack.enter_context(patch.object(setup_cmd, "_launch_model_onboarding", return_value=0))
                 status, _out, stderr = run_cli(
                     ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes"), "setup",
                      "--interactive", flag, "--scope", "user", "--no-menubar"],
@@ -196,8 +196,8 @@ class LaunchTests(unittest.TestCase):
         run = _FakeRun(models)
         execs: list[tuple[list[str], dict[str, str]]] = []
         out = io.StringIO()
-        with patch.object(setup_module.shutil, "which", return_value=_HERMES), redirect_stdout(out):
-            result = setup_module._launch_model_onboarding(
+        with patch.object(setup_cmd.shutil, "which", return_value=_HERMES), redirect_stdout(out):
+            result = setup_cmd._launch_model_onboarding(
                 paths, language, run=run, exec_=lambda argv, env: execs.append((argv, env)) or 0
             )
         return result, run.calls, execs, out.getvalue()
@@ -239,9 +239,9 @@ class FinishTests(unittest.TestCase):
         args = argparse.Namespace(_model_onboarding_choice=choice)
         out = io.StringIO()
         with TemporaryDirectory() as tmp, patch.object(
-            setup_module, "_launch_model_onboarding", return_value=0
+            setup_cmd, "_launch_model_onboarding", return_value=0
         ) as launch, redirect_stdout(out):
-            result = setup_module._finish_model_onboarding(args, _paths(Path(tmp)), "en", exit_code)
+            result = setup_cmd._finish_model_onboarding(args, _paths(Path(tmp)), "en", exit_code)
         return result, launch, out.getvalue()
 
     def test_yes_on_success_launches(self) -> None:
@@ -273,11 +273,11 @@ class FinishTests(unittest.TestCase):
             paths = _paths(root)
             write_update_check_policy(paths, mode="off")
             _machine(stack)
-            stack.enter_context(patch.object(setup_module, "_detect_external_cli_profiles", return_value=_NONE_DETECTED))
-            stack.enter_context(patch.object(setup_module, "_provider_candidates", return_value=[]))
-            stack.enter_context(patch.object(setup_module, "_wizard_has_terminal", return_value=True))
-            stack.enter_context(patch.object(setup_module, "_ask_yes_no", return_value=True))
-            launch = stack.enter_context(patch.object(setup_module, "_launch_model_onboarding", return_value=0))
+            stack.enter_context(patch.object(setup_cmd, "_detect_external_cli_profiles", return_value=_NONE_DETECTED))
+            stack.enter_context(patch.object(setup_cmd, "_provider_candidates", return_value=[]))
+            stack.enter_context(patch.object(setup_cmd, "_wizard_has_terminal", return_value=True))
+            stack.enter_context(patch.object(setup_cmd, "_ask_yes_no", return_value=True))
+            launch = stack.enter_context(patch.object(setup_cmd, "_launch_model_onboarding", return_value=0))
             status, out, stderr = run_cli(
                 ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes"), "setup",
                  "--interactive", "--scope", "user", "--no-menubar"],

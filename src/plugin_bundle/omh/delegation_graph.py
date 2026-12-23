@@ -106,6 +106,7 @@ from .delegation_ledger import (
 )
 from .live_session import conversation_root, conversation_segments
 from .subagent_graph import _roster_progress_fields as roster_progress_fields
+from .workflow_commands import DELEGATED_CONTEXT_PREFIX, delegated_task_text
 
 GRAPH_SCHEMA_VERSION: Final = "delegation_graph/v1"
 GRAPH_NODE_LIMIT: Final = 48
@@ -639,12 +640,18 @@ def state_facts(
                 row["usage"] = _sum_usage([own_usage, extra])
             try:
                 for row in connection.execute(
-                    f"SELECT session_id, substr(content, 1, {OPENER_CHARS}) FROM messages WHERE rowid IN ("
+                    # Hermes puts a shared brief before the task. Read a bounded tail when the
+                    # opener starts with CONTEXT:\n, then hand it to the shared `delegated_task_text`
+                    # reader (last TASK delimiter) so routing and lane titles never disagree.
+                    "SELECT session_id, CASE WHEN substr(content, 1, length(?1)) = ?1 "
+                    "THEN ?1 || substr(content, max(length(?1) + 1, length(content) - ?2 + 1)) "
+                    f"ELSE substr(content, 1, {OPENER_CHARS}) END FROM messages WHERE rowid IN ("
                     f"SELECT MIN(rowid) FROM messages WHERE session_id IN ({marks}) AND role = 'user' "
                     "GROUP BY session_id)",
-                    ids,
+                    (DELEGATED_CONTEXT_PREFIX, RESULT_JSON_BYTES, *ids),
                 ):
-                    facts["openers"][str(row[0])] = title_from_goal(row[1])
+                    text = delegated_task_text(str(row[1] or ""))[:OPENER_CHARS]
+                    facts["openers"][str(row[0])] = title_from_goal(text)
             except sqlite3.Error:
                 pass
         delegations = [item for item in dict.fromkeys(delegation_ids) if item][:32]

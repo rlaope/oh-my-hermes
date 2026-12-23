@@ -46,6 +46,7 @@ uv run python -m omh.cli docs claims --check --json               # selected cla
 uv run python tools/render_site_faq.py --check                   # FAQ answers and source links
 uv run python tools/render_skill_pack.py --check                  # tap pack (unit tests in CI)
 uv run --group lint ruff check src tests tools packaging          # static analysis, as CI runs it
+uv run --group lint ruff check --select F821 apps                 # undefined names in apps/, as CI runs it
 git diff --check origin/main...HEAD                               # whitespace, as CI runs it
 ```
 

@@ -688,11 +688,13 @@ def tool_result_status(result: object) -> str:
     (recorded: exit_code -1, `user_summary` "You denied this command — it did not run.");
     the approval gates' own dicts say `approved: false` / `user_consent: false`. A clarify
     question that went unanswered says how its wait ended in `outcome` (`UNANSWERED_OUTCOMES`).
+    A kanban call that worked says `ok: true` beside the status its ticket landed in, `blocked` among them.
     """
     if not isinstance(result, dict):
         return TOOL_OK
     if (
-        result.get("status") == "blocked" or result.get("approved") is False or result.get("user_consent") is False
+        (result.get("status") == "blocked" and result.get("ok") is not True)
+        or result.get("approved") is False or result.get("user_consent") is False
         or (isinstance(result.get("outcome"), str) and result["outcome"] in UNANSWERED_OUTCOMES)
     ):
         return TOOL_DENIED

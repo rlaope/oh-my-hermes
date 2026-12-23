@@ -127,6 +127,37 @@ class FieldEvidenceTests(unittest.TestCase):
             home.delegation("deleg-9", ["Pinned lane"], model="glm-5.3-flash")
             self.assertEqual(node(built(home), "Pinned lane")["model"], "glm-5.3-flash")
 
+    def test_recap_uses_task_after_long_shared_context_on_resume(self) -> None:
+        from omh.plugin_bundle.omh.delegation_snapshot import end_block, lanes_of
+
+        with homes() as home:
+            for i, task in enumerate(("Check the build", "Review the tests")):
+                child = f"child-{i}"
+                start(home, child, f"sa-{i}", task, now=NOW + i)
+                home.opener(child, "CONTEXT:\n" + "shared brief " * 200 + "\n\nTASK:\n" + task)
+                stop(home, child, now=NOW + 3 + i)
+            graph = built(home, titles=lambda _: "")
+            summary = end_block(graph, lanes_of(graph))
+            self.assertIn("Check the build", summary)
+            self.assertIn("Review the tests", summary)
+            self.assertNotIn("CONTEXT:", summary)
+
+    def test_recap_uses_last_task_delimiter_when_context_quotes_a_task_block(self) -> None:
+        from omh.plugin_bundle.omh.delegation_snapshot import end_block, lanes_of
+
+        with homes() as home:
+            child = "child-quoted"
+            start(home, child, "sa-0", "Check the build", now=NOW)
+            home.opener(
+                child,
+                "CONTEXT:\nTemplate:\n\nTASK:\n<fill in>\nMore brief text.\n\nTASK:\nCheck the build",
+            )
+            stop(home, child, now=NOW + 2)
+            graph = built(home, titles=lambda _: "")
+            summary = end_block(graph, lanes_of(graph))
+            self.assertIn("Check the build", summary)
+            self.assertNotIn("<fill in>", summary)
+
     def test_titles_come_from_hermes_records_when_this_process_did_not_see_the_start(self) -> None:
         from omh.plugin_bundle.omh import delegation_ledger
 

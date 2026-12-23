@@ -95,6 +95,7 @@ from collections import Counter
 from typing import Any
 
 from ..code_mode_guidance import annotate_execute_code_result
+from ..delegation_ledger import annotate_refused_continue
 from ..delegation_snapshot import appended, messenger_snapshot
 from ..engagement_nudges import annotate_engagement_nudge
 from .. import runtime_paths
@@ -165,6 +166,11 @@ def _transform_tool_result(**kwargs: Any) -> str | None:
     )
     if annotated is not None:
         kwargs = {**kwargs, "result": annotated}
+    if kwargs.get("tool_name") == "delegate_task":
+        refused = annotate_refused_continue(kwargs.get("args"), kwargs.get("result"), kwargs.get("hermes_home"))
+        if refused is not None:
+            annotated = refused
+            kwargs = {**kwargs, "result": refused}
     nudged = annotate_engagement_nudge(
         tool_name=kwargs.get("tool_name"),
         result=kwargs.get("result"),

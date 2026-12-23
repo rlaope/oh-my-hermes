@@ -184,7 +184,9 @@ jobs:
       # per shard; sharding them would duplicate cost without new signal.
       - name: Static analysis (ruff)
         if: matrix.python-version == '3.11' && matrix.shard == 0
-        run: uv run --group lint ruff check src tests tools packaging
+        run: |
+          uv run --group lint ruff check src tests tools packaging
+          uv run --group lint ruff check --select F821 apps
       - name: Compile package
         if: matrix.shard == 0
         run: python -m compileall src

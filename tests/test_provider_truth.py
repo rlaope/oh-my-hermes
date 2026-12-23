@@ -25,7 +25,7 @@ from _local_package import load_local_package
 
 load_local_package()
 
-from omh.commands import setup as setup_module  # noqa: E402
+from omh.commands import setup as setup_cmd  # noqa: E402
 from omh.commands.language import LANGUAGE_CODES, tr  # noqa: E402
 from omh.commands.model_chains import _print_state, _state  # noqa: E402
 from omh.maintenance.doctor import doctor_ok, run_doctor  # noqa: E402
@@ -365,7 +365,7 @@ class DoctorProviderCheckTests(unittest.TestCase):
             _write_config(paths, "model:\n  default: anthropic/claude-opus-4.6\n  provider: auto\n")
             _write_invalid_record(paths)
             checks = run_doctor(paths)
-            summary = setup_module._doctor_operator_summary(checks)
+            summary = setup_cmd._doctor_operator_summary(checks)
             groups = {group["name"]: group for group in summary["groups"]}
             # hermes_model_routing, provider_entitlements and prompt_cache_route.
             self.assertEqual(groups["model_routing"]["total"], 3)
@@ -376,7 +376,7 @@ class DoctorProviderCheckTests(unittest.TestCase):
             # built from them alone leaves every other group empty.
             members = [check for check in checks if check.name in {"hermes_model_routing", "provider_entitlements"}]
             self.assertEqual(len(members), 2)
-            for group in setup_module._doctor_operator_summary(members)["groups"]:
+            for group in setup_cmd._doctor_operator_summary(members)["groups"]:
                 self.assertEqual(group["total"], 2 if group["name"] == "model_routing" else 0, group["name"])
         for code in LANGUAGE_CODES:
             self.assertTrue(tr(code, "doctor_group_model_routing").strip())

@@ -121,6 +121,20 @@ class ClaudeDescriptionProducerTests(unittest.TestCase):
         tail = shorten_description("[omh] " + "word " * 12 + "and the", 40)
         self.assertTrue(tail.endswith("word…"), tail)
 
+    def test_frontmatter_description_preserves_unicode_line_separators_and_ignores_malformed_json(self):
+        from omh.install.agent_skills_projection import _frontmatter_description, claude_skill_files
+
+        for sep in ("\u2028", "\u2029", "\u0085"):
+            desc = f"First{sep}second."
+            skill = f"---\nname: sample\ndescription: {json.dumps(desc, ensure_ascii=False)}\n---\nBody\n"
+            with self.subTest(sep=repr(sep)):
+                self.assertEqual(_frontmatter_description(skill), desc)
+                projected = claude_skill_files({"sample/SKILL.md": skill})
+                self.assertEqual(_frontmatter_description(projected["sample/SKILL.md"]), desc)
+        malformed = "---\nname: sample\ndescription: not valid json\n---\nBody\n"
+        self.assertIsNone(_frontmatter_description(malformed))
+        self.assertEqual(claude_skill_files({"sample/SKILL.md": malformed})["sample/SKILL.md"], malformed)
+
 
 class CommittedPackTests(unittest.TestCase):
     def test_committed_claude_pack_is_the_generated_copy_and_agent_skills_is_unflagged(self):
