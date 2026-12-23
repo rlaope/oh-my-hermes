@@ -2570,6 +2570,11 @@ GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
         "runner: reads the exact commit SHA of the task worktree to bind receipts and enforce "
         "fail-closed commit freshness. Read-only local object lookup, names no remote, writes nothing"
     ),
+    ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "ls-files")): (
+        "`git -c core.fsmonitor=false --no-optional-locks ls-files --error-unmatch -- <script>` in the Kanban "
+        "lifecycle verifier, run through `run_verification_command`: asks whether the script a card's check "
+        "starts is a tracked file. Read-only index lookup, names no remote, writes nothing"
+    ),
     ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "status")): (
         "`git -c core.fsmonitor=false --no-optional-locks status --porcelain=v1 --untracked-files=all` "
         "in the Kanban lifecycle verifier and completion gate, run through `run_verification_command`: "
