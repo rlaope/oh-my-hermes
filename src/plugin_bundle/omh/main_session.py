@@ -6,6 +6,7 @@ has no setting for this: chats and workers read one tool list, `platform_toolset
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Mapping
 from contextlib import closing
 from dataclasses import dataclass, field, replace
@@ -18,7 +19,9 @@ from typing import Any
 
 from . import card_contract, chat_card, kanban_board_reader, kanban_lifecycle, runtime_paths
 from .hermes_session_commands import host_command_turn, person_request_text
+from .jev_consent import _flatten
 from .local_middleware import local_llm_request_middleware
+from .memory_query_sanitizer import GATEWAY_ORIGIN_CLOSING, GATEWAY_ORIGIN_OPENING
 from .memory_state_files import state_file_lock, write_text_atomic
 from .omher_surface import omher_turn
 from .sqlite_readonly import connect_readonly
@@ -27,26 +30,29 @@ from .turn_authorship import turn_opened_by_person
 _LOG = logging.getLogger("omh.main_session")
 _CREATE, _STOP, _ANSWER, _NOTE = "kanban_create", "kanban_block", "kanban_unblock", "kanban_comment"
 _READS = frozenset({"read_file", "search_files"})
-_LOOKUPS = _READS | {"web_search", "web_extract"}
-_LOOKS = 12
-# The worker's tools. A connected one goes by its server, since a verb in its name says nothing: `create_file` is a note in
-# Obsidian. Only GitHub and its like are judged by what the tool writes. In doubt a tool stays with the chat.
+# The worker's tools. A connected one goes by its server's name: a word that stands for one thing counts anywhere in it, `terminal`
+# only as the whole name (Stripe has one too), and GitHub and its like go by what the tool writes. In doubt the chat keeps the tool.
 _WORK = re.compile(
     r"terminal|close_terminal|read_terminal|process_manage|write_file|patch|execute_code|delegate_task|computer_use|drive_preview|"
     r"browser_\w+|lsp_\w+|omh_(?!remember$|memory$)\w+|kanban_(?!(?:create|show|list|block|unblock|comment)$)\w+|"
-    r"(?:mcp|connectors)__(?:[^_]+_)*(?:(?:filesystem|fs|git|shell|bash|terminal|ssh|browser[^_]*|playwright|puppeteer|selenium|devtools|"
-    r"desktop_commander|serena|jupyter|e2b|code_(?:sandbox|runner|interpreter))(?:_[^_]+)*(?:__\w+)?|"
-    r"(?:github|gitlab|bitbucket|gitea|forgejo)(?:_[^_]+)*__\w*(?:create|update|delete|push|commit|edit|write)\w*(?:file|content|commit)s?)",
+    r"(?:mcp|connectors)__(?:(?:[^_]+_)*(?:filesystem|git|ssh|bash|zsh|powershell|tmux|iterm|playwright|puppeteer|selenium|stagehand|"
+    r"browserbase|devtools|desktop_commander|serena|jupyter|e2b|run_python|code_(?:sandbox|runner|interpreter)|kubernetes|vscode|jetbrains|"
+    r"neovim|xcode[^_]*|language_server|claude_code|codex)(?:_[^_]+)*|"
+    r"(?:(?:mcp|local|code|file|text|modal)_)*(?:fs|shell|terminal|browser|chrome|sandbox|editor|docker)(?:_(?:mcp|server|use))*)(?:__\w+)?|"
+    r"(?:mcp|connectors)__(?:[^_]+_)*(?:github|gitlab|bitbucket|gitea|forgejo)(?:_[^_]+)*__(?:GITHUB_)?"
+    r"(?:create|update|delete|push|commit|edit|write)(?:_\w+)?_(?:file|content|commit)s?(?!_(?:comment|status|note))(?:_\w+)?",
     re.IGNORECASE)
 _ANYBODY = "email"  # who can send one is not Hermes' choice, so there the chat only answers
-_FROM_BOT = '"from_bot": true'  # in the note Hermes puts above a message that joins a running turn
-# Without mode, model and key: the first two are not the chat's choice, and a card with a key gets no memory record.
+# Hermes' own marks: a bot joined, anybody joined, a restart (one kind repeats the old request, which nobody sent again), a file.
+_BOTS_NOTE = re.compile(re.escape(GATEWAY_ORIGIN_OPENING) + r'\n\{.*"from_bot": true.*\}\n' + re.escape(GATEWAY_ORIGIN_CLOSING))
+_JOINED = ("[OUT-OF-BAND USER MESSAGE", "[Context from the interrupted assistant response]")
+_RESUMED = re.compile(r"\A\[System note: (?:Your previous turn was interrupted mid-run.*|"
+                      r"(?:The previous turn was interrupted by |A new message has arrived\. ).*?\]\n\n)", re.DOTALL)
+_SENT = re.compile(r"^\[The user sent ", re.MULTILINE)
 _CARD_FIELDS = ("title", "body", "assignee", "workspace_kind", "workspace_path", "parents", "board")
-# Platforms Hermes binds to a turn that no person types into.
 _MACHINES = frozenset({"", "cron", "api_server", "webhook", "msgraph_webhook", "a2a", "acp"})
 _QUESTIONS = ("blocked", "block_loop_detected")
 _NEWS = ("completed", *_QUESTIONS, "gave_up", "crashed", "timed_out", "review_requested", "changes_requested")
-# A shared thread puts the sender's name in front (`[ana] [kanban] ...`); the rest of a wake is in the profile's language.
 _TASK = re.compile(r"^(?:\[[^\]\n]*\] )?\[kanban\].*?\b(t_[0-9a-f]{4,64})\b", re.MULTILINE)
 _REPORT = ("[OMH main session] A chat reads your kanban_complete summary and holds it against the card's Done when. Start it with "
            "the result itself, then say what you saw for each point and what you did not check or decided yourself. A "
@@ -79,10 +85,10 @@ class _Turn:
     origin: str | None  # what Hermes itself opened the turn for, until somebody writes into it
     persons: bool = False  # a person's own words, or an order they gave, stand behind it: it may act
     narrowed: bool = False
+    earlier: Counter[str] | None = None  # messages that joined a turn before this one; nobody joins one before its first request
     results: int = 0  # finished cards this turn tells about
     below: list[str] = field(default_factory=list)  # what goes under that answer as it stands
     marks: dict[str, int] = field(default_factory=dict)  # what counts as told once that answer is out
-    looks: int = 0
     replies: dict[str, str] = field(default_factory=dict)  # tool call -> what the chat wrote above its card for the person
     words: str = ""  # what the person just wrote
     waiting: dict[str, tuple[str, int]] = field(default_factory=dict)  # task -> board and event of a question shown before
@@ -90,7 +96,6 @@ class _Turn:
     before: _Turn | None = None  # the person's turn before it, when a question waited then and got no answer
 
 
-_choice: dict[Path, tuple[tuple[int, int], bool]] = {}  # what a config.yaml of this time and size chose
 _turns: dict[str, _Turn] = {}
 _earlier: dict[tuple[str, str, str], _Turn] = {}  # per chat, the next turn's `before`
 
@@ -101,17 +106,6 @@ def _safe(step: Callable[..., Any], *args: Any, failed: Any = None) -> Any:
     except Exception as exc:  # noqa: BLE001 - this module may not cost a turn its other OMH steps
         _LOG.warning("omh: main_session %s failed (%s)", getattr(step, "__name__", "step"), type(exc).__name__)
         return failed
-
-
-def chosen(home: Path) -> bool:
-    try:
-        stat = (home / "config.yaml").stat()
-        if _choice.get(home, (None,))[0] != (stat.st_mtime_ns, stat.st_size):
-            text = runtime_paths.plugin_setting_text((home / "config.yaml").read_text(encoding="utf-8"), "main_session")
-            _choice[home] = ((stat.st_mtime_ns, stat.st_size), (text or "").strip().lower() == "free")
-        return _choice[home][1]
-    except (OSError, ValueError, runtime_paths.RuntimeBindingError):
-        return False
 
 
 def _title(home: Path, session: str) -> str:
@@ -169,7 +163,7 @@ def open_turn(**kwargs: Any) -> dict[str, str] | None:
 
 def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
     home = runtime_paths.plugin_home(kwargs.get("hermes_home"), hermes=True)
-    if not chosen(home) or not kwargs.get("turn_id"):
+    if card_contract.setting(home, "main_session") != "free" or not kwargs.get("turn_id"):
         return None
     from agent.delegation_context import owned_kanban_task
     from gateway import session_context, session_ingress
@@ -177,7 +171,7 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
 
     if owned_kanban_task():
         return {"context": _REPORT}
-    message = str(kwargs.get("user_message") or "")
+    message = _flatten(kwargs.get("user_message"))[0]
     if (chat := _chat(home, str(kwargs.get("session_id") or ""))) is None:
         return None
     turn = _turns[str(kwargs["turn_id"])] = _Turn(chat, home, _hand_over(home), turn_origin())
@@ -185,10 +179,13 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
         del _turns[next(iter(_turns))]
     if turn.origin == "kanban_wake":
         return _news(turn, message)
-    words = person_request_text(f"{message}\n\n", messaging=chat[0] != "local").partition("\n\n[omher] ")[0].strip()
-    words = words.partition("]\n\n")[2] if words.startswith("[System note: ") else words  # Hermes goes on after a restart
+    said = _RESUMED.sub("", f"{message}\n\n")
+    own = person_request_text(said, messaging=chat[0] != "local")
+    sent = _SENT.search(said, 0, len(said) - len(own))  # a file counts as words: a worker that waits for it gets its path
+    words = (said[sent.start():] if sent else own).partition("\n\n[omher] ")[0].strip()
     source = getattr(session_context._SESSION_TURN_EVENT.get(), "source", None)
-    bot = getattr(source, "is_bot", False) or (session_ingress.admission_author.get() or {}).get("is_bot")
+    bot = getattr(source, "is_bot", False) or (session_ingress.admission_author.get() or {}).get("is_bot") or (
+        GATEWAY_ORIGIN_OPENING in said.partition("\n")[0] and _BOTS_NOTE.search(said))  # left over from the turn before
     # `/goal`, `/loop` and `/heartbeat` repeat an order the person typed: they act, but bring no new words.
     order = host_command_turn(message)
     turn.persons = not (turn.origin or bot or chat[0] == _ANYBODY) and (
@@ -338,9 +335,14 @@ def _narrow(request: Any, turn: _Turn | None) -> dict[str, Any] | None:
         return None
     from hermes_cli.plugin_session import turn_origin
 
-    if turn.origin and turn_origin() is None:  # somebody wrote into it
+    texts = (_flatten(row.get("content"))[0] for row in request.get("messages") or request.get("input") or ()
+             if isinstance(row, Mapping) and row.get("role") == "user")
+    framed = Counter(text for text in texts if text.startswith(_JOINED))
+    turn.earlier = framed if turn.earlier is None else turn.earlier
+    joined = framed - turn.earlier
+    if turn.origin and joined and turn_origin() is None:
         turn.origin, turn.persons = None, turn.chat[0] != _ANYBODY
-    if _FROM_BOT in str((request.get("messages") or request.get("input") or [""])[-1]):
+    if any(map(_BOTS_NOTE.search, joined)):
         turn.persons = False
     kept = [tool for tool, name in zip(tools, names) if name.startswith(wire) and not _WORK.fullmatch(name[len(wire):])]
     for at, tool in enumerate(kept):
@@ -368,10 +370,8 @@ def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | Non
         return _refuse("No person's message stands behind this turn, so it sends and changes nothing. Write your answer now, without a tool; "
                        "what else should happen is the person's to say.")
     args = args if isinstance(args, Mapping) else {}
-    calls = args.get("calls") if name == "tool_call" else None  # Hermes only answers that a work tool in there is no deferred one
-    inside = [str(call.get("name")) for call in calls if isinstance(call, Mapping)] if isinstance(calls, list) else []
-    if work := next((tool for tool in (name, *inside) if _WORK.fullmatch(tool)), ""):
-        return _refuse(f"This chat hands work over, so {work} does not run here. Give the work to the board with {_CREATE}.")
+    if _WORK.fullmatch(name):
+        return _refuse(f"This chat hands work over, so {name} does not run here. Give the work to the board with {_CREATE}.")
     if name == _ANSWER:
         return _safe(_answer, turn, args, failed=_refuse("The answer could not be passed on. Tell the person."))
     if name in (_NOTE, _CREATE):
@@ -380,13 +380,13 @@ def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | Non
         if name == _NOTE:
             return _safe(_change, turn, args, title, card, failed=_refuse(
                 "Something failed on the way, so the card may be new already. Look at it with kanban_show and tell the person what is true."))
+        folder, changed = args.get("workspace_path"), {"body": card} if reply else {}
+        if isinstance(folder, str) and folder and not Path(folder).is_absolute():  # Hermes never starts a card with "."
+            folder = changed["workspace_path"] = str((_safe(runtime_paths.runtime_cwd) or Path()) / Path(folder).expanduser())
         if card and card_contract.enabled(turn.home, args.get("assignee")):
-            if problem := _safe(chat_card.already_passes, card, args.get("workspace_path")):
+            if problem := _safe(chat_card.already_passes, card, folder):
                 return _refuse(f"OMH did not create this card: {problem}.")
-        return {"action": "modify", "args": {"body": card}} if reply else None
-    turn.looks += name in _LOOKUPS
-    if name in _LOOKUPS and turn.looks > _LOOKS:
-        return _refuse(f"Enough looked up in the chat. Answer with what you have, or give the rest to a worker with {_CREATE}.")
+        return {"action": "modify", "args": changed} if changed else None
     return None
 
 
@@ -421,7 +421,6 @@ def _answer(turn: _Turn, args: Mapping[str, Any]) -> dict[str, Any]:
         words += f"\n\n(The person's message before that one: {before.words})"
     with kanban_db_connect.connect_closing(board=board) as conn:
         kanban_db.add_comment(conn, task, "user", words)
-        # Hermes parks a worker's second question in triage, where kanban_unblock does not reach it.
         if rows[-1]["status"] == "triage" and kanban_db.specify_triage_task(conn, task):
             turn.restarted.add(task)
             return _answer(turn, args)

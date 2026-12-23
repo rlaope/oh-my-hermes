@@ -55,14 +55,16 @@ def enabled(hermes_home: str | Path, assignee: object = "") -> bool:
         root = hermes_root(hermes_home)
         named = root if name == "default" else root / "profiles" / name
         home = named if named.is_dir() else home
+    value = setting(home, SETTING)
+    return setting(home, "main_session") == "free" if value is None else value in {"1", "true", "on", "yes"}
+
+
+def setting(home: Path, name: str) -> str | None:
     try:
-        text = (home / "config.yaml").read_text(encoding="utf-8")
-        value = runtime_paths.plugin_setting_text(text, SETTING)
-        if value is None:
-            return (runtime_paths.plugin_setting_text(text, "main_session") or "").strip().lower() == "free"
+        value = runtime_paths.plugin_setting_text((home / "config.yaml").read_text(encoding="utf-8"), name)
     except (OSError, UnicodeDecodeError, runtime_paths.RuntimeBindingError):
-        return False
-    return str(value or "").strip().lower() in {"1", "true", "on", "yes"}
+        return ""
+    return value if value is None else value.strip().lower()
 
 
 def opened_by_omh(hermes_home: str | Path, board: str, key: object) -> bool:

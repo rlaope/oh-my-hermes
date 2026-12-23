@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 import subprocess
 import tempfile
@@ -80,7 +81,21 @@ class CheckTests(unittest.TestCase):
         shop, self.project = self.project, self.project / "tests"
         self.assertEqual(self.why("python3 -m unittest test_red"), "")
         self.assertIn("passes today", self.why("python3 -m unittest test_green"))
+        with contextlib.chdir(self.project):
+            self.project = Path(".")
+            self.assertEqual(self.why("python3 -m unittest test_red"), "")
         self.project = shop
+
+    def test_packages_at_the_root_count_for_a_project_inside(self) -> None:
+        self.project = self.project / "tests"
+        for folder in ("../node_modules", "../.venv", ".venv"):
+            (self.project / "uses.py").write_text(f"open('{folder}/pad.js')\n", encoding="utf-8")
+            subprocess.run(["git", "add", "uses.py"], cwd=self.project, check=True)
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "use it"], cwd=self.project, check=True)
+            self.assertEqual(self.why("python3 uses.py"), "", "not installed: it fails today")
+            (self.project / folder).mkdir()
+            (self.project / folder / "pad.js").touch()
+            self.assertIn("passes today", self.why("python3 uses.py"))
 
     def test_no_check_starts_once_the_time_is_over(self) -> None:
         ran, now = [], [0.0]

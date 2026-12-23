@@ -39,7 +39,7 @@ def head(body: object) -> tuple[str, str, str]:
 
 def already_passes(body: object, folder: object) -> str:
     """Why the card's checks could not tell finished work from none, or ""."""
-    place, until = Path(str(folder or "")), time.monotonic() + _SECONDS
+    place, until = Path(str(folder or "")).resolve(), time.monotonic() + _SECONDS
     checks = [check["argv"] for check in card_contract.read(body)[1]]
     if not folder or not checks or not place.is_dir():
         return ""
@@ -96,18 +96,19 @@ def _one_fails_in_a_copy(checks: Sequence[Sequence[str]], place: Path, until: fl
         copy = Path(folder) / root.name
         made = evidence_tool.run_verification_command(["git", "clone", "--quiet", "--shared", "--", str(root), str(copy)], workdir=root,
                                                       timeout=max(0, until - time.monotonic()), settings=_BARE_GIT)
-        copy /= place.relative_to(root)
-        if made["exit_code"] != 0 or not copy.is_dir():
+        inside = copy / place.relative_to(root)
+        if made["exit_code"] != 0 or not inside.is_dir():
             return False
-        for name in (".venv", "node_modules"):
-            if (place / name).is_dir() and not (copy / name).exists():
-                (copy / name).symlink_to(place / name, target_is_directory=True)
-        return any(_passes(argv, copy, until) is False for argv in checks)
+        for packages in (at / name for at in {root, place} for name in (".venv", "node_modules")):
+            link = copy / packages.relative_to(root)
+            if packages.is_dir() and not link.exists():
+                link.symlink_to(packages, target_is_directory=True)
+        return any(_passes(argv, inside, until) is False for argv in checks)
 
 
 def change(home: Path, board: Any, task: str, title: str, body: str) -> str:
     """Put the person's new wish on a card and let it run again, or say why not."""
-    from hermes_cli import kanban_db, kanban_db_connect, kanban_db_dispatch
+    from hermes_cli import kanban_db, kanban_db_connect
 
     lock = kanban_db_connect._dispatch_tick_lock  # private: a Hermes without it fails here, before anything changed
     gone = "There is no such open task. File what the person wants as a new one with kanban_create."
@@ -125,9 +126,12 @@ def change(home: Path, board: Any, task: str, title: str, body: str) -> str:
                     "it reads now. If the person only answers a worker's question, call kanban_unblock; to drop the task, kanban_block.")
         kanban_lifecycle.unpin_card(omh_home=runtime_paths.plugin_home(), hermes_home=home, board=board, task_id=task)
         with kanban_db.write_txn(conn):
-            if not conn.execute("UPDATE tasks SET title = ?, body = ? WHERE id = ? AND status != 'archived'", (title, body, task)).rowcount:
+            if not conn.execute("UPDATE tasks SET title = ?, body = ?, last_failure_error = NULL "  # with that error Hermes holds it back
+                                "WHERE id = ? AND status != 'archived'", (title, body, task)).rowcount:
                 return gone
             kanban_db._append_event(conn, task, "edited", {"fields": ["title", "body"]})
+            kanban_db._append_event(conn, task, "review_reopened", None)  # else an earlier link to a pull request holds it back for a day
+        kanban_db.notify_task_updated(conn, task, ["title", "body"], board=board)
         until, stopped = time.monotonic() + _TICK, False
         while not stopped:  # a dispatcher tick in between takes the stop for a crash and starts a worker that loses the card as well
             with lock(kanban_db.kanban_db_path(board=board)) as alone:
@@ -138,10 +142,6 @@ def change(home: Path, board: Any, task: str, title: str, body: str) -> str:
                  "review": kanban_db.reopen_review_task, "done": _reopen}
         while step := steps.pop(kanban_db.get_task(conn, task).status, None):  # a reviewer's question goes back to review first
             step(conn, task)
-        # A comment that links a pull request makes Hermes hold the card back for a day, unless it was handed on since.
-        if kanban_db_dispatch.check_respawn_guard(conn, task) == "active_pr":
-            with kanban_db.write_txn(conn):
-                kanban_db._append_event(conn, task, "review_reopened", None)
     return ""
 
 
