@@ -1,6 +1,7 @@
 """What a Kanban card must say before it starts, read from the card's own body.
 
-Off unless the profile that works the card sets ``plugins.entries.omh.settings.card_contract: on``.
+Off unless the profile that works the card sets ``plugins.entries.omh.settings.card_contract: on``, or
+``main_session: free`` without a ``card_contract`` of its own: that chat judges results by their checks.
 A card then needs five fields (goal, constraints, done when, evidence, known facts), and "done when"
 must hold a command in code marks. This module only reads text; `kanban_lifecycle` runs the command
 and refuses the start or the close.
@@ -52,7 +53,10 @@ def enabled(hermes_home: str | Path, assignee: object = "") -> bool:
         named = root if name == "default" else root / "profiles" / name
         home = named if named.is_dir() else home
     try:
-        value = runtime_paths.plugin_setting_text((home / "config.yaml").read_text(encoding="utf-8"), SETTING)
+        text = (home / "config.yaml").read_text(encoding="utf-8")
+        value = runtime_paths.plugin_setting_text(text, SETTING)
+        if value is None:
+            return (runtime_paths.plugin_setting_text(text, "main_session") or "").strip().lower() == "free"
     except (OSError, UnicodeDecodeError, runtime_paths.RuntimeBindingError):
         return False
     return str(value or "").strip().lower() in {"1", "true", "on", "yes"}

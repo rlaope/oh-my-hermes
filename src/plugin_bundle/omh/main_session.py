@@ -1,4 +1,4 @@
-"""`main_session: free`: a person's chat hands work to the Hermes board and hears each result once.
+"""`main_session: free`: a person's chat turns a line into a card, a board worker does it, the chat judges the result.
 
 Off unless the profile's `plugins.entries.omh.settings.main_session` is `free`. `open_turn` decides once per turn, from
 Hermes' own records, whether a person's chat runs it and who opened it; the rest of the turn reads that `_Turn`, and
@@ -17,7 +17,7 @@ import re
 import sqlite3
 from typing import Any
 
-from . import kanban_board_reader, runtime_paths
+from . import kanban_board_reader, kanban_lifecycle, runtime_paths
 from .hermes_session_commands import host_command_turn, person_request_text
 from .local_middleware import local_llm_request_middleware
 from .memory_state_files import state_file_lock, write_text_atomic
@@ -26,18 +26,27 @@ from .sqlite_readonly import connect_readonly
 from .turn_authorship import turn_opened_by_person
 
 _LOG = logging.getLogger("omh.main_session")
-_CREATE, _STOP, _ANSWER = "kanban_create", "kanban_block", "kanban_unblock"
+_CREATE, _STOP, _ANSWER, _NOTE = "kanban_create", "kanban_block", "kanban_unblock", "kanban_comment"
+_LOOKUPS = frozenset({"read_file", "search_files", "web_search", "web_extract"})
+_LOOKS = 12  # lookups one message may cost; whatever needs more is the worker's job
 # `tool_call` reaches deferred tools; `before_tool` judges each one it runs.
-_KEPT = frozenset({_CREATE, "kanban_show", "kanban_list", _STOP, _ANSWER, "clarify", "memory", "omh_remember", "session_search",
-                   "cronjob_manage", "web_search", "web_extract", "tool_search", "tool_describe", "tool_call"})
+_KEPT = _LOOKUPS | {_CREATE, "kanban_show", "kanban_list", _STOP, _ANSWER, _NOTE, "clarify", "memory", "omh_remember",
+                    "session_search", "cronjob_manage", "tool_search", "tool_describe", "tool_call"}
+# What a card takes from the chat. Mode, model and key are not the chat's choice, and a card with a key gets no memory record.
+_CARD_FIELDS = ("title", "body", "assignee", "workspace_kind", "workspace_path", "parents", "board")
 # Platforms Hermes binds to a turn that no person types into.
 _MACHINES = frozenset({"", "cron", "api_server", "webhook", "msgraph_webhook", "a2a", "acp"})
 _QUESTIONS = ("blocked", "block_loop_detected")
 _NEWS = ("completed", *_QUESTIONS, "gave_up", "crashed", "timed_out", "review_requested", "changes_requested")
 _TASK = re.compile(r"^\[kanban\].*?\b(t_[0-9a-f]{4,64})\b", re.MULTILINE)  # the rest of a wake is in the profile's language
-_REPORT = ("[OMH main session] The person may see only the first line of your kanban_complete summary, cut at 200 characters, "
-           "and a kanban_block reason cut at 160. Write the first line as the result itself, and the reason as one whole "
-           "question with its choices (background goes in a kanban_comment before it), both in the language of the request.")
+_REPORT = ("[OMH main session] A chat reads your kanban_complete summary and holds it against the card's Done when. Start it with "
+           "the result itself, then say what you saw for each point and what you did not check or decided yourself. A "
+           "kanban_block reason reaches the person as it stands: one whole question with its choices (background goes in a "
+           "kanban_comment before it). Write both in the language of the request.")
+_JUDGE = ("[OMH main session] A worker finished. Write the person the one message they get about it: a few short lines in the "
+          "language they wrote in, without a tool. Say first what they have now. Then hold the report against the card's Done "
+          "when and name what is weak, was not checked or was decided for them. What holds needs no word. Only the line about "
+          "OMH's check was seen by OMH; the rest is the worker's word.")
 
 
 @dataclass
@@ -46,6 +55,8 @@ class _Turn:
     home: Path
     hand_over: str
     narrowed: bool = False
+    judging: bool = False  # a finished task's result: one answer, no tool
+    looks: int = 0
     words: str = ""  # the person's; "" when nobody typed this turn
     waiting: dict[str, tuple[str, int]] = field(default_factory=dict)  # task -> board and event of a question shown before
     before: _Turn | None = None  # the person's turn before it, when a question waited then and got no answer
@@ -98,15 +109,26 @@ def _chat(home: Path, session: str) -> tuple[str, str, str] | None:
 def _hand_over(home: Path) -> str:
     folder = _safe(runtime_paths.runtime_cwd)
     profile = home.name if home.parent.name == "profiles" else "default"
-    place = f" with the project folder {folder} as its workspace (workspace_kind dir)" if folder else ""
+    place = f" with workspace_kind dir and workspace_path {folder}" if folder else ""
     board = " Use the board even where a note in this chat offers omher-thread blocks." if omher_turn() else ""
-    return (f"[OMH main session] This chat stays free for the person. Work goes to the worker `{profile}`: give it one "
-            f"kanban_create task{place}, keep the person's own words in its body, and confirm in one line. Reading "
-            f"or changing files is work too. Conversation, web questions and questions about tasks are not: answer those here.{board}")
+    return (f"[OMH main session] This chat stays free for the person. Whatever changes files, runs something or takes research goes "
+            f"to the worker `{profile}` as one task{place}; never do it here.{board} Conversation and questions about files, the "
+            "web or tasks are not work: answer those here.\n"
+            "First look up what the card needs, in a few quick reads: the project, your memory, earlier tasks. Then write the body "
+            "under these five labels, in the person's language:\n"
+            "Goal: what the person has afterwards\n"
+            "Constraints: what has to stay as it is, and what you decided where they left it open\n"
+            "Done when: what anybody can see once it works (When/Then is fine), and in code marks the command that shows it in the "
+            "project folder, such as `pytest`, or `test -s docs/name.md` for a document\n"
+            "Evidence: what the worker shows for each point\n"
+            "Known facts: the person's own words, then what you found and in which file\n"
+            "Leave out steps and design, the worker chooses them. Decide small things yourself. Only when nothing here can answer "
+            "and a wrong guess would waste the work, ask one question with options instead. Write nothing to the person before the "
+            "task exists, then confirm it in one line.")
 
 
 def open_turn(**kwargs: Any) -> dict[str, str] | None:
-    """`pre_llm_call`: the whole answer to board news, or a note for this turn's context."""
+    """`pre_llm_call`: the whole answer to board news, or a note for this turn's context (`alone`: and no other note)."""
     return _safe(_open, kwargs)
 
 
@@ -115,7 +137,6 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
     if not chosen(home) or not kwargs.get("turn_id"):
         return None
     from agent.delegation_context import owned_kanban_task
-    from hermes_cli.plugin_session import turn_origin
 
     if owned_kanban_task():
         return {"context": _REPORT}
@@ -126,7 +147,7 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
     _turns[str(kwargs["turn_id"])] = turn
     while len(_turns) > 500:
         del _turns[next(iter(_turns))]
-    if turn_origin() == "kanban_wake":
+    if _board_wake():
         return _news(turn, message)
     if not turn_opened_by_person(message, kwargs.get("display_kind") or "") or host_command_turn(message):
         return None
@@ -150,7 +171,7 @@ def _events(turn: _Turn, where: str, *values: str) -> dict[tuple[str, str], list
 
     `ping` is the last event Hermes' plain notice told; it counts one in a local chat as sent too, but shows none there."""
     found: dict[tuple[str, str], list[sqlite3.Row]] = {}
-    query = ("SELECT e.id, e.kind, e.payload, r.summary, t.id AS task, t.title, t.status, "
+    query = ("SELECT e.id, e.kind, e.payload, r.summary, t.id AS task, t.title, t.body, t.status, "
              "CASE s.platform WHEN 'local' THEN 0 ELSE s.last_ping_event_id END AS ping "
              "FROM kanban_notify_subs s JOIN tasks t ON t.id = s.task_id JOIN task_events e ON e.task_id = t.id "
              "LEFT JOIN task_runs r ON r.id = e.run_id WHERE s.platform = ? AND s.chat_id = ? AND "
@@ -173,30 +194,46 @@ def _text(row: sqlite3.Row) -> str:
     return str((payload.get("reason") if row["kind"] in _QUESTIONS else row["summary"] or payload.get("summary")) or "").strip()
 
 
-def _news(turn: _Turn, wake: str) -> dict[str, str] | None:
-    """End a board wake with everything this chat was not told yet; None leaves it to the model."""
-    told, marks, parts, others, tasks = _told(), {}, [], [], dict.fromkeys(_TASK.findall(wake))
+def _news(turn: _Turn, wake: str) -> dict[str, Any] | None:
+    """Answer a board wake with what this chat was not told yet. A result goes to the chat's model for one judging answer,
+    a question to the person as it stands; None leaves anything else to the model."""
+    told, marks, done, asks, others, tasks = _told(), {}, [], [], [], dict.fromkeys(_TASK.findall(wake))
     for task in tasks:
         found = _events(turn, "t.id = ?", task)
         if not found:
             return None
         for (board, _), rows in found.items():
-            mark, last = told.get(_key(turn, board, task), 0), rows[-1]
+            last, mark = rows[-1], told.get(_key(turn, board, task), 0)
+            closed = [row for row in rows if row["kind"] == "completed" and last["status"] in ("done", "archived")][-1:]
             for row in rows:
-                kind, title, text = row["kind"], row["title"], _text(row)
-                if row["id"] <= max(abs(mark), row["ping"]) or (kind in _QUESTIONS and row["status"] not in ("blocked", "triage")):
+                if row["id"] <= max(abs(mark), row["ping"]):
                     continue
-                if kind == "completed" and text:
-                    parts.append(f"✅ {title}\n\n{text}")
-                elif row is last:
-                    asks = kind in _QUESTIONS and text
-                    (parts if asks else others).append(f"⏸ {title} ({task})\n\n{text}" if asks else f"⚠ {title} ({task}): {kind}")
+                if row in closed:
+                    done.append(_finished(turn, board, row))
+                elif row is last and row["kind"] in _QUESTIONS and row["status"] in ("blocked", "triage") and _text(row):
+                    asks.append(f"⏸ {row['title']} ({task})\n\n{_text(row)}")
+                elif row is last and (row["kind"] not in _QUESTIONS or row["status"] in ("blocked", "triage")):
+                    others.append(f"⚠ {row['title']} ({task}): {row['kind']}")
             if last["id"] > abs(mark):
                 marks[_key(turn, board, task)] = last["id"]
-    if not tasks or (others and not parts):
+    if not tasks or (others and not done and not asks):
         return None
     _safe(_mark, marks)
-    return {"action": "block", "message": "\n\n".join(parts + others) or "[SILENT]"}
+    if not done:
+        return {"action": "block", "message": "\n\n".join(asks + others) or "[SILENT]"}
+    turn.judging = True
+    more = ["Add this below your message, word for word:", *asks, *others] if asks or others else []
+    return {"context": "\n\n".join([_JUDGE, *done, *more]), "alone": True}
+
+
+def _finished(turn: _Turn, board: str, row: sqlite3.Row) -> str:
+    receipt = kanban_lifecycle.load_task_receipt(
+        omh_home=runtime_paths.plugin_home(), board=board, task_id=row["task"], hermes_home=turn.home) or {}
+    checks = ", ".join(f"`{check['check_id']}`" for check in receipt.get("checks", ())) if receipt.get("ok") is True else ""
+    seen = f"OMH ran {checks} itself on commit {receipt['commit_sha'][:10]}, and it passed." if checks else "OMH ran no check for this card."
+    # Hermes moves a note over 10,000 characters to a file, which this turn could not open.
+    return (f"Card \"{row['title']}\":\n{(row['body'] or '')[:3500]}\n\n{seen}\n\n"
+            f"The worker's report:\n{_text(row)[:4500] or '(none)'}")
 
 
 def _key(turn: _Turn, board: str, task: str) -> str:
@@ -240,6 +277,9 @@ def _narrow(request: Any, turn: _Turn | None) -> dict[str, Any] | None:
         inner = tool.get("function") or tool
         if inner["name"] == wire + _CREATE:  # the hand-over text sits on the tool, so a chat without it is told nothing
             inner = {**inner, "description": f"{turn.hand_over}\n\n{inner.get('description') or ''}"}
+            for key in {"parameters", "input_schema"} & inner.keys():
+                fields = inner[key].get("properties") or {}
+                inner[key] = {**inner[key], "properties": {name: fields[name] for name in fields if name in _CARD_FIELDS}}
             kept[at] = {**tool, "function": inner} if "function" in tool else inner
     mark = next((tool["cache_control"] for tool in tools if "cache_control" in tool), None)
     if mark is not None and not any("cache_control" in tool for tool in kept):
@@ -250,10 +290,31 @@ def _narrow(request: Any, turn: _Turn | None) -> dict[str, Any] | None:
 def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | None:
     """`pre_tool_call`, after OMH's own gates: refuse what the chat was not offered, and pass on an answer."""
     turn, name = _turns.get(str(kwargs.get("turn_id"))), str(kwargs.get("tool_name") or "")
-    if turn and turn.narrowed and name == _ANSWER:
+    if turn is None or not turn.narrowed:
+        return None
+    if turn.judging and _safe(_board_wake, failed=True):
+        return _refuse("This turn is one answer about finished work. Write it now, without a tool.")
+    if name not in _KEPT:
+        return _refuse(f"This chat hands work over, so {name} does not run here. Give the work to the board with {_CREATE}.")
+    if name == _ANSWER:
         return _safe(_answer, turn, args, failed=_refuse("The answer could not be passed on. Tell the person."))
-    return None if turn is None or not turn.narrowed or name in _KEPT else _refuse(
-        f"This chat hands work over, so {name} does not run here. Give the work to the board with {_CREATE}.")
+    if name == _NOTE and (not turn.words or _task_of(args) in turn.waiting):
+        return _refuse(f"Only what the person just wrote goes on a task. If it answers the worker's question, call {_ANSWER}.")
+    turn.looks += name in _LOOKUPS
+    if name in _LOOKUPS and turn.looks > _LOOKS:
+        return _refuse(f"Enough looked up in the chat. Answer with what you have, or give the rest to a worker with {_CREATE}.")
+    return None
+
+
+def _board_wake() -> bool:
+    """False once the person wrote into the turn: Hermes then no longer names the board as its origin."""
+    from hermes_cli.plugin_session import turn_origin
+
+    return turn_origin() == "kanban_wake"
+
+
+def _task_of(args: object) -> str:
+    return str(args.get("task_id") or "") if isinstance(args, Mapping) else ""
 
 
 def _refuse(message: str) -> dict[str, str]:
@@ -261,7 +322,7 @@ def _refuse(message: str) -> dict[str, str]:
 
 
 def _answer(turn: _Turn, args: object) -> dict[str, Any]:
-    task = str(args.get("task_id") or "") if isinstance(args, Mapping) else ""
+    task = _task_of(args)
     board, event = turn.waiting.pop(task, ("", 0))
     rows = _events(turn, "t.id = ?", task).get((board, task))
     if not turn.words or not rows or rows[-1]["id"] != event:
@@ -281,10 +342,23 @@ def _answer(turn: _Turn, args: object) -> dict[str, Any]:
 
 
 def after_tool(kwargs: Mapping[str, Any], args: object) -> None:
-    """`post_tool_call`: a chat is not told about a stop it made itself."""
-    turn = _turns.get(str(kwargs.get("turn_id")))
-    if turn and kwargs.get("tool_name") == _STOP and isinstance(args, Mapping) and '"ok": true' in str(kwargs.get("result")):
-        _safe(_stopped, turn, str(args.get("task_id") or ""))
+    """`post_tool_call`: a chat hears of a task it filed only through its own answer, and not of a stop it made itself."""
+    turn, name, result = _turns.get(str(kwargs.get("turn_id"))), kwargs.get("tool_name"), str(kwargs.get("result"))
+    if turn and isinstance(args, Mapping) and '"ok": true' in result:
+        if name == _CREATE:
+            _safe(_filed, turn, args, result)
+        elif name == _STOP:
+            _safe(_stopped, turn, _task_of(args))
+
+
+def _filed(turn: _Turn, args: Mapping[str, Any], result: str) -> None:
+    from hermes_cli import kanban_db_connect, kanban_db_notify
+
+    created = json.loads(result)
+    if created.get("subscribed"):
+        with kanban_db_connect.connect_closing(board=args.get("board")) as conn:
+            kanban_db_notify.add_notify_sub(conn, task_id=created["task_id"], platform=turn.chat[0], chat_id=turn.chat[1],
+                                            thread_id=turn.chat[2] or None, delivery_mode="wake")
 
 
 def _stopped(turn: _Turn, stopped: str) -> None:

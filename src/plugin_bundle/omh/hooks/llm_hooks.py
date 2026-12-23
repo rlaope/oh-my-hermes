@@ -785,7 +785,7 @@ def pre_llm_call(**kwargs) -> dict[str, object] | None:
     suggestion in `hermes` mode, its one-line instruction (`next_prompt`).
     """
     opened = main_session.open_turn(display_kind=_turn_display_kind(kwargs.get("conversation_history")), **kwargs) or {}
-    if opened.get("action"):
+    if opened.get("action") or opened.get("alone"):
         return opened
     payload = _with_room_instruction(_turn_context(**kwargs), _room_instruction(kwargs))
     payload = _with_room_instruction(payload, opened.get("context", ""))
