@@ -10,10 +10,10 @@ comment. Comments wake nobody and send no message.
 (a run of the card, or a session delegated from one, however deep) is a clean
 review when it was asked to review, completed, delegated nothing, called only
 tools in ``_READS`` and at least one, and has a model with a known maker on
-record for every segment. A dag child's own report is no writing. Every other
-conversation counts as writing. The card is independent when the maker of a
-clean review wrote nothing on it and the maker of everything written is known.
-What a terminal command changed is not on record.
+record for every segment. Every other conversation counts as writing. The card
+is independent when the maker of a clean review wrote nothing on it and the
+maker of everything written is known. What a terminal command changed is not
+on record.
 """
 
 from __future__ import annotations
@@ -28,9 +28,9 @@ import sqlite3
 from typing import Any, Final
 
 from . import runtime_paths
-from .dag_run import REVIEW_CATEGORIES, handoff_path, leading_check_role
+from .dag_run import handoff_path
 from .delegation_backend_mode import OMH_BACKEND, read_backend_mode
-from .delegation_ledger import child_title, read_ledger
+from .delegation_ledger import read_ledger
 from .hermes_delegation import _conversation_session_ids
 from .kanban_board_reader import _worker_state_db, hermes_root
 from .sqlite_readonly import connect_readonly
@@ -42,8 +42,7 @@ _UNKNOWN: Final = "an unknown model"
 _MAKERS: Final = re.compile(r"(?<![a-z])(claude|gpt|gemini|grok|glm|deepseek|qwen|kimi|minimax)(?![a-z])")
 _READS: Final = frozenset({
     "read_file", "search_files", "terminal", "process_manage", "skill_view", "skills_list", "web_search", "web_extract",
-    "vision_analyze", "tool_search", "tool_describe", "kanban_show", "kanban_comment", "kanban_heartbeat", "kanban_complete",
-    "todo_list", "session_search"})
+    "vision_analyze", "tool_search", "tool_describe", "kanban_show", "kanban_comment", "kanban_heartbeat", "kanban_complete"})
 
 
 def maker(model: str) -> str:
@@ -92,13 +91,11 @@ def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outco
         for ledger in filter(None, (read_ledger(omh_home, segment) for segment in conversations[0][0])):
             children = {child["child_session_id"]: child for child in ledger["children"]}
             for name, child in children.items():
-                route, node = child["route"], child.get("dag")
-                if leading_check_role(child_title(child["subagent_id"])) == "review" or (
-                        route.get("origin") == OMH_BACKEND and route.get("category") in REVIEW_CATEGORIES):
+                if child["review"]:
                     asked.add(name)
-                if node and node.get("attempt"):  # only a node the run's record knows
-                    reports[name] = {str(handoff_path(omh_home, segment, node["run"], node["node"]))
-                                     for segment in conversations[0][0]}
+                    if node := child.get("dag"):
+                        reports[name] = {str(handoff_path(omh_home, segment, node["run"], node["node"]))
+                                         for segment in conversations[0][0]}
                 if "stop" in child:
                     stops.add((name, child["stop"]["status"]))
             stops |= {(stop["child_session_id"], stop["status"]) for stop in ledger["unjoined_stops"]}

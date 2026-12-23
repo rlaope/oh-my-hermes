@@ -1,15 +1,19 @@
 """`delegation.backend: omh`: OMH picks each child's model from its own records, whatever the dispatching model says.
 
-A task goes the way Hermes sends it: `pre_tool_call` first (`dispatch_route_directive`), then the backend's `route_task`,
-then `subagent_start`. No task here names a model, role or tier unless the test is about that.
+A call goes the way Hermes runs it (agent/tool_executor.py, agent/subagents/spawn.py), through what the plugin registered:
+`pre_tool_call` in a copy of the context, then, inside the `tool_execution` middleware, `route_task` for every task and
+after that `subagent_start` for every child. No task here names a model, role or tier unless the test is about that.
 """
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+import contextvars
 import json
 import os
 from pathlib import Path
 import re
+import threading
 import time
 import unittest
 from unittest import mock
@@ -22,11 +26,10 @@ import test_card_review as cards  # noqa: E402  (helpers only)
 import test_dag_tool as dag_tests  # noqa: E402  (helpers only)
 from _delegation_state import PARENT, start  # noqa: E402
 from test_card_review import GEMINI, OPUS, run  # noqa: E402
+from test_local_session_status import _Host  # noqa: E402
 
-from omh.plugin_bundle.omh import dag_run, runtime_paths  # noqa: E402
+from omh.plugin_bundle.omh import delegation_ledger, register  # noqa: E402
 from omh.plugin_bundle.omh.delegation_ledger import read_ledger  # noqa: E402
-from omh.plugin_bundle.omh.delegation_provider import OmhDelegationProvider  # noqa: E402
-from omh.plugin_bundle.omh.delegation_route_restore import dispatch_route_directive  # noqa: E402
 
 GPT, LUNA = "gpt-6.2-sol", "gpt-6-luna"
 CONFIG = """\
@@ -47,9 +50,16 @@ delegation:
 """
 
 
+class _Plugin(_Host):
+    def register_delegation_provider(self, provider: object) -> None:
+        self.provider = provider
+
+
 class _Routes(cards._Card):
     def setUp(self) -> None:
         super().setUp()
+        self.plugin = _Plugin()
+        register(self.plugin)
         Path(self.home.hermes, "config.yaml").write_text(CONFIG, encoding="utf-8")
         self.serve(GPT, LUNA, GEMINI)
         dag_tests.slots_table(self.home)
@@ -62,11 +72,38 @@ class _Routes(cards._Card):
             OPUS: {"provider": "house", "model": OPUS},
             **{model: {"provider": "other", "model": model} for model in models}}}), encoding="utf-8")
 
-    def routes(self, *tasks: dict, args: dict | None = None, session: str = PARENT, settings: dict | None = None) -> list[dict]:
-        dispatch_route_directive(tool_name="delegate_task", tool_input=args or {"tasks": list(tasks)}, session_id=session,
-                                 task_id="", **self.home.hooks())
+    def routes(self, *tasks: dict, session: str = PARENT, settings: dict | None = None, tools: tuple | None = None,
+               between: object = lambda: None) -> list[dict]:
+        """Each task's route. With ``tools`` a child runs for each task, on that model and with those tools."""
+        call = {"tool_name": "delegate_task", "args": {"tasks": list(tasks)}, "session_id": session}
         config = {"backend": "omh", "backends": {"omh": settings or {}}}
-        return [OmhDelegationProvider().route_task(task, config) for task in tasks]
+
+        def spawn(args: dict) -> list[dict]:
+            found = [self.plugin.provider.route_task({**task, "index": index}, config) for index, task in enumerate(args["tasks"])]
+            for index, used in enumerate(tools or ()):
+                name = f"{session}-{index}"
+                self.worked(name, found[index].get("model", OPUS), parent=session, tools=used)
+                start(self.home, name, f"sa-{index}-{index:08x}", args["tasks"][index]["goal"], parent=session, now=time.time())
+                self.stopped(name, tools=used, parent=session)
+            return found
+
+        contextvars.copy_context().run(self.plugin.hooks["pre_tool_call"], **call, task_id="", turn_id="t", tool_call_id="c")
+        between()
+        middleware = self.plugin.middleware.get("tool_execution")
+        return middleware(**call, next_call=spawn) if middleware else spawn(call["args"])
+
+    def recorded(self, session: str = PARENT) -> list[str]:
+        """The model OMH recorded for each child of ``session``, in task order; "" for a child without a pick."""
+        return [child["route"].get("wire_model", "") for child in read_ledger(self.home.omh, session)["children"]]
+
+    def finish(self, *arguments: object, **fields: object) -> list[tuple]:
+        """Closing a card writes a config of its own: put this one back."""
+        path = Path(self.home.hermes, "config.yaml")
+        config = path.read_text(encoding="utf-8")
+        try:
+            return super().finish(*arguments, **fields)
+        finally:
+            path.write_text(config, encoding="utf-8")
 
     def model(self, goal: str, **fields: str) -> str:
         return self.routes({"goal": goal, **fields})[0].get("model", "the caller's")
@@ -86,18 +123,45 @@ class PickedRouteTest(_Routes):
         self.assertEqual([(route["provider"], route["model"], route["label"]) for route in routes], [
             ("other", GPT, "omh:unspecified-high"), ("other", LUNA, "omh:quick"), ("house", OPUS, "omh:writing")])
 
-    def test_a_node_moves_one_place_on_after_a_provider_error(self) -> None:
+    def failed(self, goal: str, *tools: str) -> dict:
+        """The route of a node whose child then ended in a provider error, after it used ``tools``."""
+        (route,) = self.routes({"goal": goal}, tools=(tools,))
+        node = re.findall(r"/(\w+)]", goal)[0]
+        self.assertEqual(dag_tests.call(action="settle", run="feat", node=node, outcome="failed", provider_error=True)["status"], "ok")
+        return route
+
+    def test_a_node_moves_on_to_a_model_not_tried_yet_after_a_provider_error(self) -> None:
         self.define(dag_tests.node("a", category="unspecified-high", scope=("a.py",)))
-        self.assertEqual(self.model("Node a [dag:feat/a]"), GPT)
-        dag_tests.child_started(self.home, "feat", "a")
-        dag_tests.call(action="settle", run="feat", node="a", outcome="failed", provider_error=True)
+        self.assertEqual(self.failed("Node a [dag:feat/a]")["model"], GPT)
         self.assertEqual(self.model("Node a [dag:feat/a]"), OPUS)
+
+    def test_a_retried_review_takes_the_maker_that_is_left(self) -> None:
+        self.define(dag_tests.node("check", category="review-deep", role="review"))
+        self.assertEqual(self.failed("Check it [dag:feat/check]", "patch")["model"], GPT)
+        self.assertEqual(self.model("Check it [dag:feat/check]"), GEMINI)
+
+    def test_a_retried_review_does_not_get_the_model_that_failed_again(self) -> None:
+        self.home.execute("UPDATE session_model_usage SET model = ?", (GPT,))
+        self.serve(GPT)
+        self.define(dag_tests.node("check", category="review-deep", role="review"))
+        first = self.failed("Check it [dag:feat/check]")
+        self.assertEqual((first["model"], first["fallback_providers"]), (OPUS, []))
+        (second,) = self.routes({"goal": "Check it [dag:feat/check]"})
+        self.assertEqual((second["model"], second["fallback_providers"]), (GPT, []))
+        self.assertIn("no other maker left", second["label"])
+
+    def test_a_review_with_no_model_left_says_so_and_takes_no_fallback_of_the_profile(self) -> None:
+        self.serve()
+        self.define(dag_tests.node("check", category="review-deep", role="review"))
+        self.assertEqual(self.failed("Check it [dag:feat/check]")["model"], OPUS)
+        self.assertEqual(self.routes({"goal": "Check it [dag:feat/check]"}), [
+            {"label": "omh:review-deep (caller's model: none of its own is left)", "fallback_providers": []}])
 
     def test_a_model_nobody_set_up_is_passed_over_and_an_empty_chain_says_so(self) -> None:
         self.define(dag_tests.node("a", category="quick", scope=("a.py",)))
         self.serve()
         (route,) = self.routes({"goal": "Node a [dag:feat/a]"})
-        self.assertEqual(route, {"label": "omh:quick (caller's model: none of its own is set up)"})
+        self.assertEqual(route, {"label": "omh:quick (caller's model: none of its own is left)"})
 
     def test_work_without_a_record_runs_on_the_callers_model(self) -> None:
         self.assertEqual(self.routes({"goal": "Count the lines"}, {"goal": "Node a [dag:feat/a]"}), [{}, {}])
@@ -107,15 +171,44 @@ class PickedRouteTest(_Routes):
         self.worked("stranger", OPUS)
         self.assertEqual(self.routes({"goal": "Node a [dag:feat/a]"}, session="stranger"), [{}])
 
-    def test_tasks_sent_as_text_are_read_as_hermes_reads_them(self) -> None:
-        task = {"goal": cards.REVIEW}
-        self.assertEqual(self.routes(task, args={"tasks": json.dumps([task])})[0]["model"], GPT)
-        self.assertEqual(self.routes({"goal": "Review b"}, args={"tasks": "[not json"}), [{}])
+    def test_a_mark_no_run_knows_picks_nothing_whatever_the_first_word(self) -> None:
+        self.define(dag_tests.node("a", scope=("a.py",)))
+        self.assertEqual(self.routes({"goal": "Review the parser [dag:feat/ghost]"}), [{}])
+
+    def test_two_chats_at_once_with_the_same_goal_each_get_their_own(self) -> None:
+        for chat in ("chat-a", "chat-b"):
+            self.worked(chat, OPUS, tools=("patch",))
+        self.worked("builder", GPT, parent="chat-a", tools=("patch",))
+        both = threading.Barrier(2)  # neither call goes on before both hooks have run
+        with ThreadPoolExecutor(2) as pool:
+            found = [pool.submit(self.routes, {"goal": "Review the diff"}, session=chat, tools=(("read_file",),),
+                                 between=lambda: both.wait(20)) for chat in ("chat-a", "chat-b")]
+        self.assertEqual([future.result()[0]["model"] for future in found], [GEMINI, GPT])
+        self.assertEqual([self.recorded("chat-a"), self.recorded("chat-b")], [[GEMINI], [GPT]])
+
+    def test_a_call_leaves_nothing_behind(self) -> None:
+        for backend in ("omh", "default"):
+            with self.subTest(backend):
+                Path(self.home.hermes, "config.yaml").write_text(CONFIG.replace("backend: omh", f"backend: {backend}"), encoding="utf-8")
+                self.routes({"goal": "Review the zebra crossing"})
+                self.assertNotIn("zebra", repr(vars(delegation_ledger)))
+        self.assertEqual(self.plugin.provider.route_task({"goal": cards.REVIEW, "index": 0}, {"backend": "omh"}), {})
 
     def test_a_tier_the_person_configured_comes_first(self) -> None:
         settings = {"tiers": {"balanced": {"provider": "house", "model": "claude-sonnet-5-6"}}}
         (named, silent) = self.routes({"goal": cards.REVIEW, "omh_tier": "balanced"}, {"goal": cards.REVIEW}, settings=settings)
         self.assertEqual((named["model"], silent["model"]), ("claude-sonnet-5-6", GPT))
+
+    def test_a_default_route_the_person_configured_comes_first_and_the_card_stays_honest(self) -> None:
+        self.define(dag_tests.node("a", category="unspecified-high", scope=("a.py",)))
+        for model, verdict in (("claude-sonnet-5-6", "not independent"), (GEMINI, "independent")):
+            with self.subTest(model):
+                settings = {"default_route": {"provider": "house", "model": model}}
+                routes = self.routes({"goal": cards.REVIEW}, {"goal": "Node a [dag:feat/a]"}, {"goal": cards.REVIEW, "omh_role": "reviewer"},
+                                     settings=settings)
+                self.assertEqual([route["model"] for route in routes], [model] * 3)
+                self.child(f"on-{model}", model, goal=cards.REVIEW)
+                self.assertEqual(self.line().split(" · ")[2], verdict)
 
     def test_a_record_that_cannot_be_read_is_logged_and_the_child_still_starts(self) -> None:
         self.home.execute("DROP TABLE session_model_usage")
@@ -128,7 +221,6 @@ class ReviewerTest(_Routes):
         self.assertEqual(self.model(cards.REVIEW), GPT)
         self.child("build", GPT, tools=("patch",))
         self.assertEqual(self.model(cards.REVIEW), GEMINI)
-        self.assertEqual(self.model("Look at the diff", omh_role="reviewer"), GEMINI)
 
     def test_an_earlier_review_that_only_read_does_not_use_its_maker_up(self) -> None:
         self.child("review", GPT, goal=cards.REVIEW)
@@ -144,18 +236,39 @@ class ReviewerTest(_Routes):
         self.serve()
         (route,) = self.routes({"goal": cards.REVIEW})
         self.assertEqual((route["model"], route["fallback_providers"]), (OPUS, []))
-        self.assertIn("no other maker set up", route["label"])
+        self.assertIn("no other maker left", route["label"])
         self.child("review", route["model"], goal=cards.REVIEW)
         self.assertNotIndependent()
 
-    def test_the_picked_route_is_recorded_and_counts_as_asking_for_a_review(self) -> None:
-        goal = "Look at the diff"
-        self.assertEqual(self.model(goal, omh_role="reviewer"), GPT)
-        self.child("look", GPT, goal=goal)
-        ((entry,),) = (read_ledger(self.home.omh, PARENT)["children"],)
-        self.assertEqual({key: entry["route"][key] for key in ("origin", "category", "wire_model")},
-                         {"origin": "omh", "category": "review-deep", "wire_model": GPT})
-        self.assertIndependent()
+    def test_two_equal_goals_in_one_call_each_keep_their_own_route(self) -> None:
+        settings = {"tiers": {"fast": {"provider": "other", "model": GEMINI}}}
+        for chat, goal, first, picked, verdict in (
+                ("by-role", "Look at auth.py", {"omh_role": "reviewer"}, "", ["no clean review", "not independent"]),
+                ("by-word", "Review auth.py", {}, GPT, [f"reviewed by {GEMINI}", "independent"])):
+            with self.subTest(goal):
+                self.worked(chat, OPUS, tools=("patch",))
+                self.routes({"goal": goal, **first}, {"goal": goal, "omh_tier": "fast"}, settings=settings, session=chat,
+                            tools=(("patch",), ("read_file",)))
+                self.assertEqual(self.line(run(session=chat)).split(" · ")[1:], verdict)
+                self.assertEqual(self.recorded(chat), [picked, ""])
+
+    def test_a_child_whose_id_names_no_task_gets_no_route(self) -> None:
+        def spawn(args: dict) -> None:
+            self.assertEqual(self.plugin.provider.route_task({**args, "index": 0}, {"backend": "omh"})["model"], GPT)
+            self.worked("odd", GPT, parent=PARENT)
+            start(self.home, "odd", "child-1", args["goal"], now=time.time())
+
+        self.plugin.middleware["tool_execution"](tool_name="delegate_task", args={"goal": cards.REVIEW}, session_id=PARENT,
+                                                 next_call=spawn)
+        self.assertEqual(self.recorded(), [""])
+
+    def test_a_dag_part_is_a_review_by_its_recorded_role_not_by_its_first_word(self) -> None:
+        self.define(dag_tests.node("fix", category="unspecified-high", role="build", scope=("a.py",), label="Review comments fix"),
+                    dag_tests.node("look", category="review-deep", role="review", label="Second pair of eyes"))
+        self.routes({"goal": "Review comments fix [dag:feat/fix]"}, tools=(("terminal",),))
+        self.assertEqual(self.line(), f"Written by {OPUS}, {GPT} · no clean review · not independent")
+        self.child("c-look", GEMINI, goal="Second pair of eyes [dag:feat/look]")
+        self.assertEqual(self.line(), f"Written by {OPUS}, {GPT} · reviewed by {GEMINI} · independent")
 
     def test_a_dag_reviewers_own_report_is_no_writing_and_any_other_file_is(self) -> None:
         given = self.define(dag_tests.node("check", category="review-deep", role="review"),
@@ -175,11 +288,8 @@ class ReviewerTest(_Routes):
                 self.home.execute("DELETE FROM messages WHERE session_id = ? AND tool_calls LIKE '%write_file%'", (child,))
                 self.assertIndependent()
 
-    def test_a_mark_no_run_knows_lets_no_file_through(self) -> None:
-        self.define(dag_tests.node("check", category="review-deep", role="review"))
+    def test_a_mark_no_run_knows_asks_for_no_review(self) -> None:
         self.child("c-ghost", GPT, goal="Review the parser [dag:feat/ghost]", tools=("terminal",))
-        self.assertIndependent()
-        self.wrote("c-ghost", str(dag_run.handoff_path(runtime_paths.plugin_home(), PARENT, "feat", "ghost")))
         self.assertNotIndependent()
 
     def wrote(self, session: str, path: str) -> None:
@@ -191,7 +301,7 @@ class ReviewerTest(_Routes):
 
     def test_a_tool_loaded_on_demand_counts_as_the_tool_it_ran(self) -> None:
         self.child("review", GPT, goal=cards.REVIEW)
-        self.arguments("review", "tool_call", {"calls": [{"name": "session_search", "arguments": {}}]})
+        self.arguments("review", "tool_call", {"calls": [{"name": "search_files", "arguments": {}}]})
         self.assertIndependent()
         self.arguments("review", "tool_call", {"calls": [{"name": "read_file", "arguments": {}}, {"name": "patch", "arguments": {}}]})
         self.assertNotIndependent()

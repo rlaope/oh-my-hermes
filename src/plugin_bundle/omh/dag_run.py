@@ -3028,8 +3028,7 @@ def calls_for(
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Ready nodes as `delegate_task` calls, one per category (and route fallback), at most ``free_slots`` calls.
 
-    ``together``: nodes of every category share a call, for a turn that runs its calls one after the other (a card)
-    under a backend that picks each task's model itself.
+    ``together``: nodes of every category share a call, under a backend that picks each task's model itself.
 
     ``separate``: Hermes answers a call once, when its slowest task ends (``delegation.independent_completions``
     off, its default), so a node that shares a call with a longer one is settled late and the nodes waiting on it
@@ -3070,7 +3069,7 @@ def calls_for(
                 and retries >= len(selected["model_chain"])):
             raise DagRefusal("identity_chain_exhausted", "This node has tried every entry in its identity chain.")
         key = (str(node["category"]), fallback, retries, bool(node.get("local")), identity)
-        groups.setdefault(("", False, 0, False, "") if together else key, []).append(node_id)
+        groups.setdefault(("", False, 0, False, identity) if together else key, []).append(node_id)
     calls: list[dict[str, Any]] = []
     held: list[str] = []
     size = max(1, per_call)
@@ -3094,7 +3093,7 @@ def calls_for(
             planned[key] = split
     for (category, fallback, retries, local, identity), chunks in planned.items():
         route, option = _call_route(category, fallback, retries, backend, local, identity)
-        if identity and "backend" in route and route.get("status") not in ("option_selected", "picked_in_code"):
+        if identity and "backend" in route and route.get("status") != "option_selected":
             raise DagRefusal("identity_route_unavailable", "The backend cannot apply the selected identity's route.")
         for chunk in chunks:
             if left is not None:
@@ -3536,6 +3535,9 @@ def settle(
             attempt["verify_ran"] = ran_verify
     if retrying:
         attempt["outcome"] = "retry"
+        route = (child or {}).get("route") or {}
+        if route.get("origin") == "omh":
+            attempt["model"] = route["wire_model"]  # `delegation_provider` looks past it
         return "retry"
     attempt["outcome"] = outcome
     if outcome in ("failed", "blocked") and attempt.get("lane") not in ("fanout", "parent"):
