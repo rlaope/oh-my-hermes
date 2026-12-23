@@ -1178,22 +1178,35 @@ print(json.dumps(observed, ensure_ascii=False))
             self.assertFalse(payload["plugin_distribution"]["observed"])
             self.assertFalse((hermes_home / "plugins" / "omh").exists())
 
-    @small_release()
+    @small_catalog()
     def test_setup_with_plugin_refuses_dirty_managed_files_without_force(self) -> None:
+        """On the shipped bundle, in what each scan reaches last: one that stops early passes on a small bundle."""
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
-            self.assertEqual(run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup", "--with-plugin"])[0], 0)
-            plugin_yaml = hermes_home / "plugins" / "omh" / "plugin.yaml"
-            plugin_yaml.write_text(plugin_yaml.read_text(encoding="utf-8") + "\n# local edit\n", encoding="utf-8")
+            setup = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes"), "setup", "--with-plugin"]
+            self.assertEqual(run_cli(setup)[0], 0)
+            plugin = root / ".hermes" / "plugins" / "omh"
+            files = json.loads((plugin / PLUGIN_MANAGED_MANIFEST).read_text(encoding="utf-8"))["files"]
+            self.assertGreater(len(files), 200)
+            edited = plugin / files[-1]["path"]
+            edited.write_text(edited.read_text(encoding="utf-8") + "\n# local edit\n", encoding="utf-8")
 
-            status, _, stderr = run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup", "--with-plugin"])
+            status, _, stderr = run_cli(setup)
 
             self.assertEqual(status, 2)
             self.assertIn("OMH status helper files were changed outside OMH", stderr)
             self.assertIn("omh setup --force", stderr)
-            self.assertEqual(run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup", "--with-plugin", "--force"])[0], 0)
+            self.assertIn("# local edit", edited.read_text(encoding="utf-8"))
+            self.assertEqual(run_cli([*setup, "--force"])[0], 0)
+            self.assertNotIn("# local edit", edited.read_text(encoding="utf-8"))
+
+            stray = plugin / "zz-private.txt"
+            stray.write_bytes(b"user-owned notes\n")
+            status, stdout, stderr = run_cli(setup)
+            self.assertNotEqual(status, 0)
+            self.assertIn("unmanaged plugin entries", stdout + stderr)
+            self.assertIn("zz-private.txt", stdout + stderr)
+            self.assertEqual(stray.read_bytes(), b"user-owned notes\n")
 
     @small_catalog()
     def test_doctor_reports_stale_plugin_bundle_as_plain_setup_refresh(self) -> None:
