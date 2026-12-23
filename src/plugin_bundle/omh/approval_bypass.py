@@ -48,9 +48,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-# Reuse the awareness ledger's portable lock and atomic-write primitives so
-# there is exactly one file-locking implementation in the plugin.
-from .awareness_delivery import _awareness_delivery_lock, _write_delivery_record
+# Reuse the awareness ledger's portable lock, fstat cache, and atomic-write
+# primitives so there is exactly one file-locking implementation in the plugin.
+from .awareness_delivery import FstatJsonCache, _awareness_delivery_lock, _write_delivery_record
 # One definition of "a live TUI session row", shared with the plan-todo
 # session scope so the two readers cannot drift apart on what they scope to.
 from .live_session import live_tui_session_rows
@@ -98,6 +98,7 @@ APPROVAL_BYPASS_HOST_STATE_CLAIM_BOUNDARY = (
     "toggles the host persists, but a projection of host state, never "
     "approval, execution, or safety evidence."
 )
+_RECORD_CACHE = FstatJsonCache()
 
 
 def _runtime_dir(omh_home: str = "") -> Path:
@@ -177,7 +178,8 @@ def record_approval_bypass(*, omh_home: str = "", session_id: str = "", now: flo
             }
             if last_on is not None:
                 record["on_observed_ts"] = last_on
-            _write_delivery_record(path, record)
+            written_sig = _write_delivery_record(path, record)
+            _RECORD_CACHE.put(path, record, written_sig)
     except (OSError, ValueError, TypeError):
         return
 
@@ -185,13 +187,7 @@ def record_approval_bypass(*, omh_home: str = "", session_id: str = "", now: flo
 def _read_record(path: Path, *, strict: bool = True) -> dict[str, Any] | None:
     """The ledger as written, or None where it is absent or unparsable. ``strict`` also refuses a foreign
     schema or claim boundary, so a skipped write can only mean the record is the one this call would write."""
-    import json
-
-    try:
-        record = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError):
-        # RecursionError: a record nested deeper than the parser's stack.
-        return None
+    record = _RECORD_CACHE.read_dict(path)
     if not isinstance(record, dict):
         return None
     if strict and (record.get("schema_version") != APPROVAL_BYPASS_SCHEMA_VERSION

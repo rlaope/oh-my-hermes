@@ -328,6 +328,7 @@ class DistributionReleaseContractTests(unittest.TestCase):
             PROJECT_ROOT / ".github" / "workflows" / "ci.yml"
         ).read_text()
         self.assertIn("ruff check src tests tools packaging", workflow)
+        self.assertIn("ruff check --select F821 apps\n", workflow)
 
     def test_ci_styles_formula_before_installing_it(self) -> None:
         workflow = (

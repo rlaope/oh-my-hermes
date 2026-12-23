@@ -955,6 +955,16 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
         "off. A note is only ever built from fresh server diagnostics, so a failure never claims callers broke.",
     ),
     ClassifiedSite(
+        "src/plugin_bundle/omh/persistent_outcome.py",
+        "_step",
+        INTENTIONAL,
+        "The one boundary around each of the four steps of a Persistent Outcome stop (marker, record, schedule, "
+        "attempt card). A stop must never fail, and a damaged record (any JSON type, NaN, Infinity), the Kanban board "
+        "or the cron tool (sqlite3 errors, a reply that is not a dict) can raise anything; listing each class missed "
+        "the next one in review. The class name is returned and the reply says 'could not ... (<class>)' or that "
+        "the attempt's state is unknown; a failed step is never reported as done, and the next step still runs.",
+    ),
+    ClassifiedSite(
         "src/plugin_bundle/omh/caller_check.py",
         "round_end_note",
         INTENTIONAL,
@@ -1255,8 +1265,11 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
 # 139 -> 140 / 126 -> 127: `installed_skills.hermes_disabled_skill_names` around Hermes' host disabled-skill reader
 # (a raise reads as nothing turned off, instead of dropping `pre_llm_call`).
 # Merged: 139 - 6 + 1 = 134 / 126 - 6 + 1 = 121.
-EXPECTED_HANDLER_COUNT = 134
-EXPECTED_ANCHOR_COUNT = 121
+# 140 -> 141 / 127 -> 128: `persistent_outcome._step`, the one boundary around each step of a Persistent Outcome
+# stop (marker, record, schedule, attempt card): a raise becomes "could not ..." in the stop reply, never a failed stop.
+# Merged with main: 141 - 6 = 135 / 128 - 6 = 122.
+EXPECTED_HANDLER_COUNT = 135
+EXPECTED_ANCHOR_COUNT = 122
 
 
 class DerivedSite(NamedTuple):

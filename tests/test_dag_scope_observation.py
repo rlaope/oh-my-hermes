@@ -607,3 +607,63 @@ class WorkspaceTests(unittest.TestCase):
             # Windows-style leading .\ and backslash separators in glob entries must match workspace-relative paths.
             self.assertTrue(dag_workspace._covered(inside, [r".\src\*.py"], base, resolve=False))
             self.assertFalse(dag_workspace._covered(other, [r".\src\*.py"], base, resolve=False))
+
+    def test_an_absolute_glob_through_a_link_covers_no_more_than_the_relative_one(self):
+        """A link inside the workspace (`sub -> ..`) once turned `<workspace>/src/api/sub/*.py` into `src/*.py`."""
+        from omh.plugin_bundle.omh import dag_workspace
+        with homes() as home:
+            real = (home.omh.parent / "ws").resolve()
+            (real / "src" / "api").mkdir(parents=True)
+            try:
+                os.symlink("..", real / "src" / "api" / "sub", target_is_directory=True)
+                os.symlink(".", real / "root", target_is_directory=True)
+                os.symlink(home.omh.parent, real / "out", target_is_directory=True)
+            except OSError as error:  # Windows without the symlink right
+                self.skipTest(f"no symlinks here: {error}")
+            for resolve, normalize in ((True, dag_workspace._comparable), (False, dag_workspace._lexical)):
+                base = normalize(str(real))
+                for relative, scope in (("src/ui.py", "src/api/sub/*.py"), ("secret/vault.rs", "root/*.rs"),
+                                        ("vault.rs", "root/*.rs"), ("src/api/a.py", "src/*/"),
+                                        ("src/ui.py", "src/api/../*.py"), ("vault.rs", "out/../*.rs"),
+                                        ("src/ui.py", "../ws/src/*.py")):
+                    with self.subTest(resolve=resolve, scope=scope):
+                        target = normalize(str(real / relative))
+                        self.assertFalse(dag_workspace._covered(target, [scope], base, resolve=resolve))
+                        absolute = f"{real}/{scope}"
+                        self.assertFalse(dag_workspace._covered(target, [absolute], base, resolve=resolve))
+
+    def test_an_absolute_glob_inside_the_workspace_covers_the_nodes_own_files(self):
+        """su-depth (2026-12-08): `<workspace>/src/ported_*.rs` matched nothing, so the guard refused its own files."""
+        from omh.plugin_bundle.omh import dag_workspace
+        with homes() as home:
+            spelled = home.omh.parent / "ws"  # unresolved: /var/folders/... -> /private/var/... on macOS
+            (spelled / "src").mkdir(parents=True)
+            (spelled / "app" / "[id]").mkdir(parents=True)
+            real = spelled.resolve()
+            elsewhere = home.omh.parent.resolve() / "elsewhere"
+            # The write guard resolves links (resolve=True); settle compares the resolved spelling (resolve=False).
+            for resolve, root, normalize in ((True, spelled, dag_workspace._comparable),
+                                             (False, real, dag_workspace._lexical)):
+                with self.subTest(resolve=resolve):
+                    base = normalize(str(real))
+
+                    def covered(relative, scope):
+                        target = normalize(os.path.join(str(real), relative))
+                        return dag_workspace._covered(target, scope, base, resolve=resolve)
+
+                    glob = str(root / "src" / "ported_*.rs")
+                    self.assertTrue(covered("src/ported_lexer.rs", [glob]))
+                    self.assertTrue(covered("src/ported_lexer.rs", [str(root / "SRC" / "Ported_*.rs")]))
+                    self.assertFalse(covered("src/other.rs", [glob]))
+                    self.assertFalse(covered("src/ported_lexer.rs", [str(elsewhere / "src" / "ported_*.rs")]))
+                    self.assertFalse(covered("ported_lexer.rs", [glob]))
+                    # Unchanged: an absolute plain file, a relative glob, bracketed literal paths.
+                    self.assertTrue(covered("src/main.rs", [str(root / "src" / "main.rs")]))
+                    self.assertFalse(covered("src/lib.rs", [str(root / "src" / "main.rs")]))
+                    self.assertTrue(covered("src/ported_lexer.rs", ["src/ported_*.rs"]))
+                    self.assertTrue(covered("app/[id]/page.tsx", ["app/[id]/page.tsx"]))
+                    self.assertFalse(covered("app/i/page.tsx", ["app/[id]/page.tsx"]))
+                    self.assertTrue(covered("app/[id]/view.tsx", ["app/[id]/*.tsx"]))
+                    self.assertFalse(covered("app/d/view.tsx", ["app/[id]/*.tsx"]))
+                    self.assertTrue(covered("app/[id]/view.tsx", [str(root / "app" / "[id]" / "*.tsx")]))
+                    self.assertFalse(covered("app/d/view.tsx", [str(root / "app" / "[id]" / "*.tsx")]))

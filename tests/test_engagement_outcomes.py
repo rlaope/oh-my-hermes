@@ -107,6 +107,22 @@ class EngagementOutcomeTests(unittest.TestCase):
         self.assertIsNotNone(transform_tool_result(**read))
         self.assertEqual(self.count(budget.DELEGATION_NUDGES_FIELD), 2)
 
+    def test_a_home_created_while_its_path_is_resolved_is_still_one_home(self):
+        """Windows then hands back the same folder with an extended-length prefix."""
+        from unittest.mock import patch
+        real = Path.resolve
+
+        def resolve(path, strict=False):
+            found = real(path, strict)
+            return Path("\\\\?\\" + str(found)) if path.name == "runtime" else found
+
+        event = self.event("patch", "one", {"success": True, "files_modified": ["a"]})
+        with patch.object(Path, "resolve", resolve):
+            post_tool_call(**event)
+        self.assertEqual(self.count(budget.MUTATIONS_FIELD), 1)
+        post_tool_call(**event)
+        self.assertEqual(self.count(budget.MUTATIONS_FIELD), 1)
+
     def test_unattributed_faults_and_legacy_latches_do_not_invent_progress(self):
         from unittest.mock import patch
         event = self.event("write_file", "", {"bytes_written": 2})

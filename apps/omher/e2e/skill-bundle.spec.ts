@@ -231,7 +231,8 @@ test("timeline top and bottom placement stays unclipped, scroll list accepts key
   await expect.poll(() => pop.evaluate((el) => el.scrollTop)).toBe(0);
   const timelineTop = await page.getByTestId("timeline").evaluate((el) => el.scrollTop);
   await page.keyboard.press("End");
-  await expect.poll(() => pop.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  // Chromium scrolls smoothly on Linux and drops a Home pressed while End is still moving: wait for the very end.
+  await expect.poll(() => pop.evaluate((el) => el.scrollTop > 0 && el.scrollHeight - el.clientHeight - el.scrollTop <= 1)).toBe(true);
   expect(await page.getByTestId("timeline").evaluate((el) => el.scrollTop)).toBeCloseTo(timelineTop, 0);
   await page.keyboard.press("Home");
   await expect.poll(() => pop.evaluate((el) => el.scrollTop)).toBe(0);

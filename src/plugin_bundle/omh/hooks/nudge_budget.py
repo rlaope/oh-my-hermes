@@ -244,7 +244,9 @@ def engagement_call(session: str, call: str, turn: str, tool: str, *, omh_home: 
 
 
 def _engagement_key(session: str, omh_home: str) -> tuple[str, str]:
-    return (str(engagement_nudge_store_path(omh_home).parent.resolve()), session)
+    # On Windows `resolve()` keeps a `\\?\` prefix when the home is created while it runs (ntpath.realpath compares
+    # the two "not found" errors). A second spelling of one home would count one call twice.
+    return (str(engagement_nudge_store_path(omh_home).parent.resolve()).removeprefix("\\\\?\\"), session)
 
 # Distinct direct reads per session, as an ordered set of digests. A loop
 # repeating one search adds one member and then nothing, which is the whole
@@ -465,7 +467,13 @@ def session_is_delegated(session_id: object, *, omh_home: str = "") -> bool:
     and evicted it (oldest registration first; a lookup does not refresh it).
     """
     key = _session_key(session_id)
-    return bool(key) and _engagement_key(key, omh_home) in _DELEGATED_SESSIONS
+    if not key or not _DELEGATED_SESSIONS:
+        return False
+    if _engagement_key(key, omh_home) in _DELEGATED_SESSIONS:
+        return True
+    if omh_home and any(entry_session == key for _, entry_session in _DELEGATED_SESSIONS):
+        return _engagement_key(key, "") in _DELEGATED_SESSIONS
+    return False
 
 
 def plan_line_turns_on_record(session_id: object, stamp: object) -> int:

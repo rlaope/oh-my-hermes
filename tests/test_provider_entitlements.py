@@ -24,7 +24,7 @@ from omh.coding.model_recommendations import SHIPPED_MODEL_RECOMMENDATIONS  # no
 from omh.commands.common import _wants_json  # noqa: E402
 from omh.commands.language import LANGUAGE_CODES, MESSAGES, tr  # noqa: E402
 from omh.coding.model_routing import CLAUDE_FRONTIER_CHAIN_MODELS  # noqa: E402
-from omh.commands import setup as setup_module  # noqa: E402
+from omh.commands import setup as setup_cmd  # noqa: E402
 from omh.config_adapter import configured_provider_ids  # noqa: E402
 from omh.plugin_bundle.omh.provider_detection import env_key_names  # noqa: E402
 from omh.plugin_bundle.omh.hermes_delegation import (  # noqa: E402
@@ -426,8 +426,8 @@ class FreeTextPromptTests(unittest.TestCase):
     """
 
     def _ask(self, typed: str) -> str:
-        with patch.object(setup_module.sys, "stdin", io.StringIO(typed)), redirect_stdout(io.StringIO()):
-            return setup_module._ask("Add another provider by name", default="", use_color=False)
+        with patch.object(setup_cmd.sys, "stdin", io.StringIO(typed)), redirect_stdout(io.StringIO()):
+            return setup_cmd._ask("Add another provider by name", default="", use_color=False)
 
     def test_a_line_of_arrow_keys_reads_as_enter(self) -> None:
         # The observed line: down, up, down, then a truncated sequence the
@@ -484,10 +484,10 @@ class MultiChoicePromptTests(unittest.TestCase):
             self.defaults.append(default)
             return next(replies)
 
-        with patch.object(setup_module, "_keyboard_menu_available", return_value=False), patch.object(
-            setup_module, "_ask", side_effect=ask
+        with patch.object(setup_cmd, "_keyboard_menu_available", return_value=False), patch.object(
+            setup_cmd, "_ask", side_effect=ask
         ), redirect_stdout(out):
-            chosen = setup_module._ask_multi_choice(
+            chosen = setup_cmd._ask_multi_choice(
                 "Which?",
                 ["pick some"],
                 self.OPTIONS,
@@ -534,10 +534,10 @@ class MultiChoicePromptTests(unittest.TestCase):
         # untick row 1, Enter -> accepted.
         keys = iter(["3", "\r", "1", "\r"])
         out = io.StringIO()
-        with patch.object(setup_module, "_keyboard_menu_available", return_value=True), patch.object(
-            setup_module, "_read_tui_key", side_effect=lambda: next(keys)
+        with patch.object(setup_cmd, "_keyboard_menu_available", return_value=True), patch.object(
+            setup_cmd, "_read_tui_key", side_effect=lambda: next(keys)
         ), redirect_stdout(out):
-            chosen = setup_module._ask_multi_choice(
+            chosen = setup_cmd._ask_multi_choice(
                 "Which?",
                 ["pick some"],
                 self.OPTIONS,
@@ -556,10 +556,10 @@ class MultiChoicePromptTests(unittest.TestCase):
     def _keys(self, keys: list[str], selected: list[str], options=None) -> list[str]:
         stream = iter(keys)
         out = io.StringIO()
-        with patch.object(setup_module, "_keyboard_menu_available", return_value=True), patch.object(
-            setup_module, "_read_tui_key", side_effect=lambda: next(stream)
+        with patch.object(setup_cmd, "_keyboard_menu_available", return_value=True), patch.object(
+            setup_cmd, "_read_tui_key", side_effect=lambda: next(stream)
         ), redirect_stdout(out):
-            chosen = setup_module._ask_multi_choice(
+            chosen = setup_cmd._ask_multi_choice(
                 "Which?", ["pick some"], options or self.LONG_OPTIONS, selected=selected, use_color=False, language="en"
             )
         self.rendered = out.getvalue()
@@ -571,10 +571,10 @@ class MultiChoicePromptTests(unittest.TestCase):
     def _single_keys(self, keys: list[str], options=None, default_choice: str = "1") -> str:
         stream = iter(keys)
         out = io.StringIO()
-        with patch.object(setup_module, "_keyboard_menu_available", return_value=True), patch.object(
-            setup_module, "_read_tui_key", side_effect=lambda: next(stream)
+        with patch.object(setup_cmd, "_keyboard_menu_available", return_value=True), patch.object(
+            setup_cmd, "_read_tui_key", side_effect=lambda: next(stream)
         ), redirect_stdout(out):
-            chosen = setup_module._ask_single_choice(
+            chosen = setup_cmd._ask_single_choice(
                 "Which one?",
                 ["pick one"],
                 options or self.LONG_OPTIONS,
@@ -665,10 +665,10 @@ class MultiChoicePromptTests(unittest.TestCase):
     def test_keyboard_path_toggles_with_space_and_confirms_with_enter(self) -> None:
         keys = iter([" ", "\x1b[B", " ", "\r"])  # untick 1, move down, tick 2, confirm
         out = io.StringIO()
-        with patch.object(setup_module, "_keyboard_menu_available", return_value=True), patch.object(
-            setup_module, "_read_tui_key", side_effect=lambda: next(keys)
+        with patch.object(setup_cmd, "_keyboard_menu_available", return_value=True), patch.object(
+            setup_cmd, "_read_tui_key", side_effect=lambda: next(keys)
         ), redirect_stdout(out):
-            chosen = setup_module._ask_multi_choice(
+            chosen = setup_cmd._ask_multi_choice(
                 "Which?", ["pick some"], self.OPTIONS, selected=["og"], use_color=False, language="en"
             )
         self.assertEqual(chosen, ["zai"])
@@ -750,13 +750,13 @@ class SetupInterviewTests(unittest.TestCase):
         # confirms each row), so a developer's exported keys would otherwise
         # decide these tests. Only the fixture's `.env` is read here; a test
         # that wants the shell patches the seam itself.
-        patcher = patch.object(setup_module, "_env_key_names", side_effect=lambda paths: set(env_key_names(paths.hermes_home)))
+        patcher = patch.object(setup_cmd, "_env_key_names", side_effect=lambda paths: set(env_key_names(paths.hermes_home)))
         patcher.start()
         self.addCleanup(patcher.stop)
 
     def _paths(self, root: Path):
         args = argparse.Namespace(omh_home=str(root / ".omh"), hermes_home=str(root / ".hermes"), scope=None)
-        return setup_module._paths(args)
+        return setup_cmd._paths(args)
 
     def _config(self, paths, text: str) -> None:
         paths.hermes_config_path.parent.mkdir(parents=True, exist_ok=True)
@@ -777,12 +777,12 @@ class SetupInterviewTests(unittest.TestCase):
             # Codex login is a Hermes provider, not a Maestro-only
             # subscription.
             answers = iter([True])
-            with patch.object(setup_module, "_detect_external_cli_profiles", return_value=detected), patch.object(
-                setup_module, "_ask_yes_no", side_effect=lambda *a, **k: next(answers)
-            ), patch.object(setup_module, "_ask_multi_choice", return_value=["og"]), patch.object(
-                setup_module, "_ask", return_value=""
-            ), patch.object(setup_module, "_use_color", return_value=False):
-                setup_module._ask_provider_entitlements(args, paths, "en")
+            with patch.object(setup_cmd, "_detect_external_cli_profiles", return_value=detected), patch.object(
+                setup_cmd, "_ask_yes_no", side_effect=lambda *a, **k: next(answers)
+            ), patch.object(setup_cmd, "_ask_multi_choice", return_value=["og"]), patch.object(
+                setup_cmd, "_ask", return_value=""
+            ), patch.object(setup_cmd, "_use_color", return_value=False):
+                setup_cmd._ask_provider_entitlements(args, paths, "en")
             with self.assertRaises(StopIteration):
                 next(answers)
 
@@ -801,8 +801,8 @@ class SetupInterviewTests(unittest.TestCase):
             prefs = json.loads((paths.omh_home / "routing" / "dispatch-models.json").read_text(encoding="utf-8"))
             self.assertEqual(prefs["profiles"], {"claude-code": CLAUDE_FRONTIER_CHAIN_MODELS[0]})
             # A second call in the same run asks nothing more.
-            with patch.object(setup_module, "_ask_yes_no") as yes_no:
-                setup_module._ask_provider_entitlements(args, paths, "en")
+            with patch.object(setup_cmd, "_ask_yes_no") as yes_no:
+                setup_cmd._ask_provider_entitlements(args, paths, "en")
             yes_no.assert_not_called()
 
     def test_rerun_defaults_come_from_the_existing_document(self) -> None:
@@ -823,11 +823,11 @@ class SetupInterviewTests(unittest.TestCase):
                 return list(selected)
 
             with patch.object(
-                setup_module, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}}
-            ), patch.object(setup_module, "_ask_yes_no") as yes_no, patch.object(
-                setup_module, "_ask_multi_choice", side_effect=multi_choice
-            ), patch.object(setup_module, "_ask", return_value=""), patch.object(setup_module, "_use_color", return_value=False):
-                setup_module._ask_provider_entitlements(args, paths, "en")
+                setup_cmd, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}}
+            ), patch.object(setup_cmd, "_ask_yes_no") as yes_no, patch.object(
+                setup_cmd, "_ask_multi_choice", side_effect=multi_choice
+            ), patch.object(setup_cmd, "_ask", return_value=""), patch.object(setup_cmd, "_use_color", return_value=False):
+                setup_cmd._ask_provider_entitlements(args, paths, "en")
 
             # No yes/no survives here: the gate is gone and no subscription CLI
             # is detected, so the list is the whole question.
@@ -857,7 +857,7 @@ class SetupInterviewTests(unittest.TestCase):
                 import os
 
                 os.environ.pop("ANTHROPIC_API_KEY", None)
-                candidates = setup_module._provider_candidates(paths)
+                candidates = setup_cmd._provider_candidates(paths)
             # `auto` is Hermes' resolution mode, not an account, and is never asked.
             # The third element is where the row was found, and it is the
             # variable NAME -- the value is never read.
@@ -870,11 +870,11 @@ class SetupInterviewTests(unittest.TestCase):
                 return list(selected)
 
             with patch.object(
-                setup_module, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}}
-            ), patch.object(setup_module, "_ask_yes_no", return_value=True), patch.object(
-                setup_module, "_ask_multi_choice", side_effect=multi_choice
-            ), patch.object(setup_module, "_ask", return_value=""), patch.object(setup_module, "_use_color", return_value=False):
-                setup_module._ask_provider_entitlements(args, paths, "en")
+                setup_cmd, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}}
+            ), patch.object(setup_cmd, "_ask_yes_no", return_value=True), patch.object(
+                setup_cmd, "_ask_multi_choice", side_effect=multi_choice
+            ), patch.object(setup_cmd, "_ask", return_value=""), patch.object(setup_cmd, "_use_color", return_value=False):
+                setup_cmd._ask_provider_entitlements(args, paths, "en")
             document = json.loads(provider_entitlements_path(paths.omh_home).read_text(encoding="utf-8"))
             self.assertEqual(document["providers"], {"anthropic": "anthropic"})
             # The row names the variable it was found by; no value reaches the
@@ -886,7 +886,7 @@ class SetupInterviewTests(unittest.TestCase):
     def test_a_key_name_recorded_under_its_family_id_is_not_offered_twice(self) -> None:
         # A document from before detection named OPENAI_API_KEY's account
         # `openai`; detection now names it `openai-api`. One row, ticked.
-        options, preselected, kinds = setup_module._provider_entitlement_options(
+        options, preselected, kinds = setup_cmd._provider_entitlement_options(
             [("openai-api", "openai", "OPENAI_API_KEY"), ("openai-codex", "openai-codex", "login")],
             {"openai": "openai"},
             "en",
@@ -906,12 +906,12 @@ class SetupInterviewTests(unittest.TestCase):
             plugin.mkdir(parents=True)
             (plugin / "plugin.yaml").write_text(f"name: {directsdk}\nkind: model-provider\n", encoding="utf-8")
             (plugin / "__init__.py").write_text("", encoding="utf-8")
-            with patch.object(setup_module, "_env_key_names", return_value=set()):
-                candidates = setup_module._provider_candidates(paths)
+            with patch.object(setup_cmd, "_env_key_names", return_value=set()):
+                candidates = setup_cmd._provider_candidates(paths)
         self.assertEqual(candidates, [(directsdk, "anthropic", "plugin")])
         # A plugin row is a provider of its own, never folded into a recorded
         # account of the same kind the way a key name is.
-        options, preselected, kinds = setup_module._provider_entitlement_options(candidates, {"my-anthropic": "anthropic"}, "en")
+        options, preselected, kinds = setup_cmd._provider_entitlement_options(candidates, {"my-anthropic": "anthropic"}, "en")
         self.assertEqual([option["value"] for option in options][:2], [directsdk, "my-anthropic"])
         self.assertEqual(options[0]["description"], "found: a Hermes provider plugin is installed")
         self.assertEqual(preselected[:2], [directsdk, "my-anthropic"])
@@ -926,8 +926,8 @@ class SetupInterviewTests(unittest.TestCase):
                 json.dumps({"version": 1, "providers": {"openai-codex": {"access_token": "tok-secret-value"}}}),
                 encoding="utf-8",
             )
-            with patch.object(setup_module, "_env_key_names", return_value=set()):
-                candidates = setup_module._provider_candidates(paths)
+            with patch.object(setup_cmd, "_env_key_names", return_value=set()):
+                candidates = setup_cmd._provider_candidates(paths)
                 # The login is the row; its kind is the registry family and
                 # the evidence is the login itself, not a key name.
                 self.assertEqual(candidates, [("openai-codex", "openai-codex", "login")])
@@ -940,11 +940,11 @@ class SetupInterviewTests(unittest.TestCase):
                     return list(selected)
 
                 with patch.object(
-                    setup_module, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}}
-                ), patch.object(setup_module, "_ask_multi_choice", side_effect=multi_choice), patch.object(
-                    setup_module, "_ask", return_value=""
-                ), patch.object(setup_module, "_use_color", return_value=False):
-                    setup_module._ask_provider_entitlements(args, paths, "en")
+                    setup_cmd, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}}
+                ), patch.object(setup_cmd, "_ask_multi_choice", side_effect=multi_choice), patch.object(
+                    setup_cmd, "_ask", return_value=""
+                ), patch.object(setup_cmd, "_use_color", return_value=False):
+                    setup_cmd._ask_provider_entitlements(args, paths, "en")
             document = json.loads(provider_entitlements_path(paths.omh_home).read_text(encoding="utf-8"))
             self.assertEqual(document["providers"], {"openai-codex": "openai-codex"})
             self.assertEqual(rows["selected"], ["openai-codex"])
@@ -961,13 +961,13 @@ class SetupInterviewTests(unittest.TestCase):
             args = argparse.Namespace()
             extra = iter(["my provider", "og", "work-relay", ""])
             with patch.object(
-                setup_module, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}}
-            ), patch.object(setup_module, "_ask_yes_no", return_value=True), patch.object(
-                setup_module, "_ask_multi_choice", return_value=["og", setup_module._PROVIDER_OTHER_CHOICE]
-            ), patch.object(setup_module, "_ask_single_choice", return_value="openrouter"), patch.object(
-                setup_module, "_ask", side_effect=lambda *a, **k: next(extra)
-            ), patch.object(setup_module, "_use_color", return_value=False):
-                setup_module._ask_provider_entitlements(args, paths, "en")
+                setup_cmd, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}}
+            ), patch.object(setup_cmd, "_ask_yes_no", return_value=True), patch.object(
+                setup_cmd, "_ask_multi_choice", return_value=["og", setup_cmd._PROVIDER_OTHER_CHOICE]
+            ), patch.object(setup_cmd, "_ask_single_choice", return_value="openrouter"), patch.object(
+                setup_cmd, "_ask", side_effect=lambda *a, **k: next(extra)
+            ), patch.object(setup_cmd, "_use_color", return_value=False):
+                setup_cmd._ask_provider_entitlements(args, paths, "en")
             document = json.loads(provider_entitlements_path(paths.omh_home).read_text(encoding="utf-8"))
             # A provider outside the family vocabulary is still reachable by
             # name once "other provider" is ticked, and still gets its kind menu. The YAML merge
@@ -988,13 +988,13 @@ class SetupInterviewTests(unittest.TestCase):
             extra = iter(["og", "my provider", ""])
             out = io.StringIO()
             with patch.object(
-                setup_module, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}}
+                setup_cmd, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}}
             ), patch.object(
-                setup_module, "_ask_multi_choice", return_value=["og", setup_module._PROVIDER_OTHER_CHOICE]
+                setup_cmd, "_ask_multi_choice", return_value=["og", setup_cmd._PROVIDER_OTHER_CHOICE]
             ), patch.object(
-                setup_module, "_ask", side_effect=lambda *a, **k: next(extra)
-            ), patch.object(setup_module, "_use_color", return_value=False), redirect_stdout(out):
-                setup_module._ask_provider_entitlements(args, paths, "en")
+                setup_cmd, "_ask", side_effect=lambda *a, **k: next(extra)
+            ), patch.object(setup_cmd, "_use_color", return_value=False), redirect_stdout(out):
+                setup_cmd._ask_provider_entitlements(args, paths, "en")
             printed = out.getvalue()
             self.assertIn(tr("en", "provider_add_duplicate", provider="og"), printed)
             self.assertIn(tr("en", "provider_add_rejected", provider="my provider"), printed)
@@ -1012,11 +1012,11 @@ class SetupInterviewTests(unittest.TestCase):
             args = argparse.Namespace()
             out = io.StringIO()
             with patch.object(
-                setup_module, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}}
+                setup_cmd, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}}
             ), patch.object(
-                setup_module, "_ask_multi_choice", return_value=["og", setup_module._PROVIDER_OTHER_CHOICE]
-            ), patch.object(setup_module, "_use_color", return_value=False), patch.object(setup_module.sys, "stdin", io.StringIO("\x1b[B\x1b[A\x1b[B\x1b[\n")), redirect_stdout(out):
-                setup_module._ask_provider_entitlements(args, paths, "en")
+                setup_cmd, "_ask_multi_choice", return_value=["og", setup_cmd._PROVIDER_OTHER_CHOICE]
+            ), patch.object(setup_cmd, "_use_color", return_value=False), patch.object(setup_cmd.sys, "stdin", io.StringIO("\x1b[B\x1b[A\x1b[B\x1b[\n")), redirect_stdout(out):
+                setup_cmd._ask_provider_entitlements(args, paths, "en")
             printed = out.getvalue()
             self.assertNotIn("skipped.", printed)
             self.assertNotIn("\x1b[B", printed)
@@ -1033,11 +1033,11 @@ class SetupInterviewTests(unittest.TestCase):
             args = argparse.Namespace()
             out = io.StringIO()
             with patch.object(
-                setup_module, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}}
-            ), patch.object(setup_module, "_ask_multi_choice", return_value=["og"]), patch.object(
-                setup_module, "_ask", return_value=""
-            ), patch.object(setup_module, "_use_color", return_value=False), redirect_stdout(out):
-                setup_module._ask_provider_entitlements(args, paths, "en")
+                setup_cmd, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}}
+            ), patch.object(setup_cmd, "_ask_multi_choice", return_value=["og"]), patch.object(
+                setup_cmd, "_ask", return_value=""
+            ), patch.object(setup_cmd, "_use_color", return_value=False), redirect_stdout(out):
+                setup_cmd._ask_provider_entitlements(args, paths, "en")
             # The warning names why the old document is not in force, and
             # answering replaces it wholesale.
             self.assertIn("not applied", out.getvalue())
@@ -1056,11 +1056,11 @@ class SetupInterviewTests(unittest.TestCase):
             args = argparse.Namespace()
             out = io.StringIO()
             with patch.object(
-                setup_module, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": True}, "codex": {"binary_present": False}}
-            ), patch.object(setup_module, "_ask_yes_no", return_value=True), patch.object(
-                setup_module, "_ask", return_value=""
-            ), patch.object(setup_module, "_use_color", return_value=False), redirect_stdout(out):
-                setup_module._ask_provider_entitlements(args, paths, "en")
+                setup_cmd, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": True}, "codex": {"binary_present": False}}
+            ), patch.object(setup_cmd, "_ask_yes_no", return_value=True), patch.object(
+                setup_cmd, "_ask", return_value=""
+            ), patch.object(setup_cmd, "_use_color", return_value=False), redirect_stdout(out):
+                setup_cmd._ask_provider_entitlements(args, paths, "en")
             self.assertIn("Could not seed", out.getvalue())
             self.assertEqual(path.read_text(encoding="utf-8"), "{")
 
@@ -1077,15 +1077,15 @@ class SetupInterviewTests(unittest.TestCase):
             args = argparse.Namespace()
             out = io.StringIO()
             with patch.object(
-                setup_module,
+                setup_cmd,
                 "_detect_external_cli_profiles",
                 return_value={"claude-code": {"binary_present": True, "login_marker": "present"}, "codex": {"binary_present": False}},
             ), patch.object(
-                setup_module, "_ask_multi_choice", return_value=[setup_module._PROVIDER_SKIP_CHOICE]
-            ), patch.object(setup_module, "_ask_yes_no") as yes_no, patch.object(
-                setup_module, "_ask"
-            ) as free_form, patch.object(setup_module, "_use_color", return_value=False), redirect_stdout(out):
-                setup_module._ask_provider_entitlements(args, paths, "en")
+                setup_cmd, "_ask_multi_choice", return_value=[setup_cmd._PROVIDER_SKIP_CHOICE]
+            ), patch.object(setup_cmd, "_ask_yes_no") as yes_no, patch.object(
+                setup_cmd, "_ask"
+            ) as free_form, patch.object(setup_cmd, "_use_color", return_value=False), redirect_stdout(out):
+                setup_cmd._ask_provider_entitlements(args, paths, "en")
             self.assertIsNone(args._provider_entitlements)
             self.assertFalse(provider_entitlements_path(paths.omh_home).exists())
             self.assertFalse((paths.omh_home / "routing" / "dispatch-models.json").exists())
@@ -1117,11 +1117,11 @@ class SetupInterviewTests(unittest.TestCase):
             )
             args = argparse.Namespace()
             with patch.object(
-                setup_module, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}}
-            ), patch.object(setup_module, "_ask_multi_choice", return_value=[]), patch.object(
-                setup_module, "_ask", return_value=""
-            ), patch.object(setup_module, "_use_color", return_value=False):
-                setup_module._ask_provider_entitlements(args, paths, "en")
+                setup_cmd, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}}
+            ), patch.object(setup_cmd, "_ask_multi_choice", return_value=[]), patch.object(
+                setup_cmd, "_ask", return_value=""
+            ), patch.object(setup_cmd, "_use_color", return_value=False):
+                setup_cmd._ask_provider_entitlements(args, paths, "en")
             document = json.loads(provider_entitlements_path(paths.omh_home).read_text(encoding="utf-8"))
             self.assertEqual(document["providers"], {})
             self.assertEqual(
@@ -1130,39 +1130,39 @@ class SetupInterviewTests(unittest.TestCase):
             )
 
     def test_the_skip_row_is_last_exclusive_and_never_pre_ticked(self) -> None:
-        options, preselected, kinds = setup_module._provider_entitlement_options(
+        options, preselected, kinds = setup_cmd._provider_entitlement_options(
             [("og", "gateway", "config")], {"og": "gateway"}, "en"
         )
-        self.assertEqual(options[-1]["value"], setup_module._PROVIDER_SKIP_CHOICE)
-        self.assertNotIn(setup_module._PROVIDER_SKIP_CHOICE, preselected)
+        self.assertEqual(options[-1]["value"], setup_cmd._PROVIDER_SKIP_CHOICE)
+        self.assertNotIn(setup_cmd._PROVIDER_SKIP_CHOICE, preselected)
         # It is not a provider id and carries no kind, so it can never be
         # written into the document by accident.
-        self.assertNotIn(setup_module._PROVIDER_SKIP_CHOICE, kinds)
+        self.assertNotIn(setup_cmd._PROVIDER_SKIP_CHOICE, kinds)
         from omh.plugin_bundle.omh.hermes_delegation import is_provider_id_token
 
-        self.assertFalse(is_provider_id_token(setup_module._PROVIDER_SKIP_CHOICE))
+        self.assertFalse(is_provider_id_token(setup_cmd._PROVIDER_SKIP_CHOICE))
 
     def test_the_other_row_sits_before_skip_and_is_never_pre_ticked_or_a_kind(self) -> None:
         # A pre-ticked "other" would bring back the second prompt it makes optional.
-        options, preselected, kinds = setup_module._provider_entitlement_options(
+        options, preselected, kinds = setup_cmd._provider_entitlement_options(
             [("og", "gateway", "config")], {"og": "gateway"}, "en"
         )
         values = [option["value"] for option in options]
-        self.assertEqual(values[-2:], [setup_module._PROVIDER_OTHER_CHOICE, setup_module._PROVIDER_SKIP_CHOICE])
+        self.assertEqual(values[-2:], [setup_cmd._PROVIDER_OTHER_CHOICE, setup_cmd._PROVIDER_SKIP_CHOICE])
         self.assertEqual(options[-2]["label"], tr("en", "provider_other_label"))
-        self.assertNotIn(setup_module._PROVIDER_OTHER_CHOICE, preselected)
-        self.assertNotIn(setup_module._PROVIDER_OTHER_CHOICE, kinds)
+        self.assertNotIn(setup_cmd._PROVIDER_OTHER_CHOICE, preselected)
+        self.assertNotIn(setup_cmd._PROVIDER_OTHER_CHOICE, kinds)
         from omh.plugin_bundle.omh.hermes_delegation import is_provider_id_token
 
         # Not a provider id, so no record can name it: a document that did is
         # refused by the reader and offers nothing to pre-tick.
-        self.assertFalse(is_provider_id_token(setup_module._PROVIDER_OTHER_CHOICE))
+        self.assertFalse(is_provider_id_token(setup_cmd._PROVIDER_OTHER_CHOICE))
         with TemporaryDirectory() as tmp:
             _write(
                 provider_entitlements_path(Path(tmp)),
                 {
                     "schema_version": PROVIDER_ENTITLEMENTS_SCHEMA_VERSION,
-                    "providers": {setup_module._PROVIDER_OTHER_CHOICE: "gateway"},
+                    "providers": {setup_cmd._PROVIDER_OTHER_CHOICE: "gateway"},
                     "subscription_clis": [],
                 },
             )
@@ -1182,15 +1182,15 @@ class SetupInterviewTests(unittest.TestCase):
             self._config(paths, "providers:\n  og:\n    base_url: x\n")
             out = io.StringIO()
             with patch.object(
-                setup_module, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}}
-            ), patch.object(setup_module, "_ask_multi_choice", return_value=["og"]), patch.object(
+                setup_cmd, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}}
+            ), patch.object(setup_cmd, "_ask_multi_choice", return_value=["og"]), patch.object(
                 # "" so a regression that asks anyway ends the loop and fails
                 # the assertion below instead of hanging.
-                setup_module, "_ask", return_value=""
-            ) as free_form, patch.object(setup_module, "_ask_single_choice") as kind_menu, patch.object(
-                setup_module, "_use_color", return_value=False
+                setup_cmd, "_ask", return_value=""
+            ) as free_form, patch.object(setup_cmd, "_ask_single_choice") as kind_menu, patch.object(
+                setup_cmd, "_use_color", return_value=False
             ), redirect_stdout(out):
-                setup_module._ask_provider_entitlements(argparse.Namespace(), paths, "en")
+                setup_cmd._ask_provider_entitlements(argparse.Namespace(), paths, "en")
             free_form.assert_not_called()
             kind_menu.assert_not_called()
             self.assertNotIn(tr("en", "provider_add_prompt"), out.getvalue())
@@ -1210,13 +1210,13 @@ class SetupInterviewTests(unittest.TestCase):
                 return next(typed)
 
             with patch.object(
-                setup_module, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}}
+                setup_cmd, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}}
             ), patch.object(
-                setup_module, "_ask_multi_choice", return_value=["og", setup_module._PROVIDER_OTHER_CHOICE]
-            ), patch.object(setup_module, "_ask", side_effect=ask), patch.object(
-                setup_module, "_ask_single_choice", return_value="openrouter"
-            ) as kind_menu, patch.object(setup_module, "_use_color", return_value=False), redirect_stdout(io.StringIO()):
-                setup_module._ask_provider_entitlements(argparse.Namespace(), paths, "en")
+                setup_cmd, "_ask_multi_choice", return_value=["og", setup_cmd._PROVIDER_OTHER_CHOICE]
+            ), patch.object(setup_cmd, "_ask", side_effect=ask), patch.object(
+                setup_cmd, "_ask_single_choice", return_value="openrouter"
+            ) as kind_menu, patch.object(setup_cmd, "_use_color", return_value=False), redirect_stdout(io.StringIO()):
+                setup_cmd._ask_provider_entitlements(argparse.Namespace(), paths, "en")
             # The loop runs once per typed name and ends on the empty answer.
             self.assertEqual(prompts, [tr("en", "provider_add_prompt")] * 2)
             kind_menu.assert_called_once()
@@ -1224,7 +1224,7 @@ class SetupInterviewTests(unittest.TestCase):
             document = json.loads(raw)
             self.assertEqual(document["providers"], {"og": "gateway", "work-relay": "openrouter"})
             # The sentinel picked the loop; it is never a provider.
-            self.assertNotIn(setup_module._PROVIDER_OTHER_CHOICE, raw)
+            self.assertNotIn(setup_cmd._PROVIDER_OTHER_CHOICE, raw)
             _parsed, status = load_provider_entitlements(paths.omh_home)
             self.assertEqual(status, "applied")
 
@@ -1232,34 +1232,34 @@ class SetupInterviewTests(unittest.TestCase):
         """The real step and the real menu: the typed fallback, or the keyboard menu when `keys` is given."""
         stack = [
             patch.object(
-                setup_module, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}}
+                setup_cmd, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}}
             ),
-            patch.object(setup_module, "_keyboard_menu_available", return_value=keys is not None),
-            patch.object(setup_module, "_use_color", return_value=False),
-            patch.object(setup_module.sys, "stdin", io.StringIO(typed)),
+            patch.object(setup_cmd, "_keyboard_menu_available", return_value=keys is not None),
+            patch.object(setup_cmd, "_use_color", return_value=False),
+            patch.object(setup_cmd.sys, "stdin", io.StringIO(typed)),
         ]
         if keys is not None:
             key_stream = iter(keys)
-            stack.append(patch.object(setup_module, "_read_tui_key", side_effect=lambda: next(key_stream)))
+            stack.append(patch.object(setup_cmd, "_read_tui_key", side_effect=lambda: next(key_stream)))
         out = io.StringIO()
         with ExitStack() as entered:
             for manager in stack:
                 entered.enter_context(manager)
             entered.enter_context(redirect_stdout(out))
-            setup_module._ask_provider_entitlements(argparse.Namespace(), paths, "en")
+            setup_cmd._ask_provider_entitlements(argparse.Namespace(), paths, "en")
         if keys is not None:
             # Every key went to a menu: nothing is left over for the name prompt.
             with self.assertRaises(StopIteration):
                 next(key_stream)
         raw = provider_entitlements_path(paths.omh_home).read_text(encoding="utf-8")
-        self.assertNotIn(setup_module._PROVIDER_OTHER_CHOICE, raw)
+        self.assertNotIn(setup_cmd._PROVIDER_OTHER_CHOICE, raw)
         return json.loads(raw)
 
     def _other_row_number(self, paths) -> str:
-        options, _preselected, _kinds = setup_module._provider_entitlement_options(
-            setup_module._provider_candidates(paths), {}, "en"
+        options, _preselected, _kinds = setup_cmd._provider_entitlement_options(
+            setup_cmd._provider_candidates(paths), {}, "en"
         )
-        number = next(option["choice"] for option in options if option["value"] == setup_module._PROVIDER_OTHER_CHOICE)
+        number = next(option["choice"] for option in options if option["value"] == setup_cmd._PROVIDER_OTHER_CHOICE)
         # The case that matters: a row number with two digits.
         self.assertGreaterEqual(int(number), 10)
         return number
@@ -1340,19 +1340,19 @@ class SetupInterviewTests(unittest.TestCase):
             root = Path(tmp)
             paths = self._paths(root)
             self._config(paths, "providers:\n  og:\n    base_url: x\n")
-            options, _preselected, _kinds = setup_module._provider_entitlement_options(
+            options, _preselected, _kinds = setup_cmd._provider_entitlement_options(
                 [("og", "gateway", "config")], {}, "en"
             )
             other, skip = options[-2]["choice"], options[-1]["choice"]
             typed = iter([f"{other},{skip}", skip])
             out = io.StringIO()
             with patch.object(
-                setup_module, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}}
-            ), patch.object(setup_module, "_keyboard_menu_available", return_value=False), patch.object(
-                setup_module, "_ask", side_effect=lambda *a, **k: next(typed)
-            ), patch.object(setup_module, "_use_color", return_value=False), redirect_stdout(out):
+                setup_cmd, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}}
+            ), patch.object(setup_cmd, "_keyboard_menu_available", return_value=False), patch.object(
+                setup_cmd, "_ask", side_effect=lambda *a, **k: next(typed)
+            ), patch.object(setup_cmd, "_use_color", return_value=False), redirect_stdout(out):
                 args = argparse.Namespace()
-                setup_module._ask_provider_entitlements(args, paths, "en")
+                setup_cmd._ask_provider_entitlements(args, paths, "en")
             self.assertIn(tr("en", "exclusive_selection", label=tr("en", "provider_skip_label")), out.getvalue())
             # The second answer, skip alone, is honoured: nothing written, and
             # no add prompt was reached.
@@ -1369,18 +1369,18 @@ class SetupInterviewTests(unittest.TestCase):
         from omh.plugin_bundle.omh.hermes_delegation import PROVIDER_FAMILY_VOCABULARY
 
         self.assertNotIn("opengateway", PROVIDER_FAMILY_VOCABULARY)
-        options, preselected, kinds = setup_module._provider_entitlement_options([], {}, "en")
+        options, preselected, kinds = setup_cmd._provider_entitlement_options([], {}, "en")
         values = [option["value"] for option in options]
         # Last real row, immediately before "other" and skip, and not
         # pre-ticked when the env key is absent.
         self.assertEqual(
-            values[-3:], ["opengateway", setup_module._PROVIDER_OTHER_CHOICE, setup_module._PROVIDER_SKIP_CHOICE]
+            values[-3:], ["opengateway", setup_cmd._PROVIDER_OTHER_CHOICE, setup_cmd._PROVIDER_SKIP_CHOICE]
         )
         self.assertEqual(kinds["opengateway"], "gateway")
         self.assertEqual(preselected, [])
         # Detected through its env-key name it becomes a normal pre-ticked
         # candidate row and the standing row is not repeated.
-        options, preselected, kinds = setup_module._provider_entitlement_options(
+        options, preselected, kinds = setup_cmd._provider_entitlement_options(
             [("opengateway", "gateway", "OPENGATEWAY_API_KEY")], {}, "en"
         )
         values = [option["value"] for option in options]
@@ -1409,11 +1409,11 @@ class SetupInterviewTests(unittest.TestCase):
                 return [value for value in selected if value != "og"]
 
             with patch.object(
-                setup_module, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}}
-            ), patch.object(setup_module, "_ask_yes_no", return_value=True), patch.object(
-                setup_module, "_ask_multi_choice", side_effect=multi_choice
-            ), patch.object(setup_module, "_ask", return_value=""), patch.object(setup_module, "_use_color", return_value=False):
-                setup_module._ask_provider_entitlements(args, paths, "en")
+                setup_cmd, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}}
+            ), patch.object(setup_cmd, "_ask_yes_no", return_value=True), patch.object(
+                setup_cmd, "_ask_multi_choice", side_effect=multi_choice
+            ), patch.object(setup_cmd, "_ask", return_value=""), patch.object(setup_cmd, "_use_color", return_value=False):
+                setup_cmd._ask_provider_entitlements(args, paths, "en")
             self.assertEqual(seen["selected"], ["og", "zai"])
             document = json.loads(provider_entitlements_path(paths.omh_home).read_text(encoding="utf-8"))
             # A `providers.zai` block is Hermes' own Z.ai provider, so the row
@@ -1436,11 +1436,11 @@ class SetupInterviewTests(unittest.TestCase):
                 return list(selected)
 
             with patch.object(
-                setup_module, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}}
-            ), patch.object(setup_module, "_ask_multi_choice", side_effect=rerun_choice), patch.object(
-                setup_module, "_ask", return_value=""
-            ), patch.object(setup_module, "_use_color", return_value=False):
-                setup_module._ask_provider_entitlements(argparse.Namespace(), paths, "en")
+                setup_cmd, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}}
+            ), patch.object(setup_cmd, "_ask_multi_choice", side_effect=rerun_choice), patch.object(
+                setup_cmd, "_ask", return_value=""
+            ), patch.object(setup_cmd, "_use_color", return_value=False):
+                setup_cmd._ask_provider_entitlements(argparse.Namespace(), paths, "en")
             self.assertEqual(rerun["selected"], ["zai"])
             document = json.loads(provider_entitlements_path(paths.omh_home).read_text(encoding="utf-8"))
             self.assertEqual(document["excluded_providers"], ["og"])
@@ -1454,11 +1454,11 @@ class SetupInterviewTests(unittest.TestCase):
             args = argparse.Namespace()
             answers = iter([True])
             with patch.object(
-                setup_module, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": True, "login_marker": "present"}, "codex": {"binary_present": False}}
-            ), patch.object(setup_module, "_ask_yes_no", side_effect=lambda *a, **k: next(answers)), patch.object(
-                setup_module, "_ask_multi_choice", return_value=["og"]
-            ), patch.object(setup_module, "_ask", return_value=""), patch.object(setup_module, "_use_color", return_value=False):
-                setup_module._ask_provider_entitlements(args, paths, "en")
+                setup_cmd, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": True, "login_marker": "present"}, "codex": {"binary_present": False}}
+            ), patch.object(setup_cmd, "_ask_yes_no", side_effect=lambda *a, **k: next(answers)), patch.object(
+                setup_cmd, "_ask_multi_choice", return_value=["og"]
+            ), patch.object(setup_cmd, "_ask", return_value=""), patch.object(setup_cmd, "_use_color", return_value=False):
+                setup_cmd._ask_provider_entitlements(args, paths, "en")
             self.assertEqual(
                 provider_entitlements_path(paths.omh_home).read_text(encoding="utf-8"),
                 '{\n'
@@ -1486,7 +1486,7 @@ class SetupInterviewTests(unittest.TestCase):
 
         from omh.commands.main import build_parser
 
-        gate = inspect.getsource(setup_module._setup_should_interact) + inspect.getsource(_wants_json)
+        gate = inspect.getsource(setup_cmd._setup_should_interact) + inspect.getsource(_wants_json)
         read = set(_re.findall(r'getattr\(args, "([a-z_]+)"', gate)) | set(_re.findall(r"args\.([a-z_]+)", gate))
         suppressors = {
             "json": True,
@@ -1513,13 +1513,13 @@ class SetupInterviewTests(unittest.TestCase):
                 # `vars()`, not `setattr`: the static shard planner rejects a
                 # `setattr` whose name is not a literal.
                 vars(args)[name] = value
-                self.assertFalse(setup_module._setup_should_interact(args))
+                self.assertFalse(setup_cmd._setup_should_interact(args))
         # `OMH_OUTPUT=json` is the same hard suppressor without a flag.
         with patch.dict("os.environ", {"OMH_OUTPUT": "json"}):
-            self.assertFalse(setup_module._setup_should_interact(parser.parse_args(["setup", "--interactive"])))
+            self.assertFalse(setup_cmd._setup_should_interact(parser.parse_args(["setup", "--interactive"])))
         # `--interactive` is the one flag that forces the question on.
         forced = parser.parse_args(["setup", "--interactive"])
-        self.assertTrue(setup_module._setup_should_interact(forced))
+        self.assertTrue(setup_cmd._setup_should_interact(forced))
 
     def test_yes_run_writes_no_entitlement_document(self) -> None:
         """`--yes` is consent for the display choice, never for an entitlement answer."""
@@ -1527,7 +1527,7 @@ class SetupInterviewTests(unittest.TestCase):
             root = Path(tmp)
             paths = self._paths(root)
             self._config(paths, "providers:\n  og:\n    base_url: x\n")
-            self.assertTrue(setup_module._provider_candidates(paths))
+            self.assertTrue(setup_cmd._provider_candidates(paths))
             status, _stdout, stderr = run_cli(
                 ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home), "setup", "--yes"],
                 output_json=False,
@@ -1540,9 +1540,9 @@ class SetupInterviewTests(unittest.TestCase):
             paths = self._paths(Path(tmp))
             args = argparse.Namespace()
             with patch.object(
-                setup_module, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}}
-            ), patch.object(setup_module, "_ask_yes_no") as yes_no:
-                setup_module._ask_provider_entitlements(args, paths, "en")
+                setup_cmd, "_detect_external_cli_profiles", return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}}
+            ), patch.object(setup_cmd, "_ask_yes_no") as yes_no:
+                setup_cmd._ask_provider_entitlements(args, paths, "en")
             yes_no.assert_not_called()
             self.assertIsNone(args._provider_entitlements)
 
@@ -1555,10 +1555,10 @@ class SetupInterviewTests(unittest.TestCase):
             for document in ({"schema_version": "omh_dispatch_model_preferences/v0", "profiles": {}}, {"profiles": {}}, {"schema_version": "omh_dispatch_model_preferences/v1", "profiles": []}):
                 with self.subTest(document=document):
                     _write(path, document)
-                    self.assertEqual(setup_module._seed_claude_code_dispatch_head(paths)["status"], "unreadable")
+                    self.assertEqual(setup_cmd._seed_claude_code_dispatch_head(paths)["status"], "unreadable")
                     self.assertEqual(json.loads(path.read_text(encoding="utf-8")), document)
             path.unlink()
-            self.assertEqual(setup_module._seed_claude_code_dispatch_head(paths)["status"], "seeded")
+            self.assertEqual(setup_cmd._seed_claude_code_dispatch_head(paths)["status"], "seeded")
             # What the seed wrote is what the dispatch reader accepts.
             self.assertEqual(_dispatch_model_preference(paths, "claude-code"), CLAUDE_FRONTIER_CHAIN_MODELS[0])
 
@@ -1567,10 +1567,10 @@ class SetupInterviewTests(unittest.TestCase):
             paths = self._paths(Path(tmp))
             path = paths.omh_home / "routing" / "dispatch-models.json"
             _write(path, {"schema_version": "omh_dispatch_model_preferences/v1", "profiles": {"claude-code": "opus"}})
-            self.assertEqual(setup_module._seed_claude_code_dispatch_head(paths)["status"], "already_present")
+            self.assertEqual(setup_cmd._seed_claude_code_dispatch_head(paths)["status"], "already_present")
             self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["profiles"], {"claude-code": "opus"})
             _write(path, {"schema_version": "omh_dispatch_model_preferences/v1", "profiles": {"codex": "gpt-5.6-sol"}})
-            self.assertEqual(setup_module._seed_claude_code_dispatch_head(paths)["status"], "seeded")
+            self.assertEqual(setup_cmd._seed_claude_code_dispatch_head(paths)["status"], "seeded")
             self.assertEqual(
                 json.loads(path.read_text(encoding="utf-8"))["profiles"],
                 {"claude-code": CLAUDE_FRONTIER_CHAIN_MODELS[0], "codex": "gpt-5.6-sol"},

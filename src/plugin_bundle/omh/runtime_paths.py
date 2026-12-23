@@ -682,6 +682,19 @@ def plugin_home(value: object = None, *, hermes: bool = False) -> Path:
     return default_hermes_home() if hermes else default_omh_home()
 
 
+def plugin_homes(omh_home: object = None, hermes_home: object = None) -> tuple[Path, Path]:
+    """Bind both plugin stores in one pass on native hooks (avoids double config validation)."""
+    if _host() is None:
+        resolved_hermes = expand_path(hermes_home) if hermes_home else default_hermes_home()
+        resolved_omh = (
+            expand_path(omh_home, hermes_home=resolved_hermes)
+            if omh_home
+            else resolve_homes(hermes_home=resolved_hermes)[0]
+        )
+        return resolved_omh, resolved_hermes
+    return resolve_homes()
+
+
 def runtime_cwd() -> Path | None:
     """Use host context discovery; never fall back to a foreign launch repo."""
     host = _host()

@@ -1213,7 +1213,7 @@ class PreVerifyGateTest(_Workspace):
         from omh.plugin_bundle.omh.hooks import tool_hooks
 
         self.write("src/app/units.py", UNITS)
-        with mock.patch.object(tool_hooks.runtime_paths, "plugin_home", side_effect=RuntimeError("no home")):
+        with mock.patch.object(tool_hooks.runtime_paths, "plugin_homes", side_effect=RuntimeError("no home")):
             tool_hooks.pre_tool_call(tool_name="patch", args={"path": "src/app/units.py", "old_string": "a", "new_string": "b"},
                                      session_id=SESSION, turn_id="t1")
         self.assertEqual(list(ct._sessions[SESSION]["before"].values()), [UNITS])

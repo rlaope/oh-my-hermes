@@ -1473,6 +1473,15 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertEqual(decision["candidate_skill"], "ralplan")
         self.assertEqual(decision["confidence"], "medium")
 
+    def test_shared_child_brief_is_not_an_explicit_context_workflow(self) -> None:
+        for task in ("Review this diff for bugs", "Review", "Second independent review of F4 after its fixes"):
+            brief = "CONTEXT:\nRead the release checklist.\n\nTASK:\n" + task
+            with self.subTest(task=task):
+                self.assertNotEqual(awareness_route_hint(brief)["primary_workflow"], "ulw-context")
+                self.assertNotEqual(route_chat_message(brief)["selected_skill"], "context")
+                self.assertIsNone(explicit_skill_invocation(brief, {"context"}))
+        self.assertEqual(awareness_route_hint("context: align project terms")["primary_workflow"], "ulw-context")
+
     def test_explicit_chat_invocation_dispatches_even_when_router_would_clarify(self) -> None:
         decision = route_chat_message("/plan implementation")
 

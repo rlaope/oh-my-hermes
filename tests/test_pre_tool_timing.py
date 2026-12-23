@@ -50,7 +50,7 @@ class PreToolTimingTests(unittest.TestCase):
             self.now += 2
             raise RuntimeError("private-binding-error")
 
-        with patch.object(hooks.runtime_paths, "plugin_home", side_effect=failed_binding), \
+        with patch.object(hooks.runtime_paths, "plugin_homes", side_effect=failed_binding), \
                 self.assertLogs(hooks._LOG, "WARNING") as logged:
             self.assertTrue(self.invoke()["omh_degradation"]["degraded"])
         self.burst.assert_not_called()

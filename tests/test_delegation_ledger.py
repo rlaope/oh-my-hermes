@@ -336,5 +336,57 @@ class RecordTests(unittest.TestCase):
             self.assertEqual(prune_ledgers(home.omh), 0)
 
 
+class RefusedContinueTests(unittest.TestCase):
+    """Hermes refuses a continue on a changed provider; the result then names the child's own recorded route."""
+
+    REFUSAL = json.dumps({"error": (
+        "Subagent 'sa-0-abc' ran on provider 'claude-proxy', and its route now resolves to provider 'openai-codex' "
+        "or a different endpoint (the parent switched since), so its conversation cannot continue on the same "
+        "backend. Spawn a new task instead.")})
+
+    def child_row(self, home, subagent_id: str) -> None:
+        home.execute("ALTER TABLE sessions ADD COLUMN billing_provider TEXT")  # Hermes' column; the fixture omits it
+        config = {"reasoning_config": {"effort": "high", "enabled": True}, "_delegate_from": PARENT,
+                  "_subagent_id": subagent_id}
+        home.execute("INSERT INTO sessions (id, source, model, billing_provider, model_config, started_at)"
+                     " VALUES ('child-1', 'subagent', 'claude-opus-5-5', 'claude-proxy', ?, 1.0)",
+                     (json.dumps(config),))
+
+    def annotate(self, home, args, result=None):
+        from omh.plugin_bundle.omh.hooks.result_transforms import _transform_tool_result
+
+        return _transform_tool_result(tool_name="delegate_task", args=args, result=result or self.REFUSAL,
+                                      session_id=PARENT, hermes_home=str(home.hermes), omh_home=str(home.omh))
+
+    def test_a_refused_continue_names_the_childs_model_provider_and_effort(self) -> None:
+        with homes() as home:
+            self.child_row(home, "sa-0-abc")
+            out = self.annotate(home, {"action": "continue", "subagent_id": "sa-0-abc", "message": "go"})
+            self.assertIsNotNone(out)
+            self.assertTrue(out.startswith(self.REFUSAL))
+            self.assertIn("model=claude-opus-5-5, provider=claude-proxy, reasoning_effort=high", out)
+            self.assertIn("omh_delegate_route set", out)
+
+    def test_nothing_is_added_without_a_refusal_a_record_or_a_continue(self) -> None:
+        with homes() as home:
+            continued = {"action": "continue", "subagent_id": "sa-0-abc", "message": "go"}
+            self.assertIsNone(self.annotate(home, continued))  # no row for that child
+            self.child_row(home, "sa-0-abc")
+            self.assertIsNone(self.annotate(home, {**continued, "subagent_id": "sa-0-other"}))
+            self.assertIsNone(self.annotate(home, continued, json.dumps({"status": "dispatched"})))
+            self.assertIsNone(self.annotate(home, {"goal": "lane"}))
+
+    def test_an_underscore_in_the_id_names_only_that_child(self) -> None:
+        """`_` and `%` are LIKE wildcards: `sa_0` must not read the newer `sa-0` row."""
+        with homes() as home:
+            self.child_row(home, "sa_0")
+            config = {"_subagent_id": "sa-0", "reasoning_config": {"effort": "low"}}
+            home.execute("INSERT INTO sessions (id, source, model, billing_provider, model_config, started_at)"
+                         " VALUES ('child-2', 'subagent', 'gpt-5.4', 'openai-codex', ?, 20.0)", (json.dumps(config),))
+            out = self.annotate(home, {"action": "continue", "subagent_id": "sa_0", "message": "go"})
+            self.assertIn("model=claude-opus-5-5, provider=claude-proxy", out)
+            self.assertIsNone(self.annotate(home, {"action": "continue", "subagent_id": "sa%", "message": "go"}))
+
+
 if __name__ == "__main__":
     unittest.main()
