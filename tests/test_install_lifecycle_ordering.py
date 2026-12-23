@@ -56,6 +56,8 @@ class LifecycleOrderingTests(unittest.TestCase):
         code, payload, stderr = self.cli("setup", "--core", "--yes", "--no-interactive",
                                          "--no-menubar", store=not default)
         self.assertEqual(code, 0, (payload, stderr))
+        code, payload, stderr = self.cli("apply", "--profile", "bot", store=not default)
+        self.assertEqual(code, 0, (payload, stderr))
         self.record = self.store / "runtime" / "record"
         self.record.parent.mkdir(parents=True, exist_ok=True)
         self.record.write_bytes(b"MUST KEEP\n")

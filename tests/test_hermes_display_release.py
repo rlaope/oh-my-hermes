@@ -10,12 +10,13 @@ marker, the status widget and every skin file with their manifests.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path, PurePath, PureWindowsPath
 import shutil
 from tempfile import TemporaryDirectory
 import unittest
 
-from _cli_harness import run_cli
+from _cli_harness import run_cli, turn_omh_on
 from _legacy_display import brand_legacy_home, seed_legacy_widget
 from _platform_support import requires_posix_permissions, requires_symlinks
 from omh.install.config_adapter import external_dirs, memory_provider_selection, plugin_omh_home_setting
@@ -60,6 +61,7 @@ class _Home:
         self.config.write_text(before, encoding="utf-8", newline="")
         status, _stdout, stderr = self.run("setup", "--with-plugin")
         assert status == 0, stderr
+        turn_omh_on(self.base)
         self.brand(self.config, skin)
 
 
@@ -723,16 +725,13 @@ class UpdateReleaseTests(unittest.TestCase):
 
     def test_a_theme_store_it_cannot_write_holds_only_the_release(self) -> None:
         # The failure used to raise out of the whole registration pass, and
-        # update swallowed it, so plugin enablement and the memory provider
-        # were silently not carried either.
+        # update swallowed it, so no other key was carried either.
         with TemporaryDirectory() as tmp:
             home = _Home(Path(tmp))
             home.legacy_install(skin="omh-crimson")
             (home.omh_home / "tui").write_text("not a directory\n", encoding="utf-8")
             home.config.write_text(
-                home.config.read_text(encoding="utf-8")
-                .replace("plugins:\n  enabled:\n    - omh\n", "plugins:\n")
-                .replace("memory:\n  provider: omh\n", ""),
+                re.sub(r"(?m)^        omh_home: .*\n", "", home.config.read_text(encoding="utf-8")),
                 encoding="utf-8",
                 newline="",
             )
@@ -1065,9 +1064,9 @@ class ProfileReleaseTests(unittest.TestCase):
 
     def test_a_home_left_unregistered_keeps_its_config_and_loses_the_old_files(self) -> None:
         # Registering is what carries the config release, so an opted-out
-        # home keeps its config byte for byte. The widget and the skins its
-        # config does not name are OMH's own files and still go, primary and
-        # profile alike.
+        # home keeps its config byte for byte. The widget and the skins the
+        # main home's config does not name are OMH's own files and still go;
+        # a bot profile where OMH is off keeps every file it has.
         with TemporaryDirectory() as tmp:
             home = _Home(Path(tmp))
             bot = home.hermes_home / "profiles" / "bot"
@@ -1080,17 +1079,15 @@ class ProfileReleaseTests(unittest.TestCase):
                 config.write_text(
                     config.read_text(encoding="utf-8").replace(f"    - {skills}\n", ""), encoding="utf-8", newline=""
                 )
-            before = {config: config.read_bytes() for config in (home.config, bot / "config.yaml")}
+            before = {path: path.read_bytes() for path in (home.config, *bot.rglob("*")) if path.is_file()}
 
             status, stdout, stderr = home.run("update", output_json=False)
 
             self.assertEqual(status, 0, stderr)
-            self.assertIn("Bot profiles: bot (left unregistered)", stdout)
-            self.assertEqual({config: config.read_bytes() for config in before}, before)
-            for hermes_home, kept in ((home.hermes_home, "omh-crimson.yaml"), (bot, "omh-amber.yaml")):
-                with self.subTest(home=hermes_home.name):
-                    self.assertFalse((hermes_home / "tui-widgets" / "omh-status.mjs").exists())
-                    self.assertEqual(_omh_skin_files(hermes_home), [kept])
+            self.assertIn("OMH is off in bot, and nothing there was changed.", stdout)
+            self.assertEqual({path: path.read_bytes() for path in before}, before)
+            self.assertFalse((home.hermes_home / "tui-widgets" / "omh-status.mjs").exists())
+            self.assertEqual(_omh_skin_files(home.hermes_home), ["omh-crimson.yaml"])
             self.assertIn("this home is not registered, so its config is left as it is", stdout)
             self.assertNotIn("bare `hermes` opens stock Hermes", stdout)
 
@@ -1105,9 +1102,8 @@ class ProfileReleaseTests(unittest.TestCase):
     @requires_symlinks
     def test_a_widget_it_must_refuse_to_remove_costs_no_profile_its_registration(self) -> None:
         # Removing the widget refuses a symlinked destination, as uninstall
-        # does. The refusal is a line in the output: a bot that update
-        # bootstraps still gets its plugin, its skills and its memory
-        # provider, and its display keys still go.
+        # does. The refusal is a line in the output: a bot OMH is turned on in
+        # still gets its plugin and its skills, and its display keys still go.
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             home = _Home(root)
@@ -1116,8 +1112,7 @@ class ProfileReleaseTests(unittest.TestCase):
             (profile / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
             home.legacy_install()
             home.brand(profile / "config.yaml")
-            # A bot with no bundle and no registration is a new bot to the
-            # sync, so this run registers it from nothing.
+            # No bundle and no registration: this run turns OMH on from nothing.
             shutil.rmtree(profile / "plugins" / "omh")
             skills = (home.omh_home / "skills").resolve().as_posix()
             config = profile / "config.yaml"
@@ -1129,10 +1124,10 @@ class ProfileReleaseTests(unittest.TestCase):
             shutil.move(str(profile / "tui-widgets"), elsewhere)
             (profile / "tui-widgets").symlink_to(elsewhere, target_is_directory=True)
 
-            status, stdout, stderr = home.run("update", output_json=False)
+            status, stdout, stderr = home.run("apply", "--profile", "bot", output_json=False)
 
             self.assertEqual(status, 0, stderr)
-            self.assertIn("Bot profiles: bot (set up)", stdout)
+            self.assertIn("Bot profile bot: set up", stdout)
             self.assertIn("left the status widget in place: refusing symlinked widget path", stdout)
             config_text = config.read_text(encoding="utf-8")
             self.assertIn(skills, config_text)
@@ -1168,6 +1163,8 @@ class UnreadableProfileSettingTests(unittest.TestCase):
                     BEFORE + shape.format(store=(root / "bot-store").as_posix()), encoding="utf-8", newline=""
                 )
 
+                self.assertEqual(home.run("setup")[0], 0)
+                turn_omh_on(home.base)
                 for command in ("setup", "update"):
                     status, stdout, stderr = home.run(command, output_json=False)
 
@@ -1259,10 +1256,10 @@ class UpgradeFromLastReleaseTests(unittest.TestCase):
             (root / rel).write_text(text(body), encoding="utf-8", newline="")
         # Today's setup lays down what the configs point at (the bundle and
         # the skills); then every home is put back exactly as v3.0.2 left it.
-        status, _stdout, stderr = run_cli(
-            ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes"), "setup", "--with-plugin"]
-        )
+        base = ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes")]
+        status, _stdout, stderr = run_cli([*base, "setup", "--with-plugin"])
         assert status == 0, stderr
+        turn_omh_on(base)
         for rel, body in fixture["configs"].items():
             (root / rel).write_text(text(body), encoding="utf-8", newline="")
         state_path = root / "omh" / "runtime" / "state.json"

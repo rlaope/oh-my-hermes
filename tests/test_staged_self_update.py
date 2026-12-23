@@ -2122,7 +2122,7 @@ class ManagedWorkflowRegistrationTests(unittest.TestCase):
             profile = root / "hermes" / "profiles" / "bot"
             (profile / "plugins" / "omh").mkdir(parents=True)
             _ = (profile / "config.yaml").write_text(
-                f"skills:\n  external_dirs:\n  - {current_skills.as_posix()}\n"
+                f"plugins:\n  enabled:\n  - omh\nskills:\n  external_dirs:\n  - {current_skills.as_posix()}\n"
             )
             args = self._args(root)
 
@@ -2130,8 +2130,9 @@ class ManagedWorkflowRegistrationTests(unittest.TestCase):
             captured_results: list[dict[str, object]] = []
 
             def apply_result(
-                profile_args: Namespace, *, bind_omh_home: bool = True, theme_home: Path | None = None
+                profile_args: Namespace, *, turn_on: bool, bind_omh_home: bool = True, theme_home: Path | None = None
             ) -> dict[str, object]:
+                self.assertFalse(turn_on, "an update turns OMH on nowhere")
                 # This profile names no store, in its config or its `.env`,
                 # so the sync asks for the primary's to be written (#1967);
                 # the unset-only writer keeps a profile setting (#1679).

@@ -7,6 +7,7 @@ import importlib.resources as resources
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -18,7 +19,7 @@ from unittest import mock
 from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
 
-from _cli_harness import run_cli
+from _cli_harness import run_cli, turn_omh_on
 from _local_package import load_local_package
 from _platform_support import requires_hermes_host, requires_posix, requires_symlinks
 
@@ -2582,12 +2583,10 @@ class SymlinkedPluginDirectoryTests(unittest.TestCase):
 
 
 class UpdateCarriesRegistrationTests(unittest.TestCase):
-    """`omh setup` is meant to be run once, and it stopped being.
+    """`omh setup` is meant to be run once: update carries what a new release needs.
 
-    Every release that added something to Hermes' config which only setup wrote
-    made setup a recurring chore: update refreshed skills and the bundle, the
-    new key never landed, and the instruction became "run setup again". The
-    memory-provider slot was the latest instance and will not be the last.
+    Never the memory slot, though: after the first setup an empty one is the
+    person's answer.
     """
 
     def _base(self, root: Path) -> list[str]:
@@ -2597,11 +2596,11 @@ class UpdateCarriesRegistrationTests(unittest.TestCase):
         return root / ".hermes" / "config.yaml"
 
     def _downgrade(self, root: Path) -> None:
-        """Make a registered install look like one from before the slot existed."""
+        """Empty the memory slot, as a person does who wants no provider there."""
         config = self._config(root)
         config.write_text(config.read_text(encoding="utf-8").replace("  provider: omh", "  provider: ''"), encoding="utf-8")
 
-    def test_update_alone_brings_a_registered_install_up_to_date(self) -> None:
+    def test_update_leaves_an_emptied_memory_slot_empty(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             run_cli(self._base(root) + ["setup"])
@@ -2610,7 +2609,7 @@ class UpdateCarriesRegistrationTests(unittest.TestCase):
 
             status, _, stderr = run_cli(self._base(root) + ["update"])
             self.assertEqual(status, 0, stderr)
-            self.assertIn("provider: omh", self._config(root).read_text(encoding="utf-8"))
+            self.assertIn("provider: ''", self._config(root).read_text(encoding="utf-8"))
 
     def test_update_and_setup_keep_an_explicit_memory_opt_out_until_changed(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -2704,13 +2703,16 @@ class UpdateCarriesRegistrationTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             run_cli(self._base(root) + ["setup"])
-            self._downgrade(root)
+            config = self._config(root)
+            text = config.read_text(encoding="utf-8")
+            self.assertIn("        omh_home: ", text)
+            config.write_text(re.sub(r"(?m)^        omh_home: .*\n", "", text), encoding="utf-8")
             (self._bundle_stray(root)).write_text("# older bundle\n", encoding="utf-8")
 
             run_cli(self._base(root) + ["update"])
 
             config = self._config(root).read_text(encoding="utf-8")
-            self.assertIn("provider: omh", config)
+            self.assertIn("        omh_home: ", config)
             self.assertIn((root / ".omh" / "skills").resolve().as_posix(), config)
             self.assertEqual(self._bundle_stray(root).read_text(encoding="utf-8"), "# older bundle\n")
 
@@ -2752,9 +2754,8 @@ class HermesProfileSyncTests(unittest.TestCase):
     A registration written only to the primary home is why Desktop bot chats
     reported zero OMH skills while the default chat had the full set: each
     profile has its own config.yaml, skills resolution, and plugin dir.
-    Setup and update apply the same managed per-home pair to every profile,
-    and the primary home's deliberate-unregistration rule carries over per
-    profile.
+    `omh apply --profile` writes the same managed per-home pair into the one
+    profile it names; setup and update refresh it there and nowhere else.
     """
 
     def _base(self, root: Path) -> list[str]:
@@ -2810,16 +2811,20 @@ class HermesProfileSyncTests(unittest.TestCase):
         ):
             yield
 
-    def test_setup_registers_every_bot_profile(self) -> None:
+    def test_setup_registers_the_bot_profiles_that_asked(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             self._profile(root, "politehelper")
             self._profile(root, "insiderscout")
+            status, _, stderr = run_cli(self._base(root) + ["setup"])
+            self.assertEqual((status, stderr), (0, ""))
+            turn_omh_on(self._base(root))
+            self._profile(root, "never")
             status, stdout, stderr = run_cli(self._base(root) + ["setup", "--json"], output_json=False)
             self.assertEqual((status, stderr), (0, ""))
             payload = json.loads(stdout)
             rows = {entry["profile"]: entry["status"] for entry in payload["hermes_profiles"]}
-            self.assertEqual(rows, {"politehelper": "bootstrapped", "insiderscout": "bootstrapped"})
+            self.assertEqual(rows, {"politehelper": "refreshed", "insiderscout": "refreshed", "never": "off"})
             # .resolve() matches what registration writes (Windows expands
             # 8.3 short temp paths); same pattern as the primary-home tests.
             skills_dir = (root / ".omh" / "skills").resolve().as_posix()
@@ -2828,18 +2833,14 @@ class HermesProfileSyncTests(unittest.TestCase):
                 self.assertTrue((profile / "plugins" / "omh").is_dir(), name)
                 self.assertIn(skills_dir, (profile / "config.yaml").read_text(encoding="utf-8"), name)
 
-    def test_update_bootstraps_a_bot_created_after_setup(self) -> None:
+    def test_update_leaves_a_bot_created_after_setup_alone(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             run_cli(self._base(root) + ["setup"])
             profile = self._profile(root, "bluntcritic")
             status, _, stderr = run_cli(self._base(root) + ["update"])
             self.assertEqual(status, 0, stderr)
-            self.assertTrue((profile / "plugins" / "omh").is_dir())
-            self.assertIn(
-                (root / ".omh" / "skills").resolve().as_posix(),
-                (profile / "config.yaml").read_text(encoding="utf-8"),
-            )
+            self.assertEqual([entry.name for entry in profile.iterdir()], ["SOUL.md"])
 
     def test_update_with_active_primary_preserves_profile_display_choice(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -2865,6 +2866,7 @@ class HermesProfileSyncTests(unittest.TestCase):
             root = Path(tmp)
             self._profile(root, "politehelper")
             run_cli(self._base(root) + ["setup"])
+            turn_omh_on(self._base(root))
             profile = root / ".hermes" / "profiles" / "politehelper"
             # The documented per-profile opt-out: registration removed, plugin
             # directory kept. Neither setup nor update may put it back.
@@ -2878,7 +2880,7 @@ class HermesProfileSyncTests(unittest.TestCase):
             self.assertEqual((status, stderr), (0, ""))
             payload = json.loads(stdout)
             rows = {entry["profile"]: entry["status"] for entry in payload["hermes_profiles"]}
-            self.assertEqual(rows, {"politehelper": "unregistered_kept"})
+            self.assertEqual(rows, {"politehelper": "off"})
             self.assertEqual((profile / "config.yaml").read_text(encoding="utf-8"), config_before)
 
     def test_a_profile_registered_at_the_other_managed_dir_is_refreshed(self) -> None:
@@ -2893,6 +2895,7 @@ class HermesProfileSyncTests(unittest.TestCase):
             profile = self._profile(root, "politehelper")
             status, _, stderr = run_cli(self._base(root) + ["setup"])
             self.assertEqual(status, 0, stderr)
+            turn_omh_on(self._base(root))
             # The profile stays registered at ~/.omh/skills while the
             # command install moves on to a generation pointer.
             self.assertIn(
@@ -2931,6 +2934,7 @@ class HermesProfileSyncTests(unittest.TestCase):
             profile = self._profile(root, "politehelper")
             status, _, stderr = run_cli(self._base(root) + ["setup"])
             self.assertEqual(status, 0, stderr)
+            turn_omh_on(self._base(root))
             old_path = (root / ".omh" / "skills").resolve().as_posix()
             self.assertIn(old_path, (profile / "config.yaml").read_text(encoding="utf-8"))
             generation = root / "generation" / "skills"
@@ -2963,6 +2967,7 @@ class HermesProfileSyncTests(unittest.TestCase):
             self._profile(root, "politehelper")
             status, _, stderr = run_cli(self._base(root) + ["setup"])
             self.assertEqual(status, 0, stderr)
+            turn_omh_on(self._base(root))
             old_path = (root / ".omh" / "skills").resolve().as_posix()
             generation = root / "generation" / "skills"
             generation.mkdir(parents=True)
@@ -3025,6 +3030,7 @@ class HermesProfileSyncTests(unittest.TestCase):
             profile = self._profile(root, "politehelper")
             status, _, stderr = run_cli(self._base(root) + ["setup"])
             self.assertEqual(status, 0, stderr)
+            turn_omh_on(self._base(root))
             status, _, stderr = run_cli(
                 ["--omh-home", str(root / ".omh"), "--hermes-home", str(profile), "uninstall", "--registration-only"]
             )
@@ -3037,7 +3043,7 @@ class HermesProfileSyncTests(unittest.TestCase):
                 status, stdout, stderr = run_cli(self._base(root) + ["update"], output_json=False)
 
             self.assertEqual(status, 0, stderr)
-            self.assertIn("Bot profiles: politehelper (left unregistered)", stdout)
+            self.assertIn("OMH is off in politehelper, and nothing there was changed.", stdout)
             # The primary home in this fixture was registered at the
             # pre-pointer path and moves; the opted-out profile does not.
             self.assertIn("Hermes registration migrated from", stdout)
@@ -3054,6 +3060,7 @@ class HermesProfileSyncTests(unittest.TestCase):
             profile = self._profile(root, "politehelper")
             status, _, stderr = run_cli(self._base(root) + ["setup"])
             self.assertEqual(status, 0, stderr)
+            turn_omh_on(self._base(root))
             old_path = (root / ".omh" / "skills").resolve().as_posix()
             own_dir = (root / "my-skills").resolve().as_posix()
             config = profile / "config.yaml"
@@ -3100,6 +3107,7 @@ class HermesProfileSyncTests(unittest.TestCase):
 
             with self._managed_install(pointer, pack=first):
                 status, stdout, stderr = run_cli(self._base(root) + ["setup", "--json"], output_json=False)
+                turn_omh_on(self._base(root))
 
             self.assertEqual((status, stderr), (0, ""))
             self.assertFalse(json.loads(stdout)["steps"]["targets"]["config_changed"])
@@ -3118,6 +3126,7 @@ class HermesProfileSyncTests(unittest.TestCase):
             pointer, first, second, gone = self._generation_layout(root)
             with self._managed_install(pointer, pack=first):
                 status, _, stderr = run_cli(self._base(root) + ["setup"], output_json=False)
+                turn_omh_on(self._base(root))
             self.assertEqual(status, 0, stderr)
             own_dir = (root / "my-skills").resolve().as_posix()
             stale = [gone.as_posix(), f"{first.as_posix()}/"]
@@ -3208,6 +3217,7 @@ class HermesProfileSyncTests(unittest.TestCase):
             profile = self._profile(root, "kami")
             status, _, stderr = run_cli(self._base(root) + ["setup"])
             self.assertEqual(status, 0, stderr)
+            turn_omh_on(self._base(root))
             pointer, first, _second, _gone = self._generation_layout(root)
             own_path = (root / ".omh" / "skills").resolve().as_posix()
             config = profile / "config.yaml"
@@ -3224,7 +3234,7 @@ class HermesProfileSyncTests(unittest.TestCase):
                 status, stdout, stderr = run_cli(self._base(root) + ["update"], output_json=False)
 
             self.assertEqual(status, 0, stderr)
-            self.assertIn("Bot profiles: kami (left unregistered)", stdout)
+            self.assertIn("OMH is off in kami, and nothing there was changed.", stdout)
             self.assertEqual(config.read_text(encoding="utf-8"), before)
 
     def test_a_profile_naming_only_an_older_generation_is_registered_not_opted_out(self) -> None:
@@ -3237,6 +3247,7 @@ class HermesProfileSyncTests(unittest.TestCase):
             pointer, first, second, _gone = self._generation_layout(root)
             with self._managed_install(pointer, pack=first):
                 status, _, stderr = run_cli(self._base(root) + ["setup"], output_json=False)
+                turn_omh_on(self._base(root))
             self.assertEqual(status, 0, stderr)
             config = profile / "config.yaml"
             config.write_text(
@@ -3281,6 +3292,7 @@ class HermesProfileSyncTests(unittest.TestCase):
             older_copy.mkdir(parents=True, exist_ok=True)
             with self._managed_install(pointer, pack=first):
                 status, _, stderr = run_cli(self._base(root) + ["setup"], output_json=False)
+                turn_omh_on(self._base(root))
             self.assertEqual(status, 0, stderr)
             for profile, older in ((kami, first), (nori, older_copy)):
                 # From the resolved paths on both sides: `relpath` across the
@@ -3317,6 +3329,7 @@ class HermesProfileSyncTests(unittest.TestCase):
             profile = self._profile(root, "politehelper")
             status, _, stderr = run_cli(self._base(root) + ["setup"])
             self.assertEqual(status, 0, stderr)
+            turn_omh_on(self._base(root))
             old_path = (root / ".omh" / "skills").resolve().as_posix()
             link = root / "store-link"
             link.symlink_to((root / ".omh").resolve(), target_is_directory=True)
@@ -3370,6 +3383,7 @@ class HermesProfileSyncTests(unittest.TestCase):
             profile = self._profile(root, "politehelper")
             status, _, stderr = run_cli(self._base(root) + ["setup"])
             self.assertEqual(status, 0, stderr)
+            turn_omh_on(self._base(root))
             own_path = (root / ".omh" / "skills").resolve().as_posix()
             pointer = root / "current" / "skills"
             pointer.mkdir(parents=True)
@@ -3403,6 +3417,7 @@ class HermesProfileSyncTests(unittest.TestCase):
             profile = self._profile(root, "politehelper")
             status, _, stderr = run_cli(self._base(root) + ["setup"])
             self.assertEqual(status, 0, stderr)
+            turn_omh_on(self._base(root))
             old_path = (root / ".omh" / "skills").resolve().as_posix()
             self.assertIn(old_path, (profile / "config.yaml").read_text(encoding="utf-8"))
             current = root / "generation" / "skills"
@@ -3423,8 +3438,8 @@ class HermesProfileSyncTests(unittest.TestCase):
                 config_after = (profile / "config.yaml").read_text(encoding="utf-8")
                 self.assertNotIn(old_path, config_after)
                 self.assertNotIn(current.as_posix(), config_after)
-                # The plugin directory stays: that plus no registration is
-                # the documented opt-out marker the sync must now respect.
+                # The plugin directory stays; without a registration OMH is
+                # off there, and the sync must respect it.
                 self.assertTrue((profile / "plugins" / "omh").is_dir())
 
                 status, stdout, stderr = run_cli(
@@ -3432,7 +3447,7 @@ class HermesProfileSyncTests(unittest.TestCase):
                 )
 
             self.assertEqual(status, 0, stderr)
-            self.assertIn("Bot profiles: politehelper (left unregistered)", stdout)
+            self.assertIn("OMH is off in politehelper, and nothing there was changed.", stdout)
 
     def _profile_naming_its_own_store(self, root: Path, name: str) -> tuple[Path, Path]:
         """A profile whose config.yaml selects its own OMH store, before setup."""
@@ -3489,15 +3504,17 @@ class HermesProfileSyncTests(unittest.TestCase):
             root = Path(tmp)
             status, _, stderr = run_cli(self._base(root) + ["setup"])
             self.assertEqual(status, 0, stderr)
+            turn_omh_on(self._base(root))
             profile = self._profile(root, "work")
             work_store = root / ".omh-work"
             status, _, stderr = run_cli(["--omh-home", str(work_store), "--hermes-home", str(profile), "setup"])
             self.assertEqual(status, 0, stderr)
             own = (work_store / "skills").resolve().as_posix()
             # Simulate a `.env` OMH_HOME profile with no `settings.omh_home` in config.yaml.
+            on = "plugins:\n  enabled:\n    - omh\n"
             (profile / ".env").write_text(f"OMH_HOME={work_store.as_posix()}\n", encoding="utf-8")
             (profile / "config.yaml").write_text(
-                f"skills:\n  external_dirs:\n    - {own}\n",
+                f"{on}skills:\n  external_dirs:\n    - {own}\n",
                 encoding="utf-8",
             )
 
@@ -3523,7 +3540,7 @@ class HermesProfileSyncTests(unittest.TestCase):
 
                 # Pre-seed a previously cross-registered config naming both own and current.
                 (profile / "config.yaml").write_text(
-                    f"skills:\n  external_dirs:\n    - {own}\n    - {current.as_posix()}\n",
+                    f"{on}skills:\n  external_dirs:\n    - {own}\n    - {current.as_posix()}\n",
                     encoding="utf-8",
                 )
                 status, stdout, stderr = run_cli(self._base(root) + ["update", "--json"])
@@ -3548,11 +3565,11 @@ class HermesProfileSyncTests(unittest.TestCase):
             # Bootstrap case (no plugin bundle yet, config already registers own OMH skills dir):
             # installs bundle without adding the primary skills dir beside own.
             shutil.rmtree(profile / "plugins" / "omh")
-            status, stdout, stderr = run_cli(self._base(root) + ["update", "--json"])
+            status, stdout, stderr = run_cli(self._base(root) + ["apply", "--profile", "work"])
             self.assertEqual(status, 0, stderr)
             self.assertTrue((profile / "plugins" / "omh").is_dir())
             self.assertEqual(external_dirs((profile / "config.yaml").read_text(encoding="utf-8")), [own])
-            row = json.loads(stdout)["hermes_profiles"][0]
+            row = json.loads(stdout)
             self.assertEqual((row["status"], row["registration"]), ("bootstrapped", "unchanged"))
 
             # Opt-out (`uninstall --registration-only`) still reaches the manifest-owned entry.
@@ -3591,7 +3608,7 @@ class HermesProfileSyncTests(unittest.TestCase):
                 self.assertTrue((work_store / "manifest.json").is_file())
                 self.assertEqual(json.loads(stdout)["hermes_profiles"], [{"profile": "work", "status": "isolated_kept"}])
 
-    def test_update_still_registers_primary_beside_a_user_authored_skills_dir(self) -> None:
+    def test_apply_registers_primary_beside_a_user_authored_skills_dir(self) -> None:
         # Negative case: a secondary profile registering a personal (non-OMH) skills
         # directory must still receive the primary OMH skills registration beside it.
         with TemporaryDirectory() as tmp:
@@ -3605,14 +3622,14 @@ class HermesProfileSyncTests(unittest.TestCase):
                 f"skills:\n  external_dirs:\n    - {personal.as_posix()}\n",
                 encoding="utf-8",
             )
-            status, stdout, stderr = run_cli(self._base(root) + ["update", "--json"])
+            status, stdout, stderr = run_cli(self._base(root) + ["apply", "--profile", "work"])
             self.assertEqual(status, 0, stderr)
             primary_skills = (root / ".omh" / "skills").resolve().as_posix()
             self.assertEqual(
                 external_dirs((profile / "config.yaml").read_text(encoding="utf-8")),
                 [personal.as_posix(), primary_skills],
             )
-            row = json.loads(stdout)["hermes_profiles"][0]
+            row = json.loads(stdout)
             self.assertEqual((row["status"], row["registration"]), ("bootstrapped", "added"))
 
     def test_unmanaged_update_adds_the_primary_pack_when_the_profile_pack_is_missing(self) -> None:
@@ -3651,10 +3668,9 @@ class HermesProfileSyncTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             profile, store = self._profile_naming_its_own_store(root, "politehelper")
-            status, stdout, stderr = run_cli(self._base(root) + ["setup", "--json"], output_json=False)
+            status, _, stderr = run_cli(self._base(root) + ["setup"])
             self.assertEqual((status, stderr), (0, ""))
-            rows = {entry["profile"]: entry["status"] for entry in json.loads(stdout)["hermes_profiles"]}
-            self.assertEqual(rows, {"politehelper": "bootstrapped"})
+            turn_omh_on(self._base(root))
             config_text = (profile / "config.yaml").read_text(encoding="utf-8")
             self.assertIn((root / ".omh" / "skills").resolve().as_posix(), config_text)
             self.assertNotIn((store / "skills").as_posix(), config_text)
@@ -3678,6 +3694,7 @@ class HermesProfileSyncTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {"HOME": str(root), "USERPROFILE": str(root)}):
                 os.environ.pop("OMH_HOME", None)
                 status, _, stderr = run_cli(["--hermes-home", str(root / ".hermes"), "setup"])
+                turn_omh_on(self._base(root))
             self.assertEqual(status, 0, stderr)
             config_text = (profile / "config.yaml").read_text(encoding="utf-8")
             self.assertIn((root / ".omh" / "skills").resolve().as_posix(), config_text)
@@ -3694,6 +3711,7 @@ class HermesProfileSyncTests(unittest.TestCase):
             profile, _store = self._profile_naming_its_own_store(root, "politehelper")
             status, _, stderr = run_cli(self._base(root) + ["setup"])
             self.assertEqual(status, 0, stderr)
+            turn_omh_on(self._base(root))
             old_path = (root / ".omh" / "skills").resolve().as_posix()
             self.assertIn(old_path, (profile / "config.yaml").read_text(encoding="utf-8"))
             with mock.patch.dict(os.environ, {"HOME": str(root), "USERPROFILE": str(root)}):
@@ -3705,7 +3723,7 @@ class HermesProfileSyncTests(unittest.TestCase):
             self.assertTrue((profile / "plugins" / "omh").is_dir())
             status, stdout, stderr = run_cli(self._base(root) + ["update"], output_json=False)
             self.assertEqual(status, 0, stderr)
-            self.assertIn("Bot profiles: politehelper (left unregistered)", stdout)
+            self.assertIn("OMH is off in politehelper, and nothing there was changed.", stdout)
 
     def test_opting_out_removes_a_registration_at_the_current_managed_dir(self) -> None:
         # The mirror case: a home registered only at the generation pointer,
@@ -3719,6 +3737,7 @@ class HermesProfileSyncTests(unittest.TestCase):
             with self._managed_install(current):
                 status, _, stderr = run_cli(self._base(root) + ["setup"])
                 self.assertEqual(status, 0, stderr)
+                turn_omh_on(self._base(root))
                 config = (profile / "config.yaml").read_text(encoding="utf-8")
                 self.assertIn(current.as_posix(), config)
                 self.assertNotIn((root / ".omh" / "skills").resolve().as_posix(), config)
@@ -3743,7 +3762,7 @@ class HermesProfileSyncTests(unittest.TestCase):
                 )
 
             self.assertEqual(status, 0, stderr)
-            self.assertIn("Bot profiles: politehelper (left unregistered)", stdout)
+            self.assertIn("OMH is off in politehelper, and nothing there was changed.", stdout)
 
     def test_the_primary_home_opts_out_from_the_older_managed_dir_too(self) -> None:
         # `cmd_uninstall` removes the primary home's own registration on the
@@ -3781,6 +3800,7 @@ class HermesProfileSyncTests(unittest.TestCase):
             root = Path(tmp)
             self._profile(root, "politehelper")
             run_cli(self._base(root) + ["setup"])
+            turn_omh_on(self._base(root))
             status, stdout, stderr = run_cli(self._base(root) + ["update"], output_json=False)
             self.assertEqual(status, 0, stderr)
             self.assertIn("Bot profiles: politehelper (refreshed)", stdout)
@@ -3806,6 +3826,7 @@ class HermesProfileSyncTests(unittest.TestCase):
                 self._profile(root, name)
             status, _, stderr = run_cli(self._base(root) + ["setup"])
             self.assertEqual(status, 0, stderr)
+            turn_omh_on(self._base(root))
             for name, target in gone.items():
                 plugin = root / ".hermes" / "profiles" / name / "plugins" / "omh"
                 shutil.rmtree(plugin)
@@ -3833,6 +3854,7 @@ class HermesProfileSyncTests(unittest.TestCase):
             root = Path(tmp)
             self._profile(root, "dapbench")
             run_cli(self._base(root) + ["setup"])
+            turn_omh_on(self._base(root))
             plugin = root / ".hermes" / "profiles" / "dapbench" / "plugins" / "omh"
             shutil.rmtree(plugin)
             target = root / "deleted-worktree" / "src" / "plugin_bundle" / "omh"
@@ -3888,6 +3910,9 @@ class HermesProfileSyncTests(unittest.TestCase):
             with mock.patch.object(
                 plugin_pack, "inspect_plugin_bundle", wraps=plugin_pack.inspect_plugin_bundle
             ) as inspect_spy:
+                run_cli(self._base(root) + ["setup"])
+                turn_omh_on(self._base(root))
+                inspect_spy.reset_mock()
                 status, stdout, stderr = run_cli(self._base(root) + ["setup", "--json"], output_json=False)
             self.assertEqual(status, 0, stderr)
             payload = json.loads(stdout)
@@ -3895,7 +3920,7 @@ class HermesProfileSyncTests(unittest.TestCase):
             self.assertTrue(payload["steps"]["plugin"]["register_smoke"])
             self.assertEqual(inspect_spy.call_count, 1)
             setup_rows = {row["profile"]: row["status"] for row in payload["steps"]["hermes_profiles"]}
-            self.assertEqual(setup_rows, {"alpha": "bootstrapped", "beta": "bootstrapped"})
+            self.assertEqual(setup_rows, {"alpha": "refreshed", "beta": "refreshed"})
 
             with mock.patch.object(
                 plugin_pack, "inspect_plugin_bundle", wraps=plugin_pack.inspect_plugin_bundle
@@ -3921,7 +3946,7 @@ class HermesProfileUninstallTests(unittest.TestCase):
     A full uninstall that leaves profiles registered keeps their skills.external_dirs
     rows pointing at a removed ~/.omh/skills -- harmless at runtime, but stale the next
     sync that treats as deliberate. Registration-only uninstall keeps each plugin dir
-    on purpose: that is the opt-out marker the sync guard respects
+    on purpose, and the sync leaves such a profile off.
     """
 
     def _base(self, root: Path) -> list[str]:
@@ -3947,6 +3972,7 @@ class HermesProfileUninstallTests(unittest.TestCase):
             unrelated = polite / "tui-widgets" / "personal.mjs"
             status, _, stderr = run_cli(self._base(root) + ["setup", "--json"], output_json=False)
             self.assertEqual((status, stderr), (0, ""))
+            turn_omh_on(self._base(root))
             # What an install from before the display release left in each
             # profile: uninstall still takes it out.
             for profile in (polite, blunt):
@@ -3972,6 +3998,7 @@ class HermesProfileUninstallTests(unittest.TestCase):
             polite = self._profile(root, "politehelper")
             status, _, stderr = run_cli(self._base(root) + ["setup"])
             self.assertEqual((status, stderr), (0, ""))
+            turn_omh_on(self._base(root))
             before = (polite / "config.yaml").read_text(encoding="utf-8")
 
             status, stdout, stderr = run_cli(self._base(root) + ["uninstall", "--keep-command", "--dry-run", "--json"])
@@ -3989,6 +4016,7 @@ class HermesProfileUninstallTests(unittest.TestCase):
             polite = self._profile(root, "politehelper")
             status, _, stderr = run_cli(self._base(root) + ["setup"])
             self.assertEqual((status, stderr), (0, ""))
+            turn_omh_on(self._base(root))
 
             status, stdout, stderr = run_cli(self._base(root) + ["uninstall", "--registration-only"])
             self.assertEqual((status, stderr), (0, ""))
@@ -4002,7 +4030,7 @@ class HermesProfileUninstallTests(unittest.TestCase):
             status, stdout, stderr = run_cli(self._base(root) + ["setup", "--json"], output_json=False)
             self.assertEqual((status, stderr), (0, ""))
             rows = {entry["profile"]: entry["status"] for entry in json.loads(stdout)["hermes_profiles"]}
-            self.assertEqual(rows, {"politehelper": "unregistered_kept"})
+            self.assertEqual(rows, {"politehelper": "off"})
 
     def test_uninstall_keeps_an_unmanaged_profile_plugin_dir_without_force(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -4010,6 +4038,7 @@ class HermesProfileUninstallTests(unittest.TestCase):
             polite = self._profile(root, "politehelper")
             status, _, stderr = run_cli(self._base(root) + ["setup"])
             self.assertEqual((status, stderr), (0, ""))
+            turn_omh_on(self._base(root))
             plugin_dir = polite / "plugins" / "omh"
             (plugin_dir / ".omh-plugin-manifest.json").unlink()
 
