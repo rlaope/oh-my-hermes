@@ -221,7 +221,8 @@ class CardGateTests(unittest.TestCase):
 
     def test_only_a_card_omh_recorded_itself_is_exempt(self) -> None:
         goal, outcome = "omh-persistent-v2-" + "a" * 64, "omh-outcome-0123456789abcdef-1"
-        for key in (goal, outcome):
+        reserved = outcome + "-" + "ab" * 8  # an attempt that carries its reservation's nonce
+        for key in (goal, outcome, reserved):
             with self.subTest(key=key, recorded=False):
                 self.claim("just do it", run=len(self.host.reasons) + 1, key=key)
                 self.assertEqual(self.status(), "blocked")
@@ -230,7 +231,7 @@ class CardGateTests(unittest.TestCase):
                      records / "runtime" / "persistent" / "outcomes" / "0123456789abcdef.json"):
             path.parent.mkdir(parents=True)
             path.write_text("{}", encoding="utf-8")
-        for run, key in ((3, goal), (4, outcome)):
+        for run, key in ((4, goal), (5, outcome), (6, reserved)):
             with self.subTest(key=key, recorded=True):
                 self.claim("just do it", run=run, key=key)
                 self.assertEqual(self.status(), "running")

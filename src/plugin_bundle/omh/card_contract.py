@@ -64,7 +64,7 @@ def opened_by_omh(hermes_home: str | Path, board: str, key: object) -> bool:
     The key alone proves nothing, since any caller can write one; the record sits in the home of the chat that asked.
     """
     text = str(key or "")
-    outcome = re.fullmatch(r"omh-outcome-([0-9a-f]{16})-\d+", text)
+    outcome = re.fullmatch(r"omh-outcome-([0-9a-f]{16})-\d+(?:-[0-9a-f]{16})?", text)
     if outcome:
         record = f"runtime/persistent/outcomes/{outcome[1]}.json"
     elif text.startswith("omh-persistent-"):
