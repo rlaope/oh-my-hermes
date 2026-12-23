@@ -60,6 +60,10 @@ All notable changes will be documented here.
   multi-file checkouts and commands after a comment. Use `--` after an
   ambiguous branch name (#4108 by @Sefurio, follow-up to #4104).
 - **Protect parallel `dag-ulw` nodes from whole-tree git commands on a shared checkout.** While another writing node's attempt is out in the same run, `pre_tool_call` now blocks bound children (including `read_only` ones) from running checkout-wide git mutations (`git stash` except `list`/`show`, `git reset --hard`, `git clean -f`, out-of-scope `git checkout`/`restore`/`switch`, `git add -A`/`.`, `git commit -a`, and plain `git commit` while out-of-scope paths are staged) and points them to path-limited `git add -- <own paths>`, while leaving read-only git, own-scope commits, solo-writer runs, parent sessions, and unbound sessions unchanged. As a second line of defense, settling a node whose commits include an overlapping sibling's scope paths now reports those paths as `changed` instead of `clean` (#4097, reported by @Sefurio).
+- **omher: a Claude limit no longer stays on the usage card after `/login`.** After
+  a 5-hour or weekly limit and a switch to another account, the card kept saying
+  "Limited until …" under the new login. That refusal now ends once Claude answers
+  more than 5 minutes later.
 - **omher: ⌘T opens a new terminal at once.** It no longer opens the menu first: a
   terminal starts on your default shell (Settings › Terminal › Default shell), in
   the folder of the terminal you are in. Off macOS the key is Ctrl+Shift+T. ⌘N
