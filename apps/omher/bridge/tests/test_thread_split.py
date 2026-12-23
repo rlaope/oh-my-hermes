@@ -8,6 +8,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -1110,6 +1111,261 @@ class ThreadModeOff(BridgeCase):
             r2 = await s.req("chat.steer", bot="kami", text="hi", auto_thread=0)
             self.assertFalse(r2.get("ok"))
             self.assertEqual(r2["error"]["code"], "bad_request")
+
+
+class NoteStates(BridgeCase):
+    """The threads note says what each open thread does (waiting for the user, finished, failed, running), and goes out
+    in full again once one of them ended, asked the person something or got its answer (#4111)."""
+
+    ASK = {"prompt_id": "ap1", "command": "rm old-backup", "description": "Delete"}
+
+    async def running(self, env, count=1):
+        """``count`` threads "Task 1".. (1 the oldest), each in its first turn; the session, the client and their ids."""
+        s = await self.open(env)
+        ok(await s.req("chat.open", bot="kami"))
+        ok(await s.req("thread.list", bot="kami"))
+        c, tids = env.clients["kami"], []
+        for n in range(1, count + 1):
+            tids.append(ok(await s.req("thread.create", bot="kami", title=f"Task {n}"))["thread"])
+            env.bridge.conns["kami"].folders[tids[-1]].started = float(n)  # no tie on a coarse clock
+            ok(await s.req("chat.send", bot="kami", session=tids[-1], text="go"))
+            c.push("message.start", sid=f"rt-{tids[-1]}")
+        await s.until(lambda ev: sum(e["event"] == "turn.start" for e in ev) == count)
+        return s, c, tids
+
+    async def note(self, s, c) -> str:
+        """The note the person's next main-chat message carries."""
+        ok(await s.req("chat.send", bot="kami", text="What's new?"))
+        return self.main(c)[-1].split("\n\n", 1)[1]
+
+    @staticmethod
+    def main(c) -> list[str]:
+        return [x["text"] for x in c.find("prompt.submit") if x["session_id"] == test_bridge.MAIN_RUNTIME]
+
+    @staticmethod
+    def rows(note: str) -> list[str]:
+        """Its thread rows, without the ids."""
+        return [ln.split(" ", 1)[1] for ln in note.splitlines() if ln.startswith("stored-th-")]
+
+    @staticmethod
+    async def end(s, c, tid, text="All tests pass.", typ="message.complete", **payload):
+        def ends(ev):
+            return sum(e["event"] == "turn.end" and e.get("session") == tid for e in ev)
+        n = ends(s.events)
+        c.push(typ, {"text": text, "status": "complete", **payload}, sid=f"rt-{tid}")
+        await s.until(lambda ev: ends(ev) > n)
+
+    async def test_the_only_thread_finishing_renews_the_note_once(self):
+        async with ThreadEnv(HermesStore()) as env:
+            s, c, [tid] = await self.running(env)
+            self.assertEqual(self.rows(await self.note(s, c)), ['"Task 1" [running]'])
+            await self.end(s, c, tid)
+            self.assertEqual(len(self.main(c)), 1)  # the thread itself sent nothing into the main chat
+            self.assertEqual(self.rows(await self.note(s, c)), ['"Task 1" — All tests pass. [finished]'])
+            self.assertEqual(await self.note(s, c), ob.THREAD_HINT_SHORT)
+
+    async def test_the_newest_of_three_finishing_renews_the_note(self):
+        async with ThreadEnv(HermesStore()) as env:
+            s, c, tids = await self.running(env, 3)
+            await self.note(s, c)
+            await self.end(s, c, tids[2])
+            self.assertEqual(self.rows(await self.note(s, c)),
+                             ['"Task 3" — All tests pass. [finished]', '"Task 2" [running]', '"Task 1" [running]'])
+
+    async def test_a_turn_that_ended_in_an_error_or_was_stopped_is_failed(self):
+        for typ, payload in (("message.complete", {"text": "", "status": "error", "error": "overloaded"}),
+                             ("message.complete", {"text": "", "status": "interrupted"}),
+                             ("error", {"message": "provider down"})):
+            with self.subTest(typ=typ, **payload):
+                async with ThreadEnv(HermesStore()) as env:
+                    s, c, [tid] = await self.running(env)
+                    await self.note(s, c)
+                    c.push(typ, payload, sid=f"rt-{tid}")
+                    await s.until(lambda ev: any(e["event"] == "turn.end" for e in ev))
+                    self.assertEqual(self.rows(await self.note(s, c)), ['"Task 1" [failed]'])
+
+    async def test_an_approval_and_a_batch_question_wait_for_the_user(self):
+        for kind in ("approval.request", "clarify.request"):
+            with self.subTest(kind):
+                async with ThreadEnv(HermesStore()) as env:
+                    s, c, [tid] = await self.running(env)
+                    await self.note(s, c)
+                    if kind == "approval.request":
+                        c.push(kind, self.ASK, sid=f"rt-{tid}")
+                    else:
+                        c.events.put_nowait({"jsonrpc": "2.0", "id": "srq-1", "method": "clarify", "params": {
+                            "session_id": f"rt-{tid}", "questions": [{"qid": "q1", "question": "Which branch?"},
+                                                                     {"qid": "q2", "question": "Which tag?"}]}})
+                    await s.until(lambda ev, kind=kind: any(e["event"] == kind for e in ev))
+                    self.assertEqual(self.rows(await self.note(s, c)), ['"Task 1" [waiting for the user]'])
+
+    async def test_an_answered_prompt_and_the_next_one_each_renew_the_note(self):
+        async with ThreadEnv(HermesStore()) as env:
+            s, c, [tid] = await self.running(env)
+
+            async def ask(pid):
+                c.push("approval.request", {**self.ASK, "prompt_id": pid}, sid=f"rt-{tid}")
+                await s.until(lambda ev: any(e.get("request_id") == pid for e in ev))
+
+            async def answered(pid):
+                c.push("approval.settled", {"prompt_id": pid}, sid=f"rt-{tid}")
+                await s.until(lambda ev: any(e["event"] == "prompt.expired" and e["request_id"] == pid for e in ev))
+            await ask("ap1")
+            await self.note(s, c)
+            await answered("ap1")
+            self.assertEqual(self.rows(await self.note(s, c)), ['"Task 1" [running]'])
+            await ask("ap2")
+            await self.note(s, c)
+            await answered("ap2")
+            await ask("ap3")  # waits again, for something else
+            self.assertEqual(self.rows(await self.note(s, c)), ['"Task 1" [waiting for the user]'])
+
+    async def test_a_second_finish_of_the_same_thread_is_told_too(self):
+        async with ThreadEnv(HermesStore()) as env:
+            s, c, [tid] = await self.running(env)
+            await self.end(s, c, tid)
+            first = await self.note(s, c)
+            c.push("message.start", sid=f"rt-{tid}")
+            await self.end(s, c, tid)
+            self.assertEqual(await self.note(s, c), first)  # the same words, in full again
+
+    async def test_threads_that_only_run_on_or_change_places_keep_the_short_note(self):
+        async with ThreadEnv(HermesStore()) as env:
+            s, c, tids = await self.running(env, 3)
+            conn = env.bridge.conns["kami"]
+            await self.note(s, c)
+            c.push("tool.start", {"tool_id": "t1", "name": "terminal", "context": "ls"}, sid=f"rt-{tids[0]}")
+            await s.until(lambda ev: any(e["event"] == "tool.start" for e in ev))
+            ok(await s.req("thread.list", bot="kami"))
+            conn.threads[tids[0]]["last_active"] = 9e9
+            self.assertEqual([r["thread"] for r in env.bridge._hint_rows(conn)], [tids[0], tids[2], tids[1]])
+            self.assertEqual(await self.note(s, c), ob.THREAD_HINT_SHORT)
+
+    async def test_the_order_of_ten_threads_and_how_many_are_left_out(self):
+        async with ThreadEnv(HermesStore()) as env:
+            s, c, tids = await self.running(env, 10)
+            await self.end(s, c, tids[8], "Told already.")
+            await self.note(s, c)
+            await self.end(s, c, tids[4])
+            c.push("approval.request", self.ASK, sid=f"rt-{tids[0]}")
+            await s.until(lambda ev: any(e["event"] == "approval.request" for e in ev))
+            note = await self.note(s, c)
+            self.assertEqual(self.rows(note), [
+                '"Task 1" [waiting for the user]', '"Task 5" — All tests pass. [finished]',
+                *(f'"Task {n}" [running]' for n in (10, 8, 7, 6, 4, 3))])
+            self.assertIn("\n(2 more not listed)\n", note)  # Task 2, and Task 9 whose end the last note told
+
+    async def test_a_refused_send_told_nothing(self):
+        async with ThreadEnv(HermesStore()) as env:
+            s, c, tids = await self.running(env, 2)
+            await self.note(s, c)
+            await self.end(s, c, tids[0])
+            c.answers["prompt.submit"] = test_bridge.GatewayRPCError("request_failed")
+            self.assertFalse((await s.req("chat.send", bot="kami", text="What's new?"))["ok"])
+            del c.answers["prompt.submit"]
+            ended, runs = '"Task 1" — All tests pass. [finished]', '"Task 2" [running]'
+            self.assertEqual(self.rows(await self.note(s, c)), [ended, runs])  # still news: before the running one
+            ok(await s.req("chat.send", bot="kami", text="/usage"))  # the next note is a full one
+            self.assertEqual(self.rows(await self.note(s, c)), [runs, ended])  # told by now
+
+    async def test_a_thread_whose_last_turn_the_bridge_did_not_see_end_has_no_state(self):
+        store = HermesStore()
+        async with ThreadEnv(store) as env:
+            s, c, [tid] = await self.running(env)
+            await self.end(s, c, tid)
+            c.push("message.start", sid=f"rt-{tid}")
+            await s.until(lambda ev: sum(e["event"] == "turn.start" for e in ev) == 2)
+            ok(await s.req("thread.open", bot="kami", thread=tid))  # Hermes: runs no more, and not how it ended
+            self.assertEqual(self.rows(await self.note(s, c)), ['"Task 1" — All tests pass.'])
+        async with ThreadEnv(store) as env:  # a restarted bridge
+            s = await self.open(env)
+            ok(await s.req("chat.open", bot="kami"))
+            ok(await s.req("thread.list", bot="kami"))
+            c = env.clients["kami"]
+            self.assertEqual(self.rows(await self.note(s, c)), ['"Task 1"'])
+            ok(await s.req("thread.open", bot="kami", thread=tid))
+            self.assertEqual(await self.note(s, c), ob.THREAD_HINT_SHORT)
+
+    COMMENTARY = (("message.delta", {"text": "Let me look."}),
+                  ("tool.start", {"tool_id": "t1", "name": "terminal", "context": "ls"}),
+                  ("tool.complete", {"tool_id": "t1", "name": "terminal", "result": "{}"}))
+
+    async def second_turn(self, env, *frames, start=None, **end) -> str:
+        """The row of a thread whose first turn said "First answer." and whose second one sent ``frames``."""
+        s, c, [tid] = await self.running(env)
+        await self.end(s, c, tid, "First answer.")
+        ok(await s.req("thread.list", bot="kami"))
+        env.bridge.conns["kami"].threads[tid]["preview"] = "go"  # Hermes' preview: the person's first words
+        c.push("message.start", start, sid=f"rt-{tid}")
+        for typ, payload in frames:
+            c.push(typ, payload, sid=f"rt-{tid}")
+        await self.end(s, c, tid, **end)
+        [row] = self.rows(await self.note(s, c))
+        return row
+
+    async def test_a_streamed_turn_completed_with_null_text_shows_its_own_last_line(self):
+        async with ThreadEnv(HermesStore()) as env:
+            answer = [("message.delta", {"text": x}) for x in ("Fixed the lo", "gin page.\n\nAll 12 te", "sts pass.\n")]
+            self.assertEqual(await self.second_turn(env, *self.COMMENTARY, *answer, text=None),
+                             '"Task 1" — All 12 tests pass. [finished]')
+
+    async def test_a_turn_that_ended_without_text_shows_no_earlier_line(self):
+        for frames, end, state in (((), {"text": None}, "finished"),
+                                   (self.COMMENTARY, {"text": None}, "finished"),
+                                   ((), {"text": "", "status": "error", "error": "overloaded"}, "failed"),
+                                   ((), {"text": None, "status": "interrupted"}, "failed"),
+                                   ((), {"typ": "error", "message": "provider down"}, "failed")):
+            with self.subTest(frames=len(frames), end=end):
+                async with ThreadEnv(HermesStore()) as env:
+                    self.assertEqual(await self.second_turn(env, *frames, **end), f'"Task 1" [{state}]')
+
+    async def test_a_quiet_turn_keeps_the_line_the_thread_had(self):
+        async with ThreadEnv(HermesStore()) as env:
+            self.assertEqual(await self.second_turn(env, start={"display_kind": "process_complete"}, text=""),
+                             '"Task 1" — First answer. [finished]')
+
+    async def test_a_background_process_keeps_an_ended_turn_running(self):
+        with mock.patch.object(ob, "BG_WATCH_POLL", 0.02):
+            async with ThreadEnv(HermesStore()) as env:
+                s, c, [tid] = await self.running(env)
+                c.answers["process.list"] = {"processes": [{"session_id": "p1", "status": "running",
+                                                            "notify_on_complete": True}]}
+                await self.end(s, c, tid, "Waiting for CI.")
+                self.assertEqual(self.rows(await self.note(s, c)), ['"Task 1" — Waiting for CI. [running]'])
+                c.answers["process.list"] = {"processes": []}
+                await s.until(lambda ev: any(e["event"] == "chat.bg" and e.get("session") == tid for e in ev))
+                self.assertEqual(self.rows(await self.note(s, c)), ['"Task 1" — Waiting for CI. [finished]'])
+
+    def test_ten_long_threads_stay_under_the_limit_with_states_and_rules(self):
+        states = ("waiting for the user", "finished", "failed", "running")
+        rows = [{"thread": f"20261222_2{n:05d}_abcdef01", "title": "A long thread title " * 6, "last": "Its last line. " * 30,
+                 "state": states[min(n, 3)]} for n in range(10)]
+        note = ob.thread_hint(rows)
+        self.assertLess(len(note), ob.THREAD_HINT_MAX)
+        self.assertTrue(note.endswith(f"\n{ob.THREAD_HINT_SPLIT}\n{ob.THREAD_HINT_ROUTE}"))
+        listed = [ln for ln in note.splitlines() if ln.startswith("20261222_")]
+        self.assertGreaterEqual(len(listed), 3)
+        for r, ln in zip(rows, listed):
+            self.assertTrue(ln.startswith(r["thread"]) and ln.endswith(f"[{r['state']}]"), ln)
+        self.assertIn(f"\n({10 - len(listed)} more not listed)\n", note)
+
+    def test_new_and_already_saved_notes_are_stripped(self):
+        rows = [{"thread": f"th-{n}", "title": f"Task {n}", "last": "Done.", "state": "finished"} for n in range(10)]
+        # the notes of earlier versions, word for word as main chats hold them
+        split = ("If this request has several independent parts or is long work, reply with one fenced block per part, "
+                 "written on one line as ```omher-thread {\"title\": \"...\", \"task\": \"...\"}``` (max 3) and a one-line "
+                 "note, then end your turn with no tool call; omher opens a thread for each. Answer simple questions "
+                 "directly, with no block.")
+        route = ("If this message continues an open thread, reply only ```omher-thread-route {\"thread\": \"<id>\"}```, "
+                 "written on one line, and one sentence; omher asks the user before moving it.")
+        short = ("[omher] Open threads: as in the last note. Same rules: ```omher-thread {\"title\": \"...\", \"task\": "
+                 "\"...\"}``` per independent part (max 3), ```omher-thread-route {\"thread\": \"<id>\"}``` for an open thread.")
+        for name, note in (("new", ob.thread_hint(rows)), ("old none", f"[omher] Open threads: none.\n{split}"),
+                           ("old full", f"[omher] Open threads:\nth-1 \"Task 1\" — Done.\n{split}\n{route}"),
+                           ("old short", short)):
+            with self.subTest(name):
+                self.assertEqual(ob.split_thread_hint(f"What's new?\n\n{note}"), "What's new?")
+        self.assertIn('th-0 "Task 0" — Done. [finished]\n', ob.thread_hint(rows))
 
 
 def ob_main() -> str:
