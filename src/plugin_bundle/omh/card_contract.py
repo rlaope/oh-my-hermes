@@ -34,6 +34,7 @@ _LABEL: Final = re.compile(
     rf"|\*\*(?P<known>{_FIELD_NAMES})\*\*\s*:?"
     rf"|\*\*(?!(?:given|when|then|and|but)\b)(?P<bold>[^:*]+)(?::\*\*|\*\*\s*(?::|$))"
     rf"|(?P<plain>{_FIELD_NAMES})\s*:)", re.IGNORECASE)
+_STAYS_OPEN: Final = re.compile(r"^[ \t#*]*stays open[ \t*]*:[ \t*]*(.*?)[ \t*]*$", re.IGNORECASE | re.MULTILINE)
 _FENCE: Final = re.compile(r"\s*(?:```|~~~)")
 _CODE: Final = re.compile(r"`([^`\n]+)`")
 _CANNOT_FAIL: Final = frozenset({"true", ":", "echo", "printf"})
@@ -65,6 +66,13 @@ def setting(home: Path, name: str) -> str | None:
     except (OSError, UnicodeDecodeError, runtime_paths.RuntimeBindingError):
         return ""
     return value if value is None else value.strip().lower()
+
+
+def stays_open(body: object) -> str:
+    """What the line `Stays open:` says, or "". It makes the card a goal that a worker comes back to (`open_goals`)."""
+    line = _STAYS_OPEN.search(str(body or ""))
+    said = line[1].strip("`. ").lower() if line else ""
+    return "" if said in {"no", "none", "n/a", "-"} else said
 
 
 def opened_by_omh(hermes_home: str | Path, board: str, key: object) -> bool:

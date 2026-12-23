@@ -41,7 +41,7 @@ def already_passes(body: object, folder: object) -> str:
     """Why the card's checks could not tell finished work from none, or ""."""
     place, until = Path(str(folder or "")).resolve(), time.monotonic() + _SECONDS
     checks = [check["argv"] for check in card_contract.read(body)[1]]
-    if not folder or not checks or not place.is_dir():
+    if not folder or not checks or not place.is_dir() or card_contract.stays_open(body):  # what is to be kept so may hold today
         return ""
     fails, unknown = False, []
     for argv in checks:
@@ -118,6 +118,8 @@ def change(home: Path, board: Any, task: str, title: str, body: str) -> str:
             return gone
         if card.idempotency_key:
             return "This card did not change: another part of OMH wrote it and closes it by its own check. Tell the person."
+        if (until := card_contract.stays_open(card.body)) and not card_contract.stays_open(body):
+            body = f"Stays open: {until}\n{body}"  # only a stop ends a goal
         problem = card_contract.read(body)[0] or already_passes(body, card.workspace_path)
         if not problem.startswith("missing") and not card_contract.enabled(home, card.assignee):
             problem = ""

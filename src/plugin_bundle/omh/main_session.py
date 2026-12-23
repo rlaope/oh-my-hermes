@@ -17,7 +17,7 @@ import re
 import sqlite3
 from typing import Any
 
-from . import card_contract, chat_card, kanban_board_reader, kanban_lifecycle, runtime_paths
+from . import card_contract, chat_card, kanban_board_reader, kanban_lifecycle, open_goals, runtime_paths
 from .hermes_session_commands import host_command_turn, person_request_text
 from .jev_consent import _flatten
 from .local_middleware import local_llm_request_middleware
@@ -63,7 +63,7 @@ _REPORT = ("[OMH main session] A chat reads your kanban_complete summary and hol
 _CHANGE = ("[OMH main session] For what the person adds to or changes about a task that exists, also one that runs or is finished; never "
            "file a second task for that. The worker starts again from the card you write here. To drop a task call kanban_block.")
 _NEW_CARD = ("The whole card as it has to read now, not a note: a line `Reply:` as in kanban_create, a line `Title:` with the new title, "
-             "then the five labels. The old wish is out of it, and the command in Done when fails until the new wish is done.")
+             "a line `Stays open:` if it has one, then the five labels. The old wish is out of it, and the command in Done when fails until the new wish is done.")
 _NEXT = ("If the person's message asks for something to be made, changed or fixed, or complains or hints that something is wrong here, the next "
          "step is a card (kanban_create, or kanban_comment for a task that exists), not an answer. A question gets its answer.")
 _ACK = "If the person asked nothing else, your whole answer is this line, word for word: "
@@ -146,6 +146,9 @@ def _hand_over(home: Path) -> str:
             "in the person's language, under these labels exactly as written:\n"
             "Reply: your whole answer to the person once this is filed, one line of at most two short sentences: what they will have, "
             "and what you decided for them. No cause, no file names; the worker does not see this line\n"
+            "Stays open: only for what one go cannot settle, such as something to keep so, to wait for, or to have by a later day; else no such "
+            "line. Write `no end`, or until when or what. Workers then come back to this card by themselves and tell the person when it is "
+            "there or needs them, so promise no updates and set no schedule for it. Its command may pass today\n"
             "Goal: what the person has afterwards\n"
             "Constraints: what has to stay as it is, and what you decided where they left it open\n"
             "Done when: what anybody can see once it works (When/Then is fine), and in code marks the command that proves it in the "
@@ -172,8 +175,11 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
     from gateway import session_context, session_ingress
     from hermes_cli.plugin_session import turn_origin
 
-    if owned_kanban_task():
-        return {"context": _REPORT}
+    if card := owned_kanban_task():
+        if not open_goals.this_run(home):
+            return {"context": _REPORT}
+        _safe(open_goals.mute, None, card)  # the dispatcher may serve another profile, without this choice
+        return {"context": f"{_REPORT}\n{open_goals.WORKER}"}
     message = _flatten(kwargs.get("user_message"))[0]
     if (chat := _chat(home, str(kwargs.get("session_id") or ""))) is None:
         return None
@@ -192,6 +198,8 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
     order = host_command_turn(message)
     turn.persons = not (turn.origin or bot or chat[0] == _ANYBODY) and (
         order or bool(words) and turn_opened_by_person(message, kwargs.get("display_kind") or ""))
+    if turn.persons:
+        _safe(open_goals.person_wrote, home)
     if order or not turn.persons:
         return None
     turn.words = words
@@ -304,20 +312,28 @@ def _key(turn: _Turn, board: str, task: str) -> str:
     return "|".join((*turn.chat, board, task))
 
 
+def told_path() -> Path:
+    return runtime_paths.plugin_home() / "runtime" / "main_session_told.json"
+
+
 def _told() -> dict[str, int]:
     """Per chat and task, the last event told there; negative when it is a stop the chat made itself."""
     try:
-        return dict(json.loads((runtime_paths.plugin_home() / "runtime" / "main_session_told.json").read_text(encoding="utf-8")))
+        return dict(json.loads(told_path().read_text(encoding="utf-8")))
     except (OSError, ValueError, TypeError, RecursionError):
         return {}
 
 
-def _mark(marks: dict[str, int]) -> None:
-    path = runtime_paths.plugin_home() / "runtime" / "main_session_told.json"
+def _mark(marks: dict[str, int], allowed: Callable[[dict[str, int]], bool] = lambda told: True) -> bool:
+    path = told_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    with state_file_lock(path):  # the newest at the end; the oldest go first
-        told = {key: event for key, event in _told().items() if key not in marks} | marks
-        write_text_atomic(path, json.dumps(dict(list(told.items())[-500:])))
+    with state_file_lock(path):  # the newest at the end; the oldest go first, but never when the person last heard and wrote
+        if not allowed(told := _told()):
+            return False
+        told = {key: event for key, event in told.items() if key not in marks} | marks
+        kept = {key: told[key] for key in open_goals.MARKS if key in told}
+        write_text_atomic(path, json.dumps(dict(list(told.items())[-500:]) | kept))
+    return True
 
 
 def llm_request_middleware(*, request: Any = None, **kwargs: Any) -> dict[str, Any] | None:
@@ -366,7 +382,9 @@ def _narrow(request: Any, turn: _Turn | None) -> dict[str, Any] | None:
 
 def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | None:
     turn, name = _turns.get(str(kwargs.get("turn_id"))), str(kwargs.get("tool_name") or "")
-    if turn is None or not turn.narrowed:
+    if turn is None:
+        return open_goals.before_tool(kwargs, args if isinstance(args, Mapping) else {})
+    if not turn.narrowed:
         return None
     if not turn.persons and (turn.results or name not in _READS | {"kanban_show", "kanban_list"}):
         return _refuse("No person's message stands behind this turn, so it sends and changes nothing. Write your answer now, without a tool; "
@@ -374,6 +392,10 @@ def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | Non
     args = args if isinstance(args, Mapping) else {}
     if _WORK.fullmatch(name):
         return _refuse(f"This chat hands work over, so {name} does not run here. Give the work to the board with {_CREATE}.")
+    if name == _STOP and _safe(open_goals.stop, turn.home, args.get("board"), str(args.get("task_id"))):
+        return _refuse("Done, not an error: this goal is stopped for good and no worker comes back to it. Tell the person in one line.")
+    if name == "cronjob_manage" and _safe(open_goals.is_loop, args.get("job_id")):
+        return _refuse(f"This schedule moves every open goal. To stop one, call {_STOP} with the task_id of its card (kanban_list).")
     if name == _ANSWER:
         return _safe(_answer, turn, args, failed=_refuse("The answer could not be passed on. Tell the person."))
     if name in (_NOTE, _CREATE):
@@ -385,6 +407,8 @@ def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | Non
         folder, changed = args.get("workspace_path"), {"body": card} if reply else {}
         if isinstance(folder, str) and folder and not Path(folder).is_absolute():  # Hermes never starts a card with "."
             folder = changed["workspace_path"] = str((_safe(runtime_paths.runtime_cwd) or Path()) / Path(folder).expanduser())
+        if card_contract.stays_open(card):
+            changed["max_runtime_seconds"] = open_goals.RUN_SECONDS
         if card and card_contract.enabled(turn.home, args.get("assignee")):
             if problem := _safe(chat_card.already_passes, card, folder):
                 return _refuse(f"OMH did not create this card: {problem}.")
