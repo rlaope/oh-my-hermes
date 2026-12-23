@@ -43,7 +43,7 @@ ON = "plugins:\n  enabled: [omh]\n  entries:\n    omh:\n      settings:\n       
 
 
 def _read(body: object) -> tuple[str, list[str]]:
-    problem, checks = card_contract.read(body, kanban_lifecycle.validate_verification_argv)
+    problem, checks = card_contract.read(body)
     return problem, [check["check_id"] for check in checks]
 
 
@@ -66,22 +66,9 @@ class CardTextTests(unittest.TestCase):
                 self.assertEqual(checks, [])
 
     def test_a_command_omh_will_not_run_says_why(self) -> None:
-        for command, why in (("git push", "forbidden_git_verb:push"), ("no-such-program --version", "no program no-such-program here")):
+        for command, why in (("git push", "forbidden_git_verb:push"), ("no-such-program --version", "not a test program OMH knows")):
             with self.subTest(command=command):
                 self.assertIn(why, _read(CARD.replace("git grep -q \"VALUE = 2\" -- app.py", command))[0])
-
-    def test_a_projects_own_test_command_may_be_the_check(self) -> None:
-        """`make test` always could; these run a script the project names in the same way."""
-        refuse = kanban_lifecycle.validate_verification_argv
-        for command in ("npm test", "npm run test", "npm run test:unit", "pnpm test -- --run", "yarn test",
-                        "uv run pytest -q", "uv run python -m unittest", "uv run make test"):
-            with self.subTest(command):
-                self.assertIsNone(refuse(command.split()))
-        for command in ("npm install", "npm publish", "npm run deploy", "npm run testnet", "npm --prefix x test",
-                        "npm test --prefix x", "npm", "pnpm add x", "yarn", "uv sync", "uv pip install x",
-                        "uv run --with x pytest", "uv run bash x.sh", "uv run uv publish", "uv run"):
-            with self.subTest(command):
-                self.assertTrue(refuse(command.split()))
 
     def test_headings_lists_and_plain_labels_read_alike(self) -> None:
         plain = CARD.replace("**", "")
@@ -111,7 +98,8 @@ class _Host:
         board.invalidate_descendants_for_parent_reopen = lambda conn, task_id, author: None
         package = ModuleType("hermes_cli")
         package.kanban_db, package.kanban_db_connect = board, connect
-        self.modules = {"hermes_cli": package, "hermes_cli.kanban_db": board, "hermes_cli.kanban_db_connect": connect}
+        # A real Hermes on the path must not answer for its own half of these modules.
+        self.modules = {"hermes_constants": None, "hermes_cli": package, "hermes_cli.kanban_db": board, "hermes_cli.kanban_db_connect": connect}
         self.reasons: list[str] = []
 
     def _block(self, conn: sqlite3.Connection, task_id: str, *, reason: str, kind: str, expected_run_id: int | None) -> bool:
@@ -155,17 +143,29 @@ class CardGateTests(unittest.TestCase):
     def status(self) -> str:
         return self.sql("SELECT status FROM tasks WHERE id = ?", TASK)[0][0]
 
-    def claim(self, body: str = CARD, run: int = 1, key: str = "") -> None:
+    def claim(self, body: str = CARD, run: int = 1, key: str = "", source: str = "ready") -> None:
         """What Hermes' claim leaves behind, and the hook it then fires."""
         self.sql("INSERT OR REPLACE INTO tasks (id, title, body, status, assignee, workspace_kind, workspace_path, current_run_id, idempotency_key) "
                  "VALUES (?, 'card', ?, 'running', 'builder', 'dir', ?, ?, ?)", TASK, body, str(self.repo), run, key)
         self.sql("INSERT INTO task_runs (id, task_id) VALUES (?, ?)", run, TASK)
+        self.sql("INSERT INTO task_events (task_id, run_id, kind, payload) VALUES (?, ?, 'claimed', ?)", TASK, run,
+                 json.dumps({"run_id": run, **({"source_status": source} if source == "review" else {})}))
         ecosystem_hooks.kanban_task_claimed(task_id=TASK, board="default", assignee="builder", run_id=run, profile_name="default")
 
     def close(self, run: int | None = 1) -> None:
         """A close OMH could not stop beforehand (a person's CLI, a script), and the hook Hermes fires after it."""
         self.sql("UPDATE tasks SET status = 'done', current_run_id = NULL WHERE id = ?", TASK)
         ecosystem_hooks.kanban_task_completed(task_id=TASK, board="default", assignee="builder", run_id=run, summary="done")
+
+    def request_review(self, run: int = 1) -> None:
+        self.sql("UPDATE tasks SET status = 'review', current_run_id = NULL WHERE id = ?", TASK)
+        self.sql("INSERT INTO task_events (task_id, run_id, kind) VALUES (?, ?, 'review_requested')", TASK, run)
+
+    def approve_by_hand(self, run: int, metadata: str | None = None) -> None:
+        """Hermes opens a run for the approval and removes the scratch workspace before it fires the hook."""
+        self.sql("INSERT INTO task_runs (id, task_id, status, metadata) VALUES (?, ?, 'completed', ?)", run, TASK, metadata)
+        shutil.rmtree(self.repo)
+        self.close(run=run)
 
     def verify(self) -> bool:
         return kanban_lifecycle.verify_kanban_task(
@@ -197,6 +197,15 @@ class CardGateTests(unittest.TestCase):
         card = {"title": "x", "body": "just do it"}
         self.assertIn("missing goal", self.refusal("kanban_create", {**card, "assignee": "worker"}))
         self.assertEqual(self.refusal("kanban_create", {**card, "assignee": "builder"}), "")
+
+    def test_a_name_that_is_no_profile_does_not_reach_another_profiles_switch(self) -> None:
+        self.switch("plugins:\n  enabled: [omh]\n")
+        caller = self.hermes / "profiles" / "worker"
+        caller.mkdir(parents=True)
+        (caller / "config.yaml").write_text(ON, encoding="utf-8")
+        for assignee in ("..", ".", "../profiles/..", "no-such-profile"):
+            with self.subTest(assignee=assignee):
+                self.assertTrue(card_contract.enabled(caller, assignee))
 
     def test_a_card_without_a_contract_is_not_created(self) -> None:
         card = {"title": "x", "assignee": "builder"}
@@ -294,6 +303,61 @@ class CardGateTests(unittest.TestCase):
         self.claim(run=2)
         self.close(run=2)
         self.assertEqual(self.status(), "blocked")
+
+    def test_a_reviewed_scratch_card_stays_closed_after_a_manual_approval(self) -> None:
+        self.claim()
+        self.fix()
+        self.assertTrue(self.verify())
+        self.request_review()
+        self.approve_by_hand(run=2, metadata='{"source_status": "review", "approval": "manual"}')
+        self.assertEqual(self.status(), "done")
+
+    def test_a_reviewed_scratch_card_stays_closed_after_an_approval_with_a_note(self) -> None:
+        self.claim()
+        self.fix()
+        self.assertTrue(self.verify())
+        self.request_review()
+        self.approve_by_hand(run=2)  # with a summary, Hermes does not mark the run as a review
+        self.assertEqual(self.status(), "done")
+
+    def test_a_reviewed_scratch_card_stays_closed_after_a_reviewers_own_run(self) -> None:
+        self.claim()
+        self.fix()
+        self.assertTrue(self.verify())
+        self.request_review()
+        self.claim(run=2, source="review")
+        shutil.rmtree(self.repo)
+        self.close(run=2)
+        self.assertEqual(self.status(), "done")
+
+    def test_a_reviewed_scratch_card_without_a_passing_check_is_taken_back(self) -> None:
+        self.claim()
+        self.assertFalse(self.verify())
+        self.request_review()
+        self.approve_by_hand(run=2)
+        self.assertEqual(self.status(), "blocked")
+
+    def test_a_check_from_before_the_requested_changes_does_not_close_a_scratch_card(self) -> None:
+        self.claim()
+        self.fix()
+        self.assertTrue(self.verify())
+        self.request_review()
+        self.claim(run=2, source="review")
+        self.claim(run=3)  # the reviewer asked for changes
+        self.request_review(run=3)
+        self.approve_by_hand(run=4)
+        self.assertEqual(self.status(), "blocked")
+
+    def test_a_script_of_the_check_must_be_in_the_commit(self) -> None:
+        (self.repo / "check.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+        (self.repo / "check.sh").chmod(0o755)
+        _commit_file(self.repo, ".gitignore", "check.sh\n", "ignore it")
+        self.claim(CARD.replace("git grep -q \"VALUE = 2\" -- app.py", "./check.sh"))
+        self.assertFalse(self.verify())
+        self.assertIn("`./check.sh` ended with exit code -1", self.refusal("kanban_complete", {"task_id": TASK, "summary": "done"}))
+        _git(self.repo, "add", "-f", "check.sh")
+        _git(self.repo, "commit", "-q", "-m", "hold it")
+        self.assertTrue(self.verify())
 
     def test_a_workspace_without_git_says_what_to_do(self) -> None:
         shutil.rmtree(self.repo / ".git")

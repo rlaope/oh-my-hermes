@@ -8,7 +8,7 @@ and refuses the start or the close.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping
 import hashlib
 import json
 from pathlib import Path
@@ -17,8 +17,8 @@ import shlex
 import shutil
 from typing import Any, Final
 
-from . import runtime_paths
-from .kanban_board_reader import hermes_root
+from . import check_command, runtime_paths
+from .kanban_board_reader import _PROFILE_ID_RE, hermes_root
 
 SETTING: Final = "card_contract"
 _FIELDS: Final = {
@@ -35,10 +35,8 @@ _LABEL: Final = re.compile(
     rf"|(?P<plain>{_FIELD_NAMES})\s*:)", re.IGNORECASE)
 _FENCE: Final = re.compile(r"\s*(?:```|~~~)")
 _CODE: Final = re.compile(r"`([^`\n]+)`")
-# One word in code marks is usually a name (`users`, `test`), also when a program is called that.
-_RUNNERS: Final = frozenset({"pytest", "make", "tox", "nox", "ctest", "rspec", "jest", "vitest", "phpunit", "mocha"})
 _CANNOT_FAIL: Final = frozenset({"true", ":", "echo", "printf"})
-_COMMAND_WORDS: Final = _RUNNERS | {"test", "run", "check"}
+_COMMAND_WORDS: Final = check_command.ONE_WORD | {"test", "run", "check"}
 _CHECK_TIMEOUT_SECONDS: Final = 1800
 _STEP: Final = re.compile(r"\s*(?:\d+[.)]|step\s+\d+)\s", re.IGNORECASE)
 _PLAN: Final = re.compile(r"\W*(?:steps|approach|design|architecture|implementation(?: plan| steps)?)\W*", re.IGNORECASE)
@@ -49,7 +47,7 @@ def enabled(hermes_home: str | Path, assignee: object = "") -> bool:
     """The switch of the profile that works the card; the caller's own when no such profile exists."""
     name = str(assignee or "").strip().lower()
     home = Path(hermes_home)
-    if name:
+    if _PROFILE_ID_RE.fullmatch(name):
         root = hermes_root(hermes_home)
         named = root if name == "default" else root / "profiles" / name
         home = named if named.is_dir() else home
@@ -95,13 +93,13 @@ def _sections(body: str) -> dict[str, list[tuple[bool, str]]]:
     return found
 
 
-def read(body: object, refuse: Callable[[Sequence[str]], str | None]) -> tuple[str, list[dict[str, Any]]]:
-    """(what is missing in one line, or ""; the checks "done when" names). ``refuse`` is the runner's own policy."""
+def read(body: object) -> tuple[str, list[dict[str, Any]]]:
+    """(what is missing in one line, or ""; the checks "done when" names)."""
     found = _sections(str(body or ""))
     missing = [field for field in _FIELDS
                if all(text.strip(" \t*_:-.?").lower() in {"", "tbd", "todo"} for _, text in found.get(field, []))]
     checks: list[dict[str, Any]] = []
-    refused = ""
+    refused = mentioned = ""
     for fenced, text in found.get("done when", []):
         for code in [text] if fenced else _CODE.findall(text):
             code = code.strip().removeprefix("$ ")
@@ -109,25 +107,38 @@ def read(body: object, refuse: Callable[[Sequence[str]], str | None]) -> tuple[s
                 argv = shlex.split(code, comments=fenced)
             except ValueError:
                 argv = code.split()
-            if not argv or argv[0] in _CANNOT_FAIL or (len(argv) == 1 and argv[0] not in _RUNNERS and argv[0][:2] != "./"):
+            if not argv or _cannot_fail(argv) or (len(argv) == 1 and argv[0] not in check_command.ONE_WORD and argv[0][:2] != "./"):
                 continue
-            if argv[0][:2] == "./" or shutil.which(argv[0]):
-                reason = refuse(argv)
-            elif fenced or any(word[0:1] == "-" or word in _COMMAND_WORDS for word in argv[1:]):
-                reason = f"no program {argv[0]} here"
-            else:
+            if not (fenced or argv[0][:2] == "./" or argv[0] in check_command.TOOLS or shutil.which(argv[0])
+                    or any(word[0:1] == "-" or word in _COMMAND_WORDS for word in argv[1:])):
                 continue  # a phrase in code marks
-            if reason:
-                refused = refused or f"OMH cannot run `{code}` ({reason})"
+            refusal = check_command.judge(argv, card=True)
+            if refusal is None and not check_command.installed(argv[0]):
+                refusal = check_command.Refusal(f"no program {argv[0]} here")
+            if refusal and refusal.never and not fenced:
+                mentioned = mentioned or f"OMH cannot run `{code}` ({refusal.reason})"
+            elif refusal:
+                refused = refused or f"OMH cannot run `{code}` ({refusal.reason}); {_instead(argv)}"
             elif all(check["argv"] != argv for check in checks):
                 checks.append({"check_id": shlex.join(argv), "tier": "integration", "argv": argv,
                                "timeout_s": _CHECK_TIMEOUT_SECONDS})
     problems = [f"missing {', '.join(missing)}"] if missing else []
-    if refused:
-        problems.append(refused)
+    if refused or (mentioned and not checks):
+        problems.append(refused or mentioned)
     elif not checks and "done when" not in missing:
         problems.append("done when names no command that can run here; put one in code marks, like `python3 -m unittest`")
     return "; ".join(problems), checks
+
+
+def _cannot_fail(argv: list[str]) -> bool:
+    """`echo ok`, and a `test` that looks at no file."""
+    name = check_command.program(argv[0])
+    return name in _CANNOT_FAIL or (name == "test" and not any(re.fullmatch(r"-[a-hprsuwxLOGSN]", word) for word in argv[1:]))
+
+
+def _instead(argv: list[str]) -> str:
+    text = check_command.write_instead(argv)
+    return f"put it in a committed script and write `{text}`" if text == check_command.OWN_SCRIPT else f"write `{text}`"
 
 
 def hint(body: object) -> str:

@@ -628,7 +628,7 @@ def _bounded_output(tokens: list[str], workdir: Path, env: dict[str, str], timeo
 
 
 def run_verification_command(tokens: list[str], *, workdir: Path, timeout: float,
-                             max_output_bytes: int | None = None) -> dict[str, object]:
+                             max_output_bytes: int | None = None, settings: dict[str, str] | None = None) -> dict[str, object]:
     """Run one already-approved argv and say what happened, without judging it.
 
     The runner only: no allowlist, no metacharacter check, no pass/fail
@@ -651,7 +651,7 @@ def run_verification_command(tokens: list[str], *, workdir: Path, timeout: float
     """
     try:
         with tempfile.TemporaryDirectory(prefix="omh-evidence-pycache-") as pycache_dir:
-            env = _minimal_child_environment(pycache_dir)
+            env = {**_minimal_child_environment(pycache_dir), **(settings or {})}
             if _has_pair(tokens, "-m", "compileall"):
                 env["PYTHONSAFEPATH"] = "1"
             if max_output_bytes is not None:

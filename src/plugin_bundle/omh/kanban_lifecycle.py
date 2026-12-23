@@ -48,7 +48,8 @@ from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
-from . import card_contract
+from . import card_contract, check_command
+from .check_command import validate_verification_argv
 from .kanban_board_reader import current_board, kanban_db_path
 from .kanban_receipt_store import (
     KANBAN_LIFECYCLE_STORE_DIR,
@@ -82,99 +83,6 @@ _MAX_RECORD_BYTES: Final = 262_144
 _MAX_OUTPUT_EXCERPT_CHARS: Final = 1_200
 _SECRET_LINE_RE: Final = re.compile(
     r"(?i)(bearer\s+[a-z0-9._\-+/=]{8,}|(?:api[_-]?key|token|secret|password)\s*[:=]\s*\S+|gh[pousr]_[A-Za-z0-9_]{12,}|sk-[A-Za-z0-9_-]{12,})"
-)
-_SHELL_METACHAR_RE: Final = re.compile(r"[\n\r;&|`$<>(){}]")
-_FORBIDDEN_PROGRAMS: Final = frozenset(
-    {
-        "sh",
-        "bash",
-        "zsh",
-        "dash",
-        "fish",
-        "ksh",
-        "csh",
-        "tcsh",
-        "pwsh",
-        "powershell",
-        "cmd",
-        "cmd.exe",
-        "gh",
-        "hub",
-        "glab",
-        "tea",
-        "sudo",
-        "su",
-        "doas",
-        "curl",
-        "wget",
-        "http",
-        "ssh",
-        "scp",
-        "sftp",
-        "rsync",
-        "nc",
-        "ncat",
-        "rm",
-        "rmdir",
-        "mv",
-        "cp",
-        "chmod",
-        "chown",
-        "dd",
-        "tee",
-        "ln",
-        "mktemp",
-        "pip",
-        "pip3",
-        "uv",
-        "npm",
-        "pnpm",
-        "yarn",
-        "twine",
-        "brew",
-        "apt",
-        "apt-get",
-    }
-)
-# Programs that run their arguments as another program (`env sh -c ...`)
-# would carry any forbidden program past the head check above.
-_FORBIDDEN_WRAPPERS: Final = frozenset(
-    {"env", "xargs", "nohup", "nice", "timeout", "time", "command", "exec", "stdbuf", "busybox"}
-)
-# A project's own test script, as `make test` runs one. Every other verb of these installs, publishes or runs anything.
-_PACKAGE_RUNNERS: Final = frozenset({"npm", "pnpm", "yarn"})
-_PACKAGE_TEST_RE: Final = re.compile(r"(?:run )?test(?::[\w:.-]+)?(?: -- .+)?")
-_PYTHON_HEAD_RE: Final = re.compile(r"python[0-9.]*")
-_FORBIDDEN_GIT_VERBS: Final = frozenset(
-    {
-        "push",
-        "pull",
-        "fetch",
-        "remote",
-        "merge",
-        "rebase",
-        "commit",
-        "reset",
-        "clean",
-        "checkout",
-        "switch",
-        "cherry-pick",
-        "revert",
-        "tag",
-        "branch",
-        "stash",
-        "add",
-        "rm",
-        "mv",
-        "am",
-        "apply",
-        "init",
-        "clone",
-        "worktree",
-        "gc",
-        "prune",
-        "config",
-    }
 )
 
 
@@ -340,38 +248,19 @@ def compute_checks_digest(verify_commands: Sequence[Mapping[str, Any]]) -> str:
     return _sha256_text(_canonical_json({"schema": "kanban_checks_digest/v1", "checks": canonical}))
 
 
-def validate_verification_argv(argv: Sequence[str]) -> str | None:
-    """Fail-closed command safety check before running a contract verification check."""
-    if not argv:
-        return "empty_command"
-    for token in argv:
-        if not isinstance(token, str) or not token or any(ord(ch) < 32 or ord(ch) == 127 for ch in token):
-            return "invalid_control_character"
-        if _SHELL_METACHAR_RE.search(token):
-            return "shell_metacharacters_not_allowed"
-    head = Path(argv[0]).name.lower()
-    if head == "uv" and len(argv) > 2 and argv[1] == "run" and not argv[2].startswith("-"):
-        return validate_verification_argv(argv[2:])
-    if head in _PACKAGE_RUNNERS and _PACKAGE_TEST_RE.fullmatch(" ".join(argv[1:])):
-        return None
-    if head in _FORBIDDEN_PROGRAMS or head in _FORBIDDEN_WRAPPERS:
-        return f"forbidden_program:{head}"
-    for token in argv[1:]:
-        low = token.lower()
-        if low in {"-c", "--eval", "-e"} and (_PYTHON_HEAD_RE.fullmatch(head) or head in {"node", "perl", "ruby"}):
-            return f"inline_code_not_allowed:{head}"
-    if head == "git":
-        # The verb must come first: a global option before it (`-c k=v`,
-        # `-C <dir>`, `--git-dir=...`) both hides the verb from the check
-        # below and can retarget or reconfigure git.
-        if len(argv) < 2 or argv[1].startswith("-"):
-            return "forbidden_git_option"
-        verb = argv[1].lower()
-        if verb in _FORBIDDEN_GIT_VERBS:
-            return f"forbidden_git_verb:{verb}"
-        if any(tok.startswith(("--config", "--exec-path", "--output")) or "alias." in tok or "core." in tok for tok in argv[1:]):
-            return "forbidden_git_option"
-    return None
+def run_check(argv: Sequence[str], *, workdir: Path, timeout: float) -> dict[str, Any]:
+    """Start one check the way `check_command` allows and say what happened, also when it could not start."""
+    command, settings = check_command.started(argv, workdir)
+    try:
+        run = dict(_evidence_tool.run_verification_command(
+            command, workdir=workdir, timeout=timeout, **({"settings": settings} if settings else {})))
+    except OSError as exc:
+        return {"outcome": "not_started", "exit_code": None, "output": str(exc)}
+    if run["outcome"] == "not_found":
+        run["output"] = f"no program {argv[0]} in the project (.venv, node_modules) or on this machine"
+    elif run["exit_code"] and check_command.skips_install(argv):
+        run["output"] = f"{run['output']}\nOMH installs nothing for a check; if something is missing, install it in the workspace first."
+    return run
 
 
 def _scrub_excerpt(text: str) -> str:
@@ -388,6 +277,14 @@ def _git_read(workdir: Path, argv: list[str]) -> tuple[int | None, str]:
         return None, str(run.get("output") or "")
     code = run.get("exit_code")
     return (code if isinstance(code, int) else None), str(run.get("output") or "")
+
+
+def _not_in_commit(ws: Path, argv: Sequence[str]) -> str | None:
+    """Why a card's own script is not a file of the project, or None. An ignored one leaves the worktree clean."""
+    script = check_command.project_file(argv)
+    if not script or _git_read(ws, ["git", "ls-files", "--error-unmatch", "--", script])[0] == 0:
+        return None
+    return f"{script} is not in the commit"
 
 
 def _deliverable_stamp(ws: Path, path: str) -> WorkspaceFileStamp | None:
@@ -678,6 +575,10 @@ def _read_hermes_task_snapshot(
             "SELECT run_id, payload FROM task_events WHERE task_id = ? AND kind = 'review_requested' ORDER BY id DESC LIMIT 1",
             (clean_tid,),
         ).fetchone()
+        # The last run that did the work: a review run, and the one Hermes opens for a close by hand, do none.
+        task["work_run_id"] = next((run for run, payload in conn.execute(
+            "SELECT run_id, payload FROM task_events WHERE task_id = ? AND kind = 'claimed' ORDER BY id DESC", (clean_tid,))
+            if (_parse_tool_result_dict(payload) or {}).get("source_status") != "review"), None)
         claimed_src = ""
         if latest_run is not None:
             claimed = conn.execute(
@@ -712,7 +613,7 @@ def _card_contract(hermes_home: str | Path, board: str, task_id: str) -> dict[st
     if (not card_contract.enabled(hermes_home, snap.get("assignee"))
             or card_contract.opened_by_omh(hermes_home, board, snap.get("idempotency_key"))):
         return None
-    problem, commands = card_contract.read(snap.get("body"), validate_verification_argv) if snap else (_CARD_UNREADABLE, [])
+    problem, commands = card_contract.read(snap.get("body")) if snap else (_CARD_UNREADABLE, [])
     return {"card": True, "card_problem": problem, "verify_required": True, "verify_commands": commands,
             "checks_digest": compute_checks_digest(commands) if commands else ""}
 
@@ -1014,7 +915,7 @@ def verify_kanban_task(
     all_passed = True
     for cmd in commands:
         argv = list(cmd["argv"])
-        unsafe = validate_verification_argv(argv)
+        unsafe = validate_verification_argv(argv) or (_not_in_commit(ws, argv) if contract.get("card") else None)
         if unsafe is not None:
             all_passed = False
             check_results.append(
@@ -1032,7 +933,7 @@ def verify_kanban_task(
         # hidden lower cap would time out a slow suite on every run and block
         # completion for good.
         timeout_s = int(cmd.get("timeout_s") or 60)
-        run = _evidence_tool.run_verification_command(argv, workdir=ws, timeout=timeout_s)
+        run = run_check(argv, workdir=ws, timeout=timeout_s)
         outcome = str(run.get("outcome") or "")
         exit_code = run.get("exit_code") if isinstance(run.get("exit_code"), int) else -1
         output = str(run.get("output") or "")
@@ -1424,7 +1325,7 @@ def _card_create_directive(args: Mapping[str, Any], omh_home: str, hermes_home: 
     key = str(args.get("idempotency_key") or "").strip()
     if key and (_read_json(_contract_path(omh_home, _board_slug(args.get("board"), hermes_home), key)) or {}).get("verify_commands"):
         return None
-    problem, _ = card_contract.read(args.get("body"), validate_verification_argv)
+    problem, _ = card_contract.read(args.get("body"))
     return {"action": "block", "message": f"OMH did not create this card: {problem}."} if problem else None
 
 
@@ -1492,7 +1393,8 @@ def reopen_unverified_card(*, omh_home: str | Path, hermes_home: str | Path, boa
         omh_home=omh_home, hermes_home=hermes_home, board=board, task_id=task_id, tool_name="kanban_complete")
     if code == "workspace_unavailable":  # Hermes removes a finished card's scratch workspace before this hook
         receipt = load_task_receipt(omh_home=omh_home, board=board, task_id=task_id, hermes_home=hermes_home) or {}
-        allowed = (receipt.get("ok") is True and receipt.get("run_id") == run_id
+        worked = (_read_hermes_task_snapshot(hermes_home, board, task_id) or {}).get("work_run_id") or run_id
+        allowed = (receipt.get("ok") is True and isinstance(worked, int) and receipt.get("run_id", 0) >= worked
                    and receipt.get("checks_digest") == contract.get("checks_digest"))
     if allowed:
         return ""
