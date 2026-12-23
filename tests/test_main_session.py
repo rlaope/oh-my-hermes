@@ -416,6 +416,9 @@ class NewsTests(BoardCase):
             self.assertEqual(self.reply("Done."), sent, "the proven part does not depend on the model's words")
         self.person("thanks")
         self.assertIsNone(self.reply("Welcome."))
+        self.choose(None)
+        self.open("thanks")
+        self.assertIsNone(self.reply("Welcome."), "switched off")
 
     def test_a_result_is_three_lines_a_card(self) -> None:
         tid = self.task("Fix the login")
