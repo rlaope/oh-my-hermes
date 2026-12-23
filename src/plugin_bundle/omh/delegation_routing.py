@@ -43,7 +43,14 @@ reads it.
 from __future__ import annotations
 
 from . import runtime_paths
-from .route_endpoint_guard import BOM, child_endpoint, managed_config_layer, route_endpoint_refusal
+from .route_endpoint_guard import (
+    BOM,
+    child_endpoint,
+    frozen_worker_config_refusal,
+    managed_config_layer,
+    route_endpoint_refusal,
+    worker_config_frozen,
+)
 
 import json
 import os
@@ -572,6 +579,7 @@ def write_delegation_route(
     guard_route_endpoint: bool = False,
     fallback_providers: str | None = None,
     replaceable_fallback: Collection[str] | None = None,
+    allow_frozen_worker: bool = False,
 ) -> dict[str, Any]:
     """Set (or clear) the routable delegation keys, touching nothing else.
 
@@ -598,6 +606,12 @@ def write_delegation_route(
     leaves it off, because putting back the person's own values is not a
     switch.
 
+    Non-clear writes refuse when `worker_config_frozen()` is True (for
+    example inside a Hermes Kanban card worker whose config was frozen at
+    startup) unless `allow_frozen_worker=True`, which is reserved for
+    baseline restores that clean up an existing file record rather than
+    routing a child in this worker.
+
     `previous` in a successful result is the route of the read the write
     replaced (or, when there was nothing to change, the read it confirmed),
     so a caller recording a baseline records what was really there.
@@ -612,6 +626,8 @@ def write_delegation_route(
             return {"status": "error", "error": f"invalid {key} value"}
     if fallback_providers and decode_fallback_chain(fallback_providers) is None:
         return {"status": "error", "error": f"invalid {FALLBACK_CHAIN_KEY} value"}
+    if not clear and not allow_frozen_worker and worker_config_frozen():
+        return frozen_worker_config_refusal()
     config_path = _config_path(hermes_home)
     text, signature, error = _read_config_snapshot(config_path)
     if error:

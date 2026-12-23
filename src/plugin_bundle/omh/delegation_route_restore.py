@@ -239,6 +239,7 @@ from .hermes_delegation import (
     mark_delegation_route_restored,
 )
 from .kanban_board_reader import conversation_session_ids
+from .route_endpoint_guard import worker_config_frozen
 from .sqlite_readonly import connect_readonly
 from .live_session import (
     COMPACTION_END_REASON,
@@ -1584,6 +1585,7 @@ def _put_baseline_back(
         provider=baseline.get("provider", ""),
         fallback_providers="" if FALLBACK_CHAIN_KEY in written else None,
         expected_previous=current,
+        allow_frozen_worker=True,
     )
 
 
@@ -1967,6 +1969,8 @@ def prepare_dispatch_route(
     keys could not be made to hold this dispatch's route, and the caller
     must not dispatch.
     """
+    if worker_config_frozen():
+        return {"status": "worker_config_frozen", "fast_path": True}
     record_path = delegation_route_restore_path(omh_home)
     config_path = str(delegation_config_path(hermes_home))
     if not _active_slot(record_path, config_path).exists() and not conversation_routes_path(omh_home).exists():
