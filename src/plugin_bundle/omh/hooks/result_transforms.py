@@ -99,7 +99,7 @@ from ..code_mode_guidance import annotate_execute_code_result
 from ..delegation_ledger import annotate_refused_continue
 from ..delegation_snapshot import appended, messenger_snapshot
 from ..engagement_nudges import annotate_engagement_nudge
-from .. import runtime_paths
+from .. import main_session, runtime_paths
 from ..kanban_readback import KANBAN_READBACK_TOOLS, transform_kanban_readback
 from .. import local_session_status
 from ..local_long_horizon import check_false_completion, record_local_tool_outcome
@@ -233,6 +233,10 @@ def _transform_tool_result(**kwargs: Any) -> str | None:
     if hinted is not None:
         annotated = hinted
         kwargs = {**kwargs, "result": hinted}
+    short = main_session.reply_hint(kwargs)
+    if short is not None:
+        annotated = short
+        kwargs = {**kwargs, "result": short}
     waited = annotate_remote_wait(
         tool_name=kwargs.get("tool_name"),
         args=kwargs.get("args"),
