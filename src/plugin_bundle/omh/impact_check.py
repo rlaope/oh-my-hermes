@@ -388,7 +388,7 @@ def baseline_before_edit(kwargs: dict[str, Any], tool_input: object) -> None:
                         pending.append(item)
         if not pending:
             return
-        remaining = deadline - time.monotonic()
+        remaining = min(budget, deadline - time.monotonic())  # the sum above can round up past the budget
         if remaining < _MIN_WAIT:
             raise BridgeError("timeout", "no time left after the importer scan")
         # Everything this turn edited so far is synced first, so the baseline and the round-end
