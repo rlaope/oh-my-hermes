@@ -9,6 +9,7 @@ An edit that could not be taken back is not made, and only what the record names
 
 from __future__ import annotations
 
+from contextlib import suppress
 from pathlib import Path
 import re
 from typing import Any
@@ -29,8 +30,10 @@ _SWITCH, _LISTS = "plugins.entries.omh.settings.main_session", "platform_toolset
 _OLDER = "plugins.entries.omh.config.main_session"  # where Hermes looks next
 # Hermes adds X search for an xAI login only while a list names none of its tools, so `kanban` alone would take it away.
 _TOOLS = ["kanban", "x_search"]
+_SECTIONS = ("plugins", "kanban", "delegation", _LISTS)
 _OFF = {"false", "off", "no", "0"}
 _SHAPE = "config.yaml is written in a way OMH does not edit. Write `plugins`, `kanban`, `delegation` and `platform_toolsets` as plain YAML"
+_LEFT = f"{_SHAPE}, or take `main_session: free` out yourself"
 
 
 class CannotHandOver(ValueError):
@@ -53,7 +56,8 @@ def switch(paths: OmhPaths, on: bool, *, dry_run: bool = False) -> dict[str, Any
         if not dry_run:
             remember(paths, {**record, "pending": "on" if on else "off"})
             adapter.update_config(paths.hermes_config_path, edit, omh_home=paths.omh_home)
-            remember(paths, record if on else {})
+            with suppress(OSError):  # it is done, and the first note holds what the next run needs
+                remember(paths, record if on else {})
     except (ValueError, OSError, adapter.ConfigWriteRefused) as why:
         if not dry_run and before.get("pending") and isinstance(why, ValueError):  # the person's to settle, so no later setup tries again
             remember(paths, {**before, "pending": "refused"})
@@ -64,8 +68,11 @@ def switch(paths: OmhPaths, on: bool, *, dry_run: bool = False) -> dict[str, Any
 def at_setup(paths: OmhPaths, *, new: bool = False, dry_run: bool = False) -> dict[str, Any]:
     """Switch it on in a new home, or where a run was cut short; of any other home only say how it stands."""
     record = _recorded(paths)
-    if new or (record or {}).get("pending") == "on":
-        return switch(paths, True, dry_run=dry_run)
+    pending = "on" if new else (record or {}).get("pending")
+    if pending in ("on", "off"):
+        done = switch(paths, pending == "on", dry_run=dry_run)
+        if pending == "on" or done["status"] == "off":  # an `off` that is refused leaves the chat as it is
+            return done
     on = card_contract.setting(paths.hermes_home, "main_session") == "free"
     return {"status": "on" if on else "available" if record is None else "off", "changed": False}
 
@@ -89,9 +96,8 @@ def remember(paths: OmhPaths, record: dict[str, Any]) -> None:
 
 
 def written(text: str, record: dict[str, Any] | None) -> dict[str, Any]:
-    """`record` as it holds for this config. A run cut short wrote all of it or nothing; after nothing, what is there is the person's."""
-    record = record or {}
-    if record.get("pending") and not all(_reads(text, *wrote) for wrote in record.get("wrote", {}).items()):
+    """`record` as it holds for this config. A run cut short wrote all of it, the switch included, or nothing; then what is there is the person's."""
+    if not record or record.get("pending") and _setting(text, "main_session") != "free":
         record = {}
     return {"wrote": dict(record.get("wrote", {})), "made": list(record.get("made", []))}
 
@@ -153,7 +159,11 @@ def _turn_on(text: str, home: Path, record: dict[str, Any]) -> ConfigChange:
 
     def edit(body: str) -> ConfigChange:
         lines = body.splitlines()
-        if any(adapter.section_edit_guard(lines, section) for section in ("plugins", "kanban", "delegation", _LISTS)):
+        ours, judged = False, []  # a quoted key below another section, such as Discord's channel ids, is no concern of this edit
+        for line in lines:
+            ours = line.partition(":")[0] in _SECTIONS if adapter._ends_top_level_node(line) else ours
+            judged.append(line if ours else re.sub(r"""(^\s+|[{,]\s*)(["'])[^"']*\2(?=\s*:)""", r"\1k", line))
+        if any(adapter.section_edit_guard(judged, section) for section in _SECTIONS):
             raise CannotHandOver(_SHAPE)
         for key, tools in lists.items():
             at = _line(lines, f"{_LISTS}.{key}")
@@ -182,6 +192,13 @@ def _turn_on(text: str, home: Path, record: dict[str, Any]) -> ConfigChange:
 def turn_off(text: str, record: dict[str, Any]) -> ConfigChange:
     """The config without what `record` says OMH wrote; a value that reads differently by now is the person's."""
     wrote, made = record["wrote"], [*record["made"]]
+    lines = text.splitlines()
+    for at in (_line(lines, path) for path in wrote if path.startswith(_LISTS)):  # a list the person wrapped goes back on one line
+        while at is not None and (code := adapter._yaml_code(lines[at])).count("[") > code.count("]"):
+            if code.rstrip() != lines[at].rstrip() or at + 1 == len(lines):
+                raise CannotHandOver(_LEFT)
+            lines[at] = f"{code.rstrip()} {lines.pop(at + 1).strip()}"
+            text = adapter._joined(lines)
 
     def edit(body: str) -> ConfigChange:
         lines = body.splitlines()
@@ -207,7 +224,7 @@ def turn_off(text: str, record: dict[str, Any]) -> ConfigChange:
                 for config in (text, change.text))
     if (_outline(text.splitlines(), named) != _outline(change.text.splitlines(), named) or any(was.get(key) != now[key] for key in now)
             or _SWITCH in wrote and _setting(change.text, "main_session") == "free"):
-        raise CannotHandOver(f"{_SHAPE}, or take `main_session: free` out yourself")
+        raise CannotHandOver(_LEFT)
     return change
 
 
@@ -242,15 +259,6 @@ def _setting(text: str, key: str) -> str | None:
 
 def _value(line: str) -> str:
     return adapter._yaml_code(line).partition(":")[2].strip().strip("'\"")
-
-
-def _reads(text: str, path: str, wrote: str | list[str]) -> bool:
-    """Whether the config still says what OMH wrote at `path`."""
-    lines = text.splitlines()
-    at = _line(lines, path)
-    if isinstance(wrote, list):
-        return set(wrote) <= set(adapter._section_lists(text, _LISTS)[0].get(path.partition(".")[2], []))
-    return at is not None and _value(lines[at]) == wrote
 
 
 def _edit_list(lines: list[str], at: int, tools: list[str], *, add: bool) -> None:

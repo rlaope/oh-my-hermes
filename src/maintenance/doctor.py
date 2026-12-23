@@ -989,28 +989,20 @@ def _tui_own_runtime_check(paths: OmhPaths) -> Check:
 
 
 def hand_over_checks(paths: OmhPaths, config_text: str) -> list[Check]:
-    """Every home whose chat gives work to a worker, and whether one can take it."""
+    """Whether a worker can take what the main chat hands over; nothing to say while it keeps its work."""
     from .hermes_gateway import gateway_is_running
 
-    homes = [("", paths, config_text), *_bot_profiles(paths)]
-    checks: list[Check] = []
-    for name, home, text in homes:
-        if text is None or card_contract.setting(home.hermes_home, "main_session") != "free":
-            continue
-        try:
-            problem = worker_problem(home.hermes_home, text)
-        except (OSError, ValueError) as exc:
-            problem = str(exc)
-        if not problem and not gateway_is_running(primary_hermes_home(paths.hermes_home)):
-            problem = "Hermes' gateway starts the worker, and it is not running. `hermes gateway start` starts it"
-        why, _, action = problem.partition(". ")
-        chat = f"the chat of profile {name}" if name else "the chat"
-        checks.append(Check(
-            f"hand_over:{name}" if name else "hand_over", True,
-            f"{chat} does project work itself for now, since no worker takes it: {why}" if problem else f"{chat} gives project work to a worker",
-            severity="warning" if problem else "ok", next_action=action,
-        ))
-    return checks
+    if card_contract.setting(paths.hermes_home, "main_session") != "free":
+        return []
+    try:
+        problem = worker_problem(paths.hermes_home, config_text)
+    except (OSError, ValueError) as exc:
+        problem = str(exc)
+    if not problem and not gateway_is_running(primary_hermes_home(paths.hermes_home)):
+        problem = "Hermes' gateway starts the worker, and it is not running. `hermes gateway start` starts it"
+    why, _, action = problem.partition(". ")
+    said = f"the chat does project work itself for now, since no worker takes it: {why}" if why else "the chat gives project work to a worker"
+    return [Check("hand_over", True, said, severity="warning" if why else "ok", next_action=action)]
 
 
 def _hermes_gateway_checks(paths: OmhPaths) -> list[Check]:

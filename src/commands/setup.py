@@ -6208,7 +6208,7 @@ def _print_setup_summary(payload: dict[str, object], *, language: str = "en") ->
 
     _print_memory_provider_summary(steps, language)
     handed = cast(dict[str, Any], steps.get("hand_over", {}))
-    if handed.get("changed") or handed.get("status") in ("available", "refused"):
+    if handed.get("changed") and handed["status"] == "on" or handed.get("status") in ("available", "refused"):
         key = "waits" if handed.get("waits") else handed["status"]
         print(f"  {tr(language, f'hand_over_{key}', reason=handed.get('reason', ''))}")
 

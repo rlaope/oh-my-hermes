@@ -5040,7 +5040,8 @@ chat keeps all its tools. Open a new chat after switching.
 The main profile's gateway (`hermes gateway start`) starts every worker. While it
 does not run, or the board lets nothing start, the chat does the work itself with
 all its tools, and hands over again from the first message after that. Each message
-asks Hermes anew. `omh doctor` names the reason and what helps.
+asks Hermes anew. `omh doctor` names the reason and what helps; for another profile
+`omh handover on --profile <name>` does.
 
 ### Build identity
 

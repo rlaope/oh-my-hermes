@@ -60,6 +60,8 @@ class SwitchTests(HandOverCase):
                 "comments between": block.replace("  - hermes-cli\n", "  - hermes-cli\n# mine\n").replace("auth:", "# a note\nauth:  # login"),
                 "quotes": FRESH.replace("[hermes-cli]", "['hermes-cli', \"web\"]").replace("omh\n", "'omh'\n"),
                 "block text": f"{FRESH}agent:\n  prompt: |\n    kanban:\n      # not a comment\n    end\n",
+                "channel ids": f"{FRESH}platforms:\n  discord:\n    channel_overrides:\n      \"1234567890\":\n        model: m\n"
+                               "      '77': {\"model\": m}\nsky: {\"a\": 1, 'b c': 2}\n",
                 "a name for the assignee list": f"{FRESH}\nkanban:\n  dispatch_profiles: [Default, sage]\n"}.items():
             with self.subTest(name=name):
                 self.write(before)
@@ -117,6 +119,8 @@ class SwitchTests(HandOverCase):
                 ("no tools at all", FRESH.replace("[hermes-cli]", "[]"), "hermes tools enable kanban"),
                 ("no dispatcher", f"{FRESH}kanban:\n  dispatch_in_gateway: false\n", "dispatch_in_gateway"),
                 ("not on the dispatcher's list", f"{FRESH}kanban:\n  dispatch_profiles: [sage]\n", "dispatch_profiles"),
+                ("a quoted key at the top", FRESH.replace("platform_toolsets:", '"platform_toolsets":'), "config.yaml"),
+                ("a quoted key where OMH edits", f"{FRESH}kanban:\n  \"max_spawn\": 2\n", "config.yaml"),
                 ("a shape no line editor follows", FRESH.replace("platform_toolsets:\n  cli: [hermes-cli]", "platform_toolsets:\n  <<: *base"),
                  "config.yaml")):
             with self.subTest(name=name):
@@ -205,6 +209,64 @@ class SwitchTests(HandOverCase):
                     self.write(own)
                 hand_over.switch(self.paths, False)
                 self.assertEqual(self.text(), off, "what the person added after a run that wrote nothing is theirs")
+        step = "after the config"
+        self.write(FRESH)
+        with mock.patch.object(adapter, "update_config", cut), self.assertRaises(KeyboardInterrupt):
+            hand_over.switch(self.paths, True)
+        self.write(self.text().replace("oneshot_max_children: 3", "oneshot_max_children: 9"))
+        hand_over.switch(self.paths, False)
+        self.assertEqual(self.text(), f"{FRESH}\ndelegation:\n  oneshot_max_children: 9\n", "their own value keeps nothing else in the file")
+
+    def test_an_off_cut_short_is_finished_by_the_next_setup(self) -> None:
+        for step in ("before the config", "after the config"):
+            with self.subTest(step=step):
+                self.write(FRESH)
+                hand_over.switch(self.paths, True)
+                real = adapter.update_config
+
+                def cut(*args, **kwargs):
+                    if kwargs.get("dry_run") or step == "after the config":
+                        change = real(*args, **kwargs)
+                        if kwargs.get("dry_run"):
+                            return change
+                    raise KeyboardInterrupt
+
+                with mock.patch.object(adapter, "update_config", cut), self.assertRaises(KeyboardInterrupt):
+                    hand_over.switch(self.paths, False)
+                self.assertEqual(hand_over.at_setup(self.paths)["status"], "off")
+                self.assertEqual(self.text(), FRESH)
+                self.assertFalse(hand_over.at_setup(self.paths)["changed"])
+
+    def test_a_last_note_that_fails_does_not_hide_the_change(self) -> None:
+        note, notes = hand_over.remember, []
+
+        def fails(paths, record) -> None:
+            notes.append(record)
+            if len(notes) % 2 == 0:
+                raise OSError("disk full")
+            note(paths, record)
+
+        for on, status in ((True, "on"), (False, "off")):
+            with self.subTest(status=status), mock.patch.object(hand_over, "remember", fails):
+                result = hand_over.switch(self.paths, on)
+                self.assertEqual((result["status"], result["changed"]), (status, True))
+            self.assertEqual(hand_over.at_setup(self.paths)["status"], status)
+        self.assertEqual(self.text(), FRESH, "the first note holds what `off` needs")
+
+    def test_off_takes_the_tools_out_of_a_list_the_person_wrapped(self) -> None:
+        for wrapped, left in (("[hermes-cli,\n    kanban, x_search]", "[hermes-cli]"), ("[\n    hermes-cli,\n    web, kanban,\n    x_search\n  ]  # mine", "[hermes-cli, web]  # mine")):
+            with self.subTest(wrapped=wrapped):
+                self.write(FRESH)
+                hand_over.switch(self.paths, True)
+                self.write(self.text().replace("[hermes-cli, kanban, x_search]", wrapped))
+                self.assertEqual(hand_over.switch(self.paths, False)["status"], "off")
+                self.assertEqual("".join(self.text().split()), "".join(FRESH.replace("[hermes-cli]", left).split()))
+        self.write(FRESH)
+        hand_over.switch(self.paths, True)
+        noted = self.text().replace("[hermes-cli, kanban, x_search]", "[hermes-cli,  # mine\n    kanban, x_search]")
+        self.write(noted)
+        self.assertEqual(hand_over.switch(self.paths, False)["status"], "refused", "it does not say off while its tools are still there")
+        self.assertEqual(self.text(), noted)
 
 
 class DoctorTests(HandOverCase):
@@ -220,11 +282,8 @@ class DoctorTests(HandOverCase):
         self.write(self.text().replace("default_assignee: default", "default_assignee: gone"))
         self.assertIn("warning", self.found()[0])
         self.assertIn("`gone`", self.found()[0])
-        self.assertEqual(hand_over.switch(self.write(SMALL, "shop"), True)["status"], "on")
         self.write(self.text().replace("default_assignee: gone", "dispatch_in_gateway: false"))
-        for row in self.found():
-            self.assertIn("hermes config set kanban.dispatch_in_gateway true", row)
-        self.assertIn("the chat of profile shop", self.found()[1])
+        self.assertIn("hermes config set kanban.dispatch_in_gateway true", self.found()[0])
 
 
 class CommandTests(HandOverCase):
@@ -255,6 +314,12 @@ class CommandTests(HandOverCase):
         self.assertEqual((code, card_contract.setting(self.root, "main_session")), (0, None), out)
         self.assertEqual(self.setup()["status"], "off")
         self.assertIsNone(card_contract.setting(self.root, "main_session"), "off stays off")
+        self.run_omh("handover", "on")
+        home = OmhPaths(omh_home=self.paths.omh_home, hermes_home=self.root.resolve())  # as every command names it
+        hand_over.remember(home, {**(hand_over._recorded(home) or {}), "pending": "off"})  # an `off` that was cut short
+        code, out = self.run_omh("setup", "--no-interactive", "--no-menubar")
+        self.assertEqual((code, card_contract.setting(self.root, "main_session"), "project work" in out), (0, None, False), out[-900:])
+        self.assertNotIn("kanban", self.text())
         self.run_omh("handover", "on")
         text = self.text()
         self.assertIn("Dry run, nothing changed", self.run_omh("handover", "off", "--dry-run")[1])
@@ -345,6 +410,9 @@ class CommandTests(HandOverCase):
         self.assertEqual(code, 0, out)
         self.assertIn("omh handover off --profile shop", out)
         self.assertIn("default_assignee: shop", self.text(shop))
+        self.write(main_text.replace("kanban:\n", "kanban:\n  dispatch_profiles: [default]\n"))
+        self.assertIn("`kanban.dispatch_profiles` leaves out `shop`", self.run_omh("handover", "on", "--profile", "shop")[1], "said again when asked")
+        self.write(main_text)
         self.assertEqual(self.run_omh("handover", "off", "--profile", "shop")[0], 0)
         self.assertEqual((self.text(shop), self.text()), (before, main_text))
         code, out = self.run_omh("handover", "on", "--profile", "nobody", "--json")
