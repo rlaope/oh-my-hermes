@@ -105,6 +105,7 @@ def change(home: Path, board: Any, task: str, title: str, body: str) -> str | No
     """Put the person's new wish on a card and let it run again, or say why not. None: another part of OMH closes this card."""
     from hermes_cli import kanban_db, kanban_db_connect, kanban_db_dispatch
 
+    lock = kanban_db_connect._dispatch_tick_lock  # private: a Hermes without it fails here, before anything changed
     with kanban_db_connect.connect_closing(board=board) as conn:
         card = kanban_db.get_task(conn, task)
         if card is None or card.status == "archived":
@@ -121,7 +122,7 @@ def change(home: Path, board: Any, task: str, title: str, body: str) -> str | No
         kanban_lifecycle.unpin_card(omh_home=runtime_paths.plugin_home(), hermes_home=home, board=board, task_id=task)
         until, stopped = time.monotonic() + _TICK, False
         while not stopped:  # a dispatcher tick in between takes the stop for a crash and starts a worker that loses the card as well
-            with kanban_db_connect._dispatch_tick_lock(kanban_db.kanban_db_path(board=board)) as alone:
+            with lock(kanban_db.kanban_db_path(board=board)) as alone:
                 if stopped := alone or time.monotonic() > until:
                     kanban_db.reclaim_task(conn, task)  # stops a worker; without one it does nothing
             time.sleep(0 if stopped else 0.05)

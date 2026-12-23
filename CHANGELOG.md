@@ -6,14 +6,13 @@ All notable changes will be documented here.
 
 - **One line is enough, and the chat stays free.** With
   `plugins.entries.omh.settings.main_session: free` (off by default) and Hermes'
-  `kanban` tools, the omher main chat, the `omh` terminal and messaging chats
-  turn a request into a card themselves, from the project, memory and earlier
-  tasks. A board worker does it, the card closes only after its check passed, and
-  the chat's model compares the result with "done when" before it sends you one
-  short message, with OMH's own line about the check it ran below it. A check that passes before the work starts is refused. When you
-  change your mind, the card and its check change with you, also while a worker
-  runs or right after it finished. A worker's question waits for you. Threads and
-  workers keep their tools. See
+  `kanban` tools, the omher main chat, the `omh` terminal and messaging chats do
+  small jobs themselves, such as a message, a mail or a reminder, and turn work on
+  a project into a card for a board worker. The card closes only after its check
+  passed, and a check that passes before the work starts is refused. You get one
+  short result, with OMH's own line about the check below it. When you change your
+  mind, the card and its check change with you. Only a message you type makes the
+  chat act. Threads and workers keep their tools. See
   [A main chat that stays free](docs/INSTALLATION.md#a-main-chat-that-stays-free).
 - **A Kanban card can hold itself to its contract.** With
   `plugins.entries.omh.settings.card_contract: on` (off by default), a card needs

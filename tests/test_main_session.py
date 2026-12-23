@@ -723,6 +723,17 @@ class ChangeTests(BoardCase):
                     self.work(tid, crash=True)
                     self.assertIn("News", self.wake(tid)["context"], "the next worker really crashed")
 
+    def test_a_hermes_without_its_dispatch_lock_leaves_the_card_whole(self) -> None:
+        tid = self.task("Old")
+        self.claim(tid)
+        lock = kbc._dispatch_tick_lock
+        self.addCleanup(setattr, kbc, "_dispatch_tick_lock", lock)
+        del kbc._dispatch_tick_lock
+        self.assertIn("could not be changed", self.change(tid)["message"])
+        with kbc.connect_closing() as conn:
+            card = kb.get_task(conn, tid)
+        self.assertEqual((card.title, card.body, card.status), ("Old", CARD, "running"))
+
     def test_a_card_that_finished_just_before_runs_again(self) -> None:
         tid, child = self.task("Old"), self.task("Next step")
         with kbc.connect_closing() as conn:
