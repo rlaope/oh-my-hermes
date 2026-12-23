@@ -532,7 +532,10 @@ SKILL_INDEX_LINE_CHAR_LIMIT = 99
 # per_turn_context.plugin_tool_schema_chars_by_tool(). No headroom.
 # 65295 -> 65411: omh_dag adds opt-in `strict_checks` (define) so a criterion with no check is refused instead of
 # linted (depth spike): 5428 -> 5544 (+116), measured by per_turn_context.plugin_tool_schema_chars_by_tool().
-PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 65411
+# 65411 -> 41876 (F7): twelve unused plugin tools retired (omh_search, omh_interact, omh_document_plan,
+# omh_source_trust, omh_hud, omh_resume, omh_team, omh_recommend, omh_capabilities, omh_context, omh_probe,
+# omh_route_answer), measured by per_turn_context.plugin_tool_schema_chars_by_tool(). No headroom.
+PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 41876
 # PRE_LLM_CALL_CONTEXT_CHAR_LIMIT, PRE_LLM_CALL_CONTEXT_FALLBACK_CHAR_LIMIT: moved with
 # their history to src/plugin_bundle/omh/turn_budget.py; imported at the top of this file.
 # 340000 -> 349637: three capability-skill sections were added by the domain
@@ -1192,10 +1195,14 @@ PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 65411
 # the producer. No headroom.
 # 561783 -> 564614: one `mobile-pair` capability row plus its separator (+2831), measured from the
 # producer. No headroom.
+# 564614 -> 564604 (F7 review): running-work-board names the status board's worker rows instead of the
+# retired `omh_hud` (-8) and jev-route no longer records through the retired `omh_route_answer` (-2).
+# Measured from the producer. No headroom.
 # 564614 -> 553156: the rows of `design-orchestration` (3966), `design-quality-gate` (3348) and
 # `award-bar-score` (4098) leave with their separators; apple-design's row names fewer owners and a
 # shorter action (-42), and frontend and visual-qa move +1 each. Measured from the producer. No headroom.
-FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 553156
+# Merged: both moves together, 564614 - 10 - 11458 = 553146. Re-derived from the merged producer.
+FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 553146
 FULL_CAPABILITY_SKILL_ITEM_CHAR_LIMIT = 9000
 # 100000 -> 102070: the same three domain workflows each add one standalone
 # capability row, again measured on the merged tree; warranted growth for three

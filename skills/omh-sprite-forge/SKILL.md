@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: execution-evidence-gated
     related_skills: [omh-show-reel, omh-visual-qa, omh-image-cards]
+    fallback_for_tools: [skill_view]
 ---
 
 # Sprite Forge

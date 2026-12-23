@@ -11,6 +11,7 @@ metadata:
     role: reviewer
     quality_tier: history-safety-gated
     related_skills: [omh-commit-pr-authoring, omh-code-review, omh-build-failure-triage, ulw-work]
+    fallback_for_tools: [skill_view]
 ---
 
 # Git Workflow

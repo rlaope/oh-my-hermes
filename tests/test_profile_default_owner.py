@@ -10,7 +10,6 @@ default on every entry point.
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -103,18 +102,6 @@ class ProfileDefaultEntryPointTests(unittest.TestCase):
         self.assertTrue(profile)
         self.assertEqual(set(profile), {False})
         self.assertIn(True, named)
-
-    def test_the_plugin_interact_tool_labels_a_profile_default_as_the_profile(self) -> None:
-        from omh.plugin_bundle.omh.tools import chat_tool
-
-        with TemporaryDirectory() as tmp:
-            homes = _Homes(Path(tmp))
-            with patch.dict(os.environ, {"OMH_HOME": str(homes.omh), "HERMES_HOME": str(homes.hermes)}):
-                payload = json.loads(chat_tool.omh_interact_handler({
-                    "message": CODING, "source": "discord", "record_session": False,
-                    "omh_home": str(homes.omh), "hermes_home": str(homes.hermes),
-                }))
-            self.assert_profile_default(payload, homes)
 
     def test_coding_delegate_keeps_a_profile_default_inside_the_genre_veto(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -291,20 +278,6 @@ class OwnerCueEntryPointTests(unittest.TestCase):
         for text in ("/dag-ulw fix the login bug in codex", "/dag-ulw codex에서 로그인 버그 고쳐줘"):
             with self.subTest(text=text):
                 self.assertEqual(named_owners(text), ())
-
-    def test_the_plugin_tool_reads_the_same_cue(self) -> None:
-        from omh.plugin_bundle.omh.tools import chat_tool
-
-        with TemporaryDirectory() as tmp:
-            homes = _Homes(Path(tmp))
-            with patch.dict(os.environ, {"OMH_HOME": str(homes.omh), "HERMES_HOME": str(homes.hermes)}):
-                payload = json.loads(chat_tool.omh_interact_handler({
-                    "message": self.SUBJECT, "source": "discord", "record_session": False,
-                    "omh_home": str(homes.omh), "hermes_home": str(homes.hermes),
-                }))
-        self.assertEqual(_interaction(payload)["executor_resolution"]["source"], "mentioned_owner_unclear")
-        self.assertNotEqual(_interaction(payload)["delegation"].get("selected_executor_profile"), "claude-code")
-
 
 class ProfileOwnerDecisionTests(unittest.TestCase):
     def test_a_profile_owner_bypasses_the_question_and_says_why(self) -> None:

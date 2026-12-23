@@ -16,7 +16,7 @@ parts that make that safe:
   an item's `blocked_reason` is carried while the item stays where it was or
   is paused, a deferral lapses on an item change, and a plan awaiting
   acceptance, an accepted plan or a template plan is not replaced, so the
-  plan-stage gate and `omh_team` read exactly what they read before;
+  plan-stage gate and a checked team lane read exactly what they read before;
 * the stall and continuation guards read one record whichever tool wrote it,
   and keep working when no native write ever arrives (`todo_list` deferred
   behind tool_search reaches the hook under its own name; absent, `omh_todo`
@@ -536,9 +536,8 @@ class OmhTodoOnlyFieldsTest(_NativeTodoHomeTest):
         self.assertEqual((directive or {}).get("action"), "approve")
 
     def test_an_open_accepted_plan_keeps_its_record_for_the_team_lane(self):
-        # `omh_team` binds its lanes to this session's plan with
-        # plan_stage=accepted and its `check:` items (src/workflows/team.py),
-        # so a todo_list write must not replace it while it is open.
+        # A checked team lane runs this session's plan with plan_stage=accepted
+        # and its `check:` items, so a todo_list write must not replace it while it is open.
         _ = self.omh_todo(
             {
                 "action": "set",
@@ -557,18 +556,11 @@ class OmhTodoOnlyFieldsTest(_NativeTodoHomeTest):
         self.assertEqual(self.stored(), before)
         plan = dict(self.todo())
         self.assertEqual(plan["plan_stage"], PLAN_STAGE_ACCEPTED)
-        # And the team lane still binds to it -- the refusal measured in review
-        # (`plan_not_accepted`) when a native write replaced it.
-        from omh.plugin_bundle.omh.todo_store import todo_items_digest
-        from omh.workflows.team import _bind_to_plan
-
-        plan["items_digest"] = todo_items_digest(plan.get("items"))
-        units = [{"unit_id": "a", "title": "lane a", "verification_command": "make test"}]
-        _bind_to_plan(units, plan, plan["items_digest"])
-        self.assertEqual(units[0]["plan_item"], "lane a check: `make test`")
+        # Its `check:` item, which a checked team lane runs, is still there.
+        self.assertIn("lane a check: `make test`", [item.get("text") for item in plan["items"]])
 
     def test_a_finished_accepted_plan_is_held_until_stale_and_still_binds(self):
-        # `omh_team` binds a finished accepted plan too (`all_done`), so a
+        # A finished accepted plan still holds its `check:` items, so a
         # native write must not replace it while it is fresh.
         _ = self.omh_todo(
             {
@@ -581,14 +573,9 @@ class OmhTodoOnlyFieldsTest(_NativeTodoHomeTest):
         self.assertEqual(self.project([native("1", "write the code", "in_progress")]), "held_by_omh_todo")
         self.assertEqual(self.stored(), before)
 
-        from omh.plugin_bundle.omh.todo_store import todo_items_digest
-        from omh.workflows.team import _bind_to_plan
-
         plan = dict(self.todo())
-        plan["items_digest"] = todo_items_digest(plan.get("items"))
-        units = [{"unit_id": "a", "title": "lane a", "verification_command": "make test"}]
-        _bind_to_plan(units, plan, plan["items_digest"])
-        self.assertEqual(units[0]["plan_item"], "lane a check: `make test`")
+        self.assertEqual(plan["plan_stage"], PLAN_STAGE_ACCEPTED)
+        self.assertIn("lane a check: `make test`", [item.get("text") for item in plan["items"]])
 
     def test_a_held_plan_is_not_adopted_by_an_identical_native_list(self):
         # The hold is decided before adoption: an accepted plan whose items a

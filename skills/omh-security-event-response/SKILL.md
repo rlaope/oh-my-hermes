@@ -11,6 +11,7 @@ metadata:
     role: reviewer
     quality_tier: event-closure-gated
     related_skills: [omh-security-safety-review, omh-application-threat-model, omh-refactor-plan, omh-legal-compliance-review, omh-live-incident-response]
+    fallback_for_tools: [skill_view]
 ---
 
 # Security Event Response

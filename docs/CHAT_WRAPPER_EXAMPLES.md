@@ -171,25 +171,13 @@ workflow context cards, common cues, a generic-tool checkpoint, an optional
 route hint, catalog-question guidance, and the response contract. The raw
 prompt is represented by hash/length metadata only.
 
-The plugin-native form is the `omh_context` tool, and it returns a compact view
-of the same brief. The tool's result rides every later model call of the
-session, so the view makes three changes:
-
-- It leaves out the capability family cards and workflow context cards.
-  `omh_capabilities` action=summary returns both unchanged.
-- It trims each checkpoint route to five fields: its tool family, workflow,
-  next action, fallback action, and not-evidence list.
-- It adds `view: "compact"` and an `expand` line saying where the dropped
-  parts are.
-
-The view keeps `schema_version: omh_context_brief/v1`, and every key it keeps
-has the full brief's value; `view` tells the two apart.
+F7 retired the plugin-native `omh_context` and `omh_capabilities` tools; the
+brief comes from `omh context brief` only.
 
 When the message asks what OMH commands, workflows, or skills are available,
 the payload includes `catalog_question.schema_version ==
 omh_catalog_question_hint/v1`. Hermes can then summarize the lanes and offer
-`omh_skill_picker/v1` or call `omh_capabilities` with `{"action":"summary"}`
-without asking the user to approve `omh list`.
+`omh_skill_picker/v1` without asking the user to approve `omh list`.
 
 For an image request, Hermes can then say:
 
@@ -273,10 +261,9 @@ to `workflow-learning` instead of customer `feedback-triage`.
 
 ## Plugin-Native Chat Interaction
 
-When the managed OMH plugin is loaded, a Hermes wrapper can call the plugin
-tool `omh_interact` directly. That path returns the same renderable
-`chat_interaction/v1` envelope as `omh chat interact`, and it can also record a
-metadata-only wrapper session with `record_provenance.producer == plugin_tool`.
+F7 retired the plugin tool `omh_interact` (no calls in 30 days). The shims
+below still render the `chat_interaction/v1` envelope `omh chat interact`
+returns, and the example output keeps its old `plugin_tool` producer label.
 
 The transport-free shims can render this without touching your real `~/.omh` or
 `~/.hermes` state:
@@ -298,9 +285,9 @@ deliverables, coding handoffs, loops, and status.
 [ Choose workflow ] [ Search workflows ] [ Show status ]
 
 Plugin session
-- tool: omh_interact
+- command: omh chat interact
 - wrapper_session: recorded
-- producer: plugin_tool
+- producer: plugin_tool (label kept from the retired tool)
 - state scope: temporary example
 ```
 
@@ -324,13 +311,13 @@ verification, review, CI, or merge.
 
 ## Plugin Route Hints
 
-When the managed OMH plugin bridge is loaded, `pre_llm_call` can add a bounded
-`omh_context_brief/v1` payload plus an `omh_route_hint/v1` context block for
-messages that look like workflow-shaped work. The payload and hint do not
-include the raw user message. They carry only message hash/length metadata,
-matched cue labels, candidate workflows, adjacent workflows, next actions, the
-generic-tool checkpoint, the first response shape, fallback action, and the
-same prepared-vs-observed boundary.
+When the managed OMH plugin bridge is loaded, `pre_llm_call` still computes an
+`omh_route_hint/v1` decision and records it in the bounded
+`omh_context_brief/v1` payload, but since F7 it injects no route block. The
+model sees the decision as the first skill of the one "Skills that may fit"
+line, followed by up to two lexical candidates. Neither carries the raw user
+message. The next action, first response shape and fallback action stay in the
+brief payload and the skill body; they are no longer injected.
 
 Example effect:
 
@@ -338,22 +325,17 @@ Example effect:
 User
 make an image explaining the cron feature
 
-Hermes Agent
-[OMH Route Hint]
-intent=unknown; selected=img-summary; confidence=medium
-- selected=img-summary; lane=materials_and_visuals; next_action=prepare_visual_prompt_card
-  first_response_shape=Separate copy/layout/package prep from generated file or image evidence, then offer revise/copy/generate/record actions.
-  fallback_action=choose_image_generator_or_prompt_only_when_missing.
-- selected=automation-blueprint; lane=automation_and_status; next_action=prepare_scheduled_ops_blueprint
-  first_response_shape=Show the prepared status, schedule, or learning shape, name the missing evidence, and expose refresh, repair, or review actions.
-  fallback_action=confirm_schedule_delivery_and_tools.
+Hermes Agent (injected)
+Skills that may fit this request: omh-image-cards (Infographic card for meeting notes, a report or PR); ...
+If one matches work the user asked to do, load it with skill_view using the exact name here,
+e.g. skill_view(name="omh-image-cards"), with no category prefix; ...
 ```
 
 The wrapper still owns rendering and state recording. The context brief and
 route hint are prompt/context guidance only; they are not workflow execution,
 image generation, scheduled job creation, review, CI, or delivery evidence.
 If a route-hint or managed-skill change has just shipped, a live Hermes Agent
-or gateway may still show the old injected hint until the installed OMH package
+or gateway may still show the old injected line until the installed OMH package
 and managed plugin are refreshed with `omh update` or `omh setup`, then the
 Hermes Agent or gateway process is restarted or reloaded.
 
@@ -584,12 +566,11 @@ missed-route review bundle.
 The deterministic router cannot always decide. A script the shipped trigger
 packs do not cover, a near-tie between two candidates, or a low-confidence score
 each hand the shortlist to model selection, and the same shortlist is also typed
-as a question. `omh chat route`, `omh chat interact`, and the `omh_interact`
-plugin tool carry it as `route.route_question`; `omh chat route-hint` carries it
+as a question. `omh chat route` and `omh chat interact` carry it as
+`route.route_question`; `omh chat route-hint` carries it
 as a top-level `route_question` key of `chat_route_hint/v1`. A route the router
 did decide carries no question at all, so the key's presence is readable as "OMH
-could not decide this one". `omh_recommend` and `omh_context` do not carry it:
-they build their payload from the awareness hint and never see the core route.
+could not decide this one".
 
 ```sh
 omh chat route-hint --source discord --json "почему сборка падает на main"
@@ -653,7 +634,8 @@ plus the operator setting); the `omh-jev-route` skill uses it, and only after
 the user asks Jev in that turn, because the ask sends the user's message off the
 machine.
 
-An answer is recorded with the `omh_route_answer` plugin tool and changes
+F7 retired the `omh_route_answer` plugin tool, so no tool records an answer
+today; an answer would change
 nothing: the deterministic route stays in force whether the question is answered
 or not. The record is written so the answerer can be measured: it embeds the
 `routing_question_answers/v1` row that `omh chat route-questions score --answers
@@ -702,13 +684,11 @@ Two records carry the route and its question summary (`built`, `asked`,
 
 - `omh chat route --record` writes a `routing.json` for every recorded turn,
   decided or not.
-- A recorded wrapper session (`omh_interact`, which records a session by
-  default, or `omh chat session start`) appends one `route_question_observed`
+- A recorded wrapper session (`omh chat session start`) appends one `route_question_observed`
   event to that session's `events.jsonl` on a turn that built a question. A
   decided turn writes nothing there.
 
-`omh chat interact` without a session and `omh_interact` with
-`record_session: false` record no route.
+`omh chat interact` without a session records no route.
 
 The decline verdict is one of four values:
 

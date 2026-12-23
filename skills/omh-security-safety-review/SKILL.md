@@ -11,6 +11,7 @@ metadata:
     role: reviewer
     quality_tier: security-safety-gated
     related_skills: [omh-production-audit, omh-verification-gate, omh-code-review, omh-application-threat-model, omh-security-event-response]
+    fallback_for_tools: [skill_view]
 ---
 
 # Security Safety Review

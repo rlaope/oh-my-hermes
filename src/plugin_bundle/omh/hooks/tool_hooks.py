@@ -41,7 +41,6 @@ from ..pr_delivery_gate import (
 )
 from ..research_receipts import record_fetch_receipts
 from ..skill_ownership import managed_skill_edit_directive
-from ..team_gate import team_start_directive
 from ..tools.evidence_tool import run_verification_command
 from ..tool_bursts import (
     record_repeat_refusal,
@@ -350,7 +349,7 @@ def _pre_tool_call(kwargs: dict[str, object], timing: _PreToolTiming) -> dict[st
     )
     # A rule's `block` returns here. A rule's `approve` (an `"effect": "ask"`
     # rule) is held instead: a person's yes must not let through a call a
-    # gate below would refuse, so every gate down to the team gate still
+    # gate below would refuse, so every gate down to the kanban gate still
     # runs, any `block` among them wins, and the held ask is returned only
     # when none blocks (`_veto_over_ask`).
     pending_ask: dict[str, object] | None = None
@@ -511,16 +510,6 @@ def _pre_tool_call(kwargs: dict[str, object], timing: _PreToolTiming) -> dict[st
     )
     if dag_define_directive is not None:
         return _route_gated(_veto_over_ask(dag_define_directive, pending_ask), **route_gate)
-    # `omh_team` `team_start` freezes commands OMH will later run by itself,
-    # so the person sees the exact list and answers for it (`team_gate`).
-    # Where nobody can answer, the call is blocked rather than let through.
-    team_directive = team_start_directive(
-        tool_name=kwargs.get("tool_name"),
-        tool_input=tool_input,
-        escalation_allowed=escalation_allowed,
-    )
-    if team_directive is not None:
-        return _route_gated(_veto_over_ask(team_directive, pending_ask), **route_gate)
     # Fail-closed OMH Kanban verification & parent-lineage gate for tasks with
     # registered OMH contracts (uncontracted tasks pass through unchanged).
     timing.enter("kanban_policy")

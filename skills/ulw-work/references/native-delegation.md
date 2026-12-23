@@ -23,7 +23,7 @@ For a lane you write yourself, pass an `output_schema` holding only the fields t
 }
 ```
 
-A `done` with no `verify` is a lane that ran no check of its own. An `omh_team` entry is the exception to all of this section: dispatch it unchanged (`references/team-lane.md`), because its acceptance is the check OMH runs.
+A `done` with no `verify` is a lane that ran no check of its own. In a checked team lane (`references/team-lane.md`) a lane's `verify` is a lead only: its acceptance is the check this session runs.
 
 The host tells the lane the shape before it starts, checks the final answer against it, and asks once more on a mismatch. Its `schema_valid` record reaches you only when the call returns its results in the same turn; a result that arrives later as a completion message carries none, so check that summary against the schema yourself and never read `completed` as validated. `omh-code-review/references/native-review-contract.md` describes both kinds of return, and a lane's return reads the same way.
 

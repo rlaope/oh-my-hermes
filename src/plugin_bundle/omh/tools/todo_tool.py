@@ -78,7 +78,7 @@ _COMPLETION_FIELDS = {
 # exactly one tool. Hermes' native todo_list holds them wherever the presence
 # rule finds it, and OMH mirrors it into this record, so this tool is then
 # called only for what todo_list cannot say. A planning run, an accepted plan
-# (whose stage and `check:` items `omh_team` binds lanes to) and a code-story
+# (whose stage and `check:` items a checked team lane runs) and a code-story
 # template keep their steps here, because `plan_stage` and the template exist
 # only on this tool.
 OMH_TODO_SCHEMA = {

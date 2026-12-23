@@ -11,6 +11,7 @@ metadata:
     role: planner
     quality_tier: onboarding-gated
     related_skills: [ulw-work, omh-idea-to-deploy, omh-workspace-audit, omh-code-review, omh-codebase-uml, omh-codegraph-refresh, codebase-inspection]
+    fallback_for_tools: [skill_view]
 ---
 
 # Codebase Onboarding

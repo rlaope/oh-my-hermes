@@ -172,7 +172,7 @@ JEV_ROUTE_DEFINITION = _definition(
     category="gateway",
     hermes_role="hybrid-guidance",
     required_inputs=("the `route_question` block", "the user's message"),
-    expected_outputs=("Jev's Choice and fit probabilities", "an `omh_route_answer` record with `answered_by: omh_jev_ask`", "a clarification offered to the user"),
+    expected_outputs=("Jev's Choice and fit probabilities", "the returned `ask_id` beside the block's `question_digest`", "a clarification offered to the user"),
     safety_rules=(
         "The deterministic route stays in force: present Jev's pick as a clarification and dispatch nothing without the user.",
         "Pass the block unchanged; editing a question changes its digest and breaks the record join.",
@@ -424,7 +424,7 @@ _PROCEDURES = {
         "Confirm the route carries `route_question` and the ladder lists `omh_jev_ask`; tell the user their message leaves the machine. With no `route_question` block, say there is no open route question and continue the normal route; offer `jev-ask` with a typed Choice if they want Jev's pick among named options.",
         "Call `omh_jev_ask` with the block unchanged as `route_question` and the message as `state`.",
         "Offer Jev's top pick to the user as a question; the block's thresholds only shape the wording.",
-        "Record it with `omh_route_answer`: the block's `question_digest`, `answered_by: omh_jev_ask`, the returned `ask_id`, and Jev's `route_choice`, probabilities, and fits exactly as returned.",
+        "Report the block's `question_digest`, the returned `ask_id`, and Jev's `route_choice`, probabilities, and fits exactly as returned; no tool records a route answer, so do not say it was recorded.",
     ),
     "jev-failure-triage": (
         "Name what leaves the machine: the command and an error excerpt (plus earlier attempt excerpts when repeating).",

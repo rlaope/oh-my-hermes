@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: facilitation-gated
     related_skills: [omh-operating-rhythm, meeting-action-items]
+    fallback_for_tools: [skill_view]
 ---
 
 # Meeting Brief

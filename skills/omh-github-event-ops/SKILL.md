@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: workflow-surface-gated
     related_skills: [omh-github-issue-intake, omh-build-failure-triage, omh-security-event-response, omh-refactor-plan, omh-verification-gate, github]
+    fallback_for_tools: [skill_view]
 ---
 
 # Github Event Ops

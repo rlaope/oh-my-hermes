@@ -517,11 +517,23 @@ def skill_candidates_for_turn(
     route_hint_payload: dict[str, object] | None = None,
     installed: frozenset[str] | None = None,
     allow_session_followup: bool = False,
+    decided_workflows: tuple[str, ...] = (),
 ) -> tuple[tuple[str, str], ...]:
     """The candidates this turn's line names, or none.
 
-    None for a message that names its own workflow (the route hint's direct
-    invocation). The ASCII line stands down for small talk, a conversational
+    `decided_workflows` are the workflows the hook's route decided for this
+    turn, its primary first, then each further hint's (the rendered hint's
+    `hints`). Since F7 no route block reaches the model, so each decided
+    workflow the catalog holds is named first, once, in that order, whatever
+    the lexical ranking below finds; the person may have named it themselves,
+    written three words, or written in a script the ranking does not read.
+    Never-listed skills are named too when the route decided them. The
+    lexical candidates follow, as many as the line names without a decision
+    (main showed its block and this line side by side, so a decision pushes
+    no lexical candidate out).
+
+    No lexical candidates for a message that names its own workflow (the route
+    hint's direct invocation). The ASCII line stands down for small talk, a conversational
     request, or a direct factual question; a message it does not admit is
     then read for Korean (`hangul_skill_candidates`). The conversational
     check reads ASCII words only, so it does not filter Korean: everyday
@@ -532,13 +544,14 @@ def skill_candidates_for_turn(
     """
     if not message.strip():
         return ()
+    decided = decided_candidates(decided_workflows, installed)
     hints = (route_hint_payload or {}).get("hints")
     if isinstance(hints, list) and any(
         isinstance(hint, dict) and hint.get("id") == _DIRECT_INVOCATION_HINT_ID for hint in hints
     ):
-        return ()
+        return decided
     if plain_question(message) or (allow_session_followup and session_followup_question(message)):
-        return ()
+        return decided
     text = executable_routing_text(message)
     candidates = () if _conversational(text) else skill_candidates(text, installed=installed)
     if not candidates:
@@ -547,7 +560,25 @@ def skill_candidates_for_turn(
         index = _index()
         loop_labels = {skill.label for skill in index.skills if skill.name == _GOAL_LOOP_SKILL} if index else set()
         candidates = tuple(candidate for candidate in candidates if candidate[0] not in loop_labels)
+    if decided:
+        labels = {label for label, _ in decided}
+        candidates = decided + tuple(c for c in candidates if c[0] not in labels)[:MAX_CANDIDATES]
     return candidates
+
+
+def decided_candidates(workflows: tuple[str, ...], installed: frozenset[str] | None) -> tuple[tuple[str, str], ...]:
+    """The (label, situation) pairs for the route's decided workflows, in order, once each; none outside the catalog or install."""
+    index = _index()
+    if index is None:
+        return ()
+    found: list[tuple[str, str]] = []
+    for workflow in workflows:
+        for skill in index.skills:
+            if workflow and workflow in (skill.name, skill.label) and _installed(skill, installed):
+                if (skill.label, skill.situation) not in found:
+                    found.append((skill.label, skill.situation))
+                break
+    return tuple(found)
 
 
 # The last candidate set each session was shown, so a run of work turns that
@@ -560,13 +591,19 @@ _shown_lock = threading.Lock()
 _shown_by_session: "OrderedDict[str, str]" = OrderedDict()
 
 
-def claim_candidate_line(session_id: str, candidates: tuple[tuple[str, str], ...]) -> bool:
-    """True when this session has not been shown exactly this candidate set last."""
+def claim_candidate_line(session_id: str, candidates: tuple[tuple[str, str], ...], *, decided: int = 0) -> bool:
+    """True when this session has not been shown exactly this candidate set last.
+
+    `decided` is how many of the candidates the route decided this turn. It is
+    part of what was shown: a line that only ranked `ulw-loop` does not stand
+    for a turn whose route decided it, which no route block now names.
+    """
     if not candidates:
         return False
     if not session_id:
         return True
-    fingerprint = hashlib.sha256("\n".join(label for label, _ in candidates).encode("utf-8")).hexdigest()
+    shown = "\n".join(label for label, _ in candidates) + f"\ndecided={decided}"
+    fingerprint = hashlib.sha256(shown.encode("utf-8")).hexdigest()
     with _shown_lock:
         if _shown_by_session.get(session_id) == fingerprint:
             return False
@@ -599,10 +636,42 @@ def skill_candidate_line(candidates: tuple[tuple[str, str], ...]) -> str:
     )
 
 
+# A session that cannot call `skill_view` (`-t file,terminal`, a narrowed child) gets no candidate line,
+# because that line tells the model to load a skill. Main still named the route's decision there through
+# its `[OMH Route Hint]` block; F7 removed the block, so this line names the decided skills alone, with no
+# loading instruction. For the gates, whose skill the session cannot open, it carries the gate's first step,
+# worded from main's route rules (`reason` / `fallback_action`, awareness.py at ea8c2a2d9).
+DECIDED_LINE_HEAD = "OMH routes this request to"
+_GATE_FIRST_STEP = {
+    "spend-gate": "before any money moves, ask the person: show the payee, the total with fees and the cap, and "
+                  "wait for their typed yes",
+    "workspace-file-operator": "before deleting, moving or renaming anything, ask the person: show the exact "
+                               "paths and the operation and wait for their yes",
+    "connector-operator": "before anything is sent, posted or changed in an outside app, or a secret is shown or "
+                          "pasted anywhere, ask the person: name the target, the account and the exact payload "
+                          "and wait for their yes",
+    "data-share-review": "before data leaves the team, ask the person where the file goes and what the "
+                         "destination needs; share only a minimized copy after its residual scan",
+    "provider-profile-posture": "never print, paste or move a secret; report only whether it is present, and ask "
+                                "the person before any credential changes",
+}
+
+
+def decided_skill_line(decided: tuple[tuple[str, str], ...], workflows: tuple[str, ...]) -> str:
+    """One sentence naming the route's decided skills for a session without `skill_view`; gates add their first step."""
+    if not decided:
+        return ""
+    names = ", ".join(f"{label} ({situation})" for label, situation in decided)
+    steps = [_GATE_FIRST_STEP[w] for w in dict.fromkeys(workflows) if w in _GATE_FIRST_STEP]
+    first = (" First: " + "; ".join(steps) + ".") if steps else ""
+    return f"{DECIDED_LINE_HEAD}: {names}.{first}"
+
+
 __all__ = [
     "ADMISSION_HEAD",
     "ADMISSION_MIN_ANCHORS",
     "ADMISSION_SINGLE_ANCHOR_SCORE",
+    "DECIDED_LINE_HEAD",
     "HANGUL_ADMISSION_MIN_WORDS",
     "HANGUL_ADMISSION_SCORE_FLOOR",
     "HANGUL_ADMISSION_SINGLE_WORD_SCORE",
@@ -611,6 +680,8 @@ __all__ = [
     "catalog_skill_labels",
     "catalog_skill_names",
     "claim_candidate_line",
+    "decided_candidates",
+    "decided_skill_line",
     "hangul_ranking",
     "hangul_skill_candidates",
     "hangul_terms",

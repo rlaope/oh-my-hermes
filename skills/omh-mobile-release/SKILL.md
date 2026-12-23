@@ -11,6 +11,7 @@ metadata:
     role: planner
     quality_tier: store-gate-halt-planned
     related_skills: [omh-release-cut, omh-deploy-and-monitor, omh-production-audit, omh-app-debugging]
+    fallback_for_tools: [skill_view]
 ---
 
 # Mobile Release

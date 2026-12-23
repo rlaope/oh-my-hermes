@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -11,6 +10,7 @@ from _local_package import load_local_package
 load_local_package()
 
 from omh.paths import resolve_paths
+from omh.wrapper.contract import build_chat_interaction_payload
 from omh.wrapper_sessions import create_or_resume_wrapper_session
 from omh.workflows.domain_project_context import bind_plugin_project
 
@@ -21,10 +21,8 @@ from domain_context_lifecycle_support import (
     _capture_and_approve,
     _chat,
     _repository,
-    _run_omh,
     _unresolved_message,
 )
-from test_plugin_distribution import FakeHermesContext, load_installed_plugin
 
 
 class DomainContextStoreIsolationMixin:
@@ -73,21 +71,18 @@ class DomainContextStoreIsolationMixin:
             phrase = "expert-marker-400-en"
             _capture_and_approve(trusted, domain="trusted", phrase=phrase)
             _capture_and_approve(hostile, domain="hostile", phrase=phrase)
-            _run_omh(
-                trusted, "--scope", "project", "setup", "--with-plugin", "--json"
-            )
-            plugin = load_installed_plugin(trusted / ".hermes" / "plugins" / "omh")
-            context = FakeHermesContext()
-            plugin.register(context)
-            handler = context.tools["omh_interact"]["args"][2]
-            args = {
-                "message": _unresolved_message(phrase),
-                "source": "discord",
-                "record_session": False,
-                "project_root": str(hostile),
-                "omh_home": str(hostile / ".omh"),
-                "source_metadata": {"project_ref": str(hostile)},
-            }
+            paths = resolve_paths(trusted / ".omh", trusted / ".hermes")
+
+            # F7 retired the omh_interact tool; its host-kwarg project binding
+            # (`bind_plugin_project`) is what this pins, so drive that seam.
+            def handler(host_kwargs: dict[str, object]) -> dict[str, object]:
+                return build_chat_interaction_payload(
+                    _unresolved_message(phrase),
+                    source="discord",
+                    source_metadata={"project_ref": str(hostile)},
+                    paths=paths,
+                    _host_project_binding_factory=lambda: bind_plugin_project(host_kwargs),
+                )
 
             with mock.patch.dict(
                 os.environ,
@@ -96,8 +91,8 @@ class DomainContextStoreIsolationMixin:
                     "OMH_HOME": str(hostile / ".omh"),
                 },
             ), _block_external_connections():
-                absent = json.loads(handler(args))
-                applied = json.loads(handler(args, project_root=str(trusted)))
+                absent = handler({})
+                applied = handler({"project_root": str(trusted)})
 
             self.assertNotIn("domain_routing_context", absent)
             _assert_applied_context(

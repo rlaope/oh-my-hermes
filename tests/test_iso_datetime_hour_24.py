@@ -267,8 +267,6 @@ SITES: dict[tuple[str, str], tuple[str, list[Case]]] = {
         "omh.plugin_bundle.omh.project_identity", [lambda m: lambda s: _explicit_identity(m, s)]),
     ("src/plugin_bundle/omh/runtime_reader.py", "_epoch_seconds"): (
         "omh.plugin_bundle.omh.runtime_reader", [lambda m: m._epoch_seconds]),
-    ("src/plugin_bundle/omh/search_state.py", "_clock"): (
-        "omh.plugin_bundle.omh.search_state", [lambda m: m._clock]),
     ("src/plugin_bundle/omh/todo_store.py", "_stamp_epoch"): (
         "omh.plugin_bundle.omh.todo_store", [lambda m: m._stamp_epoch]),
     ("src/plugin_bundle/omh/todo_store.py", "_validated_stamp"): (

@@ -11,6 +11,7 @@ metadata:
     role: reviewer
     quality_tier: review-gated
     related_skills: [omh-security-safety-review, omh-content-operator, omh-apps, omh-data-share-review]
+    fallback_for_tools: [skill_view]
 ---
 
 # Legal Compliance Review

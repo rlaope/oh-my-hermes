@@ -1,6 +1,6 @@
 {
   "schema_version": "plugin_interact_golden_examples/v1",
-  "purpose": "Transport-free examples for Hermes wrappers that call the managed OMH plugin tool `omh_interact` instead of asking the user to approve backend shell catalog commands.",
+  "purpose": "Transport-free examples for Hermes wrappers that render chat interactions without asking the user to approve backend shell catalog commands. `--plugin-interact` is a deprecated alias of the retired `omh_interact` plugin tool and now renders through the package backend (`omh chat interact`).",
   "examples": [
     {
       "scenario": "discord_catalog_question_via_plugin_tool",
@@ -18,10 +18,10 @@
         ],
         "wrapper_session_recorded": true,
         "wrapper_session_status": "routed",
-        "record_provenance": "plugin_tool",
-        "plugin_observation_status": "observed",
-        "plugin_observation_event": "tool_call",
-        "tool": "omh_interact",
+        "record_provenance": "wrapper_backend",
+        "plugin_observation_status": "not_observed",
+        "plugin_observation_event": "",
+        "tool": "omh chat interact",
         "state_scope": "temporary_example",
         "real_user_state_mutated": false,
         "not_evidence_until_observed": [
@@ -52,10 +52,10 @@
         ],
         "wrapper_session_recorded": true,
         "wrapper_session_status": "plan_presented",
-        "record_provenance": "plugin_tool",
-        "plugin_observation_status": "observed",
-        "plugin_observation_event": "tool_call",
-        "tool": "omh_interact",
+        "record_provenance": "wrapper_backend",
+        "plugin_observation_status": "not_observed",
+        "plugin_observation_event": "",
+        "tool": "omh chat interact",
         "state_scope": "temporary_example",
         "real_user_state_mutated": false,
         "not_evidence_until_observed": [

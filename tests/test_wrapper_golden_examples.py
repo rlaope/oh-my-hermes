@@ -714,7 +714,7 @@ class WrapperGoldenExampleTests(unittest.TestCase):
                     expected["plugin_observation_status"],
                 )
                 self.assertEqual(plugin["plugin_host_observation"]["event"], expected["plugin_observation_event"])
-                self.assertEqual(plugin["plugin_host_observation"]["tool"], expected["tool"])
+                self.assertEqual(plugin["deprecated_alias_of"], "omh_interact")
                 self.assertEqual(plugin["example_runtime"]["state_scope"], expected["state_scope"])
                 self.assertEqual(
                     plugin["example_runtime"]["real_user_state_mutated"],

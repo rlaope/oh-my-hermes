@@ -11,6 +11,7 @@ metadata:
     role: planner
     quality_tier: decision-gated
     related_skills: [omh-research-brief, ulw-interview, omh-decide, omh-product-brief, omh-idea-to-deploy, omh-decision-prototype]
+    fallback_for_tools: [skill_view]
 ---
 
 # Product Discovery Validation

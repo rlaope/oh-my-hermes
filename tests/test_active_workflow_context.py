@@ -272,7 +272,8 @@ class ActiveWorkflowContextTests(unittest.TestCase):
         self.assertIn("omh_active_workflow", status)
         self.assertEqual(status["omh_active_workflow"]["interjection_rule"], "answer_then_return")
         self.assertEqual(scope["omh_context_brief"]["route_hint"]["primary_workflow"], "img-summary")
-        self.assertLess(scope["context"].index("[OMH Route Hint]"), scope["context"].index("[OMH Active Workflow]"))
+        self.assertNotIn("[OMH Route Hint]", scope["context"])  # F7: the hint is computed, not injected
+        self.assertIn("[OMH Active Workflow]", scope["context"])
         self.assertEqual(continuation["omh_active_workflow"]["precedence"], "explicit_user_instruction_outranks_continuation")
         self.assertEqual(self.snapshot(), before)
 

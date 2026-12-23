@@ -587,8 +587,7 @@ Routing, planning, and delegation have these local surfaces:
    rails, risk domains, and prepared/observed boundaries, so a request like
    "reproduce this Hermes setup on another MacBook" is not collapsed into a
    narrow migration workflow.
-5. Wrapper-native chat orchestration. Plugin `omh_interact` and
-   `omh chat interact` let Discord, Slack, or hosted Hermes wrappers receive
+5. Wrapper-native chat orchestration. `omh chat interact` lets Discord, Slack, or hosted Hermes wrappers receive
    one platform-neutral `chat_interaction/v1` envelope with renderable chat
    copy, state, action buttons, and a thread key.
 6. Wrapper session persistence. `omh chat session` lets wrappers persist
@@ -614,8 +613,8 @@ Routing, planning, and delegation have these local surfaces:
    operators create deterministic `hermes_plan/v1` planning scaffolds under
    `.hermes/plans/` without claiming that execution or review already happened.
 
-`omh_interact` is the plugin-native Hermes-facing entry point for this
-contract, and `omh chat interact` is the CLI/backend equivalent. They compose
+`omh chat interact` is the entry point for this contract (the plugin-native
+`omh_interact` was retired in F7). It composes
 the lower-level surfaces into one response envelope so each Hermes Agent
 surface can share the same orchestration policy. The `chat_response/v1`
 subobject is safe to render directly: it names the state, provides concise
@@ -1372,95 +1371,13 @@ large the stores grow.
 
 ### Source Trust
 
-`workflows/source_trust.py` carries the other half of the evidence question.
-Everything above answers *did OMH observe this*; `evidence/labels.py` renders
-that as Phase × Confidence, and every wire value on it is a statement about
-observation. Knowledge that arrived from outside — an upstream document, a
-practitioner's write-up — has no place on that axis, which left it two ways to be
-handled and both were wrong: drop it, or let it ride into a report beside
-observed facts where a reader cannot tell the two apart. The second is
-laundering, and prose telling an agent not to do it is not a guard.
-
-Two axes, kept apart for the same reason as above:
-
-- **Observation** — did OMH see it. Owned by `evidence/labels.py` and the
-  observed-claim guards in `workflows/operator_productivity.py`. `source_trust`
-  does not touch it.
-- **Source trust** — what class of source stands behind a claim OMH never
-  observed. `upstream_official` is primary or maintainer-published material;
-  `practitioner_heuristic` is a named practitioner's report of what works for
-  them, useful and unverified; `unattributed` is a claim with no identifiable
-  source behind it.
-
-The ceiling is mechanical rather than advisory. `TRUST_CLAIM_CEILING` declares
-which claim kinds each tier may back — `approach` informs a plan, `finding`
-enters a report as established, `completion` says work is done — and
-`build_source_trust_claim()` refuses rather than recording a claim the tier
-cannot support. A `practitioner_heuristic` may back `approach` and nothing
-further, so a tip structurally cannot appear as an established finding. An
-`unattributed` source backs nothing at all; it stays recordable so it is visible
-rather than silently dropped, which is the difference between discarding
-knowledge and refusing to let it vote.
-
-The refusal is a rejection, never a silent downgrade to the nearest kind the
-tier could carry: a downgraded record reads later as though the caller had
-claimed correctly. The same check runs again in `source_trust_claim_errors()`,
-so a hand-written record cannot route around the builder.
-
-The strongest rule falls out of the table instead of sitting on top of it: no
-tier reaches `completion`, not even `upstream_official`. What is done, passing,
-verified, reviewed, or merged is settled by observation alone.
-`completion_is_never_source_backed()` re-derives that from
-`TRUST_CLAIM_CEILING` rather than asserting it, so widening a tier cannot leave
-a stale guarantee behind, and `validate_source_trust_summary()` rejects a
-summary whose `strongest_claim_kind` reads `completion`.
-
-Unrecognised tiers fall closed to `unattributed`, the way
-`source_finder.normalize_observation_provenance` falls back to `unknown` — an
-unreadable tier must lose authority, never borrow it. `summarize_source_trust()`
-rejects invalid claims before deriving anything, so malformed input structurally
-cannot raise what a set of claims supports, and reports the gap through a
-bounded `rejected_claims` list.
-
-The module is pure: OMH fetches nothing, subscribes to nothing, and ranks no
-publisher. A caller states the tier; `source_trust` decides only what that tier
-is permitted to claim. Judging *which* sources deserve trust is the reader's
-call and stays outside OMH, per the ownership boundary in `docs/DIRECTION.md`
-that puts source-backed research on the Hermes side.
-
-#### How this relates to the vocabularies already in the repo
-
-OMH carries three other trichotomies that sound adjacent and are not. They
-answer different questions about different objects, and conflating any two of
-them is the confusion `source_trust` exists to remove. Read them as four
-independent axes over one claim:
-
-| Axis | Object | Question | Where |
-| --- | --- | --- | --- |
-| Observation | A state of work | Did OMH see it happen? | `evidence/labels.py`, `workflows/operator_productivity.py` |
-| Source trust | A claim | What class of source stands behind it? | `workflows/source_trust.py` |
-| Derivation | A figure | Was it measured, assumed, or derived? | `research` / `research-brief` quality bars |
-| Acquisition provenance | A state transition | Which actor moved this source through its lifecycle? | `SOURCE_FINDER_OBSERVATION_PROVENANCE` in `workflows/source_finder.py` |
-
-The subordination that matters:
-
-- **Derivation is orthogonal to source trust, not a weaker form of it.** A
-  measured figure from a practitioner blog and a measured figure from an
-  upstream spec are both `measured`; only the source-trust axis separates them.
-  A research claim carries a value on both axes, never one standing in for the
-  other.
-- **Acquisition provenance is about a document, source trust is about a
-  claim.** `source_finder` records that a `user` supplied a link or a
-  `runtime_observation` saw a download — facts about how a source entered the
-  workflow. It says nothing about what a claim drawn from that source may
-  assert. A `download_observed` PDF still yields `practitioner_heuristic`
-  claims if a practitioner wrote it.
-- **Observation outranks all three on completion only.** No value on any other
-  axis reaches `completion`; that is the floor `TRUST_CLAIM_CEILING` enforces
-  and it is why the three axes can coexist without competing.
-
-Do not add a fifth vocabulary over claims without stating here which of these
-four it subordinates to or replaces.
+F7 removed `workflows/source_trust.py` with the `omh_source_trust` tool, its
+only caller. The rule it enforced still holds and is carried by the research
+skills' quality bars: a claim OMH did not observe states what class of source
+backs it, a practitioner's tip never enters a report as an established finding,
+and no source, however official, backs a completion claim. What is done,
+passing, verified, reviewed or merged is settled by observation alone
+(`evidence/labels.py`).
 
 ### Approval Receipts
 

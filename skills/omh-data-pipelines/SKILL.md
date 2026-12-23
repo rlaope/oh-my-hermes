@@ -11,6 +11,7 @@ metadata:
     role: planner
     quality_tier: idempotent-replay-gated
     related_skills: [omh-backend, omh-data-analysis, omh-relational-db, omh-memory-sync]
+    fallback_for_tools: [skill_view]
 ---
 
 # Data Pipelines

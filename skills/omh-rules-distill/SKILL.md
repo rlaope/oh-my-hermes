@@ -11,6 +11,7 @@ metadata:
     role: memory-keeper
     quality_tier: rules-distillation-gated
     related_skills: [omh-workflow-learning, omh-memory-new, omh-memory-sync, omh-agent-instructions, omh-model-compression]
+    fallback_for_tools: [skill_view]
 ---
 
 # Rules Distill

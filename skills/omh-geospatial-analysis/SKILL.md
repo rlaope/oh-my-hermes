@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: execution-evidence-gated
     related_skills: [omh-data-analysis, omh-web-research]
+    fallback_for_tools: [skill_view]
 ---
 
 # Geospatial Analysis

@@ -10,6 +10,7 @@ metadata:
     phase: setup
     role: guide
     quality_tier: hermes-setup-gated
+    fallback_for_tools: [skill_view]
 ---
 
 # Parallel Tools

@@ -23,7 +23,7 @@ This is an OMH `source-finder` workflow skill, projected for Agent Skills hosts 
 
 ## First Steps
 
-- Check tools and authorization. Follow `references/search-method.md` to plan, search and read on the host, merge, assess and bound retries. Use `omh_search` when available or report the skill-only fallback. Keep direct file lookups direct.
+- Check tools and authorization. Follow `references/search-method.md` to plan, search and read on the host, merge, assess and bound retries. No `omh_search` helper ships; use the skill-only fallback. Keep direct file lookups direct.
 
 ## Do Not Use When
 

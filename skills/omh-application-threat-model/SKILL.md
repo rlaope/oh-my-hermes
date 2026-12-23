@@ -11,6 +11,7 @@ metadata:
     role: reviewer
     quality_tier: security-safety-gated
     related_skills: [omh-security-safety-review, omh-code-review, omh-production-audit, omh-verification-gate, omh-legal-compliance-review]
+    fallback_for_tools: [skill_view]
 ---
 
 # Application Threat Model

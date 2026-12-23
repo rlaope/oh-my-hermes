@@ -11,6 +11,7 @@ metadata:
     role: reviewer
     quality_tier: native-debug-evidence-gated
     related_skills: [omh-build-failure-triage, omh-agent-debug, omh-app-debugging, omh-rust, omh-verification-gate]
+    fallback_for_tools: [skill_view]
 ---
 
 # Native Debugging

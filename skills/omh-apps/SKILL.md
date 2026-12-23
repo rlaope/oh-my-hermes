@@ -11,6 +11,7 @@ metadata:
     role: guide
     quality_tier: workflow-surface-gated
     related_skills: [omh-gateway-intent-card, omh-external-connector-readiness, omh-terminal, email-inbox-triage]
+    fallback_for_tools: [skill_view]
 ---
 
 # Connector Operator

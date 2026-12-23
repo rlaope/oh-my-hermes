@@ -11,6 +11,7 @@ metadata:
     role: reviewer
     quality_tier: finding-evidence-gated
     related_skills: [omh-verification-gate, sdlc-review, requesting-code-review]
+    fallback_for_tools: [skill_view]
 ---
 
 # Code Review
@@ -60,7 +61,7 @@ Quality bar:
 - A read, parse, or hash that failed means unknown, never empty, none, or equal: keep what was read before, and a list that guards access fails closed, so a failed read of an allowlist denies instead of allowing.
 - Judge maintainability findings against the named baseline in `omh-code-review/references/smell-baseline.md`: a baseline smell is a judgement call to argue from evidence, never an automatic finding, and the reviewed repository's own standards override the baseline wherever they conflict.
 - Close with two lists beside the verdict: what was checked and found clean, and what could not be assessed with the reason. An absent finding is evidence only when the closing says the surface was actually checked.
-- End the result with a `Not checked` list: every file, path, behavior, or environment in scope that was not examined or could not run, each with a one-line reason. Write `Not checked: none` only when coverage was complete; never leave the list out, because a report that lists only findings reads as if everything else were clean.
+- Close the review body with a `Not checked` list: every file, path, behavior, or environment in scope that was not examined or could not run, each with a one-line reason. Write `Not checked: none` only when coverage was complete; never leave the list out, because a report that lists only findings reads as if everything else were clean. A reply format the person set, such as a required last line, still comes last, after the list.
 - Require structured `spec_axis`, `could_not_assess` (empty allowed), and unranked `verification_gaps` (empty allowed) under the dispatch schema; gaps carry `path`, `line_range`, and `evidence`, never finding priority or confidence. Check actual reads, revision, bounds, ordered ranges, and claim truth separately from shape.
 - Select depth by changed risk, not diff size; record selected and omitted checks, reasons, actual coverage, and budget. Deduplicate candidates by root cause and validate before final findings; retain unresolved protected risks separately. Say `independent validation unavailable` when no different reader participated.
 - Hermes handles two parts of a review itself; load `omh-code-review/references/native-review-contract.md` for both. When `delegate_task` is in your tool list or tool_search finds it, pass the findings schema as the reviewer task's `output_schema`. The host validates the return, but its `schema_valid` record reaches you only when the call returns its results in the same turn; a result that arrives later as a completion message carries none, so check that summary against the schema yourself and never read `completed` as validated. A return that fails the contract is `not_observed`, never a pass. Inside a kanban review worker, `no_ship` becomes the request-changes transition that `sdlc-review` makes.
@@ -84,7 +85,7 @@ Safety rules:
 - Both axes appear in the report: correctness/risk findings, and a spec-axis verdict naming its Claim source or the `not_assessed` reason.
 - No-issue reviews still name residual risk, missing tests, and independent review evidence if unavailable.
 - The closing carries the checked-and-clean list and the could-not-assess list, each naming its surfaces.
-- The result ends with a `Not checked` list, one reason per entry, or `Not checked: none` when coverage was complete.
+- The review body closes with a `Not checked` list, one reason per entry, or `Not checked: none` when coverage was complete; only a reply format the person set, such as a required last line, comes after it.
 - The dispatch schema matches the return, candidate validation states remain distinct, and selected checks are not reported as observed coverage.
 - Fix implementation, architecture follow-up, and CI/merge claims stay separate from the review result.
 - A reply to the person uses plain words: the verdict as whether anything found blocks the change (blocking issues found / nothing blocking found), the spec axis as whether the change does what was asked, gaps as what could not be checked and why; `ship`, `no_ship`, `not_assessed`, `spec_axis`, `verification_gaps`, and `could_not_assess` stay out of it. A dispatched reviewer's structured return keeps those schema fields.

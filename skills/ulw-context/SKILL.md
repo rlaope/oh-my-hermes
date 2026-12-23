@@ -11,6 +11,7 @@ metadata:
     role: planner
     quality_tier: clarity-gated
     related_skills: [ulw-interview, omh-decision-prototype, ulw-plan, omh-memory-new, omh-memory-sync, omh-routing]
+    fallback_for_tools: [skill_view]
 ---
 
 # Context

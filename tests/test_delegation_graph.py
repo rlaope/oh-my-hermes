@@ -26,7 +26,6 @@ from omh.plugin_bundle.omh.delegation_graph import (  # noqa: E402
     graph_segments,
     run_usage,
     session_usage,
-    team_unit_state,
 )
 from omh.plugin_bundle.omh.delegation_ledger import ledger_key  # noqa: E402
 
@@ -404,25 +403,6 @@ class TeamOverlayTests(unittest.TestCase):
             self.write_team(home, [unit("docs", "Refresh docs", []), unit("cli", "", ["docs"]),
                                    unit("verify", " \x07 ", ["cli"])])
             self.assertEqual([item["title"] for item in built(home)["nodes"][1:]], ["Refresh docs", "cli", "verify"])
-
-    def test_the_part_state_mirrors_the_team_records_own(self) -> None:
-        from omh.workflows.team import unit_state
-
-        dispatch = {"child_session_id": "c", "subagent_id": "s"}
-        shapes = [
-            unit("a", "A", []),
-            unit("a", "A", [], [{"n": 1, "dispatch": None, "inconclusive": []}]),
-            unit("a", "A", [], [{"n": 1, "dispatch": dispatch, "inconclusive": []}]),
-            unit("a", "A", [], [{"n": 1, "dispatch": dispatch, "returned_at": "t", "inconclusive": []}]),
-            unit("a", "A", [], [{"n": 1, "dispatch": dispatch, "returned_at": "t",
-                                 "check": {"outcome": "passed"}, "inconclusive": []}]),
-            unit("a", "A", [], [{"n": 1, "inconclusive": []}, {"n": 2, "dispatch": dispatch, "inconclusive": []}]),
-            {**unit("a", "A", []), "blocked": {"reason": "repair_budget_exhausted"}},
-        ]
-        for shape in shapes:
-            with self.subTest(shape=shape):
-                self.assertEqual(team_unit_state(shape), unit_state(shape))
-
 
     def test_a_repair_is_running_only_while_its_child_is(self) -> None:
         first = {"n": 1, "dispatch": {"child_session_id": "child-0", "subagent_id": "sa-0"}, "returned_at": "t",

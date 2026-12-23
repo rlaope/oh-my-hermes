@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: evidence-gated
     related_skills: [omh-legal-compliance-review, omh-content-operator, omh-apps, omh-ai-job-search]
+    fallback_for_tools: [skill_view]
 ---
 
 # People Ops

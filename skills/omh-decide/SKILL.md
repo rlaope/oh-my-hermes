@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: decision-gated
     related_skills: [omh-decision-prototype, omh-plan, omh-adversarial-consensus, omh-product-discovery-validation, omh-people-ops, omh-jev-ask]
+    fallback_for_tools: [skill_view]
 ---
 
 # Strategy Brief

@@ -269,8 +269,9 @@ class FirstTurnCarriesAwarenessTests(unittest.TestCase):
 
             self.assertIsNotNone(first)
             assert first is not None
-            self.assertIn("[OMH Route Hint]", first["context"])
-            self.assertIn("plan_todo=", first["context"])
+            # F7: no route hint is injected, but the first turn still routes.
+            self.assertNotIn("[OMH Route Hint]", first["context"])
+            self.assertEqual(first["omh_context_brief"]["route_hint"]["status"], "hinted")
 
             self.assertIsNotNone(second)
             assert second is not None
@@ -282,7 +283,7 @@ class FirstTurnCarriesAwarenessTests(unittest.TestCase):
             # `route_hint_count` is what the fingerprint claim gates.
             delivery = read_awareness_delivery(omh_home)
             self.assertEqual(delivery["delivery_count"], 2)
-            self.assertEqual(delivery["route_hint_count"], 1)
+            self.assertEqual(delivery["route_hint_count"], 0)
 
 
 class BoardReentryCardTests(unittest.TestCase):

@@ -45,7 +45,7 @@ from .todo_store import prune_directory_records, reject_symlink_ancestry, strip_
 ROUTE_ANSWER_SCHEMA_VERSION = "route_question_answer/v1"
 # The row shape the corpus scorer reads. Restated here as a literal because
 # the bundle cannot import `omh.quality.routing_question_corpus`;
-# `tests/test_route_answer_tool.py` pins it against that producer, so a drift
+# `tests/test_route_answer_store.py` pins it against that producer, so a drift
 # is a test failure rather than a silently unreadable record.
 ANSWER_ROW_SCHEMA_VERSION = "routing_question_answers/v1"
 

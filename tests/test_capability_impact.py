@@ -223,7 +223,7 @@ class PreVerifyHookTests(unittest.TestCase):
         from omh.plugin_bundle.omh.metadata import PROVIDED_HOOKS
 
         self.assertEqual(set(context.hooks), set(PROVIDED_HOOKS) - {"pre_verify"})
-        self.assertIn("omh_capabilities", context.tools)
+        self.assertIn("omh_status", context.tools)
 
     def test_pre_verify_persists_bounded_host_observation_without_paths_or_response(self) -> None:
         with TemporaryDirectory() as tmp, patch.dict("os.environ", {"OMH_HOME": tmp}):
@@ -297,72 +297,6 @@ class CapabilityImpactReportTests(unittest.TestCase):
         self.assertEqual(status, 0, stderr)
         self.assertIn("Host and provider execution remain unproven", stdout)
         self.assertIn("comparative outcomes require external evaluation", stdout)
-
-    def test_plugin_package_and_fallback_reports_keep_the_same_contract_shape(self) -> None:
-        package_payload = capability_tool._handle_capability_action("impact", None, "")
-        with patch.object(capability_tool, "_load_package_registry", return_value=None):
-            fallback_payload = capability_tool._handle_capability_action("impact", None, "")
-
-        self.assertEqual(package_payload["schema_version"], "omh_capability_impact_report/v1")
-        self.assertEqual(fallback_payload["schema_version"], package_payload["schema_version"])
-        self.assertEqual(
-            [item["id"] for item in fallback_payload["dimensions"]],
-            [item["id"] for item in package_payload["dimensions"]],
-        )
-        for section in ("fixed_precision", "common_requests", "representative"):
-            self.assertEqual(
-                set(fallback_payload["route_selection"][section]),
-                set(package_payload["route_selection"][section]),
-            )
-        self.assertTrue(fallback_payload["degraded"])
-        self.assertEqual(fallback_payload["source"], "standalone_plugin_bundle_fallback")
-        self.assertNotIn("aggregate_score", fallback_payload)
-
-    def test_package_registry_falls_back_only_when_package_modules_are_missing(self) -> None:
-        original_import = __import__
-
-        for missing_name in ("omh", "omh.capabilities"):
-            def missing_package(name, globals=None, locals=None, fromlist=(), level=0):
-                if name == "omh.capabilities.registry":
-                    error = ModuleNotFoundError(f"No module named '{missing_name}'")
-                    error.name = missing_name
-                    raise error
-                return original_import(name, globals, locals, fromlist, level)
-
-            with self.subTest(missing_name=missing_name):
-                with patch("builtins.__import__", side_effect=missing_package):
-                    self.assertIsNone(capability_tool._load_package_registry())
-
-        def broken_dependency(name, globals=None, locals=None, fromlist=(), level=0):
-            if name == "omh.quality.capability_impact":
-                raise ImportError("package dependency failed")
-            return original_import(name, globals, locals, fromlist, level)
-
-        with patch("builtins.__import__", side_effect=broken_dependency):
-            with self.assertRaisesRegex(ImportError, "package dependency failed"):
-                capability_tool._load_package_registry()
-
-    def test_missing_impact_backend_does_not_break_existing_capability_actions(self) -> None:
-        original_import = __import__
-
-        def missing_impact(name, globals=None, locals=None, fromlist=(), level=0):
-            if name == "omh.quality.capability_impact":
-                error = ModuleNotFoundError("No module named 'omh.quality'")
-                error.name = "omh.quality"
-                raise error
-            return original_import(name, globals, locals, fromlist, level)
-
-        with patch("builtins.__import__", side_effect=missing_impact):
-            registry = capability_tool._load_package_registry()
-
-        self.assertIsNotNone(registry)
-        self.assertIsNone(registry["capability_impact_report"])
-        with patch.object(capability_tool, "_load_package_registry", return_value=registry):
-            summary = capability_tool._handle_capability_action("summary", None, "")
-            impact = capability_tool._handle_capability_action("impact", None, "")
-        self.assertEqual(summary["schema_version"], "omh_capability_summary/v1")
-        self.assertTrue(impact["degraded"])
-
 
 if __name__ == "__main__":
     unittest.main()

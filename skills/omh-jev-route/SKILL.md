@@ -11,6 +11,7 @@ metadata:
     role: guide
     quality_tier: evidence-gated
     related_skills: [omh-model-setup]
+    fallback_for_tools: [skill_view]
     requires_tools: [omh_jev_ask]
 ---
 
@@ -27,7 +28,7 @@ Contract: `references/full-contract.md`.
 1. Confirm the route carries `route_question` and the ladder lists `omh_jev_ask`; tell the user their message leaves the machine. With no `route_question` block, say there is no open route question and continue the normal route; offer `omh-jev-ask` with a typed Choice if they want Jev's pick among named options.
 2. Call `omh_jev_ask` with the block unchanged as `route_question` and the message as `state`.
 3. Offer Jev's top pick to the user as a question; the block's thresholds only shape the wording.
-4. Record it with `omh_route_answer`: the block's `question_digest`, `answered_by: omh_jev_ask`, the returned `ask_id`, and Jev's `route_choice`, probabilities, and fits exactly as returned.
+4. Report the block's `question_digest`, the returned `ask_id`, and Jev's `route_choice`, probabilities, and fits exactly as returned; no tool records a route answer, so do not say it was recorded.
 
 ## Completion Checklist
 

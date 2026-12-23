@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: evidence-gated
     related_skills: [omh-people-ops, grounded-citations]
+    fallback_for_tools: [skill_view]
 ---
 
 # Ai Job Search

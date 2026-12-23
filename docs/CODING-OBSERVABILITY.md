@@ -23,10 +23,10 @@ omh coding status-board [--limit N] [--json]
 
 Below the units, the same board lists the work Hermes runs on its own: its
 `delegate_task` children and its kanban board's tasks, read through the same
-two readers the `omh_hud` tool uses (`hermes_delegation` over `state.db`,
+two readers the HUD uses (`hermes_delegation` over `state.db`,
 `kanban_board_reader` over `kanban.db`). Both open the databases read-only. A
 CLI board belongs to no conversation, so both answer in the global scope
-`omh_hud` uses for an unmapped session.
+the HUD uses for an unmapped session.
 
 ```
 Coding status board (3 running, 1 stuck of 7 observed) — observed at 2026-08-03T12:00:00Z
@@ -293,8 +293,9 @@ Where it shows:
 
   A run whose first reply finds it already settled, such as a synchronous
   call, gets the end alone. A run a start opened gets its end however long it
-  took to settle, and a later run lists only its own lanes. An `omh_team`
-  that has sent nothing yet gets its start too. Nothing is posted when the
+  took to settle, and a later run lists only its own lanes. An `omh_team/v1`
+  record left by an earlier version that has sent nothing yet gets its start
+  too. Nothing is posted when the
   graph's fingerprint (structure, states and labels, never elapsed time) is
   the one last posted, unless time alone has brought a stalled end, or when a
   running workflow's progress and hold state did not change. Nothing is posted unless the post can
@@ -317,7 +318,7 @@ Where it shows:
 `OMH_SUBAGENT_GRAPH=off` (in any case: `OFF` too) turns the graph off in the process that reads it:
 in Hermes' environment for chat replies, and in the OMH TUI's or `omh hud`'s
 own for those. The ledger keeps recording while it is off. `omh hud --graph` names no conversation, so it draws the one
-whose ledger changed last, under a `[global]` line. The `omh_hud` tool, the MCP status tool, the standalone `omh_probe` and the
+whose ledger changed last, under a `[global]` line. The MCP status tool, the MCP `omh_probe` and the
 per-call status read leave the graph unread: a model reading its status pays no tokens for
 it.
 

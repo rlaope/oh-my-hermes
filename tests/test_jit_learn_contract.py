@@ -409,11 +409,14 @@ class JitLearnRoutingAndCardContractTests(unittest.TestCase):
                 omh_home=omh_home,
             )
         self.assertIsNotNone(hook)
+        # F7: the route hint is computed into the context brief, not injected.
         context = str((hook or {}).get("context", ""))
-        self.assertIn("selected=jit-learn", context)
-        self.assertIn("next_action=prepare_learning_brief", context)
-        self.assertNotIn("selected=ultraprocess", context)
-        self.assertNotIn("next_action=prepare_one_cycle_delivery", context)
+        self.assertNotIn("[OMH Route Hint]", context)
+        route = (hook or {})["omh_context_brief"]["route_hint"]
+        self.assertEqual(route.get("selected_workflow"), public_workflow_identifier("jit-learn"))
+        self.assertEqual(route.get("primary_next_action"), "prepare_learning_brief")
+        self.assertNotEqual(route.get("selected_workflow"), public_workflow_identifier("ultraprocess"))
+        self.assertNotEqual(route.get("primary_next_action"), "prepare_one_cycle_delivery")
 
     def test_incident_investigation_does_not_become_jit_learning(self) -> None:
         for message in JIT_LEARN_INCIDENT_INVESTIGATION_NON_JIT_MESSAGES:

@@ -144,16 +144,6 @@ REVIEWED_OVERLAP_DECISIONS: dict[str, str] = {
         "including that fallback advances the category chain and clears to parent inheritance "
         "when exhausted. None of that is in the enum."
     ),
-    "omh_document_plan.action:OVERLAP_ENUM_RESTATED": (
-        "keep — plan/show/mark are each named with what they do to the stored plan: plan writes "
-        "the file and keeps an existing ledger, show re-reads, mark advances next after a covered "
-        "mark. That is output shape and persistence, not member names."
-    ),
-    "omh_document_plan.state:OVERLAP_ENUM_RESTATED": (
-        "keep — covered/next/missing carry the claim boundary the enum cannot: covered is the "
-        "caller's statement rather than an observation, and marking next demotes the other next. "
-        "The members alone would read as observed reading progress."
-    ),
     "omh_loop.action:OVERLAP_ENUM_RESTATED": (
         "keep — each member is named with the field set it needs and what it does to "
         "loop_cycle/v2, then the text states the cross-cutting rule the members cannot "
@@ -203,14 +193,6 @@ REVIEWED_OVERLAP_DECISIONS: dict[str, str] = {
         "once already — the mechanics each refusal restates verbatim at the moment it "
         "fires were cut, which is the doctrine's own 'schema and refusal already carry it' "
         "line applied to this description."
-    ),
-    "omh_route_answer.answered_by:OVERLAP_ENUM_RESTATED": (
-        "keep — the three members are the enum, and the sentence carries what neither the "
-        "member names nor the schema can: which one makes the recorded confidence "
-        "self-reported, that naming the third-party plugin records a number OMH did not "
-        "observe and that OMH never calls it, and that omh_jev_ask is refused without an "
-        "answered ledger row for the same digest. A caller reading only the member list "
-        "would read jev_plugin as an instruction to reach for one."
     ),
     "omh_jev_ask.route:OVERLAP_ENUM_RESTATED": (
         "keep — member semantics the enum cannot carry: auto's preference for the first-party "

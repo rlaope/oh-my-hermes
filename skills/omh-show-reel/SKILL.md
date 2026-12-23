@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: evidence-gated
     related_skills: [omh-image-cards, omh-frontend, omh-media-input, omh-terminal, manim-video, ascii-video, omh-materials-package, omh-visual-qa]
+    fallback_for_tools: [skill_view]
 ---
 
 # Show Reel
