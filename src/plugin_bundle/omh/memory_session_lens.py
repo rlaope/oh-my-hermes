@@ -83,7 +83,10 @@ _SAFE_REF = re.compile(r"^[A-Za-z0-9_.:-]{1,120}$")
 # panel reach the agent through an OS login, a dashboard login or a Desktop
 # token, each of which already grants full control of the agent, so reading
 # the operator's memory there discloses nothing that access did not. That
-# includes a remote Desktop or dashboard session. Every other platform --
+# includes a remote Desktop or dashboard session. A gateway-dispatched Kanban
+# worker (`platform="kanban"`) runs the operator's own card with no person
+# attending, so it reads and writes the operator's memory like a console while
+# remaining unattended in `memory_provider`. Every other platform --
 # each gateway, `api_server`, `webhook`, `relay`, `acp`, an empty value and
 # anything unknown -- is shared, which fails closed. A non-primary
 # `agent_context` (Hermes passes `cron` for the scheduler and `subagent` for
@@ -115,6 +118,11 @@ OWNER_SURFACE_CLASSES = frozenset({SURFACE_OPERATOR_CONSOLE, SURFACE_OWNER_DIREC
 # The classes whose reads and writes are confined to a binding.
 BOUND_SURFACE_CLASSES = frozenset({SURFACE_DIRECT, SURFACE_CHANNEL})
 OPERATOR_CONSOLE_PLATFORMS = frozenset({"cli", "tui", "desktop"})
+# Gateway-dispatched Kanban workers carry `platform="kanban"` instead of `cli`.
+# They stay out of OPERATOR_CONSOLE_PLATFORMS so attended-console gates
+# (`console_choices`, `recall_line`, `omh coding delegate`) still treat them as
+# unattended, while memory recall/capture treats them as the operator's work.
+KANBAN_WORKER_PLATFORMS = frozenset({"kanban"})
 PRIMARY_AGENT_CONTEXTS = frozenset({"", "primary"})
 # What each class means for the two flags every consumer already reads:
 # (shared_surface, writes_enabled). A background run reads like a shared
@@ -146,7 +154,8 @@ def memory_surface_class(
         return SURFACE_BACKGROUND
     if shared_surface:
         return SURFACE_SHARED
-    if str(platform or "") in OPERATOR_CONSOLE_PLATFORMS:
+    platform_name = str(platform or "")
+    if platform_name in OPERATOR_CONSOLE_PLATFORMS or platform_name in KANBAN_WORKER_PLATFORMS:
         return SURFACE_OPERATOR_CONSOLE
     if messenger_class in (SURFACE_OWNER_DIRECT, SURFACE_DIRECT, SURFACE_CHANNEL):
         return str(messenger_class)
@@ -391,6 +400,7 @@ def _prune_stale(directory: Path, *, keep: Path) -> None:
 
 __all__ = [
     "BOUND_SURFACE_CLASSES",
+    "KANBAN_WORKER_PLATFORMS",
     "OPERATOR_CONSOLE_PLATFORMS",
     "OWNER_SURFACE_CLASSES",
     "PRIMARY_AGENT_CONTEXTS",

@@ -80,6 +80,11 @@ SURFACE_CASES = (
     ("cli", "primary", None, SURFACE_OPERATOR_CONSOLE),
     ("tui", "primary", None, SURFACE_OPERATOR_CONSOLE),
     ("desktop", "primary", None, SURFACE_OPERATOR_CONSOLE),
+    ("kanban", "primary", None, SURFACE_OPERATOR_CONSOLE),
+    ("kanban", "", None, SURFACE_OPERATOR_CONSOLE),
+    ("KANBAN", "primary", None, SURFACE_SHARED),
+    ("kanban", "cron", None, SURFACE_BACKGROUND),
+    ("kanban", "primary", True, SURFACE_SHARED),
     ("telegram", "primary", None, SURFACE_SHARED),
     ("discord", "primary", None, SURFACE_SHARED),
     ("slack", "primary", None, SURFACE_SHARED),
@@ -272,6 +277,44 @@ class KanbanWorkerTests(_Homes):
         self.assertIn("omh reminder:", pack)
         self.assertIn("<memory_consolidation", pack)
         self.assertIn("<memory_digest", pack)
+
+    def test_gateway_kanban_platform_recalls_and_captures_while_staying_unattended(self) -> None:
+        # Hermes 1.0.7's gateway Kanban dispatcher initializes the provider with
+        # `platform="kanban"` and `agent_context="primary"`, without relying on
+        # the CLI spawn markers. It must read/write operator memory without
+        # acting as an attended console (no reminder, brief, digest or counter writes).
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("HERMES_KANBAN_TASK", None)
+            os.environ.pop("HERMES_SESSION_SOURCE", None)
+            before = self.worker_state()
+            worker = self.start("kanban-gateway", platform="kanban", cwd=self.repo)
+            self.assertEqual(read_session_lens(self.home, "kanban-gateway")["surface_class"], SURFACE_OPERATOR_CONSOLE)
+            pack = hermes_turn(worker, 1, "release suite before moving a card")
+            self.assertIn(self.in_repo["record_id"], rendered_ids(pack))
+            for marker in ("omh reminder:", "<memory_consolidation", "<demote ", "<memory_digest"):
+                self.assertNotIn(marker, pack)
+            self.assertIsNone(worker.latest_open_reminder())
+            recalled = self.tool("recall", "kanban-gateway", self.repo, query="release suite")
+            self.assertEqual(recalled["status"], "found")
+            self.assertIn(self.in_repo["record_id"], [row["record_id"] for row in recalled["records"]])
+            captured = self.tool("capture", "kanban-gateway", self.repo, summary="The depot board belongs to h2.")
+            # setUp pins review-first policy, so this reaches admission rather than failing as shared_surface_writes_refused.
+            self.assertEqual(captured["status"], "pending_review", captured)
+            self.assertEqual(captured["review_reason"], "policy_review_first", captured)
+            # Even with gateway chat kwargs, platform="kanban" never enters messenger classification.
+            with_chat = self.start(
+                "kanban-gateway-chat-kwargs",
+                platform="kanban",
+                cwd=self.repo,
+                chat_type="group",
+                chat_id="123456",
+                user_id="999",
+            )
+            self.assertEqual(read_session_lens(self.home, "kanban-gateway-chat-kwargs")["surface_class"], SURFACE_OPERATOR_CONSOLE)
+            with_chat.shutdown()
+            worker.on_session_end([])
+            worker.shutdown()
+            self.assertEqual(self.worker_state(), before)
 
 
 class ConsoleRecallTests(_Homes):

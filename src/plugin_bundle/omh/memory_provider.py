@@ -149,6 +149,7 @@ from .memory_session_digest import (
 )
 from .memory_session_lens import (
     BOUND_SURFACE_CLASSES,
+    KANBAN_WORKER_PLATFORMS,
     OPERATOR_CONSOLE_PLATFORMS,
     OWNER_SURFACE_CLASSES,
     PRIMARY_AGENT_CONTEXTS,
@@ -519,7 +520,12 @@ class OmhMemoryProvider(_MemoryProviderBase):
         self._conversation, self._channel_scope, self._authorization = None, None, None
         self._turn_author = ("", False)
         self._messenger_profile = str(kwargs.get("agent_identity", "") or "default")
-        if str(agent_context or "") in PRIMARY_AGENT_CONTEXTS and not shared_request and str(platform or "") not in OPERATOR_CONSOLE_PLATFORMS:
+        if (
+            str(agent_context or "") in PRIMARY_AGENT_CONTEXTS
+            and not shared_request
+            and str(platform or "") not in OPERATOR_CONSOLE_PLATFORMS
+            and str(platform or "") not in KANBAN_WORKER_PLATFORMS
+        ):
             self._conversation = classify_conversation(
                 platform,
                 chat_type=kwargs.get("chat_type"),
@@ -545,10 +551,13 @@ class OmhMemoryProvider(_MemoryProviderBase):
         )
         self._session_class, self._foreign_floor = self._declared_class, None
         self._settle_class()
-        # Read where the provider runs: Hermes starts a Kanban worker as its own
+        # Read where the provider runs: Hermes starts a Kanban worker either as
+        # `platform="kanban"` from the gateway dispatcher or as its own
         # `hermes -p <profile> --cli ... chat -q` process with these set.
-        self._unattended = bool(os.environ.get(KANBAN_WORKER_ENV_TASK)) or (
-            os.environ.get(KANBAN_WORKER_ENV_SOURCE[0]) == KANBAN_WORKER_ENV_SOURCE[1]
+        self._unattended = (
+            str(platform or "") in KANBAN_WORKER_PLATFORMS
+            or bool(os.environ.get(KANBAN_WORKER_ENV_TASK))
+            or os.environ.get(KANBAN_WORKER_ENV_SOURCE[0]) == KANBAN_WORKER_ENV_SOURCE[1]
         )
         self._principal_context = parse_principal_context(
             kwargs.get("principal_context"),
