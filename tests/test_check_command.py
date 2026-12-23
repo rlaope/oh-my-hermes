@@ -132,14 +132,14 @@ class WhatAPersonWritesTests(unittest.TestCase):
                         "uv run --frozen pytest", "uv run --group test pytest", "uv run -m pytest", "uv run python -m unittest",
                         "uv run test_app.py", "python3 -m pytest -q", "python3 -B -m unittest test_app.py", "python3 test_app.py",
                         "node test.js", "node --test", "make test", "cargo test", "go test ./...", "./check.sh --fast", "ruff check src",
-                        "git diff --exit-code", "test -f out.txt", "grep -q '/api' app.py", "node_modules/.bin/jest --ci", "playwright test",
+                        "git diff --exit-code", "test -f out.txt", "grep -q '/api' app.py", "node_modules/.bin/jest --ci", "playwright test", "npx jest --ci",
                         "coverage run -m pytest", "python3 -m coverage run --branch -m unittest", "scripts/check.sh --fast", "uv run ./check.sh"):
             with self.subTest(command=command):
                 problem, checks = _card(f"`{command}`")
                 self.assertEqual((problem, len(checks)), ("", 1))
 
     def test_a_refusal_names_the_text_to_write(self) -> None:
-        for command, write in (("npx jest --ci", "jest --ci"), ("npx --yes cowsay hi", "./check.sh"), ("npx jest", "jest"),
+        for command, write in (("npx --yes jest --ci", "jest --ci"), ("npx --yes cowsay hi", "./check.sh"), ("npx jest@29", "./check.sh"), ("bunx jest", "jest"),
                                ("pnpm exec vitest run", "vitest run"), ("uvx ruff check", "uv run ruff check"),
                                ("npm test --run", "npm test -- --run"), ("npm run test:unit --run", "npm run test:unit -- --run"),
                                ("pnpm run build", "pnpm test"), ("pnpm --filter a test", "./check.sh"), ("uv run --with x pytest", "uv run pytest"),
@@ -169,7 +169,8 @@ class WhatAPersonWritesTests(unittest.TestCase):
                         "node --import tsx --test", "node --experimental-vm-modules node_modules/.bin/jest", "ruby -Itest -rminitest/autorun t.rb",
                         "perl -Ilib t/a.t", "terraform validate", "poetry run python -m pytest", "bundle exec rspec", "tox -e py311", "tox -e node",
                         "rake ci", "make install", "make test V=1", "omh docs workflows --check", "git ls-files --error-unmatch dist/x",
-                        "git diff --exit-code --no-index a b", "grep -q install README.md", "python3 -m pip check", "docker compose config"):
+                        "git diff --exit-code --no-index a b", "grep -q install README.md", "python3 -m pip check", "docker compose config",
+                        "npx playwright test", "node_modules/.bin/biome check"):
             with self.subTest(command=command):
                 self.assertEqual(_refusal(*command.split()), "")
 
@@ -228,6 +229,8 @@ class WhatOmhStartsTests(unittest.TestCase):
         self.assertEqual(self.started("pytest"), "project")
         self.program(self.repo / "node_modules" / ".bin" / "jest", "echo jest")
         self.assertEqual(self.started("jest", "--ci"), "jest")
+        self.program(self.bin / "npx", "echo npx")
+        self.assertEqual(self.started("npx", "jest", "--ci"), "jest")
 
     def test_a_check_that_cannot_start_says_why(self) -> None:
         run = kanban_lifecycle.run_check(["vitest", "run"], workdir=self.repo, timeout=60)

@@ -99,7 +99,7 @@ def judge(argv: Sequence[str], *, card: bool = False) -> Refusal | None:
     name, shown, rest = program(argv[0]), Path(argv[0]).name.lower(), list(argv[1:])
     if _REMOTE.match(argv[0]):
         return Refusal("remote_code_not_allowed")
-    if name == "uv" and (inner := _uv_command(rest)):
+    if inner := _inner(name, rest):
         return judge(inner, card=card)
     if name in _PACKAGE_RUNNERS and _package_script(name, rest):
         return None
@@ -208,6 +208,13 @@ def _package_script(name: str, rest: list[str]) -> list[str]:
     return words if own else []
 
 
+def _inner(name: str, rest: list[str]) -> list[str]:
+    """The command a runner starts, or []. `npx jest` is the project's own jest: OMH looks it up itself, so nothing is fetched."""
+    if name == "npx":
+        return rest if rest and rest[0] in TOOLS else []
+    return _uv_command(rest) if name == "uv" else []
+
+
 def _uv_command(rest: list[str]) -> list[str]:
     """The command inside `uv run`, or [] when the call could do more than run it."""
     words = rest[1:] if rest[:1] == ["run"] else []
@@ -227,9 +234,8 @@ def _uv_command(rest: list[str]) -> list[str]:
 
 def project_file(argv: Sequence[str]) -> str:
     """The file of the project this check starts, or "" when it starts an installed program."""
-    if program(argv[0]) == "uv":
-        inner = _uv_command(list(argv[1:]))
-        return project_file(inner) if inner else ""
+    if inner := _inner(program(argv[0]), list(argv[1:])):
+        return project_file(inner)
     return argv[0] if "/" in argv[0] and program(argv[0]) not in TOOLS | _MACHINE else ""
 
 
@@ -251,9 +257,9 @@ def started(argv: Sequence[str], workdir: Path) -> tuple[list[str], dict[str, st
 
 def _without_install(argv: list[str]) -> tuple[list[str], dict[str, str]]:
     name, rest = program(argv[0]), argv[1:]
-    if name == "uv" and (inner := _uv_command(rest)):
+    if inner := _inner(name, rest):
         command, settings = _without_install(inner)
-        return [argv[0], *_UV_RUN, *command], settings
+        return [argv[0], *_UV_RUN, *command] if name == "uv" else command, settings
     if name in _PACKAGE_RUNNERS and (script := _package_script(name, rest)):
         return [argv[0], *_PACKAGE_RUNNERS[name], "run", *script], {"COREPACK_ENABLE_NETWORK": "0"}
     return argv, dict(_ENVIRONMENT.get(name, {}))

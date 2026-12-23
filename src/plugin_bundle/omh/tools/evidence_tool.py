@@ -648,6 +648,7 @@ def run_verification_command(tokens: list[str], *, workdir: Path, timeout: float
     ``PYTHONSAFEPATH`` (honoured from Python 3.11), so a ``compileall.py`` in
     workdir cannot stand in for the stdlib module; `-m unittest` keeps the
     working directory on ``sys.path`` because it imports test modules by name.
+    ``settings`` are added to that environment (`check_command.started`).
     """
     try:
         with tempfile.TemporaryDirectory(prefix="omh-evidence-pycache-") as pycache_dir:
