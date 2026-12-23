@@ -244,7 +244,9 @@ def engagement_call(session: str, call: str, turn: str, tool: str, *, omh_home: 
 
 
 def _engagement_key(session: str, omh_home: str) -> tuple[str, str]:
-    return (str(engagement_nudge_store_path(omh_home).parent.resolve()), session)
+    # On Windows `resolve()` keeps a `\\?\` prefix when the home is created while it runs (ntpath.realpath compares
+    # the two "not found" errors). A second spelling of one home would count one call twice.
+    return (str(engagement_nudge_store_path(omh_home).parent.resolve()).removeprefix("\\\\?\\"), session)
 
 # Distinct direct reads per session, as an ordered set of digests. A loop
 # repeating one search adds one member and then nothing, which is the whole
