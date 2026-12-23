@@ -40,6 +40,12 @@ line number without a revision is the same at main and v0.22.2.
    its defaults
    (hermes_cli/config.py:2250-2275 at main), so a route written to that file
    does not take effect.
+5. Frozen managed-worker config. A managed worker (such as a Kanban card)
+   binds an immutable session snapshot at startup
+   (`agent/managed_worker.py:139` -> `agent/safe_worker_policy.py:
+   worker_config_snapshot`), and `hermes_cli/config.py:load_config_readonly`
+   and `agent/subagents/config.py:_load_config` read that snapshot instead of
+   `config.yaml`, so file-based route writes have no effect on `delegate_task`.
 
 OMH reads YAML with line scans, not a parser, and Hermes' loader reads more
 shapes than these scans do. Any line this module does not model makes its
@@ -534,6 +540,37 @@ def _is_cloud_host(base_url: str) -> bool:
     return bool(host) and any(host == cloud or host.endswith("." + cloud) for cloud in _LOCAL_BYPASS_CLOUD_HOSTS)
 
 
+def worker_config_frozen() -> bool:
+    """True when running inside a Hermes managed worker whose config is frozen."""
+    try:
+        from agent.safe_worker_policy import worker_config_snapshot
+    except (ImportError, AttributeError):
+        return False
+    if not callable(worker_config_snapshot):
+        return False
+    try:
+        return worker_config_snapshot() is not None
+    except RuntimeError:
+        # `_current_policy()` raises when a bound worker crosses a fork; fail closed.
+        return True
+
+
+def frozen_worker_config_refusal() -> dict[str, Any]:
+    """Structured refusal when Hermes froze this worker's config at startup."""
+    return {
+        "status": "error",
+        "error": (
+            "This session runs inside a Hermes managed worker whose config was frozen at "
+            "creation (`worker_config_snapshot`), so `delegate_task` ignores edits to "
+            "config.yaml. No route was written. Dispatch without a file-based route, or "
+            "configure `delegation.backend: model_map` so per-task options travel with "
+            "`delegate_task`."
+        ),
+        "reason": "frozen_worker_config",
+        "conflicting_keys": ["config.yaml"],
+    }
+
+
 def route_endpoint_refusal(
     text: str,
     *,
@@ -548,6 +585,8 @@ def route_endpoint_refusal(
     `current_provider` the `delegation.provider` the write would replace, and
     `managed` what `managed_config_layer` returned.
     """
+    if worker_config_frozen():
+        return frozen_worker_config_refusal()
     user = scan_config(text)
     if user.unreadable_top_level:
         return _refusal(

@@ -891,6 +891,69 @@ class UnattendedMatrixTests(_Home):
         self.assertIsNotNone(gate.grant_change_directive(
             tool_name=" terminal ", tool_input={"command": "omh capability-policy pr-delivery on"}))
 
+    def test_pr_create_via_process_or_tool_call_is_refused_even_with_grant(self):
+        self.grant_on()
+        create = "gh pr create --head bot/fix-ci --title 'fix: ci' --body 'Fixes ci.'"
+        push = "git push origin HEAD:refs/heads/bot/fix-ci"
+        for tool, args in (
+            ("process_manage", {"action": "submit", "session_id": "p1", "data": create}),
+            ("process", {"action": "submit", "session_id": "p1", "data": create}),
+            ("process_manage", {"action": "write", "session_id": "p1", "data": f"{create}\n"}),
+            ("tool_call", {"name": "terminal", "arguments": {"command": create}}),
+            ("tool_call", {"calls": [
+                {"name": "terminal", "arguments": {"command": create}},
+                {"name": "terminal", "arguments": {"command": "gh pr create --head bot/second --title t --body b"}},
+            ]}),
+        ):
+            with self.subTest(blocked_tool=tool, args=args):
+                directive = self.pre(tool, args)
+                self.assertIsNotNone(directive)
+                self.assertEqual(directive["action"], "block")
+        # Direct terminal PR create and bridged/background branch pushes still pass under the grant.
+        self.assertIsNone(self.terminal(create))
+        self.assertIsNone(self.pre("process_manage", {"action": "submit", "session_id": "p1", "data": push}))
+        self.assertIsNone(self.pre("tool_call", {"name": "terminal", "arguments": {"command": push}}))
+
+    def test_unreadable_tool_call_matches_only_its_own_directive(self):
+        malformed_git = {"calls": [{"name": "terminal", "arguments": "{bad git push origin main"}]}
+        malformed_grant = {"calls": [
+            {"name": "terminal", "arguments": "{bad"},
+            {"name": "terminal", "arguments": {"command": "omh capability-policy pr-delivery on"}},
+        ]}
+        malformed_store = {"calls": [
+            {"name": 123, "arguments": {}},
+            {"name": "write_file", "arguments": {"path": "~/.omh/runtime/pr_delivery/grant.json", "content": "{}"}},
+        ]}
+        malformed_owner = {"calls": [
+            {"name": "terminal", "arguments": "{bad"},
+            {"name": "terminal", "arguments": {"command": "omh capability-policy default-build-owner claude"}},
+        ]}
+        malformed_profile = {"calls": [
+            {"name": "terminal", "arguments": "{bad"},
+            {"name": "write_file", "arguments": {"path": "setup-profile.json", "content": '{"default_build_owner": "claude"}'}},
+        ]}
+        # Attended session: unreadable git bridge must not trip the unattended delivery refusal.
+        session_attendance.note_session_platform("attended-cli", "cli")
+        self.assertIsNone(self.pre("tool_call", malformed_git, session="attended-cli"))
+        # Grant and default-build-owner tampering still fail closed in every session, attended included.
+        for payload in (malformed_grant, malformed_store):
+            with self.subTest(grant_payload=payload):
+                directive = self.pre("tool_call", payload, session="attended-cli")
+                self.assertIsNotNone(directive)
+                self.assertEqual(directive["action"], "block")
+                self.assertIn("Only the person turns the PR delivery grant", directive["message"])
+        for payload in (malformed_owner, malformed_profile):
+            with self.subTest(owner_payload=payload):
+                directive = self.pre("tool_call", payload, session="attended-cli")
+                self.assertIsNotNone(directive)
+                self.assertEqual(directive["action"], "block")
+                self.assertIn("default dag-ulw build owner", directive["message"])
+        # Unattended session: unreadable git bridge still fails closed in delivery_directive.
+        unattended = self.pre("tool_call", malformed_git)
+        self.assertIsNotNone(unattended)
+        self.assertEqual(unattended["action"], "block")
+        self.assertIn("Nobody can answer", unattended["message"])
+
     def test_a_huge_command_naming_git_is_refused_unread(self):
         # The gate refuses it without lexing (the 2 MB case took 120 s); the receipt is pr_delivery's.
         command = "echo " + "a" * (300 * 1024) + "; git push origin main"
@@ -1417,6 +1480,28 @@ class OpenedPrRecordTests(_Home):
         self.post("gh pr create --fill", URL)
         self.post(self.COMMAND, f"{URL}\nwarning: something after the URL")
         self.assertEqual(self.opened(), frozenset())
+
+    def test_padded_terminal_tool_name_records_opened_pr_and_enforces_cap(self):
+        self.grant_on()
+        post_tool_call(
+            tool_name=" terminal ",
+            args={"command": self.COMMAND},
+            result=json.dumps({"output": f"Creating pull request for bot/fix-ci into main\n\n{URL}\n", "exit_code": 0}),
+            status="",
+            session_id=SESSION,
+            task_id=SESSION,
+            tool_call_id="call-padded-1",
+            turn_id="turn-1",
+            omh_home=str(self.home),
+            hermes_home=str(self.hermes),
+        )
+        self.assertEqual(self.opened(), OPENED)
+        self.assertEqual(pr_delivery.opened_count(self.home, self.hermes, SESSION), 1)
+        session_attendance.note_session_platform(SESSION, "webhook")
+        second = self.pre(" terminal ", {"command": "gh pr create --head bot/second --title t --body b"})
+        self.assertIsNotNone(second)
+        self.assertEqual(second["action"], "block")
+        self.assertIn("already opened a pull request", second["message"])
 
 
 class StatusToolTests(_Home):

@@ -61,7 +61,12 @@ from ..delegation_backend_mode import (
     option_for,
     read_backend_mode,
 )
-from ..route_endpoint_guard import managed_config_layer, route_endpoint_refusal
+from ..route_endpoint_guard import (
+    frozen_worker_config_refusal,
+    managed_config_layer,
+    route_endpoint_refusal,
+    worker_config_frozen,
+)
 from ..provider_detection import (
     HERMES_PLUGIN_PROVIDER_KINDS,
     config_provider_base_url_hosts,
@@ -1037,6 +1042,9 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
             attempt=chain_index,
         )
         return json.dumps(attach_public_observation(result, observation), ensure_ascii=False, sort_keys=True)
+    if action in ("set", "fallback") and worker_config_frozen():
+        payload = {**frozen_worker_config_refusal(), "evidence_boundary": _EVIDENCE_BOUNDARY}
+        return json.dumps(attach_public_observation(payload, observation), ensure_ascii=False, sort_keys=True)
     if action == "status":
         route = read_delegation_route(hermes_home)
         if route.get("model"):
