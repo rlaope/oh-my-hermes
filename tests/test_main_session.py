@@ -23,6 +23,7 @@ try:
     from gateway import session_context
     from hermes_cli import kanban_db as kb, kanban_db_boards, kanban_db_connect as kbc, kanban_db_dispatch as kbd
     from hermes_cli import kanban_db_notify as kbn, plugin_session
+    from hermes_state import SessionDB
 except ImportError:
     kb = None
 
@@ -484,6 +485,11 @@ class NewsTests(BoardCase):
         self.work(tid, done="All done!")
         self.assertTrue(kanban_lifecycle._block_card("default", tid, "OMH reopened it: no passing check", reopen=True))
         self.assertEqual(self.wake(tid), self.told(f"⏸ Fix the login ({tid})", "OMH reopened it: no passing check"))
+        by_hand = self.task("Refunds")
+        self.work(by_hand, done="All done!")
+        with kbc.connect_closing() as conn:
+            chat_card._reopen(conn, by_hand)  # what Hermes' dashboard does
+        self.assertEqual(self.wake(by_hand), SILENT)
 
     def test_a_crash_alone_and_a_question_without_words_stay_with_the_model(self) -> None:
         for how in ({"crash": True}, {"ask": ""}):
@@ -527,6 +533,7 @@ class NewsTests(BoardCase):
         with mock.patch.object(main_session, "connect_readonly", side_effect=main_session.sqlite3.OperationalError):
             self.assertIsNone(self.wake(tid))
         self.assertIsNone(self.wake("t_deadbeef"))
+        self.assertIsNone(self.wake(), "news that names no task")
 
     def test_a_messaging_wake_is_silent_once_the_notice_went_out(self) -> None:
         kanban_db_boards.create_board("ops")
@@ -578,6 +585,13 @@ class NewsTests(BoardCase):
         self.assertEqual(unseen, {"local": 0, "discord": 1})
         self.assertEqual(self.wake(tid), SILENT, "a wake queued before the cursor moved")
         self.assertEqual(self.person("thanks"), "", "a stop is not a question that waits")
+
+    def test_omhers_main_chat_is_known_by_its_title_in_hermes(self) -> None:
+        db = SessionDB(self.home / "state.db")
+        self.addCleanup(db.close)
+        db.create_session(SESSION, source="cli")
+        db.set_session_title(SESSION, "Bot Chat")
+        self.assertEqual([main_session._title(self.home, session) for session in (SESSION, "another")], ["Bot Chat", ""])
 
 
 NEW = CARD.replace("test_auth", "test_json")
@@ -811,6 +825,9 @@ class AnswerTests(BoardCase):
         [body] = self.state(first)[1]
         for words in ("Blue.", "I meant the paint"):
             self.assertIn(words, body)
+        self.person("Left.")
+        self.answer(second)
+        self.assertEqual(self.state(second)[1], ["Left."], "what went to the first is not for the second")
 
     def test_a_message_from_before_the_question_is_not_passed_on_with_the_answer(self) -> None:
         other, tid = self.ask("Other", "Left or right?"), self.task("Refunds")

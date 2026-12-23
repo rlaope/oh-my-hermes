@@ -39,6 +39,14 @@ class CheckTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertIn(f"`{command}`", self.why(command))
 
+    def test_a_check_does_not_fail_for_packages_git_does_not_hold(self) -> None:
+        (self.project / "run.py").write_text("open('node_modules/pad.js')\n", encoding="utf-8")
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "use it"], cwd=self.project, check=True)
+        self.assertEqual(self.why("python3 run.py"), "", "not installed: it fails today")
+        (self.project / "node_modules").mkdir()
+        (self.project / "node_modules/pad.js").touch()
+        self.assertIn("passes today", self.why("python3 run.py"))
+
     def test_a_look_for_what_has_to_go_is_refused_beside_a_good_check(self) -> None:
         for command in ("grep -rn /tmp tests", "git grep -n /tmp", "ls README.md"):
             with self.subTest(command=command):

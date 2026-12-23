@@ -397,7 +397,6 @@ def _change(turn: _Turn, args: object, title: str, card: str) -> dict[str, Any] 
         return None
     if why:
         return _refuse(why)
-    turn.waiting.pop(task, None)
     turn.restarted.add(task)
     _safe(_stopped, turn, task)
     return {"action": "modify", "args": {"body": chat_card.comment(turn.words)}}
