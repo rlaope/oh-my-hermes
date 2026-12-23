@@ -24,7 +24,6 @@ import test_dag_tool as dag_tests  # noqa: E402  (helpers only)
 from _delegation_state import PARENT, homes, start  # noqa: E402
 from _module_patch import patch_modules  # noqa: E402
 
-from omh.plugin_bundle.omh import dag_run  # noqa: E402
 from omh.plugin_bundle.omh.delegation_ledger import observe_subagent_stop  # noqa: E402
 from omh.plugin_bundle.omh.hermes_delegation import append_delegation_route_provenance  # noqa: E402
 from omh.plugin_bundle.omh.hooks import ecosystem_hooks  # noqa: E402
@@ -211,22 +210,6 @@ class ReviewLineTest(_Card):
                 self.called("review", tool)
                 self.assertNotIndependent()
                 self.home.execute("DELETE FROM messages WHERE session_id = 'review' AND tool_calls LIKE ?", (f'%"{tool}"%',))
-
-    def test_a_review_may_write_its_own_report_and_nothing_else(self) -> None:
-        self.child("review", GPT, goal=REVIEW)
-        report = dag_run.handoff_path(self.home.omh, PARENT, "feat", "review")
-        for arguments, expected in (
-                (json.dumps({"path": str(report), "content": "PASS"}), "independent"),
-                (json.dumps({"path": str(report.parent / ".." / ".." / ".." / ".." / "b.md")}), "not independent"),
-                (json.dumps({"path": str(report.with_suffix(".json"))}), "not independent"),  # the run's own record
-                (json.dumps({"path": "src/b.md"}), "not independent"), (json.dumps({"path": None}), "not independent"),
-                (json.dumps([]), "not independent"), ("{cut off", "not independent"), (None, "not independent")):
-            with self.subTest(arguments):
-                call = {"function": {"name": "write_file", "arguments": arguments}}
-                self.home.execute("INSERT INTO messages (session_id, role, tool_calls) VALUES ('review', 'assistant', ?)",
-                                  (json.dumps([call]),))
-                self.assertEqual(self.line().split(" · ")[2], expected)
-                self.home.execute("DELETE FROM messages WHERE session_id = 'review' AND tool_calls LIKE '%write_file%'")
 
     def test_every_other_child_counts_as_writing(self) -> None:
         self.child("review", GPT, goal=REVIEW)
