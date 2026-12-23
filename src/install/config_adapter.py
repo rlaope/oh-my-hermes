@@ -37,9 +37,9 @@ class _InlineExternalDirs:
 
 
 _BARE_YAML_NULLS = {"null", "Null", "NULL", "~"}
-# `'[]'` and `"[]"` are strings to YAML, not sequences: Hermes reads either as
+# `'[]'` and `''` are strings to YAML, not sequences: Hermes reads either as
 # no plugins at all, and a list item cannot be added under a closed scalar.
-_EMPTY_QUOTED_FLOW_SEQUENCES = {"'[]'", '"[]"'}
+_EMPTY_QUOTED_FLOW_SEQUENCES = {"'[]'", '"[]"', "''", '""'}
 _UNSUPPORTED_EXTERNAL_DIRS_SHAPE = "unsupported skills.external_dirs shape; use a YAML block list or inline list"
 _DUPLICATE_EXTERNAL_DIRS_SHAPE = "duplicate skills.external_dirs entries are unsupported; keep one YAML block list or inline list"
 _UNSUPPORTED_DISABLED_SKILLS_SHAPE = "unsupported skills.disabled shape; use a YAML block list or inline list"
@@ -79,7 +79,7 @@ def _parse_inline_list(value: str) -> list[str] | None:
         return []
     if not (value.startswith("[") and value.endswith("]")):
         return None
-    inner = value[1:-1].strip()
+    inner = value[1:-1].strip().removesuffix(",")
     if not inner:
         return []
     items: list[str] = []
@@ -206,7 +206,9 @@ def _section_lists(config_text: str, section: str, *keys: str) -> tuple[dict[str
         # The rest of a wrapped scalar or flow node is deeper than any node, and never a key or an item.
         lines.append(" " * 1000 + code if index in inside or flow else code)
         bare = _yaml_code(line, blank_quoted=True).strip()
-        if flow or bare[_VALUE_START_RE.match(bare).end():].startswith(("[", "{")):  # type: ignore[union-attr]
+        # A bracket in a scalar's text opens nothing; one below an open flow node belongs to it.
+        opens = index not in inside and bare[_VALUE_START_RE.match(bare).end():].startswith(("[", "{"))  # type: ignore[union-attr]
+        if flow or opens:
             flow += sum((char in "[{") - (char in "]}") for char in bare)
     lists: dict[str, list[str]] = {key: [] for key in keys}
     root, plain = _block_children(lines)
@@ -317,11 +319,11 @@ def _format_external_dirs(tokens: Iterable[str], comment: str, indent: int) -> l
     return [" " * indent + "external_dirs:" + comment, *[" " * indent + f"  - {token}" for token in tokens]]
 
 
-def _format_disabled_skills(tokens: Iterable[str], comment: str) -> list[str]:
-    items = list(tokens)
+def _format_disabled_skills(tokens: Iterable[str], comment: str, indent: int) -> list[str]:
+    items, pad = list(tokens), " " * indent
     if not items:
-        return ["  disabled: []" + comment]
-    return ["  disabled:" + comment, *[f"    - {token}" for token in items]]
+        return [f"{pad}disabled: []{comment}"]
+    return [f"{pad}disabled:{comment}", *[f"{pad}  - {token}" for token in items]]
 
 
 def _external_dir_item_value(line: str) -> str | None:
@@ -355,7 +357,7 @@ def _classify_inline_skills_list(line: str, key: str) -> _InlineExternalDirs:
         return unsupported
     # Keep the actual YAML tokens to preserve quoting, including strings
     # such as 'null'. Decoded values are for matching entries only.
-    inner = code[1:-1].strip()
+    inner = code[1:-1].strip().removesuffix(",")
     parts = _split_flow_items(inner) if inner else []
     if parts is None:
         return unsupported
@@ -384,7 +386,7 @@ def _external_dirs_block_line(line: str) -> bool:
 
 
 def _disabled_skills_block_line(line: str) -> bool:
-    return re.fullmatch(r"  disabled:\s*(?:#.*)?", line) is not None
+    return re.fullmatch(r" +disabled *:\s*(?:#.*)?", line) is not None
 
 
 def _block_header(line: str, key: str) -> bool:
@@ -406,7 +408,8 @@ def _section_indent(lines: list[str], section: str) -> int:
 
 
 def _is_key_at(line: str, indent: int) -> bool:
-    return len(line) - len(line.lstrip(" ")) == indent and not _indentless_item(line.strip())
+    text = line.strip()
+    return len(line) - len(line.lstrip(" ")) == indent and not text.startswith("#") and not _indentless_item(text)
 
 
 def _skills_block_line(line: str) -> bool:
@@ -595,6 +598,7 @@ def _validate_disabled_skills_entries(config_text: str) -> None:
     in_skills = False
     first_child = False
     disabled_declarations = 0
+    indent = _section_indent(lines, "skills")
     for line in lines:
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
@@ -611,7 +615,7 @@ def _validate_disabled_skills_entries(config_text: str) -> None:
             if stripped.startswith(("{", "[")):
                 raise ValueError("flow skills configuration is user-owned; leaving it alone")
             first_child = False
-        if in_skills and line.startswith("  ") and not line.startswith("    "):
+        if in_skills and _is_key_at(line, indent):
             inline = _classify_inline_disabled_skills(line)
             if inline.matched or _disabled_skills_block_line(line):
                 disabled_declarations += 1
@@ -670,9 +674,11 @@ def plugin_enablement_is_readable(config_text: str) -> bool:
 
     Both answer with empty lists, and they are different facts: "nothing is
     enabled" and "nobody read it". A caller that reports the second as the
-    first states a machine fact it does not hold (#1814).
+    first states a machine fact it does not hold (#1814). A stream Hermes
+    refuses whole, such as a second document, is not read either.
     """
-    return _section_lists(config_text, "plugins", "enabled", "disabled")[1]
+    refused = config_stream_error(config_text.removeprefix("\ufeff"))
+    return not refused and _section_lists(config_text, "plugins", "enabled", "disabled")[1]
 
 
 def plugin_enablement_shape_error(config_text: str) -> str:
@@ -1922,8 +1928,7 @@ def set_memory_provider(config_text: str, name: str) -> ConfigChange:
     # `memory:` as a flow node, a scalar, twice, or over a list is not a slot
     # this editor can fill: appending a block beside it wrote a duplicate key,
     # and inserting `provider:` above a list a file Hermes cannot load (#3075).
-    guard = "" if _root_is_plain_block_mapping(lines) else "non-mapping or multi-document YAML is user-owned; leaving it alone"
-    guard = guard or _section_shape_guard(lines, "memory")
+    guard = _document_edit_guard(lines) or _section_shape_guard(lines, "memory")
     if not guard and _section_node_is_sequence(lines, "memory"):
         guard = "sequence memory configuration is user-owned; leaving it alone"
     if guard:
@@ -1933,17 +1938,19 @@ def set_memory_provider(config_text: str, name: str) -> ConfigChange:
         text = (config_text.rstrip() + f"\n\nmemory:\n  provider: {name}\n").lstrip("\n")
         return ConfigChange(True, "appended memory.provider", text)
 
+    indent = _section_indent(lines, "memory")
+    provider = f"{' ' * indent}provider: {name}"
     for idx in range(memory_index + 1, len(lines)):
         line = lines[idx]
         if _ends_top_level_node(line):
             break
-        if line.startswith("  ") and not line.startswith("    "):
+        if _is_key_at(line, indent):
             key, _, _rest = line.strip().partition(":")
             if key.strip() == "provider":
-                lines[idx] = f"  provider: {name}"
+                lines[idx] = provider
                 return ConfigChange(True, "set memory.provider", "\n".join(lines) + "\n")
 
-    lines.insert(memory_index + 1, f"  provider: {name}")
+    lines.insert(memory_index + 1, provider)
     return ConfigChange(True, "inserted memory.provider", "\n".join(lines) + "\n")
 
 
@@ -1957,12 +1964,13 @@ def clear_memory_provider(config_text: str, name: str) -> ConfigChange:
         return ConfigChange(False, f"memory.provider is {current}, not {name}; leaving it alone", config_text)
 
     lines = config_text.splitlines()
+    indent = _section_indent(lines, "memory")
     for idx, line in enumerate(lines):
-        if not line.startswith("  ") or line.startswith("    "):
+        if not _is_key_at(line, indent):
             continue
         key, _, _rest = line.strip().partition(":")
         if key.strip() == "provider" and _enclosing_section(lines, idx) == "memory":
-            lines[idx] = "  provider: ''"
+            lines[idx] = " " * indent + "provider: ''"
             return ConfigChange(True, "cleared memory.provider", "\n".join(lines) + "\n")
     return ConfigChange(False, "memory.provider line not found", config_text)
 
@@ -1986,8 +1994,9 @@ def remove_memory_provider(config_text: str, name: str) -> ConfigChange:
     if guard:
         return ConfigChange(False, guard, config_text)
 
+    indent = _section_indent(lines, "memory")
     for idx, line in enumerate(lines):
-        if not line.startswith("  ") or line.startswith("    "):
+        if not _is_key_at(line, indent):
             continue
         key, _, _rest = line.strip().partition(":")
         if key.strip() == "provider" and _enclosing_section(lines, idx) == "memory":
@@ -2360,6 +2369,7 @@ def _section_scalars(
     read = parse or _scalar_value
     dotted = f"{section}.{key}:"
     lines = config_text.splitlines()
+    indent = _section_indent(lines, section)
     values: list[str] = []
     for index, line in enumerate(lines):
         stripped = line.strip()
@@ -2367,7 +2377,7 @@ def _section_scalars(
             continue
         if stripped.startswith(dotted) and not line.startswith(" "):
             values.append(read(stripped[len(dotted) :]))
-        elif line.startswith("  ") and not line.startswith("    "):
+        elif _is_key_at(line, indent):
             candidate, separator, rest = stripped.partition(":")
             if separator and candidate.strip() == key and _enclosing_section(lines, index) == section:
                 values.append(read(rest))
@@ -2721,11 +2731,13 @@ def ensure_disabled_skills(config_text: str, skill_names: Iterable[str]) -> Conf
             config_text, lambda body: ensure_disabled_skills(body, targets), strict=True
         )
     _validate_disabled_skills_entries(config_text)
-    present = set(disabled_skills(config_text))
-    missing = [name for name in targets if name not in present]
+    lists, followed = _section_lists(config_text, "skills", "disabled")
+    missing = [name for name in targets if name not in lists["disabled"]]
     if not missing:
         return ConfigChange(False, "skills already hidden in Hermes config", config_text)
     _validate_external_dirs_document(config_text)
+    if not followed:
+        raise ValueError(_UNSUPPORTED_DISABLED_SKILLS_SHAPE)
 
     tokens = [_external_dir_token(name) for name in missing]
     lines = config_text.splitlines()
@@ -2744,18 +2756,19 @@ def ensure_disabled_skills(config_text: str, skill_names: Iterable[str]) -> Conf
         return ConfigChange(True, f"appended skills.disabled with {len(missing)} skill(s)", text)
 
     disabled_index = None
+    indent = _section_indent(lines, "skills")
     for idx in range(skills_index + 1, len(lines)):
         line = lines[idx]
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         if _ends_top_level_node(line):
             break
-        if line.startswith("  ") and not line.startswith("    "):
+        if _is_key_at(line, indent):
             inline = _classify_inline_disabled_skills(line)
             if inline.matched:
                 if not inline.supported:
                     raise ValueError(_UNSUPPORTED_DISABLED_SKILLS_SHAPE)
-                replacement = _format_disabled_skills((*inline.tokens, *tokens), inline.comment)
+                replacement = _format_disabled_skills((*inline.tokens, *tokens), inline.comment, indent)
                 lines[idx : idx + 1] = replacement
                 return ConfigChange(
                     True,
@@ -2773,7 +2786,7 @@ def ensure_disabled_skills(config_text: str, skill_names: Iterable[str]) -> Conf
                 break
             if lines[idx].strip():
                 insert_at = idx + 1
-        lines[insert_at:insert_at] = ["  disabled:", *[f"    - {token}" for token in tokens]]
+        lines[insert_at:insert_at] = _format_disabled_skills(tokens, "", indent)
         return ConfigChange(
             True,
             f"inserted skills.disabled with {len(missing)} skill(s)",
@@ -2781,7 +2794,7 @@ def ensure_disabled_skills(config_text: str, skill_names: Iterable[str]) -> Conf
         )
 
     insert_at = disabled_index + 1
-    item_prefix = "    - "
+    item_prefix = " " * indent + "  - "
     for index in range(insert_at, len(lines)):
         line = lines[index]
         if not line.strip() or line.lstrip().startswith("#"):
@@ -2833,13 +2846,14 @@ def remove_disabled_skills(config_text: str, skill_names: Iterable[str]) -> Conf
     in_disabled = False
     disabled_header_out_idx: int | None = None
     remaining_block_items = 0
+    indent = _section_indent(lines, "skills")
 
     def _finalize_block_disabled() -> None:
         nonlocal disabled_header_out_idx, remaining_block_items
         if disabled_header_out_idx is not None and removed_count > 0 and remaining_block_items == 0:
             header = output[disabled_header_out_idx]
             comment = _trailing_comment(header.partition(":")[2])
-            output[disabled_header_out_idx] = "  disabled: []" + comment
+            output[disabled_header_out_idx] = " " * indent + "disabled: []" + comment
         disabled_header_out_idx = None
         remaining_block_items = 0
 
@@ -2863,7 +2877,7 @@ def remove_disabled_skills(config_text: str, skill_names: Iterable[str]) -> Conf
                 remaining_block_items += 1
                 output.append(line)
                 continue
-        if in_skills and line.startswith("  ") and not line.startswith("    "):
+        if in_skills and _is_key_at(line, indent):
             _finalize_block_disabled()
             inline = _classify_inline_disabled_skills(line)
             if inline.matched:
@@ -2873,7 +2887,7 @@ def remove_disabled_skills(config_text: str, skill_names: Iterable[str]) -> Conf
                 removed_here = len(inline.values) - len(tokens)
                 if removed_here:
                     removed_count += removed_here
-                    output.extend(_format_disabled_skills(tokens, inline.comment))
+                    output.extend(_format_disabled_skills(tokens, inline.comment, indent))
                     in_disabled = False
                     continue
             if _disabled_skills_block_line(line):

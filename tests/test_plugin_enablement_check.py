@@ -145,6 +145,26 @@ WHAT_YAML_READS: tuple[tuple[str, list[str], list[str], list[str]], ...] = (
         "model: x\n",
         [], [], [],
     ),
+    (
+        "system_prompt: |\n  Return JSON:\n  {\n  \"ok\": true\nplugins:\n  enabled:\n    - omh\nskills:\n  external_dirs:\n    - /omh/skills\n",
+        ["omh"], [], ["/omh/skills"],
+    ),
+    (
+        "plugins:\n  enabled:\n    - omh\nskills:\n  external_dirs:\n    - /omh/skills\na: |-\n  {\n  } # done\nb: >\n  [NOTE: read this\nc: some words\n  {goes on\nd: \"say \\\" {\n  } it's\"\ne:\n  - |\n    that's it }\n  - >-\n    [\n",
+        ["omh"], [], ["/omh/skills"],
+    ),
+    (
+        "tools: [a,\n  b ]\nmap: {x: [1,\n  2], y: 'a]'}\nplugins:\n  enabled:\n    - omh\nskills:\n  external_dirs:\n    - /omh/skills\n",
+        ["omh"], [], ["/omh/skills"],
+    ),
+    (
+        "plugins:\n  enabled: ''\n  disabled: \"\"\nskills:\n  external_dirs: ''\n",
+        [], [], [],
+    ),
+    (
+        "plugins:\n  enabled: [omh,]\n  disabled: [ 'a', ]\nskills:\n  external_dirs: [/omh/skills, ]\n",
+        ["omh"], ["a"], ["/omh/skills"],
+    ),
 )
 
 # Valid YAML, every one with OMH on, in a shape the line reader does not follow.
@@ -307,6 +327,14 @@ class ReadersAgreeWithYamlTests(unittest.TestCase):
         for text in NOT_FOLLOWED:
             with self.subTest(text=text):
                 self.assertFalse(config_is_readable(text))
+
+    def test_a_file_hermes_refuses_whole_is_not_read(self) -> None:
+        # Its loaders take one document; with two, no setting of the file holds.
+        on = "plugins:\n  enabled:\n    - omh\n"
+        for text in (f"---\nmodel: x\n---\n{on}", f"{on}---\nmodel: x\n", f"\ufeff{on}---\n{on}"):
+            with self.subTest(text=text):
+                self.assertFalse(config_is_readable(text))
+        self.assertTrue(config_is_readable(f"# one document\n---\n{on}...\n"))
 
 
 class PluginsNodeDoctorTests(unittest.TestCase):

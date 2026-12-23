@@ -12,14 +12,17 @@ from _local_package import load_local_package
 load_local_package()
 from omh.config_adapter import (
     anchor_external_dir_entry,
+    clear_memory_provider,
     display_key_named_twice,
     display_skin_selection,
     external_dir_registered,
+    ensure_disabled_skills,
     ensure_external_dir,
     external_dirs,
     ensure_plugin_omh_home,
     memory_provider_selection,
     plugin_omh_home_setting,
+    remove_disabled_skills,
     remove_external_dir,
     remove_memory_provider,
     remove_plugin_enabled,
@@ -107,6 +110,26 @@ class ConfigAdapterTests(unittest.TestCase):
                 ensure_external_dir(text, "/managed")
         spaced = ensure_external_dir("skills:\n  external_dirs : [/team]\n", "/managed").text
         self.assertEqual(spaced, "skills:\n  external_dirs:\n    - /team\n    - /managed\n")
+
+    def test_a_comment_as_deep_as_the_key_does_not_end_the_list(self) -> None:
+        for key in ("enabled", "disabled"):
+            text = f"plugins:\n  {key}:\n  # note\n    - omh\n    - other\n"
+            with self.subTest(key=key):
+                self.assertEqual(remove_plugin_enabled(text, "omh", wanted=key).text, text.replace("    - omh\n", ""))
+
+    def test_memory_and_hidden_skills_are_edited_at_the_indent_the_section_has(self) -> None:
+        for pad in ("   ", "    "):
+            memory = f"memory:\n{pad}provider: ''\n{pad}max_chars: 10\n"
+            taken = memory.replace("''", "omh")
+            skills = f"skills:\n{pad}disabled:\n{pad}  - a\n"
+            with self.subTest(pad=len(pad)):
+                self.assertEqual(memory_provider_selection(taken), "omh")
+                self.assertEqual(set_memory_provider(memory, "omh").text, taken)
+                self.assertEqual(clear_memory_provider(taken, "omh").text, memory)
+                self.assertEqual(remove_memory_provider(taken, "omh").text, f"memory:\n{pad}max_chars: 10\n")
+                self.assertFalse(set_memory_provider(memory.replace("''", "honcho"), "omh").changed)
+                self.assertEqual(ensure_disabled_skills(skills, ["b"]).text, f"{skills}{pad}  - b\n")
+                self.assertEqual(remove_disabled_skills(f"{skills}{pad}  - b\n", ["b"]).text, skills)
 
     def test_a_new_entry_takes_the_indent_the_list_already_has(self) -> None:
         for text in (
