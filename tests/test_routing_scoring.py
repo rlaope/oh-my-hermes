@@ -53,7 +53,7 @@ class TriggerPhraseDirectionTests(unittest.TestCase):
         self.assertNotEqual(top["skill"], "command-operator")
         self.assertLess(top["score"], 30)
 
-        for word, stolen_by in (("design", "design-quality-gate"), ("review", "security-safety-review")):
+        for word, stolen_by in (("design", "visual-qa"), ("review", "security-safety-review")):
             with self.subTest(word=word):
                 first = recommend_skills(word, limit=1)[0]
                 self.assertNotEqual(first["skill"], stolen_by)

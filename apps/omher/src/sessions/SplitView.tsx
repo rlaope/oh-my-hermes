@@ -97,16 +97,19 @@ export function pressPane(e: PointerEvent<HTMLElement>, id: string, o?: PressOpt
 }
 
 /** A new Shell in a new pane of `at`'s split, in `at`'s folder (the one its shell last reported, else where it started),
- *  running the same shell as `at` when that is a Shell row (else the default shell). */
-export function splitNewShell(at: string, dir: SplitDirName): void {
+ *  running the same shell as `at` when that is a Shell row (else the default shell). `fresh` (⌘T with auto-tile on): the
+ *  default shell in `fresh.cwd` instead (none: the last folder used). */
+export function splitNewShell(at: string, dir: SplitDirName, fresh?: { cwd?: string }): void {
   const rec = getSessions().getState().list.find((r) => r.id === at);
   if (!rec) return;
-  const id = getSessions().startTerminal(SHELL, termActs.get(at).cwd ?? rec.cwd, rec.agent === SHELL ? rec.shell : undefined);
+  const id = fresh
+    ? getSessions().startTerminal(SHELL, fresh.cwd)
+    : getSessions().startTerminal(SHELL, termActs.get(at).cwd ?? rec.cwd, rec.agent === SHELL ? rec.shell : undefined);
   if (id) splitWith(at, id, dir);
 }
 
 /** Auto-tile a new Shell into `at`'s split along its wider axis (`autoSplitDir`). */
-export function splitAutoShell(at: string): void {
+export function splitAutoShell(at: string, fresh?: { cwd?: string }): void {
   const g = groupOf(getSplit().groups, at);
   if (g && panesOf(g.layout).length >= MAX_PANES) return;
   const el =
@@ -114,7 +117,7 @@ export function splitAutoShell(at: string): void {
     document.querySelector<HTMLElement>(`[data-testid="terminal"][data-session="${at}"]`);
   const r = el?.getBoundingClientRect();
   const dir = autoSplitDir(r ? { w: r.width, h: r.height } : { w: 1, h: 0 });
-  splitNewShell(at, dir === "row" ? "right" : "down");
+  splitNewShell(at, dir === "row" ? "right" : "down", fresh);
 }
 
 /** Take session `id`'s pane out of its split (its session keeps running in TERMINALS); the pane nearest takes the

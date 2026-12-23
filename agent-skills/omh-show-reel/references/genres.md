@@ -57,7 +57,7 @@ Run read-only checks first and install nothing.
    the composition its way (`data-*` timing, `gsap.timeline({ paused: true })`),
    then `hyperframes lint` and `hyperframes render --output <name>.mp4 --fps 30`.
    Do not run `npx hyperframes` when the CLI is absent: `npx` downloads it.
-2. The show-reel toolkit: `python toolkit/scripts/preflight.py` with an explicit
+2. The show-reel toolkit: `python3 toolkit/scripts/preflight.py` with an explicit
    Chrome or chrome-headless-shell, an explicit `puppeteer-core` dependency root
    and FFmpeg/FFprobe, then `node toolkit/scripts/render.mjs` as
    `toolkit/README.md` gives it. The engine and its paused timeline are in

@@ -285,7 +285,7 @@ _RULES = (
         ),
         "partial",
         "medium",
-        ("content-operator", "skill-scout", "design-quality-gate", "verification-gate"),
+        ("content-operator", "skill-scout", "visual-qa", "verification-gate"),
         "OMH can route copy/localization quality skills through content review and verification gates while external style rewrites remain observed output.",
         "copy_localization_quality",
     ),
@@ -665,7 +665,6 @@ _RULES = (
         "low",
         (
             "visual-qa",
-            "design-quality-gate",
             "content-operator",
             "toolbelt-readiness",
         ),

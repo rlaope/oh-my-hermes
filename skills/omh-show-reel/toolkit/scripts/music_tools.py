@@ -2,13 +2,13 @@
 # Modified for OMH from revfactory/showreel@64521220a2f8e91cb9894400c48c15b7f45205d6
 # scripts/music_tools.py: messages in English, optional --ffmpeg/--ffprobe, outputs must be new,
 # numpy imported only by the commands that analyze samples (plan/splice/fit run without it), and
-# plan also reads synth_music.py's event keys (kind/at); gap writes 16-bit PCM, the only depth mix.py reads.
+# plan also reads events written as kind/at; gap writes 16-bit PCM, the only depth mix.py reads.
 # Full permission/warranty: ../LICENSE.upstream. Standalone, not an OMH import.
 """Music tools: spec -> ElevenLabs composition plan, analysis of a generated track (tempo, hits, energy), length fitting.
 
 Usage
   music_tools.py plan audio/music/spec.json [--out audio/music/plan.json]
-      Builds an ElevenLabs Music composition_plan from the same spec synth_music.py reads (duration, mood, bpm, sections, events).
+      Builds an ElevenLabs Music composition_plan from a spec (duration, mood, bpm, sections, events).
       -> eleven.py music audio/music/music.mp3 --plan audio/music/plan.json   (opt-in, your own key)
   music_tools.py analyze audio/music/music.mp3 [--out audio/music/analysis.json]      (needs numpy)
       Tempo, beats, downbeats, strong hits and a 0.5 s energy curve. ElevenLabs Music does not keep section lengths
@@ -26,7 +26,7 @@ Usage
 sections[].energy (0..1) becomes words in the plan. sections[].style adds a direct description (English recommended).
 To set the track's character outside the four moods (cinematic, pulse, soft, playful), use "global_styles": ["...", ...].
   global_styles then replace the mood's default words ("negative_styles" lists what to exclude) and energy words turn
-  genre-neutral. "mood" stays for the synth_music.py fallback path.
+  genre-neutral.
 Note: artist, composer or song names ("Hans Zimmer style" and the like) are rejected with 400 by the copyright filter.
   Describe genre, instruments and atmosphere only.
 """
@@ -142,7 +142,7 @@ def cmd_plan(a):
         local = energy_words(float(s.get("energy", 0.5)), ew) + ([s["style"]] if s.get("style") else [])
         lneg = []
         for ev in events:
-            # OMH's synth_music.py spec writes events as {"kind", "at"}; upstream writes {"type", "t"}.
+            # OMH specs write events as {"kind", "at"}; upstream writes {"type", "t"}.
             ev = {**ev, "t": ev.get("t", ev.get("at")), "type": ev.get("type", ev.get("kind"))}
             t = float(ev["t"])
             if abs(t - st) < 0.4 and ev["type"] in ("hit", "boom", "braam"):

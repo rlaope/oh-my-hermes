@@ -21,7 +21,7 @@ FIRST_VALUE_PACKS: tuple[dict[str, object], ...] = (
             "Use OMH frontend for: make this page feel natural, "
             "fix broken responsive layout, and require visual QA."
         ),
-        "primary_workflows": ("frontend", "design-quality-gate", "visual-qa", "accessibility-audit"),
+        "primary_workflows": ("frontend", "visual-qa", "accessibility-audit"),
         "harness_surfaces": (),
         "conceptual_surfaces": (),
         "family_ids": ("create_materials_and_visuals",),

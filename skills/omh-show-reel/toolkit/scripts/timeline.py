@@ -123,6 +123,13 @@ def compile_timeline(spec):
     return {**config, "cues": resolved, "alignment": spec.get("alignment", []), "alignment_evidence": "caller_supplied_not_verified"}
 
 
+def authored_cues(timeline):
+    """[(name, seconds)] in time order of the cues a person named, without the bar, hit, line and scene cues compose() adds."""
+    rows = [(name, time) for name, time in (timeline.get("cues") or {}).items()
+            if not re.fullmatch(r"bar\d+|music\.(hit|drop)\d+|(scene|line)\..+", name)]
+    return sorted(rows, key=lambda row: row[1])
+
+
 def envelope(path, dt, db_floor=None, ffmpeg="ffmpeg"):
     """Loudness curve 0..1: narration is peak per block over the line maximum, music is RMS mapped db_floor..0 dB."""
     rate = 8000
@@ -284,11 +291,11 @@ def compose(script_path, music_analysis=None, ffmpeg="ffmpeg"):
             continue
         t += float(e.get("offset", 0))
         f = e.get("file")
-        if not f:  # provider mp3 or synthesized wav
-            f = next((c for c in (f"audio/sfx/{e['name']}.mp3", f"audio/sfx/{e['name']}.wav") if (proj / c).exists()), f"audio/sfx/{e['name']}.mp3")
+        if not f:  # the converted WAV mix.py reads, else the provider's mp3
+            f = next((c for c in (f"audio/sfx/{e['name']}.wav", f"audio/sfx/{e['name']}.mp3") if (proj / c).exists()), f"audio/sfx/{e['name']}.mp3")
         if not (proj / f).exists():
-            warns.append(f"sfx {e['name']}: missing file {f} (make it with synth_music.py or the opt-in eleven.py sfx)")
-        sfx.append({"name": e["name"], "file": f, "t": round(t, 3), "gain_db": e.get("gain_db", -6), "align": e.get("align", "start")})
+            warns.append(f"sfx {e['name']}: missing file {f} (a file you supply or the opt-in eleven.py sfx)")
+        sfx.append({"name": e["name"], "file": f, "t": round(t, 3), "gain_db": e.get("gain_db", -6), "align": e.get("align", "onset")})
 
     music = cfg.get("music")
     if music and music.get("file") and not (proj / music["file"]).exists():

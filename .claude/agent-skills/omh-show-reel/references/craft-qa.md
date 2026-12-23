@@ -22,7 +22,7 @@ Script paths on this page use `S=<skill_dir>/toolkit/scripts`, where `<skill_dir
 | 1. Material | Right after making images and cutouts | Hand or face anomalies, mixed-in text or logos, letterboxing, palette | `prep_images.py --sheet` |
 | 2. Style frames | Right after making 1 to 2 representative frames per segment | Is it good enough to use as a poster, do the segments look like different works, did "cliche screen" elements get in without a reason | `render.mjs --stills` + `contact_sheet.py --dir` |
 | 3. Per-scene stills | Each time a scene is written | start+0.5 / cue+0.4 / end-0.6 seconds | Same |
-| 4. Draft critique | After all scenes exist, and on every fix | The eight questions in "Critique" below, the whole flow at 1-second intervals, frame strips of key moments, scene boundaries ±3 frames, frozen stretches and large motion | `render.mjs --scale 0.5` + `contact_sheet.py --every 1` / `--around` + `motion_check.py` |
+| 4. Draft critique | After all scenes exist, and on every fix | The eight questions in "Critique" below, the whole flow at 1-second intervals, frame strips of key moments, scene boundaries ±3 frames, frozen stretches and large motion | `render.mjs --scale 0.5` + `contact_sheet.py --every 1` / `--around` / `--beats` / `--cuts` / `--story` + `motion_check.py` |
 | 5. Audio | Right after the mix | Loudness, true peak, sound effects the bed covers; each narration line by ear | `mix.py` receipt (`loudness`, `buried_hits`) |
 | 6. Finished cut | Right after finishing | Spec, loudness, black stretches, one-frame flashes, sound length, freezes, final sheet | `qa_check.py --audio-mode MODE` + `motion_check.py` |
 
@@ -84,7 +84,7 @@ Sound:
 - [ ] The narration clips carry no audible room echo (`mix.py` adds none)
 - [ ] (Only if there is speech and the user approved paid STT) in the finished-mix transcript every line is correct, especially names, numbers and years
 - [ ] On-screen hits and sound effects are on the same frame. Impact sounds do not cover key words
-- [ ] -14 LUFS ±1, true peak ≤ -1 dBFS
+- [ ] -14 LUFS ±1 (not in `effects` mode), true peak ≤ -1 dBFS
 
 Spec:
 
@@ -110,13 +110,14 @@ These are defects that actually occurred in past productions.
 ## How to read the automated review (qa_check.py)
 
 ```bash
-python3 $S/qa_check.py out/<name>.mp4 --audio-mode music-only --policy qa-policy.json --ffmpeg /explicit/ffmpeg --ffprobe /explicit/ffprobe   # --audio-mode is required
+python3 $S/qa_check.py out/<name>.mp4 --audio-mode music-only --aspect 16:9 --policy qa-policy.json --ffmpeg /explicit/ffmpeg --ffprobe /explicit/ffprobe   # --audio-mode is required
 ```
 
 - **Excessive flashing** (`flash_review_required` in `motion_check.py`): more than 3 opposing brightness jumps per second. Reduce the flash intensity and count (risk of photosensitive seizures).
 - **Motion** (`motion_check.py`): `unannotated_stillness` gives each freeze with its time, and `still_run_detail` says whether the picture was `frozen` or `small_motion_only` (a cursor or caret). A new event (an entrance, a rearrangement, a camera move) or a moving surface behind the scene works better than a subtle drift. What to fill it with is decided by that segment's art direction.
-- **`black_stretch`, `all_black`**: frames with nothing but near-black, longer than 0.25 s inside the film or 1 s at either end. Text on black and dark moods are not flagged. Declare a deliberate one in the policy: `"black_beats": [{"start": 3, "end": 3.7, "reason": "breath before the drop"}]`. A film that is black from end to end never passes.
+- **`black_stretch`, `all_black`**: frames with nothing but near-black (up to code 9, also under film grain), longer than 0.25 s inside the film or 1 s at either end. Text on black and dark moods are not flagged. Declare a deliberate one in the policy: `"black_beats": [{"start": 3, "end": 3.7, "reason": "breath before the drop"}]`. A film that is black from end to end never passes.
 - **`black_flash`, `white_flash`**: one or two full black or white frames between normal ones, usually a missing scene at a cut. Declare a deliberate hit the same way in `flash_beats`.
+- **`aspect`**: the picture a player shows is not the ordered shape. `shown`, `coded`, `sample_aspect_ratio` and `rotation` say which of them is wrong.
 - **`audio_length`**: the sound ends more than 0.25 s before or after the picture. **`leading_silence`, `trailing_silence`**: music that starts late or stops early. For a film that means to open or end in silence, keep the track as long as the picture and declare the stretch in `silent_beats`, like `black_beats`.
 - View the final sheet (`qa/final_sheet*.png`) with Read. The automated checks do not catch overlapping text, font substitution, or typos.
 
@@ -154,7 +155,7 @@ Preview: open the master file above.
 - What Claude decided (mood, length, aspect ratio, whether to narrate, etc.) and why
 - Segments rebuilt in critique and why (`qa/critique_*.md`)
 - What was reflected differently from the request (such as a career order that differs from the research) and why
-- Features that could not be used and the fallback path (e.g. Music API unavailable -> synthesized music)
+- Features that could not be used and the fallback path (e.g. no licensed track -> delivered without music)
 
 ### Check before publishing
 - Rights to every photo not supplied by the user, and photos where signatures or official seals are visible
@@ -172,7 +173,7 @@ Preview: open the master file above.
 Put it at the top level of the project folder. Write it so the next worker (or the next session) can remake everything as is.
 
 - Concept summary (what was chosen, discarded candidates), structure table (time, segment, scene, narration, evidence source), where the critique records are
-- Tools, models, voices, and settings used (voice_id, model, settings, music plan or synthesis spec)
+- Tools, models, voices, and settings used (voice_id, model, settings, music plan)
 - Photo source table, list of AI-generated images and where the prompts are (`assets/gen/.codex-imagegen-logs/`)
 - Facts reflected differently from the request, items to check before publishing
 - Regeneration commands (in the same order as "When fixing" above, with real paths)

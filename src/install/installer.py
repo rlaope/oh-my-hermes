@@ -2140,7 +2140,7 @@ _OMH_HOME_EXTRA_ENTRIES = frozenset({
     "jev",  # jev_ask_store
     "documents",  # document_chunk_plan.documents_root
     "adapter-quality",  # omh.adapter_quality
-    "design-direction-iterations",  # workflows.design_direction_iterations_store
+    "design-direction-iterations",  # retired producer; homes from earlier releases still hold it
     "skills-import-manifest.json",  # workflows.external_rule_import
     "plans", "plan-variants", "plan-context",  # system.paths.project_artifact_dir
     "codegraph",  # codegraph.schema, when the home is a repository's .omh

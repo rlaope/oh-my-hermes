@@ -96,12 +96,9 @@ The Apple-specific gap is platform judgment, not another generic quality gate.
 
 | Existing skill | Its responsibility | What Apple Design adds |
 | --- | --- | --- |
-| `omh-design-orchestration` | Broad design direction and selection of downstream specialists | An Apple-specific brief once the platform or style intent is known |
-| `omh-frontend` | Web/TUI design systems, implementation preparation, responsive states, and performance | A distinction between native Apple conventions and deliberate web adaptations |
-| `omh-design-quality-gate` | Quality across websites, decks, PDFs, and other visual deliverables | Current Apple HIG sources rather than a general premium-design bar |
+| `omh-frontend` | Broad design direction, web/TUI design systems, implementation preparation, responsive states, and performance | A distinction between native Apple conventions and deliberate web adaptations |
 | `omh-accessibility-audit` | Accessibility findings and observed conformance checks | Apple platform settings and input conventions to include in the audit |
-| `omh-visual-qa` | Fresh rendered evidence and visual verdicts | Platform-specific questions for capture and review, not a substitute verdict |
-| `omh-award-bar-score` | Assessment against an external award's published judging model | No award score or claim that Apple-style work must resemble an award website |
+| `omh-visual-qa` | Fresh rendered evidence, quality across websites, decks, and PDFs, a published award rubric, and visual verdicts | Current Apple HIG sources and platform-specific questions for review, not a substitute verdict or an award score |
 
 Implementation remains with the selected coding owner. Web implementation can
 use `frontend`; native work goes to the selected owner with the native platform

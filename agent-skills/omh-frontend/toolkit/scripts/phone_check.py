@@ -43,6 +43,34 @@ PAST_LEFT_EDGE_NOTE = ("this page starts at its right edge and overflows to the 
                        "whose left edge lies left of page x 0, a document coordinate and not the screen's "
                        "left edge at load; " + PAST_EDGE_NOTE)
 
+# Tree reads and the listed selector, shared with page_check.py and its siblings.
+TREE_JS = """
+  const own = (proto, name) => {
+    const get = Object.getOwnPropertyDescriptor(proto, name).get;
+    return (node) => get.call(node);
+  };
+  const parentOf = own(Node.prototype, 'parentElement');
+  const kindOf = own(Node.prototype, 'nodeType');
+  // `form.id` is the control itself when the form holds <input name="id">.
+  const idOf = (node) => Element.prototype.getAttribute.call(node, 'id');
+  const path = (el, depth = 5, useId = true) => {
+    const parts = [];
+    let node = el;
+    while (node && kindOf(node) === 1 && parts.length < depth) {
+      let part = CSS.escape(node.localName);
+      const id = useId && idOf(node);
+      if (id) { parts.unshift(part + '#' + CSS.escape(id)); break; }
+      const above = parentOf(node);
+      const same = above ? Array.from(above.children).filter((c) => c.localName === node.localName) : [];
+      if (same.length > 1) part += ':nth-of-type(' + (same.indexOf(node) + 1) + ')';
+      parts.unshift(part);
+      if (node === document.body) break;
+      node = above;
+    }
+    return parts.join(' > ');
+  };
+"""
+
 # One fixed script; every user string reaches it as a plain argument, never as code.
 # It classifies every shown element in the page and returns a count over all of
 # them; only the listed examples stop at `list_limit`, so output stays bounded.
@@ -64,15 +92,9 @@ PAGE_SCRIPT = """
   // <input name="parentElement"> makes its <form> answer with that input,
   // whose parent is the form again, and a walk that trusts it never ends.
   // The other reads shared with the left-start path are as they always were.
-  const own = (proto, name) => {
-    const get = Object.getOwnPropertyDescriptor(proto, name).get;
-    return (node) => get.call(node);
-  };
-  const pageRoot = own(Document.prototype, 'documentElement')(document);
+%TREE%  const pageRoot = own(Document.prototype, 'documentElement')(document);
   const pageBody = own(Document.prototype, 'body')(document);
   const pageScroller = own(Document.prototype, 'scrollingElement')(document);
-  const parentOf = own(Node.prototype, 'parentElement');
-  const kindOf = own(Node.prototype, 'nodeType');
   // Only an HTML element has an offsetParent; anything else keeps its own
   // answer (none), and has no named controls to shadow it.
   const htmlOffsetParent = own(HTMLElement.prototype, 'offsetParent');
@@ -91,21 +113,6 @@ PAGE_SCRIPT = """
     if (r.width <= 0 || r.height <= 0) return false;
     const cs = getComputedStyle(el);
     return cs.visibility !== 'hidden' && cs.display !== 'none';
-  };
-  const path = (el) => {
-    const parts = [];
-    let node = el;
-    while (node && kindOf(node) === 1 && parts.length < 5) {
-      let part = node.localName;
-      if (node.id) { parts.unshift(part + '#' + CSS.escape(node.id)); break; }
-      const above = parentOf(node);
-      const same = above ? Array.from(above.children).filter((c) => c.localName === node.localName) : [];
-      if (same.length > 1) part += ':nth-of-type(' + (same.indexOf(node) + 1) + ')';
-      parts.unshift(part);
-      if (node === document.body) break;
-      node = above;
-    }
-    return parts.join(' > ');
   };
   const firstShown = (selector) => {
     for (const el of document.querySelectorAll(selector)) {
@@ -235,7 +242,7 @@ PAGE_SCRIPT = """
   });
   return out;
 }
-"""
+""".replace("%TREE%", TREE_JS.strip("\n") + "\n")
 
 
 # ---- pure helpers (no browser) -------------------------------------------------
@@ -399,6 +406,15 @@ def parser():
     return cli
 
 
+def check_browser(value):
+    if not value:
+        return None
+    browser = Path(value)
+    if not browser.is_file() or not os.access(browser, os.X_OK):
+        raise ValueError("--browser is not an executable file")
+    return browser
+
+
 def validate(args):
     for name in ("width", "height"):
         value = getattr(args, name)
@@ -415,11 +431,7 @@ def validate(args):
         raise ValueError("--measure needs at least one selector")
     if args.data is not None and not args.data.strip():
         raise ValueError("--data must not be empty")
-    browser = None
-    if args.browser:
-        browser = Path(args.browser)
-        if not browser.is_file() or not os.access(browser, os.X_OK):
-            raise ValueError("--browser is not an executable file")
+    browser = check_browser(args.browser)
     target, url = resolve_target(args.target)
     shot = check_shot_path(args.shot) if args.shot else None
     return {"target": target, "url": url, "measure": measure, "shot": shot, "browser": browser}
@@ -518,30 +530,53 @@ def write_new_file(value, data):
     return path
 
 
-def measure_page(args, plan, emu):
+def load_playwright():
     try:
         from playwright.sync_api import Error as PlaywrightError
         from playwright.sync_api import sync_playwright
     except ImportError as exc:
         raise RunError("Playwright is not installed; run `pip install playwright` and "
                        "`playwright install chromium`, or pass --browser") from exc
+    return PlaywrightError, sync_playwright
+
+
+def launch_chromium(pw, executable, millis, playwright_error, args=()):
+    launch = {"executable_path": str(executable)} if executable else {}
+    if args:
+        launch["args"] = list(args)
+    try:
+        return pw.chromium.launch(timeout=millis, **launch)
+    except playwright_error as exc:
+        raise RunError("could not start Chromium (try `playwright install chromium` or "
+                       f"--browser): {str(exc).splitlines()[0]}") from exc
+
+
+def context_options(emu):
+    options = {"viewport": {"width": emu["width"], "height": emu["height"]},
+               "device_scale_factor": emu["device_scale_factor"],
+               "is_mobile": emu["mobile"], "has_touch": emu["touch"]}
+    if emu["user_agent"]:
+        options["user_agent"] = emu["user_agent"]
+    return options
+
+
+def page_script_options(width, data=None, measure=()):
+    return {"width": width, "data": data, "default_data": DEFAULT_DATA_SELECTOR,
+            "action_selector": ACTION_SELECTOR, "target_selector": TARGET_SELECTOR,
+            "field_selector": FIELD_SELECTOR, "measure": list(measure), "list_limit": LIST_LIMIT,
+            "min_target_px": MIN_TARGET_PX, "min_input_font_px": MIN_INPUT_FONT_PX,
+            "non_text_types": list(NON_TEXT_INPUT_TYPES)}
+
+
+def measure_page(args, plan, emu):
+    PlaywrightError, sync_playwright = load_playwright()
     millis = int(args.timeout * 1000)
     errors = []
     try:
         with sync_playwright() as pw:
-            launch = {"executable_path": str(plan["browser"])} if plan["browser"] else {}
+            browser = launch_chromium(pw, plan["browser"], millis, PlaywrightError)
             try:
-                browser = pw.chromium.launch(timeout=millis, **launch)
-            except PlaywrightError as exc:
-                raise RunError("could not start Chromium (try `playwright install chromium` or "
-                               f"--browser): {str(exc).splitlines()[0]}") from exc
-            try:
-                options = {"viewport": {"width": emu["width"], "height": emu["height"]},
-                           "device_scale_factor": emu["device_scale_factor"],
-                           "is_mobile": emu["mobile"], "has_touch": emu["touch"]}
-                if emu["user_agent"]:
-                    options["user_agent"] = emu["user_agent"]
-                context = browser.new_context(**options)
+                context = browser.new_context(**context_options(emu))
                 page = context.new_page()
                 page.set_default_timeout(millis)
                 page.on("console", lambda m: errors.append({"source": "console", "text": m.text[:300]})
@@ -555,12 +590,7 @@ def measure_page(args, plan, emu):
                     raise RunError(f"navigation failed: HTTP {response.status}")
                 page.wait_for_timeout(300)
                 try:
-                    raw = page.evaluate(PAGE_SCRIPT, {
-                        "width": emu["width"], "data": args.data, "default_data": DEFAULT_DATA_SELECTOR,
-                        "action_selector": ACTION_SELECTOR, "target_selector": TARGET_SELECTOR,
-                        "field_selector": FIELD_SELECTOR, "measure": plan["measure"], "list_limit": LIST_LIMIT,
-                        "min_target_px": MIN_TARGET_PX, "min_input_font_px": MIN_INPUT_FONT_PX,
-                        "non_text_types": list(NON_TEXT_INPUT_TYPES)})
+                    raw = page.evaluate(PAGE_SCRIPT, page_script_options(emu["width"], args.data, plan["measure"]))
                 except PlaywrightError as exc:
                     raise RunError(f"measuring failed (check the selectors): {str(exc).splitlines()[0]}") from exc
                 if plan["shot"] is not None:

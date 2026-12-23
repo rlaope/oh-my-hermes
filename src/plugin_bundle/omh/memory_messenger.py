@@ -320,6 +320,80 @@ class HermesAuthorization:
             return False
         return any(same_person(conversation.platform, conversation.partner, alias, self._home) for alias in authorized.people[0])
 
+    def single_operator_profile(self) -> bool:
+        """True when Hermes authorizes at most one messenger person per platform on this profile.
+
+        A Kanban worker runs on the profile's behalf without a live console login;
+        when multiple messenger users, an allow-all flag, or an unlisted config
+        grant can submit `/persistent` or `/kanban` work to the same profile, a
+        card is not guaranteed to be the operator's own request and fails closed.
+        """
+        if self._home is None:
+            return False
+        environ = os.environ if self._environ is None else self._environ
+        dotenv = self._files.read(self._home / ".env", _parse_dotenv)
+        if dotenv is None:
+            return False
+        if self._files.read(self._home / "config.yaml", _config_grants_unlisted) is not False:
+            return False
+        for source in (environ, dotenv):
+            if str(source.get(GLOBAL_ALLOW_ALL_ENV, "") or "").strip().lower() in _TRUTHY:
+                return False
+            if "*" in _split(str(source.get(GLOBAL_ALLOWLIST_ENV, "") or "")):
+                return False
+        for key, value in dotenv.items():
+            if key.endswith("_ALLOW_ALL_USERS") and str(value or "").strip().lower() in _TRUTHY:
+                return False
+        for platform in ALLOWLIST_ENV:
+            authorized = self.authorized(platform)
+            if authorized.state != AUTH_CLOSED or len(authorized.people) > 1:
+                return False
+        # Discord is excluded from ALLOWLIST_ENV (it has no DM check), but
+        # Discord users can still submit `/persistent` cards when authorized.
+        for source in (environ, dotenv):
+            if str(source.get("DISCORD_ALLOW_ALL_USERS", "") or "").strip().lower() in _TRUTHY:
+                return False
+        discord_ids: set[str] = set()
+        for source in (environ, dotenv):
+            discord_ids.update(_split(str(source.get("DISCORD_ALLOWED_USERS", "") or "")))
+            discord_ids.update(
+                entry
+                for entry in _split(str(source.get(GLOBAL_ALLOWLIST_ENV, "") or ""))
+                if entry == "*" or _SNOWFLAKE.fullmatch(entry)
+            )
+        for path in (
+            self._home / "platforms" / "pairing" / "discord-approved.json",
+            self._home / "pairing" / "discord-approved.json",
+        ):
+            approved = self._files.read(path, _parse_approved)
+            if approved is None:
+                return False
+            discord_ids.update(approved)
+        if "*" in discord_ids or len(discord_ids) > 1:
+            return False
+        # Any additional platform configured in `.env` or pairing files.
+        known_allow_vars = set(ALLOWLIST_ENV.values()) | {GLOBAL_ALLOWLIST_ENV, "DISCORD_ALLOWED_USERS"}
+        for key, value in dotenv.items():
+            if key.endswith("_ALLOWED_USERS") and key not in known_allow_vars:
+                entries = set(_split(str(value or "")))
+                if "*" in entries or len(entries) > 1:
+                    return False
+        known_pairing_files = {f"{p}-approved.json" for p in (*ALLOWLIST_ENV, "discord")}
+        for pairing_dir in (self._home / "platforms" / "pairing", self._home / "pairing"):
+            if pairing_dir.is_symlink() or not pairing_dir.is_dir():
+                continue
+            try:
+                entries_iter = sorted(pairing_dir.glob("*-approved.json"))
+            except OSError:
+                return False
+            for path in entries_iter:
+                if path.name in known_pairing_files:
+                    continue
+                approved = self._files.read(path, _parse_approved)
+                if approved is None or "*" in approved or len(approved) > 1:
+                    return False
+        return True
+
     def _people(self, platform: str, ids: set[str]) -> tuple[frozenset[str], ...]:
         """One alias set per person: WhatsApp's phone, LID and "+"/device spellings of one person merge."""
         people: list[frozenset[str]] = []

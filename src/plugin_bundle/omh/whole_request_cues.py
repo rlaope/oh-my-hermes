@@ -24,16 +24,21 @@ from .text_fold import _drop_combining
 WHOLE_REQUEST_PHRASES: dict[str, tuple[str, ...]] = {
     "frontend": (
         "make this page beautiful", "make this page look better", "polish this page", "polish this UI",
-        "match this screenshot exactly", "이 페이지 예쁘게 만들어줘",
+        "match this screenshot exactly", "이 페이지 예쁘게 만들어줘", "beautiful website", "premium design",
+        "high quality design",
     ),
     "visual-qa": (
         "is this page good", "does this page look good", "review the design of this page", "critique this page",
         "critique this UI", "디자인 평가해줘",
+        # Folded in from two retired skills; inside a longer sentence these are
+        # ordinary nouns.
+        "design award", "award bar score", "publishing quality", "pdf design quality", "ppt design quality",
+        "pastikan desain memenuhi standar premium",
     ),
 }
 _TRAILING_COURTESY = frozenset({"please", "pls", "plz"})
 _KOREAN_SOFTENERS = frozenset({"좀", "하나"})
-_KOREAN_REQUEST_VERBS = ("만들어", "평가해")
+_KOREAN_REQUEST_VERBS = ("만들어", "평가해", "올려", "높여", "개선해", "바꿔")
 _KOREAN_POLITE_WORDS = {f"{verb}주세요": f"{verb}줘" for verb in _KOREAN_REQUEST_VERBS}
 _KOREAN_SPACED_ENDINGS = {
     (verb, ending): f"{verb}줘" for verb in _KOREAN_REQUEST_VERBS for ending in ("줘", "주세요")

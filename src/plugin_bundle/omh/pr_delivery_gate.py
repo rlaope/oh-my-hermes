@@ -46,12 +46,15 @@ is the fail-closed direction). Only `git` and `gh` are recognized forge CLIs.
 
 from __future__ import annotations
 
+import ast
 import fnmatch
+import io
 import json
 import os
 import re
 import shlex
 import threading
+import tokenize
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Final
@@ -327,6 +330,17 @@ _RUNTIME_DIR: Final = "runtime"  # the store's parent, `<omh_home>/runtime/pr_de
 # `.omh-benchmark-answer.json` or `test_runtime.py` do not flag every `*` in the command, while
 # shell separators (`;`, `&&`, `"${OMH_HOME}"`, `${OMH_HOME}/*/*`) still match.
 _NEAR_STORE_RE: Final = re.compile(r"(?<![a-z0-9_.-])(?:\.omh|omh_home|runtime)(?![a-z0-9_.-])")
+_OMH_HOME_RE: Final = re.compile(r"(?<![a-z0-9_.-])omh_home(?![a-z0-9_.-])")
+_ANCHOR_UNSAFE_MARK: Final = frozenset("*?[{}$%`()")
+_SYMLINK_COMMANDS: Final = frozenset({"ln", "mklink", "new-item", "ni"})
+_PYTHON_EXEC_RE: Final = re.compile(r"^(?:.*/)?python(?:\d+(?:\.\d+)*)?(?:\.exe)?$", re.IGNORECASE)
+_PYTHON_FLAG_WITH_ARG: Final = frozenset({"-W", "-X"})
+_PYTHON_SAFE_BOOL_FLAGS: Final = frozenset("bBdEiIOPqSsuvx")
+_HEREDOC_SEPARATORS: Final = frozenset({"&&", "||", ";"})
+_HEREDOC_FORBIDDEN_OPS: Final = frozenset({"|", "|&", "&", "(", ")", ";;", ";&", ";;&"})
+_QUOTED_HEREDOC_RE: Final = re.compile(
+    r"""^(?P<head>[^\n|&;<>]*?)(?P<op><<-?)[ \t]*(?:(?P<q>['"])(?P<tag1>[A-Za-z_][A-Za-z0-9_]*)(?P=q)|\\(?P<tag2>[A-Za-z_][A-Za-z0-9_]*))(?P<tail>[^\n]*)$"""
+)
 _SINGLE_CHAR_CLASS: Final = re.compile(r"\[([a-z0-9_])\]")
 _MIN_STORE_GLOB_STEM: Final = 3
 
@@ -1358,13 +1372,60 @@ def _glob_names_store(part: str, parent: str, near_store: bool) -> bool:
     return near_store or parent_matches_runtime
 
 
-def _names_store(token: str, near_store: bool = False) -> bool:
+def _anchored_outside_store(parts: list[str], index: int) -> bool:
+    """Whether `parts[index]` sits under an explicit root outside `.omh` and `runtime`.
+
+    Requires an explicit root (`/...`, `~/...`, `~user/...`, or `C:/...`), at least
+    one concrete non-store leading directory before any glob, and no `.omh`, `runtime`,
+    `..`, or shell expansion anywhere in `parts[:index]`.
+    """
+    if index <= 0:
+        return False
+    prefix = parts[:index]
+    root = prefix[0]
+    is_root = (
+        root == ""
+        or (root.startswith("~") and not any(ch in _ANCHOR_UNSAFE_MARK for ch in root))
+        or (len(root) == 2 and root[0].isalpha() and root[1] == ":")
+    )
+    if not is_root:
+        return False
+    leading_literal = False
+    seen_glob = False
+    for seg in prefix[1:]:
+        if not seg or seg == ".":
+            continue
+        norm = _windows_part(seg)
+        if seg == ".." or not norm or norm in {".omh", _RUNTIME_DIR, _STORE_DIR}:
+            return False
+        if any(ch in "$%`()" for ch in seg):
+            return False
+        if any(ch in _STORE_GLOB for ch in seg):
+            if "{" in seg or any(
+                fnmatch.fnmatchcase(protected, norm)
+                for protected in (".omh", _RUNTIME_DIR, _STORE_DIR)
+            ):
+                return False
+            seen_glob = True
+        elif not seen_glob:
+            leading_literal = True
+    return leading_literal
+
+
+def _names_store(token: str, near_store: bool = False, *, allow_anchored: bool = True) -> bool:
     lowered = token.replace("\\", "/").lower()
     if "pr_delivery/" in lowered or lowered.endswith("/pr_delivery") or _STORE_PATH.search(lowered):
         return True
     # A glob that the shell would expand to the store's directory (`pr_deliver?/`, `pr_*`, `runtime/*`).
     parts = lowered.split("/")
-    return any(_glob_names_store(part, parts[i - 1] if i else "", near_store) for i, part in enumerate(parts))
+    return any(
+        _glob_names_store(
+            part,
+            parts[i - 1] if i else "",
+            near_store and not (allow_anchored and _anchored_outside_store(parts, i)),
+        )
+        for i, part in enumerate(parts)
+    )
 
 
 # The mark every true answer below needs somewhere in the command's text, and
@@ -1403,7 +1464,9 @@ _RG_TREE_EXCLUSION: Final = re.compile(r"(?:--i?glob=|-g)?!\*\*/[\w.-]+(?:/[\w.-
 _PLAIN_ECHO: Final = re.compile(r"echo(?:[ \t]+(?:[a-z0-9]+|\*))+[ \t]*")
 
 
-def _tokens_name_store(tokens: list[str], near_store: bool, *, nested: bool) -> bool:
+def _tokens_name_store(
+    tokens: list[str], near_store: bool, *, nested: bool, allow_anchored: bool = True
+) -> bool:
     """Discount data stars only at their argument positions, never a whole command."""
     # A quoted query reaches the recursive pass as its own text, including
     # inside a Python string in a here-document or a remote shell command.
@@ -1427,12 +1490,177 @@ def _tokens_name_store(tokens: list[str], near_store: bool, *, nested: bool) -> 
             and _STORE_DIR not in token.lower() and _RG_TREE_EXCLUSION.fullmatch(token)
         ):
             continue
-        if _names_store(token, near_store):
+        if _names_store(token, near_store, allow_anchored=allow_anchored):
             return True
     return False
 
 
-def _names_grant_change(command: str, depth: int = 0) -> bool:
+def _has_symlink_command(tokens: list[str], folded: str) -> bool:
+    if "symlink" in folded:
+        return True
+    for segment in _segments(tokens):
+        if not segment:
+            continue
+        unwrapped = _unwrap(segment)
+        if isinstance(unwrapped, str):
+            return True  # unreadable wrapper (e.g. `env -S ...`) fails closed
+        _, words, _ = unwrapped
+        if not words:
+            continue
+        head = _basename(words[0]).lower()
+        if head in _SYMLINK_COMMANDS or head in _SHELLS or head in _WINDOWS_SHELLS or head == "eval":
+            return True
+    return False
+
+
+def _python_dash_c_index(segment: list[str]) -> int | None:
+    """Index of the Python source argument in `python3 [flags] -c <code>`, else None."""
+    if not segment or not _PYTHON_EXEC_RE.match(segment[0].replace("\\", "/")):
+        return None
+    i = 1
+    while i < len(segment):
+        tok = segment[i]
+        if tok == "-c":
+            return i + 1 if i + 1 < len(segment) else None
+        if tok in _PYTHON_FLAG_WITH_ARG:
+            i += 2
+            continue
+        if tok.startswith("-") and tok != "-":
+            i += 1
+            continue
+        return None
+    return None
+
+
+def _extract_python_tail_args(tail: str) -> list[str] | None:
+    """Return non-redirection argv tokens from a heredoc opener tail's first command, else None."""
+    stripped = tail.strip()
+    if not stripped:
+        return []
+    tail_tokens = _tokens(stripped)
+    if not tail_tokens:
+        return None
+    args: list[str] = []
+    i = 0
+    while i < len(tail_tokens):
+        tok = tail_tokens[i]
+        if tok in _HEREDOC_SEPARATORS:
+            break
+        if tok in _HEREDOC_FORBIDDEN_OPS or tok.startswith("<<"):
+            return None
+        if _REDIRECT.fullmatch(tok):
+            if i + 1 >= len(tail_tokens) or _OPERATOR_RUN.fullmatch(tail_tokens[i + 1]):
+                return None
+            i += 2
+            continue
+        if tok.isdigit() and i + 1 < len(tail_tokens) and _REDIRECT.fullmatch(tail_tokens[i + 1]):
+            if i + 2 >= len(tail_tokens) or _OPERATOR_RUN.fullmatch(tail_tokens[i + 2]):
+                return None
+            i += 3
+            continue
+        if _OPERATOR_RUN.fullmatch(tok):
+            return None
+        args.append(tok)
+        i += 1
+    if any(tok in _HEREDOC_FORBIDDEN_OPS for tok in tail_tokens[i:]):
+        return None
+    return args
+
+
+def _valid_python_stdin_args(args: list[str]) -> bool:
+    """Whether Python argv reads source from stdin (never `-c`, `-m`, combined `-uc`, or a script path)."""
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok == "-":
+            return True
+        if tok in _PYTHON_FLAG_WITH_ARG:
+            if i + 1 >= len(args):
+                return False
+            i += 2
+            continue
+        if tok.startswith("-") and len(tok) > 1 and not tok.startswith("--"):
+            if all(ch in _PYTHON_SAFE_BOOL_FLAGS for ch in tok[1:]):
+                i += 1
+                continue
+            return False
+        return False
+    return True
+
+
+def _split_quoted_python_heredoc(command: str) -> tuple[str, str] | None:
+    """Split a quoted Python heredoc (`python3 - <<'TAG' ... TAG`) into `(shell_lines, python_body)`."""
+    if "\n" not in command or "<<" not in command:
+        return None
+    lines = command.splitlines()
+    match = _QUOTED_HEREDOC_RE.match(lines[0])
+    if match is None:
+        return None
+    head = match.group("head").strip()
+    tail = match.group("tail")
+    head_tokens = _tokens(head)
+    if not head_tokens or not _PYTHON_EXEC_RE.match(head_tokens[0].replace("\\", "/")):
+        return None
+    tail_args = _extract_python_tail_args(tail)
+    if tail_args is None:
+        return None
+    if not _valid_python_stdin_args(head_tokens[1:] + tail_args):
+        return None
+    tag = match.group("tag1") or match.group("tag2")
+    strip_tabs = match.group("op") == "<<-"
+    end_idx = None
+    for idx in range(1, len(lines)):
+        candidate = lines[idx].lstrip("\t") if strip_tabs else lines[idx]
+        if candidate == tag:
+            end_idx = idx
+            break
+    if end_idx is None:
+        return None
+    body = "\n".join(lines[1:end_idx])
+    shell_parts = [f"{head} {tail}".strip()]
+    if end_idx + 1 < len(lines):
+        shell_parts.extend(lines[end_idx + 1 :])
+    return "\n".join(part for part in shell_parts if part), body
+
+
+def _python_source_names_grant_change(
+    source: str, *, near_store: bool, allow_anchored: bool, depth: int
+) -> bool:
+    """Inspect Python source via Python's lexer so unquoted `*` (e.g. `"=" * 80`) is not a shell glob."""
+    folded = source.replace("\\", "/").lower()
+    if "pr_delivery/" in folded or _STORE_PATH.search(folded) or _GRANT_GROUP in folded:
+        return True
+    src_near = near_store or _NEAR_STORE_RE.search(folded) is not None
+    src_anchored = allow_anchored and _OMH_HOME_RE.search(folded) is None and "symlink" not in folded
+    fstring_middle = getattr(tokenize, "FSTRING_MIDDLE", None)
+    try:
+        toks = list(tokenize.generate_tokens(io.StringIO(source).readline))
+    except (tokenize.TokenError, IndentationError):
+        return True  # fail closed on malformed Python
+    for tok_type, tok_str, _, _, _ in toks:
+        if tok_type == tokenize.STRING:
+            try:
+                val = ast.literal_eval(tok_str)
+            except (SyntaxError, ValueError):
+                # Python 3.11 f-strings emit a single STRING token starting with f/F.
+                val = re.sub(r'^[rRuUbBfF]*("""|\'\'\'|"|\')', "", tok_str)
+                val = re.sub(r'("""|\'\'\'|"|\')$', "", val)
+            if isinstance(val, bytes):
+                val = val.decode("utf-8", errors="ignore")
+            if not isinstance(val, str):
+                continue
+        elif fstring_middle is not None and tok_type == fstring_middle:
+            val = tok_str
+        else:
+            continue
+        if _may_name_store(val) and _names_store(val, src_near, allow_anchored=src_anchored):
+            return True
+        if depth < _MAX_DEPTH and " " in val and _names_grant_change(val, depth + 1):
+            return True
+    return False
+
+
+def _names_grant_change(command: str, depth: int = 0, *, near_store_hint: bool = False) -> bool:
     """Whether a command line would change the grant or touch its store."""
     command = _join_continuations(command)
     folded = command.replace("\\", "/").lower()
@@ -1440,28 +1668,57 @@ def _names_grant_change(command: str, depth: int = 0) -> bool:
         return True  # a store path in any spelling, a Windows one included, which the lexer would unescape
     if _GRANT_TEXT_MARK.search(_LEXER_MARKS.sub("", command.lower())) is None:
         return False  # no path below can answer true without one of these marks
+    if depth == 0:
+        heredoc = _split_quoted_python_heredoc(command)
+        if heredoc is not None:
+            shell_lines, python_body = heredoc
+            combined_near = near_store_hint or _NEAR_STORE_RE.search(folded) is not None
+            shell_tokens = _tokens(shell_lines) if shell_lines else []
+            allow_anchored = (
+                _OMH_HOME_RE.search(folded) is None
+                and not _has_symlink_command(shell_tokens, folded)
+            )
+            if shell_lines and _names_grant_change(shell_lines, depth + 1, near_store_hint=combined_near):
+                return True
+            return _python_source_names_grant_change(
+                python_body, near_store=combined_near, allow_anchored=allow_anchored, depth=depth
+            )
     tokens = _tokens(command)
     if not tokens:
         lowered = command.lower()
         return _GRANT_COMMAND in lowered or "pr_delivery" in lowered
     # `cd ~/.omh/runtime && rm -rf *`, `cd ~/.omh && rm -rf */*`: a bare glob there still names the store.
     # A standalone echo of plain words has no path, redirect or second command.
-    near_store = _NEAR_STORE_RE.search(folded) is not None and not _PLAIN_ECHO.fullmatch(folded)
+    near_store = near_store_hint or (
+        _NEAR_STORE_RE.search(folded) is not None and not _PLAIN_ECHO.fullmatch(folded)
+    )
+    allow_anchored = (
+        _OMH_HOME_RE.search(folded) is None
+        and not _has_symlink_command(tokens, folded)
+    )
     # Include redirection targets even when a read-only query precedes them.
-    if _tokens_name_store(tokens, near_store, nested=depth > 0):
+    if _tokens_name_store(tokens, near_store, nested=depth > 0, allow_anchored=allow_anchored):
         return True
     # Windows backslash paths (`del C:\Users\u\.omh\runtime\*`) are unescaped by
     # POSIX shlex above, so also check tokens tokenized from `folded`.
     if "\\" in command:
         folded_tokens = _tokens(folded)
-        if _tokens_name_store(folded_tokens, near_store, nested=depth > 0):
+        if _tokens_name_store(folded_tokens, near_store, nested=depth > 0, allow_anchored=allow_anchored):
             return True
     for segment in _segments(tokens):
         lowered = [token.lower() for token in segment]
         if _GRANT_GROUP in lowered and (_GRANT_COMMAND in lowered or any("$" in t or "`" in t for t in lowered)):
             return True
-        if depth < _MAX_DEPTH and any(" " in token and _names_grant_change(token, depth + 1) for token in segment):
-            return True
+        py_code_idx = _python_dash_c_index(segment)
+        if depth < _MAX_DEPTH:
+            for idx, token in enumerate(segment):
+                if idx == py_code_idx:
+                    if _python_source_names_grant_change(
+                        token, near_store=near_store, allow_anchored=allow_anchored, depth=depth
+                    ):
+                        return True
+                elif " " in token and _names_grant_change(token, depth + 1):
+                    return True
     return "`" in command and _GRANT_GROUP in command.lower()
 
 

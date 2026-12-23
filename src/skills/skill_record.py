@@ -64,6 +64,7 @@ from .design_craft import FOCUS, INTERACTION_REFERENCE, REFERENCE, design_study_
 from .dag_ulw_skill import dag_ulw_reference_templates
 from .market_research_skill import REFERENCE_CONTENT as MARKET_RESEARCH_REFERENCES
 from .show_reel_references import show_reel_reference_templates
+from .visual_loop_references import image_loop_reference_templates
 from .review_methods import review_method_reference_templates
 from .geospatial_analysis_skill import geospatial_analysis_reference_templates
 from .sprite_forge_skill import sprite_forge_reference_templates
@@ -92,7 +93,7 @@ from .render import (
     application_threat_model_reference_templates,
     ask_reference_templates,
     automation_blueprint_reference_templates,
-    award_bar_score_reference_templates,
+    award_judging_reference_templates,
     channel_watch_reference_templates,
     pr_watch_reference_templates,
     app_work_intake_reference_templates,
@@ -299,6 +300,7 @@ REFERENCE_PRODUCERS: tuple[Callable[[], list[SkillReferenceTemplate]], ...] = (
     ultrawork_reference_templates,
     dag_ulw_reference_templates,
     show_reel_reference_templates,
+    image_loop_reference_templates,
     geospatial_analysis_reference_templates,
     sprite_forge_reference_templates,
     biomedical_evidence_reference_templates,
@@ -314,7 +316,7 @@ REFERENCE_PRODUCERS: tuple[Callable[[], list[SkillReferenceTemplate]], ...] = (
     _design_study_templates,
     design_reference_templates,
     apple_design_reference_templates,
-    award_bar_score_reference_templates,
+    award_judging_reference_templates,
     agent_ops_review_reference_templates,
     inference_serving_reference_templates,
     tech_debt_audit_reference_templates,

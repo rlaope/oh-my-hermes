@@ -15,13 +15,17 @@ Writes (under outdir)
   <name>_poster.jpg   the frame at --poster seconds (default 1.5 s before the end, usually the end card)
   <name>.srt          subtitle file when --timeline has narration (the same data as burned-in subtitles)
 Finally ffprobe and ebur128 check the spec and print a table (yuv420p, tv range, frame count, LUFS, true peak).
+Loudness must be near -14 LUFS. When the mix.py receipt beside --audio says it is effects alone, true peak sets the level instead,
+and a master that AAC pushed over the peak limit is encoded again lower, with the gain written to that receipt under "delivery".
 If only the audio changed, do not re-render the video; rerun only this script (with a new --name or --outdir).
 """
 import argparse
+import hashlib
 import json
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 TOOLS = {"ffmpeg": "ffmpeg", "ffprobe": "ffprobe"}
@@ -51,6 +55,20 @@ def loud(path):
     return g("I"), g("LRA"), g("Peak")
 
 
+def effects_receipt(audio):
+    """mix.py's receipt beside this very file when it says effects alone, levelled by true peak; else None."""
+    path = Path(audio).with_suffix(".receipt.json")
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, RecursionError):
+        data = None
+    if not isinstance(data, dict):
+        raise SystemExit(f"HOLD: {path} is not a mix.py receipt; remove it or run mix.py again")
+    return data if data.get("mode") == "effects" and data.get("artifact_sha256") == hashlib.sha256(Path(audio).read_bytes()).hexdigest() else None
+
+
 def srt_time(t):
     t = max(0, t)
     h, m = int(t // 3600), int(t % 3600 // 60)
@@ -71,6 +89,9 @@ def main():
     ap.add_argument("--ffprobe", default="ffprobe")
     a = ap.parse_args()
     TOOLS.update(ffmpeg=a.ffmpeg, ffprobe=a.ffprobe)
+    if a.audio and not Path(a.audio).is_file():
+        raise SystemExit(f"missing audio file: {a.audio}")
+    effects = effects_receipt(a.audio) if a.audio else None
     od = Path(a.outdir)
     od.mkdir(parents=True, exist_ok=True)
     planned = [od / f"{a.name}.mp4", od / f"{a.name}_poster.jpg", od / f"{a.name}.srt"] + ([] if a.no_web else [od / f"{a.name}_share.mp4"])
@@ -79,17 +100,38 @@ def main():
         raise SystemExit("existing output refused: " + ", ".join(existing) + "; choose a new --name or --outdir")
     v, _, fmt = probe(a.video)
     vdur = float(fmt["duration"])
-    master = od / f"{a.name}.mp4"
+    # Every file is made in a scratch folder beside its destination, which goes away however this run ends:
+    # a failed encode leaves nothing under the final names.
+    final = planned[0].parent
+    scratch = tempfile.TemporaryDirectory(dir=final, prefix=".finish-")
+    work, stem = Path(scratch.name), Path(a.name).name
+    master = work / f"{stem}.mp4"
     # Pin the colour VUI to BT.709; some players read untagged video differently.
     bsf = ["-bsf:v", "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0"]
-    cmd = [a.ffmpeg, "-v", "error", "-nostdin", "-n", "-i", a.video]
-    if a.audio:
-        cmd += ["-i", a.audio, "-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-b:a", "320k", "-ar", "48000"]
-    cmd += ["-c:v", "copy", *bsf, "-t", f"{vdur:.3f}", "-movflags", "+faststart", str(master)]
-    run(cmd)
+
+    def write_master(out, gain=0.):
+        cmd = [a.ffmpeg, "-v", "error", "-nostdin", "-n", "-i", a.video]
+        if a.audio:
+            cmd += ["-i", a.audio, "-map", "0:v:0", "-map", "1:a:0", *(["-af", f"volume={gain:.2f}dB"] if gain else []), "-c:a", "aac", "-b:a", "320k", "-ar", "48000"]
+        run([*cmd, "-c:v", "copy", *bsf, "-t", f"{vdur:.3f}", "-movflags", "+faststart", str(out)])
+
+    write_master(master)
+    gain = 0.
+    if effects:   # AAC can push a sharp hit over the limit; encode the WAV again a little lower, at most 3 times
+        for attempt in range(4):
+            _, _, tp = loud(master)
+            if tp is None or tp <= -1.0:
+                break
+            if attempt == 3:
+                raise SystemExit(f"HOLD: {master.name} still peaks at {tp} dBFS after {-gain:.2f} dB less; no file written")
+            gain += -1.6 - tp
+            tmp = master.with_name(master.stem + ".tmp.mp4")
+            tmp.unlink(missing_ok=True)
+            write_master(tmp, gain)
+            tmp.replace(master)
     outs = [master]
     if not a.no_web:
-        web = od / f"{a.name}_share.mp4"
+        web = work / f"{stem}_share.mp4"
         cmd = [a.ffmpeg, "-v", "error", "-nostdin", "-n", "-i", str(master), "-c:v", "libx264", "-preset", "slow", "-crf", "23",
                "-maxrate", "8M", "-bufsize", "16M", *(["-level:v", "4.2"] if int(probe(master)[0].get("height") or 0) <= 1080 else []), "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709",
                "-color_trc", "bt709", "-color_range", "tv"]
@@ -109,7 +151,7 @@ def main():
                 tmp.replace(web)
         outs.append(web)
     pt = a.poster if a.poster is not None else max(0, vdur - 1.5)
-    poster = od / f"{a.name}_poster.jpg"
+    poster = work / f"{stem}_poster.jpg"
     run([a.ffmpeg, "-v", "error", "-nostdin", "-n", "-ss", f"{pt:.3f}", "-i", str(master), "-frames:v", "1", "-q:v", "2", str(poster)])
     outs.append(poster)
     if a.timeline and Path(a.timeline).exists():
@@ -122,9 +164,21 @@ def main():
                 if i + 1 < len(vo):
                     end = min(end, vo[i + 1]["start"] - 0.05)
                 lines.append(f"{i + 1}\n{srt_time(x['start'] - 0.05)} --> {srt_time(end)}\n{x.get('sub') or x['text']}\n")
-            srt = od / f"{a.name}.srt"
+            srt = work / f"{stem}.srt"
             srt.write_text("\n".join(lines), encoding="utf-8")
             outs.append(srt)
+    outs = [f.replace(final / f.name) for f in outs]
+    scratch.cleanup()
+    if gain:
+        print(f"{outs[0].name}: effects lowered by {-gain:.2f} dB, because AAC encoding raised their peak")
+        receipt = Path(a.audio).with_suffix(".receipt.json")
+        effects.setdefault("delivery", {})[outs[0].name] = {"audio_gain_db": round(gain, 2)}
+        tmp = receipt.with_name(receipt.name + ".tmp")
+        try:
+            tmp.write_text(json.dumps(effects, indent=2) + "\n", encoding="utf-8")
+            tmp.replace(receipt)
+        except OSError as exc:
+            print(f"WARNING: {receipt} not updated ({exc.strerror}); {outs[0].name} has audio_gain_db {gain:.2f}", file=sys.stderr)
 
     print(f"{'file':40s} {'size':>8s}  spec")
     ok = True
@@ -140,8 +194,10 @@ def main():
             flags = []
             if v.get("pix_fmt") != "yuv420p" or v.get("color_range") not in ("tv", None):
                 flags.append("colour range (not yuv420p/tv)")
-            if au and I is not None and not (-15.5 <= I <= -12.5):
+            if au and not effects and I is not None and not (-15.5 <= I <= -12.5):
                 flags.append(f"loudness {I} LUFS (target -14)")
+            if effects and (TP is None or TP < -4):
+                flags.append(f"peak {TP}dBFS (effects alone are levelled to -1.5)")
             if au and TP is not None and TP > -0.9:
                 flags.append(f"peak {TP}dBFS (target <= -1)")
             if flags:

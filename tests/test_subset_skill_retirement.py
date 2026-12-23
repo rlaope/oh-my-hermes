@@ -1,4 +1,8 @@
-"""Retirement contract for the three strict-subset skills folded into a sibling (#1691).
+"""Retirement contract for the skills folded into a sibling.
+
+The three strict-subset skills of #1691 came first; the three design skills
+(`design-orchestration` into `frontend`, `design-quality-gate` and
+`award-bar-score` into `visual-qa`) followed with the same row shape.
 
 `performance-goal` (into `ultraperf`), `best-practice-research` (into
 `web-research`), and `autoresearch-goal` (into `research`) left the
@@ -43,7 +47,47 @@ RETIRED_INTO = {
     "performance-goal": "ultraperf",
     "best-practice-research": "web-research",
     "autoresearch-goal": "research",
+    "design-orchestration": "frontend",
+    "design-quality-gate": "visual-qa",
+    "award-bar-score": "visual-qa",
 }
+MIGRATION_RELEASES = {
+    "performance-goal": "2.0.4",
+    "best-practice-research": "2.0.4",
+    "autoresearch-goal": "2.0.4",
+    "design-orchestration": "6.0.2",
+    "design-quality-gate": "6.0.2",
+    "award-bar-score": "6.0.2",
+}
+# Cues of `design-quality-gate` that ask for a site to be made. A verdict skill
+# cannot answer them, so they moved to `frontend` instead of the target home.
+SITE_MAKING_CUES = {
+    "beautiful website": "frontend",
+    "frontend publishing": "frontend",
+    "frontend pro max": "frontend",
+    "premium design": "frontend",
+    "high quality design": "frontend",
+    "award winning": "frontend",
+    "award-winning": "frontend",
+    "award winning website": "frontend",
+    "award-winning website": "frontend",
+    "award winning design": "frontend",
+    "make it award winning": "frontend",
+}
+# Bare award words that asked before the fold, measured on its base, and still
+# do. The question names the target home instead of the retired contract.
+CUES_THAT_ONLY_ASKED = frozenset(
+    {
+        "award ready",
+        "award winning",
+        "awwwards",
+        "cssda",
+        "score my site",
+        "site of the day",
+        "website of the day",
+        "wotd",
+    }
+)
 REPO_ROOT = Path(__file__).parent.parent
 
 # Legacy cues whose dispatch owner was already another workflow before the
@@ -59,7 +103,7 @@ def _definitions() -> dict[str, object]:
 
 
 class RetiredSurfaceTests(unittest.TestCase):
-    def test_the_three_left_the_installable_surface(self) -> None:
+    def test_the_retired_skills_left_the_installable_surface(self) -> None:
         self.assertEqual(set(installable_skill_names()) & set(RETIRED_INTO), set())
 
     def test_every_target_home_is_still_installable(self) -> None:
@@ -91,7 +135,7 @@ class RetiredSurfaceTests(unittest.TestCase):
                 self.assertFalse(exposure.install_visibility)
                 self.assertTrue(exposure.compatibility_alias)
                 self.assertEqual(exposure.target_home, target)
-                self.assertEqual(exposure.migration_release, "2.0.4")
+                self.assertEqual(exposure.migration_release, MIGRATION_RELEASES[name])
                 self.assertIn(omh_skill_display_name(target), exposure.preferred_usage)
 
 
@@ -204,6 +248,8 @@ class FoldedCueTests(unittest.TestCase):
         retired contracts answered to loses its dispatch."""
         for name in RETIRED_INTO:
             for cue in self._legacy_cues(name):
+                if cue in CUES_THAT_ONLY_ASKED:
+                    continue
                 with self.subTest(retired=name, cue=cue):
                     route = build_chat_interaction_payload(cue, source="generic")["route"]
                     # A bare cue two incumbents score within a point of each
@@ -219,7 +265,7 @@ class FoldedCueTests(unittest.TestCase):
     def test_cues_the_retired_contract_owned_now_reach_the_target_home(self) -> None:
         for name, target in RETIRED_INTO.items():
             for cue in self._legacy_cues(name):
-                if cue in PRE_EXISTING_INCUMBENTS:
+                if cue in PRE_EXISTING_INCUMBENTS or cue in CUES_THAT_ONLY_ASKED:
                     continue
                 with self.subTest(retired=name, cue=cue):
                     route = build_chat_interaction_payload(cue, source="generic")["route"]
@@ -229,7 +275,7 @@ class FoldedCueTests(unittest.TestCase):
                         # contract is not reached, which is the claim above.
                         self.assertNotEqual(route.get("action"), "dispatch", cue)
                         continue
-                    self.assertEqual(route_owner(route), target, cue)
+                    self.assertEqual(route_owner(route), SITE_MAKING_CUES.get(cue, target), cue)
 
     def test_cues_another_workflow_already_owned_keep_that_owner(self) -> None:
         """Two of `performance-goal`'s bare metric nouns never dispatched it.
@@ -246,6 +292,13 @@ class FoldedCueTests(unittest.TestCase):
                 weak = route.get("ambiguity_kind") == "weak_dispatch_evidence"
                 self.assertEqual(route.get("candidate_skill" if weak else "selected_skill"), owner, cue)
 
+    def test_cues_that_only_asked_now_ask_about_the_target_home(self) -> None:
+        for cue in sorted(CUES_THAT_ONLY_ASKED):
+            with self.subTest(cue=cue):
+                route = build_chat_interaction_payload(cue, source="generic")["route"]
+                self.assertEqual(route.get("action"), "clarify")
+                self.assertEqual(route.get("candidate_skill"), SITE_MAKING_CUES.get(cue, "visual-qa"))
+
     def test_no_legacy_cue_still_dispatches_the_retired_contract(self) -> None:
         retired = set(RETIRED_INTO)
         for name in RETIRED_INTO:
@@ -259,11 +312,128 @@ class FoldedCueTests(unittest.TestCase):
         for name, target in RETIRED_INTO.items():
             retired_triggers = set(definitions[name].triggers)
             target_triggers = set(definitions[target].triggers)
+            for cue, owner in SITE_MAKING_CUES.items():
+                if cue in retired_triggers:
+                    self.assertIn(cue, definitions[owner].triggers)
+                    retired_triggers.discard(cue)
             with self.subTest(retired=name):
                 self.assertTrue(
                     retired_triggers <= target_triggers,
                     sorted(retired_triggers - target_triggers),
                 )
+
+
+class RetiredDesignNameTests(unittest.TestCase):
+    """The three design names are aliases of their target home, not only cues."""
+
+    def _route(self, message: str) -> dict[str, object]:
+        return build_chat_interaction_payload(message, source="generic")["route"]
+
+    def test_every_written_form_of_the_name_invokes_the_target_home(self) -> None:
+        for name in ("design-orchestration", "design-quality-gate", "award-bar-score"):
+            label = omh_skill_display_name(name)
+            for message in (f"/{name} check this page", f"${name}", f"use {label}", f"/{label} check this page"):
+                with self.subTest(message=message):
+                    route = self._route(message)
+                    self.assertEqual(route.get("action"), "dispatch")
+                    self.assertEqual(route.get("selected_skill"), RETIRED_INTO[name])
+
+    def test_declining_or_asking_about_the_name_starts_nothing(self) -> None:
+        for message in (
+            "do not use design-quality-gate",
+            "award-bar-score 말고 접근성만 봐줘",
+            "what is design-orchestration",
+            "don't use design-orchestration",
+        ):
+            with self.subTest(message=message):
+                self.assertNotEqual(self._route(message).get("action"), "dispatch")
+
+    def test_declining_the_old_name_for_its_successor_starts_the_successor(self) -> None:
+        for message in (
+            "design-quality-gate 말고 visual-qa로 봐줘",
+            "award-bar-score 말고 visual-qa 써줘",
+            "do not use design-quality-gate, use visual-qa on this page",
+            "use visual-qa instead of award-bar-score",
+        ):
+            with self.subTest(message=message):
+                route = self._route(message)
+                self.assertEqual((route.get("action"), route.get("selected_skill")), ("dispatch", "visual-qa"))
+
+    def test_making_reaches_frontend_and_judging_reaches_visual_qa(self) -> None:
+        for making, judging in (
+            ("make this website award-winning", "is this site award winning"),
+            ("이 사이트 어워드 받을만하게 만들어줘", "우리 사이트 어워드 수준인지 봐줘"),
+            ("디자인 품질 올려줘", "이 페이지 디자인 품질 봐줘"),
+            ("웹사이트 디자인 해줘", "웹사이트 디자인 평가해 주세요"),
+            ("프론트엔드 퍼블리싱 해줘", "프론트엔드 퍼블리싱 품질 봐줘"),
+            ("make a beautiful website with a contact email form", "is this design award-winning?"),
+            ("build a beautiful website for my cafe", "check the publishing quality of this booklet"),
+        ):
+            for message, target in ((making, "frontend"), (judging, "visual-qa")):
+                with self.subTest(message=message):
+                    route = self._route(message)
+                    self.assertEqual((route.get("action"), route.get("selected_skill")), ("dispatch", target))
+
+    def test_polish_of_something_that_is_not_a_screen_does_not_start_frontend(self) -> None:
+        for message in (
+            "이 포스터 이쁘고 잘나오게 해줘",
+            "이 엑셀 이쁘고 잘나오게 정리해줘",
+            "자기소개서 ai 티 안 나게 다듬어줘",
+            "make this spreadsheet look polished",
+            "make this email look polished",
+            "is the design award ceremony on friday",
+            "polish my cover letter",
+            "database schema design review",
+        ):
+            with self.subTest(message=message):
+                route = self._route(message)
+                self.assertNotEqual((route.get("action"), route.get("selected_skill")), ("dispatch", "frontend"))
+
+    def test_the_old_gate_name_offers_visual_qa_first_in_japanese_and_chinese(self) -> None:
+        for message in ("デザイン品質ゲートを実行してください", "请运行设计质量门禁"):
+            with self.subTest(message=message):
+                self.assertEqual(self._route(message).get("selected_skill"), "visual-qa")
+
+    def test_other_language_requests_reach_the_target_home(self) -> None:
+        for message, target in (
+            ("이 제품 디자인 전체 맡겨줘", "frontend"),
+            ("웹사이트 디자인 해줘", "frontend"),
+            ("레이아웃 검증해줘", "visual-qa"),
+            ("디자인 어워드 받을만한지 평가해줘", "visual-qa"),
+            ("pastikan desain memenuhi standar premium", "visual-qa"),
+        ):
+            with self.subTest(message=message):
+                route = self._route(message)
+                self.assertEqual((route.get("action"), route.get("selected_skill")), ("dispatch", target))
+
+    def test_the_alias_table_matches_the_exposure_rows(self) -> None:
+        from omh.routing.policy import RETIRED_SKILL_TARGETS
+
+        for label, target in RETIRED_SKILL_TARGETS.items():
+            with self.subTest(label=label):
+                name = retired_display_names()[label]
+                self.assertEqual(surface_exposure_for_skill(name).target_home, target)
+
+
+class FoldedDesignContentTests(unittest.TestCase):
+    """What had to survive the fold, read from what the target homes ship."""
+
+    def test_visual_qa_ships_the_published_award_weights(self) -> None:
+        from omh.skills.skill_record import project, skill_record
+
+        record = skill_record("visual-qa")
+        for target in ("hermes", "agent-skills"):
+            with self.subTest(target=target):
+                files = project(record, target)
+                self.assertIn("references/award-judging-model.md", files["omh-visual-qa/SKILL.md"])
+                model = files["omh-visual-qa/references/award-judging-model.md"]
+                for axis in ("UI", "UX", "Innovation"):
+                    self.assertRegex(model, rf"{axis}[^\n]*\d+%")
+
+    def test_visual_qa_states_the_gate_checks_it_lacked(self) -> None:
+        bar = " ".join(line for line in _definitions()["visual-qa"].quality_bar if isinstance(line, str))
+        for check in ("content accuracy and hierarchy before polish", "slide rhythm", "print-safe", "named baseline"):
+            self.assertIn(check, bar)
 
 
 class PerContractRollbackTests(unittest.TestCase):
@@ -318,7 +488,7 @@ class PerContractRollbackTests(unittest.TestCase):
             )
             self.assertEqual(
                 set(catalog_module.retired_skill_names()) & set(RETIRED_INTO),
-                {"performance-goal", "autoresearch-goal"},
+                set(RETIRED_INTO) - {"best-practice-research"},
             )
         finally:
             catalog_module._SURFACE_EXPOSURES = original
