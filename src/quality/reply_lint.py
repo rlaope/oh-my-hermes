@@ -153,6 +153,7 @@ _SCHEMA_ID_TERMS: tuple[str, ...] = (
     "omh_awareness/v1",
     "omh_awareness_delivery/v1",
     "omh_buzz_probe/v1",
+    "omh_cache_break/v1",
     "omh_capability_family_off/v1",
     "omh_capability_gap_roadmap/v1",
     "omh_capability_impact_report/v1",

@@ -51,6 +51,14 @@ All notable changes will be documented here.
 - **A benchmark for finished work.** `benchmarks/visual-ab/v1` compares films and
   screens made with no skill, the previous skills and the new ones, judged blind.
   It has not been run yet, so nothing here claims the new skills win.
+- **Explain prompt-cache breaks in interactive sessions in `omh cache`.** `omh cache` now breaks down human-paced sessions per model and provider (reading `session_model_usage` with fallback to `sessions`, showing `not reported` instead of `0%` when a provider reports no cache tokens) and reports interactive cache breaks observed by the OMH plugin (`pre_api_request`, `post_api_request`, `post_compaction`) grouped into expected (`compression`, `cache_expired`) and avoidable (`model_switch`, `system_prompt_rebuild`, `toolset_change`, `unknown`) causes with redacted prompt diffs when stored in `state.db`. Profiles without cron jobs now explain that cron was not in use and base suggestions on interactive sessions instead of printing "nothing to change" (#4098, asked by @Sefurio).
+- **Parallel `dag-ulw` nodes that each commit only their own files settle `clean`
+  again.** Mixed commits and unexplained tree differences still count. The shared-checkout git guard lets `git add -A`/`-u`,
+  `git clean -f` and `git reset` through when every path they name is in the
+  node's scope, reads a heredoc body as data unless a shell may run it, and sees
+  git behind `eval`, `!`, `{ }` and shell keywords. It checks the first path in
+  multi-file checkouts and commands after a comment. Use `--` after an
+  ambiguous branch name (#4108 by @Sefurio, follow-up to #4104).
 - **Protect parallel `dag-ulw` nodes from whole-tree git commands on a shared checkout.** While another writing node's attempt is out in the same run, `pre_tool_call` now blocks bound children (including `read_only` ones) from running checkout-wide git mutations (`git stash` except `list`/`show`, `git reset --hard`, `git clean -f`, out-of-scope `git checkout`/`restore`/`switch`, `git add -A`/`.`, `git commit -a`, and plain `git commit` while out-of-scope paths are staged) and points them to path-limited `git add -- <own paths>`, while leaving read-only git, own-scope commits, solo-writer runs, parent sessions, and unbound sessions unchanged. As a second line of defense, settling a node whose commits include an overlapping sibling's scope paths now reports those paths as `changed` instead of `clean` (#4097, reported by @Sefurio).
 - **omher: opening the app no longer jumps to Settings.** While disk space was low
   or another app kept the CPU busy, a warning shown in the background made the next

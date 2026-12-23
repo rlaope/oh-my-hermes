@@ -9,7 +9,7 @@ from threading import Lock
 import time
 from typing import Final, TypeGuard
 
-from .. import persistent_worker, runtime_paths
+from .. import cache_breaks, persistent_worker, runtime_paths
 from ..caller_check import round_end_note as caller_note
 from ..catch_log import PLAN_CONTINUED, record_catch
 from ..consistency_trigger import (discard_snapshots, has_deferred_shell_call, is_readonly_shell_command,
@@ -361,11 +361,16 @@ def annotate_shell_round_end(*, tool_name: object, result: object, session_id: o
     return json.dumps(parsed, ensure_ascii=False)
 
 
+def pre_api_request(**kwargs: object) -> None:
+    """Observe pre-request prompt/tool/model metadata for interactive cache-break detection. An observer: returns nothing."""
+    cache_breaks.observe_pre_api_request(**kwargs)
+
+
 def post_api_request(session_id: object = "", response: object = None, **_kwargs: object) -> None:
-    """Keep the model message's tool-call ids, so the shell round end looks at a message's commands only
-    after its last one (`consistency_trigger.note_tool_batch`). An observer: returns nothing."""
+    """Keep the model message's tool-call ids and observe interactive cache-read drops. An observer: returns nothing."""
     message = response.get("assistant_message") if isinstance(response, dict) else None
     note_tool_batch(session_id, message.get("tool_calls") if isinstance(message, dict) else None)
+    cache_breaks.observe_post_api_request(session_id=session_id, response=response, **_kwargs)
 
 
 def shell_round_end_note(session_id: object, turn_id: object, tool_call_id: object = "") -> str:

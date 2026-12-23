@@ -2615,6 +2615,10 @@ GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
     ("src/plugin_bundle/omh/dag_workspace.py", ("core.fsmonitor=false", "diff")): (
         "Local names between two validated object IDs, no external diff, textconv, fsmonitor or lazy fetch"
     ),
+    ("src/plugin_bundle/omh/dag_workspace.py", ("core.fsmonitor=false", "log")): (
+        "Local names per commit between two validated object IDs, no external diff, textconv, signature check, "
+        "fsmonitor or lazy fetch"
+    ),
     ("src/plugin_bundle/omh/kanban_dag_evidence.py", ("rev-parse",)): (
         "`git rev-parse --is-inside-work-tree` / `--show-toplevel` in the Kanban DAG observed-criteria "
         "evidence binder, run through `run_verification_command`: finds whether the probed workspace is "

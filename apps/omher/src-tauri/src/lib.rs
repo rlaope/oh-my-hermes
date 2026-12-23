@@ -1634,10 +1634,10 @@ async fn peers_hosts() -> Result<Vec<String>, String> {
 /// Check a host for the confirm card: the fixed `ssh` link comes up, and the card reads the remote's bots through
 /// the returned loopback URL. Nothing is written on this computer; `peers_check_close` (or Connect) ends it.
 #[tauri::command]
-async fn peers_check(shell: State<'_, Shell>, host: String, port: Option<u16>) -> Result<serde_json::Value, peers::Failure> {
+async fn peers_check(shell: State<'_, Shell>, host: String, port: Option<u16>, bootstrap: Option<peers::Bootstrap>) -> Result<serde_json::Value, peers::Failure> {
     no_peer_links_in_remote_mode(&shell.remote).map_err(|line| peers::Failure { kind: peers::FailKind::Bridge, line })?;
     let p = shell.peers.clone();
-    tauri::async_runtime::spawn_blocking(move || p.check(&host, port))
+    tauri::async_runtime::spawn_blocking(move || p.check(&host, port, bootstrap.unwrap_or_default()))
         .await
         .map_err(|e| peers::Failure { kind: peers::FailKind::Bridge, line: e.to_string() })?
         .map(|(check, url, found)| serde_json::json!({"check": check, "url": url, "found": found}))
@@ -1651,10 +1651,10 @@ async fn peers_check_close(shell: State<'_, Shell>, check: String) -> Result<(),
 
 /// The confirm card's Connect: the one call that adds a row to `~/.omher/peers.json`.
 #[tauri::command]
-async fn peers_add(shell: State<'_, Shell>, label: String, host: String, port: Option<u16>, check: Option<String>, mode: Option<peers::PeerMode>) -> Result<peers::PeerStatus, String> {
+async fn peers_add(shell: State<'_, Shell>, label: String, host: String, port: Option<u16>, check: Option<String>, mode: Option<peers::PeerMode>, bootstrap: Option<peers::Bootstrap>) -> Result<peers::PeerStatus, String> {
     no_peer_links_in_remote_mode(&shell.remote)?;
     let p = shell.peers.clone();
-    tauri::async_runtime::spawn_blocking(move || p.add(&label, &host, port, check.as_deref(), mode.unwrap_or_default())).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || p.add(&label, &host, port, check.as_deref(), mode.unwrap_or_default(), bootstrap.unwrap_or_default())).await.map_err(|e| e.to_string())?
 }
 
 /// Settings › Remote machines' Remove: the row leaves peers.json and the link stops.
@@ -1719,9 +1719,9 @@ async fn bridge_retry(shell: State<'_, Shell>) -> Result<(), String> {
 /// Remote-only mode's Check (the gate's connect form): the same link as `peers_check`, returned as `{check, url,
 /// found}` so the gate can list the server's bots before anything is saved. `peers_check_close` closes it.
 #[tauri::command]
-async fn remote_check(shell: State<'_, Shell>, host: String, port: Option<u16>) -> Result<serde_json::Value, peers::Failure> {
+async fn remote_check(shell: State<'_, Shell>, host: String, port: Option<u16>, bootstrap: Option<peers::Bootstrap>) -> Result<serde_json::Value, peers::Failure> {
     let p = shell.peers.clone();
-    tauri::async_runtime::spawn_blocking(move || p.check(&host, port))
+    tauri::async_runtime::spawn_blocking(move || p.check(&host, port, bootstrap.unwrap_or_default()))
         .await
         .map_err(|e| peers::Failure { kind: peers::FailKind::Bridge, line: e.to_string() })?
         .map(|(check, url, found)| serde_json::json!({"check": check, "url": url, "found": found}))
@@ -1730,13 +1730,13 @@ async fn remote_check(shell: State<'_, Shell>, host: String, port: Option<u16>) 
 /// The gate's Connect: the one write of `~/.omher/remote.json`. Stops the local bridge and any peer links and brings
 /// the server link up now (no restart), keeping the Check's link when `check` names one for the same host.
 #[tauri::command]
-async fn remote_use(shell: State<'_, Shell>, label: String, host: String, port: Option<u16>, check: Option<String>) -> Result<remote::RemoteStatus, String> {
+async fn remote_use(shell: State<'_, Shell>, label: String, host: String, port: Option<u16>, check: Option<String>, bootstrap: Option<peers::Bootstrap>) -> Result<remote::RemoteStatus, String> {
     let (bridge, peers, link) = (Arc::clone(&shell.bridge), Arc::clone(&shell.peers), Arc::clone(&shell.remote));
     tauri::async_runtime::spawn_blocking(move || {
-        let mode = remote::RemoteMode::new(&label, &host, port)?;
+        let mut mode = remote::RemoteMode::new(&label, &host, port)?;
+        mode.bootstrap = bootstrap.unwrap_or_default();
         let home = user_home()?;
-        let adopt = check.and_then(|c| peers.take_check(&c, &mode.host, mode.port)).map(|up| Box::new(up) as Box<dyn remote::Link>);
-        remote::use_remote(&home, &link, &bridge, &peers, mode, adopt)
+        remote::use_remote(&home, &link, &bridge, &peers, mode, check.as_deref())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -2240,7 +2240,7 @@ mod tests {
 
     #[test]
     fn peer_links_are_refused_in_remote_only_mode() {
-        let connect: crate::remote::Connect = std::sync::Arc::new(|_: &str, _: Option<u16>| {
+        let connect: crate::remote::Connect = std::sync::Arc::new(|_: &str, _: Option<u16>, _| {
             Err(crate::peers::Failure { kind: crate::peers::FailKind::Unreachable, line: "no route".into() })
         });
         let remote = crate::remote::Remote::new(connect);
