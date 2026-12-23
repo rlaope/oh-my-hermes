@@ -60,7 +60,7 @@ from ..installed_skills import (
     session_can_load_skills,
 )
 from ..kanban_board_reader import conversation_session_ids, kanban_db_path, read_kanban_lanes
-from ..kanban_lifecycle import worker_lineage_context_line
+from ..kanban_lifecycle import start_worker_card, worker_lineage_context_line
 from ..native_todo import held_native_write_note
 from ..named_owner_choice import clear_turn_owners, note_turn_owners
 from ..local_runtime import read_local_runtime_posture
@@ -946,6 +946,8 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
         if worker.get("action") == "block":
             return worker
         context_parts.append(worker["context"])
+    if refusal := start_worker_card(omh_home=omh_home, hermes_home=hermes_home):
+        return {"action": "block", "message": refusal}
     # Read once per turn and handed to every surface that branches on it, so
     # the plan line, the claim-finding suppression and the router cannot
     # disagree about who opened this turn.

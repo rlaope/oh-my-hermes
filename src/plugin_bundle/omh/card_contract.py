@@ -1,0 +1,157 @@
+"""What a Kanban card must say before it starts, read from the card's own body.
+
+Off unless the profile that works the card sets ``plugins.entries.omh.settings.card_contract: on``.
+A card then needs five fields (goal, constraints, done when, evidence, known facts), and "done when"
+must hold a command in code marks. This module only reads text; `kanban_lifecycle` runs the command
+and refuses the start or the close.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+import hashlib
+import json
+from pathlib import Path
+import re
+import shlex
+import shutil
+from typing import Any, Final
+
+from . import runtime_paths
+from .kanban_board_reader import hermes_root
+
+SETTING: Final = "card_contract"
+_FIELDS: Final = {
+    "goal": r"goal", "constraints": r"constraints?", "done when": r"done[ _-]when",
+    "evidence": r"evidence", "known facts": r"known(?:[ _-]facts)?|facts",
+}
+_FIELD_NAMES: Final = "|".join(_FIELDS.values())
+# A field starts at `Goal:`, `**Goal:**`, `**Goal**` or `## Goal`. Any other heading or bold `**Label:**`
+# ends the field above it; a bold When/Then does not, since those lines belong to "done when".
+_LABEL: Final = re.compile(
+    rf"\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:#{{1,6}}\s+[*_]*(?P<heading>[^:*_]+)[*_]*:?[*_]*"
+    rf"|\*\*(?P<known>{_FIELD_NAMES})\*\*\s*:?"
+    rf"|\*\*(?!(?:given|when|then|and|but)\b)(?P<bold>[^:*]+)(?::\*\*|\*\*\s*(?::|$))"
+    rf"|(?P<plain>{_FIELD_NAMES})\s*:)", re.IGNORECASE)
+_FENCE: Final = re.compile(r"\s*(?:```|~~~)")
+_CODE: Final = re.compile(r"`([^`\n]+)`")
+# One word in code marks is usually a name (`users`, `test`), also when a program is called that.
+_RUNNERS: Final = frozenset({"pytest", "make", "tox", "nox", "ctest", "rspec", "jest", "vitest", "phpunit", "mocha"})
+_CANNOT_FAIL: Final = frozenset({"true", ":", "echo", "printf"})
+_COMMAND_WORDS: Final = _RUNNERS | {"test", "run", "check"}
+_CHECK_TIMEOUT_SECONDS: Final = 1800
+_STEP: Final = re.compile(r"\s*(?:\d+[.)]|step\s+\d+)\s", re.IGNORECASE)
+_PLAN: Final = re.compile(r"\W*(?:steps|approach|design|architecture|implementation(?: plan| steps)?)\W*", re.IGNORECASE)
+_SHORT_CARD_CHARS: Final = 2000
+
+
+def enabled(hermes_home: str | Path, assignee: object = "") -> bool:
+    """The switch of the profile that works the card; the caller's own when no such profile exists."""
+    name = str(assignee or "").strip().lower()
+    home = Path(hermes_home)
+    if name:
+        root = hermes_root(hermes_home)
+        named = root if name == "default" else root / "profiles" / name
+        home = named if named.is_dir() else home
+    try:
+        value = runtime_paths.plugin_setting_text((home / "config.yaml").read_text(encoding="utf-8"), SETTING)
+    except (OSError, UnicodeDecodeError, runtime_paths.RuntimeBindingError):
+        return False
+    return str(value or "").strip().lower() in {"1", "true", "on", "yes"}
+
+
+def opened_by_omh(hermes_home: str | Path, board: str, key: object) -> bool:
+    """A card of a recorded Persistent goal or Outcome, which those features judge in their own code.
+
+    The key alone proves nothing, since any caller can write one; the record sits in the home of the chat that asked.
+    """
+    text = str(key or "")
+    outcome = re.fullmatch(r"omh-outcome-([0-9a-f]{16})-\d+", text)
+    if outcome:
+        record = f"runtime/persistent/outcomes/{outcome[1]}.json"
+    elif text.startswith("omh-persistent-"):
+        record = f"omh-persistent/{hashlib.sha256(f'{board}{chr(0)}{text}'.encode()).hexdigest()}.json"
+    else:
+        return False
+    root = hermes_root(hermes_home)
+    return any((home / record).is_file() for home in (root, *root.glob("profiles/*")))
+
+
+def _sections(body: str) -> dict[str, list[tuple[bool, str]]]:
+    """Each field's lines, as (inside a code fence, text)."""
+    found: dict[str, list[tuple[bool, str]]] = {}
+    field, fenced = None, False
+    for line in body.splitlines():
+        if _FENCE.match(line):
+            fenced = not fenced
+            continue
+        label = None if fenced else _LABEL.match(line)
+        if label:
+            name = next(value for value in label.groupdict().values() if value).strip()
+            field = next((key for key, names in _FIELDS.items() if re.fullmatch(names, name, re.IGNORECASE)), None)
+            line = line[label.end():]
+        if field:
+            found.setdefault(field, []).append((fenced, line))
+    return found
+
+
+def read(body: object, refuse: Callable[[Sequence[str]], str | None]) -> tuple[str, list[dict[str, Any]]]:
+    """(what is missing in one line, or ""; the checks "done when" names). ``refuse`` is the runner's own policy."""
+    found = _sections(str(body or ""))
+    missing = [field for field in _FIELDS
+               if all(text.strip(" \t*_:-.?").lower() in {"", "tbd", "todo"} for _, text in found.get(field, []))]
+    checks: list[dict[str, Any]] = []
+    refused = ""
+    for fenced, text in found.get("done when", []):
+        for code in [text] if fenced else _CODE.findall(text):
+            code = code.strip().removeprefix("$ ")
+            try:
+                argv = shlex.split(code, comments=fenced)
+            except ValueError:
+                argv = code.split()
+            if not argv or argv[0] in _CANNOT_FAIL or (len(argv) == 1 and argv[0] not in _RUNNERS and argv[0][:2] != "./"):
+                continue
+            if argv[0][:2] == "./" or shutil.which(argv[0]):
+                reason = refuse(argv)
+            elif fenced or any(word[0:1] == "-" or word in _COMMAND_WORDS for word in argv[1:]):
+                reason = f"no program {argv[0]} here"
+            else:
+                continue  # a phrase in code marks
+            if reason:
+                refused = refused or f"OMH cannot run `{code}` ({reason})"
+            elif all(check["argv"] != argv for check in checks):
+                checks.append({"check_id": shlex.join(argv), "tier": "integration", "argv": argv,
+                               "timeout_s": _CHECK_TIMEOUT_SECONDS})
+    problems = [f"missing {', '.join(missing)}"] if missing else []
+    if refused:
+        problems.append(refused)
+    elif not checks and "done when" not in missing:
+        problems.append("done when names no command that can run here; put one in code marks, like `python3 -m unittest`")
+    return "; ".join(problems), checks
+
+
+def hint(body: object) -> str:
+    """Advice for a card that prescribes the work or runs long; never a refusal."""
+    text = str(body or "")
+    lines = text.splitlines()
+    steps = sum(1 for line in lines if _STEP.match(line) and not _LABEL.match(line) and "when" not in line.lower())
+    if steps < 3 and len(text) <= _SHORT_CARD_CHARS and not any(_PLAN.fullmatch(line) for line in lines):
+        return ""
+    return ("Keep a card to goal, behaviour and completion criteria. The worker chooses the steps, "
+            "so leave them out of the next one.")
+
+
+def annotate_created(tool_name: object, args: object, result: object, hermes_home: object) -> str | None:
+    """A created card's result with `hint` under its own key, or None to leave it as it is."""
+    if tool_name != "kanban_create" or not isinstance(args, Mapping) or not isinstance(result, str):
+        return None
+    advice = hint(args.get("body"))
+    try:
+        if not advice or not enabled(runtime_paths.plugin_home(hermes_home or None, hermes=True), args.get("assignee")):
+            return None
+        payload = json.loads(result)
+    except (ValueError, OSError, RuntimeError):  # RuntimeBindingError included
+        return None
+    if not isinstance(payload, dict) or payload.get("ok") is not True:
+        return None
+    return json.dumps({**payload, "omh_card_hint": advice}, ensure_ascii=False)

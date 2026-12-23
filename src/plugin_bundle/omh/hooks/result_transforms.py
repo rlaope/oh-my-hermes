@@ -94,6 +94,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
+from ..card_contract import annotate_created
 from ..code_mode_guidance import annotate_execute_code_result
 from ..delegation_snapshot import appended, messenger_snapshot
 from ..engagement_nudges import annotate_engagement_nudge
@@ -222,6 +223,10 @@ def _transform_tool_result(**kwargs: Any) -> str | None:
     if bounded is not None:
         annotated = bounded
         kwargs = {**kwargs, "result": bounded}
+    hinted = annotate_created(kwargs.get("tool_name"), raw_args, kwargs.get("result"), kwargs.get("hermes_home"))
+    if hinted is not None:
+        annotated = hinted
+        kwargs = {**kwargs, "result": hinted}
     waited = annotate_remote_wait(
         tool_name=kwargs.get("tool_name"),
         args=kwargs.get("args"),
