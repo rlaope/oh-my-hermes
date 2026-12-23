@@ -305,6 +305,10 @@ the commit. A command that only prints, such as `git diff --stat`, is no check. 
 shells, installs and paths outside the project are refused, and the refusal
 gives the text to write instead.
 
+On Windows a `.sh` file does not start, so `./check.sh` never passes there; name
+a Python file (`python check.py`) instead. `npm test` and the like have not been
+tried on Windows.
+
 Two limits. What `make test`, `./check.sh` or a package's test script does is
 the project's own business: it may still install or fetch, and OMH does not stop
 it. And OMH does not judge whether a check is a good one.

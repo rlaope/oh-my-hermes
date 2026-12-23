@@ -21,6 +21,7 @@ from unittest import mock
 
 from _kanban_stock import isolated_stock_command, isolated_stock_env
 from _local_package import load_local_package
+from _platform_support import requires_posix
 from _module_patch import patch_modules
 from test_kanban_lifecycle_e2e import _STOCK_SCHEMA_SQL, _commit_file, _git, _init_repo
 
@@ -357,6 +358,7 @@ class CardGateTests(unittest.TestCase):
         self.approve_by_hand(run=4)
         self.assertEqual(self.status(), "blocked")
 
+    @requires_posix  # Windows starts no `.sh` file: docs/AGENT-BOARD.md
     def test_a_script_of_the_check_must_be_in_the_commit(self) -> None:
         (self.repo / "check.sh").write_text("#!/bin/sh\n", encoding="utf-8")
         (self.repo / "check.sh").chmod(0o755)
