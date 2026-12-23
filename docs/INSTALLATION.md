@@ -4978,6 +4978,45 @@ message, so a quiet word batched with other text does not mute. The 🫡 goes
 through the adapter's private reaction method and follows its reactions
 setting.
 
+### A main chat that stays free
+
+Off by default. When a profile chooses it, the chat a person types into gives
+work to a Hermes board worker and stays free. It covers the omher app's main
+chat, the `omh` terminal, Hermes Desktop and messaging chats. Hermes' own
+terminal chat (`hermes`) stays as it is: it does not say which of its turns are
+board news.
+
+- The chat can hand over a task, look one up, stop one and pass on an answer. It
+  also keeps web, memory, past sessions, schedules and questions. It loses
+  files, shell, code, browser, skills, MCP tools and helper agents, so even a
+  question about a file becomes a task. omher threads and folder chats, board
+  workers, scheduled runs and `delegate_task` children keep every tool.
+- A finished task or a worker's question arrives as one message. In the app and
+  the terminal it is the worker's whole text, and no model is called for it. A
+  messaging chat gets Hermes' own notice, whose text is cut at 200 characters
+  for a result and 160 for a question.
+- Only a message you send after you saw a question can answer it, and the worker
+  gets your own words. If several workers wait, the chat asks which one you mean.
+- The chat no longer continues on its own when a task ends. Ask for linked tasks
+  when one step has to follow another.
+- A task the person stops through the chat is confirmed once.
+
+Settings of the profile's `config.yaml`:
+
+| Setting | Value | What it changes for workers |
+| --- | --- | --- |
+| `plugins.entries.omh.settings.main_session` | `free` | one reminder line: the first line of the report is the result, and a question is whole and short |
+| `toolsets` | keep the list and add `kanban` | nothing; a worker has the board tools already. Scheduled and API sessions gain them. |
+| `kanban.dispatch_interval_seconds` | `2` (Hermes' default is 60) | a worker starts within about 2 seconds of the hand-over instead of up to a minute |
+| `kanban.auto_decompose` | `false` | a worker's second question waits for you. With Hermes' default, `true`, Hermes plans such a task anew and runs it without your answer |
+| `display.platforms.<platform>.tool_progress` | `off`, messaging chats only | nothing; the chat no longer shows a line such as `➕ kanban_create...` beside the answer |
+
+A profile with its own `platform_toolsets.<platform>` list needs `kanban` in that
+list instead. Without the board tools a chat keeps all its tools, because it
+could not hand anything over. Do not shorten `platform_toolsets.cli` for this:
+the app, the terminal and every worker read that one list. The tools change at
+the next message; start a new chat after changing `toolsets`.
+
 ### Build identity
 
 `omh --version` and `omh doctor` both name the code behind the command that

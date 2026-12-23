@@ -4,6 +4,12 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **A main chat that stays free, off by default.** With
+  `plugins.entries.omh.settings.main_session: free` and Hermes' `kanban` tools,
+  the omher main chat, the `omh` terminal and messaging chats give work to a
+  board worker. Its result or question comes back as one message, and nothing
+  answers the question in the person's place. Threads and workers keep their
+  tools. See [A main chat that stays free](docs/INSTALLATION.md#a-main-chat-that-stays-free).
 - **A Kanban card can hold itself to its contract.** With
   `plugins.entries.omh.settings.card_contract: on` (off by default), a card needs
   a goal, constraints, a "done when" with a command, evidence and known facts

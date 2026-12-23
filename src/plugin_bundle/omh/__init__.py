@@ -765,12 +765,12 @@ def register(ctx: _PluginContext) -> None:
     from .local_context_engine import build_local_context_engine
     from .local_middleware import (
         local_llm_execution_middleware,
-        local_llm_request_middleware,
         local_tool_request_middleware,
     )
     from .local_runtime import read_local_runtime_posture
+    from .main_session import llm_request_middleware
 
-    _register_optional_middleware(ctx, "llm_request", local_llm_request_middleware)
+    _register_optional_middleware(ctx, "llm_request", llm_request_middleware)
     _register_optional_middleware(ctx, "llm_execution", local_llm_execution_middleware)
     _register_optional_middleware(ctx, "tool_request", local_tool_request_middleware)
     # Local guard state is per session; `on_session_end` fires every turn (turn_finalizer), so the

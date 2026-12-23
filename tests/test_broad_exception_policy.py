@@ -68,6 +68,12 @@ class ClassifiedSite(NamedTuple):
 
 CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
     ClassifiedSite(
+        "src/plugin_bundle/omh/main_session.py", "_safe", INTENTIONAL,
+        "The free main chat runs inside hooks every OMH user shares: an unexpected failure is logged with its class name "
+        "and leaves the turn as Hermes made it, so the tool gates and the local-model step still run; passing on an "
+        "answer is refused instead of let through.",
+    ),
+    ClassifiedSite(
         "src/plugin_bundle/omh/dag_run.py", "settle", INTENTIONAL,
         "A check runner or judge that raises proves nothing: settle refuses the accept as `check_error` naming "
         "the exception class, so a crashed check can never verify a criterion.",
@@ -1311,8 +1317,9 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
 # (a raise reads as nothing turned off, instead of dropping `pre_llm_call`).
 # 140 -> 141 / 127 -> 128: `persistent_outcome._step`, the one boundary around each step of a Persistent Outcome
 # stop (marker, record, schedule, attempt card): a raise becomes "could not ..." in the stop reply, never a failed stop.
-EXPECTED_HANDLER_COUNT = 141
-EXPECTED_ANCHOR_COUNT = 128
+# 141 -> 142 / 128 -> 129: `main_session._safe`, the one guard of the free main chat inside the shared hooks.
+EXPECTED_HANDLER_COUNT = 142
+EXPECTED_ANCHOR_COUNT = 129
 
 
 class DerivedSite(NamedTuple):
