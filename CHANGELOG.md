@@ -4,6 +4,15 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **A Kanban card can hold itself to its contract.** With
+  `plugins.entries.omh.settings.card_contract: on` (off by default), a card needs
+  a goal, constraints, a "done when" with a command, evidence and known facts
+  before it starts, and it closes only after that command passed on the current
+  commit. A close from a terminal without a passing check goes back to blocked
+  with the reason. `npm test`, `pnpm test`, `yarn test` and `uv run pytest` are
+  checks too, and OMH starts them without their install step. Registered Kanban
+  contracts follow the same rule: inline code, `npx` for unknown tools, and
+  commands that install or publish are refused.
 - **omher 1.3.8.** ⌘T opens a terminal at once, opening the app no longer jumps to Settings, files and websites open beside the chat, Rooms get a board, and your phone's browser can reach omher when you turn that on.
   - ⌘T (Ctrl+Shift+T off macOS) starts a terminal on your default shell (Settings › Terminal › Default shell), in the folder of the terminal you are in. ⌘N still opens the menu to pick an agent, a folder or another shell, and there ↑ and ↓ go past the small shell arrow, so Enter on Terminal starts one (#4128).
   - A warning shown in the background no longer makes the next switch to omher open Settings › General. Click the warning or its sidebar chip to open it; on macOS the system does not report a click on the warning, so use the chip there (#4102).
