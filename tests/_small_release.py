@@ -2,10 +2,11 @@
 
 `omh setup` writes about 660 skill files and a 280-file plugin bundle, and
 setup, update, doctor and uninstall read them all again. What those commands
-decide about a person's config, edits and profiles does not depend on how many
-files they carry, so such a test installs a dozen skills and an 11-file bundle
-through the real installer. A test about the shipped skills or the shipped
-bundle must not use this.
+decide about a home's config, profiles and registration does not depend on how
+many files they carry, so such a test installs a dozen skills and an 11-file
+bundle through the real installer. A test about the shipped files must not use
+this, nor one about what an install refuses, protects or refreshes: a check
+that stops early passes on a few files.
 """
 from __future__ import annotations
 
