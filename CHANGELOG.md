@@ -17,6 +17,9 @@ All notable changes will be documented here.
   on, it changes nothing and says so. Profiles that have OMH on keep it; one an
   earlier version switched on stays on until you run
   `hermes -p <name> plugins disable omh`.
+- **`omh uninstall` no longer crashes on a Hermes profile it cannot read.** It
+  removes nothing, names the profile and asks you to repair its config. A memory
+  provider written as `"provider": ...` is read, so OMH does not add a second one.
 - **omher 1.3.8.** ⌘T opens a terminal at once, opening the app no longer jumps to Settings, files and websites open beside the chat, Rooms get a board, and your phone's browser can reach omher when you turn that on.
   - ⌘T (Ctrl+Shift+T off macOS) starts a terminal on your default shell (Settings › Terminal › Default shell), in the folder of the terminal you are in. ⌘N still opens the menu to pick an agent, a folder or another shell, and there ↑ and ↓ go past the small shell arrow, so Enter on Terminal starts one (#4128).
   - A warning shown in the background no longer makes the next switch to omher open Settings › General. Click the warning or its sidebar chip to open it; on macOS the system does not report a click on the warning, so use the chip there (#4102).

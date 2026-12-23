@@ -519,6 +519,16 @@ class ProfilesThatDidNotAskTests(unittest.TestCase):
         self.assertEqual(status, 0, stderr)
         self.assertNotIn("- omh\n", (self.hermes_home / "config.yaml").read_text(encoding="utf-8"))
 
+    def test_uninstall_says_which_profile_it_cannot_read_and_removes_nothing(self) -> None:
+        self._setup()
+        (self._profile("demo-bot") / "config.yaml").write_bytes(b"model: \xff\n")
+        before = self._homes(), _tree(self.omh_home)
+        status, stdout, stderr = run_cli(self._base() + ["uninstall"], output_json=False)
+        self.assertEqual((status, stderr), (1, ""), stdout)
+        self.assertIn("unreadable reference inventory; repair the named homes before retrying uninstall", stdout)
+        self.assertIn("demo-bot", stdout)
+        self.assertEqual((self._homes(), _tree(self.omh_home)), before)
+
     def test_update_leaves_the_main_home_off_too(self) -> None:
         for how, switch_off in self.SWITCHES_OFF.items():
             with self.subTest(how=how):

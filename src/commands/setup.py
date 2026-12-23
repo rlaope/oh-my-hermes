@@ -200,7 +200,7 @@ from .common import (
     _terminal_columns,
     _wants_json,
 )
-from .language import LANGUAGE_CODES, language_from_env, normalize_language, tr
+from .language import LANGUAGE_CODES, MESSAGES, language_from_env, normalize_language, tr
 from .profile_isolation import add_doctor_profile_isolation_argument
 from .model_setup_flow import (
     ModelSetupFlowDependencies,
@@ -3482,7 +3482,7 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
         {
             "operation": "uninstall",
             "config_changed": config_changed,
-            "config_message": registration_message,
+            "config_message": registration_message or update.message,
             "config_keys": reversal_rows,
             "scope": scope,
             "registration_only": bool(args.registration_only),
@@ -7312,8 +7312,7 @@ def _short_summary(value: str, *, limit: int) -> str:
 
 def _config_change_label(language: str, message: str) -> str:
     key = "config_" + message.replace(".", "_").replace(" ", "_").replace("-", "_")
-    translated = tr(language, key)
-    return translated if translated != key else message
+    return tr(language, key) if key in MESSAGES["en"] else message
 
 
 def _executor_summary(language: str, executor: str) -> str:
