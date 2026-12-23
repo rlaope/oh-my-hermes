@@ -17,7 +17,9 @@ and fails. The suite is a gate on adapter drift, not a snapshot of it.
 from __future__ import annotations
 
 from collections.abc import Callable
+import copy
 from dataclasses import replace
+import functools
 import hashlib
 import json
 from typing import Any
@@ -42,6 +44,7 @@ from omh.workflows.memory_retrieval_fixtures import FIXTURE_CLOCK_ISO, RETRIEVAL
 # A case whose canonical delivery pack carries two records, so a reversal
 # changes the order without changing the set.
 _TWO_RECORD_CASE = "exact_and_partial_relevance"
+_ONE_RECORD_CASE = "partial_match_never_falls_back"
 # A case the record budget cuts, so the truncation flag is exercised.
 _TRUNCATED_CASE = "record_limit_truncation_reports_over_budget"
 _RETAINED_COUNTERS = (
@@ -52,6 +55,24 @@ _RETAINED_COUNTERS = (
     "ineligible_evidence_drift",
     "budget_violations",
 )
+
+
+@functools.lru_cache(maxsize=1)
+def _whole_corpus_report() -> dict[str, Any]:
+    return run_memory_retrieval_evaluation(target_revision="rev-a")
+
+
+def _retained_report() -> dict[str, Any]:
+    """Every retained case against the real selector and provider, evaluated once for this file."""
+    return copy.deepcopy(_whole_corpus_report())
+
+
+def _evaluate(*case_ids: str, **kwargs: Any) -> dict[str, Any]:
+    """The named retained cases only. Each case has its own temporary store, so a
+    fault seeded into one reads the same without the sixty others."""
+    report = run_memory_retrieval_evaluation(cases=tuple(case for case in RETRIEVAL_CASES if case["case_id"] in case_ids), **kwargs)
+    assert report["case_count"] == len(case_ids), case_ids
+    return report
 
 
 def _case_result(report: dict[str, Any], case_id: str) -> dict[str, Any]:
@@ -109,10 +130,12 @@ class LiveProviderParityTests(unittest.TestCase):
         """A provider that serves the canonical records in another order must
         fail the case even though the canonical builder itself is untouched."""
         with patch("omh.plugin_bundle.omh.memory_provider.prepare_prefetch_records", side_effect=_reversed_prepare):
-            report = run_memory_retrieval_evaluation()
+            report = _evaluate(_TWO_RECORD_CASE, _ONE_RECORD_CASE)
 
         case = _case_result(report, _TWO_RECORD_CASE)
         self.assertFalse(case["passed"], json.dumps(case, sort_keys=True)[:2000])
+        # One record cannot be reordered: one failed case fails a report whose other case passes.
+        self.assertTrue(_case_result(report, _ONE_RECORD_CASE)["passed"])
         self.assertFalse(report["passed"])
         session = _arm(case, "provider_session")
         self.assertIn("included_order", _fields(session))
@@ -128,7 +151,7 @@ class LiveProviderParityTests(unittest.TestCase):
         """The canonical arm states the handoff's allowlist itself, so a provider
         that resolves a different lens is caught rather than followed."""
         with patch("omh.plugin_bundle.omh.memory_provider.prefetch_scope_allowlist", return_value=[]):
-            report = run_memory_retrieval_evaluation()
+            report = _evaluate(_TWO_RECORD_CASE)
 
         case = _case_result(report, _TWO_RECORD_CASE)
         session = _arm(case, "provider_session")
@@ -182,7 +205,7 @@ class LiveProviderParityTests(unittest.TestCase):
         for field, case_id, mutate in seeded:
             for arm_name in PARITY_ARMS:
                 with self.subTest(field=field, arm=arm_name, mutation=mutate.__name__):
-                    report = run_memory_retrieval_evaluation(live_arms=_mutated_arms(arm_name, mutate))
+                    report = _evaluate(case_id, live_arms=_mutated_arms(arm_name, mutate))
                     case = _case_result(report, case_id)
                     arm = _arm(case, arm_name)
 
@@ -206,7 +229,7 @@ class LiveProviderParityTests(unittest.TestCase):
             receipt["selection"]["truncated"] = False
             receipt["selection"]["exclusion_reason_counts"] = {}
 
-        report = run_memory_retrieval_evaluation(live_arms=_mutated_arms("prefetch_adapter", _serve_everything))
+        report = _evaluate(_TRUNCATED_CASE, live_arms=_mutated_arms("prefetch_adapter", _serve_everything))
         case = _case_result(report, _TRUNCATED_CASE)
         adapter = _arm(case, "prefetch_adapter")
 
@@ -235,7 +258,7 @@ class LiveProviderParityTests(unittest.TestCase):
         )
         for label, arm_name, arms, receipt_errors in seeded:
             with self.subTest(arm=arm_name, receipt=label):
-                report = run_memory_retrieval_evaluation(live_arms=arms)
+                report = _evaluate(_TWO_RECORD_CASE, live_arms=arms)
                 case = _case_result(report, _TWO_RECORD_CASE)
                 arm = _arm(case, arm_name)
 
@@ -249,7 +272,7 @@ class LiveProviderParityTests(unittest.TestCase):
                     self.assertEqual(errors, receipt_errors)
                     self.assertIn("clock", _fields(arm))
 
-        report = run_memory_retrieval_evaluation(live_arms=_no_receipt)
+        report = _evaluate(_TWO_RECORD_CASE, live_arms=_no_receipt)
         arm = _arm(_case_result(report, _TWO_RECORD_CASE), "provider_session")
         self.assertEqual(set(PARITY_FIELDS) - set(_fields(arm)), set())
 
@@ -257,7 +280,7 @@ class LiveProviderParityTests(unittest.TestCase):
         def _swap_rendered(receipt: dict[str, Any]) -> None:
             receipt["rendering"]["rendered_records"].reverse()
 
-        report = run_memory_retrieval_evaluation(live_arms=_mutated_arms("provider_session", _swap_rendered))
+        report = _evaluate(_TWO_RECORD_CASE, live_arms=_mutated_arms("provider_session", _swap_rendered))
         arm = _arm(_case_result(report, _TWO_RECORD_CASE), "provider_session")
 
         self.assertIn("rendered_order", _fields(arm))
@@ -270,7 +293,7 @@ class LiveProviderParityTests(unittest.TestCase):
             if rendered:
                 receipt["rendering"]["indexed_records"] = [rendered.pop(0)["record_id"]]
 
-        report = run_memory_retrieval_evaluation(live_arms=_mutated_arms("provider_session", _index_first))
+        report = _evaluate(_TWO_RECORD_CASE, live_arms=_mutated_arms("provider_session", _index_first))
         arm = _arm(_case_result(report, _TWO_RECORD_CASE), "provider_session")
         self.assertNotIn("rendered_order", _fields(arm))
 
@@ -279,7 +302,7 @@ class LiveProviderParityTests(unittest.TestCase):
             if rendered:
                 rendered.pop(0)
 
-        report = run_memory_retrieval_evaluation(live_arms=_mutated_arms("provider_session", _skip_without_index))
+        report = _evaluate(_TWO_RECORD_CASE, live_arms=_mutated_arms("provider_session", _skip_without_index))
         arm = _arm(_case_result(report, _TWO_RECORD_CASE), "provider_session")
         self.assertIn("rendered_order", _fields(arm))
 
@@ -288,7 +311,7 @@ class LiveParityReportShapeTests(unittest.TestCase):
     def test_every_retained_case_holds_live_parity_on_both_arms(self) -> None:
         """The positive claim: the live adapter and the canonical selector agree
         on every retained case. A failure here names the arm and the field."""
-        report = run_memory_retrieval_evaluation()
+        report = _retained_report()
 
         cases = report["cases"]
         assert isinstance(cases, list)
@@ -304,7 +327,7 @@ class LiveParityReportShapeTests(unittest.TestCase):
         self.assertEqual(summary["parity_divergence_count"], 0)
 
     def test_both_arms_run_every_case_under_the_delivery_lens_clock_and_budget(self) -> None:
-        report = run_memory_retrieval_evaluation()
+        report = _retained_report()
 
         self.assertEqual(report["case_count"], len(RETRIEVAL_CASES))
         cases = report["cases"]
@@ -337,7 +360,7 @@ class LiveParityReportShapeTests(unittest.TestCase):
                     self.assertEqual(arm["passed"], arm["divergences"] == [])
 
     def test_the_parity_block_carries_ids_reasons_and_identities_but_no_content(self) -> None:
-        report = run_memory_retrieval_evaluation()
+        report = _retained_report()
 
         cases = report["cases"]
         assert isinstance(cases, list)
@@ -352,7 +375,7 @@ class LiveParityReportShapeTests(unittest.TestCase):
                 self.assertNotIn(record["summary"], serialized)
 
     def test_the_evaluator_version_moved_so_old_reports_refuse_comparison(self) -> None:
-        report = run_memory_retrieval_evaluation(target_revision="rev-a")
+        report = _retained_report()
 
         self.assertEqual(report["evaluator_version"], RETRIEVAL_EVALUATOR_VERSION)
         self.assertEqual(RETRIEVAL_EVALUATOR_VERSION, "omh-memory-retrieval-evaluator/v2")
