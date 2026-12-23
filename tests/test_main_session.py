@@ -1053,7 +1053,8 @@ class AnswerTests(BoardCase):
                 self.assertIsNotNone(self.names())
             self.assertEqual(self.answer(tid)["action"], "block")
             self.assertEqual(self.answer(asked)["action"], "block")
-        for text, kind in (("[System note: a job finished]", "process_complete"), ("Two, please", "internal_notification")):
+        for text, kind in (("[System note: a job finished]", "process_complete"), ("Two, please", "internal_notification"),
+                           ("[/loop wakeup #3]\nRecurring task: keep March", "")):  # it may act, but these are no new words
             with self.chat():
                 self.assertIsNone(self.open(text, kind))
                 self.names()
