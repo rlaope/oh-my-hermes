@@ -684,15 +684,16 @@ class HostAdapterTests(unittest.TestCase):
                 binaries, repo = root / "bin", root / "project"
                 binaries.mkdir()
                 repo.mkdir()
-                for name in (hasher, "dirname", "find", "sort", "mkdir", "cp", "sed"):
+                for name in (hasher, "dirname", "find", "sort", "mkdir", "cp", "sed", "awk"):
                     (binaries / name).symlink_to(shutil.which(name))
                 custom = repo / ".claude/skills/triage-sweep/SKILL.md"
                 custom.parent.mkdir(parents=True)
                 custom.write_bytes(b"custom")
                 env = {**os.environ, "PATH": str(binaries), "HOME": str(root / "home"), "USERPROFILE": str(root / "home")}
-                result = subprocess.run([shutil.which("sh"), str(self.checkout / ".claude/install.sh")], cwd=repo,
-                                        env=env, capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
-                self.assertEqual(result.returncode, 0, result.stderr)
+                for _ in range(2):  # The rerun hashes the support files that are already there.
+                    result = subprocess.run([shutil.which("sh"), str(self.checkout / ".claude/install.sh")], cwd=repo,
+                                            env=env, capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
+                    self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(custom.read_bytes(), b"custom")
                 installed = tree(custom.parents[1])
                 installed.pop("triage-sweep/SKILL.md")
