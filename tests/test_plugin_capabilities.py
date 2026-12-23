@@ -79,4 +79,3 @@ class PluginCapabilitiesTests(unittest.TestCase):
             serialized = json.dumps(observations, sort_keys=True)
             self.assertIn("host-hook-call:pre_llm_call", serialized)
             self.assertNotIn("secret-token-123", serialized)
-
