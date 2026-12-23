@@ -66,6 +66,7 @@ from ..config_adapter import (
     remove_plugin_enabled,
     update_config,
 )
+from ..install import hand_over
 from ..install.compression_defaults import ensure_compression_defaults
 from ..install.desktop_themes import sync_desktop_themes
 from ..install.lifecycle_safety import primary_hermes_home, store_removal_plan
@@ -1572,13 +1573,15 @@ def _managed_config_record(paths: OmhPaths) -> dict[str, object]:
     primary = primary_hermes_home(paths.hermes_home)
     primary_store = configured_omh_home(primary) if primary != paths.hermes_home else None
     record: dict[str, object] = {}
+    handed: dict[str, object] = {}
+    stores = [paths]
     if primary_store is not None and primary_store != paths.omh_home:
-        primary_paths = OmhPaths(omh_home=primary_store, hermes_home=primary)
-        state, _state_error = read_state_result(primary_paths)
-        record.update((state or {}).get(MANAGED_CONFIG_WRITES_STATE_KEY) or {})
-    state, _state_error = read_state_result(paths)
-    record.update((state or {}).get(MANAGED_CONFIG_WRITES_STATE_KEY) or {})
-    return record
+        stores.insert(0, OmhPaths(omh_home=primary_store, hermes_home=primary))
+    for store in stores:
+        state = read_state_result(store)[0] or {}
+        record.update(state.get(MANAGED_CONFIG_WRITES_STATE_KEY) or {})
+        handed.update(state.get(hand_over.STATE_KEY) or {})
+    return {**record, hand_over.STATE_KEY: handed}
 
 
 def _unregister_and_reverse(
@@ -1617,14 +1620,15 @@ def _unregister_and_reverse(
             record_is_complete=bool(owned),
         )
         return ConfigChange(change.changed or cleanup.changed, change.message, cleanup.text), []
+    handed = hand_over.turn_off(change.text, hand_over.recorded_in(record, paths.hermes_home))
     reversal, rows = reverse_managed_config(
-        change.text,
+        handed.text,
         record,
         config_path=paths.hermes_config_path,
         text_before_removals=config_text,
     )
     return (
-        ConfigChange(change.changed or reversal.changed, change.message, reversal.text),
+        ConfigChange(change.changed or handed.changed or reversal.changed, change.message, reversal.text),
         [row.as_dict() for row in rows],
     )
 
@@ -2943,6 +2947,31 @@ def _cmd_apply_profile(args: argparse.Namespace) -> int:
     return code
 
 
+def cmd_handover(args: argparse.Namespace) -> int:
+    """`omh handover on|off [--profile <name>]`: the chat gives project work to a worker, or does it itself again."""
+    paths, name, where = _paths(args), args.bot_profile, ""
+    if name not in (None, "default"):
+        profile_dir, refusal = named_hermes_profile(paths.hermes_home, str(name))
+        if profile_dir is None:
+            raise OmhError(refusal)
+        paths, where = _paths(_profile_clone(args, paths, profile_dir)), f" --profile {name}"
+    if args.state == "on" and (omh := _omh_switch(paths)) != "on":
+        off = f"OMH is off in the profile {name}; `omh apply{where}` turns it on or says why it cannot"
+        raise OmhError(off if where else _main_home_left_alone(paths, omh))
+    result = hand_over.switch(paths, args.state == "on", dry_run=bool(args.dry_run))
+    refused = result["status"] == "refused"
+    if _wants_json(args):
+        _print_json({"schema_version": "omh_handover/v1", "profile": name or "default", **result, "dry_run": bool(args.dry_run)})
+    elif refused:
+        print(f"omh: nothing changed: {result['reason']}", file=sys.stderr)
+    elif args.state == "off":
+        print("The chat does project work itself again.")
+    else:
+        print("The chat gives project work to a worker and brings back one checked result. Open a new chat to use it; "
+              f"`omh handover off{where}` turns this off.")
+    return 2 if refused else 0
+
+
 def _carry_theme_choice(
     paths: OmhPaths, previous_writes: object, *, theme_home: Path | None, dry_run: bool
 ) -> dict[str, object]:
@@ -3925,6 +3954,10 @@ def cmd_setup(args: argparse.Namespace) -> int:
             raise OmhError(f"OMH cannot read {paths.hermes_config_path} ({exc}); repair that file and run `omh setup` again") from exc
         main_off = False
     registers = not (args.skip_apply or main_off)
+    is_main = primary_hermes_home(paths.hermes_home) == paths.hermes_home
+    new_home = registers and is_main and hand_over.ON_FOR_NEW_INSTALLS and _omh_switch(paths) == "new"
+    if new_home and not args.dry_run:
+        hand_over.remember(paths, {"pending": True})
 
     progress.step(step_index, total_steps, tr(language, "step_install_skills"))
     steps: dict[str, object] = {"install": _install_result(args)}
@@ -3952,6 +3985,7 @@ def cmd_setup(args: argparse.Namespace) -> int:
     plugin_smoke_cache: dict[tuple[object, ...], dict[str, object]] = {}
     steps["plugin"] = {"status": "off"} if main_off else _plugin_setup_result(args, paths, smoke_cache=plugin_smoke_cache)
     if registers:
+        steps["hand_over"] = hand_over.at_setup(paths, new=new_home, dry_run=bool(args.dry_run))
         steps["desktop_themes"] = _desktop_themes_result(args, paths)
     # Every install gets the editable mixture-chain override document so
     # customizing routing is a config edit, not a source edit.
@@ -6155,6 +6189,9 @@ def _print_setup_summary(payload: dict[str, object], *, language: str = "en") ->
         print(f"  {tr(language, 'plugin_bridge', status=_plugin_status_label(language, str(plugin.get('status', 'installed'))))}")
 
     _print_memory_provider_summary(steps, language)
+    handed = cast(dict[str, Any], steps.get("hand_over", {}))
+    if handed.get("changed") or handed.get("status") in ("available", "refused"):
+        print(f"  {tr(language, 'hand_over_' + str(handed['status']), reason=handed.get('reason', ''))}")
 
     menubar = steps.get("menubar")
     if isinstance(menubar, dict) and str(menubar.get("status", "not_requested")) != "not_requested":
@@ -8075,6 +8112,13 @@ def _add_top_level_commands(sub) -> None:
     apply.add_argument("--dry-run", action="store_true")
     apply.add_argument("--json", action="store_true", help="Print the machine-readable apply payload.")
     apply.set_defaults(func=cmd_apply)
+
+    handover = sub.add_parser("handover", help="Let the chat give project work to a worker and bring back one checked result, or stop that.")
+    handover.add_argument("state", choices=("on", "off"))
+    handover.add_argument("--profile", dest="bot_profile", default=None, metavar="NAME", help="This Hermes bot profile instead of the main one.")
+    handover.add_argument("--dry-run", action="store_true")
+    handover.add_argument("--json", action="store_true", help="Print the machine-readable result.")
+    handover.set_defaults(func=cmd_handover)
 
     uninstall = sub.add_parser("uninstall", help="Remove OMH-managed registration, local files, and optional command package.")
     uninstall.add_argument("--registration-only", action="store_true", help="Only remove the OMH skills.external_dirs registration from Hermes config.")

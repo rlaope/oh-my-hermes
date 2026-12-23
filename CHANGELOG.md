@@ -4,8 +4,17 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **A new install hands project work to a worker without a step by hand.** After
+  the first `omh setup`, "add this feature to my repo" in the chat becomes a card,
+  the main profile works it in a session of its own, and one checked result comes
+  back: no second profile, no tool to switch on, no rule to write. `omh handover
+  off` turns it off and gives the config back as it was. Nothing changes by itself
+  in an install that is there already: `omh handover on` turns it on, and
+  `--profile <name>` names a bot profile. A setting of yours is never overwritten;
+  when one stands against it, nothing changes and the command says which.
+  `omh doctor` says when the chat hands work over and no worker can take it.
 - **One line is enough, and the chat stays free.** With
-  `plugins.entries.omh.settings.main_session: free` (off by default) and Hermes'
+  `plugins.entries.omh.settings.main_session: free` and Hermes'
   `kanban` tools, the omher main chat, the `omh` terminal and messaging chats do
   small jobs themselves, such as a message, a mail or a reminder, and turn work on
   a project into a card for a board worker. The card closes only after its check

@@ -133,13 +133,12 @@ def _chat(home: Path, session: str) -> tuple[str, str, str] | None:
 
 def _hand_over(home: Path) -> str:
     folder = _safe(runtime_paths.runtime_cwd)
-    profile = home.name if home.parent.name == "profiles" else "default"
     place = f" with workspace_kind dir and workspace_path {folder}, or the folder the person names" if folder else ""
     board = " Use the board even where a note in this chat offers omher-thread blocks." if omher_turn() else ""
     return ("[OMH main session] You do small jobs yourself, now and without a task: a message, a mail, a reminder, a note, a skill, an account to "
             "connect, whatever your own and connected tools settle in a few calls. You answer conversation and questions about files, the "
             f"web, tasks or how one would do something. Whatever changes a project, runs something or takes research goes to the worker "
-            f"`{profile}` as one task{place}; never do it here, nor turn it down for a tool you lack: the worker has it.{board} A complaint, a "
+            f"`{card_contract.worker(home)}` as one task{place}; never do it here, nor turn it down for a tool you lack: the worker has it.{board} A complaint, a "
             "wish or a hint that something in the project is wrong is such work too, however vague: file the task that finds the cause and "
             "settles it, not a diagnosis or a list of things to check.\n"
             "First look up what the card needs, in a few quick reads: the project, your memory, earlier tasks. Then write the body "

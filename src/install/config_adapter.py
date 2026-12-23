@@ -225,9 +225,9 @@ def _section_lists(config_text: str, section: str, *keys: str) -> tuple[dict[str
             plain = plain and (not value or value in _BARE_YAML_NULLS)
         followed = followed and plain
         for key, listed, items in children:
-            if key in lists:
+            if key in lists or not keys:
                 values, plain = _list_values(listed, items)
-                lists[key] += values
+                lists[key] = lists.get(key, []) + values
                 followed = followed and plain
     return lists, followed
 
