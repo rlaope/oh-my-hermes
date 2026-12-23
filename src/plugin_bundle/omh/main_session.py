@@ -186,7 +186,6 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
     source = getattr(session_context._SESSION_TURN_EVENT.get(), "source", None)
     bot = getattr(source, "is_bot", False) or (session_ingress.admission_author.get() or {}).get("is_bot") or (
         GATEWAY_ORIGIN_OPENING in said.partition("\n")[0] and _BOTS_NOTE.search(said))  # left over from the turn before
-    # `/goal`, `/loop` and `/heartbeat` repeat an order the person typed: they act, but bring no new words.
     order = host_command_turn(message)
     turn.persons = not (turn.origin or bot or chat[0] == _ANYBODY) and (
         order or bool(words) and turn_opened_by_person(message, kwargs.get("display_kind") or ""))

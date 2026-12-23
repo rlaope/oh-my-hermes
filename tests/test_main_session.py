@@ -830,7 +830,7 @@ class ChangeTests(BoardCase):
     def changed(self, tid: str, status: str = "ready") -> None:
         with kbc.connect_closing() as conn:
             card = kb.get_task(conn, tid)
-            self.assertEqual((card.title, card.body, card.status), ("New", NEW, status))
+            self.assertEqual((card.title, card.body, card.status, card.assignee), ("New", NEW, status, "default"))
             self.assertIsNone(kbd.check_respawn_guard(conn, tid), "Hermes holds nothing back")
         contract = kanban_lifecycle.load_task_contract(omh_home=self.home / "omh", board="default", task_id=tid, hermes_home=self.home)
         self.assertEqual([c["check_id"] for c in contract["verify_commands"]], ["python3 -m unittest test_json"])
@@ -972,7 +972,7 @@ class ChangeTests(BoardCase):
         asked, later = self.task("Old"), self.task("Old")
         run = self.claim(asked)
         with kbc.connect_closing() as conn:
-            self.assertTrue(kb.request_review(conn, asked, summary="look", expected_run_id=run))
+            self.assertTrue(kb.request_review(conn, asked, summary="look", reviewer="reviewer", expected_run_id=run))
             self.assertIsNotNone(kb.claim_review_task(conn, asked))
             self.assertTrue(kb.block_task(conn, asked, reason="CSV or JSON?", kind="needs_input"))
             self.assertTrue(kb.schedule_task(conn, later, until="2099-01-01T00:00:00+00:00"))

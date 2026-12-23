@@ -130,7 +130,6 @@ def change(home: Path, board: Any, task: str, title: str, body: str) -> str:
                                 "WHERE id = ? AND status != 'archived'", (title, body, task)).rowcount:
                 return gone
             kanban_db._append_event(conn, task, "edited", {"fields": ["title", "body"]})
-            kanban_db._append_event(conn, task, "review_reopened", None)  # else an earlier link to a pull request holds it back for a day
         kanban_db.notify_task_updated(conn, task, ["title", "body"], board=board)
         until, stopped = time.monotonic() + _TICK, False
         while not stopped:  # a dispatcher tick in between takes the stop for a crash and starts a worker that loses the card as well
@@ -142,6 +141,8 @@ def change(home: Path, board: Any, task: str, title: str, body: str) -> str:
                  "review": kanban_db.reopen_review_task, "done": _reopen}
         while step := steps.pop(kanban_db.get_task(conn, task).status, None):  # a reviewer's question goes back to review first
             step(conn, task)
+        with kanban_db.write_txn(conn):  # else an earlier link to a pull request holds it back for a day
+            kanban_db._append_event(conn, task, "review_reopened", None)
     return ""
 
 
