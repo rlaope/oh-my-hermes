@@ -24,7 +24,7 @@ All notable changes will be documented here.
   - Other fixes (reported by @Sefurio): the Claude usage meter no longer drops back within a period (#4051), a layout edit made while you press Save or Reset shows up (#4053), Cancel finds a device command whose id has spaces around it (#4060), a device command runs even when an unrelated environment variable is not valid text (#4061), Built-in preview shows pages over 16 MiB whole, without Design Mode (#4065), and skips policy words it does not know (#4067), one bad time zone offset no longer breaks the Tasks list (#4066), and the disk warning recovers at an extreme warn value (#4069).
 - **A Kanban card in a worktree no longer blocks the other cards of its project.**
   Hermes keeps the card's copy in `.worktrees/` inside the project, and OMH took
-  that folder for an uncommitted change. Anything else left there still counts.
+  that folder for an uncommitted change. Files left there still count.
 - **Three design skills are folded into two.** `omh-design-orchestration` now
   runs as `omh-frontend`, and `omh-design-quality-gate` and
   `omh-award-bar-score` run as `omh-visual-qa`. The old names and phrases still

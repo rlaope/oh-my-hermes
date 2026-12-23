@@ -419,11 +419,11 @@ def _git_head_sha(workdir: Path) -> str:
 def _git_is_clean(workdir: Path) -> tuple[bool, str]:
     code, out = _git_read(
         workdir,
-        ["git", "-c", "core.fsmonitor=false", "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all"],
+        ["git", "-c", "core.fsmonitor=false", "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all", "-z"],
     )
     if code != 0:
         return False, "git_status_failed"
-    if any(not _evidence_tool.is_card_copy(line.removeprefix("?? ")) for line in out.splitlines()):
+    if any(row and not _evidence_tool.is_card_copy(row.removeprefix("?? ")) for row in out.split("\0")):
         return False, "dirty_worktree"
     return True, ""
 

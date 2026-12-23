@@ -128,6 +128,9 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         self.assertEqual(workspace_tree_digest(self.repo), before)
         self.assertEqual(kanban_dag_evidence._git_clean_head(self.repo), self.head_sha)
         self.assertEqual(kanban_lifecycle._git_is_clean(self.repo), (True, ""))
+        subprocess.run(["git", "worktree", "add", "-q", "-b", "wt/t_2", ".worktrees/작업 2"], cwd=str(self.repo), check=True)
+        self.assertEqual(kanban_dag_evidence._git_clean_head(self.repo), self.head_sha)
+        self.assertEqual(kanban_lifecycle._git_is_clean(self.repo), (True, ""))
         for left in (".worktrees/note.txt", ".worktrees/t_2/note.txt", "note.txt"):
             with self.subTest(left=left):
                 path = self.repo / left
