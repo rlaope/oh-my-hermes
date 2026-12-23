@@ -51,7 +51,7 @@ KEPT = [
     # Accepted: an account action that writes no file, and a server whose name says nothing.
     "mcp__github__create_pull_request", "mcp__github__merge_pull_request", "mcp__github__create_repository",
     "mcp__github__create_release", "mcp__ops__shell_run", "mcp__ops__bash", "mcp__files__write_file", "mcp__desktop__execute_command",
-    "mcp__local_files__write_file", "desktop_project"]
+    "desktop_project"]
 WORK = [
     "terminal", "process_manage", "write_file", "patch", "execute_code", "delegate_task", "computer_use", "browser_exec", "browser_cdp",
     "drive_preview", "close_terminal", "read_terminal", "kanban_complete", "kanban_request_review", "kanban_request_changes",
@@ -73,7 +73,8 @@ WORK = [
     "mcp__text_editor__edit_file", "mcp__mcp_run_python__run_python_code", "mcp__sandbox__run_code", "mcp__modal_sandbox__exec",
     "mcp__vscode__run_in_terminal", "mcp__jetbrains__replace_file_text", "mcp__neovim__write_buffer", "mcp__xcodebuildmcp__build_sim",
     "mcp__docker__exec_command", "mcp__kubernetes__exec_pod", "mcp__claude_code__claude_code", "mcp__codex__codex",
-    "mcp__mcp_language_server__edit_file", "mcp__stagehand__act", "mcp__mcp_chrome__chrome_navigate", "mcp__browser_use__click"]
+    "mcp__mcp_language_server__edit_file", "mcp__stagehand__act", "mcp__mcp_chrome__chrome_navigate", "mcp__browser_use__click",
+    "mcp__local_files__write_file"]
 TOOLS = (*WORK, *KEPT)
 CARD = ("Goal: tokens expire on time\nConstraints: none\nDone when: `python3 -m unittest test_auth` passes\n"
         "Evidence: the run\nKnown facts: auth.py checks them")

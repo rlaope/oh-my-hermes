@@ -37,7 +37,7 @@ _WORK = re.compile(
     r"browser_\w+|lsp_\w+|omh_(?!remember$|memory$)\w+|kanban_(?!(?:create|show|list|block|unblock|comment)$)\w+|"
     r"(?:mcp|connectors)__(?:(?:[^_]+_)*(?:filesystem|git|ssh|bash|zsh|powershell|tmux|iterm|playwright|puppeteer|selenium|stagehand|"
     r"browserbase|devtools|desktop_commander|serena|jupyter|e2b|run_python|code_(?:sandbox|runner|interpreter)|kubernetes|vscode|jetbrains|"
-    r"neovim|xcode[^_]*|language_server|claude_code|codex)(?:_[^_]+)*|"
+    r"neovim|xcode[^_]*|language_server|local_files|claude_code|codex)(?:_[^_]+)*|"
     r"(?:(?:mcp|local|code|file|text|modal)_)*(?:fs|shell|terminal|browser|chrome|sandbox|editor|docker)(?:_(?:mcp|server|use))*)(?:__\w+)?|"
     r"(?:mcp|connectors)__(?:[^_]+_)*(?:github|gitlab|bitbucket|gitea|forgejo)(?:_[^_]+)*__(?:GITHUB_)?"
     r"(?:create|update|delete|push|commit|edit|write)(?:_\w+)?_(?:file|content|commit)s?(?!_(?:comment|status|note))(?:_\w+)?",
