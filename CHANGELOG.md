@@ -127,6 +127,10 @@ All notable changes will be documented here.
 - **Sprite sheets are judged on the body.** A raised weapon no longer fails the
   scale check, a sliding body does, and sheets that do not divide evenly are
   accepted.
+- **The push guard no longer refuses `sh x.sh a -s b`.** A `-s` after a script
+  file belongs to the script. The guard now also refuses other spellings of a
+  shell that reads its commands from stdin, such as `bash -xs a` and
+  `sh /dev/stdin`.
 
 ## 6.0.1 - 2026-12-21
 

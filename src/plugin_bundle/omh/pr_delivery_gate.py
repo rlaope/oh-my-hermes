@@ -116,6 +116,12 @@ _SEPARATORS: Final = frozenset({"&&", "||", "|", "|&", ";", ";;", ";&", ";;&", "
 _REDIRECT: Final = re.compile(r"^&?[<>]+[&|]?$")
 _OPERATOR_RUN: Final = re.compile(r"^[();<>|&]+$")
 _SHELLS: Final = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish"})
+# A shell's own words, up to its script: options whose value is the next word, words that say nothing
+# about stdin, words that make it read commands from there, and a script file written out.
+_SHELL_VALUE_OPTION: Final = re.compile(r"[-+][^\WoO]*[oO]\w*|--(?:rcfile|init-file|emulate)")
+_SHELL_PLAIN_WORD: Final = re.compile(r"-[aefilnuvx]*o?|pipefail")
+_SHELL_STDIN_WORD: Final = re.compile(r"[-+][^\Ws]*s\w*|(?:\S*/|shin_?)?stdin|/dev/fd/\S*|/proc/\S*", re.IGNORECASE)
+_SHELL_SCRIPT: Final = re.compile(r"[\w~./][\w~./+@-]*\.(?:ba|z|k|da)?sh")
 # Transparent wrappers: the command after them is the command. Each maps to
 # the options that take a separate value.
 _WRAPPERS: Final[Mapping[str, frozenset[str]]] = {
@@ -558,13 +564,13 @@ def _classify(command: object, context: _Context, depth: int) -> str:
     if depth == 0:
         context.segments = len(segments) if len(lines) <= 1 else len(segments) + len(lines)
         context.line = command
-    classes = [_classify_segment(segment, context, depth) for segment in segments]
+    classes = [_classify_segment(segment, context, depth, len(lines) <= 1) for segment in segments]
     # The per-line pass catches a push on its own line, which `shlex` reads as
     # more arguments of the line before; a line that does not tokenize alone
     # is inside a quoted string the whole pass already read.
     if len(lines) > 1:
         for line in lines:
-            classes.extend(_classify_segment(segment, context, depth) for segment in _segments(_tokens(line)))
+            classes.extend(_classify_segment(segment, context, depth, True) for segment in _segments(_tokens(line)))
     return _worst(classes)
 
 
@@ -736,12 +742,30 @@ def _shell_payload(words: list[str]) -> str | None:
     return None
 
 
+def _shell_reads_stdin(words: list[str], one_line: bool) -> bool:
+    """Whether a shell may read its commands from stdin, as `sh -s` and a bare `sh` do.
+
+    Its own options end at its script, so a later `-s` is the script's. That holds only for a script written
+    out, and not when the script may hand the `-s` on (a shell, git or gh, or a word the shell expands, among
+    its arguments) or when it may stand on a later line, which the lexer joins to this one.
+    """
+    end = next((i for i in range(1, len(words)) if words[i][:1] not in ("-", "+")
+                and not _SHELL_VALUE_OPTION.fullmatch(words[i - 1])), 0)
+    if not end or any(_SHELL_STDIN_WORD.fullmatch(word) for word in words[1:end + 1]):
+        return True
+    return "-s" in words and not (
+        one_line and _SHELL_SCRIPT.fullmatch(words[end]) and all(map(_SHELL_PLAIN_WORD.fullmatch, words[1:end]))
+        and not any(_ANCHOR_UNSAFE_MARK & set(word) or _FORGE_WORD.search(word) or _basename(word).lower() in _SHELLS
+                    for word in words[end + 1:])
+    )
+
+
 def _nested(words: list[str], context: _Context, depth: int) -> str:
     """A command handed on as words: read both as the shell re-joins them and as argv."""
     return _worst([_classify(" ".join(words), context, depth + 1), _classify(shlex.join(words), context, depth + 1)])
 
 
-def _classify_segment(segment: list[str], context: _Context, depth: int) -> str:
+def _classify_segment(segment: list[str], context: _Context, depth: int, one_line: bool) -> str:
     text = " ".join(segment)
     forge_text = _FORGE_WORD.search(text) is not None
     unwrapped = _unwrap(segment)
@@ -753,13 +777,14 @@ def _classify_segment(segment: list[str], context: _Context, depth: int) -> str:
     prev_relocated = context.relocated
     context.relocated = prev_relocated or wrapper_relocated
     try:
-        return _classify_unwrapped_segment(segment, text, forge_text, names, words, context, depth)
+        return _classify_unwrapped_segment(segment, text, forge_text, names, words, context, depth, one_line)
     finally:
         context.relocated = prev_relocated
 
 
 def _classify_unwrapped_segment(
     segment: list[str], text: str, forge_text: bool, names: list[str], words: list[str], context: _Context, depth: int,
+    one_line: bool,
 ) -> str:
     if any(_FORGE_ENV.match(name) for name in names) or any(_POWERSHELL_ENV.match(word) for word in segment):
         return UNCLASSIFIED
@@ -804,8 +829,8 @@ def _classify_unwrapped_segment(
         payload = _shell_payload(words)
         if payload is not None:
             return UNCLASSIFIED if "$" in payload else _classify(payload, context, depth + 1)
-        if not any(not word.startswith("-") for word in words[1:]) or "-s" in words[1:]:
-            return UNCLASSIFIED  # a shell reading its commands from stdin: a pipe or a redirection this gate cannot read
+        if _shell_reads_stdin(words, one_line):
+            return UNCLASSIFIED  # a pipe or a redirection this gate cannot read
     elif name == "eval":
         return UNCLASSIFIED if any("$" in word for word in words[1:]) else _nested(words[1:], context, depth)
     if name in _HTTP_CLIENTS and _FORGE_API_HOST.search(text) and _WRITE_METHOD.search(text):

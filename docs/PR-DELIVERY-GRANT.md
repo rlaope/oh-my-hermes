@@ -161,6 +161,8 @@ Unclassifiable covers:
   backquotes, `<(...)`) in a command that names git or gh;
 - a function or alias named git or gh;
 - git or gh beside a forge verb under another program;
+- a shell that reads its commands from stdin (`sh -s`, `bash -xs a`, `sh /dev/stdin`). A `-s` after a script
+  file that is written out (`sh x.sh -s`) belongs to the script and is not refused;
 - `execute_code` naming them, a `process` write that is not a whole line,
   and a file-tool write to a file git or gh reads as configuration or runs
   as a hook (anything under `.git/` in any letter case, `.gitconfig`,
