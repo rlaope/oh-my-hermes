@@ -1322,7 +1322,7 @@ export interface OpMap {
   "folder.resume": { params: { bot: string; cwd: string; stored: string }; result: FolderResumeResult };
   /** oh-my-her's dedicated read-only KakaoTalk chat session, separate from the bot's main chat and threads. */
   "her.open": { params: { bot: string }; result: HerOpenResult };
-  "elsewhere.list": { params: { bot: string }; result: { sessions: Away[] } };
+  "elsewhere.list": { params: { bot: string; snapshot?: string }; result: { sessions: Away[] } };
   "routines.list": { params: { bot: string }; result: { routines: Routine[] } };
   /** Tasks › Linear: whether the bot's config has a Linear MCP server (read from its config.yaml; rule 33). */
   "tasks.linear": { params: { bot: string }; result: { configured: boolean; server: string } };
@@ -2285,7 +2285,7 @@ export type BridgeEvent =
   /** Running notify/watch background process count changed while the session is between turns (BOUNDARY rule 100). */
   | (EventBase & { event: "chat.bg"; bg_waiting: number })
   | (EventBase & { event: "bot.status"; status: BotStatus; running: boolean })
-  | (EventBase & { event: "elsewhere.update" })
+  | (EventBase & { event: "elsewhere.update"; snapshot?: string })
   | (EventBase & { event: "bots.update" })
   /** A peer's platforms (rule 45) landed after `bots.platforms` stopped waiting for them: read them again. */
   | (EventBase & { event: "platforms.update" })
