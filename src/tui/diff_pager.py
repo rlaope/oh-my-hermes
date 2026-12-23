@@ -43,8 +43,8 @@ MAX_DIFF_LINES = 4000
 _READ_CHUNK_BYTES = 64 * 1024
 
 DIFF_TITLE = "working tree diff"
-DIFF_KEYS = "s Staged/Unstaged  r Refresh  ↑↓ Scroll  q/Esc Close"
-DIFF_KEYS_NARROW = "s Mode  r Refresh  ↑↓  q Close"
+DIFF_KEYS = "q/Esc Close  s Staged/Unstaged  r Refresh  ↑↓ Scroll"
+DIFF_KEYS_NARROW = "q Close  s Mode  r Refresh  ↑↓"
 DIFF_USAGE = "Usage: /diff [unstaged|staged]"
 
 _FILTER_CONFIG_PATTERN = r"^filter\..*\.(clean|process)$"

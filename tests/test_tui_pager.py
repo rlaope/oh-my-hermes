@@ -5,13 +5,19 @@ from __future__ import annotations
 import random
 import unittest
 from collections import Counter
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from _vt_screen import VTScreen
+from omh.tui.bot_board import BotBoard
+from omh.tui.dag_pager import DagPager
+from omh.tui.diff_pager import DiffPager
 from omh.tui.keys import BACKSPACE, CHAR, ENTER, ESCAPE, Key
 from omh.tui.pager import HISTORY_BLOCKS_KEPT, HistoryPager, Pager
+from omh.tui.shortcuts import KeysPager
 from omh.tui.style import Line, Span
 from omh.tui.theme import DEFAULT_THEME as THEME, theme_named
+from omh.tui.ui_chart import ChartPager, ChartView
 
 
 def rows(*texts: str) -> list[Line]:
@@ -83,13 +89,13 @@ class PagerFrameTests(unittest.TestCase):
         pager = Pager("title", [(Span("body row"),), (Span("second"),)])
         screen = VTScreen(1, 80)
         screen.feed(pager.frame(80, 1, THEME))
-        self.assertTrue(screen.line(0).startswith(" title · 1-1/2 · j/k line"), screen.line(0))
+        self.assertTrue(screen.line(0).startswith(" q leaves · title · 1-1/2"), screen.line(0))
         for height in (2, 5, 24):
             screen = VTScreen(height, 80)
             screen.feed(Pager("title", [(Span("body row"),)]).frame(80, height, THEME))
             with self.subTest(rows=height):
                 self.assertEqual(screen.line(0).rstrip(), "body row")
-                self.assertTrue(screen.line(height - 1).startswith(" title · 1-1/1 · j/k line"))
+                self.assertTrue(screen.line(height - 1).startswith(" q leaves · title · 1-1/1"))
 
 
 def key(char: str) -> Key:
@@ -379,6 +385,30 @@ class PagerVimNavAndSearchTests(unittest.TestCase):
         hist = HistoryPager("history", count=1, render=lambda _i, _w, _t: [(Span("one"),)])
         hist_footer = "".join(span.text for line in hist.footer("1-1/1 entries", THEME) for span in line)
         self.assertNotIn("/ search", hist_footer)
+
+    def test_every_pager_keeps_the_way_out_on_a_narrow_screen(self) -> None:
+        theme = THEME
+        pagers = {
+            "flat": (Pager("a rather long command output title", rows(*["x"] * 500)), "q leaves"),
+            "keys": (KeysPager(80, THEME), "q leaves"),
+            "dag": (DagPager(None), "q Close"),
+            "diff": (DiffPager("diff"), "q Close"),
+            "board": (BotBoard("bots"), "q close"),
+        }
+        for name, (pager, way_out) in pagers.items():
+            for cols in (40, 80):
+                with self.subTest(pager=name, cols=cols):
+                    screen = VTScreen(12, cols)
+                    screen.feed(pager.frame(cols, 12, theme))
+                    footer = "\n".join(screen.lines()[-2:])
+                    self.assertIn(way_out.split()[-1].lower(), footer.lower())
+
+    def test_the_chart_pager_names_the_way_out_first(self) -> None:
+        view = ChartView(SimpleNamespace(points=range(30)))  # three ranges: the footer names ←→ too
+
+        (row,) = ChartPager(view).footer("1-10/500", THEME)
+
+        self.assertTrue("".join(span.text for span in row).startswith(" Esc closes"))
 
 
 if __name__ == "__main__":

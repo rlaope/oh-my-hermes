@@ -43,7 +43,7 @@ if TYPE_CHECKING:
     from .dag_evidence import StepEvidence
     from .dag_history import DagHistorySnapshot, DagRunPin
 
-DAG_KEYS = "Tab/n next  Shift-Tab/p prev  Space/Enter fold  d Details  ↑↓ Scroll  q Close"
+DAG_KEYS = "q Close  Tab/n next  Shift-Tab/p prev  Space/Enter fold  d Details  ↑↓ Scroll"
 RUNNING_STATES = ("running", "stuck")
 EVIDENCE_REFRESH_SECONDS = 1.0
 
@@ -662,12 +662,12 @@ class DagPager(Pager):
     def footer(self, position: str, theme: Theme) -> list[Line]:
         """The keys, then the title and the rows the page shows."""
         if self._picker:
-            keys, title = "Enter Select  Esc Back  ↑↓ Move  r Refresh  q Close", "dag runs"
+            keys, title = "q Close  Enter Select  Esc Back  ↑↓ Move  r Refresh", "dag runs"
         elif self._evidence:
             keys = (
-                "Esc Back  e Graph  r Refresh  ↑↓ Scroll  q Close"
+                "q Close  Esc Back  e Graph  r Refresh  ↑↓ Scroll"
                 if self._direct_evidence
-                else "e Graph  r Refresh  ↑↓ Scroll  q Close"
+                else "q Close  e Graph  r Refresh  ↑↓ Scroll"
             )
             title = "node evidence"
         else:

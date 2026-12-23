@@ -6849,7 +6849,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 or (editing and event.name == CHAR and not event.ctrl and not event.alt and event.char in ("j", "k"))
             )
         )
-        if recalled:
+        if recalled or (action.kind == SUBMIT and composer.text):  # a draft given back opens no menu, as one recalled
             self.menu_index = 0
             self.menu_closed = composer.text or None
             self.menu_typed = None
@@ -7183,7 +7183,9 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             return
         action = search.handle_key(event)
         if action == SEARCH_ACCEPT:
-            self._set_composer(search.current() or search.original)
+            match = search.current()
+            if match is not None:
+                self.composer.recall(match)
             self.menu_index = 0
             self.menu_closed = self.composer.text or None
             self.menu_typed = None

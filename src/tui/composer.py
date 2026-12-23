@@ -2180,7 +2180,11 @@ class Composer:
         chips = tuple((label, pasted) for label, pasted in self.pastes.items() if label in shown)
         images = tuple(self.images[ch] for ch in self.text if ch in self.images)
         self.record(text)
+        browsing = self.history_index is not None
+        draft = self._draft, self._draft_images, self._draft_pastes
         self._clear()
+        if browsing:  # a recalled entry went: the draft it was browsed away from was never sent
+            self._load_draft(*draft)
         return ComposerAction(SUBMIT, text, shown if shown != text else "", chips, images)
 
     # -- rows and history -----------------------------------------------------
@@ -2208,8 +2212,7 @@ class Composer:
         if self.masked or not self.history or self.history_index == 0:
             return
         if self.history_index is None:
-            self._draft, self._draft_images = self.text, dict(self.images)  # its tokens come back with it
-            self._draft_pastes, self.pastes = dict(self.pastes), {}
+            self._stash_draft()
             self.history_index = len(self.history) - 1
         else:
             self.history_index -= 1
@@ -2223,10 +2226,32 @@ class Composer:
             self._load(self.history[self.history_index])
             return
         self.history_index = None
-        self.images = {**self.images, **self._draft_images}
-        self.pastes = self._draft_pastes
-        self._load(self._draft)
+        self._load_draft(self._draft, self._draft_images, self._draft_pastes)
         self._draft, self._draft_images, self._draft_pastes = "", {}, {}
+
+    def _stash_draft(self) -> None:
+        self._draft, self._draft_images = self.text, dict(self.images)  # its tokens come back with it
+        self._draft_pastes, self.pastes = dict(self.pastes), {}
+
+    def _load_draft(self, text: str, images: dict[str, tuple[str, object]], pastes: dict[str, str]) -> None:
+        self.images = {**self.images, **images}
+        self.pastes = pastes
+        self._load(text)
+
+    def recall(self, entry: str) -> None:
+        """Show the history `entry` as ↑ would, keeping the draft behind it; one undo step. Used by history search."""
+        if self.masked or entry == self.text or entry not in self.history:
+            return
+        self._reset_repeat()
+        self._invalidate_reselection()
+        self._clear_visual()
+        before = self._state()
+        if self.history_index is None:
+            self._stash_draft()
+        self.history_index = len(self.history) - 1 - self.history[::-1].index(entry)
+        self._load(entry)
+        self._step(before, typed=False)
+        self._clamp_normal()
 
     # -- drawing --------------------------------------------------------------
 
