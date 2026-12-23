@@ -13580,7 +13580,6 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("dry run would install", payload["hermes_native"]["bootstrap_final_state"])
             self.assertFalse((hermes_home / "config.yaml").exists())
 
-    @small_release()
     def test_install_is_idempotent_and_detects_local_modifications(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
