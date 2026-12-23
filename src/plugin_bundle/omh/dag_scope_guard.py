@@ -8,7 +8,10 @@ separately compares the shared workspace over the attempt's window.
 and move target) from a session the delegation ledger binds to a dag-ulw node
 (`children[].dag`, from the `[dag:run/node]` marker the child's goal carries),
 when the target is inside the run's workspace and no entry of that node's
-`write_scope` covers it. The workspace is the one `omh_dag define` pinned in
+`write_scope` covers it. When a target lies inside a linked git worktree of the
+pinned workspace (such as `<repo>/.worktrees/<name>`), a scoped node's
+`write_scope` is also checked relative to that worktree's root. The workspace
+is the one `omh_dag define` pinned in
 the run record (`workspace_root`), so a child that `cd`s elsewhere is still
 judged against the same root; a run defined before the pin falls back to the
 session's current workspace. A child the node's child spawned in turn follows
@@ -25,8 +28,9 @@ report, on this host or under a Docker/SSH run's `handoff_root`, always passes.
 A node defined `read_only` (a review, verify or explore node that reports and
 changes nothing; `omh_dag define` refuses one that also declares a write
 scope) is held tighter: every `write_file` or `patch` target inside the
-workspace is blocked except that same handoff report, and the message tells
-the child to write its findings there instead.
+workspace (including a linked git worktree under it) is blocked except that
+same handoff report, and the message tells the child to write its findings
+there instead.
 
 A dag-ulw fast run's verify node is the parent's own turn (`omh_dag` `fast`):
 while that node's attempt is out on the parent lane, the parent session itself
@@ -53,6 +57,7 @@ from __future__ import annotations
 
 import logging
 import os
+import stat
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
@@ -68,6 +73,115 @@ from .tools.lsp_nav_tool import _workspace_root
 
 _LOG = logging.getLogger("omh.dag_scope_guard")
 _warned = False
+_GIT_POINTER_LIMIT = 4096
+_WORKTREE_WALK_LIMIT = 128
+
+
+def _read_small_regular_file(path: Path, limit: int = _GIT_POINTER_LIMIT) -> str | None:
+    """Read a small regular UTF-8 file without following a final symlink."""
+    try:
+        st = os.lstat(path)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > limit:
+            return None
+        flags = (
+            os.O_RDONLY
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_NONBLOCK", 0)
+            | getattr(os, "O_BINARY", 0)
+        )
+        fd = os.open(path, flags)
+        with os.fdopen(fd, "rb") as stream:
+            cur = os.fstat(stream.fileno())
+            if not stat.S_ISREG(cur.st_mode) or not os.path.samestat(st, cur):
+                return None
+            data = stream.read(limit + 1)
+        if len(data) > limit:
+            return None
+        return data.decode("utf-8")
+    except (OSError, ValueError):
+        return None
+
+
+def _git_dir_pointer(marker: Path) -> str | None:
+    """Extract the target path from a linked worktree's `.git` gitdir file."""
+    text = _read_small_regular_file(marker)
+    if text is None:
+        return None
+    line = text.strip()
+    if not line or "\n" in line or "\r" in line or "\0" in line:
+        return None
+    if not line.startswith("gitdir:"):
+        return None
+    raw = line[len("gitdir:"):].strip()
+    return raw or None
+
+
+def _git_common_dir(repo_root: Path) -> str | None:
+    """Comparable git common dir for a main repo or linked worktree root."""
+    marker = repo_root / ".git"
+    try:
+        st = os.lstat(marker)
+    except OSError:
+        return None
+    if stat.S_ISDIR(st.st_mode):
+        return _comparable(str(marker))
+    if not stat.S_ISREG(st.st_mode):
+        return None
+    raw = _git_dir_pointer(marker)
+    if not raw:
+        return None
+    gitdir = Path(os.path.realpath(os.path.join(str(repo_root), raw)))
+    if not gitdir.is_dir():
+        return None
+    common = _read_small_regular_file(gitdir / "commondir")
+    if common is not None:
+        common_rel = common.strip()
+        if common_rel and "\n" not in common_rel and "\r" not in common_rel and "\0" not in common_rel:
+            return _comparable(os.path.join(str(gitdir), common_rel))
+    return _comparable(str(gitdir))
+
+
+def _linked_worktree_root(real_target: str, real_base: str, base_comp: str) -> str | None:
+    """Comparable root of a verified linked git worktree of `real_base` enclosing `real_target`."""
+    base_common = _git_common_dir(Path(real_base))
+    if base_common is None:
+        return None
+    worktrees_admin = base_common.rstrip(os.sep) + os.sep + "worktrees"
+    candidate = Path(real_target).parent
+    for _ in range(_WORKTREE_WALK_LIMIT):
+        cand_comp = _comparable(str(candidate))
+        if cand_comp == base_comp or not _inside(cand_comp, base_comp):
+            break
+        dot_git = candidate / ".git"
+        raw = _git_dir_pointer(dot_git)
+        if raw:
+            admin_dir = Path(os.path.realpath(os.path.join(str(candidate), raw)))
+            admin_comp = _comparable(str(admin_dir))
+            if admin_dir.is_dir() and _inside(admin_comp, worktrees_admin) and admin_comp != worktrees_admin:
+                commondir_text = _read_small_regular_file(admin_dir / "commondir")
+                backref_text = _read_small_regular_file(admin_dir / "gitdir")
+                if commondir_text is not None and backref_text is not None:
+                    common_rel = commondir_text.strip()
+                    backref_rel = backref_text.strip()
+                    if (
+                        common_rel
+                        and backref_rel
+                        and "\n" not in common_rel
+                        and "\r" not in common_rel
+                        and "\0" not in common_rel
+                        and "\n" not in backref_rel
+                        and "\r" not in backref_rel
+                        and "\0" not in backref_rel
+                    ):
+                        resolved_common = _comparable(os.path.join(str(admin_dir), common_rel))
+                        resolved_backref = _comparable(os.path.join(str(admin_dir), backref_rel))
+                        if resolved_common == base_common and resolved_backref == _comparable(str(dot_git)):
+                            return cand_comp
+        parent = candidate.parent
+        if parent == candidate:
+            break
+        candidate = parent
+    return None
 
 
 def dag_scope_directive(
@@ -113,12 +227,14 @@ def dag_scope_directive(
                 # The run's own runtime dir is the parent's to write while it holds the node: its handoff, the record.
                 runtimes.append(_comparable(str(dag_run.session_dir(home, owner))))
         for requested in _edit_targets(str(tool_name), tool_input):
-            target = _comparable(os.path.join(cwd, os.path.expanduser(requested)))
+            real_target = os.path.realpath(os.path.join(cwd, os.path.expanduser(requested)))
+            target = _comparable(real_target)
             if target in handoffs or any(_inside(target, runtime) for runtime in runtimes):
                 continue
             for record, node, _owner, parent_lane in bindings:
                 pinned = record.get("workspace_root")
-                base = _comparable(pinned if isinstance(pinned, str) and pinned else cwd)
+                real_base = os.path.realpath(pinned if isinstance(pinned, str) and pinned else cwd)
+                base = _comparable(real_base)
                 if not _inside(target, base):
                     continue
                 if node.get("read_only") is True:
@@ -126,8 +242,10 @@ def dag_scope_directive(
                                                                                 parent_lane=parent_lane)}
                 scope = [str(entry) for entry in node.get("write_scope") or []]
                 if not _covered(target, scope, base):
-                    return {"action": "block", "message": dag_scope_message(requested, str(record["run"]), node, scope,
-                                                                           parent_lane=parent_lane)}
+                    wt_base = _linked_worktree_root(real_target, real_base, base)
+                    if not (wt_base and _covered(target, scope, wt_base)):
+                        return {"action": "block", "message": dag_scope_message(requested, str(record["run"]), node, scope,
+                                                                               parent_lane=parent_lane)}
     except (OSError, ValueError, TypeError, KeyError) as exc:
         _warn_once(exc)
     return None
