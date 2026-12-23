@@ -41,9 +41,11 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import sqlite3
 import sys
 import tempfile
+import time
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
@@ -79,6 +81,7 @@ _CLI_GATED: Final = {"complete": "kanban_complete", "request-review": "kanban_re
 _CARD_UNREADABLE: Final = "the card cannot be read"
 _COMMIT_FIRST: Final = "commit the work there (`git init` first in a new folder)"
 _GIT_READ_TIMEOUT_SECONDS: Final = 15
+_FIRST_LOOK_SECONDS: Final = 10  # a worker's first turn waits for it, and Hermes gives all plugin work of a turn 30
 _MAX_RECORD_BYTES: Final = 262_144
 _MAX_OUTPUT_EXCERPT_CHARS: Final = 1_200
 _SECRET_LINE_RE: Final = re.compile(
@@ -261,6 +264,10 @@ def run_check(argv: Sequence[str], *, workdir: Path, timeout: float) -> dict[str
     elif run["exit_code"] and check_command.skips_install(argv):
         run["output"] = f"{run['output']}\nOMH installs nothing for a check; if something is missing, install it in the workspace first."
     return run
+
+
+def _check_passed(argv: Sequence[str], run: Mapping[str, Any]) -> bool:
+    return run["outcome"] == "exited" and run["exit_code"] == 0 and not _evidence_tool._no_tests_ran(list(argv), 0, str(run["output"]))
 
 
 def _scrub_excerpt(text: str) -> str:
@@ -595,6 +602,7 @@ def _read_hermes_task_snapshot(
                 except (ValueError, RecursionError):
                     pass
         task["latest_run"] = latest_run
+        task["first_started_at"] = conn.execute("SELECT MIN(started_at) FROM task_runs WHERE task_id = ?", (clean_tid,)).fetchone()[0]
         task["parent_ids"] = parents
         task["review_requested_run_id"] = int(review_req["run_id"]) if review_req and isinstance(review_req["run_id"], int) else None
         task["claimed_source_status"] = claimed_src
@@ -939,8 +947,7 @@ def verify_kanban_task(
         outcome = str(run.get("outcome") or "")
         exit_code = run.get("exit_code") if isinstance(run.get("exit_code"), int) else -1
         output = str(run.get("output") or "")
-        no_tests = _evidence_tool._no_tests_ran(argv, exit_code, output) if outcome == "exited" else False
-        passed = outcome == "exited" and exit_code == 0 and not no_tests
+        passed = _check_passed(argv, run)
         if not passed:
             all_passed = False
         entry: dict[str, Any] = {
@@ -1383,7 +1390,49 @@ def start_worker_card(*, omh_home: str | Path, hermes_home: str | Path) -> str:
     task_id, run_id = _clean_task_id(owned_kanban_task()), os.environ.get("HERMES_KANBAN_RUN_ID", "")
     if not task_id or not run_id.isdecimal():
         return ""
-    return start_card(omh_home=omh_home, hermes_home=hermes_home, board=_board_slug("", hermes_home), task_id=task_id, run_id=int(run_id))
+    board = _board_slug("", hermes_home)
+    refusal = start_card(omh_home=omh_home, hermes_home=hermes_home, board=board, task_id=task_id, run_id=int(run_id))
+    if not refusal:
+        _look_before_work(omh_home, hermes_home, board, task_id)
+    return refusal
+
+
+def _look_before_work(omh_home: str | Path, hermes_home: str | Path, board: str, task_id: str) -> None:
+    """Say on the card when its checks pass before the work began: passing them again then proves nothing new.
+
+    They run once, in the worker's own checkout, as they do at the close. No failure in here stops a card.
+    """
+    try:
+        contract = load_task_contract(omh_home=omh_home, board=board, task_id=task_id, hermes_home=hermes_home) or {}
+        if not contract.get("card") or contract.get("card_looked_at") == contract["checks_digest"]:
+            return
+        _atomic_write_json(_binding_path(omh_home, board, task_id, hermes_home), {**contract, "card_looked_at": contract["checks_digest"]})
+        task = _read_hermes_task_snapshot(hermes_home, board, task_id) or {}
+        ws = Path(task.get("workspace_path") or "")
+        if not ws.is_absolute() or not ws.is_dir() or not _git_is_clean(ws)[0]:
+            return
+        head = _git_head_sha(ws)
+        _, committed = _git_read(ws, ["git", "-c", "core.fsmonitor=false", "log", "-1", "--format=%ct", head])
+        if int(committed) > task["first_started_at"]:
+            return  # an earlier run of this card may have worked already
+        end = time.monotonic() + _FIRST_LOOK_SECONDS
+        passed = all(
+            _not_in_commit(ws, check["argv"]) is None
+            and _check_passed(check["argv"], run_check(check["argv"], workdir=ws, timeout=max(0, end - time.monotonic())))
+            for check in contract["verify_commands"])
+        if _git_head_sha(ws) != head or not _git_is_clean(ws)[0]:
+            # What the check wrote now would judge the work later, a snapshot for example. `add` first: git keeps a copy of all of it.
+            _git_read(ws, ["git", "-c", "core.fsmonitor=false", "add", "--all"])
+            _git_read(ws, ["git", "-c", "core.fsmonitor=false", "reset", "--hard", "--quiet", head])
+        elif passed:
+            from hermes_cli import kanban_db, kanban_db_connect  # Hermes host modules, not bundle siblings
+            checks = " and ".join(f"`{shlex.join(check['argv'])}`" for check in contract["verify_commands"])
+            with kanban_db_connect.connect_closing(board=board) as conn:
+                if conn.execute("SELECT 1 FROM tasks WHERE id = ? AND status = 'running'", (task_id,)).fetchone():
+                    kanban_db.add_comment(conn, task_id, "omh", f"This card's check already passed before the work began ({checks}), "
+                                                                "so passing it again proves nothing new.")
+    except Exception as exc:
+        print(f"OMH did not look at the check of {task_id} before the work: {type(exc).__name__}", file=sys.stderr)
 
 
 def reopen_unverified_card(*, omh_home: str | Path, hermes_home: str | Path, board: str, task_id: str, run_id: object) -> str:

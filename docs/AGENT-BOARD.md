@@ -313,6 +313,18 @@ Two limits. What `make test`, `./check.sh` or a package's test script does is
 the project's own business: it may still install or fetch, and OMH does not stop
 it. And OMH does not judge whether a check is a good one.
 
+It does tell you when a check already passed before the work began. The card then
+gets the comment `This card's check already passed before the work began`. That is
+normal for a refactor; for anything else the check does not show that the work
+was done. For this, OMH runs the check once in the card's workspace before the
+worker's first turn, and the worker waits for it, 10 seconds at most. There is no
+comment when the check fails, cannot run yet or takes longer, and none when files
+were uncommitted or an earlier run of the card may have worked already. If the
+check changes files that git does not ignore, OMH puts them back and says
+nothing. After 10 seconds OMH stops the check, but tests that `npm test`,
+`uv run pytest` or a script started in a process of their own run on to their end
+next to the worker.
+
 Contracts registered with `register_task_contract` or `compile-dag --register`
 follow the same rule but may name any other program. They now also accept
 `npm test`, `pnpm test`, `yarn test` and `uv run <command>`. They no longer
