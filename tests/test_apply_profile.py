@@ -379,12 +379,14 @@ class ProfilesThatDidNotAskTests(unittest.TestCase):
         "a BOM": "\ufeffplugins:\n  enabled:\n    - omh\nskills:\n  external_dirs:\n    - {dir}\n",
         "four spaces": "plugins:\n    enabled:\n        - omh\nskills:\n    external_dirs:\n        - {dir}\n",
         "a flow skills node": "plugins:\n  enabled:\n    - omh\nskills: {{external_dirs: [{dir}]}}\n",
+        "a prompt with a piece of JSON": "system_prompt: |\n  Return JSON:\n  {{\n  \"ok\": true\nplugins:\n  enabled:\n    - omh\nskills:\n  external_dirs:\n    - {dir}\n",
     }
     # OMH is on in these too, in shapes its line reader does not follow.
     NOT_READ = {
         "an anchor": "plugins: &p\n  enabled:\n    - omh\nskills:\n  external_dirs:\n    - {dir}\n",
         "a flow node over lines": "plugins: {{\n  enabled: [omh]\n}}\nskills:\n  external_dirs:\n    - {dir}\n",
         "a directory that is no list": "plugins:\n  enabled:\n    - omh\nskills:\n  external_dirs: {dir}\n",
+        "two documents": "---\nmodel: x\n---\nplugins:\n  enabled:\n    - omh\nskills:\n  external_dirs:\n    - {dir}\n",
     }
 
     def _turned_on(self) -> tuple[Path, Path]:
@@ -503,6 +505,20 @@ class ProfilesThatDidNotAskTests(unittest.TestCase):
             self.assertEqual(_tree(bot), before)
             (bot / "config.yaml").write_text("model: x\n", encoding="utf-8")
 
+    def test_a_comment_as_deep_as_the_key_does_not_hide_the_entry_below_it(self) -> None:
+        self._setup()
+        bot = self._profile("demo-bot")
+        (bot / "config.yaml").write_text("plugins:\n  disabled:\n  # turned off earlier\n    - omh\n", encoding="utf-8")
+        status, payload, stderr = self._apply("--profile", "demo-bot")
+        self.assertEqual((status, payload["status"]), (0, "bootstrapped"), stderr)
+        config = (bot / "config.yaml").read_text(encoding="utf-8")
+        self.assertTrue(plugin_is_enabled(config, "omh"), config)
+        self.assertIn("  # turned off earlier\n", config)
+        _edit(self.hermes_home, "  enabled:\n", "  enabled:\n  # my plugins\n")
+        status, _stdout, stderr = run_cli(self._base() + ["uninstall"], output_json=False)
+        self.assertEqual(status, 0, stderr)
+        self.assertNotIn("- omh\n", (self.hermes_home / "config.yaml").read_text(encoding="utf-8"))
+
     def test_update_leaves_the_main_home_off_too(self) -> None:
         for how, switch_off in self.SWITCHES_OFF.items():
             with self.subTest(how=how):
@@ -597,15 +613,35 @@ class ProfilesThatDidNotAskTests(unittest.TestCase):
         for index, switch_off in enumerate(self.SWITCHES_OFF.values()):
             bot = self._profile(f"bot-{index}")
             self._apply("--profile", bot.name)
-            # Two of OMH's directories and no store named: each is a finding `omh update` would repair where OMH is on.
+            # Two of OMH's directories and no store named: `omh update` would repair both where OMH is on.
             _edit(bot, f"    - {self._skills_dir()}\n", f"    - {self._skills_dir()}\n    - {pack.resolve().as_posix()}\n")
             switch_off(bot)
             config = (bot / "config.yaml").read_text(encoding="utf-8")
             (bot / "config.yaml").write_text(re.sub(r"(?m)^ +omh_home: .*\n", "", config), encoding="utf-8")
         _status, stdout, _stderr = run_cli(self._base() + ["doctor", "--json"], output_json=False)
-        for check in json.loads(stdout)["checks"]:
-            if check["name"].startswith(("plugin_omh_home_binding:", "external_dir_ambiguity:")):
-                self.assertNotIn(":bot-", check["name"], check)
+        rows = {check["name"]: check for check in json.loads(stdout)["checks"] if ":bot-" in check["name"]}
+        self.assertFalse([name for name in rows if name.startswith("plugin_omh_home_binding:")])
+        # Hermes still loads both directories where the config lists them: that is said, with an edit that repairs it.
+        ambiguous = {name: row["next_action"] for name, row in rows.items() if name.startswith("external_dir_ambiguity:")}
+        self.assertEqual(sorted(ambiguous), [f"external_dir_ambiguity:bot-{index}" for index in range(3)])
+        for action in ambiguous.values():
+            self.assertTrue(action.startswith(f"take {pack.resolve().as_posix()} out of `skills.external_dirs`"), action)
+
+    def test_setup_says_which_config_it_cannot_read_and_skip_apply_does_not_need_it(self) -> None:
+        for how, spoil in (("not UTF-8", lambda path: path.write_bytes(b"model: \xff\n")), ("a folder", lambda path: path.mkdir())):
+            with self.subTest(how=how):
+                shutil.rmtree(self.root, ignore_errors=True)
+                self.hermes_home.mkdir(parents=True)
+                spoil(self.hermes_home / "config.yaml")
+                before = _tree(self.hermes_home)
+                for dry_run in (["--dry-run"], []):
+                    status, _stdout, stderr = run_cli(self._base() + ["setup", *dry_run], output_json=False)
+                    self.assertEqual((status, _tree(self.hermes_home)), (2, before))
+                    self.assertIn(f"OMH cannot read {self.hermes_home.resolve() / 'config.yaml'}", stderr)
+                self.assertFalse((self.omh_home / "skills").exists())
+                status, stdout, stderr = run_cli(self._base() + ["setup", "--skip-apply", "--dry-run", "--json"], output_json=False)
+                self.assertEqual((status, stderr), (0, ""))
+                self.assertTrue(json.loads(stdout)["steps"]["apply"]["skipped"])
 
     def test_doctor_reads_past_a_profile_it_cannot_read(self) -> None:
         self._setup()

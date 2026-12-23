@@ -4141,7 +4141,7 @@ selection. Model-alias writes remain a separate preview-and-approval step.
 For normal managed refresh, `omh update --json` emits exactly one final JSON
 document after plugin, registration and profile processing, preserving existing
 install fields. Inspect `hermes_profiles` for `refreshed`, `host_managed`,
-`off` and `failed` rows, not just installed skills.
+`off`, `unreadable` and `failed` rows, not just installed skills.
 An unreadable/invalid-UTF-8 or protected profile is named as failed; later healthy
 profiles still synchronize, without rewriting the unreadable config. A required
 refresh failure produces `status: partial`, `failures`, `exit_code: 1` and a
@@ -4341,10 +4341,10 @@ turn it on. `omh setup` is asking for OMH in the primary home, unless
 OMH reads `config.yaml` without a YAML parser. Comments, quotes, any indent
 and one-line `[a, b]` or `{key: [a]}` values read as Hermes reads them. Where
 `plugins` or `skills` uses an alias, a merge key, an anchor on the section or
-a bracketed value over several lines, OMH cannot tell whether it is on: it
-changes nothing in that home (status `unreadable`), and setup and update say
-so and what to do, on a line of its own. `omh setup` on such a primary home
-stops with the reason.
+a bracketed value over several lines, or the file holds more than one YAML
+document, OMH cannot tell whether it is on: it changes nothing in that home
+(status `unreadable`), and setup and update say so and what to do, on a line
+of its own. `omh setup` on such a primary home stops with the reason.
 
 `omh apply --profile <name>` runs the same per-profile pass for that one
 profile and nothing else, and takes `omh` out of `plugins.disabled` there. It

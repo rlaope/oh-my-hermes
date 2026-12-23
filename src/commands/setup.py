@@ -47,6 +47,7 @@ from ..config_adapter import (
     anchored_external_dir,
     childless_containers,
     config_is_readable,
+    config_stream_error,
     display_read_refusal,
     display_skin_selection,
     ensure_plugin_enabled,
@@ -85,6 +86,7 @@ from ..install.config_reversal import (
 )
 from ..install.skill_registration import (
     ambiguous_registration_message,
+    ambiguous_registration_repair,
     external_dir_key,
     generation_pack_entries,
     hermes_profile_dirs,
@@ -962,7 +964,7 @@ def _main_home_left_alone(paths: OmhPaths, switch: str) -> str:
     if switch == "unreadable":
         return (
             f"OMH cannot tell whether it is on in the main Hermes profile, and nothing there was changed. Write `plugins` "
-            f"and `skills` in {config} as plain YAML lists and run `omh update` again."
+            f"and `skills` in {config} as plain YAML lists, in one YAML document, and run `omh update` again."
         )
     if PLUGIN_NAME not in plugin_enablement(read_config(config))["disabled"]:
         how = "`omh setup` turns it on"
@@ -1391,9 +1393,10 @@ def _registration_ambiguity_lines(args: argparse.Namespace) -> list[str]:
     """Doctor's ambiguity finding, re-read from disk after every home was written.
 
     Empty after a migration that took; a home whose older entry was spelled
-    in a way `remove_external_dir` does not match keeps both, and this names
-    it in the same words `omh doctor` uses instead of leaving the next bot
-    chat to report an ambiguous skill name.
+    in a way `remove_external_dir` does not match keeps both, and so does one
+    where OMH is off. This names it in the same words `omh doctor` uses, and
+    the edit that repairs it, instead of leaving the next bot chat to report
+    an ambiguous skill name.
     """
     paths = _paths(args)
     homes: list[tuple[str, OmhPaths]] = [(registration_home_label(paths.hermes_config_path), paths)]
@@ -1401,19 +1404,21 @@ def _registration_ambiguity_lines(args: argparse.Namespace) -> list[str]:
         profile_paths = _paths(_profile_clone(args, paths, profile_dir))
         homes.append((registration_home_label(profile_paths.hermes_config_path, profile=name), profile_paths))
     lines: list[str] = []
+    current = managed_current_workflow_pack_dir()
     for label, home_paths in homes:
         try:
             entries = registered_managed_entries(
                 read_config(home_paths.hermes_config_path),
                 _managed_workflow_dir_candidates(home_paths),
                 hermes_home=home_paths.hermes_home,
-                current=managed_current_workflow_pack_dir(),
+                current=current,
             )
         except (OSError, UnicodeError, ValueError, OmhError) as exc:
             lines.append(f"{label}: could not inspect registration: {_bounded_command_error(str(exc))}")
             continue
         if len(entries) > 1:
-            lines.append(ambiguous_registration_message(label, entries))
+            repair = ambiguous_registration_repair(entries, home_paths, current=current)
+            lines.append(f"{ambiguous_registration_message(label, entries)}; {repair}")
     return lines
 
 
@@ -3170,6 +3175,9 @@ def _apply_result(
     def _apply(config_text: str) -> ConfigChange:
         nonlocal current, display_rows, registered_dir, retired_external_dirs
         current = config_text
+        # Hermes loads no setting of such a file, so there is nothing to register in it.
+        if refused := config_stream_error(config_text.removeprefix("\ufeff")):
+            raise ValueError(f"Hermes cannot load {paths.hermes_config_path}: {refused}")
         # Re-derived on every pass of the mutation, so a retry reads the
         # other writer's file. Keep a managed directory already on disk:
         # Hermes skips missing entries but refuses names shared by two packs.
@@ -3910,7 +3918,12 @@ def cmd_setup(args: argparse.Namespace) -> int:
     total_steps = 5 + (1 if args.with_mcp else 0) + (1 if args.profile_pack else 0) + (1 if setup_menubar else 0)
     step_index = 1
     # Setup asks for OMH in the main home, but not over a config that disables it: that home stays as it is.
-    main_off = PLUGIN_NAME in plugin_enablement(read_config(paths.hermes_config_path))["disabled"]
+    try:
+        main_off = PLUGIN_NAME in plugin_enablement(read_config(paths.hermes_config_path))["disabled"]
+    except (OSError, UnicodeError) as exc:
+        if not args.skip_apply:
+            raise OmhError(f"OMH cannot read {paths.hermes_config_path} ({exc}); repair that file and run `omh setup` again") from exc
+        main_off = False
     registers = not (args.skip_apply or main_off)
 
     progress.step(step_index, total_steps, tr(language, "step_install_skills"))
