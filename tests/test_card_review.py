@@ -1,17 +1,20 @@
 """The line a finished card gets: who wrote it, who reviewed it, independent or not (`card_review`).
 
-Sessions and calls are rows of Hermes' own `state.db` tables, children start and stop through the delegation
-ledger's own observers, and the DAG run is defined through `omh_dag`.
+Every line is read off the comment the real hook posts. Sessions, calls and tool calls are rows of Hermes' own `state.db`
+tables, children start and stop through the delegation ledger's own observers, and the DAG run is defined through
+`omh_dag`. A case that must read "not independent" first shows the same card without the flaw reading "independent".
 """
 
 from __future__ import annotations
 
 from contextlib import nullcontext
 import importlib.util
+import json
 from pathlib import Path
 import time
 import types
 import unittest
+from unittest import mock
 
 from _local_package import load_local_package
 
@@ -21,13 +24,13 @@ import test_dag_tool as dag_tests  # noqa: E402  (helpers only)
 from _delegation_state import PARENT, homes, start  # noqa: E402
 from _module_patch import patch_modules  # noqa: E402
 
-from omh.plugin_bundle.omh import card_review  # noqa: E402
 from omh.plugin_bundle.omh.delegation_ledger import observe_subagent_stop  # noqa: E402
 from omh.plugin_bundle.omh.hermes_delegation import append_delegation_route_provenance  # noqa: E402
-from omh.plugin_bundle.omh.hooks.ecosystem_hooks import kanban_task_completed  # noqa: E402
+from omh.plugin_bundle.omh.hooks import ecosystem_hooks  # noqa: E402
 
 CARD = "t_1"
-OPUS, SONNET, GPT = "claude-opus-5-6", "claude-sonnet-5-5", "gpt-5.7-sol"
+OPUS, SONNET, GPT, GEMINI = "claude-opus-5-6", "claude-sonnet-5-5", "gpt-5.7-sol", "gemini-4-neon"
+REVIEW = "Review the diff: is it right?"
 
 
 def run(number: int = 1, session: str = PARENT, **fields: object) -> types.SimpleNamespace:
@@ -42,115 +45,50 @@ class _Card(unittest.TestCase):
         self.home = context.__enter__()
         self.addCleanup(context.__exit__, None, None, None)
         self.home.execute("ALTER TABLE session_model_usage ADD COLUMN task TEXT NOT NULL DEFAULT ''")
+        self.home.execute("ALTER TABLE messages ADD COLUMN tool_calls TEXT")
         for column in ("title TEXT", "cwd TEXT", "api_call_count INTEGER", "tool_call_count INTEGER", "input_tokens INTEGER",
                        "actual_cost_usd REAL", "estimated_cost_usd REAL", "cost_status TEXT"):
             self.home.execute(f"ALTER TABLE sessions ADD COLUMN {column}")
-        self.worked(PARENT, OPUS)
+        self.worked(PARENT, OPUS, tools=("patch", "delegate_task"))
 
-    def worked(self, session: str, *models: str, parent: str = "") -> None:
+    def worked(self, session: str, *models: str, parent: str = "", tools: tuple[str, ...] = ()) -> None:
         self.home.session(session, models[0] if models else "", parent=parent)
         for model in models:
             self.home.usage(session, model, last_seen=1.0)
+        self.called(session, *tools)
 
-    def child(self, name: str, *models: str, category: str = "", goal: str = "work", status: str = "completed",
-              tools: tuple[str, ...] = ("terminal",)) -> None:
+    def called(self, session: str, *tools: str) -> None:
+        for tool in tools:
+            self.home.execute("INSERT INTO messages (session_id, role, tool_calls) VALUES (?, 'assistant', ?)",
+                              (session, json.dumps([{"id": "c1", "type": "function", "function": {"name": tool}}])))
+
+    def child(self, name: str, *models: str, goal: str = "work", status: str = "completed", parent: str = PARENT,
+              tools: tuple[str, ...] = ("read_file", "terminal")) -> None:
         now = time.time()
-        if category:
-            append_delegation_route_provenance({"origin": "exhausted_to_inherit", "category": category,
-                                                "session_id": PARENT, "written_at": now}, self.home.omh)
-        self.worked(name, *models, parent=PARENT)
-        start(self.home, name, f"sa-{name}", goal, now=now + 0.01)
-        observe_subagent_stop({"parent_session_id": PARENT, "child_session_id": name, "child_status": status,
-                               "tool_call_history": list(tools), **self.home.hooks()})
-        append_delegation_route_provenance({"origin": "cleared", "session_id": PARENT, "written_at": time.time()},
+        if goal == REVIEW:
+            append_delegation_route_provenance({"origin": "exhausted_to_inherit", "category": "review-deep",
+                                                "session_id": parent, "written_at": now}, self.home.omh)
+        self.worked(name, *models, parent=parent, tools=tools)
+        start(self.home, name, f"sa-{name}", goal, parent=parent, now=now + 0.01)
+        if status:
+            self.stopped(name, status, tools, parent)
+        append_delegation_route_provenance({"origin": "cleared", "session_id": parent, "written_at": time.time()},
                                            self.home.omh)
 
-    def line(self, *runs: types.SimpleNamespace, reviews: tuple[int, ...] = ()) -> str:
-        return card_review.review_line(CARD, runs or (run(),), set(reviews), self.home.hermes, self.home.omh)
+    def stopped(self, name: str, status: str = "completed", tools: tuple[str, ...] = (), parent: str = PARENT) -> None:
+        observe_subagent_stop({"parent_session_id": parent, "child_session_id": name, "child_status": status,
+                               "tool_call_history": list(tools), **self.home.hooks()})
 
-
-class ReviewLineTest(_Card):
-    def test_a_review_by_the_authors_model_is_not_independent(self) -> None:
-        self.child("review", OPUS, category="review-deep")
-        self.assertEqual(self.line(), f"Written by {OPUS} · reviewed by {OPUS} · not independent")
-
-    def test_a_review_by_another_model_is_independent(self) -> None:
-        self.child("review", GPT, category="review-wide")
-        self.assertEqual(self.line(), f"Written by {OPUS} · reviewed by {GPT} · independent")
-
-    def test_one_model_under_another_id_is_still_the_same_model(self) -> None:
-        for number, other in enumerate(("anthropic/claude-opus-5.6", "us.anthropic.claude-opus-5-6-v1:0",
-                                        "Claude-Opus-5-6-20261101", "anthropic/claude-opus-5.6:free")):
-            with self.subTest(other):
-                self.child(f"review-{number}", other, category="review-deep")
-                self.assertTrue(self.line().endswith(" · not independent"), self.line())
-
-    def test_no_review_a_failed_one_and_an_unrecorded_model_are_not_independent(self) -> None:
-        self.assertEqual(self.line(), f"Written by {OPUS} · no review on record · not independent")
-        self.child("failed", GPT, category="review-deep", status="failed")
-        self.assertEqual(self.line(), f"Written by {OPUS} · no review on record · not independent")
-        self.child("silent", category="review-deep")
-        self.assertEqual(self.line(), f"Written by {OPUS} · reviewed by an unknown model · not independent")
-
-    def test_every_child_that_could_write_is_an_author(self) -> None:
-        self.child("review", GPT, category="review-deep")
-        self.child("search", GPT, tools=("web_search", "read_file"))
-        self.assertTrue(self.line().endswith(" · independent"))
-        self.child("build", GPT, tools=("terminal",))
-        self.assertEqual(self.line(), f"Written by {OPUS}, {GPT} · reviewed by {GPT} · not independent")
-
-    def test_a_review_asked_for_in_plain_words_counts_unless_it_edited(self) -> None:
-        self.child("asked", GPT, goal="Review the diff: is it right?")
-        self.assertEqual(self.line(), f"Written by {OPUS} · reviewed by {GPT} · independent")
-        self.child("fixed", SONNET, goal="Review and fix the parser", tools=("read_file", "patch"))
-        self.assertEqual(self.line(), f"Written by {OPUS}, {SONNET} · reviewed by {GPT} · independent")
-        self.child("addressed", GPT, goal="Fix the review comments")
-        self.assertEqual(self.line(), f"Written by {OPUS}, {SONNET}, {GPT} · reviewed by {GPT} · not independent")
-
-    def test_a_child_the_ledger_lost_is_an_author(self) -> None:
-        self.child("review", GPT, category="review-deep")
-        self.worked("old", GPT, parent=PARENT)
-        self.worked("nested", SONNET, parent="old")
-        self.assertEqual(self.line(), f"Written by {OPUS}, {SONNET}, {GPT} · reviewed by {GPT} · not independent")
-
-    def test_a_reviewer_that_was_compacted_or_fell_back_counts_with_every_model_it_ran_on(self) -> None:
-        self.child("review", GPT, category="review-deep")
-        self.home.rotate("review", "review-2")
-        self.home.usage("review-2", OPUS, last_seen=2.0)
-        self.assertEqual(self.line(), f"Written by {OPUS} · reviewed by {OPUS}, {GPT} · not independent")
-
-    def test_a_dag_node_is_judged_by_its_role(self) -> None:
-        dag_tests.slots_table(self.home)
-        nodes = [dag_tests.node("build", scope=("a.py",)),
-                 dag_tests.node("review", category="review-deep", depends_on=("build",), role="review"),
-                 dag_tests.node("verify", category="unspecified-high", depends_on=("review",), role="verify")]
-        self.assertEqual(dag_tests.call(action="define", run="feat", goal="works", nodes=nodes)["status"], "ok")
-        self.child("c-build", SONNET, goal="x [dag:feat/build]")
-        self.child("c-review", GPT, goal="x [dag:feat/review]")
-        self.child("c-verify", GPT, goal="x [dag:feat/verify]")
-        self.assertEqual(self.line(), f"Written by {OPUS}, {SONNET} · reviewed by {GPT} · independent")
-
-    def test_earlier_runs_wrote_and_the_review_run_reviewed(self) -> None:
-        self.worked("run-2", SONNET)
-        self.worked("run-3", GPT)
-        runs = run(1, outcome="crashed"), run(2, "run-2", outcome="review_requested"), run(3, "run-3")
-        self.assertEqual(self.line(*runs, reviews=(3,)), f"Written by {OPUS}, {SONNET} · reviewed by {GPT} · independent")
-        lost = run(4, "", started_at=1.0)
-        self.assertEqual(self.line(*runs, lost, reviews=(3,)),
-                         f"Written by an unknown model, {OPUS}, {SONNET} · reviewed by {GPT} · not independent")
-        closed_by_a_person = run(4, "", started_at=1.0, worker_pid=None)
-        self.assertTrue(self.line(*runs, closed_by_a_person, reviews=(3,)).endswith(" · independent"))
-
-
-class FinishedCardTest(_Card):
-    def finish(self, setting: str | None, status: str = "done") -> list[tuple]:
+    def finish(self, setting: str | None, *runs: types.SimpleNamespace, reviews: tuple[int, ...] = (),
+               status: str = "done") -> list[tuple]:
         text = "" if setting is None else f"plugins:\n  entries:\n    omh:\n      settings:\n        card_review: {setting}\n"
         Path(self.home.hermes, "config.yaml").write_text(text, encoding="utf-8")
         comments: list[tuple] = []
+        events = [types.SimpleNamespace(kind="claimed", run_id=item.id,
+                                        payload={"source_status": "review"} if item.id in reviews else None) for item in runs]
         board = types.SimpleNamespace(
             get_task=lambda connection, task: types.SimpleNamespace(status=status),
-            list_events=lambda connection, task: [types.SimpleNamespace(kind="claimed", run_id=1, payload=None)],
-            list_runs=lambda connection, task: [run()],
+            list_events=lambda connection, task: events, list_runs=lambda connection, task: list(runs or (run(),)),
             add_comment=lambda connection, *comment: comments.append(comment))
         connect = types.SimpleNamespace(connect_closing=lambda board: nullcontext(board))
         # With a real Hermes on the path its other `hermes_cli` modules must stay importable under the stand-in.
@@ -158,19 +96,156 @@ class FinishedCardTest(_Card):
         host = types.ModuleType("hermes_cli")
         host.__dict__.update(kanban_db=board, kanban_db_connect=connect,
                              __path__=list(real.submodule_search_locations or ()) if real else [])
-        with patch_modules({"hermes_cli": host, "hermes_cli.kanban_db": board, "hermes_cli.kanban_db_connect": connect}):
-            kanban_task_completed(task_id=CARD, board="default", run_id=1, assignee="default")
+        # The hook's own board event is not under test: a real Hermes would load its gateway for it, install into the
+        # empty home and restart Python.
+        with patch_modules({"hermes_cli": host, "hermes_cli.kanban_db": board, "hermes_cli.kanban_db_connect": connect}), \
+                mock.patch.object(ecosystem_hooks, "_emit_kanban_event"):
+            ecosystem_hooks.kanban_task_completed(task_id=CARD, board="default", run_id=1, assignee="default")
         return comments
 
+    def line(self, *runs: types.SimpleNamespace, reviews: tuple[int, ...] = ()) -> str:
+        ((card, author, line),) = self.finish("on", *runs, reviews=reviews)
+        self.assertEqual((card, author), (CARD, "omh"))
+        return line
+
+    def assertIndependent(self, *runs: types.SimpleNamespace, reviews: tuple[int, ...] = ()) -> None:
+        self.assertEqual(self.line(*runs, reviews=reviews).split(" · ")[2], "independent")
+
+    def assertNotIndependent(self, *runs: types.SimpleNamespace, reviews: tuple[int, ...] = ()) -> None:
+        self.assertEqual(self.line(*runs, reviews=reviews).split(" · ")[2], "not independent")
+
+
+class ReviewLineTest(_Card):
+    def test_one_maker_writes_and_another_reviews(self) -> None:
+        self.child("review", GEMINI, goal=REVIEW)
+        self.assertEqual(self.line(), f"Written by {OPUS} · reviewed by {GEMINI} · independent")
+
+    def test_a_review_by_the_authors_model_is_not_independent(self) -> None:
+        self.child("review", OPUS, goal=REVIEW)
+        self.assertEqual(self.line(), f"Written by {OPUS} · reviewed by {OPUS} · not independent")
+
+    def test_one_maker_under_any_id_is_one_maker_and_an_unreadable_id_is_a_gap(self) -> None:
+        self.child("review", GPT, goal=REVIEW)
+        self.assertIndependent()
+        for writer, reviewer in (
+                ("gpt-5.4", "gpt-5.4-2026-03-05"), ("openai/gpt-5.4", "gpt-5.4-2026-03-05"), ("gpt-4o", "gpt-4o-2024-11-20"),
+                ("o3", "o3-2025-04-16"), (OPUS, f"{OPUS}-latest"), (OPUS, f"{OPUS}[1m]"), (OPUS, "anthropic/claude-opus-5.6:free"),
+                (OPUS, "us-east-1.anthropic.claude-opus-5-6-v1:0"), ("gemini-2.5-pro", "gemini-2.5-pro-001"),
+                ("gemini-2.5-pro", "gemini-2.5-pro-preview-06-05"), (OPUS, SONNET),
+                (OPUS, "house-model"), ("house-model", GPT), (OPUS, "deepseek-r1-distill-qwen-32b")):
+            with self.subTest(writer=writer, reviewer=reviewer):
+                self.home.execute("DELETE FROM session_model_usage")
+                self.home.usage(PARENT, writer, last_seen=1.0)
+                self.home.usage("review", reviewer, last_seen=1.0)
+                self.assertNotIndependent()
+
+    def test_a_segment_without_a_recorded_model_is_a_gap(self) -> None:
+        self.child("review", GPT, goal=REVIEW)
+        for session, model in ((PARENT, OPUS), ("review", GPT)):
+            with self.subTest(session):
+                self.home.rotate(session, f"{session}-2")
+                self.assertNotIndependent()
+                self.home.usage(f"{session}-2", model, last_seen=2.0)
+                self.assertIndependent()
+
+    def test_a_review_that_rotated_and_edited_or_never_returned_counts_as_writing(self) -> None:
+        self.child("clean", GPT, goal=REVIEW)
+        self.child("rotated", GPT, goal=REVIEW, status="")
+        self.assertNotIndependent()
+        self.home.rotate("rotated", "rotated-2")
+        self.home.usage("rotated-2", GPT, last_seen=2.0)
+        self.stopped("rotated-2")
+        self.assertIndependent()
+        self.called("rotated-2", "patch")
+        self.assertNotIndependent()
+
+    def test_a_failed_review_counts_as_writing(self) -> None:
+        self.child("failed", GPT, goal=REVIEW, status="failed")
+        self.assertEqual(self.line(), f"Written by {OPUS}, {GPT} · no clean review · not independent")
+
+    def test_a_dag_check_that_edited_counts_as_writing_whatever_its_role(self) -> None:
+        dag_tests.slots_table(self.home)
+        nodes = [dag_tests.node("review", category="review-deep", role="review", scope=("b.py",)),
+                 dag_tests.node("verify", category="unspecified-high", role="verify", scope=("c.py",))]
+        self.assertEqual(dag_tests.call(action="define", run="feat", goal="works", nodes=nodes)["status"], "ok")
+        self.child("c-review", GPT, goal="Review the parser [dag:feat/review]")
+        self.assertIndependent()
+        self.child("c-verify", GPT, goal="Verify the parser [dag:feat/verify]", tools=("patch",))
+        self.assertNotIndependent()
+        self.home.execute("UPDATE session_model_usage SET model = ? WHERE session_id = 'c-verify'", (OPUS,))
+        self.assertIndependent()
+        self.called("c-review", "write_file")
+        self.stopped("c-review", tools=("write_file",))
+        self.assertNotIndependent()
+
+    def test_a_review_run_that_edited_counts_as_writing(self) -> None:
+        self.worked("run-2", GPT, tools=("kanban_show", "terminal", "kanban_complete"))
+        runs = run(1, outcome="review_requested"), run(2, "run-2")
+        self.assertEqual(self.line(*runs, reviews=(2,)), f"Written by {OPUS} · reviewed by {GPT} · independent")
+        self.called("run-2", "patch")
+        self.assertEqual(self.line(*runs, reviews=(2,)), f"Written by {OPUS}, {GPT} · no clean review · not independent")
+
+    def test_a_review_run_that_asked_for_changes_counts_as_writing(self) -> None:
+        self.worked("run-2", GPT, tools=("read_file",))
+        self.worked("run-3", OPUS, tools=("patch",))
+        self.worked("run-4", GPT, tools=("read_file",))
+        rest = run(3, "run-3", outcome="review_requested"), run(4, "run-4")
+        self.assertIndependent(run(1, outcome="review_requested"), *rest, reviews=(4,))
+        self.assertNotIndependent(run(1, outcome="review_requested"), run(2, "run-2", outcome="changes_requested"), *rest,
+                                  reviews=(2, 4))
+
+    def test_a_review_that_handed_work_on_is_no_clean_review(self) -> None:
+        self.child("review", GPT, goal=REVIEW)
+        self.assertIndependent()
+        self.child("helper", OPUS, goal=REVIEW, parent="review", tools=("read_file",))
+        self.assertNotIndependent()
+
+    def test_only_tools_known_to_read_leave_a_review_clean(self) -> None:
+        self.child("review", GPT, goal=REVIEW, tools=())
+        self.assertNotIndependent()  # no tool record at all
+        self.called("review", "read_file", "search_files", "terminal")
+        self.assertIndependent()
+        for tool in ("write_file", "execute_code", "tool_call", "a_tool_of_tomorrow"):
+            with self.subTest(tool):
+                self.called("review", tool)
+                self.assertNotIndependent()
+                self.home.execute("DELETE FROM messages WHERE session_id = 'review' AND tool_calls LIKE ?", (f'%"{tool}"%',))
+
+    def test_every_other_child_counts_as_writing(self) -> None:
+        self.child("review", GPT, goal=REVIEW)
+        self.child("search", GEMINI, goal="Find the callers", tools=("read_file",))
+        self.assertEqual(self.line(), f"Written by {OPUS}, {GEMINI} · reviewed by {GPT} · independent")
+        self.worked("unknown", GPT, parent="search")  # the ledger never saw it start
+        self.assertEqual(self.line(), f"Written by {OPUS}, {GEMINI}, {GPT} · reviewed by {GPT} · not independent")
+
+    def test_a_child_whose_session_is_gone_is_a_gap(self) -> None:
+        self.child("review", GPT, goal=REVIEW)
+        self.child("build", SONNET)
+        self.assertIndependent()
+        self.home.execute("DELETE FROM sessions WHERE id = 'build'")
+        self.assertNotIndependent()
+
+    def test_a_run_without_a_session_is_a_gap(self) -> None:
+        self.child("review", GPT, goal=REVIEW)
+        self.assertIndependent(run(1), run(2, outcome="crashed"))
+        for pid in (7, None):  # Hermes clears the pid of a worker that ended
+            with self.subTest(pid=pid):
+                self.assertNotIndependent(run(1), run(2, "", started_at=1.0, outcome="crashed", worker_pid=pid))
+        self.assertNotIndependent(run(1), run(2, "a-session-that-is-gone"))
+
+
+class FinishedCardTest(_Card):
     def test_the_line_is_a_comment_and_only_where_it_was_switched_on(self) -> None:
-        self.assertEqual(self.finish("on"), [(CARD, "omh", f"Written by {OPUS} · no review on record · not independent")])
+        self.assertEqual(self.finish("on"), [(CARD, "omh", f"Written by {OPUS} · no clean review · not independent")])
         for setting in (None, "off", "maybe"):
             self.assertEqual(self.finish(setting), [], setting)
 
     def test_a_card_reopened_by_another_check_gets_no_line(self) -> None:
         self.assertEqual(self.finish("on", status="blocked"), [])
 
-    def test_a_failed_read_is_logged_and_never_raised(self) -> None:
+    def test_a_failure_is_logged_and_never_raised(self) -> None:
+        with self.assertLogs("omh.card_review", "WARNING"):
+            self.assertEqual(self.finish("on", run(metadata=["not a mapping"])), [])
         self.home.execute("DROP TABLE session_model_usage")
         with self.assertLogs("omh.card_review", "WARNING"):
             self.assertEqual(self.finish("on"), [])
