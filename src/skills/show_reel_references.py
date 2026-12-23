@@ -10,6 +10,7 @@ from __future__ import annotations
 from importlib.resources import files
 
 from .show_reel_support import CRAFT_REFERENCES, REVISION
+from .visual_loop_references import film_loop_reference, generated_clips_reference
 
 REFERENCE_TEXT = {
     "genres": """# Idea-video genres
@@ -71,7 +72,7 @@ Run read-only checks first and install nothing.
    the composition its way (`data-*` timing, `gsap.timeline({ paused: true })`),
    then `hyperframes lint` and `hyperframes render --output <name>.mp4 --fps 30`.
    Do not run `npx hyperframes` when the CLI is absent: `npx` downloads it.
-2. The show-reel toolkit: `python toolkit/scripts/preflight.py` with an explicit
+2. The show-reel toolkit: `python3 toolkit/scripts/preflight.py` with an explicit
    Chrome or chrome-headless-shell, an explicit `puppeteer-core` dependency root
    and FFmpeg/FFprobe, then `node toolkit/scripts/render.mjs` as
    `toolkit/README.md` gives it. The engine and its paused timeline are in
@@ -297,8 +298,8 @@ an executor. Load `renderer-adapter.md` for timing and capture choices.
 ## Companion decision
 
 This release ships an optional local companion, NOT a core render command: the
-upstream engine (`engine.js`, `fx.js`, example `scenes.js`) unmodified below its
-attribution notice, upstream-derived scripts, and an OMH capture adapter that keeps
+modified upstream engine (`engine.js`, `fx.js`, a placeholder `scenes.js`), each
+file naming its changes, upstream-derived scripts, and an OMH capture adapter that keeps
 upstream's render quality flags. Read `toolkit/README.md` with a file reader
 relative to the loaded skill directory (`skill_dir` on native Hermes); portable
 hosts use their own base directory and ordinary file tools. No companion import,
@@ -312,21 +313,22 @@ helpers and QA tools are MIT files from revfactory/showreel revision
 (revfactory). Every distribution carries `toolkit/LICENSE.upstream`, per-file
 notices and `toolkit/upstream-manifest.json` with original/local hashes and
 modification status. Preserve all of them in the source kit. Asset/font/voice
-rights are independent. The engine is upstream's; the capture adapter is not
+rights are independent. The engine is derived from upstream's; the capture adapter is not
 upstream's Playwright renderer (no workers, chunks or resume).
 
 Explicit operator invocation, after confirming a new output workspace and local
 prerequisites (paths are examples, never auto-run):
 
 ```sh
-python toolkit/scripts/new_project.py NEW_PROJECT --font /approved/font.ttf --ratio 16:9 --duration 60 --language en --direction ltr
-python toolkit/scripts/timeline.py NEW_PROJECT/script.json --music-analysis audio/music/analysis.json
+python3 toolkit/scripts/new_project.py NEW_PROJECT --font /approved/font.ttf --ratio 16:9 --duration 60 --language en --direction ltr
+python3 toolkit/scripts/timeline.py NEW_PROJECT/script.json --music-analysis audio/music/analysis.json
 node toolkit/scripts/render.mjs --dir NEW_PROJECT/reel --out NEW_PROJECT/out/draft.mp4 --scale 0.5 --browser /approved/chrome-headless-shell --dependency-root /approved/node_modules --ffmpeg /approved/ffmpeg --ffprobe /approved/ffprobe
 node toolkit/scripts/render.mjs --dir NEW_PROJECT/reel --out NEW_PROJECT/out/video.mp4 --sub 4 --browser /approved/chrome-headless-shell --dependency-root /approved/node_modules --ffmpeg /approved/ffmpeg --ffprobe /approved/ffprobe
-python toolkit/scripts/contact_sheet.py --video NEW_PROJECT/out/draft.mp4 --every 1 --out NEW_PROJECT/qa/sheet_draft.png
-python toolkit/scripts/synth_music.py toolkit/examples/music-spec.json --out NEW_PROJECT/score.wav
-python toolkit/scripts/mix.py NEW_PROJECT/mix-spec.json --out NEW_PROJECT/mix.wav --ffmpeg /approved/ffmpeg
-python toolkit/scripts/qa_check.py NEW_PROJECT/final.mp4 --audio-mode music-only --ffmpeg /approved/ffmpeg --ffprobe /approved/ffprobe
+python3 toolkit/scripts/contact_sheet.py --video NEW_PROJECT/out/draft.mp4 --every 1 --out NEW_PROJECT/qa/sheet_draft.png
+python3 toolkit/scripts/film_measure.py compare REFERENCE.mp4 NEW_PROJECT/out/draft.mp4 --sheet NEW_PROJECT/qa/compare.png
+python3 toolkit/scripts/sound_cues.py NEW_PROJECT/timeline.json --video NEW_PROJECT/out/draft.mp4 --sounds NEW_PROJECT/sounds.json --check
+python3 toolkit/scripts/mix.py NEW_PROJECT/mix-spec.json --out NEW_PROJECT/mix.wav --ffmpeg /approved/ffmpeg
+python3 toolkit/scripts/qa_check.py NEW_PROJECT/final.mp4 --audio-mode music-only --aspect 16:9 --ffmpeg /approved/ffmpeg --ffprobe /approved/ffprobe
 ```
 
 These flags are the companion's tested adapter, not a new OMH command. Initialization
@@ -336,7 +338,7 @@ loopback assets served from the project root, no external requests or range acce
 no resume/chunks/workers; `--sub N` averages N sub-frame captures per frame (shutter
 blur), `--scale` above 1 supersamples back to the page size, CRF defaults to 16.
 The default colour path keeps the page's code values; `--color zscale` converts the
-sRGB transfer instead and lifts darks (`toolkit/README.md` states the trade-off).
+sRGB transfer instead and lifts darks (`toolkit/REFERENCE.md` states the trade-off).
 
 Declare hard cuts in the project root's `project.json`: `"cuts": [1.5, 3.0]`,
 for example, is valid only when both times fall strictly inside the duration.
@@ -347,8 +349,7 @@ time `t`: `[last cut <= t, next cut > t)`. The cut-aware shutter slides its wind
 inside that shot and shrinks it only when the shot is shorter than the window;
 no sample crosses a declared cut. Without cuts the existing centered shutter
 sampling is unchanged. A success receipt records the `cuts` count, not a visual
-review of the transitions. This replaces the old half-frame hard-cut workaround;
-the engine assets themselves are unchanged.
+review of the transitions. This replaces the old half-frame hard-cut workaround.
 
 Partial frames are never a final success. Tested capture execution is macOS with explicitly supplied
 Chrome headless-shell; Linux/Windows execution is HOLD, while installation of the
@@ -360,8 +361,8 @@ Use the engine contract in `references/motion-techniques.md` with the full API i
 `references/craft-techniques.md` and `references/craft-techniques-2.md`,
 audio/stem contracts from
 `references/audio-production.md`, and composition/revision gates from
-`references/art-direction.md`. `reel/_example_scenes.js` teaches the API, not the
-film's storyboard, and an example never fulfills a commissioned film.
+`references/art-direction.md`. `reel/scenes.js` starts with one placeholder scene;
+delete it before writing the film.
 Capture receipts bind exact input/font/tool versions, seek times, cleanup, decoded
 frames and converted color. Keep technical versus artistic/playback/listening
 verdicts separate; source code and measurements are not hearing or artistic review.
@@ -424,7 +425,7 @@ reap child processes on cancel/timeout, and retain receipts outside deleted home
 
 ## Timing first, only as needed
 
-Choose muted, music-only or narration explicitly. Muted needs measured reading
+Choose muted, effects, music-only or narration explicitly. Muted needs measured reading
 and visual rhythm, no synthetic audio. Music-only needs rights and beat/cue timings.
 Narration needs approved literal script plus separate pronunciation_text, licensed
 voice/locale capability, cost/consent and measured utterance/word cues before scene
@@ -466,7 +467,9 @@ external-transfer permissions separate from the right to view an asset locally.
 ## Observable review ladder
 
 Tools: `render.mjs --stills`/`--every` for style frames, `contact_sheet.py` for
-`--every`, `--times` and `--around` cut strips, `motion_check.py` for unintended
+`--every`, `--times`, `--around` cut strips, `--beats` (one still per beat), `--cuts`
+(the frames either side of every cut) and `--story` (unlabelled frames for a reviewer who
+has not seen the brief), `motion_check.py` for unintended
 freezes and flashes, `finish.py` for master/share/poster/SRT. The critique method,
 technical checklist, how to read a sheet and the delivery report form are in
 `references/craft-qa.md`.
@@ -498,6 +501,9 @@ SECONDS`, then measure the candidate with `--reference REFERENCE`. Compare like
 ranges and disclose differing crops/fps/end cards; reference measurements are
 context and never change the candidate verdict. Only a selected kinetic-type
 launch/teaser uses `--profile kinetic`; explainers and evidence films use general.
+`film_measure.py compare REFERENCE CANDIDATE --sheet PNG` measures both by the same code:
+cut rate, motion, brightness, onsets, onset-to-cut distance and loudness, and pairs their
+frames. It describes differences and awards no score.
 
 The checker decodes at native fps capped at 60, area-scales to 320x180 grayscale,
 and measures `change_area`: the fraction of pixels with a luma change > 24 from
@@ -506,11 +512,13 @@ counts as motion: a stretch is still when, after a light blur against
 grain, under 0.45% of pixels change by more than 3 luma levels across that gap and
 across 0.15 s, which exposes a loop that repeats every 0.25 s. A slow push-in
 still counts as motion, because frames 1 s apart differ. A cut has area > 0.45
-and either an absolute mean-luma change > 18 or area > 0.6. These are frame-change
+with an absolute mean-luma change > 18, or area > 0.6; a smaller change counts when it
+stands out from its neighbours, which also finds cuts between dark shots, and a run of
+six or more such frames is a whip pan, not cuts. These are frame-change
 heuristics, not optical flow, camera speed or semantic edit detection. There is
 no median-flow gate. Report `fps`, `seconds`, `still_share`, `still_runs` (runs
 at least 0.3 s), `still_run_detail` (each run `frozen` or `small_motion_only`, such
-as a lone cursor), `longest_unannotated_still_s`, `cuts_per_10s`,
+as a lone cursor), `longest_unannotated_still_s`, `cuts_per_10s`, `cut_times_s`,
 `max_flashes_per_s`, `mean_change_area` and `high_motion_share` (area > 0.12).
 
 - `general` revises an unannotated still run longer than 1.0 s; it has no
@@ -545,7 +553,7 @@ With audio measure integrated loudness, true peak and A/V sync; STT only when
 speech exists. Metrics decide `listening_verdict`; hearing stays a pending
 owner-watch item until someone listens. No audio means checks not_applicable with reason, not fabricated zeros.
 
-Use `qa_check.py FINAL --audio-mode muted|music-only|narration|narration+bed/SFX --policy policy.json` with the chosen delivery limits (`--audio-mode` is required).
+Use `qa_check.py FINAL --audio-mode muted|effects|music-only|narration|narration+bed/SFX --policy policy.json` with the chosen delivery limits (`--audio-mode` is required).
 `max_h264_level` compares ffprobe's stream `level` (42 means Level 4.2, 52 means
 Level 5.2; select for the intended 1080p/4K target). It fails on non-H.264 rather
 than pretending that codec has a comparable H.264 level. Measurements include
@@ -604,7 +612,7 @@ Each name below is printed by the kit's own checkers. Find its row, make the
 edit, export again and run the same check on the new file. A policy value
 changes only when the brief's delivery target changed; moving a limit to clear
 a row leaves the same file. A printed name that is not below is a policy key
-outside the set `toolkit/README.md` lists: correct the key.
+outside the set `toolkit/REFERENCE.md` lists: correct the key.
 
 | Printed name | What it found | The edit |
 | --- | --- | --- |
@@ -613,10 +621,11 @@ outside the set `toolkit/README.md` lists: correct the key.
 | `lufs outside +/-1` | Integrated loudness is more than 1 LU from the policy `lufs`, or was not measured. | Master the mix to the target again, encode and measure the encoded file. |
 | `true_peak ceiling` | True peak is above the policy `true_peak`, or was not measured. | Lower the master, leaving room for the encoder to raise peaks, and measure the encoded file. |
 | `all_black` | No frame shows anything but black (code 7 or darker; a mark under 0.005% of the frame does not count). | Fix the render: a scene, asset or mux is missing. No declaration clears it. |
-| `black_stretch` | Black longer than 0.25 s inside the film, or than `max_edge_black_s` (1 s) at an end; `start` and `end` place it. | Fill the gap or shorten the fade. A black beat the storyboard planned goes in the policy's `black_beats` with `start`, `end` and `reason`. |
+| `aspect` | The shape a player shows, after sample aspect ratio and rotation, is more than 1% off the ordered one; `shown`, `coded`, `sample_aspect_ratio` and `rotation` say why. | Set the canvas with `new_project.py --ratio` or `--channel` and render again, or remove the wrong rotation or sample aspect ratio when muxing. |
+| `black_stretch` | Black (up to code 9, also under film grain) longer than 0.25 s inside the film, or than `max_edge_black_s` (1 s) at an end; `start` and `end` place it. | Fill the gap or shorten the fade. A black beat the storyboard planned goes in the policy's `black_beats` with `start`, `end` and `reason`. |
 | `black_flash`, `white_flash` | One or two full black or white frames between normal ones. | Look at the cut there for a missing scene boundary. A planned hit goes in `flash_beats` the same way. |
 | `audio_length` | The sound ends more than `max_av_difference_s` (0.25 s) before or after the picture. HOLD when the container records no audio duration. | Rebuild the mix at the film's duration and mux again. |
-| `leading_silence`, `trailing_silence` | In a mode with music, more than 1 s of digital silence (below -90 dB) before or after the sound, or 3 s when it fades there; `start` and `end` place it. Narration-only silence is listed, not failed. | Extend or loop the music (`mix.py` lists the gap in `uncovered_music`). A planned silence goes in the policy's `silent_beats` with `start`, `end` and `reason`. |
+| `leading_silence`, `trailing_silence` | In a mode with music, more than 1 s of digital silence (below -90 dB) before or after the sound, or 3 s when it fades there; `start` and `end` place it. In `narration` and `effects` modes silence is listed, not failed. | Extend or loop the music (`mix.py` lists the gap in `uncovered_music`). A planned silence goes in the policy's `silent_beats` with `start`, `end` and `reason`. |
 | `motion_not_measured` | HOLD: `motion_check.py` could not decode or measure the file, and `reason` says why. | Fix the file or tool path and run it again. |
 | `max_bytes` | The file is larger than the size cap. | Encode the share copy at a lower rate and repeat every final-file check on it. |
 | `max_h264_level` | Defined under Measured export above. | Encode as H.264 at a level the delivery target plays. |
@@ -625,7 +634,7 @@ outside the set `toolkit/README.md` lists: correct the key.
 | `probe_decode_measure` | HOLD: the file could not be probed, decoded or measured, and `reason` says why. | Fix the tool path or the export that `reason` names. Nothing counts as measured until it runs clean. |
 | `unannotated_stillness` | Defined under Measure motion above; `at` and `duration` place it. | Add an event there or shorten the stretch (`references/craft-workflow.md`, Common problems, lists the kinds). A hold the brief's `motion_limits` planned goes in `--holds` with its reason. |
 | `still_share_exceeded` | Defined under Measure motion above, for the kinetic profile; holds do not lower it. | Cut or shorten the rests before the end card, and pass the end card's measured length to `--endcard`. |
-| `FAIL` on a `finish.py` row | That output is not yuv420p in tv range, or its loudness or peak is outside the target `finish.py` prints beside the flag. | Colour: encode through `render.mjs` and `finish.py` only. Loudness or peak: master again as in the `lufs` and `true_peak` rows. |
+| `FAIL` on a `finish.py` row | That output is not yuv420p in tv range, or its loudness or peak is outside the target `finish.py` prints beside the flag. | Colour: encode through `render.mjs` and `finish.py` only. Loudness or peak: master again as in the `lufs` and `true_peak` rows. For an `effects` mix, keep the `mix.py` receipt beside `--audio`; without it `finish.py` expects -14 LUFS. |
 | `flash_review_required` | Defined under Measure motion above; `at` lists when each flash starts. | Look at those times on `contact_sheet.py --around` strips of the cuts, split the area that changes at once or soften the flip into a wipe (`references/craft-techniques-2.md`, T20), render that range with the final `--sub` setting and measure again. |
 
 ## Delivery: show_reel_delivery_manifest/v1
@@ -729,9 +738,10 @@ metric. Reserve rest for the end card and declare its actual duration separately
 
 ## Sound and shutter belong in the edit
 
-Make every cut audible with a deliberate music accent or a placed SFX; avoid a
-stack of interchangeable impacts. Add one custom gag sound tied to this film's
-own comic turn, using approved local synthesis/recording or rights-cleared audio.
+Kinetic type is the exception to the rule in `references/film-loop.md` that most
+cuts need no sound: make every cut audible with a deliberate music accent or a
+placed SFX; avoid a stack of interchangeable impacts. Add one custom gag sound tied to this film's
+own comic turn, using an approved recording or rights-cleared audio.
 Record each cue in the timing/mix source and inspect `buried_hits` from `mix.py`;
 revise authored levels or bed automation deliberately and remeasure. That report
 does not adjust gain and is not evidence of listening. If the brief requires a
@@ -751,8 +761,8 @@ Measure an approved reference first, recording its hash, active range and limits
 then run the same motion method on the candidate. Example operator invocation:
 
 ```sh
-python toolkit/scripts/motion_check.py REFERENCE.mp4 --ffmpeg /approved/ffmpeg --profile kinetic --endcard REFERENCE_ENDCARD_SECONDS
-python toolkit/scripts/motion_check.py FINAL.mp4 --ffmpeg /approved/ffmpeg --profile kinetic --endcard ENDCARD_SECONDS --reference REFERENCE.mp4
+python3 toolkit/scripts/motion_check.py REFERENCE.mp4 --ffmpeg /approved/ffmpeg --profile kinetic --endcard REFERENCE_ENDCARD_SECONDS
+python3 toolkit/scripts/motion_check.py FINAL.mp4 --ffmpeg /approved/ffmpeg --profile kinetic --endcard ENDCARD_SECONDS --reference REFERENCE.mp4
 ```
 
 Replace the end-card placeholders with measured seconds. Reference numbers are
@@ -1064,9 +1074,8 @@ scene authoring, WebGL and 3D, splitting work across agents) and
 `references/craft-techniques.md` with `references/craft-techniques-2.md`
 (verified technique code with the sync, first frame, flash and determinism
 rules) before writing a scene. `new_project.py`
-copies upstream's engine unmodified: `reel/engine.js` (`REEL`), `reel/fx.js`
-(`FX` layers), `reel/_example_scenes.js` (an API example, not loaded) and an empty
-`reel/scenes.js`. Helpers are source the scene calls, not scripts OMH executes.
+copies the engine: `reel/engine.js` (`REEL`), `reel/fx.js` (`FX.camera`, `FX.wipe`,
+`FX.subtitles`) and `reel/scenes.js` with one placeholder scene to delete. Helpers are source the scene calls, not scripts OMH executes.
 
 ## The contract the capture adapter checks
 
@@ -1080,6 +1089,7 @@ copies upstream's engine unmodified: `reel/engine.js` (`REEL`), `reel/fx.js`
   the picture with it. Declare hard-cut seconds in `project.json` `cuts` at the
   actual scene boundaries; the cut-aware `--sub` shutter stays inside each shot,
   so the old `cue - 0.5 / fps` placement workaround is not needed.
+- `REEL.video` draws footage at the exact time for `t`; never use a `<video>` element.
 - `window.__seek(t)`, `__ready` and `__meta` are the host capture contract, not a
   runtime RPC. The adapter refuses running animations, page errors, external
   requests, undeclared files and glyphs the declared fonts do not cover.
@@ -1132,16 +1142,17 @@ Repeated shuffled seeks must yield identical decoded pixels at the same
 times in the pinned environment; report the executed fixture rather than
 extrapolating to every locale or platform.
 """,
-    "audio-production": """# Local score, cue-aligned SFX, stems and honest audio gates
+    "audio-production": """# Music, cue-aligned SFX, stems and honest audio gates
 
-Choose muted/music-only/narration/narration+bed/SFX from the brief, not from the
+Choose muted/effects/music-only/narration/narration+bed/SFX from the brief, not from the
 conversation language. No default voice, provider, STT, download or paid call.
-The opt-in `eleven.py`/`narrate.py` (narration, SFX, music, STT) and
-`codex_ref_image.sh` run only when the user asks for them with their own
-`ELEVENLABS_API_KEY` or signed-in codex; they refuse without it, and the film
-falls back to local music and on-screen text.
+Music comes from the user's own file, then a licensed library track, then a paid
+music API after the spend gate. With none of these, deliver the film without music:
+no music is better than a synthetic placeholder. Record the track's rights and hash.
+The opt-in `eleven.py`/`narrate.py` (narration, SFX, music, STT) run only when the
+user asks for them with their own `ELEVENLABS_API_KEY`; they refuse without it.
 Each run that reaches ElevenLabs or codex (`eleven.py`, `narrate.py`,
-`codex_imagegen_batch.sh`, `codex_ref_image.sh`, and the `codex exec` script
+`codex_imagegen_batch.sh`, and the `codex exec` script
 review and concept candidates, with a spend-only cap set in calls) spends the user's own
 subscription credits or plan usage, so it goes through `omh-spend-gate` before
 it runs: show the target (which lines, voice and model, or which SFX, music, STT
@@ -1179,15 +1190,13 @@ cue IDs for scene/SFX anchors; recompile after changing the track or its start.
 Read `references/kinetic-type.md` only for a selected kinetic launch/teaser's
 beat-sheet and source-trim formula.
 
-Read `toolkit/README.md` and `scripts/synth_music.py`, `mix.py`, `qa_check.py`
-relative to that toolkit. The local seeded score is a modest fallback: section
-notes/energy/BPM and tick/boom/whoosh events are parameters, not a musical-quality
-promise. Licensed imported local music is equally valid; record its rights/hash.
+Read "Audio" in `toolkit/REFERENCE.md` and `scripts/sound_cues.py`, `scripts/mix.py`, `scripts/qa_check.py`
+relative to that toolkit.
 
 Timeline cues are explicit IDs with seconds/frame indices or acyclic after+offset,
 or script.json scenes/SFX placed on music and narration cues. A narration cue comes
 from the provider's character alignment of the approved tts text; never derive a
-screen event by guessing where a substring is spoken without that alignment. Audio events use numeric `at` or an exact cue ID and start/peak/end anchor.
+screen event by guessing where a substring is spoken without that alignment. Audio events use numeric `at` or an exact cue ID and an onset (default), start, peak or end anchor.
 Measure the PCM event anchor and A/V cue against decoded frames, not a guessed
 hearing result. Unknown cues, missing required tracks, corrupt or wrong-rate audio
 must fail closed before a usable final mix. Muted cannot silently discard tracks.
@@ -1197,11 +1206,12 @@ resample is a separate observed action. Retain narration/bed/SFX stems, authored
 gain automation, speech-aware bed ducking and recovery outside speech. Compare
 speech/non-speech intervals numerically, then listen to the actual final encoded
 mix if that capability is observed. `mix.py` masters to `--target-lufs` (default
--14) under a -1.5 dBTP limit and refuses a mix that misses; still
+-14) under a -1.5 dBTP limit and refuses a mix that misses. `effects` mode has no
+loudness target: one constant gain puts its true peak at -1.5 dBTP. Still
 measure post-AAC LUFS/true peak with the chosen policy. No parse/decode/tool failure
 becomes zero or a PASS. Silent/nonfinite required-audio metrics are HOLD.
 
-Keep synthesis, mastering, final-AAC measurements, STT, pronunciation review and
+Keep mastering, final-AAC measurements, STT, pronunciation review and
 listening as different observations. STT only when speech exists and separately
 approved tooling is available; it never proves naturalness, consent or listening.
 A musical accent must support the shot/cut, not mask every change with a boom.
@@ -1405,5 +1415,10 @@ def craft_reference_text(name):
 def show_reel_reference_templates():
     from .render import SkillReferenceTemplate
 
-    texts = {**REFERENCE_TEXT, **{name: craft_reference_text(name) for name in CRAFT_REFERENCES}}
+    texts = {
+        "film-loop": film_loop_reference(),
+        "generated-clips": generated_clips_reference(),
+        **REFERENCE_TEXT,
+        **{name: craft_reference_text(name) for name in CRAFT_REFERENCES},
+    }
     return [SkillReferenceTemplate("show-reel", f"references/{name}.md", text) for name, text in texts.items()]

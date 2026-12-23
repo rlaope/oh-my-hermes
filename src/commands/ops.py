@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 from ..installer import OmhError
@@ -44,25 +43,6 @@ from ..product_evidence_loop import (
     REFERENCE_AVAILABILITIES,
     REFERENCE_PROVENANCES,
     build_product_evidence_loop,
-)
-from ..design_orchestration import (
-    DESIGN_AUDIENCES,
-    DESIGN_AVOID_PATTERNS,
-    DESIGN_HIERARCHIES,
-    DESIGN_LAYOUTS,
-    DESIGN_MODES,
-    DESIGN_PALETTES,
-    DESIGN_PLATFORMS,
-    DESIGN_PRIMARY_TASKS,
-    DESIGN_SIGNATURE_ELEMENTS,
-    DESIGN_SURFACES,
-    DESIGN_TYPOGRAPHIES,
-    build_design_orchestration,
-)
-from ..design_directions import (
-    DESIGN_DIRECTION_OPTION_IDS,
-    build_design_direction_set,
-    render_design_direction_set_html,
 )
 from ..research_department import (
     build_research_department_plan,
@@ -198,96 +178,6 @@ def cmd_ops_product_evidence_loop(args: argparse.Namespace) -> int:
         )
     except ValueError as exc:
         raise OmhError(str(exc)) from exc
-    return 0
-
-
-def _context_reference_descriptor(value: str) -> tuple[str, str, str]:
-    parts = value.split(":")
-    if len(parts) != 3:
-        raise ValueError("context_reference must be reference_kind:reference_id:provenance")
-    return (parts[0], parts[1], parts[2])
-
-
-def cmd_ops_design_orchestration(args: argparse.Namespace) -> int:
-    try:
-        _print_json(
-            build_design_orchestration(
-                surface=args.surface,
-                audience=args.audience,
-                primary_task=args.primary_task,
-                platform=args.platform,
-                mode=args.mode,
-                context_references=tuple(_context_reference_descriptor(value) for value in args.context_reference),
-                hierarchy=args.hierarchy,
-                palette=args.palette,
-                typography=args.typography,
-                layout=args.layout,
-                signature_element=args.signature_element,
-                avoid_patterns=tuple(args.avoid_pattern),
-            )
-        )
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    return 0
-
-
-def _direction_option_descriptor(value: str) -> tuple[str, str, str, str, str, str, tuple[str, ...]]:
-    parts = value.split(":")
-    if len(parts) != 7:
-        raise ValueError(
-            "option must be id:hierarchy:palette:typography:layout:signature_element:avoid1|avoid2"
-        )
-    avoid_patterns = tuple(pattern for pattern in parts[6].split("|") if pattern)
-    if not avoid_patterns:
-        raise ValueError("option must name at least one avoid pattern")
-    return (parts[0], parts[1], parts[2], parts[3], parts[4], parts[5], avoid_patterns)
-
-
-def cmd_ops_design_directions(args: argparse.Namespace) -> int:
-    try:
-        directions = build_design_direction_set(
-            surface=args.surface,
-            audience=args.audience,
-            primary_task=args.primary_task,
-            platform=args.platform,
-            mode=args.mode,
-            context_references=tuple(_context_reference_descriptor(value) for value in args.context_reference),
-            options=tuple(_direction_option_descriptor(value) for value in args.option),
-            chosen_option=args.choose or "",
-        )
-        preview_path = ""
-        if args.html:
-            document = render_design_direction_set_html(directions)
-            target = Path(args.html)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            # newline="" so the document is byte-identical on Windows; a
-            # rendered artifact that differs by platform cannot be compared.
-            with target.open("w", encoding="utf-8", newline="") as handle:
-                handle.write(document)
-            preview_path = str(target)
-    except (OSError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
-    if _wants_json(args):
-        payload = dict(directions)
-        if preview_path:
-            payload["preview_path"] = preview_path
-        _print_json(payload)
-        return 0
-    offered = ", ".join(str(option["option_id"]) for option in directions["options"])
-    print(f"Design directions for {directions['intent']['surface']}: option {offered}")
-    for option in directions["options"]:
-        marker = " (chosen)" if option["option_id"] == directions["chosen_option"] else ""
-        print(
-            f"  {option['option_id']}{marker}: {option['hierarchy']} / {option['palette']} / "
-            f"{option['typography']} / {option['layout']} / {option['signature_element']}"
-        )
-    if preview_path:
-        print(f"Preview written to {preview_path} - open it yourself; nothing was served or launched.")
-    if directions["chosen_option"]:
-        print(f"Choice recorded: {directions['chosen_option']}.")
-    else:
-        print("No choice recorded yet. Re-run with --choose <id> once you have looked.")
-    print("Prepared only. This is not implementation, visual QA, or evidence that anyone looked at the preview.")
     return 0
 
 
@@ -946,7 +836,6 @@ def _add_recurring_intent_json_arg(parser: argparse.ArgumentParser) -> None:
 
 
 def _add_ops_commands(sub) -> None:
-    from .design_direction_iterations import add_ops_design_direction_iterations_command
     from .memory_provider_posture import add_ops_memory_provider_posture_command
     from .permission_rehearsal import add_ops_permission_rehearsal_command
     from .plugin_risk_audit import add_ops_plugin_risk_audit_command
@@ -969,7 +858,6 @@ def _add_ops_commands(sub) -> None:
     add_ops_skill_pattern_risk_review_command(ops_sub)
     add_ops_toolcall_rules_command(ops_sub)
     add_ops_permission_rehearsal_command(ops_sub)
-    add_ops_design_direction_iterations_command(ops_sub)
 
     data_harness = ops_sub.add_parser(
         "data-harness",
@@ -1001,52 +889,6 @@ def _add_ops_commands(sub) -> None:
             dest=f"{destination}_provenance",
         )
     product_evidence_loop.set_defaults(func=cmd_ops_product_evidence_loop)
-
-    design_orchestration = ops_sub.add_parser(
-        "design-orchestration",
-        help="Prepare a metadata-only executor-neutral design orchestration contract.",
-    )
-    design_orchestration.add_argument("--surface", choices=DESIGN_SURFACES, required=True)
-    design_orchestration.add_argument("--audience", choices=DESIGN_AUDIENCES, required=True)
-    design_orchestration.add_argument("--primary-task", choices=DESIGN_PRIMARY_TASKS, required=True)
-    design_orchestration.add_argument("--platform", choices=DESIGN_PLATFORMS, required=True)
-    design_orchestration.add_argument("--mode", choices=DESIGN_MODES, required=True)
-    design_orchestration.add_argument("--context-reference", action="append", required=True)
-    design_orchestration.add_argument("--hierarchy", choices=DESIGN_HIERARCHIES, required=True)
-    design_orchestration.add_argument("--palette", choices=DESIGN_PALETTES, required=True)
-    design_orchestration.add_argument("--typography", choices=DESIGN_TYPOGRAPHIES, required=True)
-    design_orchestration.add_argument("--layout", choices=DESIGN_LAYOUTS, required=True)
-    design_orchestration.add_argument("--signature-element", choices=DESIGN_SIGNATURE_ELEMENTS, required=True)
-    design_orchestration.add_argument("--avoid-pattern", action="append", choices=DESIGN_AVOID_PATTERNS, required=True)
-    design_orchestration.set_defaults(func=cmd_ops_design_orchestration)
-
-    design_directions = ops_sub.add_parser(
-        "design-directions",
-        help="Offer two to four design directions and record which one was chosen.",
-    )
-    design_directions.add_argument("--surface", choices=DESIGN_SURFACES, required=True)
-    design_directions.add_argument("--audience", choices=DESIGN_AUDIENCES, required=True)
-    design_directions.add_argument("--primary-task", choices=DESIGN_PRIMARY_TASKS, required=True)
-    design_directions.add_argument("--platform", choices=DESIGN_PLATFORMS, required=True)
-    design_directions.add_argument("--mode", choices=DESIGN_MODES, required=True)
-    design_directions.add_argument("--context-reference", action="append", required=True)
-    design_directions.add_argument(
-        "--option",
-        action="append",
-        required=True,
-        metavar="ID:HIERARCHY:PALETTE:TYPOGRAPHY:LAYOUT:SIGNATURE:AVOID|AVOID",
-        help="A direction to offer. Repeat two to four times, ids a, b, c, d in order.",
-    )
-    design_directions.add_argument(
-        "--choose",
-        choices=DESIGN_DIRECTION_OPTION_IDS,
-        help="Record this option as chosen. Omit while the choice is still open.",
-    )
-    design_directions.add_argument(
-        "--html",
-        help="Write the self-contained static preview here. No server is started and no browser is opened.",
-    )
-    design_directions.set_defaults(func=cmd_ops_design_directions)
 
     rhythm = ops_sub.add_parser("rhythm", help="Create an operating rhythm artifact such as a meeting or retro record.")
     _add_artifact_args(rhythm, surface="operating-rhythm", default_kind="meeting")

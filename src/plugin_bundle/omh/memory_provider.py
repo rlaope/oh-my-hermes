@@ -149,6 +149,7 @@ from .memory_session_digest import (
 )
 from .memory_session_lens import (
     BOUND_SURFACE_CLASSES,
+    KANBAN_WORKER_PLATFORMS,
     OPERATOR_CONSOLE_PLATFORMS,
     OWNER_SURFACE_CLASSES,
     PRIMARY_AGENT_CONTEXTS,
@@ -273,6 +274,7 @@ _RECENT_WORK_LIVE_EXCLUSIONS = frozenset({"no_query_overlap", "common_terms_only
 # process, so it is an operator console, but nobody is at it.
 KANBAN_WORKER_ENV_TASK = "HERMES_KANBAN_TASK"
 KANBAN_WORKER_ENV_SOURCE = ("HERMES_SESSION_SOURCE", "kanban")
+_MESSENGER_IDENTITY_KWARGS = ("chat_type", "chat_id", "user_id", "thread_id", "chat_name")
 
 # Moments after which this session gets no further turn. They name the reason
 # for the moment (`session_ending_with_unconsolidated_turns`) but share the turn
@@ -339,6 +341,7 @@ class OmhMemoryProvider(_MemoryProviderBase):
         self._shared_surface = False
         # A console nobody is at: a Kanban worker (`_attended`).
         self._unattended = False
+        self._kanban_has_chat_kwargs = False
         # The `platform` Hermes passed to `initialize` (`cli`, `tui`, a
         # gateway name); `recall_line` decides by it where the line shows.
         self._platform = ""
@@ -519,7 +522,12 @@ class OmhMemoryProvider(_MemoryProviderBase):
         self._conversation, self._channel_scope, self._authorization = None, None, None
         self._turn_author = ("", False)
         self._messenger_profile = str(kwargs.get("agent_identity", "") or "default")
-        if str(agent_context or "") in PRIMARY_AGENT_CONTEXTS and not shared_request and str(platform or "") not in OPERATOR_CONSOLE_PLATFORMS:
+        if (
+            str(agent_context or "") in PRIMARY_AGENT_CONTEXTS
+            and not shared_request
+            and str(platform or "") not in OPERATOR_CONSOLE_PLATFORMS
+            and str(platform or "") not in KANBAN_WORKER_PLATFORMS
+        ):
             self._conversation = classify_conversation(
                 platform,
                 chat_type=kwargs.get("chat_type"),
@@ -529,27 +537,41 @@ class OmhMemoryProvider(_MemoryProviderBase):
                 chat_name=kwargs.get("chat_name"),
                 hermes_home=self._hermes_home,
             )
-        if self._conversation is not None:
+        # Read where the provider runs: Hermes starts a Kanban worker either as
+        # `platform="kanban"` from the gateway dispatcher or as its own
+        # `hermes -p <profile> --cli ... chat -q` process with these set.
+        self._unattended = (
+            str(platform or "") in KANBAN_WORKER_PLATFORMS
+            or bool(os.environ.get(KANBAN_WORKER_ENV_TASK))
+            or os.environ.get(KANBAN_WORKER_ENV_SOURCE[0]) == KANBAN_WORKER_ENV_SOURCE[1]
+        )
+        self._kanban_has_chat_kwargs = any(
+            str(kwargs.get(field) or "").strip() for field in _MESSENGER_IDENTITY_KWARGS
+        )
+        if self._conversation is not None or self._unattended:
             self._authorization = HermesAuthorization(self._hermes_home)
+        if self._conversation is not None:
             if self._conversation.kind == CHANNEL:
                 channel_identity = (
                     auto_thread_parent_channel(self._hermes_home, self._session_id)
                     if self._conversation.platform == "discord" and self._hermes_home is not None else None
                 )
                 self._channel_scope = self._derive_channel_scope(self._conversation, channel_identity=channel_identity)
+        kanban_operator_owned = self._unattended and self._kanban_operator_owned()
+        kanban_shared_override = (
+            self._unattended
+            and str(platform or "") in OPERATOR_CONSOLE_PLATFORMS
+            and not kanban_operator_owned
+        )
         self._declared_class = memory_surface_class(
             platform=platform,
             agent_context=agent_context,
-            shared_surface=shared_request,
+            shared_surface=bool(shared_request) or kanban_shared_override,
             messenger_class=self._messenger_class() if self._conversation is not None else "",
+            kanban_operator_owned=kanban_operator_owned,
         )
         self._session_class, self._foreign_floor = self._declared_class, None
         self._settle_class()
-        # Read where the provider runs: Hermes starts a Kanban worker as its own
-        # `hermes -p <profile> --cli ... chat -q` process with these set.
-        self._unattended = bool(os.environ.get(KANBAN_WORKER_ENV_TASK)) or (
-            os.environ.get(KANBAN_WORKER_ENV_SOURCE[0]) == KANBAN_WORKER_ENV_SOURCE[1]
-        )
         self._principal_context = parse_principal_context(
             kwargs.get("principal_context"),
             expected_session=self._session_id,
@@ -893,6 +915,12 @@ class OmhMemoryProvider(_MemoryProviderBase):
         # A DM's principal names its session; bind one for the new id.
         self._bind_conversation()
 
+    def _kanban_operator_owned(self) -> bool:
+        """True when a Kanban worker runs on a provably single-operator profile with no chat identity kwargs."""
+        if self._kanban_has_chat_kwargs or self._authorization is None:
+            return False
+        return self._authorization.single_operator_profile()
+
     def _messenger_class(self) -> str:
         """The class of the verified conversation as Hermes authorizes it right now; shared when unverifiable."""
         conversation = self._conversation
@@ -1103,6 +1131,9 @@ class OmhMemoryProvider(_MemoryProviderBase):
             self._turn_author = (str(kwargs.get("author_id") or "").strip(), bool(kwargs.get("author_is_bot", False)))
             self._bind_conversation()
         else:
+            if self._unattended and self._declared_class == SURFACE_OPERATOR_CONSOLE and not self._kanban_operator_owned():
+                self._session_class = SURFACE_SHARED
+                self._settle_class()
             self._principal_context = parse_principal_context(
                 kwargs.get("principal_context"),
                 expected_profile=self._profile_ref,

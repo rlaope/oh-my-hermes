@@ -88,9 +88,11 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # dropping only that line reproduces 75024fbf...f75f2f / 13147.
         # 13217 -> 13291 and the digest re-derived: mobile-pair then adds one index line (+74 with its newline);
         # dropping only that line reproduces a7f19d84...057cba / 13217.
-        self.assertEqual(_digest(legacy), 'e0ecc945b3d17dd2d11cae94d5a31eb74b2749abc05cdf71395d5857714da9d6')
-        self.assertEqual(len('\n'.join(legacy)), 13291)
-        delta = len('\n'.join(lines)) - 13291
+        # 13291 -> 13034 and the digest re-derived: the index lines of the three design skills folded into
+        # frontend and visual-qa leave (-257 with their newlines).
+        self.assertEqual(_digest(legacy), 'c9abe874bce58f9cfc6bbeacad14a06b4d78595b8424fe691d8f15ff6fc8ee14')
+        self.assertEqual(len('\n'.join(legacy)), 13034)
+        delta = len('\n'.join(lines)) - 13034
         self.assertGreater(delta, 0)
         self.assertLessEqual(delta, INDEX_DELTA_CAP)
         # A catalog ratchet is exact; do not carry the old row's unused slack.
@@ -244,11 +246,16 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
             # retired `omh_hud` (-8) and jev-route no longer records through the retired `omh_route_answer` (-2).
             # Main's visual-skill defect fixes (#4091) moved only frontend, img-summary, show-reel, sprite-forge
             # and visual-qa rows, sizes cancelling out. Digest re-derived from the merged producer.
-            (skill_capabilities, 561532, FULL_ROW_DELTA_CAP,
-             '4c05b05fa8abfbfdc71e66d58aed3698dcb9648d380289ddd7e4d6b5e425a1ff',
+            # Digest re-derived for the visual-skill defect fixes: only frontend, img-summary, show-reel,
+            # sprite-forge and visual-qa rows moved, their sizes cancel out, and the pin before it was 15351bf6...6a88.
+            # 561542 -> 550084 and 150172 -> 147238, digests re-derived: the three design skills folded into
+            # frontend and visual-qa leave both producers (itemized at the two release limits).
+            # Merged: both moves together, 561542 - 10 - 11458 = 550074. Digest re-derived from the merged producer.
+            (skill_capabilities, 550074, FULL_ROW_DELTA_CAP,
+             '74441646458a69e94ed1218fa007118a92fb0d77d598570fead293bc9ec10b51',
              release.FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT),
-            (standalone_skill_capability_items, 150172, STANDALONE_ROW_DELTA_CAP,
-             '70397f430abe3033ed4d1be056d2e3db332bd630fa3c922252efa7ff242f1ec4',
+            (standalone_skill_capability_items, 147238, STANDALONE_ROW_DELTA_CAP,
+             'f20107abab6a2cec9912d046a21b8a75d3ef5d36f442e745b843a51413d7c211',
              release.STANDALONE_CAPABILITY_SKILL_SECTION_CHAR_LIMIT),
         ):
             with self.subTest(producer=producer.__name__):
@@ -302,9 +309,11 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # planner token (+166); dropping both reproduces ac1a88aa...6cef51 / 34364.
         # 34530 -> 34751 and the digest re-derived: mobile-pair adds its 206-byte trigger row and a 15-byte
         # role token (+221); dropping both reproduces f87480a4...4c2d611 / 34530.
-        self.assertEqual(_digest(legacy), '5c46941f6bf4fcf97a45a56c1d9cf7acc7dbfe70b0574bd4ef242c778c42215c')
+        # 34751 -> 34011 and the digest re-derived: the trigger rows and role tokens of the three design
+        # skills folded into frontend and visual-qa leave (-740).
+        self.assertEqual(_digest(legacy), '274d12cd5226c77c76db7b726553019afab4ecd6c533b6bb14b2d5d6cc3bfd86')
         baseline = len(''.join(legacy).encode())
-        self.assertEqual(baseline, 34751)
+        self.assertEqual(baseline, 34011)
         # 33_100 -> 33_318: main's ru pack and repro-audit (+222 over 32874) used
         # the gate's room and sprite-forge adds its 221-byte row and token; each
         # side alone fit, the merged tree measures 33317. The gate stays exact.
@@ -315,7 +324,7 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # 34_216 -> 34_365: bot-template's 149 bytes; the gate stays exact.
         # 34_365 -> 34_531: heretic's 166 bytes; the gate stays exact.
         # 34_531 -> 34_752: mobile-pair's 221 bytes; the gate stays exact.
-        self.assertLess(baseline, 34_752)  # The existing content keeps its old gate.
+        self.assertLess(baseline, 34_012)  # The existing content keeps its old gate.
         self.assertLessEqual(len(registry.encode()) - baseline, REGISTRY_DELTA_CAP)
 
     def test_repeated_growth_is_only_mandatory_rails_and_existing_bodies_survive(self) -> None:
@@ -715,7 +724,12 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # Not checked list; only code-review moves, and the pin before it was 01fb6621...8fd8.
         # Then ultrawork's merge/continuity rule is reworded to fit the body ceiling (27,300 bytes); only
         # ultrawork moves, and the pin before it was d91c71da...9144.
-        self.assertEqual(_digest(legacy_hashes), '1a3a5d536294da280a3d63b5574d5dae7f06ee03ea187d2b93cb72e0a0607f27')
+        # The visual-skill defect fixes change only frontend, img-summary, show-reel, sprite-forge and
+        # visual-qa. Restoring those five gives e8d6254c...199e.
+        # Merged: main's bodies (the three design skills folded into two) plus every F7 change above; dropping the
+        # `fallback_for_tools` line leaves only F7's fourteen edited bodies different from main's.
+        # Re-derived from the merged producer.
+        self.assertEqual(_digest(legacy_hashes), '06c3815ada4fa6179d37ca495ecd028db5eb27c10723bba63ec5d805c3eb42ab')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.
@@ -755,7 +769,9 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # 89388 -> 88737: the tighter dynamic reply-language tail saves 651 repeated bytes.
         # 88737 -> 88729 (F7 review): the shared search opening says no `omh_search` helper ships instead of
         # offering it, 8 repeated bytes shorter; measured.
-        self.assertEqual(legacy['repeated']['bytes'], 88729)
+        # 88737 -> 86498: the shared rails of the three design skills folded into frontend and visual-qa.
+        # Merged: both moves together, 88737 - 8 - 2239 = 86490; measured.
+        self.assertEqual(legacy['repeated']['bytes'], 86490)
         delta = current['repeated']['bytes'] - legacy['repeated']['bytes']
         self.assertEqual(delta, len(sections['Workflow Lane']) + len(sections['Runtime Evidence']))
         self.assertLessEqual(delta, REPEATED_DELTA_CAP)

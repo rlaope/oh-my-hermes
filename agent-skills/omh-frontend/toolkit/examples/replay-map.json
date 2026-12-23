@@ -1,0 +1,20 @@
+{
+  "schema": "omh_page_replay/v1",
+  "cases": {
+    "long-names": [
+      {"url": "**/api/orders*", "set": {"orders[*].customer": "Wolfeschlegelsteinhausenbergerdorff 주식회사 한국전자통신연구원 부설 연구소"}}
+    ],
+    "empty": [
+      {"url": "**/api/orders*", "set": {"orders": [], "total": 0}}
+    ],
+    "very-many": [
+      {"url": "**/api/orders*", "repeat": {"orders": 500}, "set": {"total": 1234567890}}
+    ],
+    "server-error": [
+      {"url": "**/api/orders*", "status": 500}
+    ],
+    "no-network": [
+      {"url": "**/api/orders*", "abort": true}
+    ]
+  }
+}

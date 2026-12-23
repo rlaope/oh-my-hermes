@@ -266,17 +266,8 @@ VISIBLE_ACTIONS = (
     "record_visual_qa",
     "record_visual_delivery",
     "show_visual_status",
-    "prepare_design_quality_gate",
-    "prepare_design_orchestration",
-    "prepare_design_direction_iteration",
-    "show_design_direction_iteration",
-    "revise_design_direction_iteration",
-    "select_design_direction_option",
-    "request_design_direction_memory_review",
-    "show_design_quality_gate",
+    "prepare_apple_design_brief",
     "record_design_reference",
-    "record_content_qa",
-    "record_layout_qa",
     "record_surface_quality_matrix",
     "prepare_finance_analysis",
     "start_dag_run",
@@ -466,8 +457,6 @@ VISIBLE_ACTIONS = (
     "show_codegraph_refresh",
     "prepare_inference_serving",
     "show_inference_serving",
-    "prepare_award_bar_score",
-    "show_award_bar_score",
     "prepare_tech_debt_audit",
     "show_tech_debt_audit",
     "prepare_refactor_plan",
@@ -660,7 +649,7 @@ _SKILL_PICKER_ENTRIES = (
     ("code-review", "Code Review", "Review completed work without overclaiming evidence.", "./code-review <scope>"),
     ("materials-package", "Materials Package", "Shape PPT, PDF, spreadsheet, document, or Markdown deliverables.", "./materials-package <brief>"),
     ("img-summary", "Img Summary", "Prepare image-generation-ready summary cards.", "./img-summary <source>"),
-    ("design-quality-gate", "Design Quality Gate", "Raise visual, content, layout, and publishing quality.", "./design-quality-gate <brief>"),
+    ("visual-qa", "Visual QA", "Check rendered layout, content, and publishing quality.", "./visual-qa <target>"),
     ("automation-blueprint", "Automation Blueprint", "Prepare recurring Hermes scheduled-ops workflows.", "./automation-blueprint <intent>"),
     ("doctor", "Doctor", "Check OMH install and Hermes registration health.", "./doctor"),
 )
@@ -680,7 +669,7 @@ _CONTEXT_PRIMER_GROUPS = (
     {
         "id": "deliverables_and_visuals",
         "label": "Deliverables and visuals",
-        "workflows": ("design-quality-gate", "frontend", "visual-qa", "materials-package", "deliverable-package", "img-summary", "report-package"),
+        "workflows": ("frontend", "visual-qa", "materials-package", "deliverable-package", "img-summary", "report-package"),
         "use_when": "The user wants files, decks, PDFs, frontend surfaces, screenshots, posters, reports, image-summary cards, premium design QA, or attachment-ready delivery states.",
     },
     {
@@ -935,13 +924,6 @@ _HUMAN_ACK_BODY_BY_SKILL = {
         "RESOLVED/NEW/CARRIED reconciliation against the previous ledger. Detection commands stay prepared until "
         "their results are observed."
     ),
-    "award-bar-score": (
-        "I will prepare the award-bar score: a score for each of UI, UX, and innovation with the rendered "
-        "evidence it was read from, the weighted total against the published threshold, and the binding "
-        "constraint - the one axis whose gain moves the total most. Any innovation move that costs an "
-        "accessibility or performance budget is recorded as a tradeoff for you to choose. No jury outcome "
-        "is claimed, and axes stay not_observed until the page is rendered."
-    ),
     "codegraph-refresh": (
         "I will prepare a codegraph refresh: repo root, build/summary/handoff command choices, staleness scope, "
         "file-write policy, and observed-only codegraph summary or handoff evidence. Command execution and "
@@ -1145,7 +1127,6 @@ _ACK_PRIMARY_ACTIONS_BY_NEXT_ACTION = {
     "prepare_codebase_onboarding": ("prepare_codebase_onboarding", "Prepare onboarding"),
     "prepare_codegraph_refresh": ("prepare_codegraph_refresh", "Refresh codegraph"),
     "prepare_inference_serving": ("prepare_inference_serving", "Prepare serving"),
-    "prepare_award_bar_score": ("prepare_award_bar_score", "Score award bar"),
     "prepare_tech_debt_audit": ("prepare_tech_debt_audit", "Audit tech debt"),
     "prepare_refactor_plan": ("prepare_refactor_plan", "Plan refactor"),
     "prepare_codebase_uml": ("prepare_codebase_uml", "Draw codebase"),
@@ -1167,8 +1148,7 @@ _ACK_PRIMARY_ACTIONS_BY_NEXT_ACTION = {
     "show_attack_scenarios": ("show_attack_scenarios", "Show attack scenarios"),
     "show_control_tests": ("show_control_tests", "Show control tests"),
     "prepare_material_package": ("prepare_material_package", "Prepare package"),
-    "prepare_design_quality_gate": ("prepare_design_quality_gate", "Prepare design gate"),
-    "prepare_design_orchestration": ("prepare_design_orchestration", "Prepare design direction"),
+    "prepare_apple_design_brief": ("prepare_apple_design_brief", "Prepare Apple design brief"),
     "prepare_finance_analysis": ("prepare_finance_analysis", "Prepare finance analysis"),
     "start_dag_run": ("start_dag_run", "Start graph run"),
     "prepare_people_ops_brief": ("prepare_people_ops_brief", "Prepare people ops"),
@@ -2200,37 +2180,6 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "blocker resolution",
             "handoff receipt",
             "completion",
-        ],
-    },
-    "design-quality-gate": {
-        "kind": "design_quality_gate",
-        "headline": "I can prepare the design quality gate before calling it polished.",
-        "body": (
-            "I will prepare the design quality gate: reference packet, layout and content checks, CJK/text-fit review, "
-            "surface quality matrix, comparative rubric, and visual QA evidence slots. Better-looking output still needs rendered evidence."
-        ),
-        "phase": "design_quality_gate_prepared",
-        "next_action": "prepare_design_quality_gate",
-        "artifact_schema": "design_quality_gate/v1",
-        "claim_boundary_suffix": "It is not rendered visual QA, comparative PASS, generated asset quality, publication, approval, or delivery evidence.",
-        "actions": [
-            {"id": "prepare_design_quality_gate", "label": "Prepare design gate", "style": "primary"},
-            {"id": "prepare_visual_qa", "label": "Prepare visual QA", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
-            "select_reference_packet",
-            "prepare_surface_quality_matrix",
-            "check_text_fit_cjk_and_layout",
-            "record_visual_qa_when_observed",
-        ],
-        "evidence_not_observed": [
-            "rendered visual QA",
-            "comparative PASS",
-            "generated asset quality",
-            "publication",
-            "approval",
-            "delivery",
         ],
     },
     "frontend": {
@@ -3502,38 +3451,6 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "CI",
         ],
     },
-    "award-bar-score": {
-        "kind": "award_bar_score",
-        "headline": "I can score this surface against the published award bar.",
-        "body": (
-            "I will score UI, UX, and innovation separately from rendered evidence, compute the weighted total "
-            "against the published threshold, and name the binding constraint - the axis holding the total down. "
-            "Innovation moves that cost an accessibility or performance budget are recorded as tradeoffs you "
-            "choose, because those budgets outrank the score."
-        ),
-        "phase": "award_bar_score_prepared",
-        "next_action": "prepare_award_bar_score",
-        "artifact_schema": "award_bar_score/v1",
-        "claim_boundary_suffix": "It is a self-assessment against a published rubric, not a jury score, a placement, or an award.",
-        "actions": [
-            {"id": "prepare_award_bar_score", "label": "Score award bar", "style": "primary"},
-            {"id": "prepare_visual_qa", "label": "Capture the page", "style": "secondary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
-            "confirm_rendered_evidence",
-            "score_each_axis_with_evidence",
-            "compute_weighted_total_against_threshold",
-            "name_binding_constraint_and_tradeoffs",
-        ],
-        "evidence_not_observed": [
-            "rendered captures",
-            "jury or award outcome",
-            "accessibility conformance",
-            "performance budget runs",
-            "implementation",
-        ],
-    },
     "codegraph-refresh": {
         "kind": "codegraph_refresh",
         "headline": "I can prepare a CodeGraph refresh without claiming an index update.",
@@ -4410,11 +4327,11 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "PASS, visual QA, and Apple certification stay observed-only."
         ),
         "phase": "apple_design_prepared",
-        "next_action": "prepare_design_orchestration",
+        "next_action": "prepare_apple_design_brief",
         "artifact_schema": "apple_design_brief/v1",
         "claim_boundary_suffix": "It is not implementation, accessibility PASS, visual QA, Apple certification, review, CI, or delivery evidence.",
         "actions": [
-            {"id": "prepare_design_orchestration", "label": "Prepare Apple design brief", "style": "primary"},
+            {"id": "prepare_apple_design_brief", "label": "Prepare Apple design brief", "style": "primary"},
             {"id": "prepare_accessibility_audit", "label": "Prepare accessibility audit", "style": "secondary"},
             {"id": "prepare_visual_qa", "label": "Prepare visual QA", "style": "secondary"},
             {"id": "show_status", "label": "Show status", "style": "secondary"},
@@ -4432,38 +4349,6 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "Apple certification",
             "review",
             "CI",
-            "delivery",
-        ],
-    },
-    "design-orchestration": {
-        "kind": "design_orchestration",
-        "headline": "I can prepare a design orchestration contract for this.",
-        "body": (
-            "I will prepare the design direction: goals, audience, constraints, visual references, quality gates, "
-            "and the handoff shape for frontend or materials work. Implementation, browser rendering, accessibility "
-            "PASS, and visual QA stay observed-only."
-        ),
-        "phase": "design_orchestration_prepared",
-        "next_action": "prepare_design_orchestration",
-        "artifact_schema": "design_orchestration_card/v1",
-        "claim_boundary_suffix": "It is not executor selection, implementation, browser rendering, accessibility PASS, visual QA, review, or delivery evidence.",
-        "actions": [
-            {"id": "prepare_design_orchestration", "label": "Prepare design direction", "style": "primary"},
-            {"id": "show_status", "label": "Show status", "style": "secondary"},
-        ],
-        "recommended_flow": [
-            "capture_design_goals",
-            "collect_visual_references",
-            "define_quality_gates",
-            "prepare_handoff_shape",
-        ],
-        "evidence_not_observed": [
-            "executor selection",
-            "implementation",
-            "browser rendering",
-            "accessibility PASS",
-            "visual QA",
-            "review",
             "delivery",
         ],
     },
@@ -5137,7 +5022,6 @@ def build_chat_interaction_payload(
     platform_context: Mapping[str, Any] | None = None,
     routing_observation: Mapping[str, object] | None = None,
     tracker_host_context: Mapping[str, object] | None = None,
-    design_direction_iteration_context: Mapping[str, object] | None = None,
     hermes_session_id: str = "",
     _host_project_binding_factory: HostProjectBindingFactory | None = None,
     _route_question_sink: list[dict[str, object]] | None = None,
@@ -5183,7 +5067,6 @@ def build_chat_interaction_payload(
         platform_context=platform_context,
         routing_observation=routing_observation,
         host_project_binding_factory=_host_project_binding_factory,
-        design_direction_iteration_context=design_direction_iteration_context,
     ):
         return _copy_chat_interaction_payload(
             _build_chat_interaction_payload_cached(
@@ -5211,7 +5094,6 @@ def build_chat_interaction_payload(
         skill_policy=skill_policy,
         platform_envelope=platform_envelope,
         host_project_binding_factory=_host_project_binding_factory,
-        design_direction_iteration_context=design_direction_iteration_context,
         hermes_session_id=hermes_session_id,
     )
     if paths is not None:
@@ -5377,7 +5259,6 @@ def _can_use_chat_interaction_cache(
     platform_context: Mapping[str, Any] | None,
     routing_observation: Mapping[str, object] | None,
     host_project_binding_factory: HostProjectBindingFactory | None,
-    design_direction_iteration_context: Mapping[str, object] | None = None,
 ) -> bool:
     return (
         isinstance(event_or_message, str)
@@ -5390,7 +5271,6 @@ def _can_use_chat_interaction_cache(
         and platform_context is None
         and routing_observation is None
         and host_project_binding_factory is None
-        and design_direction_iteration_context is None
     )
 
 
@@ -5884,7 +5764,6 @@ def _build_chat_interaction_payload_uncached(
     skill_policy: dict[str, object] | None,
     platform_envelope: dict[str, Any] | None = None,
     host_project_binding_factory: HostProjectBindingFactory | None,
-    design_direction_iteration_context: Mapping[str, object] | None = None,
     hermes_session_id: str = "",
 ) -> dict[str, object]:
     turn_text = extract_message_text(event_or_message)
@@ -5917,7 +5796,6 @@ def _build_chat_interaction_payload_uncached(
         min_confidence=min_confidence,
         include_message=include_message,
         skill_policy=skill_policy,
-        active_design_direction_iteration=design_direction_iteration_context,
         # The families this home turned off, read per call from the field the
         # memory tool reads: a profile-scoped home is another file.
         disabled_skills=disabled_skill_families(paths.omh_home) if paths is not None else None,
@@ -6953,56 +6831,6 @@ def build_chat_response_from_route(
         return _skill_picker_response(decision, thread_key=thread_key, message=message)
     if action == "dispatch":
         selected = str(decision.get("selected_skill", "the selected workflow"))
-        iteration_context = decision.get("design_direction_iteration")
-        if isinstance(iteration_context, dict):
-            return _chat_response(
-                kind="design_direction_iteration",
-                headline="I can prepare a revision bound to this rendered direction set.",
-                body=(
-                    "The revision action still requires an opaque feedback reference, structured feedback delta, "
-                    "and a materially different closed direction set. Direction-fit is advisory evidence, not "
-                    "implementation or visual-QA PASS."
-                ),
-                phase="design_direction_feedback_pending",
-                next_action="revise_design_direction_iteration",
-                thread_key=thread_key,
-                actions=[
-                    _action(
-                        "revise_design_direction_iteration",
-                        "Revise directions",
-                        "primary",
-                        payload={
-                            "iteration_id": iteration_context["iteration_id"],
-                            "revision_digest": iteration_context["revision_digest"],
-                            "feedback_reference_required": True,
-                            "feedback_delta_required": True,
-                        },
-                    ),
-                    _action(
-                        "show_design_direction_iteration",
-                        "Show direction history",
-                        "secondary",
-                        payload={"iteration_id": iteration_context["iteration_id"]},
-                    ),
-                    _action("show_status", "Show status", "secondary"),
-                ],
-                claim_boundary=(
-                    "Prepared direction feedback is not implementation, fresh exact-lineage capture, "
-                    "accessibility, visual-QA, browser, model, provider, executor, review, CI, or delivery evidence."
-                ),
-                extra_state={
-                    "route_action": action,
-                    "confidence": decision.get("confidence", "low"),
-                    "selected_workflow": selected,
-                    "design_direction_iteration": dict(iteration_context),
-                    "evidence_not_observed": [
-                        "implementation",
-                        "fresh exact-lineage capture",
-                        "visual QA",
-                        "accessibility review",
-                    ],
-                },
-            )
         if selected == _ROUTER_SKILL and _is_skill_picker_invocation(message):
             return _skill_picker_response(decision, thread_key=thread_key, message=message)
         if selected == "cancel":

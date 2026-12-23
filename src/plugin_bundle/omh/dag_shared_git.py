@@ -80,13 +80,19 @@ _GIT_READ_ONLY: Final = frozenset({
     "version", "whatchanged",
 })
 _STASH_READ_ONLY: Final = frozenset({"list", "show"})
+_STASH_VALUE_FLAGS: Final = frozenset({"-m", "--message", "--pathspec-from-file"})
 
 _CLEAN_VALUE_FLAGS: Final = frozenset({"-e", "--exclude"})
 _ADD_VALUE_FLAGS: Final = frozenset({"--chmod", "--pathspec-from-file"})
 _COMMIT_VALUE_FLAGS: Final = frozenset({
     "-m", "--message", "-F", "--file", "-C", "--reuse-message", "-c", "--reedit-message",
     "--fixup", "--squash", "--author", "--date", "-t", "--template", "--cleanup",
-    "-u", "--untracked-files", "-S", "--gpg-sign", "--pathspec-from-file", "--trailer",
+    "--pathspec-from-file", "--trailer",
+})
+# Git PARSE_OPT_OPTARG commit flags accept only an attached value (`-S<keyid>`,
+# `--gpg-sign=<keyid>`, `-u<mode>`, `--untracked-files=<mode>`), never the next token.
+_COMMIT_OPTIONAL_VALUE_FLAGS: Final = frozenset({
+    "-u", "--untracked-files", "-S", "--gpg-sign",
 })
 _CHECKOUT_VALUE_FLAGS: Final = frozenset({
     "-b", "-B", "--orphan", "--conflict", "--pathspec-from-file", "-U", "--unified",
@@ -533,7 +539,10 @@ def _touches_workspace(effective_cwd: str, extra_targets: Iterable[str], base: s
 
 
 def _parse_subcmd_args(
-    args: list[str], *, valued: frozenset[str] = frozenset()
+    args: list[str],
+    *,
+    valued: frozenset[str] = frozenset(),
+    optional_valued: frozenset[str] = frozenset(),
 ) -> tuple[set[str], list[str], list[str], bool]:
     """Parse git subcommand options, separating operands before and after ``--``."""
     flags: set[str] = set()
@@ -561,6 +570,8 @@ def _parse_subcmd_args(
                 if short in valued:
                     if pos == len(token) - 1 and index < len(args):
                         index += 1
+                    break
+                if short in optional_valued:
                     break
             continue
         before_dd.append(token)
@@ -673,12 +684,13 @@ def _inspect_git(
         return None
 
     if subcmd == "stash":
-        flags, before_dd, _after_dd, _saw_dd = _parse_subcmd_args(sub_args)
+        flags, _before_dd, _after_dd, _saw_dd = _parse_subcmd_args(sub_args, valued=_STASH_VALUE_FLAGS)
         if flags & {"-h", "--help"}:
             return None
-        action = before_dd[0].lower() if before_dd else "push"
-        if action in _STASH_READ_ONLY:
+        first = sub_args[0].lower() if sub_args else ""
+        if first in _STASH_READ_ONLY:
             return None
+        action = first if first and not first.startswith("-") else "push"
         return f"`git stash {action}` mutates the shared checkout and stash"
 
     if subcmd == "reset":
@@ -801,7 +813,9 @@ def _inspect_git(
         return None
 
     if subcmd == "commit":
-        flags, before_dd, after_dd, _saw_dd = _parse_subcmd_args(sub_args, valued=_COMMIT_VALUE_FLAGS)
+        flags, before_dd, after_dd, _saw_dd = _parse_subcmd_args(
+            sub_args, valued=_COMMIT_VALUE_FLAGS, optional_valued=_COMMIT_OPTIONAL_VALUE_FLAGS,
+        )
         if flags & {"-h", "--help", "--dry-run"}:
             return None
         if read_only:

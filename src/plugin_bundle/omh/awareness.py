@@ -382,7 +382,6 @@ GENERIC_TOOL_CHECKPOINT_ROUTES = (
         "primary_workflow": "img-summary",
         "preferred_workflows": (
             "img-summary",
-            "design-quality-gate",
             "frontend",
             "accessibility-audit",
             "visual-qa",
@@ -406,7 +405,6 @@ GENERIC_TOOL_CHECKPOINT_ROUTES = (
         "preferred_workflows": (
             "materials-package",
             "workspace-file-operator",
-            "design-quality-gate",
             "paper-learning",
             "long-document-reading",
             "deliverable-package",
@@ -664,7 +662,6 @@ ROUTER_KEYWORD_SKILLS = (
     "product-brief",
     "materials-package",
     "img-summary",
-    "design-quality-gate",
     "frontend",
     "accessibility-audit",
     "visual-qa",
@@ -720,7 +717,7 @@ LANE_CROSS_LANE_EXAMPLES = {
     ],
     "materials_and_visuals": [
         "meeting notes -> meeting-brief -> report-package -> img-summary -> delivery evidence",
-        "broad design request -> design-orchestration -> named specialist lanes -> executor selection -> observed visual evidence",
+        "broad design request -> frontend -> rendered design options -> executor selection -> observed visual evidence",
         "Apple UI design/review/improve -> apple-design -> platform-aware remediation -> existing implementation and evidence owners",
         "release notes or customer copy -> content-operator -> source, audience, tone, review, and output slots",
         "frontend request -> frontend -> visual-qa -> observed render evidence",
@@ -808,9 +805,7 @@ WORKFLOW_CONTEXT_CARDS = (
         "user_signal": "deck, PDF, spreadsheet, document, HWP, report, website, frontend layout, accessibility audit, visual QA, poster, image card, or shareable summary",
         "omh_pattern": "shape the deliverable contract, prepare prompts/package/design/frontend/accessibility/visual-QA metadata, then record generation and QA only when observed",
         "representative_workflows": (
-            "design-orchestration",
             "apple-design",
-            "design-quality-gate",
             "frontend",
             "accessibility-audit",
             "visual-qa",
@@ -958,10 +953,7 @@ _WORKFLOW_CONTEXT_CARD_BY_WORKFLOW = {
     "report-package": "materials_and_visuals",
     "deliverable-package": "materials_and_visuals",
     "img-summary": "materials_and_visuals",
-    "design-orchestration": "materials_and_visuals",
     "apple-design": "materials_and_visuals",
-    "design-quality-gate": "materials_and_visuals",
-    "award-bar-score": "materials_and_visuals",
     "frontend": "materials_and_visuals",
     "accessibility-audit": "materials_and_visuals",
     "visual-qa": "materials_and_visuals",
@@ -1313,7 +1305,6 @@ _AWARENESS_MESSAGE_MARKERS = (
     "tech debt",
     "debt ledger",
     "기술부채",
-    "award-bar-score",
     "award winning",
     "design award",
     "어워드",
@@ -1446,7 +1437,6 @@ _AWARENESS_TOKEN_MARKERS = frozenset(
         "content-operator",
         "csv",
         "decision-prototype",
-        "design-quality-gate",
         "frontend",
         "harness-session-inventory",
         "instinct-ledger",
@@ -2229,7 +2219,7 @@ _ROUTE_HINT_RULES = (
         "id": "apple_design",
         "workflow": "apple-design",
         "lane": "materials_and_visuals",
-        "next_action": "prepare_design_orchestration",
+        "next_action": "prepare_apple_design_brief",
         "reason": "The user is asking for Apple-specific UI design, Human Interface Guidelines review, Liquid Glass guidance, or Apple-inspired web remediation.",
         "fallback_action": "prepare_platform_scope_or_route_to_frontend_accessibility_visual_qa",
         "not_evidence_yet": (
@@ -2251,7 +2241,7 @@ _ROUTE_HINT_RULES = (
             "liquid glass design",
         ),
         "tokens": (),
-        "adjacent_workflows": ("design-orchestration", "frontend", "accessibility-audit", "visual-qa", "design-quality-gate"),
+        "adjacent_workflows": ("frontend", "accessibility-audit", "visual-qa"),
     },
     {
         "id": "accessibility_audit",
@@ -2306,7 +2296,7 @@ _ROUTE_HINT_RULES = (
             "명도 대비",
         ),
         "tokens": ("a11y", "wcag", "aria", "screenreader", "screen-reader", "keyboard", "focus", "contrast"),
-        "adjacent_workflows": ("frontend", "visual-qa", "design-quality-gate", "security-safety-review"),
+        "adjacent_workflows": ("frontend", "visual-qa", "security-safety-review"),
     },
     {
         "id": "frontend_quality_handoff",
@@ -2330,9 +2320,14 @@ _ROUTE_HINT_RULES = (
             "디자인 자연스럽게",
             "ai 티",
             "ai틱",
+            "design orchestration",
+            "design-orchestration",
+            "handle this product design",
+            "디자인 맡겨",
+            "디자인 오케스트레이션",
         ),
         "tokens": ("frontend", "responsive", "layout", "lighthouse", "wcag"),
-        "adjacent_workflows": ("design-quality-gate", "visual-qa", "materials-package", "img-summary"),
+        "adjacent_workflows": ("visual-qa", "materials-package", "img-summary"),
     },
     {
         "id": "show_reel_production",
@@ -2367,9 +2362,26 @@ _ROUTE_HINT_RULES = (
             "화면 깨짐",
             "글자 잘림",
             "한글 줄바꿈",
+            "design quality gate",
+            "design-quality-gate",
+            "design pro max",
+            "ui ux pro max",
+            "디자인 퀄리티 게이트",
+            "award-bar-score",
+            "award bar score",
+            "award winning",
+            "award-winning",
+            "award ready",
+            "design award",
+            "website of the day",
+            "site of the day",
+            "score my site",
+            "어워드",
+            "디자인 어워드",
+            "수상작 수준",
         ),
-        "tokens": ("screenshot", "viewport", "diff", "clipping", "click-path", "console-error"),
-        "adjacent_workflows": ("frontend", "design-quality-gate", "img-summary", "materials-package"),
+        "tokens": ("screenshot", "viewport", "diff", "clipping", "click-path", "console-error", "cssda", "awwwards", "wotd"),
+        "adjacent_workflows": ("frontend", "img-summary", "materials-package"),
     },
     {
         "id": "workspace_surface_audit",
@@ -2850,69 +2862,6 @@ _ROUTE_HINT_RULES = (
         ),
         "tokens": (),
         "adjacent_workflows": ("verification-gate", "code-review", "failure-signal-audit", "ultrawork"),
-    },
-    {
-        "id": "design_quality_gate",
-        "workflow": "design-quality-gate",
-        "lane": "materials_and_visuals",
-        "next_action": "prepare_design_quality_gate",
-        "reason": "The user is asking for a design quality gate over visual or frontend output.",
-        "fallback_action": "prepare_design_scope_or_route_to_frontend_or_visual_qa",
-        "phrases": (
-            "design quality gate",
-            "design-quality-gate",
-            "design pro max",
-            "ui ux pro max",
-            "디자인 퀄리티 게이트",
-        ),
-        "tokens": ("design-quality-gate",),
-        "adjacent_workflows": ("frontend", "visual-qa", "accessibility-audit", "design-orchestration"),
-    },
-    {
-        "id": "award_bar_score",
-        "workflow": "award-bar-score",
-        "lane": "materials_and_visuals",
-        "next_action": "prepare_award_bar_score",
-        "reason": "The user wants a web surface judged against an external award bar: per-axis UI/UX/innovation scores, the weighted total against the published threshold, and the axis holding it down.",
-        "fallback_action": "prepare_axis_scores_or_route_to_visual_qa",
-        "phrases": (
-            "award-bar-score",
-            "award bar score",
-            "award winning",
-            "award-winning",
-            "award winning website",
-            "award-winning website",
-            "award winning design",
-            "make it award winning",
-            "award ready",
-            "design award",
-            "css design awards",
-            "website of the day",
-            "site of the day",
-            "score my site",
-            "어워드",
-            "디자인 어워드",
-            "수상작 수준",
-        ),
-        "tokens": ("award-bar-score", "cssda", "awwwards", "wotd"),
-        "adjacent_workflows": ("frontend", "visual-qa", "accessibility-audit", "design-quality-gate"),
-    },
-    {
-        "id": "design_orchestration",
-        "workflow": "design-orchestration",
-        "lane": "materials_and_visuals",
-        "next_action": "prepare_design_orchestration",
-        "reason": "The user is delegating design direction or product design orchestration.",
-        "fallback_action": "prepare_design_scope_or_route_to_design_quality_gate",
-        "phrases": (
-            "design orchestration",
-            "design-orchestration",
-            "handle this product design",
-            "디자인 맡겨",
-            "디자인 오케스트레이션",
-        ),
-        "tokens": ("design-orchestration",),
-        "adjacent_workflows": ("design-quality-gate", "frontend", "materials-package"),
     },
     {
         "id": "inference_serving",
@@ -7068,10 +7017,7 @@ def awareness_primer_payload() -> dict[str, object]:
             "skills": [
                 "show-reel",
                 "sprite-forge",
-                "design-orchestration",
                 "apple-design",
-                "design-quality-gate",
-                "award-bar-score",
                 "frontend",
                 "accessibility-audit",
                 "visual-qa",
@@ -7508,7 +7454,7 @@ def _compact_workflow_cue_line() -> str:
     return (
         "notes/retros -> omh-operating-rhythm/omh-meeting-brief; PR/issue/bug/feedback/release -> omh-github-event-ops, "
         "omh-feedback-triage, omh-report-package, or omh-image-cards; papers -> omh-paper-learning; "
-        "sources/news -> ulw-research/omh-research-department; premium visuals -> omh-design-quality-gate; "
+        "sources/news -> ulw-research/omh-research-department; premium visuals -> omh-visual-qa; "
         "frontend -> omh-frontend; accessibility/WCAG -> omh-accessibility-audit; screenshots/render -> omh-visual-qa; "
         "files/docs -> omh-materials-package/omh-report-package; image cards -> omh-image-cards; "
         "failed checks -> omh-build-failure-triage; code/CI/merge -> ulw-work/omh-code-review/omh-verification-gate; "
@@ -7521,7 +7467,7 @@ def _compact_workflow_context_cards_line() -> str:
     return (
         "intent -> ulw-interview/ulw-plan/omh-codebase-onboarding/omh-codegraph-refresh/ulw-loop; "
         "signals -> ulw-research/omh-research-department/omh-feedback-triage; "
-        "materials -> omh-design-quality-gate/omh-frontend/omh-accessibility-audit/omh-visual-qa/omh-materials-package; "
+        "materials -> omh-frontend/omh-accessibility-audit/omh-visual-qa/omh-materials-package; "
         "ops -> omh-automation-blueprint/omh-workspace-audit/omh-production-audit/omh-context-budget-review/omh-agent-debug/"
         "omh-failure-signal-audit/omh-instinct-ledger/omh-skill-health/omh-workflow-learning/omh-doctor; "
         "eval/rules -> omh-agent-evaluation/omh-rules-distill; "
@@ -7600,7 +7546,6 @@ _DIRECT_WORKFLOW_NEXT_ACTIONS = {
     "model-finetuning": "prepare_finetune_decision",
     "model-compression": "prepare_compression_plan",
     "heretic": "prepare_steering_plan",
-    "award-bar-score": "prepare_award_bar_score",
     "tech-debt-audit": "prepare_tech_debt_audit",
     "refactor-plan": "prepare_refactor_plan",
     "codebase-uml": "prepare_codebase_uml",
@@ -8010,6 +7955,13 @@ def _route_hint_with_public_workflow_names(hint: dict[str, object]) -> dict[str,
 # here would make this module hint where the router asks.
 _WORKFLOW_INVOCATION_ALIASES = {
     "ohmy": "oh-my-hermes",
+    # Skills retired into a target home: their old names still invoke it.
+    "award-bar-score": "visual-qa",
+    "design-orchestration": "frontend",
+    "design-quality-gate": "visual-qa",
+    "omh-award-bar-score": "visual-qa",
+    "omh-design-orchestration": "frontend",
+    "omh-design-quality-gate": "visual-qa",
     "paper-explainer": "paper-learning",
     "source-acquisition": "source-finder",
     "source-intake": "source-finder",

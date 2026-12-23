@@ -16,15 +16,22 @@
     "README.md": {
       "classification": "original_omh",
       "license": "MIT",
-      "local_sha256": "9bec8658d736f63e4e3401a208d2e2ef3f5f9a48b2de487d40c5e7a111be8872",
+      "local_sha256": "865542c78d31fae8524f4bf1f92e219f262b9cdc0fdb2ec869ba6690a3337614",
+      "modification_notice": "Original OMH companion guidance/helper/example",
+      "upstream": []
+    },
+    "REFERENCE.md": {
+      "classification": "original_omh",
+      "license": "MIT",
+      "local_sha256": "d5e4403ec0f0a9b356f75489ad9298e37d8328c3f7aac999539cf22c00f44ddf",
       "modification_notice": "Original OMH companion guidance/helper/example",
       "upstream": []
     },
     "assets/engine/engine.js": {
-      "classification": "upstream_with_notice",
+      "classification": "modified_derivative",
       "license": "MIT",
-      "local_sha256": "cf01ec5ca06450d8444c05c576a1fb63b9a2c78b725e1f02d4ca3dbe605cd88d",
-      "modification_notice": "Upstream bytes unmodified below a prepended attribution notice",
+      "local_sha256": "5a5baa51792368bf6b9f7422ed7746f5ff8f7d60bc5a7a399c8ded1be7fd9995",
+      "modification_notice": "Seek may return a promise; REEL.video exact footage layer, REEL.safe and REEL.fit added; init failure sets window.__error; attribution notice",
       "upstream": [
         {
           "path": "assets/engine/engine.js",
@@ -33,10 +40,10 @@
       ]
     },
     "assets/engine/fx.js": {
-      "classification": "upstream_with_notice",
+      "classification": "modified_derivative",
       "license": "MIT",
-      "local_sha256": "822075b41fb8d22dc89393e5a2010f1476b95b45b35d2f30dec92c41f057ca08",
-      "modification_notice": "Upstream bytes unmodified below a prepended attribution notice",
+      "local_sha256": "53e831b5e48b2d4c526bdc4333b3a0920a4088ce5929a9b52a4912d5e31b4863",
+      "modification_notice": "Only camera, wipe and subtitles kept, with no default colour, drift or decoration; the other layers removed; attribution notice",
       "upstream": [
         {
           "path": "assets/engine/fx.js",
@@ -47,8 +54,8 @@
     "assets/engine/index.html": {
       "classification": "modified_derivative",
       "license": "MIT",
-      "local_sha256": "d13322aa5c0931d4f61d7cfb6ea5b697900c01122a2c6ea3902404d505546a36",
-      "modification_notice": "fonts.css link moved after the inline style so explicit-font tokens win; attribution notice",
+      "local_sha256": "d390f703a457ea746c80a0ca69399a92b41357056408907309c2e31b25ee6cfe",
+      "modification_notice": "Colour tokens filled from project settings, no font named, example label style removed, fonts.css link after the inline style; attribution notice",
       "upstream": [
         {
           "path": "assets/engine/index.html",
@@ -57,10 +64,10 @@
       ]
     },
     "assets/engine/scenes.js": {
-      "classification": "upstream_with_notice",
+      "classification": "modified_derivative",
       "license": "MIT",
-      "local_sha256": "e09a9691fb968f49218f82ff9eb52d515b115f2f639ad35eb18cf11c38cb78c7",
-      "modification_notice": "Upstream bytes unmodified below a prepended attribution notice",
+      "local_sha256": "882e73c9862e399c24e1b61d3fd765ee82328820c62be505d72e8b2dc069a845",
+      "modification_notice": "Upstream example scenes replaced by one placeholder scene drawn from the project's colours, type and canvas; attribution notice",
       "upstream": [
         {
           "path": "assets/engine/scenes.js",
@@ -68,29 +75,10 @@
         }
       ]
     },
-    "assets/sfx_presets.json": {
-      "classification": "unmodified_upstream",
-      "license": "MIT",
-      "local_sha256": "4d6459d9728bfb52a1499bcd3b0f51d3989d98e723f8fbe263557ad9d23355d2",
-      "modification_notice": "Upstream bytes verbatim (JSON allows no notice)",
-      "upstream": [
-        {
-          "path": "assets/sfx_presets.json",
-          "sha256": "4d6459d9728bfb52a1499bcd3b0f51d3989d98e723f8fbe263557ad9d23355d2"
-        }
-      ]
-    },
     "examples/README.md": {
       "classification": "original_omh",
       "license": "MIT",
-      "local_sha256": "a8fb7bd0a8795df85f1dbcd34c69e0711c07d383480e042266c9e1c2e4be21a4",
-      "modification_notice": "Original OMH companion guidance/helper/example",
-      "upstream": []
-    },
-    "examples/music-spec.json": {
-      "classification": "original_omh",
-      "license": "MIT",
-      "local_sha256": "13084461d074139a8e28989308a7759af74ce2631cdd66ae1b5741c18e898f11",
+      "local_sha256": "36e5802fda3beac43c8b9a6ba484fab3ac838c63b42fc76031cec1ab59419f6b",
       "modification_notice": "Original OMH companion guidance/helper/example",
       "upstream": []
     },
@@ -101,23 +89,11 @@
       "modification_notice": "Original OMH companion guidance/helper/example",
       "upstream": []
     },
-    "scripts/codex_ref_image.sh": {
-      "classification": "modified_derivative",
-      "license": "MIT",
-      "local_sha256": "5256d3f1a5d345c9df3f72aa453f8e66a6bb9874f9f62475f284bde6f04becec",
-      "modification_notice": "Opt-in, user's own signed-in codex CLI; refuses without it (exit 2); prompt and messages in English",
-      "upstream": [
-        {
-          "path": "scripts/codex_ref_image.sh",
-          "sha256": "84d9c732e11f38ab2d4dbb5dac77e8de2dbdb05be08cbe816c5dcef913e48484"
-        }
-      ]
-    },
     "scripts/contact_sheet.py": {
       "classification": "modified_derivative",
       "license": "MIT",
-      "local_sha256": "9464cbfe7de1296c053f7893ef90305bc1fdf32498123f18322e9851977c4533",
-      "modification_notice": "English messages, tool paths overridable (default from PATH) and explicit --label-font, FFmpeg tile path without Pillow, -fps_mode for FFmpeg 8+",
+      "local_sha256": "fbec3e245463037466e892e1819cedd15651b4e5a786987fcb0fd9f0ecaba0ba",
+      "modification_notice": "English messages, tool paths overridable (default from PATH) and explicit --label-font, FFmpeg tile path without Pillow, -fps_mode for FFmpeg 8+; beat, cut-pair and unlabelled story sheets; display shape kept",
       "upstream": [
         {
           "path": "scripts/contact_sheet.py",
@@ -128,8 +104,8 @@
     "scripts/eleven.py": {
       "classification": "modified_derivative",
       "license": "MIT",
-      "local_sha256": "0b8206a8aa10e8b5af7a5cc57e5977a57e16f6c9db6b0286078ef1d4815877ec",
-      "modification_notice": "Opt-in provider client run only by the user: key from ELEVENLABS_API_KEY only (no .env/home/config lookup), on curl stdin; no default voice or language; curl -q and --form-string; English messages; tool paths overridable (default from PATH)",
+      "local_sha256": "388722dad51a401f63837c0643c8401e478cfb45f0bd947611fa4a7ee1771357",
+      "modification_notice": "Opt-in provider client run only by the user: key from ELEVENLABS_API_KEY only (no .env/home/config lookup), on curl stdin; no default voice or language; no preset sound prompts; curl -q and --form-string; English messages; tool paths overridable (default from PATH)",
       "upstream": [
         {
           "path": "scripts/eleven.py",
@@ -137,10 +113,17 @@
         }
       ]
     },
+    "scripts/film_measure.py": {
+      "classification": "original_omh",
+      "license": "MIT",
+      "local_sha256": "39c2b41750f9c628026e9beacd74d4126d8c53e339452c6b1100e9a673992cf6",
+      "modification_notice": "Original OMH companion guidance/helper/example",
+      "upstream": []
+    },
     "scripts/finish.py": {
       "classification": "modified_derivative",
       "license": "MIT",
-      "local_sha256": "2b59d88edd2d79649048e1d1c788a6eddf1eb4ee0de1285aacd3cf6a8bf30e24",
+      "local_sha256": "d301abaa68185538c6b3ef917ca85de5e0bdb8cd6fde08f1e047ad27c205de3b",
       "modification_notice": "English messages and suffixes, tool paths overridable (default from PATH), outputs must be new, failing spec exits 1, 1080p share copy pinned to H.264 level 4.2",
       "upstream": [
         {
@@ -159,20 +142,24 @@
     "scripts/mix.py": {
       "classification": "modified_derivative",
       "license": "MIT",
-      "local_sha256": "cc6533ea531d46db3696fbb80eb6ebb2908ab0709f16d75128ac98db208ab0ae",
-      "modification_notice": "Cue placement, speech ducking and gain automation adapted to stdlib PCM; required tracks fail closed; constant-gain loudness master with a true-peak limiter; reports SFX buried under the bed",
+      "local_sha256": "c4095c598acb7d5a3f6c9b41cac21a5ecb79a44aa768cb083288ff5736001804",
+      "modification_notice": "Cue placement, speech ducking and gain automation adapted to stdlib PCM; WAV helpers taken over from the retired synth_music.py; sounds placed by measured onset, singly or from a sound_cues.py list; required tracks fail closed; constant-gain loudness master with a true-peak limiter; reports SFX buried under the bed",
       "upstream": [
         {
           "path": "scripts/mix.py",
           "sha256": "569f5b2e285dd7239f20c278e274119ec5b685c2906a4dc270c161cc0e686f7d"
+        },
+        {
+          "path": "scripts/synth_music.py",
+          "sha256": "bd035ddeee3790e0990cdd4841942fd92fca4ba6533487427cd6ce78d625a4f7"
         }
       ]
     },
     "scripts/motion_check.py": {
       "classification": "modified_derivative",
       "license": "MIT",
-      "local_sha256": "11e4abe5ecaef9d43fcd2380a7a4287640d653f7860c8dcf09bb1f05155ec8be",
-      "modification_notice": "Stills judged on frames 0.25 s apart, native-fps cuts and opposing-pair flashes with general/kinetic profiles, end-card exclusion, reference comparison and authored intentional holds; stdlib",
+      "local_sha256": "0aae8da2170e9ccdbf6ff0a8b8f080e59f3fafb540f67a06c9fbc2fd81b9dc1d",
+      "modification_notice": "Stills judged on frames 0.25 s apart, native-fps cut times that also see cuts between dark shots, opposing-pair flashes with general/kinetic profiles, end-card exclusion, reference comparison and authored intentional holds; stdlib",
       "upstream": [
         {
           "path": "scripts/motion_check.py",
@@ -183,8 +170,8 @@
     "scripts/music_tools.py": {
       "classification": "modified_derivative",
       "license": "MIT",
-      "local_sha256": "3b73212027c6cb51e12f6f59f137174cd3acc8052ebaa85b03b7af905ad8c915",
-      "modification_notice": "English messages, tool paths overridable (default from PATH), outputs must be new, numpy only for analyze/gap, synth_music event keys accepted, gap writes 16-bit PCM for mix.py; analyze takes a tempo hint and fit window and reports grid strength, alternatives and drops",
+      "local_sha256": "d5ecaaf25519717ecefa7f23a27ce2c846454c651e9831f8508527f684547e7c",
+      "modification_notice": "English messages, tool paths overridable (default from PATH), outputs must be new, numpy only for analyze/gap, kind/at event keys accepted, gap writes 16-bit PCM for mix.py; analyze takes a tempo hint and fit window and reports grid strength, alternatives and drops",
       "upstream": [
         {
           "path": "scripts/music_tools.py",
@@ -207,8 +194,8 @@
     "scripts/new_project.py": {
       "classification": "modified_derivative",
       "license": "MIT",
-      "local_sha256": "e788a58b81932bff00b74ab788c923a3e2750acd13b2420faf3f52c550437ed5",
-      "modification_notice": "Upstream folder layout and engine template; explicit local fonts with family/weight read from the font, no download or npm setup, existing project refused",
+      "local_sha256": "ce69a9062b29310b704816ab6e5782622ef6238be6fa992d369eace2bd2a9251",
+      "modification_notice": "Upstream folder layout and engine template; canvas from --ratio or a delivery --channel; colours as project settings; explicit local fonts copied under safe names with family/weight and the monospace flag read from the font, a script.json with the placeholder scene that timeline.py reads as it is, no download or npm setup, existing project refused",
       "upstream": [
         {
           "path": "scripts/new_project.py",
@@ -219,8 +206,8 @@
     "scripts/preflight.py": {
       "classification": "modified_derivative",
       "license": "MIT",
-      "local_sha256": "2415f89f639a9cfa731379e495a01f57d808e54eb595548c645981b0687bddce",
-      "modification_notice": "Local-only checks of the passed browser/dependency root, tool paths overridable (default from PATH) and key presence; no provider call, install or font scan",
+      "local_sha256": "78ab85e4553ccb3d10400a0c9c8072914fe96abcd557278d13a05a966f35f280",
+      "modification_notice": "Local-only checks of the passed browser/dependency root, tool paths overridable (default from PATH) and key presence; no provider call, install or font scan; no synthesized-music or codex path",
       "upstream": [
         {
           "path": "scripts/preflight.py",
@@ -243,8 +230,8 @@
     "scripts/qa_check.py": {
       "classification": "modified_derivative",
       "license": "MIT",
-      "local_sha256": "d7d3173155800c8b58f0c7c51a6632869d0483a2a899a233d54d022030f4db0f",
-      "modification_notice": "Audio-mode-aware decode and measurements; H.264 level ceiling and macOS hardware-decode policy keys; black stretches, one-frame flashes and audio length with declared exceptions; no STT client",
+      "local_sha256": "b65f6ec3eee4a46bc903ce53c779e43e784f39eed544729c8bbf576d68b34abe",
+      "modification_notice": "Audio-mode-aware decode and measurements; H.264 level ceiling and macOS hardware-decode policy keys; displayed aspect ratio; black stretches (also under grain), one-frame flashes and audio length with declared exceptions; no STT client",
       "upstream": [
         {
           "path": "scripts/qa_check.py",
@@ -255,8 +242,8 @@
     "scripts/render.mjs": {
       "classification": "modified_derivative",
       "license": "MIT",
-      "local_sha256": "6219787a9181ce2cca63b6a5b3160501bda0463f554ba826db4cefcbe2d66ac7",
-      "modification_notice": "Puppeteer adapter with a realpath allowlist server; keeps upstream --scale/--sub/--shutter/--crf 16/--preset/--from/--to/--every; serial capture piped to FFmpeg with frame-clock throttling off; project.json cuts keep sub-frame samples inside each shot; default colour path keeps page code values, --color zscale converts the transfer",
+      "local_sha256": "68120a708d1972cbb999a2716d213ee0e57e0cf4cc521074b8c48c4436f21fb1",
+      "modification_notice": "Puppeteer adapter with a realpath allowlist server that matches names in either Unicode form and records the browser's reports of refused addresses, workers included; keeps upstream --scale/--sub/--shutter/--crf 16/--preset/--from/--to/--every; adds --fps drafts, awaited seeks with a named timeout, local modules/import maps/wasm/GLB/HDR/KTX2 and FFmpeg-extracted video layers; serial capture piped through an FFmpeg decoder that fixes one pixel format, then the encoder, with frame-clock throttling off; project.json cuts keep sub-frame samples inside each shot; default colour path keeps page code values, --color zscale converts the transfer",
       "upstream": [
         {
           "path": "scripts/render.mjs",
@@ -264,23 +251,18 @@
         }
       ]
     },
-    "scripts/synth_music.py": {
-      "classification": "modified_derivative",
+    "scripts/sound_cues.py": {
+      "classification": "original_omh",
       "license": "MIT",
-      "local_sha256": "4b277e282d2324ad256a75c79db823781b2611e5d02731eac34921260a0f2929",
-      "modification_notice": "Seeded section score and SFX rewritten for stdlib PCM",
-      "upstream": [
-        {
-          "path": "scripts/synth_music.py",
-          "sha256": "bd035ddeee3790e0990cdd4841942fd92fca4ba6533487427cd6ce78d625a4f7"
-        }
-      ]
+      "local_sha256": "8e6ab4103ec09d7042e29d013eb8c12256e51716d6d717c2c47e09e4752e47eb",
+      "modification_notice": "Original OMH companion guidance/helper/example",
+      "upstream": []
     },
     "scripts/timeline.py": {
       "classification": "modified_derivative",
       "license": "MIT",
-      "local_sha256": "7bacdb971c2d02c1c2ebf604ef81e0fc39bd8033175de0fd70e367df2358c7dc",
-      "modification_notice": "Explicit cue graph plus the upstream script.json composition with a stdlib envelope; music.dropN cues from the analysis",
+      "local_sha256": "f4f19cee223d2d0ea7701dd87ba86eb143d124c64e0938d4f1e95ac52476e29b",
+      "modification_notice": "Explicit cue graph plus the upstream script.json composition with a stdlib envelope; music.dropN cues from the analysis; sound effects align by measured onset unless the script says otherwise",
       "upstream": [
         {
           "path": "scripts/timeline.py",
@@ -306,7 +288,7 @@
     "references/craft-audio.md": {
       "classification": "translated_derivative",
       "license": "MIT",
-      "local_sha256": "663fe1ab783c6432141f89e37f64ce7a4ca8c2f795885bd206f6db3942b2d69d",
+      "local_sha256": "721799de3d4b54cf7d4ff810f5639583b31262506d2d4ac6ca1a792ce08b8971",
       "modification_notice": "Translated from upstream references/audio.md@64521220a: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; commands rewritten to this toolkit's flags; inline OMH notes and rule changes (cut timing, count-ups, UI capture, photo rights) where OMH policy overrides an upstream default; OMH header",
       "upstream": [
         {
@@ -342,7 +324,7 @@
     "references/craft-engine.md": {
       "classification": "translated_derivative",
       "license": "MIT",
-      "local_sha256": "2568a7a1a8e645dcaf0fbb4b95fbec78adea4d61672442e817dc2d1264f9d238",
+      "local_sha256": "f83f4024372fea5d21bbc6d48b8934f7f7a8d6c41e32ba065a9de7e5b4924471",
       "modification_notice": "Translated from upstream references/engine.md@64521220a: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; commands rewritten to this toolkit's flags; inline OMH notes and rule changes (cut timing, count-ups, UI capture, photo rights) where OMH policy overrides an upstream default; OMH header",
       "upstream": [
         {
@@ -354,7 +336,7 @@
     "references/craft-images.md": {
       "classification": "translated_derivative",
       "license": "MIT",
-      "local_sha256": "28b276cc2b2f2d148c1ca0ea1ef095dcfd32dc108304469fab7b3a4957a25098",
+      "local_sha256": "727183a57103e3605ce0936841bff2e7c8535fd1da4f6da520708dc248cc072a",
       "modification_notice": "Translated from upstream references/images.md@64521220a: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; commands rewritten to this toolkit's flags; inline OMH notes and rule changes (cut timing, count-ups, UI capture, photo rights) where OMH policy overrides an upstream default; OMH header",
       "upstream": [
         {
@@ -366,7 +348,7 @@
     "references/craft-qa.md": {
       "classification": "translated_derivative",
       "license": "MIT",
-      "local_sha256": "387c0fc788934d7bb0a01510fc2f59c429c367fa0d848fcd76bcc37a848c82c8",
+      "local_sha256": "7e40db5e03a668eacb82799725ca8954e739bad3f8976b97f6aeb608a55f6034",
       "modification_notice": "Translated from upstream references/qa.md@64521220a: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; commands rewritten to this toolkit's flags; inline OMH notes and rule changes (cut timing, count-ups, UI capture, photo rights) where OMH policy overrides an upstream default; OMH header",
       "upstream": [
         {
@@ -378,7 +360,7 @@
     "references/craft-story.md": {
       "classification": "translated_derivative",
       "license": "MIT",
-      "local_sha256": "3f2e8cfc7c75c7414de295fd061f004493445165e3622e13ec3a0a09eede1f3a",
+      "local_sha256": "94c30d833390860b068a9896d69fcc7a45252647c3639d011e3acd020b2a9065",
       "modification_notice": "Translated from upstream references/story.md@64521220a: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; commands rewritten to this toolkit's flags; inline OMH notes and rule changes (cut timing, count-ups, UI capture, photo rights) where OMH policy overrides an upstream default; OMH header",
       "upstream": [
         {
@@ -390,7 +372,7 @@
     "references/craft-techniques-2.md": {
       "classification": "translated_derivative",
       "license": "MIT",
-      "local_sha256": "e73dd39a2492359cb8255e50bf84cdc74519bb90a5680f08fea0eca3f4b8e3bd",
+      "local_sha256": "0194db706f4ceb2c222de652586c4f75fcf82f01dd9265c005b2a20e9c7b9b43",
       "modification_notice": "Translated from upstream references/techniques.md@64521220a: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; commands rewritten to this toolkit's flags; inline OMH notes and rule changes (cut timing, count-ups, UI capture, photo rights) where OMH policy overrides an upstream default; OMH header",
       "upstream": [
         {
@@ -402,7 +384,7 @@
     "references/craft-techniques.md": {
       "classification": "translated_derivative",
       "license": "MIT",
-      "local_sha256": "f6c540385e673fbfe9b5b080bfe4b31b56e6dbbee4c250a1c204e83badb0b276",
+      "local_sha256": "443ca034a0d871bb2989f85ac3f462e390baaf48e7b9ebef08e8cede3abeb6c9",
       "modification_notice": "Translated from upstream references/techniques.md@64521220a: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; commands rewritten to this toolkit's flags; inline OMH notes and rule changes (cut timing, count-ups, UI capture, photo rights) where OMH policy overrides an upstream default; OMH header",
       "upstream": [
         {
@@ -414,7 +396,7 @@
     "references/craft-workflow.md": {
       "classification": "translated_derivative",
       "license": "MIT",
-      "local_sha256": "34cabd87b84e8526fd4a13e67c31830d39ae9a282ab7a6617dc9f77ee181586e",
+      "local_sha256": "1cd5db2078d3f6970dd412d39cd5efad99a58681d386fd36c56dd71a8bba341e",
       "modification_notice": "Translated from upstream SKILL.md@64521220a: complete English translation; cross-references renamed to references/craft-*.md; host install paths made placeholders; the default narration voice named by role; commands rewritten to this toolkit's flags; inline OMH notes and rule changes (cut timing, count-ups, UI capture, photo rights) where OMH policy overrides an upstream default; OMH header",
       "upstream": [
         {

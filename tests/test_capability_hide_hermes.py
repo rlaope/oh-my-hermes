@@ -147,6 +147,24 @@ class CapabilityPolicyHideInHermesTests(unittest.TestCase):
             self.assertEqual((hermes_home / "config.yaml").read_text(encoding="utf-8"), before)
             self.assertEqual(payload["reverse_command"], "omh capability-policy enable retain_knowledge")
 
+    def test_unhide_clears_the_names_of_skills_folded_into_the_family(self) -> None:
+        retired = ("omh-award-bar-score", "omh-design-orchestration", "omh-design-quality-gate")
+        with tempfile.TemporaryDirectory() as tmp:
+            omh_home, hermes_home = self._make_home(tmp)
+            config = hermes_home / "config.yaml"
+            seeded = config.read_text(encoding="utf-8") + "".join(f"    - {name}\n" for name in retired)
+            config.write_text(seeded, encoding="utf-8")
+
+            code, _ = _run_cli(omh_home, hermes_home, "capability-policy", "enable", "retain_knowledge", "--unhide-in-hermes")
+            self.assertEqual(code, 0)
+            self.assertTrue(set(retired) <= set(disabled_skills(config.read_text(encoding="utf-8"))))
+
+            code, _ = _run_cli(
+                omh_home, hermes_home, "capability-policy", "enable", "create_materials_and_visuals", "--unhide-in-hermes"
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(disabled_skills(config.read_text(encoding="utf-8")), ["user-kept-skill"])
+
     def test_disable_with_hide_in_hermes_and_enable_with_unhide_round_trip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             omh_home, hermes_home = self._make_home(tmp)

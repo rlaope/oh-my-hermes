@@ -46,6 +46,7 @@ from ..install.config_adapter import (
     update_config,
 )
 from ..install.installer import skill_directory_name, skill_footprint_reconcile_hint
+from ..routing.policy import RETIRED_SKILL_TARGETS
 from . import pr_delivery as _pr_delivery_cli  # the person-only checks `pr-delivery on/off` already use
 from .common import _paths, _print_json, _wants_json
 
@@ -62,6 +63,12 @@ def _family_use_for() -> dict[str, str]:
 def _family_hermes_skill_names(family_id: str) -> list[str]:
     workflows = disabled_family_workflows(build_capability_policy([family_id]))
     return sorted({skill_directory_name(workflow) for workflow in workflows})
+
+
+def _family_retired_hermes_skill_names(family_id: str) -> list[str]:
+    """Names an older release hid for skills since folded into this family; nothing else clears them."""
+    workflows = disabled_family_workflows(build_capability_policy([family_id]))
+    return sorted({skill_directory_name(name) for name, target in RETIRED_SKILL_TARGETS.items() if target in workflows})
 
 
 def _safe_hermes_disabled_skills(paths) -> list[str]:
@@ -169,7 +176,9 @@ def _apply(args: argparse.Namespace, *, turn_on: bool) -> int:
     if sync_hermes:
         def _sync_hermes_disabled(config_text: str) -> object:
             if turn_on:
-                return remove_disabled_skills(config_text, hermes_skill_names)
+                return remove_disabled_skills(
+                    config_text, [*hermes_skill_names, *_family_retired_hermes_skill_names(family_id)]
+                )
             return ensure_disabled_skills(config_text, hermes_skill_names)
 
         try:

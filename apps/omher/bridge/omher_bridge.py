@@ -4736,6 +4736,41 @@ def _subscription_bucket_for_provider(provider: str) -> str:
     return "other"
 
 
+def _classify_subscription_row_with_source(
+    provider: str,
+    mode: str,
+    cost_status: str,
+    actual: float | None,
+    *,
+    claude_oauth_signed_in: bool,
+    allow_claude_oauth_fallback: bool = True,
+) -> tuple[str | None, bool]:
+    """Return ``(bucket, inferred)`` for a `session_model_usage` row.
+
+    ``bucket`` is the subscription meter id (`claude`/`codex`/`agy`/`gemini`/`other`)
+    when the row reflects OAuth/subscription usage rather than pay-as-you-go API billing,
+    else `None`. ``inferred`` is `True` only when the row fell back to the legacy
+    `claude_oauth_signed_in` heuristic rather than carrying a positive subscription signal.
+    """
+    if mode in _SUBSCRIPTION_BILLING_MODES or cost_status == "included":
+        return _subscription_bucket_for_provider(provider), False
+    if provider in _SUBSCRIPTION_API_PROVIDERS or provider.endswith(("-oauth", "_oauth")):
+        return _subscription_bucket_for_provider(provider), False
+    # Legacy Hermes builds logged Claude Code OAuth turns under `billing_provider="anthropic"`
+    # with blank `billing_mode`, `actual_cost_usd=0.0`, and `cost_status="estimated"`. Only apply
+    # this heuristic when allowed by the per-DB cutoff (before the first marked anthropic row).
+    if (
+        provider == "anthropic"
+        and claude_oauth_signed_in
+        and allow_claude_oauth_fallback
+        and mode not in _PAYG_BILLING_MODES
+    ):
+        has_actual = actual is not None and math.isfinite(actual) and actual > 0
+        if not has_actual:
+            return "claude", True
+    return None, False
+
+
 def _classify_subscription_row(
     provider: str,
     mode: str,
@@ -4743,22 +4778,19 @@ def _classify_subscription_row(
     actual: float | None,
     *,
     claude_oauth_signed_in: bool,
+    allow_claude_oauth_fallback: bool = True,
 ) -> str | None:
     """Return the subscription meter id (`claude`/`codex`/`agy`/`gemini`/`other`) when a `session_model_usage`
     row reflects OAuth/subscription usage rather than pay-as-you-go API billing, else `None`."""
-    if mode in _SUBSCRIPTION_BILLING_MODES or cost_status == "included":
-        return _subscription_bucket_for_provider(provider)
-    if provider in _SUBSCRIPTION_API_PROVIDERS or provider.endswith(("-oauth", "_oauth")):
-        return _subscription_bucket_for_provider(provider)
-    # Hermes logs Claude Code OAuth turns under `billing_provider="anthropic"` with blank `billing_mode`,
-    # `actual_cost_usd=0.0`, and `cost_status="estimated"`. When Claude Code OAuth is signed in and the row
-    # has no real invoice (`actual_cost_usd > 0`) and no explicit pay-as-you-go `billing_mode`, treat it as
-    # Claude Code subscription activity rather than a fake Anthropic API bill.
-    if provider == "anthropic" and claude_oauth_signed_in and mode not in _PAYG_BILLING_MODES:
-        has_actual = actual is not None and math.isfinite(actual) and actual > 0
-        if not has_actual:
-            return "claude"
-    return None
+    bucket, _ = _classify_subscription_row_with_source(
+        provider,
+        mode,
+        cost_status,
+        actual,
+        claude_oauth_signed_in=claude_oauth_signed_in,
+        allow_claude_oauth_fallback=allow_claude_oauth_fallback,
+    )
+    return bucket
 
 
 def _read_hermes_usage_tables(
@@ -4782,8 +4814,8 @@ def _read_hermes_usage_tables(
     cutoff_day = now_ts - 86400
 
     # Deduplicate identical session_model_usage primary-key rows across scanned DBs (when session_id is present).
-    deduped: dict[tuple, tuple[float, int, str, str | None, str, int, int, int, int, float | None]] = {}
-    anonymous_rows: list[tuple[float, int, str, str | None, str, int, int, int, int, float | None]] = []
+    deduped: dict[tuple, tuple[float, int, str, str | None, bool, str, int, int, int, int, float | None]] = {}
+    anonymous_rows: list[tuple[float, int, str, str | None, bool, str, int, int, int, int, float | None]] = []
 
     for db in _api_db_paths(home):
         sidecars = [Path(f"{db}{sfx}") for sfx in ("-wal", "-shm", "-journal")]
@@ -4818,6 +4850,39 @@ def _read_hermes_usage_tables(
                 "cost_status" if "cost_status" in cols else "''",
                 "last_seen",
             ]
+            # Per-DB cutoff for the legacy `claude_oauth_signed_in` heuristic: once this state.db
+            # contains any positively marked anthropic subscription row (`billing_mode` in
+            # `_SUBSCRIPTION_BILLING_MODES` or `cost_status == 'included'`), unmarked anthropic
+            # rows at or after that timestamp are real API-key spend, not OAuth turns.
+            # Prefer immutable `first_seen` over mutable `last_seen` so ongoing subscription
+            # sessions advancing `last_seen` never shift the cutoff forward over API-key rows.
+            first_marked_anthropic_ts: float | None = None
+            if "billing_mode" in cols or "cost_status" in cols:
+                conds: list[str] = []
+                params: list[object] = []
+                if "billing_mode" in cols:
+                    modes_sql = ", ".join("?" for _ in _SUBSCRIPTION_BILLING_MODES)
+                    conds.append(f"lower(trim(COALESCE(billing_mode, ''))) IN ({modes_sql})")
+                    params.extend(sorted(_SUBSCRIPTION_BILLING_MODES))
+                if "cost_status" in cols:
+                    conds.append("lower(trim(COALESCE(cost_status, ''))) = 'included'")
+                ts_expr = (
+                    "CASE WHEN typeof(first_seen) IN ('integer', 'real') AND first_seen > 0 "
+                    "THEN first_seen ELSE last_seen END"
+                    if "first_seen" in cols
+                    else "last_seen"
+                )
+                marked_row = con.execute(
+                    f"SELECT MIN({ts_expr}) FROM session_model_usage "
+                    "WHERE lower(trim(COALESCE(billing_provider, ''))) = 'anthropic' "
+                    f"AND typeof({ts_expr}) IN ('integer', 'real') "
+                    f"AND ({' OR '.join(conds)})",
+                    tuple(params),
+                ).fetchone()
+                if marked_row is not None:
+                    cand = _num(marked_row[0])
+                    if cand is not None and math.isfinite(cand):
+                        first_marked_anthropic_ts = cand
             # Release the SQLite reader before processing a large profile, then discard raw rows as
             # their normalized entries are retained. A failed read still skips the profile as a unit.
             rows = deque(con.execute(
@@ -4861,12 +4926,14 @@ def _read_hermes_usage_tables(
             total_tok = inp + out + cache
             actual = _num(raw_actual)
             est = _num(raw_est)
-            sub_bucket = _classify_subscription_row(
+            allow_fallback = first_marked_anthropic_ts is None or seen < first_marked_anthropic_ts
+            sub_bucket, sub_inferred = _classify_subscription_row_with_source(
                 provider,
                 mode,
                 cost_status,
                 actual,
                 claude_oauth_signed_in=claude_oauth_signed_in,
+                allow_claude_oauth_fallback=allow_fallback,
             )
             row_cost: float | None = None
             if sub_bucket is None:
@@ -4877,7 +4944,7 @@ def _read_hermes_usage_tables(
             if total_tok <= 0 and calls <= 0 and row_cost is None:
                 continue
             model = _clean_short_model(raw_model) or ""
-            entry = (seen, total_tok, provider, sub_bucket, model, calls, inp, out, cache, row_cost)
+            entry = (seen, total_tok, provider, sub_bucket, sub_inferred, model, calls, inp, out, cache, row_cost)
             sid_text = str(sid or "").strip()
             if sid_text:
                 pk = (sid_text, str(raw_model or ""), str(raw_prov or ""), str(raw_url or ""), mode, str(raw_task or ""))
@@ -4889,9 +4956,9 @@ def _read_hermes_usage_tables(
 
     by_provider: dict[str, dict] = {}
     sub_buckets: dict[str, dict] = {}
-    for seen, total_tok, provider, sub_bucket, model, calls, inp, out, cache, row_cost in chain(deduped.values(), anonymous_rows):
+    for seen, total_tok, provider, sub_bucket, sub_inferred, model, calls, inp, out, cache, row_cost in chain(deduped.values(), anonymous_rows):
         if sub_bucket is not None:
-            if seen >= cutoff_week and sub_bucket != "other":
+            if seen >= cutoff_week:
                 sb = sub_buckets.get(sub_bucket)
                 if sb is None:
                     sb = {
@@ -4900,8 +4967,11 @@ def _read_hermes_usage_tables(
                         "latest_ts": 0.0,
                         "latest_model": None,
                         "source_mtime": 0.0,
+                        "inferred": False,
                     }
                     sub_buckets[sub_bucket] = sb
+                if sub_inferred:
+                    sb["inferred"] = True
                 sb["week"]["calls"] += calls
                 sb["week"]["tokens"] += total_tok
                 sb["week"]["input_tokens"] += inp
@@ -4983,13 +5053,16 @@ def _read_hermes_usage_tables(
     for pid, sb in sub_buckets.items():
         if sb["week"]["tokens"] <= 0 and sb["week"]["calls"] <= 0:
             continue
+        activity: dict = {
+            "day": sb["day"],
+            "week": sb["week"],
+            "model": sb["latest_model"],
+        }
+        if sb["inferred"]:
+            activity["inferred"] = True
         sub_activity[pid] = {
             "source_mtime": sb["source_mtime"] or None,
-            "activity": {
-                "day": sb["day"],
-                "week": sb["week"],
-                "model": sb["latest_model"],
-            },
+            "activity": activity,
         }
     return result, sub_activity
 
@@ -5117,9 +5190,9 @@ def read_usage(user_home: Path | None = None, *, now: float | None = None, which
                             existing["source_mtime"] = sub_act["source_mtime"]
                         if existing.get("state") == "connected" and not existing.get("windows"):
                             existing["state"] = "ok"
-                elif pid == "claude" and claude_oauth_signed_in:
+                elif pid == "other" or (pid == "claude" and claude_oauth_signed_in):
                     providers.append({
-                        "id": "claude",
+                        "id": pid,
                         "windows": [],
                         "state": "ok",
                         "source_mtime": sub_act.get("source_mtime"),
@@ -17682,17 +17755,18 @@ THREAD_HINT_HEAD = "[omher] Open threads:"
 # without saying so, it often put the JSON on the opening fence line and closed the fence on the next line;
 # split_blocks accepts that shape as well. The rule also says to end the turn right after the blocks: work done in
 # main after them is work the thread should have done (the bridge acts on blocks in any answer of the turn).
-# Sizes: SPLIT 321 + ROUTE 174 characters; the note with no open thread is 349, with one open thread at most ~670;
-# past that thread_hint shortens last lines and drops the oldest rows to stay under THREAD_HINT_MAX.
+# Sizes: SPLIT 321 + ROUTE 174 characters; the note with no open thread is 349, with one open thread at most ~690;
+# past that thread_hint shortens last lines and drops rows from the end to stay under THREAD_HINT_MAX.
 THREAD_HINT_SPLIT = ("If this request has several independent parts or is long work, reply with one fenced block per "
                      "part, written on one line as ```omher-thread {\"title\": \"...\", \"task\": \"...\"}``` "
                      "(max 3) and a one-line note, then end your turn with no tool call; omher opens a thread for "
                      "each. Answer simple questions directly, with no block.")
 THREAD_HINT_ROUTE = ("If this message continues an open thread, reply only ```omher-thread-route {\"thread\": \"<id>\"}```, "
                      "written on one line, and one sentence; omher asks the user before moving it.")
-# The full note goes on a main-chat message only when the open threads (ids and titles) changed since the last note
-# this bridge sent there, on its first main-chat message, and after a slash command (`/new` starts a session that never
-# saw a note). Any other message carries this one line instead: the list is the one the bot already has, and the block
+# The full note goes on a main-chat message only when the open threads (ids and titles) or what one of them does (its
+# state, a turn that ended, what it asks the person) changed since the last note this bridge sent there, on its first
+# main-chat message, and after a slash command (`/new` starts a session that never saw a note). Threads that only run on
+# or change places do not count. Any other message carries this one line instead: the bot has that list, and the block
 # syntax stays in every message, so a rule pushed out by Hermes' context compression is still in front of the model.
 THREAD_HINT_SHORT = (f"{THREAD_HINT_HEAD} as in the last note. Same rules: ```omher-thread {{\"title\": \"...\", "
                      "\"task\": \"...\"}``` per independent part (max 3), ```omher-thread-route {\"thread\": \"<id>\"}``` "
@@ -17704,6 +17778,8 @@ THREAD_HINT_OFF = (f"{THREAD_HINT_HEAD} off. Thread mode is disabled for this ch
 THREAD_HINT_MAX = 900  # characters of the whole note
 THREAD_HINT_ROWS = 8
 THREAD_HINT_LAST = 80
+THREAD_HINT_WAITS = "waiting for the user"
+THREAD_HINT_ENDED = {"done": "finished", "error": "failed", "interrupted": "failed"}  # turn outcome -> state (status.ts)
 SPLIT_MAX = 3  # omher-thread blocks acted on per turn; the 4th and later open nothing (thread.split_failed stage limit)
 # The task of an ```omher-thread``` block reaches its thread marked as the bot's, not the person's: a head line before
 # it and, when the bridge knows it, a tail with the person's own words in the main chat. Both stay in Hermes' saved
@@ -17722,9 +17798,10 @@ SPLIT_KINDS = ("omher-thread", "omher-thread-route")
 
 
 def thread_hint(rows: list[dict]) -> str:
-    """The note on a main-chat turn: up to 8 open threads (newest first: id, title, last line) and the two rules,
-    under THREAD_HINT_MAX characters (last lines shortened, then the oldest rows dropped, until it fits)."""
-    rows = rows[:THREAD_HINT_ROWS]
+    """The note on a main-chat turn: up to 8 open threads in the order given (id, title, last line, state when known),
+    how many are left out, and the two rules, under THREAD_HINT_MAX characters (last lines shortened, then rows dropped
+    from the end, until it fits)."""
+    total, rows = len(rows), rows[:THREAD_HINT_ROWS]
     if not rows:
         return f"{THREAD_HINT_HEAD} none.\n{THREAD_HINT_SPLIT}"
     last_n = THREAD_HINT_LAST
@@ -17733,7 +17810,10 @@ def thread_hint(rows: list[dict]) -> str:
         for r in rows:
             line = f"{r['thread']} \"{_one_line(r.get('title') or '', 40) or 'untitled'}\""
             last = _one_line(r.get("last") or "", last_n) if last_n > 0 else ""
-            lines.append(f"{line} — {last}" if last else line)
+            line = f"{line} — {last}" if last else line
+            lines.append(f"{line} [{r['state']}]" if r.get("state") else line)
+        if total > len(rows):
+            lines.append(f"({total - len(rows)} more not listed)")
         note = f"{THREAD_HINT_HEAD}\n" + "\n".join(lines) + f"\n{THREAD_HINT_SPLIT}\n{THREAD_HINT_ROUTE}"
         if len(note) < THREAD_HINT_MAX or (last_n <= 0 and len(rows) <= 1):
             return note
@@ -17779,9 +17859,10 @@ def split_thread_hint(text: str) -> str:
     return text[:found[0]].rstrip()
 
 
-def thread_hint_sig(rows: list[dict]) -> tuple:
-    """What decides between the full note and THREAD_HINT_SHORT: the open threads' ids and titles (not last lines)."""
-    return tuple((r["thread"], r.get("title") or "") for r in rows[:THREAD_HINT_ROWS])
+def thread_hint_sig(rows: list[dict]) -> frozenset:
+    """What decides between the full note and THREAD_HINT_SHORT: every open thread's id, title and news (`_hint_rows`),
+    in no order (not last lines)."""
+    return frozenset((r["thread"], r.get("title") or "", r.get("news")) for r in rows)
 
 
 def split_task_text(task: str, asked: str = "") -> str:
@@ -18947,8 +19028,12 @@ class FolderChat:
         self.carded: dict[str, None] = {}  # rule 59: tool ids of message_agent steps whose start drew a card
         self.waking = False  # rule 59: the running turn is one a background completion opened
         self.split = False  # a thread opened from the bot's ```omher-thread``` block (its first message is the task)
-        self.last = ""  # a thread's latest answer, its last line (the threads note on main-chat turns quotes it)
-        self.last_at = 0.0
+        # a thread's latest answer, its last line, which the threads note on main-chat turns quotes ("": its latest turn
+        # ended without one; None: no turn ended here yet, so the note quotes Hermes' preview)
+        self.last: str | None = None
+        self.last_at = 0.0  # when its latest turn ended
+        self.outcome = ""  # how that turn ended: done, error or interrupted ("": this bridge did not see one end)
+        self.ended = ""  # names that end, so the threads note tells each one once
         self.cli_turns = False  # Hermes runs this chat's turns for a classic CLI viewer (`_cli_viewer`)
         self.steered = False  # a `chat.steer` Hermes queued into this chat's running turn (`_leftover_steer`)
         self.bg_waiting = 0  # rule 100: running notify/watch background processes owned by this session
@@ -19208,6 +19293,7 @@ class Conn:
         self.split_threads: dict[str, dict] = {}  # thread stored id -> omher's record of it (`record_split_thread`)
         self.split_rows: dict[str, dict] = {}  # thread stored id -> the input it quotes, still without its row id
         self.hint_sig: tuple | None = None  # (main id, open threads | "off") of the last note Hermes took (None: send it)
+        self.hint_told: dict[str, tuple] = {}  # thread id -> its news (`_hint_rows`) in the last full note Hermes took
         self.hint_saw_split = False  # true when this main chat's history currently carries a split-on note
         self.split_route: tuple[str, dict] | None = None
         self.split_tag = ""
@@ -20359,6 +20445,8 @@ class Bridge:
         if conn.client is not client:
             return  # _drop owns the error end, even if a new gateway is already attached
         t.in_turn = False
+        if chat is not None:
+            chat.outcome, chat.ended, chat.last_at = outcome, uuid.uuid4().hex, time.time()
         bg_waiting = bg_res or 0
         t.bg_waiting = bg_waiting
         fields: dict = {"outcome": outcome}
@@ -20662,15 +20750,16 @@ class Bridge:
                 if status not in ("interrupted", "error") and conn.split_allowed and conn.split_route and not conn.split_keys:
                     rid, route = conn.split_route  # a turn that opens threads does not also move the message
                     self._spawn(self._split_effects(conn, rid, [], route))
-            elif chat.kind == "thread" and text.strip():
-                chat.last = [ln for ln in text.strip().splitlines() if ln.strip()][-1]
-                chat.last_at = time.time()
             settles_progress = (status not in ("interrupted", "error") and
                                 (p.get("response_previewed") is True or p.get("response_reused") is True))
             # rule 59: a turn a background completion opened that answered only Hermes' silence token (Bot Chat delivers
             # it as "") said nothing new; the token is never drawn and the turn ends `quiet`
             quiet = (t.waking and status not in ("interrupted", "error") and isinstance(raw, str)
                      and (not raw.strip() or silence_marker(raw)))
+            if chat is not None and not quiet:
+                # the threads note quotes the turn that just ended, never an earlier one: its text, for a null text the
+                # segment that streamed last (a tool call and the turn's end drop what was kept of it), else nothing
+                chat.last = ((text if isinstance(raw, str) else t.next.said).strip().splitlines() or [""])[-1]
             # An explicit null can mean the reply was already delivered. An empty string can
             # instead be intentional silence (for example Bot Chat's NO_REPLY), so don't promote it.
             if (text.strip() and not quiet) or (settles_progress and "text" in p and raw is None):
@@ -20696,6 +20785,8 @@ class Bridge:
                 t.prompt_replay.clear()
                 t.resume_admission = None
                 await self._next_segment_end(conn, chat, final=False)  # rule 96: what was held back is still shown
+                if chat is not None:
+                    chat.last = ""  # it ended with no answer
                 await self._end_turn(conn, "error", str(p.get("message") or "error"), chat=chat)
         elif typ in ("approval.request", "clarify.request"):
             pid = str(p.get("prompt_id") or p.get("request_id") or "")
@@ -21441,6 +21532,7 @@ class Bridge:
             conn.hint_sig = None  # `/new` and the like: the next message may reach a session that saw no note
             conn.hint_saw_split = False
         note = None  # the full note's (main id, open threads) or (main id, "off"), kept only once Hermes took the message
+        told = None  # the full note's news of each thread, kept with it
         saw_split_next: bool | None = None
         if chat is None and not command and not confirm_reply:
             if auto_thread:
@@ -21448,7 +21540,7 @@ class Bridge:
                     rows = self._hint_rows(conn)
                     sig = (main, thread_hint_sig(rows))
                     if sig != conn.hint_sig:
-                        note = sig
+                        note, told = sig, {r["thread"]: r["news"] for r in rows}
                         text = f"{text.rstrip()}\n\n{thread_hint(rows)}"
                     else:
                         text = f"{text.rstrip()}\n\n{THREAD_HINT_SHORT}"
@@ -21497,6 +21589,8 @@ class Bridge:
                 chat.her_primed = True
             if note is not None:
                 conn.hint_sig = note
+            if told is not None:
+                conn.hint_told = told
             if saw_split_next is not None:
                 conn.hint_saw_split = saw_split_next
             if asked is not None and type(res.get("user_row_id")) is int:
@@ -21649,7 +21743,7 @@ class Bridge:
             conn.split_turn.clear()
             conn.bot_in.clear()
         elif chat.kind == "thread":
-            chat.last = ""
+            chat.last, chat.outcome = None, ""
             chat.last_at = 0.0
         t.in_turn = False
         t.prompts.clear()
@@ -23256,6 +23350,8 @@ class Bridge:
             if type(snap.get("revision")) is int:
                 chat.revision = snap["revision"]
                 chat.revision_known = True
+            if chat.in_turn and not running:
+                chat.outcome = ""  # that turn's end was missed: how it ended is not known
             chat.in_turn = running
             replay = self._resume_prompts(conn, snap, chat)
             rec = conn.split_threads.get(tid)
@@ -23394,21 +23490,35 @@ class Bridge:
         return {"prs": await asyncio.to_thread(self.prs.thread, refs, p.get("fresh") is True) if refs else []}
 
     def _hint_rows(self, conn: Conn) -> list[dict]:
-        """The bot's open threads for the note, newest activity first: attached ones with their latest answer's last
-        line, then listed ones with Hermes' preview. Only what `_is_thread` takes: never a folder chat."""
+        """The bot's open threads for the note: attached ones with their latest answer's last line and their state, then
+        listed ones with Hermes' preview (what those do is not known here, so they claim no state). First the threads that
+        wait for the user, then those that ended since the last full note Hermes took, then running ones, then the rest;
+        newest activity first within each. ``news`` changes with what the note must tell anew: the state, a turn that
+        ended, an ask. Only what `_is_thread` takes: never a folder chat."""
         rows: dict[str, dict] = {}
         for tid, r in conn.threads.items():
             if self._is_thread(conn, tid):
                 last = r.get("preview") if isinstance(r.get("preview"), str) else ""
                 rows[tid] = {"thread": tid, "title": thread_name(r.get("title") or ""),
                              "last": split_preview(last)[0] if tid in conn.split_threads else last,
-                             "at": float(r.get("last_active") or r.get("started_at") or 0)}
+                             "at": float(r.get("last_active") or r.get("started_at") or 0),
+                             "state": "", "news": ("", "", frozenset())}
         for f in conn.folders.values():
             if self._is_thread(conn, f.id):
                 old = rows.get(f.id, {})
-                rows[f.id] = {"thread": f.id, "title": f.title or old.get("title") or "", "last": f.last or old.get("last") or "",
-                              "at": max(f.last_at, f.started, old.get("at") or 0)}
-        return sorted(rows.values(), key=lambda r: -r["at"])
+                asks = frozenset([*f.prompts, *f.batches])
+                state = (THREAD_HINT_WAITS if asks else "running" if f.in_turn or f.bg_waiting > 0
+                         else THREAD_HINT_ENDED.get(f.outcome, ""))
+                rows[f.id] = {"thread": f.id, "title": f.title or old.get("title") or "",
+                              "last": old.get("last") or "" if f.last is None else f.last,
+                              "at": max(f.last_at, f.started, old.get("at") or 0),
+                              "state": state, "news": (state, f.ended, asks)}
+
+        def place(r: dict) -> int:
+            if r["state"] in THREAD_HINT_ENDED.values():
+                return 1 if conn.hint_told.get(r["thread"]) != r["news"] else 3
+            return {THREAD_HINT_WAITS: 0, "running": 2}.get(r["state"], 3)
+        return sorted(rows.values(), key=lambda r: (place(r), -r["at"]))
 
     def _thread_title(self, conn: Conn, tid: str) -> str | None:
         """A thread's name when ``tid`` is one of the bot's open threads; None for any other id (main chat too)."""

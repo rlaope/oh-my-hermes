@@ -165,14 +165,6 @@ def _retired_sibling_preferred_usage(target_home: str) -> str:
 
 _SURFACE_EXPOSURES = (
     SurfaceExposure(
-        "design-orchestration",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
-        "Use as an installed Hermes workflow skill for broad design ownership before handing a narrowed concern to design-quality-gate, frontend, accessibility-audit, or visual-qa.",
-    ),
-    SurfaceExposure(
         "quality-evidence-loop",
         "workflow_reference",
         ("workflow_reference",),
@@ -283,14 +275,6 @@ _SURFACE_EXPOSURES = (
         True,
         "primary_workflow_skill",
         "Use as an installed Hermes workflow skill when the user asks for file deliverable packaging and attachment lifecycle status.",
-    ),
-    SurfaceExposure(
-        "design-quality-gate",
-        "workflow_skill",
-        ("routable", "installable", "playbook", "harness", "workflow_reference", "capability"),
-        True,
-        "primary_workflow_skill",
-        "Use as an installed Hermes workflow skill when a visual, web, frontend, deck, PDF, poster, or publishing deliverable must meet a superior design/content/layout QA bar.",
     ),
     SurfaceExposure(
         "frontend",
@@ -714,6 +698,47 @@ _SURFACE_EXPOSURES = (
         lifecycle_stage="retired",
         target_home="research",
         migration_release="2.0.4",
+    ),
+    # Three design skills folded the same way. A design option is a picture
+    # `frontend` renders, and a quality or award bar is a verdict `visual-qa`
+    # gives, so neither needed its own always-loaded body. The website-making
+    # cues of `design-quality-gate` went to `frontend`, the rest to its
+    # target home.
+    SurfaceExposure(
+        "design-orchestration",
+        "direct_skill",
+        _RETIRED_SURFACE_PROJECTIONS,
+        False,
+        "workflow_reference",
+        _retired_sibling_preferred_usage("frontend"),
+        compatibility_alias=True,
+        lifecycle_stage="retired",
+        target_home="frontend",
+        migration_release="6.0.2",
+    ),
+    SurfaceExposure(
+        "design-quality-gate",
+        "direct_skill",
+        _RETIRED_SURFACE_PROJECTIONS,
+        False,
+        "workflow_reference",
+        _retired_sibling_preferred_usage("visual-qa"),
+        compatibility_alias=True,
+        lifecycle_stage="retired",
+        target_home="visual-qa",
+        migration_release="6.0.2",
+    ),
+    SurfaceExposure(
+        "award-bar-score",
+        "direct_skill",
+        _RETIRED_SURFACE_PROJECTIONS,
+        False,
+        "workflow_reference",
+        _retired_sibling_preferred_usage("visual-qa"),
+        compatibility_alias=True,
+        lifecycle_stage="retired",
+        target_home="visual-qa",
+        migration_release="6.0.2",
     ),
 )
 
@@ -1678,10 +1703,7 @@ SKILL_PACKS: dict[str, tuple[str, ...]] = {
         "buzz",
     ),
     "creative-media": (
-        "design-orchestration",
-        "design-quality-gate",
         "apple-design",
-        "award-bar-score",
         "show-reel",
         "sprite-forge",
         "img-summary",

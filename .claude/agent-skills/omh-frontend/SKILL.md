@@ -24,7 +24,7 @@ This is an OMH `frontend` workflow skill, projected for Agent Skills hosts (Clau
 
 ## Do Not Use When
 
-- The user needs a broad premium-quality gate across web, deck, PDF, poster, or publishing outputs; use `omh-design-quality-gate`.
+- The user needs an existing page, deck, PDF, or poster judged against a premium bar or a design-award rubric; use `omh-visual-qa`.
 - The user wants a disposable wireframe or mocked interaction to settle one interaction question before planning; use `omh-decision-prototype`.
 - The user only needs a file, deck, PDF, spreadsheet, HWP, or attachment package; use `omh-materials-package` or `omh-deliverable-package`.
 - The user only needs an image card or infographic prompt; use `omh-image-cards`.
@@ -36,13 +36,7 @@ Read `references/details.md` first.
 
 ## Completion Checklist
 
-- The target page/component, audience, primary task, references, and quality bar are named.
-- Greenfield work includes frontend_initial_generation_contract/v1 before implementation handoff.
-- The design_system_contract/v1 covers typography, spacing, palette, components, layout, motion, and responsive rules.
-- The frontend_route_state_matrix/v1 covers pages, 375/768/1280-style breakpoints, empty/loading/error, interaction, and CJK/locale risks, plus submitting, submit-failed, optimistic-pending, stale/refetching, and conflict rows for remote writes.
-- The frontend_component_state_inventory/v1 covers reusable primitives and their default/hover/focus/active/disabled/loading/empty/error states.
-- The handoff names the executor/runtime owner and keeps code, browser, Lighthouse, accessibility, deployment, and visual QA evidence observed-only.
-- The next action is prepare_frontend_handoff, route to `omh-visual-qa`, or report the missing evidence blocker.
+Read `references/details.md` first.
 
 ## Recovery Notes
 
@@ -70,6 +64,7 @@ Quality bar:
 - Aim for clear hierarchy, legible detail and a distinctive response to the brief. Judge the result against the audience's task. Load `references/taste-foundations.md` for copy and critique. A familiar pattern can be the best solution.
 - Start from the content, brand and existing system. When a design feels generic, locate the problem in the reading path, hierarchy or action. Test the smallest useful change before replacing tokens. Check actual CJK text with fallback fonts.
 - For a terminal UI, load `references/tui-craft.md`. Test focus, selection, keyboard use and fallback rendering at supported sizes. Start with 80x24 and 120x40 when unspecified. Keep default widgets that serve the task.
+- When the direction is still open, show two to four options that differ in layout or concept as rendered images; an option described only in words is not yet an option. Choose for the user only when nobody can answer (scheduled, batch) or they handed the choice over.
 - Use references and domain fit to avoid generic AI-looking frontend output; when the user supplies a visual reference, load `references/reference-token-extraction.md` and extract tokens into the contract instead of eyeballing.
 - Design to code: when the reference is a Figma frame (a figma.com link with a node id), read it through the host's Figma MCP server (when its tools are not available, say so and stop), and follow the Figma frame section of `references/reference-token-extraction.md`; the frame becomes DESIGN.md tokens and a frontend handoff to the coding owner the person chose, never a pixel copy.
 - Prepare a concrete design-system contract before implementation handoff: load `references/design-system-contract.md` and write DESIGN.md before the first component — no component code before the contract exists. A new DESIGN.md is Google's DESIGN.md format (YAML token front matter, its sections in its order) plus OMH's own sections; a file in OMH's earlier numbered layout stays valid and is converted only when the user asks. When Hermes' bundled `design-md` skill is available, author, lint, diff, or export a file in the format through it, never a file in the earlier layout; lint is evidence only from a run that executed, otherwise `not_observed`.
@@ -87,6 +82,9 @@ Quality bar:
 - State performance as a budget, not an adjective: load `references/web-vitals-budgets.md`, name one metric with its published bar (LCP, INP, CLS), the device and network class it is judged on, the route and load shape, and the baseline captured under that same profile - before the change. A budget chosen after seeing the result describes what happened instead of gating it.
 - Attribute before optimizing: name the LCP element and its dominant phase, the interaction that produced the worst INP and where the time went, or the node that shifted and what moved above it. A list of optimizations with no attribution is folklore, and a change that improved a different element than the one attributed did not fix the metric.
 - Keep field and lab apart: a p75 claim needs field data, a lab audit is a diagnostic sample on one device profile, and a lab pass is never a statement about real users.
+- Build in a loop: after a change that affects what renders, run `toolkit/scripts/page_check.py URL --out NEW_DIR` (phone to desktop, light and dark, reduced motion on one sheet), open the sheet yourself, fix the worst finding and run it again. Zero findings means no measured defect, not a good page; `only_partly_checked` means raise `--screens`.
+- An existing product without a design document is not a reason to stop: run `toolkit/scripts/page_extract.py` on two or more of its pages, draft DESIGN.md from the tokens and components in use, and ask only about the conflicts it shows. With a reference image, `toolkit/scripts/page_compare.py` locates the regions that differ.
+- A data screen is judged on its extremes: replay long names, an empty list, very large counts and failed requests with `page_check.py --replay` (`toolkit/examples/replay-map.json`). When the screen needs a picture, make it now through `omh-image-cards/references/image-loop.md` instead of leaving a placeholder.
 - While building, look at each change that affects what renders as a coherent unit. Capture the affected state before moving to another problem. For a 3D scene check the default camera and declared presets (`references/screenshot-loop.md`, section `During implementation`).
 - Use `references/screenshot-loop.md` on the running UI at target widths and risky breakpoints. Start with 1440/768/375px if unspecified. Compare against the supplied target or DESIGN.md. Triage Blocker/High/Medium/Nit with captures. Track approved differences separately. Recapture fixes and report outstanding defects at the budget limit.
 - Judge each capture against the reference at the size and density people will see it (the real viewport, the real icon size such as a 24 px toolbar slot), not only a large render; exercise an interactive result with the actions it supports before calling it done.

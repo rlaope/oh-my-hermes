@@ -86,7 +86,7 @@ Expected outputs:
 - apple_visual_direction/v1
 - apple_design_finding/v1 with severity, location/evidence, impact, source/applicability, fix, owner, and missing checks
 - two to four design directions before visual work when direction is open
-- composed remediation route to `omh-frontend`, `omh-design-quality-gate`, `omh-accessibility-audit`, `omh-visual-qa`, or `omh-award-bar-score`
+- composed remediation route to `omh-frontend`, `omh-accessibility-audit`, or `omh-visual-qa`
 
 Artifact expectations:
 

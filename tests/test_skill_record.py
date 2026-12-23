@@ -61,7 +61,8 @@ class SkillRecordTests(unittest.TestCase):
         # app-work-intake adds a `_SKILL_POLICIES` entry (+1 skill).
         # bot-template adds its own curated policy (+1 skill).
         # heretic and mobile-pair each add their own curated policy (+1 skill each).
-        self.assertEqual(counts, Counter({"skill": 132, "category": 27, "role": 9}))
+        # The three design skills folded into frontend and visual-qa drop theirs and take the category's.
+        self.assertEqual(counts, Counter({"skill": 129, "category": 30, "role": 9}))
         self.assertEqual(counts["default"], 0)
 
     def test_next_action_label_is_the_action_copy_label(self) -> None:

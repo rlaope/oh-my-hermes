@@ -24,7 +24,7 @@ This is an OMH `codegraph-refresh` workflow skill, projected for Agent Skills ho
 
 - The user needs a narrative first-read tour of an unfamiliar repo; use `omh-codebase-onboarding`.
 - The user already has accepted implementation criteria and wants code changes; use `ulw-work` or a coding handoff.
-- The user asks for visual, frontend, or rendered UI QA; use `omh-frontend`, `omh-design-quality-gate`, or `omh-visual-qa`.
+- The user asks for visual, frontend, or rendered UI QA; use `omh-frontend` or `omh-visual-qa`.
 
 ## Examples
 

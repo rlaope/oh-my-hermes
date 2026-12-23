@@ -94,7 +94,7 @@ export function useRemoteDevices(): RemoteDevice[] {
     });
 }
 
-/** 1-depth horizontal device rail at the top of the centered Cmd+T launcher: every registered computer is 1 click
+/** 1-depth horizontal device rail at the top of the centered Cmd+N launcher: every registered computer is 1 click
  *  (no nested drawer needed to switch devices), while the right-side trigger opens quick SSH connect / Add machine. */
 export function RemoteDeviceRail({
   device,
@@ -186,7 +186,7 @@ export function RemoteDeviceRail({
   );
 }
 
-/** Lightweight inline quick-connect strip inside the centered Cmd+T launcher: ~/.ssh/config shortcuts + Connect computer… */
+/** Lightweight inline quick-connect strip inside the centered Cmd+N launcher: ~/.ssh/config shortcuts + Connect computer… */
 export function RemoteQuickConnectStrip({
   devices,
   remoteOnlyMode,

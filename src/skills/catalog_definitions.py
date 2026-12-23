@@ -4338,6 +4338,8 @@ _DEFINITIONS = [
             "Add the `OMH generated` mark (`--brand-mark`) only on request.",
             "Use long_scroll or extended rows for flexible document canvases. For fixed sizes, simplify the artwork or obtain shorter approved copy before rendering.",
             "Keep visible card text readable and faithful to supplied source or structured sections; do not shrink paragraphs into tiny poster copy.",
+            "When the user wants the image itself and an image tool is connected, follow `references/image-loop.md`: open the result, zoom into every string, fix the worst problem from the best version so far, and set text in HTML or SVG after two misspelled attempts.",
+            "Finish and accept one image before making a set; pass it as the reference for the rest and judge the set on one sheet.",
             "Read every visible string back from an observed card and compare it with the card copy; a misspelled name, number or date, or garbled CJK, fails the attempt: regenerate with shorter copy or add the text outside the model.",
             "Separate prompt prepared, image generated, visual QA passed, and delivered states.",
             "Bind an image result to the card digest, action, attempt, and content digest, then warn on route mismatch, unknown route, stale card, digest drift, and response reuse rather than resolving any of them.",
@@ -4428,7 +4430,7 @@ _DEFINITIONS = [
             "apple_visual_direction/v1",
             "apple_design_finding/v1 with severity, location/evidence, impact, source/applicability, fix, owner, and missing checks",
             "two to four design directions before visual work when direction is open",
-            "composed remediation route to `frontend`, `design-quality-gate`, `accessibility-audit`, `visual-qa`, or `award-bar-score`",
+            "composed remediation route to `frontend`, `accessibility-audit`, or `visual-qa`",
         ),
         artifact_expectations=(
             "prepared Apple design brief with observations and hypotheses distinguished",
@@ -4518,22 +4520,19 @@ _DEFINITIONS = [
         ),
         expected_outputs=(
             "design_orchestration/v1",
-            "design_direction_set/v1 when the direction is still open",
             "design intent and opaque context-reference boundary",
             "prepared direction vocabulary",
-            "downstream composition: `design-quality-gate`, `frontend`, `accessibility-audit`, `visual-qa`",
+            "downstream composition: `frontend`, `accessibility-audit`, `visual-qa`",
             "executor-neutral handoff with executor_selection_required",
             "visual evidence requirements with visual_verdict not_observed",
         ),
         artifact_expectations=(
             "design_orchestration/v1 with prepared_not_observed status",
-            "design_direction_set/v1 offers two to four directions with chosen_option empty until the user picks",
-            "a static self-contained preview file when one is written; no server, port, or browser launch",
             "no raw project source, prompt, asset, path, or URL retention",
             "no executor target, dispatch, implementation, render, QA PASS, review, CI, deployment, or merge claim",
         ),
         safety_rules=(
-            "Preserve the existing direct owners: `design-quality-gate` for premium multi-format quality, `omh-frontend` for web implementation/design-system work, `accessibility-audit` for semantic access review, and `visual-qa` for fresh rendered verdicts.",
+            "Preserve the existing direct owners: `omh-frontend` for web implementation/design-system work, `accessibility-audit` for semantic access review, and `visual-qa` for premium multi-format quality and fresh rendered verdicts.",
             "Do not use a prepared direction to claim code, screenshots, browser QA, accessibility PASS, review, CI, deployment, or merge.",
             "Keep free-form briefs in Hermes conversation context; persist only closed vocabulary and opaque reference metadata in the deterministic artifact.",
             "Do not call Claude Design, Figma, Open Design, an image provider, browser, network service, daemon, or executor from OMH core.",
@@ -4543,14 +4542,14 @@ _DEFINITIONS = [
             "Make the design job, context boundary, direction, downstream lane ownership, and visual evidence requirements readable before handoff.",
             "Judge hierarchy, palette, typography, layout and identity against the audience's task. Use `omh-frontend/references/taste-foundations.md` for possible directions. Preserve a deliberate convention or propose a different solution when the brief warrants it.",
             "Require the selected executor and fresh visual evidence separately before any implementation or quality completion claim.",
-            "The options in `design_direction_set/v1` are shown as rendered images; an option described only in words is not yet an option.",
+            "Design options are shown as rendered images; an option described only in words is not yet an option.",
             "Running to the end without asking is for runs nobody can answer (scheduled, batch) or when the user handed the choice over.",
         ),
         why_this_exists=(
             "`design-orchestration` lets Hermes users say that they want design handled without making them manually compose four specialist lanes or confusing preparation with completed visual work."
         ),
         do_not_use_when=(
-            "The request is directly about premium multi-format quality or publishing; use `design-quality-gate`.",
+            "The request is directly about premium multi-format quality or publishing; use `visual-qa`.",
             "The request is directly about frontend implementation, layout, responsive behavior, or a design system; use `frontend`.",
             "The request is directly about WCAG, keyboard, screen-reader, or semantic accessibility; use `accessibility-audit`.",
             "The request is directly about screenshots, visual regression, pixel diff, rendered layout, or a verdict; use `visual-qa`.",
@@ -4567,19 +4566,12 @@ _DEFINITIONS = [
         ),
         final_checklist=(
             "The bounded intent, opaque context references, direction vocabulary, and avoid patterns are explicit.",
-            "The four downstream lanes retain their direct ownership and the executor is still selection-required.",
+            "The downstream lanes retain their direct ownership and the executor is still selection-required.",
             "The visual evidence contract keeps visual_verdict not_observed until fresh captures are recorded by the visual-QA owner.",
         ),
         recovery_notes=(
             "If only a raw brief exists, let Hermes retain it in chat and create an opaque user-supplied reference instead of storing the brief.",
             "If the request narrows to implementation, accessibility, or rendered QA, route to the existing specialist rather than expanding this orchestration surface.",
-        ),
-        situations=(
-            "take over the design of this product",
-            "I don't know where to start on design",
-            "own the design end to end",
-            "figure out the design direction",
-            "design this app for me",
         ),
     ),
     SkillDefinition(
@@ -4686,13 +4678,6 @@ _DEFINITIONS = [
             "If the baseline or references are missing, prepare the gate with an explicit comparative-quality gap instead of calling the result premium.",
             "If render QA is unavailable, keep PASS unavailable and ask for the smallest screenshot, deck/PDF render, or operator observation that proves the target surface.",
         ),
-        situations=(
-            "premium finish for the brochure pdf",
-            "the deck needs to look professional",
-            "print-ready polish check",
-            "the design looks cheap",
-            "premium look for our website",
-        ),
     ),
     SkillDefinition(
         "award-bar-score",
@@ -4738,7 +4723,7 @@ _DEFINITIONS = [
             "the weighted total and its distance from the published threshold",
             "the binding constraint when identifiable, otherwise the competing contributions and uncertainty",
             "tradeoff_ledger/v1 when an innovation move costs accessibility or performance budget",
-            "downstream route: `omh-frontend`, `accessibility-audit`, `visual-qa`, or `design-quality-gate`",
+            "downstream route: `omh-frontend`, `accessibility-audit`, or `visual-qa`",
         ),
         artifact_expectations=(
             "award_bar_score/v1 with prepared_not_observed status",
@@ -4764,7 +4749,7 @@ _DEFINITIONS = [
             "`award-bar-score` gives \"make it award-winning\" a measurable meaning: published axes, published weights, a published threshold, and the likely impact of a change on the score."
         ),
         do_not_use_when=(
-            "The request is broad premium quality across decks, PDFs, or posters; use `design-quality-gate`.",
+            "The request is broad premium quality across decks, PDFs, or posters; use `visual-qa`.",
             "The request is frontend implementation, layout, or design-system work; use `frontend`.",
             "The request is WCAG, keyboard, or screen-reader conformance; use `accessibility-audit`.",
             "The request is a rendered capture or a pixel verdict; use `visual-qa`.",
@@ -4791,13 +4776,6 @@ _DEFINITIONS = [
             "If no rendered evidence exists, keep every axis not_observed and route the capture to `visual-qa` before scoring.",
             "If the body is neither CSSDA nor Awwwards, ask for its published rules URL and score only the axes it publishes.",
             "If the award body publishes no weights, score the axes separately and report the total as unweighted rather than inventing a ratio.",
-        ),
-        situations=(
-            "could this site win an awwwards prize",
-            "rate our website design",
-            "what holds our landing page back",
-            "daily site award contender",
-            "score the ui ux and innovation",
         ),
     ),
     SkillDefinition(
@@ -4892,6 +4870,24 @@ _DEFINITIONS = [
             "figma design to code",
             "implement this figma",
             "build this figma",
+            # Folded in from the retired `design-orchestration`, plus the retired
+            # `design-quality-gate`'s cues that ask for a site to be made.
+            "design-orchestration",
+            "design orchestration",
+            "design ownership",
+            "handle this product design",
+            "take on the design",
+            "beautiful website",
+            "frontend publishing",
+            "frontend pro max",
+            "premium design",
+            "high quality design",
+            "award winning",
+            "award-winning",
+            "award winning website",
+            "award-winning website",
+            "award winning design",
+            "make it award winning",
         ),
         "Use when Hermes should shape or improve a web/frontend or terminal (TUI) surface before implementation: layout, design system, responsive states, accessibility, performance, motion, and anti-generic visual quality.",
         category="materials",
@@ -4956,6 +4952,7 @@ _DEFINITIONS = [
             "Aim for clear hierarchy, legible detail and a distinctive response to the brief. Judge the result against the audience's task. Load `references/taste-foundations.md` for copy and critique. A familiar pattern can be the best solution.",
             "Start from the content, brand and existing system. When a design feels generic, locate the problem in the reading path, hierarchy or action. Test the smallest useful change before replacing tokens. Check actual CJK text with fallback fonts.",
             "For a terminal UI, load `references/tui-craft.md`. Test focus, selection, keyboard use and fallback rendering at supported sizes. Start with 80x24 and 120x40 when unspecified. Keep default widgets that serve the task.",
+            "When the direction is still open, show two to four options that differ in layout or concept as rendered images; an option described only in words is not yet an option. Choose for the user only when nobody can answer (scheduled, batch) or they handed the choice over.",
             "Use references and domain fit to avoid generic AI-looking frontend output; when the user supplies a visual reference, load `references/reference-token-extraction.md` and extract tokens into the contract instead of eyeballing.",
             PortableLine(
                 "Design to code: when the reference is a Figma frame (a figma.com link with a node id), read it through Figma's MCP server, on Hermes the `figma` catalog entry (tools `mcp__figma__*`; when they are not in your tool list, say so and stop, naming `hermes mcp install figma`), and follow the Figma frame section of `references/reference-token-extraction.md`; the frame becomes DESIGN.md tokens and a frontend handoff to the coding owner the person chose, never a pixel copy.",
@@ -4976,6 +4973,9 @@ _DEFINITIONS = [
             "State performance as a budget, not an adjective: load `references/web-vitals-budgets.md`, name one metric with its published bar (LCP, INP, CLS), the device and network class it is judged on, the route and load shape, and the baseline captured under that same profile - before the change. A budget chosen after seeing the result describes what happened instead of gating it.",
             "Attribute before optimizing: name the LCP element and its dominant phase, the interaction that produced the worst INP and where the time went, or the node that shifted and what moved above it. A list of optimizations with no attribution is folklore, and a change that improved a different element than the one attributed did not fix the metric.",
             "Keep field and lab apart: a p75 claim needs field data, a lab audit is a diagnostic sample on one device profile, and a lab pass is never a statement about real users.",
+            "Build in a loop: after a change that affects what renders, run `toolkit/scripts/page_check.py URL --out NEW_DIR` (phone to desktop, light and dark, reduced motion on one sheet), open the sheet yourself, fix the worst finding and run it again. Zero findings means no measured defect, not a good page; `only_partly_checked` means raise `--screens`.",
+            "An existing product without a design document is not a reason to stop: run `toolkit/scripts/page_extract.py` on two or more of its pages, draft DESIGN.md from the tokens and components in use, and ask only about the conflicts it shows. With a reference image, `toolkit/scripts/page_compare.py` locates the regions that differ.",
+            "A data screen is judged on its extremes: replay long names, an empty list, very large counts and failed requests with `page_check.py --replay` (`toolkit/examples/replay-map.json`). When the screen needs a picture, make it now through `omh-image-cards/references/image-loop.md` instead of leaving a placeholder.",
             "While building, look at each change that affects what renders as a coherent unit. Capture the affected state before moving to another problem. For a 3D scene check the default camera and declared presets (`references/screenshot-loop.md`, section `During implementation`).",
             "Use `references/screenshot-loop.md` on the running UI at target widths and risky breakpoints. Start with 1440/768/375px if unspecified. Compare against the supplied target or DESIGN.md. Triage Blocker/High/Medium/Nit with captures. Track approved differences separately. Recapture fixes and report outstanding defects at the budget limit.",
             # OpenAI "Prompting GPT-6.2 in Codex" (read 2026-11-20): review at the size people will see it.
@@ -4992,7 +4992,7 @@ _DEFINITIONS = [
             "design-system, accessibility, performance, and visual-QA handoffs without becoming the hidden coding or browser runtime."
         ),
         do_not_use_when=(
-            "The user needs a broad premium-quality gate across web, deck, PDF, poster, or publishing outputs; use `design-quality-gate`.",
+            "The user needs an existing page, deck, PDF, or poster judged against a premium bar or a design-award rubric; use `visual-qa`.",
             "The user wants a disposable wireframe or mocked interaction to settle one interaction question before planning; use `decision-prototype`.",
             "The user only needs a file, deck, PDF, spreadsheet, HWP, or attachment package; use `materials-package` or `deliverable-package`.",
             "The user only needs an image card or infographic prompt; use `img-summary`.",
@@ -5034,6 +5034,8 @@ _DEFINITIONS = [
             "react page styling",
             "change how a page looks",
             "layout for a terminal app",
+            "take over the design of this product",
+            "figure out the design direction",
         ),
     ),
     SkillDefinition(
@@ -5618,7 +5620,7 @@ _DEFINITIONS = [
         do_not_use_when=(
             "The user needs initial frontend design or redesign planning before accessibility-specific review; use `frontend` first.",
             "The user needs rendered layout, screenshot, CJK, or pixel-diff QA rather than accessibility semantics; use `visual-qa`.",
-            "The user needs a broad premium-quality gate across web, deck, PDF, or posters; use `design-quality-gate`.",
+            "The user needs a premium-quality verdict on a web page, deck, PDF, or poster; use `visual-qa`.",
             "The user asks to implement accessibility fixes directly; prepare a selected executor/runtime handoff after the audit or use the coding workflow.",
         ),
         good_example=SkillExample(
@@ -5698,6 +5700,29 @@ _DEFINITIONS = [
             "cjk layout",
             "tui check",
             "terminal ui check",
+            # Folded in from the retired `design-quality-gate` and
+            # `award-bar-score`: judging finished work, whatever the format.
+            "design-quality-gate",
+            "design quality gate",
+            "ui ux pro max",
+            "design pro max",
+            "visual qa pro",
+            "publishing quality",
+            "layout validation",
+            "ppt design quality",
+            "pdf design quality",
+            "award-bar-score",
+            "award bar score",
+            "award ready",
+            "design award",
+            "design awards",
+            "css design awards",
+            "cssda",
+            "awwwards",
+            "site of the day",
+            "website of the day",
+            "wotd",
+            "score my site",
         ),
         "Use after or during visual surface work when Hermes must define the render evidence, viewport/state coverage, diff review, oracle review, and PASS/REVISE/BLOCK verdict without fabricating QA.",
         category="materials",
@@ -5738,6 +5763,7 @@ _DEFINITIONS = [
             "dual_oracle_visual_review/v1 when observed",
             "cjk_layout_findings/v1 when applicable",
             "visual_qa_verdict/v1",
+            "award_bar_score/v1 when a design-award body is named",
             "retry_or_blocker/v1",
         ),
         artifact_expectations=(
@@ -5784,6 +5810,10 @@ _DEFINITIONS = [
             "Compare against the reference at the size and density people will see it: the real viewport, the real icon or toolbar size (a 24 px toolbar slot), the real slide or card dimensions, not only an enlarged render, where detail that reads at large size can vanish. An interactive result is exercised with the actions it supports (click, type, scroll, key) before any verdict.",
             "For a 3D or canvas scene, capture the first frame exactly as booted, each camera preset and each advertised time of day. Check a reveal at its promised moment. Record obscured details and unsupported claims in `differences`. Keep intentional crops and unlit styles when they serve the brief (`omh-frontend/references/rendered-scene-craft.md`).",
             "A game or interactive scene passes only when captures show it boots (first frame neither blank nor one flat colour), answers its declared input (the frame after a key, click or touch differs from the frame before it where the input should move something), keeps running (frames seconds apart differ while idle, background-only animation not counting) and logs zero console errors across boot and input; a missing capture is BLOCK, reading code never passes it, and a run without a WebGL context is recorded as `environment: no_webgl`, not judged blank (`references/playable-check.md`).",
+            "Judge against the audience's task: review content accuracy and hierarchy before polish, then cite evidence for each applicable axis of `references/design-critique-rubric.md`, including its contrast floor at the worst crop or frame. In a deck or print file every slide or page is a state: check slide rhythm, print-safe edges, and the exported file itself.",
+            "Call a result premium or high quality only against a named baseline or reference, and say what makes it better.",
+            "For a deck or PDF, name the quality bar and its baseline before it is made.",
+            "When the user names a design award, load `references/award-judging-model.md`: score each axis that body publishes, under its applicable rules, from rendered evidence, report the weighted total against its threshold, and record any move that costs an accessibility or performance budget as the user's choice. If that body publishes no weights, report the total as unweighted. It is a self-assessment, never a predicted award.",
             "Separate design-system consistency, functional integrity, visual fidelity, responsive behavior, accessibility visibility, and CJK/text precision.",
             "Score every round through `references/visual-verdict-contract.md`: integer 0-100 score, PASS/REVISE/BLOCK, and a differences list pairing each observed problem with the smallest fix.",
             "For animated or simulated output, use `references/motion-continuity.md`. Check authored transitions against intended timing. In simulations check spawn, displacement and velocity change against net force or impulse after camera correction. For games replay each relevant phase and reconcile resource bars with declared events. Record frame indices or timestamps. A technical pass is never visual approval.",
@@ -5802,7 +5832,6 @@ _DEFINITIONS = [
         ),
         do_not_use_when=(
             "The user needs initial frontend design or redesign planning before implementation; use `frontend`.",
-            "The user needs a broad visual quality rubric before generation; use `design-quality-gate`.",
             "The user needs image-card prompt creation; use `img-summary`.",
             "The user wants non-visual code tests, CI, or PR review only; use the coding/review workflow.",
             HermesSkillLine(
@@ -5835,7 +5864,11 @@ _DEFINITIONS = [
             "text is cut off on the button",
             "visual regression check",
             "layout looks off in the browser",
-            "verify the ui with screenshots",
+            "verify the interface with screenshots",
+            "the design looks cheap",
+            "print-ready polish check",
+            "premium finish for the brochure pdf",
+            "could this site win a prize for its design",
         ),
         # A non-Hermes host has none of the session's browser tools, so its
         # body keeps the capture binding, scoring, viewport read-back, and
@@ -5852,6 +5885,10 @@ _DEFINITIONS = [
                 "Compare against the reference at the size and density people will see it: the real viewport, the real icon or toolbar size (a 24 px toolbar slot), the real slide or card dimensions, not only an enlarged render, where detail that reads at large size can vanish. An interactive result is exercised with the actions it supports (click, type, scroll, key) before any verdict.",
                 "For a 3D or canvas scene, capture the first frame exactly as booted, each camera preset and each advertised time of day. Check a reveal at its promised moment. Record obscured details and unsupported claims in `differences`. Keep intentional crops and unlit styles when they serve the brief (`omh-frontend/references/rendered-scene-craft.md`).",
                 "A game or interactive scene passes only when captures show it boots (first frame neither blank nor one flat colour), answers its declared input (the frame after a key, click or touch differs from the frame before it where the input should move something), keeps running (frames seconds apart differ while idle, background-only animation not counting) and logs zero console errors across boot and input; a missing capture is BLOCK, reading code never passes it, and a run without a WebGL context is recorded as `environment: no_webgl`, not judged blank (`references/playable-check.md`).",
+                "Judge against the audience's task: review content accuracy and hierarchy before polish, then cite evidence for each applicable axis of `references/design-critique-rubric.md`, including its contrast floor at the worst crop or frame. In a deck or print file every slide or page is a state: check slide rhythm, print-safe edges, and the exported file itself.",
+                "Call a result premium or high quality only against a named baseline or reference, and say what makes it better.",
+                "For a deck or PDF, name the quality bar and its baseline before it is made.",
+                "When the user names a design award, load `references/award-judging-model.md`: score each axis that body publishes, under its applicable rules, from rendered evidence, report the weighted total against its threshold, and record any move that costs an accessibility or performance budget as the user's choice. If that body publishes no weights, report the total as unweighted. It is a self-assessment, never a predicted award.",
                 "Separate design-system consistency, functional integrity, visual fidelity, responsive behavior, accessibility visibility, and CJK/text precision.",
                 "Score every round through `references/visual-verdict-contract.md`: integer 0-100 score, PASS/REVISE/BLOCK, and a differences list pairing each observed problem with the smallest fix.",
                 "Hold 90 as the pass line: under it the verdict is REVISE and the named edits, a recapture of the same pages/states/viewports, and a fresh scored round are owed; rescoring the same captures is not a new round.",
@@ -5865,7 +5902,7 @@ _DEFINITIONS = [
             ),
         },
         portable_override_shadows={
-            "quality_bar": "395c7cb59539fe38f8b8656948a6ec232bf493c21e4a03dbc05a031b6eebd88d",
+            "quality_bar": "2d0750688099f5ff68b5195e5e0fe4338c0854294a1fb4ef81b0973115e6c281",
         },
     ),
     SkillDefinition(
@@ -6698,7 +6735,7 @@ _DEFINITIONS = [
         do_not_use_when=(
             "The user needs a narrative first-read tour of an unfamiliar repo; use `codebase-onboarding`.",
             "The user already has accepted implementation criteria and wants code changes; use `ultrawork` or a coding handoff.",
-            "The user asks for visual, frontend, or rendered UI QA; use `frontend`, `design-quality-gate`, or `visual-qa`.",
+            "The user asks for visual, frontend, or rendered UI QA; use `frontend` or `visual-qa`.",
         ),
         good_example=SkillExample(
             prompt="codegraph-refresh update codemaps and prepare a handoff for the routing package before the next coding pass.",

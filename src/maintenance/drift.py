@@ -322,7 +322,7 @@ def count_metrics() -> tuple[CountMetric, ...]:
             describe="Chat card coverage cases",
             live=_chat_card_case_count,
             # show-reel adds one dedicated production card.
-            expected=92,
+            expected=89,
             sites=(
                 "tests/test_cli.py",
                 "tests/test_hermes_ux_quality.py",
@@ -335,7 +335,7 @@ def count_metrics() -> tuple[CountMetric, ...]:
             live=_route_hint_case_count,
             # show-reel adds one coverage hint and seven fixback alignment
             # cases for operations, the static-reference owner and ko/ja/zh.
-            expected=219,
+            expected=216,
             sites=(
                 "tests/test_cli.py",
                 "tests/test_hermes_ux_quality.py",
@@ -1047,7 +1047,7 @@ def count_metrics() -> tuple[CountMetric, ...]:
             # A declined start after a slash command or a bare skill name is answered directly.
             # Page, UI and video phrases with extra words around them stay off visual-qa, frontend and show-reel.
             # Bare triggers of the two skills ask, and polite forms with more words stay off them (+17).
-            expected=1684,
+            expected=1700,
             # The one reviewed test pin. Every other test compares its payload
             # against build_routing_precision_demo() rather than a literal.
             sites=("tests/test_routing_precision.py",),
@@ -1699,7 +1699,7 @@ def count_metrics() -> tuple[CountMetric, ...]:
             # Bare page, UI and video requests reach visual-qa, frontend and show-reel, and nine neighbours keep
             # their owners.
             # Six polite whole requests keep their skill (+6).
-            expected=1550,
+            expected=1582,
             # The one reviewed test pin. Every other test compares its payload
             # against build_routing_precision_demo() rather than a literal.
             sites=("tests/test_routing_precision.py",),

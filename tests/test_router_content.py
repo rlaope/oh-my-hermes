@@ -93,7 +93,6 @@ FEATURE_SURFACE_EXPOSURES = {
     "gateway-intent-card": ("workflow_skill", True),
     "executor-runtime-readiness": ("workflow_skill", True),
     "deliverable-package": ("workflow_skill", True),
-    "design-quality-gate": ("workflow_skill", True),
     "frontend": ("workflow_skill", True),
     "accessibility-audit": ("workflow_skill", True),
     "visual-qa": ("workflow_skill", True),
@@ -419,7 +418,7 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn("`wiki`", router.content)
         self.assertIn("Materials and visual summaries", router.content)
         self.assertIn(
-            "`design-quality-gate`, `frontend`, `accessibility-audit`, `visual-qa`, `materials-package`, `img-summary`, `report-package`, `deliverable-package`",
+            "`frontend`, `accessibility-audit`, `visual-qa`, `materials-package`, `img-summary`, `report-package`, `deliverable-package`",
             router.content,
         )
         self.assertNotIn("`frontend`, `accessibility-audit`, `visual-qa`, `materials-package`, `img-summary`, `report-package`, `deliverable-package`, `wiki`", router.content)
@@ -736,7 +735,6 @@ class RouterContentTests(unittest.TestCase):
         }
         generated_surface_exposures = set(FEATURE_SURFACE_EXPOSURES) - {
             "automation-blueprint",
-            "design-quality-gate",
             "frontend",
             "accessibility-audit",
             "visual-qa",
@@ -1871,8 +1869,6 @@ class RouterContentTests(unittest.TestCase):
                 "run-efficiency",
                 "provider-profile-posture",
                 "img-summary",
-                "design-orchestration",
-                "design-quality-gate",
                 "apple-design",
                 "frontend",
                 "accessibility-audit",
@@ -1940,12 +1936,6 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn("Ladder:", harness_registry)
         self.assertIn("Actions:", harness_registry)
         self.assertIn("Privacy `metadata_only`", harness_registry)
-        design_line = next(
-            line for line in harness_registry.splitlines() if line.startswith("- `design-quality-gate`:")
-        )
-        self.assertIn("visual_qa_observed_when_available", design_line)
-        self.assertIn("record_visual_qa", design_line)
-        self.assertIn("prepare_frontend_handoff", design_line)
         codebase_line = next(
             line for line in harness_registry.splitlines() if line.startswith("- `codebase-onboarding`:")
         )
@@ -2190,72 +2180,6 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn("is not generated-image evidence", safety)
         self.assertIn("visual_generation_receipt/v1", templates["img-summary"].content)
         self.assertIn("requested route apart from observed route", templates["img-summary"].content)
-
-    def test_design_quality_gate_contract_surfaces_stay_in_sync(self) -> None:
-        definitions = {definition.name: definition for definition in builtin_definitions()}
-        harnesses = {harness.name: harness for harness in builtin_harnesses()}
-        templates = {template.name: template for template in builtin_skill_templates()}
-
-        self.assertIn("design-quality-gate", definitions)
-        self.assertIn("design-quality-gate", harnesses)
-        self.assertIn("design-quality-gate", templates)
-        self.assertEqual(primary_harness_for_skill("design-quality-gate"), "design-quality-gate")
-        self.assertEqual(definitions["design-quality-gate"].category, "materials")
-        self.assertEqual(definitions["design-quality-gate"].phase, "design-quality-gate")
-        self.assertEqual(definitions["design-quality-gate"].quality_tier, "design-pro-gated")
-        self.assertIn("design_quality_gate/v1", definitions["design-quality-gate"].expected_outputs)
-        self.assertIn("visual_qa_evidence/v1 when observed", definitions["design-quality-gate"].expected_outputs)
-        self.assertIn("surface_quality_matrix/v1", definitions["design-quality-gate"].expected_outputs)
-        self.assertIn("comparative_quality_rubric/v1", definitions["design-quality-gate"].expected_outputs)
-        self.assertIn("CJK", " ".join(definitions["design-quality-gate"].safety_rules))
-        self.assertIn("web: responsive viewport", " ".join(definitions["design-quality-gate"].artifact_expectations))
-        self.assertIn("deck/PPT: slide rhythm", " ".join(definitions["design-quality-gate"].artifact_expectations))
-        self.assertIn("PDF/poster: print-safe", " ".join(definitions["design-quality-gate"].artifact_expectations))
-        self.assertIn("better than ordinary output", " ".join(definitions["design-quality-gate"].quality_bar))
-        self.assertIn("design_quality_gate/v1", harnesses["design-quality-gate"].expected_outputs)
-        self.assertIn("surface_quality_matrix/v1", harnesses["design-quality-gate"].expected_outputs)
-        self.assertIn("reference_packet_selected", harnesses["design-quality-gate"].evidence_ladder)
-        self.assertIn("surface_quality_matrix_prepared", harnesses["design-quality-gate"].evidence_ladder)
-        self.assertIn("comparative_quality_rubric_prepared", harnesses["design-quality-gate"].evidence_ladder)
-        self.assertIn("visual_qa_observed_when_available", harnesses["design-quality-gate"].evidence_ladder)
-        self.assertTrue(
-            {
-                "prepare_design_quality_gate",
-                "show_design_quality_gate",
-                "record_design_reference",
-                "record_content_qa",
-                "record_layout_qa",
-                "record_surface_quality_matrix",
-                "prepare_frontend_handoff",
-            }.issubset(set(VISIBLE_ACTIONS))
-        )
-        rubric = "references/design-critique-rubric.md"
-        self.assertIn(rubric, templates["design-quality-gate"].content)
-        self.assertIn(rubric, {item.relative_path for item in builtin_skill_reference_templates()
-                               if item.skill_name == "design-quality-gate"})
-        self.assertIn("surface_quality_matrix/v1", templates["design-quality-gate"].content)
-        self.assertIn("comparative_quality_rubric/v1", templates["design-quality-gate"].content)
-        self.assertIn("better than ordinary output", templates["design-quality-gate"].content)
-        self.assertIn("visual_qa_evidence/v1", templates["design-quality-gate"].content)
-        self.assertIn("Preferred harness for this skill: `design-quality-gate`", templates["design-quality-gate"].content)
-
-    def test_design_orchestration_contract_surfaces_stay_in_sync(self) -> None:
-        definitions = {definition.name: definition for definition in builtin_definitions()}
-        harnesses = {harness.name: harness for harness in builtin_harnesses()}
-        templates = {template.name: template for template in builtin_skill_templates()}
-
-        self.assertIn("design-orchestration", definitions)
-        self.assertIn("design-orchestration", harnesses)
-        self.assertIn("design-orchestration", templates)
-        self.assertEqual(primary_harness_for_skill("design-orchestration"), "design-orchestration")
-        self.assertEqual(definitions["design-orchestration"].category, "materials")
-        self.assertIn("design_orchestration/v1", definitions["design-orchestration"].expected_outputs)
-        self.assertIn("executor-neutral", definitions["design-orchestration"].handoff_policy)
-        self.assertEqual(recommend_module._SKILL_POLICIES["design-orchestration"].next_action, "prepare_design_orchestration")
-        self.assertIn("prepared", recommend_module._SKILL_POLICIES["design-orchestration"].evidence_boundary)
-        self.assertIn("design-orchestration", installable_skill_names())
-        self.assertIn("design_orchestration/v1", templates["design-orchestration"].content)
-        self.assertIn("Preferred harness for this skill: `design-orchestration`", templates["design-orchestration"].content)
 
     def test_frontend_contract_surfaces_stay_in_sync(self) -> None:
         definitions = {definition.name: definition for definition in builtin_definitions()}

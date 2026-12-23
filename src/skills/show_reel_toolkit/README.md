@@ -4,14 +4,8 @@ This is executable **companion data**, not an OMH renderer command. Catalog,
 install, update, routing and doctor only materialize/read its declared UTF-8
 bytes. They never import/run these scripts or install production tools.
 
-The engine (`assets/engine/engine.js`, `fx.js`, example `scenes.js`) is
-revfactory/showreel at `64521220a2f8e91cb9894400c48c15b7f45205d6`, unmodified
-below an attribution notice. The scripts are modified MIT derivatives of the same
-revision. Copyright (c) 2026 Minho Hwang (revfactory). Full license:
-`LICENSE.upstream`; per-file source hashes, classification and modification
-notices: `upstream-manifest.json`. The craft references (`references/craft-*.md`)
-are complete English translations of upstream's references. Font, brand,
-recording and other asset rights are separate from the code license.
+Limits, capture contract, colour, policy keys, metric definitions, provider scripts,
+locales, audio details and licence are in `REFERENCE.md`.
 
 ## Explicit host invocation
 
@@ -20,38 +14,42 @@ this README and script help with ordinary file tools. Hermes may use
 `read_file(<skill_dir>/toolkit/README.md)`; portable hosts use their own file
 reader. No Hermes-only tool is needed to use the portable kit.
 
-Prerequisites: Python >=3.11; Node, an **explicitly supplied** local
-`puppeteer-core` dependency root, a Chrome or chrome-headless-shell executable,
-FFmpeg with libx264 and FFprobe for capture. Optional: numpy for
-`music_tools.py analyze`/`gap`, Pillow for `prep_images.py` and labelled contact
-sheets, `swiftc` on macOS for cutouts. No npm/pip/font setup, CDN, provider
-account or home font scan is performed; the only network-reaching scripts are the
-opt-in provider scripts below, which run only when you invoke them. `preflight.py` reports
-what is present. Use only explicit licensed local TTF/OTF fonts for rendering:
-the cmap gate does not support WOFF/collections. A missing font/tool/glyph is
-HOLD, never substitution. Only macOS capture execution has been exercised;
-Linux/Windows render execution is HOLD/refused while installing the data stays
-portable. Host smokes used chrome-headless-shell 145 and 152 with puppeteer-core
-25.15.0.
+Prerequisites: Python >=3.11; Node, an **explicitly supplied** local `puppeteer-core`
+dependency root, a Chrome or chrome-headless-shell executable, FFmpeg with libx264 and
+FFprobe for capture. Optional: numpy for `music_tools.py analyze`/`gap`, Pillow for
+`prep_images.py`, `swiftc` on macOS for cutouts. No
+npm/pip/font setup, CDN, provider account or home font scan is performed; the only
+network-reaching scripts are the opt-in provider scripts in `REFERENCE.md`, which run
+only when you invoke them. `preflight.py` reports what is present. Use only explicit
+licensed local TTF/OTF fonts for rendering: the cmap gate does not support
+WOFF/collections. A missing font/tool/glyph is HOLD, never substitution. Only macOS
+capture execution has been exercised; Linux/Windows render execution is HOLD/refused
+while installing the data stays portable. Host smokes used chrome-headless-shell 145,
+152 and 158 with puppeteer-core 25.15.0 and 26.3.0.
 
 ```sh
 S=toolkit/scripts
-python $S/preflight.py --browser /explicit/chrome-headless-shell --dependency-root /explicit/node_modules
-python $S/new_project.py PROJECT --ratio 16:9 --duration 60 --font /explicit/Display.ttf --font /explicit/Mono.ttf --language en
-python $S/timeline.py PROJECT/script.json --music-analysis audio/music/analysis.json
+python3 $S/preflight.py --browser /explicit/chrome-headless-shell --dependency-root /explicit/node_modules
+python3 $S/new_project.py PROJECT --ratio 16:9 --duration 60 --font /explicit/Display.ttf --font /explicit/Mono.ttf --language en
+python3 $S/new_project.py PROJECT --channel shorts --duration 30 --font "/explicit/My Display.ttf" --bg "#101418" --ink "#f2f2f2" --accent "#3a7bd5"
+python3 $S/timeline.py PROJECT/script.json --music-analysis audio/music/analysis.json
 node $S/render.mjs --dir PROJECT/reel --out PROJECT/qa/stills_s01 --stills 0.5,3.2,5.4 $TOOLS
 node $S/render.mjs --dir PROJECT/reel --out PROJECT/qa/stills_all --every 0.5 $TOOLS
 node $S/render.mjs --dir PROJECT/reel --out PROJECT/out/draft.mp4 --scale 0.5 $TOOLS
-python $S/contact_sheet.py --video PROJECT/out/draft.mp4 --every 1 --out PROJECT/qa/sheet_draft.png
+python3 $S/contact_sheet.py --video PROJECT/out/draft.mp4 --every 1 --out PROJECT/qa/sheet_draft.png
+python3 $S/contact_sheet.py --video PROJECT/out/draft.mp4 --beats --timeline PROJECT/timeline.json --out PROJECT/qa/sheet_beats.png
+python3 $S/contact_sheet.py --video PROJECT/out/draft.mp4 --cuts --timeline PROJECT/timeline.json --out PROJECT/qa/sheet_cuts.png
+python3 $S/contact_sheet.py --video PROJECT/out/draft.mp4 --story 12 --out PROJECT/qa/story.png
+python3 $S/film_measure.py measure PROJECT/research/reference.mp4 --out PROJECT/research/reference.json
+python3 $S/film_measure.py compare PROJECT/research/reference.mp4 PROJECT/out/draft.mp4 --sheet PROJECT/qa/compare.png --out PROJECT/qa/compare.json
+python3 $S/sound_cues.py PROJECT/timeline.json --video PROJECT/out/draft.mp4 --sounds PROJECT/sounds.json --check
 node $S/render.mjs --dir PROJECT/reel --out PROJECT/out/video.mp4 --sub 4 $TOOLS
-python $S/synth_music.py toolkit/examples/music-spec.json --out PROJECT/audio/music/score.wav
-python $S/music_tools.py analyze PROJECT/audio/music/score.wav
-python $S/music_tools.py analyze PROJECT/audio/music/track.wav --bpm 174 --start 0 --window 40 --out PROJECT/audio/music/analysis.json
-python $S/mix.py PROJECT/mix-spec.json --out PROJECT/audio/mix.wav --ffmpeg /explicit/ffmpeg
-python $S/finish.py --video PROJECT/out/video.mp4 --audio PROJECT/audio/mix.wav --name "Title_60s" --outdir PROJECT/out/final
-python $S/qa_check.py PROJECT/out/final/Title_60s.mp4 --audio-mode music-only --policy PROJECT/qa-policy.json --ffmpeg /explicit/ffmpeg --ffprobe /explicit/ffprobe
-python $S/motion_check.py PROJECT/out/draft.mp4 --ffmpeg /explicit/ffmpeg --ffprobe /explicit/ffprobe --profile general --holds PROJECT/intentional-holds.json
-python $S/motion_check.py PROJECT/out/final/Title_60s.mp4 --ffmpeg /explicit/ffmpeg --profile kinetic --endcard 3 --reference PROJECT/research/reference.mp4
+python3 $S/music_tools.py analyze PROJECT/audio/music/track.wav --bpm 174 --start 0 --window 40 --out PROJECT/audio/music/analysis.json
+python3 $S/mix.py PROJECT/mix-spec.json --out PROJECT/audio/mix.wav --ffmpeg /explicit/ffmpeg
+python3 $S/finish.py --video PROJECT/out/video.mp4 --audio PROJECT/audio/mix.wav --name "Title_60s" --outdir PROJECT/out/final
+python3 $S/qa_check.py PROJECT/out/final/Title_60s.mp4 --audio-mode music-only --aspect 16:9 --policy PROJECT/qa-policy.json --ffmpeg /explicit/ffmpeg --ffprobe /explicit/ffprobe
+python3 $S/motion_check.py PROJECT/out/draft.mp4 --ffmpeg /explicit/ffmpeg --ffprobe /explicit/ffprobe --profile general --holds PROJECT/intentional-holds.json
+python3 $S/motion_check.py PROJECT/out/final/Title_60s.mp4 --ffmpeg /explicit/ffmpeg --profile kinetic --endcard 3 --reference PROJECT/research/reference.mp4
 ```
 
 `$TOOLS` stands for `--browser /explicit/chrome-headless-shell --dependency-root
@@ -66,11 +64,16 @@ Never use secrets or unreviewed scripts.
 
 `new_project.py` creates `research/`, `assets/{img,photos,gen,cutout,logo}/`,
 `audio/{vo,music,sfx}/`, `qa/`, `out/` and `reel/` with `engine.js`, `fx.js`,
-`index.html`, an empty `scenes.js` holding `REEL.config`,
-`_example_scenes.js` (API example, not loaded), a stub `timeline.js` and
-`fonts/fonts.css`. `fonts.css` declares only the `--font` files, with the family
-and weight range read from each font, and points the `index.html` font tokens at
-them. Edit the colour tokens per art direction; they are grey placeholders.
+`index.html`, `scenes.js`, a stub `timeline.js` and `fonts/fonts.css`. `scenes.js`
+holds `REEL.config` and one scene marked PLACEHOLDER; delete that scene before
+writing the film. `script.json` starts with that one scene and no lines or sounds;
+put the film's scenes there and run `timeline.py` on it. `--ratio` or `--channel` sets the canvas (youtube and web 16:9;
+shorts, reels and tiktok 9:16; feed 4:5; square 1:1), or give `--width` and
+`--height`. `--bg`, `--ink` and `--accent` fill the colour tokens in `index.html`;
+without them they are grey. `fonts.css` declares only the `--font` files, with the
+family and weight range read from each font. A font whose file name is not plain
+ASCII, or has spaces, is copied under a safe name; `project.json` keeps the original
+as `source_name`.
 
 The renderer serves the project folder (the reel's parent), so scenes reach
 `../assets/...` as upstream does, but only the files listed in `project.json`
@@ -80,206 +83,50 @@ project-relative path to `render_files` (and to `input_sha256` when you want the
 digest pinned). `project.json` width, height, duration and fps must equal
 `REEL.config`; the renderer compares them.
 
+ES modules, import maps, wasm, GLB/GLTF with external textures, HDR and KTX2 load
+from local files. Every file reached must be in `render_files`, including the ones a
+library imports itself. An import map goes inline in `index.html`; any other inline
+script is refused. Names may contain spaces, Hangul and `. _ - @ + , ( ) [ ]`.
+
 `project.json` can also declare `cuts`, at most 4096 strictly increasing numeric
 seconds inside `(0, duration)`. Keep hard-cut scene boundaries at exactly these
 times. The cut-aware `--sub`/`--shutter` sampler slides the shutter window inside
 the shot of each output time (and shrinks it for a shorter shot), so samples
 cannot blend across declared cuts. An output exactly at a cut belongs to the new
 shot. With no cuts, centered shutter sampling is unchanged; success receipts
-record the `cuts` count. No engine asset changes or half-frame cut shifts are
-needed.
+record the `cuts` count. No half-frame cut shifts are needed.
 
-## Opt-in provider scripts
+## Footage
 
-`eleven.py` (ElevenLabs TTS, STT, SFX, music, voice lookup), `narrate.py`
-(script.json narration lines with character alignment into `audio/vo/`) and
-`codex_ref_image.sh` (reference-photo image generation through codex) reach a
-provider. They are package data like everything here: OMH core never imports or
-runs them, and nothing runs them on install, update or routing. They run only
-when you invoke them, with your own credentials:
+List a local `.mp4`, `.mov`, `.m4v`, `.webm` or `.mkv` in `render_files` and draw it
+with `REEL.video` in a scene's `setup`. FFmpeg extracts only the source frames the
+render needs, and each output frame shows one of them, picked by source timestamp,
+at any source frame rate. `--sub` blurs the page around the footage but does not
+blend its frames. A `<video>` element is refused in a render, and an HDR (PQ or HLG)
+source needs an SDR conversion first. The receipt's `videos` entry gives the first,
+last and distinct source frames used. The browser preview seeks the same file, so it
+is close but not the reference.
 
-- `eleven.py` and `narrate.py` read the key only from `ELEVENLABS_API_KEY` in the
-  environment (no `.env`, home or config lookup) and pass it to `curl` on stdin,
-  never in argv, files or logs. Without it they print why and exit 2 having sent
-  nothing. Credits are spent on your account; `narrate.py --only` regenerates
-  single lines.
-- `codex_ref_image.sh` needs your signed-in `codex` CLI on PATH and exits 2
-  without it.
-- Voice and language come from the brief's voice_policy and content locale; the
-  scripts never choose them. Without a key the procedure falls back to the
-  music-and-captions version: `synth_music.py` for music, on-screen text instead
-  of narration, code-drawn or supplied visuals instead of generated images.
-- `eleven.py sfx-kit` reads `assets/sfx_presets.json` (upstream's preset prompts).
+## Render flags
 
-## Capture contract
+Serial capture only, piped to FFmpeg. `--sub N --shutter 0.5` averages N sub-frame
+captures per output frame (upstream's 180-degree shutter); `--scale s` sets
+deviceScaleFactor (s<1 draft at reduced size, s>1 supersampled back to the page size);
+`--crf` defaults to 16, `--preset` to medium. `--fps N` renders at a lower rate for a
+draft; it cannot exceed the project's fps. Measure motion, cuts and sound cues on a file
+at the full rate.
 
-`window.__seek(seconds)` writes deterministic state synchronously (it may return a
-promise for explicit readiness); `__ready` is true only after font/image
-preparation; `__error` fails the adapter; `__meta` binds width/height/duration/fps.
-The page loads with `?render=1`, so upstream's preview player stays hidden. The
-host awaits seek/font/image readiness and compositor screenshot completion.
-Running CSS/Web Animations are refused. Shuffled seeks must match decoded pixels
-in the pinned tool/font environment; no cross-platform MP4 byte equality claim.
+## Refusals
 
-Serial capture only, piped to FFmpeg. `--sub N --shutter 0.5` averages N
-sub-frame captures per output frame (upstream's 180-degree shutter); `--scale s`
-sets deviceScaleFactor (s<1 draft at reduced size, s>1 supersampled back to the
-page size); `--crf` defaults to 16, `--preset` to medium. Chrome runs with
-`--disable-gpu-vsync --disable-frame-rate-limit`, so each capture waits on the
-seek and the screenshot, not on the next vsync tick. Repeated renders with the
-same settings stay byte-identical; a frame where two scenes overlap can differ
-by a few code values from a render made before these flags. No workers, chunking,
-stale resume or exists-only caching. Existing output/receipt refuses; a failure
-writes `.failure.json` and keeps the partial folder. The loopback static server
-serves only realpath-contained, symlink-free allowlisted files; sibling-prefix,
-traversal, URL, encoded path, external request and range access refuse.
-Page/font/image errors fail before final success; cancellation/timeout reaps local
-children/browser and server. The default colour path applies
-the BT.709 matrix and limited range and leaves the transfer alone, so the page's
-`#101010` decodes as `#101010` (within 1 code on test patches, saturated colours
-included). The file is tagged BT.709. A colour-managed player that applies its own
-BT.709 curve, such as QuickTime, shows darks a little lighter than the page; no
-single file matches both kinds of player. `--color zscale` converts the sRGB
-transfer for a BT.709 grading pipeline and lifts `#101010` to about `#1c1c1c` in
-browsers and most players. Full decode, frame count, dimensions and colour tags are
-checked before the success receipt.
+Running CSS/Web Animations are refused. Existing output/receipt refuses; a failure
+writes `.failure.json` and keeps the partial folder. The loopback static server serves
+only realpath-contained, symlink-free allowlisted files; sibling-prefix, traversal, URL,
+undeclared path, external request and range access refuse. Page/font/image errors fail
+before final success; cancellation/timeout reaps local children/browser and server.
 
-Bounds: 1/60..600 seconds; 1..60 fps; integral duration*fps <=36000; even
-16..4096 dimensions; <=20 billion page pixels and <=100 billion captured pixels
-(scale and sub included); <=512 input files, 32 MiB per input and 256 MiB total
-snapshotted asset bytes; <=512 MiB per encoded output or still folder;
-symlink-free regular JSON specs <=1 MiB; wall timeout 1..21600 s (default 1800).
-Audio <=5,760,000 stereo sample frames; rates 8/16/24/44.1/48kHz. These are
-resource policy bounds, not film defaults. No partial file or parse failure
-becomes a measured zero/success.
-
-## Locales
-
-Content language follows `references/brief-and-locales.md`. Use explicit
-language, direction and font families per run; literal tokens (URLs, commands,
-IDs) stay isolated LTR runs. Arabic stays an intact shaped run; never reverse
-strings. `project.json` `texts` optionally lists runs to glyph-check before
+`project.json` `texts` optionally lists runs to glyph-check before
 capture; every captured frame's visible text is checked against the declared
-fonts' cmaps. Coverage, loaded fonts and representative renders do **not**
-certify shaping, cultural copy, legibility or native-language correctness.
-
-## Audio
-
-`synth_music.py` supplies seeded section notes/energy/BPM and optional
-`tick`/`boom`/`whoosh` events; it is a modest local score, not a licensed
-orchestral track. `music_tools.py analyze` reads tempo, downbeats and hits from
-any chosen track (`analysis.json`); `timeline.py script.json --music-analysis`
-turns them into `barN`/`music.hitN`/`music.dropN` cues and writes `timeline.json`
-plus `reel/timeline.js`. `analyze FILE --bpm HINT --start SECONDS --window SECONDS`
-fits a bounded passage with a tempo/phase search within ±8% of the hint, without
-slow-tempo folding. Without a hint it retains existing tempo behavior and adds
-`alternatives` (half/double candidates within 60–200 BPM). Inspect `grid_strength`
-(0..1), any `warning: "tempo hint disagrees with the track"`, and `drops` (up to
-three time-ordered `{t, rise, bar}` rows; rise compares two bars after a downbeat
-to one bar before it). Timeline drop cues shift by the music start offset just
-like bar cues; `--start`/`--window` limit fitting, not source trimming.
-
-Narration lines in `script.json` need per-line clips and
-character alignment in `audio/vo/` first; without them timeline.py reports the
-missing lines and exits 1. The opt-in `narrate.py` produces them with your own
-key. An approved local recording can be supplied by hand in the same shapes:
-
-- `audio/vo/<id>.mp3`: the line's clip (timeline.py decodes it with FFmpeg for
-  the loudness envelope; mix it from a WAV conversion of the same clip).
-- `audio/vo/<id>.align.json`: `{"characters": [...], "character_start_times_seconds": [...],
-  "character_end_times_seconds": [...]}`, one entry per character of the line's
-  `tts` text (spaces included), times in seconds from the clip start. Word timing
-  and narration cues come from these arrays.
-- `audio/vo/report.json`: `{"<id>": {"speech_start": 0.12, "speech_end": 2.84}, ...}`,
-  the first and last spoken instants inside each clip.
-
-Without character alignment, place lines and cues with `timing.json` instead
-(explicit seconds/frames), which needs no narration files.
+fonts' cmaps.
 
 Mix accepts explicit stereo 16-bit PCM WAV at one declared sample rate; missing,
-corrupt or mismatched audio refuses (convert explicitly first). Modes are
-`muted`, `music-only`, `narration`, `narration+bed/SFX`. Required tracks never
-disappear silently. Music gain automation is `[[seconds,dB],...]`; events use
-`at` numeric or exact cue ID and `align:start|peak|end`. Speech energy ducks the
-bed and restores it outside speech; stems survive, written before the master gain.
-The sum is then measured, moved to `--target-lufs` (default -14) with one constant
-gain and limited to -1.5 dBTP; a mix that still misses refuses and writes nothing.
-This needs `--ffmpeg` (default from PATH); `--no-normalize` writes the unmeasured sum.
-Measure the **final AAC** with QA and the chosen `--policy` JSON
-(`lufs`, `true_peak`, `duration`, `fps`, `frames`, `max_bytes`, `width`,
-`height`). QA also reports black stretches, one- or two-frame full black/white
-flashes, sound that ends more than 0.25 s from the picture, and in modes with
-music, over 1 s of digital silence at either end (3 s when the sound fades), each
-with times; `measurements.silences` lists every quiet stretch. Black means code 7 or darker with no mark
-over 0.005% of the frame (10x10 px at 1080p); dark scenes pass.
-The policy declares intended ones: `black_beats`, `flash_beats` and `silent_beats` take
-`[{"start":3,"end":3.7,"reason":"breath before the drop"}]`, and
-`max_edge_black_s` (default 1) and `max_av_difference_s` (default 0.25) set the
-fade and length allowances. A wholly black film never passes. A parse or decode failure is HOLD/nonzero.
-
-## Independent acceptance
-
-Use `references/kinetic-type.md` only when the selected concept is kinetic
-typography for a hype launch or teaser, never for an explainer or evidence film.
-For reference-led work, measure the approved reference first with the same motion
-method, keep its hash and active range, then pass `--reference REF.mp4` when
-checking the candidate. Reference metrics never alter the candidate verdict.
-
-`motion_check.py VIDEO --ffmpeg PATH [--ffprobe PATH] --profile general|kinetic`
-measures native fps (capped at 60), area-scaled 320x180 gray frames. `change_area`
-is the fraction of pixels whose luma moved >24 since the prior frame. A still
-stretch is judged on blurred frames 0.25 s and 0.15 s apart: under 0.45% of pixels moved >3; slow movement that shows over 1 s is not still. Each run
-is labelled `frozen` or `small_motion_only` (a cursor). A cut is
-above 0.45 with an absolute mean-luma jump >18 or area >0.6. Receipts include still share/runs, longest unannotated still, cuts per
-10 s, mean change area, high-motion share (area >0.12), and flash-pair count.
-These heuristics are not optical flow or a median-flow gate.
-
-- `--profile general` (default): REVISE for an unannotated still run >1.0 s.
-- `--profile kinetic`: REVISE for `still_share > 0.40` or an unannotated still
-  run >0.6 s. Do not use it as a universal explainer pacing rule.
-- `--endcard SECONDS` excludes the final seconds from **every** metric; the
-  example `--endcard 3` is not a required end-card length.
-- `--holds FILE` accepts authored intervals such as
-  `[{"start":0,"end":1,"reason":"reading hold reviewed in storyboard"}]`.
-  A nonempty reason is required. Only the covered part of a still run is exempt;
-  holds do not exempt aggregate still share or flash review.
-- Flashes are opposing mean-luma jumps >40 counted as pairs (up/down or down/up),
-  not individual changes. `max_flashes_per_s` is the largest pair count in a
-  one-second window. A ground flip without a return is not a flash. Both profiles
-  REVISE with `flash_review_required`, with the start times in `at`, when that count is >3. Brightness heuristics
-  never certify photosensitivity or accessibility safety.
-
-Motion JSON binds `artifact_sha256` to `profile`, `metrics`, `policy`, `issues`,
-`limitations` and `artistic: "not_observed"`. `--reference` adds a reference path,
-hash and metrics. A freeze needs review, not a post-hoc intentional-hold label.
-Strict issues exit nonzero.
-
-Technical QA binds SHA256 and full decode to measured checks. Put delivery
-constraints in the JSON passed to `qa_check.py --policy`, including
-`max_h264_level` and `hardware_decode` when required; these are policy keys, not
-standalone CLI flags. For example:
-
-```json
-{"max_h264_level": 42, "hardware_decode": true}
-```
-
-`max_h264_level` checks ffprobe stream `level` (42 for Level 4.2, 52 for Level
-5.2; choose for the intended 1080p/4K delivery). A non-H.264 stream fails this
-policy; measurements add `h264_level`. With `hardware_decode: true`, macOS fully
-decodes using FFmpeg `-hwaccel videotoolbox` and any error line is REVISE. On
-other OS the check is HOLD, "not observable on this host", so overall cannot be
-PASS. Software decode and level compliance alone do not certify target playback.
-
-The mix report adds `buried_hits: [{"at": 1, "file": "hit.wav", "sfx_db": -18,
-"bed_db": -12}]` when a placed SFX's first 100 ms RMS is below the music bed in
-the same interval, after bed automation and ducking. No SFX or muted mode yields
-`[]`. This is a diagnostic, never automatic gain adjustment: review cue and level
-choices, edit the authored mix, and remeasure final AAC. It is not listening.
-
-A technical PASS never fills artistic, STT or native-language approval, and is not
-full-speed watching or hearing: those are pending owner-watch items that do not
-block PASS. Open every contact sheet you make and look at it.
-Critique every segment (keep/fix/rebuild), rebuild the weakest with before/after
-evidence and both cut boundaries, and review the final encoded result. Reject
-repeated headline/card/rail grammar even when all technical checks pass. Delivery,
-receipt and public publication remain separate observations.
+corrupt or mismatched audio refuses (convert explicitly first).

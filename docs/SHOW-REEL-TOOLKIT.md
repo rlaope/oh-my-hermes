@@ -6,14 +6,14 @@ brief-led concept exploration, per-segment direction and targeted revision.
 Keep a locked direction for repairs. Compare independent approaches when a
 creative decision is open and the brief and budget allow it.
 The same installed skill also carries **optional executable companion data**:
-upstream's time-pure engine (`REEL` scenes, cues, beats, kinetic type helpers,
-`FX` camera/impact/wipe/floor/dust/rays/flash/letterbox/vignette/grain/HUD/subtitle
-layers and an API example), the upstream project layout, local score/SFX,
+a time-pure engine derived from upstream (`REEL` scenes, cues, beats, kinetic type
+helpers, exact footage layers, `FX` camera/wipe/subtitles and a placeholder scene),
+the upstream project layout,
 music analysis, cue-aligned mix and stems, exact-frame local capture with
 supersampling and sub-frame motion blur, contact sheets, image prep, finishing
 and measured technical/motion diagnostics. The `references/craft-*.md` pages are
 complete English translations of upstream's craft references (workflow, brief,
-story, audio, images, design, engine, techniques, QA). An example scene does not
+story, audio, images, design, engine, techniques, QA). A placeholder scene does not
 complete a commissioned film.
 
 ## Where the real tools are
@@ -23,7 +23,9 @@ Use a file reader relative to the loaded skill's base directory to read
 Native Hermes exposes `skill_dir`; use `read_file` on files beneath it if its
 linked-files index does not enumerate the toolkit. Portable hosts use ordinary
 file tools and their loaded base directory, not Hermes-only commands.
-The README contains the complete operator recipes, API, bounds and failure modes.
+The README contains setup, project layout, the commands, footage and the first
+refusals; `toolkit/REFERENCE.md` contains the bounds, capture contract, policy keys,
+metric definitions, provider scripts and audio details.
 
 All five paths carry identical reviewed bytes: repository tap, managed native
 install/update, explicit local-source pack conversion, portable Agent Skills
@@ -50,14 +52,15 @@ Neither a manifest nor a plan authorizes dependency installation or publication.
 Initialization/timeline/local PCM need Python >=3.11. Capture needs explicit local
 Node, `puppeteer-core` dependency root, browser executable, FFmpeg with libx264,
 and FFprobe; FFmpeg zscale is needed only for `--color zscale`. numpy (music analysis),
-Pillow (image prep, labelled sheets) and macOS `swiftc` (cutouts) are optional. No automatic npm/pip/font download, home/account scan, CDN,
+Pillow (image prep) and macOS `swiftc` (cutouts) are optional. No automatic npm/pip/font download, home/account scan, CDN,
 paid music/voice/STT or provider client. Fonts/media are separate licensed inputs.
 Capture checks TTF/OTF cmap coverage plus actual font/image readiness; that is not
 shaping, accessibility or native-language certification. Text is intact by default,
 with per-run language/direction and isolated literal LTR tokens in mixed RTL text.
 
 The explicitly tested capture adapter is Puppeteer on **macOS**, with Chrome
-headless-shell 145.0.7632.6 and 152.0.7977.54 and puppeteer-core 25.15.0. The full Chrome headless
+headless-shell 145.0.7632.6, 152.0.7977.54 and 158.0.8127.18 and puppeteer-core
+25.15.0 and 26.3.0. The full Chrome headless
 surface path stalled on the observed host. Linux/Windows optional render execution
 is HOLD/refused; installing/copying inert support data remains cross-platform.
 Missing required tools, fonts/glyphs, tracks, bad timelines, page errors, timeout,
@@ -89,8 +92,9 @@ observations separate. Technical PASS and source inspection cannot fill artistic
 fields; required unobserved checks remain HOLD/`not_observed`. Watching at full
 speed and hearing the mix are owner-watch items: pending, never claimed, not
 blocking PASS. Audio
-modes explicitly distinguish muted from missing required tracks; the modest local
-score is a fallback, not orchestral/paid-service equivalence. Mix exports stems,
+modes explicitly distinguish muted from missing required tracks. Music comes from the
+user's own file, then a licensed library track, then a paid music API after the spend
+gate; no music is better than a synthetic placeholder. Mix exports stems,
 automation and speech-aware ducking. The sum is mastered to -14 LUFS under a
 -1.5 dBTP limit or refused; still measure the final AAC independently.
 Generated, attached, received and published are separate states.
@@ -100,12 +104,10 @@ Generated, attached, received and published are separate states.
 The companion engine and scripts are MIT material from revfactory/showreel at
 `64521220a2f8e91cb9894400c48c15b7f45205d6`, Copyright (c) 2026 Minho Hwang
 (revfactory). `toolkit/LICENSE.upstream` is verbatim; per-file notices and
-`toolkit/upstream-manifest.json` distinguish upstream files kept below a notice,
-modified scripts, original OMH helpers/guidance, the unchanged license and the
+`toolkit/upstream-manifest.json` distinguish modified engine files and scripts, original OMH helpers/guidance, the unchanged license and the
 translated `craft-*` references. Upstream's provider scripts (`eleven.py`,
-`narrate.py`, `codex_ref_image.sh`) ship as opt-in: they reach ElevenLabs or
-codex only when the user runs them with their own `ELEVENLABS_API_KEY` or
-signed-in codex, refuse with exit 2 otherwise, and are never run by OMH. The provenance inventory excludes its own
+`narrate.py`) ship as opt-in: they reach ElevenLabs only when the user runs them
+with their own `ELEVENLABS_API_KEY`, refuse with exit 2 otherwise, and are never run by OMH. The provenance inventory excludes its own
 self-hash; outer native/portable inventories hash it normally. Keep these notices
 in every distribution and reproducible source package; asset/font rights remain
 separate. See [Skill sources](SKILL-SOURCES.md).
