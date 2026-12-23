@@ -61,6 +61,7 @@ from datetime import date, datetime, time as datetime_time, timezone
 from http import HTTPStatus
 from itertools import chain
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 try:  # the folder chat record's lock (`folder-chats.lock`): fcntl on POSIX, msvcrt on Windows
@@ -8684,6 +8685,7 @@ VOICE_AUDIO_B64_MAX = (VOICE_AUDIO_MAX + 2) // 3 * 4
 VOICE_MIME = re.compile(r"(?:audio/[a-z0-9][a-z0-9.+-]{0,40}|video/webm)")  # what Hermes' transcribe route accepts
 VOICE_B64 = re.compile(r"[A-Za-z0-9+/]*={0,2}")
 VOICE_DETAIL = 300       # characters of Hermes' own error text passed on
+VOICE_PROMPT_HINT_MAX = 1000  # characters of the page's prompt hint passed on (`PROMPT_HINT_MAX` in tidy.ts)
 TRANSCRIPT_MAX = 20000   # characters of a transcript passed on
 # Read aloud: Hermes' speak route answers with its first audio file only, and on a host without ffmpeg each provider
 # chunk is its own file (Edge 5000, OpenAI 4096, an unknown provider 4000, NeuTTS and KittenTTS 2000 characters:
