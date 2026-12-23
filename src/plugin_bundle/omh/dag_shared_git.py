@@ -11,10 +11,14 @@ node's work (#4097).
 The guard is active only for a bound child session while at least one other
 non-`read_only`, non-`fanout` node in the same DAG run has an open attempt.
 With no other writing node out, or for the parent's own session or an unbound
-session, nothing is blocked here. Read-only git commands (`status`, `diff`,
+session, nothing is blocked here, except for a `read_only` node: it stays held
+when it is the only one out, because uncommitted work of finished nodes is still
+there to lose. Read-only git commands (`status`, `diff`,
 `log`, `stash list`, `stash show`) and path-limited staging/commits within the
 node's own write scope continue to pass, as do `add -A`/`-u`, `clean -f` and
-`reset` when every path they name is inside that scope.
+`reset` when every path they name is inside that scope. In a linked worktree of
+the repository every node's scope also counts from that worktree's root, as it
+does for a file write (#4120).
 
 A heredoc body is data, not commands, unless the command also runs a shell,
 `eval`, `source` or an expansion that could execute it. A script, an alias,
@@ -141,13 +145,15 @@ def shared_git_directive(
     record: Mapping[str, Any],
     node: Mapping[str, Any],
     active_siblings: Iterable[str],
+    worktree_root: Callable[[str, str, str], str | None],
     run_command: Callable[..., Mapping[str, object]] | None = None,
 ) -> dict[str, str] | None:
     """Return a `block` directive when ``command`` risks a sibling writer's checkout state, else None."""
     if not command or "git" not in command.lower():
         return None
     siblings = [str(s) for s in active_siblings if str(s)]
-    if not siblings:
+    read_only = node.get("read_only") is True
+    if not siblings and not read_only:
         return None
     pinned = record.get("workspace_root")
     base_raw = pinned if isinstance(pinned, str) and pinned else cwd
@@ -160,14 +166,19 @@ def shared_git_directive(
         if str(other.get("id", "")) in set(siblings)
         for entry in other.get("write_scope") or []
     ]
-    read_only = node.get("read_only") is True
     remote_backend = bool(record.get("backend"))
+
+    def scopes_at(folder: str) -> list[list[str]]:
+        """The node's own scope and its siblings', for git run in ``folder``."""
+        root = worktree_root(os.path.join(os.path.realpath(folder), ".git"), os.path.realpath(base_raw), base)
+        return [scope + [os.path.join(root, entry) for entry in scope] if root else scope
+                for scope in (own_scope, sibling_scopes)]
+
     reason = _inspect_command(
         command,
         start_cwd=start_cwd,
         base=base,
-        own_scope=own_scope,
-        sibling_scopes=sibling_scopes,
+        scopes_at=scopes_at,
         read_only=read_only,
         remote_backend=remote_backend,
         run_command=run_command,
@@ -412,8 +423,7 @@ def _inspect_command(
     *,
     start_cwd: str,
     base: str,
-    own_scope: list[str],
-    sibling_scopes: list[str],
+    scopes_at: Callable[[str], list[list[str]]],
     read_only: bool,
     remote_backend: bool,
     run_command: Callable[..., Mapping[str, object]] | None,
@@ -452,8 +462,7 @@ def _inspect_command(
                     nested,
                     start_cwd=segment_cwd,
                     base=base,
-                    own_scope=own_scope,
-                    sibling_scopes=sibling_scopes,
+                    scopes_at=scopes_at,
                     read_only=read_only,
                     remote_backend=remote_backend,
                     run_command=run_command,
@@ -468,8 +477,7 @@ def _inspect_command(
                 env_vars=env_vars,
                 segment_cwd=segment_cwd,
                 base=base,
-                own_scope=own_scope,
-                sibling_scopes=sibling_scopes,
+                scopes_at=scopes_at,
                 read_only=read_only,
                 remote_backend=remote_backend,
                 run_command=run_command,
@@ -671,8 +679,7 @@ def _inspect_git(
     env_vars: Mapping[str, str],
     segment_cwd: str,
     base: str,
-    own_scope: list[str],
-    sibling_scopes: list[str],
+    scopes_at: Callable[[str], list[list[str]]],
     read_only: bool,
     remote_backend: bool,
     run_command: Callable[..., Mapping[str, object]] | None,
@@ -682,6 +689,7 @@ def _inspect_git(
         return None
     if not _touches_workspace(effective_cwd, extra_targets, base):
         return None
+    own_scope, sibling_scopes = scopes_at(effective_cwd)
 
     if subcmd == "stash":
         flags, _before_dd, _after_dd, _saw_dd = _parse_subcmd_args(sub_args, valued=_STASH_VALUE_FLAGS)
@@ -889,12 +897,12 @@ def _refusal_message(
     node_id = str(node.get("id", ""))
     active_list = ", ".join(siblings)
     if read_only:
+        beside = f", while sibling writing node(s) ({active_list}) are active in this shared checkout" if siblings else ""
         return (
-            f"OMH blocked this git command for read-only DAG node {node_id} in run {run}: {reason}, "
-            f"while sibling writing node(s) ({active_list}) are active in this shared checkout. "
+            f"OMH blocked this git command for read-only DAG node {node_id} in run {run}: {reason}{beside}. "
             "Use read-only git (`git status`, `git diff`, `git log`, `git stash list`, `git stash show`) "
             "and write findings into your handoff report; only a writing node may stage its own files with "
-            "`git add -- <own paths>`."
+            "`git add -- <own paths>`. To try another state, use a copy outside this checkout and spell its path out."
         )
     scope_note = f" (your scope: {', '.join(own_scope)})" if own_scope else ""
     return (
