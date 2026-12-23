@@ -21,6 +21,7 @@ from unittest import mock
 
 from _kanban_stock import isolated_stock_command, isolated_stock_env
 from _local_package import load_local_package
+from _platform_support import requires_posix
 from _module_patch import patch_modules
 from test_kanban_lifecycle_e2e import _STOCK_SCHEMA_SQL, _commit_file, _git, _init_repo
 
@@ -45,6 +46,14 @@ ON = "plugins:\n  enabled: [omh]\n  entries:\n    omh:\n      settings:\n       
 def _read(body: object) -> tuple[str, list[str]]:
     problem, checks = card_contract.read(body)
     return problem, [check["check_id"] for check in checks]
+
+
+def _remove(folder: Path) -> None:
+    """Git's object files are read-only, and Windows deletes no such file."""
+    for path in folder.rglob("*"):
+        if path.is_file():
+            path.chmod(0o600)
+    shutil.rmtree(folder)
 
 
 class CardTextTests(unittest.TestCase):
@@ -164,7 +173,7 @@ class CardGateTests(unittest.TestCase):
     def approve_by_hand(self, run: int, metadata: str | None = None) -> None:
         """Hermes opens a run for the approval and removes the scratch workspace before it fires the hook."""
         self.sql("INSERT INTO task_runs (id, task_id, status, metadata) VALUES (?, ?, 'completed', ?)", run, TASK, metadata)
-        shutil.rmtree(self.repo)
+        _remove(self.repo)
         self.close(run=run)
 
     def verify(self) -> bool:
@@ -298,7 +307,7 @@ class CardGateTests(unittest.TestCase):
         self.claim()
         self.fix()
         self.assertTrue(self.verify())
-        shutil.rmtree(self.repo)  # Hermes does this before it fires the hook
+        _remove(self.repo)  # Hermes does this before it fires the hook
         self.close()
         self.assertEqual(self.status(), "done")
         self.claim(run=2)
@@ -327,7 +336,7 @@ class CardGateTests(unittest.TestCase):
         self.assertTrue(self.verify())
         self.request_review()
         self.claim(run=2, source="review")
-        shutil.rmtree(self.repo)
+        _remove(self.repo)
         self.close(run=2)
         self.assertEqual(self.status(), "done")
 
@@ -349,6 +358,7 @@ class CardGateTests(unittest.TestCase):
         self.approve_by_hand(run=4)
         self.assertEqual(self.status(), "blocked")
 
+    @requires_posix  # Windows starts no `.sh` file: docs/AGENT-BOARD.md
     def test_a_script_of_the_check_must_be_in_the_commit(self) -> None:
         (self.repo / "check.sh").write_text("#!/bin/sh\n", encoding="utf-8")
         (self.repo / "check.sh").chmod(0o755)
@@ -369,7 +379,7 @@ class CardGateTests(unittest.TestCase):
         self.assertTrue(self.verify())
 
     def test_a_workspace_without_git_says_what_to_do(self) -> None:
-        shutil.rmtree(self.repo / ".git")
+        _remove(self.repo / ".git")
         self.claim()
         with self.assertRaisesRegex(ValueError, "git init"):
             self.verify()
