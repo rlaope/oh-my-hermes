@@ -10,7 +10,7 @@ All notable changes will be documented here.
   turn a request into a card themselves, from the project, memory and earlier
   tasks. A board worker does it, the card closes only after its check passed, and
   the chat's model compares the result with "done when" before it sends you one
-  message. A check that passes before the work starts is refused. When you
+  short message, with OMH's own line about the check it ran below it. A check that passes before the work starts is refused. When you
   change your mind, the card and its check change with you, also while a worker
   runs or right after it finished. A worker's question waits for you. Threads and
   workers keep their tools. See

@@ -322,6 +322,10 @@ def transform_llm_output(**kwargs: Any) -> str | None:
     if stripped is not None:
         stripped = stripped if stripped.strip() else BLOCK_ONLY_REPLY
         kwargs = {**kwargs, "response_text": stripped}
+    told = main_session.written(kwargs)
+    if told is not None:
+        stripped = told
+        kwargs = {**kwargs, "response_text": told}
     changed = _transform_reply(**kwargs)
     session_id = str(kwargs.get("session_id") or "")
     if is_local_session_active(session_id):

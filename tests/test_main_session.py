@@ -16,7 +16,7 @@ import unittest
 from unittest import mock
 
 from _module_patch import patch_modules
-from omh.plugin_bundle.omh import card_contract, kanban_lifecycle, main_session
+from omh.plugin_bundle.omh import card_contract, chat_card, kanban_lifecycle, main_session
 from omh.plugin_bundle.omh.hooks import llm_hooks, result_transforms, tool_hooks
 
 try:
@@ -391,22 +391,39 @@ class NewsTests(BoardCase):
         for part in parts:
             self.assertIn(part, told["context"])
 
+    def reply(self, text: str, origin: str | None = "kanban_wake") -> str | None:
+        """What Hermes sends when the model answers this turn with `text`; None: the answer as it is."""
+        with self.chat(origin=origin):
+            return result_transforms.transform_llm_output(response_text=text, session_id=SESSION, turn_id=f"turn-{self.turns}", platform="cli", model="m")
+
     def test_a_result_reaches_the_model_whole_with_its_card(self) -> None:
         for text in ("로그인 버그를 고쳤습니다.\n\n- 테스트 7개 통과\n- 토큰 만료 60초", "x" * 500):
             tid = self.task("Fix the login")
             self.work(tid, done=text)
             self.judged(self.wake(tid), "Fix the login", CARD, text, "OMH ran no check")
 
-    def test_the_model_reads_what_omh_saw_itself(self) -> None:
+    def test_omh_says_itself_what_it_saw(self) -> None:
         tid = self.task("Fix the login")
         self.work(tid, done="Fixed.")
         check = {"check_id": "python3 -m unittest test_auth", "tier": "integration", "status": "passed", "exit_code": 0, "artifact_refs": []}
-        for ok, said in ((True, "`python3 -m unittest test_auth`"), (False, "OMH ran no check")):
+        line = f"✓ OMH: `python3 -m unittest test_auth` ({'a' * 10})"
+        for ok, said, sent in ((True, line, f"Done.\n\n{line}"), (False, "OMH ran no check", "Done.")):
             kanban_lifecycle._persist_and_return_receipt(
                 omh_home=self.home / "omh", hermes_home=self.home, board="default", task_id=tid, run_id=1, commit_sha="a" * 40,
                 checks_digest="d" * 64, dirty=False, ok=ok, checks=[check], lineage_parents={})
             (self.home / "omh" / "runtime" / "main_session_told.json").unlink(missing_ok=True)
             self.judged(self.wake(tid), said)
+            self.assertEqual(self.reply("Done."), sent, "the proven part does not depend on the model's words")
+        self.person("thanks")
+        self.assertIsNone(self.reply("Welcome."))
+
+    def test_a_result_is_three_lines_a_card(self) -> None:
+        tid = self.task("Fix the login")
+        self.work(tid, done="Fixed.")
+        self.wake(tid)
+        long = "Tokens expire on time, e.g. after 3.5 h. Tests pass. More.\n\n- Nobody checked prod. Look there.\n\n- 락은 없습니다. 나중에 필요합니다.\n- Left out."
+        self.assertEqual(self.reply(long), "Tokens expire on time, e.g. after 3.5 h. Tests pass.\n- Nobody checked prod.\n- 락은 없습니다.")
+        self.assertEqual(self.reply(long, origin=None), long, "the person wrote while it ran: the answer is for them too")
 
     def test_the_answer_about_a_result_is_one_answer(self) -> None:
         tid = self.task("Fix the login")
@@ -456,8 +473,8 @@ class NewsTests(BoardCase):
         self.work(second, done="two")
         self.work(third, crash=True)
         self.work(fourth, ask="Red or blue?")
-        self.judged(self.wake(first, second, third, fourth), "Alpha", "one", "Beta", "two", f"⚠ Gamma ({third}): crashed",
-                    f"⏸ Delta ({fourth})\n\nRed or blue?")
+        self.judged(self.wake(first, second, third, fourth), "Alpha", "one", "Beta", "two")
+        self.assertEqual(self.reply("A.\nB."), f"A.\nB.\n\n⏸ Delta ({fourth})\n\nRed or blue?\n\n⚠ Gamma ({third}): crashed")
 
     def test_a_close_that_was_taken_back_is_no_result(self) -> None:
         tid = self.task("Fix the login")
@@ -469,7 +486,8 @@ class NewsTests(BoardCase):
         for how in ({"crash": True}, {"ask": ""}):
             tid = self.task("Job")
             self.work(tid, **how)
-            self.assertIsNone(self.wake(tid))
+            self.assertIn("the language they wrote in", self.wake(tid)["context"])
+            self.assertIsNone(self.reply("It crashed. Hermes tries again. Nothing to do."))
 
     def test_an_answered_question_is_not_asked_again(self) -> None:
         tid = self.task("Refunds")
@@ -612,6 +630,53 @@ class ChangeTests(BoardCase):
         self.claim(tid)
         self.changed(tid, "running")
 
+    def test_a_dispatcher_tick_during_the_stop_changes_nothing(self) -> None:
+        tid = self.task("Old")
+        self.claim(tid)
+        worker, exited, started = subprocess.Popen(["sleep", "60"]), kbd._poll_worker_exit, []
+        self.addCleanup(worker.wait)
+        self.addCleanup(worker.kill)
+
+        def tick(*process):  # Hermes' dispatcher looks right after the worker is gone, before the card is taken back
+            worker.wait(5)
+            with kbc.connect_closing() as conn:
+                kbd.dispatch_once(conn, spawn_fn=lambda task, *_, **__: started.append(task.id))
+            return exited(*process)
+
+        with kbc.connect_closing() as conn:
+            kbd._set_worker_pid(conn, tid, worker.pid)
+        with mock.patch.object(kbd, "_poll_worker_exit", tick), mock.patch.dict(os.environ, {"HERMES_KANBAN_CRASH_GRACE_SECONDS": "0"}):
+            self.assertTrue(self.change(tid)["ok"])
+        with kbc.connect_closing() as conn:
+            self.assertNotIn("crashed", [event.kind for event in kb.list_events(conn, tid)])
+        self.assertEqual(started, [], "a second worker would lose the card again and work on beside the third")
+        self.changed(tid)
+
+    def test_a_stop_omh_made_is_no_news_whatever_hermes_writes(self) -> None:
+        reclaim = kb.reclaim_task
+        for kind in ("crashed", "timed_out", "gave_up", "blocked"):
+            for before in (True, False):
+                def stop(conn, task, **more):
+                    def write() -> None:
+                        with kb.write_txn(conn):
+                            kb._append_event(conn, task, kind, {"error": "signal 15"})
+                    if before:
+                        write()
+                    done = reclaim(conn, task, **more)
+                    if not before:
+                        write()
+                    return done
+
+                with self.subTest(kind=kind, before=before):
+                    tid = self.task("Old")
+                    self.claim(tid)
+                    with (mock.patch.object(kb, "reclaim_task", stop), mock.patch.object(chat_card, "_TICK", 0.1),
+                          kbc._dispatch_tick_lock(kb.kanban_db_path())):  # a dispatcher that never lets go
+                        self.assertTrue(self.change(tid)["ok"])
+                    self.assertEqual(self.wake(tid), SILENT)
+                    self.work(tid, crash=True)
+                    self.assertIn("News", self.wake(tid)["context"], "the next worker really crashed")
+
     def test_a_card_that_finished_just_before_runs_again(self) -> None:
         tid, child = self.task("Old"), self.task("Next step")
         with kbc.connect_closing() as conn:
@@ -703,7 +768,7 @@ class ChangeTests(BoardCase):
     def test_nobody_but_the_person_changes_a_card(self) -> None:
         running, crashed = self.task("Convert the files"), self.task("Crash")
         self.work(crashed, crash=True)
-        self.assertIsNone(self.wake(crashed))
+        self.assertIn("News", self.wake(crashed)["context"])
         with self.chat(origin="kanban_wake"):
             self.names()
             self.assertEqual(self.before("kanban_comment", {"task_id": running, "body": f"Title: New\n{NEW}"})["action"], "block")
@@ -774,7 +839,7 @@ class AnswerTests(BoardCase):
         self.work(crashed, crash=True)
         self.wake(asked)
         for tid in (silent, crashed):
-            self.assertIsNone(self.wake(tid))
+            self.assertIn("News", self.wake(tid)["context"])
             with self.chat(origin="kanban_wake"):
                 self.assertIsNotNone(self.names())
             self.assertEqual(self.answer(tid)["action"], "block")

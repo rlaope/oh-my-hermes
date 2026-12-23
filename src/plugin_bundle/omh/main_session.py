@@ -52,10 +52,16 @@ _NEXT = ("If the person's message asks for something to be made, changed or fixe
          "step is a card (kanban_create, or kanban_comment for a task that exists), not an answer. A question gets its answer.")
 _ACK = "If the person asked nothing else, your whole answer is this line, word for word: "
 _SHORT = "Tell the person what they will have, in at most two short sentences. No cause, no list: the card holds the rest."
-_JUDGE = ("[OMH main session] A worker finished. Write the person the one message they get about it: at most five short lines in the "
-          "language they wrote in, without a tool and without a question. Say first what they have now. Then hold the report against "
-          "the card's Done when and name what matters most of what is weak, was not checked or was decided for them. What holds "
-          "needs no word. Only the line about OMH's check was seen by OMH; the rest is the worker's word.")
+# After the report, not before it: there it is followed.
+_JUDGE = ("[OMH main session] Send the person one text message about this, in the language they wrote in, without a tool and without a question: "
+          "two or three lines for each card, on each line one sentence of at most 20 words, no headings.\n"
+          "Line 1: what they have now.\n"
+          "Line 2: what matters most of what is weak, was not checked or was decided for them.\n"
+          "Line 3: the second such thing; no line if there is none.\n"
+          "Hold the report against the card's Done when to find those two. Everything else stays on the card, tests that pass too: OMH's "
+          "line about its own check goes below your message as it stands.")
+_TROUBLE = ("[OMH main session] News about a task from the board; the person wrote nothing. Tell them in at most two short sentences, in the "
+            "language they wrote in, what happened and what they have to do, if anything.")
 
 
 @dataclass
@@ -64,7 +70,8 @@ class _Turn:
     home: Path
     hand_over: str
     narrowed: bool = False
-    judging: bool = False  # a finished task's result: one answer, no tool
+    results: int = 0  # finished cards this turn tells about: one answer, no tool
+    below: list[str] = field(default_factory=list)  # what goes under that answer as it stands
     marks: dict[str, int] = field(default_factory=dict)  # what counts as told once that answer is out
     looks: int = 0
     replies: dict[str, str] = field(default_factory=dict)  # tool call -> what the chat wrote above its card for the person
@@ -236,14 +243,27 @@ def _news(turn: _Turn, wake: str) -> dict[str, Any] | None:
                     others.append(f"⚠ {row['title']} ({task}): {row['kind']}")
             if last["id"] > abs(mark):
                 marks[_key(turn, board, task)] = last["id"]
-    if not tasks or (others and not done and not asks):
+    if not tasks:
         return None
+    if others and not done and not asks:
+        return {"context": _TROUBLE}
     if not done:
         _safe(_mark, marks)
         return {"action": "block", "message": "\n\n".join(asks + others) or "[SILENT]"}
-    turn.judging, turn.marks = True, marks
-    more = ["Add this below your message, word for word:", *asks, *others] if asks or others else []
-    return {"context": "\n\n".join([_JUDGE, *done, *more]), "alone": True}
+    turn.results, turn.marks = len(done), marks
+    turn.below += asks + others
+    return {"context": "\n\n".join(["[OMH main session] A worker finished.", *done, _JUDGE]), "alone": True}
+
+
+def written(kwargs: Mapping[str, Any]) -> str | None:
+    """`transform_llm_output`: a result is cut to three lines a card, and what OMH saw itself goes below it in OMH's words."""
+    turn, reply = _turns.get(str(kwargs.get("turn_id"))), kwargs.get("response_text")
+    if turn is None or not turn.results or not isinstance(reply, str):
+        return None
+    if _safe(_board_wake):
+        lines = [line for line in reply.splitlines() if line.strip()][:3 * turn.results]
+        reply = "\n".join(chat_card.first(line, 1 if at else 2) for at, line in enumerate(lines))
+    return "\n\n".join([reply, *turn.below])
 
 
 def answered(**kwargs: Any) -> None:
@@ -257,7 +277,9 @@ def _finished(turn: _Turn, board: str, row: sqlite3.Row) -> str:
     receipt = kanban_lifecycle.load_task_receipt(
         omh_home=runtime_paths.plugin_home(), board=board, task_id=row["task"], hermes_home=turn.home) or {}
     checks = ", ".join(f"`{check['check_id']}`" for check in receipt.get("checks", ())) if receipt.get("ok") is True else ""
-    seen = f"OMH, not you, ran {checks} on commit {receipt['commit_sha'][:10]}, and it passed." if checks else "OMH ran no check for this card."
+    if checks:
+        turn.below.append(f"✓ OMH: {checks} ({receipt['commit_sha'][:10]})")
+    seen = f"OMH's line: {turn.below[-1]}" if checks else "OMH ran no check for this card."
     # Hermes moves a note over 10,000 characters to a file, which this turn could not open.
     return (f"Card \"{row['title']}\":\n{(row['body'] or '')[:3500]}\n\n{seen}\n\n"
             f"The worker's report:\n{_text(row)[:4500] or '(none)'}")
@@ -323,7 +345,7 @@ def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | Non
     turn, name = _turns.get(str(kwargs.get("turn_id"))), str(kwargs.get("tool_name") or "")
     if turn is None or not turn.narrowed:
         return None
-    if turn.judging and _safe(_board_wake, failed=True):
+    if turn.results and _safe(_board_wake, failed=True):
         return _refuse("This turn is one answer about finished work. Write it now, without a tool.")
     if work := next((tool for tool in (name, *_wrapped(name, args)) if tool not in _KEPT), ""):
         return _refuse(f"This chat hands work over, so {work} does not run here. Give the work to the board with {_CREATE}.")
@@ -377,6 +399,7 @@ def _change(turn: _Turn, args: object, title: str, card: str) -> dict[str, Any] 
         return _refuse(why)
     turn.waiting.pop(task, None)
     turn.restarted.add(task)
+    _safe(_stopped, turn, task)
     return {"action": "modify", "args": {"body": chat_card.comment(turn.words)}}
 
 
@@ -443,6 +466,7 @@ def _filed(turn: _Turn, args: Mapping[str, Any], result: str) -> None:
 
 
 def _stopped(turn: _Turn, stopped: str) -> None:
+    """Whatever Hermes wrote about the task up to here is no news to the chat that stopped or changed it."""
     from hermes_cli import kanban_db_connect, kanban_db_notify
 
     for (board, task), rows in _events(turn, "t.id = ?", stopped).items():

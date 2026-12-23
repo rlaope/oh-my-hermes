@@ -4990,7 +4990,8 @@ terminal, Hermes Desktop and messaging chats. Hermes' own terminal chat
   already.
 - Change your mind in one line, at any time. The card gets your new wish and a
   new check. A worker that is on the old wish is stopped and starts again; a
-  card that just finished runs again. You get the result of the new wish only.
+  card that just finished runs again. You get the result of the new wish only,
+  and no word about the stop.
 - It can read files, search the web and answer questions about them, at most 12
   lookups per message. It can also look up a task, change it, stop it and pass
   on your answer. It loses shell, code, file changes, browser,
@@ -4998,9 +4999,10 @@ terminal, Hermes Desktop and messaging chats. Hermes' own terminal chat
   workers, scheduled runs and `delegate_task` children keep every tool.
 - The card closes only after its command passed on the final commit
   ([the card's contract](AGENT-BOARD.md#hold-a-card-to-its-own-contract)). Then
-  the chat's model gets one answer, without tools, to compare the result with
-  "done when" and name what is weak or was not checked, in a few lines. That is
-  the one message you get.
+  the chat's model compares the result with "done when" and sends you one
+  message: what you have now, and at most two things that are weak, unchecked or
+  were decided for you, one line each. Below it OMH writes which check it ran
+  itself and on which commit. The rest is on the card.
 - A worker's question reaches you as it stands. Only a message you send after
   you saw it can answer it, and the worker gets your own words. If several
   workers wait, the chat asks which one you mean.

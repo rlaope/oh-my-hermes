@@ -19,13 +19,18 @@ from typing import Any, Final
 from . import card_contract, check_command, kanban_lifecycle, runtime_paths
 from .tools import evidence_tool
 
-# Hermes ends a tool hook after 30 seconds, and stopping a worker may take ten of them.
+# Hermes ends a tool hook after 30 seconds: 12 to try a check, 5 to wait for a dispatcher tick, and a worker may take 6 to stop.
 _SECONDS: Final = 12.0
+_TICK: Final = 5.0
 _HEAD: Final = re.compile(r"[\s#*]*(reply|title)[*\s]*:[*\s]*(.*?)[*\s]*", re.IGNORECASE)
 _CODE_FILE: Final = re.compile(r"[^:]+\.(?:py|[cm]?[jt]sx?|rb|php|go|rs|sh)")
 # For the copy: a folder of this machine and nothing else, without anybody's git settings or hooks.
 _BARE_GIT: Final = {"GIT_ALLOW_PROTOCOL": "file", "GIT_NO_LAZY_FETCH": "1", "GIT_LFS_SKIP_SMUDGE": "1",
                     "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+
+
+def first(text: str, sentences: int) -> str:
+    return " ".join(re.split(r"(?<=[.!?。])\s+(?=[^a-z])", text)[:sentences])
 
 
 def head(body: object) -> tuple[str, str, str]:
@@ -35,7 +40,7 @@ def head(body: object) -> tuple[str, str, str]:
         if line:
             found[line[1].lower()] = line[2]
         lines.pop(0)
-    return " ".join(re.split(r"(?<=[.!?。])\s+", found["reply"])[:2]), found["title"], "\n".join(lines)
+    return first(found["reply"], 2), found["title"], "\n".join(lines)
 
 
 def already_passes(body: object, folder: object) -> str:
@@ -125,7 +130,12 @@ def change(home: Path, board: Any, task: str, title: str, body: str) -> str | No
                     "it reads now. If the person only answers a worker's question, call kanban_unblock; to drop the task, kanban_block.")
         kanban_db.edit_task(conn, task, title=title, body=body, board=board)
         kanban_lifecycle.unpin_card(omh_home=runtime_paths.plugin_home(), hermes_home=home, board=board, task_id=task)
-        kanban_db.reclaim_task(conn, task)  # stops a worker; without one it does nothing
+        until, stopped = time.monotonic() + _TICK, False
+        while not stopped:  # a dispatcher tick in between takes the stop for a crash and starts a worker that loses the card as well
+            with kanban_db_connect._dispatch_tick_lock(kanban_db.kanban_db_path(board=board)) as alone:
+                if stopped := alone or time.monotonic() > until:
+                    kanban_db.reclaim_task(conn, task)  # stops a worker; without one it does nothing
+            time.sleep(0 if stopped else 0.05)
         again = {"review": kanban_db.reopen_review_task, "blocked": kanban_db.unblock_task, "triage": kanban_db.specify_triage_task,
                  "done": _reopen}.get(kanban_db.get_task(conn, task).status)
         if again:
