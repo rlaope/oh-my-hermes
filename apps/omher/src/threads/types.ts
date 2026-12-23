@@ -52,22 +52,43 @@ export interface ThreadOpenResult {
 /** The model a thread runs on, as `thread.create` and `thread.open` say it. */
 export type ThreadModel = Pick<ThreadOpenResult, "model" | "provider" | "reasoning" | "reasoning_wire" | "reasoning_levels">;
 
+/** One Hermes project assigned to a bot's profile (bridge `projects.list` <- Hermes `projects.tree`). */
+export interface HermesProject {
+  id: string;
+  name: string;
+  path: string | null;
+  folders: string[];
+  is_auto?: boolean;
+  color?: string;
+  icon?: string;
+}
+
+/** Per-bot project listing from the bridge (`projects.list`). `supported: false` when Hermes lacks `projects.*`. */
+export interface BotProjectsState {
+  supported: boolean;
+  projects: HermesProject[];
+  session_projects: Record<string, string>;
+}
+
 export interface ThreadOps {
   "thread.create": { params: { bot: string; title?: string; cwd?: string; key?: string }; result: ThreadRow & ThreadModel };
   "thread.list": { params: { bot: string; watch_only?: boolean }; result: { threads: ThreadRow[]; watch_only?: true; partial?: boolean } };
   "thread.open": { params: { bot: string; thread: string; watch_only?: boolean }; result: ThreadOpenResult };
   "thread.remove": { params: { bot: string; thread: string }; result: { thread: string; archived: boolean } };
+  "thread.move": { params: { bot: string; thread: string; cwd: string }; result: { thread: string; cwd: string; branch?: string; git_repo_root?: string } };
+  "projects.list": { params: { bot: string }; result: BotProjectsState };
   /** The PRs the bot named in its answers in this thread, newest first (at most three), with GitHub's word on each
    *  through the person's own `gh` (BOUNDARY rules 21 and 40). `fresh`: the person pressed Refresh. */
   "thread.prs": { params: { bot: string; thread: string; fresh?: boolean }; result: { prs: unknown[] } };
 }
 
 export type ThreadEvent =
-  | { event: "thread.added"; bot: string; thread: string; title: string }
+  | { event: "thread.added"; bot: string; thread: string; title: string; cwd?: string }
   | { event: "thread.removed"; bot: string; thread: string }
+  | { event: "thread.moved"; bot: string; thread: string; cwd: string }
   /** The bot's main-chat answer (`message`) held an ```omher-thread``` block: the bridge opened `thread` for it and
    *  sent the block's task there. The main chat shows one link line under that answer. */
-  | { event: "thread.split"; bot: string; thread: string; title: string; message: string; task?: string; asked?: string }
+  | { event: "thread.split"; bot: string; thread: string; title: string; message: string; cwd?: string; task?: string; asked?: string }
   /** The answer held an ```omher-thread-route``` block naming an open thread: the main chat asks "Send this to
    *  <title>?". Nothing moves until the person presses Send there. */
   | { event: "thread.route"; bot: string; thread: string; title: string; message: string }
@@ -76,7 +97,7 @@ export type ThreadEvent =
    *  (`stage` limit, no error): the main chat says so, with Hermes' reason. */
   | { event: "thread.split_failed"; bot: string; title: string; message: string; stage: "create" | "send" | "limit" | "unasked"; error: string; thread?: string };
 
-const THREAD_EVENTS = new Set(["thread.added", "thread.removed", "thread.split", "thread.route", "thread.split_failed"]);
+const THREAD_EVENTS = new Set(["thread.added", "thread.removed", "thread.moved", "thread.split", "thread.route", "thread.split_failed"]);
 
 /** A `thread.*` frame (not in lib/protocol's BridgeEvent union), or null. */
 export function threadEvent(ev: { event: string }): ThreadEvent | null {
