@@ -4982,11 +4982,16 @@ the omher app's main chat, the `omh` terminal, Hermes Desktop and messaging
 chats, but not Hermes' own terminal chat (`hermes`).
 
 - The chat has no shell, no code, no file changes, no browser and no helper
-  agents. It also loses a connected tool that, by its name, changes files or runs
-  code, such as `push_files`. OMH cannot see what a tool with a harmless name
-  does, and a skill that needs the shell runs in a worker.
-- Only a message you type makes the chat act. A turn that opens with board news or
-  a worker's report sends and changes nothing.
+  agents. A connected tool goes by the name of its server: one for local files,
+  git, a shell, SSH, a browser, notebooks or running code is the worker's, and of
+  GitHub, GitLab and the like only what writes files or commits. Everything else
+  stays, also a tool that writes a note or moves a file in your cloud drive. OMH
+  cannot see what a server with another name does. A skill that needs the shell
+  runs in a worker.
+- The chat acts on what you write, and on a `/goal`, `/loop` or `/heartbeat` you
+  set. Board news, a worker's report, another bot, or a message that only quotes
+  something sends and changes nothing. On the email platform the chat only
+  answers, since anybody can send a mail.
 - The task has a goal, constraints, a "done when" with a command, evidence and
   known facts. The command has to fail before the work starts and to pass on the
   final commit ([the card's contract](AGENT-BOARD.md#hold-a-card-to-its-own-contract)).

@@ -76,6 +76,25 @@ class CheckTests(unittest.TestCase):
                 "outcome": "exited", "exit_code": 1, "output": "/usr/bin/python3: No module named pytest"}):
             self.assertIn("pytest", self.why("python3 -m pytest"))
 
+    def test_a_project_inside_a_repository(self) -> None:
+        shop, self.project = self.project, self.project / "tests"
+        self.assertEqual(self.why("python3 -m unittest test_red"), "")
+        self.assertIn("passes today", self.why("python3 -m unittest test_green"))
+        self.project = shop
+
+    def test_no_check_starts_once_the_time_is_over(self) -> None:
+        ran, now = [], [0.0]
+
+        def slow(argv, *, workdir, timeout) -> dict:
+            ran.append(timeout)
+            now[0] += 5
+            return {"outcome": "exited", "exit_code": 0, "output": ""}
+
+        with (mock.patch.object(chat_card.kanban_lifecycle, "run_check", slow),
+              mock.patch.object(chat_card.time, "monotonic", lambda: now[0])):
+            self.assertIn("passes today", self.why("python3 run.py", *(f"python3 -m unittest tests.test_green tests.test_{n}" for n in ("green", "red", "tmp"))))
+        self.assertEqual(ran, [12.0, 7.0, 2.0])
+
     def test_the_look_leaves_the_project_as_it_is(self) -> None:
         (self.project / "run.py").write_text("open('made.txt', 'w').close()\n", encoding="utf-8")
         subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "writes"], cwd=self.project, check=True)

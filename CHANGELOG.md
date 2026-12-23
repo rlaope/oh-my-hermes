@@ -11,8 +11,9 @@ All notable changes will be documented here.
   a project into a card for a board worker. The card closes only after its check
   passed, and a check that passes before the work starts is refused. You get one
   short result, with OMH's own line about the check below it. When you change your
-  mind, the card and its check change with you. Only a message you type makes the
-  chat act. Threads and workers keep their tools. See
+  mind, the card and its check change with you. The chat acts on what you write
+  and on a `/goal`, `/loop` or `/heartbeat` you set, never on board news, another
+  bot or an email. Threads and workers keep their tools. See
   [A main chat that stays free](docs/INSTALLATION.md#a-main-chat-that-stays-free).
 - **A Kanban card can hold itself to its contract.** With
   `plugins.entries.omh.settings.card_contract: on` (off by default), a card needs

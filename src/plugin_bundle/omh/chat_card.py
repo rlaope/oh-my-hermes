@@ -65,7 +65,9 @@ def already_passes(body: object, folder: object) -> str:
 
 
 def _passes(argv: Sequence[str], where: Path, until: float) -> bool | None:
-    run = kanban_lifecycle.run_check(argv, workdir=where, timeout=max(1.0, until - time.monotonic()))
+    if (left := until - time.monotonic()) <= 0:
+        return None
+    run = kanban_lifecycle.run_check(argv, workdir=where, timeout=left)
     code, output = run["exit_code"], str(run["output"])
     module = argv[argv.index("-m") + 1] if "-m" in argv[:-1] else ""
     if run["outcome"] != "exited" or (module and output.rstrip().endswith(f"No module named {module}")):
@@ -89,11 +91,13 @@ def _not_there_yet(argv: Sequence[str], place: Path) -> bool:
 
 def _one_fails_in_a_copy(checks: Sequence[Sequence[str]], place: Path, until: float) -> bool:
     """Run what is left on the last commit, in a copy, since a check may write files."""
+    root = next((folder for folder in (place, *place.parents) if (folder / ".git").exists()), place)
     with tempfile.TemporaryDirectory(prefix="omh-card-") as folder:
-        copy = Path(folder) / place.name
-        made = evidence_tool.run_verification_command(["git", "clone", "--quiet", "--shared", "--", str(place), str(copy)], workdir=place,
-                                                      timeout=max(1.0, until - time.monotonic()), settings=_BARE_GIT)
-        if made["exit_code"] != 0:
+        copy = Path(folder) / root.name
+        made = evidence_tool.run_verification_command(["git", "clone", "--quiet", "--shared", "--", str(root), str(copy)], workdir=root,
+                                                      timeout=max(0, until - time.monotonic()), settings=_BARE_GIT)
+        copy /= place.relative_to(root)
+        if made["exit_code"] != 0 or not copy.is_dir():
             return False
         for name in (".venv", "node_modules"):
             if (place / name).is_dir() and not (copy / name).exists():
@@ -101,35 +105,39 @@ def _one_fails_in_a_copy(checks: Sequence[Sequence[str]], place: Path, until: fl
         return any(_passes(argv, copy, until) is False for argv in checks)
 
 
-def change(home: Path, board: Any, task: str, title: str, body: str) -> str | None:
-    """Put the person's new wish on a card and let it run again, or say why not. None: another part of OMH closes this card."""
+def change(home: Path, board: Any, task: str, title: str, body: str) -> str:
+    """Put the person's new wish on a card and let it run again, or say why not."""
     from hermes_cli import kanban_db, kanban_db_connect, kanban_db_dispatch
 
     lock = kanban_db_connect._dispatch_tick_lock  # private: a Hermes without it fails here, before anything changed
+    gone = "There is no such open task. File what the person wants as a new one with kanban_create."
     with kanban_db_connect.connect_closing(board=board) as conn:
         card = kanban_db.get_task(conn, task)
         if card is None or card.status == "archived":
-            return "There is no such open task. File what the person wants as a new one with kanban_create."
+            return gone
         if card.idempotency_key:
-            return None
+            return "This card did not change: another part of OMH wrote it and closes it by its own check. Tell the person."
         problem = card_contract.read(body)[0] or already_passes(body, card.workspace_path)
         if not problem.startswith("missing") and not card_contract.enabled(home, card.assignee):
             problem = ""
         if problem or not title:
             return (f"OMH did not change this card: {problem or 'missing a line `Title: ...` above it'}. `body` has to be the whole card as "
                     "it reads now. If the person only answers a worker's question, call kanban_unblock; to drop the task, kanban_block.")
-        kanban_db.edit_task(conn, task, title=title, body=body, board=board)
         kanban_lifecycle.unpin_card(omh_home=runtime_paths.plugin_home(), hermes_home=home, board=board, task_id=task)
+        with kanban_db.write_txn(conn):
+            if not conn.execute("UPDATE tasks SET title = ?, body = ? WHERE id = ? AND status != 'archived'", (title, body, task)).rowcount:
+                return gone
+            kanban_db._append_event(conn, task, "edited", {"fields": ["title", "body"]})
         until, stopped = time.monotonic() + _TICK, False
         while not stopped:  # a dispatcher tick in between takes the stop for a crash and starts a worker that loses the card as well
             with lock(kanban_db.kanban_db_path(board=board)) as alone:
                 if stopped := alone or time.monotonic() > until:
                     kanban_db.reclaim_task(conn, task)  # stops a worker; without one it does nothing
             time.sleep(0 if stopped else 0.05)
-        again = {"review": kanban_db.reopen_review_task, "blocked": kanban_db.unblock_task, "triage": kanban_db.specify_triage_task,
-                 "done": _reopen}.get(kanban_db.get_task(conn, task).status)
-        if again:
-            again(conn, task)
+        steps = {"blocked": kanban_db.unblock_task, "scheduled": kanban_db.unblock_task, "triage": kanban_db.specify_triage_task,
+                 "review": kanban_db.reopen_review_task, "done": _reopen}
+        while step := steps.pop(kanban_db.get_task(conn, task).status, None):  # a reviewer's question goes back to review first
+            step(conn, task)
         # A comment that links a pull request makes Hermes hold the card back for a day, unless it was handed on since.
         if kanban_db_dispatch.check_respawn_guard(conn, task) == "active_pr":
             with kanban_db.write_txn(conn):
