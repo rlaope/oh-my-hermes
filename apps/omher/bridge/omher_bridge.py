@@ -3573,6 +3573,7 @@ PLATFORMS_TTL_MISS = 120.0
 OMH_READS = {"platforms": ("hermes", "platforms"), "bot_templates": ("profile", "bot-templates", "--json"),
              "kanban_board": ("hermes", "kanban"), "cron_proof": ("hermes", "cron-proof")}
 OMH_READ_TIMEOUT = 20.0  # a read still running then is stopped (`_stop_run`)
+OMH_APPLY_TIMEOUT = 120.0  # rule 44's `omh apply` for the bot just made: it copies OMH's plugin into the new profile
 OMH_READ_OUTPUT_MAX = 1 << 20  # what it prints, at most; a longer answer is refused, not cut
 PLATFORMS_SCHEMA = "omh_bot_platforms/v1"
 PLATFORM_STATUSES = frozenset({"connected", "degraded", "connecting", "disabled", "failed", "disconnected",
@@ -3791,13 +3792,23 @@ def omh_read_argv(omh: str, home: Path, read: str) -> list[str]:
 
 
 def run_omh_read(omh: str, home: Path, read: str, timeout: float = OMH_READ_TIMEOUT) -> str | None:
-    """Run one OMH_READS argv and return what it printed, or None when it could not say (it could not start, it ended
+    return _run_omh(omh_read_argv(omh, home, read), timeout)
+
+
+def run_omh_apply(omh: str, home: Path, name: str) -> bool:
+    """Rule 44: whether `omh --hermes-home <root> apply --profile <name> --json` turned OMH on in the bot just made."""
+    if not PROFILE_ID.fullmatch(name):
+        raise ValueError(f"not a profile name: {name!r}")
+    return _run_omh([omh, "--hermes-home", str(home), "apply", "--profile", name, "--json"], OMH_APPLY_TIMEOUT) is not None
+
+
+def _run_omh(argv: list[str], timeout: float) -> str | None:
+    """Run one fixed `omh` argv and return what it printed, or None when it could not say (it could not start, it ended
     with an error, it printed more than OMH_READ_OUTPUT_MAX, or it was still running at *timeout* and was stopped with
     `_stop_run`, in a session or group of its own so the stop reaches nothing else). No shell, nothing on stdin, its
     stderr dropped, started in the home folder without any `PYTHON*` variable of the Hermes interpreter (only
     PYTHONIOENCODING, set to UTF-8) or the gateway's own markers. The output goes to a temporary file, not a pipe, so nothing it leaves running can hold the read open."""
     import tempfile
-    argv = omh_read_argv(omh, home, read)
     env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON") and k not in _GATEWAY_MARKERS}
     env.update(NO_COLOR="1", PYTHONIOENCODING="utf-8")
     if os.name == "nt":
@@ -7609,7 +7620,7 @@ def kanban_show(out: str) -> dict:
 # hermes_constants.py, not one of `_RESERVED_NAMES`, never `default`), and a name that is already a folder under
 # `profiles/` is refused before anything runs. The outcome is read from the folder Hermes made, not its exit code.
 PROFILE_RESERVED = frozenset({"hermes", "default", "test", "tmp", "root", "sudo"})
-# OMH's own TUI runtime profile (src/omh/skin_pack.py TUI_PROFILE): `omh update` never gives it OMH's skills.
+# OMH's own TUI runtime profile (src/omh/skin_pack.py TUI_PROFILE): `omh apply` never gives it OMH's skills.
 OMH_PROFILES = frozenset({"omh-tui"})
 # seconds: above Hermes' own 300 s for a create run through the default profile's gateway (profile_provision_gateway.py
 # CREATE_RPC_TIMEOUT), so a stop here never cuts a create that gateway is still finishing
@@ -24786,7 +24797,7 @@ class Bridge:
         """Add bot › Create: one `hermes -p default profile create <name> --no-alias [--isolated-auth] [--description
         <text>]` on this computer (rule 44). The name is checked against Hermes' rule and the disk first, the role line
         and the login choice before anything runs; the outcome is the folder Hermes made, and a failure shows Hermes' own
-        words. omher writes nothing in the new profile."""
+        words. omher writes nothing in the new profile; `omh apply` then turns OMH on in it, as nothing else would."""
         name = p.get("name")
         try:
             description = profile_description(p.get("description"))
@@ -24813,7 +24824,9 @@ class Bridge:
             # Hermes' setup steps never fail the create: they print `⚠`. The page shows them, and one that left the
             # skills, keys or model unset holds the template back.
             notes = hermes_warnings(output)
-            return {"outcome": "ok", "bot": name, "notes": notes,
+            omh = omh_path()
+            on = omh is None or await asyncio.to_thread(run_omh_apply, omh, self.home, name)
+            return {"outcome": "ok", "bot": name, "notes": notes, **({} if on else {"omh_off": True}),
                     "incomplete": any(SETUP_FAILED.match(n) for n in notes)}
         said = hermes_said(output)
         leftovers = await asyncio.to_thread(new_profile_leftovers, self.home, name)

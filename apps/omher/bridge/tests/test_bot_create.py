@@ -107,6 +107,8 @@ class Argv(unittest.TestCase):
 
 
 class Create(unittest.TestCase):
+    real_apply = staticmethod(ob.run_omh_apply)
+
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.home = Path(self._tmp.name) / "hermes"
@@ -127,6 +129,14 @@ class Create(unittest.TestCase):
         self._path = mock.patch.object(ob, "hermes_path", lambda *a, **k: "/stub/hermes")
         self._run.start()
         self._path.start()
+        # rule 44's `omh apply`, never the computer's own omh: what it was run with, and whether it turned OMH on
+        self.applied: list[tuple] = []
+        self.omh_on = True
+        for name, stub in (("omh_path", lambda *a, **k: "/stub/omh"),
+                           ("run_omh_apply", lambda *a: self.applied.append(a) or self.omh_on)):
+            patch = mock.patch.object(ob, name, stub)
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def tearDown(self) -> None:
         self._path.stop()
@@ -152,6 +162,27 @@ class Create(unittest.TestCase):
         self.assertEqual(self.runs, [("/stub/hermes", "pr-bot", self.home, ob.PROFILE_CREATE_TIMEOUT)])
         self.assertEqual(self.flags, [(None, False)])
         self.assertIn("pr-bot", [b["name"] for b in ob.discover_bots(self.home)])
+
+    def test_a_new_bot_gets_omh_turned_on_and_a_failure_is_said(self):
+        self.assertNotIn("omh_off", self.op(name="pr-bot"))
+        self.assertEqual(self.applied, [("/stub/omh", self.home, "pr-bot")])
+        self.omh_on = False
+        self.assertIs(self.op(name="mail-bot")["omh_off"], True)
+        self.effect = lambda name: (1, "Error: no")
+        self.assertEqual(self.op(name="no-bot")["outcome"], "failed")
+        self.assertEqual(len(self.applied), 2, "nothing runs for a bot Hermes did not make")
+        self.effect = self.make
+        with mock.patch.object(ob, "omh_path", lambda *a, **k: None):
+            self.assertNotIn("omh_off", self.op(name="plain-bot"), "no omh here: nothing to turn on")
+
+    def test_omh_apply_is_one_fixed_argv_for_a_checked_name(self):
+        ran = []
+        with mock.patch.object(ob, "_run_omh", lambda argv, timeout: ran.append((argv, timeout)) or "{}"):
+            self.assertTrue(self.real_apply("/u/omh", Path("/h"), "pr-bot"))
+            with self.assertRaises(ValueError):
+                self.real_apply("/u/omh", Path("/h"), "--all")
+        self.assertEqual(ran, [(["/u/omh", "--hermes-home", str(Path("/h")), "apply", "--profile", "pr-bot", "--json"],
+                                ob.OMH_APPLY_TIMEOUT)])
 
     def test_the_role_line_and_logins_choice_reach_the_runner_checked(self):
         self.assertEqual(self.op(name="pr-bot", description="  Reviews PRs  ", isolated_auth=True)["outcome"], "ok")

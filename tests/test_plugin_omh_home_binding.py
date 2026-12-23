@@ -20,7 +20,7 @@ import types
 import unittest
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _cli_harness import run_cli, turn_omh_on
 from _module_patch import patch_modules
 from omh.config_adapter import ensure_plugin_omh_home, plugin_omh_home_setting, remove_plugin_omh_home
 from omh.plugin_bundle.omh import runtime_paths
@@ -40,11 +40,11 @@ class _IsolatedHome(unittest.TestCase):
         self.config_path = self.hermes_home / "config.yaml"
 
     def setup_at(self, omh_home: Path, *extra: str) -> dict:
-        status, stdout, stderr = run_cli(
-            ["--omh-home", str(omh_home), "--hermes-home", str(self.hermes_home), "setup", "--json", *extra],
-            output_json=False,
-        )
+        """`omh setup`, then OMH turned on in the profiles the test made."""
+        base = ["--omh-home", str(omh_home), "--hermes-home", str(self.hermes_home)]
+        status, stdout, stderr = run_cli([*base, "setup", "--json", *extra], output_json=False)
         self.assertEqual(status, 0, stderr)
+        turn_omh_on(base)
         return json.loads(stdout)
 
     def plugin_binds(self) -> Path:

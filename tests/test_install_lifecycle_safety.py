@@ -24,7 +24,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-from _cli_harness import run_cli
+from _cli_harness import run_cli, turn_omh_on
 from _local_package import load_local_package
 from _platform_support import requires_symlinks
 
@@ -298,6 +298,7 @@ class RegistrationOptOutTests(_Fixture):
             + "".join(f"    - {directory}\n" for directory in foreign),
         )
         self._setup_primary()
+        turn_omh_on(["--omh-home", str(self.omh), "--hermes-home", str(self.hermes)])
         config = read_config(bot / "config.yaml")
         self.assertIn((self.omh / "skills").resolve(), _external_paths(config))
         self.assertEqual(Path(plugin_omh_home_setting(
@@ -329,12 +330,12 @@ class RegistrationOptOutTests(_Fixture):
         for directory in foreign:
             self.assertIn(directory.resolve(), _external_paths(config))
             self.assertTrue((directory / "personal" / "SKILL.md").is_file())
-        # Installed-but-unregistered is the product's persistent opt-out marker.
+        # Unregistered is one way to switch OMH off, and the sync keeps it.
         rows = _sync_hermes_profiles(Namespace(
             omh_home=str(self.omh), hermes_home=str(self.hermes),
             scope=None, force=False, dry_run=False,
         ))
-        self.assertEqual({row["profile"]: row for row in rows}["bot"]["status"], "unregistered_kept")
+        self.assertEqual({row["profile"]: row for row in rows}["bot"]["status"], "off")
         self.assertNotIn((self.omh / "skills").resolve(),
                          _external_paths(read_config(bot / "config.yaml")))
 
@@ -431,6 +432,9 @@ class CorruptProfileUpdateTests(_Fixture):
         _write(ghost / "logs" / "sentinel", "Keep incidental runtime files.\n")
         (ghost / "cache").mkdir()
         ghost_before = self._file_snapshot(ghost)
+        _write(bad / "config.yaml", "model: broken-below\n")
+        self._setup_primary()
+        turn_omh_on(["--omh-home", str(self.omh), "--hermes-home", str(self.hermes)])
         (bad / "config.yaml").write_bytes(b"plugins:\n  x: \xff\n")
         bad_before = self._file_snapshot(bad)
 
@@ -461,7 +465,9 @@ class CorruptProfileUpdateTests(_Fixture):
         _write(good / "config.yaml", "model: healthy-model\n")
         bad = self.hermes / "profiles" / "a-bad"
         bad.mkdir()
-        _write(bad / "config.yaml", "plugins: {}\n# do not replace bad config\n")
+        _write(bad / "config.yaml", "model: other-model\n# do not replace bad config\n")
+        self._setup_primary()
+        turn_omh_on(["--omh-home", str(self.omh), "--hermes-home", str(self.hermes)])
         bad_before = self._file_snapshot(bad)
         reads: list[Path] = []
         bad_reads: list[dict[str, bytes]] = []
@@ -493,7 +499,6 @@ class CorruptProfileUpdateTests(_Fixture):
         self.assertIn("permission denied for a-bad/config.yaml", by_profile["a-bad"]["error"])
         self.assertEqual(bad_reads, [bad_before], "fault must fire at the first and only bad read")
         self.assertEqual(self._file_snapshot(bad), bad_before, "bad profile state was mutated")
-        self.assertFalse((bad / "plugins" / "omh").exists())
         self.assertNotIn(bad.resolve(),
                          [call.args[0].hermes_home.resolve() for call in bundle.call_args_list])
         self.assertIn(bad_config, reads)
@@ -527,6 +532,7 @@ class UpdateJsonTests(_Fixture):
             ]
         )
         self.assertEqual(status, 0, stderr)
+        turn_omh_on(["--omh-home", str(self.omh), "--hermes-home", str(self.hermes)])
         protected = bot / "plugins" / "omh" / "local-note.txt"
         _write(protected, "Synthetic personal local addition.\n")
 

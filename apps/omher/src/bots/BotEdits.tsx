@@ -1,6 +1,6 @@
 // The bot page's parts that change the bot after it was made (plan B3), each through a path omher already has:
 // - Pending steps: what a half-finished New bot left (spec.ts), one line each with Retry / Forget. A bot template keeps
-//   its own line (PendingTemplate), which tells the person to run `omh apply --profile` first.
+//   its own line (PendingTemplate), which names the `omh apply --profile` to run when the create's own failed.
 // - Role and speech style: shown (the role is the profile's `description`, read through `bots.info`); Change sends the
 //   bot ONE message, fixed sentences with the person's line quoted, asking it to update its own SOUL.md (and its Hermes
 //   description through Hermes' own `hermes profile describe`). omher writes nothing.

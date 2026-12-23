@@ -29,6 +29,22 @@ All notable changes will be documented here.
   If it already passes, the card gets one comment that says so. Nothing is refused.
 - **A check that runs into its time limit ends completely.** The tests that
   `npm test`, `uv run pytest` or a script had started used to run on.
+- **OMH stays out of Hermes profiles that did not ask for it.** `omh setup` and
+  `omh update` used to switch OMH on in every Hermes profile and take its empty
+  memory slot, again after you had taken it out. They now refresh OMH only in
+  profiles where it is on, change nothing in the others, and name those in one
+  line. `omh apply --profile <name>` turns OMH on in one profile, also where you
+  switched it off, and omher's New bot runs it for the bot you make. A memory
+  provider you chose or emptied is never changed by an update, in the main
+  profile as well. The main profile follows the same rule: update leaves it
+  alone where you switched OMH off. A config with comments, quotes or four-space
+  indents is read as Hermes reads it, and where OMH cannot tell whether it is
+  on, it changes nothing and says so. Profiles that have OMH on keep it; one an
+  earlier version switched on stays on until you run
+  `hermes -p <name> plugins disable omh`.
+- **`omh uninstall` no longer crashes on a Hermes profile it cannot read.** It
+  removes nothing, names the profile and asks you to repair its config. A memory
+  provider written as `"provider": ...` is read, so OMH does not add a second one.
 - **omher 1.3.8.** ⌘T opens a terminal at once, opening the app no longer jumps to Settings, files and websites open beside the chat, Rooms get a board, and your phone's browser can reach omher when you turn that on.
   - ⌘T (Ctrl+Shift+T off macOS) starts a terminal on your default shell (Settings › Terminal › Default shell), in the folder of the terminal you are in. ⌘N still opens the menu to pick an agent, a folder or another shell, and there ↑ and ↓ go past the small shell arrow, so Enter on Terminal starts one (#4128).
   - A warning shown in the background no longer makes the next switch to omher open Settings › General. Click the warning or its sidebar chip to open it; on macOS the system does not report a click on the warning, so use the chip there (#4102).

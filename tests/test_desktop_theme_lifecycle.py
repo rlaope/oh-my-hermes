@@ -37,6 +37,7 @@ class DesktopThemeLifecycleTests(unittest.TestCase):
             "setup": ["--core", "--yes", "--no-interactive", "--no-menubar"],
             "update": ["--core", "--yes", "--no-restart-gateway"],
             "uninstall": ["--keep-command"],
+            "apply": ["--profile", "saffron"],
         }
         status, _, stderr = run_cli([
             "--hermes-home", str(self.hermes), "--omh-home", str(self.store),
@@ -58,6 +59,7 @@ class DesktopThemeLifecycleTests(unittest.TestCase):
 
         self.cli("setup")
         self.assert_installed()
+        self.cli("apply")
         self.assertTrue((profile / "plugins" / "omh").is_dir(), "the profile must actually participate in sync")
         self.assertFalse((profile / "desktop-plugins").exists())
 

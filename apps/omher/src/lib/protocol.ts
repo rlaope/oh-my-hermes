@@ -812,6 +812,8 @@ export interface BotCreate {
    *  (the page then holds the template back). */
   notes?: string[];
   incomplete?: boolean;
+  /** `ok` only: `omh apply` could not turn oh-my-hermes on in the new bot; the page names the command to run. */
+  omh_off?: boolean;
 }
 
 export interface AppRun {
