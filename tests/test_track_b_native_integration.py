@@ -389,6 +389,10 @@ class NativeSurfacesTests(unittest.TestCase):
 
 
 class FullRegisterIntegrationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        reset_ecosystem_state()
+        self.addCleanup(reset_ecosystem_state)
+
     def test_host_without_registration_capability_does_not_import_delegation(self) -> None:
         from omh.plugin_bundle.omh import register
 
