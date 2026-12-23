@@ -744,9 +744,10 @@ class EndedCommandTests(unittest.TestCase):
             return types.SimpleNamespace(stdout=f"{parent} {parent}\n999999 {parent}\n{parent} 999999\n")
 
         started = [subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"])]
+        self.addCleanup(started[0].wait, timeout=5)
+        self.addCleanup(started[0].kill)
         with patch.object(subprocess, "run", circle), patch.object(os, "kill", kill):
             evidence_tool._end(started[0])
-        started[0].wait(timeout=5)
         self.assertEqual(killed, [started[0].pid, 999999])
 
     def test_output_windows_could_not_read_is_empty(self) -> None:
