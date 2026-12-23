@@ -557,7 +557,8 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
         "network call, and runs entirely inside a TemporaryDirectory."
     ),
     "src/plugin_bundle/omh/tools/evidence_tool.py": (
-        "allowlisted local verification-command runner; its allowlist is itself gated below."
+        "allowlisted local verification-command runner; its allowlist is itself gated below. To end a command "
+        "with all it started, it also runs a fixed `ps -axo pid=,ppid=` (Windows: `taskkill /PID <that command> /T /F`)."
     ),
     "src/surfaces/menubar_app.py": (
         "`swiftc` compile plus `launchctl` load for the opt-in macOS menubar helper install."
@@ -2581,6 +2582,10 @@ GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
         "in the Kanban lifecycle verifier and completion gate, run through `run_verification_command`: "
         "requires a clean worktree before and after verification and before completion/review. "
         "Read-only status check, names no remote, writes nothing"
+    ),
+    ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "log")): (
+        "`git log -1 --format=%ct <HEAD>` before a Kanban worker's first turn (`card_contract: on`): whether HEAD is "
+        "older than the card's first run. Read-only local object lookup, names no remote, writes nothing"
     ),
     ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "merge-base")): (
         "`git -c core.fsmonitor=false --no-optional-locks merge-base --is-ancestor <parent_sha> HEAD` "

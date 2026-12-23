@@ -3,12 +3,14 @@ from __future__ import annotations
 from .. import runtime_paths
 
 import ast
+import contextlib
 from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path, PurePath
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -580,6 +582,29 @@ def _has_pair(tokens: list[str], first: str, second: str) -> bool:
     return any(tokens[index : index + 2] == [first, second] for index in range(len(tokens) - 1))
 
 
+def _end(proc: subprocess.Popen) -> None:
+    """End a command and everything it started, parents first: a parent left alive would start its next child.
+
+    Not by a process group of its own, which would outlive a worker Hermes stops. A child whose parent already ended is not found.
+    """
+    if proc.poll() is not None:
+        return
+    family = [proc.pid]
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=5)
+        else:
+            table = subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True, timeout=5).stdout.splitlines()
+            for parent in family:
+                family += [int(pid) for pid, ppid in map(str.split, table) if int(ppid) == parent and int(pid) not in family]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    proc.kill()
+    for pid in family[1:]:
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGKILL)
+
+
 def _bounded_output(tokens: list[str], workdir: Path, env: dict[str, str], timeout: float,
                     limit: int) -> dict[str, object]:
     """Drain both pipes concurrently under one byte budget and one deadline."""
@@ -600,13 +625,13 @@ def _bounded_output(tokens: list[str], workdir: Path, env: dict[str, str], timeo
                             return
                         if len(stdout) + len(stderr) + len(chunk) > limit:
                             failure = "output_limit"
-                            proc.kill()
+                            _end(proc)
                             return
                         buffer.extend(chunk)
             except (OSError, ValueError):
                 with lock:
                     failure = failure or "read_failed"
-                proc.kill()
+                _end(proc)
 
         readers = [threading.Thread(target=drain, args=(pipe, buffer), daemon=True)
                    for pipe, buffer in ((proc.stdout, stdout), (proc.stderr, stderr))]
@@ -619,9 +644,8 @@ def _bounded_output(tokens: list[str], workdir: Path, env: dict[str, str], timeo
                 if reader.is_alive():
                     raise subprocess.TimeoutExpired(tokens, timeout)
         finally:
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait()
+            _end(proc)
+            proc.wait()
     if failure:
         return {"outcome": failure, "exit_code": None, "output": ""}
     return {"outcome": "exited", "exit_code": proc.returncode, "output": os.fsdecode(bytes(stdout)) + os.fsdecode(bytes(stderr))}
@@ -655,26 +679,20 @@ def run_verification_command(tokens: list[str], *, workdir: Path, timeout: float
                 env["PYTHONSAFEPATH"] = "1"
             if max_output_bytes is not None:
                 return _bounded_output(tokens, workdir, env, timeout, max_output_bytes)
-            proc = subprocess.run(
-                tokens,
-                cwd=str(workdir),
-                shell=False,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                check=False,
-                env=env,
-            )
+            with subprocess.Popen(tokens, cwd=str(workdir), shell=False, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env) as proc:
+                try:
+                    stdout, stderr = proc.communicate(timeout=timeout)
+                finally:
+                    _end(proc)
     except FileNotFoundError:
         return {"outcome": "not_found", "exit_code": None, "output": ""}
     except subprocess.TimeoutExpired:
         return {"outcome": "timeout", "exit_code": None, "output": ""}
+    stdout, stderr = stdout or "", stderr or ""  # None on Windows for output that is no text
     # unittest writes progress to stderr. Application stdout must not extend its marker line.
-    stdout, stderr = proc.stdout or "", proc.stderr or ""
-    if _has_pair(tokens, "-m", "unittest") and stdout and stderr:
-        stdout += "\n[unittest stderr]\n"
-    return {"outcome": "exited", "exit_code": proc.returncode, "output": stdout + stderr, "stdout": proc.stdout or ""}
+    marker = "\n[unittest stderr]\n" if _has_pair(tokens, "-m", "unittest") and stdout and stderr else ""
+    return {"outcome": "exited", "exit_code": proc.returncode, "output": stdout + marker + stderr, "stdout": stdout}
 
 
 def _run_command(command_text: str, tokens: list[str], *, workdir: Path, timeout: int) -> dict[str, object]:

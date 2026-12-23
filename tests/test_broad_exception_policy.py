@@ -74,6 +74,11 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
         "answer is refused instead of let through.",
     ),
     ClassifiedSite(
+        "src/plugin_bundle/omh/kanban_lifecycle.py", "_look_before_work", INTENTIONAL,
+        "The comment about a card's check is information only. Whatever fails while OMH prepares it (disk, rights, "
+        "git, the board) is printed to stderr by class name and the card gets no comment; its worker starts as usual.",
+    ),
+    ClassifiedSite(
         "src/plugin_bundle/omh/dag_run.py", "settle", INTENTIONAL,
         "A check runner or judge that raises proves nothing: settle refuses the accept as `check_error` naming "
         "the exception class, so a crashed check can never verify a criterion.",
@@ -1275,8 +1280,9 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
 # stop (marker, record, schedule, attempt card): a raise becomes "could not ..." in the stop reply, never a failed stop.
 # Merged with main: 141 - 6 = 135 / 128 - 6 = 122.
 # 135 -> 136 / 122 -> 123: `main_session._safe`, the one guard of the free main chat inside the shared hooks.
-EXPECTED_HANDLER_COUNT = 136
-EXPECTED_ANCHOR_COUNT = 123
+# 136 -> 137 / 123 -> 124: `_look_before_work`, the run of a Kanban card's check before the work begins.
+EXPECTED_HANDLER_COUNT = 137
+EXPECTED_ANCHOR_COUNT = 124
 
 
 class DerivedSite(NamedTuple):

@@ -15,6 +15,7 @@ import shutil
 import sqlite3
 import subprocess
 import tempfile
+import time
 from types import ModuleType
 import unittest
 from unittest import mock
@@ -104,12 +105,13 @@ class _Host:
         connect.connect_closing = lambda board=None: closing(sqlite3.connect(db))
         board.write_txn = lambda conn: conn
         board.block_task = self._block
+        board.add_comment = self._comment
         board.invalidate_descendants_for_parent_reopen = lambda conn, task_id, author: None
         package = ModuleType("hermes_cli")
         package.kanban_db, package.kanban_db_connect = board, connect
         # A real Hermes on the path must not answer for its own half of these modules.
         self.modules = {"hermes_constants": None, "hermes_cli": package, "hermes_cli.kanban_db": board, "hermes_cli.kanban_db_connect": connect}
-        self.reasons: list[str] = []
+        self.board, self.reasons = board, []
 
     def _block(self, conn: sqlite3.Connection, task_id: str, *, reason: str, kind: str, expected_run_id: int | None) -> bool:
         with conn:
@@ -121,8 +123,14 @@ class _Host:
             self.reasons.append(reason)
         return bool(changed)
 
+    def _comment(self, conn: sqlite3.Connection, task_id: str, author: str, body: str) -> None:
+        with conn:
+            conn.execute("INSERT INTO task_comments (task_id, author, body) VALUES (?, ?, ?)", (task_id, author, body))
 
-class CardGateTests(unittest.TestCase):
+
+class CardBoard(unittest.TestCase):
+    """A board with one card and its workspace. It holds no tests; `test_card_first_look` uses it too."""
+
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -156,10 +164,21 @@ class CardGateTests(unittest.TestCase):
         """What Hermes' claim leaves behind, and the hook it then fires."""
         self.sql("INSERT OR REPLACE INTO tasks (id, title, body, status, assignee, workspace_kind, workspace_path, current_run_id, idempotency_key) "
                  "VALUES (?, 'card', ?, 'running', 'builder', 'dir', ?, ?, ?)", TASK, body, str(self.repo), run, key)
-        self.sql("INSERT INTO task_runs (id, task_id) VALUES (?, ?)", run, TASK)
+        self.sql("INSERT INTO task_runs (id, task_id, started_at) VALUES (?, ?, ?)", run, TASK, int(time.time()))
         self.sql("INSERT INTO task_events (task_id, run_id, kind, payload) VALUES (?, ?, 'claimed', ?)", TASK, run,
                  json.dumps({"run_id": run, **({"source_status": source} if source == "review" else {})}))
         ecosystem_hooks.kanban_task_claimed(task_id=TASK, board="default", assignee="builder", run_id=run, profile_name="default")
+
+    def worker_turn(self, run: int = 1) -> dict | None:
+        """The dispatched worker's turn, up to its model call."""
+        context = ModuleType("agent.delegation_context")
+        context.owned_kanban_task = lambda: TASK
+        agent = ModuleType("agent")
+        agent.delegation_context = context
+        with patch_modules({"agent": agent, "agent.delegation_context": context}), mock.patch.dict(
+                os.environ, {"HERMES_KANBAN_TASK": TASK, "HERMES_KANBAN_RUN_ID": str(run)}):
+            return llm_hooks.pre_llm_call(session_id="s", turn_id="t", user_message=f"work kanban task {TASK}",
+                                          omh_home=str(self.omh), hermes_home=str(self.hermes))
 
     def close(self, run: int | None = 1) -> None:
         """A close OMH could not stop beforehand (a person's CLI, a script), and the hook Hermes fires after it."""
@@ -188,6 +207,8 @@ class CardGateTests(unittest.TestCase):
                                   omh_home=str(self.omh), hermes_home=str(self.hermes))
         return directive["message"] if directive and directive.get("action") == "block" else ""
 
+
+class CardGateTests(CardBoard):
     def test_off_by_default_an_ordinary_card_is_left_alone(self) -> None:
         self.switch("plugins:\n  enabled: [omh]\n")
         self.assertEqual(self.refusal("kanban_create", {"title": "x", "body": "just do it", "assignee": "builder"}), "")
@@ -248,14 +269,7 @@ class CardGateTests(unittest.TestCase):
     def test_a_worker_whose_dispatcher_has_no_omh_stops_before_its_first_model_call(self) -> None:
         with mock.patch.object(ecosystem_hooks, "_judge_card"):
             self.claim("just do it")
-        context = ModuleType("agent.delegation_context")
-        context.owned_kanban_task = lambda: TASK
-        agent = ModuleType("agent")
-        agent.delegation_context = context
-        with patch_modules({"agent": agent, "agent.delegation_context": context}), mock.patch.dict(
-                os.environ, {"HERMES_KANBAN_TASK": TASK, "HERMES_KANBAN_RUN_ID": "1"}):
-            answer = llm_hooks.pre_llm_call(session_id="s", turn_id="t", user_message=f"work kanban task {TASK}",
-                                            omh_home=str(self.omh), hermes_home=str(self.hermes))
+        answer = self.worker_turn()
         self.assertEqual(answer["action"], "block")
         self.assertIn("missing goal", answer["message"])
         self.assertEqual(self.status(), "blocked")

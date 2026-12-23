@@ -23,6 +23,11 @@ All notable changes will be documented here.
   checks too, and OMH starts them without their install step. Registered Kanban
   contracts follow the same rule: inline code, `npx` for unknown tools, and
   commands that install or publish are refused.
+- **A Kanban card says when its check proves nothing new.** With the same setting,
+  OMH runs the check once before the worker's first turn, for 10 seconds at most.
+  If it already passes, the card gets one comment that says so. Nothing is refused.
+- **A check that runs into its time limit ends completely.** The tests that
+  `npm test`, `uv run pytest` or a script had started used to run on.
 - **omher 1.3.8.** ⌘T opens a terminal at once, opening the app no longer jumps to Settings, files and websites open beside the chat, Rooms get a board, and your phone's browser can reach omher when you turn that on.
   - ⌘T (Ctrl+Shift+T off macOS) starts a terminal on your default shell (Settings › Terminal › Default shell), in the folder of the terminal you are in. ⌘N still opens the menu to pick an agent, a folder or another shell, and there ↑ and ↓ go past the small shell arrow, so Enter on Terminal starts one (#4128).
   - A warning shown in the background no longer makes the next switch to omher open Settings › General. Click the warning or its sidebar chip to open it; on macOS the system does not report a click on the warning, so use the chip there (#4102).
