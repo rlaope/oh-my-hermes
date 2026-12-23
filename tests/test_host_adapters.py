@@ -74,10 +74,10 @@ def cli_pack_is_small():
 def small_checkout(clone):
     """A checkout with every host's committed installers and a small pack.
 
-    The installers copy whatever the inventory beside them lists. They start
-    several programs per file, about half a minute for the whole catalog in Git
-    Bash, so only test_*install_equality copies all of it. A loop that stops early
-    passes on seven files; test_*whole_pack_is_checked_to_its_last_rows is for that.
+    Only for tests that install. The installers start several programs per copied
+    file, about half a minute for the whole catalog in Git Bash, so only
+    test_*install_equality copies all of it. A refusal ends before the first copy
+    and runs on the committed pack: on seven files, a check that stops early passes.
     """
     from omh.install.agent_skills_projection import MANIFEST_NAME, agent_skills_manifest
     portable = small_pack()
@@ -107,8 +107,7 @@ def install(shell, checkout, host, cwd, *, user=False, env=None):
     return subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
 
 
-def tamper(case, clone, mutation, pack="agent-skills", subject="omh-ask"):
-    """`subject` is the skill whose row is aliased or repeated in another case."""
+def tamper(case, clone, mutation, pack="agent-skills"):
     path = clone / pack / "ulw-work/SKILL.md"
     inventory = clone / pack / ".omh-agent-skills-manifest.json"
     text = inventory.read_text(encoding="utf-8")
@@ -145,18 +144,18 @@ def tamper(case, clone, mutation, pack="agent-skills", subject="omh-ask"):
     elif mutation == "row_parent_escape":
         readme = (clone / pack).parent / "README.md"
         readme.write_bytes(b"outside the pack\n")
-        target = row("omh-ask/SKILL.md")
-        (clone / pack / "omh-ask/SKILL.md").unlink()
+        target = row("ulw-work/SKILL.md")
+        path.unlink()
         text = text.replace(target, f'    "../README.md": "{hashlib.sha256(readme.read_bytes()).hexdigest()}",\n')
     elif mutation == "row_dot_alias":
-        text = text.replace(f'    "{subject}/SKILL.md": ', f'    "{subject}/./SKILL.md": ')
+        text = text.replace('    "ulw-work/SKILL.md": ', '    "ulw-work/./SKILL.md": ')
     elif mutation == "row_extra":
         text = text.replace(lines[first], lines[first] + f'    "{FOREIGN}": "{digest}",\n')
     elif mutation == "row_duplicate":
         text = text.replace(lines[first], lines[first] * 2)
     elif mutation == "row_case_variant":
-        variant = row(f"{subject}/SKILL.md")
-        text = text.replace(variant, variant.replace(subject, subject.upper()) + variant)
+        variant = row("ulw-work/SKILL.md")
+        text = text.replace(variant, variant.replace('"ulw-work/', '"ULW-WORK/') + variant)
     case.assertNotEqual(text, inventory.read_text(encoding="utf-8"), mutation)
     if mutation.startswith("row_"):
         json.loads(text)  # Still JSON: the receipt would be read, not rejected.
@@ -219,7 +218,7 @@ class HostAdapterTests(unittest.TestCase):
                             path = target / relative
                             path.parent.mkdir(parents=True, exist_ok=True)
                             path.write_bytes(b"ORIGINAL MUST SURVIVE REFUSAL")
-                        relative = {"nested_parent": "omh-show-reel/toolkit/scripts", "leaf": "omh-show-reel/toolkit/scripts/timeline.py", "receipt": ".omh-agent-skills-manifest.json"}[conflict]
+                        relative = {"nested_parent": "omh-show-reel/toolkit/scripts", "leaf": "ulw-work/references/details.md", "receipt": ".omh-agent-skills-manifest.json"}[conflict]
                         block = target / relative
                         block.parent.mkdir(parents=True, exist_ok=True)
                         if conflict == "nested_parent":
@@ -232,48 +231,9 @@ class HostAdapterTests(unittest.TestCase):
                     def snapshot():
                         return {p.relative_to(root).as_posix(): None if p.is_dir() else p.read_bytes() for p in root.rglob("*")}
                     before = snapshot()
-                    result = install(shell, self.checkout, host, root)
+                    result = install(shell, ROOT, host, root)
                     self.assertNotEqual(result.returncode, 0, result.stdout)
                     self.assertEqual(snapshot(), before, result.stderr)
-
-    @unittest.skipUnless(shutil.which("sh"), "POSIX shell unavailable")
-    def test_whole_pack_is_checked_to_its_last_rows(self):
-        self._whole_pack_refusals("sh")
-
-    @unittest.skipUnless(POWERSHELL, "PowerShell unavailable")
-    def test_powershell_whole_pack_is_checked_to_its_last_rows(self):
-        self._whole_pack_refusals(POWERSHELL)
-
-    def _whole_pack_refusals(self, shell):
-        """Every check, on the committed 412 rows, with the fault among the last ones."""
-        with tempfile.TemporaryDirectory() as tmp:
-            clone, repo = Path(tmp).resolve() / "clone", Path(tmp).resolve() / "project"
-            for folder in ("agent-skills", ".cursor"):
-                shutil.copytree(ROOT / folder, clone / folder)
-            inventory, skill = clone / "agent-skills/.omh-agent-skills-manifest.json", clone / "agent-skills/ulw-work/SKILL.md"
-            last = list(json.loads(inventory.read_bytes())["files"])[-1]
-            self.assertTrue(last.startswith("ulw-work/"), last)
-            original = {path: path.read_bytes() for path in (inventory, skill)}
-            for mutation, message in (("modified", "Skill digest mismatch"), ("extra", "Source file inventory mismatch"),
-                                      ("row_dot_alias", "Unsafe source inventory path"),
-                                      ("row_case_variant", "Duplicate or case-variant")):
-                with self.subTest(mutation=mutation):
-                    repo.mkdir()
-                    tamper(self, clone, mutation, subject="ulw-work")
-                    result = install(shell, clone, "cursor", repo)
-                    for path, content in original.items():
-                        path.write_bytes(content)
-                    (skill.parent / "extra.txt").unlink(missing_ok=True)
-                    self.assertNotEqual(result.returncode, 0, result.stdout)
-                    if shell == "sh":  # PowerShell wraps its messages at the console's width.
-                        self.assertIn(message, result.stderr)
-                    self.assertEqual(list(repo.iterdir()), [])
-                shutil.rmtree(repo)
-            # A folder where the last file belongs must be found before the first write.
-            (repo / ".agents/skills" / last).mkdir(parents=True)
-            result = install(shell, clone, "cursor", repo)
-            self.assertNotEqual(result.returncode, 0, result.stdout)
-            self.assertEqual(tree(repo), {}, result.stderr)
 
     def test_powershell_producer_checks_parent_types_before_copying(self):
         from omh.install.agent_skills_projection import agent_skill_files
@@ -523,8 +483,8 @@ class HostAdapterTests(unittest.TestCase):
         clone, repo = Path(tmp).resolve() / "clone", Path(tmp).resolve() / "project"
         repo.mkdir()
         # Both packs, so an installer that reads the untampered one succeeds and fails the test.
-        shutil.copytree(self.checkout / "agent-skills", clone / "agent-skills")
-        shutil.copytree(self.checkout / f".{host}", clone / f".{host}")
+        shutil.copytree(ROOT / "agent-skills", clone / "agent-skills")
+        shutil.copytree(ROOT / f".{host}", clone / f".{host}", ignore=shutil.ignore_patterns("skills"))
         return clone, repo
 
     @unittest.skipUnless(shutil.which("sh"), "POSIX shell unavailable")
@@ -532,7 +492,7 @@ class HostAdapterTests(unittest.TestCase):
         # install.ps1 names these refusals. The shell installer must too, rather
         # than leave them to the tree comparison, which a case-sensitive source
         # holding both spellings passes.
-        cases = {"row_dot_alias": "Unsafe source inventory path: omh-ask/./SKILL.md",
+        cases = {"row_dot_alias": "Unsafe source inventory path: ulw-work/./SKILL.md",
                  "row_parent_escape": "Unsafe source inventory path: ../README.md",
                  "row_case_variant": "Duplicate or case-variant source inventory path"}
         for mutation, message in cases.items():
@@ -630,7 +590,7 @@ class HostAdapterTests(unittest.TestCase):
     def test_edited_toolkit_recovery_is_move_aside_not_rerun(self):
         from contextlib import chdir
         relative = "omh-show-reel/toolkit/scripts/timeline.py"
-        with cli_pack_is_small(), tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             home, repo = root / "home", root / "project"
             home.mkdir()
@@ -647,14 +607,14 @@ class HostAdapterTests(unittest.TestCase):
                 self.assertIn("move the toolkit ones aside", status["next_action"])
                 self.assertNotIn("to replace them", status["next_action"])
                 self.assertNotEqual(run_cli(command)[0], 0)
-                result = install("sh", self.checkout, "cursor", repo)
+                result = install("sh", ROOT, "cursor", repo)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertIn(f"Foreign/edited support preserved: {relative} (move it aside, then rerun)",
                               result.stderr)
                 self.assertEqual(support.read_text(encoding="utf-8"), "edited support")
                 # The documented recovery: move the edited file aside, then rerun.
                 support.rename(root / "timeline.py.bak")
-                result = install("sh", self.checkout, "cursor", repo)
+                result = install("sh", ROOT, "cursor", repo)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 code, output, error = run_cli(command + ["--status"])
                 self.assertEqual(json.loads(output)["projection"], "fresh", error)
@@ -697,13 +657,13 @@ class HostAdapterTests(unittest.TestCase):
                 link = repo / relative
                 link.parent.mkdir(parents=True, exist_ok=True)
                 link.symlink_to(outside)
-                result = install("sh", self.checkout, "cursor", repo)
+                result = install("sh", ROOT, "cursor", repo)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(list(outside.iterdir()), [])
                 self.assertEqual(list(repo.rglob("SKILL.md")), [link] if relative.endswith("SKILL.md") else [])
         with tempfile.TemporaryDirectory() as tmp:
             # Its own HOME: a script that takes the flag for --user must not reach the person's.
-            result = subprocess.run(["sh", str(self.checkout / ".cursor/install.sh"), "--invalid"], cwd=tmp,
+            result = subprocess.run(["sh", str(ROOT / ".cursor/install.sh"), "--invalid"], cwd=tmp,
                                     env={**os.environ, "HOME": tmp, "USERPROFILE": tmp},
                                     capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
             self.assertNotEqual(result.returncode, 0)
