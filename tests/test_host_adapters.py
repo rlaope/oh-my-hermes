@@ -24,6 +24,8 @@ ADAPTER_FILES = ("install.sh", "install.ps1", "manifest.json")
 # which test_installers_differ_only_in_host_name_and_pack_paths holds them to.
 ROOT_HOSTS = ("cursor", "claude")
 POWERSHELL = shutil.which("pwsh") or shutil.which("powershell")
+# PowerShell keeps its caches in the home it is given.
+SHELL_OWN = ("AppData/", ".cache/", ".config/", ".local/")
 # Three committed skills: bodies, references, and support data the installers
 # must not overwrite. `ulw-work/SKILL.md` is not the last row, so dropping or
 # moving it leaves the inventory valid JSON.
@@ -87,7 +89,9 @@ def small_checkout(clone):
 
 
 def install(shell, checkout, host, cwd, *, user=False, env=None):
-    env = env or {**os.environ, "HOME": str(cwd), "USERPROFILE": str(cwd)}  # never the home of whoever runs the tests
+    if env is None:  # never the home of whoever runs the tests
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:
+            return install(shell, checkout, host, cwd, user=user, env={**os.environ, "HOME": home, "USERPROFILE": home})
     if shell == "sh":
         command = ["sh", str(checkout / f".{host}/install.sh"), *(["--user"] if user else [])]
     else:
@@ -294,7 +298,7 @@ class HostAdapterTests(unittest.TestCase):
                         self.assertEqual(result.returncode, 0, result.stderr)
                         self.assertEqual(tree(base / (".claude/skills" if host == "claude" else ".agents/skills")), expected)
                         self.assertEqual(result.stdout.splitlines()[1:], ["omh-ask", "omh-show-reel", "ulw-work"])
-                    self.assertEqual(tree(other), {})
+                    self.assertEqual([path for path in tree(other) if not path.startswith(SHELL_OWN)], [])
 
     def _home_and_project(self, tmp):
         home, repo = Path(tmp).resolve() / "home", Path(tmp).resolve() / "project"
