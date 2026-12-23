@@ -27,11 +27,15 @@ from .turn_authorship import turn_opened_by_person
 
 _LOG = logging.getLogger("omh.main_session")
 _CREATE, _STOP, _ANSWER, _NOTE = "kanban_create", "kanban_block", "kanban_unblock", "kanban_comment"
-_LOOKUPS = frozenset({"read_file", "search_files", "web_search", "web_extract"})
+_READS = frozenset({"read_file", "search_files"})
+_LOOKUPS = _READS | {"web_search", "web_extract"}
 _LOOKS = 12  # lookups one message may cost; whatever needs more is the worker's job
-# `tool_call` reaches deferred tools; `before_tool` judges each one it runs.
-_KEPT = _LOOKUPS | {_CREATE, "kanban_show", "kanban_list", _STOP, _ANSWER, _NOTE, "clarify", "memory", "omh_remember",
-                    "session_search", "cronjob_manage", "tool_search", "tool_describe", "tool_call"}
+# The worker's tools. A connected one (`mcp__github__push_files`) goes by its last name: it changes files, runs code or drives a browser.
+_WORK = re.compile(
+    r"terminal|process_manage|write_file|patch|execute_code|delegate_task|computer_use|drive_preview|browser_\w+|lsp_\w+|"
+    r"omh_(?!remember$|memory$)\w+|kanban_(?!(?:create|show|list|block|unblock|comment)$)\w+|"
+    r"\w+__(?:browser_\w+|bash|shell|terminal|\w*(?:write|edit|create|update|delete|move|push|replace|insert|patch|apply|append)\w*"
+    r"(?:(?<!pro)file|director|symbol|branch|code)\w*|\w*(?:run|exec|start)\w*(?:command|shell|(?<!tran)script|code|process|terminal)\w*)", re.IGNORECASE)
 # What a card takes from the chat. Mode, model and key are not the chat's choice, and a card with a key gets no memory record.
 _CARD_FIELDS = ("title", "body", "assignee", "workspace_kind", "workspace_path", "parents", "board")
 # Platforms Hermes binds to a turn that no person types into.
@@ -69,6 +73,7 @@ class _Turn:
     chat: tuple[str, str, str]  # platform, chat and thread, as board subscriptions name them
     home: Path
     hand_over: str
+    opened: str = "host"  # by whom: "person", "board", or Hermes itself
     narrowed: bool = False
     results: int = 0  # finished cards this turn tells about: one answer, no tool
     below: list[str] = field(default_factory=list)  # what goes under that answer as it stands
@@ -130,8 +135,9 @@ def _hand_over(home: Path) -> str:
     profile = home.name if home.parent.name == "profiles" else "default"
     place = f" with workspace_kind dir and workspace_path {folder}, or the folder the person names" if folder else ""
     board = " Use the board even where a note in this chat offers omher-thread blocks." if omher_turn() else ""
-    return (f"[OMH main session] This chat stays free for the person. Whatever changes files, runs something or takes research goes "
-            f"to the worker `{profile}` as one task{place}; never do it here, nor turn it down for a tool you lack: the worker has it.{board} A complaint, a wish or a hint that something in "
+    return (f"[OMH main session] A small job (a message, a mail, a reminder, a note, a skill, connecting an account) you do yourself, now and "
+            f"without a task, with the tools and connected tools you have. The chat stays free for the person: whatever changes files of a "
+            f"project, runs something or takes research goes to the worker `{profile}` as one task{place}; never do it here, nor turn it down for a tool you lack: the worker has it.{board} A complaint, a wish or a hint that something in "
             "the project is wrong is such work too, however vague: file the task that finds the cause and settles it, and do not "
             "hand the person a diagnosis or a list of things to check. Conversation and questions that want an answer, about "
             "files, the web, tasks or how one would do something, are not work: answer those here.\n"
@@ -173,8 +179,11 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
     while len(_turns) > 500:
         del _turns[next(iter(_turns))]
     if _board_wake():
+        turn.opened = "board"
         return _news(turn, message)
-    if not turn_opened_by_person(message, kwargs.get("display_kind") or "") or host_command_turn(message):
+    if turn_opened_by_person(message, kwargs.get("display_kind") or ""):
+        turn.opened = "person"
+    if turn.opened != "person" or host_command_turn(message):
         return None
     turn.words = person_request_text(message, messaging=chat[0] != "local").partition("\n\n[omher] ")[0].strip()
     turn.before, told, lines = _earlier.pop(chat, None), _told(), []
@@ -321,7 +330,7 @@ def _narrow(request: Any, turn: _Turn | None) -> dict[str, Any] | None:
     turn.narrowed = wire + _CREATE in names
     if not turn.narrowed:
         return None
-    kept = [tool for tool, name in zip(tools, names) if name.startswith(wire) and name[len(wire):] in _KEPT]
+    kept = [tool for tool, name in zip(tools, names) if name.startswith(wire) and not _WORK.fullmatch(name[len(wire):])]
     for at, tool in enumerate(kept):
         inner = tool.get("function") or tool
         name = inner["name"][len(wire):]
@@ -345,9 +354,11 @@ def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | Non
     turn, name = _turns.get(str(kwargs.get("turn_id"))), str(kwargs.get("tool_name") or "")
     if turn is None or not turn.narrowed:
         return None
-    if turn.results and _safe(_board_wake, failed=True):
-        return _refuse("This turn is one answer about finished work. Write it now, without a tool.")
-    if work := next((tool for tool in (name, *_wrapped(name, args)) if tool not in _KEPT), ""):
+    persons = turn.opened == "person" or (turn.opened == "board" and _safe(_board_wake) is False)
+    if not persons and (turn.results or name not in _READS | {"kanban_show", "kanban_list"}):
+        return _refuse("Nobody typed this turn, so it sends and changes nothing. Write your answer to the person now, without a tool; what else "
+                       "should happen is theirs to say.")
+    if work := next((tool for tool in (name, *_wrapped(name, args)) if _WORK.fullmatch(tool)), ""):
         return _refuse(f"This chat hands work over, so {work} does not run here. Give the work to the board with {_CREATE}.")
     if name == _ANSWER:
         return _safe(_answer, turn, args, failed=_refuse("The answer could not be passed on. Tell the person."))
@@ -429,7 +440,7 @@ def result_note(kwargs: Mapping[str, Any]) -> str | None:
     """`transform_tool_result`: what comes next, said where the chat has just read. The same words on the tools themselves lose
     against a found cause: 1 of 12 answers was a diagnosis and no card."""
     turn, tool = _turns.get(str(kwargs.get("turn_id"))), kwargs.get("tool_name")
-    looked = tool in ("read_file", "search_files")
+    looked = tool in _READS
     if turn is None or not turn.narrowed or not (tool in (_CREATE, _NOTE) or (looked and turn.words and not turn.replies)):
         return None
     try:
