@@ -25,13 +25,13 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 import tempfile
 import types
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from _module_patch import patch_modules
 from omh.plugin_bundle.omh import route_endpoint_guard as guard
 from omh.plugin_bundle.omh.delegation_route_restore import (
     delegation_route_restore_path,
@@ -995,7 +995,7 @@ class FrozenWorkerConfigTest(GuardTestCase):
         agent_pkg = types.ModuleType("agent")
         policy_mod = types.ModuleType("agent.safe_worker_policy")
         policy_mod.worker_config_snapshot = fn
-        return mock.patch.dict(sys.modules, {"agent": agent_pkg, "agent.safe_worker_policy": policy_mod})
+        return patch_modules({"agent": agent_pkg, "agent.safe_worker_policy": policy_mod})
 
     def test_write_and_tool_refuse_under_frozen_worker_without_mutating_state(self) -> None:
         before = self.write_config("  max_iterations: 50\n")
@@ -1078,7 +1078,7 @@ class FrozenWorkerConfigTest(GuardTestCase):
         self.write_config("  max_iterations: 50\n")
         with self._mock_snapshot(lambda: None):
             self.assert_routed(self.set_route(model="m1", provider="openrouter"), "openrouter")
-        with mock.patch.dict(sys.modules, {"agent.safe_worker_policy": None}):
+        with patch_modules({"agent.safe_worker_policy": None}):
             self.assert_routed(self.set_route(model="m2", provider="openrouter"), "openrouter")
 
     def test_runtime_error_from_snapshot_fails_closed(self) -> None:
