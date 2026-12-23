@@ -10,6 +10,8 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -227,6 +229,21 @@ class LoopTests(GoalCase):
         self.assertEqual((job["name"], job["no_agent"], job["deliver"], job["schedule_display"]), (open_goals.LOOP, True, "local", "every 30m"))
         self.assertTrue((self.home / "scripts" / job["script"]).is_file())
 
+    def test_the_loops_script_runs_by_itself_and_ends_with_omh(self) -> None:
+        self.person("hello")
+        script = self.home / "scripts" / f"{open_goals.LOOP}.py"
+
+        def run() -> str:
+            done = subprocess.run([sys.executable, "-B", str(script)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            return done.stdout.strip()
+
+        self.assertEqual(run(), "Nothing to do: no goal is open.")
+        bundle = str(Path(open_goals.__file__).resolve().parent)
+        script.write_text(script.read_text(encoding="utf-8").replace(bundle, str(self.home / "gone")), encoding="utf-8")
+        self.assertIn("removed", run())
+        self.assertEqual(jobs.load_jobs(), [])
+
     def test_no_turn_without_a_person_and_no_chat_without_the_choice_makes_a_loop(self) -> None:
         tid = self.task("Fix the login")
         self.work(tid, done="Fixed.")
@@ -242,7 +259,7 @@ class LoopTests(GoalCase):
         self.person("hello")
         self.choose("off")
         self.assertIn("removed itself", self.look(2 * DAY))
-        self.assertEqual((jobs.load_jobs(), self.status(tid)), ([], "scheduled"))
+        self.assertEqual((jobs.load_jobs(), list((self.home / "scripts").iterdir()), self.status(tid)), ([], [], "scheduled"))
 
     def test_a_look_that_died_and_a_time_without_looks_are_named(self) -> None:
         self.person("hello")

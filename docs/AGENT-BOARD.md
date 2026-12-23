@@ -284,6 +284,9 @@ commit, so the workspace is a git repository. `kanban_complete` is refused
 until then. Hermes offers no veto for a close from a terminal, so OMH moves
 such a card back to blocked right after it, with the reason. Cards that
 prescribe steps get a hint. Persistent goals and Outcomes keep their own rules.
+A card with a line `Stays open:` whose checks only look at files, such as
+`test -s data/june.csv`, waits for something from outside, which no commit
+holds: it closes on the worker's report.
 
 #### What a check may run
 

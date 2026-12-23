@@ -37,6 +37,12 @@ _SENDS = re.compile(
     r"discord|discord_admin|react_to_message|cronjob_manage|kanban_create|"
     r"(?:mcp|connectors)__\w+?__(?!(?:[A-Z]+_)?(?:get|list|search|read|find|fetch)_)\w*(?:send|message|reply|forward|notify|sms)\w*", re.IGNORECASE)
 _SHELL = re.compile(r"\bhermes(?:_cli)?\b[^\n]*?\b(?:send|cron|kanban|chat)\b")
+_SCRIPT = """import pathlib, sys
+if not pathlib.Path({bundle!r}).is_dir():  # OMH was removed
+    from tools.cronjob_tools import cronjob
+    sys.exit(print(cronjob(action="remove", job_id={loop!r})))
+{load}print(importlib.import_module(spec.name + ".open_goals").look(pathlib.Path({home!r})))
+"""
 _loops: set[Path] = set()
 _runs: dict[str, str] = {}
 
@@ -59,11 +65,11 @@ def person_wrote(home: Path) -> None:
         main_session._mark({_HEARD: max(int(time.time()), told[_SAID] + 1)})
     if home in _loops:
         return
-    script = home / "scripts" / f"{LOOP}.py"
+    script, bundle = home / "scripts" / f"{LOOP}.py", str(Path(__file__).resolve().parent)
     script.parent.mkdir(parents=True, exist_ok=True)
     with state_file_lock(main_session.told_path()):  # the gateway and a terminal chat may both be at their first message
-        script.write_text(persistent_outcome.LOAD_BUNDLE.format(bundle=str(Path(__file__).resolve().parent)) + (
-            f"print(importlib.import_module(spec.name + '.open_goals').look(__import__('pathlib').Path({str(home)!r})))\n"), encoding="utf-8")
+        script.write_text(_SCRIPT.format(bundle=bundle, load=persistent_outcome.LOAD_BUNDLE.format(bundle=bundle), home=str(home), loop=LOOP),
+                          encoding="utf-8")
         if _loop() is None and not persistent_outcome._cron(
                 action="create", schedule=f"every {_EVERY // 60}m", name=LOOP, script=script.name, no_agent=True, deliver="local").get("success"):
             raise RuntimeError("the scheduler did not take the loop")
@@ -179,6 +185,7 @@ def look(home: Path) -> str:
 
     if not _on(home):
         persistent_outcome._cron(action="remove", job_id=LOOP)
+        (home / "scripts" / f"{LOOP}.py").unlink(missing_ok=True)
         return "`main_session: free` is switched off, so the loop removed itself. Open goals stay on the board and wait."
     now, lines = time.time(), []
     for board in kanban_board_reader.board_slugs(home):

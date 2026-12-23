@@ -5011,8 +5011,9 @@ chats, but not Hermes' own terminal chat (`hermes`).
   with the schedule's runs (`hermes cron`).
 - You hear of a goal when it is reached or cannot go on without you: one message
   in 24 hours for all goals and Outcomes together, and none for 7 days after one
-  you did not answer. Its workers cannot message anybody in another way. In
-  between, ask the chat how it stands.
+  you did not answer. Its workers cannot use another way to message you. In
+  between, ask the chat how it stands. A goal that only waits for a file closes on
+  the worker's report, without the `✓ OMH` line.
 - "Stop that" ends a goal for good, also while a worker is on it.
 
 Settings of the profile's `config.yaml`:

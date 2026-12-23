@@ -383,7 +383,7 @@ def _narrow(request: Any, turn: _Turn | None) -> dict[str, Any] | None:
 def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | None:
     turn, name = _turns.get(str(kwargs.get("turn_id"))), str(kwargs.get("tool_name") or "")
     if turn is None:
-        return open_goals.before_tool(kwargs, args if isinstance(args, Mapping) else {})
+        return _safe(open_goals.before_tool, kwargs, args if isinstance(args, Mapping) else {})
     if not turn.narrowed:
         return None
     if not turn.persons and (turn.results or name not in _READS | {"kanban_show", "kanban_list"}):
