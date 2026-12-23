@@ -1519,19 +1519,23 @@ print(json.dumps(observed, ensure_ascii=False))
             cwd_patch.start()
             self.addCleanup(cwd_patch.stop)
             evidence_handler = ctx.tools["omh_gather_evidence"]["args"][2]
-            evidence = json.loads(
-                evidence_handler(
-                    {
-                        "commands": ["python3 -m compileall -q ."],
-                        "project_root": str(root),
-                        "workdir": str(root),
-                        "timeout": 30,
-                        "truncate": 1000,
-                    }
+            # The probe compiles the installed plugin with the `python3` on PATH. macOS' own is 3.9, which cannot
+            # read the plugin's 3.11 syntax, so the Python running this test comes first.
+            python_first = os.pathsep.join((str(Path(sys.executable).parent), os.environ.get("PATH", os.defpath)))
+            with mock.patch.dict(os.environ, {"PATH": python_first}):
+                evidence = json.loads(
+                    evidence_handler(
+                        {
+                            "commands": ["python3 -m compileall -q ."],
+                            "project_root": str(root),
+                            "workdir": str(root),
+                            "timeout": 30,
+                            "truncate": 1000,
+                        }
+                    )
                 )
-            )
             self.assertEqual(evidence["schema_version"], "omh_evidence_probe/v1")
-            self.assertTrue(evidence["all_pass"])
+            self.assertTrue(evidence["all_pass"], evidence["results"])
             self.assertEqual(evidence["results"][0]["evidence_type"], "observed_local_command")
             self.assertIn("not executor dispatch", evidence["claim_boundary"])
 
