@@ -47,6 +47,14 @@ def _read(body: object) -> tuple[str, list[str]]:
     return problem, [check["check_id"] for check in checks]
 
 
+def _remove(folder: Path) -> None:
+    """Git's object files are read-only, and Windows deletes no such file."""
+    for path in folder.rglob("*"):
+        if path.is_file():
+            path.chmod(0o600)
+    shutil.rmtree(folder)
+
+
 class CardTextTests(unittest.TestCase):
     def test_a_full_card_names_its_check(self) -> None:
         self.assertEqual(_read(CARD), ("", [CHECK]))
@@ -164,7 +172,7 @@ class CardGateTests(unittest.TestCase):
     def approve_by_hand(self, run: int, metadata: str | None = None) -> None:
         """Hermes opens a run for the approval and removes the scratch workspace before it fires the hook."""
         self.sql("INSERT INTO task_runs (id, task_id, status, metadata) VALUES (?, ?, 'completed', ?)", run, TASK, metadata)
-        shutil.rmtree(self.repo)
+        _remove(self.repo)
         self.close(run=run)
 
     def verify(self) -> bool:
@@ -298,7 +306,7 @@ class CardGateTests(unittest.TestCase):
         self.claim()
         self.fix()
         self.assertTrue(self.verify())
-        shutil.rmtree(self.repo)  # Hermes does this before it fires the hook
+        _remove(self.repo)  # Hermes does this before it fires the hook
         self.close()
         self.assertEqual(self.status(), "done")
         self.claim(run=2)
@@ -327,7 +335,7 @@ class CardGateTests(unittest.TestCase):
         self.assertTrue(self.verify())
         self.request_review()
         self.claim(run=2, source="review")
-        shutil.rmtree(self.repo)
+        _remove(self.repo)
         self.close(run=2)
         self.assertEqual(self.status(), "done")
 
@@ -369,7 +377,7 @@ class CardGateTests(unittest.TestCase):
         self.assertTrue(self.verify())
 
     def test_a_workspace_without_git_says_what_to_do(self) -> None:
-        shutil.rmtree(self.repo / ".git")
+        _remove(self.repo / ".git")
         self.claim()
         with self.assertRaisesRegex(ValueError, "git init"):
             self.verify()
