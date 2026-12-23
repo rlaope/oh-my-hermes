@@ -4,6 +4,12 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **A `dag-ulw` child can commit in its own git worktree, and a read-only one
+  cannot throw work away.** `git add -- <own paths>` and `git commit` now pass
+  in a linked worktree while another node writes, as file writes there already
+  do (#4131). A `read_only` node's child is also refused `git stash`,
+  `git reset`, `git checkout` and `git clean -f` in the shared checkout when it
+  is the only one running.
 - **omher 1.3.8.** ⌘T opens a terminal at once, opening the app no longer jumps to Settings, files and websites open beside the chat, Rooms get a board, and your phone's browser can reach omher when you turn that on.
   - ⌘T (Ctrl+Shift+T off macOS) starts a terminal on your default shell (Settings › Terminal › Default shell), in the folder of the terminal you are in. ⌘N still opens the menu to pick an agent, a folder or another shell, and there ↑ and ↓ go past the small shell arrow, so Enter on Terminal starts one (#4128).
   - A warning shown in the background no longer makes the next switch to omher open Settings › General. Click the warning or its sidebar chip to open it; on macOS the system does not report a click on the warning, so use the chip there (#4102).

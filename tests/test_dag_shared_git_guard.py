@@ -457,6 +457,29 @@ class SharedGitGuardTests(_SharedGitFixture):
         self.assertIsNone(self.run_terminal("child-api", "git stash"))
         self.assertIsNone(self.run_terminal("child-api", "git add -A && git commit -qm 'solo'"))
 
+    def test_a_child_stages_and_commits_its_own_files_in_a_linked_worktree(self) -> None:
+        """The scope counts from the worktree's root there, as it does for a file write (#4120)."""
+        tree = self.repo / ".worktrees" / "api"
+        _git(self.repo, "worktree", "add", "-q", "-b", "wt-api", str(tree))
+        for command in ("git add -- src/api.py", "git add -- src/api.py && git commit -qm x", "git commit -qm x -- src/api.py",
+                        "git restore -- src/api.py", "git add -- 'src/api/*.py'"):
+            with self.subTest(allowed=command):
+                self.assertIsNone(self.run_terminal("child-api", command, workdir=str(tree)))
+        self.assertIsNone(self.run_terminal("child-api", "cd .worktrees/api && git add -- src/api.py"))
+        for command in ("git add -- src/ui.py", "git add -A", "git reset --hard", "git stash", "git -C ../.. add -- src/ui.py"):
+            with self.subTest(refused=command):
+                self.assertBlocked(self.run_terminal("child-api", command, workdir=str(tree)), "api")
+        # What is staged there is still read before a plain commit.
+        (tree / "src" / "api.py").write_text("api = 2\n", encoding="utf-8")
+        _git(tree, "add", "src/api.py")
+        self.assertIsNone(self.run_terminal("child-api", "git commit -qm x", workdir=str(tree)))
+        (tree / "src" / "ui.py").write_text("ui = 2\n", encoding="utf-8")
+        _git(tree, "add", "src/ui.py")
+        self.assertBlocked(self.run_terminal("child-api", "git commit -qm x", workdir=str(tree)), "api")
+        # A folder that is no worktree of this repository shares the main checkout's index.
+        (self.repo / ".worktrees" / "plain" / "src").mkdir(parents=True)
+        self.assertBlocked(self.run_terminal("child-api", "git add -- src/api.py", workdir=".worktrees/plain"), "api")
+
 
 class ReadOnlyChildSharedGitTests(_SharedGitFixture):
     include_review = True
@@ -492,6 +515,23 @@ class ReadOnlyChildSharedGitTests(_SharedGitFixture):
         self.assertEqual(dag_tests.call(action="settle", run=RUN, node="ui", outcome="accepted")["status"], "ok")
         # Only `review` (read_only=True) remains open beside `api`: no other *writing* node is out.
         self.assertIsNone(self.run_terminal("child-api", "git stash"))
+
+    def test_read_only_child_alone_cannot_throw_away_uncommitted_work(self) -> None:
+        for name in ("api", "ui"):
+            _returned(self.home, name, "write_file")
+            self.assertEqual(dag_tests.call(action="settle", run=RUN, node=name, outcome="accepted")["status"], "ok")
+        for command in ("git stash", "git reset --hard", "git checkout -- .", "git clean -fd", "git add -A && git commit -qm x"):
+            with self.subTest(command=command):
+                directive = self.run_terminal("child-review", command)
+                self.assertBlocked(directive, "review", "read-only")
+                assert directive is not None
+                self.assertNotIn("sibling", directive["message"])
+        for command in ("git status", "git diff", "git stash list", "git fetch"):
+            with self.subTest(allowed=command):
+                self.assertIsNone(self.run_terminal("child-review", command))
+        elsewhere = self.repo.parent / "copy"
+        _git(self.repo, "clone", "-q", ".", str(elsewhere))
+        self.assertIsNone(self.run_terminal("child-review", f"git -C {elsewhere} checkout -q HEAD"))
 
 
 class SettleOverlappingCommitTests(_SharedGitFixture):
