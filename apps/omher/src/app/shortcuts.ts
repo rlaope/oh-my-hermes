@@ -9,7 +9,8 @@
 //           sends nothing for it there; a program that turned the Kitty keyboard protocol on gets it)  ⌘,  Settings
 //   ⌘J      jump to the next approval or question waiting on you (any bot or SESSIONS chat; Ctrl+Shift+J in a terminal off macOS)
 //   ⌘⇧G    maximise the side panel in place, or restore it (Esc restores; a closed panel opens on Plans; Ctrl+Shift+G in a terminal off macOS)
-//   ⌘N / ⌘T the TERMINALS + launcher (Shell or a CLI; Ctrl+Shift+T off macOS, works from a focused terminal too)
+//   ⌘T      a new terminal at once, on the default shell (Ctrl+Shift+T off macOS, works from a focused terminal too)
+//   ⌘N      the TERMINALS + launcher (Shell or a CLI)
 //   ⌘⇧]     the next terminal workspace/split unit (sidebar order, wrapping)  ⌘⇧[  the previous one
 //   ⌘W      (the menu's Close Window) closes the focused split pane while a split has the keyboard, else the window
 //   Esc     stop the running answer of the chat on screen (an open thread's, not its bot's main chat; only when no
@@ -19,15 +20,16 @@
 //           terminal sees it, so it works with the keyboard inside a terminal (it is omher's, not the program's)
 // An approval card's own 1/2/3 keys live on the card (src/chat/cards), never here.
 // None of these fire while an input method is composing (a Korean, Japanese or Chinese word not yet committed).
-import { folderGroups, getFolderPrefs, orderFolders } from "../sessions/folders";
+import { folderGroups, getFolderPrefs, isFolderGone, orderFolders } from "../sessions/folders";
 import { blockedKey, blockedNow } from "../items/blocked";
 import { useEffect } from "react";
 import { getStore, selectAsks, selectSidebarBots, type Ask, type FocusAsk } from "../state/store";
 import { termAskKey, termAsks } from "../sessions/termAsks";
 import { getSessions } from "../sessions/sessions";
-import { openNewSessionMenu } from "../sessions/newMenu";
+import { closeNewSessionMenu, openNewSessionMenu } from "../sessions/newMenu";
 import { SESSIONS_ENTRY } from "../sessions/entry";
 import { isTerminalRec, SHELL } from "../sessions/agents";
+import { isRemote } from "../sessions/rterm";
 import { termActs } from "../sessions/termActivity";
 import { readTermSettings } from "../sessions/term/settings";
 import { getSplit, groupOf, stepWorkspaceSession } from "../sessions/splitState";
@@ -134,7 +136,7 @@ export function shortcutFor(e: ShortcutEvent, mac: boolean): ShortcutHit | null 
     if (e.key === "]" || e.key === "}" || (nonAsciiKey && e.code === "BracketRight")) return { kind: "session", step: 1 };
     if (e.key === "[" || e.key === "{" || (nonAsciiKey && e.code === "BracketLeft")) return { kind: "session", step: -1 };
     if (!mac) {
-      if (isLetter(e, "t")) return { kind: "new-session" };
+      if (isLetter(e, "t")) return { kind: "new-shell" };
       if (isLetter(e, "b")) return { kind: "toggle-sidebar" };
       if (isLetter(e, "p")) return { kind: "goto-picker" };
       if (isLetter(e, "j")) return { kind: "next-ask" };
@@ -150,7 +152,7 @@ export function shortcutFor(e: ShortcutEvent, mac: boolean): ShortcutHit | null 
     if (isLetter(e, "j")) return { kind: "next-ask" };
     if (isLetter(e, "n")) return { kind: "new-session" };
     if (mac) {
-      if (isLetter(e, "t")) return { kind: "new-session" };
+      if (isLetter(e, "t")) return { kind: "new-shell" };
       if (isLetter(e, "b")) return { kind: "toggle-sidebar" };
       if (isLetter(e, "p")) return { kind: "goto-picker" };
       if (isBackquote(e)) return { kind: "prev-target" };
@@ -234,38 +236,33 @@ function toggleSidebar() {
   void writeLayout({ ...cfg, sidebar: { ...cfg.sidebar, hidden: !cfg.sidebar.hidden } });
 }
 
-/** ⌘T / Ctrl+Shift+T: immediately spawn a Shell in the current folder; when autoTileSplit is on and a TERMINALS
- *  session is open with room for another pane, smart auto-splits along its wider axis. */
-function spawnNewShell() {
-  const store = getStore();
-  const s = store.getState();
+/** ⌘T / Ctrl+Shift+T: immediately spawn a Shell in the current folder, on Settings › Terminal › Default shell; when
+ *  autoTileSplit is on and a TERMINALS session is open with room for another pane, smart auto-splits along its wider
+ *  axis. A row on another computer and a folder found gone give no folder: the last one used opens instead. */
+export function spawnNewShell(): void {
+  closeNewSessionMenu();
+  const s = getStore().getState();
   const ss = getSessions();
   const state = ss.getState();
+  const here = (...folders: (string | null | undefined)[]) => folders.find((c) => c && !isFolderGone(c)) || undefined;
   if (s.ui.view === "session" && s.ui.session) {
     const rec = state.list.find((r) => r.id === s.ui.session);
-    if (rec && isTerminalRec(state.agents, rec)) {
-      if (readTermSettings().autoTileSplit) {
+    if (rec) {
+      const cwd = isRemote(rec) ? undefined : here(termActs.get(rec.id).cwd, rec.cwd);
+      if (isTerminalRec(state.agents, rec) && readTermSettings().autoTileSplit) {
         const g = groupOf(getSplit().groups, rec.id);
         if (!g || panesOf(g.layout).length < MAX_PANES) {
-          void import("../sessions/SplitView").then((m) => m.splitAutoShell(rec.id));
+          void import("../sessions/SplitView").then((m) => m.splitAutoShell(rec.id, { cwd }));
           return;
         }
       }
-      const cwd = termActs.get(rec.id).cwd ?? rec.cwd;
-      ss.startTerminal(SHELL, cwd, rec.agent === SHELL ? rec.shell : undefined);
-      return;
-    }
-    if (rec) {
-      ss.startTerminal(SHELL, rec.cwd);
+      ss.startTerminal(SHELL, cwd);
       return;
     }
   }
   const bot = s.selectedBot;
-  const threadCwd =
-    s.ui.view === "chat" && bot && s.ui.thread
-      ? ((s.threads[bot] ?? []).find((r) => r.thread === s.ui.thread)?.cwd ?? undefined)
-      : undefined;
-  ss.startTerminal(SHELL, threadCwd);
+  const thread = s.ui.view === "chat" && bot && s.ui.thread ? (s.threads[bot] ?? []).find((r) => r.thread === s.ui.thread) : undefined;
+  ss.startTerminal(SHELL, here(thread?.cwd));
 }
 
 /** ⌘` / Ctrl+Shift+`: toggle to the previous live MRU target (index 1, skipping any closed session/bot),
@@ -346,7 +343,8 @@ export function useShortcuts(): void {
         if (!SESSIONS_ENTRY) return;
         e.preventDefault();
         e.stopPropagation();
-        if (!e.repeat) spawnNewShell();
+        // a dialog that wants an answer (Delete bot, Report…) keeps the screen: no terminal opens behind it
+        if (!e.repeat && !document.querySelector('[aria-modal="true"]:not([data-testid="session-menu"])')) spawnNewShell();
         return;
       }
       if (hit.kind === "terminal") {

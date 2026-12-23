@@ -715,6 +715,7 @@ export const en = {
   "key.nextAsk": "Next approval or question",
   "key.ownMessages": "Your previous or next message (in the chat, outside the message box)",
   "key.newSession": "New terminal",
+  "key.newSessionPick": "Choose what a new terminal opens",
   "key.cardKeys": "Deny · Allow once · Allow for session (focused card)",
   "key.stop": "Stop the running answer",
   "look.theme": "Theme",

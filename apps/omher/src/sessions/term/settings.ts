@@ -128,7 +128,7 @@ export interface TermSettings {
   /** Opt-in local persistent PTY daemon (`~/.omher/agent-cli.json`, mode 0600;
    *  `omher daemon/attach/kill` over `~/.omher/daemon.sock`). Off by default. */
   agentCli: boolean;
-  /** When on, ⌘T / quick-new-shell auto-tiles into the open terminal split along the wider axis (up to MAX_PANES). Off by default. */
+  /** When on, ⌘T auto-tiles into the open terminal split along the wider axis (up to MAX_PANES). Off by default. */
   autoTileSplit: boolean;
   /** Enables Vim H/J/K/L pane focus and move keys alongside arrows. Off by default. */
   vimPaneKeys: boolean;
