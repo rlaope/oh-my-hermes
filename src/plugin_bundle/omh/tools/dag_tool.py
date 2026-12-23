@@ -1832,6 +1832,9 @@ def _backend_say(calls: list[dict[str, Any]]) -> str:
             text += (f" No option of the user's runs {', '.join(loose)}: those tasks carry none and run on the "
                      "backend's default.")
         return text
+    if backend == "omh":
+        return ("OMH picks each child's model from the `[dag:...]` mark in its goal: do not call omh_delegate_route, "
+                "and pass the tasks unchanged.")
     return (f"Hermes routes children with its {backend} backend, which OMH does not route: do not call "
             "omh_delegate_route, and pass the tasks unchanged.")
 

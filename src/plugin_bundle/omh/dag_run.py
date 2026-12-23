@@ -2984,6 +2984,8 @@ def _call_route(
         route.update(identity=identity, attempt=retries)
     if local:
         route["local"] = True
+    if name == "omh":  # `delegation_provider` reads the node off the goal's marker
+        return {**route, "status": "picked_in_code"}, ""
     if name != "model_map" or (backend or {}).get("status") != "read":
         route["status"] = "not_applied"
         return route, ""
@@ -3089,7 +3091,7 @@ def calls_for(
             planned[key] = split
     for (category, fallback, retries, local, identity), chunks in planned.items():
         route, option = _call_route(category, fallback, retries, backend, local, identity)
-        if identity and "backend" in route and route.get("status") != "option_selected":
+        if identity and "backend" in route and route.get("status") not in ("option_selected", "picked_in_code"):
             raise DagRefusal("identity_route_unavailable", "The backend cannot apply the selected identity's route.")
         for chunk in chunks:
             if left is not None:

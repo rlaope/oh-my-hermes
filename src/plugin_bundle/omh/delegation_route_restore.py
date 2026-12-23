@@ -233,6 +233,7 @@ from .delegation_routing import (
     route_like,
     write_delegation_route,
 )
+from .delegation_ledger import note_spawn
 from .hermes_delegation import (
     append_delegation_route_provenance,
     load_delegation_route_provenance,
@@ -2254,6 +2255,7 @@ def dispatch_route_directive(
     action = str(args.get("action", "") or "").strip().lower()
     if action not in ("", "spawn"):
         return None
+    note_spawn(args, session_id, runtime_paths.plugin_home(omh_home), runtime_paths.plugin_home(hermes_home, hermes=True))
     result = prepare_dispatch_route(
         hermes_home, omh_home=omh_home, session_id=session_id, task_id=task_id
     )

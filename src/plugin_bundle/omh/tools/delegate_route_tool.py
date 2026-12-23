@@ -5,7 +5,7 @@ from .. import runtime_paths
 import json
 import time
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 from ..delegation_route_restore import (
     conversation_route_for,
@@ -54,6 +54,7 @@ from ..hermes_delegation import (
 from ..delegation_backend_mode import (
     DEFAULT_BACKEND,
     MODEL_MAP_BACKEND,
+    OMH_BACKEND,
     PROFILE_ROUTES_BACKEND,
     STATUS_UNREADABLE,
     FAST_TIER_CATEGORIES,
@@ -148,7 +149,9 @@ def _backend_route(
             **base,
             "status": "not_applied",
             "reason": "backend_not_default",
-            "note": "OMH routes only the default and model_map backends; `/delegation default` restores OMH routing.",
+            "note": ("The omh backend picks each task's model itself: dispatch without a route."
+                     if backend == OMH_BACKEND else
+                     "OMH routes only the default and model_map backends; `/delegation default` restores OMH routing."),
         }
     options = list(mode.get("options") or [])
     prefer_fast = category in FAST_TIER_CATEGORIES
@@ -582,6 +585,33 @@ def _inherited_provider_view(
     if len(pinnable) > 1:
         pinnable = _settle_pin_tie(pinnable, provider_rows)
     return serves, candidates, pinnable, notice
+
+
+def reachable_positions(
+    chain: Iterable[tuple[str, str]], hermes_home: Path, omh_home: Path
+) -> list[tuple[str, str, str, str]]:
+    """The (alias, effort, provider, wire model) of each chain entry that a provider the person set up is known to serve.
+
+    Stricter than `set`, which sends an unknown pair on unchanged and lets the parent read the error: here no parent
+    looks at the route, so an entry nobody can vouch for is left out.
+    """
+    routes, _status = load_model_provider_routes(omh_home)
+    configured = _configured_providers(hermes_home, omh_home)
+    session = read_session_provider(hermes_home)
+    entitlements, _status, rows = effective_provider_entitlements(omh_home, hermes_home)
+    found = []
+    for alias, effort in chain:
+        wire_model, provider = resolve_provider_model(alias, routes=routes)
+        if not provider:
+            serves, _candidates, pinnable, _notice = _inherited_provider_view(
+                hermes_home, omh_home, alias, wire_model, serving=session, on_endpoint=False,
+                entitlements=entitlements, provider_rows=rows,
+            )
+            provider = session if serves else pinnable[0] if len(pinnable) == 1 else ""
+        if provider.casefold() in configured and not (
+                _always_thinking_claude(alias) and effort.casefold() in _NO_THINKING_EFFORTS):
+            found.append((alias, effort, provider, wire_model))
+    return found
 
 
 def _settle_pin_tie(pinnable: tuple[str, ...], provider_rows: Any) -> tuple[str, ...]:
