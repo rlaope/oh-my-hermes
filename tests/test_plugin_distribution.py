@@ -1184,8 +1184,8 @@ print(json.dumps(observed, ensure_ascii=False))
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
             self.assertEqual(run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup", "--with-plugin"])[0], 0)
-            plugin_yaml = hermes_home / "plugins" / "omh" / "plugin.yaml"
-            plugin_yaml.write_text(plugin_yaml.read_text(encoding="utf-8") + "\n# local edit\n", encoding="utf-8")
+            last_file = hermes_home / "plugins" / "omh" / "workflow_intent.py"  # sorts last
+            last_file.write_text(last_file.read_text(encoding="utf-8") + "\n# local edit\n", encoding="utf-8")
 
             status, _, stderr = run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup", "--with-plugin"])
 
@@ -1808,8 +1808,8 @@ class PluginReinstallSafetyTests(unittest.TestCase):
 
     def test_unknown_entries_are_not_owned_by_location_or_extension(self) -> None:
         for relative in (
-            "private.txt", "hooks/local.py", "tools/local.py", ".private", "private.pyc",
-            "__pycache__/private.txt", "__pycache__/private.pyc", "empty-user-dir",
+            "private.txt", "hooks/local.py", "tools/local.py", ".private", "private.pyc", "zz-private.txt",
+            "empty-user-dir", "__pycache__/private.txt", "__pycache__/private.pyc",
         ):
             with self.subTest(relative=relative):
                 extra = self.target / relative
