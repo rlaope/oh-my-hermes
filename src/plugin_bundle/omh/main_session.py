@@ -68,6 +68,7 @@ class _Turn:
     replies: dict[str, str] = field(default_factory=dict)  # tool call -> what the chat wrote above its card for the person
     words: str = ""  # the person's; "" when nobody typed this turn
     waiting: dict[str, tuple[str, int]] = field(default_factory=dict)  # task -> board and event of a question shown before
+    restarted: set[str] = field(default_factory=set)  # tasks this turn put back to work
     before: _Turn | None = None  # the person's turn before it, when a question waited then and got no answer
 
 
@@ -370,12 +371,17 @@ def _change(turn: _Turn, args: object, title: str, card: str) -> dict[str, Any] 
     why = chat_card.change(turn.home, args.get("board"), task, title, card)
     if why is None:
         return None
+    if why:
+        return _refuse(why)
     turn.waiting.pop(task, None)
-    return _refuse(why) if why else {"action": "modify", "args": {"body": chat_card.comment(turn.words)}}
+    turn.restarted.add(task)
+    return {"action": "modify", "args": {"body": chat_card.comment(turn.words)}}
 
 
 def _answer(turn: _Turn, args: object) -> dict[str, Any]:
     task = _task_of(args)
+    if task in turn.restarted:
+        return _refuse(f"Already done, not an error: {task} has the person's words and runs again.")
     board, event = turn.waiting.pop(task, ("", 0))
     rows = _events(turn, "t.id = ?", task).get((board, task))
     if not turn.words or not rows or rows[-1]["id"] != event:
@@ -390,7 +396,8 @@ def _answer(turn: _Turn, args: object) -> dict[str, Any]:
         kanban_db.add_comment(conn, task, "user", words)
         # Hermes parks a worker's second question in triage, where kanban_unblock does not reach it.
         if rows[-1]["status"] == "triage" and kanban_db.specify_triage_task(conn, task):
-            return _refuse(f"Already done, not an error: {task} has the person's words and runs again.")
+            turn.restarted.add(task)
+            return _answer(turn, args)
     return {"action": "modify", "args": {"board": board}}
 
 

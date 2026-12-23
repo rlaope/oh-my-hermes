@@ -635,10 +635,19 @@ class ChangeTests(BoardCase):
                 if seen:
                     self.wake(tid)
                 self.assertTrue(self.change(tid)["ok"])
+                self.assertIn("runs again", self.answer(tid)["message"], "the chat would tell the person that the task still waits")
                 self.changed(tid)
                 self.assertIn("as JSON, please", self.state(tid)[1][-1])
                 self.assertEqual(self.wake(tid), SILENT)
                 self.assertNotIn(tid, self.person("thanks"), "nothing waits any more")
+
+    def test_a_refused_change_leaves_the_answer_open(self) -> None:
+        tid = self.task("Old")
+        self.work(tid, ask="CSV or JSON?")
+        self.wake(tid)
+        self.assertIn("kanban_unblock", self.change(tid, body="JSON it is")["message"])
+        self.assertEqual(self.answer(tid)["action"], "modify")
+        self.assertEqual(self.state(tid)[1], ["as JSON, please"])
 
     def test_an_old_pull_request_link_does_not_hold_the_card_back(self) -> None:
         tid, link = self.task("Old"), "https://github.com/o/r/pull/7"
