@@ -4,7 +4,7 @@ from collections.abc import Iterable
 
 import os
 
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass
 from pathlib import Path
 import random
@@ -132,10 +132,6 @@ def _split_trailing_comment(value: str, closers: str = "]") -> tuple[str, str]:
     return value, ""
 
 
-_PLUGINS_NODE_BLOCK = "block"
-_PLUGINS_NODE_FLOW = "flow"
-_PLUGINS_NODE_UNREADABLE = "unreadable"
-
 
 def _split_flow_items(inner: str) -> list[str] | None:
     """Split a flow node's body on the commas that separate its members.
@@ -175,94 +171,111 @@ def _split_flow_items(inner: str) -> list[str] | None:
     return parts
 
 
-def _plugins_flow_mapping(inner: str) -> dict[str, list[str]] | None:
-    """Read `enabled` / `disabled` out of a `plugins:` flow mapping body, or None.
+# A `key:` line of a block mapping, plain or quoted. Not one: a complex key, a
+# merge key, a node property, an alias, a flow node, a quoted key with escapes.
+_MAPPING_KEY_RE = re.compile(
+    r"""(?P<key>'[^']*'|"[^"\\]*"|(?![?-](?:\s|$)|<<\s*:|["'&*!|>{}\[\],%@`]).+?)[ \t]*:(?:[ \t]+(?P<value>.*))?"""
+)
+# What a plain list item may not start with, or hold, to be one plain string.
+_NOT_A_PLAIN_ITEM_RE = re.compile(r"[&*!|>{}\[\]%@`]|[?-](?:\s|$)|.*:(?:\s|$)")
 
-    Bounded on purpose, and `None` means "this reader did not read the node",
-    never "nothing is enabled" -- the difference the whole predicate below
-    exists to keep. Refused: a backslash, which is a double-quoted escape the
-    splitter above does not model; a member with no colon; a repeated
-    `enabled` or `disabled` key, since YAML keeps the last and reading either
-    would be a guess; and a member whose value is itself a flow mapping,
-    which Hermes hands its plugin loader as a mapping and not as a list of
-    names. A key OMH does not model is skipped, the way the block reader
-    skips a key that is neither `enabled` nor `disabled`.
 
-    Members go through `_parse_inline_list`, so a flow mapping reads exactly
-    what the same sequence reads on its own key line and the two forms cannot
-    give different answers.
+def _section_lists(config_text: str, section: str, *keys: str) -> tuple[dict[str, list[str]], bool]:
+    """The lists at `section.<key>` as Hermes' YAML loader reads them, and whether this reader could follow the file.
+
+    The one walk under `plugin_enablement`, `external_dirs` and
+    `disabled_skills`. Each node's own first line sets its indent, so two
+    spaces, four and a level `- item` read alike, and comments, quotes, a BOM
+    and one-line `[a, b]` or `{key: [a]}` nodes read as YAML reads them.
+    What takes a parser is not followed: an alias, a merge key, an anchored
+    section, a flow node over several lines, a key written twice. The lists
+    then hold only what was found, which a caller must never read as
+    "nothing is there".
     """
-    if "\\" in inner:
-        return None
-    parts = _split_flow_items(inner)
-    if parts is None:
-        return None
-    lists: dict[str, list[str]] = {"enabled": [], "disabled": []}
-    seen: set[str] = set()
-    for part in parts:
-        member = part.strip()
-        if not member:
+    text = config_text.removeprefix("\ufeff")
+    with suppress(ValueError):  # a stream Hermes refuses whole; its lines still say what OMH wrote (#3075)
+        text = _document_parts(text)[1]
+    raw = text.splitlines()
+    inside, closed = _scalar_continuations(raw)
+    lines: list[str] = []
+    flow = 0  # the brackets a flow node has open at the end of the last line
+    for index, line in enumerate(raw if _empty_mapping_root_index(raw) is None else []):
+        code = _yaml_code(line).rstrip()
+        if not code.strip():
             continue
-        key, sep, raw = member.partition(":")
-        if not sep:
-            return None
-        key = key.strip().strip("\"'")
-        if key not in lists:
-            continue
-        if key in seen:
-            return None
-        seen.add(key)
-        value = raw.strip()
-        if value.startswith("{"):
-            return None
-        parsed = _parse_inline_list(value)
-        if parsed is not None:
-            lists[key] = parsed
-        # Any other scalar here (a null, the quoted `[]`, a bare name) carries
-        # no list member, so Hermes loads no plugin from it and the empty list
-        # this leaves in place is the answer, not a gap.
-    return lists
+        # The rest of a wrapped scalar or flow node is deeper than any node, and never a key or an item.
+        lines.append(" " * 1000 + code if index in inside or flow else code)
+        bare = _yaml_code(line, blank_quoted=True).strip()
+        if flow or bare[_VALUE_START_RE.match(bare).end():].startswith(("[", "{")):  # type: ignore[union-attr]
+            flow += sum((char in "[{") - (char in "]}") for char in bare)
+    lists: dict[str, list[str]] = {key: [] for key in keys}
+    root, plain = _block_children(lines)
+    nodes = [(value, below) for name, value, below in root if name == section]
+    # A root line it cannot follow may name the section, so it matters only when nothing else does.
+    followed = closed and not flow and (len(nodes) == 1 or plain and not nodes)
+    for value, below in nodes:
+        if value.startswith("{") and value.endswith("}"):
+            members = _split_flow_items(value[1:-1])
+            children, plain = _block_children([member.strip() for member in members or [] if member.strip()])
+            plain = plain and members is not None and not below
+        else:
+            children, plain = _block_children(below)
+            plain = plain and (not value or value in _BARE_YAML_NULLS)
+        followed = followed and plain
+        for key, listed, items in children:
+            if key in lists:
+                values, plain = _list_values(listed, items)
+                lists[key] += values
+                followed = followed and plain
+    return lists, followed
 
 
-def _plugins_node_shape(rest: str) -> tuple[str, dict[str, list[str]]]:
-    """Classify the text after a top-level `plugins:`, and read a flow mapping.
-
-    `block`: nothing or only a comment follows the colon, so `enabled` and
-    `disabled` are the lines below -- what Hermes writes and what every writer
-    here edits. `flow`: a single-line flow mapping, which Hermes loads exactly
-    as it loads the block form; measured with the PyYAML in Hermes' own venv,
-    `plugins: {enabled: [hermes-jev]}` loads as
-    `{'plugins': {'enabled': ['hermes-jev']}}`. `unreadable`: everything else,
-    including an anchor or a tag on the node. An anchored `plugins: &p` is a
-    block node a `*p` alias elsewhere resolves to, and the writers here must
-    not edit under it, so the reader does not claim it either.
-
-    One classifier for the reader, the readability predicate and the writers,
-    so no caller can disagree with another about which node it is looking at.
-    """
-    value = _split_trailing_comment(rest.strip(), closers="]}")[0].strip()
-    if not value or value.startswith("#"):
-        return _PLUGINS_NODE_BLOCK, {}
-    if not (value.startswith("{") and value.endswith("}")):
-        return _PLUGINS_NODE_UNREADABLE, {}
-    lists = _plugins_flow_mapping(value[1:-1])
-    if lists is None:
-        return _PLUGINS_NODE_UNREADABLE, {}
-    return _PLUGINS_NODE_FLOW, lists
+def _block_children(lines: list[str]) -> tuple[list[tuple[str, str, list[str]]], bool]:
+    """One block mapping's `(key, text after the colon, lines below it)`, and whether every line was read."""
+    children: list[tuple[str, str, list[str]]] = []
+    indent = len(lines[0]) - len(lines[0].lstrip(" ")) if lines else 0
+    followed = True
+    for line in lines:
+        depth = len(line) - len(line.lstrip(" "))
+        if children and (depth > indent or depth == indent and _indentless_item(line[depth:])):
+            children[-1][2].append(line)
+        elif depth == indent and (match := _MAPPING_KEY_RE.fullmatch(line[depth:])):
+            children.append((match["key"].strip("'\""), match["value"] or "", []))
+        else:
+            followed = False
+    return children, followed and len({key for key, _value, _below in children}) == len(children)
 
 
-def _plugins_node_line_shape(line: str) -> tuple[str, dict[str, list[str]]] | None:
-    """`line`'s `plugins` node shape, or None when this is not that key line.
+def _list_values(value: str, below: list[str]) -> tuple[list[str], bool]:
+    """The strings of one list node, and whether every one was read."""
+    if not value or _only_node_properties(value):
+        items = [line.strip(" ") for line in below]
+        tokens = [item[1:].strip() for item in items if _indentless_item(item)]
+        followed = len(tokens) == len(below) and len({len(line) - len(line.lstrip(" ")) for line in below}) < 2
+    elif value.startswith("[") and value.endswith("]"):
+        parts = _split_flow_items(value[1:-1])
+        tokens = [part.strip() for part in parts or []]
+        followed = parts is not None and not below and '\\"' not in value
+    else:  # a scalar names no list; Hermes reads none from a null or a quoted `[]` (#1825)
+        tokens, followed = [], not below and (value in _BARE_YAML_NULLS or value in _EMPTY_QUOTED_FLOW_SEQUENCES)
+    tokens = [token for token in tokens if token and token not in _BARE_YAML_NULLS]
+    quoted = [token[0] in "'\"" for token in tokens]
+    followed = followed and all(
+        yaml_scalar(token) is not None if quote else not _NOT_A_PLAIN_ITEM_RE.match(token)
+        for token, quote in zip(tokens, quoted)
+    )
+    return [_scalar_value(token) if quote else token for token, quote in zip(tokens, quoted)], followed
 
-    By key rather than by the exact text `plugins:`, so `plugins:  # third-party`
-    is the node it is rather than a node nobody found.
-    """
-    if line.startswith(" ") or not line.strip():
-        return None
-    key, sep, rest = line.strip().partition(":")
-    if not sep or key.strip() != "plugins":
-        return None
-    return _plugins_node_shape(rest)
+
+def config_is_readable(config_text: str) -> bool:
+    """Whether what `plugin_enablement` and `external_dirs` say about `config_text` is what Hermes reads there."""
+    return plugin_enablement_is_readable(config_text) and _section_lists(config_text, "skills", "external_dirs")[1]
+
+
+def _names_plugins_node(line: str) -> bool:
+    """Whether `line` is the top-level `plugins` key, whatever follows its colon."""
+    key, sep, _rest = line.partition(":")
+    return bool(sep) and key.rstrip() == "plugins"
 
 
 def _only_node_properties(value: str) -> bool:
@@ -300,8 +313,8 @@ def _external_dir_token(target: str) -> str:
     return target
 
 
-def _format_external_dirs(tokens: Iterable[str], comment: str) -> list[str]:
-    return ["  external_dirs:" + comment, *[f"    - {token}" for token in tokens]]
+def _format_external_dirs(tokens: Iterable[str], comment: str, indent: int) -> list[str]:
+    return [" " * indent + "external_dirs:" + comment, *[" " * indent + f"  - {token}" for token in tokens]]
 
 
 def _format_disabled_skills(tokens: Iterable[str], comment: str) -> list[str]:
@@ -312,25 +325,22 @@ def _format_disabled_skills(tokens: Iterable[str], comment: str) -> list[str]:
 
 
 def _external_dir_item_value(line: str) -> str | None:
-    if line.startswith("    - ") or line.startswith("  - "):
+    if _external_dir_item_prefix(line):
         value = _yaml_code(line.strip()[2:]).strip()
         return _scalar_value(value) if value.startswith(("'", '"')) else value
     return None
 
 
 def _external_dir_item_prefix(line: str) -> str | None:
-    if line.startswith("    - "):
-        return "    - "
-    if line.startswith("  - "):
-        return "  - "
-    return None
+    match = re.match(r" +- ", line)
+    return match[0] if match else None
 
 
 def _classify_inline_skills_list(line: str, key: str) -> _InlineExternalDirs:
     # Readers stay non-throwing for doctor/probe stability: unsupported inline
     # scalars mean "no valid entries observed". Mutations remain strict and reject
     # matched-but-unsupported shapes instead of guessing YAML semantics.
-    match = re.match(rf"^  {re.escape(key)}:\s*(?P<value>\S.*)$", line)
+    match = re.match(rf"^ +{re.escape(key)}:\s*(?P<value>\S.*)$", line)
     if not match:
         return _InlineExternalDirs(False, False, [])
     value = match.group("value").strip()
@@ -370,7 +380,7 @@ def _classify_inline_disabled_skills(line: str) -> _InlineExternalDirs:
 
 
 def _external_dirs_block_line(line: str) -> bool:
-    return re.fullmatch(r"  external_dirs:\s*(?:#.*)?", line) is not None
+    return re.fullmatch(r" +external_dirs:\s*(?:#.*)?", line) is not None
 
 
 def _disabled_skills_block_line(line: str) -> bool:
@@ -386,6 +396,17 @@ def _block_header(line: str, key: str) -> bool:
     refuses the whole file over (#3075).
     """
     return re.fullmatch(rf"{re.escape(key)}:(?:[ \t]+#.*|[ \t]*)", line) is not None
+
+
+def _section_indent(lines: list[str], section: str) -> int:
+    """How deep the keys of the top-level `section` block sit in this file; two spaces when it has none yet."""
+    index = next((index for index, line in enumerate(lines) if _block_header(line, section)), len(lines))
+    below = (line for line in lines[index + 1 :] if line.strip() and not line.lstrip().startswith("#"))
+    return next((len(line) - len(line.lstrip(" ")) for line in below), 0) or 2
+
+
+def _is_key_at(line: str, indent: int) -> bool:
+    return len(line) - len(line.lstrip(" ")) == indent and not _indentless_item(line.strip())
 
 
 def _skills_block_line(line: str) -> bool:
@@ -531,6 +552,7 @@ def _validate_external_dirs_entries(config_text: str) -> None:
     in_skills = False
     first_child = False
     external_dirs_declarations = 0
+    indent = _section_indent(config_text.splitlines(), "skills")
     for line in config_text.splitlines():
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
@@ -547,7 +569,7 @@ def _validate_external_dirs_entries(config_text: str) -> None:
             if stripped.startswith(("{", "[")):
                 raise ValueError("flow skills configuration is user-owned; leaving it alone")
             first_child = False
-        if in_skills and line.startswith("  ") and not line.startswith("    "):
+        if in_skills and _is_key_at(line, indent):
             inline = _classify_inline_external_dirs(line)
             if inline.matched or _external_dirs_block_line(line):
                 external_dirs_declarations += 1
@@ -558,33 +580,8 @@ def _validate_external_dirs_entries(config_text: str) -> None:
 
 
 def external_dirs(config_text: str) -> list[str]:
-    lines = config_text.removeprefix("\ufeff").splitlines()
-    result: list[str] = []
-    in_skills = False
-    in_external = False
-    for line in lines:
-        stripped = line.strip()
-        if stripped.startswith("#"):
-            continue
-        if _ends_top_level_node(line):
-            in_skills = _skills_block_line(line)
-            in_external = False
-            continue
-        if in_skills and in_external:
-            value = _external_dir_item_value(line)
-            if value is not None:
-                result.append(value)
-                continue
-        if in_skills and line.startswith("  ") and not line.startswith("    "):
-            inline = _classify_inline_external_dirs(line)
-            if inline.matched:
-                if inline.supported:
-                    result.extend(inline.values)
-                in_external = False
-                continue
-            in_external = _external_dirs_block_line(line)
-            continue
-    return result
+    """Read Hermes' `skills.external_dirs`."""
+    return _section_lists(config_text, "skills", "external_dirs")[0]["external_dirs"]
 
 
 def _validate_disabled_skills_entries(config_text: str) -> None:
@@ -626,98 +623,19 @@ def _validate_disabled_skills_entries(config_text: str) -> None:
 
 def disabled_skills(config_text: str) -> list[str]:
     """Read Hermes' `skills.disabled` list from `config.yaml` without importing PyYAML."""
-    lines = config_text.removeprefix("\ufeff").splitlines()
-    result: list[str] = []
-    in_skills = False
-    in_disabled = False
-    for line in lines:
-        stripped = line.strip()
-        if stripped.startswith("#"):
-            continue
-        if _ends_top_level_node(line):
-            in_skills = _skills_block_line(line)
-            in_disabled = False
-            continue
-        if in_skills and in_disabled:
-            value = _external_dir_item_value(line)
-            if value is not None:
-                result.append(value)
-                continue
-        if in_skills and line.startswith("  ") and not line.startswith("    "):
-            inline = _classify_inline_disabled_skills(line)
-            if inline.matched:
-                if inline.supported:
-                    result.extend(inline.values)
-                in_disabled = False
-                continue
-            in_disabled = _disabled_skills_block_line(line)
-            continue
-    return result
+    return _section_lists(config_text, "skills", "disabled")[0]["disabled"]
 
 
 def plugin_enablement(config_text: str) -> dict[str, list[str]]:
     """Read Hermes' `plugins.enabled` / `plugins.disabled` lists.
 
-    Read-only, and shaped like `external_dirs` above rather than pulling in a
-    YAML parser, since the core stays dependency-free.
-
     A bundle can be installed, importable, and register cleanly while Hermes
     still refuses to load it, because enablement lives here and nowhere else.
-    `omh doctor` reported `Hermes registration: ok (4/4)` against exactly that
-    state, so every OMH tool was unreachable in chat while the install looked
-    healthy.
-
-    Both forms Hermes loads are read: the block node, whose keys are the lines
-    below, and the flow mapping `plugins: {enabled: [omh]}`, whose keys are on
-    the key line. The entry condition used to be the exact text `plugins:`, so
-    the flow form returned the empty lists a config enabling nothing returns
-    and every caller reported a plugin the host had enabled as disabled
-    (#1814). A node outside both forms leaves the lists empty and
-    `plugin_enablement_is_readable` False, which is what keeps that answer
-    from being read as a negative.
+    Empty lists mean "nothing is enabled" only where
+    `plugin_enablement_is_readable` says the node was read.
     """
-    lists: dict[str, list[str]] = {"enabled": [], "disabled": []}
-    in_plugins = False
-    current = ""
-    for line in config_text.splitlines():
-        stripped = line.strip()
-        if _ends_top_level_node(line):
-            current = ""
-            node = _plugins_node_line_shape(line)
-            in_plugins = node is not None and node[0] == _PLUGINS_NODE_BLOCK
-            if node is not None and node[0] == _PLUGINS_NODE_FLOW:
-                for key, values in node[1].items():
-                    lists[key] = list(values)
-            continue
-        if not in_plugins or not stripped:
-            continue
-        # A list item belongs to the key above it whether it sits under that
-        # key (`    - omh`, Hermes' own style) or level with it (`  - omh`,
-        # equally valid YAML). Checking the item shape before the key shape is
-        # what keeps a level item from being read as a new key and emptying
-        # the list (issue #1322).
-        if stripped.startswith("- "):
-            if current:
-                lists[current].append(stripped[2:].strip().strip("\"'"))
-            continue
-        if line.startswith("  ") and not line.startswith("    "):
-            key, _, rest = stripped.partition(":")
-            key = key.strip()
-            shape, inline = _plugins_list_shape(rest)
-            if key in lists and shape == "inline":
-                lists[key] = list(inline)
-                current = ""
-                continue
-            if key in lists and shape != "block":
-                # Hermes keeps only list members (`_names` in its plugin
-                # loader), so a scalar here means no plugins, and a scalar
-                # takes no children: item lines below it belong to nothing,
-                # not to this key (#1825).
-                lists[key] = []
-                current = ""
-                continue
-            current = key if key in lists else ""
-    return lists
+    lists, followed = _section_lists(config_text, "plugins", "enabled", "disabled")
+    return lists if followed else {"enabled": [], "disabled": []}
 
 
 def _plugin_list_item_indent(lines: list[str], plugins_index: int) -> str:
@@ -732,7 +650,7 @@ def _plugin_list_item_indent(lines: list[str], plugins_index: int) -> str:
             break
         if line.strip().startswith("- "):
             return line[: len(line) - len(line.lstrip(" "))]
-    return "    "
+    return " " * (_section_indent(lines, "plugins") + 2)
 
 
 # The provider-id reader lives in the plugin bundle (`provider_detection`),
@@ -748,26 +666,13 @@ def plugin_is_enabled(config_text: str, name: str) -> bool:
 
 
 def plugin_enablement_is_readable(config_text: str) -> bool:
-    """Whether `plugin_enablement` read the `plugins:` node or walked past it.
+    """Whether `plugin_enablement` read the `plugins` node, or gave up on it.
 
-    That reader follows two forms, the block node and the single-line flow
-    mapping, and returns empty lists for anything else -- an alias, a scalar,
-    an anchored node. Empty lists are also what a config that enables nothing
-    produces, and the two are different facts: one is "nothing is enabled",
-    the other is "nobody read it". A caller that reports the second as the
-    first states a machine fact it does not hold.
-
-    This predicate is derived from the reader's own classifier rather than
-    from a second opinion about YAML, so it cannot drift from what the reader
-    does. It is not a claim that every other form is modelled -- it answers
-    only for the node this key names, which is the one `plugins.enabled`
-    lives in.
+    Both answer with empty lists, and they are different facts: "nothing is
+    enabled" and "nobody read it". A caller that reports the second as the
+    first states a machine fact it does not hold (#1814).
     """
-    for line in config_text.splitlines():
-        node = _plugins_node_line_shape(line)
-        if node is not None and node[0] == _PLUGINS_NODE_UNREADABLE:
-            return False
-    return True
+    return _section_lists(config_text, "plugins", "enabled", "disabled")[1]
 
 
 def plugin_enablement_shape_error(config_text: str) -> str:
@@ -788,8 +693,7 @@ def plugin_enablement_shape_error(config_text: str) -> str:
     for line in config_text.splitlines():
         stripped = line.strip()
         if _ends_top_level_node(line):
-            node = _plugins_node_line_shape(line)
-            in_plugins = node is not None and node[0] == _PLUGINS_NODE_BLOCK
+            in_plugins = _block_header(line, "plugins")
             scalar_key = ""
             continue
         if not in_plugins or not stripped or stripped.startswith("#"):
@@ -860,7 +764,7 @@ def _plugins_node_extension_error(config_text: str, name: str) -> str:
     reported as a fault.
     """
     for line in config_text.splitlines():
-        if _plugins_node_line_shape(line) is None or _block_header(line, "plugins"):
+        if not _names_plugins_node(line) or _block_header(line, "plugins"):
             continue
         listed = plugin_enablement(config_text)
         if name in listed["enabled"] or name in listed["disabled"]:
@@ -898,12 +802,11 @@ def plugins_enabled_extension_error(config_text: str, name: str) -> str:
 
     A name already listed needs no write, so nothing about the file's shape is
     a fault for it: a working install whose config opens with `%YAML` or ends
-    with `...` reported this check failing (#3075). Only a second `enabled:`
-    key still is, since Hermes refuses the whole file over it.
+    with `...` reported this check failing (#3075).
     """
     listed = plugin_enablement(config_text)
     if name in listed["enabled"] or name in listed["disabled"]:
-        return _DUPLICATE_ENABLED_SHAPE if _plugins_enabled_key_count(config_text) > 1 else ""
+        return ""
     try:
         body = _document_parts(config_text)[1]
     except ValueError as exc:
@@ -912,21 +815,6 @@ def plugins_enabled_extension_error(config_text: str, name: str) -> str:
             f"or run `hermes plugins enable {name}`"
         )
     return _plugins_enabled_shape_error(body, name)
-
-
-def _plugins_enabled_key_count(config_text: str) -> int:
-    """How many `enabled:` keys the plain `plugins:` block holds."""
-    in_plugins = False
-    count = 0
-    for line in config_text.splitlines():
-        if _ends_top_level_node(line):
-            node = _plugins_node_line_shape(line)
-            in_plugins = node is not None and node[0] == _PLUGINS_NODE_BLOCK
-            continue
-        if in_plugins and line.startswith("  ") and not line.startswith("    "):
-            if line.strip().partition(":")[0].strip() == "enabled":
-                count += 1
-    return count
 
 
 def _plugins_enabled_shape_error(config_text: str, name: str) -> str:
@@ -941,15 +829,15 @@ def _plugins_enabled_shape_error(config_text: str, name: str) -> str:
         return node_error
     in_plugins = False
     enabled_keys = 0
+    indent = _section_indent(config_text.splitlines(), "plugins")
     for line in config_text.splitlines():
         stripped = line.strip()
         if _ends_top_level_node(line):
-            node = _plugins_node_line_shape(line)
-            in_plugins = node is not None and node[0] == _PLUGINS_NODE_BLOCK
+            in_plugins = _block_header(line, "plugins")
             continue
         if not in_plugins or not stripped or stripped.startswith("- "):
             continue
-        if line.startswith("  ") and not line.startswith("    "):
+        if _is_key_at(line, indent):
             key, _, rest = stripped.partition(":")
             if key.strip() != "enabled":
                 continue
@@ -1028,27 +916,28 @@ def _compose_plugin_enable(config_text: str, name: str) -> ConfigChange:
         text = (config_text.rstrip() + f"\n\nplugins:\n  enabled:\n    - {name}\n").lstrip("\n")
         return ConfigChange(True, "appended plugins.enabled", text)
 
-    indent = _plugin_list_item_indent(lines, plugins_index)
+    depth = _section_indent(lines, "plugins")
+    pad, indent = " " * depth, _plugin_list_item_indent(lines, plugins_index)
     for idx in range(plugins_index + 1, len(lines)):
         line = lines[idx]
         if _ends_top_level_node(line):
             break
         if line.strip().startswith("- "):
             continue
-        if line.startswith("  ") and not line.startswith("    "):
+        if _is_key_at(line, depth):
             key, _, rest = line.strip().partition(":")
             if key.strip() != "enabled":
                 continue
             shape, inline = _plugins_list_shape(rest)
             if shape == "inline":
                 comment = _split_trailing_comment(rest.strip())[1]
-                lines[idx:idx + 1] = [f"  enabled:{comment}", *[f"{indent}- {value}" for value in [*inline, name]]]
+                lines[idx:idx + 1] = [f"{pad}enabled:{comment}", *[f"{indent}- {value}" for value in [*inline, name]]]
                 return ConfigChange(True, "expanded inline plugins.enabled", "\n".join(lines) + "\n")
             if shape == "empty":
                 # A null or a quoted `[]` carries no member, so a block list
                 # loses nothing of the person's. Inserting an item under it
                 # is what wrote the file Hermes could not parse (#1825).
-                lines[idx:idx + 1] = ["  enabled:", f"{indent}- {name}"]
+                lines[idx:idx + 1] = [f"{pad}enabled:", f"{indent}- {name}"]
                 return ConfigChange(
                     True, "normalized empty plugins.enabled to a block list", "\n".join(lines) + "\n"
                 )
@@ -1061,7 +950,7 @@ def _compose_plugin_enable(config_text: str, name: str) -> ConfigChange:
             return ConfigChange(True, "added plugin to plugins.enabled", "\n".join(lines) + "\n")
 
     lines.insert(plugins_index + 1, f"{indent}- {name}")
-    lines.insert(plugins_index + 1, "  enabled:")
+    lines.insert(plugins_index + 1, f"{pad}enabled:")
     return ConfigChange(True, "inserted plugins.enabled", "\n".join(lines) + "\n")
 
 
@@ -1092,11 +981,10 @@ def plugin_load_timeout_setting(config_text: str) -> str:
             continue
         indent = len(line) - len(line.lstrip(" "))
         if indent == 0:
-            node = _plugins_node_line_shape(line)
-            plugins_nodes += node is not None
+            plugins_nodes += _names_plugins_node(line)
             if plugins_nodes > 1:
                 return ""
-            in_plugins = node is not None and node[0] == _PLUGINS_NODE_BLOCK
+            in_plugins = _block_header(line, "plugins")
             after_key = False
             continue
         if not in_plugins:
@@ -2130,6 +2018,7 @@ def remove_plugin_enabled(config_text: str, name: str, *, wanted: str = "enabled
     output: list[str] = lines[: plugins_index + 1]
     changed = False
     current = ""
+    indent = _section_indent(lines, "plugins")
     index = plugins_index + 1
     while index < len(lines):
         line = lines[index]
@@ -2140,14 +2029,14 @@ def remove_plugin_enabled(config_text: str, name: str, *, wanted: str = "enabled
         # documents: a level item (`  - omh`) is a member of the key above
         # it, not a new key.
         if stripped.startswith("- "):
-            if current == wanted and stripped[2:].strip().strip("\"'") == name:
+            if current == wanted and _list_values("", [_yaml_code(line).rstrip()])[0] == [name]:
                 changed = True
                 index += 1
                 continue
             output.append(line)
             index += 1
             continue
-        if stripped and line.startswith("  ") and not line.startswith("    "):
+        if stripped and _is_key_at(line, indent):
             key, _, rest = stripped.partition(":")
             key = key.strip()
             shape, inline = _plugins_list_shape(rest)
@@ -2166,7 +2055,7 @@ def remove_plugin_enabled(config_text: str, name: str, *, wanted: str = "enabled
                 if key == wanted and name in inline:
                     remaining = [value for value in inline if value != name]
                     comment = _split_trailing_comment(rest.strip())[1]
-                    output.append(f"  {wanted}: [{', '.join(remaining)}]{comment}")
+                    output.append(f"{' ' * indent}{wanted}: [{', '.join(remaining)}]{comment}")
                     changed = True
                 else:
                     output.append(line)
@@ -2644,9 +2533,12 @@ def ensure_external_dir(
         return _with_document_body(
             config_text, lambda body: ensure_external_dir(body, skill_dir, hermes_home=hermes_home), strict=True
         )
-    _validate_external_dirs_entries(config_text)
-    present = external_dirs(config_text)
-    if target in present or (hermes_home is not None and _names_directory(present, skill_dir, hermes_home)):
+    lists, followed = _section_lists(config_text, "skills", "external_dirs")
+    present = lists["external_dirs"]
+    named = target in present or (hermes_home is not None and _names_directory(present, skill_dir, hermes_home))
+    if not (named and followed):
+        _validate_external_dirs_entries(config_text)
+    if named:
         return ConfigChange(False, "external dir already present", config_text)
     _validate_external_dirs_document(config_text)
 
@@ -2668,13 +2560,14 @@ def ensure_external_dir(
         return ConfigChange(True, "appended skills.external_dirs", text)
 
     external_index = None
+    indent = _section_indent(lines, "skills")
     for idx in range(skills_index + 1, len(lines)):
         line = lines[idx]
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         if _ends_top_level_node(line):
             break
-        if line.startswith("  ") and not line.startswith("    "):
+        if _is_key_at(line, indent):
             inline = _classify_inline_external_dirs(line)
             if inline.matched:
                 if not inline.supported:
@@ -2682,7 +2575,7 @@ def ensure_external_dir(
                 values = inline.values
                 if target in values:
                     return ConfigChange(False, "external dir already present", config_text)
-                replacement = _format_external_dirs((*inline.tokens, token), inline.comment)
+                replacement = _format_external_dirs((*inline.tokens, token), inline.comment, indent)
                 lines[idx:idx + 1] = replacement
                 return ConfigChange(True, "expanded inline external_dirs", "\n".join(lines) + "\n")
             if _external_dirs_block_line(line):
@@ -2690,11 +2583,11 @@ def ensure_external_dir(
                 break
 
     if external_index is None:
-        lines[skills_index + 1:skills_index + 1] = ["  external_dirs:", f"    - {token}"]
+        lines[skills_index + 1:skills_index + 1] = _format_external_dirs([token], "", indent)
         return ConfigChange(True, "inserted skills.external_dirs", "\n".join(lines) + "\n")
 
     insert_at = external_index + 1
-    item_prefix = "    - "
+    item_prefix = " " * indent + "  - "
     for index in range(insert_at, len(lines)):
         line = lines[index]
         if not line.strip() or line.lstrip().startswith("#"):
@@ -2752,6 +2645,7 @@ def _remove_external_dir_items(config_text: str, should_remove: Callable[[str], 
     _validate_external_dirs_document(config_text)
     lines = config_text.splitlines()
     changed = False
+    indent = _section_indent(lines, "skills")
     output: list[str] = []
     in_skills = False
     in_external = False
@@ -2773,7 +2667,7 @@ def _remove_external_dir_items(config_text: str, should_remove: Callable[[str], 
                     continue
                 output.append(line)
                 continue
-        if in_skills and line.startswith("  ") and not line.startswith("    "):
+        if in_skills and _is_key_at(line, indent):
             inline = _classify_inline_external_dirs(line)
             if inline.matched:
                 if not inline.supported:
@@ -2781,7 +2675,7 @@ def _remove_external_dir_items(config_text: str, should_remove: Callable[[str], 
                 tokens = [token for token, value in zip(inline.tokens, inline.values) if not should_remove(value)]
                 if len(tokens) != len(inline.values):
                     changed = True
-                    output.extend(_format_external_dirs(tokens, inline.comment))
+                    output.extend(_format_external_dirs(tokens, inline.comment, indent))
                     in_external = False
                     continue
             in_external = _external_dirs_block_line(line)

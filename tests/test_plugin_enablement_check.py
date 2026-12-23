@@ -11,7 +11,9 @@ from _local_package import load_local_package
 
 load_local_package()
 from omh.config_adapter import (
+    config_is_readable,
     ensure_plugin_enabled,
+    external_dirs,
     plugin_enablement,
     plugin_enablement_is_readable,
     plugin_enablement_shape_error,
@@ -76,6 +78,88 @@ UNREADABLE_PLUGINS_NODES: tuple[str, ...] = (
     'plugins: {enabled: ["om\\"h"]}\n',
     "plugins: browser\n",
     "plugins: {enabled [omh]}\n",
+)
+
+# Whole configs with the `plugins.enabled`, `plugins.disabled` and
+# `skills.external_dirs` that Hermes' YAML loader reads from each, generated
+# once with the PyYAML in the Hermes venv: comments anywhere, a BOM, CRLF, any
+# indent, quotes and one-line flow nodes are ordinary YAML.
+WHAT_YAML_READS: tuple[tuple[str, list[str], list[str], list[str]], ...] = (
+    (
+        "plugins:\n  enabled:\n    - omh # my helper\n    - \"other\" # x\nskills:\n  external_dirs:\n    - /omh/skills # OMH\n",
+        ["omh", "other"], [], ["/omh/skills"],
+    ),
+    (
+        "plugins:\n  enabled:\n  # keep\n    - omh\n# at column 0\n  disabled:\n    - browser\nskills:\n  external_dirs:\n  # keep\n    - /omh/skills\n",
+        ["omh"], ["browser"], ["/omh/skills"],
+    ),
+    (
+        "\ufeffplugins:\n  enabled:\n    - omh\nskills:\n  external_dirs:\n    - /omh/skills\n",
+        ["omh"], [], ["/omh/skills"],
+    ),
+    (
+        "plugins:\n    enabled:\n        - omh\n    disabled: []\nskills:\n    external_dirs:\n        - /omh/skills\n",
+        ["omh"], [], ["/omh/skills"],
+    ),
+    (
+        "plugins:\n    enabled:\n    - omh\nskills:\n    external_dirs:\n    - /omh/skills\n",
+        ["omh"], [], ["/omh/skills"],
+    ),
+    (
+        "plugins:\n enabled:\n  - omh\nskills:\n external_dirs:\n  - /omh/skills\n",
+        ["omh"], [], ["/omh/skills"],
+    ),
+    (
+        "plugins:\n  enabled:\n      - omh\nskills:\n  external_dirs:\n      -   /omh/skills\n",
+        ["omh"], [], ["/omh/skills"],
+    ),
+    (
+        "plugins: # p\r\n  enabled: # e\r\n    - omh\r\nskills: # s\r\n  external_dirs: # x\r\n    - /omh/skills\r\n",
+        ["omh"], [], ["/omh/skills"],
+    ),
+    (
+        "\"plugins\":\n  'enabled':\n    - omh\n\"skills\":\n  external_dirs :\n    - '/omh/skills'\n",
+        ["omh"], [], ["/omh/skills"],
+    ),
+    (
+        "plugins:\n    enabled: [other, omh] # x\nskills:\n    external_dirs: ['/a, b', \"/omh/skills\"]\n",
+        ["other", "omh"], [], ["/a, b", "/omh/skills"],
+    ),
+    (
+        "plugins: {enabled: [omh], disabled: ['a#b']}\nskills: {external_dirs: [/omh/skills], disabled: [x]}\n",
+        ["omh"], ["a#b"], ["/omh/skills"],
+    ),
+    (
+        "---\n  plugins:\n    enabled: &list\n      - omh\n  skills:\n    external_dirs:\n      - /omh/skills\n...\n",
+        ["omh"], [], ["/omh/skills"],
+    ),
+    (
+        "plugins:\n  enabled:\n    - 'it''s'\n    - ~\n    - omh#x\nskills:\n  external_dirs: null\n",
+        ["it's", "omh#x"], [], [],
+    ),
+    (
+        "note: |\n  plugins:\n    enabled:\n      - omh\ntext: 'a\n  skills: b'\nlist: [\n  a\n]\nplugins:\n  entries:\n    omh:\n      enabled:\n        - no\n  disabled:\n    - omh\n",
+        [], ["omh"], [],
+    ),
+    (
+        "model: x\n",
+        [], [], [],
+    ),
+)
+
+# Valid YAML, every one with OMH on, in a shape the line reader does not follow.
+NOT_FOLLOWED: tuple[str, ...] = (
+    "plugins: &p\n  enabled:\n    - omh\n",
+    "plugins: {\n  enabled: [omh]\n}\n",
+    "plugins:\n  enabled: [\n    omh\n  ]\n",
+    "mine: &m [omh]\nplugins:\n  enabled: *m\n",
+    "mine: &m omh\nplugins:\n  enabled:\n    - *m\n",
+    "base: &b\n  enabled: [omh]\nplugins:\n  <<: *b\n",
+    "plugins:\n  enabled: [other]\n  enabled: [omh]\n",
+    "skills: &s\n  external_dirs:\n    - /omh/skills\n",
+    "skills:\n  external_dirs: /omh/skills\n",
+    "skills:\n  external_dirs: [\n    /omh/skills\n  ]\n",
+    "{\"plugins\": {\"enabled\": [\"omh\"]}}\n",
 )
 
 
@@ -207,6 +291,22 @@ class PluginsNodeCorpusTests(unittest.TestCase):
                 change = ensure_plugin_enabled(text, PLUGIN_NAME)
                 self.assertFalse(change.changed)
                 self.assertEqual(change.text, text)
+
+
+class ReadersAgreeWithYamlTests(unittest.TestCase):
+    """`plugin_enablement` and `external_dirs` give Hermes' answer, or say that they have none."""
+
+    def test_every_ordinary_config_is_read_as_yaml_reads_it(self) -> None:
+        for text, enabled, disabled, dirs in WHAT_YAML_READS:
+            with self.subTest(text=text):
+                self.assertEqual(plugin_enablement(text), {"enabled": enabled, "disabled": disabled})
+                self.assertEqual(external_dirs(text), dirs)
+                self.assertTrue(config_is_readable(text))
+
+    def test_a_shape_it_does_not_follow_is_never_read_as_off(self) -> None:
+        for text in NOT_FOLLOWED:
+            with self.subTest(text=text):
+                self.assertFalse(config_is_readable(text))
 
 
 class PluginsNodeDoctorTests(unittest.TestCase):

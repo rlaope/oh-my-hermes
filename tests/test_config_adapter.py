@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -97,9 +98,17 @@ class ConfigAdapterTests(unittest.TestCase):
                 self.assertEqual(external_dirs(change.text), ["/team", "/more", "/managed"])
                 self.assertEqual(remove_external_dir(change.text, "/managed").text, original)
 
-    def test_unrecognized_item_indent_is_refused_before_inserting(self) -> None:
-        with self.assertRaisesRegex(ValueError, "unsupported skills.external_dirs"):
-            ensure_external_dir("skills:\n  external_dirs:\n  # note\n      - /team\n", "/managed")
+    def test_a_new_entry_takes_the_indent_the_list_already_has(self) -> None:
+        for text in (
+            "skills:\n  external_dirs:\n  # note\n      - /team\n",
+            "skills:\n    external_dirs:\n        - /team\n    disabled: []\n",
+            "skills:\n    external_dirs:\n    - /team\n",
+        ):
+            with self.subTest(text=text):
+                item = re.search(r" *- ", text)[0]
+                self.assertEqual(
+                    ensure_external_dir(text, "/managed").text, text.replace("/team\n", f"/team\n{item}/managed\n")
+                )
 
     def test_quoted_inline_directories_keep_their_values_on_add_and_remove(self) -> None:
         items = '"/srv/Research, Drafts", \'/O\'\'Brien: #1\', \'null\''
