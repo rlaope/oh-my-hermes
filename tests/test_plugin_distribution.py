@@ -3863,7 +3863,7 @@ class HermesProfileSyncTests(unittest.TestCase):
             self.assertEqual(status, 0, stderr)
             rows = {row["profile"]: row for row in json.loads(stdout)["hermes_profiles"]}
             self.assertEqual(rows["dapbench"]["replaced_dangling_link"], str(target))
-            self.assertNotEqual(rows["dapbench"]["status"], "failed")
+            self.assertEqual(rows["dapbench"]["status"], "refreshed")  # only `omh apply --profile` turns one on
 
     def test_a_primary_home_dangling_link_repair_is_recorded_and_printed(self) -> None:
         with TemporaryDirectory() as tmp:
