@@ -180,6 +180,16 @@ class WhatAPersonWritesTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertIn("names no command", _card(f"`{command}`")[0])
 
+    def test_a_git_command_that_only_prints_is_no_check(self) -> None:
+        for command in ("git diff --stat", "git diff", "git status", "git log -1", "git show HEAD:workflows/NN.yaml", "git ls-files"):
+            with self.subTest(command=command):
+                self.assertIn(f"`{command}` passes whatever the work did", _card(f"`{command}`")[0])
+                self.assertEqual(_card(f"`pytest`, and `{command}` shows only app.py"), ("", ["pytest"]))
+        for command in ("git diff --exit-code", "git diff --quiet HEAD -- app.py", "git diff --check", "git grep -q VALUE",
+                        "git ls-files --error-unmatch app.py", "git cat-file -e HEAD:app.py"):
+            with self.subTest(command=command):
+                self.assertEqual(_card(f"`{command}`"), ("", [command]))
+
     def test_a_registered_contract_keeps_what_worked(self) -> None:
         for command in ("python3 -B -m unittest test_app.py", "python3 -m mypkg.check", "python3 /opt/checks/x.py", "python3 -W error -X dev t.py",
                         "node --import tsx --test", "node --experimental-vm-modules node_modules/.bin/jest", "ruby -Itest -rminitest/autorun t.rb",
