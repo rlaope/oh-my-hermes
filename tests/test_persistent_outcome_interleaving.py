@@ -426,18 +426,69 @@ class StopWinsInEveryOrder(unittest.TestCase):
         self.assertEqual(broken, [], f"{len(broken)} of {len(DRIFT_ORDERS['orders'])} drift orders break; "
                                      f"first: {broken[:1]}")
 
+    def test_every_scenario_and_first_step_has_its_test(self):
+        """Written out, because CI's shard planner reads test names without running the module."""
+        wanted = {f"test_{name}_from_{first}" for name, spec in SCENARIOS.items()
+                  # drift runs through DRIFT_ORDERS above; the queued scenarios run in the evidence run
+                  if name not in ("drift", "queued", "queued_drift")
+                  for first in spec.get("actors", ("check_a", "check_b", "stop"))
+                  # no check runs before the approval registered its job
+                  if not (spec.get("approve") and first.startswith("check"))}
+        self.assertEqual(wanted, {name for name in dir(self) if name.startswith("test_") and "_from_" in name})
 
-def _case(name, first):
-    return lambda self: self.check(name, first)
+    def test_settle_better_from_check_a(self):
+        self.check("settle_better", "check_a")
 
+    def test_settle_better_from_check_b(self):
+        self.check("settle_better", "check_b")
 
-for _name, _spec in SCENARIOS.items():
-    if _name in ("drift", "queued", "queued_drift"):
-        continue  # drift through DRIFT_ORDERS above; the queued scenarios run in the evidence run
-    for _first in _spec.get("actors", ("check_a", "check_b", "stop")):
-        if _spec.get("approve") and _first.startswith("check"):
-            continue  # no check runs before the approval registered its job
-        setattr(StopWinsInEveryOrder, f"test_{_name}_from_{_first}", _case(_name, _first))
+    def test_settle_better_from_stop(self):
+        self.check("settle_better", "stop")
+
+    def test_settle_worse_from_check_a(self):
+        self.check("settle_worse", "check_a")
+
+    def test_settle_worse_from_check_b(self):
+        self.check("settle_worse", "check_b")
+
+    def test_settle_worse_from_stop(self):
+        self.check("settle_worse", "stop")
+
+    def test_settle_last_from_check_a(self):
+        self.check("settle_last", "check_a")
+
+    def test_settle_last_from_check_b(self):
+        self.check("settle_last", "check_b")
+
+    def test_settle_last_from_stop(self):
+        self.check("settle_last", "stop")
+
+    def test_running_from_check_a(self):
+        self.check("running", "check_a")
+
+    def test_running_from_check_b(self):
+        self.check("running", "check_b")
+
+    def test_running_from_stop(self):
+        self.check("running", "stop")
+
+    def test_approve_from_approve(self):
+        self.check("approve", "approve")
+
+    def test_broken_from_check_a(self):
+        self.check("broken", "check_a")
+
+    def test_broken_from_check_b(self):
+        self.check("broken", "check_b")
+
+    def test_broken_stop_from_check_a(self):
+        self.check("broken_stop", "check_a")
+
+    def test_broken_stop_from_check_b(self):
+        self.check("broken_stop", "check_b")
+
+    def test_broken_stop_from_stop(self):
+        self.check("broken_stop", "stop")
 
 
 if __name__ == "__main__":
