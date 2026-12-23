@@ -16,10 +16,16 @@
   overflow: hidden;
 }
 
+.rm-ws.split {
+  /* the one place the default chat column width is defined; Rooms.tsx leaves --rm-chat-w unset until the splitter is dragged */
+  --rm-chat-w: 420px;
+}
+
 .rm-ws.split .rm-ws-chat {
-  flex: 0 0 var(--rm-chat-w, 300px);
-  max-width: 460px;
-  min-width: 256px;
+  /* the default is a fixed 420px; max-width keeps a dragged pixel width from starving the board in a narrow window */
+  flex: 0 0 var(--rm-chat-w);
+  max-width: min(560px, 55%);
+  min-width: min(300px, 100%);
 }
 
 .rm-ws.resizing .rm-ws-chat,
@@ -59,9 +65,19 @@
   background: var(--accent);
 }
 
+.rm-ws.split .rm-timeline {
+  /* the split column had its padding twice (28px outer + 14px inner), leaving a 300px chat only 216px of content */
+  padding: 10px 8px 14px;
+}
+
 .rm-ws.split .rm-timeline-in {
   max-width: none;
-  padding: 12px 14px 18px;
+  padding: 2px 6px 10px;
+}
+
+.rm-ws.split .rm-msg {
+  /* use the whole narrow column: 82% of a split chat wrapped a 300px message into ~140px */
+  max-width: 100%;
 }
 
 .rm-ws.split .rm-composer {
@@ -102,8 +118,20 @@
   row-gap: 2px;
 }
 
+.rm-ws.split .rm-sender-row {
+  gap: 5px;
+  min-width: 0;
+}
+
 .rm-ws.split .rm-sender {
   white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 1;
+}
+
+.rm-ws.split .rm-msg-acts {
   flex-shrink: 0;
 }
 

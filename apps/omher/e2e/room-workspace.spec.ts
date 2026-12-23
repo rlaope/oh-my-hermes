@@ -289,3 +289,87 @@ test("empty room board offers a non-sending /dag quick-fill button", async ({ pa
   await page.getByTestId("room-board-try-dag").click();
   await expect(page.getByTestId("room-msg-input")).toHaveValue("/dag ");
 });
+
+test("a split room chat keeps a fixed 420px column, clamped against narrow windows", async ({ page }) => {
+  await mock("mock.board", { board: { state: "ok", board: "default", boards: ["default"], hermes_version_ok: true, min: "0.23.5", dispatcher_presence: "observed", selection_capped: false, tasks: [] } });
+  await mock("mock.roomSeed", {
+    room_id: "room-layout",
+    name: "Layout Room",
+    members: ["kami", "friren"],
+    driver_status: "idle",
+    updated_at: NOW - 20,
+    events: [{
+      seq: 1,
+      event_id: "e1",
+      sender: "Kami",
+      profile: "kami",
+      actor_kind: "agent",
+      kind: "message",
+      text: "这是一段足够长的中文消息，用来检查房间看板打开后对话列的文字宽度、左右留白和自动换行是否合理，不应该被挤成很窄的一列。".repeat(2),
+      created_at: NOW - 30,
+    }],
+  });
+
+  await page.goto("/");
+  await page.getByTestId("side-room-room-layout").click();
+  await expect(page.getByTestId("room-workspace-right")).toBeVisible();
+  await expect(page.getByText(/这是一段足够长的中文消息/)).toBeVisible();
+
+  const measure = () =>
+    page.evaluate(() => {
+      const chat = document.querySelector(".rm-ws-chat")!;
+      const tl = document.querySelector(".rm-timeline")!;
+      const tin = document.querySelector(".rm-timeline-in")!;
+      const msg = document.querySelector(".rm-msg.b")!;
+      const bubble = document.querySelector(".rm-msg.b .rm-bubble")!;
+      const board = document.querySelector(".rm-ws-right")!;
+      const cs = getComputedStyle;
+      const chatBox = chat.getBoundingClientRect();
+      const boardBox = board.getBoundingClientRect();
+      return {
+        chatW: Math.round(chatBox.width),
+        chatH: Math.round(chatBox.height),
+        chatBasis: cs(chat).flexBasis,
+        boardW: Math.round(boardBox.width),
+        boardH: Math.round(boardBox.height),
+        sidePad: parseFloat(cs(tl).paddingLeft) + parseFloat(cs(tin).paddingLeft),
+        msgMax: cs(msg).maxWidth,
+        bubbleW: Math.round(bubble.getBoundingClientRect().width),
+      };
+    });
+
+  const at1280 = await measure();
+  expect(at1280.chatW).toBeGreaterThanOrEqual(410); // the CSS default is a fixed 420px
+  expect(at1280.chatW).toBeLessThanOrEqual(430);
+  expect(at1280.sidePad).toBeLessThanOrEqual(16); // was 28px outer + 14px inner = 42px per side
+  expect(at1280.msgMax).toBe("100%"); // the split message no longer caps at 82%
+  expect(at1280.bubbleW).toBeGreaterThan(260); // was ~141px in the old 300px chat column
+
+  // dragging the splitter stores an explicit width; double-clicking it returns to the CSS default
+  const splitter = page.getByTestId("room-split-resizer");
+  const box = (await splitter.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 100, box.y + box.height / 2, { steps: 4 });
+  await page.mouse.up();
+  const dragged = await measure();
+  expect(dragged.chatW).toBeGreaterThan(at1280.chatW + 60);
+  expect(await page.evaluate(() => localStorage.getItem("omher.roomChatW"))).toBe(String(dragged.chatW));
+
+  // shrinking the window while a wide pixel width is saved clamps the chat column via CSS max-width
+  await page.setViewportSize({ width: 1110, height: 820 });
+  await expect.poll(async () => (await measure()).chatW).toBeLessThan(dragged.chatW);
+  const shrunk = await measure();
+  expect(shrunk.chatW).toBeGreaterThanOrEqual(300);
+  expect(shrunk.chatW).toBeLessThanOrEqual(560);
+  expect(parseFloat(shrunk.chatBasis)).toBeGreaterThanOrEqual(300);
+  expect(parseFloat(shrunk.chatBasis)).toBeLessThanOrEqual(560);
+  expect(shrunk.boardW).toBeGreaterThan(200);
+  expect(shrunk.boardH).toBeGreaterThan(200);
+  expect(shrunk.chatH).toBeGreaterThan(200);
+
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await splitter.dblclick();
+  await expect.poll(async () => Math.abs((await measure()).chatW - 420)).toBeLessThanOrEqual(4);
+  expect(await page.evaluate(() => localStorage.getItem("omher.roomChatW"))).toBeNull();
+});

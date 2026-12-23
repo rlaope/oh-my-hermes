@@ -50,6 +50,20 @@ type RoomAttachment = NonNullable<OpMap["rooms.send"]["params"]["attachments"]>[
 
 const DEFAULT_CONTEXT: RoomContext = { purpose: "", notes: "", routing: "everyone", lead_member_id: "" };
 const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
+// Split-room chat column: the CSS default is 420px; a dragged width is stored as a bounded pixel value.
+const ROOM_CHAT_W_KEY = "omher.roomChatW";
+const ROOM_CHAT_MIN_W = 300;
+const ROOM_CHAT_MAX_W = 560;
+
+function readRoomChatWidth(): number | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    const raw = Number(localStorage.getItem(ROOM_CHAT_W_KEY));
+    return Number.isFinite(raw) && raw >= ROOM_CHAT_MIN_W && raw <= ROOM_CHAT_MAX_W ? raw : null;
+  } catch {
+    return null;
+  }
+}
 
 const roomRowId = (ev: RoomEvent) => readingId(ev.event_id || String(ev.seq));
 
@@ -230,14 +244,8 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const pendingSettingsRoomRef = useRef<string | null>(null);
   const [splitOpen, setSplitOpen] = useState<boolean>(() => readRoomSplitPref());
-  const [chatWidth, setChatWidth] = useState<number>(() => {
-    try {
-      const raw = typeof localStorage !== "undefined" ? Number(localStorage.getItem("omher.roomChatW")) : NaN;
-      return Number.isFinite(raw) && raw >= 256 && raw <= 460 ? raw : 300;
-    } catch {
-      return 300;
-    }
-  });
+  // null = the CSS default (420px, roomWorkspace.css); a number only when the person dragged the splitter
+  const [chatWidth, setChatWidth] = useState<number | null>(() => readRoomChatWidth());
   const [resizingSplit, setResizingSplit] = useState(false);
   const [narrowTab, setNarrowTab] = useState<"chat" | "board">("chat");
   const [linkedBoardSlug, setLinkedBoardSlug] = useState<string | null>(() =>
@@ -309,6 +317,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   const [roomEpoch, setRoomEpoch] = useState(0);
 
   const timelineRef = useRef<HTMLDivElement>(null);
+  const chatRef = useRef<HTMLDivElement>(null);
   const copyRef = useRef<symbol | null>(null);
   const copyTimerRef = useRef<number | undefined>(undefined);
   const lastScrollTop = useRef(0);
@@ -1260,18 +1269,19 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
     (e: ReactPointerEvent<HTMLDivElement>) => {
       e.preventDefault();
       const startX = e.clientX;
-      const startW = chatWidth;
+      const startW = chatRef.current?.getBoundingClientRect().width ?? chatWidth ?? 0;
+      if (startW <= 0) return;
+      const clamp = (w: number) => Math.max(ROOM_CHAT_MIN_W, Math.min(ROOM_CHAT_MAX_W, Math.round(w)));
       setResizingSplit(true);
       const onMove = (ev: PointerEvent) => {
-        const next = Math.max(256, Math.min(460, Math.round(startW + (ev.clientX - startX))));
-        setChatWidth(next);
+        setChatWidth(clamp(startW + (ev.clientX - startX)));
       };
       const onUp = (ev: PointerEvent) => {
-        const finalW = Math.max(256, Math.min(460, Math.round(startW + (ev.clientX - startX))));
+        const finalW = clamp(startW + (ev.clientX - startX));
         setChatWidth(finalW);
         setResizingSplit(false);
         try {
-          localStorage.setItem("omher.roomChatW", String(finalW));
+          localStorage.setItem(ROOM_CHAT_W_KEY, String(finalW));
         } catch {
           /* ignore */
         }
@@ -1827,10 +1837,10 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
         ) : (
           <div
             className={`rm-ws${splitOpen ? ` split narrow-${narrowTab}` : " collapsed"}${resizingSplit ? " resizing" : ""}`}
-            style={{ "--rm-chat-w": `${chatWidth}px` } as CSSProperties}
+            style={chatWidth === null ? undefined : ({ "--rm-chat-w": `${chatWidth}px` } as CSSProperties)}
             data-testid="room-detail"
           >
-            <div className="rm-ws-chat">
+            <div className="rm-ws-chat" ref={chatRef}>
               <RoomMemoryCard
                 bot={memoryBot}
                 roomNotes={roomContext.notes}
@@ -2152,9 +2162,9 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                 aria-label={t("rmw.resizeSplit")}
                 onPointerDown={startSplitResize}
                 onDoubleClick={() => {
-                  setChatWidth(340);
+                  setChatWidth(null);
                   try {
-                    localStorage.setItem("omher.roomChatW", "340");
+                    localStorage.removeItem(ROOM_CHAT_W_KEY);
                   } catch {
                     /* ignore */
                   }
