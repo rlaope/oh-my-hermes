@@ -54,20 +54,6 @@
       "phân tích các yêu cầu còn mơ hồ",
       "làm rõ yêu cầu này thông qua hỏi đáp"
     ],
-    "design-orchestration": [
-      "xử lý thiết kế sản phẩm này toàn diện",
-      "phối hợp toàn bộ quy trình thiết kế",
-      "giúp phụ trách thiết kế sản phẩm từ đầu",
-      "chuẩn bị chỉ đạo thiết kế cho đội thực thi",
-      "lập bàn giao thiết kế sản phẩm"
-    ],
-    "design-quality-gate": [
-      "đảm bảo thiết kế đạt tiêu chuẩn chất lượng cao",
-      "nâng cao chất lượng thiết kế trước khi xuất bản",
-      "hãy tinh chỉnh thiết kế cho sẵn sàng xuất bản",
-      "kiểm tra tiêu chuẩn chất lượng của thiết kế này",
-      "chỉnh sửa nội dung và bố cục cho đạt mức xuất bản"
-    ],
     "frontend": [
       "xây dựng giao diện frontend",
       "giúp tạo landing page",
@@ -76,7 +62,15 @@
       "thực hiện thiết kế UI",
       "thiết kế giao diện terminal",
       "thêm hiệu ứng scroll",
-      "thiết kế lại giao diện dashboard"
+      "thiết kế lại giao diện dashboard",
+      "xử lý thiết kế sản phẩm này toàn diện",
+      "phối hợp toàn bộ quy trình thiết kế",
+      "giúp phụ trách thiết kế sản phẩm từ đầu",
+      "chuẩn bị chỉ đạo thiết kế cho đội thực thi",
+      "lập bàn giao thiết kế sản phẩm",
+      "nâng cao chất lượng thiết kế trước khi xuất bản",
+      "hãy tinh chỉnh thiết kế cho sẵn sàng xuất bản",
+      "chỉnh sửa nội dung và bố cục cho đạt mức xuất bản"
     ],
     "llm-app-dev": [
       "xây dựng ứng dụng dựa trên LLM",
@@ -151,7 +145,9 @@
       "kiểm tra trực quan trang đã render",
       "kiểm tra các thành phần bị cắt trên màn hình",
       "rà soát kết quả render của giao diện",
-      "giúp kiểm tra bố cục từ ảnh chụp"
+      "giúp kiểm tra bố cục từ ảnh chụp",
+      "đảm bảo thiết kế đạt tiêu chuẩn chất lượng cao",
+      "kiểm tra tiêu chuẩn chất lượng của thiết kế này"
     ]
   }
 }

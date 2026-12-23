@@ -1,0 +1,16 @@
+The app is called oh-my-hermes (OMH). It runs in the terminal, on top of Hermes Agent.
+
+What it does
+- You describe a goal. It asks for what is missing, plans the work as a graph of tasks,
+  runs the tasks that are ready at the same time, and verifies the result.
+- When a task fails, the failure stays visible and a repair task is added under it.
+- Every kind of work has its own model and effort level, and you can change each one.
+
+The pictures
+- plan-graph.png    a plan with five tasks: one done, one failed, one waiting on three others
+- run-detail.png    the same plan later: a blocked task with its repair task, and what each agent is doing
+- model-picker.png  the table where you choose a model and an effort level per kind of work
+
+Install
+curl -fsSL https://omher.app/install | sh
+omh setup

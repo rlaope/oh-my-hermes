@@ -387,6 +387,62 @@ class SharedGitGuardTests(_SharedGitFixture):
             ["git", "commit", "-m", 'say "hi"'],
         )
 
+    def test_commit_optional_arg_flags_do_not_swallow_following_flags_or_paths(self) -> None:
+        self.check(
+            passes=(
+                "git commit -Sdeadbeef -m 'api done' -- src/api.py",
+                "git commit --gpg-sign=deadbeef -m 'api done' -- src/api.py",
+                "git commit -uall -m 'api done' -- src/api.py",
+                "git commit -quno -m 'api done' -- src/api.py",
+                "git commit --untracked-files=all -m 'api done' -- src/api.py",
+                "git commit -S -h",
+                "git commit -u --help",
+            ),
+            refused=(
+                "git commit -S -a -m 'api done'",
+                "git commit -qS -a -m 'api done'",
+                "git commit --gpg-sign -a -m 'api done'",
+                "git commit -u -a -m 'api done'",
+                "git commit -qu -a -m 'api done'",
+                "git commit --untracked-files -a -m 'api done'",
+                "git commit -S src/ui.py -m 'api done'",
+                "git commit --gpg-sign src/ui.py -m 'api done'",
+                "git commit -u src/ui.py -m 'api done'",
+                "git commit --untracked-files src/ui.py -m 'api done'",
+                "git commit -S -i src/api.py -m 'api done'",
+                "git commit -u -p -m 'api done'",
+                "git commit -aS -m 'api done'",
+            ),
+        )
+
+    def test_stash_option_values_and_implicit_push_are_not_misread_as_readonly_or_help(self) -> None:
+        self.check(
+            passes=(
+                "git stash list",
+                "git stash list -n 5",
+                "git stash show",
+                "git stash show -p",
+                "git stash -h",
+                "git stash --help",
+                "git stash push --help",
+                "git stash -m msg -h",
+            ),
+            refused=(
+                "git stash -m list",
+                "git stash --message show",
+                "git stash -m -h",
+                "git stash -m --help",
+                "git stash push -m -h",
+                "git stash push -m --help",
+                "git stash -m-h",
+                "git stash -um list",
+                "git stash -u list",
+                "git stash -- list",
+                "git stash store -m -h HEAD",
+                "git stash push --pathspec-from-file -h",
+            ),
+        )
+
     def test_no_other_writer_parent_and_unbound_sessions_are_unchanged(self) -> None:
         # Parent session is unchanged even while writing children are out.
         self.assertIsNone(self.run_terminal(PARENT, "git stash"))

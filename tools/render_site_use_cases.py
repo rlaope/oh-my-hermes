@@ -94,7 +94,7 @@ USE_CASES = {
         ),
         "lane": "materials",
         "categories": None,
-        "examples": ("omh-award-bar-score", "omh-design-quality-gate", "omh-image-cards"),
+        "examples": ("omh-frontend", "omh-visual-qa", "omh-image-cards"),
         "guides": (
             ("/docs/design-orchestration/", "Design orchestration", "Hand Hermes a whole design job with owners and proof kept visible."),
             ("/docs/image-gen/", "Image generation", "Source-aware prompt cards and image evidence."),

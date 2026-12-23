@@ -127,8 +127,6 @@ FROZEN_HANGUL_TRIGGERS_BY_SKILL: dict[str, int] = {
     # match; "첨부"/"전달" phrases still cover the deliverables intent.
     "deliverable-package": 3,
     "deploy-and-monitor": 9,
-    "design-orchestration": 4,
-    "design-quality-gate": 5,
     "executor-runtime-readiness": 16,
     "external-connector-readiness": 24,
     "failure-signal-audit": 10,
@@ -149,7 +147,9 @@ FROZEN_HANGUL_TRIGGERS_BY_SKILL: dict[str, int] = {
     # new capability reach, not padding over a covered intent. The everyday
     # Korean words inside the phrases (차트, 스타일, 테마, 푸터, 로고, 마키,
     # 텍스트, 스플릿) are held back to whole-phrase matches in the ko pack.
-    "frontend": 28,
+    # 28 -> 34: the four cues of the retired `design-orchestration` and the two
+    # site-making cues of `design-quality-gate` moved here. See `visual-qa`.
+    "frontend": 34,
     "gateway-intent-card": 10,
     "github-event-ops": 9,
     "github-issue-intake": 8,
@@ -241,7 +241,12 @@ FROZEN_HANGUL_TRIGGERS_BY_SKILL: dict[str, int] = {
     "ultraprocess": 19,
     "ultraqa": 5,
     "verification-gate": 5,
-    "visual-qa": 17,
+    # 27 -> 25: 고퀄 and 더 뛰어나게 ask for a better result, so they moved to
+    # `frontend`, which gave up two phrases its 디자인 맡겨 already contains.
+    # 17 -> 27: the three judging cues of the retired `design-quality-gate` and
+    # the seven of `award-bar-score`. With `frontend`'s six, sixteen phrases
+    # left three tables and sixteen arrived: a move, not growth.
+    "visual-qa": 25,
     "voice-operator": 12,
     # 2026-08: `web-research` became `research`, the merged deep research
     # engine. Five Korean deep-grounding cues joined the table (딥리서치,

@@ -22,7 +22,6 @@ Trigger phrases and the role registry live in `references/workflow-registry.md`;
 - `omh-application-threat-model`: [omh] Attack paths into an operated system: turn a system's components and data flows into assets, trust boundaries, attack scenarios, controls, and the security test that proves each control holds.
 - `omh-ask`: [omh] Outside AI critique wanted: consulting an external advisor when configured.
 - `omh-automation-blueprint`: [omh] Recurring Hermes job on a schedule (cron, digests): design recurring Hermes operations with schedule, delivery, silence policy, context chain, and prepared-vs-observed status.
-- `omh-award-bar-score`: [omh] Aiming for design-award quality: score a web surface against published design-award judging axes and name the binding constraint.
 - `omh-backend`: [omh] Designing an API, server, or data-layer change: prepare server, API, and data-layer contracts — auth boundary, error paths, response shape, and schema/migration discipline — before implementation.
 - `omh-biomedical-evidence`: [omh] Public variant claims to cross-check: retrieve and reconcile source-labelled biomedical evidence with identity, conflict and freshness checks.
 - `omh-bot-template`: [omh] New bot to set up from a template: apply one OMH bot template in this bot's own chat, with its own approvals: a persona seed for SOUL.md, the skills it uses, schedules created paused, and the webhooks and apps to connect.
@@ -52,8 +51,6 @@ Trigger phrases and the role registry live in `references/workflow-registry.md`;
 - `ulw-interview`: [omh] Vague, underspecified request: one-question-at-a-time clarification.
 - `omh-deliverable-package`: [omh] Attachment and deliverable status tracking: track PPT, PDF, XLSX, DOCX, HWP, Markdown, and attachments through prepared, generated, QA, approved, attached, archived, and published states.
 - `omh-deploy-and-monitor`: [omh] Release rollout needing health signals: release checklist, deploy decision, health signals, rollback gate, and post-deploy status.
-- `omh-design-orchestration`: [omh] Entire product design problem to delegate: prepare a bounded design direction, existing-lane composition, and executor-neutral handoff.
-- `omh-design-quality-gate`: [omh] Deliverable demands premium polish: enforce superior content, design, layout, publishing, and visual QA gates.
 - `omh-doctor`: [omh] OMH install misbehaving: diagnosing oh-my-hermes installation health.
 - `omh-executor-runtime-readiness`: [omh] Unsure whether Codex or Claude Code is ready: executor runtime readiness - compare Codex, Claude Code, Hermes coding, and oh-my runtimes by tools and handoff mode; use `external-connector-readiness` for a named plugin or API, and `toolbelt-readiness` for the whole capability inventory.
 - `omh-external-connector-readiness`: [omh] Evaluating a plugin, connector or API for adoption: external connector readiness - assess whether a named plugin, connector, API, data provider, or multimodal route is safe, affordable, fresh, and observable; use `executor-runtime-readiness` for coding-owner choice and `toolbelt-readiness` for missing capability inventory.

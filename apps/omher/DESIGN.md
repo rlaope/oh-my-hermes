@@ -293,7 +293,7 @@ Default theme is **Dark** (`:root`); **Light** overrides the exact same CSS cust
 - **One radius scale (`tokens.css`):**
   - `--r-sm: 4px` — small chips, inline badges, compact icon buttons, scrollbars (`3px` under `hermes`).
   - `--r: 6px` — sidebar rows, buttons, popovers, cards, segmented controls (`4px` under `hermes`).
-  - `--r-bubble: 10px` — chat message bubbles, composer card, centered `Cmd+T` / `Cmd+P` launchers (`9px` under `hermes`).
+  - `--r-bubble: 10px` — chat message bubbles, composer card, centered `Cmd+N` / `Cmd+P` launchers (`9px` under `hermes`).
   - `9999px` — unread pills, live status dots, avatars.
 - No arbitrary intermediate border-radius values outside this closed set.
 
@@ -305,7 +305,7 @@ Every interactive primitive uses semantic tokens and implements default, hover, 
 - **Sidebar rows (Bots, Threads, Rooms, 3-tier Devices → Folders → Sessions):** Transparent on `--side` at rest, `--hover` on pointer hover, `--active-row` fill when selected (no extra border ring around active rows). Bare official harness marks (`AgentMark.tsx` / `HarnessMark.tsx`).
 - **Chat bubbles & composer (`src/chat/`):** Filled soft bubbles by default (`data-bubbles="soft"`, deep charcoal `--bub-bot` and subtle mauve-charcoal `--bub-me`; `open` and `solid` remain selectable in Settings › Appearance); Antigravity-style 2-row rounded composer (`16px` radius) in `--raise` (`--bg` on light) with quick model pill, circular `--g-accent` send button, and subtle palette-synced aura on focus, running, and send spark (flat under `hermes`). Subagent cards use solid `--raise` matte cards with 1px borders and thin progress bars (no ambient glow or row shimmer).
 - **Terminal splits & header (`src/sessions/`, `src/terminal/`):** Compact 38px terminal header (`.head.ss-head-term`) for terminal sessions; focused split panes draw only a crisp 2px top edge + 1px perimeter hairline with no top gradient wash interfering with TUI line 1.
-- **Centered launchers (`Cmd+T` New Terminal, `Cmd+P` GotoPicker):** Solid `--raise`/`--pop` surface, `--line-strong` border, keyboard arrow navigation with active row fill (`--active-row`), Escape dismissal, and focus restoration.
+- **Centered launchers (`Cmd+N` New Terminal, `Cmd+P` GotoPicker):** Solid `--raise`/`--pop` surface, `--line-strong` border, keyboard arrow navigation with active row fill (`--active-row`), Escape dismissal, and focus restoration.
 - **Status indicators:** Semantic meaning is never color-only — paired with icons/glyphs/labels (`✓`, spinner, amber attention badge for Needs you, red x/text for failed).
 - **Split terminal cards (`SplitLayoutCard.tsx`):** Edge states communicate live status (focused accent edge, flowing busy edge, dashed background-work edge, amber approval edge, red error edge) with static fallbacks under reduced motion.
 

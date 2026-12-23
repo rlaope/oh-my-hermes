@@ -3,9 +3,11 @@ import base64
 import hashlib
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 
@@ -16,6 +18,50 @@ assert sys.argv[1:] == ['--port', '54321', '--app', '--exit-on-stdin-eof']
 print('started', flush=True)
 assert not os.read(0, 1)
 ''' + b'#' + b'x' * 1300000
+# A worker's first PowerShell start took 3-10 s in most Windows shards and just over 30 s in CI run 51115599685.
+LAUNCH_LIMIT = 120
+
+
+def run_to_end(args, data, limit=LAUNCH_LIMIT, **options):
+    """Run a child to its end; past `limit` seconds, stop its whole tree and fail with what it had written.
+
+    communicate(timeout=) cannot do this on Windows: it writes all of stdin before it looks at the clock, and killing
+    cmd.exe leaves the PowerShell and Python below it holding the pipes."""
+    expired = threading.Event()
+    with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          start_new_session=os.name != 'nt', **options) as child:
+        def stop():
+            expired.set()
+            if os.name == 'nt':
+                subprocess.run([os.path.expandvars(r'%SystemRoot%\System32\taskkill.exe'), '/T', '/F', '/PID', str(child.pid)],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            else:
+                os.killpg(child.pid, signal.SIGKILL)
+
+        timer = threading.Timer(limit, stop)
+        timer.start()
+        try:
+            out, err = child.communicate(data)
+        finally:
+            timer.cancel()
+    if expired.is_set():
+        raise AssertionError(f'still running after {limit} s; stdout so far: {out!r}; stderr so far: {err!r}')
+    return child.returncode, out, err
+
+
+class RunToEnd(unittest.TestCase):
+    def test_a_hang_stops_the_whole_tree_and_shows_what_it_wrote(self):
+        inner = ("import sys, time; print('started', flush=True); print('reason', file=sys.stderr, flush=True); "
+                 "time.sleep(120); print('finished', flush=True)")
+        outer = f'import subprocess, sys; subprocess.run([sys.executable, "-c", {inner!r}])'
+        # The child never reads stdin. A loaded runner may need a longer limit before the child has written anything.
+        for limit in (2, 15, 60):
+            with self.assertRaises(AssertionError) as hang:
+                run_to_end([sys.executable, '-c', outer], BRIDGE, limit)
+            if 'started' in str(hang.exception) and 'reason' in str(hang.exception):
+                break
+        self.assertRegex(str(hang.exception), f'^still running after {limit} s; .*started.*reason')
+        self.assertNotIn('finished', str(hang.exception))
 
 
 @unittest.skipUnless(os.name == 'nt', 'requires native CMD and Windows PowerShell')
@@ -45,16 +91,9 @@ class WindowsPeer(unittest.TestCase):
         outer = ['cmd.exe', '/d', '/c'] if shell == 'cmd' else ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command']
         # No dependence on cmd.exe's automatic quoting of argv arrays on Windows.
         args = ' '.join([*outer, cmd])
-        with subprocess.Popen(args, env=self.env, cwd=self.home, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE) as child:
-            try:
-                out, err = child.communicate(
-                    (loader if loader_frame is None else loader_frame) + token + (b'' if warm else body), timeout=30)
-            except subprocess.TimeoutExpired:
-                child.kill()
-                child.communicate()
-                raise
-            return child.returncode, out.decode('utf-8').splitlines(), err[:250]
+        code, out, err = run_to_end(args, (loader if loader_frame is None else loader_frame) + token + (b'' if warm else body),
+                                    env=self.env, cwd=self.home)
+        return code, out.decode('utf-8').splitlines(), err[:250]
 
     def test_copy_reuse_and_repair_without_sh_or_global_python(self):
         for shell in ('cmd', 'powershell'):

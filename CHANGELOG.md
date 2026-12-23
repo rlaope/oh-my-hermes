@@ -4,6 +4,53 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Three design skills are folded into two.** `omh-design-orchestration` now
+  runs as `omh-frontend`, and `omh-design-quality-gate` and
+  `omh-award-bar-score` run as `omh-visual-qa`. The old names and phrases still
+  work, and `omh update` removes the old folders. `omh-frontend` now shows open
+  design options as rendered images, and `omh-visual-qa` keeps the critique
+  rubric and the published award weights as references.
+- **The palette-limited design direction commands are gone.** `omh ops
+  design-orchestration`, `omh ops design-directions` and `omh ops
+  design-direction-iterations` offered directions from a closed list of three
+  palettes, and no chat turn ever reached them. Chat sessions saved with a
+  direction round still open and still pass `omh doctor`, and `omh uninstall`
+  still removes the old `design-direction-iterations` folder.
+- **Videos start from one short page and go round a look-and-fix loop.**
+  `omh-show-reel` now reads `film-loop.md` first: a rough cut whose story is
+  tested on a reader who has not seen the brief, then the weakest beat first,
+  then the encoded file. The long craft pages open only when a question needs
+  them. Generated clips have their own page: still frames are settled before any
+  clip is paid for.
+- **The show-reel kit renders more and stops giving every film the same look.**
+  `render.mjs` waits for asynchronous scenes, loads local ES modules, WebAssembly
+  and GLB models, places footage on the exact frame (`REEL.video`), and takes up
+  to 4096 files. `new_project.py --channel shorts` sets the shape. The built-in
+  gold palette, timecodes, grain and corner marks are gone; an existing project
+  keeps its own copy of the engine. `--sub 2` and above no longer lose frames
+  when Chrome changes its image format in mid-film.
+- **New film checks.** `film_measure.py` measures a film and compares it with a
+  reference side by side. `sound_cues.py` lists the events that need a sound or a
+  stated silence, and `mix.py` places each sound by its measured onset; `sfx` rows
+  without `align` now land that way too, not by the start of the file.
+  `contact_sheet.py` adds beat, cut and story sheets, and `qa_check.py --aspect`
+  checks the shape a player shows. The `effects` audio mode covers sound effects
+  without music. `cuts_per_10s` now also counts cuts between dark shots.
+- **Synthesised placeholder music is gone.** `synth_music.py`, `eleven.py
+  sfx-kit` and `codex_ref_image.sh` are removed. Music is your file, a licensed
+  track, or a paid service you approve; otherwise the film ships without music.
+- **`omh-frontend` can see its own page.** `page_check.py` captures phone to
+  desktop, light, dark and reduced motion on one sheet and finds low contrast,
+  cut text, missing focus, overflow and failed requests, each with a crop.
+  `page_extract.py` drafts a design system from the pages a product already has,
+  `page_compare.py` locates differences from a reference image, and `--replay`
+  shows long names, empty lists, huge counts and failed requests.
+- **Images are read back and fixed.** `omh-image-cards` opens the result, zooms
+  into every string, fixes the worst problem from the best version so far, and
+  sets the text in HTML after two misspelled attempts.
+- **A benchmark for finished work.** `benchmarks/visual-ab/v1` compares films and
+  screens made with no skill, the previous skills and the new ones, judged blind.
+  It has not been run yet, so nothing here claims the new skills win.
 - **Explain prompt-cache breaks in interactive sessions in `omh cache`.** `omh cache` now breaks down human-paced sessions per model and provider (reading `session_model_usage` with fallback to `sessions`, showing `not reported` instead of `0%` when a provider reports no cache tokens) and reports interactive cache breaks observed by the OMH plugin (`pre_api_request`, `post_api_request`, `post_compaction`) grouped into expected (`compression`, `cache_expired`) and avoidable (`model_switch`, `system_prompt_rebuild`, `toolset_change`, `unknown`) causes with redacted prompt diffs when stored in `state.db`. Profiles without cron jobs now explain that cron was not in use and base suggestions on interactive sessions instead of printing "nothing to change" (#4098, asked by @Sefurio).
 - **Parallel `dag-ulw` nodes that each commit only their own files settle `clean`
   again.** Mixed commits and unexplained tree differences still count. The shared-checkout git guard lets `git add -A`/`-u`,
@@ -13,6 +60,15 @@ All notable changes will be documented here.
   multi-file checkouts and commands after a comment. Use `--` after an
   ambiguous branch name (#4108 by @Sefurio, follow-up to #4104).
 - **Protect parallel `dag-ulw` nodes from whole-tree git commands on a shared checkout.** While another writing node's attempt is out in the same run, `pre_tool_call` now blocks bound children (including `read_only` ones) from running checkout-wide git mutations (`git stash` except `list`/`show`, `git reset --hard`, `git clean -f`, out-of-scope `git checkout`/`restore`/`switch`, `git add -A`/`.`, `git commit -a`, and plain `git commit` while out-of-scope paths are staged) and points them to path-limited `git add -- <own paths>`, while leaving read-only git, own-scope commits, solo-writer runs, parent sessions, and unbound sessions unchanged. As a second line of defense, settling a node whose commits include an overlapping sibling's scope paths now reports those paths as `changed` instead of `clean` (#4097, reported by @Sefurio).
+- **omher: a Claude limit no longer stays on the usage card after `/login`.** After
+  a 5-hour or weekly limit and a switch to another account, the card kept saying
+  "Limited until …" under the new login. That refusal now ends once Claude answers
+  more than 5 minutes later.
+- **omher: ⌘T opens a new terminal at once.** It no longer opens the menu first: a
+  terminal starts on your default shell (Settings › Terminal › Default shell), in
+  the folder of the terminal you are in. Off macOS the key is Ctrl+Shift+T. ⌘N
+  still opens the menu to pick an agent, a folder or another shell, and there ↑
+  and ↓ now go past the small shell arrow, so Enter on Terminal starts one.
 - **omher: opening the app no longer jumps to Settings.** While disk space was low
   or another app kept the CPU busy, a warning shown in the background made the next
   switch to omher open Settings › General. Only a click on the warning or on its

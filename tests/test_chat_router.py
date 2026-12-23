@@ -418,14 +418,14 @@ class ChatRouterTests(unittest.TestCase):
                 self.assertEqual(decision["selected_skill"], expected_skill)
                 self.assertEqual(decision["action"], "dispatch")
 
-    def test_design_orchestration_routes_broad_ownership_without_stealing_specialists(self) -> None:
+    def test_broad_design_ownership_reaches_frontend_without_stealing_specialists(self) -> None:
         cases = (
-            ("디자인 맡겨줘", "design-orchestration"),
-            ("handle this product design", "design-orchestration"),
+            ("디자인 맡겨줘", "frontend"),
+            ("handle this product design", "frontend"),
             ("design 맡겨줘, WCAG audit", "accessibility-audit"),
             ("design 맡겨줘, screenshot pixel QA", "visual-qa"),
             ("design 맡겨줘, frontend implementation", "frontend"),
-            ("design 맡겨줘, premium publishing quality", "design-quality-gate"),
+            ("design 맡겨줘, premium publishing quality", "visual-qa"),
             ("$frontend design 맡겨줘", "frontend"),
         )
 

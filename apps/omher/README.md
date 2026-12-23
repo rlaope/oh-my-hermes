@@ -26,7 +26,7 @@ when the app reloads chat history. Hermes controls whether it sends them (`displ
 
 When connected to Hermes Agent `v1.0.0` or newer (with automatic fallback on older versions), omher also surfaces:
 
-- **Hermes Cloud machines** (Settings › General, TERMINALS 3-tier tree, and `⌘T` device rail): auto-discovers logged-in Cloud machines over your local gateway loopback API, with one-click Wake and Connect ([rule 88](../../docs/OMHER-BOUNDARY.md)).
+- **Hermes Cloud machines** (Settings › General, TERMINALS 3-tier tree, and `⌘N` device rail): auto-discovers logged-in Cloud machines over your local gateway loopback API, with one-click Wake and Connect ([rule 88](../../docs/OMHER-BOUNDARY.md)).
 - **Live Multi-Bot Rooms member editing**: add or remove bots in an existing room without losing history, guarded by revision fencing ([rule 89](../../docs/OMHER-BOUNDARY.md)).
 - **Unified live MCP management** (Apps page): live per-server runtime badges, non-catalog configured servers, safe tool-probe `Test`, and `Reload MCP` ([rule 90](../../docs/OMHER-BOUNDARY.md)).
 - **Launch at login & subagent delegation controls**: cross-platform background tray startup (Settings › General › System) and profile-wide active subagent roster with Pause/Resume spawns ([rule 91](../../docs/OMHER-BOUNDARY.md)).
@@ -327,7 +327,7 @@ UI (React in a Tauri window)  ⇄  bridge (Python, loopback WebSocket)  ⇄  the
 - **Threads, TERMINALS and Tasks** (`src/threads/`, `src-tauri/src/sessions.rs` with `src/sessions/`, `src-tauri/src/tasks.rs`
   with `src/tasks/`): work you hand a bot goes into threads under that bot's row (see the top of this file). Below the
   bots, TERMINALS holds terminal sessions only; chat-mode CLI sessions are replaced by bot threads, so there is no
-  Chat | Terminal choice, and a chat-mode session saved by an earlier version is not listed. Its `+` (⌘N or ⌘T)
+  Chat | Terminal choice, and a chat-mode session saved by an earlier version is not listed. Its `+` (⌘N; ⌘T starts a terminal at once, without this menu)
   offers Terminal (your login shell) first, then the agents found on `PATH` and in the usual install folders (`~/.local/bin`, Homebrew,
   npm/pnpm/bun globals, `%APPDATA%\npm`) with their official marks, the missing ones dimmed with their install line;
   the folder chip picks the folder (the last one used, else home; recent folders, Choose folder… or home), and picking
@@ -523,10 +523,10 @@ Rules the code keeps:
   thing in its chat, or nothing. A line in that chat says so once, with Turn off; removing the job in Automations
   stops omher from ever creating it again. A Mac that sleeps pauses it; a bot on an SSH remote is set up there by
   its own bridge. Slack only for now.
-- **3-tier multi-device sidebar & centered `⌘T` launcher** (`src/sessions/SessionsSection.tsx`, `src/sessions/RemoteTerm.tsx`,
+- **3-tier multi-device sidebar & centered `⌘N` launcher** (`src/sessions/SessionsSection.tsx`, `src/sessions/RemoteTerm.tsx`,
   `src/sessions/AgentMark.tsx`): TERMINALS groups sessions by **Device → Folder → Session** (This Mac plus connected
   SSH hosts and a `~/.ssh/config` quickstrip), renders bare official agent marks without enclosing tiles, and opens a
-  centered 500px `⌘T` / `⌘N` launcher with a 1-depth device rail so local and remote sessions start from one place.
+  centered 500px `⌘N` launcher with a 1-depth device rail so local and remote sessions start from one place.
 - **Sidebar modes, Space Rail & Goto quick switcher (`⌘P` / `Ctrl+Shift+P`)** (`src/sidebar/Sidebar.tsx`,
   `src/sidebar/SpaceRail.tsx`, `src/app/GotoPicker.tsx`): toggle the sidebar between `All`, `Spaces`, and `Agents`
   modes, optionally show the 36px Space Rail, or open `⌘P` to jump across Needs you, Recent (MRU), Spaces,

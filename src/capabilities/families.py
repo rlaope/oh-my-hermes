@@ -72,7 +72,6 @@ _FAMILY_DEFINITIONS = (
         "source_lanes": ("materials_and_visuals",),
         "use_for": "Decks, PDFs, spreadsheets, reports, websites, frontend surfaces, accessibility audits, posters, image cards, visual QA, and shareable packages.",
         "primary_workflows": (
-            "design-quality-gate",
             "frontend",
             "accessibility-audit",
             "visual-qa",
@@ -82,7 +81,6 @@ _FAMILY_DEFINITIONS = (
             "img-summary",
             "content-operator",
             "media-input-operator",
-            "design-orchestration",
             "apple-design",
         ),
         "next_action": "prepare_material_or_visual_card",

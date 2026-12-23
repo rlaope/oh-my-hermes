@@ -4,7 +4,7 @@
 
 # Motion-graphics showreel production
 
-> OMH overrides, which win over anything below: fonts are explicit local files, `new_project.py PROJECT --font /path/Face.ttf` (repeatable); nothing is prepared and nothing is downloaded from Google Fonts. The music default is `synth_music.py` or supplied, licensed audio, never a paid provider unless the user asks for it with their own key. Missing tools are reported with the install command for the user to run; this skill never runs it. Libraries come from the approved dependency root, not a download. Questions follow `references/brief-and-locales.md`. Commands below that differ from this kit's flags (`synth_music.py`, `qa_check.py --audio-mode`, `mix.py`, `timeline.py`) follow the upstream command map in `toolkit/README.md`.
+> OMH overrides, which win over anything below: fonts are explicit local files, `new_project.py PROJECT --font /path/Face.ttf` (repeatable); nothing is prepared and nothing is downloaded from Google Fonts. Music comes from the user's own file, then a licensed library track, then a paid music API after the spend gate; no music is better than a synthetic placeholder. Missing tools are reported with the install command for the user to run; this skill never runs it. Libraries come from the approved dependency root, not a download. Questions follow `references/brief-and-locales.md`. Commands below that differ from this kit's flags (`qa_check.py --audio-mode`, `mix.py`, `timeline.py`) follow the upstream command map in `toolkit/README.md`.
 
 A skill that makes Korean motion-graphics videos (resume showreels, promo videos, profile videos, teasers, brand films, event promos, product introductions, educational videos, making-of films) from concept to delivery. It does not pick a preset mood or template. For each request it drafts several concept candidates and picks the strongest, sets a fresh art direction for each segment, builds the screens in code (DOM, canvas, WebGL shaders, 3D), and then repeatedly looks at the rendered frames directly and rebuilds the weak segments. It carries the work through music, sound effects, ElevenLabs narration, codex-image images, the mix, and automated QA. It asks the user only for facts that only the user knows (the subject, information that must be included, where materials are), and makes creative decisions such as mood, length, structure, and whether to use narration on its own. For requests such as '쇼릴' (showreel), '모션그래픽' (motion graphics), '애니메이션 영상 만들어줘' (make me an animated video), '홍보 영상' (promo video), '소개 영상' (introduction video), '인물 소개 영상' (person introduction video), '1분 영상' (1-minute video), 'N초 영상' (N-second video), '이력서용 쇼릴' (showreel for a resume), '놀라운 모션 그래픽 디자이너' (amazing motion graphics designer), '전력을 다해요' (give it everything you have), '키네틱 타이포' (kinetic typography), '나레이션 넣은 영상' (video with narration), '티저 영상' (teaser video), and '하네스가 어떻게 동작하는지 영상으로' (a video showing how the harness works), use this skill even when the word "video" is not mentioned. Cut editing of live-action footage, work that only trims or converts files, calling generative video models such as Sora or Veo, and work that only produces slides or PDFs are out of scope.
 
@@ -45,12 +45,12 @@ Items not in the request proceed with the values below.
 | --- | --- |
 | Length and format | 60 seconds, 16:9 1920x1080, 30fps. For Reels or Shorts, 9:16 1080x1920 |
 | Narration | Include it only when the request asks for it or when the content must be told in words. A showreel communicates through music and screens. When you include it, pick a voice that fits the concept from the voice table in `references/craft-audio.md` and from `eleven.py voices --lang ko`. `ibCGc01503OQd2R6i1n1` (the verified Korean narrator) is a voice whose Korean reading settings (`eleven_multilingual_v2`, stability 0.45, similarity 0.8, style 0.4) have been verified |
-| Music | Synthesized music from `synth_music.py`, or supplied licensed audio. ElevenLabs Music only when the user asks for it and has their own key |
+| Music | The user's own file, then a licensed library track, then ElevenLabs Music with the user's own key after the spend gate. Otherwise no music |
 | Images | Generate with codex-image only when the concept needs them. Do not generate the faces of real people; use only real photos |
 | Deliverables | Master MP4, sharing MP4, poster JPG, subtitle SRT (when there is narration), production notes |
-| Loudness | -14 LUFS. `mix.py` masters to a true peak of -1.5 dBTP, and the QA criterion is -1.0 dBTP or below |
+| Loudness | -14 LUFS (`effects` mode: true peak only). `mix.py` masters to a true peak of -1.5 dBTP, and the QA criterion is -1.0 dBTP or below |
 
-> OMH note: the narration voice and language are not defaults in OMH. They come from the brief's voice_policy and content locale (`references/brief-and-locales.md`); the verified Korean narrator above is a candidate for Korean narration only. Narration and image generation use the opt-in `eleven.py`, `narrate.py` and `codex_ref_image.sh`, run only with the user's own key or signed-in codex; without them, use the music-and-picture version and code-drawn or supplied visuals.
+> OMH note: the narration voice and language are not defaults in OMH. They come from the brief's voice_policy and content locale (`references/brief-and-locales.md`); the verified Korean narrator above is a candidate for Korean narration only. Narration uses the opt-in `eleven.py` and `narrate.py`, run only with the user's own key, and image generation uses their signed-in codex; without them, use the music-and-picture version and code-drawn or supplied visuals.
 
 ## Where to work
 
@@ -81,7 +81,7 @@ python3 $S/preflight.py
 Reflect the "usable paths" in the output in the concept.
 
 - **When the codex CLI or the image skills are missing**: the codex-image, photoreal, and codex-cli skills are at https://github.com/revfactory/skills . Guide the user through the printed install command. If they are not installed, build with code-drawn graphics and user-provided photos. The actual name of the skill that the user calls "realphoto" is `photoreal`.
-- **When there is no ElevenLabs key**: if the request needs narration, guide the user through the key issuance steps that `preflight.py` prints, and tell them that work can proceed on a music-and-visuals version until the key arrives. Make the music through the synthesis path.
+- **When there is no ElevenLabs key**: if the request needs narration, guide the user through the key issuance steps that `preflight.py` prints, and tell them that work can proceed on a music-and-visuals version until the key arrives.
 - **When the chosen voice is blocked** (the Free plan cannot use library voices): pick a usable voice with `python3 $S/eleven.py voices --lang ko`, or guide the user to upgrade the plan.
 
 ## 1. Reading the request
@@ -107,12 +107,12 @@ Read "Building the concept" in `references/craft-brief.md`. If the concept is we
 First create the project. The folder structure and the engine are prepared; fonts are the explicit `--font` files you pass, and renderer dependencies come from the approved dependency root.
 
 ```bash
-python3 $S/new_project.py <project> --ratio 16:9 --duration 60 --font /path/to/Face.ttf
+python3 $S/new_project.py <project> --ratio 16:9 --duration 60 --font /path/to/Face.ttf   # or --channel shorts instead of --ratio
 ```
 
 Add Hangul typefaces as explicit local font files with `--font` (it can be given more than once). No typeface is bundled or downloaded.
 
-`reel/scenes.js` is created as an empty scene file. API usage examples are in `reel/_example_scenes.js`. Do not take the example's screens as a starting point; write anew from the concept.
+`reel/scenes.js` starts with one placeholder scene that shows the canvas, the safe area and the project's colours and type. Delete it and write from the concept.
 
 When the subject is a person, company, event, or product, hand the research to a subagent in the background. The prompt is in "Research request prompt" in `references/craft-brief.md`.
 
@@ -138,18 +138,17 @@ The screen timing is set by the music's beats and hits and by the narration's wo
 
 ```bash
 python3 $S/narrate.py <project>/script.json --stt            # when there is narration. Fix lines marked ✗ and run again
-python3 $S/music_tools.py plan <project>/audio/music/spec.json # music spec → ElevenLabs composition plan
-python3 $S/synth_music.py <project>/audio/music/spec.json --out <project>/audio/music/music.wav   # default, local
-#   only when the user asked for ElevenLabs Music and has their own key: python3 $S/eleven.py music <project>/audio/music/music.mp3 --plan <project>/audio/music/plan.json
-python3 $S/music_tools.py analyze <project>/audio/music/music.wav   # tempo and hits → align segment boundaries to the hits
-python3 $S/eleven.py sfx-kit <project>/audio/sfx --names impact,riser   # only where a generic preset is needed (synthesized: `tick`/`boom`/`whoosh` events in the `synth_music.py` spec). For sounds that match a segment's material, eleven.py sfx "prompt"
+#   only for ElevenLabs Music, with the user's own key: python3 $S/music_tools.py plan <project>/audio/music/spec.json, then python3 $S/eleven.py music <project>/audio/music/music.mp3 --plan <project>/audio/music/plan.json
+python3 $S/music_tools.py analyze <project>/audio/music/music.mp3   # tempo and hits → align segment boundaries to the hits
+python3 $S/eleven.py sfx "soft paper slide, close, dry" <project>/audio/sfx/paper.mp3 --dur 1   # describe the material on screen
 python3 $S/timeline.py <project>/script.json --music-analysis audio/music/analysis.json
+python3 $S/sound_cues.py <project>/timeline.json --sounds <project>/sounds.json --check   # every declared event has a sound or a marked silence
 ```
 
 > OMH note: `narrate.py` and `eleven.py` spend the user's ElevenLabs credits; run each only after `omh-spend-gate`'s card and their typed yes.
 
 - Set music sections in 4-bar units (8 seconds at 120 BPM). ElevenLabs Music builds tracks in that unit, so if the drop comes later than the time you want, use `music_tools.py splice` to splice the drop section in a few beats after the end of the build-up and pull it earlier.
-- Design the sound effects to match each movement on screen. Do not just pick preset names; use `eleven.py sfx "prompt"` to make sounds that match the segment's material (paper, glass, liquid, electronic).
+- Design the sound effects to match each movement on screen. Use `eleven.py sfx "prompt"` to make sounds that match the segment's material (paper, glass, liquid, electronic).
 
 `timeline.py` creates `timeline.json` (for the mixer and QA) and `reel/timeline.js` (the cues, word times, and loudness curve for the screen). It reports overlaps, length overruns, and missing cues with ✗, so fix them all before building the scenes. When changing narration wording or timing, edit only `script.json` and run `narrate.py` (which regenerates only the changed lines) and `timeline.py` again.
 
@@ -161,7 +160,6 @@ Do this only when the concept needs photos or generated images. Read `references
 
 - Generation: `<codex-image skill>/scripts/codex_imagegen_batch.sh <project>/assets/gen "prompt::name.png" …` (5 at a time in parallel, about 1 minute per image)
 - Photo-style images with people in them: build the prompt with the `photoreal` skill.
-- To make an image resemble a real subject: attach a reference photo with `$S/codex_ref_image.sh`.
 - Post-processing: `python3 $S/prep_images.py <project>/assets/gen --out <project>/assets/img [--cutout]`. It removes letterboxes, upscales, and cuts out the background.
 - Check: make a sheet with `python3 $S/prep_images.py --sheet <project>/assets/img --out <project>/qa/sheet_images.png` and look at it with Read. Regenerate images with mangled fingers, text, or logos.
 
@@ -194,6 +192,7 @@ node $S/render.mjs --dir <project>/reel --out <project>/out/draft.mp4 --scale 0.
 python3 $S/contact_sheet.py --video <project>/out/draft.mp4 --every 1 --out <project>/qa/sheet_draft.png
 python3 $S/motion_check.py <project>/out/draft.mp4 --ffmpeg /explicit/ffmpeg --holds <project>/intentional-holds.json   # JSON: frozen stretches and flash counts with times; add --profile kinetic for a hype launch or teaser
 python3 $S/contact_sheet.py --video <project>/out/draft.mp4 --around <segment boundary seconds> --frames 3 --out <project>/qa/sheet_cuts.png
+python3 $S/contact_sheet.py --video <project>/out/draft.mp4 --cuts --out <project>/qa/sheet_pairs.png   # last frame before | first after, every cut
 ```
 
 `$TOOLS` stands for `--browser /explicit/chrome-headless-shell --dependency-root /explicit/node_modules --ffmpeg /explicit/ffmpeg --ffprobe /explicit/ffprobe`.
@@ -206,7 +205,7 @@ When `motion_check.py` reports `unannotated_stillness`, check whether that time 
 
 ## 10. Final render, mix, and finishing
 
-Write `mix-spec.json` first: `duration`, `sample_rate`, `mode`, and the `music`, `narration` and `sfx` files as stereo 16-bit WAV (fields in "Audio" in `toolkit/README.md`).
+Write `mix-spec.json` first: `duration`, `sample_rate`, `mode`, and the `music`, `narration` and `sfx` files as stereo 16-bit WAV (fields in "Audio" in `toolkit/REFERENCE.md`).
 
 ```bash
 node $S/render.mjs --dir <project>/reel --out <project>/out/video.mp4 --sub 4 $TOOLS   # motion blur; run it in the background
@@ -222,7 +221,7 @@ Do not put reverb on the narration; `mix.py` adds none.
 ## 11. Automated QA and delivery report
 
 ```bash
-python3 $S/qa_check.py <project>/out/<name>.mp4 --audio-mode music-only --policy <project>/qa-policy.json   # the mode of this film: muted, music-only, narration or narration+bed/SFX
+python3 $S/qa_check.py <project>/out/<name>.mp4 --audio-mode music-only --aspect 16:9 --policy <project>/qa-policy.json   # the mode of this film: muted, effects, music-only, narration or narration+bed/SFX
 ```
 
 It checks format, loudness, black stretches, one-frame flashes and whether the sound is as long as the picture, and prints a JSON report with times; freezes and repeated flashing are `motion_check.py`. It writes no transcript, report file or final sheet (use `contact_sheet.py` for the sheet). A finished-mix transcript check is not observed unless you ran separate approved speech-to-text tooling. Handle every `REVISE` item, look at the final sheet with Read, and then deliver.
@@ -261,7 +260,7 @@ The formats of the delivery report and `제작노트.md` (production notes) are 
 | A WebGL screen comes out black | Check that the context was created with `preserveDrawingBuffer: true` and that the drawing happens inside render. Keep libraries as files in `reel/lib/` and load them from there |
 | Blank screen or ghosting at a scene boundary | Look at ±3 frames with `contact_sheet.py --around` and finish exits 0.1 seconds before the cut |
 | The music differs from the plan's section lengths | This is normal (it is usually generated in 4-bar units). Read the hits with `music_tools.py analyze` and align the segment boundaries to the hits, or move the drop to the time you want with `splice` |
-| In a vertical (9:16) video, the HUD or subtitles are covered by the app UI | For vertical videos, `fx.js` automatically avoids the top 250px and the bottom 420px. Keep elements you draw yourself out of these areas too |
+| In a vertical (9:16) video, text or subtitles are covered by the app UI | Lay out inside `REEL.safe`; `FX.subtitles` already does. On a tall canvas it leaves the top 250px and the bottom 420px clear |
 | The video comes out as yuvj420p, full range | Going through `render.mjs` and `finish.py` produces yuv420p, tv range. Do not encode with other tools |
 
 ## References

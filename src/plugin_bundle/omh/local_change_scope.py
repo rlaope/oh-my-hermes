@@ -83,8 +83,10 @@ def _string_sites(source: str) -> list[tuple[int, str | bytes]]:
                 and isinstance(node.targets[0], ast.Name) and node.targets[0].id == "__all__"
                 and isinstance(node.value, (ast.List, ast.Tuple))):
             exports.update(node.value.elts)
-    return [(n.lineno, n.value) for n in ast.walk(tree)
-            if isinstance(n, ast.Constant) and isinstance(n.value, (str, bytes)) and n not in exports]
+    nodes = [n for n in ast.walk(tree)
+             if isinstance(n, ast.Constant) and isinstance(n.value, (str, bytes)) and n not in exports]
+    nodes.sort(key=lambda n: (n.lineno, n.col_offset))
+    return [(n.lineno, n.value) for n in nodes]
 
 
 def _comment_sites(source: str) -> list[tuple[int, str | bytes]]:

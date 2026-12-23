@@ -1,11 +1,122 @@
-# Frontend phone-check toolkit
+# Frontend page toolkit
 
-`scripts/phone_check.py` opens one page in a phone-sized, touch-emulating
-Chromium and prints measurements as one JSON object. It is original OMH code,
-optional, and never installs anything. It reports numbers only; the `frontend`
+Original OMH code, optional, never installs anything. Playwright is the only
+dependency; the scripts exit 2 with the reason when it or Chromium is missing.
+
+| script | use it to |
+|---|---|
+| `page_check.py` | see your own page at phone, tablet and desktop width, light, dark and with reduced motion, and get its rendered defects with selectors and crops |
+| `page_compare.py` | find where the page differs from a reference screenshot |
+| `page_extract.py` | read the colours, type, spacing and components a running product really uses, when it has no design document |
+| `phone_check.py` | get one page's phone numbers as JSON: overflow, first data row, tap sizes |
+
+```
+uv run --with playwright python scripts/page_check.py http://localhost:3000/ --out shots-1
+uv run --with playwright python scripts/page_check.py build/index.html --out shots-2 --viewports phone,1280x800 --modes light
+uv run --with playwright python scripts/page_check.py http://localhost:3000/orders --out shots-3 --wait-for 'main table' --replay examples/replay-map.json
+uv run --with playwright python scripts/page_compare.py http://localhost:3000/ --reference design.png --scale 2 --out diff-1
+uv run --with playwright python scripts/page_extract.py http://localhost:3000/ http://localhost:3000/orders --out tokens-1
+```
+
+Each run writes a new `--out` directory, prints a short JSON summary and names
+the images to open under `look_at`. Open them: the checks find defects, not
+whether the page is any good. Fix, run again into a new directory, compare.
+
+Playwright looks for the Chromium build of its own version. With another build
+installed, pass its executable as `--browser <path>`.
+
+The `page_*` scripts open loopback URLs and local files; another host needs
+`--allow-external`, and without it a page that redirects itself to another host
+(by its answer, a script or a meta refresh) is stopped before that host is
+asked, and the run is refused. (`phone_check.py` accepts any http(s) URL.) The
+page's own requests still go out as in any browser; `--offline` keeps them on
+this machine, redirected ones and replay's included, and WebRTC connects to
+nothing. Give the page as localhost, 127.0.0.1 or ::1 then: no other host is
+resolved. A page that tries to leave only after the checks began is held where
+it is, and the summary says so. A page that uses root paths such as `/assets/app.css` needs a
+server: opened as a file, those requests fail.
+
+## page_check.py
+
+Writes `sheet.png` (every first screen), `walk-<run>.png` (one page read top to
+bottom, up to `--screens`), `findings.png` (numbered crops), `screens/`,
+`crops/` and `report.json`. A long page is walked only as far as `--screens`
+(default 6); `only_partly_checked` in the printed summary says where contrast
+stopped, and no finding there means nothing. `seen_in` tells a dark-only or phone-only defect
+from one that is everywhere. The same defect on similar elements is one finding;
+`each` lists them with their own values, worst first. `notes` holds what is probably intended.
+
+| finding | how it is measured |
+|---|---|
+| `low_contrast` | The screen is captured with all text black, then white. The pixels that differ are the glyphs, so the background is read next to the glyphs, over images and gradients too, in cells one letter wide; the worst cell counts. The text colour is the computed one with its alpha and opacity (`text_color_from: computed`), or read back from the pixels for gradient text, blend modes and filters (`pixels`). Below 4.5:1, or 3:1 from 24 px or 18.66 px bold. A failure must repeat 300 ms later |
+| `clipped_text` | `cut`: glyph ink, not the line box, passes an `overflow: hidden` edge. `spill`: text leaves the painted box it sits in. Works on any script; Korean and Japanese fixtures are in the tests |
+| `focus_not_visible` | Tab, capture, blur, capture: fewer changed pixels than a tenth of the control's outline, a control faded to nothing, or a stop off the screen |
+| `focus_low_contrast` | the focus change is there, but under 3:1 against the unfocused pixels |
+| `motion_under_reduced_motion` | an animation still moves or resizes something with `prefers-reduced-motion: reduce`, or the pixels still change after 600 ms |
+| `horizontal_overflow` | `phone_check.py`'s number, with the widest element. The crop shows that element on both sides of a red dashed line, the edge of the screen. A phone page with something too wide is held at 1:1, where a real phone may zoom it out |
+| `page_error`, `failed_request` | uncaught errors, `console.error`, HTTP 4xx/5xx and network failures; `external` marks another host |
+
+`notes` holds text shortened by an ellipsis, a line clamp, a slider or an
+endless animation, whole lines hidden by a fixed height, cut or pale
+`aria-hidden` text, pale text on disabled controls, fields whose only focus sign is the caret, and
+requests the page cancelled itself.
+
+What it does not see: SVG, canvas and image text; `::before`/`::after` text;
+hover and open-menu states; the parts of an inner scroll box that are out of
+view (listed as `inner_scrollers`); anything inside an iframe (listed as
+`frames`; open the frame's own address to check it); text still at opacity 0
+because its reveal never ran, which shows as an empty place in the walk image.
+It answers
+`prefers-color-scheme`; a theme switched only by a button is captured in its
+default. It scrolls, tabs and blurs, so the page's own listeners run. A page
+with heavy animation takes a minute or two for the full set; narrow it with
+`--viewports`, `--modes`, `--screens`, `--no-focus` or `--no-reduced-motion`.
+
+### Data extremes
+
+`--replay <map.json>` captures one extra run per case with the page's
+`fetch`/XHR answers changed. See `examples/replay-map.json`:
+
+| rule key | effect |
+|---|---|
+| `url` (required), `method` | which requests; a Playwright glob such as `**/api/orders*` |
+| `set` | takes the real answer and replaces values: `{"orders[*].customer": "a very long name"}`, `{"orders": []}` |
+| `repeat` | takes the real answer and repeats an array to N items: `{"orders": 500}`, applied before `set` |
+| `json` | a whole answer of your own |
+| `status` | the HTTP status; alone it is a failure with a small error body |
+| `abort` | `true`: the network fails |
+
+You write the paths for your own API; the script does not guess which field is
+a name. Data already in the HTML (server rendering), WebSocket and event
+streams are not changed. A rule that matched nothing is listed in `notes` as
+`replay_rule_without_effect`: that case shows the normal page.
+
+## page_compare.py
+
+The window takes the reference's size divided by `--scale` (2 for a Retina
+capture). For a full-page reference pass `--full-page --height <window height>`.
+`difference.png` numbers the regions, largest change first, and `report.json`
+gives each one's rectangle and elements. There is no score, and a different
+font renderer marks every line of text. Content that moved marks everything
+below it, so start with `topmost_region`.
+
+## page_extract.py
+
+Writes `summary.md`, `components.png` and `tokens.json`: colours with roles and
+the CSS custom properties that hold them, type styles, padding and gap values,
+radii, shadows, breakpoints from the stylesheets, and repeated components with
+a selector and a crop. Counts are visible elements, so a colour that is
+declared and never shown is absent. Give it several pages of one product to
+tell a system value from a one-off. It reports what is used; choosing which
+values are the system is yours, and an outlier may be a bug to fix. With
+`--modes light,dark` the dark colours are listed separately. Stylesheets from
+another origin cannot be read for breakpoints and are named in the summary.
+
+## phone_check.py
+
+Opens one page in a phone-sized, touch-emulating Chromium and prints
+measurements as one JSON object. It reports numbers only; the `frontend`
 skill's references decide what a number means for a project.
-
-## Run it
 
 ```
 uv run --with playwright python scripts/phone_check.py <url | file.html | dir> \
@@ -113,7 +224,7 @@ prints (trimmed) `horizontal_overflow_px: 130`, `first_data_y: 600`,
 (14 px). `examples/phone-clean.html` reports 0 overflow, first data at 120, no
 small targets and no small inputs.
 
-## Refusals (exit 2, nothing printed on stdout)
+## Refusals of phone_check.py (exit 2, nothing printed on stdout)
 
 - Playwright or Chromium missing, navigation failure or HTTP 4xx/5xx, a selector
   the browser rejects, or a run past `--timeout` (default 30 s, at most 300 s).
@@ -129,5 +240,5 @@ small targets and no small inputs.
   Windows has no such create; there the second check and an exclusive create
   are the guard.
 
-The script makes no network request beyond loading the target and passes user
+`phone_check.py` makes no network request beyond loading the target and passes user
 strings to the page only as selector arguments to one fixed script.

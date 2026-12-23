@@ -12,8 +12,8 @@ layout using the same copy.
 Each participating skill carries a local `references/design-study.md`. Read the
 relevant medium only. The design owner sets the task and constraints. The
 selected executor owns implementation. The host or operator supplies the
-rendered evidence. The study neither invokes tools nor changes the existing
-[direction and revision contract](DESIGN-DIRECTION-ITERATIONS.md).
+rendered evidence. The study neither invokes tools nor changes an approved
+direction.
 
 Begin with the content. Leave an effective original direction alone. A
 technique is useful when it answers a question about the actual work. A

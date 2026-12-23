@@ -601,15 +601,12 @@ class ResourceTests(unittest.TestCase):
     def test_registered_in_package_data_and_gitattributes(self):
         pyproject = (ROOT / "pyproject.toml").read_text()
         attributes = (ROOT / ".gitattributes").read_text()
-        support = (ROOT / "src/skills/frontend_support.py").read_text()
         for line in ("src/skills/frontend_toolkit/** text eol=lf",
                      "skills/omh-frontend/toolkit/** text eol=lf",
                      "agent-skills/omh-frontend/toolkit/** text eol=lf"):
             self.assertIn(line, attributes)
-        for name in ("README.md", "LICENSE.upstream", "scripts/phone_check.py", "examples/phone-clean.html",
-                     "examples/phone-overflow.html", "upstream-manifest.json"):
-            self.assertIn(f'"frontend_toolkit/{name}"', pyproject)
-            self.assertIn(f'"{name}"', support)
+        from omh.skills.frontend_support import TOOLKIT_RESOURCES
+        self.assertEqual([name for name in TOOLKIT_RESOURCES if f'"frontend_toolkit/{name}"' not in pyproject], [])
 
 
 @unittest.skipUnless(browser_available(), "Playwright with a launchable Chromium is not available")
@@ -1068,6 +1065,16 @@ class BrowserTests(Fixture):
                     report = self.measure(path)
                     self.assertEqual(report["first_action_y"], 100)
                     self.assertEqual(report["horizontal_overflow_px"], 0)
+
+    def test_a_field_named_id_does_not_stand_in_for_the_form_id(self):
+        # <input name="id"> makes its <form> answer `id` with that input.
+        page = self.root / "named-id.html"
+        for form, expected in (("<form>", "body > form > button"), ('<form id="order">', "form#order > button")):
+            with self.subTest(form=form):
+                page.write_text('<!doctype html><meta name="viewport" content="width=device-width">'
+                                f'{form}<input type="hidden" name="id"><button>Go</button></form>', encoding="utf-8")
+                report = self.measure(page)
+                self.assertEqual([item["path"] for item in report["small_targets"]["first"]], [expected])
 
     def measure_in_a_child(self, page, *extra):
         # The script's own time limit ends the process, so a page that may

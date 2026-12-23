@@ -10,6 +10,7 @@ export const PROVIDER_NAME: Record<string, string> = {
   grok: "Grok",
   gemini: "Gemini CLI",
   agy: "Antigravity",
+  other: "Other",
 };
 
 const API_PROVIDER_BRAND: Record<string, string> = {

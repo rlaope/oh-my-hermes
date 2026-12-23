@@ -34,15 +34,13 @@ brief does not prove coding, accessibility, visual QA, or Apple certification.
 
 ## Compose remediation
 
-- Use `omh-design-orchestration` for broad direction and alternatives.
-- Use `omh-frontend` for Apple-inspired web or selected-owner implementation briefs.
-- Use `omh-design-quality-gate` for a broad craft and content bar.
+- Use `omh-frontend` for broad direction, alternatives, and Apple-inspired web or
+  selected-owner implementation briefs.
 - Use `omh-accessibility-audit` for semantic, keyboard, VoiceOver, WCAG, and
   assistive-technology evidence.
-- Use `omh-visual-qa` for fresh captured states, viewports, motion, and visual
-  PASS/REVISE/BLOCK.
-- Use `omh-award-bar-score` only for an external web-award rubric, never as Apple
-  compliance.
+- Use `omh-visual-qa` for fresh captured states, viewports, motion, the craft and
+  content bar, and visual PASS/REVISE/BLOCK. Its web-award rubric is never
+  Apple compliance.
 
 The selected coding owner remains the implementation owner; do not substitute
 one by default. Return the smallest applicable handoff and the missing checks
