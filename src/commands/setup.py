@@ -708,7 +708,7 @@ def cmd_update(args: argparse.Namespace) -> int:
             print(f"Agent Skills (Codex/.agents): refreshed {count} files" if count
                   else "Agent Skills (Codex/.agents): already up to date")
         if primary_registration and primary_registration.get("turn_on_command"):
-            print(f"  {tr(_resolve_language(args), 'hermes_main_off', command=primary_registration['turn_on_command'])}")
+            print(f"  OMH is off in the main Hermes profile and stays off; `{primary_registration['turn_on_command']}` turns it on.")
         _print_display_release_lines(primary_registration, profile_results)
         _print_registration_migrations(primary_registration, profile_results)
         _print_dangling_link_repairs(
@@ -932,21 +932,19 @@ def _omh_is_on(paths: OmhPaths) -> bool:
     return plugin_is_enabled(config_text, PLUGIN_NAME) and _home_names_managed_dir(config_text, paths)
 
 
-def _profile_write_refusal(hermes_home: Path, name: str, profile_dir: Path, *, asked: bool) -> str:
-    """Why a listed profile must not be written now, or "" when it may.
+def _profile_write_refusal(hermes_home: Path, name: str, profile_dir: Path) -> str:
+    """Why the profile a person named must not be written now, or "" when it may.
 
     A profile deleted since it was listed would come back as a shell of OMH
-    files that Hermes then lists. With `asked` the folder must also
-    still be `profiles/<name>` itself, not a link or a junction to another
-    profile or a folder outside the Hermes home (`named_hermes_profile`).
+    files that Hermes then lists. The folder must also still be
+    `profiles/<name>` itself, not a link or a junction to another profile or
+    a folder outside the Hermes home (`named_hermes_profile`).
     """
     if not profile_dir.is_dir() or not any(
         (profile_dir / marker).is_file() or (profile_dir / marker).is_symlink() for marker in PROFILE_IDENTITY_MARKERS
     ):
         return f"{profile_dir} is no longer a Hermes profile"
-    if asked:
-        return linked_profile_refusal(hermes_home, name)
-    return ""
+    return linked_profile_refusal(hermes_home, name)
 
 
 def _sync_hermes_profile(
@@ -968,10 +966,8 @@ def _sync_hermes_profile(
     A bootstrap (no plugin bundle yet) first runs the registration as a dry
     run, so a config OMH cannot edit fails the row before anything is
     written into the profile; a pass that still fails after the bundle went
-    in takes that bundle back. Right before the first write the profile is
-    checked again (`_profile_write_refusal`): a profile gone since it was
-    listed is `refused`, as is, with `asked`, one that is now a link or
-    resolves outside `profiles/`.
+    in takes that bundle back. Right before the first write a profile that
+    was `asked` for is checked again (`_profile_write_refusal`).
     """
     entry: dict[str, object] = {"profile": name}
     profile_paths: OmhPaths | None = None
@@ -990,19 +986,19 @@ def _sync_hermes_profile(
             "registration": "unchanged",
             "retired_external_dirs": [],
         }
-        refusal = _profile_write_refusal(primary.hermes_home, name, profile_dir, asked=asked)
+        refusal = _profile_write_refusal(primary.hermes_home, name, profile_dir) if asked else ""
         if refusal:
             return {"profile": name, "status": "refused", "reason": refusal}
         bundle_was_there = profile_paths.hermes_plugin_dir.is_dir()
+        how: dict[str, Any] = {
+            "turn_on": asked,
+            "bind_omh_home": not _profile_env_names_omh_home(profile_dir),
+            "theme_home": _profile_theme_home(profile_paths, profile_dir),
+        }
         if not bundle_was_there and not bool(args.dry_run):
             # Preflight: the same registration as a dry run raises what the
             # real one would, before anything is written.
-            _apply_result(
-                argparse.Namespace(**{**vars(clone), "dry_run": True}),
-                turn_on=asked,
-                bind_omh_home=not _profile_env_names_omh_home(profile_dir),
-                theme_home=_profile_theme_home(profile_paths, profile_dir),
-            )
+            _apply_result(argparse.Namespace(**{**vars(clone), "dry_run": True}), **how)
         plugin = install_plugin_bundle(
             profile_paths,
             force=bool(getattr(args, "force", False)),
@@ -1017,12 +1013,7 @@ def _sync_hermes_profile(
         dangling_link = plugin.get("replaced_dangling_link")
         if isinstance(dangling_link, str) and dangling_link:
             entry["replaced_dangling_link"] = dangling_link
-        applied = _apply_result(
-            clone,
-            turn_on=asked,
-            bind_omh_home=not _profile_env_names_omh_home(profile_dir),
-            theme_home=_profile_theme_home(profile_paths, profile_dir),
-        )
+        applied = _apply_result(clone, **how)
         entry["registration"] = applied["registration"]
         entry["retired_external_dirs"] = applied["retired_external_dirs"]
         entry["registered_dir"] = applied["registered_dir"]
@@ -1187,7 +1178,6 @@ _PROFILE_STATUS_LABELS = {
     "unregistered": "unregistered",
     "absent": "nothing to remove",
     "isolated_kept": "kept: it has its own OMH store",
-    "refused": "skipped: it changed while this command ran",
 }
 
 
@@ -1417,12 +1407,9 @@ def _managed_workflow_dir_candidates(paths: OmhPaths) -> list[Path]:
     naming either one is registered, not opted out. Only a home naming
     neither has actually opted out.
 
-    Reading "registered" as "names today's path" is what froze the owner's
-    `profiles/mbot`: the profile pointed at `~/.omh/skills` while the primary
-    home had moved to the generation pointer, so every `omh update` scored it
-    as the deliberate opt-out (plugin directory present, registration
-    "absent"), skipped the whole profile, and left its plugin bundle and TUI
-    widget on the generation they were installed at.
+    Reading "registered" as "names today's path" froze a profile that still
+    pointed at `~/.omh/skills`: every `omh update` took it for switched off
+    and left its plugin on the generation it was installed at.
 
     `<omh_home>/skills` is listed by name, not through `paths.skills_dir`: on
     a managed command install `resolve_paths` already redirects `skills_dir`
@@ -1611,13 +1598,10 @@ def _external_dir_key(path: str | Path) -> str:
 
 
 def _refresh_hermes_registration(args: argparse.Namespace) -> dict[str, object] | None:
-    """Carry a registered install forward to what the running version needs.
+    """Carry the main home forward to what the running version needs.
 
-    `omh setup` is meant to be a one-time act. It stopped being one the moment
-    a release added something to Hermes' config that only setup wrote: update
-    refreshed skills and the bundle, the new key never landed, and the fix was
-    to tell people to run setup again. The memory-provider slot was exactly
-    that, and it will not be the last.
+    `omh setup` is a one-time act: a key a release adds to Hermes' config
+    lands with the update, never the memory slot, which is the person's.
 
     Only where OMH is on (`_omh_is_on`): somebody who switched it off must not
     have update put it back. Such a home still loses the widget and skin files
@@ -2870,9 +2854,6 @@ def cmd_apply(args: argparse.Namespace) -> int:
     return 0
 
 
-_APPLY_PROFILE_DONE = ("bootstrapped", "refreshed", "host_managed")
-
-
 def _cmd_apply_profile(args: argparse.Namespace) -> int:
     """`omh apply --profile <name>`: turn OMH on in ONE existing bot profile, whatever switched it off.
 
@@ -2892,13 +2873,9 @@ def _cmd_apply_profile(args: argparse.Namespace) -> int:
     skills_dir = _registered_workflow_dir(primary)
     if profile_dir is not None and not skills_dir.is_dir():
         refusal = f"no OMH skills are installed at {skills_dir} to register: run `omh setup` first"
-    if refusal:
-        if _wants_json(args):
-            _print_json({"profile": name, "status": "refused", "reason": refusal, "dry_run": dry_run})
-        else:
-            print(f"omh: {refusal}", file=sys.stderr)
-        return 2
-    row = _sync_hermes_profile(args, primary, name, profile_dir, asked=True)
+    row: dict[str, object] = {"profile": name, "status": "refused", "reason": refusal}
+    if not refusal:
+        row = _sync_hermes_profile(args, primary, name, profile_dir, asked=True)
     status = row.get("status")
     if status == "refused":
         if _wants_json(args):
@@ -2907,12 +2884,12 @@ def _cmd_apply_profile(args: argparse.Namespace) -> int:
             print(f"omh: {row.get('reason')}", file=sys.stderr)
         return 2
     hint = None
-    if not dry_run and status in _APPLY_PROFILE_DONE:
+    if not dry_run and status != "failed":
         hint = gateway_restart_hint(
             profile_dir, label=f"profile {name}", restart_command=f"hermes --profile {name} gateway restart"
         )
     payload = {**row, "hermes_home": str(profile_dir), "dry_run": dry_run, "gateway_restart_hint": hint}
-    code = 0 if status in _APPLY_PROFILE_DONE else 1
+    code = 1 if status == "failed" else 0
     if _wants_json(args):
         _print_json(payload)
         return code
@@ -3198,7 +3175,7 @@ def _apply_result(
         # Installing the bridge and switching it on are separate steps in
         # Hermes. Doing only the first leaves an install that passes every
         # structural check while no OMH tool is reachable in chat.
-        allowed = remove_plugin_enabled(compression.text, PLUGIN_NAME, key="disabled") if turn_on else compression
+        allowed = remove_plugin_enabled(compression.text, PLUGIN_NAME, wanted="disabled") if turn_on else compression
         plugin_enable = ensure_plugin_enabled(allowed.text, PLUGIN_NAME)
         if turn_on and not plugin_is_enabled(plugin_enable.text, PLUGIN_NAME):
             raise ValueError(f"{plugin_enable.message} ({allowed.message}); run `hermes plugins enable omh` in this profile")
@@ -3213,14 +3190,11 @@ def _apply_result(
                 plugin_enable.text, previous_writes, config_path=paths.hermes_config_path
             )
         display_rows = [row.as_dict() for row in rows]
-        # Same reasoning one layer down. OMH's memory provider ships inside the
-        # bundle, and a provider Hermes never selects is a provider that never
-        # runs -- so requiring a control-plane command to switch it on meant the
-        # people AGENTS.md says should only need setup/update/doctor would never
-        # have it. Claims the slot only when it is free; `set_memory_provider`
-        # refuses when another product holds it, because Hermes runs exactly one.
-        # Only on a home's first pass, or for a `--memory-mode` named now: after
-        # that an empty slot is the person's answer.
+        # Same reasoning one layer down: a provider Hermes never selects never
+        # runs. Claimed on a home's first pass, or for a `--memory-mode` named
+        # now; after that an empty slot is the person's answer. Only a free one:
+        # `set_memory_provider` refuses when another product holds it, because
+        # Hermes runs exactly one.
         if requested or not (written_before or _home_names_managed_dir(current, paths)):
             memory_provider = maybe_set_memory_provider(display_release.text, MEMORY_PROVIDER_NAME, memory_mode)
         else:
@@ -3936,8 +3910,7 @@ def cmd_setup(args: argparse.Namespace) -> int:
     # Every install gets the editable mixture-chain override document so
     # customizing routing is a config edit, not a source edit.
     steps["model_chains"] = _seed_model_chains_result(paths, dry_run=bool(args.dry_run))
-    # Bot profiles are independent Hermes homes under <hermes_home>/profiles;
-    # registering only the primary home is why bot chats saw zero OMH skills.
+    # Bot profiles are Hermes homes of their own: only those with OMH on are refreshed.
     steps["hermes_profiles"] = (
         _sync_hermes_profiles(args, smoke_cache=plugin_smoke_cache) if not args.skip_apply else []
     )

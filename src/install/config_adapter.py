@@ -2109,14 +2109,13 @@ def remove_memory_provider(config_text: str, name: str) -> ConfigChange:
 
 
 @_edits_document_body
-def remove_plugin_enabled(config_text: str, name: str, *, key: str = "enabled") -> ConfigChange:
+def remove_plugin_enabled(config_text: str, name: str, *, wanted: str = "enabled") -> ConfigChange:
     """Take `name` back out of `plugins.enabled`; the inverse of `ensure_plugin_enabled`.
 
-    Only that one item, and only from `key`. A name under
+    Only that one item, and only from `wanted`. A name under
     `plugins.disabled` is the person's own opt-out: only they take it out,
     with `omh apply --profile <name>`, never setup, update or uninstall.
     """
-    wanted = key
     listed = plugin_enablement(config_text)
     if name not in listed[wanted]:
         return ConfigChange(False, f"{name} is not in plugins.{wanted}", config_text)
