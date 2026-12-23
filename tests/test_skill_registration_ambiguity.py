@@ -25,7 +25,7 @@ from unittest import mock
 from _platform_support import requires_symlinks
 
 from omh.commands import setup as _setup_module
-from omh.config_adapter import external_dirs, write_config
+from omh.config_adapter import external_dirs, remove_external_dir, write_config
 from omh.install import config_adapter as _config_adapter_module
 from omh.install import skill_registration as _registration_module
 from omh.install.skill_registration import (
@@ -46,6 +46,13 @@ from omh.paths import OmhPaths
 def _config_naming(*dirs: Path | str) -> str:
     items = "".join(f"    - {Path(item).as_posix()}\n" for item in dirs)
     return f"skills:\n  external_dirs:\n{items}"
+
+
+def _turn_on(home: Path) -> None:
+    """Put the plugin folder there and enable it: only such a home is changed by `omh update`."""
+    (home / "plugins" / "omh").mkdir(parents=True)
+    config = home / "config.yaml"
+    write_config(config, config.read_text(encoding="utf-8") + "plugins:\n  enabled:\n    - omh\n")
 
 
 def _windows_path(realpath=None) -> SimpleNamespace:
@@ -664,6 +671,7 @@ class DoctorAmbiguityCheckTests(unittest.TestCase):
             pointer.mkdir(parents=True)
             paths.hermes_home.mkdir()
             write_config(paths.hermes_config_path, _config_naming(old, pointer))
+            _turn_on(paths.hermes_home)
 
             check = self._checks(paths, pointer)["external_dir_ambiguity"]
 
@@ -706,6 +714,7 @@ class DoctorAmbiguityCheckTests(unittest.TestCase):
                 profile = paths.hermes_home / "profiles" / name
                 profile.mkdir(parents=True)
                 write_config(profile / "config.yaml", config)
+                _turn_on(profile)
 
             checks = self._checks(paths, pointer)
 
@@ -717,6 +726,38 @@ class DoctorAmbiguityCheckTests(unittest.TestCase):
             self.assertTrue(row.message.startswith(f"profile mbot ({profile_config}) names 2 OMH-managed"))
             self.assertIn(old.as_posix(), row.message)
             self.assertIn(pointer.as_posix(), row.message)
+
+    def test_a_home_with_omh_off_hears_of_two_directories_and_of_a_repair_that_works(self) -> None:
+        # Hermes loads the directories whatever the plugin switch says, and
+        # `omh update` changes nothing in a home where OMH is off.
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pointer = root / "current" / "skills"
+            paths = _managed_paths(root, root / "gen" / "skills")
+            old = paths.omh_home / "skills"
+            old.mkdir(parents=True)
+            pointer.mkdir(parents=True)
+            homes = {"": paths.hermes_home, ":mbot": paths.hermes_home / "profiles" / "mbot"}
+            for home in homes.values():
+                home.mkdir(parents=True)
+                write_config(home / "config.yaml", _config_naming("/team", old, pointer))
+
+            checks = self._checks(paths, pointer)
+
+            for suffix, home in homes.items():
+                with self.subTest(home=suffix or "main"):
+                    row = checks[f"external_dir_ambiguity{suffix}"]
+                    self.assertEqual((row.ok, row.severity), (True, "warning"))
+                    self.assertIn("names 2 OMH-managed", row.message)
+                    self.assertEqual(
+                        row.next_action,
+                        f"take {old.as_posix()} out of `skills.external_dirs` in {home / 'config.yaml'}; "
+                        "`omh update` does not change that home",
+                    )
+                    write_config(home / "config.yaml", remove_external_dir(_config_naming("/team", old, pointer), old).text)
+            repaired = self._checks(paths, pointer)
+            self.assertEqual(repaired["external_dir_ambiguity"].severity, "ok")
+            self.assertNotIn("external_dir_ambiguity:mbot", repaired)
 
     def test_a_profile_relative_entry_is_read_from_the_profile_s_own_home(self) -> None:
         # `../../../.omh/skills` in `profiles/mbot` is the pre-pointer copy to
@@ -809,7 +850,8 @@ class UpdatePostCheckTests(unittest.TestCase):
             for line in lines:
                 # Entries are named the way the file spells them.
                 self.assertIn(f"({old.as_posix()} and {pointer.as_posix()})", line)
-                self.assertIn("so OMH skills fail to load by name", line)
+                # Update has just run, so it is not the repair of what it left.
+                self.assertIn(f"so OMH skills fail to load by name; take {old.as_posix()} out of", line)
 
     def test_the_post_check_reads_a_profile_entry_from_the_profile_s_own_home(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -949,8 +991,26 @@ class DoctorUnregisteredCopyCheckTests(unittest.TestCase):
             self.assertEqual(
                 check.message,
                 f"pre-pointer skills copy at {copy} is still registered by profile mbot ({profile / 'config.yaml'}); "
-                f"`omh update` migrates that registration to {generation}",
+                f"`omh update` migrates that registration to {generation} where OMH is on",
             )
+
+    def test_a_copy_is_not_called_deletable_when_a_profile_cannot_be_read(self) -> None:
+        for how, config in (("not UTF-8", b"model: \xff\n"), ("an alias", b"mine: &m [/x]\nskills:\n  external_dirs: *m\n")):
+            with self.subTest(how=how), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                pointer = root / "current" / "skills"
+                paths = _managed_paths(root, root / "gen" / "skills")
+                profile = paths.hermes_home / "profiles" / "mbot"
+                profile.mkdir(parents=True)
+                write_config(paths.hermes_config_path, _config_naming(pointer))
+                (profile / "config.yaml").write_bytes(config)
+                copy = self._frozen_copy(paths)
+
+                check = self._check(paths, pointer)
+
+                self.assertEqual((check.ok, check.severity, check.next_action), (True, "ok", ""))
+                self.assertIn(f"skills copy at {copy}: keep it", check.message)
+                self.assertIn(f"profile mbot ({profile / 'config.yaml'})", check.message)
 
     def test_a_copy_a_profile_registers_relative_to_its_own_home_is_still_registered(self) -> None:
         # Read from the primary's home, `../../../.omh/skills` names nothing,

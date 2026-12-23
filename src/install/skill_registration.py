@@ -40,6 +40,7 @@ from .config_adapter import (
     anchored_external_dir,
     ensure_external_dir,
     external_dir_names_a_root,
+    external_dir_registered,
     external_dirs,
     remove_external_dir_entries,
 )
@@ -438,6 +439,19 @@ def ambiguous_registration_message(label: str, entries: list[str]) -> str:
         "Hermes refuses a bare skill name that resolves to two different files, "
         "so OMH skills fail to load by name"
     )
+
+
+def ambiguous_registration_repair(entries: list[str], paths: OmhPaths, *, current: Path | None) -> str:
+    """What a person does about that home where `omh update` does not: keep the entry OMH refreshes, take out the others."""
+    kept = (
+        entry
+        for directory in (current, paths.skills_dir)
+        for entry in entries
+        if directory and external_dir_registered([entry], directory, hermes_home=paths.hermes_home)
+    )
+    keep = next(kept, entries[-1])
+    others = " and ".join(entry for entry in entries if entry != keep)
+    return f"take {others} out of `skills.external_dirs` in {paths.hermes_config_path}"
 
 
 def hermes_profile_dirs(hermes_home: Path) -> list[tuple[str, Path]]:
