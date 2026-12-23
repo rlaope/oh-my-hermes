@@ -2,9 +2,9 @@
 // role (one of OMH's bot templates as a chip, or a line of the person's own) and a speech style; nothing is made before
 // Create. The bridge runs Hermes' own `hermes -p default profile create <name> --no-alias [--description <role>]` and
 // reads back the folder Hermes made; omher writes nothing in the profile but the picture the person picked (rule 9's
-// `bots.set_avatar`). Then the new bot's main chat gets one message (firstMessage): a template's apply line, and the
-// role and style for the bot to write into its own SOUL.md with its own tools and approvals. A bot that cannot see the
-// template skill yet (OMH reaches a new profile with `omh apply --profile <name>` or the next `omh update`) waits for
+// `bots.set_avatar`), and the bridge has OMH turn itself on there (`omh apply --profile <name>`). Then the new bot's main
+// chat gets one message (firstMessage): a template's apply line, and the role and style for the bot to write into its
+// own SOUL.md with its own tools and approvals. A bot that cannot see the template skill yet (that run failed) waits for
 // the person's Apply template, here or on its page. Logins stay shared (Hermes' default; the page never sends
 // `--isolated-auth`), and connecting a messenger lives on the bot's page, not here (owner, 2026-11-30).
 // "Create and make another" keeps role and style, clears the name and picks the next unused face.
@@ -48,7 +48,7 @@ const aliasCmd = (bot: string) => `hermes profile alias ${bot}`;
 type Step =
   | { kind: "form"; line?: string; made?: string }
   | { kind: "creating" }
-  | { kind: "done"; bot: string; applied: boolean; notes: string[]; held?: boolean; picture?: string }
+  | { kind: "done"; bot: string; applied: boolean; notes: string[]; held?: boolean; picture?: string; omhOff?: boolean }
   | { kind: "unconfirmed"; line: string }
   | { kind: "waiting"; bot: string; template: string; again?: boolean };
 
@@ -233,7 +233,7 @@ export function NewBot({ onDone, links }: { onDone: () => void; links?: ReactNod
         if (text) addPendingStep(bot, message);
         await addToList(getStore(), bot, { open: !again });
         if (again) return reset(bot);
-        setStep({ kind: "done", bot, applied: false, notes, held: true, picture });
+        setStep({ kind: "done", bot, applied: false, notes, held: true, picture, omhOff: r.omh_off });
         return;
       }
       const skill = !!template && (await hasApplySkill(bot).catch(() => false));
@@ -252,7 +252,7 @@ export function NewBot({ onDone, links }: { onDone: () => void; links?: ReactNod
         return;
       }
       if (again) return reset(bot);
-      setStep({ kind: "done", bot, applied, notes, picture });
+      setStep({ kind: "done", bot, applied, notes, picture, omhOff: r.omh_off });
     } catch (e) {
       setStep({ kind: "form", line: refusalLine((e ?? {}) as { code?: string; message?: string }, name) });
     } finally {
@@ -333,6 +333,7 @@ export function NewBot({ onDone, links }: { onDone: () => void; links?: ReactNod
           </div>
         )}
         {step.picture && <div className="ab-err">{step.picture}</div>}
+        {step.omhOff && <div className="ab-err">{tx("ab.stillNoSkill", { name: step.bot, cmd: <code>{skillSyncCmd(step.bot)}</code> })}</div>}
         <div className="ab-hint" data-testid="addbot-reply-note">
           {t("nb.connectLater")}
         </div>
