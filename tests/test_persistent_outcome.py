@@ -1958,7 +1958,7 @@ class OneApprovalPerCard(unittest.TestCase):
         self.assertEqual(self.record(path2)["outbox"][0]["text"], "the second watch's message")
 
     def test_the_runbook_says_a_stopped_goal_is_watched_again_through_a_new_card(self):
-        runbook = (Path(__file__).resolve().parents[1] / "docs" / "HERMES_AGENT_INTEGRATION_RUNBOOK.md").read_text()
+        runbook = (Path(__file__).resolve().parents[1] / "docs" / "HERMES_AGENT_INTEGRATION_RUNBOOK.md").read_text(encoding="utf-8")
         self.assertIn("cannot be approved again", runbook)
         self.assertIn("send the goal again", runbook)
         self.assertNotIn("Approving the same\n  terms again", runbook)
@@ -2208,7 +2208,7 @@ class ACardLeftRunningIsFoundByItsOwnLookup(unittest.TestCase):
         self.assertEqual({task.status for task in tasks.values()}, {"running"})
 
     def test_the_runbook_names_what_stays_uncovered(self):
-        runbook = (Path(__file__).resolve().parents[1] / "docs" / "HERMES_AGENT_INTEGRATION_RUNBOOK.md").read_text()
+        runbook = (Path(__file__).resolve().parents[1] / "docs" / "HERMES_AGENT_INTEGRATION_RUNBOOK.md").read_text(encoding="utf-8")
         self.assertIn("send /persistent unwatch <id> again", runbook)
         self.assertIn("until its time limit ends it", runbook)
 
