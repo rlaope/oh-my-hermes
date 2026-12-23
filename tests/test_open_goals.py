@@ -135,7 +135,7 @@ class GoalCase(chats.BoardCase):
 
 class LoopTests(GoalCase):
     def test_a_parked_goal_goes_on_a_day_later(self) -> None:
-        tid = self.parked()
+        tid = self.parked(until=datetime.fromtimestamp(START + DAY).astimezone().isoformat())
         self.assertEqual(self.status(tid), "scheduled")
         with kbc.connect_closing() as conn:
             self.assertIsNone(kb.get_task(conn, tid).scheduled_until, "Hermes' own timer would start it past the loop")
@@ -256,6 +256,44 @@ class LoopTests(GoalCase):
                 row = executions.create_execution(job["id"], source="builtin")
                 self.assertRegex(self.look(), f"^.*{said}.*\n{nothing}$")
                 executions.finish_execution(row["id"], success=False, error="killed")
+
+
+class WishTests(GoalCase):
+    """What the person's chat makes of a goal, and what its worker reads."""
+
+    def test_a_goal_is_filed_though_its_check_holds_today(self) -> None:
+        (self.home / "README.md").write_text("hello", encoding="utf-8")
+        self.person("keep the README")
+        for body, said in ((GOAL, {"action": "modify", "args": {"max_runtime_seconds": HOUR}}), (chats.CARD, None)):
+            body = body.replace("python3 -m unittest test_auth", "test -s README.md")
+            with self.chat():
+                filed = self.before("kanban_create", {"title": "t", "body": body, "assignee": "default", "workspace_path": str(self.home)})
+            if said:
+                self.assertEqual(filed, said)
+            else:
+                self.assertIn("passes today", filed["message"])
+
+    def test_a_changed_wish_changes_the_goal_and_leaves_it_open(self) -> None:
+        tid = self.parked()
+        self.person("make it below 5")
+        for body, line in ((chats.CARD, "Stays open: no end"), (BY_FRIDAY, "Stays open: 2027-01-08")):
+            with self.chat():
+                said = self.before("kanban_comment", {"task_id": tid, "body": f"Title: Issues below 5\n{body}"})
+            self.assertEqual(said["action"], "modify", said)
+            with kbc.connect_closing() as conn:
+                card = kb.get_task(conn, tid)
+            self.assertEqual((card.title, card.status, card.body.splitlines()[0]), ("Issues below 5", "ready", line))
+
+    def test_only_a_goals_worker_is_told_how_a_goal_ends(self) -> None:
+        def told(tid: str) -> str:
+            with mock.patch.dict(os.environ, {"HERMES_KANBAN_TASK": tid}):
+                return main_session.open_turn(session_id="worker", turn_id="w1", hermes_home=str(self.home), user_message="work kanban task")["context"]
+
+        tid = self.goal()
+        self.assertIn(open_goals.WORKER, told(tid))
+        with kbc.connect_closing() as conn:
+            self.assertEqual(kbn.list_notify_subs(conn, tid)[0]["last_event_id"], open_goals._MUTE, "also when the dispatcher is another profile's")
+        self.assertNotIn(open_goals.WORKER, told(self.task("Fix the login")))
 
 
 class StopTests(GoalCase):
