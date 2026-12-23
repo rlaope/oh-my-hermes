@@ -327,12 +327,11 @@ def _told() -> dict[str, int]:
 def _mark(marks: dict[str, int], allowed: Callable[[dict[str, int]], bool] = lambda told: True) -> bool:
     path = told_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    with state_file_lock(path):  # the newest at the end; the oldest go first, but never when the person last heard and wrote
+    with state_file_lock(path):  # the newest at the end; the oldest go first
         if not allowed(told := _told()):
             return False
         told = {key: event for key, event in told.items() if key not in marks} | marks
-        kept = {key: told[key] for key in open_goals.MARKS if key in told}
-        write_text_atomic(path, json.dumps(dict(list(told.items())[-500:]) | kept))
+        write_text_atomic(path, json.dumps(dict(list(told.items())[-500:])))
     return True
 
 

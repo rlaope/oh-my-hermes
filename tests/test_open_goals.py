@@ -238,6 +238,12 @@ class LoopTests(GoalCase):
         self.assertEqual(set(self.told()), {child, other}, "their notices go out as Hermes sends them")
         self.assertEqual(self.look(9 * DAY), "Nothing to do: no goal is open.")
 
+    def test_a_goal_whose_line_was_taken_out_on_the_board_is_a_task_again(self) -> None:
+        tid = self.parked()
+        with kbc.connect_closing() as conn, kb.write_txn(conn):
+            conn.execute("UPDATE tasks SET body = ? WHERE id = ?", (GOAL.partition("\n")[2], tid))
+        self.assertEqual((self.look(9 * DAY), self.status(tid)), ("Nothing to do: no goal is open.", "scheduled"))
+
     def test_a_goal_belongs_to_the_profile_whose_chat_made_it(self) -> None:
         home = self.home / "profiles" / "work"
         home.mkdir(parents=True)
@@ -677,6 +683,8 @@ class MessageTests(GoalCase):
         for start in range(0, 1200, 300):
             main_session._mark({f"local|c||default|t_{number}": number for number in range(start, start + 300)})
         self.assertEqual((self.look(30 * DAY), self.told()), ("Nothing to do: no goal is open.", []))
+        self.reached("Blog")
+        self.assertIn("not told yet", self.look(), "the limit's own times were among the oldest: it counts from now")
 
     def test_an_ordinary_result_does_not_count(self) -> None:
         self.reached("Site")

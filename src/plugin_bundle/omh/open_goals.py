@@ -26,7 +26,7 @@ LOOP = "omh-goals"
 RUN_SECONDS = 3600
 _EVERY, _DAY, _WEEK, _RUNS_A_DAY = 1800, 86400, 7 * 86400, 6
 _MUTE = 2 ** 62  # a subscription that has seen every event there will be
-MARKS = _SAID, _HEARD = "unasked", "answered"  # beside what each chat was told
+_SAID, _HEARD = "unasked", "answered"  # beside what each chat was told
 _CHAT = ("platform", "chat_id", "thread_id")
 _NEXT = re.compile(r"^Next look: (\S+)\Z", re.MULTILINE)  # OMH's own line, the last; a worker may write one too
 WORKER = ("This card is an open goal, and you are one run of it: see how things stand now, do the next useful piece and show it. When the "
