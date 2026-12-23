@@ -23,8 +23,9 @@ from .tools import evidence_tool
 _SECONDS: Final = 12.0
 _HEAD: Final = re.compile(r"[\s#*]*(reply|title)[*\s]*:[*\s]*(.*?)[*\s]*", re.IGNORECASE)
 _CODE_FILE: Final = re.compile(r"[^:]+\.(?:py|[cm]?[jt]sx?|rb|php|go|rs)")
-# For the copy: nobody's git settings or hooks, and nothing is fetched.
-_BARE_GIT: Final = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_NO_LAZY_FETCH": "1", "GIT_LFS_SKIP_SMUDGE": "1"}
+# For the copy: a folder of this machine and nothing else, without anybody's git settings or hooks.
+_BARE_GIT: Final = {"GIT_ALLOW_PROTOCOL": "file", "GIT_NO_LAZY_FETCH": "1", "GIT_LFS_SKIP_SMUDGE": "1",
+                    "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 
 
 def head(body: object) -> tuple[str, str, str]:
@@ -76,7 +77,7 @@ def _not_there_yet(argv: Sequence[str], place: Path) -> bool:
         return not (place / script).exists()
     for word in argv[1:]:
         path, *names = word.partition("[")[0].split("::")
-        if word[0] != "-" and _CODE_FILE.fullmatch(path):
+        if word[:1] != "-" and _CODE_FILE.fullmatch(path):
             if not (place / path).exists():
                 return True
             text = (place / path).read_text(encoding="utf-8", errors="replace") if names else ""
@@ -89,7 +90,7 @@ def _one_fails_in_a_copy(checks: Sequence[Sequence[str]], place: Path, until: fl
     """Run what is left on the last commit, in a copy, since a check may write files."""
     with tempfile.TemporaryDirectory(prefix="omh-card-") as folder:
         copy = Path(folder) / place.name
-        made = evidence_tool.run_verification_command(["git", "clone", "--quiet", "--shared", str(place), str(copy)], workdir=place,
+        made = evidence_tool.run_verification_command(["git", "clone", "--quiet", "--shared", "--", str(place), str(copy)], workdir=place,
                                                       timeout=max(1.0, until - time.monotonic()), settings=_BARE_GIT)
         if made["exit_code"] != 0:
             return False

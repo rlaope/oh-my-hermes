@@ -2570,6 +2570,12 @@ GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
         "lifecycle verifier, run through `run_verification_command`: asks whether the script a card's check "
         "starts is a tracked file. Read-only index lookup, names no remote, writes nothing"
     ),
+    ("src/plugin_bundle/omh/chat_card.py", ("clone",)): (
+        "`git clone --quiet --shared -- <project folder> <temporary folder>` before a chat files a card, run through "
+        "`run_verification_command`: the card's check is tried on a copy of the last commit, so it cannot change the "
+        "project. Local by construction: GIT_ALLOW_PROTOCOL=file refuses every remote. Reads the project, writes only "
+        "the temporary folder, which is deleted again"
+    ),
     ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "status")): (
         "`git -c core.fsmonitor=false --no-optional-locks status --porcelain=v1 --untracked-files=all` "
         "in the Kanban lifecycle verifier and completion gate, run through `run_verification_command`: "
