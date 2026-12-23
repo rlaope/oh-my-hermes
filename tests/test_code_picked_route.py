@@ -309,6 +309,12 @@ class ReviewerTest(_Routes):
         self.arguments("review", "tool_call", {"calls": [{"name": "read_file", "arguments": {}}, {"name": "patch", "arguments": {}}]})
         self.assertNotIndependent()
 
+    def test_a_call_nested_too_deep_to_read_counts_as_writing(self) -> None:
+        self.child("review", GPT, goal=cards.REVIEW)
+        self.home.execute("INSERT INTO messages (session_id, role, tool_calls) VALUES ('review', 'assistant', ?)", (json.dumps(
+            [{"id": "c1", "type": "function", "function": {"name": "tool_call", "arguments": "[" * 100_000}}]),))
+        self.assertNotIndependent()
+
     def test_the_card_says_it_without_a_second_switch(self) -> None:
         self.child("review", GPT, goal=cards.REVIEW)
         with mock.patch.object(Path, "write_text"):  # `finish` would write its own config over this one

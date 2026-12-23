@@ -74,7 +74,7 @@ def _ran(name: str, arguments: object, own_reports: set[str]) -> set[str]:
         if name == "tool_call":
             return {tool for call in given["calls"] for tool in _ran(call["name"], json.dumps(call["arguments"]), own_reports)}
         return {"read_file"} if name == "write_file" and given["path"] in own_reports else {name}
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, RecursionError):
         return {name}
 
 
