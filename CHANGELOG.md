@@ -9,7 +9,10 @@ All notable changes will be documented here.
   a goal, constraints, a "done when" with a command, evidence and known facts
   before it starts, and it closes only after that command passed on the current
   commit. A close from a terminal without a passing check goes back to blocked
-  with the reason.
+  with the reason. `npm test`, `pnpm test`, `yarn test` and `uv run pytest` are
+  checks too, and OMH starts them without their install step. Registered Kanban
+  contracts follow the same rule: inline code, `npx` for unknown tools, and
+  commands that install or publish are refused.
 - **Explain prompt-cache breaks in interactive sessions in `omh cache`.** `omh cache` now breaks down human-paced sessions per model and provider (reading `session_model_usage` with fallback to `sessions`, showing `not reported` instead of `0%` when a provider reports no cache tokens) and reports interactive cache breaks observed by the OMH plugin (`pre_api_request`, `post_api_request`, `post_compaction`) grouped into expected (`compression`, `cache_expired`) and avoidable (`model_switch`, `system_prompt_rebuild`, `toolset_change`, `unknown`) causes with redacted prompt diffs when stored in `state.db`. Profiles without cron jobs now explain that cron was not in use and base suggestions on interactive sessions instead of printing "nothing to change" (#4098, asked by @Sefurio).
 - **Parallel `dag-ulw` nodes that each commit only their own files settle `clean`
   again.** Mixed commits and unexplained tree differences still count. The shared-checkout git guard lets `git add -A`/`-u`,

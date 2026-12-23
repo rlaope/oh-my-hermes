@@ -284,6 +284,40 @@ until then. Hermes offers no veto for a close from a terminal, so OMH moves
 such a card back to blocked right after it, with the reason. Cards that
 prescribe steps get a hint. Persistent goals and Outcomes keep their own rules.
 
+#### What a check may run
+
+A check runs what the project holds. OMH's own run of it fetches, installs and
+publishes nothing. When a dependency is missing the check fails, and the worker
+installs it in the workspace first.
+
+| Project | Write |
+| --- | --- |
+| npm | `npm test`, with options `npm test -- --run` |
+| pnpm or yarn | `pnpm test`, `yarn test` |
+| uv | `uv run pytest` |
+| Python | `pytest`, taken from `.venv` first, or `python3 -m unittest` |
+| Another test tool | `npx jest`, `cargo test`, `go test ./...`, `make test` |
+| Anything else | a committed script: `./check.sh` |
+
+A card may name the usual test tools and linters, reading commands such as
+`git diff` and `grep`, or a file in the commit. Code on the command line,
+shells, installs and paths outside the project are refused, and the refusal
+gives the text to write instead.
+
+Two limits. What `make test`, `./check.sh` or a package's test script does is
+the project's own business: it may still install or fetch, and OMH does not stop
+it. And OMH does not judge whether a check is a good one.
+
+Contracts registered with `register_task_contract` or `compile-dag --register`
+follow the same rule but may name any other program. They now also accept
+`npm test`, `pnpm test`, `yarn test` and `uv run <command>`. They no longer
+accept `npx` for a tool outside the usual test tools (write
+`node_modules/.bin/<tool>`), `cargo` and `go` commands that install or publish,
+`cargo --config`, `script`, `watch`, `caffeinate`, or any spelling of inline
+code for Python, Node, Ruby and Perl. `cargo test` and `go test` run offline,
+and `pytest`, `jest` and the other test tools come from the project's `.venv`
+or `node_modules` first.
+
 ### Identify a verified deliverable
 
 An operator can declare one file on a node's `verify_commands` entry when
