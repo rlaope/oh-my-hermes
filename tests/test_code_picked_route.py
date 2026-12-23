@@ -24,11 +24,11 @@ load_local_package()
 
 import test_card_review as cards  # noqa: E402  (helpers only)
 import test_dag_tool as dag_tests  # noqa: E402  (helpers only)
-from _delegation_state import PARENT, start  # noqa: E402
+from _delegation_state import PARENT, route, start  # noqa: E402
 from test_card_review import GEMINI, OPUS, run  # noqa: E402
 from test_local_session_status import _Host  # noqa: E402
 
-from omh.plugin_bundle.omh import delegation_ledger, register  # noqa: E402
+from omh.plugin_bundle.omh import dag_run, delegation_ledger, register  # noqa: E402
 from omh.plugin_bundle.omh.delegation_ledger import read_ledger  # noqa: E402
 
 GPT, LUNA = "gpt-6.2-sol", "gpt-6-luna"
@@ -252,15 +252,16 @@ class ReviewerTest(_Routes):
                 self.assertEqual(self.line(run(session=chat)).split(" · ")[1:], verdict)
                 self.assertEqual(self.recorded(chat), [picked, ""])
 
-    def test_a_child_whose_id_names_no_task_gets_no_route(self) -> None:
+    def test_a_child_that_is_not_plainly_one_of_the_calls_tasks_gets_no_route(self) -> None:
         def spawn(args: dict) -> None:
             self.assertEqual(self.plugin.provider.route_task({**args, "index": 0}, {"backend": "omh"})["model"], GPT)
             self.worked("odd", GPT, parent=PARENT)
             start(self.home, "odd", "child-1", args["goal"], now=time.time())
+            start(self.home, "inner", "sa-0-00000001", args["goal"], parent="odd", now=time.time())  # another caller's
 
         self.plugin.middleware["tool_execution"](tool_name="delegate_task", args={"goal": cards.REVIEW}, session_id=PARENT,
                                                  next_call=spawn)
-        self.assertEqual(self.recorded(), [""])
+        self.assertEqual(self.recorded(), ["", ""])
 
     def test_a_dag_part_is_a_review_by_its_recorded_role_not_by_its_first_word(self) -> None:
         self.define(dag_tests.node("fix", category="unspecified-high", role="build", scope=("a.py",), label="Review comments fix"),
@@ -333,6 +334,12 @@ class TogetherTest(_Routes):
         after = dag_tests.call(action="settle", run="feat", node="b", outcome="accepted")
         self.assertEqual([call["nodes"] for call in after["calls"]], [["check"]])
 
+    def test_a_part_with_an_identity_is_refused_not_run_without_it(self) -> None:
+        with mock.patch.dict(os.environ, HERMES_KANBAN_TASK=cards.CARD):
+            result = dag_tests.call(action="define", run="feat", goal="works",
+                                    nodes=[{**self.NODES[0], "identity": "builtin:builder"}, self.NODES[1]])
+        self.assertEqual((result["status"], result["reason"]), ("refused", "identity_route_unavailable"))
+
     def test_outside_a_card_and_without_the_backend_nothing_changes(self) -> None:
         self.assertEqual([call["nodes"] for call in self.calls()["calls"]], [["a"], ["b"]])
 
@@ -341,6 +348,12 @@ class TogetherTest(_Routes):
         result = self.calls(HERMES_KANBAN_TASK=cards.CARD)
         self.assertEqual([call["nodes"] for call in result["calls"]], [["a"], ["b"]])
         self.assertEqual(result["calls"][0]["route"]["tool"], "omh_delegate_route")
+        route(self.home, "quick", LUNA, "low", written_at=time.time())
+        dag_tests.child_started(self.home, "feat", "b")
+        dag_tests.call(action="settle", run="feat", node="b", outcome="failed", provider_error=True)
+        self.assertEqual(self.recorded(), [LUNA])
+        attempts = {node["id"]: node["attempts"] for node in dag_run.read_run(dag_run.record_path(self.home.omh, PARENT, "feat"))["nodes"]}
+        self.assertEqual((attempts["b"][0]["outcome"], "model" in attempts["b"][0]), ("retry", False))
 
 
 if __name__ == "__main__":
