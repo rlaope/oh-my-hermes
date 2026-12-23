@@ -262,6 +262,28 @@ Each observed operation records only its own fact: `create`, `link`,
 not dispatch proof. `complete` proves the completion call landed; it implies
 no review approval, CI result, or merge.
 
+### Hold a card to its own contract
+
+Off by default. Set `plugins.entries.omh.settings.card_contract: on` in the
+`config.yaml` of the profile that works the cards. A card's body then names
+five things:
+
+```text
+Goal: the greeting uses the person's name
+Constraints: standard library only
+Done when: hello("Kim") returns "Hello, Kim". `python3 -m unittest test_hello`
+Evidence: the test run
+Known facts: hello.py holds the function
+```
+
+A card that lacks one of them, or whose "done when" has no command in code
+marks that OMH can run, does not start; the board shows what is missing. The
+card closes once `omh coding verify-task` has passed on the workspace's current
+commit, so the workspace is a git repository. `kanban_complete` is refused
+until then. Hermes offers no veto for a close from a terminal, so OMH moves
+such a card back to blocked right after it, with the reason. Cards that
+prescribe steps get a hint. Persistent goals and Outcomes keep their own rules.
+
 ### Identify a verified deliverable
 
 An operator can declare one file on a node's `verify_commands` entry when
