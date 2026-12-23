@@ -4976,7 +4976,7 @@ setting.
 
 Off by default. When a profile chooses it, one line in the chat is enough: the
 chat writes the task itself, a Hermes board worker does it, and you get one
-acknowledgement and one result. It covers the omher app's main chat, the `omh`
+acknowledgement of at most two sentences and one result. It covers the omher app's main chat, the `omh`
 terminal, Hermes Desktop and messaging chats. Hermes' own terminal chat
 (`hermes`) stays as it is: it does not say which of its turns are board news.
 
@@ -4999,8 +4999,8 @@ terminal, Hermes Desktop and messaging chats. Hermes' own terminal chat
 - The card closes only after its command passed on the final commit
   ([the card's contract](AGENT-BOARD.md#hold-a-card-to-its-own-contract)). Then
   the chat's model gets one answer, without tools, to compare the result with
-  "done when" and name what is weak or was not checked. That is the one message
-  you get.
+  "done when" and name what is weak or was not checked, in a few lines. That is
+  the one message you get.
 - A worker's question reaches you as it stands. Only a message you send after
   you saw it can answer it, and the worker gets your own words. If several
   workers wait, the chat asks which one you mean.

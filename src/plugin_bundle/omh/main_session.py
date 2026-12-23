@@ -50,10 +50,10 @@ _NEW_CARD = ("The whole card as it has to read now, not a note: a line `Reply:` 
              "then the five labels. The old wish is out of it, and the command in Done when fails until the new wish is done.")
 _ACK = "If the person asked nothing else, your whole answer is this line, word for word: "
 _SHORT = "Tell the person what they will have, in at most two short sentences. No cause, no list: the card holds the rest."
-_JUDGE = ("[OMH main session] A worker finished. Write the person the one message they get about it: a few short lines in the "
-          "language they wrote in, without a tool. Say first what they have now. Then hold the report against the card's Done "
-          "when and name what is weak, was not checked or was decided for them. What holds needs no word. Only the line about "
-          "OMH's check was seen by OMH; the rest is the worker's word.")
+_JUDGE = ("[OMH main session] A worker finished. Write the person the one message they get about it: at most five short lines in the "
+          "language they wrote in, without a tool and without a question. Say first what they have now. Then hold the report against "
+          "the card's Done when and name what matters most of what is weak, was not checked or was decided for them. What holds "
+          "needs no word. Only the line about OMH's check was seen by OMH; the rest is the worker's word.")
 
 
 @dataclass
@@ -126,7 +126,7 @@ def _hand_over(home: Path) -> str:
             "hand the person a diagnosis or a list of things to check. Conversation and questions that want an answer, about "
             "files, the web, tasks or how one would do something, are not work: answer those here.\n"
             "First look up what the card needs, in a few quick reads: the project, your memory, earlier tasks. Then write the body "
-            "in the person's language, under these labels:\n"
+            "in the person's language, under these labels exactly as written:\n"
             "Reply: your whole answer to the person once this is filed, one line of at most two short sentences: what they will have, "
             "and what you decided for them. No cause, no file names; the worker does not see this line\n"
             "Goal: what the person has afterwards\n"

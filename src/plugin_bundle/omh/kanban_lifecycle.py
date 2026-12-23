@@ -1409,31 +1409,24 @@ def unpin_card(*, omh_home: str | Path, hermes_home: str | Path, board: object, 
     path = _binding_path(omh_home, board, task_id, hermes_home)
     pinned = _read_json(path) or {}
     if pinned.get("card"):
-        kept = {"card", "card_problem", "card_run_id", "verify_required", "verify_commands", "checks_digest"}
-        _atomic_write_json(path, {key: value for key, value in pinned.items() if key not in kept})
-
-
-def reopen_card(conn: sqlite3.Connection, task_id: str) -> bool:
-    """`done` back to `ready`, the way Hermes' dashboard does it; Hermes has no call for it."""
-    from hermes_cli import kanban_db
-
-    with kanban_db.write_txn(conn):
-        changed = conn.execute("UPDATE tasks SET status = 'ready', completed_at = NULL WHERE id = ? AND status = 'done'", (task_id,)).rowcount
-        if changed == 1:
-            kanban_db._append_event(conn, task_id, "status", {"status": "ready"})
-    if changed == 1:
-        kanban_db.invalidate_descendants_for_parent_reopen(conn, task_id, author="omh")
-    return changed == 1
+        pins = {"card", "card_problem", "card_run_id", "verify_required", "verify_commands", "checks_digest"}
+        _atomic_write_json(path, {key: value for key, value in pinned.items() if key not in pins})
 
 
 def _block_card(board: str, task_id: str, reason: str, *, run_id: int | None = None, reopen: bool = False) -> bool:
-    """Block the card through Hermes, so the board shows why."""
+    """Block the card through Hermes, so the board shows why. Hermes has no call that reopens a done card."""
     try:
         from hermes_cli import kanban_db, kanban_db_connect  # Hermes host modules, not bundle siblings
         with kanban_db_connect.connect_closing(board=board) as conn:
-            if reopen and not reopen_card(conn, task_id):
-                return False
+            if reopen:
+                with kanban_db.write_txn(conn):
+                    changed = conn.execute(
+                        "UPDATE tasks SET status = 'ready', completed_at = NULL WHERE id = ? AND status = 'done'", (task_id,)).rowcount
+                if changed != 1:
+                    return False
             done = kanban_db.block_task(conn, task_id, reason=reason, kind="needs_input", expected_run_id=run_id)
+            if reopen:
+                kanban_db.invalidate_descendants_for_parent_reopen(conn, task_id, author="omh")
     except (ImportError, OSError, ValueError, sqlite3.Error):
         return False
     if done:

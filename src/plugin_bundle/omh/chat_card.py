@@ -123,7 +123,7 @@ def change(home: Path, board: Any, task: str, title: str, body: str) -> str | No
         kanban_lifecycle.unpin_card(omh_home=runtime_paths.plugin_home(), hermes_home=home, board=board, task_id=task)
         kanban_db.reclaim_task(conn, task)  # stops a worker; without one it does nothing
         again = {"review": kanban_db.reopen_review_task, "blocked": kanban_db.unblock_task, "triage": kanban_db.specify_triage_task,
-                 "done": kanban_lifecycle.reopen_card}.get(kanban_db.get_task(conn, task).status)
+                 "done": _reopen}.get(kanban_db.get_task(conn, task).status)
         if again:
             again(conn, task)
         # A comment that links a pull request makes Hermes hold the card back for a day, unless it was handed on since.
@@ -131,6 +131,16 @@ def change(home: Path, board: Any, task: str, title: str, body: str) -> str | No
             with kanban_db.write_txn(conn):
                 kanban_db._append_event(conn, task, "review_reopened", None)
     return ""
+
+
+def _reopen(conn: Any, task: str) -> None:
+    """`done` back to `ready`, the way Hermes' dashboard does it; Hermes has no call for it."""
+    from hermes_cli import kanban_db
+
+    with kanban_db.write_txn(conn):
+        conn.execute("UPDATE tasks SET status = 'ready', completed_at = NULL WHERE id = ? AND status = 'done'", (task,))
+        kanban_db._append_event(conn, task, "status", {"status": "ready"})  # without it Hermes holds the card back for an hour
+    kanban_db.invalidate_descendants_for_parent_reopen(conn, task, author="omh")
 
 
 def comment(words: str) -> str:

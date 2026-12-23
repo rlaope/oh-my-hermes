@@ -12,8 +12,9 @@ All notable changes will be documented here.
   the chat's model compares the result with "done when" before it sends you one
   message. A check that passes before the work starts is refused. When you
   change your mind, the card and its check change with you, also while a worker
-  runs or right after it finished. A worker's question waits for you. Threads and workers keep their
-  tools. See [A main chat that stays free](docs/INSTALLATION.md#a-main-chat-that-stays-free).
+  runs or right after it finished. A worker's question waits for you. Threads and
+  workers keep their tools. See
+  [A main chat that stays free](docs/INSTALLATION.md#a-main-chat-that-stays-free).
 - **A Kanban card can hold itself to its contract.** With
   `plugins.entries.omh.settings.card_contract: on` (off by default), a card needs
   a goal, constraints, a "done when" with a command, evidence and known facts
