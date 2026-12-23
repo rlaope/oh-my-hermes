@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from _cli_harness import run_cli
 
@@ -18,6 +19,19 @@ ROOT = Path(__file__).resolve().parents[1]
 # take close to a minute for the full pack, so allow three.
 INSTALL_SCRIPT_TIMEOUT = 180
 HOSTS = ("cursor", "claude", "codex", "opencode", "openclaw", "pi", "antigravity")
+ADAPTER_FILES = ("install.sh", "install.ps1", "manifest.json")
+# One host per pack root. The other five are cursor's scripts with another name,
+# which test_installers_differ_only_in_host_name_and_pack_paths holds them to.
+ROOT_HOSTS = ("cursor", "claude")
+POWERSHELL = shutil.which("pwsh") or shutil.which("powershell")
+# Three committed skills: bodies, references, and support data the installers
+# must not overwrite. `ulw-work/SKILL.md` is not the last row, so dropping or
+# moving it leaves the inventory valid JSON.
+SMALL_PACK = (
+    "omh-ask/SKILL.md", "omh-show-reel/SKILL.md", "omh-show-reel/references/brief-and-locales.md",
+    "omh-show-reel/toolkit/README.md", "omh-show-reel/toolkit/scripts/timeline.py",
+    "ulw-work/SKILL.md", "ulw-work/references/details.md",
+)
 
 
 def tree(root):
@@ -38,6 +52,47 @@ TAMPERING = (
 def pack_dir(host):
     """The committed pack `host`'s installers copy (Claude Code has its own copy)."""
     return json.loads((ROOT / f".{host}/manifest.json").read_bytes())["source"]
+
+
+def small_pack():
+    return {path: (ROOT / "agent-skills" / path).read_bytes().decode("utf-8") for path in SMALL_PACK}
+
+
+def cli_pack_is_small():
+    """The CLI generates the small pack instead of the 400-file catalog."""
+    return patch("omh.install.agent_skills_projection.agent_skill_files", side_effect=small_pack)
+
+
+def small_checkout(clone):
+    """A checkout with every host's committed installers and a small pack.
+
+    The installers copy whatever the inventory beside them lists. They start
+    several programs per file, about half a minute for the whole catalog in Git
+    Bash, so only test_*install_equality copies all of it.
+    """
+    from omh.install.agent_skills_projection import MANIFEST_NAME, agent_skills_manifest
+    portable = small_pack()
+    # One line more in Claude's copy: installing the other pack must show.
+    claude = {**portable, "omh-ask/SKILL.md": portable["omh-ask/SKILL.md"] + "Claude copy.\n"}
+    for pack, files in (("agent-skills", portable), (pack_dir("claude"), claude)):
+        receipt = json.dumps(agent_skills_manifest(files), indent=2, sort_keys=True) + "\n"
+        for relative, content in {**files, MANIFEST_NAME: receipt}.items():
+            path = clone / pack / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content.encode("utf-8"))
+    for host in HOSTS:
+        (clone / f".{host}").mkdir(exist_ok=True)
+        for name in ADAPTER_FILES:
+            shutil.copyfile(ROOT / f".{host}" / name, clone / f".{host}" / name)
+
+
+def install(shell, checkout, host, cwd, *, user=False, env=None):
+    if shell == "sh":
+        command = ["sh", str(checkout / f".{host}/install.sh"), *(["--user"] if user else [])]
+    else:
+        command = [shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                   "-File", str(checkout / f".{host}/install.ps1"), *(["-User"] if user else [])]
+    return subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
 
 
 def tamper(case, clone, mutation, pack="agent-skills"):
@@ -96,16 +151,38 @@ def tamper(case, clone, mutation, pack="agent-skills"):
 
 
 class HostAdapterTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        holder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(holder.cleanup)
+        # Read-only for every test; one that changes the source copies it first.
+        cls.checkout = Path(holder.name).resolve() / "checkout"
+        small_checkout(cls.checkout)
+
+    def test_installers_differ_only_in_host_name_and_pack_paths(self):
+        for name in ("install.sh", "install.ps1"):
+            scripts = {host: (ROOT / f".{host}" / name).read_text(encoding="utf-8").splitlines() for host in HOSTS}
+            for host in HOSTS:
+                with self.subTest(host=host, name=name):
+                    self.assertEqual(len(scripts[host]), len(scripts["cursor"]))
+                    changed = [(theirs, ours) for theirs, ours in zip(scripts["cursor"], scripts[host]) if theirs != ours]
+                    if host == "claude":
+                        for theirs, ours in changed:
+                            self.assertRegex(ours, r"Installed claude|\.(claude|agents)/skills|agent-skills")
+                    else:
+                        self.assertEqual([(theirs.replace("cursor", host)) for theirs, _ in changed], [ours for _, ours in changed])
+                        self.assertLessEqual(len(changed), 1)
+
     @unittest.skipUnless(shutil.which("sh"), "POSIX shell unavailable")
     def test_destination_types_are_preflighted_before_any_write(self):
         self._destination_type_conflicts("sh")
 
-    @unittest.skipUnless(shutil.which("pwsh") or shutil.which("powershell"), "PowerShell unavailable")
+    @unittest.skipUnless(POWERSHELL, "PowerShell unavailable")
     def test_powershell_destination_types_are_preflighted_before_any_write(self):
-        self._destination_type_conflicts(shutil.which("pwsh") or shutil.which("powershell"))
+        self._destination_type_conflicts(POWERSHELL)
 
     def _destination_type_conflicts(self, shell):
-        for host in HOSTS:
+        for host in ROOT_HOSTS:
             for conflict in ("ancestor", "root", "nested_parent", "leaf", "receipt"):
                 with self.subTest(host=host, conflict=conflict), tempfile.TemporaryDirectory() as tmp:
                     root = Path(tmp).resolve()
@@ -132,8 +209,7 @@ class HostAdapterTests(unittest.TestCase):
                     def snapshot():
                         return {p.relative_to(root).as_posix(): None if p.is_dir() else p.read_bytes() for p in root.rglob("*")}
                     before = snapshot()
-                    command = [shell, str(ROOT / f".{host}/install.sh")] if shell == "sh" else [shell, "-NoProfile", "-NonInteractive", "-File", str(ROOT / f".{host}/install.ps1")]
-                    result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
+                    result = install(shell, self.checkout, host, root)
                     self.assertNotEqual(result.returncode, 0, result.stdout)
                     self.assertEqual(snapshot(), before, result.stderr)
 
@@ -164,82 +240,70 @@ class HostAdapterTests(unittest.TestCase):
     def test_install_equality(self):
         self._install_equality("sh")
 
-    @unittest.skipUnless(shutil.which("pwsh") or shutil.which("powershell"), "PowerShell unavailable")
+    @unittest.skipUnless(POWERSHELL, "PowerShell unavailable")
     def test_powershell_install_equality(self):
-        self._install_equality(shutil.which("pwsh") or shutil.which("powershell"))
+        self._install_equality(POWERSHELL)
 
     def _install_equality(self, shell):
+        """The whole committed catalog, once per pack; the CLI reads the result as its own."""
+        from contextlib import chdir
         from omh.install.agent_skills_projection import MANIFEST_NAME, agent_skill_files, agent_skills_manifest
         from omh.skills.host_adapters import host_pack_files
-        for host in HOSTS:
-            # Each host installs its own committed pack, receipt included.
+        for host, user in (("cursor", False), ("claude", True)):
             expected = tree(ROOT / pack_dir(host))
             skills = {p.split("/")[0] for p in expected if p != MANIFEST_NAME}
             files = host_pack_files(host, agent_skill_files())
-            self.assertEqual(expected.pop(MANIFEST_NAME),
+            self.assertEqual(expected[MANIFEST_NAME],
                              (json.dumps(agent_skills_manifest(files), indent=2, sort_keys=True) + "\n").encode())
-            expected[MANIFEST_NAME] = (json.dumps(agent_skills_manifest(files), indent=2, sort_keys=True) + "\n").encode()
-            for user in (False, True):
-                with self.subTest(host=host, user=user), tempfile.TemporaryDirectory(prefix="omh adapter ") as tmp:
-                    root = Path(tmp).resolve()
-                    home, repo = root / "home", root / "project"
-                    home.mkdir()
-                    repo.mkdir()
-                    env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}
-                    if shell == "sh":
-                        command = [shell, str(ROOT / f".{host}/install.sh"), *(["--user"] if user else [])]
-                    else:
-                        command = [shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                                   "-File", str(ROOT / f".{host}/install.ps1"), *(["-User"] if user else [])]
-                    target = (home if user else repo) / (".claude/skills" if host == "claude" else ".agents/skills")
-                    for _ in range(2):
-                        result = subprocess.run(command, cwd=repo, env=env, capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
-                        self.assertEqual(result.returncode, 0, result.stderr)
-                        self.assertEqual(tree(target), expected)
-                        self.assertEqual(set(result.stdout.splitlines()[1:]), skills)
-                    self.assertFalse(((repo if user else home) / target.relative_to(home if user else repo)).exists())
+            with self.subTest(host=host, user=user), tempfile.TemporaryDirectory(prefix="omh adapter ") as tmp:
+                home, repo, env = self._home_and_project(tmp)
+                target = (home if user else repo) / (".claude/skills" if host == "claude" else ".agents/skills")
+                result = install(shell, ROOT, host, repo, user=user, env=env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(tree(target), expected)
+                self.assertEqual(set(result.stdout.splitlines()[1:]), skills)
+                with chdir(repo), patch.dict(os.environ, {"HOME": str(home), "USERPROFILE": str(home)}):
+                    code, output, error = run_cli(["install", "--target", "agents", "--host", host,
+                                                   "--scope", "user" if user else "repo", "--status", "--json"])
+                self.assertEqual(code, 0, error + output)
+                status = json.loads(output)
+                self.assertEqual(status["projection"], "fresh")
+                self.assertEqual(status["drift"], "clean")
+                self.assertEqual(status["target_dirs"], [str(target)])
+                self.assertEqual(tree(target), expected)
 
     @unittest.skipUnless(shutil.which("sh"), "POSIX shell unavailable")
-    def test_cli_script_tree_equality(self):
-        from contextlib import chdir
-        from unittest.mock import patch
+    def test_every_host_and_scope_installs_its_own_pack(self):
+        self._every_host_and_scope("sh")
+
+    @unittest.skipUnless(POWERSHELL, "PowerShell unavailable")
+    def test_powershell_every_host_and_scope_installs_its_own_pack(self):
+        self._every_host_and_scope(POWERSHELL)
+
+    def _every_host_and_scope(self, shell):
         for host in HOSTS:
-            for scope in ("repo", "user"):
-                with self.subTest(host=host, scope=scope), tempfile.TemporaryDirectory(prefix="omh parity ") as tmp:
-                    root = Path(tmp).resolve()
-                    cli_repo, script_repo = root / "cli-project", root / "script-project"
-                    cli_home, script_home = root / "cli-home", root / "script-home"
-                    for path in (cli_repo, script_repo, cli_home, script_home):
-                        path.mkdir()
-                    relative = ".claude/skills" if host == "claude" else ".agents/skills"
-                    cli_target = (cli_home if scope == "user" else cli_repo) / relative
-                    script_target = (script_home if scope == "user" else script_repo) / relative
-                    with chdir(cli_repo), patch.dict(os.environ, {"HOME": str(cli_home), "USERPROFILE": str(cli_home)}):
-                        code, output, error = run_cli(["install", "--target", "agents", "--host", host,
-                                                       "--scope", scope, "--json"])
-                    self.assertEqual(code, 0, error + output)
-                    result = subprocess.run(
-                        ["sh", str(ROOT / f".{host}/install.sh"), *(["--user"] if scope == "user" else [])],
-                        cwd=script_repo, env={**os.environ, "HOME": str(script_home), "USERPROFILE": str(script_home)},
-                        capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT,
-                    )
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    # Compare every installed byte, including the managed receipt.
-                    before = tree(script_target)
-                    self.assertEqual(before, tree(cli_target))
-                    with chdir(script_repo), patch.dict(os.environ, {"HOME": str(script_home), "USERPROFILE": str(script_home)}):
-                        code, output, error = run_cli(["install", "--target", "agents", "--host", host,
-                                                       "--scope", scope, "--status", "--json"])
-                    self.assertEqual(code, 0, error + output)
-                    status = json.loads(output)
-                    self.assertEqual(status["projection"], "fresh")
-                    self.assertEqual(status["drift"], "clean")
-                    self.assertEqual(status["target_dirs"], [str(script_target)])
-                    self.assertEqual(tree(script_target), before)
+            expected = tree(self.checkout / pack_dir(host))
+            for user in (False, True):
+                with self.subTest(host=host, user=user), tempfile.TemporaryDirectory(prefix="omh adapter ") as tmp:
+                    home, repo, env = self._home_and_project(tmp)
+                    base, other = (home, repo) if user else (repo, home)
+                    # A second run over its own files must succeed, support data included.
+                    for _ in range(2 if (host, user) in (("cursor", False), ("claude", True)) else 1):
+                        result = install(shell, self.checkout, host, repo, user=user, env=env)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(tree(base / (".claude/skills" if host == "claude" else ".agents/skills")), expected)
+                        self.assertEqual(result.stdout.splitlines()[1:], ["omh-ask", "omh-show-reel", "ulw-work"])
+                    self.assertEqual(tree(other), {})
+
+    def _home_and_project(self, tmp):
+        home, repo = Path(tmp).resolve() / "home", Path(tmp).resolve() / "project"
+        home.mkdir()
+        repo.mkdir()
+        return home, repo, {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}
 
     def test_legacy_absolute_receipt_refreshes_to_portable_receipt(self):
         from omh.install.agent_skills_projection import MANIFEST_NAME, agent_skills_status, install_agent_skills
-        with tempfile.TemporaryDirectory() as tmp:
+        with cli_pack_is_small(), tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp).resolve() / ".agents/skills"
             install_agent_skills(target)
             receipt = target / MANIFEST_NAME
@@ -256,9 +320,8 @@ class HostAdapterTests(unittest.TestCase):
 
     def test_inventory_digest_and_cli_lockstep(self):
         from contextlib import chdir
-        import hashlib
-        from unittest.mock import patch
-        from omh.install.agent_skills_projection import MANIFEST_NAME
+        from contextlib import nullcontext
+        from omh.install.agent_skills_projection import MANIFEST_NAME, agent_skills_manifest
         from omh.skills.host_adapters import HOST_ADAPTERS, checksum_inventory, source_digest
         self.assertEqual(tuple(adapter.host for adapter in HOST_ADAPTERS), HOSTS)
         for host in HOSTS:
@@ -292,18 +355,29 @@ class HostAdapterTests(unittest.TestCase):
                         for flag in ("--status", "--dry-run"):
                             code, output, error = run_cli(command + [flag])
                             self.assertEqual(code, 0, error)
-                            self.assertEqual(json.loads(output)["projection"], "missing")
-                            self.assertFalse(target.exists())
-                        for _ in range(2):
-                            code, output, error = run_cli(command)
-                            self.assertEqual(code, 0, error)
                             payload = json.loads(output)
+                            self.assertEqual(payload["projection"], "missing")
                             self.assertEqual(payload["target_dirs"], [str(target)])
                             self.assertEqual(payload["host_adapter"], manifest)
-                            self.assertEqual(payload["projection"], "fresh")
-                            installed = tree(target)
-                            self.assertEqual(installed.pop(MANIFEST_NAME), receipt)
-                            self.assertEqual(installed, expected)
+                            self.assertFalse(target.exists())
+                        # The whole catalog once per pack; the small one for the other hosts and scopes.
+                        whole = (host, scope) in (("cursor", "repo"), ("claude", "user"))
+                        files, listed = expected, manifest
+                        if not whole:
+                            files = {path: content.encode() for path, content in small_pack().items()}
+                            listed = {**manifest, "skills": ["omh-ask", "omh-show-reel", "ulw-work"]}
+                            small_receipt = json.dumps(agent_skills_manifest(small_pack()), indent=2, sort_keys=True) + "\n"
+                        with nullcontext() if whole else cli_pack_is_small():
+                            for _ in range(2):
+                                code, output, error = run_cli(command)
+                                self.assertEqual(code, 0, error)
+                                payload = json.loads(output)
+                                self.assertEqual(payload["target_dirs"], [str(target)])
+                                self.assertEqual(payload["host_adapter"], listed)
+                                self.assertEqual(payload["projection"], "fresh")
+                                installed = tree(target)
+                                self.assertEqual(installed.pop(MANIFEST_NAME), receipt if whole else small_receipt.encode())
+                                self.assertEqual(installed, files)
                         self.assertFalse((home / ".hermes").exists())
                         self.assertFalse((home / ".omh").exists())
         self.assertNotEqual(run_cli(["install", "--host", "cursor"])[0], 0)
@@ -312,7 +386,7 @@ class HostAdapterTests(unittest.TestCase):
         self.assertEqual(rejected.exception.code, 2)
 
     def test_gate_catches_every_adapter_missing_stale_and_crlf_preserves_claude(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with cli_pack_is_small(), tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             custom = root / ".claude/skills/triage-sweep/SKILL.md"
             custom.parent.mkdir(parents=True)
@@ -362,30 +436,30 @@ class HostAdapterTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("sh"), "POSIX shell unavailable")
     def test_source_tampering_fails_before_writes(self):
-        self._tampering_fails_before_writes(HOSTS, lambda clone, host: ["sh", str(clone / f".{host}/install.sh")])
+        self._tampering_fails_before_writes("sh")
 
-    @unittest.skipUnless(shutil.which("pwsh") or shutil.which("powershell"), "PowerShell unavailable")
+    @unittest.skipUnless(POWERSHELL, "PowerShell unavailable")
     def test_powershell_source_tampering_fails_before_writes(self):
-        shell = shutil.which("pwsh") or shutil.which("powershell")
-        self._tampering_fails_before_writes(("claude", "cursor"), lambda clone, host: [
-            shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-            "-File", str(clone / f".{host}/install.ps1")])
+        self._tampering_fails_before_writes(POWERSHELL)
 
-    def _tampering_fails_before_writes(self, hosts, command):
-        for host in hosts:
+    def _tampering_fails_before_writes(self, shell):
+        for host in ROOT_HOSTS:
             for mutation in TAMPERING:
                 with self.subTest(host=host, mutation=mutation), tempfile.TemporaryDirectory() as tmp:
-                    root = Path(tmp).resolve()
-                    clone, repo = root / "clone", root / "project"
-                    repo.mkdir()
-                    shutil.copytree(ROOT / "agent-skills", clone / "agent-skills")
-                    shutil.copytree(ROOT / f".{host}", clone / f".{host}", ignore=shutil.ignore_patterns("skills"))
+                    clone, repo = self._own_checkout(tmp, host)
                     tamper(self, clone, mutation, pack_dir(host))
-                    result = subprocess.run(command(clone, host), cwd=repo,
-                                            capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
+                    result = install(shell, clone, host, repo)
                     self.assertNotEqual(result.returncode, 0, result.stdout)
                     self.assertTrue(result.stderr)
                     self.assertEqual(list(repo.iterdir()), [])
+
+    def _own_checkout(self, tmp, host):
+        clone, repo = Path(tmp).resolve() / "clone", Path(tmp).resolve() / "project"
+        repo.mkdir()
+        # Both packs, so an installer that reads the untampered one succeeds and fails the test.
+        shutil.copytree(self.checkout / "agent-skills", clone / "agent-skills")
+        shutil.copytree(self.checkout / f".{host}", clone / f".{host}")
+        return clone, repo
 
     @unittest.skipUnless(shutil.which("sh"), "POSIX shell unavailable")
     def test_shell_refuses_unsafe_and_case_variant_rows_by_name(self):
@@ -397,23 +471,14 @@ class HostAdapterTests(unittest.TestCase):
                  "row_case_variant": "Duplicate or case-variant source inventory path"}
         for mutation, message in cases.items():
             with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp).resolve()
-                clone, repo = root / "clone", root / "project"
-                repo.mkdir()
-                shutil.copytree(ROOT / "agent-skills", clone / "agent-skills")
-                shutil.copytree(ROOT / ".cursor", clone / ".cursor")
+                clone, repo = self._own_checkout(tmp, "cursor")
                 tamper(self, clone, mutation)
-                result = subprocess.run(["sh", str(clone / ".cursor/install.sh")], cwd=repo,
-                                        capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
+                result = install("sh", clone, "cursor", repo)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertIn(message, result.stderr)
                 self.assertEqual(list(repo.iterdir()), [])
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            clone, repo = root / "clone", root / "project"
-            repo.mkdir()
-            shutil.copytree(ROOT / "agent-skills", clone / "agent-skills")
-            shutil.copytree(ROOT / ".cursor", clone / ".cursor")
+            clone, repo = self._own_checkout(tmp, "cursor")
             source = clone / "agent-skills"
             (source / "OMH-ASK").mkdir(exist_ok=True)
             if (source / "OMH-ASK").samefile(source / "omh-ask"):
@@ -423,8 +488,7 @@ class HostAdapterTests(unittest.TestCase):
             payload = json.loads(inventory.read_bytes())
             payload["files"]["OMH-ASK/SKILL.md"] = payload["files"]["omh-ask/SKILL.md"]
             inventory.write_bytes((json.dumps(payload, indent=2, sort_keys=True) + "\n").encode())
-            result = subprocess.run(["sh", str(clone / ".cursor/install.sh")], cwd=repo,
-                                    capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
+            result = install("sh", clone, "cursor", repo)
             self.assertNotEqual(result.returncode, 0, result.stdout)
             self.assertIn("Duplicate or case-variant source inventory path", result.stderr)
             self.assertEqual(list(repo.iterdir()), [])
@@ -443,20 +507,17 @@ class HostAdapterTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("sh"), "POSIX shell unavailable")
     def test_shell_warns_when_the_other_pack_root_holds_the_pack(self):
-        self._sibling_pack_warning(lambda host: ["sh", str(ROOT / f".{host}/install.sh")])
+        self._sibling_pack_warning("sh")
 
-    @unittest.skipUnless(shutil.which("pwsh") or shutil.which("powershell"), "PowerShell unavailable")
+    @unittest.skipUnless(POWERSHELL, "PowerShell unavailable")
     def test_powershell_warns_when_the_other_pack_root_holds_the_pack(self):
-        shell = shutil.which("pwsh") or shutil.which("powershell")
-        self._sibling_pack_warning(lambda host: [shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                                                 "-File", str(ROOT / f".{host}/install.ps1")])
+        self._sibling_pack_warning(POWERSHELL)
 
-    def _sibling_pack_warning(self, command):
+    def _sibling_pack_warning(self, shell):
         for first, second in (("claude", "cursor"), ("opencode", "claude")):
             with self.subTest(first=first, second=second), tempfile.TemporaryDirectory() as tmp:
                 repo = Path(tmp).resolve()
-                results = [subprocess.run(command(host), cwd=repo, capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
-                           for host in (first, second)]
+                results = [install(shell, self.checkout, host, repo) for host in (first, second)]
                 for result in results:
                     self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertNotIn("Warning", results[0].stderr)
@@ -468,13 +529,12 @@ class HostAdapterTests(unittest.TestCase):
                 self.assertIn("docs/AGENT-SKILLS.md#duplicate-copies", results[1].stderr)
                 # The skill list on stdout stays parseable: each names its own pack's skills.
                 for host, result in zip((first, second), results):
-                    listed = {p.name for p in (ROOT / pack_dir(host)).iterdir() if p.is_dir()}
+                    listed = {p.name for p in (self.checkout / pack_dir(host)).iterdir() if p.is_dir()}
                     self.assertEqual(set(result.stdout.splitlines()[1:]), listed)
 
     def test_cli_warns_when_both_pack_roots_hold_the_pack(self):
         from contextlib import chdir
-        from unittest.mock import patch
-        with tempfile.TemporaryDirectory() as tmp:
+        with cli_pack_is_small(), tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             home, repo, other = root / "home", root / "project", root / "other"
             for path in (home, repo, other):
@@ -503,9 +563,8 @@ class HostAdapterTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("sh"), "POSIX shell unavailable")
     def test_edited_toolkit_recovery_is_move_aside_not_rerun(self):
         from contextlib import chdir
-        from unittest.mock import patch
         relative = "omh-show-reel/toolkit/scripts/timeline.py"
-        with tempfile.TemporaryDirectory() as tmp:
+        with cli_pack_is_small(), tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             home, repo = root / "home", root / "project"
             home.mkdir()
@@ -522,23 +581,21 @@ class HostAdapterTests(unittest.TestCase):
                 self.assertIn("move the toolkit ones aside", status["next_action"])
                 self.assertNotIn("to replace them", status["next_action"])
                 self.assertNotEqual(run_cli(command)[0], 0)
-                result = subprocess.run(["sh", str(ROOT / ".cursor/install.sh")], cwd=repo,
-                                        capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
+                result = install("sh", self.checkout, "cursor", repo)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertIn(f"Foreign/edited support preserved: {relative} (move it aside, then rerun)",
                               result.stderr)
                 self.assertEqual(support.read_text(encoding="utf-8"), "edited support")
                 # The documented recovery: move the edited file aside, then rerun.
                 support.rename(root / "timeline.py.bak")
-                result = subprocess.run(["sh", str(ROOT / ".cursor/install.sh")], cwd=repo,
-                                        capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
+                result = install("sh", self.checkout, "cursor", repo)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 code, output, error = run_cli(command + ["--status"])
                 self.assertEqual(json.loads(output)["projection"], "fresh", error)
 
     @unittest.skipUnless(os.name != "nt" and shutil.which("sh"), "POSIX symlink/hash fallback test")
     def test_no_python_or_git_hash_fallback_and_preservation(self):
-        expected = tree(ROOT / ".claude/agent-skills")
+        expected = tree(self.checkout / ".claude/agent-skills")
         for hasher in ("sha256sum", "shasum"):
             if not shutil.which(hasher):
                 continue  # Only the installed platform checksum utilities can be exercised.
@@ -553,7 +610,7 @@ class HostAdapterTests(unittest.TestCase):
                 custom.parent.mkdir(parents=True)
                 custom.write_bytes(b"custom")
                 env = {**os.environ, "PATH": str(binaries)}
-                result = subprocess.run([shutil.which("sh"), str(ROOT / ".claude/install.sh")], cwd=repo,
+                result = subprocess.run([shutil.which("sh"), str(self.checkout / ".claude/install.sh")], cwd=repo,
                                         env=env, capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(custom.read_bytes(), b"custom")
@@ -573,13 +630,14 @@ class HostAdapterTests(unittest.TestCase):
                 link = repo / relative
                 link.parent.mkdir(parents=True, exist_ok=True)
                 link.symlink_to(outside)
-                result = subprocess.run(["sh", str(ROOT / ".cursor/install.sh")], cwd=repo,
-                                        capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
+                result = install("sh", self.checkout, "cursor", repo)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(list(outside.iterdir()), [])
                 self.assertEqual(list(repo.rglob("SKILL.md")), [link] if relative.endswith("SKILL.md") else [])
         with tempfile.TemporaryDirectory() as tmp:
-            result = subprocess.run(["sh", str(ROOT / ".cursor/install.sh"), "--invalid"], cwd=tmp,
+            # Its own HOME: a script that takes the flag for --user must not reach the person's.
+            result = subprocess.run(["sh", str(self.checkout / ".cursor/install.sh"), "--invalid"], cwd=tmp,
+                                    env={**os.environ, "HOME": tmp, "USERPROFILE": tmp},
                                     capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(list(Path(tmp).iterdir()), [])
