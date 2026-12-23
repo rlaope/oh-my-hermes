@@ -4974,36 +4974,47 @@ setting.
 
 ### A main chat that stays free
 
-Off by default. When a profile chooses it, the chat a person types into gives
-work to a Hermes board worker and stays free. It covers the omher app's main
-chat, the `omh` terminal, Hermes Desktop and messaging chats. Hermes' own
-terminal chat (`hermes`) stays as it is: it does not say which of its turns are
-board news.
+Off by default. When a profile chooses it, one line in the chat is enough: the
+chat writes the task itself, a Hermes board worker does it, and you get one
+acknowledgement and one result. It covers the omher app's main chat, the `omh`
+terminal, Hermes Desktop and messaging chats. Hermes' own terminal chat
+(`hermes`) stays as it is: it does not say which of its turns are board news.
 
-- The chat can hand over a task, look one up, stop one and pass on an answer. It
-  also keeps web, memory, past sessions, schedules and questions. It loses
-  files, shell, code, browser, skills, MCP tools and helper agents, so even a
-  question about a file becomes a task. omher threads and folder chats, board
+- The chat reads the project, its memory and earlier tasks, then files one card
+  with a goal, constraints, a "done when" with a command, evidence and known
+  facts. It asks only when nothing there can answer, and then one question with
+  options.
+- It can read files, search the web and answer questions about them, at most 12
+  lookups per message. It can also look up a task, add your detail to it, stop
+  it and pass on your answer. It loses shell, code, file changes, browser,
+  skills, MCP tools and helper agents. omher threads and folder chats, board
   workers, scheduled runs and `delegate_task` children keep every tool.
-- A finished task or a worker's question arrives as one message. In the app and
-  the terminal it is the worker's whole text, and no model is called for it. A
-  messaging chat gets Hermes' own notice, whose text is cut at 200 characters
-  for a result and 160 for a question.
-- Only a message you send after you saw a question can answer it, and the worker
-  gets your own words. If several workers wait, the chat asks which one you mean.
-- The chat no longer continues on its own when a task ends. Ask for linked tasks
+- The card closes only after its command passed on the final commit
+  ([the card's contract](AGENT-BOARD.md#hold-a-card-to-its-own-contract)). Then
+  the chat's model gets one answer, without tools, to compare the result with
+  "done when" and name what is weak or was not checked. That is the one message
+  you get.
+- A worker's question reaches you as it stands. Only a message you send after
+  you saw it can answer it, and the worker gets your own words. If several
+  workers wait, the chat asks which one you mean.
+- A task you stop through the chat is confirmed once.
+- The chat does not continue on its own when a task ends. Ask for linked tasks
   when one step has to follow another.
-- A task the person stops through the chat is confirmed once.
 
 Settings of the profile's `config.yaml`:
 
 | Setting | Value | What it changes for workers |
 | --- | --- | --- |
-| `plugins.entries.omh.settings.main_session` | `free` | one reminder line: the first line of the report is the result, and a question is whole and short |
-| `toolsets` | keep the list and add `kanban` | nothing; a worker has the board tools already. Scheduled and API sessions gain them. |
+| `plugins.entries.omh.settings.main_session` | `free` | cards are held to their contract, and one reminder line says who reads the report. `card_contract: off` beside it lifts the contract |
+| `model.default` | `claude-sonnet-5-5` | the worker runs the same model. A smaller one is not recommended: Haiku got 4 of 12 follow-up messages right, Sonnet 12 |
+| `toolsets` | keep the list and add `kanban` | nothing; a worker has the board tools already. Scheduled and API sessions gain them |
 | `kanban.dispatch_interval_seconds` | `2` (Hermes' default is 60) | a worker starts within about 2 seconds of the hand-over instead of up to a minute |
 | `kanban.auto_decompose` | `false` | a worker's second question waits for you. With Hermes' default, `true`, Hermes plans such a task anew and runs it without your answer |
-| `display.platforms.<platform>.tool_progress` | `off`, messaging chats only | nothing; the chat no longer shows a line such as `➕ kanban_create...` beside the answer |
+| `display.platforms.<platform>.tool_progress` and `.interim_assistant_messages` | `off` and `false`, messaging chats only | nothing; the chat sends only the two messages |
+
+The project has to be a git repository, since a check counts for a commit. A
+task you file yourself with `/kanban create` needs the five fields too, and its
+result comes as Hermes' own notice, cut at 200 characters.
 
 A profile with its own `platform_toolsets.<platform>` list needs `kanban` in that
 list instead. Without the board tools a chat keeps all its tools, because it

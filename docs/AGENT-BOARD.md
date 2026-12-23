@@ -265,8 +265,9 @@ no review approval, CI result, or merge.
 ### Hold a card to its own contract
 
 Off by default. Set `plugins.entries.omh.settings.card_contract: on` in the
-`config.yaml` of the profile that works the cards. A card's body then names
-five things:
+`config.yaml` of the profile that works the cards.
+[`main_session: free`](INSTALLATION.md#a-main-chat-that-stays-free) turns it on
+as well. A card's body then names five things:
 
 ```text
 Goal: the greeting uses the person's name
