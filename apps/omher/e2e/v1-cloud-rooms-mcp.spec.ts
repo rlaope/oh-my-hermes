@@ -1,5 +1,5 @@
 // Hermes v1.0.0 adoption E2E (rules 88, 89, 90):
-// 1A: Hermes Cloud auto-discovery in Settings › Remote machines, sidebar & Cmd+T device rail, Wake & Connect
+// 1A: Hermes Cloud auto-discovery in Settings › Remote machines, sidebar & Cmd+N device rail, Wake & Connect
 // 1B: Multi-Bot Rooms live member editing preserving prior message history & disabled state while busy
 // 1C: Unified live MCP management in AppsPage (live status badges, configured server card, tool probe, Reload MCP)
 import { expect, test } from "@playwright/test";
@@ -28,7 +28,7 @@ test.beforeEach(async () => {
   await mock("mock.reset");
 });
 
-test("1A: Hermes Cloud machines auto-discover in Settings, sidebar, and Cmd+T launcher with Wake and Connect", async ({ page }) => {
+test("1A: Hermes Cloud machines auto-discover in Settings, sidebar, and Cmd+N launcher with Wake and Connect", async ({ page }) => {
   await mock("mock.cloud", {
     supported: true,
     accounts: [
@@ -72,7 +72,7 @@ test("1A: Hermes Cloud machines auto-discover in Settings, sidebar, and Cmd+T la
   await expect(cloudGroup).toBeVisible();
   await expect(cloudGroup).toContainText("GPU Cloud Box");
 
-  // Open Cmd+T launcher and verify Cloud device tab appears in the device rail
+  // Open Cmd+N launcher and verify Cloud device tab appears in the device rail
   await page.getByTestId("session-new").click();
   await expect(page.getByTestId("session-device-cloud-cloud-gpu")).toBeVisible();
   await page.getByTestId("session-device-cloud-cloud-gpu").click();

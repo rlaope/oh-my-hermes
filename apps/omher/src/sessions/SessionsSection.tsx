@@ -45,7 +45,7 @@ import { CUE_PX, useEdgeFade } from "../sidebar/edgeFade";
 import { getHost } from "./host";
 import { getSessions, useSessions } from "./sessions";
 import { pickTitle } from "./titles";
-import { onOpenNewSessionMenu, openNewSessionMenu, useShells } from "./newMenu";
+import { onCloseNewSessionMenu, onOpenNewSessionMenu, openNewSessionMenu, useShells } from "./newMenu";
 import { onTermSettings, readTermSettings } from "./term/settings";
 import { TermLinkGone } from "./termLinkOpen";
 import { getAddOmh } from "./addOmh";
@@ -120,6 +120,7 @@ export function SessionsHeader() {
       }),
     [],
   );
+  useEffect(() => onCloseNewSessionMenu(() => setOpen(false)), []);
   return (
     <div className="side-sh side-sh-row">
       <span>{t("nav.terminals")}</span>
@@ -209,7 +210,7 @@ function useMoreBelow(el: RefObject<HTMLDivElement | null>, on: boolean, shape: 
 /** Primary remote harnesses shown above the "More agents" fold when a remote computer is selected. */
 const REMOTE_PRIMARY: readonly AgentId[] = ["claude", "codex", "omo", "omh", "grok", "agy"];
 
-/** Centered 500px command launcher for New terminal (`Cmd+T` defaults to this computer; per-device `+` pre-selects
+/** Centered 500px command launcher for New terminal (`Cmd+N` defaults to this computer; per-device `+` pre-selects
  *  that machine and optional folder). 1-depth horizontal device rail (Tab cycles), unified folder chip (⌘D) + instant
  *  agent/shell filter, zero nested box-in-box, zero sidebar occlusion. */
 function NewSessionMenu({
@@ -386,6 +387,7 @@ function NewSessionMenu({
 
   const shells = useShells();
   const [shellsOpen, setShellsOpen] = useState(false);
+  const shellRow = useRef<HTMLButtonElement>(null);
   const shellMore = useRef<HTMLButtonElement>(null);
   const shellList = useRef<HTMLDivElement>(null);
   const defaultShell = useSyncExternalStore(onTermSettings, readTermSettings, readTermSettings).defaultShell;
@@ -394,7 +396,7 @@ function NewSessionMenu({
   }, [shellsOpen]);
   const closeShells = () => {
     setShellsOpen(false);
-    shellMore.current?.focus({ preventScroll: true });
+    shellRow.current?.focus({ preventScroll: true });
   };
   const choose = async () => {
     const got = await getSessions().pickFolder(at || ss.home || "");
@@ -554,7 +556,8 @@ function NewSessionMenu({
             close("escape");
             return;
           }
-          const navSelector = '[role="menuitem"], .ss-fold, .ss-reg-open';
+          // ↑ ↓ pass over the Terminal row's chevron, so Enter there starts a terminal; → on the row lists the shells
+          const navSelector = '[role="menuitem"]:not(.ss-shell-more), .ss-fold, .ss-reg-open';
           if (inInput) {
             if (target?.dataset.testid === "session-filter") {
               if (e.key === "ArrowDown") {
@@ -592,7 +595,7 @@ function NewSessionMenu({
             return;
           }
           const items = [...(list.current?.querySelectorAll<HTMLButtonElement>(navSelector) ?? [])];
-          const i = items.indexOf(document.activeElement as HTMLButtonElement);
+          const i = items.indexOf((document.activeElement === shellMore.current ? shellRow.current : document.activeElement) as HTMLButtonElement);
           if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
             if (!items.length) return;
             e.preventDefault();
@@ -912,7 +915,7 @@ function NewSessionMenu({
             <>
               {ready && shellMatches && (
                 <div className="ss-shell-row" key="shell">
-                  <button type="button" role="menuitem" className="ss-item" title={t("term.shellTip")} onClick={() => pick(SHELL)} data-testid="session-agent-shell">
+                  <button ref={shellRow} type="button" role="menuitem" className="ss-item" title={t("term.shellTip")} onClick={() => pick(SHELL)} data-testid="session-agent-shell">
                     <span className="ss-ic">
                       <TermRowMark agent={null} size={16} />
                     </span>
