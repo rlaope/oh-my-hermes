@@ -1140,7 +1140,6 @@ class ProfileReleaseTests(unittest.TestCase):
 # Shapes Hermes' YAML loader reads and OMH's standalone setting scan refuses.
 UNREADABLE_SETTING_SHAPES = {
     "flow": "plugins:\n  entries: {{omh: {{settings: {{omh_home: {store}}}}}}}\n",
-    "merge key": "plugins:\n  <<: *base\n",
     "tab": "plugins:\n\tentries:\n",
 }
 
@@ -1174,6 +1173,22 @@ class UnreadableProfileSettingTests(unittest.TestCase):
                     bot_config = (bot / "config.yaml").read_text(encoding="utf-8")
                     self.assertIn((home.omh_home / "skills").resolve().as_posix(), external_dirs(bot_config), command)
                     self.assertIn("  enabled:\n    - omh\n", bot_config, command)
+
+    def test_a_merged_plugins_section_is_refused_and_keeps_the_persons_plugins(self) -> None:
+        # An `enabled:` of OMH's own would replace the merged list, and Hermes would load no other plugin.
+        with TemporaryDirectory() as tmp:
+            home = _Home(Path(tmp).resolve())
+            config = home.hermes_home / "profiles" / "bot" / "config.yaml"
+            config.parent.mkdir(parents=True)
+            config.write_text("base: &base\n  enabled: [my-tools]\nplugins:\n  <<: *base\n", encoding="utf-8", newline="")
+            before = config.read_bytes()
+            self.assertEqual(home.run("setup")[0], 0)
+            status, stdout, _stderr = run_cli([*home.base, "apply", "--profile", "bot"], output_json=False)
+            self.assertEqual(status, 1)
+            self.assertIn("hermes plugins enable omh", stdout)
+            self.assertEqual(home.run("update")[0], 0)
+            self.assertEqual(config.read_bytes(), before)
+            self.assertFalse((config.parent / "plugins").exists())
 
     def test_a_profile_rewritten_to_a_flow_setting_keeps_its_theme_out_of_the_primarys_store(self) -> None:
         with TemporaryDirectory() as tmp:

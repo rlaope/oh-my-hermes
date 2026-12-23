@@ -340,7 +340,7 @@ def _classify_inline_skills_list(line: str, key: str) -> _InlineExternalDirs:
     # Readers stay non-throwing for doctor/probe stability: unsupported inline
     # scalars mean "no valid entries observed". Mutations remain strict and reject
     # matched-but-unsupported shapes instead of guessing YAML semantics.
-    match = re.match(rf"^ +{re.escape(key)}:\s*(?P<value>\S.*)$", line)
+    match = re.match(rf"^ +{re.escape(key)} *:\s*(?P<value>\S.*)$", line)
     if not match:
         return _InlineExternalDirs(False, False, [])
     value = match.group("value").strip()
@@ -380,7 +380,7 @@ def _classify_inline_disabled_skills(line: str) -> _InlineExternalDirs:
 
 
 def _external_dirs_block_line(line: str) -> bool:
-    return re.fullmatch(r" +external_dirs:\s*(?:#.*)?", line) is not None
+    return re.fullmatch(r" +external_dirs *:\s*(?:#.*)?", line) is not None
 
 
 def _disabled_skills_block_line(line: str) -> bool:
@@ -2541,6 +2541,8 @@ def ensure_external_dir(
     if named:
         return ConfigChange(False, "external dir already present", config_text)
     _validate_external_dirs_document(config_text)
+    if not followed:  # a second list would hide the one this reader did not see
+        raise ValueError(_UNSUPPORTED_EXTERNAL_DIRS_SHAPE)
 
     token = _external_dir_token(target)
     lines = config_text.splitlines()

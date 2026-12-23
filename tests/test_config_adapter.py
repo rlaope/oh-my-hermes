@@ -98,6 +98,16 @@ class ConfigAdapterTests(unittest.TestCase):
                 self.assertEqual(external_dirs(change.text), ["/team", "/more", "/managed"])
                 self.assertEqual(remove_external_dir(change.text, "/managed").text, original)
 
+    def test_a_write_never_hides_the_directories_the_config_already_names(self) -> None:
+        for text in (
+            "base: &base\n  external_dirs: [/team]\nskills:\n  <<: *base\n",
+            "skills:\n  external_dirs: [\n    /team\n  ]\n",
+        ):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                ensure_external_dir(text, "/managed")
+        spaced = ensure_external_dir("skills:\n  external_dirs : [/team]\n", "/managed").text
+        self.assertEqual(spaced, "skills:\n  external_dirs:\n    - /team\n    - /managed\n")
+
     def test_a_new_entry_takes_the_indent_the_list_already_has(self) -> None:
         for text in (
             "skills:\n  external_dirs:\n  # note\n      - /team\n",
