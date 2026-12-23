@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import hashlib
 import io
 import json
@@ -8,6 +9,7 @@ import subprocess
 import sys
 import unittest
 from argparse import Namespace
+from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -16,6 +18,7 @@ from _cli_harness import run_cli
 from _legacy_display import brand_legacy_home, legacy_branded_display
 from omh.local_store import utc_now
 from _platform_support import requires_posix
+from _small_release import small_release
 from omh.cli import OmhError, cmd_runtime_merge
 from omh.commands import setup as setup_commands
 from omh.commands.main import build_parser
@@ -28,6 +31,7 @@ from omh.config_adapter import (
     remove_plugin_omh_home,
 )
 from omh.maintenance.doctor import _identity_conflicts_check
+from omh.maintenance.release import _build_release_quality_evidence
 from omh.maintenance.update_check import DEFAULT_UPDATE_CHECK_MODE
 from omh.paths import resolve_paths
 from omh.quality.routing_precision import build_routing_precision_demo
@@ -57,6 +61,23 @@ _NO_EXTERNAL_CLI_DETECTED = {
 }
 
 
+@lru_cache(maxsize=None)
+def _release_quality(*, release_version: str, omh_command: str):
+    return _build_release_quality_evidence(release_version=release_version, omh_command=omh_command)
+
+
+def release_quality_gathered_once():
+    """Run the release demos once per version and command name, not once per report.
+
+    They read only the package. The report, its gates, the written bundle and
+    the verdict are built from them again on every call.
+    """
+    return patch(
+        "omh.maintenance.release._build_release_quality_evidence",
+        new=lambda **asked: copy.deepcopy(_release_quality(**asked)),
+    )
+
+
 def _init_git_repo(root: Path) -> None:
     for command in (
         ["git", "init"],
@@ -69,7 +90,16 @@ def _init_git_repo(root: Path) -> None:
     subprocess.run(["git", "commit", "-m", "fixture"], cwd=root, check=True, capture_output=True)
 
 
+# Every command builds the parser for all of them, about 75 ms, and parsing leaves it unchanged.
+_one_parser = lru_cache(maxsize=1)(build_parser)
+
+
 class CliTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls.enterClassContext(patch("omh.commands.main.build_parser", new=_one_parser))
+
     def test_ops_product_evidence_loop_is_pure_and_does_not_create_omh_state(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1396,6 +1426,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(replay["status"], "skipped")
             self.assertEqual(replay["skipped"], 1)
 
+    @small_release()
     def test_setup_seeds_the_editable_model_chain_overrides_once(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1421,6 +1452,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual((status, stderr), (0, ""))
             self.assertEqual(json.loads(chains_path.read_text(encoding="utf-8")), custom)
 
+    @small_release()
     def test_setup_and_doctor_default_to_human_summary_with_json_escape_hatch(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1523,6 +1555,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(command_check["severity"], "ok")
             self.assertTrue(command_check["observed"])
 
+    @small_release()
     def test_quickstart_card_shows_first_use_path_without_recording_runtime_evidence(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1693,6 +1726,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 ["feedback-triage", "release-readiness-review", "web-research", "report-package"],
             )
 
+    @small_release()
     def test_setup_recovers_bare_null_external_dirs_shape(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1734,6 +1768,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(payload["summary"]["status"], "ok")
             self.assertTrue(checks["external_dir"]["observed"])
 
+    @small_release()
     def test_doctor_warns_when_omh_command_is_not_on_path(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1761,6 +1796,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertFalse(checks["command_path"]["observed"])
             self.assertIn("absolute command path", payload["recommended_next_action"])
 
+    @small_release()
     def test_doctor_warns_about_potential_external_skill_name_collisions_without_claiming_runtime_precedence(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -2511,6 +2547,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(observed["latest_worker_events"]["worker_dispatch"]["worker_ref"], "worker-1")
             self.assertIn("record_runtime_observation", observed["next_action"])
 
+    @small_release()
     def test_setup_interactive_wizard_records_user_choices(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -2547,6 +2584,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             state = json.loads((omh_home / "runtime" / "state.json").read_text(encoding="utf-8"))
             self.assertEqual(state["last_setup"]["mcp_setup"]["mode"], "none")
 
+    @small_release()
     def test_setup_interactive_wizard_uses_defaults_on_eof(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -2591,6 +2629,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(profile["default_executor"], "choose")
             self.assertTrue((hermes_home / "plugins" / "omh" / "plugin.yaml").exists())
 
+    @small_release()
     def test_setup_interactive_asks_exactly_one_scope_question(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -2632,6 +2671,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             yes_no.assert_not_called()
             star.assert_not_called()
 
+    @small_release()
     def test_setup_and_update_json_ignore_forced_interactive_mode(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -2665,6 +2705,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("  interface: cli\n", config_text)
             self.assertIn("  skin: default\n", config_text)
 
+    @small_release()
     def test_setup_interactive_maestro_delegation_yes_seeds_scaffold_and_prints_pointers(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -2709,6 +2750,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("omh coding category-maestro interview", stdout)
             self.assertNotIn("executor-skills", stdout)
 
+    @small_release()
     def test_setup_interactive_maestro_delegation_no_changes_nothing(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -2738,6 +2780,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertFalse((omh_home / "routing" / "providers.json").exists())
             self.assertNotIn("dispatch-models.json", stdout)
 
+    @small_release()
     def test_setup_interactive_maestro_delegation_never_clobbers_existing_preferences(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -2762,6 +2805,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(status, 0, stderr)
             self.assertEqual(dispatch_models_path.read_text(encoding="utf-8"), existing)
 
+    @small_release()
     def test_setup_non_interactive_yes_flag_never_asks_or_mutates_maestro_delegation(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -2783,6 +2827,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             detect.assert_not_called()
             self.assertFalse((omh_home / "routing" / "dispatch-models.json").exists())
 
+    @small_release()
     def test_setup_star_flag_records_star_headless(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -2817,6 +2862,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(status, 0, stderr)
             self.assertIn("코딩 요청", stdout)
 
+    @small_release()
     def test_setup_project_scope_uses_project_local_paths(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -2850,6 +2896,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(doctor_status, 0)
             self.assertTrue(json.loads(doctor_stdout)["ok"])
 
+    @small_release()
     def test_setup_with_mcp_records_unobserved_bridge_preference(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -2880,6 +2927,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             state = json.loads((omh_home / "runtime" / "state.json").read_text(encoding="utf-8"))
             self.assertEqual(state["last_setup"]["mcp_setup"]["mode"], "bridge_requested")
 
+    @small_release()
     def test_setup_with_mcp_codex_host_writes_config_idempotently(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -2996,6 +3044,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(drift_capabilities["mcp_host_config"]["status"], "missing")
             self.assertIn("no longer contains the OMH entry", drift_capabilities["mcp_host_config"]["message"])
 
+    @small_release()
     def test_setup_with_mcp_json_host_merges_without_removing_existing_keys(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -3066,6 +3115,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(stdout, "")
             self.assertIn("--mcp-host and --mcp-config-path require --with-mcp", stderr)
 
+    @small_release()
     def test_setup_and_install_support_localized_human_output(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -3147,6 +3197,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         for code in LANGUAGE_CODES:
             self.assertEqual(set(MESSAGES[code]), expected_keys, f"{code} translation keys should match English")
 
+    @small_release()
     def test_install_and_update_default_to_human_summary_with_json_escape_hatch(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -3257,6 +3308,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             )
         self.assertEqual((manager, instruction), ("uv-tool", "uv tool upgrade oh-my-hermes"))
 
+    @small_release()
     def test_package_manager_update_uses_native_command_guidance(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -4473,6 +4525,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             payload["awareness_context_char_limits"]["workflow_context"],
         )
 
+    @release_quality_gathered_once()
     def test_release_product_readiness_cli_summarizes_product_story(self) -> None:
         with TemporaryDirectory() as tmp:
             base = ["--omh-home", str(Path(tmp) / ".omh"), "--hermes-home", str(Path(tmp) / ".hermes")]
@@ -4592,6 +4645,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertIn("Full capability manifest:", stdout)
         self.assertIn("Playbook capabilities:", stdout)
 
+    @release_quality_gathered_once()
     def test_release_evidence_bundle_cli_packages_optional_write_artifact(self) -> None:
         with TemporaryDirectory() as tmp:
             omh_home = Path(tmp) / ".omh"
@@ -4701,6 +4755,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertTrue(Path(payload["artifact_path"]).exists())
             self.assertTrue((omh_home / "runtime" / "release-evidence" / "index.json").exists())
 
+    @release_quality_gathered_once()
     def test_release_evidence_bundle_verify_matching_exits_zero_in_json_and_human_output(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -4738,6 +4793,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             with self.assertRaises(json.JSONDecodeError):
                 json.loads(stdout)
 
+    @release_quality_gathered_once()
     def test_release_evidence_bundle_verify_nonmatching_exits_one_in_json_and_human_output(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -11176,6 +11232,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(status, 2)
             self.assertIn("runtime observe cannot record runtime events for this non-runtime handoff run", stderr)
 
+    @small_release()
     def test_coding_delegate_record_after_default_setup_does_not_create_choice_run(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -12563,6 +12620,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(doctor_status, 0)
             self.assertTrue(json.loads(doctor_stdout)["ok"])
 
+    @small_release()
     def test_uninstall_defaults_to_full_managed_cleanup_and_preserves_unrelated_hermes_files(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -12617,6 +12675,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertTrue(unrelated_plugin.exists())
             self.assertNotIn(str(omh_home / "skills"), (hermes_home / "config.yaml").read_text(encoding="utf-8"))
 
+    @small_release()
     def test_uninstall_terminal_summary_explains_when_command_remains_on_path(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -12636,6 +12695,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             with self.assertRaises(json.JSONDecodeError):
                 json.loads(stdout)
 
+    @small_release()
     def test_uninstall_registration_only_keeps_managed_files(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -12662,6 +12722,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertNotIn("skills:", remaining)
             self.assertIn("  provider: omh", remaining)
 
+    @small_release()
     def test_uninstall_restores_the_config_bytes_that_were_there_before_setup(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -12716,6 +12777,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(status, 0)
             self.assertEqual(config_path.read_text(encoding="utf-8"), before)
 
+    @small_release()
     def test_uninstall_on_an_install_made_before_the_record_leaves_no_empty_section(self) -> None:
         """#1767. An install from before #1764 has no record, and still comes back clean."""
         with TemporaryDirectory() as tmp:
@@ -12764,6 +12826,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertNotIn("memory:", remaining)
             self.assertIn("  interface: tui", remaining)
 
+    @small_release()
     def test_uninstall_keeps_a_managed_config_key_the_user_has_since_changed(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -12786,6 +12849,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("honcho", kept["memory.provider"])
             self.assertIn("  provider: honcho", config_path.read_text(encoding="utf-8"))
 
+    @small_release()
     def test_uninstall_registration_only_reverses_no_other_config_key(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -12806,6 +12870,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("  provider: omh", remaining)
             self.assertIn("    - omh", remaining)
 
+    @small_release()
     def test_a_bot_profile_does_not_cost_the_primary_home_its_write_record(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -12840,6 +12905,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             )
             self.assertNotIn("provider: omh", config_path.read_text(encoding="utf-8"))
 
+    @small_release()
     def test_uninstall_reverses_a_bot_profiles_config_the_way_it_does_the_primary(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -12876,6 +12942,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 },
             )
 
+    @small_release()
     def test_a_profile_that_kept_a_config_key_is_not_reported_as_cleared(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -12904,6 +12971,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(row["config_keys_kept"], ["memory.provider"])
             self.assertIn("  provider: honcho", config.read_text(encoding="utf-8"))
 
+    @small_release()
     def test_uninstall_terminal_summary_names_a_partially_kept_display_section(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -12956,6 +13024,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("Config key left in place: display.interface", stdout)
             self.assertEqual(config_path.read_text(encoding="utf-8"), "display:\n  interface: tui\n")
 
+    @small_release()
     def test_uninstall_removes_install_sh_managed_command_package_when_detected(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -13001,6 +13070,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertFalse(fake_link.exists())
             self.assertFalse(fake_venv.exists())
 
+    @small_release()
     def test_uninstall_detects_managed_command_package_when_venv_python_resolves_outside(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -13036,6 +13106,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(preview["command_package"]["status"], "would_remove")
             self.assertFalse(preview["command_package"]["kept"])
 
+    @small_release()
     def test_setup_and_chat_detect_persisted_hermes_target_topology_drift(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -13120,6 +13191,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(back_to_one["target_topology"]["transition"], "multi_to_single")
             self.assertEqual(back_to_one["target_topology"]["active_agent_count"], 1)
 
+    @small_release()
     def test_setup_profile_can_set_prompt_only_runtime_default(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -13194,6 +13266,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("worker_dispatch", team_path["status_ladder"])
             self.assertFalse(payload["delegation"]["dispatchable"])
 
+    @small_release()
     def test_setup_records_operating_model_without_installing_profile_packs(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -13216,6 +13289,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertNotIn("operating_model", written_profile)
             self.assertFalse((hermes_home / "agents" / "omh-engineering-delivery-planner.md").exists())
 
+    @small_release()
     def test_setup_default_executor_records_human_executor_choice(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -13232,6 +13306,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(setup["steps"]["profile"]["default_executor"], "claude-code")
             self.assertEqual(setup["steps"]["profile"]["dispatch_policy"], "prepare_only")
 
+    @small_release()
     def test_setup_records_project_memory_mode_policy(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -13406,6 +13481,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertEqual(_executor_summary("en", "claude-code"), "Claude Code")
         self.assertEqual(_executor_summary("ko", "choose"), "매번 물어보기")
 
+    @small_release()
     def test_optional_team_profile_packs_are_listed_and_installed_on_request(self) -> None:
         status, stdout, stderr = run_cli(["profile", "list"])
 
@@ -13504,6 +13580,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("dry run would install", payload["hermes_native"]["bootstrap_final_state"])
             self.assertFalse((hermes_home / "config.yaml").exists())
 
+    @small_release()
     def test_install_is_idempotent_and_detects_local_modifications(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -13528,6 +13605,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("ultrawork/ulw-work/SKILL.md", checks["local_modifications"]["message"])
             self.assertEqual(run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "install", "--full", "--force"])[0], 0)
 
+    @small_release()
     def test_doctor_reports_wrong_runtime_home(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -13617,6 +13695,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(status, 2)
             self.assertIn("local channel requires", stderr)
 
+    @small_release()
     def test_installer_reported_update_records_version_and_ref_movement(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -13800,6 +13879,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("Release state: updated", stdout)
             self.assertIn("OMH command: 1.0.2 -> 1.0.2 (updated)", stdout)
 
+    @small_release()
     def test_update_human_summary_shows_a_release_card_from_recorded_metadata(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -13877,6 +13957,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertNotIn("Installed release:", stdout)
             self.assertNotIn("- Workflows refreshed:", stdout)
 
+    @small_release()
     def test_update_release_card_localizes_its_title(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -13903,6 +13984,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(status, 0, stderr)
             self.assertIn("Oh-My-Hermes 업데이트", stdout)
 
+    @small_release()
     def test_direct_update_source_ref_metadata_does_not_claim_command_package_update(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -13950,6 +14032,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertFalse(payload["release_update"]["command_package_changed"])
             self.assertFalse(payload["release_update"]["metadata_changed"])
 
+    @small_release()
     def test_first_direct_update_source_ref_records_metadata_without_package_update(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -13966,6 +14049,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("Release state: metadata_recorded", stdout)
             self.assertIn("OMH command: not updated (workflows only)", stdout)
 
+    @small_release()
     def test_latest_release_update_state_wins_over_stale_last_update(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -13998,6 +14082,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(payload["release_update"]["display"]["source_ref_change"], "main@new -> main@new")
             self.assertFalse(payload["release_update"]["metadata_changed"])
 
+    @small_release()
     def test_update_tolerates_malformed_previous_runtime_state(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -14693,6 +14778,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(checks["runtime_artifacts"]["severity"], "blocking")
             self.assertIn("writable --omh-home", checks["runtime_artifacts"]["next_action"])
 
+    @small_release()
     def test_doctor_reports_malformed_runtime_state_without_crashing(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
