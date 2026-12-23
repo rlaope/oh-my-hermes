@@ -44,7 +44,7 @@ test("Sidebar switches cleanly between All, Spaces, and Bots views and toggles t
   // Switch to Spaces-only view
   await page.getByTestId("sidebar-mode-spaces").click();
   await expect(page.getByTestId("sidebar")).toHaveAttribute("data-mode", "spaces");
-  await expect(page.getByTestId("session-list")).toBeVisible();
+  await expect(page.getByTestId("spaces-list")).toBeVisible();
   await expect(page.getByTestId("side-bots")).toHaveCount(0);
 
   // Toggle optional Space Rail on and click a space badge
@@ -91,4 +91,78 @@ test("smart auto-split (⌘⇧\\) splits the wide pane into two with active focu
   await expect(split).toHaveAttribute("data-panes", "2");
   await expect(split).toHaveAttribute("data-focus-border", "true");
   await expect(page.getByTestId("split-pane")).toHaveCount(2);
+});
+
+const MOCK_PORT = Number(process.env.OMHER_MOCK_PORT || 5308);
+async function mockCall<T = Record<string, unknown>>(op: string, params: Record<string, unknown> = {}): Promise<T> {
+  const ws = new WebSocket(`ws://127.0.0.1:${MOCK_PORT}/?token=e2e`);
+  await new Promise<void>((res, rej) => {
+    ws.onopen = () => res();
+    ws.onerror = () => rej(new Error("mock websocket error"));
+  });
+  const reply = await new Promise<Record<string, unknown>>((res) => {
+    ws.onmessage = (e) => res(JSON.parse(String(e.data)));
+    ws.send(JSON.stringify({ id: "x1", op, ...params }));
+  });
+  ws.close();
+  return (reply.result ?? reply) as T;
+}
+
+test("Spaces lists Hermes project threads alongside terminals, starts new threads in the project folder, and moves threads", async ({ page }) => {
+  await mock("mock.projects", {
+    bot: "kami",
+    supported: true,
+    projects: [
+      { id: "p-fit", name: "Fitness App", path: "/w/fitness", folders: ["/w/fitness"], is_auto: false },
+      { id: "p-shop", name: "Shop Website", path: "/w/shop", folders: ["/w/shop"], is_auto: false },
+    ],
+    session_projects: {},
+  });
+  await mock("mock.threads", {
+    bot: "kami",
+    threads: [
+      { title: "Log workout screen", cwd: "/w/fitness", ago: 120 },
+      { title: "Checkout totals", cwd: "/w/shop", ago: 60 },
+      { title: "Loose brainstorm", cwd: "", ago: 10 },
+    ],
+  });
+
+  await openApp(page);
+  await page.getByTestId("sidebar-mode-spaces").click();
+  await expect(page.getByTestId("spaces-list")).toBeVisible();
+
+  const groups = page.getByTestId("space-group");
+  await expect(groups).toHaveCount(3);
+  await expect(groups.nth(2)).toContainText("No project");
+
+  // Open Fitness App Space page and start a new thread in its folder
+  const fitGroup = groups.filter({ hasText: "Fitness App" });
+  const shopGroup = groups.filter({ hasText: "Shop Website" });
+  await expect(fitGroup).toContainText("Log workout screen");
+  await fitGroup.getByTestId("space-open").click();
+  await expect(page.getByTestId("space-page")).toBeVisible();
+  await expect(page.getByTestId("space-page-title")).toHaveText("Fitness App");
+
+  await page.getByTestId("space-page-new-thread").click();
+  await expect(page.getByTestId("thread-chat")).toBeVisible();
+  const createdThread = await page.getByTestId("thread-chat").getAttribute("data-thread");
+  expect(createdThread).toBeTruthy();
+
+  const callsAfterCreate = await mockCall<{ calls: { op: string; params?: Record<string, unknown> }[] }>("mock.calls");
+  expect(callsAfterCreate.calls.some((c) => c.op === "thread.create" && c.params?.cwd === "/w/fitness")).toBe(true);
+  await expect(fitGroup.getByTestId(`space-thread-${createdThread}`)).toBeVisible();
+
+  // Move the open thread to Shop Website via Move to project…
+  await page.getByTestId("thread-head-right").getByTestId(`thread-move-${createdThread}`).click();
+  await expect(page.getByTestId("thread-move-menu")).toBeVisible();
+  await page.getByTestId("thread-move-target-p-shop").click();
+
+  await expect(shopGroup.getByTestId(`space-thread-${createdThread}`)).toBeVisible();
+  await expect(fitGroup.getByTestId(`space-thread-${createdThread}`)).toHaveCount(0);
+
+  // Switching sidebar tabs keeps the open thread chat untouched
+  await page.getByTestId("sidebar-mode-all").click();
+  await expect(page.getByTestId("thread-chat")).toHaveAttribute("data-thread", createdThread!);
+  await page.getByTestId("sidebar-mode-spaces").click();
+  await expect(page.getByTestId("thread-chat")).toHaveAttribute("data-thread", createdThread!);
 });

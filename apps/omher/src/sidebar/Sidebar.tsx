@@ -39,6 +39,7 @@ import { DiskChip } from "./DiskChip";
 import { CpuChip } from "./CpuChip";
 import { TelemetryChip } from "./TelemetryPopover";
 import { AgentInbox } from "./AgentInbox";
+import { SpacesList } from "../spaces/SpacesList";
 import { PLATFORMS_POLL_MS } from "../platforms/platforms";
 import { matchesSearch, searchKey } from "../lib/textMatch";
 import { getLayoutSnapshot, useLayoutConfig, writeLayout } from "../layout/layoutConfig";
@@ -402,12 +403,12 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
       )}
       {(mode === "classic" || mode === "bots") && !focusTerminals && <RoomsSection needle={needle} onCollapsedChange={setRoomsCollapsed} />}
       {mode === "classic" && SESSIONS_ENTRY && !narrow && <SplitDivider share={split.share} onDrag={split.onDrag} onReset={split.reset} onKey={split.onKey} />}
-      {SESSIONS_ENTRY && (mode === "classic" || mode === "spaces") && (
+      {SESSIONS_ENTRY && mode === "classic" && (
       <section
         ref={termSec}
-        className={`side-sec${mode === "spaces" ? " side-sec-full" : ""}`}
+        className="side-sec"
         data-testid="side-sessions"
-        style={mode === "spaces" || needle || narrow || focusTerminals ? undefined : split.terms}
+        style={needle || narrow || focusTerminals ? undefined : split.terms}
         tabIndex={-1}
         onPointerDown={(e) => {
           // Keep the previous focus available for Escape, before the right press can blur it.
@@ -425,6 +426,11 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
         <SessionsHeader />
         <SessionList needle={needle} query={q.trim()} />
         {sessionMenu && <SessionBackgroundMenu at={sessionMenu} onClose={closeSessionMenu} />}
+      </section>
+      )}
+      {SESSIONS_ENTRY && mode === "spaces" && (
+      <section className="side-sec side-sec-full" data-testid="side-spaces">
+        <SpacesList needle={needle} query={q.trim()} />
       </section>
       )}
       {mode === "agents" && (

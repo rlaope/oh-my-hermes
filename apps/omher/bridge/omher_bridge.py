@@ -504,7 +504,7 @@ GUARDED_READ_OPS = frozenset({
     "hello", "bots.list", "bots.info", "bots.page", "bots.avatar", "bots.platforms", "bots.templates",
     "bots.kanban_board", "bots.kanban_board_named", "bots.routes", "bots.restart_scope", "bots.ready", "commands.list", "skills.list",
     "skills.detail", "links.places", "routines.list", "automations.list", "automations.proof", "runs.list",
-    "runs.get", "runs.prs", "runs.cli", "runs.node_session", "tasks.linear", "thread.list", "thread.prs",
+    "runs.get", "runs.prs", "runs.cli", "runs.node_session", "tasks.linear", "thread.list", "thread.prs", "projects.list",
     "elsewhere.list", "inbox.list", "rooms.list", "rooms.state", "rooms.log", "panel.terminal", "panel.worktrees",
     "panel.diff", "panel.ship_state", "media.read", "usage.read", "accounts.list", "accounts.pool", "fallback.get",
     "models.options", "mcp.status", "plugins.list", "plugins.catalog", "plugins.audit", "display.status",
@@ -17260,7 +17260,7 @@ PEER_FORWARD = frozenset({
     "subagents.roster", "delegation.status", "delegation.pause",
     "approval.respond", "clarify.respond", "device.declare", "device.respond", "chat.attach",
     "chat.set_model", "models.options", "bots.ready", "bots.rename", "bots.avatar", "bots.set_avatar", "bots.info", "skills.list",
-    "commands.list", "bots.page", "thread.create", "thread.list", "thread.open", "thread.remove", "her.open",
+    "commands.list", "bots.page", "thread.create", "thread.list", "thread.open", "thread.remove", "projects.list", "her.open",
     "links.places", "tasks.linear", "elsewhere.list", "routines.list", "runs.list", "runs.get", "runs.prs",
     "runs.node_session",
     "panel.terminal", "panel.worktrees", "panel.diff", "media.read", "automations.add", "automations.pause",
@@ -17828,12 +17828,19 @@ def _split_block(kind: str, body: str) -> dict | None:
     if not isinstance(obj, dict):
         return None
     if kind == "omher-thread":
-        if set(obj) != {"title", "task"} or not all(isinstance(obj[k], str) for k in obj):
+        keys = set(obj)
+        if keys not in ({"title", "task"}, {"title", "task", "project"}) or not all(isinstance(obj[k], str) for k in obj):
             return None
         title, task = obj["title"].strip(), obj["task"].strip()
         if not title or len(title) > SPLIT_TITLE or "\n" in title or not task or len(task) > SPLIT_TASK:
             return None
-        return {"title": title, "task": task}
+        out = {"title": title, "task": task}
+        if "project" in obj:
+            proj = obj["project"].strip()
+            if not proj or len(proj) > SPLIT_TITLE or "\n" in proj or any(ord(ch) < 32 for ch in proj):
+                return None
+            out["project"] = proj
+        return out
     if set(obj) != {"thread"} or not isinstance(obj["thread"], str) or not obj["thread"].strip():
         return None
     return {"thread": obj["thread"].strip()}
@@ -19188,6 +19195,7 @@ class Conn:
         self.resuming: dict[str, asyncio.Future] = {}
         self.main_lock = asyncio.Lock()  # finds or makes the Bot Chat one request at a time: never two of them
         self.threads: dict[str, dict] = {}  # threads `thread.list` found (stored id -> row): what `thread.open` takes
+        self.projects: list[dict] | None = None  # Hermes projects listed for this bot profile (`projects.tree`)
         self.archiving_threads: set[str] = set()  # refuse a stale open while its archive is being committed
         self.threads_shown = False  # an app that shows threads read them: main-chat turns carry the threads note
         self.thread_ids: set[str] = set()  # the ids omher's record holds for this bot, plus the threads made this run
@@ -19471,7 +19479,9 @@ class Bridge:
             "folder.open": self.op_folder_open, "folder.close": self.op_folder_close,
             "folder.resume": self.op_folder_resume,
             "thread.create": self.op_thread_create, "thread.list": self.op_thread_list,
-            "thread.open": self.op_thread_open, "thread.remove": self.op_thread_remove, "thread.prs": self.op_thread_prs,
+            "thread.open": self.op_thread_open, "thread.remove": self.op_thread_remove,
+            "thread.move": self.op_thread_move, "thread.prs": self.op_thread_prs,
+            "projects.list": self.op_projects_list,
             "her.open": self.op_her_open,
             "panel.terminal": self.op_panel_terminal, "panel.worktrees": self.op_panel_worktrees,
             "panel.diff": self.op_panel_diff, "media.read": self.op_media_read,
@@ -23037,7 +23047,8 @@ class Bridge:
             except OSError as e:  # the thread works now; after a restart it is not listed
                 log.error("thread %s NOT recorded in %s: %s", stored, self.omher_home / THREADS_FILE, e)
             if announce:  # a split thread is announced by `thread.split`, once its task is Hermes'
-                await self.emit("thread.added", conn.name, thread=chat.id, title=chat.title)
+                await self.emit("thread.added", conn.name, thread=chat.id, title=chat.title,
+                                **({"cwd": chat.cwd} if chat.cwd else {}))
         return {**self._thread_row(chat), **self._thread_model(conn, info)}
 
     async def _stored_thread_rows(self, conn: Conn) -> tuple[list[dict], bool]:
@@ -23617,11 +23628,15 @@ class Bridge:
         tag = uuid.uuid5(uuid.NAMESPACE_URL, f"omher-split:{conn.name}:{mid}").hex[:20]
         said = _one_line(asked["text"], SPLIT_ASKED_MAX) if asked else ""
         for n, block in enumerate(creates):
-            stage, tid, title, err = "create", "", block["title"], ""
+            stage, tid, title, err, resolved_cwd = "create", "", block["title"], "", None
             try:
-                made = await self.op_thread_create({"bot": conn.name, "title": block["title"], "key": f"split-{tag}-{n}"},
-                                                   announce=False)
+                if block.get("project"):
+                    resolved_cwd = await self._resolve_bot_project_cwd(conn, block["project"])
+                create_params = {"bot": conn.name, "title": block["title"], "key": f"split-{tag}-{n}",
+                                 **({"cwd": resolved_cwd} if resolved_cwd else {})}
+                made = await self.op_thread_create(create_params, announce=False)
                 tid, title = made["thread"], made["title"] or block["title"]
+                resolved_cwd = made.get("cwd") or resolved_cwd
                 chat = conn.folders.get(tid)
                 if chat is not None:
                     chat.split = True
@@ -23642,12 +23657,136 @@ class Bridge:
                 err = mask_secrets(_one_line(str(e) or type(e).__name__, 200))
             if tid:  # the thread exists (even when its task could not be sent): its row and the link line
                 await self.emit("thread.split", conn.name, thread=tid, title=title, message=mid, task=block["task"],
+                                **({"cwd": resolved_cwd} if resolved_cwd else {}),
                                 **({"asked": said} if said else {}))
             if stage:
                 await self.emit("thread.split_failed", conn.name, title=block["title"], message=mid, stage=stage,
                                 error=err, **({"thread": tid} if tid else {}))
             elif tid in conn.split_threads:
                 await self._record_split(conn, tid)
+
+    async def _fetch_bot_projects(self, conn: Conn) -> tuple[bool, list[dict], dict[str, str]]:
+        """Read Hermes' profile-scoped `projects.tree` for ``conn``; degrade cleanly when Hermes lacks `projects.*`."""
+        try:
+            res = await self._call(conn, "projects.tree")
+        except Exception as e:
+            if _named(e, "GatewayRPCError"):
+                conn.projects = []
+                return False, [], {}
+            raise
+        raw_nodes = res.get("projects") if isinstance(res, dict) else None
+        if not isinstance(raw_nodes, list):
+            conn.projects = []
+            return True, [], {}
+        projects: list[dict] = []
+        session_projects: dict[str, str] = {}
+        for node in raw_nodes:
+            if not isinstance(node, dict) or node.get("isNoProject"):
+                continue
+            pid = str(node.get("id") or "").strip()
+            name = str(node.get("label") or node.get("name") or "").strip()
+            if not pid or not name:
+                continue
+            raw_path = node.get("path")
+            primary = raw_path.strip() if isinstance(raw_path, str) and raw_path.strip() else None
+            folders: list[str] = []
+            if primary:
+                folders.append(primary)
+            raw_folders = node.get("folders")
+            if isinstance(raw_folders, list):
+                for item in raw_folders:
+                    f = item.strip() if isinstance(item, str) else (
+                        item.get("path", "").strip() if isinstance(item, dict) and isinstance(item.get("path"), str) else ""
+                    )
+                    if f and f not in folders:
+                        folders.append(f)
+            sids: set[str] = set()
+            for sid in (node.get("sessionIds") or []):
+                if isinstance(sid, str) and sid:
+                    sids.add(sid)
+            for row in (node.get("previewSessions") or []):
+                if isinstance(row, dict):
+                    sid = str(row.get("id") or row.get("session_id") or "")
+                    if sid:
+                        sids.add(sid)
+            for repo in (node.get("repos") or []):
+                if not isinstance(repo, dict):
+                    continue
+                for lane in (repo.get("groups") or []):
+                    if not isinstance(lane, dict):
+                        continue
+                    for row in (lane.get("sessions") or []):
+                        if isinstance(row, dict):
+                            sid = str(row.get("id") or row.get("session_id") or "")
+                            if sid:
+                                sids.add(sid)
+            for sid in sids:
+                session_projects[sid] = pid
+            projects.append({
+                "id": pid,
+                "name": name,
+                "path": primary or (folders[0] if folders else None),
+                "folders": folders,
+                "is_auto": bool(node.get("isAuto", False)),
+                **({"color": node["color"]} if isinstance(node.get("color"), str) and node["color"] else {}),
+                **({"icon": node["icon"]} if isinstance(node.get("icon"), str) and node["icon"] else {}),
+            })
+        conn.projects = projects
+        return True, projects, session_projects
+
+    async def _resolve_bot_project_cwd(self, conn: Conn, project_ref: str) -> str | None:
+        """Resolve an `omher-thread` project name strictly against projects Hermes listed for ``conn``'s profile."""
+        needle = project_ref.strip().casefold()
+        if not needle:
+            return None
+        if conn.projects is None:
+            try:
+                await self._fetch_bot_projects(conn)
+            except Exception as e:
+                log.debug("projects.tree during split %s: %s", conn.name, e)
+                return None
+        for proj in (conn.projects or ()):
+            if proj["name"].casefold() == needle or proj["id"].casefold() == needle:
+                candidates = ([proj["path"]] if proj.get("path") else []) + list(proj.get("folders") or ())
+                for folder in candidates:
+                    if isinstance(folder, str) and os.path.isabs(folder) and os.path.isdir(folder):
+                        return folder
+                return None
+        return None
+
+    async def op_projects_list(self, p) -> dict:
+        """Hermes projects assigned to this bot's profile (`projects.tree`, read-only; empty when unsupported)."""
+        conn = await self._conn(p.get("bot"))
+        supported, projects, session_projects = await self._fetch_bot_projects(conn)
+        return {"supported": supported, "projects": projects, "session_projects": session_projects}
+
+    async def op_thread_move(self, p) -> dict:
+        """Move one recorded thread to another workspace folder through Hermes' own `session.workspace.move`."""
+        conn = await self._conn(p.get("bot"))
+        tid = self._thread_known(conn, p.get("thread"))
+        cwd = p.get("cwd")
+        if not isinstance(cwd, str) or not os.path.isabs(cwd) or not os.path.isdir(cwd):
+            raise BridgeError("bad_request", "cwd must be an existing folder")
+        try:
+            res = await self._call(conn, "session.workspace.move", session_key=tid, cwd=cwd)
+        except Exception as e:
+            if _named(e, "GatewayRPCError"):
+                raise BridgeError("unsupported", mask_secrets(_one_line(str(e) or "session.workspace.move failed", 200)))
+            raise
+        new_cwd = str((res.get("cwd") if isinstance(res, dict) else None) or cwd)
+        if tid in conn.threads:
+            conn.threads[tid] = {**conn.threads[tid], "cwd": new_cwd}
+        chat = conn.folders.get(tid)
+        if chat is not None:
+            chat.cwd = new_cwd
+        await self.emit("thread.moved", conn.name, thread=tid, cwd=new_cwd)
+        out = {"thread": tid, "cwd": new_cwd}
+        if isinstance(res, dict):
+            if isinstance(res.get("branch"), str):
+                out["branch"] = res["branch"]
+            if isinstance(res.get("git_repo_root"), str):
+                out["git_repo_root"] = res["git_repo_root"]
+        return out
 
     async def op_thread_remove(self, p) -> dict:
         """Take a thread out of the bot's list: interrupt it when it runs, withdraw the asks it holds, then archive it

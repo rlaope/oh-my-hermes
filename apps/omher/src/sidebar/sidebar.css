@@ -3100,7 +3100,8 @@ body.row-dragging .bot-w .bot-new {
   height: 44px;
   min-height: 44px;
 }
-.window.narrow .side-sec[data-testid="side-sessions"] {
+.window.narrow .side-sec[data-testid="side-sessions"],
+.window.narrow .side-sec[data-testid="side-spaces"] {
   margin-bottom: 8px;
   padding-bottom: 16px;
 }
