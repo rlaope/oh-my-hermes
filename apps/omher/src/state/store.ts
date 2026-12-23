@@ -4763,8 +4763,21 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     return true;
   };
   /** Per chat: the re-read in flight (one at a time; a second ask joins it) and the number of the newest one started. */
-  const reading = new Map<string, { job: Promise<void>; n: number }>();
+  const reading = new Map<string, { job: Promise<void>; n: number; retire: () => void }>();
   const newestRead = new Map<string, number>();
+  const chatEpochs = new Map<string, symbol>();
+  const peeking = new Map<string, symbol>();
+  const invalidateChat = (bot: string, offline: boolean) => {
+    chatEpochs.set(bot, Symbol());
+    peeking.delete(bot);
+    newestRead.delete(bot);
+    const pending = reading.get(bot);
+    if (!pending) return false;
+    reading.delete(bot);
+    pending.retire();
+    if (offline && !state.chats[bot]?.loaded) dispatch({ type: "chat.failed", bot, message: READ_LOST });
+    return true;
+  };
   let reads = 0;
   /** Reads chat `key` again (chat.open, or the thread reads for a thread): the quiet watch, a held message on a stale
    *  chat, a reconnect and a restart all come here, so one read per chat is in flight and a second ask joins it. A
@@ -4783,7 +4796,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         : rereadThreads(target.bot)
       : loadChat(key, () => newestRead.get(key) === n);
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let retire!: () => void;
     const job = new Promise<void>((resolve, reject) => {
+      retire = resolve;
       timer = setTimeout(() => {
         // given up: its late reply (or error) must not land in the chat any more, even before the next read starts
         if (newestRead.get(key) === n) {
@@ -4798,7 +4813,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       clearTimeout(timer);
       if (reading.get(key)?.n === n) reading.delete(key);
     });
-    reading.set(key, { job, n });
+    reading.set(key, { job, n, retire });
     return job;
   };
   /** readChat for a loaded chat while the bridge is up, then `then`. False when no read started (not loaded, the
@@ -4904,7 +4919,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       res = await bridge.request("chat.open", { bot });
     } catch (e) {
       // Without this the chat stays unloaded and the timeline shows "Loading…" forever (bot offline).
-      if (current()) dispatch({ type: "chat.failed", bot, message: errText(e) });
+      if (!current()) return;
+      dispatch({ type: "chat.failed", bot, message: errText(e) });
       throw e;
     }
     if (!current()) return;
@@ -4917,32 +4933,39 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
    *  replays them as approval/clarify events, which reach Needs you; the chat itself is not kept, the bot is not
    *  listed, and a bot with no Bot Chat yet gets none (`existing_only`; it answers not_found, which is fine).
    *  One peek per bot at a time. */
-  const peeking = new Set<string>();
   const peekAsks = async (bot: string) => {
     if (peeking.has(bot)) return;
-    peeking.add(bot);
+    const token = Symbol();
+    peeking.set(bot, token);
     try {
       const res = await bridge.request("chat.open", { bot, existing_only: true });
-      catchUpWatch(bot, res.messages ?? []);
+      if (peeking.get(bot) === token) catchUpWatch(bot, res.messages ?? []);
     } catch {
       /* no Bot Chat, or it cannot start: nothing can be waiting in it */
     } finally {
-      peeking.delete(bot);
+      if (peeking.get(bot) === token) peeking.delete(bot);
     }
   };
   /** Every bot outside the list whose chat is not loaded: asked at start, after a reconnect (events were missed),
    *  and when the bot list changes (a new profile). bots.list reads offline for any profile not attached yet, so
    *  this does not filter by status. */
   const peekUnlisted = () => selectUnlisted(state).filter((b) => !state.chats[b.name]?.loaded).map((b) => peekAsks(b.name));
-  const loadElsewhere = async (bot?: string) => {
+  const elsewhereReads = new Map<string, { snapshot?: string; read: Promise<void> }>();
+  const loadElsewhere = async (bot?: string, snapshot?: string, changed = false) => {
     const b = botArg(bot);
     if (!b) return;
-    try {
-      const r = await bridge.request("elsewhere.list", { bot: b });
-      dispatch({ type: "elsewhere", bot: b, sessions: r.sessions });
-    } catch (e) {
-      fail(e);
-    }
+    const pending = elsewhereReads.get(b);
+    if (pending && (snapshot ? snapshot === pending.snapshot : !changed && !pending.snapshot)) return pending.read;
+    const read = bridge.request("elsewhere.list", snapshot ? { bot: b, snapshot } : { bot: b })
+      .then((r) => {
+        if (elsewhereReads.get(b)?.read === read) dispatch({ type: "elsewhere", bot: b, sessions: r.sessions });
+      }).catch((e) => {
+        if (elsewhereReads.get(b)?.read === read && e?.code !== "superseded") fail(e);
+      }).finally(() => {
+        if (elsewhereReads.get(b)?.read === read) elsewhereReads.delete(b);
+      });
+    elsewhereReads.set(b, { snapshot, read });
+    return read;
   };
   const loadRoutines = async (bot?: string) => {
     const b = botArg(bot);
@@ -5192,11 +5215,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const refreshResumed = async (bot: string, thread: string | undefined, turn: Turn | UnobservedEnd) => {
     const key = thread ? threadKey(bot, thread) : bot;
     const session = state.chats[key]?.sessionId;
+    const epoch = chatEpochs.get(bot);
     try {
       const res = thread
         ? await threadReq("thread.open", { bot, thread })
         : await bridge.request("chat.open", { bot, existing_only: true });
-      if (state.chats[key]?.sessionId !== session || (!thread && session && res.session_id !== session)) return;
+      if (chatEpochs.get(bot) !== epoch || state.chats[key]?.sessionId !== session || (!thread && session && res.session_id !== session)) return;
       dispatch({ type: "chat.resumedAnswer", bot: key, turn, messages: res.messages });
     } catch {
       // The live reply and any already confirmed work stay visible. A normal reopen can still fill the gap.
@@ -5501,7 +5525,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         dispatch({ type: "owner.scope", scope: attestation.scope, settled: attestation.settled });
       });
       bridge.onStatus((status) => {
-        if (status !== "open") modelWrites.clear();
+        if (status !== "open") {
+          modelWrites.clear();
+          elsewhereReads.clear();
+          for (const bot of new Set([...reading.keys(), ...peeking.keys(), ...Object.keys(state.chats)])) {
+            if (!bot.startsWith("fold:")) invalidateChat(bot, true);
+          }
+        }
         const att = status === "open" ? bridge.ownerScope?.() : undefined;
         dispatch({
           type: "conn",
@@ -5515,6 +5545,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         }
       });
       bridge.onAny((ev) => {
+        let interrupted = false;
+        if (!ev.session && (ev.event === "bot.restarted" || (ev.event === "bot.status" && ev.status === "offline"))) {
+          elsewhereReads.delete(ev.bot);
+          interrupted = invalidateChat(ev.bot, ev.event !== "bot.restarted" || !ev.ok);
+        }
         if (ev.event === "chat.reset") {
           const key = ev.session ? threadKey(ev.bot, ev.session) : ev.bot;
           modelWrites.delete(key);
@@ -5552,14 +5587,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         for (const l of [...bridgeListeners]) l(ev);
         opts.onEvent?.(ev.session ? { ...ev, bot: folderKey(ev.bot, ev.session) } : ev, state);
         for (const fn of [...eventFns]) fn(ev);
-        if (ev.event === "elsewhere.update") void loadElsewhere(ev.bot);
+        if (ev.event === "elsewhere.update") void loadElsewhere(ev.bot, ev.bot.includes(":") ? undefined : ev.snapshot, true);
         if (ev.event === "turn.end" || ev.event === "chat.reset" || ev.event === "rewound")
           pruneHeld(ev.session ? folderKey(ev.bot, ev.session) : ev.bot);
         if (ev.event === "chat.reset" && ev.session) void loadThreads(ev.bot);
         // the chat's turn spoke: a message held behind it waits the full quiet time again
         if (quietFor.has(ev.session ? folderKey(ev.bot, ev.session) : ev.bot)) watchTurn(ev.session ? folderKey(ev.bot, ev.session) : ev.bot);
         // After a turn the person pointed at a thread, re-read the places so the bot's new reply shows there.
-        if (ev.event === "turn.end" && lastUserReplied(state, ev.bot)) void loadElsewhere(ev.bot);
+        if (ev.event === "turn.end" && lastUserReplied(state, ev.bot)) void loadElsewhere(ev.bot, undefined, true);
         if (ev.event === "routine.ran") void loadRoutines(ev.bot);
         if (ev.event === "message" && ev.watch && !ev.session && ev.bot === state.selectedBot) markWatchSeen(ev.bot);
         if (ev.event === "routine.ran" || ev.event === "routines.update" || ev.event === "routine.added" || ev.event === "brief.ready")
@@ -5667,7 +5702,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           for (const [key, writes] of modelWrites) if (writes.bot === ev.bot) modelWrites.delete(key);
           modelsSeq[ev.bot] = (modelsSeq[ev.bot] ?? 0) + 1;
           delete modelsLoadedAt[ev.bot];
-          if (state.chats[ev.bot]?.loaded) void readChat(ev.bot).catch(() => {});
+          if (interrupted || state.chats[ev.bot]?.loaded) void readChat(ev.bot).catch(() => {});
           else if (selectUnlisted(state).some((b) => b.name === ev.bot)) void peekAsks(ev.bot);
           if (state.selectedBot === ev.bot) void loadModels(ev.bot);
           // its threads that were read — or any listed/selected bot whose initial thread.list failed while offline —
@@ -5745,7 +5780,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           if (b.name !== first && pendingRestoredQueues.has(b.name)) toOpen.add(b.name);
         }
         await Promise.allSettled([
-          ...[...toOpen].map((name) => loadChat(name)),
+          ...[...toOpen].map(readChat),
           // every listed sidebar bot, not only `online` ones: at cold boot (bridge without --eager) bots.list
           // reports offline until attached on demand; thread.list attaches and loads threads, and if a bot is
           // genuinely offline it is caught silently and retried when the bot comes online
@@ -6470,7 +6505,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     async discardLost(bot, session) {
       await bridge.request("chat.discard", session ? { bot, session } : { bot });
-      if (!session) await loadChat(bot).catch(() => {});
+      if (!session) await readChat(bot).catch(() => {});
       else if ((state.threads[bot] ?? []).some((r) => r.thread === session)) await loadThread(bot, session);
       else if (state.herSession[bot] === session) await actions.openHer(bot);
       else dispatch({ type: "chat.lost", bot: folderKey(bot, session), lost: [] });

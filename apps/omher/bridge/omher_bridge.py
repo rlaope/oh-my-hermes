@@ -17472,6 +17472,7 @@ class PeerLink:
         for fut in list(self.pending.values()):
             if not fut.done():
                 fut.set_exception(BridgeError("bot_offline", f"lost the link to {self.label}"))
+                fut.exception()
         self.pending.clear()
         if self.on_lost is not None:
             with contextlib.suppress(Exception):
@@ -19249,6 +19250,13 @@ class Conn:
         self.last_thinking = -1e9
         self.last_elsewhere_emit = -1e9
         self.elsewhere_sig = None
+        self.elsewhere_resync = False
+        self.elsewhere_retry = object()
+        self.elsewhere_refresh = None
+        self.elsewhere_revision = 0
+        self.elsewhere_snapshot = None
+        self.elsewhere_trailing = None
+        self.elsewhere_seen = deque(maxlen=64)
         self.prompts: dict[str, int | None] = {}  # open prompt_id -> execution_generation
         self.replying: dict[str, PromptReply] = {}
         self.prompt_replay: dict[tuple[str, str], int | None] = {}
@@ -19493,6 +19501,7 @@ class Bridge:
         self.conns: dict[str, Conn] = {}
         # in-flight chat.open / thread.open per chat (local or peer): overlapping opens join the first (#3281)
         self._opening: dict[tuple, asyncio.Future] = {}
+        self._chat_epochs: dict[str, object] = {}
         # rule 59: delivery id -> (receiving bot, the bot its receipt names, the message as drawn): a teammate's message
         # drawn live before its sender's ack was seen, drawn again with that bot once the ack comes
         self.unproved: dict[str, tuple[str, str, dict]] = {}
@@ -19957,6 +19966,7 @@ class Bridge:
                     client = await (self.gateway_factory(stack, bot["path"]) if endpoint is None
                                     else self.gateway_factory(stack, bot["path"], endpoint=endpoint))
             except asyncio.CancelledError:
+                conn.connecting = False
                 with contextlib.suppress(BaseException):
                     await stack.aclose()
                 raise
@@ -19972,14 +19982,49 @@ class Bridge:
             conn.stack, conn.client, conn.connecting, conn.failed_msg = stack, client, False, ""
             conn.dropped = asyncio.Event()
             conn.pump = self._spawn(self._pump(conn))
-            back = conn.lost and name not in self._reattaching
-            if back:
-                conn.lost = False
+            self._spawn(self._monitor_connection(conn, conn.dropped))
+            attached = conn.dropped
         await self.emit("bot.status", name, status="online", running=conn.in_turn)
+        if attached.is_set() or conn.dropped is not attached or self.conns.get(name) is not conn:
+            raise BridgeError("lost", "Connection replaced during attachment")
         self._maybe_schedule_discord_emoji_sync(conn.bot)
-        if back:  # attached again after its gateway went away: its open chats re-read, as after omher's own restart
+        if conn.lost and name not in self._reattaching:
+            conn.lost = False
             await self.emit("bot.restarted", name, ok=True)
+            self._check_chat_connection(conn, attached)
         return conn
+
+    @staticmethod
+    def _transport_lost(client) -> bool:
+        reader = getattr(client, "reader", None)
+        if reader is not None and reader.done():
+            return True
+        ws = getattr(client, "websocket", None)
+        if getattr(getattr(ws, "state", None), "name", None) in ("CLOSED", "CLOSING"):
+            return True
+        transport = getattr(ws, "transport", None)
+        sock = transport.get_extra_info("socket") if transport is not None else None
+        if sock is not None:
+            try:
+                sock.getpeername()
+            except OSError as exc:
+                return exc.errno in (errno.ENOTCONN, errno.EBADF, errno.ECONNRESET)
+        return False
+
+    async def _monitor_connection(self, conn: Conn, dropped: asyncio.Event) -> None:
+        while not dropped.is_set() and conn.dropped is dropped:
+            try:
+                await asyncio.wait_for(dropped.wait(), 5.0)
+            except TimeoutError:
+                if conn.dropped is dropped and not dropped.is_set():
+                    await self._check_connection(conn)
+
+    async def _check_connection(self, conn: Conn) -> None:
+        if not conn.connected or self.conns.get(conn.name) is not conn or conn.name in self._reattaching:
+            return
+        if self._transport_lost(conn.client) or (conn.pump is not None and conn.pump.done()):
+            log.warning("gateway monitor: closed transport or stopped event pump")
+            await self._drop(conn, reason="gateway disconnected")
 
     def _lost(self, conn: Conn) -> None:
         """The bot's gateway went away, or did not answer, without omher restarting it: look for it until it is back."""
@@ -20008,13 +20053,16 @@ class Bridge:
                 except BridgeError:
                     return  # the profile is gone
                 try:
-                    ready = await self.gateway_probe(bot["path"])
+                    async with asyncio.timeout(self.connect_timeout):
+                        ready = await self.gateway_probe(bot["path"])
                 except RecoveryUnsupported as e:
                     log.info("not reattaching %s by itself: %s", name, e)
                     return
                 except Exception as e:
                     log.debug("discovery for %s failed: %s", name, e)
                     ready = None
+                if self.conns.get(name) is not conn or conn.connected or not conn.lost:
+                    return
                 if not ready or name in self._reattaching:
                     continue
                 conn.failed_at, conn.failed_msg = 0.0, ""
@@ -20022,11 +20070,26 @@ class Bridge:
                     await self._conn(name, endpoint=ready)
                 except BridgeError:
                     continue
-                return  # back: a later loss starts a new look from the short wait
+                if conn.connected or not conn.lost:
+                    return
         finally:
             self._recovering.discard(name)
 
     async def _drop(self, conn: Conn, *, emit: bool = True, reason: str = "") -> None:
+        dropped = conn.dropped
+        if emit:
+            conn.lost = True
+        self._models_inflight.pop(conn.name, None)
+        self._chat_epochs.pop(conn.name, None)
+        conn.elsewhere_revision += 1
+        conn.elsewhere_refresh = conn.elsewhere_snapshot = conn.elsewhere_sig = None
+        conn.elsewhere_resync = emit
+        conn.elsewhere_retry = object()
+        conn.elsewhere_seen.clear()
+        conn.last_elsewhere_emit = -1e9
+        if conn.elsewhere_trailing is not None:
+            conn.elsewhere_trailing.cancel()
+            conn.elsewhere_trailing = None
         if conn.persistent:
             conn.persistent.hold("Gateway disconnected")
             conn.persistent = None
@@ -20071,27 +20134,41 @@ class Bridge:
             with contextlib.suppress(BaseException):
                 await pump
         if stack is not None:
-            with contextlib.suppress(BaseException):
-                await stack.aclose()
-        if emit:
+            try:
+                async with asyncio.timeout(self.connect_timeout):
+                    await stack.aclose()
+            except Exception as exc:
+                log.warning("gateway cleanup failed: %s", type(exc).__name__)
+
+        def current_loss():
+            return self.conns.get(conn.name) is conn and conn.dropped is dropped and not conn.connected
+
+        if emit and current_loss():
             for rid, (_raw_id, _method, session_tag) in dropped_device:
                 await self.emit("device.expired", conn.name, request_id=rid, reason="disconnected",
                                 **({"session": session_tag} if session_tag else {}))
+                if not current_loss():
+                    return
             for f in folders:
                 if f.in_turn:
                     f.in_turn = False
                     await self.emit("turn.end", conn.name, session=f.id, outcome="error", error=reason or "gateway disconnected")
                 elif f.bg_waiting > 0:
                     await self.emit("chat.bg", conn.name, session=f.id, bg_waiting=0)
+                if not current_loss():
+                    return
                 if f.kind == "folder":  # a thread stays listed: the next open attaches it again
                     await self.emit("folder.closed", conn.name, session=f.id, reason=reason or "gateway disconnected")
+                    if not current_loss():
+                        return
             if was_turn:
                 await self.emit("turn.end", conn.name, outcome="error", error=reason or "gateway disconnected")
             elif was_bg > 0:
                 await self.emit("chat.bg", conn.name, bg_waiting=0)
-            conn.failed_at, conn.failed_msg = self.clock(), reason or f"{conn.name} is offline"
-            self._lost(conn)
-            await self.emit("bot.status", conn.name, status="offline", running=False)
+            if current_loss():
+                conn.failed_at, conn.failed_msg = self.clock(), reason or f"{conn.name} is offline"
+                self._lost(conn)
+                await self.emit("bot.status", conn.name, status="offline", running=False)
 
     async def _call(self, conn: Conn, method: str, **params):
         """RPC with connection-loss handling: a dead gateway turns the bot offline."""
@@ -20102,6 +20179,9 @@ class Bridge:
             raise
         except Exception as e:
             if _named(e, "GatewayClientError") and not _named(e, "GatewayRPCError"):
+                if (method == "model.options" and isinstance(e.__cause__, TimeoutError)
+                        and conn.client is client and not self._transport_lost(client)):
+                    raise BridgeError("timeout", "Model options timed out; try again.") from None
                 if conn.client is client:  # a late poll failure must not drop a new connection
                     await self._drop(conn, reason=str(e))
                 raise BridgeError("bot_offline", f"{conn.name} lost its gateway: {e}")
@@ -20198,14 +20278,23 @@ class Bridge:
     async def _coalesce_chat_open(self, bot: str, existing_only: bool, work, *, budget: float | None = None) -> Reply:
         """Coalesce ``chat.open`` for ``bot`` while keeping ``existing_only`` from creating a Bot Chat and letting a
         full open proceed if an overlapping ``existing_only`` peek answered ``not_found``."""
-        full_key = ("chat", bot, False)
-        peek_key = ("chat", bot, True)
+        epoch = self._chat_epochs.setdefault(bot, object())
+        reply = await self._open_in_epoch(bot, epoch, existing_only, work, budget)
+        if self._chat_epochs.get(bot) is not epoch:
+            raise BridgeError("lost", "Chat read interrupted by reconnect")
+        return reply
+
+    async def _open_in_epoch(self, bot, epoch, existing_only, work, budget) -> Reply:
+        full_key = ("chat", bot, False, epoch)
+        peek_key = ("chat", bot, True, epoch)
         if existing_only:
             pending = self._opening.get(full_key) or self._opening.get(peek_key)
             if pending is not None:
                 return await self._join_opening(pending)
             return await self._coalesce_open(peek_key, work, budget=budget)
         while True:
+            if self._chat_epochs.get(bot) is not epoch:
+                raise BridgeError("lost", "Chat read interrupted by reconnect")
             pending = self._opening.get(full_key)
             if pending is not None:
                 return await self._join_opening(pending)
@@ -20274,6 +20363,15 @@ class Bridge:
                                 **({"session": session_tag} if session_tag else {}))
                 return
         if typ == "sessions.changed":
+            profiles = payload.get("profiles")
+            if (isinstance(profiles, list) and profiles and all(isinstance(p, str) and p for p in profiles)
+                    and conn.name not in profiles):
+                return
+            notice = payload.get("broadcast_id")
+            if isinstance(notice, str) and notice and len(notice) <= 256:
+                if notice in conn.elsewhere_seen:
+                    return
+                conn.elsewhere_seen.append(notice)
             return await self._elsewhere_changed(conn)
         if typ == "cron.changed":  # Hermes saw the bot's jobs.json move: re-read it now, not at the next poll
             return await self.poll_routines_once()
@@ -20286,10 +20384,27 @@ class Bridge:
             await self._elsewhere_changed(conn)
 
     async def _elsewhere_changed(self, conn: Conn) -> None:
-        now = self.clock()
-        if now - conn.last_elsewhere_emit >= 1.0:
-            conn.last_elsewhere_emit = now
+        conn.elsewhere_refresh = conn.elsewhere_snapshot = None
+        conn.elsewhere_revision += 1
+        conn.elsewhere_retry = object()
+        delay = 1.0 - (self.clock() - conn.last_elsewhere_emit)
+        if delay <= 0:
+            if conn.elsewhere_trailing is not None:
+                conn.elsewhere_trailing.cancel()
+                conn.elsewhere_trailing = None
+            conn.last_elsewhere_emit = self.clock()
             await self.emit("elsewhere.update", conn.name)
+        elif conn.elsewhere_trailing is None:
+            dropped = conn.dropped
+
+            async def flush():
+                await asyncio.sleep(delay)
+                if conn.dropped is dropped and not dropped.is_set():
+                    conn.elsewhere_trailing = None
+                    conn.last_elsewhere_emit = self.clock()
+                    await self.emit("elsewhere.update", conn.name)
+
+            conn.elsewhere_trailing = self._spawn(flush())
 
     async def _chat_emit(self, conn: Conn, chat: FolderChat | None, event: str, **fields) -> None:
         """An event of the main chat (``chat`` None) or of a folder chat (tagged with ``session``)."""
@@ -21087,11 +21202,19 @@ class Bridge:
         ``existing_only`` a bot that has no Bot Chat yet gets none and the op answers ``not_found``: a bot outside
         the sidebar list is asked for its waiting prompts this way, and asking must not make its Bot Chat. One at a
         time per connection: two at once would both find none and make two."""
+        dropped = conn.dropped
         async with conn.main_lock:
+            self._check_chat_connection(conn, dropped)
             return await self._attach_main(conn, existing_only)
 
+    def _check_chat_connection(self, conn: Conn, dropped: asyncio.Event) -> None:
+        if dropped.is_set() or conn.dropped is not dropped or self.conns.get(conn.name) is not conn:
+            raise BridgeError("lost", "Chat read interrupted by reconnect")
+
     async def _attach_main(self, conn: Conn, existing_only: bool) -> dict:
+        dropped = conn.dropped
         rows = (await self._read_call(conn, "session.list", title=BOT_CHAT_TITLE, include_hidden=True, limit=5)).get("sessions") or []
+        self._check_chat_connection(conn, dropped)
         if rows:
             stored = rows[0].get("resolved_id") or rows[0]["id"]
             snap = await self._read_call(conn, "session.resume", session_id=stored)
@@ -21100,6 +21223,7 @@ class Bridge:
             raise BridgeError("not_found", "this bot has no Bot Chat yet")
         else:
             snap = await self._read_call(conn, "session.create", title=BOT_CHAT_TITLE, hidden=True, follow_profile_config=True)
+            self._check_chat_connection(conn, dropped)
             try:  # materialise the row now, like Hermes' own desktop, so a second open finds it
                 async with asyncio.timeout(2 * self.read_rpc_timeout):
                     await self._set_meta(conn, snap["session_id"], "rename", title=BOT_CHAT_TITLE)
@@ -21107,6 +21231,7 @@ class Bridge:
                 if _named(e, "GatewayClientError") and not _named(e, "GatewayRPCError"):
                     raise
                 log.debug("naming the Bot Chat after create failed: %s", e)
+        self._check_chat_connection(conn, dropped)
         if conn.persistent and (conn.main_id != snap["session_id"] or
                                 conn.main_stored != (snap.get("stored_session_id") or snap["session_id"])):
             conn.persistent.hold("Chat changed")
@@ -21191,6 +21316,7 @@ class Bridge:
 
         async def run() -> Reply:
             conn = await self._conn(bot_name)
+            dropped = conn.dropped
             snap = await self._ensure_main(conn, existing_only=existing_only)
             info = snap.get("info") if isinstance(snap.get("info"), dict) else {}
             bot = conn.bot
@@ -21208,7 +21334,9 @@ class Bridge:
                     senders = await asyncio.to_thread(self._senders, conn, snap.get("messages"), bots, known)
                     acked: dict[str, str] = {}
                     sent: dict[str, str] = {}
+                    self._check_chat_connection(conn, dropped)
                     receipts, timings = await asyncio.to_thread(_chat_history, self.omher_home, conn.name, conn.main_stored)
+                    self._check_chat_connection(conn, dropped)
                     active = _resumed_work(snap, receipts, timings) if running else {}
                     messages = chat_messages(snap.get("messages"), conn.watch_names, running, main=True, bots=bots, senders=senders,
                                              acked=acked, sent=sent, work_receipts=receipts, work_timings=timings,
@@ -21217,7 +21345,9 @@ class Bridge:
                     await self._own_acks(conn, sent)
             except (asyncio.TimeoutError, TimeoutError):
                 raise BridgeError("timeout", "the gateway did not answer in time") from None
+            self._check_chat_connection(conn, dropped)
             bg_res = 0 if running else await self._session_bg_waiting(conn, conn.main_id)
+            self._check_chat_connection(conn, dropped)
             bg_waiting = conn.bg_waiting if bg_res is None else bg_res
             conn.bg_waiting = bg_waiting
             if bg_waiting > 0:
@@ -23781,14 +23911,21 @@ class Bridge:
         loop = asyncio.get_running_loop()
         fut: asyncio.Future = loop.create_future()
         self._models_inflight[conn.name] = fut
+        dropped = conn.dropped
         try:
             out = await self._load_models_options(conn)
+            if dropped.is_set() or conn.dropped is not dropped:
+                raise BridgeError("lost", "Model options interrupted by reconnect")
             if not fut.done():
                 fut.set_result(out)
             return out
         except BaseException as exc:
             if not fut.done():
-                fut.set_exception(exc)
+                if isinstance(exc, asyncio.CancelledError):
+                    fut.cancel()
+                else:
+                    fut.set_exception(exc)
+                    fut.exception()
             raise
         finally:
             if self._models_inflight.get(conn.name) is fut:
@@ -27611,18 +27748,33 @@ class Bridge:
         async def poll() -> None:
             for conn in pending:
                 dropped = conn.dropped
-                if not conn.connected or self.conns.get(conn.name) is not conn:
+                if (not conn.connected or conn.lost or conn.name in self._reattaching
+                        or self.conns.get(conn.name) is not conn):
                     continue
                 try:
-                    sig = [(a["id"], a["running"], a["message_count"]) for a in await self._elsewhere_rows(conn)]
+                    revision = conn.elsewhere_revision
+                    main = conn.main_ids
+                    rows = await self._elsewhere_rows(conn)
+                    if revision != conn.elsewhere_revision or main != conn.main_ids:
+                        continue
+                    sig = [(a["id"], a["running"], a["message_count"]) for a in rows]
                 except Exception:
                     continue
                 if dropped.is_set() or dropped is not conn.dropped or self.conns.get(conn.name) is not conn:
                     continue  # a late answer from a lost connection must not advance its replacement
                 changed = conn.elsewhere_sig is not None and sig != conn.elsewhere_sig
+                if changed and not conn.elsewhere_resync:
+                    conn.elsewhere_retry = object()
+                changed = changed or conn.elsewhere_resync
+                conn.elsewhere_resync = False
                 conn.elsewhere_sig = sig
                 if changed:
-                    await self.emit("elsewhere.update", conn.name)
+                    if self.local_desktop:
+                        snapshot = uuid.uuid4().hex
+                        conn.elsewhere_snapshot = (snapshot, self.clock(), main, rows)
+                        await self.emit("elsewhere.update", conn.name, snapshot=snapshot)
+                    else:
+                        await self.emit("elsewhere.update", conn.name)
 
         await asyncio.gather(*(poll() for _ in range(min(len(connected), ELSEWHERE_POLL_WORKERS))))
 
@@ -27919,10 +28071,15 @@ class Bridge:
                         "error": {"code": 4403, "message": "omher desktop UI is not connected"},
                     }, PEER_LIST_TIMEOUT)
             return
+        if session is None and (event == "bot.restarted" or (event == "bot.status" and f.get("status") == "offline")):
+            self._chat_epochs.pop(f"{link.peer}:{bot}", None)
         await self.emit(event, f"{link.peer}:{bot}", **fields)
 
     async def _peer_turns_end(self, link: PeerLink, reason: str) -> None:
         """A link that went away ends its bots' live turns as stopped, at once; nothing is sent again."""
+        for key in tuple(self._chat_epochs):
+            if key.startswith(f"{link.peer}:"):
+                del self._chat_epochs[key]
         running, link.running = set(link.running), set()
         for bot in sorted(running):
             await self.emit("turn.end", f"{link.peer}:{bot}", outcome="interrupted", error=reason)
@@ -27976,6 +28133,26 @@ class Bridge:
 
     async def _elsewhere_rows(self, conn: Conn) -> list[dict]:
         """The same filtered, ordered window drives both change detection and the displayed list."""
+        flight = conn.elsewhere_refresh
+        if (flight is None or flight[0] is not conn.dropped or flight[1] is not conn.client
+                or flight[2].done()):
+            conn.elsewhere_snapshot = None
+            reads = self._spawn(self._fetch_elsewhere(conn))
+            flight = conn.elsewhere_refresh = (conn.dropped, conn.client, reads)
+
+            def finished(task):
+                if not task.cancelled():
+                    task.exception()
+                if conn.elsewhere_refresh is flight:
+                    conn.elsewhere_refresh = None
+
+            reads.add_done_callback(finished)
+        rows = await asyncio.shield(flight[2])
+        if flight[0] is not conn.dropped or flight[0].is_set() or flight[1] is not conn.client:
+            raise BridgeError("lost", "Session list interrupted by reconnect")
+        return [dict(row) for row in rows]
+
+    async def _fetch_elsewhere(self, conn: Conn) -> list[dict]:
         stored, live, active = await asyncio.gather(
             self._list(conn, limit=60, scope="stored"), self._list(conn, limit=60),
             self._call(conn, "session.active_list"), return_exceptions=True)
@@ -28015,9 +28192,25 @@ class Bridge:
         out.sort(key=lambda a: a["last_active"], reverse=True)
         return out[:MAX_ELSEWHERE]
 
-    async def _elsewhere(self, conn: Conn) -> list[dict]:
-        out = await self._elsewhere_rows(conn)
+    async def _elsewhere(self, conn: Conn, snapshot=None) -> list[dict]:
+        dropped = conn.dropped
+        revision = conn.elsewhere_revision
+        main = conn.main_ids
+        retry = conn.elsewhere_retry
+        saved = conn.elsewhere_snapshot
+        if (saved and snapshot == saved[0] and 0 <= self.clock() - saved[1] <= 1.0
+                and main == saved[2]):
+            out = [dict(row) for row in saved[3]]
+        else:
+            out = await self._elsewhere_rows(conn)
         facts = await asyncio.to_thread(read_session_facts, conn.bot["path"], [a["id"] for a in out])
+        if dropped.is_set() or dropped is not conn.dropped:
+            raise BridgeError("lost", "Session list interrupted by reconnect")
+        if revision != conn.elsewhere_revision or main != conn.main_ids:
+            if revision == conn.elsewhere_revision and retry is not None and retry is conn.elsewhere_retry:
+                conn.elsewhere_retry = None
+                conn.elsewhere_resync = True
+            raise BridgeError("superseded", "Session list changed while loading")
         for a in out:
             f = facts.get(a["id"]) or {}
             a["url"], a["place"] = origin_link(a["source"], f.get("origin") or {})
@@ -28029,7 +28222,7 @@ class Bridge:
 
     async def op_elsewhere_list(self, p) -> dict:
         conn = await self._conn(p.get("bot"))
-        return {"sessions": await self._elsewhere(conn)}
+        return {"sessions": await self._elsewhere(conn, p.get("snapshot"))}
 
     # ------------------------------------------------------------ OMH memory operations
 
