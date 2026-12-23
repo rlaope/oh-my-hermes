@@ -11,6 +11,7 @@ metadata:
     role: planner
     quality_tier: planning-gated
     related_skills: [omh-paper-learning, omh-materials-package, omh-apps, omh-content-operator]
+    fallback_for_tools: [skill_view]
 ---
 
 # Curriculum Design

@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: ops-blueprint-gated
     related_skills: [omh-lifecycle-growth, omh-report-package, omh-materials-package, omh-reliability-review, omh-gateway-intent-card, omh-spend-gate]
+    fallback_for_tools: [skill_view]
 ---
 
 # Automation Blueprint

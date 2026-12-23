@@ -11,6 +11,7 @@ metadata:
     role: planner
     quality_tier: reviewed-plan-gated
     related_skills: [ulw-plan, ulw-interview, omh-code-review, ulw-qa]
+    fallback_for_tools: [skill_view]
 ---
 
 # Adversarial Consensus

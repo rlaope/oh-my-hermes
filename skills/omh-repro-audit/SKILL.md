@@ -11,6 +11,7 @@ metadata:
     role: researcher
     quality_tier: evidence-gated
     related_skills: [omh-app-debugging]
+    fallback_for_tools: [skill_view]
 ---
 
 # Repro Audit

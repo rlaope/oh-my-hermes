@@ -11,6 +11,7 @@ metadata:
     role: guide
     quality_tier: workflow-surface-gated
     related_skills: [omh-build-failure-triage, omh-agent-debug, omh-security-safety-review]
+    fallback_for_tools: [skill_view]
 ---
 
 # Command Operator

@@ -42,7 +42,7 @@ budget does not silently reset a search plan's cumulative budget.
 
 | Surface | Available behavior | Boundary |
 | --- | --- | --- |
-| **Native Hermes** with enabled OMH plugin, package backend and standard host context | Optional `omh_search` plan/merge/assess local processing, plus existing research guidance | Hermes executes every real search/read, controls tool timeouts/cancellation and checks live authorization; the helper is not a search engine |
+| **Native Hermes** with enabled OMH plugin, package backend and standard host context | Existing research guidance; the optional `omh_search` helper was retired in F7, so every run is the skill-only fallback | Hermes executes every real search/read, controls tool timeouts/cancellation and checks live authorization; the helper is not a search engine |
 | **Native Hermes**, plugin off, helper disabled/missing, backend unavailable, missing host context or full state capacity | Same method as an explicitly reported skill-only fallback using available host tools | No claim that structured helper validation or anchoring ran; conversation accounting is not enforcement |
 | **Portable** Agent Skills hosts | Shipped method, exact progressive field readout and complete synthetic payload examples, used with the host's available tools | Native Hermes hook/helper/context transport is not promised; no emulation of authentication or durable accounting |
 | **Unsupported** source/connector, no search backend or no current authorization | Explain the missing capability, use supplied material if useful, or request the smallest necessary access | No zero-result fiction, automatic setup, background crawling or invented findings |

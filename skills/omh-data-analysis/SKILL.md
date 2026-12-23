@@ -11,6 +11,7 @@ metadata:
     role: guide
     quality_tier: workflow-surface-gated
     related_skills: [omh-geospatial-analysis, omh-finance-analysis, omh-materials-package]
+    fallback_for_tools: [skill_view]
 ---
 
 # Data Analysis

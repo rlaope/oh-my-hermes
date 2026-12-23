@@ -11,6 +11,7 @@ metadata:
     role: reviewer
     quality_tier: evidence-gated
     related_skills: [omh-verification-gate, ulw-loop]
+    fallback_for_tools: [skill_view]
     requires_tools: [omh_jev_ask]
 ---
 

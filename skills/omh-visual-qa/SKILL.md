@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: visual-qa-gated
     related_skills: [omh-frontend, omh-image-cards, dogfood]
+    fallback_for_tools: [skill_view]
 ---
 
 # Visual Qa

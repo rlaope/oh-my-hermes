@@ -101,7 +101,9 @@ class CodingCoreSkillCommandTests(unittest.TestCase):
         guidance = _reference("research", "references/search-method.md")
         self.assertNotIn("each wave is a new plan", guidance)
         evidence = _reference("research", "references/evidence-records.md")
-        self.assertIn("accepts one `plan` per host request", evidence)
+        # F7 retired the omh_search tool; the one-plan-per-request rule stays, stated without it.
+        self.assertIn("One host request gets one search plan", evidence)
+        self.assertNotIn("`omh_search`", evidence)
         self.assertIn("`invalid_budget`", evidence)
         self.assertIn("research_progress/v1", evidence)
 

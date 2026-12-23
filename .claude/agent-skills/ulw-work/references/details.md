@@ -4,6 +4,7 @@
 
 ## First Steps
 
+- When the person authorized a merge or deploy, carry it as the prepared step after verification, still gated on observed evidence; never turn an authorized merge or deploy into 'no merge'. Keep continuity in a durable goal record: a delegated subtask finishing is not the goal finishing, and never write continuity into the product repo's `.omo` or `.omx` runtime-evidence dirs.
 - Initialize an English phase checklist through the host's task mechanism or a durable file: bootstrap, each implementation/verification lane, independent review, and evidence/cleanup close. Keep one outcome active and update declarations from observed results.
 
 ## Do Not Use When

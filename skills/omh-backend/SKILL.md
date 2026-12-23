@@ -11,6 +11,7 @@ metadata:
     role: planner
     quality_tier: backend-contract-gated
     related_skills: [omh-relational-db, omh-frontend, omh-security-safety-review, omh-verification-gate, omh-rust, omh-data-pipelines]
+    fallback_for_tools: [skill_view]
 ---
 
 # Backend

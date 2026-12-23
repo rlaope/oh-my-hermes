@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: evidence-gated
     related_skills: [omh-live-info, omh-data-analysis, omh-apps, omh-sales-pipeline-review, omh-decide, omh-internal-audit]
+    fallback_for_tools: [skill_view]
 ---
 
 # Finance Analysis

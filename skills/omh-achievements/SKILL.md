@@ -10,6 +10,7 @@ metadata:
     phase: telemetry-card
     role: tracker
     quality_tier: workflow-surface-gated
+    fallback_for_tools: [skill_view]
 ---
 
 # Achievements

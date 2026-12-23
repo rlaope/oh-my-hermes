@@ -11,6 +11,7 @@ metadata:
     role: memory-keeper
     quality_tier: workflow-surface-gated
     related_skills: [omh-memory-new, omh-decision-recall, omh-external-connector-readiness]
+    fallback_for_tools: [skill_view]
 ---
 
 # Memory Sync

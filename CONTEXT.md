@@ -113,8 +113,9 @@ _Avoid_: LLM router, model routing (that names executor model selection)
 
 **Route hint**:
 A non-binding recommendation of the nearest OMH workflow for a message, as
-returned by `omh_recommend` or `omh recommend`. It records nothing and
-authorizes nothing.
+returned by `omh recommend`; in a Hermes turn the plugin computes it and names
+its workflows first in the skill line. It records nothing and authorizes
+nothing.
 _Avoid_: dispatch, delegation, decision
 
 **Routing query**:
@@ -215,8 +216,8 @@ reader — the HUD, the OMH TUI, the Desktop pane, the plan-stage gate, the
 stall finding and the continuation drive — reads the record through
 `read_omh_todo` and never asks which tool wrote it. A native write never
 replaces a plan only `omh_todo` can express: one awaiting acceptance or a
-template plan while it is open, or an accepted plan — the one `omh_team`
-binds — until it goes stale; `omh_todo action=clear` is how a session leaves
+template plan while it is open, or an accepted plan — the one an
+`omh_team/v1` record bound — until it goes stale; `omh_todo action=clear` is how a session leaves
 one, and a recorded `deferred_reason` only pauses it (the hold never reads
 it). Only a whole-list write re-declares a record's `source`: an `omh_todo`
 set, or a mirrored `todo_list` write (replacing the plan, or adopting an
@@ -330,7 +331,7 @@ _Avoid_: equating it with OMH itself
 
 **Plugin tool**:
 One of the `omh_*` tools the plugin registers with Hermes (for example
-`omh_recommend`, `omh_hud`, `omh_todo`). Tools are metadata-only; the ones
+`omh_todo`, `omh_status`, `omh_dag`). Tools are metadata-only; the ones
 that write touch only OMH-owned artifacts in the configured OMH home.
 _Avoid_: MCP tool (the MCP bridge is a separate, allowlisted surface), shell
 command
@@ -437,7 +438,7 @@ choice starts nothing), the ready coding nodes go to that owner's fanout
 (`export`) and never to `delegate_task`; verification and review nodes stay
 native. Hermes chat records no such choice; `omh chat` and `omh coding` do.
 Graph topology is decided once, in `plugin_bundle/omh/dag_core.py`, which
-`omh_team` and the fanout contract share.
+`omh_dag` and the fanout contract share.
 _Avoid_: reading `accepted` as verification, a child's `completed` as
 acceptance, a second graph engine
 

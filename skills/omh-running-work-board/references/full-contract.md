@@ -32,7 +32,7 @@ Bad example:
 Required inputs:
 
 - local coding artifacts
-- on Hermes, this conversation's `omh_hud` rows
+- on Hermes, the board's worker rows
 
 Expected outputs:
 

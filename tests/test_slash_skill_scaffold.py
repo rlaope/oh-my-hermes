@@ -244,8 +244,10 @@ class ScaffoldRouteTests(unittest.TestCase):
             result = pre_llm_call(user_message=scaffold("dag-ulw", OWNER_TURN), is_first_turn=True, session_id=PARENT,
                                   turn_id="turn-1", platform="tui", **home.hooks())
         context = str((result or {}).get("context") or "")
-        self.assertIn("selected=dag-ulw", context)
-        self.assertIn("omh_dag define", context)
+        self.assertNotIn("selected=", context)
+        # F7: the define instruction rides the pre_tool_call gate (DagDefineGateTests), not the turn text.
+        self.assertNotIn("omh_dag define", context)
+        self.assertEqual(((result) or {}).get("omh_context_brief", {}).get("route_hint", {}).get("primary_workflow"), "dag-ulw")
 
     def test_pre_llm_call_sends_no_route_hint_over_another_skill(self) -> None:
         with homes() as home:

@@ -11,6 +11,7 @@ metadata:
     role: tracker
     quality_tier: context-budget-gated
     related_skills: [ulw-loop]
+    fallback_for_tools: [skill_view]
 ---
 
 # Context Budget Review

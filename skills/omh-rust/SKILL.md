@@ -11,6 +11,7 @@ metadata:
     role: planner
     quality_tier: rust-safety-gated
     related_skills: [omh-backend, omh-native-debugging, omh-code-review]
+    fallback_for_tools: [skill_view]
 ---
 
 # Rust

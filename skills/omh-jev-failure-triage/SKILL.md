@@ -11,6 +11,7 @@ metadata:
     role: reviewer
     quality_tier: evidence-gated
     related_skills: [omh-build-failure-triage, omh-agent-debug, omh-live-incident-response]
+    fallback_for_tools: [skill_view]
     requires_tools: [omh_jev_ask]
 ---
 

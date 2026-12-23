@@ -11,6 +11,7 @@ metadata:
     role: reviewer
     quality_tier: verification-gated
     related_skills: [omh-visual-qa, omh-production-audit, omh-code-review, test-driven-development]
+    fallback_for_tools: [skill_view]
 ---
 
 # Verification Gate

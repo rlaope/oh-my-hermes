@@ -242,12 +242,17 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
             # 558711 -> 561542 and 149232 -> 150172, digests re-derived: mobile-pair adds one row to each producer
             # (+2831 and +940 with separators); dropping only that row reproduces 5ba8cba6...30c4a at 558711
             # and 99123fd6...95c94 at 149232.
+            # 561542 -> 561532 (F7): running-work-board reads the status board's worker rows instead of the
+            # retired `omh_hud` (-8) and jev-route no longer records through the retired `omh_route_answer` (-2).
+            # Main's visual-skill defect fixes (#4091) moved only frontend, img-summary, show-reel, sprite-forge
+            # and visual-qa rows, sizes cancelling out. Digest re-derived from the merged producer.
             # Digest re-derived for the visual-skill defect fixes: only frontend, img-summary, show-reel,
             # sprite-forge and visual-qa rows moved, their sizes cancel out, and the pin before it was 15351bf6...6a88.
             # 561542 -> 550084 and 150172 -> 147238, digests re-derived: the three design skills folded into
             # frontend and visual-qa leave both producers (itemized at the two release limits).
-            (skill_capabilities, 550084, FULL_ROW_DELTA_CAP,
-             'd582b8870390b0e350a2d863c942ad4300939927fae2447ea0605828fe2c02b2',
+            # Merged: both moves together, 561542 - 10 - 11458 = 550074. Digest re-derived from the merged producer.
+            (skill_capabilities, 550074, FULL_ROW_DELTA_CAP,
+             '74441646458a69e94ed1218fa007118a92fb0d77d598570fead293bc9ec10b51',
              release.FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT),
             (standalone_skill_capability_items, 147238, STANDALONE_ROW_DELTA_CAP,
              'f20107abab6a2cec9912d046a21b8a75d3ef5d36f442e745b843a51413d7c211',
@@ -701,9 +706,30 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # Messenger reporting changes the same three skills. Restoring them reproduces 0686bdcb...17b0.
         # Only maestro and model-setup changed for Opus and Sonnet 5.6. Restoring both gives 3db7b4d0...b00e.
         # Only model-setup changed for the opt-in Antigravity ACP route. Restoring it gives 78a14289...bc3f.
+        # F7: every skill outside the router and doctor gains one frontmatter line,
+        # `fallback_for_tools: [skill_view]`, which hides its index row; no body text
+        # moved. Dropping that line reproduces 3db7b4d0...b00e. Re-derived from the producer.
+        # F7 review: bodies that still told the model to call a retired tool (omh_search, omh_document_plan,
+        # omh_hud, omh_route_answer, omh_team, omh_interact/omh_recommend) now give the path that still
+        # exists; only research, web-research, source-finder, paper-learning, long-document-reading,
+        # running-work-board, jev-route and oh-my-hermes move, and the pin before it was 905bbd5e...2285.
+        # Merged with main: main's Opus/Sonnet 5.6 and Antigravity ACP text in maestro and model-setup plus
+        # every F7 change above. Re-derived from the merged producer.
+        # The visual-skill defect fixes (#4091) change only frontend, img-summary, show-reel, sprite-forge and
+        # visual-qa; merged over every F7 change above and re-derived from the merged producer.
+        # F7 fix 2: rules main's route block carried and no skill held move into dag-ulw, code-review,
+        # plan, ultraperf, ultrawork and maestro (final review of 23f3f0596); only those six bodies move,
+        # and the pin before it was 4fc7db75...a06e.
+        # Last review of 08675b080: code-review's checklist line now lets a required last line follow the
+        # Not checked list; only code-review moves, and the pin before it was 01fb6621...8fd8.
+        # Then ultrawork's merge/continuity rule is reworded to fit the body ceiling (27,300 bytes); only
+        # ultrawork moves, and the pin before it was d91c71da...9144.
         # The visual-skill defect fixes change only frontend, img-summary, show-reel, sprite-forge and
         # visual-qa. Restoring those five gives e8d6254c...199e.
-        self.assertEqual(_digest(legacy_hashes), '42543da6c48dbca68458def2135f35c14d25fc52c3eef484503f44f930761410')
+        # Merged: main's bodies (the three design skills folded into two) plus every F7 change above; dropping the
+        # `fallback_for_tools` line leaves only F7's fourteen edited bodies different from main's.
+        # Re-derived from the merged producer.
+        self.assertEqual(_digest(legacy_hashes), '06c3815ada4fa6179d37ca495ecd028db5eb27c10723bba63ec5d805c3eb42ab')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.
@@ -741,8 +767,11 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # 87866 -> 89388: mobile-pair's Workflow Lane (342) and Runtime Evidence (1180) rails; dropping only
         # that body reproduces 87866.
         # 89388 -> 88737: the tighter dynamic reply-language tail saves 651 repeated bytes.
+        # 88737 -> 88729 (F7 review): the shared search opening says no `omh_search` helper ships instead of
+        # offering it, 8 repeated bytes shorter; measured.
         # 88737 -> 86498: the shared rails of the three design skills folded into frontend and visual-qa.
-        self.assertEqual(legacy['repeated']['bytes'], 86498)
+        # Merged: both moves together, 88737 - 8 - 2239 = 86490; measured.
+        self.assertEqual(legacy['repeated']['bytes'], 86490)
         delta = current['repeated']['bytes'] - legacy['repeated']['bytes']
         self.assertEqual(delta, len(sections['Workflow Lane']) + len(sections['Runtime Evidence']))
         self.assertLessEqual(delta, REPEATED_DELTA_CAP)
@@ -767,9 +796,9 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         from omh.maintenance.drift import budget_metrics
         expected = {
             'skill_index_line_max_chars': 99,  # Word-boundary cut matching Hermes' clip_skill_description (-1).
-            'plugin_tool_schema_chars': 65411,  # dag strict_checks (+116), dag node contract forbidden/stop (+134), Parked DAG waits (+429), delegation backends (+245), six routing-recipe categories (+213), opt-in omh-lsp tools (+2187), opt-in lsp_diagnostics (+396), identity argument (+143), dag node role (+85), dag node owner (+70), dag node local (+37) less the route fallback sentence (-1), then the ultrabrain head in the route example (+5), then omh_dag goal criteria (+226), then the criteria parameter's keep-the-condition description (+95), said in the positive form (+8), then dag node read_only (+45), then the observation parameter's field descriptions and the home-override wording trimmed (-9616), then four tool descriptions said in fewer words (-1225), then unified identities: the omh_dag identity reference (+122), omh_delegate_route `attempt` and identity description (+303), omh_role directory and `identity` argument (+220), then omh_dag escalation (+224), then omh_dag carry_forward (+188), then omh_omher_terminal (+668), then the omh_dag node review_focus (+130), then omh_dag owner accepts a configured executor id (+65: pattern in place of the closed enum, on node and export owner), then the dag-ulw fast path: omh_dag define `fast` (+215) and batched settle `settles` (+379), then omh_memory consolidation `resolve` (+130). omh_ui (+531). Then omh_dag ready `node` for a parked node whose wait ended (+39). Then omh_memory verbatim/wing/room + tightened descriptions (-645). Then the review split: review-deep and review-wide in both category enums (+40). Then omh_dag local inference description (+145). Then omh_dag max_repair_cycles and strategy (+218).
-            'pre_llm_call_context_chars_max': 6001,  # The pi-family runtime rename (+6), the route-hint dedup (-154), then the console choices line (+409), then its ask-shape rule (+53), then tightened skill_candidate_line (-29).
-            'pre_llm_call_context_fallback_chars_max': 7637,  # The same rename (+6), the human-voice primer sentence (+116), the route-hint dedup (-154), then the console choices line (+409), then the mid-turn steer sentence (+117), then the ask-shape rule (+53), then tightened candidate line (-29) and primer scope (+4), then dynamic reply-language rule (-37).
+            'plugin_tool_schema_chars': 41876,  # F7 retires twelve unused plugin tools (-23535). Before: dag strict_checks (+116), dag node contract forbidden/stop (+134), Parked DAG waits (+429), delegation backends (+245), six routing-recipe categories (+213), opt-in omh-lsp tools (+2187), opt-in lsp_diagnostics (+396), identity argument (+143), dag node role (+85), dag node owner (+70), dag node local (+37) less the route fallback sentence (-1), then the ultrabrain head in the route example (+5), then omh_dag goal criteria (+226), then the criteria parameter's keep-the-condition description (+95), said in the positive form (+8), then dag node read_only (+45), then the observation parameter's field descriptions and the home-override wording trimmed (-9616), then four tool descriptions said in fewer words (-1225), then unified identities: the omh_dag identity reference (+122), omh_delegate_route `attempt` and identity description (+303), omh_role directory and `identity` argument (+220), then omh_dag escalation (+224), then omh_dag carry_forward (+188), then omh_omher_terminal (+668), then the omh_dag node review_focus (+130), then omh_dag owner accepts a configured executor id (+65: pattern in place of the closed enum, on node and export owner), then the dag-ulw fast path: omh_dag define `fast` (+215) and batched settle `settles` (+379), then omh_memory consolidation `resolve` (+130). omh_ui (+531). Then omh_dag ready `node` for a parked node whose wait ended (+39). Then omh_memory verbatim/wing/room + tightened descriptions (-645). Then the review split: review-deep and review-wide in both category enums (+40). Then omh_dag local inference description (+145). Then omh_dag max_repair_cycles and strategy (+218).
+            'pre_llm_call_context_chars_max': 4137,  # F7 fix 2 keeps the third lexical candidate (+61). F7 skill line names the decided route first (-11). F7 stops injecting the route hint (-1914). Before: The pi-family runtime rename (+6), the route-hint dedup (-154), then the console choices line (+409), then its ask-shape rule (+53), then tightened skill_candidate_line (-29).
+            'pre_llm_call_context_fallback_chars_max': 5757,  # F7 fix 2 third lexical kept (+61). F7 decided-route-first skill line (-11). F7 route hint and retired-tool primer names (-1930). Before: The same rename (+6), the human-voice primer sentence (+116), the route-hint dedup (-154), then the console choices line (+409), then the mid-turn steer sentence (+117), then the ask-shape rule (+53), then tightened candidate line (-29) and primer scope (+4), then dynamic reply-language rule (-37).
             'awareness_primer_markdown_chars': 4170,  # Human-voice reply sentence (+110), full skill names in the checkpoint (+55), then loadable labels there (+49), on the card and cue lines (+239) and in the lane keys (+78), then the mid-turn steer line (+117).
             'awareness_primer_context_chars': 1677,  # The same sentence (+120), then the mid-turn steer line (+117).
             'awareness_workflow_context_chars_max': 1500,

@@ -11,6 +11,7 @@ metadata:
     role: tracker
     quality_tier: workflow-surface-gated
     related_skills: [omh-workspace-audit]
+    fallback_for_tools: [skill_view]
 ---
 
 # Harness Session Inventory

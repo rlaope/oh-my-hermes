@@ -124,11 +124,10 @@ CLAUSES = {
         "decides presence.",
     ),
     "running-work-board": (
-        "On Hermes, `delegate_task` children and kanban workers of this conversation come from `omh_hud` (its "
-        "`subagents` rows and `kanban` block, read from Hermes' own records) beside the OMH units, each labelled by "
-        "source",
-        "If `omh_hud` is not available, say delegate children and kanban workers were not read rather than implying "
-        "none are running.",
+        "On Hermes, `delegate_task` children and kanban workers come from the same board (its `hermes_workers` rows, "
+        "read from Hermes' own records) beside the OMH units, each labelled by source",
+        "If the board says a Hermes database was not available, say delegate children and kanban workers were not "
+        "read rather than implying none are running.",
     ),
     "cancel": (CANCEL_NO_HOST_KILL, CANCEL_OMH_CLEARS, CANCEL_HOST_STOPS, CANCEL_REPORTING),
     "skill": (SKILL_HERMES_COMMANDS, SKILL_MANAGED_EDIT),

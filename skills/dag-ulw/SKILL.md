@@ -11,6 +11,7 @@ metadata:
     role: tracker
     quality_tier: evidence-gated
     related_skills: [ulw-work, ulw-plan]
+    fallback_for_tools: [skill_view]
 ---
 
 # DAG
@@ -25,6 +26,7 @@ Use `/dag <task>` in OMH to start a graph. `/dag` alone opens the graph. The ins
 
 - Start at once; there is no plan approval. Write the goal in one line, and pass each separately checkable outcome the request names as `criteria` (id and one line); a criterion names the state the person asked for (it works on staging), not that a check was run or its result reported; never ask the person to list them.
 - When the conversation holds a plan the user accepted (from `omh-plan`, `ulw-plan` or `omh-refactor-plan`), build the graph from it instead of re-planning: each task becomes a node with its id, depends_on and write scope, its done check goes into VERIFY and STOP WHEN, and its closing verification task becomes the `role: verify` node; plan only what it leaves open.
+- When the request may be work in several parts or over many targets but gives no change to run on each, do not define a run yet: ask one short question whether to run it as a DAG, then do what the answer says. When its words can mean stopping the run in progress or naming work for a new one, ask one short question that names both readings, cancel (`omh_dag action=cancel`) or a new run, before either. A turn that only stops or checks a run: do not define a new run; call `action=cancel` or `action=status` and say what it showed.
 - Plan the graph and call `omh_dag action=define` with the complete run `goal` and each node's id, label, category, prompt, depends_on, write_scope and role (`build` by default; `baseline`, `verify`, `review`); fix every refusal and read the lint before going on. Never `delegate_task` before `define` returns its calls. The saved goal reaches every native task; local VERIFY does not replace goal acceptance.
 - Small job (at most 3 build and 6 nodes in all, one verify node with no full suite, identity or `local`, no baseline or `owner` node): define with `fast=true`; the parent runs the verify node's check itself and settles it, saving a child and a turn. Guards stay; full-suite or multi-lane work uses a normal run. Several nodes back in one turn: batch `settles`.
 - Keep the plan todo as the run's layers in ONE tool: `todo_list` when `todo_list` is in your tool list or tool_search finds it (OMH mirrors it), else `omh_todo`; an accepted plan stays in `omh_todo`. One item per layer, named for what it delivers, never a list of its nodes (the panel draws those); advance it as each layer settles.

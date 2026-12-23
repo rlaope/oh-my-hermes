@@ -11,6 +11,7 @@ metadata:
     role: planner
     quality_tier: decision-gated
     related_skills: [ulw-context, ulw-interview, ulw-plan, ulw-work, omh-frontend, omh-visual-qa, omh-product-discovery-validation, spike]
+    fallback_for_tools: [skill_view]
 ---
 
 # Decision Prototype

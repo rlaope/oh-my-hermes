@@ -351,15 +351,10 @@ def register(ctx: _PluginContext) -> None:
     from .hooks.verify_hooks import post_api_request, pre_api_request, pre_verify
     from .local_runtime import make_local_tool_check
     from .tools.agent_board_tool import OMH_AGENT_BOARD_SCHEMA, omh_agent_board_handler
-    from .tools.capability_tool import OMH_CAPABILITIES_SCHEMA, omh_capabilities_handler
-    from .tools.chat_tool import OMH_INTERACT_SCHEMA, omh_interact_handler
-    from .tools.context_tool import OMH_CONTEXT_SCHEMA, omh_context_handler
     from .tools.dag_tool import OMH_DAG_SCHEMA, omh_dag_handler
     from .tools.delegate_route_tool import OMH_DELEGATE_ROUTE_SCHEMA, omh_delegate_route_handler
     from .tools.decision_gate_tool import OMH_DECISION_GATE_SCHEMA, omh_decision_gate_handler
-    from .tools.document_plan_tool import OMH_DOCUMENT_PLAN_SCHEMA, omh_document_plan_handler
     from .tools.evidence_tool import OMH_EVIDENCE_SCHEMA, omh_evidence_handler
-    from .tools.hud_tool import OMH_HUD_SCHEMA, omh_hud_handler
     from .tools.jev_ask_tool import OMH_JEV_ASK_SCHEMA, jev_ask_available, omh_jev_ask_handler
     from .tools.lsp_nav_tool import (
         OMH_LSP_DEFINITION_SCHEMA,
@@ -376,16 +371,9 @@ def register(ctx: _PluginContext) -> None:
     from .tools.loop_tool import OMH_LOOP_SCHEMA, omh_loop_handler
     from .tools.memory_tool import OMH_MEMORY_SCHEMA, omh_memory_handler
     from .tools.omher_terminal_tool import OMH_OMHER_TERMINAL_SCHEMA, omh_omher_terminal_handler, omher_present
-    from .tools.probe_tool import OMH_PROBE_SCHEMA, omh_probe_handler
-    from .tools.recommend_tool import OMH_RECOMMEND_SCHEMA, omh_recommend_handler
-    from .tools.resume_tool import OMH_RESUME_SCHEMA, omh_resume_handler
     from .tools.role_tool import OMH_ROLE_SCHEMA, omh_role_handler
-    from .tools.route_answer_tool import OMH_ROUTE_ANSWER_SCHEMA, omh_route_answer_handler
     from .tools.run_summary_tool import OMH_RUN_SUMMARY_SCHEMA, omh_run_summary_handler
-    from .tools.source_trust_tool import OMH_SOURCE_TRUST_SCHEMA, omh_source_trust_handler
-    from .tools.search_tool import OMH_SEARCH_SCHEMA, omh_search_handler
     from .tools.status_tool import OMH_STATUS_SCHEMA, omh_status_handler
-    from .tools.team_tool import OMH_TEAM_SCHEMA, omh_team_handler
     from .tools.todo_tool import OMH_TODO_SCHEMA, omh_todo_handler
     from .tools.ui_tool import OMH_UI_SCHEMA, omh_ui_handler
 
@@ -396,22 +384,6 @@ def register(ctx: _PluginContext) -> None:
         omh_agent_board_handler,
         check_fn=make_local_tool_check("omh_agent_board"),
         description=OMH_AGENT_BOARD_SCHEMA["description"],
-    )
-    _ = ctx.register_tool(
-        "omh_capabilities",
-        _TOOLSET,
-        OMH_CAPABILITIES_SCHEMA,
-        omh_capabilities_handler,
-        check_fn=make_local_tool_check("omh_capabilities"),
-        description=OMH_CAPABILITIES_SCHEMA["description"],
-    )
-    _ = ctx.register_tool(
-        "omh_context",
-        _TOOLSET,
-        OMH_CONTEXT_SCHEMA,
-        omh_context_handler,
-        check_fn=make_local_tool_check("omh_context"),
-        description=OMH_CONTEXT_SCHEMA["description"],
     )
     _ = ctx.register_tool(
         "omh_dag",
@@ -437,28 +409,12 @@ def register(ctx: _PluginContext) -> None:
         description=OMH_DECISION_GATE_SCHEMA["description"],
     )
     _ = ctx.register_tool(
-        "omh_document_plan",
-        _TOOLSET,
-        OMH_DOCUMENT_PLAN_SCHEMA,
-        omh_document_plan_handler,
-        check_fn=make_local_tool_check("omh_document_plan"),
-        description=OMH_DOCUMENT_PLAN_SCHEMA["description"],
-    )
-    _ = ctx.register_tool(
         "omh_gather_evidence",
         _TOOLSET,
         OMH_EVIDENCE_SCHEMA,
         omh_evidence_handler,
         check_fn=make_local_tool_check("omh_gather_evidence"),
         description=OMH_EVIDENCE_SCHEMA["description"],
-    )
-    _ = ctx.register_tool(
-        "omh_hud",
-        _TOOLSET,
-        OMH_HUD_SCHEMA,
-        omh_hud_handler,
-        check_fn=make_local_tool_check("omh_hud"),
-        description=OMH_HUD_SCHEMA["description"],
     )
     # Opt-in semantic navigation tools over Hermes' own LSP service. A
     # dedicated toolset (`omh-lsp`, NOT the shared `omh` toolset) plus
@@ -511,14 +467,6 @@ def register(ctx: _PluginContext) -> None:
         description=OMH_JEV_ASK_SCHEMA["description"],
     )
     _ = ctx.register_tool(
-        "omh_interact",
-        _TOOLSET,
-        OMH_INTERACT_SCHEMA,
-        omh_interact_handler,
-        check_fn=make_local_tool_check("omh_interact"),
-        description=OMH_INTERACT_SCHEMA["description"],
-    )
-    _ = ctx.register_tool(
         "omh_loop",
         _TOOLSET,
         OMH_LOOP_SCHEMA,
@@ -543,43 +491,12 @@ def register(ctx: _PluginContext) -> None:
         description=OMH_OMHER_TERMINAL_SCHEMA["description"],
     )
     _ = ctx.register_tool(
-        "omh_probe",
-        _TOOLSET,
-        OMH_PROBE_SCHEMA,
-        omh_probe_handler,
-        check_fn=make_local_tool_check("omh_probe"),
-        description=OMH_PROBE_SCHEMA["description"],
-    )
-    _ = ctx.register_tool(
-        "omh_recommend",
-        _TOOLSET,
-        OMH_RECOMMEND_SCHEMA,
-        omh_recommend_handler,
-        description=OMH_RECOMMEND_SCHEMA["description"],
-    )
-    _ = ctx.register_tool(
-        "omh_resume",
-        _TOOLSET,
-        OMH_RESUME_SCHEMA,
-        omh_resume_handler,
-        check_fn=make_local_tool_check("omh_resume"),
-        description=OMH_RESUME_SCHEMA["description"],
-    )
-    _ = ctx.register_tool(
         "omh_role",
         _TOOLSET,
         OMH_ROLE_SCHEMA,
         omh_role_handler,
         check_fn=make_local_tool_check("omh_role"),
         description=OMH_ROLE_SCHEMA["description"],
-    )
-    _ = ctx.register_tool(
-        "omh_route_answer",
-        _TOOLSET,
-        OMH_ROUTE_ANSWER_SCHEMA,
-        omh_route_answer_handler,
-        check_fn=make_local_tool_check("omh_route_answer"),
-        description=OMH_ROUTE_ANSWER_SCHEMA["description"],
     )
     _ = ctx.register_tool(
         "omh_run_summary",
@@ -590,35 +507,11 @@ def register(ctx: _PluginContext) -> None:
         description=OMH_RUN_SUMMARY_SCHEMA["description"],
     )
     _ = ctx.register_tool(
-        "omh_source_trust",
-        _TOOLSET,
-        OMH_SOURCE_TRUST_SCHEMA,
-        omh_source_trust_handler,
-        check_fn=make_local_tool_check("omh_source_trust"),
-        description=OMH_SOURCE_TRUST_SCHEMA["description"],
-    )
-    _ = ctx.register_tool(
-        "omh_search",
-        _TOOLSET,
-        OMH_SEARCH_SCHEMA,
-        omh_search_handler,
-        check_fn=make_local_tool_check("omh_search"),
-        description=OMH_SEARCH_SCHEMA["description"],
-    )
-    _ = ctx.register_tool(
         "omh_status",
         _TOOLSET,
         OMH_STATUS_SCHEMA,
         partial(omh_status_handler, group_activity_enabled=activity_enabled, group_activity_observer=activity_status),
         description=OMH_STATUS_SCHEMA["description"],
-    )
-    _ = ctx.register_tool(
-        "omh_team",
-        _TOOLSET,
-        OMH_TEAM_SCHEMA,
-        omh_team_handler,
-        check_fn=make_local_tool_check("omh_team"),
-        description=OMH_TEAM_SCHEMA["description"],
     )
     _ = ctx.register_tool(
         "omh_todo",

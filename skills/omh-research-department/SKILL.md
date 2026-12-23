@@ -11,6 +11,7 @@ metadata:
     role: researcher
     quality_tier: research-ops-gated
     related_skills: [omh-web-research, ulw-research, omh-research-brief, omh-automation-blueprint, competitor-news-monitor, arxiv]
+    fallback_for_tools: [skill_view]
 ---
 
 # Research Department

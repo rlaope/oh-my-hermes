@@ -11,6 +11,7 @@ metadata:
     role: planner
     quality_tier: clarity-gated
     related_skills: [ulw-context, omh-decision-prototype]
+    fallback_for_tools: [skill_view]
 ---
 
 # Deep Interview

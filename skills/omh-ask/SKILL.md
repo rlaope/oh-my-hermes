@@ -11,6 +11,7 @@ metadata:
     role: reviewer
     quality_tier: evidence-gated
     related_skills: [omh-jev-ask, omh-adversarial-consensus]
+    fallback_for_tools: [skill_view]
 ---
 
 # Ask

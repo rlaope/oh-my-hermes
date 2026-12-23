@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: triage-gated
     related_skills: [omh-feedback-triage, omh-content-operator, omh-apps, omh-live-incident-response, omh-reliability-review]
+    fallback_for_tools: [skill_view]
 ---
 
 # Support Operations

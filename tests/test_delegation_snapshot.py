@@ -576,23 +576,17 @@ class HudTests(unittest.TestCase):
                 self.assertTrue(header(payload).replace("[global] ", "").startswith(f"● main │ {expected}"),
                                 header(payload))
 
-    def test_the_model_facing_and_hot_path_readers_leave_the_graph_unread(self) -> None:
-        from omh.plugin_bundle.omh.tools import probe_tool
-        from omh.plugin_bundle.omh.tools.hud_tool import omh_hud_handler
-
+    def test_the_hot_path_reader_leaves_the_graph_unread(self) -> None:
+        # The omh_hud and omh_probe tools that also read this way are retired (F7); the
+        # `delegation_graph=False` reader the dashboard and status lanes call stays.
         with homes() as home:
             three_lanes(home)
             with patch("omh.plugin_bundle.omh.runtime_reader.build_delegation_graph") as build:
-                tool = json.loads(omh_hud_handler({"omh_home": str(home.omh), "hermes_home": str(home.hermes)},
-                                                  session_id=PARENT))
                 lean = read_omh_hud(home.omh, home.hermes, session_ref=PARENT, status={"runs": []},
                                     delegation_graph=False)
-                probe_tool._standalone_probe(omh_home=str(home.omh), hermes_home=str(home.hermes),
-                                             include_parity=False, include_roadmap=False)
             build.assert_not_called()
-            for payload in (tool, lean):
-                self.assertEqual((payload["delegation_graph"]["status"], payload["delegation_graph"]["reason"]),
-                                 ("inactive", "not_requested"))
+            self.assertEqual((lean["delegation_graph"]["status"], lean["delegation_graph"]["reason"]),
+                             ("inactive", "not_requested"))
 
     def test_omh_hud_graph_prints_the_view(self) -> None:
         with homes() as home:

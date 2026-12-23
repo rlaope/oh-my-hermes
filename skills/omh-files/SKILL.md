@@ -11,6 +11,7 @@ metadata:
     role: guide
     quality_tier: workflow-surface-gated
     related_skills: [omh-materials-package, omh-deliverable-package]
+    fallback_for_tools: [skill_view]
 ---
 
 # Workspace File Operator

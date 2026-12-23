@@ -11,6 +11,7 @@ metadata:
     role: planner
     quality_tier: codegraph-gated
     related_skills: [omh-codegraph-refresh, omh-codebase-onboarding, omh-image-cards, architecture-diagram]
+    fallback_for_tools: [skill_view]
 ---
 
 # Codebase Uml

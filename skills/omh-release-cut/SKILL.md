@@ -11,6 +11,7 @@ metadata:
     role: planner
     quality_tier: rollback-trigger-gated
     related_skills: [omh-deploy-and-monitor, omh-live-incident-response, omh-production-audit, omh-commit-pr-authoring, omh-mobile-release]
+    fallback_for_tools: [skill_view]
 ---
 
 # Release Cut

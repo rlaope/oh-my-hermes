@@ -11,6 +11,7 @@ metadata:
     role: guide
     quality_tier: workflow-surface-gated
     related_skills: [omh-visual-qa, omh-web-research, omh-spend-gate, computer-use]
+    fallback_for_tools: [skill_view]
 ---
 
 # Browser Operator

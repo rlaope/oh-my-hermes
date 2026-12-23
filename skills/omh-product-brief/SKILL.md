@@ -11,6 +11,7 @@ metadata:
     role: planner
     quality_tier: planning-gated
     related_skills: [omh-feedback-triage, omh-product-discovery-validation, omh-lifecycle-growth, omh-decide, ulw-plan, ulw-work, omh-apps]
+    fallback_for_tools: [skill_view]
 ---
 
 # Product Brief

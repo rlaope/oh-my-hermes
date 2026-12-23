@@ -11,6 +11,7 @@ metadata:
     role: planner
     quality_tier: staged-apply-gated
     related_skills: [omh-deploy-and-monitor, omh-release-cut, omh-inference-serving, omh-live-incident-response]
+    fallback_for_tools: [skill_view]
 ---
 
 # Iac Change

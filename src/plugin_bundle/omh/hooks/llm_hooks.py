@@ -23,6 +23,7 @@ from ..awareness import (
     route_hint_for_installed_skills,
     route_hint_without_disabled_skills,
     route_hint_without_engine_workflows,
+    SEARCH_HELPER_LOAD_SENTENCE,
     search_helper_hint,
 )
 from ..console_choices import CONSOLE_CHOICES_LINE, console_choices_line
@@ -78,7 +79,13 @@ from ..omh_identities import (
 )
 from ..runtime_reader import read_omh_activity, read_omh_hud, read_omh_status
 from ..defect_fix_method import METHOD_BLOCK, asks_to_fix_code, claim_method_block
-from ..skill_shortlist import claim_candidate_line, skill_candidate_line, skill_candidates_for_turn
+from ..skill_shortlist import (
+    decided_candidates,
+    claim_candidate_line,
+    decided_skill_line,
+    skill_candidate_line,
+    skill_candidates_for_turn,
+)
 from .session_attendance import note_session_platform
 from .verify_hooks import clear_round_end_answer
 from ..consistency_trigger import note_turn_posture
@@ -432,17 +439,16 @@ def _reset_awareness_section_state() -> None:
 
 class _ReplayedContext(NamedTuple):
     primer: bool
-    boundary: bool
     workflow: str
 
 
-def _replayed_context(conversation_history: object, *, primer: str = "", boundary: str = "") -> _ReplayedContext:
+def _replayed_context(conversation_history: object, *, primer: str = "") -> _ReplayedContext:
     """Check the requested reminders and newest workflow together in one backwards pass.
 
     Only inspect the host-injected suffix of each message. A user quoting
     guidance cannot suppress it. Keep no history or suffix list between reads.
     """
-    has_primer = has_boundary = False
+    has_primer = False
     workflow = ""
     for injected in _replayed_injections(conversation_history):
         if not workflow:
@@ -451,11 +457,9 @@ def _replayed_context(conversation_history: object, *, primer: str = "", boundar
                 workflow = injected[at:].split("\n", 1)[0]
         if primer and not has_primer:
             has_primer = primer in injected
-        if boundary and not has_boundary:
-            has_boundary = boundary in injected
-        if workflow and (has_primer or not primer) and (has_boundary or not boundary):
+        if workflow and (has_primer or not primer):
             break
-    return _ReplayedContext(has_primer, has_boundary, workflow)
+    return _ReplayedContext(has_primer, workflow)
 
 
 def _replayed_injections(conversation_history: object) -> Iterator[str]:
@@ -588,13 +592,6 @@ def _active_workflow_delta(
     if replayed and replayed != ACTIVE_WORKFLOW_ENDED_LINE:
         return ACTIVE_WORKFLOW_ENDED_LINE
     return ""
-
-
-def _route_boundary(route_hint_context: str, route_hint_payload: dict[str, object]) -> str:
-    """Identify just the closing claim line after the full hint was fingerprinted."""
-    claim = str(route_hint_payload.get("claim_boundary", "") or "")
-    boundary = "Boundary: " + claim
-    return boundary if claim and route_hint_context.endswith("\n" + boundary) else ""
 
 
 def _last_assistant_text(conversation_history: object) -> str:
@@ -773,6 +770,15 @@ def _rendered_route_hint(
     """
     hint = route_hint_without_disabled_skills(route_hint_for_installed_skills(payload, installed), disabled or {})
     return route_hint_without_engine_workflows(hint) if delegated else hint
+
+
+def _decided_workflows(rendered: Mapping[str, object]) -> tuple[str, ...]:
+    """The rendered route's workflows, its primary first, then each further hint's, once each."""
+    names = [str(rendered.get("primary_workflow") or "")]
+    hints = rendered.get("hints")
+    if isinstance(hints, list):
+        names += [str(hint.get("workflow") or "") for hint in hints if isinstance(hint, dict)]
+    return tuple(dict.fromkeys(name for name in names if name))
 
 
 @routing_text_scope()
@@ -1093,6 +1099,9 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
             # another workflow after all.
             rendered_route_hint = {}
             route_hint_context = ""
+        # The hint text is no longer injected (F7), but it still decides
+        # whether this turn asks for OMH at all: the same route already
+        # claimed in this session is a repeat, and a repeat carries no primer.
         if route_hint_context:
             route_fingerprint = hashlib.sha256(route_hint_context.encode("utf-8")).hexdigest()
             if not claim_route_guidance_delivery(
@@ -1155,10 +1164,7 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
         session_id, is_first_turn=is_first_turn
     )
     primer = turn_budget.render("primer") if should_include_awareness and not section_primer_skipped else ""
-    boundary = _route_boundary(route_hint_context, rendered_route_hint) if route_hint_context else ""
-    replayed = _replayed_context(
-        kwargs.get("conversation_history") if include_awareness else None, primer=primer, boundary=boundary
-    )
+    replayed = _replayed_context(kwargs.get("conversation_history") if include_awareness else None, primer=primer)
     if should_include_awareness:
         if primer and not replayed.primer:
             context_parts.append(primer)
@@ -1169,9 +1175,16 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
             include_prompt_context=False,
             route_hint_payload=route_hint_payload,
         )
+        # F7: the route hint is still computed -- the dag-ulw define gate,
+        # the repeat claim above, this brief and the candidate line read it --
+        # but no longer injected; the skill index lists the router.
+        # Main's `[OMH Search]` line rides on a selected research route and carries behaviour (keep
+        # provenance and failures), so it is kept, on the same turns as main: live review-09 lost it.
         if route_hint_context:
-            context_parts.append(route_hint_context.removesuffix("\n" + boundary) if replayed.boundary else route_hint_context)
             helper_hint = search_helper_hint(rendered_route_hint, request_message)
+            if helper_hint and not session_can_load_skills(hermes_session_tool_names(kwargs.get("tool_names"))):
+                # No `skill_view` in this session: it cannot load the research skill the line names.
+                helper_hint = helper_hint.replace(SEARCH_HELPER_LOAD_SENTENCE + "Retrieve", "retrieve")
             if helper_hint:
                 context_parts.append(helper_hint)
         brief = payload.get("omh_context_brief")
@@ -1199,12 +1212,24 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
         # without that tool (`-t file,terminal`, a narrowed child) spent its
         # first model call looking for it through `tool_search` and found
         # nothing, on every task of a 33-task run.
+        decided_workflows = _decided_workflows(rendered_route_hint)
         candidates = skill_candidates_for_turn(
             request_message, route_hint_payload=route_hint_payload, installed=installed_skills,
             allow_session_followup=not is_first_turn,
+            # F7 injects no route block, so the line carries the route's decisions, first.
+            decided_workflows=decided_workflows,
         )
-        if claim_candidate_line(session_id, candidates):
+        # Counted as shown: a decided workflow with no installed skill is not on the line (as in the branch below).
+        shown_decided = decided_candidates(decided_workflows, installed_skills)
+        if claim_candidate_line(session_id, candidates, decided=len(shown_decided)):
             context_parts.append(skill_candidate_line(candidates))
+    elif include_awareness and not capability_verdict:
+        # No `skill_view` here, so no candidate line; main still named the decided workflow in its route block,
+        # so the decided skills alone are named, without a loading instruction, gates with their first step.
+        decided_workflows = _decided_workflows(rendered_route_hint)
+        decided = decided_candidates(decided_workflows, installed_skills)
+        if claim_candidate_line(session_id, decided, decided=len(decided)):
+            context_parts.append(decided_skill_line(decided, decided_workflows))
     # A request to fix a code defect gets the debugging and verification
     # method itself, once per session: Hermes' skills index tells the model
     # not to open process skills, so app-debugging stays closed on exactly
@@ -1520,7 +1545,7 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
                 f"- {run_id}: workflow={workflow}, phase={phase}, observation={observation}, "
                 f"execution_observed={execution}, review_observed={review}, ci_observed={ci}, merge_observed={merge}."
             )
-        lines.append("Use omh_hud for the compact status line, omh_role for role context, or omh_status for full metadata-only status.")
+        lines.append("Use omh_role for role context or omh_status for full metadata-only status.")
         context_parts.append("\n".join(lines))
     if show_running_work:
         board_text = render_running_work_block_text(board)
@@ -1553,7 +1578,7 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
         _claim_section_delivery(session_id)
     _record_delivery(
         delivered=True,
-        route_hint=bool(route_hint_context),
+        route_hint=False,
         context_chars=len(payload["context"]),
         omh_home=omh_home,
         session_id=session_id,

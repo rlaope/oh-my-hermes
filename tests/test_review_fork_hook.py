@@ -118,11 +118,17 @@ class ForkTurnStateTest(unittest.TestCase):
         self.assertEqual(read_awareness_delivery(str(self.omh))["delivery_count"], 0)
 
     def test_route_guidance_is_left_for_the_persons_turn(self) -> None:
+        # F7 injects no route block, but the per-session repeat claim is back (faeeb49c1) and the
+        # decided route rides the skill line; a fork must spend neither.
         _ = self.fork(ROUTED_REQUEST)
-        self.assertIn(ROUTE_HINT, _context(self.turn(ROUTED_REQUEST)))
+        self.assertEqual(read_awareness_delivery(str(self.omh))["session_route_fingerprints"], {})
+        first = self.turn(ROUTED_REQUEST)
+        self.assertEqual(first["omh_context_brief"]["route_hint"]["status"], "hinted")
+        self.assertIn(CANDIDATE_LINE, _context(first))
+        self.assertEqual(len(read_awareness_delivery(str(self.omh))["session_route_fingerprints"]), 1)
         # An ordinary turn spends it: the same route does not go out twice.
-        self.assertNotIn(ROUTE_HINT, _context(self.turn(ROUTED_REQUEST, turn_id="t2")))
-        self.assertEqual(read_awareness_delivery(str(self.omh))["route_hint_count"], 1)
+        self.assertNotIn(CANDIDATE_LINE, _context(self.turn(ROUTED_REQUEST, turn_id="t2")))
+        self.assertNotIn(ROUTE_HINT, _context(first))
 
     def test_the_candidate_line_is_left_for_the_persons_turn(self) -> None:
         _ = self.fork(RANKED_REQUEST)

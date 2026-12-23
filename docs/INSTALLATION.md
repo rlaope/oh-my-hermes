@@ -2814,8 +2814,6 @@ off:
 | Agent board (`omh_agent_board`) | Answers `unavailable` with reason `omh_agent_board_core_unavailable`, and leaves native `kanban_*` calls alone. See [Agent board and native Kanban coordination](AGENT-BOARD.md). |
 | Native Loop (`omh_loop`) | Answers `service_unavailable` with a `package_backend` block whose `status` is `absent`, and reads or writes no Loop state. The `omh loop` CLI reaches the same Loop store when it is given that profile's OMH home: `omh --omh-home <that home> loop status`. |
 | Connector decision gate (`omh_decision_gate`) | A payload of the required shape answers `unavailable` with reason `package_backend_absent` and the same `package_backend` block, and records no gate answer. See [Decision-gate connectors](DECISION-GATE-CONNECTORS.md). |
-| Team gate (`omh_team`) | Answers `refused` with reason `omh_team_core_unavailable`. |
-| Source-trust ceiling (`omh_source_trust`) | Answers with `ceiling_applied: false` and no summary, so an unenforced answer cannot read as an enforced one. |
 | Local activity observer engine | `register` reports `observer_setup_failed`; the rest of the plugin still loads. See [Session activity receipts](SESSION-ACTIVITY-RECEIPTS.md). |
 | Route hint for your own trigger packs | A phrase that only a pack under `<omh-home>/routing/trigger-packs/` recognises gets no route hint in chat; `omh chat route-hint` still hints it. |
 | Coding owner on coding-delivery route hints | The hint asks the user to choose the executor instead of carrying the router's coding-owner decision. |
@@ -2825,22 +2823,17 @@ copies of the router's cue tables, guards and classifiers, so for some messages
 it disagrees with `omh chat route-hint`: it hints a different workflow, hints
 none where `omh chat route-hint` hints one, or hints one where it hints none.
 
-`omh_probe` reports which state a host is in, apart from registration: its
+`omh probe` reports which state a host is in, apart from registration: its
 `package_backend` row reads `available` (and names the recorded directory when
 the package came from there); `absent` (the interpreter cannot import an
 `omh` package, the state above); `incompatible` (an `omh` that does not provide
 what this bundle imports: an oh-my-hermes of another version, or an `omh`
 module that is not an installed oh-my-hermes package at all); or `broken`
 (any other failure while importing it, including one that is not an
-`ImportError`). When the package's own probe cannot be imported, `omh_probe`
-answers from the bundle and adds a `package_probe` row whose `absent`,
-`incompatible` or `broken` says why that import failed; the `package_backend`
-row still reports the Loop backend, which can import while the probe does not.
+`ImportError`).
 `omh_loop` and `omh_decision_gate` carry the same block, with the plugin's own
-version beside the package's, whenever they refuse for one of these, and
-`omh_interact` carries it beside its `package_backend_unavailable` reason when
-chat/session recording falls back; the other tools in the table above keep
-their own refusals. The block's `package_site` says what the bundle found at
+version beside the package's, whenever they refuse for one of these; the
+other tools in the table above keep their own refusals. The block's `package_site` says what the bundle found at
 the recorded directory (`added`, `not_recorded`, `missing`,
 `version_mismatch`, `unreadable`, or `already_importable` when the
 interpreter had its own `omh`). An `absent` block also carries
@@ -2864,7 +2857,8 @@ and when Hermes starts it takes that interpreter's own `site-packages` off
 interpreter yourself, even with the same `-I` flag Hermes' launcher uses, and
 is still absent for the plugin (#2415); the refusal's `off_path_install` names
 it. A check run outside Hermes cannot show what the plugin sees: ask Hermes to
-call `omh_probe` and read its `package_backend` row. Delete such a copy (the
+call `omh_loop` and read the `package_backend` block of its answer, which the
+plugin interpreter writes. Delete such a copy (the
 `omh` directory and the `oh_my_hermes-*.dist-info` beside it) so a later
 reader does not mistake it for the install the plugin uses.
 
@@ -5110,7 +5104,7 @@ The panel belongs to the session that declared the plan. When Hermes
 declares a plan through `omh_todo`, the record is stored for that session
 (`$OMH_HOME/runtime/todos/<session key>.json`) and read back only for it: the
 OMH TUI names the session it shows on every poll, the Desktop pane its
-focused session, and the plugin tools (`omh_todo`, `omh_hud`) and the pre-LLM
+focused session, and the plugin tool `omh_todo` and the pre-LLM
 reminder name the session Hermes dispatched them for — never one named in
 tool arguments, so a model cannot address another session's record. A plan declared from a Slack or Discord gateway session,
 or from a second TUI open at the same time, is its own record, so it neither
@@ -5163,7 +5157,7 @@ otherwise. It writes nothing. The record shape and the reading rules are in
 Native agent activity is a separate ownership policy from todos. A mapped
 valid durable identity selects native `state.db` children before row limits
 and totals, following only the compaction continuations Hermes itself links
-(the same rule the route restore and `omh_team` read), never a branch, a
+(the same rule the route restore reads), never a branch, a
 reset, a `tool` session or a delegated child. Missing, invalid or unmapped
 identities retain
 the previous global native fallback, including best-effort manifest context.
@@ -5223,12 +5217,8 @@ reader without being able to import the `omh` package. A machine that has
 not run `omh update` since a release keeps showing the version it installed,
 and an already-open OMH TUI keeps showing it until it is reopened. See [Release](RELEASE.md), "After the Cut".
 
-The plugin also exposes `omh_context` for a compact OMH mental model plus
-generic-tool checkpoint, `omh_memory` for a metadata-only comparison of Hermes
-memory against OMH's approved records, `omh_interact` for shell-free chat responses and
-metadata-only wrapper session records, `omh_recommend` for route hints without
-session recording, `omh_probe` for local setup/runtime status and
-capability-roadmap cards, `omh_role`, validates `[omh-role:name]` markers for
+The plugin also exposes `omh_memory` for a metadata-only comparison of Hermes
+memory against OMH's approved records, `omh_role`, validates `[omh-role:name]` markers for
 delegated subagent prompts, and records a metadata-only session-end checkpoint
 when OMH runtime state exists. It also exposes `omh_gather_evidence` for
 explicit allowlisted local verification probes such as OMH doctor, harness
@@ -5382,11 +5372,12 @@ prompts or tool bodies. This proves only the recorded plugin tool/hook use.
 
 ### Picking work up on another surface
 
-Audience: users first, then wrapper and plugin maintainers. People do not call
-the tool; they say "continue what I was doing" in the TUI, Desktop, or a chat
-thread, and Hermes calls `omh_resume`.
+Audience: users first, then wrapper and plugin maintainers. F7 retired the
+`omh_resume` plugin tool (no calls in 30 days), so nothing calls the reader
+below in a chat today; it is described here as it stands in
+`src/plugin_bundle/omh/work_resume.py`.
 
-`omh_resume` reads the person's earlier work in this profile: each plan todo
+The reader reads the person's earlier work in this profile: each plan todo
 another of their sessions declared in the last 24 hours, with its item states,
 and each completion checkpoint one of those sessions froze in the last 30
 days. It joins them to Hermes' own `state.db` rows for the surface, when the
@@ -5905,7 +5896,7 @@ The backend flow is:
    capability lanes and representative playbooks without a second catalog
    command.
    When the wrapper needs the compact mental model rather than the full picker,
-   it can use `omh context brief --json` or plugin tool `omh_context` to fetch
+   it can use `omh context brief --json` to fetch
    `omh_context_brief/v1`: lanes, common cues, generic-tool checkpoint, optional
    route hint, and response rules without storing or echoing the raw prompt.
    If the user asks "what is OMH?" or "how do I use OMH?", `omh chat interact`
@@ -6292,9 +6283,6 @@ Before calling the bot integration ready, verify these points:
 - `omh doctor` reports the managed skill directory as installed and registered.
 - The bot process can read the same Hermes home/config that `omh apply` updated.
 - The bot was restarted after installation or update.
-- plugin `omh_interact` returns the same `chat_interaction/v1` envelope and can
-  record a metadata-only wrapper session when Hermes supplies host/session
-  metadata.
 - `omh chat interact --source discord "<message>"` or
   `omh chat interact --source slack "<message>"` returns a
   `chat_interaction/v1` envelope with a renderable `chat_response/v1`.
@@ -6398,7 +6386,7 @@ Before calling the bot integration ready, verify these points:
 - If skills do not appear, run `omh setup`, then `omh doctor`, then restart the
   bot again.
 
-Current limitation: plugin `omh_interact`, `omh chat interact`,
+Current limitation: `omh chat interact`,
 `omh chat route`, `omh coding delegate`, and `omh coding lifecycle` choose
 contracts and record local metadata. Hermes Agent and the selected
 executor/runtime still provide the actual conversation, execution, GitHub, CI,

@@ -571,6 +571,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
 - Handoff policy: Keep the workflow name for compatibility. The default implementation owner is the Hermes coding harness itself: run coding lanes as Hermes-native delegate_task subagents with OMH skills loaded, each lane given disjoint scope, verification, and review expectations, and each lane routed through the mixture categories — set the route with the `omh_delegate_route` tool before dispatch (research/scan lanes quick or unspecified-low; planning, decomposition and hard debugging ultrabrain; ideation deep; architecture and system-design lanes architect; visual work visual-engineering or artistry; docs writing) and name the routed category and reasoning effort in the lane's status. When the user names a model for the run (for example 'use fable' or 'fable로 해줘'), pin it: keep the fitting category for each lane's label but pass the user's model and reasoning effort as explicit overrides in `omh_delegate_route` on every lane, so each dispatch runs the named model and the lane status shows it. [capability:delivery_boundary] Convert implementation into an external executor/runtime handoff such as Codex, Claude Code, OMX/pi-family/OMC, or another coding agent only when the user accepts that owner; no external CLI is the default owner, and external handoff is a separate opt-in path, never the default recommendation.
 - Why this exists: `ultrawork` exists to choose one-owner, ordered-dependency, or independent-frontier execution for an accepted implementation plan without letting concurrency blur ownership, verification, worker protocol, worktree isolation, or observed runtime evidence. It also carries four named internal capabilities absorbed from sibling engines: `coordinated_scope` (coordinated worker lanes), `delivery_boundary` (one bounded plan-to-PR cycle), `single_owner_persistence` (one owner finishes and verifies), and `durable_checkpoint` (durable goal ledger with checkpoints and a final gate).
 - First steps:
+  - On evidence, never turn an authorized merge or deploy into 'no merge'; a delegated subtask finishing is not the goal finishing; never write continuity into the product repo's `.omo` or `.omx`.
   - Initialize the phase todo before engine work (todo init) in ONE tool, never both: `todo_list` when `todo_list` is in your tool list or tool_search finds it (OMH mirrors it), else `omh_todo`; an accepted plan stays in `omh_todo`. Declare numbered phases in delivery order — bootstrap, one implement/verify/deliver task per lane or work unit, independent review lanes, and an evidence-and-cleanup close, one task per observable outcome — keep exactly one item active, and update states as lanes complete, so the run walks a bounded checklist. Phase names and task titles are written in English as short labels even when the conversation runs in another language (the HUD is an operator surface).
 - Use when: Use when an accepted implementation plan can be split into independent, reviewable work lanes.
 - Do not use when:
@@ -763,6 +764,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
   - Never route a Hermes-owned lane through this engine; the Hermes harness stays the default coding path.
   - Never carry a discovered skill's description text into a composed prompt -- only its name and invocation string ever leave discovery; the description stays inside the classifier.
   - Never dispatch without an explicit user dispatch command; the fanout-dispatch bridge -- `omh coding fanout dispatch` or its `omh coding run` single-run entry -- is the only executing surface.
+  - When the person authorized a merge or deploy, carry it as the prepared step after verification, still gated on observed evidence; never turn an authorized merge or deploy into 'no merge'. Keep continuity in the .omh/goals ledger: a delegated subtask finishing is not the goal finishing, and never write continuity into the product repo's `.omo` or `.omx` runtime-evidence dirs.
 
 ### research
 
@@ -782,7 +784,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
 - Handoff policy: Run as a Hermes-side research lane when web or repository access is available; Hermes and its delegated readers study sources, distill evidence or the dossier before any planning or coding handoff, and never treat research as implementation.
 - Why this exists: `research` exists to make Hermes a careful research engine: it routes research demands to source-backed evidence gathering - from live web citations to studied reference implementations - verifies contested claims, and distills decision-grounding output so planning starts from evidence instead of guesses.
 - First steps:
-  - When Hermes' bundled `grounded-citations` skill is available, set the citation ledger up before the first retrieval: choose one run-private file, have the parent reset it once (`sources.py --ledger <path> reset`), and declare parent-only writes in every lane brief. No lane resets it. Check tools and authorization. Follow `references/search-method.md` to plan, search and read on the host, merge, assess and bound retries. Use `omh_search` when available or report the skill-only fallback. Keep direct file lookups direct.
+  - When Hermes' bundled `grounded-citations` skill is available, set the citation ledger up before the first retrieval: choose one run-private file, have the parent reset it once (`sources.py --ledger <path> reset`), and declare parent-only writes in every lane brief. No lane resets it. Check tools and authorization. Follow `references/search-method.md` to plan, search and read on the host, merge, assess and bound retries. No `omh_search` helper ships; use the skill-only fallback. Keep direct file lookups direct.
 - Use when: Use for research before planning, deciding, or handoff - from current web evidence and citations to exhaustive grounding with studied reference implementations and verified contested claims.
 - Do not use when:
   - The user asks for a full plan-to-PR delivery cycle; use `ultrawork` (its `delivery_boundary` capability) or a planning workflow after research instead.
@@ -899,7 +901,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
 - Handoff policy: Run as a Hermes-side web retrieval lane: Hermes fetches and cites, and reports a retrieval gap when the web is unreachable instead of answering from recall.
 - Why this exists: `web-research` exists so a current-facts question returns a cited answer in one retrieval round, without the declared depth budget, reference-implementation study, and dossier that `ulw-research` requires.
 - First steps:
-  - Check tools and authorization. Follow `references/search-method.md` to plan, search and read on the host, merge, assess and bound retries. Use `omh_search` when available or report the skill-only fallback. Keep direct file lookups direct.
+  - Check tools and authorization. Follow `references/search-method.md` to plan, search and read on the host, merge, assess and bound retries. No `omh_search` helper ships; use the skill-only fallback. Keep direct file lookups direct.
 - Use when: Use when the answer depends on current external facts that one round of cited web retrieval can settle, with no reference-implementation study and no declared depth budget.
 - Do not use when:
   - The decision needs reference-implementation study, a declared depth budget, or a decision-grounding dossier; use `research`.
@@ -1047,7 +1049,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
 - Handoff policy: Keep source acquisition planning in Hermes. Do not claim search, download, clone, extraction, license check, verification, or downstream processing unless a wrapper or user records observed evidence.
 - Why this exists: `source-finder` exists so Hermes can turn vague source discovery requests into typed candidates, acquisition status, and downstream workflow choice without pretending OMH searched, downloaded, or verified the material.
 - First steps:
-  - Check tools and authorization. Follow `references/search-method.md` to plan, search and read on the host, merge, assess and bound retries. Use `omh_search` when available or report the skill-only fallback. Keep direct file lookups direct.
+  - Check tools and authorization. Follow `references/search-method.md` to plan, search and read on the host, merge, assess and bound retries. No `omh_search` helper ships; use the skill-only fallback. Keep direct file lookups direct.
 - Use when: Use when the requested output is a typed source candidate inventory and acquisition status across papers, web links, datasets, GitHub repositories, public presentations, docs/specs, or unknown source material before choosing `paper-learning`, `research`, `research-brief`, `research-department`, `materials-package`, or `ultrawork` for a delivery cycle.
 - Do not use when:
   - The requested output is factual findings, comparison, or a summary rather than a typed candidate inventory and acquisition status; use `research`.
@@ -1287,7 +1289,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
   - Preserve the coverage policy `coverage_preserving_not_lossy_summary` through a section-by-section ledger.
   - Explain by chunks when the source is long; keep each chunk linked to coverage_ledger status.
   - Set source_state from how the paper was acquired, not from the request. An entry that Hermes' bundled `arxiv` skill returned (search or id lookup) is `metadata_only` until paper text is read. Text that the bundled `pdf` skill's `pdf_read.py <file> --text` run returned is `file_text_extraction_observed` for the pages that came back with text, and a page that came back empty is listed as missing. Without those skills, the state is whatever the supplied text supports.
-  - For a paper past one read budget, when the `long-document-reading` skill is available, take the chunks from its page ranges - its page-count probe and page-anchored extraction - instead of a second chunking scheme, and map each covered range onto the coverage ledger's sections; without it, plan numbered page ranges before reading. Record the plan once with `omh_document_plan` (see Recovery Notes) so one ledger holds the ranges.
+  - For a paper past one read budget, when the `long-document-reading` skill is available, take the chunks from its page ranges - its page-count probe and page-anchored extraction - instead of a second chunking scheme, and map each covered range onto the coverage ledger's sections; without it, plan numbered page ranges before reading. Keep the plan in one ledger file (see Recovery Notes) so one ledger holds the ranges.
   - List missing sections and not-observed claims before presenting the explanation as complete.
 - Completion checklist:
   - The explanation level is very_easy, moderate or expert, asked or stated before the first chunk; `choose` is only the unanswered state.
@@ -1299,7 +1301,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
   - If no paper text is observed, prepare the learning card from metadata only and ask for an attachment, excerpt, or extraction evidence.
   - If only an abstract or excerpt is supplied, label the result as excerpt explanation and list missing sections.
   - If context is too long or the session ends mid-paper, continue section-by-section: record each chunk with `omh paper progress` and, in a new session, run `omh paper list` then `omh paper show <paper_id>` to resume from the recorded next section instead of re-reading from the abstract.
-  - If the paper is longer than one `read_file` window, call `omh_document_plan` (action=plan with the pages, lines, and outline the first read showed) and walk its numbered ranges, marking each covered.
+  - If the paper is longer than one `read_file` window, write numbered page or line ranges (from the pages, lines, and outline the first read showed) into a ledger file in the task directory and walk them in order, marking each covered / next / missing so a resumed session continues from `next`.
   - If the user asks for validation, citation checking, math proof review, or reproduction, create a separate observed-evidence or coding handoff path.
 - Required inputs:
   - paper identity or attachment reference
@@ -4712,6 +4714,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
   - Where the repository declares non-negotiable principles, load `references/project-constitution.md` and record the check: a plan conflicting with a MUST is resolved by changing the plan, never by reinterpreting the principle.
   - Keep draft plans unapproved until the user accepts; a wrapper must carry their answer.
   - Only prepare coding handoff guidance after the plan is accepted.
+  - Declare the run's checklist before the first step in ONE tool, never both: `omh_todo` for a planning run, an accepted plan or a code-story template, else `todo_list` when `todo_list` is in your tool list or tool_search finds it (OMH mirrors it), else `omh_todo`. Keep exactly one item active as steps land; todo items are declarations, never execution evidence.
   - When a planning stage dispatches a planner or critic child, set `omh_delegate_route` with category `ultrabrain` in the same turn, before that `delegate_task`, and clear it (`omh_delegate_route` action `clear`) once those children are dispatched.
   - Start with local facts and existing evidence. Skip new research when they settle the decision. Use `web-research` for one missing current fact and `ulw-research` for contested evidence or implementation comparisons.
   - Check evidence for freshness and fit to the target. When using a `ulw-research` dossier, cite decision drivers and corroborated claim IDs or study references for viable choices. Link rejections to evidence and explain counterevidence, constraints or gaps. Never use unresolved or refuted claims as support. For a gap that could reverse a choice, defer only that choice and name the smallest check and outcome to settle it.
@@ -4975,7 +4978,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
   - A read, parse, or hash that failed means unknown, never empty, none, or equal: keep what was read before, and a list that guards access fails closed, so a failed read of an allowlist denies instead of allowing.
   - Judge maintainability findings against the named baseline in `omh-code-review/references/smell-baseline.md`: a baseline smell is a judgement call to argue from evidence, never an automatic finding, and the reviewed repository's own standards override the baseline wherever they conflict.
   - Close with two lists beside the verdict: what was checked and found clean, and what could not be assessed with the reason. An absent finding is evidence only when the closing says the surface was actually checked.
-  - End the result with a `Not checked` list: every file, path, behavior, or environment in scope that was not examined or could not run, each with a one-line reason. Write `Not checked: none` only when coverage was complete; never leave the list out, because a report that lists only findings reads as if everything else were clean.
+  - Close the review body with a `Not checked` list: every file, path, behavior, or environment in scope that was not examined or could not run, each with a one-line reason. Write `Not checked: none` only when coverage was complete; never leave the list out, because a report that lists only findings reads as if everything else were clean. A reply format the person set, such as a required last line, still comes last, after the list.
   - Require structured `spec_axis`, `could_not_assess` (empty allowed), and unranked `verification_gaps` (empty allowed) under the dispatch schema; gaps carry `path`, `line_range`, and `evidence`, never finding priority or confidence. Check actual reads, revision, bounds, ordered ranges, and claim truth separately from shape.
   - Select depth by changed risk, not diff size; record selected and omitted checks, reasons, actual coverage, and budget. Deduplicate candidates by root cause and validate before final findings; retain unresolved protected risks separately. Say `independent validation unavailable` when no different reader participated.
   - Hermes handles two parts of a review itself; load `omh-code-review/references/native-review-contract.md` for both. When `delegate_task` is in your tool list or tool_search finds it, pass the findings schema as the reviewer task's `output_schema`. The host validates the return, but its `schema_valid` record reaches you only when the call returns its results in the same turn; a result that arrives later as a completion message carries none, so check that summary against the schema yourself and never read `completed` as validated. A return that fails the contract is `not_observed`, never a pass. Inside a kanban review worker, `no_ship` becomes the request-changes transition that `sdlc-review` makes.
@@ -4987,7 +4990,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
   - Both axes appear in the report: correctness/risk findings, and a spec-axis verdict naming its Claim source or the `not_assessed` reason.
   - No-issue reviews still name residual risk, missing tests, and independent review evidence if unavailable.
   - The closing carries the checked-and-clean list and the could-not-assess list, each naming its surfaces.
-  - The result ends with a `Not checked` list, one reason per entry, or `Not checked: none` when coverage was complete.
+  - The review body closes with a `Not checked` list, one reason per entry, or `Not checked: none` when coverage was complete; only a reply format the person set, such as a required last line, comes after it.
   - The dispatch schema matches the return, candidate validation states remain distinct, and selected checks are not reported as observed coverage.
   - Fix implementation, architecture follow-up, and CI/merge claims stay separate from the review result.
   - A reply to the person uses plain words: the verdict as whether anything found blocks the change (blocking issues found / nothing blocking found), the spec axis as whether the change does what was asked, gaps as what could not be checked and why; `ship`, `no_ship`, `not_assessed`, `spec_axis`, `verification_gaps`, and `could_not_assess` stay out of it. A dispatched reviewer's structured return keeps those schema fields.
@@ -5457,6 +5460,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
   - Do not claim a profile, benchmark, measurement, or CI budget gate ran without observed evidence.
   - Do not begin optimization edits before an evaluator command and its pass/fail contract exist.
   - Ask for the workload, environment, and acceptable tolerance before declaring a budget.
+  - Declare the run's checklist before the first step in ONE tool, never both: `omh_todo` for a planning run, an accepted plan or a code-story template, else `todo_list` when `todo_list` is in your tool list or tool_search finds it (OMH mirrors it), else `omh_todo`. Keep exactly one item active as steps land; todo items are declarations, never execution evidence.
 
 ### wiki
 
@@ -5893,7 +5897,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
 - Compatibility alias: `false`
 - Lifecycle stage: `canonical`
 - Preferred usage: Use as an installed Hermes workflow skill when this explicit workflow is the clearest user-facing handle.
-- Handoff policy: Read local dispatch and progress artifacts and, on Hermes, `omh_hud`'s delegate and kanban rows, and render the board; never dispatch, stop, or modify a unit from this workflow.
+- Handoff policy: Read local dispatch and progress artifacts and, on Hermes, `omh coding status-board`'s worker rows, and render the board; never dispatch, stop, or modify a unit from this workflow.
 - Why this exists: `running-work-board` exists because multi-session coding work was invisible: the runtime was tracked but the model was dropped, token counts had no write site at all, and a blocking dispatch could not report that it was still running. The board answers which model on which runtime, or says unknown.
 - Use when: Use when the user asks what coding work is running right now -- which unit, which runtime, which model, how long, how many tokens -- rather than asking to start, plan, or review work.
 - Do not use when:
@@ -5919,15 +5923,15 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
   - Token counts and session references are observed values or the literal unknown, never estimates.
   - Elapsed time for an unfinished unit comes from its start marker, which cannot prove the unit is still alive.
   - The board is labelled observed activity, not result, verification, review, CI, or merge evidence.
-  - On Hermes, `delegate_task` children and kanban workers of this conversation come from `omh_hud` (its `subagents` rows and `kanban` block, read from Hermes' own records) beside the OMH units, each labelled by source; `/agents` is the person's own Hermes list of running agents and tasks in Hermes' own terminal; the OMH TUI refuses `/agents`, and its agent list (Down on an empty composer while subagents show) shows the subagents of the running turn.
+  - On Hermes, `delegate_task` children and kanban workers come from the same board (its `hermes_workers` rows, read from Hermes' own records) beside the OMH units, each labelled by source; `/agents` is the person's own Hermes list of running agents and tasks in Hermes' own terminal; the OMH TUI refuses `/agents`, and its agent list (Down on an empty composer while subagents show) shows the subagents of the running turn.
 - Recovery notes:
   - If no units are found, say so plainly rather than implying nothing ever ran.
-  - If `omh_hud` is not available, say delegate children and kanban workers were not read rather than implying none are running.
+  - If the board says a Hermes database was not available, say delegate children and kanban workers were not read rather than implying none are running.
   - If a marker is stale because a process died, report it as observed-start-without-end instead of claiming the unit is running.
   - If tokens are unknown for a runtime with no structured output, say the runtime does not report them.
 - Required inputs:
   - local coding artifacts
-  - on Hermes, this conversation's `omh_hud` rows
+  - on Hermes, the board's worker rows
 - Expected outputs:
   - per-unit runtime and model
   - observed tokens and elapsed
@@ -6535,7 +6539,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
 - Recovery notes:
   - If a script reports a missing dependency, rerun it with the interpreter the protocol resolved (the `pdf` skill's documents or `pdf-pymupdf` environment where it gives one, else a task-local virtual environment) instead of installing anything into Hermes' interpreter; poppler `pdftoppm` is the system alternative for rendering.
   - If a range read truncates, halve the range, record the observed characters per page in the range's ledger note, and read the range in two halves; do not plan again with new numbers, which creates a new plan with an empty ledger.
-  - If the context was compacted or the session resumed, call `omh_document_plan action=show` (or reread the ledger file) and continue from the `next` range; do not restart from page 1.
+  - If the context was compacted or the session resumed, reread the ledger file and continue from the `next` range; do not restart from page 1.
   - If the document is encrypted, ask for the password or stop; `pdf_read.py` and `pdf_split.py` accept `--password`, `extract_pymupdf.py` does not, so split the ranges with `pdf_split.py --password` first.
   - If most pages are scanned and the goal needs them all, stop and get approval for the per-page OCR job before spending one vision call per page.
 - Required inputs:
@@ -7840,6 +7844,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
 - First steps:
   - Start at once; there is no plan approval. Write the goal in one line, and pass each separately checkable outcome the request names as `criteria` (id and one line); a criterion names the state the person asked for (it works on staging), not that a check was run or its result reported; never ask the person to list them.
   - When the conversation holds a plan the user accepted (from `plan`, `ralplan` or `refactor-plan`), build the graph from it instead of re-planning: each task becomes a node with its id, depends_on and write scope, its done check goes into VERIFY and STOP WHEN, and its closing verification task becomes the `role: verify` node; plan only what it leaves open.
+  - When the request may be work in several parts or over many targets but gives no change to run on each, do not define a run yet: ask one short question whether to run it as a DAG, then do what the answer says. When its words can mean stopping the run in progress or naming work for a new one, ask one short question that names both readings, cancel (`omh_dag action=cancel`) or a new run, before either. A turn that only stops or checks a run: do not define a new run; call `action=cancel` or `action=status` and say what it showed.
   - Plan the graph and call `omh_dag action=define` with the complete run `goal` and each node's id, label, category, prompt, depends_on, write_scope and role (`build` by default; `baseline`, `verify`, `review`); fix every refusal and read the lint before going on. Never `delegate_task` before `define` returns its calls. The saved goal reaches every native task; local VERIFY does not replace goal acceptance.
   - Small job (at most 3 build and 6 nodes in all, one verify node with no full suite, identity or `local`, no baseline or `owner` node): define with `fast=true`; the parent runs the verify node's check itself and settles it, saving a child and a turn. Guards stay; full-suite or multi-lane work uses a normal run. Several nodes back in one turn: batch `settles`.
   - Keep the plan todo as the run's layers in ONE tool: `todo_list` when `todo_list` is in your tool list or tool_search finds it (OMH mirrors it), else `omh_todo`; an accepted plan stays in `omh_todo`. One item per layer, named for what it delivers, never a list of its nodes (the panel draws those); advance it as each layer settles.
@@ -9864,7 +9869,7 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
   - the user's message
 - Expected outputs:
   - Jev's Choice and fit probabilities
-  - an `omh_route_answer` record with `answered_by: omh_jev_ask`
+  - the returned `ask_id` beside the block's `question_digest`
   - a clarification offered to the user
 - Artifact expectations:
   - one metadata-only `omh_jev_ask_record/v1` ledger row per ask under `<omh_home>/jev/asks.jsonl`: hashes, counts, status, usage, cost; never the key, `state`, or question text

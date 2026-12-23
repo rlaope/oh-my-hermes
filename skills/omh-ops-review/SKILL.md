@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: status-gated
     related_skills: [omh-sales-pipeline-review, omh-operating-rhythm, weekly-review-planning]
+    fallback_for_tools: [skill_view]
 ---
 
 # Ops Review

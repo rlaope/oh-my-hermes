@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: triage-gated
     related_skills: [omh-lifecycle-growth, omh-sales-pipeline-review]
+    fallback_for_tools: [skill_view]
 ---
 
 # Feedback Triage

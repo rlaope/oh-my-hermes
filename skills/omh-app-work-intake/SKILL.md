@@ -11,6 +11,7 @@ metadata:
     role: guide
     quality_tier: workflow-surface-gated
     related_skills: [omh-apps, omh-github-event-ops, omh-operating-rhythm, omh-live-incident-response, email-inbox-triage]
+    fallback_for_tools: [skill_view]
 ---
 
 # App Work Intake

@@ -89,7 +89,7 @@
    "lifecycle-growth",
    "sales-pipeline-review"
   ],
-  "route_summary": "Name the source/synthesis split before summarizing or planning from the material. omh_search is optional local plan/fusion/coverage processing, not retrieval or permission evidence.",
+  "route_summary": "Name the source/synthesis split before summarizing or planning from the material. search planning, fusion and coverage are steps in the research skills, not retrieval or permission evidence.",
   "source_examples": [
    "customer signal -> feedback-triage -> investigation plan -> coding handoff -> status",
    "source discovery -> source-finder -> candidate set -> downstream workflow",

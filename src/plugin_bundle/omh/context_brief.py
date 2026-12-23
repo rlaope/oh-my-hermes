@@ -154,7 +154,7 @@ def compact_context_brief(payload: dict[str, object]) -> dict[str, object]:
         }
     compact["view"] = "compact"
     compact["expand"] = (
-        "omh_capabilities action=summary returns capability_families and workflow_context_cards; "
+        "the omh-routing skill's references/catalog-index.md lists every workflow; "
         "each route_hint hint carries the workflow_context_card of its matched workflow's lane."
     )
     return compact
@@ -188,8 +188,8 @@ def _catalog_question_hint(message: str, degraded: list[tuple[str, str]]) -> dic
         "schema_version": "omh_catalog_question_hint/v1",
         "status": "matched",
         "next_action": "show_workflow_picker",
-        "recommended_tool": "omh_capabilities",
-        "recommended_tool_args": {"action": "summary"},
+        "recommended_tool": "skill_view",
+        "recommended_tool_args": {"name": "omh-routing", "file_path": "references/catalog-index.md"},
         "wrapper_contracts": ["omh_skill_picker/v1", "omh_capability_summary/v1"],
         "direct_invocation_aliases": ["./omh", "/omh", "./skills", "/skills"],
         "response_rule": (

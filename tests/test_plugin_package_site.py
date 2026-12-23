@@ -61,9 +61,7 @@ class Ctx:
 ctx = Ctx()
 module.register(ctx)
 from hermes_plugin_omh import package_site
-from hermes_plugin_omh.tools.chat_tool import omh_interact_handler
 from hermes_plugin_omh.tools.loop_tool import omh_loop_handler
-from hermes_plugin_omh.tools.probe_tool import omh_probe_handler
 
 start = {
     "action": "start",
@@ -74,8 +72,6 @@ start = {
 }
 started = json.loads(omh_loop_handler(start, session_id="s"))
 status = json.loads(omh_loop_handler({"action": "status"}, session_id="s"))
-probe = json.loads(omh_probe_handler({}))
-interact = json.loads(omh_interact_handler({"message": "fix the login bug"}))
 omh = sys.modules.get("omh")
 print(json.dumps({
     "omh_before": before,
@@ -85,8 +81,6 @@ print(json.dumps({
     "pip_importable": importlib.util.find_spec("pip") is not None,
     "loop_start": started,
     "loop_status": status,
-    "probe": probe,
-    "interact": interact,
 }))
 """
 
@@ -256,12 +250,6 @@ class RecordedPackageSiteTests(unittest.TestCase):
         self.assertEqual(observed["loop_start"]["status"], "ok", observed["loop_start"])
         self.assertEqual(observed["loop_status"]["status"], "ok")
         self.assertEqual(len(list((self.root / "hermes" / ".omh").rglob("cycle.json"))), 1)
-        probe = observed["probe"]
-        self.assertEqual(probe["source"], "package_probe_backend")
-        rows = {row["name"]: row for row in probe["capabilities"]}
-        self.assertEqual(rows["package_backend"]["status"], "available")
-        self.assertIn(str(site), rows["package_backend"]["message"])
-        self.assertTrue(observed["interact"]["wrapper_session"]["recorded"])
         # The installer's tree gains no bytecode from Hermes' interpreter.
         self.assertEqual(list(site.rglob("*.pyc")), [])
 
@@ -297,7 +285,6 @@ class RecordedPackageSiteTests(unittest.TestCase):
         self.assertEqual(observed["site"]["status"], "not_recorded")
         self.assertEqual(observed["loop_status"]["error"], "service_unavailable")
         self.assertIn("Run `omh update` (or `omh setup`)", observed["loop_status"]["error_detail"])
-        self.assertEqual(observed["probe"]["source"], "standalone_plugin_bundle_fallback")
 
     def test_a_malformed_manifest_adds_nothing_and_raises_nothing(self) -> None:
         (self.bundle / ".omh-plugin-manifest.json").write_text("{not json", encoding="utf-8")

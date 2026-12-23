@@ -11,6 +11,7 @@ metadata:
     role: tracker
     quality_tier: evidence-gated
     related_skills: [ulw-work, ulw-plan, omh-running-work-board]
+    fallback_for_tools: [skill_view]
 ---
 
 # Todo Checklist

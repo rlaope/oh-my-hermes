@@ -141,6 +141,11 @@ DEFINITION = SkillDefinition(
         "from it instead of re-planning: each task becomes a node with its id, depends_on and write scope, its done check "
         "goes into VERIFY and STOP WHEN, and its closing verification task becomes the `role: verify` node; plan only what "
         "it leaves open.",
+        "When the request may be work in several parts or over many targets but gives no change to run on each, "
+        "do not define a run yet: ask one short question whether to run it as a DAG, then do what the answer says. "
+        "When its words can mean stopping the run in progress or naming work for a new one, ask one short question "
+        "that names both readings, cancel (`omh_dag action=cancel`) or a new run, before either. A turn that only "
+        "stops or checks a run: do not define a new run; call `action=cancel` or `action=status` and say what it showed.",
         "Plan the graph and call `omh_dag action=define` with the complete run `goal` and each node's id, label, category, prompt, "
         "depends_on, write_scope and role (`build` by default; `baseline`, `verify`, `review`); "
         "fix every refusal and read the lint before going on. Never `delegate_task` "
