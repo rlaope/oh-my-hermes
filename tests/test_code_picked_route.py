@@ -242,15 +242,17 @@ class ReviewerTest(_Routes):
 
     def test_two_equal_goals_in_one_call_each_keep_their_own_route(self) -> None:
         settings = {"tiers": {"fast": {"provider": "other", "model": GEMINI}}}
-        for chat, goal, first, picked, verdict in (
-                ("by-role", "Look at auth.py", {"omh_role": "reviewer"}, "", ["no clean review", "not independent"]),
-                ("by-word", "Review auth.py", {}, GPT, [f"reviewed by {GEMINI}", "independent"])):
-            with self.subTest(goal):
-                self.worked(chat, OPUS, tools=("patch",))
-                self.routes({"goal": goal, **first}, {"goal": goal, "omh_tier": "fast"}, settings=settings, session=chat,
-                            tools=(("patch",), ("read_file",)))
+        fast, reads, edits = {"omh_tier": "fast"}, ("read_file",), ("patch",)
+        for chat, goal, named, recorded, verdict in (
+                ("by-role", "Look at auth.py", ({"omh_role": "reviewer"}, fast), ["", ""],
+                 ["no clean review", "not independent"]),
+                ("by-word", "Review auth.py", ({}, fast), [GPT, ""], [f"reviewed by {GEMINI}", "independent"]),
+                ("reversed", "Review auth.py", (fast, {}), ["", GPT], [f"reviewed by {GPT}", "independent"])):
+            with self.subTest(chat):
+                self.worked(chat, OPUS, tools=edits)
+                self.routes(*({"goal": goal, **fields} for fields in named), settings=settings, session=chat, tools=(edits, reads))
                 self.assertEqual(self.line(run(session=chat)).split(" · ")[1:], verdict)
-                self.assertEqual(self.recorded(chat), [picked, ""])
+                self.assertEqual(self.recorded(chat), recorded)
 
     def test_a_child_that_is_not_plainly_one_of_the_calls_tasks_gets_no_route(self) -> None:
         def spawn(args: dict) -> None:
