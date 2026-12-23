@@ -38,7 +38,8 @@ _CARD_FIELDS = ("title", "body", "assignee", "workspace_kind", "workspace_path",
 _MACHINES = frozenset({"", "cron", "api_server", "webhook", "msgraph_webhook", "a2a", "acp"})
 _QUESTIONS = ("blocked", "block_loop_detected")
 _NEWS = ("completed", *_QUESTIONS, "gave_up", "crashed", "timed_out", "review_requested", "changes_requested")
-_TASK = re.compile(r"^\[kanban\].*?\b(t_[0-9a-f]{4,64})\b", re.MULTILINE)  # the rest of a wake is in the profile's language
+# A shared thread puts the sender's name in front (`[ana] [kanban] ...`); the rest of a wake is in the profile's language.
+_TASK = re.compile(r"^(?:\[[^\]\n]*\] )?\[kanban\].*?\b(t_[0-9a-f]{4,64})\b", re.MULTILINE)
 _REPORT = ("[OMH main session] A chat reads your kanban_complete summary and holds it against the card's Done when. Start it with "
            "the result itself, then say what you saw for each point and what you did not check or decided yourself. A "
            "kanban_block reason reaches the person as it stands: one whole question with its choices (background goes in a "
@@ -121,12 +122,12 @@ def _hand_over(home: Path) -> str:
             "Goal: what the person has afterwards\n"
             "Constraints: what has to stay as it is, and what you decided where they left it open\n"
             "Done when: what anybody can see once it works (When/Then is fine), and in code marks the command that shows it in the "
-            "project folder, such as `pytest`, or `test -s docs/name.md` for a document\n"
+            "project folder: the tests of this work, such as `pytest tests/test_name.py`, or `test -s docs/name.md` for a document\n"
             "Evidence: what the worker shows for each point\n"
             "Known facts: the person's own words, then what you found and in which file\n"
             "Leave out steps and design, the worker chooses them. Decide small things yourself. Only when nothing here can answer "
             "and a wrong guess would waste the work, ask one question with options instead. Write nothing to the person before the "
-            "task exists, then confirm it in one line.")
+            "task exists, then confirm it in one short sentence; what you found belongs in the card.")
 
 
 def open_turn(**kwargs: Any) -> dict[str, str] | None:

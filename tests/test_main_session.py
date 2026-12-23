@@ -285,13 +285,13 @@ class BoardCase(Case):
         with kbc.connect_closing(board=board) as conn:
             kbn.record_notify_ping(conn, task_id=tid, platform=platform, chat_id=chat, event_id=kb.list_events(conn, tid)[-1].id)
 
-    def wake(self, *tids: str, platform: str = "local", chat: str = "chat-1") -> dict | None:
+    def wake(self, *tids: str, platform: str = "local", chat: str = "chat-1", sender: str = "") -> dict | None:
         from agent.i18n import t
 
         text = "\n".join(t("gateway.kanban.wake.message", task_id=tid, status="changed", title="x", assignee="default", board="b")
                          for tid in tids)
         with self.chat(platform, chat, "kanban_wake"):
-            return self.open(text)
+            return self.open(sender + text)
 
     def person(self, text: str, *, platform: str = "local") -> str:
         with self.chat(platform):
@@ -345,6 +345,13 @@ class NewsTests(BoardCase):
                 self.assertIn("without a tool", self.before(name)["message"])
         with self.chat():  # the person wrote while it ran: the turn answers them too
             self.assertIsNone(self.before("kanban_create"))
+
+    def test_a_wake_in_a_shared_thread_carries_a_name_in_front(self) -> None:
+        done, asks = self.task("Fix the login", platform="discord"), self.task("Refunds", platform="discord")
+        self.work(done, done="Fixed.")
+        self.work(asks, ask="Which table?")
+        self.judged(self.wake(done, platform="discord", sender="[ana] "), "Fixed.")
+        self.assertEqual(self.wake(asks, platform="discord", sender="[ana] "), self.told(f"⏸ Refunds ({asks})", "Which table?"))
 
     def test_nothing_else_of_omh_rides_on_a_result(self) -> None:
         tid = self.task("Fix the login")
