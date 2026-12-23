@@ -25,7 +25,9 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -33,6 +35,8 @@ from unittest import mock
 from omh.plugin_bundle.omh import route_endpoint_guard as guard
 from omh.plugin_bundle.omh.delegation_route_restore import (
     delegation_route_restore_path,
+    dispatch_route_directive,
+    prepare_dispatch_route,
     restore_delegation_baseline,
     write_route_with_baseline,
 )
@@ -982,6 +986,161 @@ class RestoreIsNotASwitchTest(GuardTestCase):
         unasked = write_delegation_route(self.home, model="m", provider="anthropic")
         self.assertEqual(unasked["status"], "routed")
         self.assertEqual(read_delegation_route(self.home), {"model": "m", "provider": "anthropic"})
+
+
+class FrozenWorkerConfigTest(GuardTestCase):
+    """A managed worker with a frozen config snapshot refuses file-based delegation routes (#4121)."""
+
+    def _mock_snapshot(self, fn):
+        agent_pkg = types.ModuleType("agent")
+        policy_mod = types.ModuleType("agent.safe_worker_policy")
+        policy_mod.worker_config_snapshot = fn
+        return mock.patch.dict(sys.modules, {"agent": agent_pkg, "agent.safe_worker_policy": policy_mod})
+
+    def test_write_and_tool_refuse_under_frozen_worker_without_mutating_state(self) -> None:
+        before = self.write_config("  max_iterations: 50\n")
+        write_chain(self.omh_home, ["only-model"])
+        with self._mock_snapshot(lambda: {"model": {"default": "parent-model"}}):
+            raw = write_delegation_route(
+                self.home, model="routed-model", provider="openrouter", reasoning_effort="high"
+            )
+            self.assert_refused(raw, before, "frozen_worker_config", ["config.yaml"])
+
+            guarded = write_route_with_baseline(
+                self.home,
+                omh_home=self.omh_home,
+                session_id="card-s",
+                task_id="card-t",
+                model="routed-model",
+                provider="openrouter",
+                reasoning_effort="high",
+            )
+            self.assert_refused(guarded, before, "frozen_worker_config", ["config.yaml"])
+
+            for args in (
+                {"action": "set", "model": "routed-model", "provider": "openrouter"},
+                {"action": "set", "category": "quick"},
+                {"action": "fallback", "category": "quick"},
+            ):
+                with self.subTest(args=args):
+                    res = self.call(**args)
+                    self.assert_refused(res, before, "frozen_worker_config", ["config.yaml"])
+
+            direct = guard.route_endpoint_refusal(
+                before.decode("utf-8"),
+                provider="openrouter",
+                current_provider="",
+                managed=guard.managed_config_layer(),
+            )
+            assert direct is not None
+            self.assert_refused(direct, before, "frozen_worker_config", ["config.yaml"])
+
+        self.assertFalse(delegation_route_restore_path(self.omh_home).exists())
+        self.assertEqual(load_delegation_route_provenance(self.omh_home), [])
+
+    def test_fallback_does_not_exhaust_another_sessions_route_under_frozen_worker(self) -> None:
+        write_chain(self.omh_home, ["only-model"])
+        self.write_config("  max_iterations: 50\n")
+        self.assertEqual(self.call(action="set", category="quick")["status"], "routed")
+        before = self.config.read_bytes()
+        records_before = len(load_delegation_route_provenance(self.omh_home))
+        with self._mock_snapshot(lambda: {"model": {"default": "parent-model"}}):
+            res = self.call(action="fallback", category="quick")
+        self.assert_refused(res, before, "frozen_worker_config", ["config.yaml"])
+        self.assertEqual(len(load_delegation_route_provenance(self.omh_home)), records_before)
+
+    def test_model_map_backend_still_selects_options_under_frozen_worker(self) -> None:
+        write_chain(self.omh_home, ["first-model", "second-model"])
+        before = self.write_config(
+            "  backend: model_map\n"
+            "  backends:\n"
+            "    model_map:\n"
+            "      options:\n"
+            "        - name: opt-1\n"
+            "          provider: gateway\n"
+            "          model: vendor/first-model\n"
+            "          reasoning_effort: low\n"
+            "        - name: opt-2\n"
+            "          provider: gateway\n"
+            "          model: vendor/second-model\n"
+            "          reasoning_effort: low\n"
+        )
+        with self._mock_snapshot(lambda: {"model": {"default": "parent-model"}}):
+            first = self.call(action="set", category="quick")
+            self.assertEqual(first["status"], "option_selected", first)
+            self.assertEqual(first["option"], "opt-1")
+            second = self.call(action="fallback", category="quick", option="opt-1")
+            self.assertEqual(second["status"], "option_selected", second)
+            self.assertEqual(second["option"], "opt-2")
+        self.assertEqual(self.config.read_bytes(), before)
+
+    def test_unfrozen_and_absent_policy_module_route_normally(self) -> None:
+        self.write_config("  max_iterations: 50\n")
+        with self._mock_snapshot(lambda: None):
+            self.assert_routed(self.set_route(model="m1", provider="openrouter"), "openrouter")
+        with mock.patch.dict(sys.modules, {"agent.safe_worker_policy": None}):
+            self.assert_routed(self.set_route(model="m2", provider="openrouter"), "openrouter")
+
+    def test_runtime_error_from_snapshot_fails_closed(self) -> None:
+        before = self.write_config("  max_iterations: 50\n")
+
+        def boom():
+            raise RuntimeError("worker policy cannot cross a fork")
+
+        with self._mock_snapshot(boom):
+            res = self.set_route(model="m1", provider="openrouter")
+        self.assert_refused(res, before, "frozen_worker_config", ["config.yaml"])
+
+    def test_clear_and_baseline_restore_still_work_under_frozen_worker(self) -> None:
+        self.write_config("  model: person-model\n  provider: anthropic\n")
+        written = write_route_with_baseline(
+            self.home,
+            omh_home=self.omh_home,
+            session_id="s1",
+            task_id="t1",
+            model="temp-model",
+            provider="openrouter",
+        )
+        self.assertEqual(written["status"], "routed", written)
+        with self._mock_snapshot(lambda: {"model": {"default": "parent-model"}}):
+            restored = restore_delegation_baseline(
+                self.home, omh_home=self.omh_home, require_writer_session="s1", require_writer_task="t1"
+            )
+            self.assertEqual(restored["status"], "restored", restored)
+            self.assertEqual(read_delegation_route(self.home), {"model": "person-model", "provider": "anthropic"})
+            cleared = write_delegation_route(self.home, clear=True)
+            self.assertEqual(cleared["status"], "cleared", cleared)
+            self.assertEqual(read_delegation_route(self.home), {})
+
+    def test_dispatch_route_hooks_skip_file_state_under_frozen_worker(self) -> None:
+        self.write_config("  max_iterations: 50\n")
+        other = write_route_with_baseline(
+            self.home,
+            omh_home=self.omh_home,
+            session_id="other-s",
+            task_id="other-t",
+            model="other-model",
+            provider="openrouter",
+        )
+        self.assertEqual(other["status"], "routed", other)
+        before = self.config.read_bytes()
+        record_before = delegation_route_restore_path(self.omh_home).read_bytes()
+        with self._mock_snapshot(lambda: {"model": {"default": "parent-model"}}):
+            prep = prepare_dispatch_route(
+                self.home, omh_home=self.omh_home, session_id="card-s", task_id="card-t"
+            )
+            self.assertEqual(prep["status"], "worker_config_frozen")
+            directive = dispatch_route_directive(
+                tool_name="delegate_task",
+                tool_input={"action": "spawn", "goal": "check"},
+                session_id="card-s",
+                task_id="card-t",
+                omh_home=self.omh_home,
+                hermes_home=self.home,
+            )
+            self.assertIsNone(directive)
+        self.assertEqual(self.config.read_bytes(), before)
+        self.assertEqual(delegation_route_restore_path(self.omh_home).read_bytes(), record_before)
 
 
 if __name__ == "__main__":
