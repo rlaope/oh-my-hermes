@@ -436,7 +436,7 @@ def result_note(kwargs: Mapping[str, Any]) -> str | None:
         return None
     try:
         payload = json.loads(kwargs.get("result") or "")
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         return None
     if not isinstance(payload, dict) or not (looked or payload.get("ok") is True):
         return None

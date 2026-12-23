@@ -330,6 +330,7 @@ _AWARENESS_TAGS: tuple[str, ...] = (
     "[OMH kanban lifecycle]",
     "[OMH local guard]",
     "[OMH local patch recovery]",
+    "[OMH main session]",
     "[OMH next prompt]",
     "[OMH Persistent]",
     "[OMH Plan Follow-on]",
