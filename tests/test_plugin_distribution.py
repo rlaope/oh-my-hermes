@@ -1200,13 +1200,16 @@ print(json.dumps(observed, ensure_ascii=False))
             self.assertEqual(run_cli([*setup, "--force"])[0], 0)
             self.assertNotIn("# local edit", edited.read_text(encoding="utf-8"))
 
-            stray = plugin / "zz-private.txt"
-            stray.write_bytes(b"user-owned notes\n")
-            status, stdout, stderr = run_cli(setup)
-            self.assertNotEqual(status, 0)
-            self.assertIn("unmanaged plugin entries", stdout + stderr)
-            self.assertIn("zz-private.txt", stdout + stderr)
-            self.assertEqual(stray.read_bytes(), b"user-owned notes\n")
+            for name in ("zz-private.txt", "tools/zz-private.txt"):
+                with self.subTest(name=name):
+                    stray = plugin / name
+                    stray.write_bytes(b"user-owned notes\n")
+                    status, stdout, stderr = run_cli(setup)
+                    self.assertNotEqual(status, 0)
+                    self.assertIn("unmanaged plugin entries", stdout + stderr)
+                    self.assertIn(name, stdout + stderr)
+                    self.assertEqual(stray.read_bytes(), b"user-owned notes\n")
+                    stray.unlink()
 
     @small_catalog()
     def test_doctor_reports_stale_plugin_bundle_as_plain_setup_refresh(self) -> None:
