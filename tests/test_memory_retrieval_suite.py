@@ -319,6 +319,19 @@ class SeededRegressionTests(unittest.TestCase):
         )
         self.assertEqual(report["summary"]["missing_inclusion_count"], 0)
 
+    def test_a_pack_that_wrongly_says_it_was_cut_fails_on_its_budget(self) -> None:
+        from omh.memory import build_project_memory_recall_pack
+
+        def _says_truncated(paths, query="", **kwargs):
+            return {**build_project_memory_recall_pack(paths, query, **kwargs), "truncated": True}
+
+        report = _evaluate(pack_builder=_says_truncated)
+
+        self.assertFalse(report["passed"])
+        self.assertEqual(
+            [row["violation"] for row in _case_result(report, _PLAIN_CASE)["budget_violations"]], ["truncation_flag_drift"]
+        )
+
     def test_a_seeded_ineligible_evidence_regression_fails_the_stale_inspection_case(self) -> None:
         """--include-stale must deliver the stale record still marked ineligible."""
         from omh.memory import build_project_memory_recall_pack
