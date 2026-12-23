@@ -469,9 +469,8 @@ def hermes_profile_dirs(hermes_home: Path) -> list[tuple[str, Path]]:
 def named_hermes_profile(hermes_home: Path, name: str) -> tuple[Path | None, str]:
     """The one bot-profile home `name` names under `hermes_home`, or None and the reason it is not one.
 
-    A profile is one `hermes_profile_dirs` lists, so the one-profile sync
-    (`omh apply --profile`) reaches exactly the homes `omh update` reaches and
-    skips the ones it skips. The name is checked first with Hermes' own rule,
+    A profile is one `hermes_profile_dirs` lists, so `omh apply --profile`
+    can turn OMH on in exactly the homes `omh update` looks at. The name is checked first with Hermes' own rule,
     as given: Hermes lowercases a typed name before it checks it, and this
     command does not guess which profile a mixed-case name meant.
     """
@@ -483,7 +482,7 @@ def named_hermes_profile(hermes_home: Path, name: str) -> tuple[Path | None, str
     if name == "default":
         return None, "`default` is the main Hermes home, not a bot profile: `omh apply` without --profile registers it"
     if name in HERMES_RESERVED_PROFILE_NAMES:
-        return None, f"`{name}` is a name Hermes reserves and never creates a profile by; `omh update` syncs every profile"
+        return None, f"`{name}` is a name Hermes reserves and never creates a profile by"
     if name == TUI_PROFILE:
         return None, (
             f"`{name}` is oh-my-hermes' own TUI profile: it links the main home's skills, OMH's among them, "

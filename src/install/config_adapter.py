@@ -2109,18 +2109,19 @@ def remove_memory_provider(config_text: str, name: str) -> ConfigChange:
 
 
 @_edits_document_body
-def remove_plugin_enabled(config_text: str, name: str) -> ConfigChange:
+def remove_plugin_enabled(config_text: str, name: str, *, key: str = "enabled") -> ConfigChange:
     """Take `name` back out of `plugins.enabled`; the inverse of `ensure_plugin_enabled`.
 
-    Only that one item, and only from `enabled`. A name under
-    `plugins.disabled` is the person's own opt-out, which setup never wrote
-    and uninstall must not clean up.
+    Only that one item, and only from `key`. A name under
+    `plugins.disabled` is the person's own opt-out: only they take it out,
+    with `omh apply --profile <name>`, never setup, update or uninstall.
     """
+    wanted = key
     listed = plugin_enablement(config_text)
-    if name not in listed["enabled"]:
-        return ConfigChange(False, f"{name} is not in plugins.enabled", config_text)
+    if name not in listed[wanted]:
+        return ConfigChange(False, f"{name} is not in plugins.{wanted}", config_text)
     lines = config_text.splitlines()
-    guard = section_edit_guard(lines, "plugins", "enabled")
+    guard = section_edit_guard(lines, "plugins", wanted)
     if guard:
         return ConfigChange(False, guard, config_text)
     plugins_index = _plugins_block_index(lines)
@@ -2140,7 +2141,7 @@ def remove_plugin_enabled(config_text: str, name: str) -> ConfigChange:
         # documents: a level item (`  - omh`) is a member of the key above
         # it, not a new key.
         if stripped.startswith("- "):
-            if current == "enabled" and stripped[2:].strip().strip("\"'") == name:
+            if current == wanted and stripped[2:].strip().strip("\"'") == name:
                 changed = True
                 index += 1
                 continue
@@ -2152,7 +2153,7 @@ def remove_plugin_enabled(config_text: str, name: str) -> ConfigChange:
             key = key.strip()
             shape, inline = _plugins_list_shape(rest)
             if key in {"enabled", "disabled"} and shape == "inline":
-                if key == "enabled" and name in inline and _quoted_inline_items(rest.strip()):
+                if key == wanted and name in inline and _quoted_inline_items(rest.strip()):
                     # `_parse_inline_list` splits on commas before it strips
                     # quotes, so `["a,b", omh]` parses as three entries and
                     # re-renders as two. Rewriting the line would either drop
@@ -2160,13 +2161,13 @@ def remove_plugin_enabled(config_text: str, name: str) -> ConfigChange:
                     # both are edits to a value OMH never wrote.
                     return ConfigChange(
                         False,
-                        "quoted inline plugins.enabled is user-owned; leaving it alone",
+                        f"quoted inline plugins.{wanted} is user-owned; leaving it alone",
                         config_text,
                     )
-                if key == "enabled" and name in inline:
+                if key == wanted and name in inline:
                     remaining = [value for value in inline if value != name]
                     comment = _split_trailing_comment(rest.strip())[1]
-                    output.append(f"  enabled: [{', '.join(remaining)}]{comment}")
+                    output.append(f"  {wanted}: [{', '.join(remaining)}]{comment}")
                     changed = True
                 else:
                     output.append(line)
@@ -2178,8 +2179,8 @@ def remove_plugin_enabled(config_text: str, name: str) -> ConfigChange:
         index += 1
     output.extend(lines[index:])
     if not changed:
-        return ConfigChange(False, f"{name} is not in plugins.enabled", config_text)
-    return ConfigChange(True, f"removed {name} from plugins.enabled", _joined(output))
+        return ConfigChange(False, f"{name} is not in plugins.{wanted}", config_text)
+    return ConfigChange(True, f"removed {name} from plugins.{wanted}", _joined(output))
 
 
 def _locate_display_scalar(lines: list[str], key: str) -> tuple[int, str] | str | None:

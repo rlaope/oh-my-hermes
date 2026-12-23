@@ -3360,7 +3360,8 @@ def _profile_omh_home_binding_checks(paths: OmhPaths) -> list[Check]:
     multiplexed process (#2037), and under a primary whose store is not
     `~/.omh` it binds `~/.omh` when the profile runs as its own Hermes
     process while its managed skills come from the primary's store
-    (#1967).
+    (#1967). Asked only where Hermes loads the plugin at all: a profile
+    without OMH has nothing to bind.
 
     A profile whose `.env` names `OMH_HOME` beside a `settings.omh_home` OMH
     did not write, under any primary: the setting outranks the `.env` in the
@@ -3376,8 +3377,9 @@ def _profile_omh_home_binding_checks(paths: OmhPaths) -> list[Check]:
         config_path = _profile_paths(paths, profile_dir).hermes_config_path
         env_path = profile_dir / ".env"
         env_names_store = bool(env_key_names(profile_dir, allowed=("OMH_HOME",)))
+        config_text = read_config(config_path)
         try:
-            found, value = runtime_paths.omh_home_setting(read_config(config_path))
+            found, value = runtime_paths.omh_home_setting(config_text)
         except runtime_paths.RuntimeBindingError:
             # A setting the plugin's scan refuses is still the profile's own.
             found, value = True, None
@@ -3402,7 +3404,7 @@ def _profile_omh_home_binding_checks(paths: OmhPaths) -> list[Check]:
                 )
             )
             continue
-        if found or env_names_store:
+        if found or env_names_store or not plugin_is_enabled(config_text, PLUGIN_NAME):
             continue
         checks.append(
             Check(
