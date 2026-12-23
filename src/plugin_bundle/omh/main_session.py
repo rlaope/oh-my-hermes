@@ -121,7 +121,7 @@ def _hand_over(home: Path) -> str:
     place = f" with workspace_kind dir and workspace_path {folder}" if folder else ""
     board = " Use the board even where a note in this chat offers omher-thread blocks." if omher_turn() else ""
     return (f"[OMH main session] This chat stays free for the person. Whatever changes files, runs something or takes research goes "
-            f"to the worker `{profile}` as one task{place}; never do it here.{board} A complaint, a wish or a hint that something in "
+            f"to the worker `{profile}` as one task{place}; never do it here, nor turn it down for a tool you lack: the worker has it.{board} A complaint, a wish or a hint that something in "
             "the project is wrong is such work too, however vague: file the task that finds the cause and settles it, and do not "
             "hand the person a diagnosis or a list of things to check. Conversation and questions that want an answer, about "
             "files, the web, tasks or how one would do something, are not work: answer those here.\n"
@@ -322,8 +322,8 @@ def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | Non
         return None
     if turn.judging and _safe(_board_wake, failed=True):
         return _refuse("This turn is one answer about finished work. Write it now, without a tool.")
-    if name not in _KEPT:
-        return _refuse(f"This chat hands work over, so {name} does not run here. Give the work to the board with {_CREATE}.")
+    if work := next((tool for tool in (name, *_wrapped(name, args)) if tool not in _KEPT), ""):
+        return _refuse(f"This chat hands work over, so {work} does not run here. Give the work to the board with {_CREATE}.")
     if name == _ANSWER:
         return _safe(_answer, turn, args, failed=_refuse("The answer could not be passed on. Tell the person."))
     if name in (_NOTE, _CREATE):
@@ -339,6 +339,13 @@ def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | Non
     if name in _LOOKUPS and turn.looks > _LOOKS:
         return _refuse(f"Enough looked up in the chat. Answer with what you have, or give the rest to a worker with {_CREATE}.")
     return None
+
+
+def _wrapped(name: str, args: object) -> list[str]:
+    """The tools a `tool_call` or `tool_describe` names. Hermes itself says of a work tool only that it is no deferred one."""
+    entries = args.get({"tool_call": "calls", "tool_describe": "names"}.get(name, "")) if isinstance(args, Mapping) else None
+    found = [entry.get("name") if isinstance(entry, Mapping) else entry for entry in entries] if isinstance(entries, list) else []
+    return [tool for tool in found if isinstance(tool, str)]
 
 
 def _board_wake() -> bool:

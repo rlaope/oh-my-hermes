@@ -222,6 +222,18 @@ class ToolTests(Case):
         self.names()
         self.assertIsNone(self.before("read_file"))
 
+    def test_a_work_tool_in_a_wrapper_gets_the_same_answer(self) -> None:
+        self.open("hello")
+        self.names()
+        for tool, args in (("tool_call", {"calls": [{"name": "terminal", "arguments": {"command": "gh run list"}}]}),
+                           ("tool_call", {"calls": [{"name": "session_search", "arguments": {}}, {"name": "patch", "arguments": {}}]}),
+                           ("tool_describe", {"names": ["terminal"]})):
+            with self.subTest(args=args):
+                self.assertIn("kanban_create", (self.before(tool, args) or {"message": "nothing"})["message"])
+        for args in ({"calls": [{"name": "session_search", "arguments": {"query": "x"}}]}, {"calls": []}, {"calls": None}, {"calls": [None]}, {}, None, 7):
+            with self.subTest(args=args):
+                self.assertIsNone(self.before("tool_call", args), "Hermes answers for a call that names no tool")
+
     def test_the_choice_brings_the_check_with_it(self) -> None:
         self.assertTrue(card_contract.enabled(self.home))
         config = self.home / "config.yaml"
