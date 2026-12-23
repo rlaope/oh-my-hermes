@@ -10,7 +10,7 @@ metadata:
     phase: accessibility-audit
     role: reviewer
     quality_tier: accessibility-audit-gated
-    related_skills: [omh-frontend, omh-visual-qa, omh-design-quality-gate]
+    related_skills: [omh-frontend, omh-visual-qa]
 ---
 
 # Accessibility Audit

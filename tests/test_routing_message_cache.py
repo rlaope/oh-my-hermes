@@ -226,13 +226,3 @@ class RoutingCacheTests(unittest.TestCase):
             self.assertIs(first, scan(_LOG))
         with text_fold.routing_text_scope():
             self.assertIsNot(first, scan(_LOG))
-
-    def test_design_context_is_reevaluated_before_reusing_a_long_route(self) -> None:
-        message = "Revise the design directions based on this feedback. " + _LOG
-        first = chat.route_chat_message(message)
-        context = {"iteration_id": "design-direction-iteration-next", "revision_digest": "a" * 64}
-        contextual = chat.route_chat_message(message, active_design_direction_iteration=context)
-        self.assertEqual(contextual["selected_skill"], "design-quality-gate")
-        self.assertIn("Trusted active design iteration", contextual["reason"])
-        self.assertNotEqual(first["reason"], contextual["reason"])
-        self.assertEqual(first, chat.route_chat_message(message))

@@ -309,9 +309,8 @@ NON_SKILL_BACKTICKS = frozenset(
 # six pairs, one owner.
 # `show-reel` defers a static card to `img-summary`, a website build to
 # `frontend`, a deck or document to `materials-package`, a layout assessment
-# to `design-quality-gate`, and a verdict on rendered frames to `visual-qa`;
-# no sibling gains a statement pointing back. Five cases, five pairs, one
-# owner.
+# and a verdict on rendered frames to `visual-qa`; no sibling gains a
+# statement pointing back. Five cases, five pairs, one owner.
 # Three science owners add four statements and six sibling pairs.
 # Career work defers employer-side hiring to people-ops; re-derived from the catalog.
 # `sprite-forge` defers motion production to `show-reel`, rendered-screen
@@ -394,9 +393,13 @@ NON_SKILL_BACKTICKS = frozenset(
 # Eight cases, eight pairs, one new owner.
 # `mobile-pair` defers a store release to `mobile-release`; no sibling gains a
 # line pointing back. One case, one pair, one new owner.
-EXPECTED_DEFERENCE_CASES = 488
-EXPECTED_DEFERENCE_PAIRS = 515
-EXPECTED_DEFERRING_OWNERS = 144
+# `design-orchestration`, `design-quality-gate` and `award-bar-score` retired
+# into `frontend` and `visual-qa`: three owners leave with the lines they and
+# their siblings pointed at each other. Twelve cases, seventeen pairs, three
+# owners fewer.
+EXPECTED_DEFERENCE_CASES = 476
+EXPECTED_DEFERENCE_PAIRS = 498
+EXPECTED_DEFERRING_OWNERS = 141
 
 # The ratchet. Recording a new inversion must be a visible edit to this number,
 # not one more dict line with a plausible sentence attached.

@@ -78,8 +78,19 @@ if TYPE_CHECKING:
 ROUTE_ACTIONS = ("dispatch", "clarify", "fallback")
 CONFIDENCE_LEVELS = ("low", "medium", "high")
 EXPLICIT_INVOCATION_PREFIXES = ("$", "/", "./", "@")
+# The old names of skills retired into a target home, bare and as the installed
+# label: each still invokes the target, and declining one declines the target.
+RETIRED_SKILL_TARGETS = {
+    "award-bar-score": "visual-qa",
+    "design-orchestration": "frontend",
+    "design-quality-gate": "visual-qa",
+    "omh-award-bar-score": "visual-qa",
+    "omh-design-orchestration": "frontend",
+    "omh-design-quality-gate": "visual-qa",
+}
 _EXPLICIT_SKILL_ALIASES = {
     "ohmy": "oh-my-hermes",
+    **RETIRED_SKILL_TARGETS,
     "paper-explainer": "paper-learning",
     "source-acquisition": "source-finder",
     "source-intake": "source-finder",
@@ -7135,6 +7146,7 @@ def _explicit_skill_candidate_is_negated(message: str, *candidates: str) -> bool
             normalized_message,
             (
                 f"{normalized_candidate} 말고",
+                f"{normalized_candidate} 쓰지 말고",
                 f"{normalized_candidate}은 말고",
                 f"{normalized_candidate}는 말고",
                 f"{normalized_candidate}이 아니라",

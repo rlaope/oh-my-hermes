@@ -4737,6 +4737,41 @@ def _subscription_bucket_for_provider(provider: str) -> str:
     return "other"
 
 
+def _classify_subscription_row_with_source(
+    provider: str,
+    mode: str,
+    cost_status: str,
+    actual: float | None,
+    *,
+    claude_oauth_signed_in: bool,
+    allow_claude_oauth_fallback: bool = True,
+) -> tuple[str | None, bool]:
+    """Return ``(bucket, inferred)`` for a `session_model_usage` row.
+
+    ``bucket`` is the subscription meter id (`claude`/`codex`/`agy`/`gemini`/`other`)
+    when the row reflects OAuth/subscription usage rather than pay-as-you-go API billing,
+    else `None`. ``inferred`` is `True` only when the row fell back to the legacy
+    `claude_oauth_signed_in` heuristic rather than carrying a positive subscription signal.
+    """
+    if mode in _SUBSCRIPTION_BILLING_MODES or cost_status == "included":
+        return _subscription_bucket_for_provider(provider), False
+    if provider in _SUBSCRIPTION_API_PROVIDERS or provider.endswith(("-oauth", "_oauth")):
+        return _subscription_bucket_for_provider(provider), False
+    # Legacy Hermes builds logged Claude Code OAuth turns under `billing_provider="anthropic"`
+    # with blank `billing_mode`, `actual_cost_usd=0.0`, and `cost_status="estimated"`. Only apply
+    # this heuristic when allowed by the per-DB cutoff (before the first marked anthropic row).
+    if (
+        provider == "anthropic"
+        and claude_oauth_signed_in
+        and allow_claude_oauth_fallback
+        and mode not in _PAYG_BILLING_MODES
+    ):
+        has_actual = actual is not None and math.isfinite(actual) and actual > 0
+        if not has_actual:
+            return "claude", True
+    return None, False
+
+
 def _classify_subscription_row(
     provider: str,
     mode: str,
@@ -4744,22 +4779,19 @@ def _classify_subscription_row(
     actual: float | None,
     *,
     claude_oauth_signed_in: bool,
+    allow_claude_oauth_fallback: bool = True,
 ) -> str | None:
     """Return the subscription meter id (`claude`/`codex`/`agy`/`gemini`/`other`) when a `session_model_usage`
     row reflects OAuth/subscription usage rather than pay-as-you-go API billing, else `None`."""
-    if mode in _SUBSCRIPTION_BILLING_MODES or cost_status == "included":
-        return _subscription_bucket_for_provider(provider)
-    if provider in _SUBSCRIPTION_API_PROVIDERS or provider.endswith(("-oauth", "_oauth")):
-        return _subscription_bucket_for_provider(provider)
-    # Hermes logs Claude Code OAuth turns under `billing_provider="anthropic"` with blank `billing_mode`,
-    # `actual_cost_usd=0.0`, and `cost_status="estimated"`. When Claude Code OAuth is signed in and the row
-    # has no real invoice (`actual_cost_usd > 0`) and no explicit pay-as-you-go `billing_mode`, treat it as
-    # Claude Code subscription activity rather than a fake Anthropic API bill.
-    if provider == "anthropic" and claude_oauth_signed_in and mode not in _PAYG_BILLING_MODES:
-        has_actual = actual is not None and math.isfinite(actual) and actual > 0
-        if not has_actual:
-            return "claude"
-    return None
+    bucket, _ = _classify_subscription_row_with_source(
+        provider,
+        mode,
+        cost_status,
+        actual,
+        claude_oauth_signed_in=claude_oauth_signed_in,
+        allow_claude_oauth_fallback=allow_claude_oauth_fallback,
+    )
+    return bucket
 
 
 def _read_hermes_usage_tables(
@@ -4783,8 +4815,8 @@ def _read_hermes_usage_tables(
     cutoff_day = now_ts - 86400
 
     # Deduplicate identical session_model_usage primary-key rows across scanned DBs (when session_id is present).
-    deduped: dict[tuple, tuple[float, int, str, str | None, str, int, int, int, int, float | None]] = {}
-    anonymous_rows: list[tuple[float, int, str, str | None, str, int, int, int, int, float | None]] = []
+    deduped: dict[tuple, tuple[float, int, str, str | None, bool, str, int, int, int, int, float | None]] = {}
+    anonymous_rows: list[tuple[float, int, str, str | None, bool, str, int, int, int, int, float | None]] = []
 
     for db in _api_db_paths(home):
         sidecars = [Path(f"{db}{sfx}") for sfx in ("-wal", "-shm", "-journal")]
@@ -4819,6 +4851,39 @@ def _read_hermes_usage_tables(
                 "cost_status" if "cost_status" in cols else "''",
                 "last_seen",
             ]
+            # Per-DB cutoff for the legacy `claude_oauth_signed_in` heuristic: once this state.db
+            # contains any positively marked anthropic subscription row (`billing_mode` in
+            # `_SUBSCRIPTION_BILLING_MODES` or `cost_status == 'included'`), unmarked anthropic
+            # rows at or after that timestamp are real API-key spend, not OAuth turns.
+            # Prefer immutable `first_seen` over mutable `last_seen` so ongoing subscription
+            # sessions advancing `last_seen` never shift the cutoff forward over API-key rows.
+            first_marked_anthropic_ts: float | None = None
+            if "billing_mode" in cols or "cost_status" in cols:
+                conds: list[str] = []
+                params: list[object] = []
+                if "billing_mode" in cols:
+                    modes_sql = ", ".join("?" for _ in _SUBSCRIPTION_BILLING_MODES)
+                    conds.append(f"lower(trim(COALESCE(billing_mode, ''))) IN ({modes_sql})")
+                    params.extend(sorted(_SUBSCRIPTION_BILLING_MODES))
+                if "cost_status" in cols:
+                    conds.append("lower(trim(COALESCE(cost_status, ''))) = 'included'")
+                ts_expr = (
+                    "CASE WHEN typeof(first_seen) IN ('integer', 'real') AND first_seen > 0 "
+                    "THEN first_seen ELSE last_seen END"
+                    if "first_seen" in cols
+                    else "last_seen"
+                )
+                marked_row = con.execute(
+                    f"SELECT MIN({ts_expr}) FROM session_model_usage "
+                    "WHERE lower(trim(COALESCE(billing_provider, ''))) = 'anthropic' "
+                    f"AND typeof({ts_expr}) IN ('integer', 'real') "
+                    f"AND ({' OR '.join(conds)})",
+                    tuple(params),
+                ).fetchone()
+                if marked_row is not None:
+                    cand = _num(marked_row[0])
+                    if cand is not None and math.isfinite(cand):
+                        first_marked_anthropic_ts = cand
             # Release the SQLite reader before processing a large profile, then discard raw rows as
             # their normalized entries are retained. A failed read still skips the profile as a unit.
             rows = deque(con.execute(
@@ -4862,12 +4927,14 @@ def _read_hermes_usage_tables(
             total_tok = inp + out + cache
             actual = _num(raw_actual)
             est = _num(raw_est)
-            sub_bucket = _classify_subscription_row(
+            allow_fallback = first_marked_anthropic_ts is None or seen < first_marked_anthropic_ts
+            sub_bucket, sub_inferred = _classify_subscription_row_with_source(
                 provider,
                 mode,
                 cost_status,
                 actual,
                 claude_oauth_signed_in=claude_oauth_signed_in,
+                allow_claude_oauth_fallback=allow_fallback,
             )
             row_cost: float | None = None
             if sub_bucket is None:
@@ -4878,7 +4945,7 @@ def _read_hermes_usage_tables(
             if total_tok <= 0 and calls <= 0 and row_cost is None:
                 continue
             model = _clean_short_model(raw_model) or ""
-            entry = (seen, total_tok, provider, sub_bucket, model, calls, inp, out, cache, row_cost)
+            entry = (seen, total_tok, provider, sub_bucket, sub_inferred, model, calls, inp, out, cache, row_cost)
             sid_text = str(sid or "").strip()
             if sid_text:
                 pk = (sid_text, str(raw_model or ""), str(raw_prov or ""), str(raw_url or ""), mode, str(raw_task or ""))
@@ -4890,9 +4957,9 @@ def _read_hermes_usage_tables(
 
     by_provider: dict[str, dict] = {}
     sub_buckets: dict[str, dict] = {}
-    for seen, total_tok, provider, sub_bucket, model, calls, inp, out, cache, row_cost in chain(deduped.values(), anonymous_rows):
+    for seen, total_tok, provider, sub_bucket, sub_inferred, model, calls, inp, out, cache, row_cost in chain(deduped.values(), anonymous_rows):
         if sub_bucket is not None:
-            if seen >= cutoff_week and sub_bucket != "other":
+            if seen >= cutoff_week:
                 sb = sub_buckets.get(sub_bucket)
                 if sb is None:
                     sb = {
@@ -4901,8 +4968,11 @@ def _read_hermes_usage_tables(
                         "latest_ts": 0.0,
                         "latest_model": None,
                         "source_mtime": 0.0,
+                        "inferred": False,
                     }
                     sub_buckets[sub_bucket] = sb
+                if sub_inferred:
+                    sb["inferred"] = True
                 sb["week"]["calls"] += calls
                 sb["week"]["tokens"] += total_tok
                 sb["week"]["input_tokens"] += inp
@@ -4984,13 +5054,16 @@ def _read_hermes_usage_tables(
     for pid, sb in sub_buckets.items():
         if sb["week"]["tokens"] <= 0 and sb["week"]["calls"] <= 0:
             continue
+        activity: dict = {
+            "day": sb["day"],
+            "week": sb["week"],
+            "model": sb["latest_model"],
+        }
+        if sb["inferred"]:
+            activity["inferred"] = True
         sub_activity[pid] = {
             "source_mtime": sb["source_mtime"] or None,
-            "activity": {
-                "day": sb["day"],
-                "week": sb["week"],
-                "model": sb["latest_model"],
-            },
+            "activity": activity,
         }
     return result, sub_activity
 
@@ -5118,9 +5191,9 @@ def read_usage(user_home: Path | None = None, *, now: float | None = None, which
                             existing["source_mtime"] = sub_act["source_mtime"]
                         if existing.get("state") == "connected" and not existing.get("windows"):
                             existing["state"] = "ok"
-                elif pid == "claude" and claude_oauth_signed_in:
+                elif pid == "other" or (pid == "claude" and claude_oauth_signed_in):
                     providers.append({
-                        "id": "claude",
+                        "id": pid,
                         "windows": [],
                         "state": "ok",
                         "source_mtime": sub_act.get("source_mtime"),

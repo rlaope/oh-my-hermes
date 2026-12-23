@@ -58,6 +58,7 @@ from .path_signal import PATH_GLOB_SCORE, matching_path_glob, path_mentions
 from .query import RoutingQuery
 from ..plugin_bundle.omh.hermes_session_commands import LOOP_TIMER_NONE
 from .policy import (
+    RETIRED_SKILL_TARGETS,
     appearance_edit_request,
     everyday_sense_phrase_unanchored,
     KOREAN_NOUN_PARTICLES,
@@ -1318,7 +1319,7 @@ _SKILL_POLICIES = {
         ),
     ),
     "apple-design": RecommendationPolicy(
-        next_action="prepare_design_orchestration",
+        next_action="prepare_apple_design_brief",
         evidence_boundary=(
             "An Apple design brief is prepared guidance, not Apple certification, implementation, accessibility PASS, visual QA, "
             "browser evidence, review, CI, deployment, or merge evidence."
@@ -1326,28 +1327,6 @@ _SKILL_POLICIES = {
         wrapper_guidance=(
             "Prepare apple_design_brief/v1 with mode, explicit visual target, platform convention, target/version/framework/input/surface/state, current tokens, "
             "applicable source records, observation-versus-hypothesis findings, remediation owners, and visual_status not_observed unless supplied evidence proves otherwise. For product visuals, prepare apple_visual_direction/v1 and name the available image-generator, renderer, or frontend execution boundary without claiming generation or rendering; when image generation is unavailable, use an authorized available renderer or selected coding owner before prompt-only preparation."
-        ),
-    ),
-    "design-quality-gate": RecommendationPolicy(
-        next_action="prepare_design_quality_gate",
-        evidence_boundary=(
-            "A design quality gate is not implementation, export, publication, visual QA, or proof that the rendered result "
-            "beats the comparison baseline until observed render evidence exists."
-        ),
-        wrapper_guidance=(
-            "Prepare design_quality_gate/v1 with references, comparative_quality_rubric/v1, surface_quality_matrix/v1, "
-            "content and layout QA, downstream generation route, and observed-only visual QA requirements."
-        ),
-    ),
-    "design-orchestration": RecommendationPolicy(
-        next_action="prepare_design_orchestration",
-        evidence_boundary=(
-            "A prepared design orchestration contract is not executor selection, implementation, browser rendering, accessibility PASS, "
-            "visual QA, review, CI, deployment, or merge evidence until matching observations exist."
-        ),
-        wrapper_guidance=(
-            "Prepare design_orchestration/v1 with bounded intent, opaque context references, deliberate direction, existing-lane composition, "
-            "executor_selection_required, and visual_verdict not_observed. Route narrowed work to design-quality-gate, frontend, accessibility-audit, or visual-qa."
         ),
     ),
     "frontend": RecommendationPolicy(
@@ -1990,18 +1969,6 @@ _SKILL_POLICIES = {
             "Orient from repo evidence, audit the named dimensions with file:line citations, rank findings by "
             "severity and effort with quick wins and the looks-bad-but-fine list, and reconcile "
             "RESOLVED/NEW/CARRIED against the previous ledger on rerun."
-        ),
-    ),
-    "award-bar-score": RecommendationPolicy(
-        next_action="prepare_award_bar_score",
-        evidence_boundary=(
-            "An award-bar score is a self-assessment against a published rubric; it is not a jury score, a "
-            "placement, an award, rendered visual evidence, accessibility conformance, or a measured performance run."
-        ),
-        wrapper_guidance=(
-            "Score UI, UX, and innovation separately with the rendered evidence each score was read from, compute "
-            "the weighted total against the published threshold, name the binding constraint, and record any "
-            "innovation move that costs an accessibility or performance budget as a tradeoff the user chooses."
         ),
     ),
     "model-optimization": RecommendationPolicy(
@@ -4229,15 +4196,14 @@ _WHOLE_PHRASE_ONLY_TRIGGER_TOKENS = {
             "where",
         }
     ),
-    # `award-bar-score` names its work with words every other lane owns --
-    # "design" is the whole materials lane, "review" is code-review, "site",
-    # "website" and "page" are frontend, and "award", "score" and "day" are
-    # ordinary business vocabulary. Credited as bare tokens they claimed sales
-    # awards, performance reviews, and every site request. Complete phrases
-    # ("award winning website", "design award", ...) carry the intent; the only
-    # unambiguous bare tokens are the award bodies' own names, kept in the route
-    # hint's `tokens` tuple.
-    "award-bar-score": frozenset(
+    # `visual-qa` carries the cues of two retired skills. `award-bar-score`
+    # named its work with words every other lane owns -- "review" is
+    # code-review, "site" and "website" are frontend, and "award", "score"
+    # and "day" are ordinary business vocabulary -- and `design-quality-gate`
+    # with "premium", "quality", "publishing", "pdf" and "ppt". Complete
+    # phrases ("award winning website", "pdf design quality", ...) carry the
+    # intent; the only bare tokens left are the award bodies' own names.
+    "visual-qa": frozenset(
         {
             "award",
             "awards",
@@ -4245,15 +4211,25 @@ _WHOLE_PHRASE_ONLY_TRIGGER_TOKENS = {
             "css",
             "day",
             "design",
+            "gate",
+            "high",
             "it",
             "make",
+            "max",
             "my",
             "of",
+            "pdf",
+            "ppt",
+            "premium",
+            "pro",
+            "publishing",
+            "quality",
             "ready",
             "review",
             "score",
             "site",
             "the",
+            "validation",
             "website",
             "winning",
         }
@@ -4538,6 +4514,24 @@ _WHOLE_PHRASE_ONLY_TRIGGER_TOKENS = {
             "implement",
             "build",
             "this",
+            # The design-ownership phrases folded in from the retired
+            # `design-orchestration` ("take on the design", "handle this
+            # product design") and the site-making ones from
+            # `design-quality-gate`.
+            "take",
+            "handle",
+            "product",
+            "ownership",
+            "orchestration",
+            "award",
+            "beautiful",
+            "winning",
+            "publishing",
+            "premium",
+            "high",
+            "quality",
+            "pro",
+            "max",
         }
     ),
     # `anti-slop pass`, `anti-slop review`, `anti-slop sweep`, `ai slop`, and
@@ -4976,7 +4970,16 @@ def _score_definition(
     policy = prepared.policy
     if definition.name == "ai-job-search" and employer_hiring_intent(normalized_query, query_tokens):
         return None
-    if explicit_skill != definition.name and _explicit_skill_candidate_is_negated(original_query, definition.name):
+    if explicit_skill != definition.name and _explicit_skill_candidate_is_negated(
+        original_query,
+        definition.name,
+        # "award-bar-score 말고 visual-qa" declines the old name and asks for the new one.
+        *(
+            name
+            for name, target in RETIRED_SKILL_TARGETS.items()
+            if target == definition.name and not contains_cue_phrase(original_query, (definition.name,))
+        ),
+    ):
         return None
     score = 0
     matched: set[str] = set()

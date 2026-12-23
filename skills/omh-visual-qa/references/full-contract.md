@@ -9,7 +9,6 @@ sibling routing boundaries, and expanded input/output/artifact lists.
 ## Do Not Use When
 
 - The user needs initial frontend design or redesign planning before implementation; use `omh-frontend`.
-- The user needs a broad visual quality rubric before generation; use `omh-design-quality-gate`.
 - The user needs image-card prompt creation; use `omh-image-cards`.
 - The user wants non-visual code tests, CI, or PR review only; use the coding/review workflow.
 - Open-ended bug-hunting across a web app with no page, state, and viewport matrix or target revision to judge; on Hermes, use the bundled `dogfood` skill when it is available.
@@ -62,6 +61,7 @@ Expected outputs:
 - dual_oracle_visual_review/v1 when observed
 - cjk_layout_findings/v1 when applicable
 - visual_qa_verdict/v1
+- award_bar_score/v1 when a design-award body is named
 - retry_or_blocker/v1
 
 Artifact expectations:

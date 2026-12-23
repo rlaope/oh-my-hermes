@@ -713,6 +713,7 @@ export const zh: Record<Key, string> = {
   "key.nextAsk": "下一个审批或问题",
   "key.ownMessages": "我的上一条或下一条消息 (在对话中，输入框之外)",
   "key.newSession": "新建终端",
+  "key.newSessionPick": "选择新终端要打开的内容",
   "key.cardKeys": "拒绝 · 允许一次 · 本会话内允许（当前卡片）",
   "key.stop": "停止正在生成的回复",
   "look.theme": "主题",

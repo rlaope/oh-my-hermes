@@ -265,11 +265,11 @@ ulw-perf
 
 05 Skills
 
-## 150개 skill. 직접 호출할 필요는 없습니다.
+## 147개 skill. 직접 호출할 필요는 없습니다.
 
 router가 맞는 skill을 실행에 불러옵니다.
 
-150개 skill · omh-plan
+147개 skill · omh-plan
 
 10워크플로
 
