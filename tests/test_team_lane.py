@@ -428,6 +428,65 @@ class T8ApprovalBinding(TeamHarness):
         self.assertEqual(team.validate_team_command("git diff --check"), ["git", "diff", "--check"])
         self.assertEqual(team.validate_team_command("npm test"), ["npm", "test"])
 
+    def test_command_policy_refuses_git_dir_output_options_windows_suffixes_and_spoofed_python_m(self) -> None:
+        refused_cases = {
+            "git --git-dir=/tmp/repo/.git status": "command_rewrites_git",
+            "git --git-dir /tmp/repo/.git status": "command_rewrites_git",
+            "git --work-tree=/tmp/repo status": "command_rewrites_git",
+            "git --work-tree /tmp/repo status": "command_rewrites_git",
+            "git --namespace=alt status": "command_rewrites_git",
+            "git --super-prefix=sub/ status": "command_rewrites_git",
+            "git diff --output=out.txt": "command_rewrites_git",
+            "git diff --output out.txt": "command_rewrites_git",
+            "git log --output=out.txt -1": "command_rewrites_git",
+            "git diff --ext-diff": "command_rewrites_git",
+            "git diff --textconv": "command_rewrites_git",
+            "git diff --no-index /etc/hosts a.txt": "command_rewrites_git",
+            "git diff -O/etc/hosts": "command_rewrites_git",
+            "git diff -O /etc/hosts": "command_rewrites_git",
+            "git diff -pO/etc/hosts": "command_rewrites_git",
+            "git worktree remove --force other": "command_rewrites_git",
+            "git clone https://example.com/repo.git": "command_moves_a_remote",
+            "git.exe push origin main": "command_moves_a_remote",
+            r"'C:\Git\bin\git.exe' reset --hard": "command_rewrites_git",
+            "C:/Git/bin/git.exe reset --hard": "command_rewrites_git",
+            "gh.exe pr merge 12": "command_talks_to_a_forge",
+            "bash.exe scripts/test.sh": "command_runs_a_shell",
+            "curl.exe https://example.com": "command_uses_the_network",
+            "rm.exe -rf build": "command_changes_files",
+            "node.exe -e 1": "command_inline_program",
+            "npm.cmd publish": "command_installs_or_publishes",
+            "pip.exe install pkg": "command_installs_or_publishes",
+            'python3 -X -m -c "import os"': "command_inline_program",
+            'python3 -W -m -c "import os"': "command_inline_program",
+            'python3 -W-m -c "import os"': "command_inline_program",
+            'python3 -BX -m -c "import os"': "command_inline_program",
+            'python3 -BW -m -c "import os"': "command_inline_program",
+            'python3 --check-hash-based-pycs -m -c "import os"': "command_inline_program",
+            'python3 -cm "import os"': "command_inline_program",
+        }
+        for command, reason in refused_cases.items():
+            with self.subTest(refused=command):
+                with self.assertRaises(team.TeamRefusal) as refused:
+                    team.validate_team_command(command)
+                self.assertEqual(refused.exception.reason, reason)
+
+        allowed_cases = (
+            "git diff --no-ext-diff --no-textconv --check",
+            "git diff -SFOO --check",
+            "git diff -GORDER --check",
+            "git diff -- -O.txt",
+            "npm.cmd test",
+            "pytest.exe -q",
+            "python3 -W ignore -m unittest",
+            "python3 -X dev -m pytest -c pyproject.toml",
+            "python3 -Bm unittest -k -c",
+            "python3 --check-hash-based-pycs default -m unittest",
+        )
+        for command in allowed_cases:
+            with self.subTest(allowed=command):
+                self.assertTrue(team.validate_team_command(command))
+
     def test_start_escalates_to_the_person_with_the_exact_commands(self) -> None:
         args = {"action": "team_start", "team_id": "t1", "plan_ref": "ref",
                 "units": [unit("a", CHECK_A), unit("b", CHECK_B)]}

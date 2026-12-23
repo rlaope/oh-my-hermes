@@ -191,16 +191,26 @@ TEAM_CAVEAT: Final = (
 # frozen and again before it runs (`TeamContext.host_guard`), and refuses when
 # that floor cannot be reached.
 TEAM_FORGE_PROGRAMS: Final = frozenset({"gh", "hub", "glab", "tea"})
-TEAM_FORBIDDEN_GIT_VERBS: Final = frozenset({"push", "merge", "rebase", "remote", "fetch", "pull"})
+TEAM_FORBIDDEN_GIT_VERBS: Final = frozenset({"push", "merge", "rebase", "remote", "fetch", "pull", "clone"})
 # Git verbs that rewrite the local checkout or its history. A check reads the
 # tree; it never moves it.
 TEAM_GIT_MUTATING_VERBS: Final = frozenset({
     "reset", "clean", "checkout", "commit", "switch", "restore", "stash", "am", "apply", "cherry-pick",
-    "revert", "tag", "branch", "config", "update-ref", "filter-branch", "submodule", "gc", "prune",
+    "revert", "tag", "branch", "config", "update-ref", "filter-branch", "submodule", "gc", "prune", "worktree",
 })
 # `git -c alias.x=!cmd x` runs any program: configuration and a moved git
 # directory are refused as options, and `alias.` / `core.` wherever they appear.
-TEAM_GIT_CONFIG_OPTIONS: Final = frozenset({"-c", "-C", "--config", "--config-env", "--exec-path"})
+TEAM_GIT_CONFIG_OPTIONS: Final = frozenset({
+    "-c", "-C", "--config", "--config-env", "--exec-path",
+    "--git-dir", "--work-tree", "--namespace", "--super-prefix",
+})
+_GIT_CONFIG_PREFIXES: Final = (
+    "--config", "--exec-path", "--git-dir=", "--work-tree=", "--namespace=", "--super-prefix=",
+)
+_GIT_OUTPUT_OR_EXEC_OPTIONS: Final = frozenset({"--output", "--ext-diff", "--textconv", "--no-index"})
+_WINDOWS_EXE_SUFFIXES: Final = (".exe", ".cmd", ".bat")
+_PYTHON_SHORT_VALUE_OPTIONS: Final = frozenset("WX")
+_PYTHON_LONG_VALUE_OPTIONS: Final = frozenset({"--check-hash-based-pycs"})
 # A shell, `env` or `xargs` as the program turns one approved line into any line.
 TEAM_SHELL_PROGRAMS: Final = frozenset({
     "sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "env", "xargs", "cmd", "cmd.exe",
@@ -385,10 +395,39 @@ def _refuse_program(name: str, rest: list[str]) -> None:
     if name == "git":
         _refuse_git(rest)
     if name.startswith(("python", "pypy")):
-        # Python's own options end at `-m`; what follows belongs to the module.
-        _refuse_inline(rest[:rest.index("-m")] if "-m" in rest else rest)
+        # Python's own options end at its real `-m` option; what follows belongs to the module.
+        _refuse_inline(_python_options_before_module(rest))
     elif name in TEAM_INTERPRETERS:
         _refuse_inline(rest)
+
+
+def _python_options_before_module(rest: list[str]) -> list[str]:
+    """Return tokens up to Python's real `-m` option, skipping values of `-W`/`-X`."""
+    index = 0
+    while index < len(rest):
+        token = rest[index]
+        if token in _PYTHON_LONG_VALUE_OPTIONS:
+            index += 2
+            continue
+        if token.startswith("--"):
+            if token == "--":
+                break
+            index += 1
+            continue
+        if not token.startswith("-") or token == "-":
+            break
+        consumed_next = False
+        for pos, ch in enumerate(token[1:], start=1):
+            if ch == "c":
+                return rest[: index + 1]
+            if ch == "m":
+                before_m = token[1:pos]
+                return rest[: index + 1] if set(before_m) & _INLINE_OPTION_LETTERS else rest[:index]
+            if ch in _PYTHON_SHORT_VALUE_OPTIONS:
+                consumed_next = pos == len(token) - 1
+                break
+        index += 2 if consumed_next else 1
+    return rest
 
 
 def _refuse_git(rest: list[str]) -> None:
@@ -397,11 +436,21 @@ def _refuse_git(rest: list[str]) -> None:
         raise TeamRefusal("command_moves_a_remote", "A check command cannot push, pull, merge or rebase.")
     if words & TEAM_GIT_MUTATING_VERBS:
         raise TeamRefusal("command_rewrites_git", "A check command cannot change the checkout or its history.")
+    options_end = False
     for word in rest:
         lowered = word.lower()
-        if (word in TEAM_GIT_CONFIG_OPTIONS or lowered.startswith(("--config", "--exec-path"))
+        if word == "--":
+            options_end = True
+            continue
+        if (word in TEAM_GIT_CONFIG_OPTIONS or lowered.startswith(_GIT_CONFIG_PREFIXES)
                 or "alias." in lowered or "core." in lowered):
             raise TeamRefusal("command_rewrites_git", "A check command cannot pass git settings or move git's folder.")
+        if not options_end and word.startswith("-") and word != "-":
+            option = lowered.split("=", 1)[0]
+            if option in _GIT_OUTPUT_OR_EXEC_OPTIONS:
+                raise TeamRefusal("command_rewrites_git", "A check command cannot write files or run external git helpers.")
+            if not word.startswith("--") and word[1:2] not in ("S", "G") and "O" in word[1:]:
+                raise TeamRefusal("command_rewrites_git", "A check command cannot pass a git order file.")
 
 
 def _refuse_inline(options: list[str]) -> None:
@@ -412,7 +461,11 @@ def _refuse_inline(options: list[str]) -> None:
 
 
 def _program_name(token: str) -> str:
-    return token.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    name = token.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    for suffix in _WINDOWS_EXE_SUFFIXES:
+        if name.endswith(suffix) and len(name) > len(suffix):
+            return name[: -len(suffix)]
+    return name
 
 
 def frozen_commands_digest(units: list[Mapping[str, Any]]) -> str:
