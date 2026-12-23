@@ -421,6 +421,90 @@ class CardGateTests(CardBoard):
         self.assertIsNone(transform_tool_result(**call, args={"title": "x", "assignee": "builder", "body": CARD}))
 
 
+class OpenGoalTests(CardBoard):
+    """A goal (`Stays open:`) whose check only reads: OMH runs it too, and only what no commit holds needs no commit."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.switch(ON.replace("card_contract: \"on\"", "main_session: free"))
+        self.sql("INSERT INTO task_events (task_id, kind, payload) VALUES (?, 'omh_goal', ?)", TASK, json.dumps({"home": str(self.hermes)}))
+
+    def goal(self, command: str, run: int = 1) -> None:
+        self.claim("Stays open: 2027-01-08\n" + CARD.replace('git grep -q "VALUE = 2" -- app.py', command), run=run)
+
+    def complete(self) -> str:
+        return self.refusal("kanban_complete", {"task_id": TASK, "summary": "done"})
+
+    def receipt(self) -> dict:
+        return kanban_lifecycle.load_task_receipt(omh_home=self.omh, board="default", task_id=TASK, hermes_home=self.hermes) or {}
+
+    def test_in_a_project_it_closes_like_any_card(self) -> None:
+        self.goal('grep -q "VALUE = 2" app.py')
+        self.assertIn("missing_receipt", self.complete())
+        self.assertFalse(self.verify())
+        self.assertIn("checks_failed", self.complete())
+        (self.repo / "app.py").write_text("VALUE = 2\n", encoding="utf-8")
+        self.assertIn("dirty_worktree", self.complete())
+        self.fix()
+        self.assertTrue(self.verify())
+        self.assertEqual((self.complete(), self.receipt()["commit_sha"]), ("", kanban_lifecycle._git_head_sha(self.repo)))
+
+    def test_a_change_that_is_not_committed_is_not_covered_by_a_file_from_outside(self) -> None:
+        self.goal('grep -rq "VALUE = 2" .')
+        (self.repo / "app.py").write_text("VALUE = 2\n", encoding="utf-8")
+        (self.repo / "june.csv").write_text("1\n", encoding="utf-8")
+        self.assertIn("dirty_worktree", self.complete())
+
+    def test_a_file_no_commit_holds_is_looked_at_where_it_is(self) -> None:
+        _commit_file(self.repo, ".gitignore", "ignored/\n", "ignore")
+        plain, away = self.repo.parent / "plain", self.repo.parent / "away"
+        plain.mkdir()
+        project = self.repo
+        for run, (folder, path) in enumerate(((project, "data/june.csv"), (project, "ignored/june.csv"), (plain, "june.csv"),
+                                              (project, str(away / "june.csv"))), 1):
+            with self.subTest(path=path, folder=folder.name), mock.patch.object(self, "repo", folder):
+                (folder / "app.py").write_text("the person's own open work\n", encoding="utf-8")
+                self.goal(f"test -s {path}", run=2 * run)
+                self.assertNotEqual(self.complete(), "", "it is not there yet")
+                file = folder / path
+                file.parent.mkdir(exist_ok=True)
+                file.write_text("2026-06-30,1204.50\n", encoding="utf-8")
+                self.assertEqual(self.complete(), "")
+                seen = self.receipt()
+                self.assertEqual((seen["ok"], seen["commit_sha"], seen["checks"][0]["status"]), (True, "", "passed"))
+                self.close(run=2 * run)
+                self.assertEqual(self.status(), "done")
+                self.goal(f"test -s {path}", run=2 * run + 1)
+                file.unlink()
+                self.assertNotEqual(self.complete(), "", "what was there a moment ago does not count")
+                self.close(run=2 * run + 1)
+                self.assertEqual(self.status(), "blocked", "closed past the gate, so it is open again")
+
+    def test_a_card_that_is_no_goal_keeps_its_clean_commit(self) -> None:
+        (self.repo / "june.csv").write_text("1\n", encoding="utf-8")
+        self.claim(CARD.replace('git grep -q "VALUE = 2" -- app.py', "test -s june.csv"))
+        self.assertFalse(self.verify())
+        self.assertIn("dirty_worktree", self.complete())
+        self.sql("DELETE FROM task_events WHERE kind = 'omh_goal'")
+        self.goal("test -s june.csv", run=2)  # the line alone, on a card no person's chat wrote
+        self.assertIn("dirty_worktree", self.complete())
+
+    def test_a_check_that_takes_too_long_or_cannot_be_noted_closes_nothing(self) -> None:
+        (self.repo / "june.csv").write_text("1\n", encoding="utf-8")
+        self.goal("test -s june.csv")
+        with mock.patch.object(kanban_lifecycle, "run_check", return_value={"outcome": "timeout", "exit_code": None, "output": ""}) as run:
+            self.assertIn("checks_failed", self.complete())
+        self.assertLessEqual(run.call_args.kwargs["timeout"], 20, "Hermes gives the hook 30 seconds")
+        with mock.patch.object(kanban_lifecycle, "_atomic_write_json", side_effect=OSError("disk full")):
+            self.assertIn("disk full", self.complete())
+
+    def test_its_worker_is_not_told_to_commit_a_file_from_outside(self) -> None:
+        self.goal("test -s june.csv")
+        self.assertIn("a file from outside stays as it is", self.worker_turn()["context"])
+        self.claim(run=2)
+        self.assertIn("requires a clean commit", self.worker_turn(run=2)["context"])
+
+
 class InstalledHermesTests(unittest.TestCase):
     """The same rules through Hermes' own CLI, board and plugin loader."""
 

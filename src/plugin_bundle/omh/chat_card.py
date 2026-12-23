@@ -118,7 +118,7 @@ def change(home: Path, board: Any, task: str, title: str, body: str) -> str:
             return gone
         if card.idempotency_key:
             return "This card did not change: another part of OMH wrote it and closes it by its own check. Tell the person."
-        if (until := card_contract.stays_open(card.body)) and not card_contract.stays_open(body):
+        if (until := card_contract.goal(conn, task, card.body)) and not card_contract.stays_open(body):
             body = f"Stays open: {until}\n{body}"  # only a stop ends a goal
         problem = card_contract.read(body)[0] or already_passes(body, card.workspace_path)
         if not problem.startswith("missing") and not card_contract.enabled(home, card.assignee):
@@ -132,6 +132,7 @@ def change(home: Path, board: Any, task: str, title: str, body: str) -> str:
                                 "WHERE id = ? AND status != 'archived'", (title, body, task)).rowcount:
                 return gone
             kanban_db._append_event(conn, task, "edited", {"fields": ["title", "body"]})
+        adopt(conn, task, home)
         kanban_db.notify_task_updated(conn, task, ["title", "body"], board=board)
         until, stopped = time.monotonic() + _TICK, False
         while not stopped:  # a dispatcher tick in between takes the stop for a crash and starts a worker that loses the card as well
@@ -146,6 +147,16 @@ def change(home: Path, board: Any, task: str, title: str, body: str) -> str:
         with kanban_db.write_txn(conn):  # else an earlier link to a pull request holds it back for a day
             kanban_db._append_event(conn, task, "review_reopened", None)
     return ""
+
+
+def adopt(conn: Any, task: str, home: Path) -> None:
+    """A card this chat wrote is a goal from now on, when it says `Stays open:`."""
+    from hermes_cli import kanban_db
+
+    body = kanban_db.get_task(conn, task).body
+    if card_contract.stays_open(body) and not card_contract.goal(conn, task, body):
+        with kanban_db.write_txn(conn):
+            kanban_db._append_event(conn, task, card_contract.GOAL, {"home": str(home)})
 
 
 def _reopen(conn: Any, task: str) -> None:
