@@ -372,6 +372,9 @@ KOREAN_WORK_REQUESTS = (
     # Spec-based local routing recipes live in docs/LOCAL-MODELS.md (#owner request 2026-12-16).
     ("내 사양에 맞는 omh 로컬 모델 추천해줘", "omh-docs"),
     ("램 64기가 맥스튜디오에서 omh 로컬 추천 레시피 알려줘", "omh-docs"),
+    ("우리 omh 카테고리 스팩별 라우팅 추천 레시피 알려줘", "omh-docs"),
+    ("omh routing recipe for 128GB mac studio", "omh-docs"),
+    ("우리 omh 로컬 유저용 스팩별 카테거리라우팅 추천레시피 알려줘", "omh-docs"),
 )
 
 # Everyday Korean: weather, food, weekend plans, feelings, family. Several

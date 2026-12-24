@@ -2153,6 +2153,14 @@ _DEFINITIONS = [
             "사양별 모델 추천",
             "스펙별 모델 추천",
             "로컬 추천 레시피",
+            # Owner phrasing 2026-12-21, including the common "스팩" spelling.
+            "스팩별 모델 추천",
+            "카테고리 라우팅 추천 레시피",
+            "routing recipe for my hardware",
+            # Unspaced/typo variants seen in owner chat ("카테거리라우팅 추천레시피").
+            "카테고리라우팅 추천레시피",
+            "카테거리라우팅 추천레시피",
+            "스팩별 라우팅 추천레시피",
         ),
         "Use for current, source-backed questions about OMH itself, including its product identity, public skill catalog, model routing, local installation state, and long-term memory.",
         category="research",
