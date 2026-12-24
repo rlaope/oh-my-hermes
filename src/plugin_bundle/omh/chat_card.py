@@ -10,7 +10,7 @@ import tempfile
 import time
 from typing import Any, Final
 
-from . import card_contract, check_command, kanban_lifecycle, runtime_paths
+from . import card_contract, check_command, kanban_lifecycle, outcome_card, runtime_paths
 from .tools import evidence_tool
 
 # Hermes ends a tool hook after 30 seconds: 12 to try a check, 5 to wait for a dispatcher tick, and a worker may take 6 to stop.
@@ -119,6 +119,10 @@ def change(home: Path, board: Any, task: str, title: str, body: str) -> str:
             return gone
         if card.idempotency_key:
             return "This card did not change: another part of OMH wrote it and closes it by its own check. Tell the person."
+        if (outcome_card.is_one(card.body) or outcome_card.is_one(body)) and (
+                card.status == "done" or outcome_card._lines(card.body) != outcome_card._lines(body)):
+            return ("This card did not change: the person said yes to the metric, target and budget of an Outcome, and one that ended stays "
+                    "ended. Stop an open one with kanban_block; propose the new one with kanban_create.")
         if (until := card_contract.goal(conn, task, card.body)) and not card_contract.stays_open(body):
             body = f"Stays open: {until}\n{body}"  # only a stop ends a goal
         elif not until and card_contract.stays_open(body) and card.created_by != current_profile_name() and profile_exists(card.created_by or ""):

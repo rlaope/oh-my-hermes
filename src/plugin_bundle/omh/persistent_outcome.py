@@ -14,7 +14,7 @@ import sqlite3
 import time
 from typing import Iterator
 
-from . import open_goals, persistent_background, persistent_input
+from . import open_goals, outcome_card, persistent_background, persistent_input
 from .memory_state_files import state_file_lock, write_text_atomic
 from .tools import evidence_tool
 
@@ -641,6 +641,8 @@ def _end_attempt(fields: dict, card: dict) -> str:
 
 def handle(home: str | Path, action: str, arg: str, *, deliver: str) -> str:
     """Entry for the admitted /persistent outcome controls (gateway _redeem); `deliver` is the approving chat."""
+    if action in ("outcome", "approve") and open_goals._on(Path(home)) and (other := outcome_card.open_one(Path(home))):
+        return f"One Outcome at a time, and {other} is open. Nothing changed."
     if action == "outcome":
         card = card_for(home, arg, draft(arg))
         return render(card) if card else "That message states no checkable outcome. Nothing changed."

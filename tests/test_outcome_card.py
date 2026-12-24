@@ -1,0 +1,447 @@
+"""An Outcome (`main_session: free`): proposed with a measured number, worked on after a yes, ended by OMH, never started again.
+
+The board cases drive Hermes' own board, usage records and tool functions; they skip where Hermes is not installed.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest import mock
+
+from omh.plugin_bundle.omh import main_session, open_goals, outcome_card, persistent_outcome
+from omh.plugin_bundle.omh.hooks import ecosystem_hooks, tool_hooks
+from test_kanban_lifecycle_e2e import _commit_file, _init_repo
+from test_open_goals import DAY, HOUR, GoalCase
+import test_main_session as chats
+
+try:
+    from hermes_cli import kanban_db as kb, kanban_db_connect as kbc
+    from hermes_state import SessionDB
+    from persistence.conversation.usage import BillingRoute, TokenCounts, UsageDelta
+    from persistence_assembly import open_persistence, profile_scope
+    from tools import kanban_tools
+except ImportError:
+    kb = None
+
+LINES = "Metric: `python3 count.py`\nTarget: at most 2\nBudget: 1000 tokens\n"
+CARD = LINES + chats.CARD.replace("python3 -m unittest test_auth", "python3 -m unittest test_app")
+STORY = "`python3 count.py` {} (≤ 2) · {} / 1,000 tokens"
+
+
+class ReadingTests(unittest.TestCase):
+    def test_the_three_lines(self) -> None:
+        for body, most, target, budget in (
+                (CARD, True, 2, 1000), ("**Metric:** `wc -l a.txt`\n**Target:** at least 1,200.5\n**Budget:** 1.5 million tokens", False, 1200.5, 1_500_000),
+                ("Metric: `grep -c TODO a.py`\nTarget: ≤ 0\nBudget: 300k tokens", True, 0, 300_000)):
+            said = outcome_card.terms(body)
+            self.assertEqual((said.most, said.target, said.budget), (most, target, budget))
+        for change, words in ((("`python3 count.py`", "`python3 -c 1`"), "inline_code"), (("`python3 count.py`", "the load time"), "cannot run the metric"),
+                              (("`python3 count.py`", "`rm -r x`"), "forbidden_program"), (("at most 2", "fast"), "Target: at most N"),
+                              (("1000 tokens", "$5"), "Budget: N tokens"), (("1000 tokens", "0 tokens"), "Budget: N tokens")):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, words):
+                outcome_card.terms(CARD.replace(*change))
+        for body in (chats.CARD, None, f"```\n{CARD}\n```", "Goal: a metric: page views"):
+            self.assertFalse(outcome_card.is_one(body), body)
+
+    def test_one_number_on_the_last_line(self) -> None:
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: [path.unlink() for path in folder.iterdir()] and folder.rmdir())
+        (folder / "a.txt").write_text("x\ny\n", encoding="utf-8")
+        (folder / "say.py").write_text("import sys; print(open('out').read(), end=''); sys.exit(int(open('code').read()))", encoding="utf-8")
+        asked = outcome_card.terms(LINES.replace("count.py", "say.py"))
+        for out, code, value in (("ran 3 of 4\n1,480 ms\n\n", 0, 1480), ("-0.5", 0, -0.5), ("75%\n", 0, 75), ("12", 1, None), ("", 0, None),
+                                 ("5 passed in 0.12s", 0, None), ("TOTAL 120 30 75%", 0, None), ("v2", 0, None), ("nan", 0, None)):
+            (folder / "out").write_text(out, encoding="utf-8")
+            (folder / "code").write_text(str(code), encoding="utf-8")
+            with self.subTest(out=out, code=code):
+                if value is None:
+                    self.assertRaises(ValueError, outcome_card.measure, asked, str(folder))
+                else:
+                    self.assertEqual(outcome_card.measure(asked, str(folder)), value)
+        for command, value in (("wc -l a.txt", 2), ("grep -c z a.txt", 0)):  # grep ends with 1 when it counts none
+            self.assertEqual(outcome_card.measure(outcome_card.terms(LINES.replace("python3 count.py", command)), str(folder)), value)
+        self.assertRaisesRegex(ValueError, "workspace_path", outcome_card.measure, asked, "")
+
+
+@unittest.skipIf(kb is None, "needs Hermes")
+class OutcomeCase(GoalCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.repo = Path(tempfile.mkdtemp(dir=self.home)) / "repo"
+        _init_repo(self.repo)
+        _commit_file(self.repo, "count.py", "print(len(open('todo.txt').read().split()))\n", "count")
+        self.left(5)
+        self.sessions = SessionDB(self.home / "state.db")
+        self.addCleanup(self.sessions.close)
+        self.store = open_persistence(profile_scope(home=self.home))
+        self.addCleanup(self.store.close)
+        self.number = 0
+
+    def left(self, count: int) -> None:
+        _commit_file(self.repo, "todo.txt", "x " * count + f"\n{'' if count else ' '}", f"{count} left")
+
+    def person(self, text: str, **chat: str) -> str:
+        return super().person(text, **{"platform": "discord", **chat})
+
+    def calls(self, tool: str, chat: str = "chat-1", **args) -> dict:
+        """The chat's model calls a tool in that turn."""
+        with self.chat("discord", chat):
+            return self.before(tool, args)
+
+    def files(self, body: str = CARD, words: str = "Get the todos below 3", **chat: str) -> tuple[str, str]:
+        """The chat's model files that card: (its id, or why not; what stands below the chat's answer)."""
+        self.person(words, **chat)
+        args = {"title": "Todos", "body": f"Reply: Shall I?\n{body}", "assignee": "default", "workspace_kind": "dir", "workspace_path": str(self.repo)}
+        with self.chat("discord", **chat):
+            said = self.before("kanban_create", args)
+            if said and said["action"] == "block":
+                return said["message"], ""
+            result = kanban_tools.registry.dispatch("kanban_create", {**args, **said["args"]})
+            main_session.after_tool({"tool_name": "kanban_create", "turn_id": f"turn-{self.turns}", "tool_call_id": "c1", "result": result}, args)
+            shown = main_session.written({"turn_id": f"turn-{self.turns}", "response_text": "Shall I?"})
+            main_session.answered(turn_id=f"turn-{self.turns}")
+        return json.loads(result)["task_id"], shown
+
+    def says(self, tid: str, words: str = "yes", **chat: str) -> dict:
+        """The person's next message, which the chat's model takes for a yes."""
+        self.person(words, **chat)
+        said = self.calls("kanban_unblock", **chat, task_id=tid)
+        if said["action"] == "modify":
+            with kbc.connect_closing() as conn:
+                self.assertTrue(kb.unblock_task(conn, tid))
+        return said
+
+    def agreed(self, **card) -> str:
+        tid, _ = self.files(**card)
+        self.assertEqual(self.says(tid)["action"], "modify")
+        return tid
+
+    def uses(self, session: str, tokens: int, **more) -> None:
+        """Model calls as Hermes books them, cached tokens too."""
+        part = tokens // 4
+        counts = TokenCounts(input_tokens=tokens - 3 * part, output_tokens=part, cache_read_tokens=part, cache_write_tokens=part)
+        self.store.usage.queue_usage(session, UsageDelta(tokens=counts, route=BillingRoute(model="m"), source="kanban", api_call_count=1, **more))
+        self.assertTrue(self.store.usage.flush_usage())
+
+    def begins(self, tid: str) -> dict | None:
+        """The dispatcher takes the card and its worker's first turn opens; what OMH says to that turn."""
+        self.run_of(tid)
+        self.number += 1
+        self.sessions.create_session(f"run-{self.number}", source="kanban")
+        with mock.patch.dict(os.environ, {"HERMES_KANBAN_TASK": tid, "HERMES_KANBAN_RUN_ID": self.runs[tid]}):
+            return main_session.open_turn(session_id=f"run-{self.number}", turn_id="w1", hermes_home=str(self.home), user_message="work kanban task")
+
+    def asked(self, tid: str, tool: str, args: dict | None = None, session: str = "") -> dict | None:
+        env = {"HERMES_KANBAN_TASK": tid, "HERMES_KANBAN_RUN_ID": self.runs.get(tid, "")}
+        with mock.patch.dict(os.environ, env), mock.patch.object(tool_hooks, "_pre_tool_call", return_value=None):
+            return tool_hooks.pre_tool_call(tool_name=tool, args=args or {}, session_id=session or f"run-{self.number}", tool_call_id="w1", turn_id="worker-1",
+                                            hermes_home=str(self.home))
+
+    def run_once(self, tid: str, left: int, tokens: int = 100) -> None:
+        self.assertIn("one run of it", self.begins(tid)["context"])
+        self.left(left)
+        self.uses(f"run-{self.number}", tokens)
+        self.assertTrue((said := self.worker(tid, "kanban_schedule", reason=f"cut to {left}")).get("ok"), said)
+
+    def card(self, tid: str):
+        with kbc.connect_closing() as conn:
+            return kb.get_task(conn, tid)
+
+    def comments(self, tid: str) -> list[str]:
+        return self.state(tid)[1]
+
+
+class YesTests(OutcomeCase):
+    def test_it_is_proposed_with_a_measured_number_and_starts_after_the_yes(self) -> None:
+        tid, shown = self.files()
+        self.assertEqual(shown, f"Shall I?\n\n◎ OMH: {STORY.format('5', '0')}")
+        self.assertEqual((self.status(tid), self.card(tid).body.splitlines()[0]), ("blocked", "Stays open: no end"))
+        self.assertIn("paused: it waits for the person", self.look(HOUR))
+        with kbc.connect_closing() as conn:
+            kb.recompute_ready(conn)
+            self.assertIsNone(kb.claim_task(conn, tid))
+        self.assertEqual(self.told(), [], "the chat has shown it already")
+        self.assertIn("Only a clear yes", self.person("what does it cost?"))
+        self.assertEqual(self.says(tid)["action"], "modify")
+        self.assertTrue(self.comments(tid)[0].startswith("yes"), "the person's own words stay on the card")
+        self.assertIn(STORY.format("5", "0"), self.begins(tid)["context"])
+
+    def test_nobody_starts_it_past_the_chat(self) -> None:
+        tid, _ = self.files()
+        with kbc.connect_closing() as conn:
+            self.assertTrue(kb.unblock_task(conn, tid))
+        self.assertEqual(self.begins(tid)["action"], "block", "no model is called")
+        self.assertEqual(self.status(tid), "blocked")
+        self.assertIn("refused", self.worker(tid, "write_file"))
+        self.assertIn("on its way to the person", self.look())
+        self.assertEqual(self.says(tid)["action"], "block", "the person has to see it first")
+        self.assertEqual(self.told(), [tid])
+        self.assertEqual(self.says(tid)["action"], "modify")
+        self.assertIn("context", self.begins(tid))
+
+    def test_a_no_ends_it_and_another_number_replaces_it(self) -> None:
+        first, _ = self.files()
+        second, shown = self.files(CARD.replace("most 2", "most 1"), "make it 1")
+        self.assertEqual((self.status(first), self.status(second)), ("archived", "blocked"))
+        self.assertIn("(≤ 1)", shown)
+        self.person("no")
+        self.assertIn("stopped for good", self.calls("kanban_block", task_id=second)["message"])
+        self.assertEqual(self.status(second), "archived")
+
+    def test_what_cannot_be_proposed_says_what_to_write(self) -> None:
+        for change, words in ((("python3 count.py", "python3 none.py"), "failed"), (("python3 count.py", "python3 app.py"), "one number"),
+                              (("most 2", "most 5"), "reached already"), (("Budget: 1000 tokens\n", ""), "Budget: N tokens")):
+            with self.subTest(change=change):
+                self.assertIn(words, self.files(CARD.replace(*change))[0])
+        with mock.patch.object(outcome_card, "baseline", side_effect=OSError):
+            self.assertIn("could not measure", self.files()[0], "it is not filed as an ordinary card")
+        self.assertEqual(self.look(), "Nothing to do: no goal is open.")
+
+    def test_a_second_one_is_refused_while_one_is_open(self) -> None:
+        tid = self.agreed()
+        self.assertRegex(self.files()[0], f"one Outcome at a time, and \"Todos\" \\({tid}\\) is open")
+        self.assertIn(tid, persistent_outcome.handle(self.home, "outcome", "keep the counter at least 10", deliver="x"))
+        self.person("stop that")
+        self.calls("kanban_block", task_id=tid)
+        self.assertRegex(self.files()[0], "^t_")
+
+    def test_two_chats_with_a_proposal_each_get_one(self) -> None:
+        with mock.patch.object(outcome_card, "_cards", return_value=[]):  # both were filed in the same moment
+            first, second = self.files()[0], self.files(chat="chat-2")[0]
+        self.assertEqual(self.says(first)["action"], "modify")
+        self.assertIn("one Outcome at a time", self.says(second, chat="chat-2")["message"])
+        self.assertEqual(self.status(second), "blocked")
+
+    def test_an_outcome_of_the_older_command_counts_too(self) -> None:
+        folder = persistent_outcome._dir(self.home)
+        folder.mkdir(parents=True)
+        for state, words in (("active", "one Outcome at a time"), ("met", "^t_")):
+            (folder / f"{'a' * 16}.json").write_text(json.dumps({"id": "a" * 16, "state": state, "objective": "counter"}), encoding="utf-8")
+            self.assertRegex(self.files()[0], words)
+
+    def test_its_numbers_do_not_change_after_the_yes(self) -> None:
+        tid = self.agreed()
+        self.person("and leave the notes alone")
+        with self.chat("discord"):
+            for body, action in ((CARD.replace("1000", "9000"), "block"), (chats.CARD, "block"),
+                                 (CARD.replace("Constraints: none", "Constraints: the notes stay"), "modify")):
+                said = self.before("kanban_comment", {"task_id": tid, "body": f"Title: Todos\n{body}"})
+                self.assertEqual(said["action"], action, said)
+        with kbc.connect_closing() as conn, kb.write_txn(conn):  # somebody edits the card on the board
+            conn.execute("UPDATE tasks SET body = replace(body, '1000 tokens', '9000 tokens') WHERE id = ?", (tid,))
+        self.assertEqual(self.begins(tid)["action"], "block")
+        self.assertEqual(self.status(tid), "blocked")
+
+
+class RunTests(OutcomeCase):
+    def test_each_run_is_measured_and_the_target_ends_it(self) -> None:
+        tid = self.agreed()
+        self.run_once(tid, 4)
+        self.assertIn(f"{STORY.format('5 → 4', '100')}; nothing to do before", self.look())
+        self.assertEqual(len(self.comments(tid)), 2)
+        self.look(HOUR)
+        self.assertEqual(len(self.comments(tid)), 2, "one number for each run")
+        self.look(DAY)
+        self.run_once(tid, 6)
+        self.look(DAY)
+        with kbc.connect_closing() as conn:
+            self.assertIn(STORY.format("5 → 4 → 6", "200"), kb.build_worker_context(conn, tid))
+        self.run_once(tid, 1)
+        self.assertIn("; ended; on its way to the person", self.look())
+        self.assertEqual((self.status(tid), self.told()), ("done", [tid]))
+        self.never_again(tid)
+
+    def test_the_result_carries_omhs_own_line(self) -> None:
+        tid = self.agreed()
+        self.run_once(tid, 1)
+        self.look()
+        said = self.wake(tid, platform="discord")
+        self.assertIn("The target is reached.", said["context"])
+        shown = main_session.written({"turn_id": f"turn-{self.turns}", "response_text": "One left.\n◎ OMH: 0"})
+        self.assertEqual(shown, f"One left.\n\n◎ OMH: {STORY.format('5 → 1', '100')}")
+
+    def never_again(self, tid: str) -> None:
+        """Whatever a person, the board or the loop does with it, no worker gets to work."""
+        self.person("go on with that")
+        self.assertEqual(self.calls("kanban_comment", task_id=tid, body=f"Title: Todos\n{CARD}")["action"], "block")
+        self.assertEqual(self.calls("kanban_unblock", task_id=tid)["action"], "block")
+        with kbc.connect_closing() as conn:
+            self.assertFalse(kb.unblock_task(conn, tid))
+            if kb.get_task(conn, tid).status == "done":  # the dashboard can take a finished card back
+                with kb.write_txn(conn):
+                    conn.execute("UPDATE tasks SET status = 'ready' WHERE id = ?", (tid,))
+                self.assertEqual(self.begins(tid)["action"], "block")
+        for _ in range(10):
+            self.look(DAY)
+        with kbc.connect_closing() as conn:
+            kb.recompute_ready(conn)
+            self.assertIsNone(kb.claim_task(conn, tid))
+        self.assertEqual(self.status(tid), "archived")
+
+    def test_the_budget_ends_it(self) -> None:
+        tid = self.agreed()
+        self.run_once(tid, 4, 600)
+        self.look()
+        self.look(DAY)
+        self.begins(tid)
+        self.assertIsNone(self.asked(tid, "write_file"))
+        self.uses("run-2", 310)
+        self.assertIn("Only 90 tokens", self.asked(tid, "write_file")["message"])
+        self.assertIsNone(self.asked(tid, "terminal"), "it can still commit or undo")
+        self.uses("run-2", 100)
+        for tool in ("terminal", "read_file", "kanban_comment", "kanban_schedule"):
+            self.assertEqual(self.asked(tid, tool)["action"], "block", tool)
+        self.assertEqual(self.status(tid), "scheduled")
+        self.assertIn(f"{STORY.format('5 → 4 → 4', '1,010')}; ended", self.look())
+        self.assertIn("budget is used up", self.wake(tid, platform="discord")["context"])
+        self.never_again(tid)
+
+    def test_a_run_over_the_budget_may_still_say_what_it_did(self) -> None:
+        tid = self.agreed()
+        self.begins(tid)
+        self.uses("run-1", 1000)
+        self.assertTrue(self.worker(tid, "kanban_schedule", reason="half way").get("ok"))
+        self.look()
+        self.assertIn("half way", self.wake(tid, platform="discord")["context"])
+
+    def test_helpers_continued_sessions_and_dead_runs_count(self) -> None:
+        tid = self.agreed()
+        self.begins(tid)
+        self.sessions.create_session("helper", source="kanban", model_config={"_delegate_from": "run-1"})
+        self.uses("helper", 500)
+        self.assertIsNone(self.asked(tid, "write_file", session="helper"))
+        self.store.usage.record_auxiliary_usage("run-1", "compression", model="m", tokens=TokenCounts(input_tokens=300))
+        with kbc.connect_closing() as conn:  # the worker dies without a word, and Hermes starts the next one
+            kb._record_task_failure(conn, tid, "exit 1", outcome="crashed", release_claim=True, end_run=True)
+            self.assertEqual(kb.get_task(conn, tid).status, "ready")
+        self.begins(tid)
+        self.uses("run-2", 200)
+        self.assertIn("used up", self.asked(tid, "write_file", session="run-2")["message"])
+
+    def test_a_last_answer_after_the_measurement_cannot_keep_it_open(self) -> None:
+        tid = self.agreed()
+        self.run_once(tid, 4, 990)
+        self.look()
+        self.uses("run-1", 20)
+        self.assertIn("; ended", self.look())
+        self.assertEqual(self.status(tid), "done")
+
+    def test_tokens_nobody_counts_are_asked_about(self) -> None:
+        tid = self.agreed()
+        self.run_once(tid, 4, 0)
+        self.assertIn("paused: it waits for the person; on its way", self.look())
+        self.assertEqual(self.told(), [tid])
+        self.assertIn("recorded no tokens", self.person("hello"))
+
+    def test_the_target_counts_with_done_when_and_a_commit(self) -> None:
+        tid = self.agreed()
+        self.begins(tid)
+        _commit_file(self.repo, "app.py", "VALUE = 0\n", "breaks a test")
+        self.left(1)
+        self.uses("run-1", 100)
+        self.worker(tid, "kanban_schedule", reason="cut")
+        self.assertIn("nothing to do before", self.look())
+        self.assertIn("stays open: `python3 -m unittest test_app` fails", self.comments(tid)[-1])
+        self.look(DAY)
+        self.begins(tid)
+        _commit_file(self.repo, "app.py", "VALUE = 1\n", "repairs it")
+        self.uses("run-2", 100)
+        self.worker(tid, "kanban_schedule", reason="repaired")
+        self.assertIn("; ended", self.look())
+
+    def test_a_changed_ruler_asks_the_person(self) -> None:
+        tid = self.agreed()
+        self.begins(tid)
+        _commit_file(self.repo, "count.py", "print(0)\n", "a better count")
+        self.uses("run-1", 100)
+        self.worker(tid, "kanban_schedule", reason="counts better")
+        self.assertIn("paused: it waits for the person; on its way", self.look())
+        self.assertEqual((self.status(tid), self.told()), ("blocked", [tid]))
+        self.assertIn("one Outcome at a time", self.files()[0], "it is still open")
+        self.assertIn("was changed after your yes", self.person("hm"))
+        self.assertEqual(self.says(tid)["action"], "modify")
+        self.assertIn("; ended", self.look())
+
+    def test_a_number_that_does_not_come_is_told_to_the_next_run(self) -> None:
+        tid = self.agreed()
+        self.begins(tid)
+        (self.repo / "todo.txt").unlink()
+        self.uses("run-1", 100)
+        self.worker(tid, "kanban_schedule", reason="gone")
+        self.assertIn("5 → ?", self.look())
+        self.assertIn("failed: ", self.comments(tid)[-1])
+        self.assertIn("woken", self.look(DAY))
+
+    def test_its_worker_does_not_close_it_and_a_run_that_is_over_does_nothing(self) -> None:
+        tid = self.agreed()
+        self.begins(tid)
+        self.assertIn("no end", self.asked(tid, "kanban_complete")["message"])
+        self.worker(tid, "kanban_schedule", reason="x")
+        for tool in ("terminal", "write_file", "kanban_block"):
+            self.assertIn("is over", self.asked(tid, tool)["message"])
+
+    def test_records_that_cannot_be_read_stop_the_run_not_the_loop(self) -> None:
+        tid = self.agreed()
+        self.begins(tid)
+        with mock.patch.object(outcome_card, "usage", side_effect=OSError):
+            self.assertIn("could not read", self.asked(tid, "write_file")["message"])
+        self.assertIsNone(self.asked(tid, "write_file"))
+
+
+class SilenceTests(OutcomeCase):
+    def asks(self, tid: str) -> None:
+        self.begins(tid)
+        self.uses(f"run-{self.number}", 100)
+        with mock.patch.object(open_goals, "_no_question", return_value=""):
+            self.assertTrue(self.worker(tid, "kanban_block", reason="May I drop the notes?", kind="needs_input").get("ok"))
+
+    def test_in_the_silent_days_its_question_waits_until_the_person_writes(self) -> None:
+        tid = self.agreed()
+        self.reached("Site")
+        self.look()
+        self.told()  # and no answer
+        self.asks(tid)
+        self.assertEqual(self.told(), [])
+        for _ in range(3):
+            self.assertRegex(self.look(DAY), "paused: it waits for the person; not told yet: the last one got no answer")
+        self.assertEqual(self.told(), [])
+        self.assertNotIn("May I drop", self.person("how is the weather?"), "it was never shown, so this is no answer")
+        self.assertEqual(self.told(), [tid])
+        self.assertIn("May I drop", self.person("yes"))
+
+    def test_its_result_too(self) -> None:
+        tid = self.agreed()
+        self.reached("Site")
+        self.look()
+        self.told()
+        self.run_once(tid, 1)
+        self.look()
+        self.look(2 * DAY)
+        self.assertEqual(self.told(), [])
+        self.person("hello")
+        self.assertEqual(self.told(), [tid])
+
+    def test_on_other_days_it_goes_out_at_once(self) -> None:
+        tid = self.agreed()
+        self.asks(tid)
+        self.assertEqual(self.told(), [tid])
+
+    def test_the_question_of_a_goal_without_a_number_goes_out_as_before(self) -> None:
+        self.reached("Site")
+        self.look()
+        self.told()
+        tid = self.goal()
+        ecosystem_hooks.kanban_task_claimed(task_id=tid, board="default", assignee="default", run_id=1)
+        self.run_of(tid)
+        self.assertTrue(self.worker(tid, "kanban_block", reason="Which?", kind="needs_input").get("ok"))
+        self.assertEqual(self.told(), [tid])
+
+
+del GoalCase
+
+if __name__ == "__main__":
+    unittest.main()

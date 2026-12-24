@@ -17,7 +17,7 @@ import re
 import sqlite3
 from typing import Any
 
-from . import card_contract, chat_card, kanban_board_reader, kanban_lifecycle, open_goals, runtime_paths
+from . import card_contract, chat_card, kanban_board_reader, kanban_lifecycle, open_goals, outcome_card, runtime_paths
 from .hermes_session_commands import host_command_turn, person_request_text
 from .jev_consent import _flatten
 from .local_middleware import local_llm_request_middleware
@@ -57,7 +57,7 @@ _BEGUN = 0.5
 _QUESTIONS = ("blocked", "block_loop_detected")
 _NEWS = ("completed", *_QUESTIONS, "gave_up", "crashed", "timed_out", "review_requested", "changes_requested")
 # Only code that saw the check may say so. What stands in a code block is matched first and stays.
-_OURS = re.compile(r"^ {0,3}(`{3,}|~{3,}).*?(?:^ {0,3}\1|\Z)|^ {0,3}[*_]*✓\ufe0f?[*_ ]*OMH[*_]*:[*_ ]*([^\n]*\n?)", re.MULTILINE | re.DOTALL)
+_OURS = re.compile(r"^ {0,3}(`{3,}|~{3,}).*?(?:^ {0,3}\1|\Z)|^ {0,3}[*_]*[✓◎]\ufe0f?[*_ ]*OMH[*_]*:[*_ ]*([^\n]*\n?)", re.MULTILINE | re.DOTALL)
 _TASK = re.compile(r"^(?:\[[^\]\n]*\] )?\[kanban\].*?\b(t_[0-9a-f]{4,64})\b", re.MULTILINE)
 _REPORT = ("[OMH main session] A chat reads your kanban_complete summary and holds it against the card's Done when. Start it with "
            "the result itself, then say what you saw for each point and what you did not check or decided yourself. A "
@@ -69,6 +69,8 @@ _NEW_CARD = ("The whole card as it has to read now, not a note: a line `Reply:` 
              "a line `Stays open:` if it has one, then the five labels. The old wish is out of it, and the command in Done when fails until the new wish is done.")
 _NEXT = ("If the person's message asks for something to be made, changed or fixed, or complains or hints that something is wrong here, the next "
          "step is a card (kanban_create, or kanban_comment for a task that exists), not an answer. A question gets its answer.")
+_PROPOSAL = (" (OMH proposed this and nothing has started. Only a clear yes calls kanban_unblock. A no calls kanban_block. Another number or budget "
+             "is a new kanban_create, which replaces this one)")
 _ACK = "If the person asked nothing else, your whole answer is this line, word for word: "
 _SHORT = "Tell the person what they will have, in at most two short sentences. No cause, no list: the card holds the rest."
 _JUDGE = ("[OMH main session] Send the person one text message about this, in the language they wrote in, without a tool and without a question: "
@@ -99,6 +101,7 @@ class _Turn:
     marks: dict[str, int] = field(default_factory=dict)  # what counts as told once that answer is out
     looks: int = 0
     replies: dict[str, str] = field(default_factory=dict)  # tool call -> what the chat wrote above its card for the person
+    baselines: dict[str, float] = field(default_factory=dict)  # tool call -> what the metric of its Outcome gave
     words: str = ""  # what the person just wrote
     waiting: dict[str, tuple[str, int]] = field(default_factory=dict)  # task -> board and event of a question shown before
     restarted: set[str] = field(default_factory=set)  # tasks this turn put back to work
@@ -154,6 +157,12 @@ def _hand_over(home: Path) -> str:
             "Stays open: only for what one go cannot settle, such as something to keep so, to wait for, or to have by a later day; else no such "
             "line. Write `no end`, or until when or what. Workers then come back to this card by themselves and tell the person when it is "
             "there or needs them, so promise no updates and set no schedule for it. Its command may pass today\n"
+            "Metric, Target, Budget: three lines, only for an Outcome: they want a number to move (faster, smaller, fewer errors, more tests) and "
+            "one go will not do. Metric: in code marks the one command that prints the number alone on its last line, a committed script "
+            "of the project, `wc -l file` or `grep -c`. If the project has none, file a task for that script first and say the Outcome "
+            "comes after it. Target: `at most N` or `at least N`. Budget: `N tokens` for all runs, one run takes one to two million. OMH "
+            "measures, shows the person number, target and budget below your answer, and starts only after their yes, so Reply asks for "
+            "it. Done when is then what has to stay true, such as the tests\n"
             "Goal: what the person has afterwards\n"
             "Constraints: what has to stay as it is, and what you decided where they left it open\n"
             "Done when: what anybody can see once it works (When/Then is fine), and in code marks the command that proves it in the "
@@ -206,8 +215,9 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
     if card := owned_kanban_task():
         if not open_goals.this_run(home):
             return {"context": _REPORT}
-        _safe(open_goals.mute, None, card)  # the dispatcher may serve another profile, without this choice
-        return {"context": f"{_REPORT}\n{open_goals.WORKER}"}
+        # the dispatcher may serve another profile, without this choice
+        why, brief = _safe(open_goals.mute, None, card, str(kwargs.get("session_id") or ""), home, failed=("", open_goals.WORKER))
+        return {"action": "block", "message": why} if why else {"context": f"{_REPORT}\n{brief}"}
     message = _flatten(kwargs.get("user_message"))[0]
     if (chat := _chat(home, str(kwargs.get("session_id") or ""))) is None:
         return None
@@ -248,7 +258,7 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
         mark, asks = told.get(key, 0), last["kind"] in _QUESTIONS and last["status"] in ("blocked", "triage") and _text(last)
         if asks and mark != -last["id"] and max(mark, last["ping"]) >= last["id"]:
             turn.waiting[task] = (board, last["id"])
-            lines.append(f"- {task} \"{last['title']}\": {_text(last)[:1500]}")
+            lines.append(f"- {task} \"{last['title']}\": {_text(last)[:1500]}{_PROPOSAL if _proposal(last) else ''}")
         elif last["id"] > max(abs(mark), last["ping"]) and key not in telling and (asks or mark == last["id"] - _BEGUN):
             _safe(_bring_again, turn, board, last)
     if not lines:
@@ -307,6 +317,10 @@ def _text(row: sqlite3.Row) -> str:
     return str((payload.get("reason") if row["kind"] in _QUESTIONS else row["summary"] or payload.get("summary")) or "").strip()
 
 
+def _proposal(row: sqlite3.Row) -> str:
+    return str((json.loads(row["payload"] or "{}") or {}).get("proposal") or "")
+
+
 def _news(turn: _Turn, wake: str) -> dict[str, Any] | None:
     """The answer to a board wake, or what the chat's model needs to write it; None leaves all of it to the model."""
     told, marks, done, asks, others, tasks = _told(), {}, [], [], [], dict.fromkeys(_TASK.findall(wake))
@@ -348,7 +362,7 @@ def written(kwargs: Mapping[str, Any]) -> str | None:
     if turn is None or not isinstance(reply, str):
         return None
     own = _own(reply)
-    if not turn.results:
+    if not turn.results and not turn.below:
         return own if own != reply else None
     if turn.origin:
         lines = [line for line in own.splitlines() if line.strip()][:3 * turn.results]
@@ -375,6 +389,11 @@ def ended(kwargs: Mapping[str, Any]) -> None:
 
 
 def _finished(turn: _Turn, board: str, row: sqlite3.Row, name: str) -> str:
+    report = _text(row)
+    if outcome_card.is_one(row["body"]) and report.startswith("◎ OMH: "):  # no worker closes one
+        line, _, report = report.partition("\n")
+        turn.below.append(line)
+        return f"Card \"{row['title']}\":\n{(row['body'] or '')[:3500]}\n\nOMH's line: {line}\n\nHow it ended:\n{report[:4500]}"
     receipt = kanban_lifecycle.load_task_receipt(
         omh_home=runtime_paths.plugin_home(), board=board, task_id=row["task"], hermes_home=turn.home) or {}
     asked, seen = card_contract.read(row["body"])[1], "OMH has no check of this result."
@@ -385,7 +404,7 @@ def _finished(turn: _Turn, board: str, row: sqlite3.Row, name: str) -> str:
         seen = f"OMH's line: {turn.below[-1]}"
     # Hermes moves a note over 10,000 characters to a file, which this turn could not open.
     return (f"Card \"{row['title']}\":\n{(row['body'] or '')[:3500]}\n\n{seen}\n\n"
-            f"The worker's report:\n{_text(row)[:4500] or '(none)'}")
+            f"The worker's report:\n{report[:4500] or '(none)'}")
 
 
 def _key(turn: _Turn, board: str, task: str) -> str:
@@ -487,6 +506,12 @@ def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | Non
         folder, changed = args.get("workspace_path"), {"body": card} if reply else {}
         if isinstance(folder, str) and folder and not Path(folder).is_absolute():  # Hermes never starts a card with "."
             folder = changed["workspace_path"] = str((_safe(runtime_paths.runtime_cwd) or Path()) / Path(folder).expanduser())
+        if outcome_card.is_one(card):
+            if isinstance(value := _safe(_baseline, turn, card, folder, failed="OMH could not measure it"), str):
+                return _refuse(f"OMH did not create this card: {value}.")
+            turn.baselines[str(kwargs.get("tool_call_id"))] = value
+            card = card if card_contract.stays_open(card) else f"Stays open: no end\n{card}"
+            changed.update(body=card, initial_status="blocked")
         if card_contract.stays_open(card):
             changed["max_runtime_seconds"] = open_goals.RUN_SECONDS
         if card and card_contract.enabled(turn.home, args.get("assignee")):
@@ -497,6 +522,13 @@ def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | Non
     if name in _LOOKUPS and turn.looks > _LOOKS:
         return _refuse(f"Enough looked up in the chat. Answer with what you have, or give the rest to a worker with {_CREATE}.")
     return None
+
+
+def _baseline(turn: _Turn, card: str, folder: Any) -> float | str:
+    try:
+        return outcome_card.baseline(card, str(folder or ""), turn.home)
+    except ValueError as problem:
+        return str(problem)
 
 
 def _refuse(message: str) -> dict[str, str]:
@@ -524,6 +556,11 @@ def _answer(turn: _Turn, args: Mapping[str, Any]) -> dict[str, Any]:
         return _refuse("Only the person answers a worker, with a message sent after they saw its question. Ask them.")
     from hermes_cli import kanban_db, kanban_db_connect
 
+    if digest := _proposal(rows[-1]):
+        with kanban_db_connect.connect_closing(board=board) as conn:
+            if why := outcome_card.agree(conn, task, turn.home, digest):
+                turn.waiting[task] = (board, event)
+                return _refuse(why)
     _earlier.pop((*turn.chat, turn.key), None)
     words, before = turn.words, turn.before
     if before and before.words and before.waiting.get(task) == (board, event):  # "which one?" was asked in between
@@ -560,12 +597,12 @@ def after_tool(kwargs: Mapping[str, Any], args: object) -> None:
         _safe(open_goals.asked, runtime_paths.plugin_home(kwargs.get("hermes_home"), hermes=True))
     if turn and isinstance(args, Mapping) and '"ok": true' in result:
         if name == _CREATE:
-            _safe(_filed, turn, args, result)
+            _safe(_filed, turn, args, result, turn.baselines.get(str(kwargs.get("tool_call_id"))))
         elif name == _STOP:
             _safe(_stopped, turn, str(args.get("task_id")))
 
 
-def _filed(turn: _Turn, args: Mapping[str, Any], result: str) -> None:
+def _filed(turn: _Turn, args: Mapping[str, Any], result: str, value: float | None) -> None:
     from hermes_cli import kanban_db_connect, kanban_db_notify
 
     created = json.loads(result)
@@ -574,6 +611,12 @@ def _filed(turn: _Turn, args: Mapping[str, Any], result: str) -> None:
         if created.get("subscribed"):
             kanban_db_notify.add_notify_sub(conn, task_id=created["task_id"], platform=turn.chat[0], chat_id=turn.chat[1],
                                             thread_id=turn.chat[2] or None, delivery_mode="wake")
+        if value is not None:
+            event, line = outcome_card.propose(conn, created["task_id"], turn.home, value)
+            turn.below.append(line)
+            key = _key(turn, kanban_lifecycle._board_slug(args.get("board"), turn.home), created["task_id"])
+            turn.marks[key] = event
+            _mark({key: event - _BEGUN})
 
 
 def _stopped(turn: _Turn, stopped: str) -> None:
