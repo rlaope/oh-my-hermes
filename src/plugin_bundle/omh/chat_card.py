@@ -41,7 +41,7 @@ def already_passes(body: object, folder: object) -> str:
     """Why the card's checks could not tell finished work from none, or ""."""
     place, until = Path(str(folder or "")).resolve(), time.monotonic() + _SECONDS
     checks = [check["argv"] for check in card_contract.read(body)[1]]
-    if not folder or not checks or not place.is_dir():
+    if not folder or not checks or not place.is_dir() or card_contract.stays_open(body):  # what is to be kept so may hold today
         return ""
     fails, unknown = False, []
     for argv in checks:
@@ -109,6 +109,7 @@ def _one_fails_in_a_copy(checks: Sequence[Sequence[str]], place: Path, until: fl
 def change(home: Path, board: Any, task: str, title: str, body: str) -> str:
     """Put the person's new wish on a card and let it run again, or say why not."""
     from hermes_cli import kanban_db, kanban_db_connect
+    from hermes_cli.profiles import current_profile_name, profile_exists
 
     lock = kanban_db_connect._dispatch_tick_lock  # private: a Hermes without it fails here, before anything changed
     gone = "There is no such open task. File what the person wants as a new one with kanban_create."
@@ -118,6 +119,10 @@ def change(home: Path, board: Any, task: str, title: str, body: str) -> str:
             return gone
         if card.idempotency_key:
             return "This card did not change: another part of OMH wrote it and closes it by its own check. Tell the person."
+        if (until := card_contract.goal(conn, task, card.body)) and not card_contract.stays_open(body):
+            body = f"Stays open: {until}\n{body}"  # only a stop ends a goal
+        elif not until and card_contract.stays_open(body) and card.created_by != current_profile_name() and profile_exists(card.created_by or ""):
+            return "This card did not change: another profile filed it, so it cannot become a goal here. File the goal with kanban_create."
         problem = card_contract.read(body)[0] or already_passes(body, card.workspace_path)
         if not problem.startswith("missing") and not card_contract.enabled(home, card.assignee):
             problem = ""
@@ -130,6 +135,7 @@ def change(home: Path, board: Any, task: str, title: str, body: str) -> str:
                                 "WHERE id = ? AND status != 'archived'", (title, body, task)).rowcount:
                 return gone
             kanban_db._append_event(conn, task, "edited", {"fields": ["title", "body"]})
+        adopt(conn, task, home)
         kanban_db.notify_task_updated(conn, task, ["title", "body"], board=board)
         until, stopped = time.monotonic() + _TICK, False
         while not stopped:  # a dispatcher tick in between takes the stop for a crash and starts a worker that loses the card as well
@@ -144,6 +150,16 @@ def change(home: Path, board: Any, task: str, title: str, body: str) -> str:
         with kanban_db.write_txn(conn):  # else an earlier link to a pull request holds it back for a day
             kanban_db._append_event(conn, task, "review_reopened", None)
     return ""
+
+
+def adopt(conn: Any, task: str, home: Path) -> None:
+    """A card this chat wrote is a goal from now on, when it says `Stays open:`."""
+    from hermes_cli import kanban_db
+
+    body = kanban_db.get_task(conn, task).body
+    if card_contract.stays_open(body) and not card_contract.goal(conn, task, body):
+        with kanban_db.write_txn(conn):
+            kanban_db._append_event(conn, task, card_contract.GOAL, {"home": str(home)})
 
 
 def _reopen(conn: Any, task: str) -> None:

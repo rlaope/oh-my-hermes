@@ -28,7 +28,7 @@ from test_kanban_lifecycle_e2e import _STOCK_SCHEMA_SQL, _commit_file, _git, _in
 
 load_local_package()
 
-from omh.plugin_bundle.omh import card_contract, kanban_lifecycle, persistent_objectives  # noqa: E402
+from omh.plugin_bundle.omh import card_contract, check_command, kanban_lifecycle, persistent_objectives  # noqa: E402
 from omh.plugin_bundle.omh.hooks import ecosystem_hooks, llm_hooks  # noqa: E402
 from omh.plugin_bundle.omh.hooks.result_transforms import transform_tool_result  # noqa: E402
 from omh.plugin_bundle.omh.hooks.tool_hooks import pre_tool_call  # noqa: E402
@@ -419,6 +419,165 @@ class CardGateTests(CardBoard):
         hinted = transform_tool_result(**call, args={"title": "x", "assignee": "builder", "body": steps})
         self.assertIn("The worker chooses the steps", json.loads(hinted)["omh_card_hint"])
         self.assertIsNone(transform_tool_result(**call, args={"title": "x", "assignee": "builder", "body": CARD}))
+
+
+class OpenGoalTests(CardBoard):
+    """A goal (`Stays open:`) whose check only reads: OMH runs it too, and only what no commit holds needs no commit."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.switch(ON.replace("card_contract: \"on\"", "main_session: free"))
+        self.sql("INSERT INTO task_events (task_id, kind, payload) VALUES (?, 'omh_goal', ?)", TASK, json.dumps({"home": str(self.hermes)}))
+
+    def goal(self, command: str, run: int = 1) -> None:
+        self.claim("Stays open: 2027-01-08\n" + CARD.replace('git grep -q "VALUE = 2" -- app.py', command), run=run)
+
+    def complete(self) -> str:
+        return self.refusal("kanban_complete", {"task_id": TASK, "summary": "done"})
+
+    def receipt(self) -> dict:
+        return kanban_lifecycle.load_task_receipt(omh_home=self.omh, board="default", task_id=TASK, hermes_home=self.hermes) or {}
+
+    def test_in_a_project_it_closes_like_any_card(self) -> None:
+        self.goal('grep -q "VALUE = 2" app.py')
+        self.assertIn("checks_failed", self.complete())
+        (self.repo / "app.py").write_text("VALUE = 2\n", encoding="utf-8")
+        self.assertIn("dirty_worktree", self.complete())
+        self.fix()
+        self.assertEqual((self.complete(), self.receipt()["commit_sha"]), ("", kanban_lifecycle._git_head_sha(self.repo)))
+
+    @requires_posix  # a link needs a privilege on Windows
+    def test_a_link_in_a_commit_is_followed_at_every_close(self) -> None:
+        away = self.repo.parent / "june.csv"
+        away.write_text("1\n", encoding="utf-8")
+        (self.repo / "june.csv").symlink_to(away)
+        for step in (("add", "june.csv"), ("commit", "-qm", "link")):
+            _git(self.repo, *step)
+        self.goal("test -s june.csv")
+        self.assertTrue(self.verify())
+        self.assertEqual(self.complete(), "")
+        away.unlink()
+        self.assertIn("checks_failed", self.complete())
+
+    def test_a_goal_without_a_commit_lends_no_other_to_the_card_after_it(self) -> None:
+        (self.repo / "june.csv").write_text("1\n", encoding="utf-8")
+        self.goal("test -s june.csv")
+        self.close()
+        self.assertEqual((self.status(), self.receipt()["commit_sha"]), ("done", ""))
+        where = {"omh_home": self.omh, "hermes_home": self.hermes, "board": "default"}
+        self.assertEqual(kanban_lifecycle._resolve_parent_commit_sha(**where, parent_id=TASK), "")
+
+    def test_a_change_that_is_not_committed_is_not_covered_by_a_file_from_outside(self) -> None:
+        self.goal('grep -rq "VALUE = 2" .')
+        (self.repo / "app.py").write_text("VALUE = 2\n", encoding="utf-8")
+        (self.repo / "june.csv").write_text("1\n", encoding="utf-8")
+        self.assertIn("dirty_worktree", self.complete())
+
+    def test_a_file_no_commit_holds_is_looked_at_where_it_is(self) -> None:
+        _commit_file(self.repo, ".gitignore", "ignored/\n", "ignore")
+        plain, away = self.repo.parent / "plain", self.repo.parent / "away"
+        plain.mkdir()
+        project = self.repo
+        for run, (folder, path) in enumerate(((project, "data/june.csv"), (project, "ignored/june.csv"), (plain, "june.csv"),
+                                              (project, str(away / "june.csv"))), 1):
+            with self.subTest(path=path, folder=folder.name), mock.patch.object(self, "repo", folder):
+                (folder / "app.py").write_text("the person's own open work\n", encoding="utf-8")
+                self.goal(f"test -s {path}", run=2 * run)
+                self.assertNotEqual(self.complete(), "", "it is not there yet")
+                file = folder / path
+                file.parent.mkdir(exist_ok=True)
+                file.write_text("2026-06-30,1204.50\n", encoding="utf-8")
+                self.assertEqual(self.complete(), "")
+                seen = self.receipt()
+                self.assertEqual((seen["ok"], seen["commit_sha"], seen["checks"][0]["status"]), (True, "", "passed"))
+                self.close(run=2 * run)
+                self.assertEqual(self.status(), "done")
+                self.goal(f"test -s {path}", run=2 * run + 1)
+                file.unlink()
+                self.assertNotEqual(self.complete(), "", "what was there a moment ago does not count")
+                self.close(run=2 * run + 1)
+                self.assertEqual(self.status(), "blocked", "closed past the gate, so it is open again")
+
+    def test_a_card_that_is_no_goal_keeps_its_clean_commit(self) -> None:
+        (self.repo / "june.csv").write_text("1\n", encoding="utf-8")
+        self.claim(CARD.replace('git grep -q "VALUE = 2" -- app.py', "test -s june.csv"))
+        self.assertFalse(self.verify())
+        self.assertIn("dirty_worktree", self.complete())
+        self.sql("DELETE FROM task_events WHERE kind = 'omh_goal'")
+        self.goal("test -s june.csv", run=2)  # the line alone, on a card no person's chat wrote
+        self.assertIn("dirty_worktree", self.complete())
+
+    def test_a_check_that_takes_too_long_or_cannot_be_noted_closes_nothing(self) -> None:
+        (self.repo / "june.csv").write_text("1\n", encoding="utf-8")
+        self.goal("test -s june.csv")
+        with mock.patch.object(kanban_lifecycle, "run_check", return_value={"outcome": "timeout", "exit_code": None, "output": ""}) as run:
+            self.assertIn("missing_receipt", self.complete())
+        self.assertLessEqual(run.call_args.kwargs["timeout"], 20, "Hermes gives the hook 30 seconds")
+        with mock.patch.object(kanban_lifecycle, "_atomic_write_json", side_effect=OSError("disk full")):
+            self.assertIn("disk full", self.complete())
+
+    def slow(self, committed: bool, seconds: float, code: int = 0) -> None:
+        """A goal whose check only reads and takes its time. Both can change without a trace in the repository."""
+        self.pace = self.repo.parent / "pace"
+        self.pace.write_text(f"{seconds} {code}", encoding="utf-8")
+        text = "import sys, time\nseconds, code = open('../pace').read().split()\ntime.sleep(float(seconds))\nsys.exit(int(code))\n"
+        (self.repo / "look.py").write_text(text, encoding="utf-8")
+        (self.repo / "june.csv").write_text("1\n", encoding="utf-8")
+        for step in (("add", "look.py", *["june.csv"][:committed]), ("commit", "-qm", "look")):
+            _git(self.repo, *step)
+        for patcher in (mock.patch.object(kanban_lifecycle, "_CLOSE_LOOK_SECONDS", 1),
+                        mock.patch.object(check_command, "READERS", check_command.READERS | {"python"})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.goal("python3 look.py june.csv")
+
+    def test_a_look_that_runs_out_of_time_leaves_it_to_what_this_run_showed(self) -> None:
+        for committed in (True, False):
+            with self.subTest(committed=committed):
+                self.setUp()
+                self.slow(committed, 0)
+                self.assertTrue(self.verify())
+                before = self.receipt()
+                self.assertEqual(bool(before["commit_sha"]), committed)
+                self.pace.write_text("5 0", encoding="utf-8")
+                self.assertEqual(self.complete(), "")
+                self.close()
+                self.assertEqual((self.status(), self.receipt()), ("done", before))
+                self.sql("INSERT INTO task_runs (id, task_id, status) VALUES (2, ?, 'completed')", TASK)  # Hermes' own, for a close by hand
+                self.close(run=2)
+                self.assertEqual((self.status(), self.receipt()), ("done", before))
+                self.pace.write_text("0 1", encoding="utf-8")
+                self.assertIn("checks_failed", self.complete(), "it ended in time and failed")
+
+    def test_a_look_that_runs_out_of_time_closes_nothing_on_its_own(self) -> None:
+        for committed in (True, False):
+            with self.subTest(committed=committed):
+                self.setUp()
+                self.slow(committed, 5)
+                self.assertIn("missing_receipt", self.complete())
+                self.assertEqual(self.receipt(), {})
+                self.pace.write_text("0 0", encoding="utf-8")
+                self.assertTrue(self.verify())
+                self.pace.write_text("5 0", encoding="utf-8")
+                self.claim(self.sql("SELECT body FROM tasks WHERE id = ?", TASK)[0][0], run=2)
+                self.assertIn("stale_receipt_run", self.complete(), "what an earlier run showed is no longer known")
+                self.close(run=2)
+                self.assertEqual((self.status(), self.receipt()["run_id"]), ("blocked", 1))
+
+    def test_all_checks_of_a_look_share_its_time(self) -> None:
+        for name in ("june.csv", "july.csv"):
+            (self.repo / name).write_text("1\n", encoding="utf-8")
+        self.goal("test -s june.csv` and `test -s july.csv")
+        with mock.patch.object(kanban_lifecycle, "run_check", side_effect=lambda *_, **__: time.sleep(0.2) or {"outcome": "exited", "exit_code": 0, "output": ""}) as run:
+            self.complete()
+        first, second = (call.kwargs["timeout"] for call in run.call_args_list)
+        self.assertLessEqual(second, first - 0.2, "Hermes gives the hook 30 seconds for all of them")
+
+    def test_its_worker_is_not_told_to_commit_a_file_from_outside(self) -> None:
+        self.goal("test -s june.csv")
+        self.assertIn("a file from outside stays as it is", self.worker_turn()["context"])
+        self.claim(run=2)
+        self.assertIn("requires a clean commit", self.worker_turn(run=2)["context"])
 
 
 class InstalledHermesTests(unittest.TestCase):

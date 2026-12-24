@@ -239,7 +239,7 @@ def cmd_coding_verify_task(args: argparse.Namespace) -> int:
         _print_json(receipt)
     else:
         status_word = "PASSED" if ok else "FAILED"
-        commit_short = str(receipt.get("commit_sha") or "")[:12]
+        commit_short = str(receipt.get("commit_sha") or "none")[:12]
         reason = str(receipt.get("refusal_reason") or "")
         detail = f" ({reason})" if reason else ""
         print(

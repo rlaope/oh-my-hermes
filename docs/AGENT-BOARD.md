@@ -284,6 +284,12 @@ commit, so the workspace is a git repository. `kanban_complete` is refused
 until then. Hermes offers no veto for a close from a terminal, so OMH moves
 such a card back to blocked right after it, with the reason. Cards that
 prescribe steps get a hint. Persistent goals and Outcomes keep their own rules.
+A goal, which is a card a person's chat filed with a line `Stays open:`, may wait
+for something from outside, which no commit holds. When its checks only look at
+files, such as `test -s data/june.csv`, OMH runs them again at every close (a
+check that needs more than 20 seconds rests on the worker's `verify-task`), and a
+file that is untracked or outside the repository counts as it is, without a
+commit. A changed file that git tracks still has to be committed.
 
 #### What a check may run
 

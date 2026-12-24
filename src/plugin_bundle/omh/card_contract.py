@@ -16,12 +16,14 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import sqlite3
 from typing import Any, Final
 
 from . import check_command, runtime_paths
 from .kanban_board_reader import _PROFILE_ID_RE, hermes_root
 
 SETTING: Final = "card_contract"
+GOAL: Final = "omh_goal"  # the board event only a person's chat writes; no card inherits it
 _FIELDS: Final = {
     "goal": r"goal", "constraints": r"constraints?", "done when": r"done[ _-]when",
     "evidence": r"evidence", "known facts": r"known(?:[ _-]facts)?|facts",
@@ -34,7 +36,9 @@ _LABEL: Final = re.compile(
     rf"|\*\*(?P<known>{_FIELD_NAMES})\*\*\s*:?"
     rf"|\*\*(?!(?:given|when|then|and|but)\b)(?P<bold>[^:*]+)(?::\*\*|\*\*\s*(?::|$))"
     rf"|(?P<plain>{_FIELD_NAMES})\s*:)", re.IGNORECASE)
+_STAYS_OPEN: Final = re.compile(r"^[ \t#*]*stays open[ \t*]*:[ \t*]*(.*?)[ \t*]*$", re.IGNORECASE | re.MULTILINE)
 _FENCE: Final = re.compile(r"\s*(?:```|~~~)")
+_FENCED: Final = re.compile(r"^[ \t]*(`{3,}|~{3,}).*?(?:^[ \t]*\1|\Z)", re.MULTILINE | re.DOTALL)
 _CODE: Final = re.compile(r"`([^`\n]+)`")
 _CANNOT_FAIL: Final = frozenset({"true", ":", "echo", "printf"})
 # What makes a git command answer with its exit code. Any other only prints, and passes whatever the work did.
@@ -65,6 +69,19 @@ def setting(home: Path, name: str) -> str | None:
     except (OSError, UnicodeDecodeError, runtime_paths.RuntimeBindingError):
         return ""
     return value if value is None else value.strip().lower()
+
+
+def stays_open(body: object) -> str:
+    """What the line `Stays open:` says, or ""."""
+    line = _STAYS_OPEN.search(_FENCED.sub("", str(body or "")))
+    said = line[1].strip("`. ").lower() if line else ""
+    return "" if said in {"no", "none", "n/a", "-"} else said
+
+
+def goal(conn: sqlite3.Connection, task: str, body: object) -> str:
+    """The same for a card that is a goal (`open_goals`): a person's chat wrote it (`GOAL`), and its profile still chooses that."""
+    made = conn.execute("SELECT payload FROM task_events WHERE task_id = ? AND kind = ?", (task, GOAL)).fetchone() if stays_open(body) else None
+    return stays_open(body) if made and setting(Path(json.loads(made[0])["home"]), "main_session") == "free" else ""
 
 
 def opened_by_omh(hermes_home: str | Path, board: str, key: object) -> bool:
