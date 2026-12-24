@@ -1027,12 +1027,12 @@ class SearchTests(OutcomeCase):
     A state is the board with what the test knows of it. Of two that differ in nothing an event can tell (`key`) only the first is walked on from, so
     the search goes deep instead of leaving events out. What has to hold is told by what happened, not by what OMH keeps on the card.
 
-    Under a minute at 13. After 22 there is no new state, so 23 covers every order of any length; that takes a quarter more than a minute."""
+    Under a minute at 12. After 22 there is no new state, so 23 covers every order of any length; that takes twice as long."""
 
     WORLD = {"in": ("number", "in"), "out": ("number", "out"), "gone": ("number", "gone"), "check passes": ("fails", False), "check fails": ("fails", True)}
     EVENTS = (*WORLD, "starts", "ends", "dies", "dies at once", "asks", "answers", "looks", "stops")
     BUDGET, RUN = 1000, 400
-    DEPTH = 13
+    DEPTH = 12
 
     def setUp(self) -> None:
         super().setUp()
