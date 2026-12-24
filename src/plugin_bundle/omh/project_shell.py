@@ -77,8 +77,8 @@ def _project(path: str, skipped: set[str]) -> Path | None:
     root = next((folder for folder in (place, *place.parents) if os.path.exists(folder / ".git")), None)
     if root is None or str(root) in skipped or root.name.startswith(".") and str(root.parent) == os.path.realpath(Path.home()):
         return None  # a hidden folder right in the home folder is a program's, such as ~/.oh-my-zsh
-    # A notes vault kept in git is somebody's notes, and what holds a `Cellar` is Homebrew's own folder.
-    return None if any(os.path.isdir(root / mark) for mark in (".obsidian", "Cellar")) else root
+    # A notes vault kept in git is somebody's notes, and Homebrew's own folder is a program's.
+    return None if os.path.isdir(root / ".obsidian") or os.path.isdir(root / "Cellar") and os.path.exists(root / "bin" / "brew") else root
 
 
 def _place(word: str, cwd: str | None) -> str | None:
