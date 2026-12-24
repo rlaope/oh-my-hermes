@@ -4494,6 +4494,98 @@ class RunsJoin(unittest.TestCase):
             self.assertEqual(by["n1"].get("quiet"), round(last, 3), by["n1"])
             self.assertNotIn("quiet", by["n2"])
 
+    def _returned_profile(self, root, tasks, attempts, goals=None):
+        """A profile with one dag run (`build` accepted, `check` still open) and one delegation folder per task of
+        `check`: (id, started, status, seconds it took)."""
+        from datetime import datetime, timezone
+        sid, run = "20261110_060000_aaaa1111", "docs-run"
+        prof, dag = _runs_profile(root, [sid])
+        folder = dag / f"{sid}-0000000000000000"
+        folder.mkdir(parents=True, exist_ok=True)
+        t0 = attempts[0][0]
+        rec = {"schema_version": "omh_dag/v1", "run": run, "name": "Docs", "session_id": sid, "defined_at": t0 - 100,
+               "updated_at": attempts[-1][0], "nodes": [
+                   {"id": "build", "label": "Build", "depends_on": [], "attempts": [
+                       {"n": 1, "handed_out_at": t0 - 90, "settled_at": t0 - 10, "outcome": "accepted"}]},
+                   {"id": "check", "label": "Check", "role": "verify", "depends_on": ["build"], "attempts": [
+                       {"n": i + 1, "handed_out_at": at, **({"outcome": out, "settled_at": at + 60} if out else {})}
+                       for i, (at, out) in enumerate(attempts)]}]}
+        path = folder / f"{run}.json"
+        path.write_text(json.dumps(rec), encoding="utf-8")
+        os.utime(path, (rec["updated_at"], rec["updated_at"]))
+        say = lambda at: datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")  # noqa: E731
+        for did, started, status, took in tasks:
+            live = prof / "cache" / "delegation" / "live" / did
+            live.mkdir(parents=True)
+            man = {"started": say(started), "tasks": [{"index": 0, "goal": f"[dag:{run}/check] Check it", "status": status}]}
+            log = f"goal: Check it\nstarted: {say(started)}\n"
+            if status != "running":
+                man["completed"] = say(started + took)
+                log += f"{say(started + took)[11:]} final | end status={status} exit_reason=error error: Error code: 429\n"
+            (live / "manifest.json").write_text(json.dumps(man), encoding="utf-8")
+            (live / "task-0.log").write_text(log, encoding="utf-8")
+            for f in live.iterdir():
+                os.utime(f, (started + took, started + took))
+        reader = ob.DagRuns(ob.Delegations(tz=timezone.utc))
+        rid = f"dag:{sid}/{run}"
+
+        def at(now):
+            run_ = next(r for _, _, r in reader._owned("kami", prof, now=now) if r["id"] == rid)
+            return run_, {n["id"]: n for n in run_["nodes"]}["check"], next(
+                r for r in reader.list("kami", prof, now=now) if r["id"] == rid)
+        return prof, at
+
+    def test_an_open_node_whose_helper_ended_is_not_shown_at_work(self):
+        # the report: a check's helper failed on its first request, nothing settled the node, and the graph said
+        # "Running 1d 1h" with a clock that went on
+        t0 = 1_797_900_000.0
+        for status, outcome in (("failed", "failed"), ("completed", "done"), ("interrupted", "cancelled")):
+            with self.subTest(status), tempfile.TemporaryDirectory() as d:
+                _, at = self._returned_profile(Path(d), [("deleg_00aa22bb", t0 + 1, status, 30)], [(t0, None)])
+                run, node, row = at(t0 + 600)
+                self.assertEqual((node["state"], node["returned"]), ("running", {"outcome": outcome, "at": t0 + 31}))
+                self.assertEqual((row["counts"]["running"], row["counts"]["done"], row["returned"]), (0, 1, {"check": outcome}))
+                self.assertNotIn("stale", run)
+                # an hour after the helper ended nothing about the plan is live, a day is not waited for
+                run, _, row = at(t0 + 31 + ob.STALE_AFTER + 1)
+                self.assertEqual((row["state"], row["stale"], row["updated"]), ("running", True, t0 + 31))
+
+    def test_an_open_node_with_a_helper_at_work_stays_running(self):
+        t0 = 1_797_900_000.0
+        with tempfile.TemporaryDirectory() as d:
+            _, at = self._returned_profile(Path(d), [("deleg_00aa22bb", t0 + 1, "running", 30)], [(t0, None)])
+            _, node, row = at(t0 + 60)
+            self.assertNotIn("returned", node)
+            self.assertEqual(row["counts"]["running"], 1)
+        # an earlier attempt's helper ended; the open attempt has its own, at work, or none seen yet
+        first = ("deleg_00aa22bb", t0 + 1, "failed", 30)
+        for tasks in ([first, ("deleg_00aa22cc", t0 + 901, "running", 30)], [first]):
+            with tempfile.TemporaryDirectory() as d:
+                _, at = self._returned_profile(Path(d), tasks, [(t0, "failed"), (t0 + 900, None)])
+                self.assertNotIn("returned", at(t0 + 960)[1], len(tasks))
+        # one helper of the attempt failed and the node went out again under the same attempt
+        with tempfile.TemporaryDirectory() as d:
+            _, at = self._returned_profile(Path(d), [first, ("deleg_00aa22cc", t0 + 300, "running", 30)], [(t0, None)])
+            self.assertNotIn("returned", at(t0 + 360)[1])
+
+    def test_a_helper_hermes_goes_on_with_keeps_its_node_running(self):
+        import sqlite3
+        t0 = 1_797_900_000.0
+        now = t0 + 600
+        rows = [("running", {}, None, True), ("claimed", {}, None, True), ("resumable", {"auto_promised": True}, None, True),
+                ("resumable", {"auto_promised": True}, now - 1, False), ("resumable", {"auto_promised": True, "auto_gave_up": "x"}, None, False),
+                ("resumable", {"auto_promised": False}, None, False), ("completed", {}, None, False)]
+        for state, extra, expires, goes_on in rows:
+            with self.subTest(state=state, extra=extra, expires=expires), tempfile.TemporaryDirectory() as d:
+                prof, at = self._returned_profile(Path(d), [("deleg_00aa22bb", t0 + 1, "failed", 30)], [(t0, None)])
+                con = sqlite3.connect(prof / "state.db")
+                con.execute("CREATE TABLE resumable_subagents (subagent_id TEXT, state TEXT, record_json TEXT, expires_at REAL)")
+                con.execute("INSERT INTO resumable_subagents VALUES ('sa', ?, ?, ?)",
+                            (state, json.dumps({"goal": "[dag:docs-run/check] Check it", **extra}), expires))
+                con.commit()
+                con.close()
+                self.assertEqual("returned" in at(now)[1], not goes_on)
+
     def test_a_helper_going_quiet_or_back_changes_the_runs_summary(self):
         # nothing else of the summary moves when a helper goes quiet (no time, no count): the open graph re-reads on
         # this mark

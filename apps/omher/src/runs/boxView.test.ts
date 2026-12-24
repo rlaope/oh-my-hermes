@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { fromDag, type AgentRun, type RunNode } from "../lib/runs";
+import { countsOf, fromDag, type AgentRun, type RunNode } from "../lib/runs";
 import {
   BOX_MAX,
   BOX_MIN,
@@ -1666,5 +1666,22 @@ describe("the lines", () => {
       for (const h of levels)
         if (h.net !== v.net && h.x1 < v.x1 - 0.5 && v.x1 < h.x2 - 0.5 && v.y1 < h.y1 - 0.5 && h.y1 < v.y2 - 0.5 && h.x2 - h.x1 > G.r) throw new Error(`${v.net} crosses ${h.net} at ${v.x1},${h.y1} without a gap`);
     expect(now.pts).toEqual(skip.pts); // it did not move
+  });
+});
+
+describe("an open node whose helper has ended", () => {
+  const at = (returned?: RunNode["returned"]) => {
+    const n = node("check", [], { state: "running", model: "claude-opus-5-5", started: 100, attempts: [{ n: 1, outcome: "open", started: 100 }], returned });
+    return { n, r: dag([n]) };
+  };
+  it("carries no running clock and is not counted as running", () => {
+    const cut = at({ outcome: "failed", at: 130 });
+    expect(statusOf(cut.n, cut.r, 90_000)).toMatchObject({ word: "Stopped early", timed: false, tone: "failed" });
+    expect(countsOf(cut.r).running).toBe(0);
+    const over = at({ outcome: "done", at: 130 });
+    expect(statusOf(over.n, over.r, 90_000)).toMatchObject({ word: "Finished, not checked", timed: false, tone: "waiting" });
+    const live = at();
+    expect(statusOf(live.n, live.r, 90_000)).toMatchObject({ word: "Running", timed: true, tone: "running" });
+    expect(countsOf(live.r).running).toBe(1);
   });
 });
