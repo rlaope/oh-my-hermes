@@ -460,17 +460,18 @@ class WorkspaceTests(unittest.TestCase):
                 return children[-1]
 
             for fd in (1, 2, None):
+                children.clear()  # the runner starts more: the listing of what the command started
                 with self.subTest(fd=fd), patch.object(subprocess, "Popen", side_effect=observe) as spawn:
                     script = f"import os,time; os.write({fd}, b'x'*131072); time.sleep(10)" if fd else "import time; time.sleep(10)"
                     result = evidence_tool.run_verification_command(
                         [sys.executable, "-c", script], workdir=home.omh.parent, timeout=1, max_output_bytes=1024)
                     self.assertEqual(result["outcome"], "output_limit" if fd else "timeout")
                     self.assertEqual(result["output"], "")
-                    child = children[-1]
+                    child = children[0]
                     self.assertIsNotNone(child.returncode)
                     self.assertTrue(child.stdout.closed and child.stderr.closed)
-                    self.assertFalse(spawn.call_args.kwargs["shell"])
-                    self.assertEqual(spawn.call_args.kwargs["stdin"], subprocess.DEVNULL)
+                    self.assertFalse(spawn.call_args_list[0].kwargs["shell"])
+                    self.assertEqual(spawn.call_args_list[0].kwargs["stdin"], subprocess.DEVNULL)
 
     def test_git_limit_at_runner(self):
         from omh.plugin_bundle.omh import dag_workspace, kanban_dag_evidence as bounds

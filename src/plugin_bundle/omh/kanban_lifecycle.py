@@ -26,6 +26,12 @@ Authority boundary (stated plainly):
     surfaces (HUD lanes, board view, TUI, and ``kanban_show`` readback) still
     project those tasks fail-closed as ``reported done`` / ``unverified``
     unless a valid matching receipt exists for the task's run and commit.
+  - With ``card_contract: on`` (off by default) the contract is the card's own
+    body (``card_contract``). Hermes has no veto before a claim or a CLI close,
+    so OMH answers right after the commit, on every path: a card without a
+    contract is blocked before its worker reaches a model, and one closed without a
+    passing check is reopened. A tool call or an agent's shell command that
+    would close it is refused before it runs.
 """
 
 from __future__ import annotations
@@ -35,12 +41,17 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import sqlite3
+import sys
 import tempfile
-from collections.abc import Mapping, Sequence
+import time
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
+from . import card_contract, check_command
+from .check_command import validate_verification_argv
 from .kanban_board_reader import current_board, kanban_db_path
 from .kanban_receipt_store import (
     KANBAN_LIFECYCLE_STORE_DIR,
@@ -50,6 +61,7 @@ from .kanban_receipt_store import (
     load_lifecycle_recorded_head_sha,
 )
 from .local_deliverable import WorkspaceFileStamp, open_workspace_file, validate_workspace_relative, workspace_file_stamp
+from .pr_delivery_gate import _segments, _tokens
 from .sqlite_readonly import connect_readonly
 from .tools import evidence_tool as _evidence_tool
 
@@ -65,101 +77,16 @@ _VALID_SNAPSHOT_MODES: Final = frozenset({"detached_commit", "clean_worktree"})
 _VALID_CHECK_TIERS: Final = frozenset({"unit", "integration", "ui_preview"})
 _VALID_CHECK_STATUSES: Final = frozenset({"passed", "failed"})
 _VALID_LIFECYCLE_GATED_TOOLS: Final = frozenset({"kanban_complete", "kanban_request_review"})
+_CLI_GATED: Final = {"complete": "kanban_complete", "request-review": "kanban_request_review"}
+_CARD_UNREADABLE: Final = "the card cannot be read"
+_COMMIT_FIRST: Final = "commit the work there (`git init` first in a new folder)"
 _GIT_READ_TIMEOUT_SECONDS: Final = 15
+_FIRST_LOOK_SECONDS: Final = 10  # a worker's first turn waits for it, and Hermes gives all plugin work of a turn 30
+_CLOSE_LOOK_SECONDS: Final = 20
 _MAX_RECORD_BYTES: Final = 262_144
 _MAX_OUTPUT_EXCERPT_CHARS: Final = 1_200
 _SECRET_LINE_RE: Final = re.compile(
     r"(?i)(bearer\s+[a-z0-9._\-+/=]{8,}|(?:api[_-]?key|token|secret|password)\s*[:=]\s*\S+|gh[pousr]_[A-Za-z0-9_]{12,}|sk-[A-Za-z0-9_-]{12,})"
-)
-_SHELL_METACHAR_RE: Final = re.compile(r"[\n\r;&|`$<>(){}]")
-_FORBIDDEN_PROGRAMS: Final = frozenset(
-    {
-        "sh",
-        "bash",
-        "zsh",
-        "dash",
-        "fish",
-        "ksh",
-        "csh",
-        "tcsh",
-        "pwsh",
-        "powershell",
-        "cmd",
-        "cmd.exe",
-        "gh",
-        "hub",
-        "glab",
-        "tea",
-        "sudo",
-        "su",
-        "doas",
-        "curl",
-        "wget",
-        "http",
-        "ssh",
-        "scp",
-        "sftp",
-        "rsync",
-        "nc",
-        "ncat",
-        "rm",
-        "rmdir",
-        "mv",
-        "cp",
-        "chmod",
-        "chown",
-        "dd",
-        "tee",
-        "ln",
-        "mktemp",
-        "pip",
-        "pip3",
-        "uv",
-        "npm",
-        "pnpm",
-        "yarn",
-        "twine",
-        "brew",
-        "apt",
-        "apt-get",
-    }
-)
-# Programs that run their arguments as another program (`env sh -c ...`)
-# would carry any forbidden program past the head check above.
-_FORBIDDEN_WRAPPERS: Final = frozenset(
-    {"env", "xargs", "nohup", "nice", "timeout", "time", "command", "exec", "stdbuf", "busybox"}
-)
-_PYTHON_HEAD_RE: Final = re.compile(r"python[0-9.]*")
-_FORBIDDEN_GIT_VERBS: Final = frozenset(
-    {
-        "push",
-        "pull",
-        "fetch",
-        "remote",
-        "merge",
-        "rebase",
-        "commit",
-        "reset",
-        "clean",
-        "checkout",
-        "switch",
-        "cherry-pick",
-        "revert",
-        "tag",
-        "branch",
-        "stash",
-        "add",
-        "rm",
-        "mv",
-        "am",
-        "apply",
-        "init",
-        "clone",
-        "worktree",
-        "gc",
-        "prune",
-        "config",
-    }
 )
 
 
@@ -325,34 +252,23 @@ def compute_checks_digest(verify_commands: Sequence[Mapping[str, Any]]) -> str:
     return _sha256_text(_canonical_json({"schema": "kanban_checks_digest/v1", "checks": canonical}))
 
 
-def validate_verification_argv(argv: Sequence[str]) -> str | None:
-    """Fail-closed command safety check before running a contract verification check."""
-    if not argv:
-        return "empty_command"
-    for token in argv:
-        if not isinstance(token, str) or not token or any(ord(ch) < 32 or ord(ch) == 127 for ch in token):
-            return "invalid_control_character"
-        if _SHELL_METACHAR_RE.search(token):
-            return "shell_metacharacters_not_allowed"
-    head = Path(argv[0]).name.lower()
-    if head in _FORBIDDEN_PROGRAMS or head in _FORBIDDEN_WRAPPERS:
-        return f"forbidden_program:{head}"
-    for token in argv[1:]:
-        low = token.lower()
-        if low in {"-c", "--eval", "-e"} and (_PYTHON_HEAD_RE.fullmatch(head) or head in {"node", "perl", "ruby"}):
-            return f"inline_code_not_allowed:{head}"
-    if head == "git":
-        # The verb must come first: a global option before it (`-c k=v`,
-        # `-C <dir>`, `--git-dir=...`) both hides the verb from the check
-        # below and can retarget or reconfigure git.
-        if len(argv) < 2 or argv[1].startswith("-"):
-            return "forbidden_git_option"
-        verb = argv[1].lower()
-        if verb in _FORBIDDEN_GIT_VERBS:
-            return f"forbidden_git_verb:{verb}"
-        if any(tok.startswith(("--config", "--exec-path", "--output")) or "alias." in tok or "core." in tok for tok in argv[1:]):
-            return "forbidden_git_option"
-    return None
+def run_check(argv: Sequence[str], *, workdir: Path, timeout: float) -> dict[str, Any]:
+    """Start one check the way `check_command` allows and say what happened, also when it could not start."""
+    command, settings = check_command.started(argv, workdir)
+    try:
+        run = dict(_evidence_tool.run_verification_command(
+            command, workdir=workdir, timeout=timeout, **({"settings": settings} if settings else {})))
+    except OSError as exc:
+        return {"outcome": "not_started", "exit_code": None, "output": str(exc)}
+    if run["outcome"] == "not_found":
+        run["output"] = f"no program {argv[0]} in the project (.venv, node_modules) or on this machine"
+    elif run["exit_code"] and check_command.skips_install(argv):
+        run["output"] = f"{run['output']}\nOMH installs nothing for a check; if something is missing, install it in the workspace first."
+    return run
+
+
+def _check_passed(argv: Sequence[str], run: Mapping[str, Any]) -> bool:
+    return run["outcome"] == "exited" and run["exit_code"] == 0 and not _evidence_tool._no_tests_ran(list(argv), 0, str(run["output"]))
 
 
 def _scrub_excerpt(text: str) -> str:
@@ -368,7 +284,17 @@ def _git_read(workdir: Path, argv: list[str]) -> tuple[int | None, str]:
     if run.get("outcome") != "exited":
         return None, str(run.get("output") or "")
     code = run.get("exit_code")
-    return (code if isinstance(code, int) else None), str(run.get("output") or "")
+    # Without stderr: a warning git prints there is no changed file and no commit id.
+    return (code if isinstance(code, int) else None), str(run.get("stdout", run.get("output")) or "")
+
+
+def _not_in_commit(ws: Path, argv: Sequence[str]) -> str | None:
+    """Why a card's own script is not a file of the project, or None. An ignored one leaves the worktree clean."""
+    script = check_command.project_file(argv)
+    if not script or not (ws / script).exists():
+        return None  # nothing to run: the check fails on its own
+    known, _ = _git_read(ws, ["git", "-c", "core.fsmonitor=false", "--no-optional-locks", "ls-files", "--error-unmatch", "--", script])
+    return None if known == 0 else f"{script} is not in the commit"
 
 
 def _deliverable_stamp(ws: Path, path: str) -> WorkspaceFileStamp | None:
@@ -426,6 +352,21 @@ def _git_is_clean(workdir: Path) -> tuple[bool, str]:
     if any(row and not _evidence_tool.is_card_copy(row.removeprefix("?? ")) for row in out.split("\0")):
         return False, "dirty_worktree"
     return True, ""
+
+
+def _as_it_is(ws: Path, contract: Mapping[str, Any]) -> bool:
+    """Whether a goal's check only looks at files, and at one that no commit holds, such as a file from outside."""
+    if not contract.get("reads"):
+        return False
+    paths = [word for check in contract["verify_commands"] for word in check["argv"][1:] if word[0] != "-" and os.path.exists(ws / word)]
+    code, seen = _git_read(ws, ["git", "--literal-pathspecs", "-c", "core.fsmonitor=false", "--no-optional-locks", "status", "--porcelain=v1",
+                                "--untracked-files=all", "--ignored", "--", *(paths or ["."])])
+    return code not in (0, None) or bool(seen) and all(line[:2] in ("??", "!!") for line in seen.splitlines())
+
+
+def _commit_state(ws: Path, as_it_is: bool) -> tuple[str, bool, str]:
+    """(HEAD, clean, why not); a folder that counts as it is has neither."""
+    return ("", True, "") if as_it_is else (_git_head_sha(ws), *_git_is_clean(ws))
 
 
 def _git_is_ancestor(workdir: Path, ancestor_sha: str, descendant_ref: str = "HEAD") -> bool:
@@ -635,7 +576,7 @@ def _read_hermes_task_snapshot(
         conn.row_factory = sqlite3.Row
         cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(tasks)").fetchall()}
         select_cols = ["id", "status", "assignee", "workspace_kind", "workspace_path"]
-        for optional in ("branch_name", "idempotency_key", "current_run_id"):
+        for optional in ("branch_name", "idempotency_key", "current_run_id", "body"):
             if optional in cols:
                 select_cols.append(optional)
         row = conn.execute(
@@ -659,6 +600,10 @@ def _read_hermes_task_snapshot(
             "SELECT run_id, payload FROM task_events WHERE task_id = ? AND kind = 'review_requested' ORDER BY id DESC LIMIT 1",
             (clean_tid,),
         ).fetchone()
+        # The last run that did the work: a review run, and the one Hermes opens for a close by hand, do none.
+        task["work_run_id"] = next((run for run, payload in conn.execute(
+            "SELECT run_id, payload FROM task_events WHERE task_id = ? AND kind = 'claimed' ORDER BY id DESC", (clean_tid,))
+            if (_parse_tool_result_dict(payload) or {}).get("source_status") != "review"), None)
         claimed_src = ""
         if latest_run is not None:
             claimed = conn.execute(
@@ -673,6 +618,8 @@ def _read_hermes_task_snapshot(
                 except (ValueError, RecursionError):
                     pass
         task["latest_run"] = latest_run
+        task["goal"] = card_contract.goal(conn, clean_tid, task.get("body"))
+        task["first_started_at"] = conn.execute("SELECT MIN(started_at) FROM task_runs WHERE task_id = ?", (clean_tid,)).fetchone()[0]
         task["parent_ids"] = parents
         task["review_requested_run_id"] = int(review_req["run_id"]) if review_req and isinstance(review_req["run_id"], int) else None
         task["claimed_source_status"] = claimed_src
@@ -687,6 +634,18 @@ def _read_hermes_task_snapshot(
                 pass
 
 
+def _card_contract(hermes_home: str | Path, board: str, task_id: str) -> dict[str, Any] | None:
+    """The contract in the card's own body; None when the profile that works the card does not ask for one."""
+    snap = _read_hermes_task_snapshot(hermes_home, board, task_id) or {}
+    if (not card_contract.enabled(hermes_home, snap.get("assignee"))
+            or card_contract.opened_by_omh(hermes_home, board, snap.get("idempotency_key"))):
+        return None
+    problem, commands = card_contract.read(snap.get("body")) if snap else (_CARD_UNREADABLE, [])
+    return {"card": True, "card_problem": problem, "verify_required": True, "verify_commands": commands,
+            "checks_digest": compute_checks_digest(commands) if commands else "",
+            "reads": bool(snap.get("goal")) and all(check_command.program(check["argv"][0]) in check_command.READERS for check in commands)}
+
+
 def load_task_contract(
     *,
     omh_home: str | Path,
@@ -695,7 +654,28 @@ def load_task_contract(
     idempotency_key: str = "",
     hermes_home: str | Path | None = None,
 ) -> dict[str, Any] | None:
-    """Resolve the active verification/lineage contract for ``task_id``."""
+    """The contract registered for ``task_id``, else the one its card carries (`_card_contract`)."""
+    board_name = _board_slug(board, hermes_home)
+    found = _registered_contract(
+        omh_home=omh_home, board=board_name, task_id=task_id, idempotency_key=idempotency_key, hermes_home=hermes_home)
+    pinned = bool((found or {}).get("card"))
+    if not hermes_home or not _clean_task_id(task_id) or ((found or {}).get("verify_commands") and not pinned):
+        return found
+    card = _card_contract(hermes_home, board_name, _clean_task_id(task_id))
+    if card is None:
+        return None if pinned else found  # switched off since the card started
+    return found if pinned else {**(found or {}), **card}
+
+
+def _registered_contract(
+    *,
+    omh_home: str | Path,
+    board: str,
+    task_id: str,
+    idempotency_key: str = "",
+    hermes_home: str | Path | None = None,
+) -> dict[str, Any] | None:
+    """Resolve the active verification/lineage contract OMH registered for ``task_id``."""
     clean_tid = _clean_task_id(task_id)
     if not clean_tid:
         return None
@@ -838,6 +818,11 @@ def _resolve_parent_commit_sha(
     return load_task_recorded_head_sha(omh_home=omh_home, board=board, task_id=parent_id, hermes_home=hermes_home)
 
 
+def _required_parents(snapshot: Mapping[str, Any], contract: Mapping[str, Any]) -> list[str]:
+    """Parents whose commit must be in HEAD. A card's own contract asks for none: its parent may hold no code."""
+    return [] if contract.get("card") else sorted(set(snapshot.get("parent_ids") or []) | set(contract.get("parent_task_ids") or []))
+
+
 def _check_parent_lineage(
     *,
     omh_home: str | Path,
@@ -871,6 +856,7 @@ def verify_kanban_task(
     task_id: str,
     run_id: int | None = None,
     workdir_override: str | Path | None = None,
+    limit: int | None = None,
 ) -> dict[str, Any]:
     """Run the registered verification contract for ``task_id`` and persist a host-minted receipt."""
     clean_tid = _clean_task_id(task_id)
@@ -907,10 +893,10 @@ def verify_kanban_task(
         if not task_root or ws.is_symlink() or not ws.samefile(Path(task_root).expanduser()):
             raise ValueError(f"deliverable_workspace_mismatch:{clean_tid}")
         ws = ws.resolve(strict=True)
-    head_before = _git_head_sha(ws)
-    if not head_before:
-        raise ValueError(f"git_head_unreadable:{clean_tid}")
-    clean_before, clean_err = _git_is_clean(ws)
+    as_it_is = _as_it_is(ws, contract)
+    head_before, clean_before, clean_err = _commit_state(ws, as_it_is)
+    if not head_before and not as_it_is:
+        raise ValueError(f"git_head_unreadable:{clean_tid}; {_COMMIT_FIRST}")
     if not clean_before:
         return _persist_and_return_receipt(
             omh_home=omh_home,
@@ -927,7 +913,7 @@ def verify_kanban_task(
             refusal_reason=clean_err or "dirty_worktree",
         )
 
-    all_parents = sorted(set(snapshot.get("parent_ids") or []) | set(contract.get("parent_task_ids") or []))
+    all_parents = _required_parents(snapshot, contract)
     lineage_ok, lineage_err, lineage_parents = _check_parent_lineage(
         omh_home=omh_home,
         hermes_home=hermes_home,
@@ -954,11 +940,12 @@ def verify_kanban_task(
     # Pin every declaration before any check runs. A later check may replace
     # an earlier one's output even when git status stays clean.
     stamps = {path: _deliverable_stamp(ws, path) for path in outputs}
+    end = time.monotonic() + (limit or 0)
     check_results: list[dict[str, Any]] = []
     all_passed = True
     for cmd in commands:
         argv = list(cmd["argv"])
-        unsafe = validate_verification_argv(argv)
+        unsafe = validate_verification_argv(argv) or (_not_in_commit(ws, argv) if contract.get("card") else None)
         if unsafe is not None:
             all_passed = False
             check_results.append(
@@ -975,13 +962,14 @@ def verify_kanban_task(
         # The contract's declared timeout (validated 1..86400) is the bound; a
         # hidden lower cap would time out a slow suite on every run and block
         # completion for good.
-        timeout_s = int(cmd.get("timeout_s") or 60)
-        run = _evidence_tool.run_verification_command(argv, workdir=ws, timeout=timeout_s)
+        timeout_s = max(0, end - time.monotonic()) if limit else int(cmd.get("timeout_s") or 60)
+        run = run_check(argv, workdir=ws, timeout=timeout_s)
         outcome = str(run.get("outcome") or "")
+        if limit and outcome == "timeout":
+            raise TimeoutError(f"no answer within {limit} seconds")
         exit_code = run.get("exit_code") if isinstance(run.get("exit_code"), int) else -1
         output = str(run.get("output") or "")
-        no_tests = _evidence_tool._no_tests_ran(argv, exit_code, output) if outcome == "exited" else False
-        passed = outcome == "exited" and exit_code == 0 and not no_tests
+        passed = _check_passed(argv, run)
         if not passed:
             all_passed = False
         entry: dict[str, Any] = {
@@ -1007,8 +995,7 @@ def verify_kanban_task(
             else:
                 check["artifact_refs"] = [ref]
 
-    head_after = _git_head_sha(ws)
-    clean_after, clean_after_err = _git_is_clean(ws)
+    head_after, clean_after, clean_after_err = _commit_state(ws, as_it_is)
     dirty_final = not clean_after or head_after != head_before
     if dirty_final and outputs:
         for check in check_results:
@@ -1059,7 +1046,7 @@ def _persist_and_return_receipt(
         "task_id": task_id,
         "run_id": run_id,
         "commit_sha": commit_sha,
-        "snapshot_mode": "clean_worktree",
+        "snapshot_mode": "clean_worktree" if commit_sha else "folder",
         "checks_digest": checks_digest,
         "verified_at": verified_at,
         "dirty": bool(dirty),
@@ -1086,9 +1073,10 @@ def _persist_and_return_receipt(
         "task_id": task_id,
     }
     run_heads = dict(binding.get("run_heads") or {}) if isinstance(binding.get("run_heads"), Mapping) else {}
-    run_heads[str(run_id)] = commit_sha
+    if commit_sha:
+        run_heads[str(run_id)] = commit_sha
     binding["run_heads"] = run_heads
-    if ok and not dirty:
+    if ok and not dirty and commit_sha:
         binding["last_verified_commit_sha"] = commit_sha
         binding["last_verified_run_id"] = run_id
     binding["updated_at"] = verified_at
@@ -1144,9 +1132,9 @@ def _receipt_is_structurally_valid(
     run_id = receipt.get("run_id")
     if isinstance(run_id, bool) or not isinstance(run_id, int) or run_id <= 0:
         return False
-    if not _clean_sha(receipt.get("commit_sha")):
+    if not _clean_sha(receipt.get("commit_sha")) and receipt.get("snapshot_mode") != "folder":
         return False
-    if receipt.get("snapshot_mode") not in _VALID_SNAPSHOT_MODES:
+    if receipt.get("snapshot_mode") not in _VALID_SNAPSHOT_MODES | {"folder"}:
         return False
     digest = receipt.get("checks_digest")
     if not isinstance(digest, str) or not _SHA256_HEX_RE.fullmatch(digest):
@@ -1233,19 +1221,21 @@ def evaluate_completion_gate(
         return True, "", ""
     if snapshot is None:
         return False, "task_unreadable", f"could not read Hermes task {clean_tid} from board {board_name!r}"
+    if contract.get("card_problem"):
+        return False, "no_card_contract", str(contract["card_problem"])
 
     ws_raw = str(snapshot.get("workspace_path") or "").strip()
     ws = Path(ws_raw).expanduser() if ws_raw else None
     if ws is None or not ws.is_dir():
         return False, "workspace_unavailable", f"task {clean_tid} has no readable git workspace"
-    current_head = _git_head_sha(ws)
-    if not current_head:
-        return False, "git_head_unreadable", f"could not resolve HEAD in workspace for {clean_tid}"
-    clean_now, clean_err = _git_is_clean(ws)
+    as_it_is = _as_it_is(ws, contract)
+    current_head, clean_now, clean_err = _commit_state(ws, as_it_is)
+    if not current_head and not as_it_is:
+        return False, "git_head_unreadable", f"could not resolve HEAD in workspace for {clean_tid}; {_COMMIT_FIRST}"
     if not clean_now:
         return False, clean_err or "dirty_worktree", f"workspace for {clean_tid} has uncommitted or untracked changes"
 
-    all_parents = sorted(set(snapshot.get("parent_ids") or []) | set(contract.get("parent_task_ids") or []))
+    all_parents = _required_parents(snapshot, contract)
     lineage_ok, lineage_err, _ = _check_parent_lineage(
         omh_home=omh_home,
         hermes_home=hermes_home,
@@ -1260,6 +1250,14 @@ def evaluate_completion_gate(
     if target_run_id is None:
         return False, "missing_active_run", f"task {clean_tid} has no active or reviewed run to bind verification"
 
+    oldest = 0
+    if contract.get("reads"):  # what passed may be gone since: no commit holds a file outside, not even behind a link
+        try:
+            verify_kanban_task(omh_home=omh_home, hermes_home=hermes_home, board=board_name, task_id=clean_tid, limit=_CLOSE_LOOK_SECONDS)
+        except TimeoutError:  # that look says nothing, so what OMH saw earlier in this run decides
+            oldest = snapshot.get("work_run_id") or target_run_id
+        except (OSError, ValueError) as exc:
+            return False, "check_not_run", str(exc)
     receipt = load_task_receipt(omh_home=omh_home, board=board_name, task_id=clean_tid, hermes_home=hermes_home)
     if receipt is None:
         return (
@@ -1269,7 +1267,8 @@ def evaluate_completion_gate(
         )
     if not _receipt_is_structurally_valid(receipt, expected_task_id=clean_tid, contract=contract):
         return False, "malformed_receipt", f"verification receipt for {clean_tid} is malformed"
-    if receipt.get("run_id") != target_run_id:
+    # Hermes opens a new run for a close by hand. The commit and the checks below already tie a card's receipt.
+    if receipt["run_id"] < oldest or receipt["run_id"] != target_run_id and not contract.get("card"):
         return (
             False,
             "stale_receipt_run",
@@ -1289,7 +1288,9 @@ def evaluate_completion_gate(
     if receipt.get("dirty") is not False:
         return False, "dirty_worktree", f"verification receipt for {clean_tid} recorded dirty=True"
     if receipt.get("ok") is not True:
-        return False, "checks_failed", f"verification receipt for {clean_tid} recorded ok=False"
+        failed = next((c for c in receipt["checks"] if c["status"] != "passed"), None)
+        ended = f"; `{failed['check_id']}` ended with exit code {failed['exit_code']}" if failed else ""
+        return False, "checks_failed", f"verification receipt for {clean_tid} recorded ok=False{ended}"
     if any(c.get("status") != "passed" or c.get("exit_code") != 0 for c in receipt.get("checks", [])):
         return False, "checks_failed", f"verification receipt for {clean_tid} contains a failed check"
     for cmd, check in zip(contract.get("verify_commands") or [], receipt["checks"]):
@@ -1314,9 +1315,22 @@ def kanban_lifecycle_pre_tool_directive(
 ) -> dict[str, str] | None:
     """``pre_tool_call`` directive that fails closed on unverified contracted Kanban completions."""
     name = str(tool_name or "")
-    if name not in _VALID_LIFECYCLE_GATED_TOOLS or not omh_home or not hermes_home:
+    if not omh_home or not hermes_home:
         return None
     args = tool_input if isinstance(tool_input, Mapping) else {}
+    if name == "kanban_create":
+        return _card_create_directive(args, omh_home, hermes_home)
+    if name == "terminal":
+        for tool, board, task_id in _cli_closes(str(args.get("command") or "")):
+            contract = load_task_contract(omh_home=omh_home, board=board, task_id=task_id, hermes_home=hermes_home) or {}
+            if contract.get("card") and contract["card_problem"] != _CARD_UNREADABLE:  # that id is on another board
+                blocked = kanban_lifecycle_pre_tool_directive(
+                    tool_name=tool, tool_input={"task_id": task_id, "board": board}, omh_home=omh_home, hermes_home=hermes_home)
+                if blocked:
+                    return blocked
+        return None
+    if name not in _VALID_LIFECYCLE_GATED_TOOLS:
+        return None
     task_id = _clean_task_id(args.get("task_id")) or _clean_task_id(os.environ.get("HERMES_KANBAN_TASK"))
     if not task_id:
         return None
@@ -1330,6 +1344,8 @@ def kanban_lifecycle_pre_tool_directive(
     )
     if allowed:
         return None
+    if code == "no_card_contract":
+        return {"action": "block", "message": f"OMH kept {task_id} open: {detail}."}
     return {
         "action": "block",
         "message": (
@@ -1338,6 +1354,166 @@ def kanban_lifecycle_pre_tool_directive(
             f"and run `omh coding verify-task --board {board_name} --task-id {task_id}` before retrying."
         ),
     }
+
+
+def _card_create_directive(args: Mapping[str, Any], omh_home: str, hermes_home: str) -> dict[str, str] | None:
+    """Refuse a new card that could not start. A parked one (triage, blocked) is judged when it is claimed."""
+    parked = str(args.get("triage")).strip().lower() in {"true", "1", "yes"} or args.get("initial_status") == "blocked"
+    if parked or not card_contract.enabled(hermes_home, args.get("assignee")):
+        return None
+    key = str(args.get("idempotency_key") or "").strip()
+    if key and (_read_json(_contract_path(omh_home, _board_slug(args.get("board"), hermes_home), key)) or {}).get("verify_commands"):
+        return None
+    problem, _ = card_contract.read(args.get("body"))
+    return {"action": "block", "message": f"OMH did not create this card: {problem}."} if problem else None
+
+
+def _cli_closes(command: str) -> Iterator[tuple[str, str, str]]:
+    """(gated tool, board, task id) for every `kanban complete <id>` a shell command runs, also inside quotes."""
+    if "kanban" not in command:
+        return
+    for words in _segments(_tokens(command)):
+        for word in words:
+            if word != command and re.search(r"\s", word):
+                yield from _cli_closes(word)
+        rest = words[words.index("kanban") + 1:] if "kanban" in words else []
+        board = next((after for option, after in zip(rest, rest[1:]) if option == "--board"), "")
+        board = next((word[8:] for word in rest if word.startswith("--board=")), board)
+        verb = next((word for word in rest if word in _CLI_GATED), "")
+        for word in rest[rest.index(verb) + 1:] if verb else []:
+            if _clean_task_id(word):
+                yield _CLI_GATED[verb], board, word
+
+
+def start_card(*, omh_home: str | Path, hermes_home: str | Path, board: str, task_id: str, run_id: int) -> str:
+    """Judge a claimed card before its worker acts: the refusal, with the card blocked, or "".
+
+    A card that may run gets its checks pinned to this run, so an edit of the body while the work is
+    under way does not change what closes it. A review run keeps the checks of the work it reviews.
+    """
+    pinned = _registered_contract(omh_home=omh_home, board=board, task_id=task_id, hermes_home=hermes_home) or {}
+    snapshot = _read_hermes_task_snapshot(hermes_home, board, task_id) or {}
+    if pinned.get("verify_commands") and (
+            not pinned.get("card") or pinned.get("card_run_id") == run_id or snapshot.get("claimed_source_status") == "review"):
+        return ""
+    card = _card_contract(hermes_home, board, task_id)
+    if card is None:
+        return ""
+    if card["card_problem"]:
+        reason = f"OMH did not start {task_id}: {card['card_problem']}"
+        _block_card(board, task_id, reason, run_id=run_id)
+        return reason
+    _atomic_write_json(_binding_path(omh_home, board, task_id, hermes_home), {
+        **(_read_json(_binding_path(omh_home, board, task_id, hermes_home)) or {}), **card, "card_run_id": run_id,
+        "schema_version": BINDING_SCHEMA_VERSION, "board": board, "task_id": task_id, "updated_at": _utc_now()})
+    return ""
+
+
+def start_worker_card(*, omh_home: str | Path, hermes_home: str | Path) -> str:
+    """`start_card` for the dispatched worker this process is, before its first model call."""
+    if not os.environ.get("HERMES_KANBAN_TASK"):
+        return ""
+    try:
+        from agent.delegation_context import owned_kanban_task
+    except ImportError:
+        return ""
+    task_id, run_id = _clean_task_id(owned_kanban_task()), os.environ.get("HERMES_KANBAN_RUN_ID", "")
+    if not task_id or not run_id.isdecimal():
+        return ""
+    board = _board_slug("", hermes_home)
+    refusal = start_card(omh_home=omh_home, hermes_home=hermes_home, board=board, task_id=task_id, run_id=int(run_id))
+    if not refusal:
+        _look_before_work(omh_home, hermes_home, board, task_id)
+    return refusal
+
+
+def _look_before_work(omh_home: str | Path, hermes_home: str | Path, board: str, task_id: str) -> None:
+    """Say on the card when its checks pass before the work began: passing them again then proves nothing new.
+
+    They run once, in the worker's own checkout, as they do at the close. No failure in here stops a card.
+    """
+    try:
+        contract = load_task_contract(omh_home=omh_home, board=board, task_id=task_id, hermes_home=hermes_home) or {}
+        if not contract.get("card") or contract.get("card_looked_at") == contract["checks_digest"]:
+            return
+        _atomic_write_json(_binding_path(omh_home, board, task_id, hermes_home), {**contract, "card_looked_at": contract["checks_digest"]})
+        task = _read_hermes_task_snapshot(hermes_home, board, task_id) or {}
+        ws = Path(task.get("workspace_path") or "")
+        if not ws.is_absolute() or not ws.is_dir() or not _git_is_clean(ws)[0]:
+            return
+        head = _git_head_sha(ws)
+        _, committed = _git_read(ws, ["git", "-c", "core.fsmonitor=false", "log", "-1", "--no-show-signature", "--format=%ct", head])
+        if int(committed) > task["first_started_at"]:
+            return  # an earlier run of this card may have worked already
+        passed = passes_now(ws, contract["verify_commands"])
+        # A check that wrote files or committed says nothing about the state before the work. What it wrote stays, as it does when
+        # the worker runs it: a reset here could erase what a person or another card saved meanwhile.
+        if passed and _git_head_sha(ws) == head and _git_is_clean(ws)[0]:
+            from hermes_cli import kanban_db, kanban_db_connect  # Hermes host modules, not bundle siblings
+            checks = " and ".join(f"`{shlex.join(check['argv'])}`" for check in contract["verify_commands"])
+            with kanban_db_connect.connect_closing(board=board) as conn:
+                if conn.execute("SELECT 1 FROM tasks WHERE id = ? AND status = 'running'", (task_id,)).fetchone():
+                    kanban_db.add_comment(conn, task_id, "omh", f"This card's check already passed before the work began ({checks}), "
+                                                                "so passing it again proves nothing new.")
+    except Exception as exc:
+        print(f"OMH did not look at the check of {task_id} before the work: {type(exc).__name__}", file=sys.stderr)
+
+
+def passes_now(ws: Path, commands: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether every check passes in this folder, committed or not, within the time a hook has."""
+    end = time.monotonic() + _FIRST_LOOK_SECONDS
+    return bool(commands) and all(
+        _not_in_commit(ws, check["argv"]) is None
+        and _check_passed(check["argv"], run_check(check["argv"], workdir=ws, timeout=max(0, end - time.monotonic())))
+        for check in commands)
+
+
+def reopen_unverified_card(*, omh_home: str | Path, hermes_home: str | Path, board: str, task_id: str, run_id: object) -> str:
+    """Take back a close no check stands behind, whichever process made it; the reason, or ""."""
+    contract = load_task_contract(omh_home=omh_home, board=board, task_id=task_id, hermes_home=hermes_home)
+    if not (contract or {}).get("card"):
+        return ""
+    allowed, code, detail = evaluate_completion_gate(
+        omh_home=omh_home, hermes_home=hermes_home, board=board, task_id=task_id, tool_name="kanban_complete")
+    if code == "workspace_unavailable":  # Hermes removes a finished card's scratch workspace before this hook
+        receipt = load_task_receipt(omh_home=omh_home, board=board, task_id=task_id, hermes_home=hermes_home) or {}
+        worked = (_read_hermes_task_snapshot(hermes_home, board, task_id) or {}).get("work_run_id") or run_id
+        allowed = (receipt.get("ok") is True and isinstance(worked, int) and receipt.get("run_id", 0) >= worked
+                   and receipt.get("checks_digest") == contract.get("checks_digest"))
+    if allowed:
+        return ""
+    reason = f"OMH reopened {task_id}: it was closed without a passing check ({code}): {detail}"
+    return reason if _block_card(board, task_id, reason, reopen=True) else ""
+
+
+def unpin_card(*, omh_home: str | Path, hermes_home: str | Path, board: object, task_id: str) -> None:
+    """The card's text changed by its owner's wish, so the check of the old text no longer closes it, not even by hand."""
+    path = _binding_path(omh_home, board, task_id, hermes_home)
+    pinned = _read_json(path) or {}
+    if pinned.get("card"):
+        pins = {"card", "reads", "card_problem", "card_run_id", "verify_required", "verify_commands", "checks_digest"}
+        _atomic_write_json(path, {key: value for key, value in pinned.items() if key not in pins})
+
+
+def _block_card(board: str, task_id: str, reason: str, *, run_id: int | None = None, reopen: bool = False) -> bool:
+    """Block the card through Hermes, so the board shows why. Hermes has no call that reopens a done card."""
+    try:
+        from hermes_cli import kanban_db, kanban_db_connect  # Hermes host modules, not bundle siblings
+        with kanban_db_connect.connect_closing(board=board) as conn:
+            if reopen:
+                with kanban_db.write_txn(conn):
+                    changed = conn.execute(
+                        "UPDATE tasks SET status = 'ready', completed_at = NULL WHERE id = ? AND status = 'done'", (task_id,)).rowcount
+                if changed != 1:
+                    return False
+            done = kanban_db.block_task(conn, task_id, reason=reason, kind="needs_input", expected_run_id=run_id)
+            if reopen:
+                kanban_db.invalidate_descendants_for_parent_reopen(conn, task_id, author="omh")
+    except (ImportError, OSError, ValueError, sqlite3.Error):
+        return False
+    if done:
+        print(reason, file=sys.stderr)
+    return done
 
 
 def kanban_lifecycle_post_tool_observe(
@@ -1401,13 +1577,14 @@ def worker_lineage_context_line(*, omh_home: str | Path, hermes_home: str | Path
     )
     if contract is None or not contract.get("verify_required"):
         return ""
-    all_parents = sorted(set((snapshot or {}).get("parent_ids") or []) | set(contract.get("parent_task_ids") or []))
+    all_parents = _required_parents(snapshot or {}, contract)
     parent_parts: list[str] = []
     for pid in all_parents[:4]:
         sha = _resolve_parent_commit_sha(omh_home=omh_home, hermes_home=hermes_home, board=board_name, parent_id=pid)
         parent_parts.append(f"{pid}@{sha[:12]}" if sha else f"{pid}@unrecorded")
     lineage_note = f" Required parent commits in HEAD: {', '.join(parent_parts)}." if parent_parts else ""
+    needs = "OMH's own look at its files (commit what you changed; a file from outside stays as it is):" if contract.get("reads") else "a clean commit and"
     return (
-        f"[OMH kanban lifecycle] Task {task_id} on board {board_name} requires a clean commit and "
+        f"[OMH kanban lifecycle] Task {task_id} on board {board_name} requires {needs} "
         f"`omh coding verify-task --board {board_name} --task-id {task_id}` before completion/review.{lineage_note}"
     )

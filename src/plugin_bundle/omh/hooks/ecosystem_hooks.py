@@ -16,7 +16,7 @@ import sys
 import threading
 from typing import Any
 
-from .. import cache_breaks, runtime_paths
+from .. import cache_breaks, card_review, kanban_lifecycle, main_session, open_goals, runtime_paths
 
 _LOGGER = logging.getLogger(__name__)
 _LOCK = threading.Lock()
@@ -185,6 +185,20 @@ def _record_kanban_transition(
     return entry
 
 
+def _judge_card(transition: str, *, task_id: str, board: str, run_id: object) -> None:
+    """A claimed card needs its contract and a closed one its passing check (`card_contract`, off by default)."""
+    if transition == "claimed" and type(run_id) is not int:  # Hermes passes the run's row id
+        return
+    if transition == "claimed":
+        main_session._safe(open_goals.mute, board, task_id)
+    try:
+        homes = {"omh_home": runtime_paths.plugin_home(), "hermes_home": runtime_paths.plugin_home(hermes=True)}
+        judge = kanban_lifecycle.start_card if transition == "claimed" else kanban_lifecycle.reopen_unverified_card
+        judge(**homes, board=board, task_id=task_id, run_id=run_id)
+    except (runtime_paths.RuntimeBindingError, OSError, ValueError, RuntimeError) as exc:
+        _LOGGER.warning("card contract check failed: %s", type(exc).__name__)
+
+
 def _make_kanban_transition_hook(transition: str) -> Any:
     def _hook(
         *,
@@ -198,6 +212,10 @@ def _make_kanban_transition_hook(transition: str) -> Any:
         session_id: str = "",
         **_kwargs: Any,
     ) -> dict[str, Any]:
+        if transition != "blocked":
+            _judge_card(transition, task_id=task_id, board=board, run_id=run_id)
+        if transition == "completed":
+            card_review.note_finished_card(task_id=task_id, board=board)
         return _record_kanban_transition(
             transition,
             task_id=task_id,

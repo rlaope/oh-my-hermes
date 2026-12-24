@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _cli_harness import run_cli
+from _cli_harness import run_cli, turn_omh_on
 from _local_package import load_local_package
 
 load_local_package()
@@ -193,6 +193,7 @@ class HostManagedProfilePluginTests(unittest.TestCase):
             (profile / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
             status, _, stderr = run_cli(base + ["setup"])
             self.assertEqual(status, 0, stderr)
+            turn_omh_on(base)
             plugin_dir = profile / "plugins" / "omh"
             become_hermes_install(plugin_dir)
             skew_one_hook(plugin_dir)

@@ -21,7 +21,7 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from _cli_harness import run_cli
+from _cli_harness import run_cli, turn_omh_on
 from _platform_support import requires_symlinks
 
 from omh.commands import setup as _setup_module
@@ -199,6 +199,7 @@ class UpdateRefreshesSkillDirsTests(unittest.TestCase):
         profile = _profile(root / ".hermes", "kami")
         status, _, stderr = run_cli(self._base(root) + ["setup"])
         self.assertEqual(status, 0, stderr)
+        turn_omh_on(self._base(root))
         pointer = _layout(root / "managed")
         configs = [root / ".hermes" / "config.yaml", profile / "config.yaml"]
         own_path = (root / ".omh" / "skills").resolve().as_posix()

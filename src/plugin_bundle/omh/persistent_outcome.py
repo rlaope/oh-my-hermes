@@ -14,7 +14,7 @@ import sqlite3
 import time
 from typing import Iterator
 
-from . import persistent_background, persistent_input
+from . import open_goals, persistent_background, persistent_input
 from .memory_state_files import state_file_lock, write_text_atomic
 from .tools import evidence_tool
 
@@ -455,14 +455,15 @@ def _cron(**kwargs) -> dict:
 
 # The cron script loads this bundle from the directory it is installed in (a profile's plugins/omh, or
 # omh/plugin_bundle/omh in site-packages), never `src.*` off a checkout that an install does not have.
-_TICK_SCRIPT = """import importlib, importlib.util, json, sys
+LOAD_BUNDLE = """import importlib, importlib.util, json, sys
 bundle = {bundle!r}
 spec = importlib.util.spec_from_file_location("_omh_outcome_bundle", bundle + "/__init__.py",
                                               submodule_search_locations=[bundle])
 package = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = package
 spec.loader.exec_module(package)
-po = importlib.import_module(spec.name + ".persistent_outcome")
+"""
+_TICK_SCRIPT = LOAD_BUNDLE + """po = importlib.import_module(spec.name + ".persistent_outcome")
 out = po.cron_tick({record!r}, hand_back=True)
 print(out.get("message") or json.dumps(out), flush=True)  # a message is not JSON, so Hermes delivers it: the one wake
 if out.get("message"):
@@ -909,7 +910,7 @@ def _send(path: str | Path, out: dict, hand_back: bool) -> dict:
         record = _load(path)
         box = record.get("outbox") or [{}]
         entry = box[0]
-        if not entry or time.time() - (entry.get("claimed") or 0) < _RECOVER_AFTER:
+        if not entry or time.time() - (entry.get("claimed") or 0) < _RECOVER_AFTER or open_goals.hold_back():
             return out
         entry.update(claimed=time.time(), sends=entry.get("sends", 0) + 1)
         if not hand_back and entry["sends"] > 1:

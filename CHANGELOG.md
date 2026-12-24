@@ -9,6 +9,89 @@ All notable changes will be documented here.
   - After a reconnect, a chat attaches again even when a read from the old connection never finished, and Elsewhere asks once for a fresh list instead of showing old rows (#4134, by @vivekmyers).
   - After a `/login` to an account whose window resets earlier than the last one's, the usage card shows the new account's numbers at once. An idle terminal still showing the last account does not bring the old ones back (#4144).
   - Dictation in a terminal works again on the phone page (#4124).
+- **What you leave open goes on by itself, and nobody nags.** With the same choice
+  as the next entry, "keep the open issues below 10" or "get the site ready by
+  Friday" becomes one task that workers come back to, also after a restart. One
+  schedule without a model moves all of them and writes down for each look what it
+  did or why it did nothing. A goal that cannot go on without you asks at once;
+  other news of goals and Outcomes is one message in 24 hours at most, and none for
+  7 days after one you did not answer. "Stop that" is final.
+  See [A main chat that stays free](docs/INSTALLATION.md#a-main-chat-that-stays-free).
+- **A new install hands project work to a worker without a step by hand.** After
+  the first `omh setup`, "add this feature to my repo" in the chat becomes a card,
+  the main profile works it in a session of its own, and one checked result comes
+  back: no second profile, no tool to switch on, no rule to write. `omh handover
+  off` turns it off and gives the config back as it was. Nothing changes by itself
+  in an install that is there already: `omh handover on` turns it on, and
+  `--profile <name>` names a bot profile. A setting of yours is never overwritten;
+  when one stands against it, nothing changes and the command says which.
+  While nothing takes a card, such as without Hermes' background service, the chat
+  does the work itself; `omh doctor` names the reason.
+- **One line is enough, and the chat stays free.** With
+  `plugins.entries.omh.settings.main_session: free` and Hermes'
+  `kanban` tools, the omher main chat, the `omh` terminal and messaging chats do
+  small jobs themselves, such as a message, a mail or a reminder, and turn work on
+  a project into a card for a board worker. The card closes only after its check
+  passed, and a check that passes before the work starts is refused. You get one
+  short result, with OMH's own line about the check below it. When you change your
+  mind, the card and its check change with you. The chat acts on what you send
+  and on a `/goal`, `/loop` or `/heartbeat` you set, never on board news, another
+  bot or an email. Threads and workers keep their tools. See
+  [A main chat that stays free](docs/INSTALLATION.md#a-main-chat-that-stays-free).
+- **A Kanban card can hold itself to its contract.** With
+  `plugins.entries.omh.settings.card_contract: on` (off by default), a card needs
+  a goal, constraints, a "done when" with a command, evidence and known facts
+  before it starts, and it closes only after that command passed on the current
+  commit. A close from a terminal without a passing check goes back to blocked
+  with the reason. `npm test`, `pnpm test`, `yarn test` and `uv run pytest` are
+  checks too, and OMH starts them without their install step. Registered Kanban
+  contracts follow the same rule: inline code, `npx` for unknown tools, and
+  commands that install or publish are refused.
+- **A `dag-ulw` child can commit in its own git worktree, and a read-only one
+  cannot throw work away.** `git add -- <own paths>` and `git commit` now pass
+  in a linked worktree while another node writes, as file writes there already
+  do (#4131). A `read_only` node's child is also refused `git stash`,
+  `git reset`, `git checkout` and `git clean -f` in the shared checkout when it
+  is the only one running.
+- **A finished Kanban card can name its author, its reviewer and whether that
+  was independent.** Off by default. With
+  `plugins.entries.omh.settings.card_review: on` a card that closes gets one
+  comment with the models Hermes recorded, for example "Written by
+  claude-opus-5-6 · reviewed by claude-opus-5-6 · not independent".
+  "Independent" takes a review by another maker (Claude, GPT, Gemini, ...), so
+  Opus reviewed by Sonnet reads "not independent". So does a card with a session
+  or a model missing from the records.
+- **A Kanban card says when its check proves nothing new.** With the same setting,
+  OMH runs the check once before the worker's first turn, for 10 seconds at most.
+  If it already passes, the card gets one comment that says so. Nothing is refused.
+- **A check that runs into its time limit ends completely.** The tests that
+  `npm test`, `uv run pytest` or a script had started used to run on.
+- **OMH can pick each subagent's model in code, inside a Kanban card too.** Off
+  by default. With `delegation.backend: omh` in Hermes' `config.yaml`, a
+  `dag-ulw` part runs on the model of its category even when the dispatching
+  model names no route, and a review runs on a maker that wrote nothing in that
+  conversation. If no other maker is set up, the route and the finished card
+  both say so. In a card, parts that do not wait for each other now go into one
+  `delegate_task` call and run at the same time. The backend existed before and
+  only followed what you configured under `delegation.backends.omh`; a
+  `default_route`, and a tier or role the task names, still come first. It also
+  turns on the `card_review` comment.
+- **OMH stays out of Hermes profiles that did not ask for it.** `omh setup` and
+  `omh update` used to switch OMH on in every Hermes profile and take its empty
+  memory slot, again after you had taken it out. They now refresh OMH only in
+  profiles where it is on, change nothing in the others, and name those in one
+  line. `omh apply --profile <name>` turns OMH on in one profile, also where you
+  switched it off, and omher's New bot runs it for the bot you make. A memory
+  provider you chose or emptied is never changed by an update, in the main
+  profile as well. The main profile follows the same rule: update leaves it
+  alone where you switched OMH off. A config with comments, quotes or four-space
+  indents is read as Hermes reads it, and where OMH cannot tell whether it is
+  on, it changes nothing and says so. Profiles that have OMH on keep it; one an
+  earlier version switched on stays on until you run
+  `hermes -p <name> plugins disable omh`.
+- **`omh uninstall` no longer crashes on a Hermes profile it cannot read.** It
+  removes nothing, names the profile and asks you to repair its config. A memory
+  provider written as `"provider": ...` is read, so OMH does not add a second one.
 - **omher 1.3.8.** ⌘T opens a terminal at once, opening the app no longer jumps to Settings, files and websites open beside the chat, Rooms get a board, and your phone's browser can reach omher when you turn that on.
   - ⌘T (Ctrl+Shift+T off macOS) starts a terminal on your default shell (Settings › Terminal › Default shell), in the folder of the terminal you are in. ⌘N still opens the menu to pick an agent, a folder or another shell, and there ↑ and ↓ go past the small shell arrow, so Enter on Terminal starts one (#4128).
   - A warning shown in the background no longer makes the next switch to omher open Settings › General. Click the warning or its sidebar chip to open it; on macOS the system does not report a click on the warning, so use the chip there (#4102).

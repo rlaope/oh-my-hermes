@@ -39,6 +39,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from unittest import mock
 
 from _cli_harness import run_cli
 from _local_package import load_local_package
@@ -430,7 +431,8 @@ class SetupCommandTest(unittest.TestCase):
         # A memory provider of the person's own, as in the report, so setup has no slot to claim.
         for head in ("", DIRECTIVE):
             original = head + ISSUE_COLUMN0 + "memory:\n  provider: honcho\n" + PROVIDERS
-            with self.subTest(head=head):
+            # The hand-over's own keys are `test_hand_over.py`'s, whatever a new install gets by default.
+            with self.subTest(head=head), mock.patch("omh.install.hand_over.ON_FOR_NEW_INSTALLS", False):
                 status, stdout, stderr, root = self.run_setup(original)
                 self.assertEqual(status, 0, stderr)
                 self.assertTrue(json.loads(stdout)["ok"])

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from ..text_fold import routing_text_scope
-from .. import persistent_worker, runtime_paths
+from .. import main_session, persistent_worker, runtime_paths
 
 from collections import Counter
 from collections.abc import Iterator, Mapping
@@ -61,7 +61,7 @@ from ..installed_skills import (
     session_can_load_skills,
 )
 from ..kanban_board_reader import conversation_session_ids, kanban_db_path, read_kanban_lanes
-from ..kanban_lifecycle import worker_lineage_context_line
+from ..kanban_lifecycle import start_worker_card, worker_lineage_context_line
 from ..native_todo import held_native_write_note
 from ..named_owner_choice import clear_turn_owners, note_turn_owners
 from ..local_runtime import read_local_runtime_posture
@@ -790,7 +790,11 @@ def pre_llm_call(**kwargs) -> dict[str, object] | None:
     marker instruction, inside the same fence; and, with the opt-in next-prompt
     suggestion in `hermes` mode, its one-line instruction (`next_prompt`).
     """
+    opened = main_session.open_turn(display_kind=_turn_display_kind(kwargs.get("conversation_history")), **kwargs) or {}
+    if opened.get("action") or opened.get("alone"):
+        return opened
     payload = _with_room_instruction(_turn_context(**kwargs), _room_instruction(kwargs))
+    payload = _with_room_instruction(payload, opened.get("context", ""))
     payload = _with_room_instruction(payload, media_instruction(parent_session_id=kwargs.get("parent_session_id")))
     return _with_room_instruction(payload, _next_prompt_instruction(kwargs))
 
@@ -952,6 +956,8 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
         if worker.get("action") == "block":
             return worker
         context_parts.append(worker["context"])
+    if refusal := start_worker_card(omh_home=omh_home, hermes_home=hermes_home):
+        return {"action": "block", "message": refusal}
     # Read once per turn and handed to every surface that branches on it, so
     # the plan line, the claim-finding suppression and the router cannot
     # disagree about who opened this turn.

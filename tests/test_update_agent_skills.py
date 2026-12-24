@@ -5,7 +5,6 @@ from contextlib import ExitStack
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -13,6 +12,7 @@ from _cli_harness import run_cli
 from _platform_support import requires_posix
 from omh.commands import setup
 from omh.install import agent_skills_projection as projection
+from omh.paths import OmhPaths
 
 
 class UpdateAgentSkillsTests(unittest.TestCase):
@@ -47,8 +47,8 @@ class UpdateAgentSkillsTests(unittest.TestCase):
             stack.enter_context(patch.dict("os.environ", {"OMH_AGENT_SKILLS_HOME": str(self.home)}))
             stack.enter_context(patch.object(setup, "_command_package_self_update_plan", return_value={}))
             stack.enter_context(patch.object(setup, "cmd_install", return_value=0))
-            stack.enter_context(patch.object(setup, "_paths", return_value=SimpleNamespace(
-                hermes_plugin_dir=self.home / "absent-plugin", hermes_home=self.home / ".hermes")))
+            stack.enter_context(patch.object(setup, "_paths", return_value=OmhPaths(
+                omh_home=self.home / ".omh", hermes_home=self.home / ".hermes")))
             stack.enter_context(patch.object(setup, "_bootstrap_tui_surface", return_value={}))
             stack.enter_context(patch.object(setup, "_refresh_installed_menubar_app", return_value=None))
             stack.enter_context(patch.object(setup, "_refresh_tui_home", return_value=None))

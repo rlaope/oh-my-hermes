@@ -389,8 +389,9 @@ class RuntimePathsTests(unittest.TestCase):
                                              "OMH input paths do not support variable references")
                 # Evidence itself remains useful: literal paths still run the
                 # allowlisted local probe, with the same minimal environment.
-                with patch("subprocess.run") as child:
-                    child.return_value = types.SimpleNamespace(returncode=0, stdout="", stderr="")
+                with patch("subprocess.Popen") as child:
+                    child.return_value.__enter__.return_value = types.SimpleNamespace(
+                        returncode=0, communicate=lambda timeout: ("", ""), poll=lambda: 0)
                     result = json.loads(omh_evidence_handler({"commands": ["git diff --check"],
                                                              "project_root": str(root)}))
                     self.assertTrue(result["all_pass"])

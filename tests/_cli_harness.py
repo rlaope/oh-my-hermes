@@ -3,6 +3,7 @@ from __future__ import annotations
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from io import StringIO
 import os
+from pathlib import Path
 import sys
 
 from _local_package import load_local_package
@@ -39,3 +40,12 @@ def run_cli(args: list[str], *, output_json: bool = True, stdin_text: str = "") 
             else:
                 os.environ["OMH_OUTPUT"] = previous_output
     return status, stdout.getvalue(), stderr.getvalue()
+
+
+def turn_omh_on(base: list[str]) -> None:
+    """`omh apply --profile` in every bot profile of the home `base` names: setup and update never turn OMH on there."""
+    profiles = Path(base[base.index("--hermes-home") + 1]) / "profiles"
+    for profile in sorted(profiles.iterdir()) if profiles.is_dir() else ():
+        if profile.name != "omh-tui" and ((profile / "SOUL.md").is_file() or (profile / "config.yaml").is_file()):
+            status, stdout, stderr = run_cli([*base, "apply", "--profile", profile.name])
+            assert status == 0, stdout + stderr

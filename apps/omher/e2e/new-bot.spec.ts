@@ -93,7 +93,7 @@ test("a new bot without oh-my-hermes' skills waits for Apply template, here or o
   await page.getByTestId("addbot-create").click();
   const waiting = page.getByTestId("addbot-waiting");
   await expect(waiting).toContainText("mail-bot is made, but it does not have oh-my-hermes' skills yet.");
-  // the one-profile command for this bot, not `omh update` (which updates OMH and touches every profile)
+  // the one command that turns oh-my-hermes on in this bot (`omh update` never does)
   await expect(waiting.locator("code").first()).toHaveText("omh apply --profile mail-bot");
   await expect(waiting).toContainText("It sets up only this bot, and Hermes needs no restart.");
   await expect(waiting).toContainText("/omh-bot-template Apply the bot template `inbox-triage` to this bot.");
@@ -133,6 +133,53 @@ test("No template makes an empty bot and sends nothing; Hermes' own words show w
   await expect(page.getByTestId("addbot-done")).toContainText("empty-bot is made and its chat is open.");
   await expect(page.getByTestId("bot-empty-bot")).toHaveAttribute("aria-current", "true");
   expect(await calls("chat.send")).toEqual([]);
+});
+
+test("a plain bot oh-my-hermes could not be turned on in names the one command that does it", async ({ page }) => {
+  await mock("mock.createNext", { line: "omh apply failed", omh_off: true });
+  await openNewBot(page);
+  await page.getByTestId("addbot-name").fill("off-bot");
+  await page.getByTestId("addbot-create").click();
+  const done = page.getByTestId("addbot-done");
+  await expect(done).toContainText("off-bot is made and its chat is open.");
+  await expect(done).toContainText("off-bot still has no oh-my-hermes skills.");
+  await expect(done.locator("code").first()).toHaveText("omh apply --profile off-bot");
+});
+
+test("a template that waits is never said to be applied, though the role message went out", async ({ page }) => {
+  await openNewBot(page);
+  for (const [bot, button, shows] of [
+    ["one-bot", "addbot-create", "addbot-waiting"],
+    ["two-bot", "addbot-create-another", "addbot-done"],
+  ]) {
+    await mock("mock.createNext", { line: "omh apply failed", omh_off: true });
+    await page.getByTestId("addbot-template-pr-review").click();
+    await page.getByTestId("addbot-role").fill("Reviews my PRs");
+    await page.getByTestId("addbot-name").fill(bot);
+    await page.getByTestId(button).click();
+    const shown = page.getByTestId(/^addbot-(waiting|done)$/);
+    await expect(shown.locator("code", { hasText: `omh apply --profile ${bot}` })).toBeVisible();
+    await expect(shown).not.toContainText("it shows its plan for the template");
+    await expect(page.getByTestId(shows)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Add a bot" }).click();
+  }
+});
+
+test("Create and make another stops on a warning about the bot it made, not on the next empty form", async ({ page }) => {
+  await openNewBot(page);
+  await mock("mock.createNext", { line: "omh apply failed", omh_off: true });
+  await page.getByTestId("addbot-name").fill("off-bot");
+  await page.getByTestId("addbot-create-another").click();
+  await expect(page.getByTestId("addbot-done").locator("code").first()).toHaveText("omh apply --profile off-bot");
+});
+
+test("Create and make another also stops when Hermes' own setup step failed", async ({ page }) => {
+  await openNewBot(page);
+  await mock("mock.createNext", { line: "⚠ Could not seed bundled skills", incomplete: true });
+  await page.getByTestId("addbot-name").fill("half-bot");
+  await page.getByTestId("addbot-create-another").click();
+  await expect(page.getByTestId("addbot-notes")).toContainText("Could not seed bundled skills");
 });
 
 test("without oh-my-hermes, or one that gives no templates, the gallery says so and a plain bot still works", async ({ page }) => {

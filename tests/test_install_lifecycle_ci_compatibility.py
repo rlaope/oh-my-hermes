@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _cli_harness import run_cli, turn_omh_on
 from omh.install.plugin_pack import PLUGIN_MANAGED_MANIFEST
 
 
@@ -198,6 +198,7 @@ class ProtectedUpdatePlanTests(unittest.TestCase):
         (child / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
         code, _, stderr = run_cli([*self.base, "setup", "--core", "--yes", "--no-interactive", "--no-menubar"])
         self.assertEqual(code, 0, stderr)
+        turn_omh_on(self.base)
         (self.plugin / "private.txt").write_bytes(b"primary private\r\n")
         (child / "plugins" / "omh" / "private.txt").write_bytes(b"child private\r\n")
         before = self.tree()

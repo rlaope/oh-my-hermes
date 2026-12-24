@@ -557,7 +557,8 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
         "network call, and runs entirely inside a TemporaryDirectory."
     ),
     "src/plugin_bundle/omh/tools/evidence_tool.py": (
-        "allowlisted local verification-command runner; its allowlist is itself gated below."
+        "allowlisted local verification-command runner; its allowlist is itself gated below. To end a command "
+        "with all it started, it also runs a fixed `ps -axo pid=,ppid=` (Windows: `taskkill /PID <that command> /T /F`)."
     ),
     "src/surfaces/menubar_app.py": (
         "`swiftc` compile plus `launchctl` load for the opt-in macOS menubar helper install."
@@ -2565,11 +2566,26 @@ GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
         "runner: reads the exact commit SHA of the task worktree to bind receipts and enforce "
         "fail-closed commit freshness. Read-only local object lookup, names no remote, writes nothing"
     ),
+    ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "ls-files")): (
+        "`git -c core.fsmonitor=false --no-optional-locks ls-files --error-unmatch -- <script>` in the Kanban "
+        "lifecycle verifier, run through `run_verification_command`: asks whether the script a card's check "
+        "starts is a tracked file. Read-only index lookup, names no remote, writes nothing"
+    ),
+    ("src/plugin_bundle/omh/chat_card.py", ("clone",)): (
+        "`git clone --quiet --shared -- <project folder> <temporary folder>` before a chat files a card, run through "
+        "`run_verification_command`: the card's check is tried on a copy of the last commit, so it cannot change the "
+        "project. Local by construction: GIT_ALLOW_PROTOCOL=file refuses every remote. Reads the project, writes only "
+        "the temporary folder, which is deleted again"
+    ),
     ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "status")): (
         "`git -c core.fsmonitor=false --no-optional-locks status --porcelain=v1 --untracked-files=all` "
         "in the Kanban lifecycle verifier and completion gate, run through `run_verification_command`: "
         "requires a clean worktree before and after verification and before completion/review. "
         "Read-only status check, names no remote, writes nothing"
+    ),
+    ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "log")): (
+        "`git log -1 --format=%ct <HEAD>` before a Kanban worker's first turn (`card_contract: on`): whether HEAD is "
+        "older than the card's first run. Read-only local object lookup, names no remote, writes nothing"
     ),
     ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "merge-base")): (
         "`git -c core.fsmonitor=false --no-optional-locks merge-base --is-ancestor <parent_sha> HEAD` "

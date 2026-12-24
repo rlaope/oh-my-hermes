@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .. import persistent_worker, pr_delivery, runtime_paths
+from .. import main_session, persistent_worker, pr_delivery, runtime_paths
 from ..delegation_ledger import observe_delegate_call
 from ..engagement_nudges import observe_engagement_outcome
 
@@ -218,6 +218,10 @@ def pre_tool_call(**kwargs: object) -> dict[str, object] | None:
     """Return only host-supported pre-tool directives."""
     timing = _PreToolTiming()
     directive = _pre_tool_call(kwargs, timing)
+    # After the gates, so nothing here can skip one: a person's free chat refuses work tools and passes on an answer.
+    if not directive or directive.get("action") != "block":
+        free_chat = main_session.before_tool(kwargs, _tool_arguments(kwargs))
+        directive = free_chat if free_chat and (not directive or free_chat["action"] == "block") else directive
     # Hermes resolves approve after this hook and can dispatch without another preflight.
     # Catch every early approval path, including tool rules and the repeat guard.
     if directive and directive.get("action") == "approve":
@@ -625,6 +629,7 @@ def post_tool_call(**kwargs: object) -> dict[str, object] | None:
     except (runtime_paths.RuntimeBindingError, OSError, RuntimeError) as exc:
         return runtime_binding_degradation(exc)
     persistent_worker.after(hermes_home, omh_home, kwargs, _tool_arguments(kwargs))
+    main_session.after_tool(kwargs, _tool_arguments(kwargs))
     _ = observe_plugin_hook_call("post_tool_call", kwargs)
     observe_engagement_outcome(
         tool_name=kwargs.get("tool_name"), result=kwargs.get("result"),

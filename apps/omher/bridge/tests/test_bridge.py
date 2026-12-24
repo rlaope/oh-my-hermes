@@ -2164,7 +2164,7 @@ class ReadOnlyRule(BridgeCase):
         # _run_usage_cli: read-only `ocx status --json` / `agy usage --json` quota probes for Settings › Usage;
         # _run_hermes_argv: rule 41's `hermes -p <bot> mcp install|login|remove <name>` (test_apps pins its argv) and
         # rule 44's `hermes -p default profile create <name> --no-alias` (test_bot_create pins it), each built by its own
-        # checked argv function; run_omh_read: rules 43, 44 and 77's read-only `omh` argvs from OMH_READS (test_platforms
+        # checked argv function; _run_omh: rules 43, 44 and 77's read-only `omh` argvs from OMH_READS and rule 44's `omh apply` (test_platforms
         # and test_bot_create pin the table); _windows_kill_tree: rule 48's one fixed System32 `taskkill.exe /T /F /PID <pid>` that
         # `_stop_run` runs on Windows (test_stop_run pins its argv); _git_capped: the argv _git built, read with an
         # output cap (rule 62's one `git status`; test_folder_git pins that _git is its only caller); run_hermes_kanban:
@@ -2172,7 +2172,7 @@ class ReadOnlyRule(BridgeCase):
         # _git_ship and _ship_gh: rule 93's ship row, the only git writes and `gh auth status` / `gh pr create`
         # (test_diff_ship runs them against real repositories);
         # _run_gh_capped: rule 117's read-only PR inspection; _probe_agent_version: rule 118's allow-listed `--version`
-        self.assertEqual(uses, ["_git", "_git_capped", "_git_ship", "_ship_gh", "_run_gh_capped", "run_omh_read", "_run_usage_cli", "_hermes_run", "gh_pr_view",
+        self.assertEqual(uses, ["_git", "_git_capped", "_git_ship", "_ship_gh", "_run_gh_capped", "_run_omh", "_run_usage_cli", "_hermes_run", "gh_pr_view",
                                 "run_hermes_restart", "_windows_kill_tree", "_run_hermes_argv", "run_hermes_kanban", "_probe_agent_version"])
         self.assertNotIn("create_subprocess", src)
         self.assertNotIn("os.system", src)

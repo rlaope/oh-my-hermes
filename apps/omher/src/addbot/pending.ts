@@ -1,5 +1,5 @@
-// A bot template the person chose for a new bot that could not apply it yet (it had no oh-my-hermes skills before
-// `omh apply --profile <name>` or the next `omh update`). Kept as the bot's pending `template` step in this computer's
+// A bot template the person chose for a new bot that could not apply it yet (it had no oh-my-hermes skills:
+// the bridge's `omh apply --profile <name>` failed). Kept as the bot's pending `template` step in this computer's
 // storage for the app (`omher.pendingSteps`, src/bots/spec.ts; New bot's older `omher.pendingTemplates` is moved there
 // once) so the bot's page can offer Apply template later; a convenience only, an empty or unreadable store offers nothing.
 import { getStore } from "../state/store";

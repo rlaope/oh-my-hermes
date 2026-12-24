@@ -85,7 +85,8 @@
 // the bot as `hermes profile create` would (no oh-my-hermes skills yet: mock.skills adds `omh-bot-template`), or fails
 // with Hermes' text once (mock.createNext {line}), or answers that the create could not be confirmed
 // (mock.createNext {line, unconfirmed: true}), or finishes with a failed setup step (mock.createNext {line, incomplete:
-// true}: `ok` with that `⚠` line and `incomplete`).
+// true}: `ok` with that `⚠` line and `incomplete`), or is made without oh-my-hermes turned on (mock.createNext {line,
+// omh_off: true}).
 // A bot's message to another bot (BOUNDARY rule 59), in the events and history rows the bridge makes of it:
 // mock.botAsk {bot, to, message, expecting?, refused?, noWake?} (`bot`'s turn calls message_agent: tool.start with
 // `bot_ask`, tool.end and `bot.sent` with the delivery, its answer; answers {delivery_id}; `refused` is Hermes' reason
@@ -2473,11 +2474,12 @@ const OPS = {
     const next = createNext;
     createNext = null;
     if (next?.unconfirmed) return { outcome: "unconfirmed", reason: "left", leftovers: [`profiles/${name}`], said: "", line: next.line };
-    if (next && !next.incomplete) return { outcome: "failed", reason: "hermes", line: next.line };
+    if (next && !next.incomplete && !next.omh_off) return { outcome: "failed", reason: "hermes", line: next.line };
     bots[name] = { name, display_name: name.charAt(0).toUpperCase() + name.slice(1), is_default: false, model: "Haiku 5",
       provider: "claude-proxy", description: line, status: "online", running: false, reasoning: "low" };
     models[name] = { model: "Haiku 5", provider: "claude-proxy", reasoning: "low" };
     history[name] = [];
+    if (next?.omh_off) return { outcome: "ok", bot: name, notes: [], omh_off: true, incomplete: false };
     return next ? { outcome: "ok", bot: name, notes: [next.line], incomplete: true } : { outcome: "ok", bot: name, notes: [], incomplete: false };
   },
   "skills.list": (p) => {
@@ -3597,7 +3599,7 @@ const OPS = {
     return {};
   },
   "mock.createNext": (p) => {
-    createNext = { line: needStr(p, "line"), unconfirmed: p.unconfirmed === true, incomplete: p.incomplete === true };
+    createNext = { line: needStr(p, "line"), unconfirmed: p.unconfirmed === true, incomplete: p.incomplete === true, omh_off: p.omh_off === true };
     return {};
   },
   "mock.skills": (p) => {

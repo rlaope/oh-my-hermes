@@ -261,6 +261,8 @@ SITES: dict[tuple[str, str], tuple[str, list[Case]]] = {
         "omh.plugin_bundle.omh.memory_recall_support", [lambda m: m._parse_utc_naive_as_utc]),
     ("src/plugin_bundle/omh/memory_session_digest.py", "stamp_epoch"): (
         "omh.plugin_bundle.omh.memory_session_digest", [lambda m: m.stamp_epoch]),
+    ("src/plugin_bundle/omh/open_goals.py", "_due"): (
+        "omh.plugin_bundle.omh.open_goals", [lambda m: lambda s: m._due(f"did a\nNext look: {s}")]),
     ("src/plugin_bundle/omh/owner_preference_record.py", "valid_timestamp"): (
         "omh.plugin_bundle.omh.owner_preference_record", [lambda m: m.valid_timestamp]),
     ("src/plugin_bundle/omh/project_identity.py", "_explicit"): (

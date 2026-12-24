@@ -295,7 +295,9 @@ with no scope, and a settled node or cancelled run are not held. A node defined
 child's `write_file` and `patch` inside that workspace are blocked except its
 own handoff report, where it writes its findings instead.
 
-The hook does not parse shell commands. On the shared native lane,
+Of shell commands the hook reads only git (`plugin_bundle/omh/dag_shared_git.py`):
+a child may not stash, reset or commit beyond its scope while another node
+writes, and a `read_only` node's child not at all. On the shared native lane,
 `dag_workspace.py` compares the pinned local workspace at hand-out and
 settle, including repairs and parent checks in fast runs or after the child
 budget runs out. Scopes match workspace entry names lexically. A scoped link
