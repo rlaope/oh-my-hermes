@@ -29,10 +29,11 @@ _N: Final = r"(?:\d{1,3}(?:[,_]\d{3}){1,99}|\d{1,300})(?:\.\d+)?(?![,_.]?\d|e[-+
 _TARGET: Final = re.compile(rf"(keep[\s*]+)?(at most|at least|<=|>=|≤|≥)\s*([-+]?{_N})", re.IGNORECASE)
 _BUDGET: Final = re.compile(rf"(?<![-−+.,\w])({_N})\s*(k|m|thousand|million)?\s*tokens?\b", re.IGNORECASE)
 _NUMBER: Final = re.compile(rf"(?<!\S)([-+]?{_N})(?:%|[a-z]{{1,3}})?(?!\S)", re.IGNORECASE)
-_HOW: Final = (  # the chat reads it when it files such a card, not in every turn
-    "an Outcome has three lines of its own. `Metric:` is in code marks the one command that prints the number alone on its last line, such as a "
-    "committed script of the project, `wc -l file` or `grep -c`. If the project has none, file a task for that script first, without `Metric:`, "
-    "and say that the Outcome comes after it. `Target: at most N` or `Target: at least N`, with `keep` before it when the number has to stay "
+HOW: Final = (  # the chat reads it when it files such a card, not in every turn
+    "an Outcome has three lines of its own, also for a number that is only to be watched: a worker starts when it leaves its range and does then what "
+    "Constraints allow, even if that is only to tell the person. `Metric:` is in code marks the one command that prints the number alone on its last "
+    "line, such as a committed script of the project, `wc -l file` or `grep -c`. Only if none can, file a task for such a script first, without "
+    "`Metric:`, and say that the Outcome comes after it. `Target: at most N` or `Target: at least N`, with `keep` before it when the number has to stay "
     "there, also when it is there today. `Budget: N tokens` is for all runs together, and even a small run takes about 200,000. OMH measures, "
     "shows the person number, target and budget below your answer, and starts only after their yes, so Reply asks for it. Done when is what "
     "has to stay true, such as the tests")
@@ -105,12 +106,12 @@ def terms(body: object, folder: str = "") -> Terms:
     # `wc` only counts what a file holds; as a check it could never fail, so cards may not name it there.
     counts = bool(argv) and check_command.program(argv[0]) == "wc"
     if not argv or (refusal := check_command.judge(["grep", *argv[1:]] if counts else argv, card=True)):
-        raise ValueError(f"OMH cannot run the metric `{command}`{f' ({refusal.reason})' if argv else ''}; {_HOW}")
+        raise ValueError(f"OMH cannot run the metric `{command}`{f' ({refusal.reason})' if argv else ''}; {HOW}")
     target, budget = _TARGET.search(said.get("target", "")), _BUDGET.search(said.get("budget", ""))
     scale = {"k": 1e3, "t": 1e3, "m": 1e6}.get((budget[2] or " ")[0].lower(), 1) if budget else 0
     tokens = int(_float(budget[1]) * scale) if budget else 0
     if not target or tokens <= 0:
-        raise ValueError(_HOW)
+        raise ValueError(HOW)
     return Terms(command, argv, target[2].lower() in ("at most", "<=", "≤"), _float(target[3]), bool(target[1]), tokens, folder, _held(argv, folder))
 
 

@@ -1366,6 +1366,10 @@ def _card_create_directive(args: Mapping[str, Any], omh_home: str, hermes_home: 
     if key and (_read_json(_contract_path(omh_home, _board_slug(args.get("board"), hermes_home), key)) or {}).get("verify_commands"):
         return None
     problem, _ = card_contract.read(args.get("body"))
+    if problem and card_contract.setting(Path(hermes_home), "main_session") == "free":
+        from . import outcome_card  # it runs its commands through this module
+
+        problem += f". And {outcome_card.HOW}" if "metric" in outcome_card.lines(args.get("body")) else ""
     return {"action": "block", "message": f"OMH did not create this card: {problem}."} if problem else None
 
 

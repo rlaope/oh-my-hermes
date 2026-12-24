@@ -10,6 +10,7 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -559,6 +560,22 @@ class RunTests(OutcomeCase):
         with kbc.connect_closing() as conn:
             self.assertEqual(outcome_card._put(conn, tid, "scheduled", reason="x"), 0)
         self.assertEqual(self.status(tid), "running")
+
+    def test_the_first_refusal_says_all_that_a_number_needs(self) -> None:
+        def refused(body: str) -> str:
+            with self.chat("discord", "chat-1"):
+                return tool_hooks.pre_tool_call(  # with every gate, which `before` leaves out
+                    tool_name="kanban_create", args={"title": "t", "body": body, "assignee": "default", "workspace_path": str(self.repo)}, session_id=chats.SESSION,
+                    tool_call_id="c1", turn_id=f"turn-{self.turns}", hermes_home=str(self.home), omh_home=str(self.home / "omh"))["message"]
+
+        self.person("watch that the todos stay at two")
+        no_check = re.sub(r"(?m)^Done when:.*$", "Done when: ana hears of it", CARD)
+        said = refused(re.sub(r"(?m)^(?:Target|Budget):.*\n", "", no_check))
+        self.assertRegex(said, "names no command.*only to be watched.*Target: at most N.*Budget: N tokens")
+        ordinary = re.sub(r"(?m)^(?:Metric|Target|Budget):.*\n", "", no_check)
+        self.assertNotIn("Budget", refused(ordinary))
+        self.choose("off\n        card_contract: on")
+        self.assertNotIn("Budget", refused(no_check), "without the free chat there is no Outcome")
 
     def test_a_restart_right_after_the_yes_loses_nothing(self) -> None:
         for body, left, history, line in ((KEEP, 5, KEPT.format("5", "0"), "5 now, where it should be"), (KEEP, 8, KEPT.format("8", "0"), "woken"),
