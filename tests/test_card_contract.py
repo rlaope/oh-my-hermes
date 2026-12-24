@@ -498,6 +498,13 @@ class OpenGoalTests(CardBoard):
                 self.close(run=2 * run + 1)
                 self.assertEqual(self.status(), "blocked", "closed past the gate, so it is open again")
 
+    def test_a_windows_path_keeps_its_folders(self) -> None:
+        for code, words in ((r"test -s C:\Users\kim\away\june.csv", ["test", "-s", "C:/Users/kim/away/june.csv"]),
+                            (r'test -s "C:\My files\june.csv"', ["test", "-s", r"C:\My files\june.csv"]),
+                            (r"grep -q a\.b app.py", ["grep", "-q", "a.b", "app.py"])):
+            missing, checks = card_contract.read(CARD.replace('git grep -q "VALUE = 2" -- app.py', code))
+            self.assertEqual((missing, [check["argv"] for check in checks]), ("", [words]))
+
     def test_a_card_that_is_no_goal_keeps_its_clean_commit(self) -> None:
         (self.repo / "june.csv").write_text("1\n", encoding="utf-8")
         self.claim(CARD.replace('git grep -q "VALUE = 2" -- app.py', "test -s june.csv"))

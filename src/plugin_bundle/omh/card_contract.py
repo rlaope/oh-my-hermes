@@ -49,6 +49,7 @@ _CHECK_TIMEOUT_SECONDS: Final = 1800
 _STEP: Final = re.compile(r"\s*(?:\d+[.)]|step\s+\d+)\s", re.IGNORECASE)
 _PLAN: Final = re.compile(r"\W*(?:steps|approach|design|architecture|implementation(?: plan| steps)?)\W*", re.IGNORECASE)
 _SHORT_CARD_CHARS: Final = 2000
+_DRIVE: Final = re.compile(r"(?<!\S)[A-Za-z]:\\\S+")  # a bare Windows path, whose backslashes a shell would take out
 
 
 def enabled(hermes_home: str | Path, assignee: object = "") -> bool:
@@ -139,7 +140,7 @@ def read(body: object) -> tuple[str, list[dict[str, Any]]]:
     refused = mentioned = prints = ""
     for fenced, text in found.get("done when", []):
         for code in [text] if fenced else _CODE.findall(text):
-            code = code.strip().removeprefix("$ ")
+            code = _DRIVE.sub(lambda path: path[0].replace("\\", "/"), code.strip().removeprefix("$ "))
             try:
                 argv = shlex.split(code, comments=fenced)
             except ValueError:
