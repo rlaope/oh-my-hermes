@@ -358,9 +358,13 @@ def local_llm_request_middleware(
     base_url: Any = "",
     api_mode: Any = "",
     hermes_home: Any = None,
+    hands_over: bool = False,
     **_kwargs: Any,
 ) -> dict[str, Any] | None:
-    """``llm_request`` middleware: normalize wire parameters for local LLM endpoints."""
+    """``llm_request`` middleware: normalize wire parameters for local LLM endpoints.
+
+    ``hands_over``: a chat that gives project work to a worker (`main_session`). It gets no note for the one who edits and tests.
+    """
     if not isinstance(request, dict):
         return None
     eff_model = str(model or request.get("model") or "").strip()
@@ -374,7 +378,7 @@ def local_llm_request_middleware(
         base_url=eff_base_url,
     )
     session_id = str(_kwargs.get("session_id") or "")
-    _mark_session(session_id, active)
+    _mark_session(session_id, active and not hands_over)
     if not active:
         local_session_status.forget(hermes_home=hermes_home, **_kwargs)
         return None
@@ -442,7 +446,7 @@ def local_llm_request_middleware(
     # Count the tool definitions actually sent. An explicit Ollama request window
     # also governs the pressure estimate, even when smaller than config.yaml.
     messages = updated.get("messages")
-    if session_id and isinstance(messages, list):
+    if session_id and isinstance(messages, list) and not hands_over:
         api_call_count = _kwargs.get("api_call_count")
         guidance = build_long_horizon_guidance(
             session_id,

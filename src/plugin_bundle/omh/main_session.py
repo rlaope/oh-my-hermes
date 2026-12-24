@@ -537,8 +537,9 @@ def _mark(marks: Mapping[str, float], allowed: Callable[[dict[str, float]], bool
 
 
 def llm_request_middleware(*, request: Any = None, **kwargs: Any) -> dict[str, Any] | None:
-    narrowed = _safe(_narrow, request, _turns.get(str(kwargs.get("turn_id"))))
-    result = local_llm_request_middleware(request=narrowed or request, **kwargs)
+    turn = _turns.get(str(kwargs.get("turn_id")))
+    narrowed = _safe(_narrow, request, turn)
+    result = local_llm_request_middleware(request=narrowed or request, hands_over=bool(turn and turn.narrowed), **kwargs)
     return result or (narrowed and {"request": narrowed, "source": "omh", "reason": "main_session"})
 
 
@@ -755,6 +756,13 @@ def _answer(turn: _Turn, args: Mapping[str, Any]) -> dict[str, Any]:
     return {"action": "modify", "args": {"board": board}}
 
 
+def _saved(answer: Mapping[str, Any], args: Mapping[str, Any]) -> bool:
+    """Whether OMH's memory tool or Hermes' own wrote something new, by its answer: no deletion, no refusal, nothing that waits for approval."""
+    new = sum(change.get("action") in ("add", "patch") for change in args.get("operations") or [args])
+    return answer.get("status") in ("remembered", "corrected") or answer.get("success") is True and not (
+        answer.get("staged") or answer.get("unchanged")) and new > len(answer.get("unchanged_operations", ()))
+
+
 def result_note(kwargs: Mapping[str, Any]) -> str | None:
     """`transform_tool_result`: what comes next, said where the chat has just read or saved; on the tools themselves it loses against a found cause."""
     turn, tool = _turns.get(str(kwargs.get("turn_id"))), kwargs.get("tool_name")
@@ -765,7 +773,8 @@ def result_note(kwargs: Mapping[str, Any]) -> str | None:
         payload = json.loads(kwargs.get("result") or "")
     except (TypeError, ValueError, RecursionError):
         return None
-    if not isinstance(payload, dict) or not (looked or payload.get("ok") is True):
+    if not isinstance(payload, dict) or not (
+            tool in _READS or (_safe(_saved, payload, kwargs.get("args") or {}) if tool in _MEMORY else payload.get("ok") is True)):
         return None
     if looked:
         return json.dumps({**payload, "omh_next": _SAVED if tool in _MEMORY else _NEXT}, ensure_ascii=False)

@@ -19,7 +19,7 @@ from unittest import mock
 
 from _module_patch import patch_modules
 from omh.install import hand_over
-from omh.plugin_bundle.omh import card_contract, chat_card, kanban_lifecycle, main_session
+from omh.plugin_bundle.omh import card_contract, chat_card, kanban_lifecycle, local_middleware, main_session
 from omh.plugin_bundle.omh.hooks import llm_hooks, result_transforms, session_hooks, tool_hooks
 
 try:
@@ -345,18 +345,58 @@ class ToolTests(HostCase):
         self.assertNotIn("omh_next", seen("read_file", found), "the card is written")
 
     def test_what_was_saved_is_not_looked_after(self) -> None:
-        def saved(tool: str) -> dict:
-            result = result_transforms.transform_tool_result(tool_name=tool, args={"action": "save"}, result='{"status": "captured"}', session_id=SESSION,
+        def after(tool: str, args: dict, answer: dict) -> str:
+            result = result_transforms.transform_tool_result(tool_name=tool, args=args, result=json.dumps(answer), session_id=SESSION,
                                                              tool_call_id="c9", turn_id=f"turn-{self.turns}", hermes_home=str(self.home))
-            return json.loads(result or "{}")
+            return json.loads(result or "{}").get("omh_next", "")
 
+        def batch(*actions: str) -> dict:
+            return {"target": "memory", "operations": [{"action": action, "content": "x", "old_text": "y"} for action in actions]}
+
+        # What OMH's own tool and Hermes' answer.
+        done, save, saved = {"success": True, "done": True}, {"action": "save"}, {"status": "remembered"}
         self.open("the bundle must not get larger than 300 KB from now on")
-        self.assertNotIn("omh_next", saved("omh_remember"), "before the chat is known to be free")
+        self.assertEqual(after("omh_remember", save, saved), "", "before the chat is known to be free")
         self.names()
-        for tool in ("omh_remember", "memory"):  # OMH's own and Hermes'
-            self.assertRegex(saved(tool)["omh_next"], "watches nothing.*kanban_create.*Stays open.*Metric")
+        for tool, args, answer in (("omh_remember", save, saved), ("omh_remember", {"replaces": "r1"}, {"status": "corrected"}), ("memory", batch("add"), done),
+                                   ("memory", batch("remove", "add"), done), ("memory", batch("patch"), done), ("memory", {"action": "add"}, done),
+                                   ("memory", batch("add", "add"), {**done, "unchanged_operations": [1]})):
+            with self.subTest(args=args, answer=answer):
+                self.assertRegex(after(tool, args, answer), "watches nothing.*kanban_create.*Stays open.*Metric")
+        for tool, args, answer in (("omh_remember", save, {"status": "refused"}), ("omh_remember", save, {"status": "pending_review"}),
+                                   ("omh_remember", save, {"status": "already_remembered"}), ("omh_remember", {"action": "recall"}, {"status": "ok"}),
+                                   ("memory", batch("remove"), done), ("memory", {"action": "remove"}, done), ("memory", batch("add"), {"success": False}),
+                                   ("memory", batch("add"), {"success": True, "staged": True}), ("memory", batch("add"), {**done, "unchanged_operations": [1]}),
+                                   ("memory", {"action": "add"}, {**done, "unchanged": True}), ("memory", {"operations": 7}, done)):
+            with self.subTest(args=args, answer=answer):
+                self.assertEqual(after(tool, args, answer), "")
         self.before("kanban_create", {"title": "t", "body": CARD})
-        self.assertNotIn("omh_next", saved("omh_remember"), "the card is written")
+        self.assertEqual(after("omh_remember", save, saved), "", "the card is written")
+
+    def test_a_note_for_working_hands_does_not_reach_a_chat_that_hands_work_over(self) -> None:
+        """With a model OMH takes for a local one, which gets such notes: a test that failed, the same call again, a full context."""
+        local = {"model": "devstral:24b", "provider": "ollama", "base_url": "http://localhost:11434/v1", "api_mode": "chat_completions"}
+        self.addCleanup(local_middleware.reset_local_session, session_id=SESSION)
+
+        def notes() -> str:
+            self.open("why does the export fail?")
+            where = {"session_id": SESSION, "turn_id": f"turn-{self.turns}", "hermes_home": str(self.home)}
+            rows = [{"role": "user", "content": self.opened}, {"role": "tool", "content": "x" * 200_000}]
+            said = ""
+            for call in range(1, 5):
+                result = main_session.llm_request_middleware(request={"model": local["model"], "messages": rows, "tools": chat_tools(*TOOLS)},
+                                                             api_call_count=call, **local, **where)
+                said = result["request"]["messages"][-1]["content"].replace("x", "") if result else ""
+                args = {"command": "python3 -m unittest", "timeout": "60"}
+                local_middleware.local_tool_request_middleware(tool_name="terminal", args=args, **local, **where)
+                result_transforms.transform_tool_result(tool_name="terminal", args=args, result='{"output": "FAILED (failures=2)", "exit_code": 1}', **where)
+            main_session.llm_request_middleware(request={"model": local["model"], "messages": rows, "tools": chat_tools(*TOOLS)}, api_call_count=5, **local, **where)
+            return said + (result_transforms.transform_llm_output(response_text="The task is filed, and I am done.", **where) or "")
+
+        self.assertEqual(notes(), "")
+        self.choose("off")
+        for part in ("same `terminal` call", "last test run failed", "75% full", "Completion is not verified"):
+            self.assertIn(part, notes(), "a chat that does the work itself still gets them")
 
     def test_the_choice_brings_the_check_with_it(self) -> None:
         self.assertTrue(card_contract.enabled(self.home))
