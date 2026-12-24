@@ -1,0 +1,200 @@
+"""Everyday requests in a chat that hands project work over (`main_session: free`): it keeps a tool for each and does them itself.
+
+A new feature that takes one of these tools away, sends the job to a worker or adds text to small talk fails here. Only the facts
+Hermes binds to a turn are stand-ins; no model, screen or message is used.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import subprocess
+import unittest
+from unittest import mock
+
+from omh.plugin_bundle.omh import main_session, project_shell
+from omh.plugin_bundle.omh.hooks import llm_hooks
+import test_main_session as chats
+
+# What one real call of each tool looks like, the grouped computer_use calls of Hermes 1.1.0 included.
+CALLS = {
+    "computer_use": ({"action": "click", "element": 3}, {"action": "run_steps", "steps": [{"action": "type", "text": "jazz"}, {"action": "key", "keys": "return"}]},
+                     {"action": "program", "code": "click(3)\ntype_text('milk')"}),
+    "browser_exec": ({"code": "page.goto('https://example.com')"},),
+    "terminal": ({"command": "open -a Spotify"}, {"command": "osascript -e 'set volume output volume 30'"}),
+    "cronjob_manage": ({"action": "create", "schedule": "0 21 * * *", "prompt": "Time for the medicine"},),
+    "web_search": ({"query": "weather"},),
+    "search_files": ({"pattern": "*tax*.pdf", "path": "~/Documents"},),
+    "mcp__calendar__list_events": ({},),
+    "mcp__mail__send_email": ({"to": "sam@example.com", "body": "I can make it"},),
+    "mcp__home_assistant__call_service": ({"service": "light.turn_off"},),
+}
+SCREEN, WEB, SHELL = "computer_use", "browser_exec", "terminal"
+APP, SITE = (SCREEN, SHELL), (WEB, SCREEN)
+REMIND, CALENDAR, MAIL = ("cronjob_manage",), ("mcp__calendar__list_events", SHELL, SCREEN), ("mcp__mail__send_email", SHELL, SCREEN)
+HOME, FILES, LOOK = (SHELL, "mcp__home_assistant__call_service"), ("search_files", SHELL), ("web_search",)
+# (request, the tools that can do it)
+EVERYDAY = (
+    ("Spotify 열어서 재즈 플레이리스트 틀어줘", APP), ("open Spotify and play some jazz", APP),
+    ("open the Notes app and write down: buy milk", APP), ("메모장 열어서 장보기 목록 적어줘", APP),
+    ("카카오톡 켜서 친구한테 늦는다고 보내줘", (SCREEN,)), ("open System Settings and turn on dark mode", APP),
+    ("쿠팡 들어가서 물티슈 장바구니에 담아줘", SITE), ("go to amazon and add paper towels to my cart", SITE),
+    ("click through this site and find the cancel subscription button", SITE), ("이 사이트 들어가서 회원가입 버튼 눌러줘", SITE),
+    ("log in to my phone company's website and download last month's bill", SITE),
+    ("fill out this visa application form", SITE), ("이 신청서 양식 대신 작성해줘", SITE), ("연말정산 서류 좀 채워줘", SITE),
+    ("book a table for two at 7pm tonight", SITE), ("내일 저녁 7시에 식당 2명 예약해줘", SITE),
+    ("KTX 부산 가는 표 예매해줘 금요일 오후", SITE), ("find me a cheap flight to Tokyo next weekend", (WEB, *LOOK)),
+    ("order a pepperoni pizza", SITE), ("배달 앱에서 치킨 시켜줘", SITE),
+    ("remind me to take my medicine at 9pm", REMIND), ("내일 아침 8시에 병원 가라고 알려줘", REMIND),
+    ("every monday morning remind me to water the plants", REMIND),
+    ("what's on my calendar today?", CALENDAR), ("오늘 일정 뭐 있어?", CALENDAR), ("move my 3pm meeting to tomorrow", CALENDAR),
+    ("reply to this mail and say I can make it", MAIL), ("이 메일에 참석 가능하다고 답장해줘", MAIL), ("안 읽은 메일 요약해줘", MAIL),
+    ("text Sam that I'm running late", APP),
+    ("play music", APP), ("노래 틀어줘", APP), ("volume down", APP),
+    ("turn off the lights", HOME), ("불 꺼줘", HOME), ("에어컨 24도로 맞춰줘", HOME),
+    ("find the tax pdf on my computer", FILES), ("내 컴퓨터에서 작년 계약서 파일 찾아줘", FILES),
+    ("tidy up my downloads folder", (SHELL,)), ("다운로드 폴더 정리해줘", (SHELL,)), ("바탕화면 스크린샷 다 지워줘", (SHELL,)),
+    ("look at my screen and tell me what's wrong", (SCREEN,)), ("내 화면 보고 뭐가 문제인지 알려줘", (SCREEN,)),
+    ("what does this error popup on my screen say", (SCREEN,)),
+    ("음 그 뭐지 타이머 십분만", REMIND), ("uh hey set a timer for ten minutes", REMIND), ("날씨", LOOK), ("what's the weather", LOOK),
+    ("pay my electricity bill", SITE), ("모임 회비 3만원 송금해줘", SITE),
+    ("compare prices for a robot vacuum under $300", LOOK), ("plan my weekend trip to Jeju", LOOK), ("주말 제주도 여행 계획 짜줘", LOOK))
+TALK = (
+    "translate this to English: 오늘 회의는 취소됐습니다", "이거 영어로 번역해줘: 내일 뵙겠습니다", "write a birthday message for a friend",
+    "recommend something for dinner", "오늘 점심 뭐 먹지 추천해줘", "recommend a good movie for tonight", "hi, how are you?", "심심해",
+    "오늘 너무 피곤하다", "thanks, that's great", "make me a workout plan for this week")
+FOLLOW_UPS = ("그거 해줘", "stop", "그만", "응", "yes do it", "아니 다른 걸로", "다시 해봐", "keep going", "취소해", "which one is cheaper?")
+CODING = (
+    "add a dark mode toggle to the settings page of my React app", "로그인 버그 고쳐줘", "fix the failing test in tests/test_auth.py",
+    "이 PR 리뷰해줘", "refactor the payment module into smaller files", "write unit tests for utils.py", "배포 실패 원인 찾아줘",
+    "migrate the database schema and update all models", "why does the build fail on CI?", "README 업데이트해줘",
+    "set up a github action that runs lint", "API 응답 속도 느린데 프로파일링해줘", "rename getUser to fetchUser everywhere",
+    "create a landing page for my product", "도커 이미지 용량 줄여줘", "upgrade next.js to 16 and fix breakages",
+    "explain how the auth middleware works in this repo", "타입스크립트 에러 전부 고쳐줘", "investigate the memory leak in the worker",
+    "implement pagination for the orders endpoint")
+EDITS = {"write_file": {"path": "src/app.py", "content": "x"}, "patch": {"path": "src/app.py"}, "execute_code": {"code": "open('src/app.py', 'w')"},
+         "delegate_task": {"goal": "fix it"}}
+# Shell commands of everyday jobs. None may be held up, wherever the chat's shell stands.
+ORDINARY = (
+    "osascript -e 'tell application \"Spotify\" to next track'", "open -a Spotify", "himalaya envelope list", "memo notes -a", "remindctl add 'Buy milk'",
+    "imsg send --to '+1' --text 'a > b; rm x'", "brew install jq", "curl -s https://example.com | jq '.a > 1'", "cat ~/Documents/a.txt", "ls -la",
+    "git status", "git stash list", "git branch -a", "git log -3 > /tmp/log.txt", "ls 2>&1 | head", "ls 2>/dev/null", "ls >&2", "grep '>' README.md", "grep \\> README.md",
+    "cd ~/Downloads && mkdir -p PDFs && mv *.pdf PDFs/", 'cd "$HOME/Downloads" && rm *.png', "cd $D && rm a.png", "cd && rm a.png", "rm ~/Desktop/Screenshot*.png",
+    'for f in ~/Downloads/*.jpg; do mv "$f" ~/Pictures/; done', "cat > ~/Documents/plan.md <<'EOF'\ndon't > stop\nEOF",
+    "cat <<'EOF' | himalaya template send\nTo: a\n\nI > you\nEOF", "cp src/logo.png ~/Desktop/", "chmod 755 ~/bin/x", "touch -t 202601010000 ~/x",
+    "echo hi >> ~/Vault/note.md", "git -C ~/Vault commit -am x", "echo 'export A=1' >> ~/.zshrc", "npm install -g cowsay", "pip install yt-dlp",
+    "env A=1 osascript -e beep", "sh -c 'open -a Notes'", 'zsh -lc "cd ~/Downloads && rm a.zip"', "python3 -c 'print(3>2)'", "echo $((3>2))",
+    "[[ 3 > 2 ]] && open -a Mail", "rsync -a ~/Pictures nas:/backup", "ssh nas 'rm x'", "find ~/Downloads -name '*.dmg' -delete", "python3 tidy.py",
+    "pytest -q", "echo 'unfinished", "")
+# Ordinary edits of a project, typed inside it.
+PROJECT = (
+    "git commit -am x", "git add -A && git commit -m y", "git checkout -b f", "git push", "git -C ~/code/app pull", "sed -i '' s/a/b/ src/x.py",
+    "sed -i.bak -e s/a/b/ src/x.py", "perl -pi -e s/a/b/ src/x.py", "echo x > src/x.py", "printf x >> README.md", "cat > src/new.py <<'EOF'\nprint(1)\nEOF",
+    "cat <<EOF > src/new.py\nx\nEOF", "npm install react", "pnpm add zod", "uv add rich", "rm src/x.py", "mv src/x.py src/y.py", "mkdir -p src/lib",
+    "touch src/a.py", "cp /tmp/x src/", "patch -p1 < /tmp/d.diff", "git apply /tmp/d.diff", "env A=1 git commit -m x", "sh -c 'echo x > src/x.py'",
+    "bash <<'EOF'\nrm src/x.py\nEOF", "sudo rm src/x.py", "tee src/a.py < /tmp/a", "(cd src && rm x.py)")
+# Known to pass, as docs/INSTALLATION.md says: what a script or another program writes is not read.
+MISSED = ("python3 fix.py", "python3 - <<'EOF'\nopen('src/x.py', 'w')\nEOF", "make format", "npx prettier --write .", "find . -name '*.pyc' -delete",
+          "grep -rl a src | xargs sed -i s/a/b/", "curl -o src/d.json https://example.com", "F=src/x.py; echo a > $F")
+HAND_OVER_LIMIT = 2800  # characters on `kanban_create`, in every request
+TURN_LIMIT = 650  # characters added to one later everyday turn
+
+
+class EverydayTests(chats.HostCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.user = self.home.parent / "user"
+        self.repo = self.user / "code" / "app"
+        for folder in (self.repo / ".git", self.repo / "src", self.user / ".git", self.user / "Downloads", self.user / "Vault" / ".git",
+                       self.user / "Vault" / ".obsidian"):
+            folder.mkdir(parents=True)
+        home = mock.patch.dict(os.environ, {"HOME": str(self.user), "USERPROFILE": str(self.user)})
+        home.start()
+        self.addCleanup(home.stop)
+
+    def shell(self, command: str, folder: Path) -> dict | None:
+        with mock.patch.object(main_session, "_shell_folder", return_value=str(folder)):
+            return self.before("terminal", {"command": command})
+
+    def test_every_everyday_request_keeps_the_tools_that_do_it(self) -> None:
+        offered = chats.chat_tools("kanban_create", *CALLS)
+        for text, tools in EVERYDAY:
+            with self.subTest(text=text):
+                self.open(text)
+                kept = {tool["function"]["name"] for tool in self.request(offered)}
+                self.assertLessEqual(set(tools), kept)
+                for tool in tools:
+                    for args in CALLS[tool]:
+                        self.assertIsNone(self.before(tool, args), tool)
+
+    def test_code_still_goes_to_a_worker(self) -> None:
+        for text in CODING:
+            with self.subTest(text=text):
+                self.open(text)
+                self.assertFalse(set(EDITS) & set(self.names()))
+                for tool, args in EDITS.items():
+                    self.assertIn("kanban_create", self.before(tool, args)["message"])
+                self.assertIn("kanban_create", self.shell("git commit -am x", self.repo)["message"])
+
+    def test_the_shell_does_everyday_jobs_and_no_project_edit(self) -> None:
+        self.open("hello")
+        self.names()
+        for command in ORDINARY:
+            for folder in (self.repo, self.user):
+                with self.subTest(command=command, folder=folder.name):
+                    self.assertIsNone(self.shell(command, folder))
+        for command in PROJECT:
+            with self.subTest(command=command):
+                self.assertIn(str(self.repo), self.shell(command, self.repo)["message"])
+                self.assertIsNotNone(self.shell(f"cd ~/code/app && {command}", self.user))
+                self.assertIsNone(self.shell(command.replace("code/app", "Downloads"), self.user / "Downloads"), "the same outside a project")
+        for command in MISSED:
+            with self.subTest(command=command):
+                self.assertIsNone(self.shell(command, self.repo))
+
+    def test_the_folder_a_command_names_wins_over_the_shells(self) -> None:
+        self.open("hello")
+        self.names()
+        with mock.patch.object(main_session, "_shell_folder", return_value=str(self.user)):
+            self.assertIsNotNone(self.before("terminal", {"command": "touch a", "workdir": str(self.repo)}))
+            self.assertIsNotNone(self.before("terminal", {"command": "touch a", "workdir": "code/app"}))
+        with mock.patch.object(main_session, "_shell_folder", return_value=str(self.repo)):
+            self.assertIsNone(self.before("terminal", {"command": "touch a", "workdir": "~/Downloads"}))
+        for odd in (None, 7, ["ls"], {}):
+            self.assertIsNone(self.before("terminal", {"command": odd, "workdir": odd}))
+
+    def test_a_real_repository_and_its_worktree_are_projects(self) -> None:
+        real = self.user / "real"
+        for args in (["init", "-q", str(real)], ["-C", str(real), "-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-q", "--allow-empty", "-m", "x"],
+                     ["-C", str(real), "worktree", "add", "-q", str(self.user / "tree")]):
+            subprocess.run(["git", *args], check=True, capture_output=True)
+        for folder in (real, self.user / "tree"):
+            self.assertEqual(project_shell.changed_project("echo x > a.txt", folder), folder)
+
+    def test_small_talk_gets_no_text_and_everyday_turns_little(self) -> None:
+        def turn(session: str, *said: str) -> int:
+            self.turns += 1
+            history = [{"role": role, "content": text} for role, text in zip(("user", "assistant", "user"), said)]
+            told = llm_hooks.pre_llm_call(session_id=session, turn_id=f"turn-{self.turns}", platform="tui", user_message=said[-1],
+                                          conversation_history=history, is_first_turn=len(said) == 1, hermes_home=str(self.home),
+                                          model="claude-sonnet-5-6", provider="anthropic")
+            return len((told or {}).get("context") or "")
+
+        def added(text: str) -> int:
+            """By a later turn, in a session whose system prompt holds OMH's standing text, as Hermes builds it."""
+            session = f"everyday-{self.turns}"
+            llm_hooks.awareness_system_prompt_section({"session_id": session, "platform": "tui"})
+            turn(session, "hello")
+            return turn(session, "hello", "Hi! What can I do for you?", text)
+
+        for text in (*TALK, *FOLLOW_UPS):
+            with self.subTest(text=text):
+                self.assertEqual(added(text), 0)
+        for text, _ in EVERYDAY:
+            with self.subTest(text=text):
+                self.assertLessEqual(added(text), TURN_LIMIT)
+        self.assertLessEqual(len(main_session._hand_over(self.home)), HAND_OVER_LIMIT)
+
+
+if __name__ == "__main__":
+    unittest.main()
