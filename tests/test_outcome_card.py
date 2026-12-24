@@ -967,7 +967,7 @@ class KeepTests(OutcomeCase):
         self.enterContext(kbc.connect_closing())
         for status, self.fails, left in itertools.product((*stays, "todo", "ready", "scheduled", "no number"), (False, True), numbers):
             tid = self.in_every(status, left)
-            start = {**stays, "no number": "blocked"}.get(status, status)
+            start, waits = {**stays, "no number": "blocked"}.get(status, status), "todo" if status == "todo" else "ready"
             again = self.kept_state()
             for then, last in itertools.product(numbers, numbers):
                 with self.subTest(status=status, fails=self.fails, left=left, then=then, last=last):
@@ -975,7 +975,10 @@ class KeepTests(OutcomeCase):
                     self.assertIn(self.status(tid), (start, "blocked") if left == "gone" else (start,))
                     for self.at, later in ((then, HOUR / 2), (last, DAY)):
                         self.look(later)
-                        self.assertEqual(self.status(tid), stays.get(status, self.status(tid)))
+                        self.assertIn(self.status(tid), (stays[status],) if status in stays else ("scheduled", "blocked", waits))
+                    by_hand = start == waits and {left, then, last} == {"in"}  # somebody freed it and nothing changed: the claim sends it back
+                    self.assertEqual(self.status(tid), stays.get(status, {
+                        "in": waits if self.fails or by_hand else "scheduled", "out": waits, "gone": "blocked"}[last]))
                     if status in ("triage", "question"):
                         self.told()
                         self.assertIn("May I drop", self.person("hm"))
