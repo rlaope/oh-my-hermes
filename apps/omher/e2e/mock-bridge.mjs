@@ -2286,6 +2286,10 @@ const OPS = {
     const target = p.session !== undefined ? (needFolder(p, b), folderTurnKey(b.name, p.session)) : b.name;
     const wait = pending.get(id);
     if (!wait || wait.bot !== target || wait.kind !== "approval") throw new OpError("not_found", `no pending approval ${id}`);
+    // as the bridge and Hermes v1.1.0: an allow of a card that lists jobs names the ones to keep, and no other takes a list
+    const listed = wait.jobs?.map((j) => j.index);
+    if (choice !== "deny" && (listed ? choice !== "once" || !p.include?.length || !p.include.every((n) => listed.includes(n)) : p.include !== undefined))
+      throw new OpError("jobs_required", "This request lists several jobs. Choose the ones to keep on its card in the chat, or deny it.");
     pending.delete(id);
     clearTimeout(wait.timer);
     resumeApproval(target, choice);
@@ -4333,7 +4337,7 @@ const OPS = {
   "mock.ask": (p) => {
     const b = needBot(p);
     const kind = p.kind ?? "approval";
-    if (!["approval", "clarify", "interview"].includes(kind)) throw new OpError("bad_request", "kind is approval, clarify or interview");
+    if (!["approval", "schedule", "clarify", "interview"].includes(kind)) throw new OpError("bad_request", "kind is approval, schedule, clarify or interview");
     // a manual turn already running (one the person started) asks inside that turn; any other running turn is busy
     if (turns[b.name] && !manual.has(b.name)) throw new OpError("bad_request", `${b.name} is busy`);
     if (!turns[b.name]) {
@@ -4343,6 +4347,7 @@ const OPS = {
       ev(b.name, "turn.start");
     }
     const timeout = Number.isInteger(p.timeout_ms) && p.timeout_ms > 0 ? p.timeout_ms : 0;
+    if (kind === "schedule") return { request_id: raiseSchedule(b.name) };
     if (kind !== "approval" && typeof p.context === "string" && p.context) {
       ev(b.name, "delta", { text: p.context });
       ev(b.name, "tool.start", { tool_id: nextId("tool"), name: "clarify", detail: "" });
@@ -4899,6 +4904,25 @@ function raiseApproval(bot, timeout) {
     command: "rm -rf build/",
     choices: ["once", "session", "always", "deny"],
     ...(timeout ? { timeout_s: timeout / 1000 } : {}),
+  });
+  return request_id;
+}
+
+// Hermes v1.1.0: several scheduled jobs proposed in one turn, on one card.
+function raiseSchedule(bot) {
+  const request_id = nextId("approval");
+  const jobs = [
+    { index: 1, name: "Pack for Osaka", summary: '"Pack for Osaka" (once, Fri Dec 26 08:00 KST): Remind me to pack the passport, the charger and the rain jacket; runs on your main model, Fable 5.2; results go to this chat' },
+    { index: 2, name: "Water the plants", summary: '"Water the plants" (every day at 9am, first run Fri Dec 26 09:00 KST, runs until you stop it): Remind me to water the plants; runs on your main model, Fable 5.2; results go to this chat' },
+    { index: 3, name: "Tax papers", summary: '"Tax papers" (every monday at 10am, 4 runs): Ask whether the tax papers are ready; runs on your main model, Fable 5.2; results go to this chat' },
+  ];
+  pending.set(request_id, { bot, kind: "approval", jobs });
+  ev(bot, "approval.request", {
+    request_id,
+    title: ["Schedule these 3 jobs:", ...jobs.map((j) => `${j.index}. ${j.summary}`), 'Why: you said "I fly to Osaka on Friday, and keep the plants alive"'].join("\n"),
+    command: '<cronjob_manage> (schedule "Pack for Osaka")',
+    choices: ["once", "deny"],
+    jobs,
   });
   return request_id;
 }

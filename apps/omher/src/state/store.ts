@@ -4,7 +4,7 @@ import type { ChatPreview } from "../preview/chatPreview";
 import { SESSIONS_ENTRY } from "../sessions/entry";
 import { useSyncExternalStore } from "react";
 import { BridgeClient, type BridgeStatus, type OwnerScopeAttestation } from "../lib/bridge";
-import { createNoteGate, noteFor, sessionNote, sessionRings, showNote, watchMissedNote, windowWatched, type SessionNote } from "../lib/notify";
+import { createNoteGate, jobNames, noteFor, sessionNote, sessionRings, showNote, watchMissedNote, windowWatched, type SessionNote } from "../lib/notify";
 import { appSounds, soundFor, type SoundBoard } from "../lib/sounds";
 import { stripAnsi } from "../lib/ansi";
 import { maskSecrets } from "../lib/secrets";
@@ -29,6 +29,7 @@ import type {
   Away,
   LinkPlaces,
   ApprovalChoice,
+  ApprovalJob,
   Bot,
   BotReady,
   BridgeEvent,
@@ -338,6 +339,12 @@ export type ApprovalItem = {
   title: string;
   command: string;
   choices: ApprovalChoice[];
+  /** Several scheduled jobs on one card: an allow keeps the ones still ticked. */
+  jobs?: ApprovalJob[];
+  /** The jobs (`index`) the person unticked. Here, not in the card, so a card drawn again never ticks them back. */
+  off?: number[];
+  /** Its jobs could not be read: only Deny works. */
+  denyOnly?: boolean;
   /** The folder the command runs in, when the agent says. */
   cwd?: string;
   /** The plan the agent asks to start on (plan mode), as markdown. */
@@ -1975,7 +1982,8 @@ export type Action =
   /** A chat's lost turns are now these (a folder chat after its Discard, which is not read again). */
   | { type: "chat.lost"; bot: string; lost: LostTurn[] }
   | { type: "event"; ev: BridgeEvent; now: number }
-  | { type: "approval.resolved"; bot: string; request_id: string; choice: ApprovalChoice }
+  | { type: "approval.resolved"; bot: string; request_id: string; choice: ApprovalChoice; include?: number[] }
+  | { type: "approval.job"; bot: string; request_id: string; index: number; on: boolean }
   | { type: "clarify.resolved"; bot: string; request_id: string; answer: string; answers?: ClarifyAnswers }
   | { type: "clarify.sending"; bot: string; request_id: string; on: boolean }
   | { type: "clarify.draft"; bot: string; request_id: string; draft: ClarifyDraft }
@@ -2066,7 +2074,8 @@ export type Action =
 export interface ChatRoute {
   send(text: string): Promise<void>;
   interrupt(): Promise<void>;
-  approve(requestId: string, choice: ApprovalChoice): Promise<void>;
+  /** `include`: the jobs kept, on an allow of a card that lists jobs. */
+  approve(requestId: string, choice: ApprovalChoice, include?: number[]): Promise<void>;
   /** A text answer, or (Hermes folder chats) an interview's answers per question id. */
   clarify(requestId: string, answer: string | ClarifyAnswers): Promise<void>;
   /** Name for notifications. */
@@ -2524,6 +2533,8 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         // chat.open replays asks that are still waiting; the card is already there.
         if (c.items.some((i) => i.kind === "approval" && i.request_id === ev.request_id)) return c;
         const base = patchTurn(c, (t) => ({ ...t, ...waitingStatus("approval") }));
+        // asked again after an outage (its old card went): what the person unticked stays unticked
+        const before = c === c0 ? undefined : c0.items.find((i): i is ApprovalItem => i.kind === "approval" && i.request_id === ev.request_id);
         const item: ApprovalItem = {
           kind: "approval",
           ...(ev.receipt_key ? { receiptKey: ev.receipt_key } : {}),
@@ -2534,6 +2545,8 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
           title: ev.title,
           command: ev.command,
           choices: ev.choices,
+          ...(ev.jobs?.length ? { jobs: ev.jobs, ...(before?.off ? { off: before.off } : {}) } : {}),
+          ...(ev.deny_only ? { denyOnly: true } : {}),
           ...(typeof ev.cwd === "string" && ev.cwd.trim() ? { cwd: maskSecrets(ev.cwd) } : {}),
           ...(typeof ev.plan === "string" && ev.plan.trim() ? { plan: ev.plan } : {}),
           ...(ev.subagent?.id ? { subagent: ev.subagent } : {}),
@@ -3067,8 +3080,22 @@ function reduceAction(state: AppState, a: Action): AppState {
           withItems(
             c,
             c.items.map((i) =>
-              i.kind === "approval" && i.request_id === a.request_id ? { ...i, resolved: a.choice } : i,
+              i.kind === "approval" && i.request_id === a.request_id
+                ? { ...i, resolved: a.choice, ...(a.include && i.jobs ? { off: i.jobs.map((j) => j.index).filter((n) => !a.include!.includes(n)) } : {}) }
+                : i,
             ),
+          ),
+        ),
+      );
+    case "approval.job":
+      if (!state.chats[a.bot]) return state;
+      return touchChat(state, a.bot, (c) =>
+        withItems(
+          c,
+          c.items.map((i) =>
+            i.kind === "approval" && i.request_id === a.request_id && !i.resolved
+              ? { ...i, off: [...(i.off ?? []).filter((n) => n !== a.index), ...(a.on ? [] : [a.index])] }
+              : i,
           ),
         ),
       );
@@ -3827,9 +3854,13 @@ export function approvalTool(it: Pick<ApprovalItem, "command" | "plan">): string
   return it.plan ? undefined : /^<([A-Za-z_][A-Za-z0-9_-]{0,63})> \(plugin approval rule\)$/.exec(it.command)?.[1];
 }
 
+/** The jobs of a card an allow would keep, in the card's order. */
+export const keptJobs = (it: ApprovalItem): ApprovalJob[] => (it.jobs ?? []).filter((j) => !it.off?.includes(j.index));
+
 /** One plain line for an ask: the requested tool, command or first question. */
 export function askText(it: ApprovalItem | ClarifyItem): string {
   if (it.kind === "approval") {
+    if (it.jobs) return tr("ask.scheduleJobs", { n: it.jobs.length, names: jobNames(it.jobs) });
     const tool = approvalTool(it);
     if (tool) return tr("card.allowTool", { tool });
     return it.command ? tr("ask.allowCmd", { cmd: `\`${it.command}\`` }) : it.title ? approvalTitle(it.title) : tr("ask.allowThis");
@@ -3910,7 +3941,10 @@ export interface Actions {
   queueDrop(id: string, bot?: string): void;
   /** Pull a held message out of omher's local queue and back into its composer draft. */
   queueEdit(id: string, bot?: string): void;
+  /** On a card that lists jobs, an allow sends the ones ticked when it is called. */
   respondApproval(requestId: string, choice: ApprovalChoice, bot?: string): Promise<void>;
+  /** Tick or untick one job of an approval card. */
+  tickJob(requestId: string, index: number, on: boolean, bot: string): void;
   /** A text answer for one question, or every answer of an interview at once (one `clarify.respond`). */
   respondClarify(requestId: string, answer: string | ClarifyAnswers, bot?: string): Promise<void>;
   /** An interview's picks so far (shared by the chat card and the Needs-you panel). */
@@ -4065,7 +4099,7 @@ export interface Actions {
   /** `paused`: Hermes keeps it in its queue behind a turn it lost (see `chat.send`). */
   folderSend(bot: string, session: string, text: string): Promise<{ paused?: boolean }>;
   folderInterrupt(bot: string, session: string): Promise<void>;
-  folderApprove(bot: string, session: string, requestId: string, choice: ApprovalChoice): Promise<void>;
+  folderApprove(bot: string, session: string, requestId: string, choice: ApprovalChoice, include?: number[]): Promise<void>;
   folderClarify(bot: string, session: string, requestId: string, answer: string | ClarifyAnswers): Promise<void>;
   /** Re-read bots.list (names, status, picture revisions). */
   reloadBots(): Promise<void>;
@@ -5236,8 +5270,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       interrupt: async () => {
         await bridge.request("chat.interrupt", { bot, session });
       },
-      approve: async (request_id, choice) => {
-        await bridge.request("approval.respond", { bot, session, request_id, choice });
+      approve: async (request_id, choice, include) => {
+        await bridge.request("approval.respond", { bot, session, request_id, choice, ...(include ? { include } : {}) });
       },
       clarify: async (request_id, answer) => {
         await bridge.request(
@@ -5292,8 +5326,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       open: () => void actions.openThread(bot, thread),
       send: async (text) => { await actions.threadSend(bot, thread, text); },
       interrupt: () => actions.threadInterrupt(bot, thread),
-      approve: async (request_id, choice) => {
-        await bridge.request("approval.respond", { bot, session: thread, request_id, choice });
+      approve: async (request_id, choice, include) => {
+        await bridge.request("approval.respond", { bot, session: thread, request_id, choice, ...(include ? { include } : {}) });
       },
       clarify: async (request_id, answer) => {
         await bridge.request(
@@ -5990,15 +6024,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const b = botArg(bot);
       if (!b) return;
       try {
+        const it = state.chats[b]?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.request_id === requestId);
+        const include = it?.jobs && choice !== "deny" ? keptJobs(it).map((j) => j.index) : undefined;
+        if (include && !include.length) throw new Error(tr("card.jobsNone"));
         const route = chatRoute(b);
-        if (route) await route.approve(requestId, choice);
+        if (route) await route.approve(requestId, choice, include);
         else if (isSessionChat(b)) throw new Error(tr("ask.sessionEnded"));
-        else await bridge.request("approval.respond", { bot: b, request_id: requestId, choice });
-        dispatch({ type: "approval.resolved", bot: b, request_id: requestId, choice });
+        else await bridge.request("approval.respond", { bot: b, request_id: requestId, choice, ...(include ? { include } : {}) });
+        dispatch({ type: "approval.resolved", bot: b, request_id: requestId, choice, ...(include ? { include } : {}) });
       } catch (e) {
         fail(e);
       }
     },
+    tickJob: (requestId, index, on, bot) => dispatch({ type: "approval.job", bot, request_id: requestId, index, on }),
     async respondClarify(requestId, answer, bot) {
       const b = botArg(bot);
       if (!b) return;
@@ -6300,8 +6338,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     async folderInterrupt(bot, session) {
       await bridge.request("chat.interrupt", { bot, session });
     },
-    async folderApprove(bot, session, requestId, choice) {
-      await bridge.request("approval.respond", { bot, session, request_id: requestId, choice });
+    async folderApprove(bot, session, requestId, choice, include) {
+      await bridge.request("approval.respond", { bot, session, request_id: requestId, choice, ...(include ? { include } : {}) });
     },
     async folderClarify(bot, session, requestId, answer) {
       await bridge.request(

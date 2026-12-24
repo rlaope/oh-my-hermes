@@ -538,6 +538,8 @@ function BoardCard({
         </div>
       )}
 
+      {card.pending?.deny_only && <div className="rmb-reason">{t("rooms.denyOnly")}</div>}
+
       {card.source === "pending" && card.pending && (
         <div className="rmb-acts" data-testid="room-card-inline-acts">
           {card.pending.request_id ? (
@@ -552,27 +554,31 @@ function BoardCard({
                 >
                   {t("rooms.deny")}
                 </button>
-                <button
-                  type="button"
-                  className="rmb-btn pri"
-                  disabled={actionBusy}
-                  onClick={() => void onApprovePending(card.pending!, "once")}
-                  data-testid="room-card-allow"
-                >
-                  {t("rooms.allowOnce")}
-                </button>
+                {!card.pending.deny_only && (
+                  <button
+                    type="button"
+                    className="rmb-btn pri"
+                    disabled={actionBusy}
+                    onClick={() => void onApprovePending(card.pending!, "once")}
+                    data-testid="room-card-allow"
+                  >
+                    {t("rooms.allowOnce")}
+                  </button>
+                )}
               </>
             ) : (
               <>
-                <button
-                  type="button"
-                  className="rmb-btn pri"
-                  disabled={actionBusy}
-                  onClick={() => void onApprovePending(card.pending!, "once")}
-                  data-testid="room-card-allow"
-                >
-                  {t("rooms.allowOnce")}
-                </button>
+                {!card.pending.deny_only && (
+                  <button
+                    type="button"
+                    className="rmb-btn pri"
+                    disabled={actionBusy}
+                    onClick={() => void onApprovePending(card.pending!, "once")}
+                    data-testid="room-card-allow"
+                  >
+                    {t("rooms.allowOnce")}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="rmb-btn danger"

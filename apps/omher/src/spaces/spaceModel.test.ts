@@ -380,6 +380,17 @@ describe("store integration — new thread cwd, moveThread, and inline ask resol
     spaces = buildSpaces(f.store.getState(), [], [], [], { noProjectLabel: "No project" });
     expect(spaces.find((sp) => sp.name === "Shop Website")?.counts.waiting).toBe(0);
 
+    // A card that lists several jobs, answered from the same place, names the ones left ticked
+    f.emit({
+      event: "approval.request", bot: "kami", session: "th-1", request_id: "jobs-1", title: "t", command: "c", choices: ["once", "deny"],
+      jobs: [{ index: 1, name: "Pack", summary: "a" }, { index: 2, name: "Water", summary: "b" }],
+    } as BridgeEvent);
+    f.store.actions.tickJob("jobs-1", 1, false, "fold:kami:th-1");
+    await f.store.actions.respondApproval("jobs-1", "once", "fold:kami:th-1");
+    expect(f.calls.filter((c) => c.op === "approval.respond").at(-1)?.params).toEqual({
+      bot: "kami", session: "th-1", request_id: "jobs-1", choice: "once", include: [2],
+    });
+
     f.store.dispose();
   });
 });

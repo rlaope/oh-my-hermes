@@ -360,6 +360,36 @@ describe("Actionable banners, stale prompt refusal, dismissal & server endpoints
     svc.close();
   });
 
+  it("a card that lists several jobs: the banner names them and offers Deny alone", async () => {
+    const sub = makeSubscriberKeys();
+    const notes = [];
+    const calls = [];
+    const svc = createPushService({
+      stateDir: tempDir(), pushHosts: TEST_PUSH_HOSTS, askDelayMs: 1,
+      transport: async (_url, opts) => {
+        notes.push(JSON.parse(decryptWebPushPayload(opts.body, sub.privateKey, sub.auth).toString("utf8")));
+        return { status: 201, headers: {}, body: "" };
+      },
+    });
+    cleanup.push(() => svc.close());
+    svc.setBridgeCaller(async (op, params) => void calls.push([op, params]));
+    const device = { endpoint: "https://push.example.com/sub/jobs", keys: sub.keys, lang: "en" };
+    svc.subscribe(device);
+    svc.setDeviceDetails({ ...device, ...svc.deviceStatus(device), details: true });
+    svc.handleBridgeEvent({
+      event: "approval.request", bot: "kami", request_id: "s1", title: "Schedule these 2 jobs:", command: '<cronjob_manage> (schedule "Pack")',
+      choices: ["once", "deny"], jobs: [{ index: 1, name: "Pack", summary: "a" }, { index: 2, name: "Water", summary: "b" }],
+    });
+    await vi.waitFor(() => expect(notes).toHaveLength(1));
+    const [note] = notes;
+    expect(note.body).toContain("Pack, Water");
+    expect(note.actions.map((a) => a.action)).toEqual(["deny"]);
+    expect((await svc.answerPrompt({ promptKey: note.promptKey, action: "once", actionToken: note.actionToken })).ok).toBe(false);
+    expect(calls).toEqual([]);
+    expect((await svc.answerPrompt({ promptKey: note.promptKey, action: "deny", actionToken: note.actionToken })).ok).toBe(true);
+    expect(calls).toEqual([["approval.respond", { bot: "kami", request_id: "s1", choice: "deny" }]]);
+  });
+
   it("dispatches Web Push alerts for Wave 9 accounts.quota events (switched, reset_ready, limited)", async () => {
     const dir = tempDir("omher-quota-push-");
     const delivered = [];
