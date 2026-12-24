@@ -36,6 +36,7 @@ from _tui_lines import line_text, lines_text
 from test_tui_modes import make_app, type_text
 from test_tui_muscle_memory import commands, send
 from omh.plugin_bundle.omh import sqlite_readonly
+from omh.tui.places_hub import PlacesHub
 from omh.tui import bot_board
 from omh.tui.bot_board import (
     BOARD_TITLE,
@@ -1015,6 +1016,17 @@ class MessageBoxTests(unittest.TestCase):
         style = next(item.style for item in self.lines[row] if "omh_memory: recall" in item.text)
         self.assertEqual(style, DEFAULT_THEME.tool)
 
+    def test_message_preview_strips_terminal_controls_before_wrapping(self) -> None:
+        view = BoardView("default", "session")
+        message = bot_board.MessageRow("user", "\x1b_Ghidden\x1b\\你好\x00\nMEDIA:/tmp/image.png", NOW)
+        lines = message_lines(BoardSnapshot(view, (), messages=(message,)), None, NOW, 80, DEFAULT_THEME)
+        text = "\n".join(lines_text(lines))
+        self.assertIn("你好", text)
+        self.assertIn("MEDIA:/tmp/image.png", text)
+        self.assertNotIn("hidden", text)
+        self.assertNotIn("\x00", text)
+        self.assertLessEqual(max(map(line_width, lines)), 80)
+
     def test_the_ascii_charset_draws_the_same_boxes(self) -> None:
         text = self.page(120, "ascii")
         self.assertFalse({character for row in text for character in row if ord(character) > 127} - {"·", "›", "…"})
@@ -1526,7 +1538,7 @@ class FakeReader:
 
     instances: list[FakeReader] = []
 
-    def __init__(self, environ, *, clock=time.time) -> None:
+    def __init__(self, environ, *, clock=time.time, interval: float | None = None) -> None:
         self.environ = environ
         self.views: list[BoardView] = []
         self.refreshes = 0
@@ -1544,7 +1556,7 @@ class FakeReader:
         self.stopped = True
 
     def close(self) -> None:
-        self.closed = True
+        self.closed = self.stopped = True  # `BoardReader.close` stops first
 
     def show(self, view: BoardView) -> None:
         self.views.append(view)
@@ -1572,6 +1584,19 @@ class ReaderThreadTests(FixtureRoot):
         self.assertEqual([row.id for row in second.sessions], ["s-new", "s-cli", "s-old"])
         self.assertTrue(woken)
         reader.stop()
+
+    def test_event_mode_waits_without_a_poll_timeout_and_refreshes_on_request(self) -> None:
+        reader = bot_board.BoardReader(self.environ, interval=None)
+        with patch.object(reader._wake, "wait", wraps=reader._wake.wait) as wait:
+            reader.start()
+            try:
+                self.wait_for(reader)
+                wait.assert_called_with(None)
+                reader.refresh()
+                self.wait_for(reader)
+            finally:
+                reader.close()
+                reader._thread.join(1)
 
     def wait_for(self, reader, accept=lambda snapshot: True) -> BoardSnapshot:
         deadline = time.monotonic() + 10
@@ -1777,24 +1802,32 @@ class AppTests(FixtureRoot):
         app.make_board_reader = FakeReader
         return app, client
 
-    def test_ctrl_s_from_the_composer_opens_the_board_and_q_closes_it_and_stops_its_reader(self) -> None:
+    def settle(self, app, predicate) -> None:
+        """Drain Places callbacks as the UI loop does, until `predicate` holds."""
+        deadline = time.monotonic() + 3
+        while not predicate():
+            self.assertLess(time.monotonic(), deadline, "Places did not settle")
+            app._take_places()
+            time.sleep(0.005)
+
+    def test_ctrl_s_from_the_composer_opens_places_on_bots_and_q_stops_its_reader(self) -> None:
         app, client = self.app()
         type_text(app, "draft")
         app._on_input(CTRL_S)
-        self.assertIsInstance(app.pager, BotBoard)
-        app._take_board()
+        self.assertIsInstance(app.pager, PlacesHub)
+        self.settle(app, lambda: bool(FakeReader.instances))
+        app._take_places()
         app._render()
-        screen = "\n".join(app.terminal.screen.lines())
-        self.assertIn(BOARD_TITLE, screen)
-        self.assertIn("default (this TUI)", screen)
+        self.assertEqual(app.pager.place, "bots", "nothing unread on a first open")
+        self.assertIn("default (this TUI)", "\n".join(app.terminal.screen.lines()))
         app._on_input(Key(CHAR, "q"))
         self.assertIsNone(app.pager)
-        self.assertTrue(FakeReader.instances[0].stopped)
+        self.assertTrue(FakeReader.instances[0].closed)
         self.assertEqual(app.composer.text, "draft")
         app._on_input(CTRL_S)
-        self.assertEqual(len(FakeReader.instances), 1, "the board opened again reuses its one reader")
-        self.assertFalse(FakeReader.instances[0].stopped)
-        self.assertEqual(client.calls, [], "the board sends nothing to the gateway")
+        self.settle(app, lambda: len(FakeReader.instances) == 2)
+        self.assertFalse(FakeReader.instances[1].closed, "a reopened hub reads with a live reader")
+        self.assertEqual(client.calls, [], "Places sends nothing to a gateway that is not shared")
 
     def test_the_tui_loads_the_board_only_when_it_opens(self) -> None:
         # QA P2: importing the TUI loaded this module (and its readers' imports) for a board most sessions never open.
@@ -1808,7 +1841,7 @@ class AppTests(FixtureRoot):
         FakeReader.instances = []
         app, _client = make_app(environ=self.environ)
         with patch.object(bot_board, "BoardReader", FakeReader):
-            app._on_input(CTRL_S)
+            send(app, "/bots")
         self.assertIsInstance(app.pager, BotBoard)
         self.assertEqual(len(FakeReader.instances), 1, "the board's own reader, made when it opened")
 
@@ -1838,6 +1871,7 @@ class AppTests(FixtureRoot):
     def test_shutdown_closes_the_boards_reader(self) -> None:
         app, _client = self.app()
         app._on_input(CTRL_S)
+        self.settle(app, lambda: bool(FakeReader.instances))
         app._shutdown()
         self.assertTrue(FakeReader.instances[0].stopped)
         self.assertTrue(FakeReader.instances[0].closed)

@@ -4,6 +4,10 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **OMH TUI: Ctrl+S opens Places.** One full-screen hub holds your Inbox of scheduled runs, Signals that need
+  you, Artifacts, the Board and your Bots; `/places`, `/inbox`, `/signals` and `/artifacts` open it too. Ctrl+S used
+  to open the bot board, which is still at `/bots` and `/watches`. Your draft stays while you look around, and every
+  action asks first. Dismissing a signal hides it until it happens again, and a muted one can be unmuted from its row (#4175, by @DanRioDev).
 - **omher: a room approval shows what it asks.** A room said "Paused, action required"
   with Allow once and no command, because omher looked for it in the wrong place. The
   room's chat and board now show the description, the reason and the whole command, and

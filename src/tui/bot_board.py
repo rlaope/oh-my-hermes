@@ -132,6 +132,7 @@ from .keys import (
 )
 from .markdown import clean_text
 from .pager import Pager
+from .escapes import strip_escapes
 from .prompts import CHOICE_MARK
 from .session_picker import age_text, pointer
 from .style import Line, Span, Style
@@ -1087,7 +1088,9 @@ class BoardReader:
         *,
         clock: Callable[[], float] = time.time,
         read: Callable[[Mapping[str, str], BoardView, float], BoardSnapshot] = read_board,
+        interval: float | None = BOARD_REFRESH_SECONDS,
     ) -> None:
+        self._interval = interval  # None: event/manual refresh only (Places Hub)
         self._environ = environ
         self._clock = clock
         self._read = read
@@ -1166,7 +1169,7 @@ class BoardReader:
                 reading = self._open
             if reading:
                 self.poll_once()
-                self._wake.wait(BOARD_REFRESH_SECONDS)
+                self._wake.wait(self._interval)
             else:
                 self._wake.wait()  # closed: no read until `start` or `close` wakes it
 
@@ -1994,6 +1997,25 @@ def _clock_text(at: float) -> str:
         return "--"
 
 
+def inert_lines(
+    text: str, cols: int, style: Style, *, preview_chars: int | None = None, shown_rows: int | None = None,
+) -> list[Line]:
+    """Wrap bounded plain text without interpreting links, media markers or markup."""
+    from .places_store import sanitize_inert_text  # the store imports gateway health, which uses Bot Board
+
+    clean, clipped = sanitize_inert_text(text)
+    if preview_chars is not None and len(clean) > preview_chars:
+        clean = "".join(clusters_as_written(clean[: preview_chars + 1])[:-1]) + "…"
+        clipped = False  # the cut carries its own mark
+    wrapped = [row for part in clean.split("\n") for row in (wrap_line((Span(part, style),), cols) or [()])]
+    if shown_rows is not None and len(wrapped) > shown_rows:
+        wrapped = wrapped[:shown_rows]
+        clipped = True
+    if clipped:
+        wrapped[-1] = truncate_line((*truncate_line(wrapped[-1], max(cols - 2, 0)), Span(" …", style)), cols)
+    return wrapped
+
+
 def message_lines(
     snapshot: BoardSnapshot, session: SessionRow | None, now: float, cols: int, theme: Theme, charset: str = "unicode",
 ) -> list[Line]:
@@ -2022,18 +2044,16 @@ def message_lines(
     roles = {"user": theme.user, "assistant": theme.label, "tool": theme.tool}
     rows: list[list[Line]] = []
     for message in snapshot.messages:
-        text = message.text
-        if len(text) > MESSAGE_SHOWN_CHARS:  # cut in whole clusters as written: the one the limit falls in is left out
-            text = "".join(clusters_as_written(text[: MESSAGE_SHOWN_CHARS + 1])[:-1]) + "…"
-        style = theme.tool if message.role == "tool" else theme.text
-        wrapped = wrap_line((Span(text or "(empty)", style if text else theme.muted),), room)
-        kept = 1 if message.role == "tool" else MESSAGE_SHOWN_ROWS  # a tool result is the call's, not the talk's
-        if len(wrapped) > kept:
-            # The last row kept ends in an ellipsis, so a cut message never reads as whole.
-            wrapped = [*wrapped[: kept - 1], truncate_line((*wrapped[kept - 1], Span(" …")), room)]
+        role = _text(strip_escapes(message.role))
+        style = theme.tool if role == "tool" else theme.text
+        kept = 1 if role == "tool" else MESSAGE_SHOWN_ROWS
+        wrapped = inert_lines(
+            message.text or "(empty)", room, style if message.text else theme.muted,
+            preview_chars=MESSAGE_SHOWN_CHARS, shown_rows=kept,
+        )
         for number, row in enumerate(wrapped):
             who = (Span(f"{_clock_text(message.at)} ", theme.muted),
-                   Span(message.role, roles.get(message.role, theme.muted))) if number == 0 else ()
+                   Span(role, roles.get(role, theme.muted))) if number == 0 else ()
             rows.append([who, row])
     lines += _panel([lead, room], rows, theme.rule, charset, top=((), tail))  # right: clear of the time column's joint
     return [truncate_line(line, cols) for line in lines]

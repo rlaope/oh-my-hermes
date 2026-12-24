@@ -1,0 +1,362 @@
+from __future__ import annotations
+
+from dataclasses import replace
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+from omh.tui.bot_board import BoardSnapshot, BoardView, Gateway, MessageRow, Profile, SessionRow
+from omh.tui.escapes import strip_escapes
+from omh.tui.kanban_actions import Ticket, TicketRef
+from omh.tui.keys import CHAR, END, ENTER, ESCAPE, PAGE_DOWN, Key
+from omh.tui.places_hub import SIZE_NOTICE, PlacesHub
+from omh.tui.places_initiatives import InitiativeCard
+from omh.tui.places_reader import PlacesSnapshot, ReaderFence
+from omh.tui.places_store import (
+    ArtifactEntry, ArtifactsProjection, ExecutionRecord, InboxEntry, InboxProjection, InspectionVerdict,
+    SignalsProjection, SourceState, SuggestionRecord, WatchSignalRecord,
+)
+from omh.tui.theme import DEFAULT_THEME, without_colour
+
+
+OK = SourceState("fixture", "ok")
+RUN = InboxEntry("run", "session", "job", "Morning report", 1, "Run preview", True, False)
+
+
+def inbox(*rows: InboxEntry, fallback: bool = False) -> InboxProjection:
+    return InboxProjection(rows, sum(row.unread for row in rows), OK, fallback)
+
+
+def snapshot(view="inbox", **changes) -> PlacesSnapshot:
+    return replace(PlacesSnapshot(view, ReaderFence("default", "local", "epoch", 1, view),
+                                  InspectionVerdict("RESOLVED", "default", "local", "epoch"), "ok"), **changes)
+
+
+def press(hub: PlacesHub, key: str, rows: int = 24) -> bool:
+    return hub.handle_key(Key(CHAR, key), rows)
+
+
+def draw(hub: PlacesHub, cols: int = 80, rows: int = 24, theme=DEFAULT_THEME) -> str:
+    hub.invalidate()
+    return strip_escapes(hub.frame(cols, rows, theme))
+
+
+class PlacesHubTests(unittest.TestCase):
+    def test_compact_split_tiny_and_exit_first(self) -> None:
+        hub = PlacesHub()
+        hub.take(snapshot(inbox=inbox(RUN)))
+        compact = draw(hub)
+        for label in ("[1] Inbox", "[2] Signals", "[3] Artifacts", "[4] Board", "[5] Bots"):
+            self.assertIn(label, compact)
+        self.assertIn("◆ Morning report", compact)
+        self.assertNotIn("Run preview", compact)
+        self.assertNotIn("│", compact)
+        hub.handle_key(Key(ENTER), 24)
+        self.assertIn("Run preview", draw(hub))
+        self.assertTrue(hub.handle_key(Key(ESCAPE), 24))
+        split = draw(hub, 120, 40)
+        self.assertIn("│", split)
+        self.assertIn("◆ Morning report", split)
+        self.assertIn("Run preview", split)
+        self.assertIn("q close · 1–5", split)
+        self.assertEqual(hub.selected_id, RUN.id)
+        tiny = draw(hub, 39, 9)
+        self.assertIn(SIZE_NOTICE, tiny)
+        self.assertNotIn("Morning report", tiny)
+        self.assertFalse(hub.fits(39, 9))
+        self.assertFalse(press(hub, "q"))
+
+    def test_artifact_markup_and_hostile_controls_are_inert_in_each_layout(self) -> None:
+        artifact = ArtifactEntry("artifact", "conduit_page", "Page", "conduit", None, preview_text=(
+            "\x1b]8;;osc-secret\x07你好👩‍💻\x1b]8;;\x07\x1b[45m\x00\u202e\x1b_Gkitty-secret\x1b\\\n"
+            "MEDIA:/tmp/report.png\n<script>not executed</script>"
+        ))
+        hub = PlacesHub("artifacts")
+        hub.take(snapshot("artifacts", artifacts=ArtifactsProjection((artifact,))))
+        hub.handle_key(Key(ENTER), 24)
+        for cols, rows in ((80, 24), (120, 40)):
+            with self.subTest(cols=cols):
+                hub.invalidate()
+                frame = hub.frame(cols, rows, DEFAULT_THEME)
+                self.assertIn("你好👩‍💻", frame)
+                self.assertIn("MEDIA:/tmp/report.png", frame)
+                self.assertIn("<script>not executed</script>", frame)
+                for bad in ("\x1b_G", "\x1b]8;", "kitty-secret", "osc-secret", "\x00", "\u202e", "[45m"):
+                    self.assertNotIn(bad, frame)
+
+    def test_no_color_and_reduced_motion_have_identical_settled_content(self) -> None:
+        hub = PlacesHub()
+        hub.take(snapshot(inbox=inbox(RUN, replace(RUN, id="running", unread=False, running=True))))
+        base = draw(hub, 120, 40)
+        for env, theme in (({"NO_COLOR": "1"}, without_colour(DEFAULT_THEME)),
+                           ({"OMH_TUI_REDUCED_MOTION": "1"}, DEFAULT_THEME)):
+            with self.subTest(env=env), patch.dict("os.environ", env):
+                self.assertEqual(draw(hub, 120, 40, theme), base)
+                self.assertEqual(hub.frame(120, 40, theme), "")
+        self.assertIn("◆", base)
+        self.assertIn("○", base)
+
+    def test_refresh_preserves_stable_selection_and_visible_list_anchor(self) -> None:
+        rows = tuple(replace(RUN, id=str(n), job_name=f"item-{n:02}") for n in range(50))
+        hub = PlacesHub(target_id="30")
+        hub.take(snapshot(inbox=inbox(*rows)))
+        before = draw(hub)
+        self.assertIn("❯ ◆ item-30", before)
+        refreshed = (replace(RUN, id="new", job_name="Prepended"), *rows)
+        hub.take(snapshot(inbox=inbox(*refreshed)))
+        self.assertEqual(draw(hub), before.replace("50 unread", "51 unread"))
+        self.assertEqual(hub.selected_id, "30")
+
+    def test_transcript_append_keeps_anchor_until_user_scrolls_to_new_content(self) -> None:
+        hub = PlacesHub()
+        hub.take(snapshot(inbox=inbox(RUN)))
+        hub.handle_key(Key(ENTER), 24)
+        messages = tuple(MessageRow("assistant", f"old message {n}", n) for n in range(30))
+        self.assertTrue(hub.take_inbox_transcript(RUN, messages))
+        draw(hub)
+        hub.handle_key(Key(PAGE_DOWN), 24)
+        before = draw(hub)
+        self.assertNotIn("old message 0", before)
+        hub.take_inbox_transcript(RUN, (*messages, MessageRow("user", "new message", 31)))
+        after = draw(hub)
+        self.assertIn("new below", after)
+        self.assertNotIn("new message", after)
+        self.assertIn("old message 10", before)
+        self.assertIn("old message 10", after)
+        hub.handle_key(Key(END), 24)
+        tail = draw(hub)
+        self.assertNotIn("new below", tail)
+        self.assertIn("new message", tail)
+
+    def test_confirmation_only_fires_on_fresh_y_and_disarms_on_boundaries(self) -> None:
+        outcomes = []
+        hub = PlacesHub(prepare_action=lambda key, target: "Mark read?",
+                        on_confirm=lambda key, target: outcomes.append((key, target)))
+        hub.take(snapshot(inbox=inbox(RUN)))
+        draw(hub)
+        for cancel in (lambda: hub.handle_key(Key(ESCAPE), 24),
+                       lambda: hub.handle_key(Key("focus-out"), 24),
+                       lambda: hub.resize(120, 40),
+                       lambda: press(hub, "2")):
+            press(hub, "m")
+            self.assertIn("Mark read? [y/Esc]", draw(hub))
+            self.assertFalse(outcomes)
+            cancel()
+            press(hub, "y")
+            self.assertFalse(outcomes)
+            draw(hub)  # settle the new viewport before arming again
+        press(hub, "1")
+        hub.take(snapshot(inbox=inbox(RUN)))
+        press(hub, "m")
+        press(hub, "y")
+        press(hub, "y")
+        self.assertEqual(outcomes, [("m", RUN)])
+        hub.take(snapshot(inbox=inbox(RUN, fallback=True)))
+        press(hub, "m")
+        self.assertIn("Read-only; mark-read unavailable", draw(hub))
+        self.assertNotIn("[y/Esc]", draw(hub))
+
+    def test_long_confirmation_keeps_its_answer_keys_on_narrow_screens(self) -> None:
+        prompt = "Start a new chat about this run? " + "Your unsent draft stays. " * 4
+        hub = PlacesHub(prepare_action=lambda key, target: prompt, on_confirm=lambda key, target: None)
+        hub.take(snapshot(inbox=inbox(RUN)))
+        for cols, rows in ((80, 24), (40, 10), (120, 40)):
+            draw(hub, cols, rows)
+            press(hub, "n", rows)
+            self.assertIn("[y/Esc]", draw(hub, cols, rows))
+            hub.handle_key(Key(ESCAPE), rows)
+
+    def test_confirmation_question_wraps_whole_at_the_smallest_size(self) -> None:
+        prompt = "Create a triage ticket on the ztd board from this verified signal?"
+        hub = PlacesHub(prepare_action=lambda key, target: prompt, on_confirm=lambda key, target: None)
+        hub.take(snapshot(inbox=inbox(RUN)))
+        draw(hub, 40, 10)
+        press(hub, "n", 10)
+        shown = " ".join(draw(hub, 40, 10).split())
+        self.assertIn(f"{prompt} [y/Esc]", shown)
+        self.assertNotIn("q close", shown)
+
+    def test_consumer_tabs_delegate_and_bots_drill_into_read_only_transcript(self) -> None:
+        places, views = [], []
+        hub = PlacesHub(on_place=places.append, on_bot_view=views.append)
+        press(hub, "2")
+        watch = WatchSignalRecord("watch", "job", "Daily watch", "needs_action", "Watch failed")
+        hub.take(snapshot("signals", signals=SignalsProjection(watches=(watch,)), banner="Kept earlier data"))
+        self.assertIn("Kept earlier data", draw(hub))
+        self.assertIn("! Daily watch", draw(hub))
+        press(hub, "]")
+        press(hub, "]")
+        hub.take(snapshot("board"))
+        ticket = Ticket(TicketRef("default", "t_12345678"), "Review docs", "review", detail="Ticket detail")
+        hub.take_board([ticket])
+        self.assertIn("Ticket detail", draw(hub, 120, 40))
+        press(hub, "5")
+        hub.take(snapshot("bots"))
+        profile = Profile("default", Path("/unused"), Gateway("running", True), display="Hermes")
+        hub.take_bots(BoardSnapshot(BoardView(), (profile,)))
+        self.assertIn("Hermes", draw(hub))
+        for _ in range(2):
+            hub.handle_key(Key(ENTER), 24)
+        self.assertEqual(views, [BoardView("default")])
+        session = SessionRow("session", "A session", "cli", 0, 1)
+        hub.take_bots(BoardSnapshot(views[-1], (profile,), sessions=(session,)))
+        for _ in range(2):
+            hub.handle_key(Key(ENTER), 24)
+        self.assertEqual(views[-1], BoardView("default", "session"))
+        hub.take_bots(BoardSnapshot(views[-1], (profile,), (session,), messages=(MessageRow("user", "A message", 0),)))
+        self.assertIn("A message", draw(hub))
+        hub.handle_key(Key(ESCAPE), 24)
+        self.assertEqual(views[-1], BoardView("default"))
+        self.assertEqual(places, ["signals", "artifacts", "board", "bots"])
+
+    def test_refresh_and_scope_failure_do_not_expose_stale_rows(self) -> None:
+        refreshes = []
+        hub = PlacesHub(on_refresh=refreshes.append)
+        hub.take(snapshot(inbox=inbox(RUN)))
+        press(hub, "r")
+        self.assertEqual(refreshes, ["inbox"])
+        press(hub, "2")
+        press(hub, "1")
+        self.assertNotIn("Morning report", draw(hub))
+        denied = InspectionVerdict("ROTATED", "default", "local", "epoch", reason="scope changed")
+        hub.take(snapshot(inspection=denied, status="source_unavailable", banner="Scope changed"))
+        self.assertIn("Scope changed", draw(hub))
+        self.assertNotIn("Morning report", draw(hub))
+
+    def test_signals_dismiss_and_mute_confirm_disarm_and_hide_covered_rows(self) -> None:
+        outcomes: list[tuple[str, object]] = []
+        prompts = {"d": "Dismiss this signal locally?", "u": "Mute this suggestion rule?"}
+        hub = PlacesHub("signals", prepare_action=lambda key, target: prompts.get(key),
+                        on_confirm=lambda key, target: outcomes.append((key, target)))
+        sug = SuggestionRecord("sug-1", "Weekly digest", "Add digest", "cron", "weekly-digest", "pending", 1.0)
+        clean_exec = ExecutionRecord("exec-ok", "nightly", "completed", "cron", 1.0, 2.0, "", "delivered")
+        card = InitiativeCard("default|epoch|local|suggestion|suggestion:weekly-digest", "suggestion:weekly-digest",
+                              "suggestion", "signals", 2, "Pending suggestion: Weekly digest", "Add digest",
+                              "cron_suggestions/default/cron/sug-1", connection_epoch="epoch")
+        signals = SignalsProjection(executions=(clean_exec,), suggestions=(sug,), source_states=(OK,))
+        hub.take(snapshot("signals", signals=signals, initiatives=(card,)))
+        rendered = draw(hub)
+        self.assertIn("Pending suggestion: Weekly digest", rendered)
+        self.assertIn("d/u dismiss/mute", rendered)
+        for key in ("d", "u"):
+            for cancel in (lambda: hub.handle_key(Key(ESCAPE), 24),
+                           lambda: hub.handle_key(Key("focus-out"), 24),
+                           lambda: hub.resize(120, 40),
+                           lambda: press(hub, "1")):
+                press(hub, key)
+                self.assertIn(f"{prompts[key]} [y/Esc]", draw(hub))
+                cancel()
+                press(hub, "y")
+                self.assertFalse(outcomes)
+                if hub.place != "signals":
+                    press(hub, "2")
+                    hub.take(snapshot("signals", signals=signals, initiatives=(card,)))
+                draw(hub)
+        press(hub, "d")
+        press(hub, "y")
+        press(hub, "y")
+        press(hub, "u")
+        press(hub, "y")
+        self.assertEqual(outcomes, [("d", card), ("u", card)])
+        # A muted card is one quiet last row, its covered raw suggestion gone; the clean report stays readable.
+        muted_card = replace(card, status="muted", muted=True)
+        hub.take(snapshot("signals", signals=signals, initiatives=(muted_card,)))
+        after = draw(hub)
+        self.assertEqual(after.count("Weekly digest"), 1)
+        self.assertIn("· Muted: Pending suggestion: Weekly digest", after)
+        self.assertLess(after.index("nightly"), after.index("Weekly digest"))
+        # Non-card rows cannot arm d/u.
+        press(hub, "d")
+        self.assertIn("Only an active signal can be dismissed.", draw(hub))
+        press(hub, "u")
+        self.assertNotIn("[y/Esc]", draw(hub))
+
+    def test_one_muted_row_per_rule_offers_to_take_the_mute_back(self) -> None:
+        def card(run: int, status: str = "muted") -> InitiativeCard:
+            return InitiativeCard(f"c{run}", f"exec:nightly:{run}", "cron_execution", "signals", 1, f"야간 백업 실패 {run}",
+                                  "boom", "cron", status=status, muted=status == "muted", job_id="nightly")
+
+        asked = []
+        hub = PlacesHub("signals", prepare_action=lambda key, target: asked.append((key, target)) or "Unmute?",
+                        on_confirm=lambda key, target: None)
+        hub.take(snapshot("signals", signals=SignalsProjection(), initiatives=(card(2), card(1))))
+        shown = draw(hub)
+        self.assertEqual(shown.count("Muted"), 1)
+        self.assertIn("Muted: 야간 백업 실패 2", shown)
+        self.assertIn("u unmute", shown)
+        self.assertNotIn("dismiss", shown)
+        press(hub, "u")
+        self.assertEqual(asked, [("u", card(2))])
+
+    def test_a_dead_gateway_never_reads_as_running(self) -> None:
+        hub = PlacesHub("bots")
+        hub.take(snapshot("bots"))
+        dead = Profile("default", Path("/unused"), Gateway("running", False, 4242), active=1)
+        live = Profile("work", Path("/unused"), Gateway("running", True, 77), active=2, model="glm-5")
+        served = Profile("side", Path("/unused"), Gateway("", False, problem="no gateway record"))
+        hub.take_bots(BoardSnapshot(BoardView(), (dead, live, served)))
+        shown = draw(hub, 120, 40)
+        self.assertIn("! default  gateway not running", shown)
+        self.assertIn("its record still says running (pid 4242 is gone)", " ".join(shown.replace("│", " ").split()))
+        self.assertIn("· work  gateway running", shown)
+        self.assertIn("· side  no gateway record", shown)
+        press(hub, "j")
+        self.assertIn("pid 77 · 2 sessions active in 24 h · glm-5", draw(hub, 120, 40))
+        # Served by the default home's live gateway, as the bot board says it.
+        host = replace(live, name="default", gateway=Gateway("running", True, 77, served=("side",)))
+        hub.take_bots(BoardSnapshot(BoardView(), (host, served)))
+        self.assertIn("· side  served by the default gateway", draw(hub, 120, 40))
+
+    def test_a_refresh_keeps_the_question_only_while_its_item_is_the_same(self) -> None:
+        done = []
+        hub = PlacesHub(prepare_action=lambda key, target: "Mark read?", on_confirm=lambda key, target: done.append(target))
+        other = replace(RUN, id="other", session_id="other", job_name="Other run")
+        hub.take(snapshot(inbox=inbox(RUN, other)))
+        draw(hub)
+        press(hub, "m")
+        hub.take(snapshot(inbox=inbox(replace(other, id="new", session_id="new"), RUN, other), fetched_at=9.0))
+        hub.take_inbox_transcript(RUN, (MessageRow("assistant", "arrived meanwhile", 0),))
+        self.assertIn("Mark read? [y/Esc]", draw(hub))
+        press(hub, "y")
+        press(hub, "y")
+        self.assertEqual(done, [RUN])
+        # The item changed, or another one took its place: the question goes, and says so.
+        for rows in ((replace(RUN, preview="Changed"), other), (other,)):
+            hub.take(snapshot(inbox=inbox(RUN, other)))
+            hub._pane.index = 0
+            press(hub, "m")
+            hub.take(snapshot(inbox=inbox(*rows)))
+            self.assertIn("Something changed, so nothing was done.", draw(hub))
+            press(hub, "y")
+            self.assertEqual(done, [RUN])
+
+    def test_footer_names_the_keys_of_the_selected_row(self) -> None:
+        hub = PlacesHub()
+        hub.take(snapshot(inbox=inbox(RUN)))
+        self.assertIn("m read · n new chat · s stage", draw(hub))
+        hub.take(snapshot(inbox=inbox(replace(RUN, unread=False))))
+        self.assertNotIn("m read", draw(hub))
+        # At 80 columns every key of the row is whole, and what works everywhere gives way.
+        card = InitiativeCard("c", "job:nightly", "cron_execution", "signals", 1, "야간 백업", "boom", "cron",
+                              status="active", structured_diagnosis=True)
+        hub = PlacesHub("signals")
+        hub.take(snapshot("signals", signals=SignalsProjection(), initiatives=(card,)))
+        self.assertTrue(draw(hub).rstrip().endswith("Enter open · d/u dismiss/mute · s stage · p ticket"))
+        self.assertTrue(draw(hub, 120, 40).rstrip().endswith("p ticket · r refresh · j/k move"))
+
+    def test_mouse_press_disarms_confirmation_and_detail_error_renders(self) -> None:
+        from omh.tui.keys import BUTTON_LEFT, Mouse
+
+        outcomes: list[tuple[str, object]] = []
+        hub = PlacesHub("inbox", prepare_action=lambda key, target: "Mark read?" if key == "m" else None,
+                        on_confirm=lambda key, target: outcomes.append((key, target)))
+        hub.take(snapshot(inbox=inbox(RUN)))
+        draw(hub)
+        press(hub, "m")
+        self.assertIn("Mark read? [y/Esc]", draw(hub))
+        hub.handle_mouse(Mouse(BUTTON_LEFT, 5, 5, True, False), 24, 1.0)
+        press(hub, "y")
+        self.assertFalse(outcomes)
+        hub.handle_key(Key(ENTER), 24)
+        self.assertTrue(hub.take_inbox_transcript(RUN, (), error="request timed out"))
+        self.assertIn("Transcript unavailable: request timed out", draw(hub))
