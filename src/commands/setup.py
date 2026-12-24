@@ -665,6 +665,7 @@ def cmd_update(args: argparse.Namespace) -> int:
                 failures.append({"phase": "plugin_bundle", "error": "plugin refresh refused; preserve local changes and run `omh setup --force` after reviewing them"})
             primary_registration = _apply_result(args)
             _seed_model_chains_result(paths, dry_run=bool(args.dry_run))
+            payload["hand_over"] = hand_over.repair(paths, dry_run=bool(args.dry_run))
         elif switch == "new":
             primary_registration = _bootstrap_tui_surface(args, smoke_cache=plugin_smoke_cache)
         else:
@@ -721,6 +722,8 @@ def cmd_update(args: argparse.Namespace) -> int:
                   else "Agent Skills (Codex/.agents): already up to date")
         if primary_registration and primary_registration.get("note"):
             print(f"  {primary_registration['note']}")
+        if cast(dict[str, Any], payload.get("hand_over") or {}).get("changed"):
+            print(f"  {tr(_resolve_language(args), 'hand_over_on')}")
         _print_display_release_lines(primary_registration, profile_results)
         _print_registration_migrations(primary_registration, profile_results)
         _print_dangling_link_repairs(

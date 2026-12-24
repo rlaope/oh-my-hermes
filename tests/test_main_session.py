@@ -19,6 +19,7 @@ from unittest import mock
 
 from _module_patch import patch_modules
 from omh.install import hand_over
+from omh.paths import OmhPaths
 from omh.plugin_bundle.omh import card_contract, chat_card, kanban_lifecycle, main_session
 from omh.plugin_bundle.omh.hooks import llm_hooks, result_transforms, session_hooks, tool_hooks
 
@@ -652,6 +653,27 @@ class NobodyTests(BoardCase):
                 (self.home / "config.yaml").write_text(text, encoding="utf-8")
                 self.assertEqual(self.handed_over(), taken)
                 self.assertEqual(not hand_over.worker_problem(self.home, text), taken, "setup and doctor give the same answer")
+
+    def test_a_messenger_keeps_its_tools_until_hermes_gives_it_the_board(self) -> None:
+        """Hermes' own tools for Discord, from a home whose tool lists never named it, before and after `on`."""
+        from hermes_cli.config import load_config
+        from model_tools import get_tool_definitions
+        from tools.toolsets import _get_platform_tools
+
+        self.gateway(True)
+        for on in (False, True):
+            if on:
+                self.assertEqual(hand_over.switch(OmhPaths(omh_home=self.home / "omh", hermes_home=self.home), True)["status"], "on")
+            tools = get_tool_definitions(enabled_toolsets=sorted(_get_platform_tools(load_config(), "discord")), quiet_mode=True)
+            with self.subTest(on=on), self.chat("discord", user="1"):
+                self.open("add a --shout flag to my repo")
+                kept, refused = self.request(tools), self.before("terminal", {"command": "ls"})
+                self.assertIn("terminal", [tool["function"]["name"] for tool in tools])
+                if on:
+                    names = [tool["function"]["name"] for tool in kept or []]
+                    self.assertEqual(("kanban_create" in names, "terminal" in names, bool(refused)), (True, False, True))
+                else:
+                    self.assertEqual((kept, refused), (None, None), "nothing is taken from a chat that cannot file a card")
 
     def test_the_main_profile_answers_for_every_other_one(self) -> None:
         main, shop = self.home, self.home / "profiles" / "shop"

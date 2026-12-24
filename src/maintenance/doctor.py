@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 from .advisory import AdvisoryReport, run_config_advisories
@@ -106,7 +107,7 @@ from ..plugin_observations import (
 from ..plugin_pack import PLUGIN_NAME, inspect_plugin_bundle
 from ..install.plugin_pack import HERMES_PLUGIN_UPDATE_COMMAND, host_managed_plugin
 from ..install.config_reversal import MANAGED_CONFIG_WRITES_STATE_KEY, PLUGIN_OMH_HOME_KEY, load_managed_config_writes
-from ..install.hand_over import worker_problem
+from ..install.hand_over import without_board, worker_problem
 from ..install.lifecycle_safety import primary_hermes_home
 from ..runtime.artifacts import read_state, read_state_error
 from ..skill_pack import CORE_SKILLS, builtin_skill_templates
@@ -989,20 +990,26 @@ def _tui_own_runtime_check(paths: OmhPaths) -> Check:
 
 
 def hand_over_checks(paths: OmhPaths, config_text: str) -> list[Check]:
-    """Whether a worker can take what the main chat hands over; nothing to say while it keeps its work."""
-    from .hermes_gateway import gateway_is_running
+    """Whether the main profile's chats can file a card and a worker can take it; nothing to say while they keep their work."""
+    from .hermes_gateway import _running_gateway_record
 
     if card_contract.setting(paths.hermes_home, "main_session") != "free":
         return []
+    said, off = "the chat does project work itself for now, since no worker takes it: ", ""
     try:
         problem = worker_problem(paths.hermes_home, config_text)
+        record = _running_gateway_record(primary_hermes_home(paths.hermes_home), time.time())
+        if not problem and record is None:
+            problem = "Hermes' gateway starts the worker, and it is not running. `hermes gateway start` starts it"
+        elif not problem:
+            states = record.get("platforms")
+            connected = [name for name, entry in (states if isinstance(states, dict) else {}).items() if isinstance(entry, dict) and entry.get("state") == "connected"]
+            off = without_board(config_text, ["cli", *connected])
     except (OSError, ValueError) as exc:
         problem = str(exc)
-    if not problem and not gateway_is_running(primary_hermes_home(paths.hermes_home)):
-        problem = "Hermes' gateway starts the worker, and it is not running. `hermes gateway start` starts it"
-    why, _, action = problem.partition(". ")
-    said = f"the chat does project work itself for now, since no worker takes it: {why}" if why else "the chat gives project work to a worker"
-    return [Check("hand_over", True, said, severity="warning" if why else "ok", next_action=action)]
+    why, _, action = (problem or off).partition(". ")
+    said = "project work stays in the chat, since Hermes' `kanban` tools are off, in: " if off else said
+    return [Check("hand_over", True, f"{said}{why}" if why else "the chat gives project work to a worker", severity="warning" if why else "ok", next_action=action)]
 
 
 def _hermes_gateway_checks(paths: OmhPaths) -> list[Check]:
