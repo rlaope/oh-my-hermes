@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sqlite3
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -88,15 +89,75 @@ class PlacesStoreTest(unittest.TestCase):
         self.assertEqual(set(self.root.iterdir()), {self.home})
         self.assertEqual(self.db.read_bytes(), before)
 
-    def test_rollback_exclusive_lock_without_sidecar_is_unavailable(self):
+    def test_rollback_journal_writer_is_read_through_until_it_locks_readers_out(self):
+        journal = Path(f'{self.db}-journal')
         with closing(sqlite3.connect(self.db)) as writer:
             self.seed_inbox(writer)
+            writer.execute('BEGIN IMMEDIATE')
+            writer.execute('UPDATE sessions SET last_read_at = 0')
+            self.assertEqual(set(self.home.iterdir()), {self.db, journal})
+            result = store.read_inbox_sqlite(self.home)
+            self.assertEqual(result.source_state.status, 'ok')  # not `database_requires_recovery`
+            self.assertFalse(result.items[0].unread, 'the last committed value')
+            writer.rollback()
             writer.execute('BEGIN EXCLUSIVE')
-            self.assertEqual(set(self.home.iterdir()), {self.db})
+            writer.execute('UPDATE sessions SET last_read_at = 0')
             self.assert_unavailable(store.read_inbox_sqlite(self.home, timeout=0.01), 'database_locked')
-            self.assertEqual(set(self.home.iterdir()), {self.db})
             writer.rollback()
         self.assertEqual(store.read_inbox_sqlite(self.home).source_state.status, 'ok')
+
+    def test_a_crashed_writers_journal_is_refused_and_left_alone(self):
+        original = self.root / 'original.db'
+        with closing(sqlite3.connect(original)) as writer:
+            self.seed_inbox(writer)
+            writer.execute('PRAGMA cache_size=1')
+            writer.execute('BEGIN IMMEDIATE')
+            for number in range(400):
+                self.add_session(writer, f'{number}-' + 'x' * 400)
+            journal = Path(f'{self.db}-journal')
+            self.db.write_bytes(original.read_bytes())
+            journal.write_bytes(Path(f'{original}-journal').read_bytes())
+            writer.rollback()
+        before = {path: path.read_bytes() for path in (self.db, journal)}
+        self.assert_unavailable(store.read_inbox_sqlite(self.home), 'database_requires_recovery')
+        self.assertEqual({path: path.read_bytes() for path in self.home.iterdir()}, before)
+
+    def test_hostile_text_is_read_in_linear_time(self):
+        # Each took seconds at this size before, and four times that at twice it: every blank line, "<" or opening tag was scanned to the end again.
+        size = store.MAX_FILE_PREVIEW_BYTES * 2
+        start = time.process_time()
+        self.assertEqual(store._extract_media_refs('\n' * size + '  MEDIA: /tmp/보고서.png'), ['/tmp/보고서.png'])
+        for unit in ('<', '<script', '<script>', '<style >', '< a'):
+            store._html_to_inert_text(unit * (size // len(unit)))
+        self.assertLess(time.process_time() - start, 5)
+
+    def test_html_preview_keeps_its_text(self):
+        for raw, want in (
+            ('<p class="a">안녕 <b>hi</b></p> 1 < 2', '안녕 hi 1 < 2'),
+            ('a<SCRIPT src=x>var a = "<b>";</script >b', 'a b'),
+            ('a<script>x</script>b<style>y</STYLE>c', 'a b c'),
+            ('shown<script>cut off by the preview cap', 'shown'),
+            ('shown<script src="cut off', 'shown'),
+            ('5 &lt; 6 <> 7', '5 < 6 <> 7'),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(' '.join(store._html_to_inert_text(raw).split()), want)
+
+    def test_a_timestamp_no_float_can_hold_is_no_timestamp(self):
+        self.assertIsNone(store.parse_strict_iso_timestamp(10 ** 400))
+        (self.home / 'cron').mkdir()
+        (self.home / 'cron' / 'suggestions.json').write_text(
+            json.dumps([{'id': 'a', 'title': 'A', 'created_at': 10 ** 400}]), encoding='utf-8')
+        rows, state = store.read_cron_suggestions(self.home)
+        self.assertEqual((state.status, [(row.id, row.created_at) for row in rows]), ('ok', [('a', None)]))
+
+    def test_tool_output_size_is_the_stored_size_not_the_preview(self):
+        with closing(sqlite3.connect(self.db)) as conn:
+            conn.executescript(SESSIONS_SCHEMA)
+            conn.execute("INSERT INTO messages VALUES (1, 's', 'tool', ?, ?, 1)", ('가' * 50_000, STAMP))
+            conn.commit()
+        (entry,), _state = store.read_transcript_artifacts(self.home)
+        self.assertEqual((entry.size_bytes, entry.preview_truncated), (150_000, True))
 
     def test_committed_live_wal_rows_are_read_when_both_sidecars_exist(self):
         with closing(sqlite3.connect(self.db)) as writer:

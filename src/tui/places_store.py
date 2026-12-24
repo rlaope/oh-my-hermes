@@ -27,6 +27,7 @@ from ..maintenance.cron_proof import cron_proof_payload
 from ..maintenance.watch_view import build_watches_view
 from ..plugin_bundle.omh.iso_datetime import strict_fromisoformat
 from ..plugin_bundle.omh.sqlite_readonly import connect_readonly
+from .bot_board import _no_connection_open
 from .escapes import strip_escapes
 from .markdown import clean_text
 
@@ -54,10 +55,12 @@ _EPOCH_MAX = 4_102_444_800.0  # 2100-01-01T00:00:00Z
 
 _PROFILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _BOARD_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
-_MEDIA_LINE_RE = re.compile(r"(?m)^\s*MEDIA:\s*([^\r\n]+)$")
+# Blanks before MEDIA: never cross a line: with `\s*` a run of empty lines was rescanned from each of them.
+_MEDIA_LINE_RE = re.compile(r"(?m)^[^\S\r\n]*MEDIA:[^\S\r\n]*([^\r\n]+)$")
 _FENCED_CODE_RE = re.compile(r"```.*?```", re.DOTALL)
 _INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
-_HTML_SCRIPT_STYLE_RE = re.compile(r"(?is)<(script|style)\b[^>]*>.*?</\1>")
+# An unclosed script or style runs to the end, as in a browser, so no opening tag is ever scanned twice.
+_HTML_SCRIPT_STYLE_RE = re.compile(r"(?is)<(script|style)\b[^>]*(?:>.*?(?:</\1\s*>|\Z)|\Z)")
 _HTML_TAG_RE = re.compile(r"(?s)<[^>]+>")
 _TEXT_CONTENT_TYPES = frozenset({
     "application/json",
@@ -271,7 +274,10 @@ def parse_strict_iso_timestamp(value: Any) -> float | None:
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
-        num = float(value)
+        try:
+            num = float(value)
+        except OverflowError:  # a JSON integer past what a float holds
+            return None
         if not math.isfinite(num):
             return None
         if num == 0.0:
@@ -485,22 +491,6 @@ def _db_sidecars(path: Path) -> set[str]:
     return sidecars
 
 
-def _open_without_sidecars(path: Path, timeout: float) -> sqlite3.Connection:
-    # Exclusive locking mode on a mode=ro connection probes the rollback lock
-    # without creating WAL/SHM. For an idle WAL it cannot take the required write
-    # lock (IOERR_LOCK); only then, and with no recovery files, use immutable.
-    conn = connect_readonly(path, timeout=timeout)
-    try:
-        conn.execute("PRAGMA locking_mode=EXCLUSIVE")
-        conn.execute("PRAGMA schema_version").fetchone()
-    except sqlite3.Error as error:
-        conn.close()
-        if getattr(error, "sqlite_errorcode", None) != sqlite3.SQLITE_IOERR_LOCK or _db_sidecars(path):
-            raise
-        return connect_readonly(path, timeout=timeout, immutable=True)
-    return conn
-
-
 def _classify_sqlite_error(error: sqlite3.Error) -> str:
     code = getattr(error, "sqlite_errorcode", None)
     if code is not None and (code & 0xFF) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
@@ -512,6 +502,8 @@ def _classify_sqlite_error(error: sqlite3.Error) -> str:
         return "database_corrupt"
     if "no such table" in msg:
         return "schema_missing"
+    if code is not None and (code & 0xFF) == sqlite3.SQLITE_READONLY:  # a crashed writer's journal to roll back
+        return "database_requires_recovery"
     return "database_unavailable"
 
 
@@ -520,7 +512,11 @@ def _open_readonly_db(
     *,
     timeout: float = DB_BUSY_TIMEOUT_SECONDS,
 ) -> tuple[sqlite3.Connection | None, str, SourceStatus]:
-    """Open an existing regular SQLite database read-only via ``connect_readonly``."""
+    """Open an existing regular SQLite database read-only, by the bot board's rule (`_no_connection_open`).
+
+    Immutable when nothing has it open. Half a WAL pair is refused, since a ``mode=ro`` open would create the
+    other half; a ``-journal`` alone is a rollback-journal writer at work, which SQLite's own locks handle.
+    """
     try:
         try:
             info = path.lstat()
@@ -531,12 +527,9 @@ def _open_readonly_db(
         if not stat.S_ISREG(info.st_mode):
             return None, "not_a_regular_file", "source_unavailable"
         sidecars = _db_sidecars(path)
-        if sidecars == {"-wal", "-shm"}:
-            conn = connect_readonly(path, timeout=timeout)
-        elif sidecars:
+        if len(sidecars & {"-wal", "-shm"}) == 1:
             return None, "database_requires_recovery", "source_unavailable"
-        else:
-            conn = _open_without_sidecars(path, timeout)
+        conn = connect_readonly(path, timeout=timeout, immutable=_no_connection_open(path))
     except OSError:
         return None, "file_unreadable", "source_unavailable"
     except sqlite3.Error as error:
@@ -571,8 +564,9 @@ def _bounded_read_text(path: Path, *, max_bytes: int = MAX_JSON_BYTES) -> tuple[
 def _html_to_inert_text(raw_html: str) -> str:
     """Convert untrusted HTML into plain text before escape/control stripping."""
     without_scripts = _HTML_SCRIPT_STYLE_RE.sub(" ", raw_html)
-    without_tags = _HTML_TAG_RE.sub(" ", without_scripts)
-    return html.unescape(without_tags)
+    # Past the last ">" no tag can close; looking for one from every "<" there would be quadratic.
+    end = without_scripts.rfind(">") + 1
+    return html.unescape(_HTML_TAG_RE.sub(" ", without_scripts[:end]) + without_scripts[end:])
 
 
 def parse_inbox_rpc_result(
@@ -1325,6 +1319,7 @@ def read_transcript_artifacts(
             "session_id",
             "role",
             "substr(content, 1, 16384) AS content",
+            "length(CAST(content AS BLOB)) AS content_bytes",
             "tool_name" if "tool_name" in cols else "'' AS tool_name",
             "timestamp" if "timestamp" in cols else "NULL AS timestamp",
         ]
@@ -1348,7 +1343,7 @@ def read_transcript_artifacts(
         conn.close()
 
     artifacts: list[ArtifactEntry] = []
-    for msg_id, sid, role, content, tool_name, ts in rows:
+    for msg_id, sid, role, content, content_bytes, tool_name, ts in rows:
         if len(artifacts) >= clamped:
             break
         if not isinstance(content, str):
@@ -1388,7 +1383,7 @@ def read_transcript_artifacts(
                     source="state.db",
                     created_at=created_at,
                     content_type="text/plain",
-                    size_bytes=len(content.encode("utf-8", "replace")),
+                    size_bytes=content_bytes,
                     preview_text=preview,
                     preview_truncated=truncated,
                     session_id=clean_sid,
