@@ -47,6 +47,16 @@
 :is(.window.narrow, :root[data-narrow="true"]) :is(.th-ov-add, .th-ov-primary, .th-ov-secondary, .th-ov-search, .needs-opt, .tel-ref, .tel-peer-btn, .acc-bots, .acc-addbtn, .xterm-media-expand, .kbe-mini, .kbe-preset, .kbe-in, .kbe-mod, .kbe-btn, .tm-font, .tm-step input, .msg-retry, .rm-chip-x, .rm-attach-btn, .rm-set-seg-btn, .bv-tools button, .mseg > button, .tk-seg > button, .ew-places, .dx-file-head, .pn-pick select[data-testid="panel-diff-pick"]) {
   min-height: 44px;
 }
+/* a Room request's answers stand one under another, and the link that opens the whole command right above them */
+:is(.window.narrow, :root[data-narrow="true"]) :is(.rmb-btn, .rm-ask-all) {
+  min-height: 44px;
+}
+:is(.window.narrow, :root[data-narrow="true"]) .rm-ask-all {
+  display: block;
+}
+:is(.window.narrow, :root[data-narrow="true"]) .rmb-acts {
+  gap: 10px;
+}
 /* a page's back arrow sits against the menu button: it is 44 wide and takes the room back from its right margin */
 .window.narrow .head-back {
   min-width: 44px;

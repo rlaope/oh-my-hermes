@@ -1,6 +1,6 @@
 // Pure projection of a Room's live factory board: merges Room pending_actions, member-filtered (or linked-board)
 // Hermes Kanban tasks, and member /dag run nodes into five compact columns:
-//   To do · Working · Checking · Needs you · Done
+//   To do · Working · Checking · Needs you · Done (the board draws Needs you first while something is in it)
 // Strictly observed data only: never fabricates cross-model checks, recall hits, or verification badges.
 import type { OpMap } from "../../lib/protocol";
 import type { KanbanBoard, KanbanTask } from "../../lib/kanbanBoard";

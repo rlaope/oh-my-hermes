@@ -258,6 +258,11 @@ export function RoomBoard({
     return map;
   }, [memberActivity]);
 
+  // What waits for the person comes first: as the fourth column it starts past the edge of a phone or a small window.
+  // It is the order of the page itself, so the keyboard and a screen reader meet it first too.
+  const columns: readonly RoomBoardColumn[] = buckets.needs_you.length
+    ? ["needs_you", ...ROOM_BOARD_COLUMNS.filter((col) => col !== "needs_you")]
+    : ROOM_BOARD_COLUMNS;
   const totalCards = ROOM_BOARD_COLUMNS.reduce((n, col) => n + buckets[col].length, 0);
 
   const handleUnblock = async (card: RoomBoardCard) => {
@@ -361,7 +366,7 @@ export function RoomBoard({
         </div>
       ) : (
         <div className="rmb-cols" data-testid="room-board-cols">
-          {ROOM_BOARD_COLUMNS.map((col) => {
+          {columns.map((col) => {
             const cards = buckets[col];
             const needsAttn = col === "needs_you" && cards.length > 0;
             return (

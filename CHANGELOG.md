@@ -10,7 +10,8 @@ All notable changes will be documented here.
   Deny comes first for a risky one. A long command says that only its start is shown, and
   Allow waits until you open the rest. With no command, or with a part hidden because it
   looks like a secret, only Deny is offered. A room whose bots could not be woken no
-  longer offers a Discard that Hermes refuses.
+  longer offers a Discard that Hermes refuses. On the room's board, Needs you is the first
+  column while something waits there, and its buttons are a finger tall on a phone.
 - **omher: an approval card shows the whole command.** A long one scrolled in a small box,
   so its end could be missed with Allow in reach. It is now drawn to its end, and hidden
   characters are written out. A phone notification offers no answer for a command with a

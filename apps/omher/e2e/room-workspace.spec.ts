@@ -482,3 +482,57 @@ for (const { on, phone, width, height } of [
     }
   });
 }
+
+for (const { phone, width, height } of [
+  { phone: true, width: 390, height: 844 },
+  { phone: true, width: 375, height: 667 },
+  { phone: false, width: 760, height: 520 },
+  { phone: false, width: 1280, height: 820 },
+]) {
+  test.describe(`at ${width}x${height}`, () => {
+    test.use({ viewport: { width, height }, hasTouch: phone, isMobile: phone });
+
+    test("the Room board opens on what waits for the person, its answers a finger tall on a phone", async ({ page }, info) => {
+      const cols = page.getByTestId("room-board-cols").locator(":scope > [data-col]");
+      const order = () => cols.evaluateAll((els) => els.map((el) => el.getAttribute("data-col")));
+      const needs = page.getByTestId("room-board-col-needs_you");
+      const open = async (pending: unknown[]) => {
+        await mock("mock.roomSeed", { room_id: "room-eng", name: "Engineering", members: ["kami", "friren", "default"], driver_status: "blocked", pending_actions: pending });
+        await page.goto("/");
+        if (phone) await page.getByRole("button", { name: "Menu", exact: true }).click();
+        await page.getByTestId("side-room-room-eng").click();
+        if (width < 1100) await page.getByTestId("room-narrow-board").click();
+        await expect(cols.first()).toBeVisible();
+        await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity).map((a) => a.finished.catch(() => {}))));
+      };
+      const box = async (id: string) => (await needs.getByTestId(id).boundingBox())!;
+      const gap = (x: Awaited<ReturnType<typeof box>>, y: typeof x) => Math.max(y.x - x.x - x.width, y.y - x.y - x.height);
+
+      // nothing was scrolled: all of the column's width is in view, and it is first for the keyboard and a screen reader too
+      await open([ASKS.command.omher]);
+      await page.screenshot({ path: info.outputPath("board.png") });
+      const column = (await needs.boundingBox())!;
+      expect(await order()).toEqual(["needs_you", "todo", "working", "checking", "done"]);
+      expect(column.x).toBeGreaterThanOrEqual(0);
+      expect(column.x + column.width).toBeLessThanOrEqual(width);
+      await page.getByTestId("room-board-select").focus();
+      await page.keyboard.press("Tab");
+      await expect(needs.locator(":focus")).toHaveAttribute("data-testid", "room-card-deny");
+
+      if (phone) {
+        for (const id of ["room-card-deny", "room-card-allow"]) expect((await box(id)).height).toBeGreaterThanOrEqual(44);
+        expect(gap(await box("room-card-deny"), await box("room-card-allow"))).toBeGreaterThanOrEqual(8);
+        await open([ASKS.long_command.omher]);
+        await page.screenshot({ path: info.outputPath("long.png") });
+        expect((await box("room-ask-show-all")).height).toBeGreaterThanOrEqual(44);
+        expect(gap(await box("room-ask-show-all"), await box("room-card-deny"))).toBeGreaterThanOrEqual(8);
+        await page.getByTestId("room-narrow-chat").tap();
+        expect((await page.getByTestId("room-pending-actions").getByTestId("room-ask-show-all").boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      }
+
+      // with nothing waiting the columns keep their usual order
+      await open([]);
+      expect(await order()).toEqual(["todo", "working", "checking", "needs_you", "done"]);
+    });
+  });
+}
