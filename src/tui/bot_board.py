@@ -142,13 +142,13 @@ from .width import (
 
 BOARD_TITLE = "Hermes bots"
 WATCHES_TITLE = "Hermes watches"
-BOARD_KEYS = "↑↓ move  Enter/l open  Tab/1/2 tab  / filter  r refresh  q close"
-WATCHES_KEYS = "↑↓ move  Enter/l detail  n new  Tab/1/2 tab  / filter  r refresh  q close"
+BOARD_KEYS = "q close  ↑↓ move  Enter/l open  Tab/1/2 tab  / filter  r refresh"
+WATCHES_KEYS = "q close  ↑↓ move  Enter/l detail  n new  Tab/1/2 tab  / filter  r refresh"
 WATCH_REMEDIATION_KEYS = "e prepare worktree fix"
-WATCH_DETAIL_KEYS = "a actions  f draft fix  x draft run-once  / search  ←/h back  r refresh  q close"
-MESSAGE_KEYS = "↑↓ scroll  g/G ends  / search  ←/h back  r refresh  q close"
-TEMPLATE_SOURCE_KEYS = "↑↓/1-0 pick source  Enter/l next  ←/h/Esc cancel"
-TEMPLATE_FORM_KEYS = "Tab/↑↓ field  ←/→ interval  Enter stage prompt  Esc back"
+WATCH_DETAIL_KEYS = "q close  ←/h back  a actions  f draft fix  x draft run-once  / search  r refresh"
+MESSAGE_KEYS = "q close  ←/h back  ↑↓ scroll  g/G ends  / search  r refresh"
+TEMPLATE_SOURCE_KEYS = "←/h/Esc cancel  ↑↓/1-0 pick source  Enter/l next"
+TEMPLATE_FORM_KEYS = "Esc back  Tab/↑↓ field  ←/→ interval  Enter stage prompt"
 BOARD_REFRESH_SECONDS = 5.0
 ACTIVE_WINDOW_SECONDS = 24 * 3600
 ACTIVE_HOURS = 24

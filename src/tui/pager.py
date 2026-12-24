@@ -56,8 +56,9 @@ from .width import cluster_width, clusters, clusters_as_written
 
 ALT_SCREEN_ON = f"{CSI}?1049h"
 ALT_SCREEN_OFF = f"{CSI}?1049l"
-FOOTER_KEYS = "j/k line · space/b page · g/G ends · drag copies · q leaves"
-SEARCH_FOOTER_KEYS = "j/k line · space/b page · g/G ends · / search · drag copies · q leaves"
+WAY_OUT = "q leaves"  # first on the footer: a narrow screen cuts the row's end
+FOOTER_KEYS = "j/k line · space/b page · g/G ends · drag copies"
+SEARCH_FOOTER_KEYS = "j/k line · space/b page · g/G ends · / search · drag copies"
 WHEEL_LINES = 3  # what one wheel notch scrolls, as a terminal that turns the wheel into arrows sends it
 # A press this soon after a plain click released on the same cell is a double click (a word) or a triple (a row).
 CLICK_SECONDS = 0.5
@@ -230,9 +231,9 @@ class Pager:
     def _search_footer(self, theme: Theme) -> Line:
         if self._search_active:
             info = f"{len(self._search_matches)} matches" if self._search_query else "type to search"
-            return (Span(f" /{self._search_query}█ · {info} · Enter jump · Esc clear ", theme.status),)
+            return (Span(f" /{self._search_query}█ · Esc clear · {info} · Enter jump ", theme.status),)
         pos = f"{self._search_index + 1}/{len(self._search_matches)}" if self._search_matches else "0/0"
-        return (Span(f" /{self._search_query} ({pos}) · n/N next/prev · Esc clear ", theme.status),)
+        return (Span(f" /{self._search_query} ({pos}) · Esc clear · n/N next/prev ", theme.status),)
 
     def handle_mouse(self, event: Mouse, rows: int, now: float) -> str:
         """Act on one report; the text to copy when a drag ends or a double or triple click picks a word or a row,
@@ -309,9 +310,9 @@ class Pager:
         return [*footer[:-1], self._search_footer(theme)]
 
     def footer(self, position: str, theme: Theme) -> list[Line]:
-        """The `FOOTER_ROWS` rows under the page: the title, where the page is, and the keys."""
+        """The `FOOTER_ROWS` rows under the page: the way out, the title, where the page is, and the other keys."""
         keys = SEARCH_FOOTER_KEYS if self.SEARCHABLE else FOOTER_KEYS
-        return [(Span(f" {self.title} · {position} · {keys} ", theme.status),)]
+        return [(Span(f" {WAY_OUT} · {self.title} · {position} · {keys} ", theme.status),)]
 
     def _paint(self, row: int, line: Line, cols: int, parts: list[str]) -> None:
         """Add screen row `row`'s bytes to `parts`, unless the last frame left this very line there."""

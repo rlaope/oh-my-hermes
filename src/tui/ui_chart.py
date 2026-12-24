@@ -120,4 +120,4 @@ class ChartPager(Pager):
 
     def footer(self, position: str, theme: Theme) -> list[Line]:
         keys = "←→ range · " if len(self.view.ranges) > 1 else ""
-        return [(Span(f" {keys}Esc closes · ↑↓ scroll · {position} ", theme.status),)]
+        return [(Span(f" Esc closes · {keys}↑↓ scroll · {position} ", theme.status),)]

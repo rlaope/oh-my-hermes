@@ -316,6 +316,17 @@ class AppHistoryTests(unittest.TestCase):
         self.assertEqual(self.app.composer.text, "ls -la")
         self.assertEqual(self.client.calls, [])  # Enter took the match; it sent nothing
 
+    def test_sending_a_searched_match_gives_the_draft_back(self) -> None:
+        from test_tui_modes import type_text
+
+        type_text(self.app, "half")
+        self.app._on_input(key("r", ctrl=True))
+        type_text(self.app, "ls")
+        self.app._on_input(Key(ENTER))  # take the match
+        self.app._on_input(Key(ENTER))  # send it
+        self.assertEqual(self.app.composer.text, "half")
+        self.assertEqual(self.app.composer.history[-1], "ls -la")
+
     def test_esc_leaves_the_search_and_the_composer_as_it_was(self) -> None:
         from test_tui_modes import type_text
 

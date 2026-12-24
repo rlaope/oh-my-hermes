@@ -1974,6 +1974,34 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(self.composer.history, ["first", "second\nline", "first"])
         self.assertIsNone(self.composer.history_index)
 
+    def test_sending_a_recalled_entry_gives_the_draft_back(self) -> None:
+        shot = object()
+        composer = Composer(history=["older"])
+        typed(composer, "look ")
+        composer.insert_image("[Image #1]", shot)
+        composer.handle(Paste("a\n" * 20))
+        draft, sent = composer.shown(), composer.expanded()
+        press(composer, Key(UP), Key(UP))  # from the draft's last line to its first, then into history
+        self.assertEqual(press(composer, Key(ENTER)), ComposerAction(SUBMIT, "older"))
+        self.assertEqual((composer.shown(), composer.expanded(), composer.history_index), (draft, sent, None))
+        self.assertEqual(press(composer, Key(ENTER)).images, (("[Image #1]", shot),))
+        self.assertEqual(composer.text, "")
+
+    def test_a_searched_entry_is_recalled_as_up_recalls_it(self) -> None:
+        typed(self.composer, "draft")
+        self.composer.recall("first")
+        self.assertEqual((self.composer.text, self.composer.history_index), ("first", 0))
+        self.assertEqual(press(self.composer, Key(ENTER)).text, "first")
+        self.assertEqual(self.composer.text, "draft")
+
+    def test_undo_takes_back_a_searched_entry_and_an_unknown_one_changes_nothing(self) -> None:
+        typed(self.composer, "draft")
+        self.composer.recall("never sent")
+        self.assertEqual((self.composer.text, self.composer.history_index), ("draft", None))
+        self.composer.recall("first")
+        press(self.composer, ctrl("_"))
+        self.assertEqual((self.composer.text, self.composer.history_index), ("draft", None))
+
     def test_history_keeps_an_entry_as_the_file_does_trimmed_and_once(self) -> None:
         # Hermes' history file keeps the trimmed text (`history.append_entry`); this session's history matches it.
         recorded: list[str] = []
