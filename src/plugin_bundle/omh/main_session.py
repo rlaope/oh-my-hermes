@@ -178,7 +178,7 @@ def _hand_over(home: Path) -> str:
     return ("[OMH main session] Everyday jobs are yours, now and without a task: apps, the screen, websites, accounts, messages, mail, reminders, "
             "notes, a search or a comparison, the person's own files outside a project. Use your own and connected tools, the shell too; a "
             "worker cannot click, type or ask. You answer conversation and questions about files, the web, tasks or how one would do "
-            "something. Only what changes the code or files of a project, or takes long work in one, goes to the worker "
+            "something. Only what changes the code or files of a project, keeps watch there, or takes long work in one, goes to the worker "
             f"`{card_contract.worker(home)}` as one task{place}; never do that here, nor turn it down for a tool you lack: the worker has it.{board} A complaint, a "
             "wish or a hint that something in the project is wrong is such work too, however vague: file the task that finds the cause and "
             "settles it, not a diagnosis or a list of things to check.\n"
