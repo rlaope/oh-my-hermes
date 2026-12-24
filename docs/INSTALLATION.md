@@ -5001,8 +5001,8 @@ chats, but not Hermes' own terminal chat (`hermes`).
 - The result says what you have now and at most two things that are weak,
   unchecked or were decided for you. The line `✓ OMH` below it is the check OMH
   ran itself. The rest is on the card.
-- If Hermes is killed while it writes you a result, the result stands under the
-  answer to your next message.
+- If Hermes is killed while it writes you a result, the result comes right after
+  the answer to your next message.
 - A worker's question reaches you as it stands, and only you can answer it.
 - What one go cannot settle stays open: "keep the open issues below 10", "get the
   site ready by Friday". It is one task on the board with a line `Stays open:`,
