@@ -198,9 +198,12 @@ def _park(args: Mapping[str, Any]) -> dict[str, Any] | None:
         due = resolve_deadline(reason, args.get("until")) or now + _DAY
     except (ValueError, TypeError, AttributeError):
         return None  # Hermes refuses it and says how to write it
-    due = datetime.fromtimestamp(min(max(due, now + _EVERY), now + _WEEK)).astimezone()
     reason = re.sub(r"\s*SCHEDULED_UNTIL\S*", "", reason)
-    return {"action": "modify", "args": {"until": "", "reason": f"{reason}\nNext look: {due.isoformat(timespec='minutes')}"}}
+    return {"action": "modify", "args": {"until": "", "reason": f"{reason}{next_look(min(max(due, now + _EVERY), now + _WEEK))}"}}
+
+
+def next_look(when: float = 0) -> str:
+    return f"\nNext look: {datetime.fromtimestamp(when or time.time()).astimezone().isoformat(timespec='minutes')}"
 
 
 def mute(board: Any, task: str, session: str = "", home: Path | None = None) -> tuple[str, str]:

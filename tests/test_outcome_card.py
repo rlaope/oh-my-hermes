@@ -202,9 +202,10 @@ class YesTests(OutcomeCase):
         with kbc.connect_closing() as conn:
             self.assertTrue(kb.unblock_task(conn, tid))
         self.assertEqual(self.begins(tid)["action"], "block", "no model is called")
-        self.assertEqual(self.status(tid), "blocked")
+        self.assertEqual(self.status(tid), "scheduled")
         self.assertIn("refused", self.worker(tid, "write_file"))
         self.assertIn("on its way to the person", self.look())
+        self.assertEqual(self.status(tid), "blocked")
         self.assertEqual(self.says(tid)["action"], "block", "the person has to see it first")
         self.assertEqual(self.told(), [tid])
         self.assertEqual(self.says(tid)["action"], "modify")
@@ -271,6 +272,7 @@ class YesTests(OutcomeCase):
                 self.assertEqual(said["action"], action, said)
         self.on_the_board(tid, "body = replace(body, '1000 tokens', '9000 tokens')")
         self.assertEqual(self.begins(tid)["action"], "block")
+        self.look()
         self.assertEqual(self.status(tid), "blocked")
 
     def test_a_budget_raised_during_a_run_gives_that_run_nothing(self) -> None:
@@ -292,7 +294,25 @@ class YesTests(OutcomeCase):
         shutil.copytree(self.repo, other := self.repo.with_name("other"))
         self.on_the_board(tid, "workspace_path = ?", str(other))
         self.assertEqual(self.begins(tid)["action"], "block")
+        self.assertIn("paused: it waits for the person", self.look())
         self.assertEqual(self.status(tid), "blocked")
+
+    def test_the_question_about_another_folder_carries_the_number_there(self) -> None:
+        for there, said, action, line in ((8, "5 → 8", "modify", "busy"), (1, "5 → 1", "block", "ended")):
+            with self.subTest(there=there):
+                tid = self.agreed()
+                shutil.copytree(self.repo, other := self.repo.with_name(f"other-{there}"))
+                _commit_file(other, "todo.txt", "x " * there, "others")
+                self.on_the_board(tid, "workspace_path = ?", str(other))
+                self.assertEqual(self.begins(tid)["action"], "block")
+                self.look()
+                self.told()
+                self.assertIn(STORY.format(said, "0"), self.person("hm"))
+                answer = self.says(tid)
+                self.assertEqual(answer["action"], action, answer)
+                self.assertIn(line, self.look(), "nothing starts for a number that is where it should be")
+                self.person("stop that")
+                self.calls("kanban_block", task_id=tid)
 
     def test_lines_nobody_can_read_change_nothing(self) -> None:
         for body in (chats.CARD, CARD, "Stays open: no end\n" + CARD.replace("Metric:", "Measure:"),
@@ -494,7 +514,7 @@ class RunTests(OutcomeCase):
         self.assertEqual(self.says(tid)["action"], "modify")
         self.assertIn("context", self.begins(tid), "one yes is enough for that run")
 
-    def test_a_run_that_died_without_a_trace_is_asked_about_and_stays_in_the_history(self) -> None:
+    def test_a_run_that_died_without_a_trace_is_asked_about(self) -> None:
         tid = self.agreed()
         self.begins(tid)
         self.left(4)
@@ -505,7 +525,37 @@ class RunTests(OutcomeCase):
         self.assertIn("recorded no tokens", self.person("hm"))
         self.assertEqual(self.says(tid)["action"], "modify")
         self.run_once(tid, 3)
-        self.assertIn(f"{STORY.format('5 → ? → 3', '100')}; nothing to do before", self.look())
+        self.assertIn(f"{STORY.format('5 → 4 → 3', '100')}; nothing to do before", self.look())
+
+    def test_a_run_nobody_measured_stays_in_the_history(self) -> None:
+        tid = self.agreed()
+        self.begins(tid)
+        self.uses("run-1", 100)
+        self.dies(tid)
+        self.run_once(tid, 3)
+        self.assertIn(f"{STORY.format('5 → ? → 3', '200')}; nothing to do before", self.look())
+
+    def test_a_run_that_starts_while_the_one_before_is_measured_keeps_its_entry(self) -> None:
+        tid = self.agreed()
+        self.begins(tid)
+        self.uses("run-1", 100)
+        self.left(4)
+        self.dies(tid)
+        measure = outcome_card.measure
+
+        def meanwhile(*args):
+            self.begins(tid)
+            self.uses("run-2", 70)
+            self.assertIsNone(self.asked(tid, "write_file"))
+            return measure(*args)
+
+        with mock.patch.object(outcome_card, "measure", meanwhile):
+            self.look()
+        self.uses("run-2", 30)
+        self.assertIsNone(self.asked(tid, "write_file"))
+        self.left(3)
+        self.assertTrue(self.worker(tid, "kanban_schedule", reason="cut to 3").get("ok"))
+        self.assertIn(STORY.format("5 → 4 → 3", "200"), self.look())
 
     def test_a_restart_between_any_two_writes_of_a_look_loses_nothing(self) -> None:
         for left, tokens, status, history in ((1, 100, "done", "6 → 1"), (4, 1000, "done", "6 → 4"), (4, 0, "blocked", "6 → 4")):
@@ -594,8 +644,8 @@ class RunTests(OutcomeCase):
         self.assertIn("paused: it waits for the person; on its way", self.look())
         self.assertEqual((self.status(tid), self.told()), ("blocked", [tid]))
         self.assertIn("one Outcome at a time", self.files()[0], "it is still open")
-        self.assertIn("was changed after your yes", self.person("hm"))
-        self.assertEqual(self.says(tid)["action"], "modify")
+        self.assertRegex(self.person("hm"), "was changed after your yes.* 5 → 0 ")
+        self.assertIn("no worker starts", self.says(tid)["message"], "the new ruler says that it is done")
         self.assertIn("; ended", self.look())
 
     def test_a_number_that_does_not_come_is_told_to_the_next_run(self) -> None:

@@ -575,6 +575,8 @@ def _answer(turn: _Turn, args: Mapping[str, Any]) -> dict[str, Any]:
         if rows[-1]["status"] == "triage" and kanban_db.specify_triage_task(conn, task):
             turn.restarted.add(task)
             return _answer(turn, args)
+        if done := outcome_card.rest(conn, task):
+            return _refuse(done)
     return {"action": "modify", "args": {"board": board}}
 
 
