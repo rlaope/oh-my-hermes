@@ -260,6 +260,39 @@
         "command": "chmod 777 notes; API_TOKEN=***",
         "description": "world-writable permissions"
       }
+    },
+    "hermes_masked_carriage_return": {
+      "hermes": {
+        "approval": {
+          "choices": [
+            "once",
+            "deny"
+          ],
+          "command": "gh-tool --token \\rbuild$...done",
+          "description": "pipe remote content to shell",
+          "execution_generation": 1,
+          "kind": "approval",
+          "prompt_id": "req-cr",
+          "request_id": "req-cr"
+        },
+        "execution_generation": 1,
+        "kind": "approval",
+        "member_id": "default",
+        "request_id": "req-cr",
+        "run_id": null,
+        "session_id": "room-session",
+        "task_id": "t_ask_cr"
+      },
+      "omher": {
+        "kind": "approval",
+        "member_id": "default",
+        "display_name": "Hermes",
+        "task_id": "t_ask_cr",
+        "execution_generation": 1,
+        "request_id": "req-cr",
+        "command": "gh-tool --token \\rbuild$...done",
+        "description": "pipe remote content to shell"
+      }
     }
   }
 }
