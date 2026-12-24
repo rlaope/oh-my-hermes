@@ -158,6 +158,7 @@ export function useSideSplit(bots: Sec, terms: Sec, mins: readonly [number, numb
           finish(true);
           return;
         }
+        if (total <= 2 * SPLIT_MIN) return; // each at its least: no room to move, so the saved share stays
         last = clampSplit(total, hb + ev.clientY - y0);
         setShare(last);
       };
@@ -190,6 +191,7 @@ export function useSideSplit(bots: Sec, terms: Sec, mins: readonly [number, numb
     if (!d) return;
     e.preventDefault();
     const [hb, ht] = heights();
+    if (hb + ht <= 2 * SPLIT_MIN) return;
     const next = clampSplit(hb + ht, hb + d);
     save(next);
     setShare(next);

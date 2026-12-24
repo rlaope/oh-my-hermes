@@ -170,6 +170,26 @@ test.describe("a short desktop window", () => {
       await expect.poll(() => wrong(page)).toEqual([]);
     });
 
+  test("the split keeps its saved share where there is no room to move it", async ({ page }) => {
+    await bots(page);
+    await rooms(9);
+    await page.addInitScript(() => localStorage.setItem("omher.side.split", "0.7"));
+    await page.setViewportSize({ width: 1280, height: 520 });
+    await page.goto("/");
+    await expect(page.getByTestId("side-room-room-short-0")).toBeVisible();
+    await expect.poll(() => wrong(page)).toEqual([]);
+    const saved = () => page.evaluate(() => localStorage.getItem("omher.side.split"));
+    const split = page.getByTestId("side-split");
+    await split.press("ArrowDown");
+    expect(await saved()).toBe("0.7");
+    const at = (await split.boundingBox())!;
+    await page.mouse.move(at.x + 40, at.y + 5);
+    await page.mouse.down();
+    await page.mouse.move(at.x + 40, at.y + 30, { steps: 3 });
+    await page.mouse.up();
+    expect(await saved()).toBe("0.7");
+  });
+
   test("Room settings ends inside the window and scrolls to Save", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await rooms(1);
