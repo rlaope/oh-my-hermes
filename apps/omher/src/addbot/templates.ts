@@ -6,9 +6,9 @@
 export const PROFILE_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 /** Names Hermes keeps for itself (`hermes_cli/profiles.py` `_RESERVED_NAMES`); `default` is the main profile. */
 export const PROFILE_RESERVED: readonly string[] = ["hermes", "default", "test", "tmp", "root", "sudo"];
-/** OMH's own TUI runtime profile (`TUI_PROFILE`): neither `omh update` nor `omh apply --profile` gives it OMH's skills. */
+/** OMH's own TUI runtime profile (`TUI_PROFILE`): `omh apply --profile` refuses it. */
 export const OMH_PROFILES: readonly string[] = ["omh-tui"];
-/** OMH's one-profile registration (`omh apply --profile`): the command the page shows, never runs. */
+/** What turns oh-my-hermes on in one bot: the bridge runs it for a new bot, and the page shows it when that failed. */
 export const skillSyncCmd = (bot: string) => `omh apply --profile ${bot}`;
 /** The skill that applies a template, as the `/command` Hermes registers for it. */
 export const APPLY_SKILL = "omh-bot-template";

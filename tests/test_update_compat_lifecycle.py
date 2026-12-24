@@ -338,7 +338,7 @@ class ProfileCompatibilityTests(unittest.TestCase):
             (profiles / ".deleted" / "deleted").touch()
             self.assertEqual([name for name, path in hermes_profile_dirs(home)], expected)
 
-    def test_sync_ignores_log_cache_shells_but_bootstraps_existing_profile(self):
+    def test_sync_ignores_log_cache_shells_and_leaves_a_profile_without_omh_alone(self):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
             home = root / "hermes"
@@ -352,9 +352,9 @@ class ProfileCompatibilityTests(unittest.TestCase):
                                            "update", "--core", "--json"])
             self.assertEqual(code, 0, (stdout, stderr))
             rows = json.loads(stdout)["hermes_profiles"]
-            self.assertEqual([row["profile"] for row in rows], ["bot"])
+            self.assertEqual(rows, [{"profile": "bot", "status": "off"}])
             self.assertEqual(sorted(path.name for path in ghost.iterdir()), ["cache", "logs"])
-            self.assertTrue((good / "config.yaml").is_file())
+            self.assertEqual([path.name for path in good.iterdir()], ["SOUL.md"])
             self.assertTrue((home / "config.yaml").is_file(), "primary/default home remains supported")
 
 

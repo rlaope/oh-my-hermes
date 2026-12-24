@@ -24,6 +24,7 @@ from ..config_adapter import (
     plugin_is_enabled,
     plugin_load_timeout_setting,
     plugins_enabled_extension_error,
+    config_is_readable,
     config_stream_error,
     read_config,
 )
@@ -56,6 +57,7 @@ from ..install.plugin_loader_observation import observe_real_loader_registration
 from ..install.skill_registration import (
     AMBIGUOUS_REGISTRATION_NEXT_ACTION,
     ambiguous_registration_message,
+    ambiguous_registration_repair,
     external_dir_key,
     hermes_profile_dirs,
     isolated_profile_skill_entries,
@@ -1705,11 +1707,17 @@ def _external_dir_ambiguity_checks(paths: OmhPaths, config_text: str) -> list[Ch
         hermes_home=paths.hermes_home,
         current=current,
     )
-    checks = [_ambiguity_check("external_dir_ambiguity", registration_home_label(paths.hermes_config_path), entries)]
-    for name, profile_dir in hermes_profile_dirs(paths.hermes_home):
-        profile_paths = _profile_paths(paths, profile_dir)
+
+    def action(home: OmhPaths, text: str, named: list[str]) -> str:
+        if len(named) < 2 or _update_reaches(home, text):
+            return AMBIGUOUS_REGISTRATION_NEXT_ACTION
+        return f"{ambiguous_registration_repair(named, home, current=current)}; `omh update` does not change that home"
+
+    label = registration_home_label(paths.hermes_config_path)
+    checks = [_ambiguity_check("external_dir_ambiguity", label, entries, action(paths, config_text, entries))]
+    for name, profile_paths, profile_config in _bot_profiles(paths):
         profile_entries = registered_managed_entries(
-            read_config(profile_paths.hermes_config_path),
+            profile_config or "",
             managed_skill_dir_candidates(profile_paths, current=current),
             hermes_home=profile_paths.hermes_home,
             current=current,
@@ -1720,19 +1728,44 @@ def _external_dir_ambiguity_checks(paths: OmhPaths, config_text: str) -> list[Ch
                     f"external_dir_ambiguity:{name}",
                     registration_home_label(profile_paths.hermes_config_path, profile=name),
                     profile_entries,
+                    action(profile_paths, profile_config or "", profile_entries),
                 )
             )
     return checks
 
 
-def _ambiguity_check(name: str, label: str, entries: list[str]) -> Check:
+def _bot_profiles(paths: OmhPaths) -> list[tuple[str, OmhPaths, str | None]]:
+    """Every bot profile with its homes and config, None for a config that cannot be opened or decoded.
+
+    Hermes loads a home's `skills.external_dirs` whether or not the OMH plugin
+    is on there, so a check about those directories reads every profile.
+    """
+    rows: list[tuple[str, OmhPaths, str | None]] = []
+    for name, profile_dir in hermes_profile_dirs(paths.hermes_home):
+        profile_paths = _profile_paths(paths, profile_dir)
+        try:
+            rows.append((name, profile_paths, read_config(profile_paths.hermes_config_path)))
+        except (OSError, UnicodeError):
+            rows.append((name, profile_paths, None))
+    return rows
+
+
+def _update_reaches(paths: OmhPaths, config_text: str) -> bool:
+    """Whether the OMH plugin is there and on in this home: `omh update` changes nothing in any other."""
+    readable = plugin_enablement_is_readable(config_text)
+    return readable and os.path.lexists(paths.hermes_plugin_dir) and plugin_is_enabled(config_text, PLUGIN_NAME)
+
+
+def _ambiguity_check(
+    name: str, label: str, entries: list[str], next_action: str = AMBIGUOUS_REGISTRATION_NEXT_ACTION
+) -> Check:
     if len(entries) > 1:
         return Check(
             name,
             True,
             ambiguous_registration_message(label, entries),
             severity="warning",
-            next_action=AMBIGUOUS_REGISTRATION_NEXT_ACTION,
+            next_action=next_action,
         )
     if entries:
         return Check(name, True, f"{label} names one OMH-managed skills directory: {entries[0]}")
@@ -1763,19 +1796,25 @@ def _external_dir_unregistered_copy_check(paths: OmhPaths, config_text: str) -> 
     if not copy.is_dir():
         return Check("external_dir_unregistered_copy", True, f"no pre-pointer skills copy at {copy}")
     registered_by: list[str] = []
-    if external_dir_registered(external_dirs(config_text), copy, hermes_home=paths.hermes_home):
-        registered_by.append(registration_home_label(paths.hermes_config_path))
-    for name, profile_dir in hermes_profile_dirs(paths.hermes_home):
-        profile_paths = _profile_paths(paths, profile_dir)
-        profile_dirs = external_dirs(read_config(profile_paths.hermes_config_path))
-        if external_dir_registered(profile_dirs, copy, hermes_home=profile_paths.hermes_home):
-            registered_by.append(registration_home_label(profile_paths.hermes_config_path, profile=name))
+    unknown: list[str] = []
+    for name, home, text in [(None, paths, config_text), *_bot_profiles(paths)]:
+        label = registration_home_label(home.hermes_config_path, profile=name)
+        if external_dir_registered(external_dirs(text or ""), copy, hermes_home=home.hermes_home):
+            registered_by.append(label)
+        elif text is None or not config_is_readable(text):
+            unknown.append(label)
     if registered_by:
         return Check(
             "external_dir_unregistered_copy",
             True,
             f"pre-pointer skills copy at {copy} is still registered by {', '.join(registered_by)}; "
-            f"`omh update` migrates that registration to {paths.skills_dir}",
+            f"`omh update` migrates that registration to {paths.skills_dir} where OMH is on",
+        )
+    if unknown:
+        return Check(
+            "external_dir_unregistered_copy",
+            True,
+            f"pre-pointer skills copy at {copy}: keep it, OMH cannot read in {', '.join(unknown)} whether it is in use",
         )
     try:
         directory_mtime = (
@@ -3360,7 +3399,8 @@ def _profile_omh_home_binding_checks(paths: OmhPaths) -> list[Check]:
     multiplexed process (#2037), and under a primary whose store is not
     `~/.omh` it binds `~/.omh` when the profile runs as its own Hermes
     process while its managed skills come from the primary's store
-    (#1967).
+    (#1967). Asked only where Hermes loads the plugin at all: a profile
+    without OMH has nothing to bind.
 
     A profile whose `.env` names `OMH_HOME` beside a `settings.omh_home` OMH
     did not write, under any primary: the setting outranks the `.env` in the
@@ -3372,12 +3412,13 @@ def _profile_omh_home_binding_checks(paths: OmhPaths) -> list[Check]:
     state = read_state(paths) or {}
     record = state.get(MANAGED_CONFIG_WRITES_STATE_KEY)
     checks: list[Check] = []
-    for name, profile_dir in hermes_profile_dirs(paths.hermes_home):
-        config_path = _profile_paths(paths, profile_dir).hermes_config_path
-        env_path = profile_dir / ".env"
-        env_names_store = bool(env_key_names(profile_dir, allowed=("OMH_HOME",)))
+    for name, profile_paths, config_text in _bot_profiles(paths):
+        if config_text is None:
+            continue
+        config_path, env_path = profile_paths.hermes_config_path, profile_paths.hermes_home / ".env"
+        env_names_store = bool(env_key_names(profile_paths.hermes_home, allowed=("OMH_HOME",)))
         try:
-            found, value = runtime_paths.omh_home_setting(read_config(config_path))
+            found, value = runtime_paths.omh_home_setting(config_text)
         except runtime_paths.RuntimeBindingError:
             # A setting the plugin's scan refuses is still the profile's own.
             found, value = True, None
@@ -3402,7 +3443,7 @@ def _profile_omh_home_binding_checks(paths: OmhPaths) -> list[Check]:
                 )
             )
             continue
-        if found or env_names_store:
+        if found or env_names_store or not _update_reaches(profile_paths, config_text):
             continue
         checks.append(
             Check(

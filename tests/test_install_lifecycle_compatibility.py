@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _cli_harness import run_cli, turn_omh_on
 from _local_package import load_local_package
 from _platform_support import requires_symlinks
 
@@ -119,12 +119,19 @@ class LifecycleCompatibilityTests(unittest.TestCase):
         for key in ("skills", "skills_dir", "source", "command_package", "workflow_content", "release_update"):
             self.assertIn(key, payload)
 
+    def break_profile_with_omh(self, config):
+        """OMH turned on in every profile here, then `config` made unreadable."""
+        self.write(config, "model: original\n")
+        base = ["--hermes-home", str(self.hermes), "--omh-home", str(self.store)]
+        self.assertEqual(run_cli([*base, "update", "--core"])[0], 0)
+        turn_omh_on(base)
+        config.write_bytes(b"plugins: \xff\n")
+
     def test_update_invalid_utf8_reports_partial_and_continues(self):
         bad = self.hermes / "profiles" / "a-bad" / "config.yaml"
-        bad.parent.mkdir(parents=True)
-        bad.write_bytes(b"plugins: \xff\n")
         good = self.hermes / "profiles" / "z-good"
         self.write(good / "config.yaml", "model: original\n")
+        self.break_profile_with_omh(bad)
         code, stdout, stderr = run_cli(["--hermes-home", str(self.hermes), "--omh-home", str(self.store),
                                        "update", "--core", "--json"])
         payload = json.loads(stdout)
@@ -134,14 +141,12 @@ class LifecycleCompatibilityTests(unittest.TestCase):
         self.assertNotIn("Traceback", stderr)
         rows = {row["profile"]: row for row in payload["hermes_profiles"]}
         self.assertEqual(rows["a-bad"]["status"], "failed")
-        self.assertEqual(rows["z-good"]["status"], "bootstrapped")
+        self.assertEqual(rows["z-good"]["status"], "refreshed")
         self.assertEqual(bad.read_bytes(), b"plugins: \xff\n")
         self.assertIn("original", (good / "config.yaml").read_text(encoding="utf-8"))
 
     def test_human_partial_update_does_not_claim_completion(self):
-        bad = self.hermes / "profiles" / "bad" / "config.yaml"
-        bad.parent.mkdir(parents=True)
-        bad.write_bytes(b"plugins: \xff\n")
+        self.break_profile_with_omh(self.hermes / "profiles" / "bad" / "config.yaml")
         code, stdout, stderr = run_cli(["--hermes-home", str(self.hermes), "--omh-home", str(self.store),
                                        "update", "--core"], output_json=False)
         self.assertNotEqual(code, 0, stderr)

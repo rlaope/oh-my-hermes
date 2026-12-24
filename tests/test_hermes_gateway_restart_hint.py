@@ -15,7 +15,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _cli_harness import run_cli
+from _cli_harness import run_cli, turn_omh_on
 
 from omh.maintenance.hermes_gateway import gateway_restart_hint, gateway_restart_hints, recorded_gateway_starts
 from omh.paths import OmhPaths
@@ -254,10 +254,10 @@ class UpdatePrintsRestartHintsTests(unittest.TestCase):
             hermes_home = root / ".hermes"
             mbot = hermes_home / "profiles" / "mbot"
             mbot.mkdir(parents=True)
-            # Seed genuine profile identity before setup registers the profile.
             (mbot / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
             status, _, stderr = run_cli(self._base(root) + ["setup"])
             self.assertEqual(status, 0, stderr)
+            turn_omh_on(self._base(root))
             # Started well before the bundle setup installed above.
             stale_start = datetime.now(UTC).timestamp() - 86400
             _write_home(hermes_home, starts=[stale_start], pid_record=_record(hermes_home), installed_at=None)

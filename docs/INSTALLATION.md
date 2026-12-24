@@ -4109,19 +4109,18 @@ OMH's setup footprint is intentionally bounded:
 - It installs managed Hermes-visible skills and records local status contracts.
 - It can repair or reapply managed `skills.external_dirs` when a Hermes
   profile drifts.
-- It applies the same managed registration to every Hermes bot profile —
-  each an independent home under `~/.hermes/profiles/<name>` — so Desktop bot
-  chats see the same OMH skills as the default chat. See
+- It refreshes the same registration in the Hermes bot profiles where OMH is
+  on, and leaves every other profile as it is. See
   [Bot Profiles](#bot-profiles).
-- It enables the managed `omh` plugin and selects the OMH memory provider only
-  when the corresponding provider slot is free. Existing foreign ownership is
-  preserved.
+- It enables the managed `omh` plugin. On the first setup of a home it also
+  selects the OMH memory provider when that slot is free; a provider you chose
+  or emptied is never changed after that, unless you pass `--memory-mode`.
 - It writes no display key and installs nothing into Hermes' terminal: bare
   `hermes` is stock Hermes, and bare `omh` opens the OMH TUI. An install made
   by an earlier version, which wrote `display.interface`, `display.skin` and
   `display.sections` and installed a status widget and skin files, is migrated
-  once per config by the next `omh setup` or `omh update`, primary home and
-  every bot profile alike: see
+  once per config by the next `omh setup` or `omh update`, in the primary home
+  and in the bot profiles where OMH is on: see
   [Returning `hermes` to stock Hermes](#returning-hermes-to-stock-hermes).
   `--no-omh-tui` is accepted and does nothing; setup and update ask no
   display question.
@@ -4144,8 +4143,8 @@ selection. Model-alias writes remain a separate preview-and-approval step.
 
 For normal managed refresh, `omh update --json` emits exactly one final JSON
 document after plugin, registration and profile processing, preserving existing
-install fields. Inspect `hermes_profiles` for refreshed, bootstrapped,
-`host_managed`, `unregistered_kept` and failed rows, not just installed skills.
+install fields. Inspect `hermes_profiles` for `refreshed`, `host_managed`,
+`off`, `unreadable` and `failed` rows, not just installed skills.
 An unreadable/invalid-UTF-8 or protected profile is named as failed; later healthy
 profiles still synchronize, without rewriting the unreadable config. A required
 refresh failure produces `status: partial`, `failures`, `exit_code: 1` and a
@@ -4234,11 +4233,11 @@ it, the first line says that instead of naming stock Hermes.
 `--dry-run` previews it and writes nothing. A home that is not registered
 (one `--skip-apply` left that way, or a home or bot profile that opted out
 with `omh uninstall --registration-only`) keeps its config as it is, since
-registering is what carries the release. `omh update` still removes the
-widget and the skin files its manifest records there, keeping the skin its
-config names, and so does `omh setup` for such a bot profile; for the
-primary home, `omh setup` registers it again and runs the release in the
-same write.
+registering is what carries the release. In the primary home `omh update`
+still removes the widget and the skin files its manifest records there,
+keeping the skin its config names, and `omh setup` registers it again and
+runs the release in the same write. Such a bot profile keeps its files too,
+until `omh apply --profile <name>` or an uninstall.
 
 ### TUI Themes
 
@@ -4322,23 +4321,37 @@ Rules worth knowing:
 
 Hermes bot profiles (`hermes profile create`, Desktop bot chats) are fully
 independent Hermes homes under `~/.hermes/profiles/<name>` — each with its own
-`config.yaml`, skills resolution, and plugin directory. A registration written
-only to the primary home never reaches them, which is why a bot chat can show
-zero OMH skills while the default chat has the full set.
+`config.yaml`, skills resolution, and plugin directory — and you decide for
+each one whether OMH is on:
 
-`omh setup` and `omh update` sync every profile automatically:
-
-- an already-registered profile is refreshed to the running version — its
+- `omh apply --profile <name>` turns OMH on in one profile. Nothing else does,
+  except omher's New bot, which runs that command for the bot you just made.
+- `omh setup` and `omh update` refresh the profiles where OMH is on: the
   plugin bundle, under the same manifest-checked refusals the primary home
   gets, and the same display release
-  ([Returning `hermes` to stock Hermes](#returning-hermes-to-stock-hermes));
-- a profile with no OMH bundle at all — including a bot created after
-  install — gets the full bootstrap on the next `omh setup` or `omh update`;
-- a deliberately unregistered profile (see below) is left alone.
+  ([Returning `hermes` to stock Hermes](#returning-hermes-to-stock-hermes)).
+- Every other profile stays byte for byte as it is, and setup and update name
+  those profiles and the command in one line.
 
-A bot made after install does not have to wait for the next update:
+OMH is on in a home when its plugin folder is there, `omh` is in
+`plugins.enabled` and not in `plugins.disabled`, and the config registers an
+OMH skills folder. Take away any of the three, with `hermes plugins disable
+omh` or by hand, and OMH stays off there until you ask for it again. The
+primary home follows the same rule for `omh update`, which then says how to
+turn it on. `omh setup` is asking for OMH in the primary home, unless
+`plugins.disabled` names `omh`: then setup leaves that home as it is too.
+
+OMH reads `config.yaml` without a YAML parser. Comments, quotes, any indent
+and one-line `[a, b]` or `{key: [a]}` values read as Hermes reads them. Where
+`plugins` or `skills` uses an alias, a merge key, an anchor on the section or
+a bracketed value over several lines, or the file holds more than one YAML
+document, OMH cannot tell whether it is on: it changes nothing in that home
+(status `unreadable`), and setup and update say so and what to do, on a line
+of its own. `omh setup` on such a primary home stops with the reason.
+
 `omh apply --profile <name>` runs the same per-profile pass for that one
-profile and nothing else. It does not update OMH or its skill pack, does not
+profile and nothing else, and takes `omh` out of `plugins.disabled` there. It
+does not update OMH or its skill pack, does not
 read or write the main home or any other profile, makes no network call and
 runs no Hermes command; no other Hermes home or profile is touched. Like the
 update, it records the config write in OMH's own state file
@@ -4351,27 +4364,22 @@ not a live profile folder of its own under `<Hermes home>/profiles`: a link,
 or on Windows a junction, is refused, since the write would land in its
 target. The folder is checked again right before the first write, so a
 profile deleted or swapped for a link in between is refused too. It also
-refuses before `omh setup` has installed OMH's skills. A deliberately
-unregistered profile stays unregistered. A second run changes nothing.
+refuses before `omh setup` has installed OMH's skills. A second run changes
+nothing.
 
-A failure is never left looking like the opt-out. Before a bot's first
-bundle goes in, the registration runs as a dry run, so a config OMH cannot
-edit (`skills.external_dirs` that is not a list, say) fails the profile
-before anything is written to it; a write that still fails after the bundle
-went in removes that bundle again. Once the config is repaired, `omh apply
---profile <name>` or `omh update` sets the profile up. `omh update` takes the
-same path for every profile.
+Before anything is written, the registration runs as a dry run, so a config
+OMH cannot edit (`skills.external_dirs` that is not a list, say) fails
+the profile before anything is written to it; a write that still fails after
+the bundle went in removes that bundle again. Repair the config and run the
+command again.
 
-Exit codes: 0 the profile is registered, 1 it was left unregistered or the
-pass failed, 2 the name was refused and nothing was attempted. `--json`
-prints one object:
+Exit codes: 0 OMH is on there, 1 the pass failed, 2 the name was refused and
+nothing was attempted. `--json` prints one object:
 
-- registered, or a dry run of it: `profile`, `status` (`bootstrapped`,
+- turned on or refreshed, or a dry run of it: `profile`, `status` (`bootstrapped`,
   `refreshed` or `host_managed`), `registration` (`added`, `migrated` or
   `unchanged`), `registered_dir`, `retired_external_dirs`, `display_release`,
   `hermes_home`, `dry_run`, `gateway_restart_hint` (null on a dry run);
-- left unregistered: `status` `unregistered_kept`, with `registration`,
-  `display_release` and the same last three keys;
 - failed: `status` `failed`, `error`, and `plugin_bundle_rolled_back` when a
   bundle had to be taken back;
 - refused: `{"profile", "status": "refused", "reason", "dry_run"}`.
@@ -4708,9 +4716,8 @@ omh --hermes-home ~/.hermes/profiles/<name> uninstall --registration-only
 ```
 
 That removes every OMH-managed skills directory the profile's config named,
-whichever one it was registered at. The plugin directory stays in place as
-the opt-out marker; setup and update never re-register a profile in that
-state.
+whichever one it was registered at. The plugin directory stays in place;
+setup and update never re-register a profile in that state.
 
 Registration-only removes managed skill entries by real path, including the
 primary skill store A even when the profile selects a different runtime store B.
@@ -4718,8 +4725,6 @@ It also recognizes a configured runtime store's managed skills candidate; an
 arbitrary external directory is never owned just because its basename is
 `skills` or `omh`. It preserves store data, plugin files and plugin enablement:
 it does not disable the plugin. Desktop mounting must be observed separately.
-The remaining plugin directory plus absent managed registration is the opt-out
-marker; the next sync leaves that profile unregistered.
 
 OMH workflows are skill triggers, not Hermes slash commands, so they do not
 appear in the `/` autocomplete — in any chat, bot or default. Invoke them as

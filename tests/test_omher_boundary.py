@@ -621,7 +621,7 @@ RULES = (
     " `hermes profile alias <name>` for the person to run if they want one.",
     "The name is checked against Hermes' own rule (`validate_profile_name`: the page trims and lowercases it, then"
     " `^[a-z0-9][a-z0-9_-]{0,63}$`, and not `hermes`, `default`, `test`, `tmp`, `root` or `sudo`), not a profile"
-    " `omh update` skips (`omh-tui`, oh-my-hermes' own TUI profile, which never gets OMH's skills), and refused when"
+    " `omh apply` refuses (`omh-tui`, oh-my-hermes' own TUI profile, which never gets OMH's skills), and refused when"
     " anything of that name is already under `profiles/`, before anything runs; it is one argument.",
     "one at a time, stopped with that group after 330 seconds, Hermes' own 300 seconds for a create it runs through"
     " the default profile's gateway plus 30; that stop does not reach a create the gateway is running.",
@@ -631,6 +631,10 @@ RULES = (
     " is could not confirm: the page names what may exist and the command to check, `hermes profile list` (never run by"
     " omher), and lists, applies and sends nothing.",
     "omher writes no file in the profile.",
+    "Once Hermes has made the bot, the bridge runs OMH's own `omh --hermes-home <Hermes root> apply --profile <name>"
+    " --json` once (`run_omh_apply`, rule 43's `omh` and limits, stopped after 120 seconds), which turns oh-my-hermes on"
+    " in that one new profile: `omh setup` and `omh update` never do that, and the press is the person asking for it;"
+    " when it fails the page names the command.",
     "For the gallery this rule allows rule 43's `OMH_READS` table one more entry, `omh --hermes-home <Hermes root> profile"
     " bot-templates --json` (`bots.templates`), run only through `run_omh_read` under rule 43's limits, only when the"
     " person opens New bot;",
@@ -930,10 +934,11 @@ RULES = (
     "never signals a process (the exceptions are its own runs past their time, stopped through `_stop_run`, which only"
     " three functions call: `_run_hermes_argv`, for rule 41's `hermes mcp` run, rule 44's `hermes profile create` run,"
     " rule 52's computer-use runs, rule 71's `hermes config set` run, rule 73's `hermes auth list` read, rule 76's"
-    " `hermes profile delete` run and rule 78's `hermes config get` and `hermes config set` runs, `run_omh_read`, for rule 43's, rule 44's and rule 77's `omh` reads, and"
+    " `hermes profile delete` run and rule 78's `hermes config get` and `hermes config set` runs, `_run_omh`, for rule 43's, rule 44's and rule 77's `omh` reads and rule 44's `omh apply`, and"
     " `run_hermes_kanban`, for rule 74's `hermes kanban` runs), never calls a service manager",
     "The fourth is a new bot (rule 44): on the person's press, Hermes' own `hermes -p default profile create <name>"
-    " --no-alias` makes a new profile with its folder and files; omher writes none of them, and it changes no profile"
+    " --no-alias` makes a new profile with its folder and files, and OMH's own `omh apply --profile <name>` turns"
+    " oh-my-hermes on in it; omher writes none of them, and it changes no profile"
     " that already exists.",
     "The third is a bot's MCP apps (rule 41): on the person's press, Hermes' own `hermes -p <bot> mcp"
     " install|login|remove <name>` writes that profile's `config.yaml` `mcp_servers`, its `.env` and its `mcp-tokens/`;"
@@ -4665,9 +4670,9 @@ class RestartOneBotOnAPress(unittest.TestCase):
         self.assertNotIn("shell=True", self.src)
         # the bridge's own SIGTERM handler (it stops itself) is not a signal sent to anything; the one signal is
         # `_stop_run`: the stop of its own rule 41, 44, 52 or 71 Hermes run past its time (`_run_hermes_argv`) and rule
-        # 43's of its own `omh` read (`run_omh_read`)
+        # 43's of its own `omh` run (`_run_omh`)
         rest = self.src
-        for own in ("_run_hermes_argv", "run_omh_read", "run_hermes_kanban", "_stop_run"):  # run_hermes_kanban: rule 74
+        for own in ("_run_hermes_argv", "_run_omh", "run_hermes_kanban", "_stop_run"):  # run_hermes_kanban: rule 74
             rest = rest.replace(ast.get_source_segment(self.src, self.fns[own]), "")
         rest = rest.replace(ast.get_source_segment(self.src, self.fns["_windows_kill_tree"]), "")  # rule 49
         # rule 62: the git read _git built, stopped past its output cap or its time (FolderGitStateIsOneHardenedRead)
@@ -4677,7 +4682,7 @@ class RestartOneBotOnAPress(unittest.TestCase):
         for word in ("Popen", "os.kill", "send_signal", "killpg", "launchctl", "systemctl", "schtasks", "os.system"):
             self.assertNotIn(word, rest, word)
         self.assertNotIn("Popen", ast.get_source_segment(self.src, self.fns["_stop_run"]))
-        for own in ("_run_hermes_argv", "run_omh_read", "run_hermes_kanban"):
+        for own in ("_run_hermes_argv", "_run_omh", "run_hermes_kanban"):
             self.assertNotIn("kill", ast.get_source_segment(self.src, self.fns[own]).replace("_stop_run", ""), own)
         callers = [n for n, f in self.fns.items() if n != "run_hermes_restart"
                    and any(isinstance(c, ast.Name) and c.id == "run_hermes_restart" for c in ast.walk(f))]
@@ -6775,7 +6780,7 @@ class AppsThroughTheBotsOwnHermes(unittest.TestCase):
         stop = self._body("_stop_run")
         self.assertIn("os.killpg(proc.pid, signal.SIGKILL)", stop)
         self.assertIn("proc.wait(timeout=MCP_STOP_WAIT)", stop)
-        self.assertEqual(sorted(self._callers("_stop_run")), ["_run_hermes_argv", "run_hermes_kanban", "run_omh_read"])  # rules 41/44, 74 and 43
+        self.assertEqual(sorted(self._callers("_stop_run")), ["_run_hermes_argv", "_run_omh", "run_hermes_kanban"])  # rules 41/44, 43/44 and 74
         self.assertEqual(ast.literal_eval(self._const("MCP_TIMEOUT")), {"install": 300.0, "login": 330.0, "remove": 60.0})
         self.assertEqual(self._callers("run_hermes_mcp"), ["_apps_run"])
 
@@ -6964,7 +6969,8 @@ class MessagingPlatformsThroughOmh(unittest.TestCase):
         "43. To show whether each bot's messaging platform (Discord, Slack and the others) is connected, the bridge"
         " runs one more program, OMH's own read-only reader: `omh --hermes-home <Hermes root> hermes platforms`"
         " (`bots.platforms`). This is the one exception to rule 10 for it.",
-        "The bridge runs `omh` only through `run_omh_read`, with an argv from one fixed table (`OMH_READS`), and this"
+        "The bridge reads from `omh` only through `run_omh_read`, with an argv from one fixed table (`OMH_READS`; the one"
+        " `omh` run that is not a read is rule 44's), and this"
         " rule allows that table exactly this one entry (rule 44 adds the one for bot templates, rule 77 the one for the"
         " Kanban board).",
         "the argv is fixed and takes nothing from the page, with no shell, nothing on stdin, its stderr dropped, started"
@@ -7015,8 +7021,11 @@ class MessagingPlatformsThroughOmh(unittest.TestCase):
                                                    "cron_proof": ("hermes", "cron-proof")})  # rule 95
         argv = ast.unparse(self.fns["omh_read_argv"].body[-1])
         self.assertEqual(argv, "return [omh, '--hermes-home', str(home), *OMH_READS[read]]")
-        run = ast.unparse(self.fns["run_omh_read"])
-        self.assertIn("argv = omh_read_argv(omh, home, read)", run)
+        self.assertEqual(ast.unparse(self.fns["run_omh_read"].body[-1]), "return _run_omh(omh_read_argv(omh, home, read), timeout)")
+        self.assertEqual(sorted(n for n, f in self.fns.items() if n != "_run_omh"
+                                and any(isinstance(c, ast.Name) and c.id == "_run_omh" for c in ast.walk(f))),
+                         ["run_omh_apply", "run_omh_read"])
+        run = ast.unparse(self.fns["_run_omh"])
         self.assertIn("proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL,"
                       " env=env, cwd=str(Path.home()), **kw)", run)
         self.assertIn("code = proc.wait(timeout=timeout)", run)
@@ -7696,7 +7705,7 @@ class PeerPlatformsThroughTheirOwnBridge(unittest.TestCase):
         toy_fns = {n.name: n for n in ast.walk(toy) if isinstance(n, ast.FunctionDef)}
         self.assertEqual(self._reaches_omh(toy_fns, "op_x"), "helper")
 
-    OMH_REACH = ("run_omh_read", "omh_path", "omh_read_argv", "PlatformStates", "self.platforms", "_peer_platforms",
+    OMH_REACH = ("run_omh_read", "_run_omh", "omh_path", "omh_read_argv", "PlatformStates", "self.platforms", "_peer_platforms",
                  "_ask_peer_platforms")
 
     @classmethod
@@ -7842,7 +7851,7 @@ class NewBotThroughHermesOwnCreate(unittest.TestCase):
         self.assertEqual(self._callers("run_hermes_profile_create"), ["op_bots_create"])
         # above Hermes' 300 s gateway create (profile_provision_gateway.py CREATE_RPC_TIMEOUT)
         self.assertEqual(ast.literal_eval(self._const("PROFILE_CREATE_TIMEOUT")), 330.0)
-        # the profiles `omh update` skips, read from OMH's own install code (src/install/skill_registration.py
+        # the profiles `omh apply` refuses, read from OMH's own install code (src/install/skill_registration.py
         # `hermes_profile_dirs` leaves out TUI_PROFILE): a name there never gets OMH's skills
         from _local_package import load_local_package
 
@@ -7854,6 +7863,14 @@ class NewBotThroughHermesOwnCreate(unittest.TestCase):
                       (ROOT / "src" / "install" / "skill_registration.py").read_text(encoding="utf-8"))
         for flag in ("--clone", "--clone-all", "--clone-from", "--no-skills", "--clone-channels", "--yes"):
             self.assertNotIn(f"'{flag}'", ast.unparse(self.fns["profile_create_argv"]), flag)
+
+    def test_omh_apply_runs_once_for_the_bot_just_made(self) -> None:
+        self.assertEqual(self._callers("run_omh_apply"), ["op_bots_create"])
+        self.assertEqual(ast.literal_eval(self._const("OMH_APPLY_TIMEOUT")), 120.0)
+        run, body = self._body("run_omh_apply"), self._body("op_bots_create")
+        self.assertIn("if not PROFILE_ID.fullmatch(name):", run)
+        self.assertIn("_run_omh([omh, '--hermes-home', str(home), 'apply', '--profile', name, '--json'], OMH_APPLY_TIMEOUT)", run)
+        self.assertLess(body.index("new_profile_confirmed, self.home, name, code, output"), body.index("run_omh_apply, omh, self.home, name"))
 
     def test_a_press_checks_the_name_and_the_disk_first_and_reads_the_folder_back(self) -> None:
         body = self._body("op_bots_create")
@@ -7941,7 +7958,7 @@ class NewBotThroughHermesOwnCreate(unittest.TestCase):
         # and style alone, built from fixed sentences with the person's text quoted (roleMessage)
         self.assertEqual(newbot.count("applyTemplate(bot, template, text)"), 1)
         self.assertEqual(newbot.count("sendOnce(bot, text)"), 1)
-        self.assertIn("if (template && skill) applied = await applyTemplate(bot, template, text);\n      else {", newbot)
+        self.assertIn("if (template && skill) sent = await applyTemplate(bot, template, text);\n      else {", newbot)
         ts = (self.ADDBOT / "templates.ts").read_text(encoding="utf-8")
         self.assertIn("parts.push(`Your role: ${quoted(r)}.`);", ts)
         # bots.create carries the name and the role line only
