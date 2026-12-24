@@ -55,8 +55,8 @@ SHORTCUTS: tuple[tuple[str, str], ...] = (
                "Esc leaves the composer as it was"),
     ("Ctrl+X", "Opens the all-profile sessions table"),
     ("Alt+P", "Opens correction or dictionary actions at cursor; Cancel/Esc closes; never sends"),
-    ("Ctrl+S", "Opens the bot board, as /bots does: this machine's Hermes profiles, their gateways and sessions, "
-               "read-only"),
+    ("Ctrl+S", "Opens Places (Inbox, Signals, Artifacts, Board, Bots; /places, /inbox, /signals, /artifacts "
+               "also open it); lands on the most urgent unread signal or Inbox item, else last Place or Bots"),
     ("Ctrl+P", "Folds the plan above the composer to its header and the item it is on, or expands it again, while "
                "a turn runs or between turns; the header says which on its right; on an open menu, Ctrl+P and Ctrl+N "
                "move the menu instead"),
@@ -164,11 +164,18 @@ SHORTCUTS: tuple[tuple[str, str], ...] = (
                                                  "the highlighted one, or show or hide Node details; ↑ / ↓, "
                                                  "PageUp / PageDown, Ctrl+D / Ctrl+U, Ctrl+F / Ctrl+B and g / G scroll, "
                                                  "h opens Runs, q or Esc leaves"),
-    ("↑ / ↓, Enter or →, ← or Esc or q, r", "On the bot board (Bots and Watches, Tab or 1 / 2; / filters lists, "
-                                            "n opens new-watch templates), move, open a profile's sessions or a "
-                                            "session's last messages or watch details (l / h also drill in/out), "
-                                            "go back (on the top list, close the board), or read it again now; it "
-                                            "reads again every 5 s by itself"),
+    ("1-5 or [ / ], Enter or →, Esc or ←, q, r", "In Places (Ctrl+S, /places), switch between Inbox, Signals, "
+                                                 "Artifacts, Board and Bots, move with j / k or ↑ / ↓, open or "
+                                                 "back out (l / h too), refresh, or close; m marks a live Inbox "
+                                                 "run read, n starts a new empty chat, s stages a reference "
+                                                 "without sending, p promotes a verified signal, d dismisses a "
+                                                 "signal until it happens again, and u mutes its profile rule "
+                                                 "or, on a Muted row, unmutes it (each asks y/Esc)"),
+    ("↑ / ↓, Enter or →, ← or Esc or q, r", "On the bot board (/bots, /watches; Bots and Watches, Tab or 1 / 2; "
+                                            "/ filters lists, n opens new-watch templates), move, open a profile's "
+                                            "sessions or a session's last messages or watch details (l / h also "
+                                            "drill in/out), go back (on the top list, close the board), or read it "
+                                            "again now; it reads again every 5 s by itself"),
     ("a / f / x", "In Watch detail, open actions, draft a fix, or draft a run-once request; the board stays read-only"),
     ("↑ / ↓, Enter, y, Esc / q", "In watch actions, choose and select, confirm after the prompt appears, or go back"),
     ("e", "In a watch that needs action, prepare a worktree fix draft without creating a ticket"),
@@ -181,9 +188,9 @@ SHORTCUTS: tuple[tuple[str, str], ...] = (
                                           "or to either end (g / gg top), or leave; flat pagers (diff, keys, /logs, "
                                           "bot-board detail) also support / line search and n / N (Esc clears search "
                                           "before closing)"),
-    ("Drag, double click, triple click, wheel", "In a pager (/dag and the bot board too), select text and copy it "
-                                                "when you let go (without the rails), copy a word, copy a row, or "
-                                                "scroll three lines; the footer says what the copy did"),
+    ("Drag, double click, triple click, wheel", "In a pager (/dag, Places and the bot board too), select text and "
+                                                "copy it when you let go (without the rails), copy a word, copy a "
+                                                "row, or scroll three lines; the footer says what the copy did"),
 )
 
 TITLE = "OMH TUI keys"
@@ -246,7 +253,7 @@ OVERVIEW_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ("/, @, Tab", "Commands, file refs, completion (Enter takes engaged row)"),
         ("↑ / ↓, Ctrl+N / Ctrl+P", "Move in open menu, list, picker, or prompt"),
         ("↓ / Ctrl+N (empty)", "Focus subagent list or DAG tree under the info line"),
-        ("Ctrl+R, Ctrl+X, Ctrl+S", "Search history, all-profile sessions, or bot board"),
+        ("Ctrl+R, Ctrl+X, Ctrl+S", "Search history, all-profile sessions, or Places"),
     )),
     ("Editing & screen", (
         ("Ctrl+A/E, Ctrl+W, Ctrl+U/K", "Line start/end, delete word, kill to start/end (Ctrl+K moves up in menu)"),

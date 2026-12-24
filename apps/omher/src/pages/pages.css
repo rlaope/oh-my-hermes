@@ -2265,10 +2265,14 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  /* a long command opened whole scrolls here, its answers under it */
+  max-height: 50vh;
+  overflow-y: auto;
 }
 .rm-pending-card {
+  flex-shrink: 0;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
   padding: 10px 12px;
   border-radius: var(--r);
@@ -2287,11 +2291,30 @@
 }
 .rm-pending-desc {
   font-size: 12px;
-  color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  color: var(--body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* what a Room approval asks: never clipped without saying so (RoomAsk) */
+.rm-ask-cmd {
+  margin: 6px 0 0;
+  padding: 6px 9px;
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  color: var(--ink);
   font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.rm-pending-copy > .ask-note {
+  margin-top: 6px;
+}
+.rm-pending-copy > .rm-pending-acts {
+  margin-top: 8px;
 }
 .rm-pending-acts {
   display: flex;

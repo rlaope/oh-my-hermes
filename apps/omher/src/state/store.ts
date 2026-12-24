@@ -7,6 +7,7 @@ import { BridgeClient, type BridgeStatus, type OwnerScopeAttestation } from "../
 import { createNoteGate, jobNames, noteFor, sessionNote, sessionRings, showNote, watchMissedNote, windowWatched, type SessionNote } from "../lib/notify";
 import { appSounds, soundFor, type SoundBoard } from "../lib/sounds";
 import { stripAnsi } from "../lib/ansi";
+import { readStored, saveStored } from "../lib/storage";
 import { maskSecrets } from "../lib/secrets";
 import { chatScrollKey, forgetScroll, loadScroll, roomScrollKey } from "../chat/parts/scrollMemory";
 import { attachKind, promptText } from "../chat/parts/attachFiles";
@@ -2532,12 +2533,17 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
     }
     case "approval.request":
       return touchChat(state, bot, (c0) => {
-        const c = reasked(c0, "approval", ev.request_id);
-        // chat.open replays asks that are still waiting; the card is already there.
-        if (c.items.some((i) => i.kind === "approval" && i.request_id === ev.request_id)) return c;
+        const same = (i: ChatItem): i is ApprovalItem => i.kind === "approval" && i.request_id === ev.request_id;
+        const before = c0.items.find(same);
+        const sameJobs = JSON.stringify(before?.jobs ?? []) === JSON.stringify(ev.jobs ?? []);
+        let c = reasked(c0, "approval", ev.request_id);
+        const shown = c.items.find(same);
+        // chat.open replays asks that are still waiting; the card is already there. An open one that lists other jobs
+        // now is replaced: its numbers would name jobs the person never read.
+        if (shown && (sameJobs || !askOpen(c.items, shown))) return c;
+        if (shown) c = withItems(c, c.items.filter((i) => i !== shown));
         const base = patchTurn(c, (t) => ({ ...t, ...waitingStatus("approval") }));
         // asked again after an outage (its old card went): what the person unticked stays unticked
-        const before = c === c0 ? undefined : c0.items.find((i): i is ApprovalItem => i.kind === "approval" && i.request_id === ev.request_id);
         const item: ApprovalItem = {
           kind: "approval",
           ...(ev.receipt_key ? { receiptKey: ev.receipt_key } : {}),
@@ -2548,7 +2554,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
           title: ev.title,
           command: ev.command,
           choices: ev.choices,
-          ...(ev.jobs?.length ? { jobs: ev.jobs, ...(before?.off ? { off: before.off } : {}) } : {}),
+          ...(ev.jobs?.length ? { jobs: ev.jobs, ...(before?.off && sameJobs ? { off: before.off } : {}) } : {}),
           ...(ev.deny_only ? { denyOnly: true } : {}),
           ...(typeof ev.cwd === "string" && ev.cwd.trim() ? { cwd: maskSecrets(ev.cwd) } : {}),
           ...(typeof ev.plan === "string" && ev.plan.trim() ? { plan: ev.plan } : {}),
@@ -3592,6 +3598,26 @@ export function heldDrafts(state: AppState, drafts: Record<string, string>): Rec
   return out;
 }
 
+/** The jobs unticked on open schedule cards, by request id, so a reload does not tick them again. Numbers only: no job
+ *  text is stored. An entry goes when its card is answered, withdrawn or replaced. */
+const JOBS_OFF_KEY = "omher.jobsOff";
+const JOBS_OFF_MAX = 20;
+function readJobsOff(): Record<string, number[]> {
+  try {
+    const all: unknown = JSON.parse(readStored(JOBS_OFF_KEY, "sessionStorage") || "{}");
+    if (!all || typeof all !== "object") return {};
+    return Object.fromEntries(Object.entries(all).filter(([, v]) => Array.isArray(v) && v.every(Number.isInteger)));
+  } catch {
+    return {};
+  }
+}
+function saveJobsOff(requestId: string, off: number[] = []): void {
+  const { [requestId]: had, ...rest } = readJobsOff();
+  if (!had && !off.length) return;
+  const all = [...Object.entries(rest), ...(off.length ? [[requestId, off] as const] : [])].slice(-JOBS_OFF_MAX);
+  saveStored(JOBS_OFF_KEY, all.length ? JSON.stringify(Object.fromEntries(all)) : null, "sessionStorage");
+}
+
 /** Same-window reload survival for text-only held queue items (survives Ctrl+R / F5, clears on full app close). */
 // Older unscoped queues have no provable destination. Their text remains in the resume draft.
 export const HELD_QUEUE_KEY = "omher.heldQueue.local";
@@ -4458,6 +4484,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   // Creating a thread requests navigation now, before the bridge answers. Explicit
   // selections (even a click back into the same chat) and later creates supersede it.
   let navigation = 0;
+  const approvalOf = (chat: string, requestId: string) =>
+    state.chats[chat]?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.request_id === requestId);
+
   const dispatch = (a: Action) => {
     if (a.type === "local.user" && !a.silent) forgetScroll(chatScrollKey(a.bot));
     if (a.type === "thread.gone" || a.type === "chat.forget") {
@@ -5662,7 +5691,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         }
         const ending = ev.event === "turn.end" && ev.outcome === "done" && !ev.quiet
           ? state.chats[ev.session ? threadKey(ev.bot, ev.session) : ev.bot]?.turn : null;
+        const askedIn = ev.session ? folderKey(ev.bot, ev.session) : ev.bot;
+        const carded = ev.event === "approval.request" && !!approvalOf(askedIn, ev.request_id);
         dispatch({ type: "event", ev, now: now() });
+        if (ev.event === "prompt.expired") saveJobsOff(ev.request_id);
+        if (ev.event === "approval.request") {
+          const card = approvalOf(askedIn, ev.request_id);
+          if (carded) saveJobsOff(ev.request_id, card?.resolved ? [] : card?.off);
+          else for (const index of readJobsOff()[ev.request_id] ?? [])
+            if (card?.jobs?.some((j) => j.index === index)) dispatch({ type: "approval.job", bot: askedIn, request_id: ev.request_id, index, on: false });
+        }
         if (ending?.resumed) {
           const ended = state.chats[ev.session ? threadKey(ev.bot, ev.session) : ev.bot]?.lastTurn;
           if (ended?.id === ending.id) void refreshResumed(ev.bot, ev.session, ended);
@@ -6028,7 +6066,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const b = botArg(bot);
       if (!b) return;
       try {
-        const it = state.chats[b]?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.request_id === requestId);
+        const it = approvalOf(b, requestId);
         const include = it?.jobs && choice !== "deny" ? keptJobs(it).map((j) => j.index) : undefined;
         if (include && !include.length) throw new Error(tr("card.jobsNone"));
         const route = chatRoute(b);
@@ -6036,11 +6074,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         else if (isSessionChat(b)) throw new Error(tr("ask.sessionEnded"));
         else await bridge.request("approval.respond", { bot: b, request_id: requestId, choice, ...(include ? { include } : {}) });
         dispatch({ type: "approval.resolved", bot: b, request_id: requestId, choice, ...(include ? { include } : {}) });
+        saveJobsOff(requestId);
       } catch (e) {
         fail(e);
       }
     },
-    tickJob: (requestId, index, on, bot) => dispatch({ type: "approval.job", bot, request_id: requestId, index, on }),
+    tickJob: (requestId, index, on, bot) => {
+      dispatch({ type: "approval.job", bot, request_id: requestId, index, on });
+      const card = approvalOf(bot, requestId);
+      if (card && !card.resolved) saveJobsOff(requestId, card.off);
+    },
     async respondClarify(requestId, answer, bot) {
       const b = botArg(bot);
       if (!b) return;

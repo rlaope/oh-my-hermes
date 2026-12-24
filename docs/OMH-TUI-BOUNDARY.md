@@ -830,9 +830,109 @@ without the next, the byte is read as Esc, and the rest is dropped only if it
 arrives within 0.5 s after that. One that starts later and is split right after
 its first or second byte is read as keys.
 
+## Places Hub
+
+Places (`Ctrl+S`, `/places [inbox|signals|artifacts|board|bots]`, `/inbox`,
+`/signals`, `/artifacts`; `src/tui/places_hub.py`, `src/tui/places_reader.py`,
+`src/tui/places_store.py`, `src/tui/places_initiatives.py`) opens on the
+alternate screen while Chat remains home. It provides five Places (`[1] Inbox`,
+`[2] Signals`, `[3] Artifacts`, `[4] Board`, and `[5] Bots`), requires at least
+`40 × 10` cells (refusing to open or returning to Chat with a muted notice when
+smaller), uses a single pane below 100 columns and split master/detail at 100
+columns or wider, and preserves the composer draft, caret, attachments, queue,
+and approvals across navigation. `Ctrl+S` ranks active
+failure/watch signals, then waiting/review signals, then unread Inbox runs,
+falling back to the last Place or `bots` on first open; `places_chip`
+(`src/tui/watch_pulse.py`) renders one quiet info-line chip only when watch,
+signal, or unread Inbox counts are positive (baselining the first authoritative
+Inbox read). Nothing reads for the signal and Inbox counts while Places is
+closed, so an event that may have made one wrong takes it off the chip, and
+without live events neither count outlives the hub.
+
+- **Optional gateway RPCs and native events (`src/tui/gateway_contract.py`)**:
+  `PLACES_METHODS` (part of `OPTIONAL_METHODS`, validated by `call_problem`)
+  declares optional read and action RPCs: Places actively calls `inbox.list`,
+  `inbox.read` (a mutation requested only after explicit confirmation on live
+  non-fallback rows), `plugin.omh.status`, `plugin.omh.dag_state`, and
+  `plugin.omh.work_board` (plus `session.transcript` for gateway Inbox detail),
+  and the contract also declares optional `plugin.omh.hooks_status`. When on a shared gateway
+  advertising `change_events` with no pending respawn (`places_live`),
+  `PLACES_CHANGE_EVENTS` (`cron.changed`, `sessions.changed`,
+  `bot_relay.outbox.pending`, `plugin.card`, `plugin.omh.dag.changed`,
+  `plugin.omh.kanban.changed`) invalidate only the active affected Place (plugin
+  events for other sessions are ignored). Places itself polls nothing:
+  `PlacesReader` runs at most one in-flight fetch per view plus one coalesced
+  follow-up, fences callbacks by `(profile, principal, connection_epoch,
+  generation)`, and stops on close; embedded Bots runs `BoardReader` with
+  `interval=None` only while Bots is active. The existing `WatchPulsePoller`
+  keeps its slow poll with live events too, since they cover only the active
+  Hermes home and the chip counts every profile's watches; `cron.changed` and
+  `sessions.changed` only make its next read earlier.
+- **Bounded read-only local projections and honest degradation**: when
+  `inbox.list` is unavailable (standalone stdio, missing method, rejected
+  params, timeout, or request failure), Inbox degrades to a bounded read-only
+  `state.db` projection (`mode=ro`, immutable only when no `-wal`, `-shm`, or
+  `-journal` sidecar exists, 0.25 s busy timeout, 50 default / 200 max
+  items) and discloses that mark-read requires a connected gateway. A gateway
+  `permission_denied` refusal never falls back to local SQLite reads. Local
+  Signals, Artifacts, and Board projections run off the render path with strict
+  bounds (`MAX_TEXT = 4096`, `MAX_LINES = 40`, regular non-symlink files):
+  `cron/executions.db` (`cron_incidents`, `executions`), `cron/suggestions.json`
+  (512 KiB cap), watches (`cron_proof_payload()`), optional
+  `conduit-inbox.sqlite3` and Conduit pages (64 KiB preview; HTML flattened to
+  inert text; encrypted payloads shown as `[encrypted conduit payload]`),
+  `state.db` transcript `MEDIA:` lines and tool outputs (16 KiB per-message
+  scan cap; never from a hidden, archived or delegated session, by the session
+  picker's own rule; shown as stored, with no secret masking, as on the bot
+  board), read-only Kanban ticket listing (`KanbanClient.list`), and
+  text-like Kanban attachments inside the board attachment root (25 MiB cap;
+  symlinks, non-regular files, and NUL bytes rejected). Unavailable optional
+  plugin RPCs do not block local Signals snapshots (prior active cards show an
+  explicit stale/unavailable banner), and canonical-scope inspection failure
+  clears cached state and is reported explicitly rather than shown as empty.
+- **Phase 1 boundaries and confirmed-only actions**: initiative projection
+  (`src/tui/places_initiatives.py`) is deterministic with zero OMH LLM calls;
+  unstructured reports stay `structured_diagnosis=False` and never fabricate
+  diagnoses; `InitiativePreferenceStore` is local-only, profile-scoped, and
+  persisted off the render thread to an OMH-owned metadata file under
+  `<OMH_HOME>/tui/places-preferences/<profile>.json` (never Hermes config,
+  SQLite databases, or external channels). Each signals read takes in what
+  another open TUI saved there, and a save lays only this TUI's own changes,
+  a mute taken back among them, over the file under its lock. A corrupt or
+  oversized file is kept beside it as `<profile>.json.unreadable.*` before a
+  new one replaces it, and with an unwritable one the choice holds in memory
+  and the hub says so. Muting a suggestion keeps underlying reports readable.
+  A DAG run is a waiting signal when it is paused, or parked and not over; a
+  running one whose nodes merely wait their turn is none. All
+  previews are inert sanitized text with no HTML/JS execution and no Kitty image
+  sequences. Artifacts and Board are read-only inside Places (Kanban ticket
+  actions stay in `/kanban`), and Inbox continuation is unavailable in the TUI
+  under stock Hermes. Every Hub action requires an explicit `y` confirmation
+  and revalidates the current snapshot, canonical root, draft identity/version,
+  and caret (`Esc`, resize, focus loss, selection change, or Place switch
+  disarms). A refresh that leaves the item as it was keeps the question open;
+  one that changed or removed it withdraws the question and says so, and one
+  `y` acts at most once. A key that cannot act on the selected row says why in
+  the footer, which lists the keys that can: `m` marks an eligible unread non-running live gateway Inbox entry
+  read via `inbox.read`; `n` opens a new empty chat when idle, whose
+  notice names the Inbox run (keeping any unsent draft); `s` stages an inert reference in the
+  composer without sending (confirming before replacing a live draft and
+  keeping the replaced draft in history); `p` promotes an active verified
+  signal with a structured diagnosis to a `ztd` Kanban triage worktree ticket
+  via the existing guarded `KanbanClient` with a `durable_card_key`-derived
+  idempotency key (refused when fenced); `d` dismisses this
+  occurrence of an active signal locally, so a later one of the same incident,
+  job or run shows again; and `u` mutes an active signal's profile-scoped rule
+  locally while keeping underlying reports readable. Each muted rule that hides
+  something is one `Muted:` row at the end of Signals, where `u` takes the mute
+  back. Places adds
+  zero Hermes-core edits, zero lifecycle-hook edits (`kanban_lifecycle.py`,
+  `hooks/ecosystem_hooks.py`), and zero new `PROCESS_SPAWN_ALLOWLIST` or
+  `NETWORK_CLIENT_BRIDGES` entries.
+
 ## The bot board
 
-The bot board (Ctrl+S, `/bots`, `src/tui/bot_board.py`) only reads. For the
+The bot board (`/bots`, `/watches`, `src/tui/bot_board.py`; also embedded on demand as Place 5 in Places) only reads. For the
 Hermes root the TUI runs under and each named profile beside it
 (`<root>/profiles/<name>/`), it reads `gateway_state.json`, `config.yaml`,
 `profile.yaml` (for Hermes' display name only), Hermes' `memories/MEMORY.md`

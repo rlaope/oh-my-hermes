@@ -115,11 +115,13 @@ import json
 import math
 import os
 from pathlib import Path
+from queue import Empty, SimpleQueue
 import re
 import signal
 import stat
 import sys
 import time
+from threading import Thread
 from types import FrameType
 import unicodedata
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, TextIO
@@ -315,7 +317,7 @@ from .rewind_picker import RewindPicker, rewind_rows
 from .onboarding import ONBOARDING_NAMES, onboarding_prompt
 from .shortcuts import KeysPager
 from .silent_lead import read_silent_lead
-from .watch_pulse import WatchPulsePoller, watch_chip, watch_pulse_home
+from .watch_pulse import WatchPulsePoller, places_chip, watch_pulse_home
 from .launch_card import Facts as LaunchFacts
 from .live_sessions import DROPPED as SESSION_DROPPED
 from .live_sessions import end_state_for_exit, record_end, record_live
@@ -451,6 +453,10 @@ if TYPE_CHECKING:
     from .bot_board import BoardReader, Gateway
     from .dag_history import DagHistoryReader
     from .kanban_view import KanbanView
+    from .places_hub import ActionTarget, PlacesHub
+    from .places_initiatives import InitiativeCard, InitiativePreferenceStore
+    from .places_reader import PlacesReader, PlacesSnapshot
+    from .places_store import InboxEntry, PlaceName
     from .watch_action_view import WatchActionStrip
     from . import profile_sessions
     from .session_seen_store import SessionSeenStore
@@ -2631,6 +2637,19 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self.faults.wake = self._wake_loop  # a background thread's exception is said at once (`_take_thread_fault`)
         self.git = git  # the session directory's branch for the row under the info line; None draws no branch
         self.watch_pulse = watch_pulse  # alert-only cron watch chip off the main thread; None draws no chip
+        self._places_change_events = False
+        self._places_view_invalidator: Callable[[str], None] | None = None
+        self._places_inbox = self._places_signals = 0
+        self._places_reader: PlacesReader | None = None
+        self._places_bots: BoardReader | None = None
+        self._places_callbacks: SimpleQueue[Callable[[], None]] | None = None
+        self._places_cancel_landing: Callable[[], None] | None = None
+        self._places_last: PlaceName | None = None
+        self._places_cache: dict[PlaceName, PlacesSnapshot] = {}
+        self._places_prefs: dict[tuple[Path | None, str], InitiativePreferenceStore] = {}
+        self._places_seen_inbox: set[str] | None = None
+        self._places_promotion = False
+        self._places_promotion_receipt: SimpleQueue[str] = SimpleQueue()
         self.client = client
         # What spawns a gateway again after a crash (`_respawn_gateway`); None: a crash ends the TUI.
         self.make_client = make_client
@@ -3239,7 +3258,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         return self.environ.get("HERMES_HOME", ""), self.launch_profile
 
     def _omh_home(self) -> Path | None:
-        home = self.environ.get("OMH_HOME") or ""
+        home = (self.environ.get("OMH_HOME") or "").strip()
         return Path(home) if home else None
 
     def _seen_store(self) -> SessionSeenStore | None:
@@ -3730,6 +3749,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         return params
 
     def _adopt_session(self, result: Mapping[str, Any], fallback_stored: str = "") -> None:
+        self._reset_places_scope()
         self._close_profile_picker()
         self._hold_persistent("Session changed")
         self.persistent_turn = None
@@ -4041,6 +4061,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                     self.transcript.add_notice(clean_text(finding)[:400])
             self.dirty = True
         self._take_board()
+        self._take_places()
         self._take_dag_history()
         self._take_dag_resume()
         self._take_diff()
@@ -4070,10 +4091,12 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         if data:
             self.input_at = self.clock()
             events = self.decoder.feed(data)
-            if self.watch_actions is not None and (
-                self.decoder.unfocused_at is not None or b"\x1b[O" in data
-            ):
-                self.watch_actions.disarm()
+            if self.decoder.unfocused_at is not None or b"\x1b[O" in data:
+                if self.watch_actions is not None:
+                    self.watch_actions.disarm()
+                hub = self._places_hub()
+                if hub is not None:
+                    hub.disarm()
         elif self.clock() - self.input_at >= self.flush_silence:
             # A report the terminal sent before an off may still be on its way: the decoder waits for it.
             events = self.decoder.flush(self._report_may_follow(), self.mouse_off_at)
@@ -4226,6 +4249,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                     self.git.stop()
                 if self.watch_pulse is not None:
                     self.watch_pulse.stop()
+                self._stop_places()
                 if self.board_reader is not None:
                     self.board_reader.close()
                 if self.dag_history_reader is not None:
@@ -4489,6 +4513,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         drain, up to `cap`. One status row counts the wait
         (`GATEWAY_REATTACH_SAY`).
         """
+        self._reset_places_scope()
+        self._places_change_events = False
         self._hold_persistent("Gateway disconnected")
         key_entry_cancelled = self.model_picker is not None and bool(self.model_picker.key_entry_slug)
         masked_prompt_active = self.composer.masked or (self.slot is not None and self.slot.masked)
@@ -4651,7 +4677,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 ready = max(min(ready, restart.until - self.clock()), CANCEL_POLL_SECONDS)  # type: ignore[operator]
             try:
                 self.client = self.make_client(gateway_spawn(self.environ), first_id=first_id)
-                self.client.start(ready_timeout=ready, cancel=self._respawn_cancel)
+                gateway_ready = self.client.start(ready_timeout=ready, cancel=self._respawn_cancel)
             except GatewayCancelled:  # `start` reaped its child
                 lose(RESPAWN_LEFT_REASON)
                 return
@@ -4709,6 +4735,9 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self.wake = self.client.wake_fd()
         self.inbound_at = self.clock()
         self._adopt_session(result, fallback_stored=stored)
+        self._places_change_events = isinstance(gateway_ready, Event) and gateway_ready.payload.get("change_events") is True
+        if self.watch_pulse is not None:
+            self.watch_pulse.refresh()  # the connection may have missed changes while away
         # A different authority epoch is a gateway that started again, whatever the child's exit said: the turn went
         # with the old one. The same epoch (or none said) is the same gateway over a new connection.
         restarted = epoch is not None and self.authority_epoch is not None and epoch != self.authority_epoch
@@ -4772,6 +4801,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         if answered and answered != self.sid:
             # Hermes moved the session to a newer id (a compression's tip). Its events under that id were dropped until
             # now, so neither `seen` nor `running` says what the shown turn did: it closes, and its later events show.
+            self._reset_places_scope()
             self.sid = answered
             self._session_generation += 1
             self.pending_queue = PendingQueue()
@@ -5392,7 +5422,81 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         said = f"Hermes did not {phrase}. {sentence}" if sentence else f"Hermes did not {phrase}: {reason}."
         self.transcript.add_notice(said, NOTICE_ERROR)
 
+    @property
+    def places_live(self) -> bool:
+        """Whether the attached session authority advertises native change events."""
+        return self.shared_gateway and self._places_change_events and not self.respawn_reason
+
+    def request_places(
+        self, method: str, params: dict[str, Any],
+        on_result: Callable[[dict[str, Any]], None], on_unavailable: Callable[[str], None],
+    ) -> int | None:
+        """Request an optional projection without printing into Chat. Errors are for the calling view to show.
+
+        `inbox.read` is a mutation: call it only after the person explicitly confirms the target.
+        """
+        if method not in contract.PLACES_METHODS:
+            raise ValueError(f"not a Places RPC: {method}")
+        problem = contract.call_problem(method, params)
+        if problem:
+            raise ValueError(problem)
+        if not self.shared_gateway or self.respawn_reason:
+            on_unavailable("source_unavailable")
+            return None
+
+        def refused(error: dict[str, Any]) -> bool:
+            data = error.get("data")
+            reason = as_text(data.get("reason")) if isinstance(data, Mapping) else ""
+            if reason != "permission_denied" and contract.is_drift_error(error):
+                on_unavailable("source_unavailable")
+            else:
+                on_unavailable(reason or "request_failed")
+            return True
+
+        request = self._request(method, params, on_result, on_error=refused,
+                                on_expiry=lambda _seconds: on_unavailable("request_timeout"))
+        if request is None:
+            on_unavailable("source_unavailable")
+        return request
+
+    def set_places_view_invalidator(self, invalidate: Callable[[str], None]) -> None:
+        """Register a read-only refresh callback for the current pager, after showing it."""
+        if self.pager is None:
+            raise RuntimeError("Places invalidation needs an open pager")
+        self._places_view_invalidator = invalidate
+
+    def set_places_counts(self, *, inbox: int = 0, signals: int = 0) -> None:
+        """Set the quiet chip counts from projections, not from event payloads."""
+        if (inbox, signals) != (self._places_inbox, self._places_signals):
+            self._places_inbox, self._places_signals = inbox, signals
+            self.dirty = True
+
+    def _invalidate_places(self, event: Event) -> None:
+        # Plugin events are session-scoped; the three stock change notices are gateway-wide.
+        if event.type.startswith("plugin.") and event.session_id and event.session_id != self.sid:
+            return
+        self.poller.refresh()
+        if self.watch_pulse is not None and event.type in ("cron.changed", "sessions.changed"):
+            self.watch_pulse.refresh()  # earlier than its own slow poll, which other profiles' watches still need
+        if self._places_reader is None and (self._places_inbox or self._places_signals):
+            from .places_reader import _EVENT_TO_VIEWS
+
+            # Nothing reads for the chip while Places is closed: a count this event may have made wrong goes.
+            stale = _EVENT_TO_VIEWS.get(event.type, ())
+            self.set_places_counts(inbox=0 if "inbox" in stale else self._places_inbox,
+                                   signals=0 if "signals" in stale else self._places_signals)
+        if self.board_reader is not None and self.pager is not None:
+            from .bot_board import BotBoard
+
+            if isinstance(self.pager, BotBoard):
+                self.board_reader.refresh()
+        if self.pager is not None and self._places_view_invalidator is not None:
+            self._places_view_invalidator(event.type)
+
     def _on_event(self, event: Event) -> None:
+        if event.type in contract.PLACES_CHANGE_EVENTS:
+            self._invalidate_places(event)
+            return
         payload = event.payload
         if event.type in ("request.cancel", "approval.cancelled"):
             # Matched by request id whatever the envelope says: a request from a session this TUI is
@@ -6176,7 +6280,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             self._sync_proofread()
 
     def _on_event_input(self, event: Key | Paste | Mouse) -> None:
-        self._settle_kanban()
+        if self._places_reader is None:
+            self._settle_kanban()
         if self.watch_actions is not None and not self._watch_actions_available():
             self.watch_actions.disarm()
         if self._close_stale_chart_pager():
@@ -6211,6 +6316,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             return
         self._drop_selection()  # it is of the screen as it is, which a key may move
         if self.pager is not None:
+            if self._places_cancel_landing is not None:
+                self._places_cancel_landing()
             self.pager.clear_selection()  # it is of the page on the screen, which a key may move
             if self.log_agent and isinstance(event, Key) and event.name in (LEFT, RIGHT):
                 self._step_agent_log(-1 if event.name == LEFT else 1)
@@ -7168,13 +7275,15 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         return True
 
     def _board_key(self, event: Key | Paste) -> bool:
-        """Ctrl+S / Space b opens the bot board; Space w opens its Watches tab. Raw mode turns IXON off."""
+        """Ctrl+S opens Places; the existing Space b / Space w links stay deterministic."""
         if self._leader_matches(event, "w"):
             self._watches("")
-            return True
-        if not self._leader_matches(event, "b") and (not isinstance(event, Key) or event != Key(CHAR, "s", ctrl=True)):
+        elif self._leader_matches(event, "b"):
+            self._bots("")
+        elif event == Key(CHAR, "s", ctrl=True):
+            self._open_places()
+        else:
             return False
-        self._bots("")
         return True
 
     def _search_key(self, event: Key | Paste | Mouse) -> None:
@@ -10870,6 +10979,10 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             "logs": self._logs,
             "diff": self._diff,
             "dag": self._dag,
+            "places": self._places_link,
+            "inbox": lambda _arg: self._open_places("inbox"),
+            "signals": lambda _arg: self._open_places("signals"),
+            "artifacts": lambda _arg: self._open_places("artifacts"),
             "bots": self._bots,
             "watches": self._watches,
             "kanban": self._kanban,
@@ -12540,6 +12653,511 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             if self.pager.apply_snapshot(snapshot):
                 self.dirty = True
 
+    def _places_hub(self) -> PlacesHub | None:
+        if self._places_reader is None:
+            return None
+        from .places_hub import PlacesHub
+
+        return self.pager if isinstance(self.pager, PlacesHub) else None
+
+    def _places_link(self, arg: str) -> None:
+        from .places_store import PLACES_ORDER
+
+        place = next((place for place in PLACES_ORDER if place == (arg.strip().lower() or "inbox")), None)
+        if place is None:
+            self.transcript.add_notice("Use /places [inbox|signals|artifacts|board|bots].")
+        else:
+            self._open_places(place)
+
+    def _open_places(self, place: PlaceName | None = None) -> None:
+        from .places_hub import ITEM_CHANGED, SIZE_NOTICE, PlacesHub
+        from .places_initiatives import InitiativePreferenceStore, preferences_path, rank_ctrl_s_landing
+        from .places_reader import PlacesReader
+
+        if not PlacesHub.fits(*self.size):
+            self.transcript.add_notice(SIZE_NOTICE)
+            return
+        home = self.history_file.parent.expanduser() if self.history_file is not None else None
+        profile = self.launch_profile or (home.name if home and home.parent.name == "profiles" else "default")
+        principal = str(home or "")
+        epoch = str(self._session_generation)
+        prefs_path = preferences_path(self._omh_home(), profile)
+        prefs_key = (prefs_path, profile)
+        prefs = self._places_prefs.get(prefs_key)
+        if prefs is None:
+            prefs = InitiativePreferenceStore()
+            self._places_prefs[prefs_key] = prefs
+        previous = {name: snap for name, snap in self._places_cache.items()
+                    if (snap.fence.profile, snap.fence.principal, snap.fence.connection_epoch)
+                    == (profile, principal, epoch)}
+        fallback = self._places_last or "bots"
+        selected = place or fallback
+        rank_pending = place is None
+        rank_reads: dict[PlaceName, PlacesSnapshot] = {}
+        callbacks: SimpleQueue[Callable[[], None]] = SimpleQueue()
+
+        def soon(callback: Callable[[], None]) -> None:
+            callbacks.put(callback)
+            self._wake_loop()
+
+        # Only this alternate screen owns these callbacks. Closing drops the queue and fences off pending RPCs.
+        reader = PlacesReader(home=home, profile=profile, principal=principal, connection_epoch=epoch,
+                              session_id=self.sid, rpc_request=self.request_places if self.shared_gateway else None,
+                              preferences=prefs, preferences_path=prefs_path,
+                              expected_inode=next((s.inspection.root_inode for s in previous.values()
+                                                   if s.inspection.ok), None),
+                              call_soon=soon, on_snapshot=lambda snap: soon(lambda: accept(snap)))
+        armed: tuple[str, str, ActionTarget, PlacesSnapshot, Composer, object, int] | None = None
+        bots_started = False
+        board_busy = board_again = False
+
+        def current(snap: PlacesSnapshot) -> bool:
+            return self.pager is hub and self._places_reader is reader and snap.fence == reader.current_fence()
+
+        def live_root(snap: PlacesSnapshot) -> bool:
+            from .places_store import inspect_canonical_scope
+
+            return snap.inspection.ok and inspect_canonical_scope(
+                home, profile=profile, principal=principal, connection_epoch=epoch,
+                expected_inode=snap.inspection.root_inode,
+            ) == snap.inspection
+
+        def accept(snap: PlacesSnapshot) -> None:
+            nonlocal bots_started, board_busy, board_again, rank_pending
+            active = reader.current_fence()
+            if active is None or replace(active, view=snap.view) != snap.fence or snap is not reader.take(snap.view):
+                return
+            if rank_pending and snap.view in ("inbox", "signals"):
+                rank_reads[snap.view] = snap
+                if len(rank_reads) == 2:
+                    rank_pending = False
+                    inbox, signals = rank_reads["inbox"], rank_reads["signals"]
+                    if signals.inspection.ok:
+                        old_signals = self._places_cache.get("signals")
+                        self._places_cache["signals"] = signals
+                        self._count_places(signals, old_signals)
+                    decision = rank_ctrl_s_landing(
+                        inbox=inbox.inbox if inbox.inspection.ok else None,
+                        initiatives=signals.initiatives if signals.inspection.ok else (), last_place=fallback,
+                    )
+                    if decision.target_id is not None:
+                        hub._landing = (decision.place, decision.target_id)
+                    if decision.place != hub.place:
+                        hub.select_place(decision.place)
+            if not current(snap):
+                return
+            old = self._places_cache.get(snap.view)
+            if not snap.inspection.ok:
+                self._places_cache.clear()
+                self.set_places_counts()
+            else:
+                self._places_cache[snap.view] = snap
+            self._count_places(snap, old)
+            hub.take(snap)
+            self.dirty = True
+            if not snap.inspection.ok:
+                if self._places_bots is not None:
+                    self._places_bots.stop()
+                bots_started = False
+                return
+            if snap.view == "bots":
+                from .bot_board import BoardReader
+
+                if self._places_bots is None:
+                    self._places_bots = (self.make_board_reader or BoardReader)(
+                        self.environ, clock=self.wall_clock, interval=None,
+                    )
+                if not bots_started:
+                    self._places_bots.start(self._wake_loop)
+                    self._places_bots.show(hub.bot_view)
+                    bots_started = True
+                else:
+                    self._places_bots.refresh()
+            elif snap.view == "board":
+                if board_busy:
+                    board_again = True
+                    return
+                from .kanban_actions import IO_ERRORS, KanbanClient, KanbanError
+
+                board_busy = True
+
+                def finish(tickets: Sequence[Any], banner: str) -> None:
+                    nonlocal board_busy, board_again
+                    board_busy = False
+                    if current(snap):
+                        valid = live_root(snap)
+                        hub.take_board(tickets if valid else (), banner=banner if valid
+                                       else "Canonical scope changed; reopen Places.")
+                        self.dirty = True
+                    if board_again and hub.place == "board" and (latest := reader.take()) is not None:
+                        board_again = False
+                        accept(latest)
+
+                def read_board() -> None:
+                    try:
+                        client = KanbanClient(self.environ)
+                        tickets, banner = client.list(client.board()), ""
+                    except (KanbanError, *IO_ERRORS):
+                        tickets, banner = [], "Kanban Board unavailable."
+                    soon(lambda: finish(tickets, banner))
+
+                Thread(target=read_board, name="omh-places-board", daemon=True).start()
+
+        def select(name: PlaceName) -> None:
+            nonlocal armed, bots_started, rank_pending
+            rank_pending = False
+            armed = None
+            self._places_last = name
+            if self._places_bots is not None and name != "bots":
+                self._places_bots.stop()
+                bots_started = False
+            reader.open(name)
+
+        def bot_view(view: Any) -> None:
+            if bots_started and self._places_bots is not None:
+                self._places_bots.show(view)
+
+        def invalidate(event: str) -> None:
+            if not self.places_live:
+                return
+            # An open question stays: the hub withdraws it if the read this starts changes the item it is about.
+            if hub.place == "bots" and event in ("sessions.changed", "cron.changed", "bot_relay.outbox.pending"):
+                reader.refresh()
+            else:
+                reader.invalidate(event)
+
+        def action_state(
+            key: str, target: ActionTarget,
+        ) -> tuple[str, str, ActionTarget, PlacesSnapshot, Composer, object, int] | None:
+            snap = reader.take()
+            if snap is None or not current(snap) or not live_root(snap) or self.decoder.unfocused_at is not None:
+                return None
+            draft = self._draft()
+            prompt = self._places_action_prompt(key, target, snap)
+            return (prompt, key, target, snap, draft, self._draft_version(draft), draft.caret) if prompt else None
+
+        def prepare(key: str, target: ActionTarget) -> str | None:
+            nonlocal armed
+            armed = action_state(key, target)
+            return armed[0] if armed is not None else None
+
+        def confirm(key: str, target: ActionTarget) -> None:
+            nonlocal armed
+            expected, armed = armed, None
+            state = action_state(key, target)
+            # A newer read of the same scope may have come between the question and `y`. The question must still be
+            # the same one, about this very target as that read has it, over the same draft.
+            if (expected is not None and state is not None and state[:3] == expected[:3]
+                    and state[3].fence == expected[3].fence and state[4] is expected[4] and state[5:] == expected[5:]):
+                self._run_places_action(key, target, state[3], reader, hub)
+            else:
+                hub.say(ITEM_CHANGED)
+
+        def cancel_landing() -> None:
+            nonlocal rank_pending
+            rank_pending = False
+
+        hub = PlacesHub(selected, on_place=select, on_refresh=lambda _name: reader.refresh(), on_bot_view=bot_view,
+                        on_inbox_detail=lambda entry: self._places_detail(entry, reader, hub, soon),
+                        prepare_action=prepare, on_confirm=confirm)
+        hub.resize(*self.size)
+        self._show_pager(hub)
+        self._places_reader, self._places_callbacks = reader, callbacks
+        self.set_places_view_invalidator(invalidate)
+        select(selected)
+        self._places_cancel_landing = cancel_landing
+        if place is None:
+            rank_pending = True
+            for name in ("inbox", "signals"):
+                if name != selected:
+                    reader.refresh(name)
+
+    def _count_places(self, snap: PlacesSnapshot, previous: PlacesSnapshot | None) -> None:
+        # The first authoritative Inbox read is a baseline, not a batch of new notifications.
+        inbox, signals = self._places_inbox, self._places_signals
+        if snap.view == "inbox":
+            inbox = 0
+            if snap.inbox is not None and snap.inbox.source_state.status == "ok" and not snap.inbox.read_only_fallback:
+                ids = {row.id for row in snap.inbox.items if row.unread}
+                if self._places_seen_inbox is None:
+                    self._places_seen_inbox = ids
+                else:
+                    self._places_seen_inbox.intersection_update(ids)
+                inbox = max(0, snap.inbox.unread_count - len(self._places_seen_inbox))
+                if previous is None:
+                    inbox = 0
+        elif snap.view == "signals":
+            signals = sum(card.status == "active" for card in snap.initiatives) if snap.inspection.ok else 0
+        self.set_places_counts(inbox=inbox, signals=signals)
+
+    def _take_places(self) -> None:
+        try:
+            receipt = self._places_promotion_receipt.get_nowait()
+        except Empty:
+            pass
+        else:
+            self._places_promotion = False
+            self.transcript.add_notice(receipt)
+            self.dirty = True
+        callbacks = self._places_callbacks
+        if callbacks is None:
+            return
+        for _ in range(32):
+            try:
+                callback = callbacks.get_nowait()
+            except Empty:
+                break
+            callback()
+            if callbacks is not self._places_callbacks:
+                return
+        else:
+            self._wake_loop()
+        hub = self._places_hub()
+        reader = self._places_reader
+        if hub is None or reader is None or self._places_bots is None or hub.place != "bots":
+            return
+        scope, board = reader.take(), self._places_bots.take()
+        if (scope is not None and scope.fence == reader.current_fence() and scope.inspection.ok
+                and board is not None):
+            self.dirty |= hub.take_bots(board)
+
+    def _stop_places(self) -> None:
+        self._places_view_invalidator = None
+        if self._places_reader is not None:
+            self._places_reader.stop()
+        if self._places_bots is not None:
+            self._places_bots.close()
+        self._places_reader = self._places_bots = self._places_callbacks = None
+        self._places_cancel_landing = None
+        if not self.places_live:
+            self.set_places_counts()  # no event would say when they stop being true
+
+    def _reset_places_scope(self) -> None:
+        if self._places_reader is not None:
+            self._leave_pager()
+        self._places_cache.clear()
+        self._places_seen_inbox = None
+        self.set_places_counts()
+
+    def _places_detail(
+        self, entry: InboxEntry, reader: PlacesReader, hub: PlacesHub,
+        soon: Callable[[Callable[[], None]], None],
+    ) -> None:
+        from .bot_board import MessageRow, read_messages
+        from .places_store import sanitize_inline, sanitize_inert_text
+
+        snap = reader.take()
+        if snap is None or snap.fence != reader.current_fence() or not snap.inspection.ok:
+            return
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}", entry.session_id):
+            return
+
+        def show(messages: Sequence[MessageRow], *, error: str = "") -> None:
+            if (hub is self.pager and reader.current_fence() == snap.fence
+                    and hub.take_inbox_transcript(entry, messages, error=error)):
+                self.dirty = True
+
+        if entry.source == "gateway":
+            def answer(result: dict[str, Any]) -> None:
+                rows = result.get(contract.TRANSCRIPT_ROWS)
+                if isinstance(rows, list):
+                    show(tuple(MessageRow(sanitize_inline(row.get("role")), sanitize_inert_text(
+                        # A tool display row has no `text`: Hermes sends its name and a short argument preview.
+                        (as_text(row.get("text", row.get("content")))
+                         or ": ".join(filter(None, (as_text(row.get("name")), as_text(row.get("context"))))))[:8192],
+                    )[0], 0.0) for row in rows[:40] if isinstance(row, dict)))
+                else:
+                    show((), error="malformed transcript response")
+
+            def refused(error: dict[str, Any]) -> bool:
+                show((), error=as_text(error.get("message")) or "request refused")
+                return True
+
+            self._request("session.transcript", {"session_id": entry.session_id, "limit": 40, "order": "latest"},
+                          answer, refused, on_expiry=lambda _seconds: show((), error="request timed out"))
+        elif (home := snap.inspection.resolved_root) is not None:
+            def read_local() -> None:
+                messages, _, problem = read_messages(home, entry.session_id)
+                soon(lambda: show(messages, error=problem))
+
+            Thread(target=read_local, name="omh-places-transcript", daemon=True).start()
+
+    def _places_action_prompt(self, key: str, target: ActionTarget, snap: PlacesSnapshot) -> str | None:
+        from .places_initiatives import InitiativeCard
+        from .places_store import InboxEntry
+
+        if snap.status not in ("ok", "no_change"):
+            return None
+        if key in ("m", "n") and isinstance(target, InboxEntry):
+            if (snap.inbox is None or target not in snap.inbox.items or target.profile != snap.fence.profile
+                    or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}", target.session_id)):
+                return None
+            if key == "m":
+                if (self.places_live and target.source == "gateway" and target.can_mark_read and not target.running
+                        and not snap.inbox.read_only_fallback and target.unread):
+                    return "Mark this Inbox run read?"
+            elif (self.sid and not self._switching() and self.slot is None and not self.waiting_requests
+                  and not self._busy() and not self.queued and not self.intakes and self.viewing is None):
+                return "Start a new empty chat? It only names this run; your draft stays."
+        if key == "s" and self._places_draft_text(target, snap):
+            return ("Replace your unsent draft with this reference?" if self._live_draft_nonempty()
+                    else "Stage this reference in the composer without sending?")
+        if (isinstance(target, InitiativeCard) and target in snap.initiatives
+                and target.profile == snap.fence.profile and target.connection_epoch == snap.fence.connection_epoch):
+            if target.muted:
+                return "Unmute this signal rule here? What it hid shows again." if key == "u" else None
+            if target.status != "active":
+                return None
+            if key == "d":
+                return "Dismiss this signal here? It comes back if it happens again."
+            if key == "u":
+                return ("Mute this suggestion rule? Underlying reports stay readable."
+                        if target.source == "suggestion"
+                        else "Mute this signal rule here? Underlying reports stay readable.")
+            if key == "p" and target.structured_diagnosis and not self._places_promotion:
+                from .kanban_actions import KanbanClient
+
+                if not KanbanClient(self.environ).fenced:
+                    return "Create a triage ticket on the ztd board from this verified signal?"
+        return None
+
+    @staticmethod
+    def _places_draft_text(target: ActionTarget, snap: PlacesSnapshot) -> str:
+        from .places_initiatives import InitiativeCard
+        from .places_store import ArtifactEntry, InboxEntry, sanitize_inline, sanitize_inert_text
+
+        if isinstance(target, InboxEntry) and snap.inbox is not None and target in snap.inbox.items:
+            title, text, ref = target.job_name, target.preview, target.session_id
+        elif isinstance(target, ArtifactEntry) and snap.artifacts is not None and target in snap.artifacts.items:
+            title, text, ref = target.title, target.preview_text, target.id
+        elif isinstance(target, InitiativeCard) and target in snap.initiatives:
+            title, text, ref = target.title, target.summary, target.incident_key
+        else:
+            return ""
+        return sanitize_inert_text(f"Places reference: {sanitize_inline(title)} ({sanitize_inline(ref)})\n\n{text}")[0].rstrip()
+
+    def _run_places_action(
+        self, key: str, target: ActionTarget, snap: PlacesSnapshot, reader: PlacesReader, hub: PlacesHub,
+    ) -> None:
+        from .places_initiatives import InitiativeCard
+        from .places_store import InboxEntry
+
+        if key == "m" and isinstance(target, InboxEntry):
+            def done(_result: dict[str, Any]) -> None:
+                # Even if the pager closed during the write, don't rank this stale row on the next open.
+                if self._places_cache.get("inbox") is snap:
+                    self._places_cache.pop("inbox", None)
+                    self.set_places_counts(signals=self._places_signals)
+                if hub is self.pager and reader.current_fence() == snap.fence:
+                    reader.refresh()
+
+            def refused(_reason: str) -> None:
+                said = "Could not mark this Inbox run read."
+                if hub is self.pager:
+                    hub.say(said)
+                else:
+                    self.transcript.add_notice(said)
+                self.dirty = True
+
+            self.request_places("inbox.read", {"profile": target.profile, "session_id": target.session_id, "read": True},
+                                done, refused)
+        elif key == "n" and isinstance(target, InboxEntry):
+            self._leave_pager()
+            self._new_places_chat(target)
+        elif key == "s":
+            text = self._places_draft_text(target, snap)
+            self._leave_pager()
+            draft = self._draft()
+            self._keep_draft(draft, text)
+            draft.replace(0, len(draft.text), text)
+            if draft.vim:
+                draft.set_vim(True)
+        elif key in ("d", "u") and isinstance(target, InitiativeCard):
+            from .places_initiatives import project_initiatives
+
+            action = "dismiss" if key == "d" else "unmute" if target.muted else "mute"
+
+            def warn_unwritable() -> None:
+                said = "Saved signal preference in memory only; could not write preferences file."
+                hub.say(said)
+                self.transcript.add_notice(said)
+                self.dirty = True
+
+            committed = reader.apply_preference(action, target, deliver=False, on_save_error=warn_unwritable)
+            if committed is None:
+                dismissed, muted_keys = reader.preferences.snapshot()
+                initiatives = project_initiatives(
+                    snap.signals,
+                    previous=snap.initiatives,
+                    dismissed=dismissed,
+                    muted_keys=muted_keys,
+                    profile=snap.fence.profile,
+                    connection_epoch=snap.fence.connection_epoch,
+                    canonical_lineage=snap.fence.principal,
+                )
+                committed = replace(snap, initiatives=initiatives)
+            old = self._places_cache.get("signals")
+            self._places_cache["signals"] = committed
+            self._count_places(committed, old)
+            hub.take(committed)
+        elif key == "p" and isinstance(target, InitiativeCard):
+            self._promote_places_signal(target, snap)
+        self.dirty = True
+
+    def _new_places_chat(self, entry: InboxEntry) -> None:
+        from .places_store import sanitize_inline
+
+        owner = self.sid, self._session_generation
+        self._cancel_view_open()
+        self.switch_counter += 1
+        seq = self.switch_seq = self.switch_counter
+
+        def opened(result: dict[str, Any]) -> None:
+            if self._stale_switch(seq, result):
+                return
+            if (owner != (self.sid, self._session_generation) or self.slot is not None or self.waiting_requests
+                    or self._busy() or self.queued or self.intakes or self.switch_held):
+                if (opened_id := as_text(result.get("session_id"))) and opened_id != self.sid:
+                    self._request("session.close", {"session_id": opened_id}, lambda _result: None, lambda _error: True)
+                self.transcript.add_notice("Chat changed while opening a new session. Kept the current session.")
+                return
+            self._on_new_session(result, seq)
+            self.transcript.add_notice(f"Inbox reference: {sanitize_inline(entry.job_name)} ({entry.session_id}).")
+
+        self._request("session.create", self._create_params(), opened,
+                      lambda error: self._on_create_refused(error, seq), switch=NEW_SESSION_LINE, switch_seq=seq)
+
+    def _promote_places_signal(self, target: InitiativeCard, snap: PlacesSnapshot) -> None:
+        from hashlib import sha256
+        from .kanban_actions import IO_ERRORS, KanbanClient, KanbanError, TITLE_LIMIT
+        from .places_initiatives import durable_card_key
+        from .places_store import sanitize_inline
+
+        title = sanitize_inline(target.title, max_chars=TITLE_LIMIT) or "Places signal"
+        body = self._places_draft_text(target, snap)
+        key = "places-" + sha256(durable_card_key(target).encode()).hexdigest()
+        client = KanbanClient(self.environ)
+        self._places_promotion = True
+
+        def promote() -> None:
+            from .places_store import inspect_canonical_scope
+
+            try:
+                verdict = inspect_canonical_scope(
+                    snap.inspection.resolved_root, profile=snap.fence.profile, principal=snap.fence.principal,
+                    connection_epoch=snap.fence.connection_epoch, expected_inode=snap.inspection.root_inode,
+                )
+                if not verdict.ok or client.board_info("ztd").is_archived:
+                    raise KanbanError("Canonical scope or ztd board is unavailable.")
+                result = client.create_triage_worktree_ticket(board="ztd", title=title, body=body, idempotency_key=key)
+                notice = f"Kanban triage ticket: ztd:{sanitize_inline(result.get('task_id'))}."
+            except (KanbanError, *IO_ERRORS) as error:
+                notice = f"Could not promote the signal: {sanitize_inline(error)}"
+            self._places_promotion_receipt.put(notice)
+            self._wake_loop()
+
+        Thread(target=promote, name="omh-places-promote", daemon=True).start()
+
     def _bots(self, arg: str) -> None:
         """This machine's Hermes profiles, their gateways and sessions, read-only, in the pager (`BotBoard`).
 
@@ -13351,6 +13969,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         if self.pager is None:
             self.terminal.write(ALT_SCREEN_ON)
         self._drop_selection()  # the main screen comes back with it, and the next frame there paints it off
+        self._stop_places()
         self._stop_board_reader()  # a board this replaces reads no more
         self._stop_dag_history_reader()  # a pager this replaces reads no more
         self._stop_diff_reader()  # a diff pager this replaces reads no more
@@ -13367,6 +13986,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
     def _leave_pager(self) -> None:
         pending_draft = getattr(self.pager, "pending_draft", None)
         watch_target = getattr(self.pager, "pending_watch_action_target", None)
+        self._stop_places()
         self.pager = None
         forget_cells()  # what the pager measured for its selection goes with it
         self.log_agent = ""
@@ -13407,6 +14027,14 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             self.watch_actions.disarm()
         self._take_size()
         self.dirty = True
+        hub = self._places_hub()
+        if hub is not None:
+            hub.disarm()
+            if not hub.resize(*self.size):
+                from .places_hub import SIZE_NOTICE
+
+                self._leave_pager()
+                self.transcript.add_notice(SIZE_NOTICE)
         if self.pager is not None:
             self.redraw_after_pager = True
             return
@@ -13965,7 +14593,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self._close_stale_chart_pager()
         cols, rows = self.size
         self._settle_list()
-        self._settle_kanban()
+        if self._places_reader is None:
+            self._settle_kanban()
         watch_strip = self.watch_actions if self._watch_actions_available() else None
         if watch_strip is None and self.watch_actions is not None:
             self.watch_actions.disarm()
@@ -14383,11 +15012,10 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             badge=badge,
             branch=branch_forms(self.git.state, self.theme) if self.git is not None and badge else (),
             background=background,
-            watch=(
-                watch_chip(self.watch_pulse.state.needs_action, self.theme)
-                if self.watch_pulse is not None and badge
-                else ()
-            ),
+            watch=places_chip(
+                self.theme, watches=self.watch_pulse.state.needs_action if self.watch_pulse is not None else 0,
+                inbox=self._places_inbox, signals=self._places_signals,
+            ) if badge else (),
             right_spare=int(bool(self.session_title)),  # the title goes before the row does (`_compose_info_right`)
             right_full=right_full,
             editing=editing,
@@ -15492,6 +16120,7 @@ def _run(
                 if built is not None:
                     built.append(app)
             app.client = client
+            app._places_change_events = ready.payload.get("change_events") is True
             wait.phase = LAUNCH_OPENING
             try:
                 while True:

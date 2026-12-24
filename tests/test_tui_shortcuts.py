@@ -1984,6 +1984,30 @@ class DiscoveryAndFocusTests(unittest.TestCase):
         overview_text = "\n".join(f"{k} {d}" for _cat, rows in OVERVIEW_GROUPS for k, d in rows)
         self.assertIn("Ctrl+D/U/F/B", overview_text)
         self.assertIn("/ search", overview_text)
+        self.assertIn("Places", overview_text)
+
+    def test_places_hub_shortcuts_and_boundary_docs_stay_in_lockstep(self) -> None:
+        from omh.tui.shortcuts import SHORTCUTS
+
+        rows = dict(SHORTCUTS)
+        ctrl_s = rows["Ctrl+S"]
+        self.assertIn("Places", ctrl_s)
+        for cmd in ("/places", "/inbox", "/signals", "/artifacts"):
+            self.assertIn(cmd, ctrl_s)
+        places_row = rows["1-5 or [ / ], Enter or →, Esc or ←, q, r"]
+        for phrase in ("Inbox", "Signals", "Artifacts", "Board", "Bots", "y/Esc"):
+            self.assertIn(phrase, places_row)
+        self.assertIn("/bots", rows["↑ / ↓, Enter or →, ← or Esc or q, r"])
+        self.assertIn("/watches", rows["↑ / ↓, Enter or →, ← or Esc or q, r"])
+        self.assertIn("/kanban", rows["Tab / n, b, /, f, c, o, ?, r"])
+
+        repo = Path(__file__).resolve().parents[1]
+        tui_boundary = (repo / "docs" / "OMH-TUI-BOUNDARY.md").read_text(encoding="utf-8")
+        for phrase in ("## Places Hub", "PLACES_METHODS", "PLACES_CHANGE_EVENTS", "permission_denied", "PROCESS_SPAWN_ALLOWLIST"):
+            self.assertIn(phrase, tui_boundary)
+        impl_boundary = (repo / "docs" / "IMPLEMENTATION-BOUNDARIES.md").read_text(encoding="utf-8")
+        for phrase in ("Places Hub (Phase 1)", "OMH-TUI-BOUNDARY.md#places-hub", "permission_denied", "PROCESS_SPAWN_ALLOWLIST"):
+            self.assertIn(phrase, impl_boundary)
 
     def test_keys_pager_slash_search_accepts_f_and_v_while_typing(self) -> None:
         from omh.tui.shortcuts import KeysPager

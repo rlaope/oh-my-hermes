@@ -125,8 +125,12 @@ COMMANDS: tuple[SlashCommand, ...] = (
     SlashCommand("diff", LOCAL, "Show unstaged or staged Git diff in a pager", echo_bare=False),
     SlashCommand("dag", LOCAL, "Run /dag <task> in stages with verification, or open the graph with /dag",
                  echo_bare=False),
-    SlashCommand("bots", LOCAL, "Watch this machine's Hermes profiles, gateways and sessions, read-only (also Ctrl+S)",
+    SlashCommand("bots", LOCAL, "Watch this machine's Hermes profiles, gateways and sessions, read-only",
                  echo_bare=False),
+    SlashCommand("places", LOCAL, "Open Places (optionally name Inbox, Signals, Artifacts, Board or Bots)", echo_bare=False),
+    SlashCommand("inbox", LOCAL, "Open cron runs in Places", echo_bare=False),
+    SlashCommand("signals", LOCAL, "Open Signals in Places", echo_bare=False),
+    SlashCommand("artifacts", LOCAL, "Open Artifacts in Places", echo_bare=False),
     SlashCommand("watches", LOCAL, "Inspect cron watches and health or open controls (/watches new, /watches act PROFILE:JOB_ID)", echo_bare=False),
     SlashCommand("kanban", LOCAL, "Browse Kanban tickets and Needs You (/kanban needs)", echo_bare=False),
     SlashCommand("gateway", LOCAL, "Restart Hermes' gateway and reattach to this session (/gateway restart)"),
@@ -298,6 +302,7 @@ RUNS_DURING_TURN = frozenset({
     "logs",  # pages through the gateway's stderr, kept in memory
     "diff",  # pages through the active session workspace's read-only Git diff
     "dag",  # pages through the delegation graph the HUD already read
+    "places", "inbox", "signals", "artifacts",  # read-only navigation
     "bots",  # the read-only bot board
     "watches",  # the read-only watches tab, or the watch-action strip, whose Hermes cron calls never touch the turn
     "kanban",  # the Kanban strip under the composer; a ticket write goes to Hermes' board, never into the turn
@@ -436,7 +441,7 @@ def completions(prefix: str, catalog_pairs: Iterable[tuple[str, str]] = ()) -> l
     if key == "a":
         # Keep the one-key approvals shortcut ahead of the new local entry.
         # Typing /ag is specific enough to prefer Agents.
-        leading.sort(key=lambda row: row.name == "agents")
+        leading.sort(key=lambda row: row.name in ("agents", "artifacts"))
     inner = [
         completion for completion in offered if key in completion.name.lower() and not completion.name.lower().startswith(key)
     ]

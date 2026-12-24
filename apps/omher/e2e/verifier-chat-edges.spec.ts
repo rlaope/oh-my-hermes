@@ -32,7 +32,7 @@ async function start(p: Page) {
 async function allow(p: Page) {
   await mock('mock.ask', {bot:'kami',kind:'approval'});
   const card = p.getByTestId('card-approval');
-  await expect(card).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Allow once', exact: true })).toBeEnabled();
   await card.focus();
   await p.keyboard.press('2');
   await expect.poll(async () => (await calls('approval.respond')).length).toBe(1);

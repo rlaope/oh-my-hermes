@@ -4,17 +4,34 @@ All notable changes will be documented here.
 
 ## Unreleased
 
-- **Discord, Telegram and Slack hand project work over too.** After `omh setup`
-  only the terminal chat and the app could file a card; in a messenger the chat did
-  the work itself and nothing said so. Now ten chats can, connected before or after.
-  Every other place, such as a webhook, email or a plugin's platform, keeps the tools
-  it had. What you switched off in `hermes tools` stays off, and `omh doctor` names a
-  chat that cannot hand over and the command that changes it. Whoever has the
-  hand-over from a preview runs `omh handover off` and then `omh handover on`.
+- **OMH TUI: Ctrl+S opens Places.** One full-screen hub holds your Inbox of scheduled runs, Signals that need
+  you, Artifacts, the Board and your Bots; `/places`, `/inbox`, `/signals` and `/artifacts` open it too. Ctrl+S used
+  to open the bot board, which is still at `/bots` and `/watches`. Your draft stays while you look around, and every
+  action asks first. Dismissing a signal hides it until it happens again, and a muted one can be unmuted from its row (#4175, by @DanRioDev).
+- **omher: a room approval shows what it asks.** A room said "Paused, action required"
+  with Allow once and no command, because omher looked for it in the wrong place. The
+  room's chat and board now show the description, the reason and the whole command, and
+  Deny comes first for a risky one. A long command says that only its start is shown, and
+  Allow waits until you open the rest. With no command, only Deny is offered. A room whose bots could not be woken no
+  longer offers a Discard that Hermes refuses. On the room's board, Needs you is the first
+  column while something waits there, and its buttons are a finger tall on a phone.
+- **omher: an approval card shows the whole command.** A long one scrolled in a small box,
+  so its end could be missed with Allow in reach. The card now shows its start, and Allow
+  waits until you open the rest, as in a room. Hidden characters are written out. A phone
+  notification offers no answer for a command with a character that draws nothing.
+- **omher: a hidden part of a command takes a second step.** Hermes and omher hide what
+  looks like a secret, and `API_TOKEN=***` can have been `API_TOKEN=x;` with another command
+  behind it. In the chat, in a room and on its board the card now says that the hidden part
+  could run something not shown, and Allow waits until you tick that you know what it is.
+  Deny stays one press. A phone notification for such a command only opens the chat.
+- **omher: a double click answers one approval.** When a card appears, moves or takes the
+  place of another, its answers count only after half a second. After a press that came
+  too early the buttons look inactive for a moment.
 - **omher: several scheduled jobs on one card can be allowed again.** Hermes v1.1.0
   asks once for all the jobs it proposes, and Allow failed there. The card now has a
   checkbox per job, and only the ticked ones are saved. A phone notification for such a
   card offers Deny only, and so does a room. When Hermes refuses an answer, the card says so.
+  What you unticked stays unticked after a page reload.
 - **An agents launch says what each agent runs as.** In the OMH TUI a row of a
   launch ends with the role, identity or category OMH gave that agent's work,
   `├─ Audit the site (visual-engineering)`. Where OMH has no such name for it, or
@@ -314,6 +331,14 @@ All notable changes will be documented here.
   (0.10/0.40 per MTok, cached input 0.01). A run that names the id now gets an approximate cost at that list price,
   not at the promotional rate Upstage shows through 2027-01-06 UTC; it joins no chain and carries no provider row.
   (`src/plugin_bundle/omh/hermes_delegation.py`)
+
+- **Discord, Telegram and Slack hand project work over too.** After `omh setup`
+  only the terminal chat and the app could file a card; in a messenger the chat did
+  the work itself and nothing said so. Now ten chats can, connected before or after.
+  Every other place, such as a webhook, email or a plugin's platform, keeps the tools
+  it had. What you switched off in `hermes tools` stays off, and `omh doctor` names a
+  chat that cannot hand over and the command that changes it. Whoever has the
+  hand-over from a preview runs `omh handover off` and then `omh handover on`.
 
 - **No more blank gap over the composer while the model thinks, one image once, and mode colours as you type.**
   Three fixes in the OMH TUI (#4166):

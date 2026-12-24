@@ -7,6 +7,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { motionDone } from "./motion";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { answer } from "./answer";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
@@ -89,7 +90,7 @@ test("a subagent's approval names the subagent; answering it lets the subagent f
   await expect(card.getByTestId("card-subagent")).toHaveText("Subagent Write c.txt via echo asks");
   await expect(card.locator(".card-cmd")).toHaveText("echo three > c.txt");
   await expect(page.getByTestId("session-status")).toHaveText("Needs you");
-  await card.locator(".card-btn", { hasText: "Allow once" }).click();
+  await answer(card.locator(".card-btn", { hasText: "Allow once" }));
   const row = page.getByTestId("fanout-card").getByTestId("subagent-row");
   await expect(row).toHaveAttribute("data-state", "done");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");
