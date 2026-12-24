@@ -119,8 +119,8 @@ def change(home: Path, board: Any, task: str, title: str, body: str) -> str:
             return gone
         if card.idempotency_key:
             return "This card did not change: another part of OMH wrote it and closes it by its own check. Tell the person."
-        if (outcome_card.is_one(card.body) or outcome_card.is_one(body)) and (
-                card.status == "done" or outcome_card._lines(card.body) != outcome_card._lines(body)):
+        if (card_contract.is_outcome(conn, task) or "metric" in outcome_card.lines(body)) and (
+                outcome_card.state(conn, task).ended or outcome_card.lines(card.body) != outcome_card.lines(body)):
             return ("This card did not change: the person said yes to the metric, target and budget of an Outcome, and one that ended stays "
                     "ended. Stop an open one with kanban_block; propose the new one with kanban_create.")
         if (until := card_contract.goal(conn, task, card.body)) and not card_contract.stays_open(body):

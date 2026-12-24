@@ -619,6 +619,7 @@ def _read_hermes_task_snapshot(
                     pass
         task["latest_run"] = latest_run
         task["goal"] = card_contract.goal(conn, clean_tid, task.get("body"))
+        task["outcome"] = card_contract.is_outcome(conn, clean_tid)
         task["first_started_at"] = conn.execute("SELECT MIN(started_at) FROM task_runs WHERE task_id = ?", (clean_tid,)).fetchone()[0]
         task["parent_ids"] = parents
         task["review_requested_run_id"] = int(review_req["run_id"]) if review_req and isinstance(review_req["run_id"], int) else None

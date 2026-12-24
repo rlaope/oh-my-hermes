@@ -293,6 +293,7 @@ def _events(turn: _Turn, where: str, *values: str, kinds: tuple[str, ...] = _NEW
     """(board, task) -> its news for this conversation, oldest first. `ping`: the last event Hermes' plain notice told; a local chat has none."""
     found: dict[tuple[str, str], list[sqlite3.Row]] = {}
     query = ("SELECT e.id, e.run_id, e.kind, e.payload, r.summary, t.id AS task, t.title, t.body, t.status, "
+             f"EXISTS (SELECT 1 FROM task_events WHERE task_id = t.id AND kind = '{card_contract.OUTCOME}') AS outcome, "
              "s.user_id, s.user_id_alt, s.last_event_id AS cursor, CASE s.platform WHEN 'local' THEN 0 ELSE s.last_ping_event_id END AS ping "
              "FROM kanban_notify_subs s JOIN tasks t ON t.id = s.task_id JOIN task_events e ON e.task_id = t.id "
              "LEFT JOIN task_runs r ON r.id = e.run_id WHERE s.platform = ? AND s.chat_id = ? AND "
@@ -317,8 +318,8 @@ def _text(row: sqlite3.Row) -> str:
     return str((payload.get("reason") if row["kind"] in _QUESTIONS else row["summary"] or payload.get("summary")) or "").strip()
 
 
-def _proposal(row: sqlite3.Row) -> str:
-    return str((json.loads(row["payload"] or "{}") or {}).get("proposal") or "")
+def _proposal(row: sqlite3.Row) -> dict[str, Any] | None:
+    return (json.loads(row["payload"] or "{}") or {}).get("proposal")
 
 
 def _news(turn: _Turn, wake: str) -> dict[str, Any] | None:
@@ -390,7 +391,7 @@ def ended(kwargs: Mapping[str, Any]) -> None:
 
 def _finished(turn: _Turn, board: str, row: sqlite3.Row, name: str) -> str:
     report = _text(row)
-    if outcome_card.is_one(row["body"]) and report.startswith("◎ OMH: "):  # no worker closes one
+    if row["outcome"] and report.startswith("◎ OMH: "):  # no worker closes one
         line, _, report = report.partition("\n")
         turn.below.append(line)
         return f"Card \"{row['title']}\":\n{(row['body'] or '')[:3500]}\n\nOMH's line: {line}\n\nHow it ended:\n{report[:4500]}"
@@ -506,7 +507,7 @@ def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | Non
         folder, changed = args.get("workspace_path"), {"body": card} if reply else {}
         if isinstance(folder, str) and folder and not Path(folder).is_absolute():  # Hermes never starts a card with "."
             folder = changed["workspace_path"] = str((_safe(runtime_paths.runtime_cwd) or Path()) / Path(folder).expanduser())
-        if outcome_card.is_one(card):
+        if "metric" in outcome_card.lines(card):
             if isinstance(value := _safe(_baseline, turn, card, folder, failed="OMH could not measure it"), str):
                 return _refuse(f"OMH did not create this card: {value}.")
             turn.baselines[str(kwargs.get("tool_call_id"))] = value
@@ -553,12 +554,16 @@ def _answer(turn: _Turn, args: Mapping[str, Any]) -> dict[str, Any]:
     board, event = turn.waiting.pop(task, ("", 0))
     rows = _events(turn, "t.id = ?", task).get((board, task))
     if not turn.words or not rows or rows[-1]["id"] != event:
+        card = kanban_lifecycle._read_hermes_task_snapshot(turn.home, kanban_lifecycle._board_slug(args.get("board"), turn.home), task) or {}
+        if card.get("outcome") and card["status"] in ("done", "archived"):
+            return _refuse("This Outcome is closed: it ended, was stopped, or a newer proposal replaced it. Tell the person; if they still want "
+                           f"it, propose it with {_CREATE}.")
         return _refuse("Only the person answers a worker, with a message sent after they saw its question. Ask them.")
     from hermes_cli import kanban_db, kanban_db_connect
 
-    if digest := _proposal(rows[-1]):
+    if proposal := _proposal(rows[-1]):
         with kanban_db_connect.connect_closing(board=board) as conn:
-            if why := outcome_card.agree(conn, task, turn.home, digest):
+            if why := outcome_card.agree(conn, task, turn.home, proposal):
                 turn.waiting[task] = (board, event)
                 return _refuse(why)
     _earlier.pop((*turn.chat, turn.key), None)

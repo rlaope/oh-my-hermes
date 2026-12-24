@@ -1,14 +1,15 @@
 """An Outcome (`main_session: free`): an open goal with a number. OMH measures it, works on it only after a yes, and ends it.
 
-The card says `Metric:`, `Target:` and `Budget:`; what happened to it are events on that card (`EVENT`), so the board is the only
-store. Tokens come from Hermes' own usage records, every session of the card's runs with all that was delegated from it.
+The lines `Metric:`, `Target:` and `Budget:` of a card only propose. What a person agreed to, each run's number and tokens, and the end
+are events on that card, so the board is the only store and a changed text changes nothing without a new yes. Tokens come from Hermes'
+own usage records, every session of the card's runs with all that was delegated from it.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from contextlib import closing
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 import hashlib
 import json
 from pathlib import Path
@@ -21,57 +22,60 @@ from . import card_contract, card_review, check_command, kanban_board_reader, ka
 from .memory_state_files import state_file_lock
 from .sqlite_readonly import connect_readonly
 
-EVENT: Final = "omh_outcome"
 FIRST_SECONDS: Final = 20  # the baseline is measured inside a tool hook, which Hermes ends after 30
 _SECONDS: Final = 600
 _LINE: Final = re.compile(r"^[ \t#*]*(metric|target|budget)[ \t*]*:[ \t*]*(.*?)[ \t*]*$", re.IGNORECASE | re.MULTILINE)
-_TARGET: Final = re.compile(r"(at most|at least|<=|>=|≤|≥)\s*([-+]?\d[\d,]*(?:\.\d+)?)", re.IGNORECASE)
-_BUDGET: Final = re.compile(r"(\d[\d,_]*(?:\.\d+)?)\s*(k|m|thousand|million)?\s*tokens?\b", re.IGNORECASE)
-_NUMBER: Final = re.compile(r"(?<!\S)([-+]?\d[\d,]*(?:\.\d+)?)(?:%|[a-z]{1,3})?(?!\S)", re.IGNORECASE)
+_N: Final = r"(?:\d{1,3}(?:[,_]\d{3}){1,99}|\d{1,300})(?:\.\d+)?(?![,_.]?\d|e[-+]?\d)"  # read whole or not at all, and never too long for a float
+_TARGET: Final = re.compile(rf"(at most|at least|<=|>=|≤|≥)\s*([-+]?{_N})", re.IGNORECASE)
+_BUDGET: Final = re.compile(rf"(?<![-−+.,\w])({_N})\s*(k|m|thousand|million)?\s*tokens?\b", re.IGNORECASE)
+_NUMBER: Final = re.compile(rf"(?<!\S)([-+]?{_N})(?:%|[a-z]{{1,3}})?(?!\S)", re.IGNORECASE)
 _LAST_CALLS: Final = frozenset({"terminal", "kanban_schedule", "kanban_block", "kanban_comment"})
-_OVER: Final = "The token budget of this Outcome is used up and its card is parked. End here, without another tool."
 
 
 @dataclass(frozen=True)
 class Terms:
+    """What a yes is given to; `held` is the project's own file that measures."""
+
     command: str
     argv: list[str]
     most: bool
     target: float
     budget: int
+    folder: str
+    held: str
 
     def met(self, value: float | None) -> bool:
         return value is not None and (value <= self.target if self.most else value >= self.target)
-
-    def digest(self, folder: str) -> str:
-        """What a yes is given to: these terms, and the project's own file that measures."""
-        script = check_command.project_file(self.argv)
-        held = hashlib.sha256((Path(folder) / script).read_bytes()).hexdigest() if script and (Path(folder) / script).is_file() else ""
-        return hashlib.sha256(json.dumps([self.argv, self.most, self.target, self.budget, held]).encode()).hexdigest()
 
 
 @dataclass
 class State:
     """What the card's events say, folded in their order."""
 
-    yes: str = ""  # the digest a person agreed to; none while OMH asks
-    open: bool = False  # a person agreed once, and it has not ended
-    ended: str = ""  # "target" or "budget" while its card is still open, then "closed"
-    points: list[dict[str, Any]] = field(default_factory=lambda: [{"value": None, "run": 0, "tokens": 0}])  # then the baseline and one for each run
-    sessions: dict[str, dict[str, Any]] = field(default_factory=dict)  # of the runs: which run, and the home that holds the records
+    asked: Terms | None = None  # what a person was last asked, or agreed to
+    yes: bool = False  # they agreed to it, and OMH has not asked again
+    agreed_at: int | None = None  # the last run there was at their last yes
+    ended: str = ""  # "target" while its card is still open, then "closed"
+    values: dict[int, float | None] = field(default_factory=dict)  # run -> its number, None when none came; 0 is the baseline
+    tokens: dict[int, int] = field(default_factory=dict)  # run -> what Hermes recorded for it
+    sessions: dict[str, tuple[int, str]] = field(default_factory=dict)  # -> its run, and the home that holds its records
+
+    @property
+    def open(self) -> bool:
+        return self.agreed_at is not None and self.ended != "closed"
+
+    @property
+    def used(self) -> int:
+        return sum(self.tokens.values())
 
 
-def _lines(body: object) -> dict[str, str]:
+def lines(body: object) -> dict[str, str]:
     return {label.lower(): text for label, text in reversed(_LINE.findall(card_contract._FENCED.sub("", str(body or ""))))}
 
 
-def is_one(body: object) -> bool:
-    return "metric" in _lines(body)
-
-
-def terms(body: object) -> Terms:
+def terms(body: object, folder: str = "") -> Terms:
     """The three lines; `ValueError` says what to write instead."""
-    said = _lines(body)
+    said = lines(body)
     command = (re.search(r"`([^`]+)`", said.get("metric", "")) or ["", said.get("metric", "")])[1].strip()
     try:
         argv = shlex.split(command)
@@ -87,17 +91,27 @@ def terms(body: object) -> Terms:
     if not target:
         raise ValueError("write `Target: at most N` or `Target: at least N`")
     scale = {"k": 1e3, "t": 1e3, "m": 1e6}.get((budget[2] or " ")[0].lower(), 1) if budget else 0
-    tokens = int(float(re.sub("[,_]", "", budget[1])) * scale) if budget else 0
+    tokens = int(_float(budget[1]) * scale) if budget else 0
     if tokens <= 0:
         raise ValueError("write `Budget: N tokens`, for all runs together")
-    return Terms(command, argv, target[1].lower() in ("at most", "<=", "≤"), float(target[2].replace(",", "")), tokens)
+    return Terms(command, argv, target[1].lower() in ("at most", "<=", "≤"), _float(target[2]), tokens, folder, _held(argv, folder))
 
 
-def measure(asked: Terms, folder: str, seconds: float = _SECONDS) -> float:
+def _float(number: str) -> float:
+    return float(re.sub("[,_]", "", number))
+
+
+def _held(argv: list[str], folder: str) -> str:
+    script = check_command.project_file(argv)
+    path = Path(folder, script or "")
+    return hashlib.sha256(path.read_bytes()).hexdigest() if script and path.is_file() else ""
+
+
+def measure(asked: Terms, seconds: float = _SECONDS) -> float:
     """The one number on the last line the command prints; `ValueError` when there is none."""
-    if not folder or not Path(folder).is_dir():
+    if not asked.folder or not Path(asked.folder).is_dir():
         raise ValueError(f"`{asked.command}` needs the project's folder in workspace_path")
-    run = kanban_lifecycle.run_check(asked.argv, workdir=Path(folder), timeout=seconds)
+    run = kanban_lifecycle.run_check(asked.argv, workdir=Path(asked.folder), timeout=seconds)
     none = check_command.program(asked.argv[0]) == "grep" and run["exit_code"] == 1  # it counted 0
     if run["outcome"] != "exited" or not (run["exit_code"] == 0 or none):
         why = f"gave no answer within {seconds:g} seconds" if run["outcome"] == "timeout" else f"failed: {str(run['output']).strip()[-300:]}"
@@ -105,7 +119,7 @@ def measure(asked: Terms, folder: str, seconds: float = _SECONDS) -> float:
     last = next((line for line in reversed(str(run.get("stdout") or "").splitlines()) if line.strip()), "")
     if len(found := _NUMBER.findall(last)) != 1:
         raise ValueError(f"`{asked.command}` has to print one number on its last line, and that reads: {last.strip()[:200] or '(nothing)'}")
-    return float(found[0].replace(",", ""))
+    return _float(found[0])
 
 
 # ---- what the card's events say ----
@@ -114,65 +128,65 @@ def measure(asked: Terms, folder: str, seconds: float = _SECONDS) -> float:
 def state(conn: sqlite3.Connection, task: str) -> State:
     now = State()
     for kind, payload in conn.execute("SELECT kind, payload FROM task_events WHERE task_id = ? AND kind IN (?, 'blocked', 'completed', 'archived') ORDER BY id",
-                                      (task, EVENT)):
+                                      (task, card_contract.OUTCOME)):
         said = json.loads(payload or "{}") or {}
         if kind in ("completed", "archived"):  # for good, though Hermes' dashboard can take the card back
-            now.ended, now.open = "closed", False
+            now.ended = "closed"
         elif kind == "blocked":
-            now.yes = "" if said.get("proposal") else now.yes
-        elif "value" in said:
-            now.points.append(said)
-        elif "session" in said:
-            now.sessions[said["session"]] = said
+            if said.get("proposal"):
+                now.asked, now.yes = Terms(**said["proposal"]), False
+        elif "yes" in said:
+            now.asked, now.yes, now.agreed_at = Terms(**said["yes"]), True, max(now.tokens)
         else:
-            now.yes, now.ended = said.get("yes", now.yes), now.ended or said.get("ended", "")
-            now.open = not now.ended
+            now.tokens = {int(run): tokens for run, tokens in said["tokens"].items()}
+            if "session" in said:
+                now.sessions[said["session"]] = said["run"], said["home"]
+            if "value" in said:
+                now.values[said["run"]], now.ended = said["value"], now.ended or said["ended"]
     return now
 
 
 def _note(conn: sqlite3.Connection, task: str, **said: Any) -> None:
     from hermes_cli import kanban_db
 
-    with kanban_db.write_txn(conn):
-        kanban_db._append_event(conn, task, EVENT, said)
+    with kanban_db.write_txn(conn, allow_nested=True):
+        kanban_db._append_event(conn, task, card_contract.OUTCOME, said)
 
 
-def usage(now: State) -> tuple[int, set[str]]:
-    """All tokens Hermes recorded for the card's runs, cached ones too, as its own `insights` counts them; and every session they are in."""
-    total, seen = 0, set()
-    for home in {said["home"] for said in now.sessions.values()}:
+def usage(now: State) -> set[str]:
+    """Count each run's tokens again, cached ones too, as Hermes' own `insights` does; every session they are in."""
+    seen, counted = set(), dict.fromkeys(now.tokens, 0)
+    for session, (run, home) in now.sessions.items():
         with closing(connect_readonly(Path(home) / "state.db", timeout=2.0)) as db:
-            here: set[str] = set()
-            for session in (name for name, said in now.sessions.items() if said["home"] == home):
-                card_review._conversations(db, session, here)
-            total += db.execute("SELECT COALESCE(SUM(input_tokens + output_tokens + cache_read_tokens + cache_write_tokens), 0) FROM "
-                                f"session_model_usage WHERE session_id IN ({','.join('?' * len(here))})", sorted(here)).fetchone()[0]
-        seen |= here
-    return max(total, now.points[-1]["tokens"]), seen  # Hermes may have deleted an old session
+            before = set(seen)
+            card_review._conversations(db, session, seen)
+            new = sorted(seen - before)
+            counted[run] += db.execute("SELECT COALESCE(SUM(input_tokens + output_tokens + cache_read_tokens + cache_write_tokens), 0) FROM "
+                                       f"session_model_usage WHERE session_id IN ({','.join('?' * len(new))})", new).fetchone()[0]
+    now.tokens = {run: max(tokens, counted[run]) for run, tokens in now.tokens.items()}  # Hermes may have deleted an old session
+    return seen
 
 
 def _amount(value: float | None) -> str:
     return "?" if value is None else format(value, ",.10g")
 
 
-def story(asked: Terms, now: State) -> str:
-    """`cmd` 1,480 → 1,320 → 940 (≤ 1,000) · 1,204,331 / 2,000,000 tokens"""
-    values = [_amount(point["value"]) for point in now.points[1:]] or ["?"]
+def story(now: State) -> str:
+    """`cmd` 1,480 → 1,320 → ? → 940 (≤ 1,000) · 1,204,331 / 2,000,000 tokens"""
+    values = [_amount(now.values.get(run)) for run in sorted(now.tokens) if run in now.values or run != max(now.tokens)]
     values = values if len(values) < 9 else [values[0], "…", *values[-6:]]
-    return (f"`{asked.command}` {' → '.join(values)} ({'≤' if asked.most else '≥'} {_amount(asked.target)}) · "
-            f"{now.points[-1]['tokens']:,} / {asked.budget:,} tokens")
+    return (f"`{now.asked.command}` {' → '.join(values)} ({'≤' if now.asked.most else '≥'} {_amount(now.asked.target)}) · "
+            f"{now.used:,} / {now.asked.budget:,} tokens")
 
 
 # ---- the yes ----
 
 
 def open_one(home: Path, besides: str = "") -> str:
-    """The Outcome of this home that is open, by name, or "". One that waits for its yes is not open yet."""
-    for board, card in _cards(home):
-        if card["id"] != besides and card["status"] != "done":
-            with closing(connect_readonly(kanban_board_reader.kanban_db_path(home, board), timeout=2.0)) as db:
-                if state(db, card["id"]).open:
-                    return f"\"{card['title']}\" ({card['id']})"
+    """The Outcome of this home that is open, by name, or "". One that waits for its first yes is not open yet."""
+    for _, card, now in _cards(home):
+        if card["id"] != besides and now.open:
+            return f"\"{card['title']}\" ({card['id']})"
     for record in sorted(persistent_outcome._dir(home).glob("*.json")):  # /persistent outcome
         said = persistent_outcome._step(persistent_outcome._load, record)[0]
         if isinstance(said, dict) and said.get("state") == "active":
@@ -180,66 +194,87 @@ def open_one(home: Path, besides: str = "") -> str:
     return ""
 
 
-def _cards(home: Path) -> list[tuple[str, sqlite3.Row]]:
+def _cards(home: Path) -> list[tuple[str, sqlite3.Row, State]]:
     found = []
     for board in kanban_board_reader.board_slugs(home):
         if (path := kanban_board_reader.kanban_db_path(home, board)) and path.is_file():
             with closing(connect_readonly(path, timeout=2.0)) as db:
                 db.row_factory = sqlite3.Row
-                found += [(board, card) for card in db.execute(
+                found += [(board, card, state(db, card["id"])) for card in db.execute(
                     "SELECT t.*, e.payload AS made FROM tasks t JOIN task_events e ON e.task_id = t.id AND e.kind = ? WHERE t.status != 'archived'",
-                    (card_contract.GOAL,)) if json.loads(card["made"])["home"] == str(home) and is_one(card["body"])]
+                    (card_contract.GOAL,)).fetchall() if json.loads(card["made"])["home"] == str(home) and card_contract.is_outcome(db, card["id"])]
     return found
 
 
 def baseline(body: str, folder: str, home: Path) -> float:
     """Where the number stands before any work; `ValueError` says why this Outcome cannot be proposed."""
-    asked = terms(body)
+    asked = terms(body, folder)
     if other := open_one(home):
         raise ValueError(f"one Outcome at a time, and {other} is open. Tell the person: that one has to end or be stopped first")
-    value = measure(asked, folder, FIRST_SECONDS)
+    value = measure(asked, FIRST_SECONDS)
     if asked.met(value):
         raise ValueError(f"`{asked.command}` gives {_amount(value)} today, so that target is reached already")
     return value
 
 
-def ask(conn: sqlite3.Connection, task: str, body: str, folder: str, why: str = "") -> int:
+def _today(card: Mapping[str, Any], agreed: Terms) -> Terms:
+    """The terms as the card and the project have them now. Lines nobody can read change nothing."""
+    folder = card["workspace_path"] or ""
+    try:
+        return terms(card["body"], folder)
+    except ValueError:
+        return replace(agreed, folder=folder, held=_held(agreed.argv, folder))
+
+
+def _doubts(card: Mapping[str, Any], now: State) -> tuple[str, str]:
+    """Why the last yes does not cover what comes next: other terms, or a run that nobody could count."""
+    uncounted = any(not tokens and run > now.agreed_at and run != card["current_run_id"] for run, tokens in now.tokens.items())
+    return ("what you agreed to was changed after your yes. " if _today(card, now.asked) != now.asked else "",
+            "Hermes recorded no tokens for one of its runs, so the budget cannot hold. " if uncounted else "")
+
+
+def ask(conn: sqlite3.Connection, card: Mapping[str, Any], why: str = "") -> int:
     """Hold the card until a person says yes to its terms as they are now; the event that asks."""
     from hermes_cli import kanban_db
 
-    asked, now = terms(body), state(conn, task)
-    text = f"◎ OMH: {why}{story(asked, now)}"
+    task, now = card["id"], state(conn, card["id"])
+    now.asked = _today(card, now.asked)
+    text = f"◎ OMH: {why}{story(now)}"
     if kanban_db.get_task(conn, task).status == "running":
         kanban_db.block_task(conn, task, reason=text, kind="needs_input")
-    with kanban_db.write_txn(conn):  # Hermes blocks no parked card
+    with kanban_db.write_txn(conn, allow_nested=True):  # Hermes blocks no parked card
         conn.execute("UPDATE tasks SET status = 'blocked', block_kind = 'needs_input' WHERE id = ? AND status NOT IN ('running', 'done', 'archived')", (task,))
-        kanban_db._append_event(conn, task, "blocked", {"reason": text, "kind": "needs_input", "proposal": asked.digest(folder)})
+        kanban_db._append_event(conn, task, "blocked", {"reason": text, "kind": "needs_input", "proposal": asdict(now.asked)})
         return conn.execute("SELECT MAX(id) FROM task_events WHERE task_id = ?", (task,)).fetchone()[0]
+
+
+def _one_at_a_time() -> Any:
+    return state_file_lock(runtime_paths.plugin_home() / "runtime" / "outcome")
 
 
 def propose(conn: sqlite3.Connection, task: str, home: Path, value: float) -> tuple[int, str]:
     """A card just filed: its baseline, and the question. An older proposal nobody agreed to is gone with it."""
     from hermes_cli import kanban_db, kanban_db_connect
 
-    for board, card in _cards(home):
-        if card["id"] != task and card["status"] != "done":
-            with kanban_db_connect.connect_closing(board=board) as other:
-                if not state(other, card["id"]).open:
+    with _one_at_a_time():
+        for board, card, now in _cards(home):
+            if not now.open and not now.ended:
+                with kanban_db_connect.connect_closing(board=board) as other:
                     kanban_db.archive_task(other, card["id"])
-    card = kanban_db.get_task(conn, task)
-    _note(conn, task, value=value, run=0, tokens=0)
-    event = ask(conn, task, card.body, card.workspace_path)
-    with kanban_db.write_txn(conn):  # the chat that filed it shows it, so Hermes does not
-        conn.execute("UPDATE kanban_notify_subs SET last_event_id = ? WHERE task_id = ?", (event, task))
-    return event, f"◎ OMH: {story(terms(card.body), state(conn, task))}"
+        with kanban_db.write_txn(conn):
+            _note(conn, task, run=0, value=value, ended="", tokens={0: 0})
+            event = ask(conn, conn.execute("SELECT * FROM tasks WHERE id = ?", (task,)).fetchone())
+            # the chat that filed it shows it, so Hermes does not
+            conn.execute("UPDATE kanban_notify_subs SET last_event_id = ? WHERE task_id = ?", (event, task))
+    return event, f"◎ OMH: {story(state(conn, task))}"
 
 
-def agree(conn: sqlite3.Connection, task: str, home: Path, digest: str) -> str:
+def agree(conn: sqlite3.Connection, task: str, home: Path, proposal: Mapping[str, Any]) -> str:
     """The person said yes to that proposal. Why it does not start, or ""."""
-    with state_file_lock(runtime_paths.plugin_home() / "runtime" / "outcome"):  # two chats may both get a yes
+    with _one_at_a_time():
         if other := open_one(home, task):
             return f"Not started: one Outcome at a time, and {other} is open. Tell the person; that one has to be stopped first."
-        _note(conn, task, yes=digest)
+        _note(conn, task, yes=proposal)
     return ""
 
 
@@ -250,23 +285,25 @@ def hold(conn: sqlite3.Connection, card: Mapping[str, Any], session: str = "", h
     """Why nobody works on this Outcome now, or "". The one gate: a claim, a worker's first turn and each of its tools ask it."""
     from hermes_cli import kanban_db
 
-    now, asked = state(conn, card["id"]), terms(card["body"])
-    if now.ended:
-        kanban_db.archive_task(conn, card["id"])
+    task, run, now = card["id"], card["current_run_id"], state(conn, card["id"])
+    if now.ended == "closed":
+        kanban_db.archive_task(conn, task)
         return "This Outcome has ended, and an ended one never starts again. End here, without another tool."
-    if not now.yes or not tool and now.yes != asked.digest(card["workspace_path"]):
+    seen = usage(now)
+    why = "".join(_doubts(card, now)) if now.yes and not tool else ""
+    if why or not now.yes:
         if card["status"] in ("ready", "running"):
-            ask(conn, card["id"], card["body"], card["workspace_path"])
+            ask(conn, card, why)
         return "The person has not said yes to this Outcome as it stands. End here, without another tool."
-    used, seen = usage(now)
-    if session and session not in seen:  # a delegated or a continued one is in there
-        _note(conn, card["id"], session=session, home=str(home), run=card["current_run_id"])
-        used, _ = usage(state(conn, card["id"]))
-    left = asked.budget - used
-    if left <= 0 and tool != "kanban_schedule":
-        kanban_db.schedule_task(conn, card["id"], reason="The token budget is used up.")
-        return _OVER
-    if tool and left * 10 < asked.budget and tool not in _LAST_CALLS:
+    if session and run and session not in seen:  # a delegated or a continued one is in there
+        now.sessions[session], now.tokens = (run, str(home)), {run: 0} | now.tokens
+        usage(now)
+        _note(conn, task, run=run, session=session, home=str(home), tokens=now.tokens)
+    left = now.asked.budget - now.used
+    if (left <= 0 or now.ended) and tool != "kanban_schedule":
+        kanban_db.schedule_task(conn, task, reason="The target is reached." if now.ended else "The token budget is used up.")
+        return "The target of this Outcome is reached or its token budget is used up, and its card is parked. End here, without another tool."
+    if tool and left * 10 < now.asked.budget and tool not in _LAST_CALLS:
         return (f"Only {left:,} tokens of this Outcome's budget are left. Commit what holds, undo the rest, and park the card with "
                 "kanban_schedule; other tools do not run any more.")
     return ""
@@ -274,8 +311,8 @@ def hold(conn: sqlite3.Connection, card: Mapping[str, Any], session: str = "", h
 
 def brief(conn: sqlite3.Connection, card: Mapping[str, Any]) -> str:
     """What a run of an Outcome reads instead of a goal's."""
-    now, asked = state(conn, card["id"]), terms(card["body"])
-    return (f"This card is an Outcome, and you are one run of it. So far: {story(asked, now)}. OMH runs that command after every run and "
+    so_far = story(state(conn, card["id"]))
+    return (f"This card is an Outcome, and you are one run of it. So far: {so_far}. OMH runs that command after every run and "
             "writes the number on the card. Make one change that should move it towards the target, commit it, and park the card with "
             "kanban_schedule: `reason` says what you changed and what you expect of it, `until` is now unless something has to pass first. "
             "When an earlier change made the number worse, undo it first. Never change what is measured or how. OMH ends the card at the "
@@ -287,41 +324,40 @@ def brief(conn: sqlite3.Connection, card: Mapping[str, Any]) -> str:
 
 
 def settle(conn: sqlite3.Connection, card: sqlite3.Row, home: Path, board: str) -> str:
-    """Measure what the last run left, and end the Outcome or hold it for the person. How it stands, or "" when there is nothing to say."""
+    """Measure what the last run left, then end the Outcome or hold it for the person, as its events say. How it stands, or ""."""
     from hermes_cli import kanban_db
 
-    task, folder, now = card["id"], card["workspace_path"], state(conn, card["id"])
-    if card["status"] in ("running", "done"):
+    task, now = card["id"], state(conn, card["id"])
+    if card["status"] in ("running", "done") or not now.asked:
         return ""
     if now.ended == "closed":
         kanban_db.archive_task(conn, task)
         return "it has ended already, so its card is put away again"
     if not now.yes:
         return ""
-    asked, run, (used, _) = terms(card["body"]), max((said["run"] for said in now.sessions.values()), default=0), usage(now)
-    if not now.ended and now.yes != asked.digest(folder):
-        ask(conn, task, card["body"], folder, "what is measured was changed after your yes. ")
-        return story(asked, now)
-    if not now.ended and run > now.points[-1]["run"]:
+    noted, run = now.used, max(now.tokens)
+    usage(now)
+    changed, uncounted = _doubts(card, now)
+    if run not in now.values and not changed:
         try:
-            value, why = measure(asked, folder), ""
+            value, why = measure(now.asked), ""
         except ValueError as error:
             value, why = None, str(error)
-        free = used == now.points[-1]["tokens"]
-        _note(conn, task, value=value, run=run, tokens=used, commit=kanban_lifecycle._git_head_sha(Path(folder))[:10])
-        now = state(conn, task)
-        if asked.met(value):
+        if now.asked.met(value):
             why = _not_done(home, board, task)
             now.ended = "" if why else "target"
             why = why and f"The target is reached, but the card stays open: {why}"
-        kanban_db.add_comment(conn, task, "omh", f"{story(asked, now)}\n{why}".strip())
-        if free and not now.ended:
-            ask(conn, task, card["body"], folder, "Hermes recorded no tokens for the last run, so the budget cannot hold. ")
-            return story(asked, now)
-    now.ended = now.ended or ("budget" if used >= asked.budget else "")
-    if now.ended:
-        _end(conn, task, asked, now)
-    return story(asked, now)
+        now.values[run] = value
+        with kanban_db.write_txn(conn):  # all of it or nothing: what follows is read from the card
+            _note(conn, task, run=run, value=value, ended=now.ended, tokens=now.tokens)
+            kanban_db.add_comment(conn, task, "omh", f"{story(now)}\n{why}".strip())
+    elif now.used > noted:
+        _note(conn, task, tokens=now.tokens)
+    if now.ended or now.used >= now.asked.budget and not changed:
+        _end(conn, task, now)
+    elif changed or uncounted:
+        ask(conn, card, changed + uncounted)
+    return story(now)
 
 
 def _not_done(home: Path, board: str, task: str) -> str:
@@ -334,15 +370,14 @@ def _not_done(home: Path, board: str, task: str) -> str:
     return "" if seen["ok"] else f"`{failed[0]}` fails" if failed else str(seen.get("refusal_reason"))
 
 
-def _end(conn: sqlite3.Connection, task: str, asked: Terms, now: State) -> None:
+def _end(conn: sqlite3.Connection, task: str, now: State) -> None:
     from hermes_cli import kanban_db
 
     open_goals.quiet(conn, task)
     with kanban_db.write_txn(conn):  # Hermes completes no parked card; one that a worker has just taken waits for the next look
         if not conn.execute("UPDATE tasks SET status = 'blocked' WHERE id = ? AND status NOT IN ('running', 'done', 'archived')", (task,)).rowcount:
             return
-        kanban_db._append_event(conn, task, EVENT, {"ended": now.ended})
-    how = "The target is reached." if now.ended == "target" else "The token budget is used up and the target is not reached. Nothing more is done."
+    how = "The target is reached." if now.ended else "The token budget is used up and the target is not reached. Nothing more is done."
     last = kanban_db.latest_run(conn, task)
     said = open_goals._NEXT.sub("", last.summary or "").strip() if last else ""
-    kanban_db.complete_task(conn, task, summary=f"◎ OMH: {story(asked, now)}\n{how}\nThe last run said: {said or '(nothing)'}", fire_lifecycle_hook=False)
+    kanban_db.complete_task(conn, task, summary=f"◎ OMH: {story(now)}\n{how}\nThe last run said: {said or '(nothing)'}", fire_lifecycle_hook=False)

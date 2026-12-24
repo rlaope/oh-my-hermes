@@ -24,6 +24,7 @@ from .kanban_board_reader import _PROFILE_ID_RE, hermes_root
 
 SETTING: Final = "card_contract"
 GOAL: Final = "omh_goal"  # the board event only a person's chat writes; no card inherits it
+OUTCOME: Final = "omh_outcome"  # the events of a goal with a number (`outcome_card`)
 _FIELDS: Final = {
     "goal": r"goal", "constraints": r"constraints?", "done when": r"done[ _-]when",
     "evidence": r"evidence", "known facts": r"known(?:[ _-]facts)?|facts",
@@ -90,10 +91,16 @@ def stays_open(body: object) -> str:
     return "" if said in {"no", "none", "n/a", "-"} else said
 
 
+def is_outcome(conn: sqlite3.Connection, task: str) -> bool:
+    """For good, whatever its text says by now."""
+    return bool(conn.execute("SELECT 1 FROM task_events WHERE task_id = ? AND kind = ?", (task, OUTCOME)).fetchone())
+
+
 def goal(conn: sqlite3.Connection, task: str, body: object) -> str:
     """The same for a card that is a goal (`open_goals`): a person's chat wrote it (`GOAL`), and its profile still chooses that."""
-    made = conn.execute("SELECT payload FROM task_events WHERE task_id = ? AND kind = ?", (task, GOAL)).fetchone() if stays_open(body) else None
-    return stays_open(body) if made and setting(Path(json.loads(made[0])["home"]), "main_session") == "free" else ""
+    until = stays_open(body) if not is_outcome(conn, task) else "no end"  # OMH ends it
+    made = conn.execute("SELECT payload FROM task_events WHERE task_id = ? AND kind = ?", (task, GOAL)).fetchone() if until else None
+    return until if made and setting(Path(json.loads(made[0])["home"]), "main_session") == "free" else ""
 
 
 def opened_by_omh(hermes_home: str | Path, board: str, key: object) -> bool:

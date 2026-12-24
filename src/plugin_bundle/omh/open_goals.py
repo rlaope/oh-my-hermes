@@ -85,7 +85,7 @@ def _now_that_they_write(home: Path, now: float) -> None:
     """What an Outcome had to ask or tell in the silent days goes out."""
     from hermes_cli import kanban_db_connect
 
-    for board, card in outcome_card._cards(home):
+    for board, card, _ in outcome_card._cards(home):
         if card["status"] in ("blocked", "triage", "done"):
             with kanban_db_connect.connect_closing(board=board) as conn:
                 _step(conn, card, now)
@@ -136,10 +136,9 @@ def before_tool(kwargs: Mapping[str, Any], args: Mapping[str, Any]) -> dict[str,
     card = _card(home) or {}
     if card.get("status") == "archived":
         return main_session._refuse("The person stopped this goal. End here, without another tool.")
-    if outcome_card.is_one(card.get("body")):
-        until = "no end"  # OMH ends it
-        if why := main_session._safe(_held, home, card, str(kwargs.get("session_id") or ""), name, failed="OMH could not read this Outcome. Try again."):
-            return main_session._refuse(why)
+    if card.get("outcome") and (why := main_session._safe(_held, home, card, str(kwargs.get("session_id") or ""), name,
+                                                          failed="OMH could not read this Outcome. Try again.")):
+        return main_session._refuse(why)
     if name == "kanban_schedule":
         return _park(args)
     if name == "kanban_complete" and until == "no end":
@@ -159,7 +158,7 @@ def _held(home: Path, card: Mapping[str, Any], session: str, tool: str) -> str:
     with kanban_db_connect.connect_closing() as conn:
         why = outcome_card.hold(conn, card, session, home, tool) if str(card["current_run_id"] or "") == run else (
             "This run of the card is over. End here, without another tool.")
-        over = why and conn.execute("SELECT * FROM task_runs WHERE id = ? AND ended_at IS NOT NULL", (run,)).fetchone()
+        over = why and conn.execute("SELECT * FROM task_runs WHERE id = ? AND task_id = ? AND ended_at IS NOT NULL", (run, card["id"])).fetchone()
         if over:  # a model that goes on all the same costs tokens until Hermes ends it, two minutes later
             kanban_db._terminate_reclaimed_worker(over["worker_pid"], over["claim_lock"], started_at=over["worker_started_at"])
         return why
@@ -213,7 +212,7 @@ def mute(board: Any, task: str, session: str = "", home: Path | None = None) -> 
         if card is None or not card_contract.goal(conn, task, card["body"]):
             return "", ""
         quiet(conn, task)
-        if not outcome_card.is_one(card["body"]):
+        if not card_contract.is_outcome(conn, task):
             return "", WORKER
         return (why, "") if (why := outcome_card.hold(conn, card, session, home)) else ("", outcome_card.brief(conn, card))
 
@@ -270,7 +269,7 @@ def look(home: Path) -> str:
         with kanban_db_connect.connect_closing(board=board) as conn:
             for card in conn.execute("SELECT t.*, e.payload AS made FROM tasks t JOIN task_events e ON e.task_id = t.id AND e.kind = ? "
                                      "WHERE t.status != 'archived' ORDER BY t.created_at, t.rowid", (card_contract.GOAL,)).fetchall():
-                if json.loads(card["made"])["home"] == str(home) and card_contract.stays_open(card["body"]):
+                if json.loads(card["made"])["home"] == str(home) and card_contract.goal(conn, card["id"], card["body"]):
                     line = main_session._safe(_moved, conn, card, now, home, board, failed="failed: OMH could not read or move this card")
                     lines += [f"- {card['title']} ({card['id']}): {line}"] if line else []
     return "\n".join([*(main_session._safe(_before) or ()), *(lines or ["Nothing to do: no goal is open."])])
@@ -285,8 +284,7 @@ def _before() -> list[str]:
 
 
 def _moved(conn: sqlite3.Connection, card: sqlite3.Row, now: float, home: Path, board: str) -> str:
-    said = outcome_card.settle(conn, card, home, board) if outcome_card.is_one(card["body"]) else ""
-    if said:
+    if said := outcome_card.settle(conn, card, home, board):
         card = conn.execute("SELECT * FROM tasks WHERE id = ?", (card["id"],)).fetchone()
     line = "" if card["status"] == "archived" else _step(conn, card, now)
     return "; ".join(filter(None, (said, line)))
@@ -315,7 +313,7 @@ def _step(conn: sqlite3.Connection, card: sqlite3.Row, now: float) -> str:
     if state not in ("scheduled", "blocked", "triage", "done"):
         return _waits(state, card["last_failure_error"])
     asks = event["kind"] in main_session._QUESTIONS
-    number = outcome_card.is_one(card["body"])  # its question waits in the silent days too, and then until they write
+    number = card_contract.is_outcome(conn, task)  # its question waits in the silent days too, and then until they write
     news = "" if state == "scheduled" else _tell(conn, task, event["id"], asks and not (number and _silent()))
     if state == "done":
         return f"{'ended' if number else 'reached'}; {news}" if news else ""
