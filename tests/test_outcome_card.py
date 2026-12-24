@@ -6,6 +6,7 @@ The board cases drive Hermes' own board, usage records and tool functions; they 
 from __future__ import annotations
 
 import contextlib
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -552,6 +553,13 @@ class RunTests(OutcomeCase):
         self.run_once(tid, 3)
         self.assertIn(f"{STORY.format('5 → ? → 3', '200')}; nothing to do before", self.look())
 
+    def test_a_card_that_a_worker_has_just_taken_stays_with_it(self) -> None:
+        tid = self.agreed()
+        self.begins(tid)
+        with kbc.connect_closing() as conn:
+            self.assertEqual(outcome_card._put(conn, tid, "scheduled", reason="x"), 0)
+        self.assertEqual(self.status(tid), "running")
+
     def test_a_run_that_starts_while_the_one_before_is_measured_keeps_its_entry(self) -> None:
         tid = self.agreed()
         self.begins(tid)
@@ -703,6 +711,27 @@ class KeepTests(OutcomeCase):
             self.assertIn("4 now, where it should be", self.look(HOUR / 2))
             self.assertIn("4 now, where it should be", self.look(2 * DAY))
         self.assertEqual((self.status(tid), self.results(tid), self.told()), ("scheduled", 0, []))
+
+    def test_freed_on_the_board_it_starts_nothing_while_it_is_fine(self) -> None:
+        tid = self.kept()
+        with kbc.connect_closing() as conn:
+            self.assertTrue(kb.unblock_task(conn, tid))
+        self.assertEqual(self.begins(tid)["action"], "block")
+        self.assertEqual(self.status(tid), "scheduled")
+        self.assertIn("5 now, where it should be", self.look())
+
+    def test_a_worker_that_asked_for_days_does_not_hold_the_next_one_back(self) -> None:
+        tid = self.kept()
+        self.left(8)
+        self.look()
+        self.begins(tid)
+        self.uses("run-1", 100)
+        self.left(4)
+        later = datetime.fromtimestamp(self.clock.now + 5 * DAY).astimezone().isoformat()
+        self.assertTrue(self.worker(tid, "kanban_schedule", reason="cut to 4", until=later).get("ok"))
+        self.assertIn("4 now, where it should be", self.look())
+        self.left(9)
+        self.assertIn("woken, a worker goes on", self.look(HOUR / 2))
 
     def test_one_that_is_out_when_the_person_agrees_starts_at_once(self) -> None:
         self.left(8)
