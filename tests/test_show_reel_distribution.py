@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
+from _installer_home import InstallerNeedsItsOwnHome, own_home
 from _local_package import load_local_package
 load_local_package()
 
@@ -77,6 +78,10 @@ print(json.dumps({'module':omh.__file__,'support_files':len(expected),'maps_equa
 
 
 class DistributionParityTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.enterClassContext(patch("subprocess.Popen", InstallerNeedsItsOwnHome))
+
     def test_record_native_and_portable_return_same_support_without_execution(self):
         from omh.skills.skill_record import skill_record, project
         from omh.skills.support_files import builtin_skill_support_templates
@@ -130,17 +135,17 @@ class DistributionParityTests(unittest.TestCase):
                 support.parent.mkdir(parents=True)
                 support.write_text("foreign support", encoding="utf-8", newline="\n")
                 command = ["sh", str(ROOT / f".{host}/install.sh")]
-                result = subprocess.run(command, cwd=base, capture_output=True, text=True)
+                result = subprocess.run(command, cwd=base, env=own_home(base), capture_output=True, text=True)
                 self.assertNotEqual(result.returncode, 0, "foreign support overwritten")
                 self.assertEqual(support.read_text(encoding="utf-8"), "foreign support")
                 self.assertFalse((target / "omh-show-reel/SKILL.md").exists())
                 support.unlink()
-                result = subprocess.run(command, cwd=base, capture_output=True, text=True)
+                result = subprocess.run(command, cwd=base, env=own_home(base), capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 support.write_text("edited support", encoding="utf-8", newline="\n")
                 body = target / "omh-show-reel/SKILL.md"
                 body.write_text("edited body", encoding="utf-8", newline="\n")
-                result = subprocess.run(command, cwd=base, capture_output=True, text=True)
+                result = subprocess.run(command, cwd=base, env=own_home(base), capture_output=True, text=True)
                 self.assertNotEqual(result.returncode, 0, "edited support overwritten")
                 self.assertEqual(support.read_text(encoding="utf-8"), "edited support")
                 self.assertEqual(body.read_text(encoding="utf-8"), "edited body")

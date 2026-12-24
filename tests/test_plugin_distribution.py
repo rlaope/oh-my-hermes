@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import errno
+import functools
 import hashlib
 import importlib.resources as resources
 import importlib.util
@@ -21,6 +22,7 @@ from tempfile import TemporaryDirectory
 from _cli_harness import run_cli
 from _local_package import load_local_package
 from _platform_support import requires_hermes_host, requires_posix, requires_symlinks
+from _small_release import small_catalog, small_release
 
 load_local_package()
 
@@ -44,6 +46,15 @@ from omh.plugin_bundle.omh.metadata import PROVIDED_HOOKS, PROVIDED_TOOLS, TOOL_
 from omh.release_smoke_core import CommandResult
 from omh.version import __version__
 from _module_patch import patch_module_stubs, patch_modules
+
+
+class SmallReleaseTests(unittest.TestCase):
+    """Base for classes whose every test installs the small release."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls.enterClassContext(small_release())
 
 
 class FakeHermesContext:
@@ -126,7 +137,7 @@ def load_installed_plugin(plugin_dir: Path):
     return module
 
 
-class PluginHermesCompatRangeTests(unittest.TestCase):
+class PluginHermesCompatRangeTests(SmallReleaseTests):
     def setUp(self) -> None:
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -228,7 +239,14 @@ class PluginHermesCompatMatrixTests(unittest.TestCase):
 
     def test_matrix_drift_blocks_release_cli(self) -> None:
         from omh.install import plugin_compat
+        from omh.maintenance import release
+        from omh.quality import routing_precision
 
+        # The routing demo's cases are tests/test_routing_precision.py's; a few keep the report whole here.
+        for cases in ("ROUTING_PRECISION_CASES", "ROUTING_INTERVENTION_CASES"):
+            self.enterContext(mock.patch.object(routing_precision, cases, getattr(routing_precision, cases)[:20]))
+        gather = functools.lru_cache(maxsize=1)(release._build_release_quality_evidence)
+        self.enterContext(mock.patch.object(release, "_build_release_quality_evidence", side_effect=gather))
         for matrix in ((), ({**plugin_compat.HERMES_COMPAT_MATRIX[0], "version": "0.20.0"},)):
             with self.subTest(matrix=matrix), TemporaryDirectory() as tmp, mock.patch.object(
                 plugin_compat, "HERMES_COMPAT_MATRIX", matrix,
@@ -249,6 +267,9 @@ class PluginHermesCompatMatrixTests(unittest.TestCase):
                 gate = next(item for item in payload["gates"] if item["id"] == "plugin_compat_matrix")
                 self.assertEqual(gate["status"], "failed")
                 self.assertTrue(gate["blocking"])
+                # No other gate explains the exit code. The claims audit is left out: its probes have a time limit.
+                failed = {item["id"] for item in payload["gates"] if item["status"] == "failed"}
+                self.assertEqual(failed - {"documentation_claims"}, {gate["id"]})
 
     def test_declaration_without_covering_entry_and_invalid_range_fail(self) -> None:
         from omh.install import plugin_compat
@@ -413,6 +434,7 @@ class PluginDistributionTests(unittest.TestCase):
             _collect_resource_records(root, PureWindowsPath(), records)
             self.assertEqual(sorted(record.path for record in records), ["desktop/plugin.js", "plugin.yaml"])
 
+    @small_release()
     def test_plugin_manifest_conformance_catches_missing_kind(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -466,6 +488,7 @@ class PluginDistributionTests(unittest.TestCase):
             )
             self.assertFalse(check["ok"])
 
+    @small_release()
     def test_plugin_manifest_conformance_matches_registered_surface(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -702,6 +725,7 @@ class PluginDistributionTests(unittest.TestCase):
             self.assertEqual(observation["registered_hooks"], [])
             self.assertEqual(observation["error"], "exclusive plugin")
 
+    @small_release()
     def test_doctor_names_fake_context_and_unobserved_real_loader(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -776,6 +800,7 @@ class PluginDistributionTests(unittest.TestCase):
             ],
         )
 
+    @small_release()
     def test_doctor_fails_when_real_loader_registers_zero_tools(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1013,6 +1038,7 @@ print(json.dumps(observed, ensure_ascii=False))
         self.assertNotIn("status-boom", serialized)
         self.assertNotIn("secret-token-123", serialized)
 
+    @small_release()
     def test_setup_default_installs_plugin(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1092,6 +1118,7 @@ print(json.dumps(observed, ensure_ascii=False))
             self.assertTrue(checks["plugin_import_smoke"]["ok"])
             self.assertTrue(checks["plugin_register_smoke"]["ok"])
 
+    @small_catalog()
     def test_setup_smoke_accepts_host_without_optional_pre_verify_hook(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1133,6 +1160,7 @@ print(json.dumps(observed, ensure_ascii=False))
 
             self.assertTrue(inspection["plugin_distribution_ready"])
 
+    @small_release()
     def test_setup_with_plugin_dry_run_writes_nothing(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1156,16 +1184,19 @@ print(json.dumps(observed, ensure_ascii=False))
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
             self.assertEqual(run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup", "--with-plugin"])[0], 0)
-            plugin_yaml = hermes_home / "plugins" / "omh" / "plugin.yaml"
-            plugin_yaml.write_text(plugin_yaml.read_text(encoding="utf-8") + "\n# local edit\n", encoding="utf-8")
+            for name in ("plugin.yaml", "workflow_intent.py"):  # The second sorts last.
+                with self.subTest(name=name):
+                    edited = hermes_home / "plugins" / "omh" / name
+                    edited.write_text(edited.read_text(encoding="utf-8") + "\n# local edit\n", encoding="utf-8")
 
-            status, _, stderr = run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup", "--with-plugin"])
+                    status, _, stderr = run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup", "--with-plugin"])
 
-            self.assertEqual(status, 2)
-            self.assertIn("OMH status helper files were changed outside OMH", stderr)
-            self.assertIn("omh setup --force", stderr)
-            self.assertEqual(run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup", "--with-plugin", "--force"])[0], 0)
+                    self.assertEqual(status, 2)
+                    self.assertIn("OMH status helper files were changed outside OMH", stderr)
+                    self.assertIn("omh setup --force", stderr)
+                    self.assertEqual(run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "setup", "--with-plugin", "--force"])[0], 0)
 
+    @small_catalog()
     def test_doctor_reports_stale_plugin_bundle_as_plain_setup_refresh(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1219,6 +1250,7 @@ print(json.dumps(observed, ensure_ascii=False))
             self.assertEqual(run_cli(base + ["setup"])[0], 0)
             self.assertEqual(run_cli(base + ["doctor"])[0], 0)
 
+    @small_release()
     def test_doctor_fails_for_malformed_installed_plugin(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1235,6 +1267,7 @@ print(json.dumps(observed, ensure_ascii=False))
             self.assertFalse(checks["plugin_manifest"]["ok"])
             self.assertFalse(checks["plugin_import_smoke"]["ok"])
 
+    @small_catalog()
     def test_installed_plugin_status_tool_and_hook_keep_evidence_boundary(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1639,7 +1672,7 @@ print(json.dumps(observed, ensure_ascii=False))
             self.assertNotIn("do not leak this mid-session prompt", mid_session_role_context["context"])
 
 
-class PluginToolSchemaValidationTests(unittest.TestCase):
+class PluginToolSchemaValidationTests(SmallReleaseTests):
     """omh#1437: register_smoke must catch a malformed tool schema locally
     instead of only failing later at Hermes model-request time.
     """
@@ -1777,8 +1810,8 @@ class PluginReinstallSafetyTests(unittest.TestCase):
 
     def test_unknown_entries_are_not_owned_by_location_or_extension(self) -> None:
         for relative in (
-            "private.txt", "hooks/local.py", ".private", "private.pyc",
-            "__pycache__/private.txt", "__pycache__/private.pyc", "empty-user-dir",
+            "private.txt", "hooks/local.py", "tools/local.py", ".private", "private.pyc", "zz-private.txt",
+            "empty-user-dir", "__pycache__/private.txt", "__pycache__/private.pyc",
         ):
             with self.subTest(relative=relative):
                 extra = self.target / relative
@@ -2364,7 +2397,7 @@ class UpdateRefreshesTheBundleTests(unittest.TestCase):
 
 
 @requires_symlinks
-class SymlinkedPluginDirectoryTests(unittest.TestCase):
+class SymlinkedPluginDirectoryTests(SmallReleaseTests):
     """A plugin directory that is a link, not a directory (issue from PR #1430).
 
     An older OMH layout pointed a bot profile's `plugins/omh` at a shared
@@ -2581,7 +2614,7 @@ class SymlinkedPluginDirectoryTests(unittest.TestCase):
             self.assertFalse((target.parent / ".omh.installing").exists())
 
 
-class UpdateCarriesRegistrationTests(unittest.TestCase):
+class UpdateCarriesRegistrationTests(SmallReleaseTests):
     """`omh setup` is meant to be run once, and it stopped being.
 
     Every release that added something to Hermes' config which only setup wrote
@@ -2746,7 +2779,7 @@ class UltraperfInstalledAwarenessTests(unittest.TestCase):
         self.assertEqual(hint["primary_workflow"], "ulw-perf")
 
 
-class HermesProfileSyncTests(unittest.TestCase):
+class HermesProfileSyncTests(SmallReleaseTests):
     """Bot profiles are independent Hermes homes under <hermes_home>/profiles.
 
     A registration written only to the primary home is why Desktop bot chats
@@ -3915,7 +3948,7 @@ class HermesProfileSyncTests(unittest.TestCase):
             payload = json.loads(stdout)
             self.assertNotIn("hermes_profiles", payload)
 
-class HermesProfileUninstallTests(unittest.TestCase):
+class HermesProfileUninstallTests(SmallReleaseTests):
     """The reverse of the sync: uninstall must reach every bot-profile home.
 
     A full uninstall that leaves profiles registered keeps their skills.external_dirs

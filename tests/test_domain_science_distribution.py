@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
+from _installer_home import InstallerNeedsItsOwnHome, own_home
 from _local_package import load_local_package
 load_local_package()
 
@@ -46,6 +47,10 @@ def write_tap(root):
 
 
 class DomainDistributionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.enterClassContext(patch("subprocess.Popen", InstallerNeedsItsOwnHome))
+
     def test_closed_owner_maps_across_records_tap_portable_and_local_source(self):
         expected = expected_support()
         self.assertEqual({owner: sum(o == owner for o, _ in expected) for owner in DOMAINS},
@@ -186,13 +191,13 @@ class DomainDistributionTests(unittest.TestCase):
                 sample = target / "omh-geospatial-analysis/toolkit/README.md"
                 sample.parent.mkdir(parents=True)
                 sample.write_text("foreign")
-                result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
+                result = subprocess.run(command, cwd=root, env=own_home(root), capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(sample.read_text(), "foreign")
                 self.assertFalse((target / "omh-biomedical-evidence/SKILL.md").exists())
                 sample.unlink()
                 for _ in range(2):
-                    result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
+                    result = subprocess.run(command, cwd=root, env=own_home(root), capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
                     self.assertEqual(result.returncode, 0, result.stderr)
                 for (owner, relative), content in expected.items():
                     self.assertEqual((target / omh_skill_display_name(owner) / relative).read_bytes(), content.encode())
@@ -202,7 +207,7 @@ class DomainDistributionTests(unittest.TestCase):
                     sample.write_text("edited owned")
                     manifest = target / ".omh-agent-skills-manifest.json"
                     before = manifest.read_bytes()
-                    result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
+                    result = subprocess.run(command, cwd=root, env=own_home(root), capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertEqual(sample.read_text(), "edited owned")
                     self.assertEqual(manifest.read_bytes(), before)
@@ -216,7 +221,7 @@ class DomainDistributionTests(unittest.TestCase):
                         document["files"][rel] = sha256_text("old")
                     (target / prefix / "retired-edited.py").write_text("user edit")
                 manifest.write_text(json.dumps(document))
-                result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
+                result = subprocess.run(command, cwd=root, env=own_home(root), capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 for owner in DOMAINS:
                     base = target / omh_skill_display_name(owner) / "toolkit"
