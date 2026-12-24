@@ -15,7 +15,7 @@ from _delegation_state import PARENT, homes
 from _module_patch import patch_modules
 from test_dag_tool import call, handoff, node, slots_table
 
-from omh.plugin_bundle.omh import dag_run
+from omh.plugin_bundle.omh import dag_run, kanban_dag_evidence, kanban_lifecycle
 from omh.plugin_bundle.omh.hooks.tool_hooks import pre_tool_call
 from omh.plugin_bundle.omh.kanban_dag_evidence import (
     EVIDENCE_RECEIPT_SCHEMA,
@@ -120,6 +120,26 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
             self.assertEqual(workspace_tree_digest(root), before)
             (root / "extra.py").touch()
             self.assertNotEqual(workspace_tree_digest(root), before)
+
+    def test_the_copy_of_a_worktree_card_is_no_change_of_the_project(self) -> None:
+        """Hermes keeps it in `.worktrees/<card>` inside the project; a file somebody leaves there still counts."""
+        before = workspace_tree_digest(self.repo)
+        subprocess.run(["git", "worktree", "add", "-q", "-b", "wt/t_1", ".worktrees/t_1"], cwd=str(self.repo), check=True)
+        self.assertEqual(workspace_tree_digest(self.repo), before)
+        self.assertEqual(kanban_dag_evidence._git_clean_head(self.repo), self.head_sha)
+        self.assertEqual(kanban_lifecycle._git_is_clean(self.repo), (True, ""))
+        subprocess.run(["git", "worktree", "add", "-q", "-b", "wt/t_2", ".worktrees/작업 2"], cwd=str(self.repo), check=True)
+        self.assertEqual(kanban_dag_evidence._git_clean_head(self.repo), self.head_sha)
+        self.assertEqual(kanban_lifecycle._git_is_clean(self.repo), (True, ""))
+        for left in (".worktrees/note.txt", ".worktrees/t_2/note.txt", "note.txt"):
+            with self.subTest(left=left):
+                path = self.repo / left
+                path.parent.mkdir(exist_ok=True)
+                path.touch()
+                self.assertNotEqual(workspace_tree_digest(self.repo), before)
+                self.assertEqual(kanban_dag_evidence._git_clean_head(self.repo), "")
+                self.assertEqual(kanban_lifecycle._git_is_clean(self.repo), (False, "dirty_worktree"))
+                path.unlink()
 
     def test_inaccurate_met_line_is_refused_and_guard_holds_until_trusted_pass_on_exact_dirty_tree(self) -> None:
         self._define_observed(run="obs")

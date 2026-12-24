@@ -145,7 +145,7 @@ def _git_tree_digest(root: Path) -> str:
     h.update(b"\x00UNSTAGED:")
     h.update(hashlib.sha256(unstaged.encode("utf-8", errors="surrogateescape")).digest())
     h.update(b"\x00UNTRACKED:")
-    entries = sorted(line for line in untracked_raw.split("\x00") if line)
+    entries = sorted(line for line in untracked_raw.split("\x00") if line and not _evidence_tool.is_card_copy(line))
     if len(entries) > _MAX_WALK_FILES:
         raise ValueError("tree file limit")
     remaining = _MAX_TREE_BYTES
@@ -217,11 +217,11 @@ def _git_clean_head(workspace: str | Path | None) -> str:
         return ""
     rc_status, status_raw = _git_output(
         _evidence_tool.run_verification_command(
-            ["git", "status", "--porcelain=v1", "--untracked-files=all"],
+            ["git", "status", "--porcelain=v1", "--untracked-files=all", "-z"],
             workdir=resolved, timeout=_GIT_TIMEOUT_SECONDS,
         )
     )
-    if rc_status != 0 or status_raw.strip():
+    if rc_status != 0 or any(row and not _evidence_tool.is_card_copy(row.removeprefix("?? ")) for row in status_raw.split("\0")):
         return ""
     rc_head, head_raw = _git_output(
         _evidence_tool.run_verification_command(["git", "rev-parse", "HEAD"], workdir=resolved, timeout=_GIT_TIMEOUT_SECONDS)

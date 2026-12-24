@@ -194,7 +194,7 @@ def _cached_gitlinks(git, head: str) -> dict[str, str]:
     return links
 
 
-def _git_files(git, old: str) -> tuple[str, list[tuple[str, str]], list[str], list[list[str]], dict[str, str]]:
+def _git_files(git, old: str, is_card_copy: Callable[[str], bool]) -> tuple[str, list[tuple[str, str]], list[str], list[list[str]], dict[str, str]]:
     # As in the TUI diff pager, do not let an automatic read run a clean filter.
     filters = git(["git", "--no-lazy-fetch", "-c", "core.fsmonitor=false", "config",
                    "--name-only", "--get-regexp", _FILTERS], allow_empty=True)
@@ -218,6 +218,8 @@ def _git_files(git, old: str) -> tuple[str, list[tuple[str, str]], list[str], li
         else:
             fields = row.split(" ", 8)
             if row.startswith("? "):
+                if is_card_copy(row[2:]):
+                    continue
                 path, index = row[2:], ""
             elif row.startswith("1 ") and len(fields) == 9:
                 path, index = fields[-1], " ".join(fields[:-1])
@@ -310,7 +312,7 @@ def reader(record: Mapping[str, Any], home: Path, bounds) -> Reader:
         head, committed, commits, links = "", [], [], {}
         if (root / ".git").exists() or any(
                 marker.is_file() or (marker / "HEAD").exists() for marker in (p / ".git" for p in root.parents)):
-            head, entries, committed, commits, links = _git_files(git, old)
+            head, entries, committed, commits, links = _git_files(git, old, bounds._evidence_tool.is_card_copy)
         else:
             entries = _walk(root, bounds._IGNORED_WALK_DIRS, runtime, bounds._MAX_WALK_FILES, deadline)
 
