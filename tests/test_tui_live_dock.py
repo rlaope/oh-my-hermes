@@ -31,6 +31,7 @@ from test_tui_subagents import feed  # noqa: E402
 GOALS = ("Audit the guidance text", "Review the toolkit code", "Check the 한글 rows 👩🏽‍💻")
 CALL = {"tool_id": "d1", "name": "delegate_task", "context": "3 tasks",
         "args": {"tasks": [{"goal": f"{goal} [dag:run/n{at}]"} for at, goal in enumerate(GOALS)]}}
+AGENTS = {**CALL, "args": {"tasks": [{"goal": goal} for goal in GOALS]}}
 
 
 def roster(count: int = 3) -> Roster:
@@ -217,6 +218,99 @@ class LaunchTests(unittest.TestCase):
         app._on_event(Event("tool.complete", SID, {**CALL, "result": {"status": "dispatched"}, "duration_s": 0.7}))
         rows = [row.rstrip() for row in lines_text(app.transcript.live_lines(120, THEME, now=now[0]))]
         self.assertIn("┃ ● 3 agents launched  (↓ to manage)  0.7s", rows)
+
+    def launch_rows(self, *routes: dict, call: dict = AGENTS, width: int = 120, turn_between: bool = False,
+                    dags: tuple[dict, ...] = ()) -> list[str]:
+        app, _client = make_app(busy=True, rows=36, cols=width, clock=lambda: 9.0)
+        app._on_event(Event("message.start", SID, {}))
+        for at, result in enumerate(routes):
+            route = {"tool_id": f"r{at}", "name": "omh_delegate_route", "args": {}}
+            app._on_event(Event("tool.start", SID, route))
+            app._on_event(Event("tool.complete", SID, {**route, "result": result}))
+        for at, dag in enumerate(dags):
+            asked = {"tool_id": f"g{at}", "name": "omh_dag", "args": {"action": "ready"}}
+            app._on_event(Event("tool.start", SID, asked))
+            app._on_event(Event("tool.complete", SID, {**asked, "result": dag}))
+        if turn_between:
+            app._on_event(Event("message.complete", SID, {"text": "", "status": "complete"}))
+            app._on_event(Event("message.start", SID, {}))
+        app._on_event(Event("tool.start", SID, call))
+        app._on_event(Event("tool.complete", SID, {**call, "result": {"status": "dispatched"}}))
+        rows = [row.rstrip() for row in lines_text(app.transcript.live_lines(width, THEME))]
+        return [row for row in rows if "├─" in row or "└─" in row]
+
+    def test_every_agent_of_a_launch_says_what_it_runs_as(self) -> None:
+        routed = {"status": "routed", "category": "visual-engineering"}
+        self.assertEqual(self.launch_rows(routed), [
+            f"┃   ├─ {GOALS[0]} (visual-engineering)", f"┃   ├─ {GOALS[1]} (visual-engineering)",
+            f"┃   └─ {GOALS[2]} (visual-engineering)"])
+        for results, label in (
+            ([routed, {"status": "fell_back", "category": "writing"}], "writing"),
+            ([{**routed, "identity": "builtin:reviewer"}], "reviewer"),
+            ([routed, {"status": "error", "error": "no"}], "visual-engineering"),
+            ([routed, {"status": "status", "category": "deep"}], "visual-engineering"),
+        ):
+            for row in self.launch_rows(*results):
+                self.assertTrue(row.endswith(f" ({label})"), row)
+
+    def test_an_agent_with_no_route_to_name_keeps_its_title_alone(self) -> None:
+        routed = {"status": "routed", "category": "visual-engineering"}
+        bare = [f"┃   ├─ {GOALS[0]}", f"┃   ├─ {GOALS[1]}", f"┃   └─ {GOALS[2]}"]
+        self.assertEqual(self.launch_rows(), bare)
+        self.assertEqual(self.launch_rows({"status": "routed", "category": "unspecified-high"}), bare)
+        self.assertEqual(self.launch_rows({"status": "not_applied", "category": "deep"}), bare)
+        for status in ("exhausted_to_inherit", "cleared", "restored", "foreign_edit", "foreign_config",
+                       "unrecorded_value_not_ours"):
+            self.assertEqual(self.launch_rows(routed, {"status": status}), bare, status)
+        self.assertEqual(self.launch_rows(routed, turn_between=True), bare, "a route ends with its turn")
+
+    def test_a_tasks_own_role_or_option_names_it_alone(self) -> None:
+        tasks = [{"goal": "Read it", "omh_role": "reviewer"}, {"goal": "Draw it", "option": "opus"}, {"goal": "Ship it"}]
+        call = {**CALL, "args": {"tasks": tasks}}
+        rows = self.launch_rows({"status": "option_selected", "option": "opus", "category": "artistry"}, call=call)
+        self.assertEqual(rows, ["┃   ├─ Read it (reviewer)", "┃   ├─ Draw it (artistry)", "┃   └─ Ship it"])
+
+    def test_an_option_two_routes_share_names_neither(self) -> None:
+        call = {**CALL, "args": {"tasks": [{"goal": "Draw it", "option": "big"}]}}
+        chosen = [{"status": "option_selected", "option": "big", "category": name} for name in ("deep", "artistry", "deep")]
+        self.assertEqual(self.launch_rows(chosen[0], chosen[0], call=call), ["┃   └─ Draw it (deep)"])
+        self.assertEqual(self.launch_rows(*chosen[:2], call=call), ["┃   └─ Draw it"])
+        self.assertEqual(self.launch_rows(*chosen, call=call), ["┃   └─ Draw it"], "a third choice settles nothing")
+
+    def test_a_dag_nodes_child_is_named_by_its_node_and_by_no_other_route(self) -> None:
+        dag = {"status": "ok", "run": "run", "nodes": [
+            {"id": "n0", "category": "deep"}, {"id": "n1", "category": "deep", "identity": "custom:critic"},
+            {"id": "n2", "category": "unspecified-low"}]}
+        named = [f"┃   ├─ {GOALS[0]} (deep)", f"┃   ├─ {GOALS[1]} (critic)", f"┃   └─ {GOALS[2]}"]
+        routed = {"status": "routed", "category": "writing"}
+        self.assertEqual(self.launch_rows(dags=(dag,), call=CALL), named)
+        self.assertEqual(self.launch_rows(routed, dags=(dag,), call=CALL), named)
+        self.assertEqual(self.launch_rows(dags=(dag,), call=CALL, turn_between=True), named, "a node outlives a turn")
+        other = {"status": "ok", "run": "other", "nodes": [{"id": "n0", "category": "quick"}]}
+        refused = {"status": "refused", "reason": "invalid_run_id"}
+        self.assertEqual(self.launch_rows(dags=(dag, other, refused), call=CALL), named, "each run keeps its own nodes")
+        for row in self.launch_rows(routed, dags=(other,), call=CALL):
+            self.assertTrue(row.endswith(" (writing)"), row)
+        option = {"status": "option_selected", "option": "big", "category": "writing"}
+        call = {**CALL, "args": {"tasks": [{"goal": f"{GOALS[0]} [dag:run/n9]", "option": "big"}]}}
+        self.assertEqual(self.launch_rows(option, call=call), [f"┃   └─ {GOALS[0]}"])
+
+    def test_a_label_is_drawn_clean_and_beside_the_count_of_the_rest(self) -> None:
+        tasks = [{"goal": f"Read part {at}", "omh_role": "\x1b[31mre\u202eviewer\x1b[0m\nmore"} for at in range(14)]
+        rows = self.launch_rows(call={**CALL, "args": {"tasks": tasks}})
+        self.assertEqual(rows[0], "┃   ├─ Read part 0 (reviewer)")
+        self.assertEqual(rows[-1], "┃   └─ +5 more")
+
+    def test_a_narrow_launch_cuts_the_title_before_its_label_and_then_drops_the_label(self) -> None:
+        call = {**CALL, "args": {"tasks": [{"goal": "Audit every page of the public site for 한글 rows"}]}}
+        routed = {"status": "routed", "category": "visual-engineering"}
+        for width in range(24, 90):
+            (row,) = self.launch_rows(routed, call=call, width=width)
+            self.assertLessEqual(line_width((Span(row),)), width)
+            self.assertIn("Audit", row)
+            self.assertEqual("(" in row, row.endswith("(visual-engineering)"), "a label is whole or not there")
+        self.assertIn("(visual-engineering)", self.launch_rows(routed, call=call, width=60)[0])
+        self.assertNotIn("(", self.launch_rows(routed, call=call, width=36)[0])
 
     def test_a_launch_in_an_unfocused_window_is_whole_from_its_first_frame(self) -> None:
         for focused in (True, False):
