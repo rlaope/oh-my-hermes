@@ -1009,10 +1009,7 @@ def _provider_kind_error(kind: str) -> str:
 
 
 def cmd_model_chains_provider_set(args: argparse.Namespace) -> int:
-    """Record what one provider serves, without a terminal.
-
-    The scriptable counterpart of the `omh setup` provider question, which a
-    `--yes`, `--json`, or non-TTY install never reaches. A kind outside the
+    """Record what one provider serves. A kind outside the
     vocabulary is refused by name rather than recorded: an unresolvable kind
     is the exact state the `model-chains show` hint exists to make visible,
     so writing one from a typo would manufacture it.
@@ -1029,14 +1026,30 @@ def cmd_model_chains_provider_set(args: argparse.Namespace) -> int:
     return _report_provider_record(args, paths.omh_home, provider_id, kind)
 
 
+def cmd_model_chains_provider_subscription(args: argparse.Namespace) -> int:
+    """Record that a coding CLI's subscription is held, which nothing on disk can show."""
+    from .provider_entitlements import record_subscription_cli
+
+    payload = record_subscription_cli(_paths(args), str(args.cli), held=not args.remove)
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=True, separators=(",", ":"), sort_keys=True))
+    elif payload["status"] == "refused_invalid_document":
+        print(f"omh: {payload['path']} is not readable [{payload['document_status']}]; fix or delete it first", file=sys.stderr)
+    else:
+        print(f"{args.cli} subscription {'recorded' if payload['held'] else 'not recorded'} in {payload['path']}")
+        if seed := payload.get("dispatch_model"):
+            print(f"Claude Code dispatches use {seed['model']} ({seed['status']}); change it in {seed['path']}")
+    return 2 if payload["status"] == "refused_invalid_document" else 0
+
+
 def cmd_model_chains_provider_clear(args: argparse.Namespace) -> int:
-    """Remove one provider from the record; detection counts it again afterwards."""
+    """Remove one provider from the record (`clear`) or leave a linked one out (`exclude`)."""
     paths = _paths(args)
     provider_id = str(args.provider)
     if not is_provider_id_token(provider_id):
         print(f"omh: {provider_id!r} is not a plain provider identifier", file=sys.stderr)
         return 2
-    return _report_provider_record(args, paths.omh_home, provider_id, None)
+    return _report_provider_record(args, paths.omh_home, provider_id, args.recorded_kind)
 
 
 def _report_provider_record(args: argparse.Namespace, omh_home, provider_id: str, kind: str | None) -> int:
@@ -1060,6 +1073,8 @@ def _report_provider_record(args: argparse.Namespace, omh_home, provider_id: str
             print(f"{provider_id} already recorded as expected in {payload['path']}; nothing written")
         elif status == "cleared":
             print(f"Cleared {provider_id} from {payload['path']}; this machine's own providers count it again")
+        elif kind == "excluded":
+            print(f"Left {provider_id} out in {payload['path']}; `omh model-chains provider clear {provider_id}` counts it again")
         else:
             print(f"Recorded {provider_id} as {kind} in {payload['path']}; `omh model-chains show` prints the effect")
     return 0
@@ -1344,12 +1359,10 @@ def _add_model_chains_commands(sub) -> None:
     interview.set_defaults(func=cmd_model_chains_interview)
 
     # The provider record lives beside the chains because it is what reorders
-    # them, and `show` already prints it. These two are the scriptable half
-    # of the `omh setup` provider question, which no `--yes`, `--json`, or
-    # non-TTY install ever reaches.
+    # them, and `show` already prints it.
     provider = chains_sub.add_parser(
         "provider",
-        help="Record what one of this machine's providers serves (scriptable; `omh setup` asks a person).",
+        help="Record what this machine's providers serve, or leave one out.",
     )
     provider_sub = provider.add_subparsers(dest="model_chains_provider_command", required=True)
 
@@ -1359,10 +1372,20 @@ def _add_model_chains_commands(sub) -> None:
     provider_set.add_argument("--json", action="store_true", help="Print the machine-readable result payload.")
     provider_set.set_defaults(func=cmd_model_chains_provider_set)
 
-    provider_clear = provider_sub.add_parser("clear", help="Remove one provider id from the record.")
-    provider_clear.add_argument("provider", help="Provider id to stop recording.")
-    provider_clear.add_argument("--json", action="store_true", help="Print the machine-readable result payload.")
-    provider_clear.set_defaults(func=cmd_model_chains_provider_clear)
+    for name, kind, text in (
+        ("exclude", "excluded", "Leave a provider Hermes is linked to out of model routing."),
+        ("clear", None, "Drop one provider's record or exclusion, so detection decides again."),
+    ):
+        verb = provider_sub.add_parser(name, help=text)
+        verb.add_argument("provider", help="Provider id as `omh model-chains show` prints it.")
+        verb.add_argument("--json", action="store_true", help="Print the machine-readable result payload.")
+        verb.set_defaults(func=cmd_model_chains_provider_clear, recorded_kind=kind)
+
+    subscription = provider_sub.add_parser("subscription", help="Record a coding CLI subscription you hold; nothing on disk shows it.")
+    subscription.add_argument("cli", choices=("claude-code",), help="The CLI whose subscription you hold.")
+    subscription.add_argument("--remove", action="store_true", help="Record that you do not hold it.")
+    subscription.add_argument("--json", action="store_true", help="Print the machine-readable result payload.")
+    subscription.set_defaults(func=cmd_model_chains_provider_subscription)
 
     gemini_route = provider_sub.add_parser(
         "gemini-route",

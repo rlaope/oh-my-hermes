@@ -74,6 +74,10 @@ _CATEGORY_ID_BY_EXECUTOR = {
 }
 
 
+# What `--profile`, `--default-executor` and `--operating-model` decide.
+_CHOSEN_KEYS = ("selected_categories", "operating_model_id", "default_executor", "dispatch_policy")
+
+
 def setup_profile_choices() -> list[dict[str, str]]:
     return [{key: str(value) for key, value in item.items()} for item in SETUP_PROFILE_CATEGORIES]
 
@@ -144,6 +148,14 @@ def write_setup_profile(
 ) -> dict[str, Any]:
     memory_mode = resolve_setup_memory_mode(paths, memory_mode)
     profile = build_setup_profile(values, default_executor=default_executor, operating_model=operating_model, memory_mode=memory_mode)
+    existing = read_json_object(paths.setup_profile_path)
+    if isinstance(existing, dict) and existing.get("schema_version") == SETUP_PROFILE_SCHEMA_VERSION:
+        # A rerun changes what its flags name; every other choice in the file is the person's.
+        chosen = {} if values or default_executor or operating_model else {key: existing[key] for key in _CHOSEN_KEYS if key in existing}
+        own = {key: existing[key] for key in ("capability_policy", "parallelism") if key in existing}
+        profile = {**existing, **profile, **chosen, **own}
+        if {**profile, "updated_at": existing.get("updated_at")} == existing:
+            return existing
     atomic_write_json(paths.setup_profile_path, profile, private=True)
     return profile
 

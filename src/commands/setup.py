@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from contextlib import suppress
 import json
 import os
@@ -13,7 +13,7 @@ import subprocess
 import sys
 import threading
 import time
-from typing import Any, NamedTuple, cast
+from typing import Any, cast
 import unicodedata
 
 try:
@@ -28,13 +28,7 @@ from ..version import __version__
 from ..command_path import COMMAND_PATH_MISSING_NEXT_ACTION, inspect_omh_command_path
 from ..capabilities.registry import capability_summary
 from ..capabilities.skills import skill_capabilities
-from ..coding.executor_auth_signals import auth_signal_for_profile
-from ..coding.executors import EXTERNAL_CLI_PROFILES
 from ..coding.pi_family_interop import RUNTIME_SHORT_NAME
-from ..coding.fanout_dispatch import (
-    DISPATCH_MODEL_PREFERENCE_SCHEMA_VERSION,
-    dispatch_model_preferences_path,
-)
 from ..coding.hermes_model_config import (
     apply_hermes_model_config,
     inspect_hermes_model_config,
@@ -135,15 +129,7 @@ from ..paths import (
     configured_omh_home,
 )
 from ..plugin_bundle.omh.metadata import MEMORY_PROVIDER_NAME
-from ..plugin_bundle.omh.provider_detection import (
-    LINKED_SOURCE_CONFIG,
-    LINKED_SOURCE_ENV,
-    LINKED_SOURCE_LOGIN,
-    LINKED_SOURCE_PLUGIN,
-    detect_linked_providers,
-    env_key_names,
-    env_row_is_covered,
-)
+from ..plugin_bundle.omh.provider_detection import env_key_names
 from ..plugin_bundle.omh.runtime_paths import RuntimeBindingError, default_hermes_home, expand_path
 from ..plugin_pack import PLUGIN_NAME, PluginPackError, install_plugin_bundle
 from ..install.plugin_pack import HERMES_PLUGIN_UPDATE_COMMAND, PluginContentProtectedError
@@ -3941,10 +3927,6 @@ def cmd_setup(args: argparse.Namespace) -> int:
         if not stdout_is_terminal:
             _print_json(refusal)
         return _setup_exit_code(refusal)
-    asks = _setup_should_interact(args)
-    if asks and not _setup_paths_were_explicit(args) and not getattr(args, "scope", None):
-        args.scope = _ask_setup_scope(use_color=_use_color(), language=language)
-        paths = _paths(args)
     # Setup asks for OMH in the main home, but not over a config that disables it: that home stays as it is.
     try:
         main_off = PLUGIN_NAME in plugin_enablement(read_config(paths.hermes_config_path))["disabled"]
@@ -3954,14 +3936,14 @@ def cmd_setup(args: argparse.Namespace) -> int:
         main_off = False
     registers = not (args.skip_apply or main_off)
     is_main = primary_hermes_home(paths.hermes_home) == paths.hermes_home
-    # Before the wizard, whose answers are the first trace of OMH here.
+    # Before the first trace of OMH here.
     new_home = (registers and is_main and hand_over.ON_FOR_NEW_INSTALLS and _omh_switch(paths) == "new"
                 and hand_over.is_new(paths, read_config(paths.hermes_config_path)))
     if new_home and not args.dry_run:
         with suppress(OSError):  # `switch` says it
             hand_over.remember(paths, {"pending": "on"})
-    if asks:
-        _run_setup_wizard(args, paths, language)
+    if _setup_should_interact(args):
+        _ask_mcp_host_choice(args, paths, language)
     if getattr(args, "star", False):
         _star_github_repo(language=language, use_color=_use_color(), dry_run=bool(args.dry_run))
     if not args.with_mcp and (
@@ -3974,7 +3956,10 @@ def cmd_setup(args: argparse.Namespace) -> int:
     if not _wants_json(args):
         progress.header(tr(language, "setup_title"), tr(language, "setup_subtitle"))
     setup_menubar = _setup_should_attempt_menubar(args)
-    total_steps = 5 + (1 if args.with_mcp else 0) + (1 if args.profile_pack else 0) + (1 if setup_menubar else 0)
+    # Not in a repository's own homes: Hermes installs over 1 GB of its own into a home at its first chat there.
+    # `--model-setup` promises to call no provider.
+    asks_agent = registers and _setup_scope(args) == "user" and not (args.dry_run or args.skip_test or args.model_setup)
+    total_steps = 5 + sum(map(bool, (args.with_mcp, args.profile_pack, setup_menubar, asks_agent)))
     step_index = 1
 
     progress.step(step_index, total_steps, tr(language, "step_install_skills"))
@@ -4171,6 +4156,12 @@ def cmd_setup(args: argparse.Namespace) -> int:
         update_state(paths, state_patch)
     else:
         operator_summary = _setup_operator_summary(args, paths, steps, hermes_native)
+    # Last, once the install is finished and recorded: a missing answer undoes nothing.
+    answer = {"status": "not_tested"}
+    if asks_agent:
+        progress.step(total_steps, total_steps, tr(language, "step_test_message"))
+        answer = _ask_agent(paths, language, progress)
+        (progress.done if answer["status"] == "answered" else progress.fail)(answer["message"])
     payload: dict[str, object] = {
         "ok": setup_ok,
         "steps": steps,
@@ -4178,6 +4169,7 @@ def cmd_setup(args: argparse.Namespace) -> int:
         "hermes_native": hermes_native,
         "operator_summary": operator_summary,
         "language": language,
+        "agent_answer": answer,
     }
     payload["plugin_distribution"] = steps["plugin"]
     if steps.get("hermes_profiles"):
@@ -4185,12 +4177,12 @@ def cmd_setup(args: argparse.Namespace) -> int:
     if args.profile_pack:
         payload["team_profiles"] = steps["team_profiles"]
     exit_code = _setup_exit_code(payload)
+    payload["ok"] = exit_code == 0
     if _wants_json(args):
         _print_json(payload)
-        return exit_code
-    _print_setup_summary(payload, language=language)
-    onboarded = _finish_model_onboarding(args, paths, language, exit_code)
-    return exit_code if onboarded is None else onboarded
+    else:
+        _print_setup_summary(payload, language=language)
+    return exit_code
 
 
 def _noninteractive_rerun_command(argv: list[str]) -> str:
@@ -4243,6 +4235,9 @@ def _setup_exit_code(payload: Any) -> int:
     (`hermes_command_failed`). That is a fault in the Hermes the user has,
     not a prerequisite they can supply, so it is not 3.
 
+    4 when everything is installed but the agent did not answer the test
+    message. The installers go on after it.
+
     Generic failure signals -- a refused or interrupted run, or a unit
     carrying a failure kind -- are never success either, so this mapper
     cannot be passed by ignoring them.
@@ -4260,7 +4255,59 @@ def _setup_exit_code(payload: Any) -> int:
         return 1
     if status in _MODEL_STEP_NOT_RUN_STATUSES:
         return 3
-    return 0
+    answer = summary.get("agent_answer")
+    return 4 if isinstance(answer, dict) and answer.get("status") not in ("answered", "not_tested") else 0
+
+
+AGENT_ANSWER_LIMIT_SECONDS = 180
+
+
+def _ask_agent(paths: OmhPaths, language: str, progress: _HumanProgress) -> dict[str, str]:
+    """Send the agent one message through Hermes' own chat command, and say whether an answer came.
+
+    The home, prompt, tools and plugins are a chat's, so an answer means a chat works. One model call. `status` is
+    `answered`, `late` (nothing after the limit, which is no verdict on the model), `stopped` or `no_answer`.
+    """
+    def told(status: str, key: str, **values: object) -> dict[str, str]:
+        return {"status": status, "message": tr(language, key, **values)}
+
+    hermes = shutil.which("hermes")
+    if hermes is None:
+        return told("no_answer", "agent_no_hermes")
+    started, finished = time.monotonic(), threading.Event()
+    threading.Thread(target=_report_still_running, args=(progress, finished), daemon=True).start()
+    try:
+        completed = subprocess.run(
+            [hermes, "chat", "--format", "stream-json", "-q", "Reply with exactly: OK"],
+            env={**os.environ, "HERMES_HOME": str(paths.hermes_home)},
+            cwd=paths.omh_home,  # no project's instructions come along
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            encoding="utf-8", errors="replace", timeout=AGENT_ANSWER_LIMIT_SECONDS, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return told("late", "agent_late", seconds=AGENT_ANSWER_LIMIT_SECONDS)
+    except KeyboardInterrupt:
+        return told("stopped", "agent_stopped")
+    except OSError as error:
+        return told("no_answer", "agent_no_answer", reason=error)
+    finally:
+        finished.set()
+    events = []
+    for line in completed.stdout.splitlines():
+        with suppress(ValueError):
+            events.append(json.loads(line))
+    result = next((event for event in events if isinstance(event, dict) and event.get("type") == "result"), {})
+    text = str(result.get("text") or "").strip()
+    # Hermes ends a turn without a reply with status 0 and a notice as the text, so the text has to be the answer.
+    streamed = any(isinstance(event, dict) and event.get("type") == "text" for event in events)
+    if completed.returncode == 0 and text and (streamed or re.search(r"\bok\b", text, re.IGNORECASE)):
+        return told("answered", "agent_answered", seconds=round(time.monotonic() - started))
+    if "credentials" in str(result.get("error")) and not text:
+        return told("no_answer", "agent_no_model")
+    # Hermes' own first sentence for this failure; the ones after it name chat commands.
+    said = text or str(result.get("error") or "") or completed.stderr.strip().rpartition("\n")[2]
+    reason = re.split(r"(?<=[.!?])\s", said.lstrip("⚠️ "), maxsplit=1)[0] or f"hermes chat: {completed.returncode}"
+    return told("no_answer", "agent_no_answer", reason=reason)
 
 
 def _setup_should_interact(args: argparse.Namespace) -> bool:
@@ -4286,94 +4333,6 @@ def _setup_should_interact(args: argparse.Namespace) -> bool:
     return _stdin_is_tty() and sys.stdout.isatty()
 
 
-# Binary name per external CLI profile, read-only PATH lookup only -- never
-# invoked. Mirrors `_COMMANDS` in `coding/executor_readiness.py` (that table
-# is module-private and also carries runtime-only profiles setup never asks
-# about); kept as its own small map so this file does not reach into another
-# module's private state for two literals that are unlikely to drift.
-_EXTERNAL_CLI_BINARY_BY_PROFILE: dict[str, str] = {"claude-code": "claude", "codex": "codex"}
-
-
-def _detect_external_cli_profiles(home: Path | None = None) -> dict[str, dict[str, object]]:
-    """Read-only, no-invoke detection for the two external coding CLIs.
-
-    A binary on PATH plus a local auth/config marker is `prepared` evidence,
-    never `observed` (READINESS_EVIDENCE_RULE in `coding/coding_delegation.py`):
-    this never runs either CLI, so "detected" means the binary resolves on
-    PATH, and the login marker only refines the printed label.
-    """
-    detected: dict[str, dict[str, object]] = {}
-    for profile in EXTERNAL_CLI_PROFILES:
-        command = _EXTERNAL_CLI_BINARY_BY_PROFILE[profile]
-        signal = auth_signal_for_profile(profile, home=home)
-        detected[profile] = {
-            "binary_present": shutil.which(command) is not None,
-            "login_marker": signal.get("login_marker", "unknown"),
-        }
-    return detected
-
-
-def _detected_external_cli_profiles() -> list[str]:
-    """External coding CLIs whose binary resolves on PATH, in profile order."""
-    detected = _detect_external_cli_profiles()
-    return [profile for profile in EXTERNAL_CLI_PROFILES if detected[profile]["binary_present"]]
-
-
-def _will_ask_maestro_delegation(args: argparse.Namespace, paths: OmhPaths) -> bool:
-    """Whether `_ask_maestro_delegation_choice` puts a question on screen.
-
-    The group returns early on this, so the wizard can count the question
-    before the first prompt is printed.
-    """
-    if hasattr(args, "_maestro_delegation_choice"):
-        return False
-    return bool(_detected_external_cli_profiles())
-
-
-def _ask_maestro_delegation_choice(args: argparse.Namespace, paths: OmhPaths, language: str) -> None:
-    """Ask, at most once, whether to set up the maestro coding-delegation lane.
-
-    Only reached from the interactive wizard (`_setup_should_interact`), so
-    `--yes`, `--no-interactive`, `--json`, and non-TTY runs never see this
-    question and never mutate anything here. No CLI is ever invoked to answer
-    it -- see `_detect_external_cli_profiles`. A "no" or no detected CLI
-    changes nothing and prints nothing persistent.
-    """
-    if not _will_ask_maestro_delegation(args, paths):
-        # A repeat call keeps the answer it already has; a first call with no
-        # detected CLI records "not asked" the way it always did.
-        if not hasattr(args, "_maestro_delegation_choice"):
-            args._maestro_delegation_choice = None
-        return
-    detected_profiles = _detected_external_cli_profiles()
-    accepted = _ask_yes_no(
-        tr(language, "maestro_delegation_prompt", clis=", ".join(detected_profiles)),
-        default=False,
-        use_color=_use_color(),
-        note=tr(language, "maestro_delegation_note"),
-        language=language,
-    )
-    args._maestro_delegation_choice = accepted
-    if not accepted:
-        return
-    seed_result = _seed_dispatch_model_preferences_result(paths, dry_run=False)
-    print(tr(language, "maestro_delegation_seeded", path=str(seed_result.get("path", ""))))
-    print(tr(language, "maestro_delegation_pointers"))
-    # The category dial is the part of the lane worth configuring during
-    # install: offer the guided walk right here. A "no" changes nothing —
-    # the built-in category table stays in effect until the operator opts in.
-    if _ask_yes_no(
-        tr(language, "maestro_category_prompt"),
-        default=False,
-        use_color=_use_color(),
-        note=tr(language, "maestro_category_note"),
-        language=language,
-    ):
-        from .coding import category_maestro_interview
-
-        category_maestro_interview(paths)
-
-
 def _stdin_is_tty() -> bool:
     return stdin_is_tty()
 
@@ -4386,699 +4345,6 @@ def _wizard_has_terminal() -> bool:
     the terminal-only model-chains offer that `_stdin_is_tty` decides.
     """
     return _stdin_is_tty()
-
-
-def _will_ask_model_chains_interview(args: argparse.Namespace, paths: OmhPaths) -> bool:
-    """Whether `_ask_model_chains_interview` puts a question on screen.
-
-    The group returns early on this, so the wizard counts the question the
-    same way the group decides to ask it.
-    """
-    if hasattr(args, "_model_chains_interview_choice"):
-        return False
-    if not _stdin_is_tty():
-        return False
-    # Where the model-setup conversation can open, it covers the chains too,
-    # so this question stays silent. Decided from the machine alone (not from
-    # the onboarding answer, which comes later), so the `[k/n]` plan holds.
-    return not _model_onboarding_available(paths)
-
-
-def _ask_model_chains_interview(args: argparse.Namespace, paths: OmhPaths, language: str) -> None:
-    """Ask, at most once, whether to walk the native lane's model chains now.
-
-    The Hermes harness is the default coding path, so its per-category chains
-    deserve the same inline offer the Maestro lane's category dial already
-    gets. Only reached from the interactive wizard (`_setup_should_interact`),
-    so `--yes`, `--no-interactive`, `--json`, `--dry-run`, and every flag in
-    that gate's list never see this question. A "no" changes nothing: step 3
-    still seeds the empty override document and the shipped chains stay in
-    effect until the operator opts in.
-
-    The offer needs a terminal of its own because the interview refuses
-    without one -- a question whose "yes" could only print a refusal is not
-    worth asking, which is the same reason the maestro question stays silent
-    when no external CLI is on PATH.
-    """
-    if not _will_ask_model_chains_interview(args, paths):
-        # A repeat call keeps the answer it already has; a first call without
-        # a terminal records "not asked" the way it always did.
-        if not hasattr(args, "_model_chains_interview_choice"):
-            args._model_chains_interview_choice = None
-        return
-    accepted = _ask_yes_no(
-        tr(language, "model_chains_interview_prompt"),
-        default=False,
-        use_color=_use_color(),
-        note=tr(language, "model_chains_interview_note"),
-        language=language,
-    )
-    args._model_chains_interview_choice = accepted
-    if not accepted:
-        return
-    from .model_chains import model_chains_interview
-
-    model_chains_interview(paths, language)
-
-
-def _stdout_is_tty() -> bool:
-    try:
-        return bool(sys.stdout.isatty())
-    except (AttributeError, ValueError):
-        return False
-
-
-def _model_onboarding_available(paths: OmhPaths) -> bool:
-    """Whether the model-setup conversation can open on this machine.
-
-    Reads only the terminal, the platform, PATH and the OMH TUI's own
-    preconditions (`omh_tui_blocker`), never an earlier answer: both terminal
-    ends, not Windows, `hermes` on PATH, and nothing that would make bare
-    `omh` fall back away from the OMH TUI.
-    """
-    if sys.platform == "win32":
-        return False
-    if not _stdin_is_tty() or not _stdout_is_tty():
-        return False
-    if shutil.which("hermes") is None:
-        return False
-    from ..tui.launch import omh_tui_blocker
-
-    return omh_tui_blocker(sys.stdin, sys.stdout, os.environ, Path(paths.hermes_home)) == ""
-
-
-def _will_ask_model_onboarding(args: argparse.Namespace, paths: OmhPaths) -> bool:
-    """Whether `_ask_model_onboarding_choice` puts a question on screen."""
-    if hasattr(args, "_model_onboarding_choice"):
-        return False
-    # `--interactive` wins the older wizard gate, but never this question: a
-    # `--yes` or `--no-interactive` beside it still means no ask, no launch.
-    if getattr(args, "yes", False) or getattr(args, "no_interactive", False):
-        return False
-    return _model_onboarding_available(paths)
-
-
-def _ask_model_onboarding_choice(args: argparse.Namespace, paths: OmhPaths, language: str) -> None:
-    """Ask, at most once, whether to open the model-setup conversation after setup.
-
-    Only reached from the interactive wizard (`_setup_should_interact`), so
-    `--yes`, `--no-interactive`, `--json`, `--dry-run` and every flag in that
-    gate's list never see it and never launch anything. The answer is only
-    recorded here; `_finish_model_onboarding` acts on it once the apply phase
-    and the summary are done.
-    """
-    if not _will_ask_model_onboarding(args, paths):
-        if not hasattr(args, "_model_onboarding_choice"):
-            args._model_onboarding_choice = None
-        return
-    args._model_onboarding_choice = _ask_yes_no(
-        tr(language, "model_onboarding_prompt"),
-        default=True,
-        use_color=_use_color(),
-        note=tr(language, "model_onboarding_note"),
-        language=language,
-    )
-
-
-_MODEL_ONBOARDING_NAME = "model-setup"
-
-
-def _hermes_main_model_set(hermes: str, env: dict[str, str], *, run: Callable[..., Any]) -> bool:
-    """Whether Hermes names a main model, asked through `hermes config get model`.
-
-    Never reads config.yaml itself. A string `model:` or a non-empty
-    `model.default` counts; anything unreadable counts as none, which only
-    means the person is offered Hermes' own picker.
-    """
-    try:
-        completed = run(
-            [hermes, "config", "get", "model", "--json"],
-            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=20, check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    if completed.returncode != 0:
-        return False
-    try:
-        value = json.loads(completed.stdout or "null")
-    except (ValueError, RecursionError):
-        return False
-    if isinstance(value, str):
-        return bool(value.strip())
-    if isinstance(value, dict):
-        default = value.get("default")
-        return isinstance(default, str) and bool(default.strip())
-    return False
-
-
-def _run_foreground(argv: list[str], env: dict[str, str]) -> int:
-    """Run the OMH TUI in this terminal and return its exit code.
-
-    A foreground child rather than `os.exec*`, which INVARIANT 1 forbids in
-    `src/`: the person sees the same thing, and setup only waits.
-    """
-    return int(subprocess.run(argv, env=env, check=False).returncode)
-
-
-def _launch_model_onboarding(
-    paths: OmhPaths,
-    language: str,
-    *,
-    run: Callable[..., Any] = subprocess.run,
-    exec_: Callable[[list[str], dict[str, str]], int] = _run_foreground,
-) -> int | None:
-    """Open the OMH TUI on the model-setup conversation; None when it did not open.
-
-    With no main model in Hermes yet, the person's own `hermes model` runs
-    first in this terminal (stdio inherited, no shell); the conversation opens
-    only when a main model exists afterwards. Every Hermes call acts on the
-    home setup targeted.
-    """
-    hermes = shutil.which("hermes")
-    if not hermes:
-        print(tr(language, "model_onboarding_no_model"))
-        return None
-    hermes_env = {**os.environ, "HERMES_HOME": str(paths.hermes_home)}
-    if not _hermes_main_model_set(hermes, hermes_env, run=run):
-        print(tr(language, "model_onboarding_running_hermes_model"))
-        try:
-            run([hermes, "model"], env=hermes_env, check=False)
-        except (OSError, KeyboardInterrupt):
-            # A picker that would not start or that the person left with
-            # Ctrl+C is answered by the re-check below, which says so.
-            print("", flush=True)
-        if not _hermes_main_model_set(hermes, hermes_env, run=run):
-            print(tr(language, "model_onboarding_no_model"))
-            return None
-    argv = [
-        sys.executable, "-P", "-m", "omh.cli",
-        "--omh-home", str(paths.omh_home),
-        "--hermes-home", str(paths.hermes_home),
-        "--onboard", _MODEL_ONBOARDING_NAME,
-    ]
-    return exec_(argv, {**os.environ, "OMH_LANG": language})
-
-
-def _finish_model_onboarding(args: argparse.Namespace, paths: OmhPaths, language: str, exit_code: int) -> int | None:
-    """Act on the wizard's model-onboarding answer after the summary.
-
-    Yes on a setup that succeeded opens the conversation and returns the OMH
-    TUI's exit code; No prints where to find it later. Not asked, or a failed
-    setup, does nothing.
-    """
-    choice = getattr(args, "_model_onboarding_choice", None)
-    if choice is None:
-        return None
-    if not choice:
-        print(tr(language, "model_onboarding_later"))
-        return None
-    if exit_code != 0:
-        return None
-    return _launch_model_onboarding(paths, language)
-
-
-# The candidate sources that are not an env-var name. All come from the
-# bundle's detector so the interview offers exactly the rows routing already
-# counts on its own (see `provider_detection`).
-_PROVIDER_SOURCE_CONFIG = LINKED_SOURCE_CONFIG
-_PROVIDER_SOURCE_LOGIN = LINKED_SOURCE_LOGIN
-_PROVIDER_SOURCE_PLUGIN = LINKED_SOURCE_PLUGIN
-
-
-def _env_key_names(paths: OmhPaths) -> set[str]:
-    """Variable NAMES present in `$HERMES_HOME/.env` or the environment; no values.
-
-    The shell's names are offered here, where a person confirms each row;
-    routing-time detection reads `.env` alone (see `provider_detection`).
-    """
-    return set(env_key_names(paths.hermes_home, os.environ))
-
-
-def _provider_candidates(paths: OmhPaths) -> list[tuple[str, str, str]]:
-    """Provider ids worth asking about: `(id, default kind, where it was found)`.
-
-    The rows are the bundle's `detect_linked_providers` rows -- a `hermes
-    auth` login, a `providers.<id>` key or `model.provider`, an installed
-    provider plugin, an env-key NAME -- so the interview offers exactly what
-    routing already counts without it, and exists to let the operator
-    correct a kind, clear a row, or add an id OMH could not place. The third
-    element is the evidence line and nothing else: `login`, `config`,
-    `plugin`, or the variable NAME. It is a reason to pre-tick a row, never
-    a claim that the account works.
-    """
-    candidates: list[tuple[str, str, str]] = []
-    for row in detect_linked_providers(paths.hermes_home, env_names=_env_key_names(paths)):
-        source = row["evidence"] if row["source"] == LINKED_SOURCE_ENV else row["source"]
-        candidates.append((row["id"], row["kind"], source))
-    return candidates
-
-
-# Display names for the multi-select rows. Plain vendor names the operator
-# recognizes; the recorded document still holds the entitlement vocabulary
-# token, never these strings. Vendor names stay untranslated because they are
-# proper nouns -- the localized half of a row is its description line.
-_PROVIDER_DISPLAY_LABELS: dict[str, str] = {
-    "anthropic": "Anthropic (Claude)",
-    "apitopia": "Apitopia",
-    "ccapi": "CCAPI",
-    "deepseek": "DeepSeek",
-    "gemini": "Google Gemini API",
-    "google": "Google AI Studio",
-    "google-ai-ultra": "Google AI Ultra plan",
-    "kimi-coding": "Moonshot (Kimi)",
-    "kimi-coding-cn": "Moonshot (Kimi, China)",
-    "openai": "OpenAI (GPT)",
-    "openai-api": "OpenAI API (GPT)",
-    "openai-codex": "OpenAI Codex",
-    "opencode": "OpenCode",
-    "opencode-zen": "OpenCode Zen",
-    "opencode-go": "OpenCode Go",
-    "opencode-free": "OpenCode Free",
-    "openrouter": "OpenRouter",
-    "qwen-oauth": "Qwen",
-    "alibaba": "Alibaba Cloud (Qwen)",
-    "alibaba-coding-plan": "Alibaba Cloud Coding Plan",
-    "xai": "xAI (Grok)",
-    "xai-oauth": "xAI Grok OAuth",
-    "zai": "Z.ai (GLM)",
-    "opengateway": "OpenGateway",
-    "nous": "Nous Portal",
-    "copilot": "GitHub Copilot",
-}
-# OMH's own gateway. Its kind is `gateway`, not a vendor family, so it is
-# absent from PROVIDER_FAMILY_VOCABULARY (that tuple mirrors the catalog's
-# vendor families and is parity-gated elsewhere) -- the row is added here, at
-# the presentation layer, instead. It reaches the list on its own even when
-# OPENGATEWAY_API_KEY is not set yet: offering it only once the key exists is
-# a chicken-and-egg that hides the service from everyone who has it but has
-# not configured it. The id matches `_ENV_KEY_PROVIDER_HINTS` and
-# `_PROVIDER_ENV` in `coding/hermes_child_dispatch.py`.
-_OPENGATEWAY_PROVIDER_ID = "opengateway"
-# The "leave everything as it is" row. Not a provider id -- `is_provider_id_token`
-# rejects a leading underscore, so this can never collide with one, and it is
-# never written to the document.
-_PROVIDER_SKIP_CHOICE = "__skip__"
-# The "a provider not listed here" row. Same guarantees as the skip row: not a
-# provider id, never pre-ticked, never written. Ticking it is what opens the
-# add-by-name prompt, so Enter on the list ends the step unless it is ticked.
-_PROVIDER_OTHER_CHOICE = "__other__"
-
-
-def _provider_entitlement_options(
-    candidates: list[tuple[str, str, str]],
-    previous_providers: dict[str, str],
-    language: str,
-    previous_excluded: Iterable[str] = (),
-) -> tuple[list[dict[str, str]], list[str], dict[str, str]]:
-    """Rows for the provider multi-select: `(options, pre-ticked ids, kind per id)`.
-
-    Order is found-here first, then whatever the operator recorded last time,
-    then the rest of the family vocabulary, then OpenGateway, then the
-    "other provider" row, then the skip row -- so the rows that matter lead
-    and the always-present rows sit where the eye ends up. A pre-ticked row is a DEFAULT, not a finding:
-    EXECUTOR_AUTH_SIGNALS_CLAIM_BOUNDARY holds here too -- a config key or a
-    variable name is not an account, a tier, or a quota. Every pre-ticked row
-    stays clearable, and only what the operator leaves ticked is written, so
-    the document keeps meaning "what the operator said they hold".
-
-    Pre-ticking: everything found on this machine, plus whatever the operator
-    recorded last time, minus the found rows they cleared last time
-    (`excluded_providers`). A found row is what routing already counts on
-    its own, so it arrives ticked even on a re-run; clearing it is what
-    writes the exclusion that makes routing stop. The skip and "other" rows
-    are never pre-ticked -- "leave everything as it is" has to be chosen,
-    never defaulted into, and a pre-ticked "other" would bring back the
-    second prompt it exists to make optional.
-    """
-    from ..plugin_bundle.omh.hermes_delegation import (
-        MULTI_VENDOR_PROVIDER_KINDS,
-        PROVIDER_FAMILY_VOCABULARY,
-        PROVIDER_KIND_GATEWAY,
-    )
-
-    kinds: dict[str, str] = {}
-    descriptions: dict[str, str] = {}
-    order: list[str] = []
-    for provider_id, hinted_kind, source in candidates:
-        # A key name the operator once recorded under the family's own id
-        # (`openai` for OPENAI_API_KEY) is one account, not a second row.
-        is_env_row = source not in (_PROVIDER_SOURCE_CONFIG, _PROVIDER_SOURCE_LOGIN, _PROVIDER_SOURCE_PLUGIN)
-        if (
-            provider_id not in previous_providers
-            and is_env_row
-            and env_row_is_covered({"source": LINKED_SOURCE_ENV, "kind": hinted_kind}, previous_providers)
-        ):
-            continue
-        order.append(provider_id)
-        kinds[provider_id] = previous_providers.get(provider_id, hinted_kind)
-        if source == _PROVIDER_SOURCE_CONFIG:
-            descriptions[provider_id] = tr(language, "provider_detected_config")
-        elif source == _PROVIDER_SOURCE_LOGIN:
-            descriptions[provider_id] = tr(language, "provider_detected_login")
-        elif source == _PROVIDER_SOURCE_PLUGIN:
-            descriptions[provider_id] = tr(language, "provider_detected_plugin")
-        else:
-            descriptions[provider_id] = tr(language, "provider_detected_env", name=source)
-    for provider_id in sorted(previous_providers):
-        if provider_id in kinds:
-            continue
-        order.append(provider_id)
-        kinds[provider_id] = previous_providers[provider_id]
-        descriptions[provider_id] = tr(language, "provider_recorded_before")
-    for family in PROVIDER_FAMILY_VOCABULARY:
-        if family in kinds:
-            continue
-        order.append(family)
-        kinds[family] = family
-        descriptions[family] = tr(language, "provider_kind_relay") if family in MULTI_VENDOR_PROVIDER_KINDS else ""
-    if _OPENGATEWAY_PROVIDER_ID not in kinds:
-        order.append(_OPENGATEWAY_PROVIDER_ID)
-        kinds[_OPENGATEWAY_PROVIDER_ID] = PROVIDER_KIND_GATEWAY
-        descriptions[_OPENGATEWAY_PROVIDER_ID] = tr(language, "provider_opengateway_desc")
-    order.append(_PROVIDER_OTHER_CHOICE)
-    descriptions[_PROVIDER_OTHER_CHOICE] = tr(language, "provider_other_desc")
-    order.append(_PROVIDER_SKIP_CHOICE)
-    descriptions[_PROVIDER_SKIP_CHOICE] = tr(language, "provider_skip_desc")
-    labels = {
-        _PROVIDER_OTHER_CHOICE: tr(language, "provider_other_label"),
-        _PROVIDER_SKIP_CHOICE: tr(language, "provider_skip_label"),
-    }
-    options = [
-        {
-            "choice": str(index + 1),
-            "value": provider_id,
-            "label": labels.get(provider_id) or _PROVIDER_DISPLAY_LABELS.get(provider_id, provider_id),
-            "description": descriptions[provider_id],
-        }
-        for index, provider_id in enumerate(order)
-    ]
-    detected_ids = {provider_id for provider_id, _kind, _source in candidates}
-    preselect = set(previous_providers) | (detected_ids - set(previous_excluded))
-    preselect -= {_PROVIDER_OTHER_CHOICE, _PROVIDER_SKIP_CHOICE}
-    return options, [provider_id for provider_id in order if provider_id in preselect], kinds
-
-
-def _detected_subscription_cli_profiles() -> list[str]:
-    """Subscription CLIs whose binary resolves on PATH, in profile order."""
-    from ..plugin_bundle.omh.hermes_delegation import SUBSCRIPTION_CLI_PROFILES
-
-    detected = _detect_external_cli_profiles()
-    return [
-        profile
-        for profile in SUBSCRIPTION_CLI_PROFILES
-        if detected.get(profile, {}).get("binary_present")
-    ]
-
-
-def _will_ask_provider_entitlements(args: argparse.Namespace, paths: OmhPaths) -> bool:
-    """Whether `_ask_provider_entitlements` puts a question on screen.
-
-    Nothing found and no subscription CLI on PATH leaves the operator with an
-    empty list and a yes/no about nothing, so the group says nothing at all --
-    and this is the same read, called by the group for its own early return.
-    """
-    if hasattr(args, "_provider_entitlements"):
-        return False
-    return bool(_provider_candidates(paths) or _detected_subscription_cli_profiles())
-
-
-def _ask_provider_entitlements(args: argparse.Namespace, paths: OmhPaths, language: str) -> None:
-    """Ask, at most once, which providers and subscription CLIs this machine holds.
-
-    One list, not a question per candidate: the operator ticks what they can
-    reach (rows found on this machine pre-ticked and clearable), and then the
-    one subscription CLI that exists is a yes/no. A pre-ticked row is a
-    default, never a finding -- what is written is still only what the
-    operator left ticked.
-
-    The list's last row is "leave everything as it is", and choosing it writes
-    NOTHING: no entitlement document, no dispatch-model seed. An earlier
-    record stays, the linked providers keep counting on their own, and the
-    machine behaves exactly as it does for someone who never answered --
-    which is the seeded chain order only when nothing is linked either. It
-    is exclusive -- ticking it beside a provider is contradictory, so the
-    prompt refuses and asks again rather than guessing which half the
-    operator meant. That row replaced a separate
-    gate question ("Record which providers ... ?") whose "no" did precisely
-    this; keeping both would have been two ways to say the same thing, and the
-    one inside the list is the one the operator can see next to what it
-    declines.
-
-    The row just above it, "other provider", is the only way into the
-    add-by-name prompt. That prompt used to follow the list unconditionally,
-    so Enter on the list looked like the end of the step while a second,
-    easy-to-miss prompt still waited for its own Enter. Now Enter on the list
-    ends the step unless the operator ticked "other". Ticking it beside skip is
-    refused like any other row beside skip. Picking it never unticks a row: in
-    the typed menu an answer of only its number (`17`) keeps every pre-ticked
-    row, and in the keyboard menu `1` `7` reaches row 17.
-
-    Every account is different, and the shipped chains cannot know which of
-    their entries this operator can actually reach. The answer is recorded as
-    `~/.omh/routing/providers.json` (provider id -> kind, plus the confirmed
-    subscription CLIs); `effective_mixture_category_chains` then reorders each
-    chain so the reachable entries lead, without dropping anything. Only the
-    interactive wizard reaches this: `--yes`, `--no-interactive`, `--json`,
-    and runs without `--interactive` on a non-TTY ask nothing and write
-    nothing. Detection is read-only (`hermes auth` login ids, config keys,
-    env-key names, PATH presence); no provider or CLI is invoked. Routing
-    counts the same linked providers on its own
-    (`effective_provider_entitlements`); the record exists to correct a
-    kind, clear a row, add an id OMH could not place, and name a
-    subscription CLI.
-
-    A confirmed Claude Code subscription is a Maestro-lane entitlement here:
-    its only routing consequence is the Claude Code `--model` preference,
-    seeded to the Claude chain head when the operator has not set one. The
-    Hermes lane spends a Claude subscription's plan allowance only when the
-    DirectSDK provider plugin (`claude-subscription-directsdk-experimental`)
-    is installed, and detection already counts that plugin as an `anthropic`
-    provider.
-    """
-    if not _will_ask_provider_entitlements(args, paths):
-        # A repeat call keeps the answer it already has; a first call with
-        # nothing to offer records "not asked" the way it always did.
-        if not hasattr(args, "_provider_entitlements"):
-            args._provider_entitlements = None
-        return
-    from ..plugin_bundle.omh.hermes_delegation import (
-        MULTI_VENDOR_PROVIDER_KINDS,
-        PROVIDER_ENTITLEMENTS_SCHEMA_VERSION,
-        PROVIDER_FAMILY_VOCABULARY,
-        PROVIDER_KIND_GATEWAY,
-        PROVIDER_KIND_UNKNOWN,
-        is_provider_id_token,
-        load_provider_entitlements,
-    )
-
-    existing, existing_status = load_provider_entitlements(paths.omh_home)
-    candidates = _provider_candidates(paths)
-    detected_profiles = _detected_subscription_cli_profiles()
-    use_color = _use_color()
-    if existing_status.startswith("invalid:"):
-        print(_color(tr(language, "provider_entitlements_invalid", status=existing_status), "33", use_color))
-
-    previous_providers = dict(existing.get("providers", {})) if existing else {}
-    previous_clis = list(existing.get("subscription_clis", [])) if existing else []
-    previous_excluded = list(existing.get("excluded_providers", [])) if existing else []
-    kinds = (PROVIDER_KIND_GATEWAY, *PROVIDER_FAMILY_VOCABULARY, PROVIDER_KIND_UNKNOWN)
-    kind_options = [
-        {
-            "choice": str(index + 1),
-            "value": kind,
-            "label": kind,
-            "description": tr(language, "provider_kind_relay") if kind in MULTI_VENDOR_PROVIDER_KINDS else "",
-        }
-        for index, kind in enumerate(kinds)
-    ]
-
-    def ask_kind(provider_id: str, default_kind: str) -> str:
-        default_choice = next(option["choice"] for option in kind_options if option["value"] == default_kind)
-        return _ask_single_choice(
-            tr(language, "provider_kind_title", provider=provider_id),
-            [tr(language, "provider_kind_intro")],
-            kind_options,
-            default_choice=default_choice,
-            use_color=use_color,
-            language=language,
-        )
-
-    # One list instead of a yes/no plus a sixteen-option kind menu per
-    # candidate: the kind a row records is the one detection or the previous
-    # answer already implies, and the kind menu stays only on the add loop,
-    # where the operator typed an id OMH knows nothing about.
-    options, preselected, kind_by_id = _provider_entitlement_options(
-        candidates, previous_providers, language, previous_excluded
-    )
-    chosen = _ask_multi_choice(
-        tr(language, "provider_select_title"),
-        [
-            tr(language, "provider_select_intro_1"),
-            tr(language, "provider_select_intro_2"),
-            tr(language, "provider_entitlements_note"),
-        ],
-        options,
-        selected=preselected,
-        exclusive={_PROVIDER_SKIP_CHOICE},
-        # Typing only the "other" row's number asks for a name. It must not
-        # untick the found rows, which would record them as excluded.
-        additive={_PROVIDER_OTHER_CHOICE},
-        use_color=use_color,
-        language=language,
-    )
-    if _PROVIDER_SKIP_CHOICE in chosen:
-        # "Leave everything as it is": no document, no seed, no further
-        # question. Same contract as the Maestro category question's "no" --
-        # nothing the operator did not already have takes effect. The linked
-        # providers routing counts on its own keep counting.
-        args._provider_entitlements = None
-        print(tr(language, "provider_entitlements_skipped"))
-        return
-    providers = {
-        provider_id: kind_by_id[provider_id] for provider_id in chosen if provider_id != _PROVIDER_OTHER_CHOICE
-    }
-    # Providers Hermes reaches some other way (a builtin with a key OMH does
-    # not recognize, a gateway named only in a route) can be added by name,
-    # once the operator ticked the "other provider" row asking for that.
-    while _PROVIDER_OTHER_CHOICE in chosen:
-        extra = _ask(tr(language, "provider_add_prompt"), default="", use_color=use_color).strip()
-        if not extra:
-            break
-        # Two different things go wrong here and the operator's next move
-        # differs: a duplicate is already in the document and needs nothing,
-        # a malformed id has to be retyped. One message that ORs the reasons
-        # told them neither.
-        if extra in providers:
-            print(_color(tr(language, "provider_add_duplicate", provider=extra), "31", use_color))
-            continue
-        if not is_provider_id_token(extra):
-            print(_color(tr(language, "provider_add_rejected", provider=extra), "31", use_color))
-            continue
-        providers[extra] = ask_kind(extra, previous_providers.get(extra, PROVIDER_KIND_GATEWAY))
-    subscription_clis: list[str] = []
-    for profile in detected_profiles:
-        if _ask_yes_no(
-            tr(language, "subscription_cli_prompt", cli=profile),
-            default=profile in previous_clis or not previous_clis,
-            use_color=use_color,
-            note=tr(language, "subscription_cli_note", cli=profile),
-            language=language,
-        ):
-            subscription_clis.append(profile)
-
-    document: dict[str, object] = {
-        "schema_version": PROVIDER_ENTITLEMENTS_SCHEMA_VERSION,
-        "providers": providers,
-        "subscription_clis": subscription_clis,
-    }
-    # A found row the operator cleared is linked to Hermes and would count
-    # on its own; recording the clearing is what makes routing stop counting
-    # it. Written only when there is one, so a document with nothing cleared
-    # keeps the bytes it always had.
-    excluded = sorted(provider_id for provider_id, _kind, _source in candidates if provider_id not in providers)
-    if excluded:
-        document["excluded_providers"] = excluded
-    # The Google route the operator picked (`omh model-chains provider
-    # gemini-route`) is not asked here; a rerun keeps it.
-    if existing and "gemini_route" in existing:
-        document["gemini_route"] = existing["gemini_route"]
-    # The same writer `omh model-chains provider set` uses: one producer for
-    # this document, validated through the reader's own rules, so the
-    # interview and the scriptable path cannot drift.
-    from .provider_entitlements import write_provider_entitlements
-
-    path = write_provider_entitlements(paths.omh_home, document)
-    args._provider_entitlements = document
-    print(tr(language, "provider_entitlements_recorded", path=str(path)))
-    if "claude-code" in subscription_clis:
-        seed = _seed_claude_code_dispatch_head(paths)
-        status = str(seed.get("status", ""))
-        if status == "seeded":
-            print(tr(language, "claude_code_dispatch_seeded", model=str(seed.get("model", "")), path=str(seed.get("path", ""))))
-        elif status == "already_present":
-            print(tr(language, "claude_code_dispatch_kept", path=str(seed.get("path", ""))))
-        else:
-            print(_color(tr(language, "claude_code_dispatch_unreadable", path=str(seed.get("path", ""))), "33", use_color))
-
-
-def _seed_claude_code_dispatch_head(paths: OmhPaths) -> dict[str, object]:
-    """Point the Claude Code profile's `--model` at the Claude chain head, once.
-
-    Only a confirmed Claude Code subscription reaches here. An existing
-    `claude-code` entry, whatever its value, is never overwritten; an existing
-    file without one gains the entry. A file the dispatch reader would not
-    accept (wrong or missing `schema_version`, `profiles` not an object,
-    unparsable) is left alone and reported as `unreadable`, so the seed is
-    never a write the reader ignores. The value is the head of the Maestro
-    lane's Claude chain, so it moves with the shipped chain rather than being
-    a second place to maintain. The head is a pinned Opus id (5.6 since
-    2026-12-22, owner decision). A dispatch preference
-    has no fallback walk, so an account that does not serve the pinned id
-    sees the CLI's rejection and edits the entry (to `opus`, the chain's
-    always-resolving tail).
-    """
-    from ..coding.model_routing import CLAUDE_FRONTIER_CHAIN_MODELS
-
-    path = dispatch_model_preferences_path(paths.omh_home)
-    payload: dict[str, object] = {"path": str(path), "model": CLAUDE_FRONTIER_CHAIN_MODELS[0]}
-    document: dict[str, object] = {
-        "schema_version": DISPATCH_MODEL_PREFERENCE_SCHEMA_VERSION,
-        "profiles": {},
-    }
-    if path.exists():
-        try:
-            loaded = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, ValueError, RecursionError):
-            payload["status"] = "unreadable"
-            return payload
-        if (
-            not isinstance(loaded, dict)
-            or loaded.get("schema_version") != DISPATCH_MODEL_PREFERENCE_SCHEMA_VERSION
-            or not isinstance(loaded.get("profiles"), dict)
-        ):
-            payload["status"] = "unreadable"
-            return payload
-        document = loaded
-    profiles = document["profiles"]
-    assert isinstance(profiles, dict)
-    if str(profiles.get("claude-code", "") or "").strip():
-        payload["status"] = "already_present"
-        return payload
-    profiles["claude-code"] = CLAUDE_FRONTIER_CHAIN_MODELS[0]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_text(path, json.dumps(document, indent=2, sort_keys=True) + "\n")
-    payload["status"] = "seeded"
-    return payload
-
-
-def _seed_dispatch_model_preferences_result(paths: OmhPaths, *, dry_run: bool) -> dict[str, object]:
-    """Seed the optional per-owner dispatch-model preference document, if absent.
-
-    This document is otherwise operator-edited only -- nothing else seeds or
-    writes it automatically. An explicit "yes" to the maestro-delegation setup
-    question is the only caller, and only when the file does not already
-    exist; an existing file, however it got there, is never overwritten.
-    """
-    path = dispatch_model_preferences_path(paths.omh_home)
-    payload: dict[str, object] = {
-        "schema_version": "dispatch_model_preference_seed/v1",
-        "path": str(path),
-        "dry_run": bool(dry_run),
-    }
-    if path.exists():
-        payload["status"] = "already_present"
-        return payload
-    if dry_run:
-        payload["status"] = "dry_run"
-        return payload
-    path.parent.mkdir(parents=True, exist_ok=True)
-    document = {
-        "schema_version": DISPATCH_MODEL_PREFERENCE_SCHEMA_VERSION,
-        "profiles": {},
-    }
-    atomic_write_text(path, json.dumps(document, indent=2, sort_keys=True) + "\n")
-    payload["status"] = "seeded"
-    return payload
 
 
 def _print_model_preview_review(payload: dict[str, object], *, language: str) -> None:
@@ -5163,171 +4429,6 @@ def _setup_paths_were_explicit(args: argparse.Namespace) -> bool:
     return bool(getattr(args, "omh_home", None) or getattr(args, "hermes_home", None))
 
 
-def _ask_setup_scope(*, use_color: bool, language: str) -> str:
-    return _ask_single_choice(
-        tr(language, "scope_title"),
-        [
-            tr(language, "scope_intro_1"),
-            tr(language, "scope_intro_2"),
-        ],
-        [
-            {
-                "choice": "1",
-                "value": "user",
-                "label": tr(language, "scope_user_label"),
-                "description": tr(language, "scope_user_desc"),
-            },
-            {
-                "choice": "2",
-                "value": "project",
-                "label": tr(language, "scope_project_label"),
-                "description": tr(language, "scope_project_desc"),
-            },
-        ],
-        default_choice="1",
-        use_color=use_color,
-        language=language,
-    )
-
-
-class _WizardQuestion(NamedTuple):
-    """One question group of the interactive setup wizard.
-
-    `will_ask` is the predicate the group itself returns early on, so the
-    heading the operator reads is counted from the groups that actually speak
-    instead of being declared beside them.
-    """
-
-    key: str
-    label_key: str
-    will_ask: Callable[[argparse.Namespace, OmhPaths], bool]
-    ask: Callable[[argparse.Namespace, OmhPaths, str], None]
-
-
-def _wizard_question_groups() -> tuple[_WizardQuestion, ...]:
-    """The wizard's question groups, in the order it asks them.
-
-    Built at call time rather than as a module constant so the rows can name
-    functions defined further down this file.
-    """
-    return (
-        _WizardQuestion(
-            "maestro_delegation",
-            "wizard_step_maestro_delegation",
-            _will_ask_maestro_delegation,
-            _ask_maestro_delegation_choice,
-        ),
-        _WizardQuestion(
-            "provider_entitlements",
-            "wizard_step_provider_entitlements",
-            _will_ask_provider_entitlements,
-            _ask_provider_entitlements,
-        ),
-        # Last of the prompting block that touches routing: the entitlement
-        # answers are what reorder the chains, so the operator meets the chain
-        # editor right after the explanation of how chains get shaped on this
-        # machine. Ordering against `_seed_model_chains_result` (step 3) is
-        # non-destructive either way -- the seed early-returns
-        # `already_present` when the interview has just written the document,
-        # and seeds it empty when nothing changed.
-        _WizardQuestion(
-            "model_chains",
-            "wizard_step_model_chains",
-            _will_ask_model_chains_interview,
-            _ask_model_chains_interview,
-        ),
-        _WizardQuestion(
-            "mcp_host",
-            "wizard_step_mcp_host",
-            _will_ask_mcp_host,
-            _ask_mcp_host_choice,
-        ),
-        # Last on purpose. Every group above configures how the assistant
-        # behaves; this one configures how the install maintains itself, and
-        # the apply phase right after it is the answer's first reader.
-        _WizardQuestion(
-            "update_check",
-            "wizard_step_update_check",
-            _will_ask_update_check,
-            _ask_update_check_choice,
-        ),
-        # The shell-rc hook for path B of auto-resume: the one answer that writes outside OMH's and Hermes' homes,
-        # so it defaults to No and sits after every answer about the install itself.
-        _WizardQuestion(
-            "auto_resume_shell",
-            "wizard_step_auto_resume_shell",
-            _will_ask_auto_resume_shell,
-            _ask_auto_resume_shell_choice,
-        ),
-        # After every answer that configures the install: a Yes hands the
-        # terminal to the OMH TUI once the apply phase and summary are done.
-        _WizardQuestion(
-            "model_onboarding",
-            "wizard_step_model_onboarding",
-            _will_ask_model_onboarding,
-            _ask_model_onboarding_choice,
-        ),
-    )
-
-
-def _planned_wizard_questions(args: argparse.Namespace, paths: OmhPaths) -> list[_WizardQuestion]:
-    """The groups that will ask something, decided before the first prompt.
-
-    Every predicate reads only argparse flags, the Hermes config file, PATH,
-    whether stdin is a terminal, and -- for `update_check` -- the OMH home's
-    own setup profile. No group's answer or side effect feeds a later group's
-    predicate: the groups that write, write under `omh_home`, and the one
-    predicate that reads from there reads a key
-    (`setup-profile.json:update_check`) that only `write_update_check_policy`
-    ever sets, which no earlier group calls. So the total printed in `[k/n]`
-    is the total the operator ends up answering, and the numbering stays
-    contiguous.
-    """
-    return [question for question in _wizard_question_groups() if question.will_ask(args, paths)]
-
-
-def _run_setup_wizard(args: argparse.Namespace, paths, language: str) -> None:
-    use_color = _use_color()
-    explicit_profile_packs = list(getattr(args, "profile_pack", []) or [])
-    print(_color(tr(language, "setup_title"), "1;36", use_color))
-    print(tr(language, "wizard_subtitle"))
-    print(f"{tr(language, 'hermes_home')}: {_color(str(paths.hermes_home), '36', use_color)}")
-    if paths.hermes_config_path.exists():
-        config_text = read_config(paths.hermes_config_path)
-        registered = external_dir_registered(external_dirs(config_text), paths.skills_dir, hermes_home=paths.hermes_home)
-        status = tr(language, "status_already_registered") if registered else tr(language, "status_will_register")
-        print(f"{tr(language, 'hermes_config')}: {_color(str(paths.hermes_config_path), '36', use_color)} ({status})")
-    else:
-        print(f"{tr(language, 'hermes_config')}: {_color(str(paths.hermes_config_path), '36', use_color)} ({tr(language, 'status_will_create')})")
-    print(f"{tr(language, 'managed_skills')}: {_color(str(paths.skills_dir), '36', use_color)}")
-    # The same `[k/n]` framing the apply phase uses, over the groups that will
-    # actually ask something on this machine, so a question phase that skips
-    # two groups says so instead of counting questions nobody sees.
-    questions = _planned_wizard_questions(args, paths)
-    numbering = {question.key: index for index, question in enumerate(questions, start=1)}
-    progress = _HumanProgress(enabled=True, use_color=use_color)
-    for question in _wizard_question_groups():
-        index = numbering.get(question.key)
-        if index is not None:
-            # Same renderer as the apply phase, so the line is identical;
-            # `pause=False` because what follows is a prompt that waits.
-            progress.step(index, len(questions), tr(language, question.label_key), pause=False)
-        # Every group is still called, heading or not: a group that asks
-        # nothing records "not asked" on the namespace the way it always did.
-        question.ask(args, paths, language)
-
-    # This default used to sit between the chain question and the MCP one,
-    # which is now inside the loop. It is a recorded default rather than
-    # something the operator was asked, and no question group reads
-    # `args.profile`, so the two are order-independent.
-    if not args.profile and not getattr(args, "default_executor", None):
-        # No upfront coding-owner question: safety-first records "choose" so
-        # Hermes asks at the first coding request instead of setup time.
-        args.profile = ["safety-first"]
-    args.profile_pack = explicit_profile_packs
-    print("")
-
-
 def _star_github_repo(*, language: str, use_color: bool, dry_run: bool = False) -> None:
     if dry_run:
         print(_color(tr(language, "github_star_dry_run"), "33", use_color))
@@ -5378,19 +4479,9 @@ def _ask_mcp_host(*, use_color: bool, language: str, default_host: str = "generi
     )
 
 
-def _will_ask_mcp_host(args: argparse.Namespace, paths: OmhPaths) -> bool:
-    """Whether `_ask_mcp_host_choice` puts a question on screen.
-
-    `--with-mcp` without an explicit `--mcp-host` is the only combination
-    that asks, and neither flag is touched by an earlier answer.
-    """
-    if not getattr(args, "with_mcp", False):
-        return False
-    return str(getattr(args, "mcp_host", "generic") or "generic") == "generic"
-
-
 def _ask_mcp_host_choice(args: argparse.Namespace, paths: OmhPaths, language: str) -> None:
-    if not _will_ask_mcp_host(args, paths):
+    """`--with-mcp` without an explicit `--mcp-host` is the only combination that asks."""
+    if not getattr(args, "with_mcp", False) or str(getattr(args, "mcp_host", "generic") or "generic") != "generic":
         return
     args.mcp_host = _ask_mcp_host(
         use_color=_use_color(),
@@ -5406,155 +4497,6 @@ def _default_mcp_host_for_executor(executor: str) -> str:
     if normalized == "claude-code":
         return "claude-code"
     return "generic"
-
-
-def _will_ask_update_check(args: argparse.Namespace, paths: OmhPaths) -> bool:
-    """Whether `_ask_update_check_choice` puts a question on screen.
-
-    Asked at most once per OMH home. What settles it is that a mode was
-    recorded, not which one, so choosing the shipped `off` closes the question
-    exactly as choosing `notify` does -- the answer is the record, not the
-    deviation from the default.
-
-    `read_update_check_policy` cannot express that. It normalizes an absent
-    record to `off`, so "never asked" and "answered off" come back identical
-    and a predicate reading it would re-ask on every interactive run forever.
-    `update_check_policy_recorded` reads the stored record instead, which is
-    the only place the two differ.
-    """
-    if hasattr(args, "_update_check_mode"):
-        return False
-    from ..maintenance.update_check import update_check_policy_recorded
-
-    return not update_check_policy_recorded(paths)
-
-
-def _ask_update_check_choice(args: argparse.Namespace, paths: OmhPaths, language: str) -> None:
-    """Ask, at most once, whether OMH should watch for its own updates at launch.
-
-    The capability already shipped as `omh update-check set --mode
-    off|notify|auto`, default `off`, run from the launch path in `main.py`.
-    Nothing here changes that default: the shipped value stays `off`, so
-    `--yes`, `--json`, `--no-interactive`, and every run without a terminal
-    install exactly what they install today and write nothing. This question
-    exists because the only way to find the capability was to already know the
-    command's name.
-
-    The pre-selected option is `DEFAULT_UPDATE_CHECK_MODE`, read from the
-    module that defines the shipped default rather than written here as a
-    literal, so Enter through the wizard lands where a `--yes` install lands
-    and cannot drift away from it. Enter must not be how a machine starts
-    making network requests.
-
-    Both other modes contact GitHub at most once per interval (24 hours), and
-    `auto` additionally runs `omh update` when `main` is ahead; the option
-    descriptions say so in those terms. Whatever is chosen is written through
-    `write_update_check_policy` into `$OMH_HOME/setup-profile.json`, which is
-    inside OMH's own home and therefore reversed by the same `omh uninstall`
-    that removes the home.
-
-    Deliberately last in the wizard: every other group configures how the
-    assistant behaves, while this one configures how the install maintains
-    itself, and the apply phase right after it is the first reader of the
-    answer. `_release_source_commit_for_state` returns early while the mode
-    is `off`, so an opt-in recorded here is already in effect for this same
-    run's cursor anchoring rather than waiting for the next command.
-    """
-    if not _will_ask_update_check(args, paths):
-        # A repeat call keeps the answer it already has; a first call over an
-        # answered home records "not asked" the way the other groups do.
-        if not hasattr(args, "_update_check_mode"):
-            args._update_check_mode = None
-        return
-    from ..maintenance.update_check import (
-        DEFAULT_UPDATE_CHECK_MODE,
-        UPDATE_CHECK_MODES,
-        write_update_check_policy,
-    )
-
-    # Rows derived from the mode vocabulary, not restated beside it: a mode
-    # added there and not described here raises a missing-message KeyError at
-    # ask time instead of quietly never being offered.
-    options = [
-        {
-            "choice": str(index + 1),
-            "value": mode,
-            "label": tr(language, f"update_check_mode_{mode}"),
-            "description": tr(language, f"update_check_mode_{mode}_desc"),
-        }
-        for index, mode in enumerate(UPDATE_CHECK_MODES)
-    ]
-    default_choice = next(option["choice"] for option in options if option["value"] == DEFAULT_UPDATE_CHECK_MODE)
-    mode = _ask_single_choice(
-        tr(language, "update_check_title"),
-        [tr(language, "update_check_intro")],
-        options,
-        default_choice=default_choice,
-        use_color=_use_color(),
-        language=language,
-    )
-    args._update_check_mode = mode
-    write_update_check_policy(paths, mode=mode)
-    print(tr(language, "update_check_recorded", mode=mode))
-
-
-def _auto_resume_shell_offer() -> tuple[str, Path] | None:
-    """The shell and rc the auto-resume hook question would offer: the default shell's rc, when it exists and has
-    no block yet (`tui/shell_hook.offer`); None when there is nothing to offer."""
-    from ..tui.shell_hook import offer
-
-    return offer(os.environ)
-
-
-def _auto_resume_shell_terminal() -> bool:
-    """Both terminal ends, read here and not through `_stdin_is_tty`/`_stdout_is_tty`: a scripted wizard that opens
-    those seams must never reach a question whose Yes writes the person's real shell rc."""
-    try:
-        return stdin_is_tty() and bool(sys.stdout.isatty())
-    except (AttributeError, ValueError):
-        return False
-
-
-def _will_ask_auto_resume_shell(args: argparse.Namespace, paths: OmhPaths) -> bool:
-    """Whether `_ask_auto_resume_shell_choice` puts a question on screen: on a terminal, never beside `--yes` or
-    `--no-interactive`, and only while the default shell's rc exists without the block. Reads the rc, never an
-    earlier answer."""
-    if hasattr(args, "_auto_resume_shell_choice"):
-        return False
-    if getattr(args, "yes", False) or getattr(args, "no_interactive", False) or not _auto_resume_shell_terminal():
-        return False
-    return _auto_resume_shell_offer() is not None
-
-
-def _ask_auto_resume_shell_choice(args: argparse.Namespace, paths: OmhPaths, language: str) -> None:
-    """Ask, at most once and defaulting to No, whether to add the auto-resume block to the shell rc.
-
-    A Yes installs it at once through `tui.shell_hook.install` (the same path as `omh auto-resume shell install`);
-    a No writes nothing. Either way `omh auto-resume shell install|remove` changes it later.
-    """
-    offer = _auto_resume_shell_offer() if _will_ask_auto_resume_shell(args, paths) else None
-    if offer is None:
-        if not hasattr(args, "_auto_resume_shell_choice"):
-            args._auto_resume_shell_choice = None
-        return
-    shell, rc = offer
-    args._auto_resume_shell_choice = _ask_yes_no(
-        tr(language, "auto_resume_shell_prompt"),
-        default=False,
-        use_color=_use_color(),
-        note=tr(language, "auto_resume_shell_note", rc=str(rc)),
-        language=language,
-    )
-    if not args._auto_resume_shell_choice:
-        return
-    from ..tui.shell_hook import ShellHookError, install
-
-    try:
-        result = install(shell, paths.omh_home, os.environ)
-    except (ShellHookError, OSError) as error:
-        print(tr(language, "auto_resume_shell_failed", error=str(error)))
-        return
-    print(tr(language, "auto_resume_shell_installed", rc=str(result.rc)))
 
 
 def _ask_yes_no(
@@ -5623,91 +4565,6 @@ def _ask_single_choice(
             return values_by_value[value]
         valid = ", ".join(option["choice"] for option in normalized)
         print(_color(tr(language, "invalid_selection", valid=valid), "31", use_color))
-
-
-def _exclusive_choice_conflict(values: list[str], exclusive: set[str]) -> str:
-    """The first exclusive value that was picked alongside something else, else ""."""
-    if len(values) < 2:
-        return ""
-    return next((value for value in values if value in exclusive), "")
-
-
-def _ask_multi_choice(
-    title: str,
-    intro_lines: list[str],
-    options: list[dict[str, str]],
-    *,
-    selected: list[str],
-    use_color: bool,
-    language: str = "en",
-    exclusive: set[str] | None = None,
-    additive: set[str] | None = None,
-) -> list[str]:
-    """Tick any number of options; returns the ticked values in option order.
-
-    The single-choice sibling's shape: same colors, same localized labels, the
-    keyboard menu when one is available and a typed fallback when it is not.
-    Empty input keeps the pre-selected set, so a machine whose detected rows
-    are already right answers with one Enter.
-
-    A value in `exclusive` may only be chosen alone. Picked beside anything
-    else it is contradictory, so both paths refuse and ask again rather than
-    resolving it by a rule the operator cannot see.
-
-    A value in `additive` is an action row, not an answer about the other
-    rows. A typed answer replaces the ticked set, so a typed answer that names
-    only additive rows would otherwise clear every pre-ticked row. Instead, it
-    is added to the ticked rows. The keyboard menu needs no such rule, because
-    ticking a row there never clears another.
-
-    There is deliberately no "none" token: a caller that needs "none of these"
-    as an answer gives the list a row that says so, which is legible next to
-    what it declines in a way a magic `0` is not.
-    """
-    exclusive = exclusive or set()
-    normalized = [_normalize_choice_option(option) for option in options]
-    ticked = {option["choice"] for option in normalized if option["value"] in selected}
-    labels_by_value = {option["value"]: option["label"] for option in normalized}
-    if _keyboard_menu_available():
-        return _keyboard_multi_choice(
-            title, intro_lines, normalized, ticked, exclusive, use_color=use_color, language=language
-        )
-
-    print("")
-    print(_color(title, "1;32", use_color))
-    for line in intro_lines:
-        print(f"  {line}")
-    for option in normalized:
-        mark = "[x]" if option["choice"] in ticked else "[ ]"
-        print(f"  {option['choice']}) {mark} {option['label']}")
-        if option["description"]:
-            print(f"     {option['description']}")
-    default = ",".join(option["choice"] for option in normalized if option["choice"] in ticked)
-    values_by_choice = {option["choice"]: option["value"] for option in normalized}
-    values_by_value = {option["value"]: option["value"] for option in normalized}
-    while True:
-        raw = _ask(tr(language, "select_multi"), default=default, use_color=use_color).strip()
-        if not raw:
-            picked = [option["value"] for option in normalized if option["choice"] in ticked]
-        else:
-            tokens = [token for token in re.split(r"[,\s]+", raw) if token]
-            resolved = [values_by_choice.get(token) or values_by_value.get(token) for token in tokens]
-            if not all(resolved):
-                valid = ", ".join(option["choice"] for option in normalized)
-                print(_color(tr(language, "invalid_selection", valid=valid), "31", use_color))
-                continue
-            picked = [value for index, value in enumerate(resolved) if value not in resolved[:index]]
-            if additive and set(picked) <= additive:
-                picked = [
-                    option["value"]
-                    for option in normalized
-                    if option["choice"] in ticked or option["value"] in picked
-                ]
-        conflict = _exclusive_choice_conflict(picked, exclusive)
-        if conflict:
-            print(_color(tr(language, "exclusive_selection", label=labels_by_value[conflict]), "31", use_color))
-            continue
-        return picked
 
 
 def _normalize_choice_option(option: dict[str, str]) -> dict[str, str]:
@@ -5809,101 +4666,6 @@ def _menu_number_key(pending: str, key: str, choices: list[str]) -> tuple[str, s
 def _menu_pending_note(language: str, message_key: str, pending: str, use_color: bool) -> str:
     """The line under a keyboard menu that shows the row number still being typed."""
     return _color(f"  {tr(language, message_key, row=pending)}", "1;33", use_color)
-
-
-def _keyboard_multi_choice(
-    title: str,
-    intro_lines: list[str],
-    options: list[dict[str, str]],
-    ticked: set[str],
-    exclusive: set[str] | None = None,
-    *,
-    use_color: bool,
-    language: str = "en",
-) -> list[str]:
-    """`_keyboard_single_choice` with a tick per row: Space or a digit toggles, Enter confirms.
-
-    A value in `exclusive` may only be confirmed alone. Enter on a
-    contradictory tick set keeps the menu up with the reason appended, so the
-    operator fixes it in place instead of losing the list.
-
-    Digits build a row number through `_menu_number_key`. Before that,
-    `1` then `7` toggled row 1, a found provider that was then silently
-    recorded as excluded. While a number is pending, the cursor sits on that
-    row and a note under the list says so. Space toggles the row under the
-    cursor as usual, and Enter toggles the pending row and then confirms, as
-    a lone `1` then Enter always did.
-    """
-    exclusive = exclusive or set()
-    ticked = set(ticked)
-    cursor = 0
-    rendered_option_rows = 0
-    first_render = True
-    error = ""
-    choices = [option["choice"] for option in options]
-    pending = ""
-    while True:
-        lines = _choice_menu_lines(
-            title,
-            intro_lines,
-            options,
-            cursor,
-            default_choice="",
-            use_color=use_color,
-            language=language,
-            ticked=ticked,
-            hint_key="menu_hint_multi",
-        )
-        option_lines = _choice_menu_option_lines(lines, intro_lines)
-        if error:
-            # Appended to the option block so the next redraw erases it with
-            # the rows -- `rendered_option_rows` is measured after the append.
-            option_lines = [*option_lines, _color(f"  {error}", "31", use_color)]
-            lines = [*lines, option_lines[-1]]
-        if pending:
-            note = _menu_pending_note(language, "menu_pending_row_multi", pending, use_color)
-            option_lines = [*option_lines, note]
-            lines = [*lines, note]
-        if first_render:
-            sys.stdout.write("\n".join(lines) + "\n")
-            first_render = False
-        else:
-            sys.stdout.write(f"\033[{rendered_option_rows}F\033[J")
-            sys.stdout.write("\n".join(option_lines) + "\n")
-        sys.stdout.flush()
-        rendered_option_rows = _rendered_terminal_rows(option_lines)
-        error = ""
-        key = _read_tui_key()
-        if key in {"\x03", "\x04"}:
-            raise KeyboardInterrupt
-        if len(key) == 1 and key in "0123456789":
-            pending, number = _menu_number_key(pending, key, choices)
-            if number:
-                cursor = choices.index(number)
-                ticked ^= {number}
-            elif pending in choices:
-                cursor = choices.index(pending)
-            continue
-        if pending in choices and key in {"\r", "\n"}:
-            ticked ^= {pending}
-        pending = ""
-        if key in {"\x1b[A", "k", "\x10"}:
-            cursor = (cursor - 1) % len(options)
-            continue
-        if key in {"\x1b[B", "j", "\x0e"}:
-            cursor = (cursor + 1) % len(options)
-            continue
-        if key == " ":
-            ticked ^= {options[cursor]["choice"]}
-            continue
-        if key in {"\r", "\n"}:
-            picked = [option["value"] for option in options if option["choice"] in ticked]
-            conflict = _exclusive_choice_conflict(picked, exclusive)
-            if not conflict:
-                return picked
-            label = next(option["label"] for option in options if option["value"] == conflict)
-            error = tr(language, "exclusive_selection", label=label)
-            continue
 
 
 def _choice_menu_lines(
@@ -6141,6 +4903,12 @@ class _HumanProgress:
         print(f"      {_color('[skip]', '1;33', self.use_color)} {message}", flush=True)
         self._brief_tty_pause()
 
+    def fail(self, message: str) -> None:
+        if not self.enabled:
+            return
+        print(f"      {_color('[fail]', '1;31', self.use_color)} {message}", flush=True)
+        self._brief_tty_pause()
+
     def still_running(self, elapsed_seconds: int) -> None:
         if not self.enabled:
             return
@@ -6169,7 +4937,9 @@ def _print_setup_summary(payload: dict[str, object], *, language: str = "en") ->
     skills = install.get("skills", []) if isinstance(install, dict) else []
 
     dry_run = bool(payload.get("dry_run", False))
-    title = tr(language, "setup_preview_complete") if dry_run else tr(language, "setup_complete")
+    answer = cast(dict[str, str], payload.get("agent_answer", {}))
+    status = answer.get("status", "not_tested")
+    title = tr(language, "setup_preview_complete" if dry_run else f"setup_{status}")
     print("")
     print(_color(title, "1;36", use_color))
     mcp_mode_label = tr(language, "setup_mcp_mode_" + str(operator_summary.get("mcp_mode", "none")))
@@ -6227,11 +4997,16 @@ def _print_setup_summary(payload: dict[str, object], *, language: str = "en") ->
     print(_color(tr(language, "next"), "1;32", use_color))
     if dry_run:
         print(f"  {tr(language, 'setup_next_dry')}")
+    elif "message" in answer and status != "answered":
+        print(f"  {answer['message']}")
+        print(f"  {tr(language, 'agent_try_later' if status in ('late', 'stopped') else 'agent_fix')}")
     elif discovery_status == "not_registered_skip_apply":
         print(f"  {tr(language, 'setup_next_connect')}")
     else:
         print(f"  {tr(language, 'setup_next_reload')}")
         print(f"  {tr(language, 'setup_next_verify')}")
+    if not dry_run:
+        print(f"  {tr(language, 'setup_change_later')}")
     profiles = payload.get("hermes_profiles")
     if not dry_run:
         apply = steps.get("apply")
@@ -7929,6 +6704,11 @@ def _add_top_level_commands(sub) -> None:
         ),
     )
     setup.add_argument("--skip-apply", action="store_true", help="Install skills without registering them in Hermes config.")
+    setup.add_argument(
+        "--skip-test",
+        action="store_true",
+        help="Do not send your agent the one test message setup ends with (one model call).",
+    )
     setup.add_argument(
         "--model-setup",
         action="store_true",
