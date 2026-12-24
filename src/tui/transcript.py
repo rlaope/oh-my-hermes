@@ -1754,13 +1754,18 @@ def _folded_row(unit: list[ToolRow], width: int, theme: Theme, now: float | None
 
     The time is the members' summed, once none is running; the names are
     cut first. What each member printed (`loaded skill …`) is not repeated.
+    A draft is in the run but not in its count: it names nothing yet, and
+    drafts alone read as one, `◌ skill_view`.
     """
     status = _unit_status(unit)
     running = next((tool for tool in unit if tool.status == TOOL_RUNNING), None)
     mark = _tool_mark(status, theme, running is not None and _pulse_dim(running, now))
-    skills = [tool for tool in unit if tool.name == SKILL_TOOL]
+    begun = [tool for tool in unit if tool.status != TOOL_GENERATING]
+    if not begun:
+        return _tool_row(unit[0], width, theme, now)
+    skills = [tool for tool in begun if tool.name == SKILL_TOOL]
     words = f"Loaded {len(skills)} skill{'' if len(skills) == 1 else 's'}" if skills else "Read tool details"
-    if skills and any(tool.name != SKILL_TOOL for tool in unit):
+    if skills and any(tool.name != SKILL_TOOL for tool in begun):
         words += " + tool details"
     head: Line = (mark, Span(" "), Span(words, kind_style(SKILL_TOOL, theme)))
     durations = [tool.duration_s for tool in unit if tool.duration_s is not None]
@@ -1817,7 +1822,7 @@ def _tool_rows(
     rows: list[Line] = []
     for unit in _units(_drawn_tools(group.tools), fold=not expanded):
         status = _unit_status(unit)
-        if not expanded and _folds(unit[0]) and (len(unit) > 1 or status != TOOL_GENERATING):
+        if not expanded and _folds(unit[0]):
             own = [_folded_row(unit, inner, theme, now)]
         elif not expanded and len(unit) > 1:
             own = _run_rows(unit, inner, theme, now, live=not group.done)
