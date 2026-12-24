@@ -3,6 +3,8 @@
 // every surface masks the same strings the same way.
 import spec from "./secrets.json";
 
+/** What stands where a secret was. */
+export const SECRET_MASK = spec.mask;
 const SPLIT = spec.split.map(([p, n]) => [new RegExp(p as string, "g"), n as number] as const);
 const TOKENS = new RegExp(spec.tokens, "g");
 const ASSIGNED = new RegExp(spec.assigned, "gi");

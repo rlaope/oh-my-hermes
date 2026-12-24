@@ -12847,26 +12847,35 @@ _ANY_ESC = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]?|\][^\x07\x1b]*(?:\x07|\x1b\\
 _PAGE_CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 
-def ask_text(value: Any, *, shell: bool = False) -> str:
+# characters that take part in a word and mean nothing to a shell; a masked secret in a command never reaches past them
+_SHELL_WORD = re.compile(r"[\w./:@%+=,-]+")
+# Hermes' list (agent/redact_approval_display.py): letters, marks and variation selectors that draw nothing
+_BLANK = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0"
+                   + "".join(map(chr, (*range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)))))
+
+
+def ask_text(value: Any, *, shell: bool = False) -> tuple[str, bool]:
     """A Room approval's own words, whole, since Allow must not answer words the person could not read: secrets masked,
     and a character that draws nothing or reorders the line written as its escape, as Hermes does it (a member on
-    another computer can run a Hermes that does not). In a ``shell`` command a secret ends where the shell starts
-    something else, so `token=$(…)` and `secret=a|sh` keep what they run. "" for anything but text."""
+    another computer can run a Hermes that does not). In a ``shell`` command only plain words are masked, so what the
+    shell does next to one stays. The flag says something was masked: even a plain word can be what runs
+    (`secret=reboot; $secret`), so such an ask must not be allowed. "" for anything but text."""
     import unicodedata
 
     def mask(s: str) -> str:
-        return "".join(mask_secrets(part) for part in re.split(r"((?<!\\)[|$`(])", s)) if shell else mask_secrets(s)
+        return _SHELL_WORD.sub(lambda m: mask_secrets(m.group()), s) if shell else mask_secrets(s)
 
     def hidden(ch: str) -> bool:
         kind = unicodedata.category(ch)
-        return ch not in "\n\t" and (kind[0] == "C" or kind in ("Zl", "Zp"))
+        return ch not in "\n\t" and (kind[0] == "C" or kind in ("Zl", "Zp") or ch in _BLANK)
 
     text = value.strip() if isinstance(value, str) else ""
     plain = "".join(ch for ch in text if not hidden(ch))
     masked = mask(plain)
     if masked != plain and plain != text:  # escapes left inside a token would keep it from being masked
-        return f"{masked} ⟨+{len(text) - len(plain)} hidden characters⟩"
-    return mask("".join(ch.encode("unicode_escape").decode("ascii") if hidden(ch) else ch for ch in text))
+        return f"{masked} ⟨+{len(text) - len(plain)} hidden characters⟩", True
+    shown = "".join(ch.encode("unicode_escape").decode("ascii") if hidden(ch) else ch for ch in text)
+    return mask(shown), mask(shown) != shown
 
 
 def mask_coloured(text: str) -> str:
@@ -26114,12 +26123,15 @@ class Bridge:
                 pa_entry["request_id"] = pa["request_id"].strip()
             ask = pa.get("approval")  # Hermes' room driver puts all it asks in here; a retry row has none
             if isinstance(ask, dict):
+                masked = False
                 for key, name in (("command", "command"), ("description", "description"), ("reason", "why")):
-                    if text := ask_text(ask.get(name), shell=key == "command"):
+                    text, hid = ask_text(ask.get(name), shell=key == "command")
+                    if text:
                         pa_entry[key] = text
-                # Hermes' room answer cannot name jobs, so it refuses to allow a card that lists them. One with no
-                # text says nothing a person could allow.
-                if ask.get("jobs") or _unlisted_jobs(ask) or not (pa_entry.get("command") or pa_entry.get("description")):
+                    masked |= hid
+                # Hermes' room answer cannot name jobs, so it refuses to allow a card that lists them. Every ask Hermes
+                # sends has a command (or a label in its place), and one not shown whole is not one to allow.
+                if ask.get("jobs") or _unlisted_jobs(ask) or masked or not pa_entry.get("command"):
                     pa_entry["deny_only"] = True
             pending_actions.append(pa_entry)
 

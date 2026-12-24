@@ -8,8 +8,9 @@ All notable changes will be documented here.
   with Allow once and no command, because omher looked for it in the wrong place. The
   room's chat and board now show the description, the reason and the whole command, and
   Deny comes first for a risky one. A long command says that only its start is shown, and
-  Allow waits until you open the rest. With nothing to read, only Deny is offered. A room
-  whose bots could not be woken no longer offers a Discard that Hermes refuses.
+  Allow waits until you open the rest. With no command, or with a part hidden because it
+  looks like a secret, only Deny is offered. A room whose bots could not be woken no
+  longer offers a Discard that Hermes refuses.
 - **omher: several scheduled jobs on one card can be allowed again.** Hermes v1.1.0
   asks once for all the jobs it proposes, and Allow failed there. The card now has a
   checkbox per job, and only the ticked ones are saved. A phone notification for such a

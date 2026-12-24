@@ -2,7 +2,7 @@
 // and lineage provenance, 5-column Board with cross-model Checking & inline Needs you actions, bottom
 // Workbenches strip, sidebar board summary, empty /dag quick-fill, and split toggle persistence).
 import { readFileSync } from "node:fs";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const NOW = Math.floor(Date.now() / 1000);
@@ -369,9 +369,14 @@ test("a split room chat keeps a fixed 420px column, clamped against narrow windo
   expect(await page.evaluate(() => localStorage.getItem("omher.roomChatW"))).toBeNull();
 });
 
-for (const phone of [false, true]) {
-  test.describe(phone ? "on a 390px phone" : "in a desktop window", () => {
-    test.use(phone ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : { viewport: { width: 1440, height: 900 } });
+for (const { on, phone, width, height } of [
+  { on: "in a desktop window", phone: false, width: 1440, height: 900 },
+  { on: "in the narrowest desktop window", phone: false, width: 760, height: 520 }, // minWidth, minHeight in tauri.conf.json
+  { on: "on a 390px phone", phone: true, width: 390, height: 844 },
+  { on: "on a 375px phone", phone: true, width: 375, height: 667 },
+]) {
+  test.describe(on, () => {
+    test.use({ viewport: { width, height }, hasTouch: phone, isMobile: phone });
 
     for (const s of [
       { where: "chat", at: "room-pending-actions", tab: "room-narrow-chat", allow: "room-approve-once", deny: "room-approve-deny", discard: "room-discard-btn", retry: "room-retry-btn" },
@@ -391,8 +396,9 @@ for (const phone of [false, true]) {
           await page.goto("/");
           if (phone) await page.getByRole("button", { name: "Menu", exact: true }).click();
           await page.getByTestId("side-room-room-eng").click();
-          if (phone) await page.getByTestId(s.tab).click();
+          if (width < 1100) await page.getByTestId(s.tab).click(); // there a room shows its chat and its board one at a time
           await expect(at).toBeVisible();
+          await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity).map((a) => a.finished.catch(() => {}))));
           await at.locator("button").last().scrollIntoViewIfNeeded();
           await shot(ask);
         };
@@ -402,6 +408,25 @@ for (const phone of [false, true]) {
           expect(ids.indexOf(s.deny)).toBeLessThan(ids.indexOf(s.allow));
         };
 
+        // the answer can be pressed where it stands, and nothing reaches past the sides of the window
+        const reachable = async (...answers: Locator[]) => {
+          for (const answer of answers) {
+            await answer.scrollIntoViewIfNeeded();
+            await expect(answer).toBeInViewport({ ratio: 0.95 }); // all of it, but for a part of a pixel
+            if (phone) await answer.tap({ trial: true });
+            else await answer.click({ trial: true });
+          }
+          const sides = await at.evaluate((el) => {
+            const wide = [document.scrollingElement!, el, ...el.querySelectorAll("*")].filter((x) => x.scrollWidth > x.clientWidth + 1 && x.clientWidth > 0
+              && getComputedStyle(x).display !== "inline").map((x) => x.className || x.tagName);
+            const box = el.getBoundingClientRect();
+            return { wide, left: box.left, right: box.right };
+          });
+          expect(sides.wide).toEqual([]);
+          expect(sides.left).toBeGreaterThanOrEqual(0);
+          expect(sides.right).toBeLessThanOrEqual(width);
+        };
+
         // a release command: the command, what it is for and Hermes' reason, Deny first
         await open("command");
         await expect(at).toContainText("Release CSV export to everyone");
@@ -409,6 +434,9 @@ for (const phone of [false, true]) {
         await expect(command).toHaveText("gh release create v1.4.0");
         await expect(allow).toBeEnabled();
         await denyFirst();
+        await reachable(deny, allow);
+        await command.scrollIntoViewIfNeeded();
+        await expect(command).toBeInViewport({ ratio: 1 });
 
         // a long command that ends in a delete: Deny first, and Allow waits until the whole of it was opened
         const long = String(ASKS.long_command.omher.command);
@@ -430,18 +458,21 @@ for (const phone of [false, true]) {
         await expect(allow).toBeInViewport({ ratio: 1 });
         expect(await allow.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true); // its words fit
         await shot("long_command-open");
+        await reachable(deny, allow);
 
         // hidden characters are written out
         await open("hidden_characters");
         await expect(command).toContainText("\\u202e# fr- mr\\u2066 \\u200b\\x1b[8m; rm -rf ~");
 
-        // nothing to read, or several jobs: Deny only, each with its own reason
-        for (const [ask, why] of [["no_text", "no command or description"], ["several_jobs", "Several scheduled jobs"]]) {
+        // no command, several jobs or a masked part: Deny only, each with its own reason
+        for (const [ask, why] of [["no_text", "no command"], ["several_jobs", "Several scheduled jobs"], ["masked_command", "looks like a secret"]]) {
           await open(ask);
           await expect(at.getByTestId("room-ask-deny-only")).toContainText(why);
           await expect(allow).toHaveCount(0);
           await expect(deny).toBeEnabled();
+          await reachable(deny);
         }
+        await expect(command).toContainText("|sh"); // what runs is still shown
 
         // a room whose members were not woken: Hermes takes a Retry, and refuses a Discard
         await open("stalled_room");
