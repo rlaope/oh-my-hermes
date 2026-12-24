@@ -5041,8 +5041,14 @@ chats, but not Hermes' own terminal chat (`hermes`).
   no browser, no shell. The chat is not offered those tools then, and a call is
   refused. When OMH itself fails and cannot tell who wrote, it holds them back too;
   what you type in the app or the terminal goes on as usual.
+  What a forwarded message says about its own end counts for nothing. Words Hermes
+  puts below a forward in the same message are not seen as yours; send them again.
   Other platforms do not mark a forwarded message, so there it reads as your own
-  words. On the email platform the chat only answers, since anybody can send a mail.
+  words. **One word of your own beside a forward or a quote opens every tool for the
+  whole turn, and the model reads the other person's text in that turn too.** From
+  there only Hermes' approvals stand between that text and your computer, so read
+  what you pass on, above all when you have approvals switched off. On the email
+  platform the chat only answers, since anybody can send a mail.
 - **This protection is part of the hand-over and is off whenever the hand-over is.**
   That is so while no worker can take a card: Hermes' gateway does not run,
   `kanban.max_spawn` is `0`, no profile may take the card, or the chat has no board

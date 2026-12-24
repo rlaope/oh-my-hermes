@@ -94,7 +94,9 @@ All notable changes will be documented here.
   and on a `/goal`, `/loop` or `/heartbeat` you set, never on board news, another
   bot, an email, or a message that only quotes something or, on Slack, only forwards
   it, with or without a file; those turns are not offered tools that change
-  something, also when OMH fails and cannot tell who wrote. Threads and workers keep their tools. See
+  something, also when OMH fails and cannot tell who wrote. A word of your own beside
+  a forward opens all tools for that turn, with the forwarded text in it; Hermes'
+  approvals are what remains then. Threads and workers keep their tools. See
   [A main chat that stays free](docs/INSTALLATION.md#a-main-chat-that-stays-free).
 - **A Kanban card can hold itself to its contract.** With
   `plugins.entries.omh.settings.card_contract: on` (off by default), a card needs
