@@ -242,7 +242,7 @@ def toolcall_rule_directive(
     )
     if rule is None:
         return None
-    if rule.effect == "ask" and escalation_can_reach_a_person(session_id):
+    if rule.effect == "ask" and escalation_can_reach_a_person(session_id, omh_home=omh_home):
         return {
             "action": "approve",
             "message": f"{rule.message}\nAsked by the OMH toolcall rule {rule.name!r}.",

@@ -655,7 +655,7 @@ def _annotate(
         _declines["no_turn_id"] += 1
         return None
 
-    if session_is_delegated(session):
+    if session_is_delegated(session, omh_home=omh_home):
         # A delegated child must not be told to tell "the person" anything,
         # and the watcher it would arm cannot reach its parent -- the host
         # says so itself, in the note it attaches to that very spawn
@@ -669,7 +669,7 @@ def _annotate(
     spawned = _observe_background_spawn(session, result)
     if spawned is not None:
         if spawned:
-            latch_engagement(session, ARMS_WATCHERS_LATCH)
+            latch_engagement(session, ARMS_WATCHERS_LATCH, omh_home=omh_home)
             record_turn_cause(session_id=session, turn_id=turn, cause=ARMED_THIS_TURN_CAUSE)
         _declines["background_spawn_observed"] += 1
         return None
@@ -685,7 +685,12 @@ def _annotate(
     started = _started_remote_work(args) if _command_succeeded(result) else ""
     if started:
         _consider_unarmed_wait(
-            pending, session=session, turn=turn, started=started, hermes_home=hermes_home
+            pending,
+            session=session,
+            turn=turn,
+            started=started,
+            hermes_home=hermes_home,
+            omh_home=omh_home,
         )
     if not pending:
         return None
@@ -720,9 +725,15 @@ def _consider(
 
 
 def _consider_unarmed_wait(
-    pending: list[tuple[str, str]], *, session: str, turn: str, started: str, hermes_home: str
+    pending: list[tuple[str, str]],
+    *,
+    session: str,
+    turn: str,
+    started: str,
+    hermes_home: str,
+    omh_home: str = "",
 ) -> None:
-    if engagement_count(session, ARMS_WATCHERS_LATCH):
+    if engagement_count(session, ARMS_WATCHERS_LATCH, omh_home=omh_home):
         # This session has armed a notifying watcher before, so it has the
         # mechanism and the reminder has nothing left to tell it.
         _declines["session_arms_watchers"] += 1
@@ -736,7 +747,7 @@ def _consider_unarmed_wait(
         return
     if armed:
         # The record is the same evidence the args are, so it latches too.
-        latch_engagement(session, ARMS_WATCHERS_LATCH)
+        latch_engagement(session, ARMS_WATCHERS_LATCH, omh_home=omh_home)
         _declines["waiter_armed"] += 1
         return
     _consider(

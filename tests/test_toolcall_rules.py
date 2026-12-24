@@ -21,6 +21,7 @@ from _cli_harness import run_cli
 
 from omh.plugin_bundle.omh import toolcall_rule_faults
 from omh.plugin_bundle.omh.hooks import nudge_budget, session_attendance, tool_hooks
+from omh.plugin_bundle.omh.hooks.session_hooks import subagent_start
 from omh.plugin_bundle.omh.hooks.tool_hooks import pre_tool_call
 from omh.plugin_bundle.omh.toolcall_rule_faults import (
     read_toolcall_rule_faults,
@@ -379,6 +380,23 @@ class AskEffectTest(unittest.TestCase):
         _write_rules(self.home, [ASK_RULE])
         nudge_budget.note_delegated_session("child-1")
         self.assertEqual(self._call(session_id="child-1")["action"], "block")
+
+    def test_delegated_child_registered_for_profile_omh_home_gets_a_block(self):
+        _write_rules(self.home, [ASK_RULE])
+        other_home = Path(self._tmp.name) / "other-profile-omh"
+        _write_rules(other_home, [ASK_RULE])
+        subagent_start(child_session_id="child-1", omh_home=str(self.home))
+        result = self._call(session_id="child-1")
+        self.assertEqual(result["action"], "block")
+        self.assertNotIn("rule_key", result)
+        # Isolation: another profile with the same session id is not marked delegated.
+        other_result = pre_tool_call(
+            tool_name="write_file",
+            tool_input={"content": "Box::leak(x)"},
+            session_id="child-1",
+            omh_home=str(other_home),
+        )
+        self.assertEqual(other_result["action"], "approve")
 
     def test_ask_rule_with_repeat_once_is_claimed_when_it_fires(self):
         _write_rules(self.home, [ASK_RULE])
