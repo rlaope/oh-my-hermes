@@ -85,7 +85,8 @@ _TROUBLE = ("[OMH main session] News about a task from the board; the person wro
 @dataclass
 class _Turn:
     chat: tuple[str, str, str]  # platform, chat and thread, as board subscriptions name them
-    person: tuple[str, str]  # whose conversation it is, by both ids Hermes has, where it keeps one per person in a group; else empty
+    key: str  # Hermes' own name for this conversation
+    person: frozenset[str]  # the ids of the one whose conversation it is; empty where Hermes keeps one for everybody
     profile: str  # both as board subscriptions name them
     home: Path
     hand_over: str
@@ -184,8 +185,9 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
     if (chat := _chat(home, str(kwargs.get("session_id") or ""))) is None:
         return None
     key, user, other, profile = (session_context.bound_session_env(f"HERMES_SESSION_{name}") for name in ("KEY", "USER_ID", "USER_ID_ALT", "PROFILE"))
-    turn = _turns[str(kwargs["turn_id"])] = _Turn(chat, (other or user, user or other) if key.endswith((f":{user}", f":{other}")) else ("", ""),
-                                                  profile or current_profile_name("default"), home, _hand_over(home), turn_origin())
+    person = frozenset() if key.endswith(tuple(f":{place}" for place in chat[1:] if place)) else _ids(chat[0], user, other)
+    turn = _turns[str(kwargs["turn_id"])] = _Turn(chat, key, person, profile or current_profile_name("default"), home, _hand_over(home),
+                                                  turn_origin())
     while len(_turns) > 500:
         del _turns[next(iter(_turns))]
     if turn.origin == "kanban_wake":
@@ -203,7 +205,7 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
     if order or not turn.persons:
         return None
     turn.words = words
-    turn.before, told, lines = _earlier.pop((*chat, turn.person[0]), None), _told(), []
+    turn.before, told, lines = _earlier.pop((*chat, turn.key), None), _told(), []
     telling = {key for other in _turns.values() for key in other.marks}
     for (board, task), rows in _events(turn, "t.status != 'archived'").items():
         last, key = rows[-1], _key(turn, board, task)
@@ -215,7 +217,7 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
             _safe(_bring_again, turn, board, last)
     if not lines:
         return None
-    _earlier[(*chat, turn.person[0])] = replace(turn, before=None)  # the same `waiting`: what this turn answers leaves both
+    _earlier[(*chat, turn.key)] = replace(turn, before=None)  # the same `waiting`: what this turn answers leaves both
     return {"context": "[OMH main session] Workers wait for the person's answer:\n" + "\n".join(lines) + "\nIf this message answers "
                        f"one, call {_ANSWER} with its task_id: the worker gets the person's own words. If it could mean more than "
                        f"one, or may not be an answer, ask which one is meant. If it changes what a card asks for, call {_NOTE}. Never answer in the "
@@ -232,23 +234,31 @@ def _bring_again(turn: _Turn, board: str, row: sqlite3.Row) -> None:
                                                   thread_id=turn.chat[2] or None, claimed_cursor=row["cursor"], old_cursor=row["id"] - 1)
 
 
+def _ids(platform: str, *ids: str | None) -> frozenset[str]:
+    """What Hermes calls one person: on Signal a number and a UUID, on WhatsApp a phone number or a LID."""
+    from gateway.whatsapp_identity import canonical_whatsapp_identifier
+
+    return frozenset(canonical_whatsapp_identifier(one or "") if platform == "whatsapp" else one or "" for one in ids) - {""}
+
+
 def _events(turn: _Turn, where: str, *values: str) -> dict[tuple[str, str], list[sqlite3.Row]]:
     """(board, task) -> its news for this conversation, oldest first. `ping`: the last event Hermes' plain notice told; a local chat has none."""
     found: dict[tuple[str, str], list[sqlite3.Row]] = {}
     query = ("SELECT e.id, e.run_id, e.kind, e.payload, r.summary, t.id AS task, t.title, t.body, t.status, "
-             "s.last_event_id AS cursor, CASE s.platform WHEN 'local' THEN 0 ELSE s.last_ping_event_id END AS ping "
+             "s.user_id, s.user_id_alt, s.last_event_id AS cursor, CASE s.platform WHEN 'local' THEN 0 ELSE s.last_ping_event_id END AS ping "
              "FROM kanban_notify_subs s JOIN tasks t ON t.id = s.task_id JOIN task_events e ON e.task_id = t.id "
              "LEFT JOIN task_runs r ON r.id = e.run_id WHERE s.platform = ? AND s.chat_id = ? AND "
-             "COALESCE(s.thread_id, '') = ? AND (? IN ('', s.user_id, s.user_id_alt) OR ? IN (s.user_id, s.user_id_alt) "
-             "OR COALESCE(s.user_id, '') || COALESCE(s.user_id_alt, '') = '') "
+             "COALESCE(s.thread_id, '') = ? "
              f"AND COALESCE(s.notifier_profile, '') IN ('', ?) AND e.kind IN ({','.join('?' * len(_NEWS))}) AND {where} ORDER BY e.id")
     for board in kanban_board_reader.board_slugs(turn.home):
         if path := kanban_board_reader.kanban_db_path(turn.home, board):
             try:
                 with closing(connect_readonly(path, timeout=1.0)) as db:
                     db.row_factory = sqlite3.Row
-                    for row in db.execute(query, (*turn.chat, *turn.person, turn.profile, *_NEWS, *values)):
-                        found.setdefault((board, row["task"]), []).append(row)
+                    for row in db.execute(query, (*turn.chat, turn.profile, *_NEWS, *values)):
+                        theirs = turn.person and _ids(turn.chat[0], row["user_id"], row["user_id_alt"])
+                        if not theirs or theirs & turn.person:
+                            found.setdefault((board, row["task"]), []).append(row)
             except sqlite3.Error:
                 continue
     return found
@@ -461,7 +471,7 @@ def _answer(turn: _Turn, args: Mapping[str, Any]) -> dict[str, Any]:
         return _refuse("Only the person answers a worker, with a message sent after they saw its question. Ask them.")
     from hermes_cli import kanban_db, kanban_db_connect
 
-    _earlier.pop((*turn.chat, turn.person[0]), None)
+    _earlier.pop((*turn.chat, turn.key), None)
     words, before = turn.words, turn.before
     if before and before.words and before.waiting.get(task) == (board, event):  # "which one?" was asked in between
         words += f"\n\n(The person's message before that one: {before.words})"
@@ -513,7 +523,7 @@ def _filed(turn: _Turn, args: Mapping[str, Any], result: str) -> None:
 def _stopped(turn: _Turn, stopped: str) -> None:
     from hermes_cli import kanban_db_connect, kanban_db_notify
 
-    everybody = replace(turn, person=("", ""))  # in a group one can stop what another asked for, and that is no question to them
+    everybody = replace(turn, person=frozenset())  # in a group one can stop what another asked for, and that is no question to them
     for (board, task), rows in _events(everybody, "t.id = ?", stopped).items():
         _mark({_key(turn, board, task): -rows[-1]["id"]})
         with kanban_db_connect.connect_closing(board=board) as conn:
