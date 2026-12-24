@@ -449,19 +449,19 @@ def settle(conn: sqlite3.Connection, card: sqlite3.Row, home: Path, board: str, 
         now.asked = _today(card, now.asked)
     if not now.ended and (asks or fresh or parked and (due or now.asked.keep or now.rests)):
         asked, new = now.asked, asks or fresh
-        stood, afresh = asked.met(now.value), new or now.value is None or not asked.keep and now.rests  # one to reach may end at this look
+        stood, decides = asked.met(now.value), new or due or not asked.keep and now.rests  # a worker may start now, or it may end
 
         def enough(seen: list[float | None]) -> bool:
             """What changes nothing is read once, and a number that says both changes nothing."""
-            same = seen[0] == now.value or not due and asked.met(seen[0]) is stood
-            return same and not new and (asked.keep or not stood) or not afresh and len(set(map(asked.met, seen))) > 1
+            return not decides and (asked.met(seen[0]) is stood or now.value is not None and len(set(map(asked.met, seen))) > 1)
 
         seen, problem = _readings(asked, enough)
         value, sure = _middle(asked, seen), _agree(asked, seen)
-        if not afresh and (not sure or value is not None and min(seen) <= now.value <= max(seen)):
+        if now.value is not None and (not decides or due and not new and asked.met(value) is stood) and (
+                not sure or value is not None and min(seen) <= now.value <= max(seen)):
             value = now.value  # it swings by itself
-        stands, ended, undone, done = asked.met(value), "", None if fresh or asks and now.undone else now.undone, now.done
-        problem = "" if value is not None else problem
+        stands, ended, done, problem = asked.met(value), "", now.done, "" if value is not None else problem
+        undone = None if fresh or asks and now.undone else now.undone
         wish = done_when(card["body"])
         if stands and not asks and (undone is None or due and undone or sure and not asked.keep or wish not in ("", done)):
             if not fresh:  # what the card says today counts; a run is held against what it said when that run began

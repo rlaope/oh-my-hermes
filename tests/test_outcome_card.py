@@ -1138,6 +1138,20 @@ class KeepTests(OutcomeCase):
             self.assertIn("woken", self.look(HOUR / 2))
             self.assertEqual(read, [9] * 5)
 
+    def test_a_due_worker_does_not_start_on_one_reading(self) -> None:
+        for body in (CARD, KEEP):
+            for off, others, starts in ((8, (1,), False), (8, (None,), body == CARD), (1, (8,), True)):
+                with self.subTest(body=body[-40:], off=off, others=others):
+                    self.left(8)
+                    tid = self.agreed(body=body)
+                    self.run_once(tid, 8)
+                    self.look()
+                    with self.reads(off, *others) as read:
+                        self.look(DAY)
+                        self.assertEqual(len(read), 5)
+                    self.assertEqual(self.status(tid) == "ready", starts)
+                    self.stops(tid)
+
     def test_a_number_that_swings_by_itself_starts_nothing_and_a_real_change_does(self) -> None:
         swings = random.Random(6)
         with self.reads(1790):
@@ -1234,10 +1248,10 @@ class SearchTests(OutcomeCase):
     NUMBERS = {"in": 1.0, "near": 6.0, "out": 8.0, "gone": None}  # to reach 2, or to keep at 5
     WORLD = {**{name: ("number", name) for name in NUMBERS}, "check passes": ("fails", False), "check fails": ("fails", True)}
     LOOKS = {"looks": DAY + HOUR, "looks an hour later": HOUR, "looks, one reading is off": DAY + HOUR}
-    EVENTS = (*WORLD, "starts", "ends", "dies", "dies at once", "asks", "answers", *LOOKS, "writes a day later", "stops")
-    READS = ("ends", "dies", "dies at once", "asks", *LOOKS)
-    BUDGET, USES = 1000, {"ends": 500, "dies": 400, "asks": 400, "dies at once": 0}
-    DEPTH = 8  # under a minute; every fault known so far shows after 7
+    EVENTS = (*WORLD, "starts", "ends", "dies", "dies at once", "dies for good", "asks", "answers", "is freed on the board", *LOOKS, "writes a day later", "stops")
+    READS = ("ends", "dies", "dies at once", "dies for good", "asks", *LOOKS)
+    BUDGET, USES = 1000, {"ends": 500, "dies": 500, "dies for good": 400, "asks": 400, "dies at once": 0}
+    DEPTH = 8  # about a minute; every fault known so far shows by then
 
     def setUp(self) -> None:
         super().setUp()
@@ -1308,6 +1322,7 @@ class SearchTests(OutcomeCase):
 
     def can(self, event: str, now: dict, status: str) -> bool:
         return {"looks": True, "starts": not now["running"], "answers": status in ("blocked", "triage"), "writes a day later": status == "blocked",
+                "is freed on the board": status == "blocked" and not now["question"],
                 **dict.fromkeys(list(self.LOOKS)[1:], not (now["running"] or now["ended"])), "stops": not now["ended"]}.get(event, now["running"])
 
     def happens(self, event: str, tid: str) -> bool:
@@ -1332,6 +1347,9 @@ class SearchTests(OutcomeCase):
                             "a worker runs without a yes, past the budget or after the end")
             self.assertFalse(now["running"] and now["idle"], f"a worker runs{tried} for a number that is where it should be, or that nobody knows")
             self.assertFalse(now["running"] and now["still"] > 1, "a third worker runs after two that brought it no closer")
+        elif event == "is freed on the board":  # no yes, and nobody has looked at the number
+            self.assertTrue(kb.unblock_task(self.db, tid))
+            now["idle"] = True
         elif event == "stops":
             self.person("stop that")
             self.calls("kanban_block", task_id=tid)
@@ -1350,7 +1368,8 @@ class SearchTests(OutcomeCase):
             now.update(running=False, ran=True, fresh=True, broken=now["fails"], clean=not now["fails"], yes=now["yes"] and event != "dies at once",
                        still=min(2, now["still"] + 1), tried=min(2, now["tried"] + 1))
             if event.startswith("dies"):
-                kb._record_task_failure(self.db, tid, "exit 1", outcome="crashed", release_claim=True, end_run=True)
+                once = {"failure_limit": 1} if event == "dies for good" else {}  # so Hermes counts a login that was revoked
+                kb._record_task_failure(self.db, tid, "exit 1", outcome="crashed", release_claim=True, end_run=True, **once)
             elif event == "ends":
                 self.assertTrue(self.worker(tid, "kanban_schedule", reason="did a part").get("ok"))
             else:
@@ -1397,7 +1416,7 @@ class SearchTests(OutcomeCase):
         if event not in self.LOOKS or now["ended"] or now["running"]:
             return
         self.assertFalse(now["yes"] and self.spent(), "the budget is used up and it goes on")
-        number, fresh, misled = now["number"], now["fresh"], "off" in event and not now["fresh"]
+        number, fresh = now["number"], now["fresh"]
         if fresh or event == "looks" and now["yes"] and not now["question"]:
             now.update(fresh=False, still=max(0, now["still"]))
         if fresh and number == "in" and not now["fails"]:
@@ -1413,8 +1432,8 @@ class SearchTests(OutcomeCase):
             self.fail("two runs in a row brought it no closer, and nobody is asked")
         elif needed and event == "looks":
             self.assertEqual(status, "ready", "a needed repair is lost" if now["broken"] else "a needed worker is lost")
-        # One reading that is off changes nothing: what may not start a worker before may not now. An hour after the last run OMH may not have looked.
-        now["idle"] = (now["idle"] or not misled) and (fresh or event != "looks an hour later" or now["keeps"] and not self.given_up(tid)) and (
+        # Whatever one reading says. An hour after the last run OMH may not have looked.
+        now["idle"] = (fresh or event != "looks an hour later" or now["keeps"] and not self.given_up(tid)) and (
             number == "in" and (now["clean"] if now["keeps"] else not now["fails"]) or number == "gone" and (now["keeps"] or self.given_up(tid)))
 
     def search(self, depth: int) -> tuple[dict[str, list[str]], dict, list]:
@@ -1464,7 +1483,7 @@ class SearchTests(OutcomeCase):
 
     def test_no_order_of_events_loses_a_question_or_a_repair_or_starts_a_worker_nobody_agreed_to(self) -> None:
         found, graph, _ = self.search(self.DEPTH)
-        self.assertGreater(len(graph), 9_000)
+        self.assertGreater(len(graph), 15_000)
         self.assertEqual({wrong: ways[0] for wrong, ways in found.items()}, {})
 
 
