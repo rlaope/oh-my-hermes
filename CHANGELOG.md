@@ -4,6 +4,10 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **An agents launch says what each agent runs as.** In the OMH TUI a row of a
+  launch ends with the role, identity or category OMH gave that agent's work,
+  `├─ Audit the site (visual-engineering)`. Where OMH has no such name for it, or
+  the terminal is too narrow, the row keeps its title alone.
 - **omher 1.3.9.** The Agents tab in the sidebar has its layout back, chats come back after a reconnect, and the usage card follows a `/login`.
   - Agents tab: in 1.3.8 its headings, counts, names and details ran together as plain text. Each agent is a row again, with a status dot, its name and a detail line under a heading for its state (#4160).
   - After a reconnect, a chat attaches again even when a read from the old connection never finished, and Elsewhere asks once for a fresh list instead of showing old rows (#4134, by @vivekmyers).
