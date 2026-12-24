@@ -36,7 +36,10 @@ export function useSettled(row: RefObject<HTMLElement | null>, what: string | nu
     const now = performance.now();
     const s = scroll.current;
     const { x, y, size } = around(row.current);
-    const [dx, dy] = [s.x - x, s.y - y];
+    // at another app zoom a scroll moves things by more or fewer pixels than its own number
+    const card = row.current?.parentElement;
+    const zoom = card?.offsetWidth ? card.getBoundingClientRect().width / card.offsetWidth : 1;
+    const [dx, dy] = [(s.x - x) * zoom, (s.y - y) * zoom];
     if (size !== s.size) s.grew = now;
     // the chat also scrolls by itself, right after its content changed and until that glide ends
     const own = s.hand > s.grew || now - s.grew > SETTLE_MS;

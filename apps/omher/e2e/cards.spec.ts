@@ -167,11 +167,12 @@ for (const name of ["Allow once", "Deny"]) for (const pause of [80, 200, 400]) {
   });
 }
 
-for (const phone of [false, true]) {
-  test.describe(phone ? "with a finger" : "with a wheel", () => {
+for (const [phone, zoom] of [[false, 1], [true, 1], [false, 1.25], [false, 0.8]] as const) {
+  test.describe(`${phone ? "with a finger" : "with a wheel"} at ${zoom * 100}%`, () => {
     test.use({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 820 }, hasTouch: phone, isMobile: phone });
 
     test("approval: a press right after the person's own scroll counts", async ({ page }) => {
+      await page.addInitScript((z) => localStorage.setItem("omher.zoom", String(z)), zoom);
       await open(page);
       await mock("mock.emit", { held: true, events: [{ event: "turn.start", bot: "kami" }, ask("long", `${SHELL}${"echo step\n".repeat(60)}ls`)] });
       const card = page.getByTestId("card-approval");
