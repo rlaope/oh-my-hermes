@@ -512,12 +512,12 @@ class BoardCase(Case):
 
     @contextmanager
     def chat(self, platform: str = "local", chat: str = "chat-1", origin: str | None = None, user: str = "", thread: str = "", profile: str = "",
-             alt: str = ""):
+             alt: str = "", kind: str = "", scope: str = ""):
         """The turn Hermes runs for one chat, bound the way its gateway binds it."""
         event = SimpleNamespace(turn_origin=lambda: origin, turn_client=lambda: None)
-        source = SessionSource(platform=Platform(platform), chat_id=chat, chat_type="group" if user or alt else "dm", thread_id=thread or None, user_id=user or None,
-                               user_id_alt=alt or None)
-        tokens = session_context.set_session_vars(platform=platform, chat_id=chat, thread_id=thread, user_id=user, user_id_alt=alt, profile=profile, session_id=SESSION,
+        source = SessionSource(platform=Platform(platform), chat_id=chat, chat_type=kind or ("group" if user or alt else "dm"),
+                               thread_id=thread or None, user_id=user or None, user_id_alt=alt or None, scope_id=scope or None)
+        tokens = session_context.set_session_vars(platform=platform, chat_id=chat, thread_id=thread, user_id=user, user_id_alt=alt, profile=profile, scope_id=scope, session_id=SESSION,
                                                   session_key=build_session_key(source, profile=profile or None), turn_event=event)
         try:
             with mock.patch.object(plugin_session, "session_source", return_value="tui" if platform == "local" else ""):
@@ -545,10 +545,10 @@ class BoardCase(Case):
             else:
                 self.assertTrue(kb.complete_task(conn, tid, summary=done))
 
-    def notice(self, tid: str, *, board: str | None = None, chat: str = "chat-1", platform: str = "discord") -> None:
+    def notice(self, tid: str, *, board: str | None = None, chat: str = "chat-1", platform: str = "discord", thread: str = "") -> None:
         """Hermes recorded that its plain notice for the newest event went out."""
         with kbc.connect_closing(board=board) as conn:
-            kbn.record_notify_ping(conn, task_id=tid, platform=platform, chat_id=chat, event_id=kb.list_events(conn, tid)[-1].id)
+            kbn.record_notify_ping(conn, task_id=tid, platform=platform, chat_id=chat, thread_id=thread or None, event_id=kb.list_events(conn, tid)[-1].id)
 
     def collect(self, platform: str = "local", chat: str = "chat-1", user: str = "", thread: str = "", profile: str = "", alt: str = "") -> list[str]:
         """What Hermes' notifier takes from the board for this conversation; it wakes the conversation right after, unless it dies."""
@@ -1127,6 +1127,21 @@ class GroupTests(BoardCase):
         for chat in (ana, lid):
             self.assertIn("Which table?", self.person("the ledger", **chat))
         self.assertEqual(self.told(**ana), f"Done.\n\n{self.LINE}")
+
+    def test_whose_conversation_it_is(self) -> None:
+        """Everybody's: a direct chat, a thread, a topic, a Slack thread. One person's: a group, also when their id is that of the chat."""
+        ask = {"platform": "telegram", "chat": "-100", "user": "5"}
+        slack = {"platform": "slack", "chat": "C012", "user": "U1", "thread": "1700000000.000100", "scope": "T012"}
+        for shared, first, then in (
+                (True, {"platform": "whatsapp", "chat": "1555@s.whatsapp.net", "user": "1555@s.whatsapp.net", "kind": "dm"}, {"user": "98765@lid"}),
+                (True, {**ask, "thread": "7"}, {"user": "7"}), (True, slack, {"user": "U2"}),
+                (False, ask, {"user": "-100"}), (False, {**slack, "thread": ""}, {"user": "U2"})):
+            with self.subTest(first=first, then=then):
+                tid = self.task("Refunds", **{key: value for key, value in first.items() if key not in ("kind", "scope")})
+                self.work(tid, ask="Which table?")
+                self.notice(tid, chat=first["chat"], platform=first["platform"], thread=first.get("thread", ""))
+                self.assertIn(tid, self.person("the ledger", **first))
+                self.assertEqual(tid in self.person("the ledger", **{**first, **then}), shared)
 
     def test_an_empty_id_is_nobodys(self) -> None:
         asks = self.task("Refunds", **self.ANA)
