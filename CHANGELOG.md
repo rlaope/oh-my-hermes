@@ -127,6 +127,10 @@ All notable changes will be documented here.
 - **Sprite sheets are judged on the body.** A raised weapon no longer fails the
   scale check, a sliding body does, and sheets that do not divide evenly are
   accepted.
+- **Solar Mini 4.5 is priced.** Upstage released `solar-mini-4-5` on 2026-12-03 at Solar Mini 4's list price
+  (0.10/0.40 per MTok, cached input 0.01). A run that names the id now gets an approximate cost at that list price,
+  not at the promotional rate Upstage shows through 2027-01-06 UTC; it joins no chain and carries no provider row.
+  (`src/plugin_bundle/omh/hermes_delegation.py`)
 
 ## 6.0.1 - 2026-12-21
 
