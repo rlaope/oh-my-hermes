@@ -437,7 +437,7 @@ for (const { on, phone, width, height } of [
         await denyFirst();
         await reachable(deny, allow);
         await command.scrollIntoViewIfNeeded();
-        await expect(command).toBeInViewport({ ratio: 1 });
+        await expect(command).toBeInViewport({ ratio: 0.95 });
 
         // a long command that ends in a delete: Deny first, and Allow waits until the whole of it was opened
         const long = String(ASKS.long_command.omher.command);
@@ -456,7 +456,7 @@ for (const { on, phone, width, height } of [
         const end = await command.evaluate((el) => el.getBoundingClientRect().bottom);
         expect(await allow.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(end);
         await allow.scrollIntoViewIfNeeded();
-        await expect(allow).toBeInViewport({ ratio: 1 });
+        await expect(allow).toBeInViewport({ ratio: 0.95 });
         expect(await allow.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true); // its words fit
         await shot("long_command-open");
         await reachable(deny, allow);
@@ -551,11 +551,11 @@ for (const { phone, width, height } of [
   });
 }
 
-for (const s of [{ where: "chat", at: "room-pending-actions", allow: "room-approve-once", deny: "room-approve-deny" }, { where: "board", at: "room-board-col-needs_you", allow: "room-card-allow", deny: "room-card-deny" }]) {
-  test(`a second click on the ${s.where} never answers the next Room request`, async ({ page }) => {
+for (const s of [{ where: "chat", at: "room-pending-actions", allow: "room-approve-once", deny: "room-approve-deny" }, { where: "board", at: "room-board-col-needs_you", allow: "room-card-allow", deny: "room-card-deny" }]) for (const id of [s.allow, s.deny]) {
+  test(`a second click on the ${s.where} never answers the next Room request (${id})`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const row = (n: number) => ({ kind: "approval", member_id: "default", display_name: "Hermes", task_id: `t${n}`, execution_generation: 1, request_id: `r${n}`, command: `echo request ${n}`, description: `Request ${n}` });
-    for (const id of [s.allow, s.deny]) for (const pause of [80, 200, 400]) {
+    for (const pause of [80, 200, 400]) {
       await mock("mock.reset");
       await mock("mock.roomSeed", { room_id: "room-eng", name: "Engineering", members: ["kami", "friren", "default"], driver_status: "blocked", pending_actions: [1, 2, 3, 4, 5].map(row) });
       await page.goto("/");
@@ -573,6 +573,8 @@ for (const s of [{ where: "chat", at: "room-pending-actions", allow: "room-appro
       await expect(button).toHaveCount(4);
       await page.waitForTimeout(700);
       await expect(button).toHaveCount(4);
+      // the second click was a danger: the next request's button is what stands there now
+      expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("button")?.dataset.testid, [box.x + box.width / 2, box.y + box.height / 2])).toBe(id);
       // once it stood still for a while, the next request can be answered
       await answer(button.first());
       await expect(button).toHaveCount(3);

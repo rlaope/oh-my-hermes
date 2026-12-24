@@ -133,23 +133,37 @@ for (const { phone, width, height } of [{ phone: false, width: 1280, height: 820
   });
 }
 
-for (const [name, lines] of [["Allow once", 3], ["Deny", 6]] as const) for (const pause of [80, 200, 400]) {
+for (const name of ["Allow once", "Deny"]) for (const pause of [80, 200, 400]) {
   test(`approval: a second ${name} click ${pause} ms later never answers the next card`, async ({ page }) => {
-    await open(page);
-    await mock("mock.emit", { held: true, events: [{ event: "turn.start", bot: "kami" }, ...Array.from({ length: 6 }, (_, i) => ask(`q${i}`, i ? `echo ${i}` : Array(lines).fill("echo first").join("\n")))] });
     const button = page.getByTestId("card-approval").getByRole("button", { name, exact: true });
-    await expect(button).toHaveCount(6);
-    // scrolled up to the first, which is taller: once it is answered, the next one's button stands where its own was
-    await page.waitForTimeout(800);
-    await page.getByTestId("card-approval").first().evaluate((el) => el.scrollIntoView({ block: "start" }));
-    await page.waitForTimeout(900);
-    const box = (await button.first().boundingBox())!;
-    const press = () => page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-    await press();
+    // ten requests, the first `lines` tall, scrolled up to it; answers its button's place
+    const line = async (lines: number) => {
+      await mock("mock.reset");
+      await open(page);
+      await mock("mock.emit", { held: true, events: [{ event: "turn.start", bot: "kami" }, ...Array.from({ length: 10 }, (_, i) => ask(`q${i}`, i ? `echo ${i}` : Array(lines).fill("echo first").join("\n")))] });
+      await expect(button).toHaveCount(10);
+      await page.waitForTimeout(800);
+      await page.getByTestId("card-approval").first().evaluate((el) => el.scrollIntoView({ block: "start" }));
+      await page.waitForTimeout(900);
+      return (await button.first().boundingBox())!;
+    };
+    // the next button lands lower than the one pressed: by how many lines, with this machine's fonts?
+    const three = await line(3);
+    await answer(button.first());
+    await expect(button).toHaveCount(9);
+    await page.waitForTimeout(700);
+    const lower = (await button.first().boundingBox())!.y - three.y;
+    const tall = await page.locator(".card-cmd").first().evaluate((el) => el.getBoundingClientRect().height);
+
+    const box = await line(3 + Math.round(lower / tall));
+    const at = [box.x + box.width / 2, box.y + box.height / 2] as const;
+    await page.mouse.click(...at);
     await page.waitForTimeout(pause);
-    await press();
+    await page.mouse.click(...at);
     await page.waitForTimeout(500);
     expect((await calls("approval.respond")).map((c: any) => c.params.request_id)).toEqual(["q0"]);
+    // the second click was a danger: the next request's button is what stands there now
+    expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("button")?.textContent, at)).toBe(name);
   });
 }
 
@@ -168,29 +182,36 @@ for (const phone of [false, true]) {
       await page.waitForTimeout(800);
       const top = () => allow.evaluate((el) => el.getBoundingClientRect().top);
       const { width, height } = page.viewportSize()!;
-      const cdp = await page.context().newCDPSession(page);
-      await page.mouse.move(width / 2, height / 2);
-      const scroll = (by: number) => phone
-        ? cdp.send("Input.synthesizeScrollGesture", { x: width / 2, y: height / 2, yDistance: -by, speed: 3000, gestureSourceType: "touch" })
-        : page.mouse.wheel(0, by);
-      const still = async () => {
-        for (let was = NaN, now = await top(); now !== was; now = await top()) {
-          was = now;
-          await page.waitForTimeout(40);
-        }
-      };
-      for (const by of [500, 500, 500, 500, -100]) {
-        await scroll(by);
-        await still();
-      }
+      // start 200px above the end of the chat, whatever the fonts make of its height
+      const chat = await allow.evaluateHandle((el) => {
+        let p = el.parentElement!;
+        while (p.scrollHeight <= p.clientHeight + 1 || !/auto|scroll/.test(getComputedStyle(p).overflowY)) p = p.parentElement!;
+        return p;
+      });
+      const left = () => chat.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+      await chat.evaluate((el) => { el.scrollTop = el.scrollHeight - el.clientHeight - 200; });
       await page.waitForTimeout(700);
+      expect(Math.abs((await left()) - 200), "room to scroll").toBeLessThan(2);
+
       // the last bit down to the answer, and the press as soon as the page stands
       const before = await top();
-      await scroll(300);
-      await expect.poll(async () => before - (await top()), { intervals: [10] }).toBeGreaterThan(30);
-      await still();
-      const { x: left, y, width: wide, height: tall } = (await allow.boundingBox())!;
-      const [x, moved] = [left + wide / 2, y + tall / 2];
+      if (phone) {
+        // real touch events: on Linux, headless Chromium's synthesizeScrollGesture sends no touchmove
+        const cdp = await page.context().newCDPSession(page);
+        const touch = (type: "touchStart" | "touchMove" | "touchEnd", y?: number) =>
+          cdp.send("Input.dispatchTouchEvent", { type, touchPoints: y === undefined ? [] : [{ x: width / 2, y }] });
+        const from = height * 0.7;
+        await touch("touchStart", from);
+        for (let by = 20; by <= 260; by += 20) await touch("touchMove", from - by);
+        await touch("touchEnd");
+      } else {
+        await page.mouse.move(width / 2, height / 2);
+        await page.mouse.wheel(0, 260);
+      }
+      await expect.poll(left, { intervals: [10] }).toBeLessThan(2);
+      const { x: side, y, width: wide, height: tall } = (await allow.boundingBox())!;
+      expect(before - y, "the button came from elsewhere").toBeGreaterThan(tall);
+      const [x, moved] = [side + wide / 2, y + tall / 2];
       if (phone) await page.touchscreen.tap(x, moved);
       else await page.mouse.click(x, moved);
       await expect.poll(async () => (await calls("approval.respond")).length, { timeout: 2000 }).toBe(1);
@@ -204,12 +225,19 @@ test("approval: a press does not count when new content has just moved the card"
   const allow = page.getByTestId("card-approval").getByRole("button", { name: "Allow once", exact: true }).first();
   await expect(allow).toBeEnabled();
   await page.waitForTimeout(700);
-  const top = () => allow.evaluate((el) => el.getBoundingClientRect().top);
-  const before = await top();
+  // pressed in the page itself, at the moment it has moved by its own height: a slow machine cannot be late
+  await allow.evaluate((el) => { (window as any).pressed = new Promise<void>((done) => {
+    const from = el.getBoundingClientRect();
+    const look = () => {
+      const { left, top, width, height } = el.getBoundingClientRect();
+      if (from.top - top <= height) return requestAnimationFrame(look);
+      el.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1, clientX: left + width / 2, clientY: top + height / 2 }));
+      done();
+    };
+    look();
+  }); });
   await mock("mock.emit", { held: true, events: [ask("q1", "echo second")] });
-  await expect.poll(async () => before - (await top()), { intervals: [10] }).toBeGreaterThan(60);
-  const box = (await allow.boundingBox())!;
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.evaluate(() => (window as any).pressed);
   await page.waitForTimeout(300);
   expect(await calls("approval.respond")).toEqual([]);
   await answer(allow);
