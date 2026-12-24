@@ -7,6 +7,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { answer } from "./answer";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
@@ -83,7 +84,7 @@ for (const theme of SHOTS ? (["dark", "light"] as const) : (["dark"] as const)) 
     await page.getByTestId("bot-friren").click();
     await expect(page.getByTestId("needs-strip")).toContainText("1 needs you");
     await row.click();
-    await page.getByTestId("card-approval").locator(".card-btn", { hasText: "Allow once" }).click();
+    await answer(page.getByTestId("card-approval").locator(".card-btn", { hasText: "Allow once" }));
     // the answer went to the agent with no turn running
     const approve = (await calls(page)).filter((c) => c.input?.kind === "approve");
     expect(approve.map((c) => c.input?.choice)).toEqual(["once"]);

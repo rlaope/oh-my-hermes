@@ -2310,21 +2310,8 @@
   -webkit-user-select: text;
   user-select: text;
 }
-.rm-ask-note {
+.rm-pending-copy > .ask-note {
   margin-top: 6px;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--needs-text);
-}
-.rm-ask-all {
-  border: 0;
-  padding: 0;
-  background: none;
-  color: var(--link);
-  font: inherit;
-  text-align: left;
-  text-decoration: underline;
-  cursor: pointer;
 }
 .rm-pending-copy > .rm-pending-acts {
   margin-top: 8px;

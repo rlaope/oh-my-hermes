@@ -5,7 +5,6 @@
 import type { OpMap } from "../../lib/protocol";
 import type { KanbanBoard, KanbanTask } from "../../lib/kanbanBoard";
 import type { AgentRun, RunNode, RunOrigin } from "../../lib/runs";
-import { SECRET_MASK } from "../../lib/secrets";
 import { t, type Key } from "../../i18n";
 import { riskOf } from "../../chat/cards/risk";
 import { doneEvidence, waitsOnPerson } from "../../items/board";
@@ -77,10 +76,9 @@ export function isRiskyApproval(pa: Pick<RoomPendingAction, "command" | "descrip
 }
 
 /** Why this approval can only be denied, or null when it can be allowed. */
-export function denyOnlyWhy(pa: Pick<RoomPendingAction, "command" | "description" | "reason" | "deny_only">): Key | null {
+export function denyOnlyWhy(pa: Pick<RoomPendingAction, "command" | "description" | "deny_only">): Key | null {
   if (!pa.command) return "rooms.denyNoText";
-  if (!pa.deny_only) return null;
-  return [pa.command, pa.description, pa.reason].some((text) => text?.includes(SECRET_MASK)) ? "rooms.denyHidden" : "rooms.denyOnly";
+  return pa.deny_only ? "rooms.denyOnly" : null;
 }
 
 export function readRoomBoardSlug(roomId: string): string | null {

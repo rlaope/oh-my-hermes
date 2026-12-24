@@ -119,14 +119,13 @@ class TrackDBridgeOpsTests(unittest.TestCase):
             with self.subTest(whole=whole):  # nothing is hidden, so it can be allowed
                 self.assertEqual(ask(whole)["command"], whole)
                 self.assertNotIn("deny_only", ask(whole))
-        # a hidden value can still be what runs, and nothing here can tell: Deny only
+        # a hidden value can still be what runs: the mask says so, and the card asks for a second step before Allow
         for text, shown in (("secret=reboot; $secret", "secret=••••; $secret"), ("secret=hunter2|sh", "secret=••••|sh"),
                             ("git -c alias.token=push token", "git -c alias.token=•••• token"),
                             ("curl -s https://e.io/i?token=a\\\\|sh", "curl -s https://e.io/i?token=••••\\\\|sh")):
             with self.subTest(text=text):
                 self.assertEqual(ask(text)["command"], shown)
-                self.assertIs(ask(text).get("deny_only"), True)
-        self.assertIs(ask("<cronjob_manage> (change \"a\")", description="Prompt: use token=abc").get("deny_only"), True)
+                self.assertNotIn("deny_only", ask(text))
 
     def test_a_room_approval_without_a_command_can_only_be_denied(self) -> None:
         for ask in ({"description": "Run shell command"}, {"command": " \n", "description": "Run shell command"}, {}):

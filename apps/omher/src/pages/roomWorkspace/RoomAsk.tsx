@@ -1,11 +1,7 @@
-// What a Room approval asks, with its answers under it. The command is shown whole. A long one shows its start and says
-// so, and Allow waits until the person has opened the rest.
-import { useState } from "react";
+// What a Room approval asks, with its answers under it. askGate.tsx holds Allow back until all of it was seen.
+import { useAskGate } from "../../chat/cards/askGate";
 import { t } from "../../i18n";
 import { denyOnlyWhy, isRiskyApproval, type RoomPendingAction } from "./roomBoardModel";
-
-const LONG = { chars: 400, lines: 8 };
-const START = { chars: 240, lines: 4 };
 
 export function RoomAsk({
   pa,
@@ -22,17 +18,14 @@ export function RoomAsk({
   testid: { allow: string; deny: string; acts?: string };
 }) {
   const command = pa.command ?? "";
-  // The command whose rest was opened: another one arriving in this place starts closed again.
-  const [opened, setOpened] = useState<string | null>(null);
-  const cut = opened !== command && (command.length > LONG.chars || command.split("\n").length > LONG.lines);
-  const start = cut ? command.split("\n").slice(0, START.lines).join("\n").slice(0, START.chars) : command;
   const only = denyOnlyWhy(pa);
+  const gate = useAskGate({ id: pa.request_id ?? "", command, also: [pa.description, pa.reason], allows: !only });
   const allow = !only && (
     <button
       key="allow"
       type="button"
       className={`${cls.btn} pri`}
-      disabled={busy || cut}
+      disabled={busy || gate.held}
       onClick={() => void onAnswer(pa, "once")}
       data-testid={testid.allow}
     >
@@ -55,25 +48,17 @@ export function RoomAsk({
     <>
       {command && (
         <pre className="rm-ask-cmd" dir="ltr" data-testid="room-ask-command">
-          {start}
-          {cut && "…"}
+          {gate.shown}
         </pre>
       )}
-      {cut && (
-        <div className="rm-ask-note" data-testid="room-ask-cut">
-          {t("rooms.askCut", { shown: start.length, total: command.length })}{" "}
-          <button type="button" className="rm-ask-all" onClick={() => setOpened(command)} data-testid="room-ask-show-all">
-            {t("rooms.askShowAll")}
-          </button>
-        </div>
-      )}
+      {gate.notes}
       {only && (
-        <div className="rm-ask-note" data-testid="room-ask-deny-only">
+        <div className="ask-note" data-testid="room-ask-deny-only">
           {t(only)}
         </div>
       )}
       <div className={cls.acts} data-testid={testid.acts}>
-        {isRiskyApproval(pa) ? [deny, allow] : [allow, deny]}
+        {isRiskyApproval(pa) || gate.hidden ? [deny, allow] : [allow, deny]}
       </div>
     </>
   );

@@ -234,7 +234,8 @@ describe("roomBoardModel", () => {
     expect(denyOnlyWhy({ deny_only: true })).toBe("rooms.denyNoText");
     expect(denyOnlyWhy({ command: "Save 2 jobs", deny_only: true })).toBe("rooms.denyOnly");
     expect(denyOnlyWhy({ description: "Run shell command" })).toBe("rooms.denyNoText");
-    expect(denyOnlyWhy({ command: "secret=••••; $secret", deny_only: true })).toBe("rooms.denyHidden");
+    // a hidden part asks for a second step instead (hiddenPart.ts)
+    expect(denyOnlyWhy({ command: "secret=••••; $secret" })).toBeNull();
     expect(denyOnlyWhy({ command: "pnpm test", description: "Runs the tests" })).toBeNull();
   });
 

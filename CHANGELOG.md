@@ -8,14 +8,18 @@ All notable changes will be documented here.
   with Allow once and no command, because omher looked for it in the wrong place. The
   room's chat and board now show the description, the reason and the whole command, and
   Deny comes first for a risky one. A long command says that only its start is shown, and
-  Allow waits until you open the rest. With no command, or with a part hidden because it
-  looks like a secret, only Deny is offered. A room whose bots could not be woken no
+  Allow waits until you open the rest. With no command, only Deny is offered. A room whose bots could not be woken no
   longer offers a Discard that Hermes refuses. On the room's board, Needs you is the first
   column while something waits there, and its buttons are a finger tall on a phone.
 - **omher: an approval card shows the whole command.** A long one scrolled in a small box,
-  so its end could be missed with Allow in reach. It is now drawn to its end, and hidden
-  characters are written out. A phone notification offers no answer for a command with a
-  character that draws nothing.
+  so its end could be missed with Allow in reach. The card now shows its start, and Allow
+  waits until you open the rest, as in a room. Hidden characters are written out. A phone
+  notification offers no answer for a command with a character that draws nothing.
+- **omher: a hidden part of a command takes a second step.** Hermes and omher hide what
+  looks like a secret, and `API_TOKEN=***` can have been `API_TOKEN=x;` with another command
+  behind it. In the chat, in a room and on its board the card now says that the hidden part
+  could run something not shown, and Allow waits until you tick that you know what it is.
+  Deny stays one press. A phone notification for such a command only opens the chat.
 - **omher: several scheduled jobs on one card can be allowed again.** Hermes v1.1.0
   asks once for all the jobs it proposes, and Allow failed there. The card now has a
   checkbox per job, and only the ticked ones are saved. A phone notification for such a

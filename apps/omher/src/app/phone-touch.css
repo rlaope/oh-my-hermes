@@ -48,10 +48,10 @@
   min-height: 44px;
 }
 /* a Room request's answers stand one under another, and the link that opens the whole command right above them */
-:is(.window.narrow, :root[data-narrow="true"]) :is(.rmb-btn, .rm-ask-all) {
+:is(.window.narrow, :root[data-narrow="true"]) :is(.rmb-btn, .ask-all, .ask-known) {
   min-height: 44px;
 }
-:is(.window.narrow, :root[data-narrow="true"]) .rm-ask-all {
+:is(.window.narrow, :root[data-narrow="true"]) .ask-all {
   display: block;
 }
 :is(.window.narrow, :root[data-narrow="true"]) .rmb-acts {

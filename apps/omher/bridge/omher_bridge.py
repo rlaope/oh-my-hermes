@@ -12854,12 +12854,12 @@ _BLANK = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800
                    + "".join(map(chr, (*range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)))))
 
 
-def ask_text(value: Any, *, shell: bool = False) -> tuple[str, bool]:
+def ask_text(value: Any, *, shell: bool = False) -> str:
     """A Room approval's own words, whole, since Allow must not answer words the person could not read: secrets masked,
     and a character that draws nothing or reorders the line written as its escape, as Hermes does it (a member on
     another computer can run a Hermes that does not). In a ``shell`` command only plain words are masked, so what the
-    shell does next to one stays. The flag says something was masked: even a plain word can be what runs
-    (`secret=reboot; $secret`), so such an ask must not be allowed. "" for anything but text."""
+    shell does next to one stays. Even a plain word can be what runs (`secret=reboot; $secret`), so the page asks for a
+    second step before Allow wherever it finds a mask (src/chat/cards/hiddenPart.ts). "" for anything but text."""
     import unicodedata
 
     def mask(s: str) -> str:
@@ -12873,9 +12873,8 @@ def ask_text(value: Any, *, shell: bool = False) -> tuple[str, bool]:
     plain = "".join(ch for ch in text if not hidden(ch))
     masked = mask(plain)
     if masked != plain and plain != text:  # escapes left inside a token would keep it from being masked
-        return f"{masked} ⟨+{len(text) - len(plain)} hidden characters⟩", True
-    shown = "".join(ch.encode("unicode_escape").decode("ascii") if hidden(ch) else ch for ch in text)
-    return mask(shown), mask(shown) != shown
+        return f"{masked} ⟨+{len(text) - len(plain)} hidden characters⟩"
+    return mask("".join(ch.encode("unicode_escape").decode("ascii") if hidden(ch) else ch for ch in text))
 
 
 def mask_coloured(text: str) -> str:
@@ -26123,15 +26122,12 @@ class Bridge:
                 pa_entry["request_id"] = pa["request_id"].strip()
             ask = pa.get("approval")  # Hermes' room driver puts all it asks in here; a retry row has none
             if isinstance(ask, dict):
-                masked = False
                 for key, name in (("command", "command"), ("description", "description"), ("reason", "why")):
-                    text, hid = ask_text(ask.get(name), shell=key == "command")
-                    if text:
+                    if text := ask_text(ask.get(name), shell=key == "command"):
                         pa_entry[key] = text
-                    masked |= hid
                 # Hermes' room answer cannot name jobs, so it refuses to allow a card that lists them. Every ask Hermes
-                # sends has a command (or a label in its place), and one not shown whole is not one to allow.
-                if ask.get("jobs") or _unlisted_jobs(ask) or masked or not pa_entry.get("command"):
+                # sends has a command (or a label in its place).
+                if ask.get("jobs") or _unlisted_jobs(ask) or not pa_entry.get("command"):
                     pa_entry["deny_only"] = True
             pending_actions.append(pa_entry)
 

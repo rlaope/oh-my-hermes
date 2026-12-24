@@ -443,12 +443,12 @@ for (const { on, phone, width, height } of [
         await open("long_command");
         await denyFirst();
         await expect(command).not.toContainText("rm -rf");
-        await expect(at.getByTestId("room-ask-cut")).toContainText(`240 of ${long.length} characters`);
+        await expect(at.getByTestId("ask-cut")).toContainText(`240 of ${long.length} characters`);
         await expect(allow).toBeDisabled();
         await expect(deny).toBeEnabled();
-        await at.getByTestId("room-ask-show-all").click();
+        await at.getByTestId("ask-show-all").click();
         await expect(command).toHaveText(long);
-        await expect(at.getByTestId("room-ask-cut")).toHaveCount(0);
+        await expect(at.getByTestId("ask-cut")).toHaveCount(0);
         await expect(allow).toBeEnabled();
         // nothing of it is clipped sideways or in a box of its own, and Allow comes after its end
         expect(await command.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight + 1)).toBe(true);
@@ -464,15 +464,28 @@ for (const { on, phone, width, height } of [
         await open("hidden_characters");
         await expect(command).toContainText("\\u202e# fr- mr\\u2066 \\u200b\\x1b[8m; rm -rf ~");
 
-        // no command, several jobs or a masked part: Deny only, each with its own reason
-        for (const [ask, why] of [["no_text", "no command"], ["several_jobs", "Several scheduled jobs"], ["masked_command", "looks like a secret"]]) {
+        // no command or several jobs: Deny only, each with its own reason
+        for (const [ask, why] of [["no_text", "no command"], ["several_jobs", "Several scheduled jobs"]]) {
           await open(ask);
           await expect(at.getByTestId("room-ask-deny-only")).toContainText(why);
           await expect(allow).toHaveCount(0);
           await expect(deny).toBeEnabled();
           await reachable(deny);
         }
-        await expect(command).toContainText("|sh"); // what runs is still shown
+
+        // a masked part, omher's or Hermes': what is left is shown, and Allow takes a second step
+        for (const [ask, rest] of [["masked_command", "|sh"], ["hermes_masked", "API_TOKEN=***"]]) {
+          await open(ask);
+          await expect(command).toContainText(rest);
+          await expect(at.getByTestId("ask-hidden")).toContainText("could run something that is not shown");
+          await denyFirst();
+          await expect(deny).toBeEnabled();
+          await expect(allow).toBeDisabled();
+          await shot(ask);
+          await at.getByTestId("ask-known").check();
+          await expect(allow).toBeEnabled();
+          await reachable(deny, allow);
+        }
 
         // a room whose members were not woken: Hermes takes a Retry, and refuses a Discard
         await open("stalled_room");
@@ -524,10 +537,10 @@ for (const { phone, width, height } of [
         expect(gap(await box("room-card-deny"), await box("room-card-allow"))).toBeGreaterThanOrEqual(8);
         await open([ASKS.long_command.omher]);
         await page.screenshot({ path: info.outputPath("long.png") });
-        expect((await box("room-ask-show-all")).height).toBeGreaterThanOrEqual(44);
-        expect(gap(await box("room-ask-show-all"), await box("room-card-deny"))).toBeGreaterThanOrEqual(8);
+        expect((await box("ask-show-all")).height).toBeGreaterThanOrEqual(44);
+        expect(gap(await box("ask-show-all"), await box("room-card-deny"))).toBeGreaterThanOrEqual(8);
         await page.getByTestId("room-narrow-chat").tap();
-        expect((await page.getByTestId("room-pending-actions").getByTestId("room-ask-show-all").boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        expect((await page.getByTestId("room-pending-actions").getByTestId("ask-show-all").boundingBox())!.height).toBeGreaterThanOrEqual(44);
       }
 
       // with nothing waiting the columns keep their usual order

@@ -12,6 +12,7 @@ import type { ApprovalChoice, ApprovalJob, AskSubagent, ClarifyAnswers, ClarifyQ
 import { jobNames } from "../../lib/notify";
 import { approvalTitle, approvalTool, askOpen, keptJobs, terminalPreview, useStore, type ApprovalItem, type AskExpiry, type ClarifyItem } from "../../state/store";
 import { answerOf, EMPTY, pickOf, pickText, type Pick } from "./answers";
+import { useAskGate } from "./askGate";
 import { respond } from "./respond";
 import { choiceIndexForKey, parseChoice } from "./choices";
 import { riskOf } from "./risk";
@@ -144,16 +145,22 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   useFocusRequest(bot, item.id, ref, open);
 
   const jobs = item.jobs;
+  const tool = approvalTool(item);
+  const gate = useAskGate({
+    id: item.request_id,
+    command: tool || jobs || item.denyOnly ? "" : written(item.command ?? ""),
+    also: [item.title, ...(jobs ?? []).flatMap((j) => [j.name, j.summary])],
+    allows: item.choices.some((c) => c !== "deny"),
+  });
   if (jobs && item.resolved && item.resolved !== "deny")
     return <Line icon="✓" text={t("card.allowedJobs")} detail={jobNames(keptJobs(item))} testid="card-line" />;
-  const tool = approvalTool(item);
   const receipt = jobs ? jobNames(jobs) : tool ?? (item.command ? terminalPreview(item.command, 160) : item.title);
   if (item.resolved) return <Receipt choice={item.resolved} detail={receipt} />;
   if (item.expired && !busy) return <Line icon="–" text={t(EXPIRED_LABEL[item.expired])} detail={receipt} testid="card-line" />;
   if (!open && !busy) return <Line icon="–" text={t("card.notAnswered")} detail={receipt} testid="card-line" />;
 
   const pick = async (choice: ApprovalChoice) => {
-    if (busy) return;
+    if (busy || (choice !== "deny" && gate.held)) return;
     setMore(false);
     setBusy(choice);
     setErr(null);
@@ -187,7 +194,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   const session = shown.find((b) => b.choice === "session");
   const inline = shown.filter((b) => b.choice !== "session");
   // Keep the safe first tab stop for flagged commands, plans and CLI sessions.
-  const cautious = risks.length > 0 || item.plan || bot.startsWith("agent:");
+  const cautious = risks.length > 0 || gate.hidden || item.plan || bot.startsWith("agent:");
   if (!cautious) inline.reverse();
   const button = (b: (typeof BUTTONS)[number]) => {
     const allowJobs = !!jobs && b.choice !== "deny";
@@ -201,7 +208,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
         aria-keyshortcuts={jobs ? undefined : b.key}
         aria-describedby={allowJobs ? jobsId : undefined}
         title={jobs ? undefined : label + " (" + b.key + ")"}
-        disabled={!!busy || (allowJobs && none)}
+        disabled={!!busy || (allowJobs && none) || (b.choice !== "deny" && gate.held)}
         onClick={() => void pick(b.choice)}
       >
         {label}
@@ -240,9 +247,10 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
         {item.command && !tool && !jobs && !item.denyOnly && (
           <div className="card-shell">
             <span aria-hidden="true">›</span>
-            <pre className="card-cmd">{written(item.command)}</pre>
+            <pre className="card-cmd">{gate.shown}</pre>
           </div>
         )}
+        {gate.notes}
         {item.plan && (
           <div className="card-plan md" data-testid="card-plan">
             <Markdown text={item.plan} />

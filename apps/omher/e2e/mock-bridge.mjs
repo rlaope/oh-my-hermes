@@ -2292,7 +2292,7 @@ const OPS = {
       throw new OpError("jobs_required", "This request lists several jobs. Choose the ones to keep on its card in the chat, or deny it.");
     pending.delete(id);
     clearTimeout(wait.timer);
-    resumeApproval(target, choice);
+    if (!wait.held) resumeApproval(target, choice); // no scripted turn waits behind a held one
     return {};
   },
   "clarify.respond": (p) => {
@@ -3853,7 +3853,11 @@ const OPS = {
   "mock.submits": () => ({ submits: submits.map((x) => ({ ...x })) }),
   "mock.emit": (p) => {
     if (!Array.isArray(p.events)) throw new OpError("bad_request", "events must be an array");
-    for (const ev of p.events) broadcast(ev);
+    for (const ev of p.events) {
+      // `held`: an approval sent this way can be answered like any other
+      if (p.held && ev.event === "approval.request") pending.set(ev.request_id, { bot: ev.bot, kind: "approval", jobs: ev.jobs, held: true });
+      broadcast(ev);
+    }
     return { count: p.events.length };
   },
   // mock.sessionRun: the MockHost Claude session's own record appears (as the agent writes it during "/subagents")

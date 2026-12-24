@@ -9,6 +9,10 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
+/** The marks of a part Hermes or omher hid: the same rule as src/chat/cards/hiddenPart.ts; push.test.mjs compares them.
+ *  This file is installed on its own, so it cannot import it. */
+export const HIDDEN_PART = /••••|\*{3}|«redacted|\[REDACTED|[\s\S]{6}\.{3}[\s\S]{4}|… \(\d+ chars\)/;
+
 const DEFAULT_SUBJECT = "mailto:omher@example.com";
 const MAX_STATE_BYTES = 1024 * 1024;
 // Reserve room for every active device to retire without forgetting a revoked endpoint.
@@ -1211,7 +1215,7 @@ export function createPushService({
     const jobs = approval && Array.isArray(ev.jobs) && ev.jobs.length ? ev.jobs : null;
     const raw = jobs ? jobs.map((j) => j?.name).join(", ") : approval ? ev.command : ev.question;
     // a character that draws nothing could hide a part of a command; in a question it is only an emoji's
-    const legible = fitsBanner(raw, 96) && fitsBanner(bot, 36) && !(approval && /[\p{Default_Ignorable_Code_Point}\u2800]/u.test(raw));
+    const legible = fitsBanner(raw, 96) && fitsBanner(bot, 36) && !(approval && (/[\p{Default_Ignorable_Code_Point}\u2800]/u.test(raw) || HIDDEN_PART.test(raw) || HIDDEN_PART.test(ev.title ?? "")));
     const actions = [];
     const optionMap = new Map();
     if (legible && approval) {
