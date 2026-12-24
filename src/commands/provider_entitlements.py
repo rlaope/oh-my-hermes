@@ -149,7 +149,7 @@ def _seed_claude_code_dispatch_head(paths) -> dict[str, object]:
     from ..coding.model_routing import CLAUDE_FRONTIER_CHAIN_MODELS
 
     path = dispatch_model_preferences_path(paths.omh_home)
-    payload: dict[str, object] = {"path": str(path), "model": CLAUDE_FRONTIER_CHAIN_MODELS[0]}
+    payload: dict[str, object] = {"path": str(path), "model": None}  # the one in force; None: not known
     document: dict[str, object] = {
         "schema_version": DISPATCH_MODEL_PREFERENCE_SCHEMA_VERSION,
         "profiles": {},
@@ -170,10 +170,9 @@ def _seed_claude_code_dispatch_head(paths) -> dict[str, object]:
         document = loaded
     profiles = document["profiles"]
     assert isinstance(profiles, dict)
-    if str(profiles.get("claude-code", "") or "").strip():
-        payload["status"] = "already_present"
-        return payload
-    profiles["claude-code"] = CLAUDE_FRONTIER_CHAIN_MODELS[0]
+    if chosen := str(profiles.get("claude-code", "") or "").strip():
+        return {**payload, "status": "already_present", "model": chosen}
+    payload["model"] = profiles["claude-code"] = CLAUDE_FRONTIER_CHAIN_MODELS[0]
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(path, json.dumps(document, indent=2, sort_keys=True) + "\n")
     payload["status"] = "seeded"

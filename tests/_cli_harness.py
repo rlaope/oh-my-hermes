@@ -23,10 +23,10 @@ def _redirect_stdin(stream):
         sys.stdin = previous
 
 
-def run_cli(args: list[str], *, output_json: bool = True, stdin_text: str = "", agent: str = "answered") -> tuple[int, str, str]:
-    """One command in this process. `omh setup` never reaches the developer's own Hermes: `agent` is what its test message came to."""
-    answer = {"status": agent, "message": "a scripted answer"}
-    asked = patch("omh.commands.setup._ask_agent", return_value=answer) if "setup" in args else nullcontext()
+def run_cli(args: list[str], *, output_json: bool = True, stdin_text: str = "", agent="answered") -> tuple[int, str, str]:
+    """One command in this process. `omh setup` never reaches the developer's own Hermes: `agent` is what its test message came to, or a stand-in for the call."""
+    ask = agent if callable(agent) else lambda *_: {"status": agent, "message": "a scripted answer"}
+    asked = patch("omh.commands.setup._ask_agent", ask) if "setup" in args else nullcontext()
     stdout = StringIO()
     stderr = StringIO()
     stdin = StringIO(stdin_text)

@@ -356,13 +356,7 @@ class ModelChainsSetupWizardTests(unittest.TestCase):
         )
 
 class ModelChainsSetupTerminalTests(unittest.TestCase):
-    """`omh setup --interactive` driven through a real pty.
-
-    The offer is gated on `_stdin_is_tty()`, so no in-process `run_cli` test
-    can reach it without patching that gate away. These two run the real
-    command on a real terminal and are the only end-to-end coverage the
-    question has: delete the wizard call and they go red.
-    """
+    """`omh setup --interactive` driven through a real pty: it asks nothing and ends by itself."""
 
     def _run_setup_under_pty(self, root: Path, answers: list[str], *, timeout: float = 240.0) -> str:
         import errno
@@ -380,10 +374,7 @@ class ModelChainsSetupTerminalTests(unittest.TestCase):
         empty_path = root / "empty-path"
         home.mkdir()
         empty_path.mkdir()
-        # A bare environment so the wizard's other questions stay out of the
-        # way deterministically: no `*_API_KEY` name for `_env_key_names` to
-        # hint a provider from, no `claude`/`codex` on PATH for the maestro
-        # question, and a fresh HOME so no auth marker is present.
+        # A bare environment: no `*_API_KEY`, no `hermes` on PATH, a fresh HOME.
         env = {key: value for key, value in os.environ.items() if not key.endswith("_API_KEY")}
         env.update(
             HOME=str(home),

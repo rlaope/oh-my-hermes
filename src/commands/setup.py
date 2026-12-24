@@ -164,7 +164,6 @@ from ..routing.route_plan import build_workflow_route_plan, compact_workflow_rou
 from ..runtime.artifacts import read_state_result, update_state
 from ..setup_profiles import (
     PROJECT_MEMORY_MODES,
-    build_setup_profile,
     resolve_setup_memory_mode,
     write_setup_profile,
 )
@@ -4138,7 +4137,8 @@ def cmd_setup(args: argparse.Namespace) -> int:
         operator_summary = _setup_operator_summary(args, paths, steps, hermes_native)
         state_patch: dict[str, object] = {
             "last_setup": {
-                "ok": setup_ok,
+                # A setup that dies during the test message has not ended well.
+                "ok": setup_ok and not asks_agent,
                 "apply_skipped": not registers,
                 "hermes_native": hermes_native,
                 "operator_summary": operator_summary,
@@ -4159,7 +4159,10 @@ def cmd_setup(args: argparse.Namespace) -> int:
     answer = {"status": "not_tested"}
     if asks_agent:
         progress.step(total_steps, total_steps, tr(language, "step_test_message"))
-        answer = _ask_agent(paths, language, progress)
+        try:
+            answer = _ask_agent(paths, language, progress)
+        except KeyboardInterrupt:
+            answer = {"status": "stopped", "message": tr(language, "agent_stopped")}
         (progress.done if answer["status"] == "answered" else progress.fail)(answer["message"])
     payload: dict[str, object] = {
         "ok": setup_ok,
@@ -4177,6 +4180,9 @@ def cmd_setup(args: argparse.Namespace) -> int:
         payload["team_profiles"] = steps["team_profiles"]
     exit_code = _setup_exit_code(payload)
     payload["ok"] = exit_code == 0
+    if asks_agent:
+        last_setup = cast(dict[str, object], state_patch["last_setup"])
+        update_state(paths, {"last_setup": {**last_setup, "ok": payload["ok"]}})
     if _wants_json(args):
         _print_json(payload)
     else:
@@ -4234,8 +4240,9 @@ def _setup_exit_code(payload: Any) -> int:
     (`hermes_command_failed`). That is a fault in the Hermes the user has,
     not a prerequisite they can supply, so it is not 3.
 
-    4 when everything is installed but the agent did not answer the test
-    message. The installers go on after it.
+    4 when everything is installed and a model is connected, but the agent did
+    not answer the test message. The installers go on after it. Without Hermes
+    or a connected model there is no agent to test, and that is 0.
 
     Generic failure signals -- a refused or interrupted run, or a unit
     carrying a failure kind -- are never success either, so this mapper
@@ -4265,48 +4272,56 @@ def _ask_agent(paths: OmhPaths, language: str, progress: _HumanProgress) -> dict
     """Send the agent one message through Hermes' own chat command, and say whether an answer came.
 
     The home, prompt, tools and plugins are a chat's, so an answer means a chat works. One model call. `status` is
-    `answered`, `late` (nothing after the limit, which is no verdict on the model), `stopped` or `no_answer`.
+    `answered`, `no_answer`, `late` (nothing after the limit, which is no verdict on the model), or `not_tested`
+    when there is no agent to ask. The message never repeats Hermes' or the provider's text: it can hold a key.
     """
     def told(status: str, key: str, **values: object) -> dict[str, str]:
         return {"status": status, "message": tr(language, key, **values)}
 
     hermes = shutil.which("hermes")
     if hermes is None:
-        return told("no_answer", "agent_no_hermes")
-    started, finished = time.monotonic(), threading.Event()
-    threading.Thread(target=_report_still_running, args=(progress, finished), daemon=True).start()
-    try:
-        completed = subprocess.run(
-            [hermes, "chat", "--format", "stream-json", "-q", "Reply with exactly: OK"],
+        return told("not_tested", "agent_no_hermes")
+
+    def run(*arguments: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [str(hermes), *arguments],
             env={**os.environ, "HERMES_HOME": str(paths.hermes_home)},
             cwd=paths.omh_home,  # no project's instructions come along
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             encoding="utf-8", errors="replace", timeout=AGENT_ANSWER_LIMIT_SECONDS, check=False,
         )
+
+    started, finished = time.monotonic(), threading.Event()
+    threading.Thread(target=_report_still_running, args=(progress, finished), daemon=True).start()
+    try:
+        completed = run("chat", "--format", "stream-json", "-q", "Reply with exactly: OK")
+        events = []
+        for line in completed.stdout.splitlines():
+            with suppress(ValueError, RecursionError):
+                events.append(json.loads(line))
+        events = [event for event in events if isinstance(event, dict)]
+        result = next((event for event in events if event.get("type") == "result"), {})
+        text = str(result.get("text") or "").strip()
+        # Hermes ends a turn without a reply with status 0 and a notice as the text. Only the model's words stream;
+        # without them the text has to be the word that was asked for.
+        streamed = any(event.get("type") == "text" and str(event.get("text") or "").strip() for event in events)
+        if completed.returncode == 0 and text and (streamed or re.fullmatch(r"\W*ok\W*", text, re.IGNORECASE)):
+            return told("answered", "agent_answered", seconds=round(time.monotonic() - started))
+        if completed.returncode == 2 and "--format" in completed.stderr:
+            return told("not_tested", "agent_old_hermes")
+        if re.search(r"^\s*Providers:\s+none connected\s*$", run("status").stdout, re.MULTILINE):
+            return told("not_tested", "agent_no_model")
     except subprocess.TimeoutExpired:
         return told("late", "agent_late", seconds=AGENT_ANSWER_LIMIT_SECONDS)
-    except KeyboardInterrupt:
-        return told("stopped", "agent_stopped")
-    except OSError as error:
-        return told("no_answer", "agent_no_answer", reason=error)
+    except OSError:
+        return told("no_answer", "agent_no_answer")
     finally:
         finished.set()
-    events = []
-    for line in completed.stdout.splitlines():
-        with suppress(ValueError, RecursionError):
-            events.append(json.loads(line))
-    result = next((event for event in events if isinstance(event, dict) and event.get("type") == "result"), {})
-    text = str(result.get("text") or "").strip()
-    # Hermes ends a turn without a reply with status 0 and a notice as the text, so the text has to be the answer.
-    streamed = any(isinstance(event, dict) and event.get("type") == "text" for event in events)
-    if completed.returncode == 0 and text and (streamed or re.search(r"\bok\b", text, re.IGNORECASE)):
-        return told("answered", "agent_answered", seconds=round(time.monotonic() - started))
-    if "credentials" in str(result.get("error")) and not text:
-        return told("no_answer", "agent_no_model")
-    # Hermes' own first sentence for this failure; the ones after it name chat commands.
-    said = text or str(result.get("error") or "") or completed.stderr.strip().rpartition("\n")[2]
-    reason = re.split(r"(?<=[.!?])\s", said.lstrip("⚠️ "), maxsplit=1)[0] or f"hermes chat: {completed.returncode}"
-    return told("no_answer", "agent_no_answer", reason=reason)
+    http = re.match(r"HTTP (\d{3})\b", str(result.get("error") or ""))
+    if http is None:
+        return told("no_answer", "agent_no_answer")
+    reasons = {"401": "agent_key_refused", "403": "agent_key_refused", "402": "agent_limit", "429": "agent_limit", "404": "agent_model_unknown"}
+    return told("no_answer", reasons.get(http[1], "agent_provider_error"), code=http[1])
 
 
 def _setup_should_interact(args: argparse.Namespace) -> bool:
@@ -4997,7 +5012,8 @@ def _print_setup_summary(payload: dict[str, object], *, language: str = "en") ->
         print(f"  {tr(language, 'setup_next_dry')}")
     elif "message" in answer and status != "answered":
         print(f"  {answer['message']}")
-        print(f"  {tr(language, 'agent_try_later' if status in ('late', 'stopped') else 'agent_fix')}")
+        if status != "not_tested":  # its message names the command itself
+            print(f"  {tr(language, 'agent_try_later' if status in ('late', 'stopped') else 'agent_fix')}")
     elif discovery_status == "not_registered_skip_apply":
         print(f"  {tr(language, 'setup_next_connect')}")
     else:
@@ -6503,12 +6519,10 @@ def _setup_profile_result(args: argparse.Namespace, paths) -> dict[str, object]:
     default_executor = str(getattr(args, "default_executor", "") or "") or None
     operating_model = str(getattr(args, "operating_model", "") or "") or None
     memory_mode = str(getattr(args, "memory_mode", "") or "") or None
-    if args.dry_run:
-        memory_mode = resolve_setup_memory_mode(paths, memory_mode)
-        profile = build_setup_profile(args.profile, default_executor=default_executor, operating_model=operating_model, memory_mode=memory_mode)
-        return {**profile, "dry_run": True, "written": False, "path": str(paths.setup_profile_path)}
-    profile = write_setup_profile(paths, args.profile, default_executor=default_executor, operating_model=operating_model, memory_mode=memory_mode)
-    return {**profile, "dry_run": False, "written": True, "path": str(paths.setup_profile_path)}
+    profile = write_setup_profile(
+        paths, args.profile, default_executor=default_executor, operating_model=operating_model, memory_mode=memory_mode, dry_run=args.dry_run
+    )
+    return {**profile, "dry_run": args.dry_run, "written": not args.dry_run, "path": str(paths.setup_profile_path)}
 
 
 def _team_profile_setup_result(args: argparse.Namespace, paths) -> list[dict[str, object]]:

@@ -1403,7 +1403,7 @@ try {
             Invoke-OmhCli $OmhSetupArgv
         } catch {
             if ($script:OmhExitCode -ne 4) { throw }
-            $script:OmhExitCode = 0
+            $script:OmhExitCode = 1  # the starting value: a later failure is still a failure
         }
 
         if ($OmhRunDoctor -eq '0') {

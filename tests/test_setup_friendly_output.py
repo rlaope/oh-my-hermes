@@ -61,16 +61,14 @@ class FriendlySetupOutputTests(unittest.TestCase):
 
     def test_the_title_follows_the_answer_and_the_menu_bar_line_does_not_change_it(self):
         for language in LANGUAGE_CODES:
-            for status in ("answered", "no_answer", "late", "stopped", "not_tested"):
-                with self.subTest(language=language, status=status):
+            for status, message in (("answered", True), ("no_answer", True), ("late", True), ("stopped", True), ("not_tested", True), ("not_tested", False)):
+                with self.subTest(language=language, status=status, message=message):
                     payload = self.payload()
                     payload["steps"]["menubar"] = {"status": "installed"}
-                    payload["agent_answer"] = {"status": status, "message": "the plain reason"}
-                    if status == "not_tested":
-                        del payload["agent_answer"]["message"]
+                    payload["agent_answer"] = {"status": status, **({"message": "the plain reason"} if message else {})}
                     output = self.render(payload, language)
                     self.assertIn(tr(language, f"setup_{status}"), output)
-                    self.assertEqual("the plain reason" in output, status not in ("answered", "not_tested"))
+                    self.assertEqual("the plain reason" in output, message and status != "answered")
                     self.assertEqual(tr(language, "agent_fix") in output, status == "no_answer")
                     self.assertEqual(tr(language, "agent_try_later") in output, status in ("late", "stopped"))
 

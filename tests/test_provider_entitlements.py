@@ -617,6 +617,29 @@ class SetupAsksNothingTests(unittest.TestCase):
                 {"claude-code": CLAUDE_FRONTIER_CHAIN_MODELS[0], "codex": "gpt-5.6-sol"},
             )
 
+    def test_the_subscription_command_says_which_model_is_in_force(self) -> None:
+        ours = CLAUDE_FRONTIER_CHAIN_MODELS[0]
+        kept = json.dumps({"schema_version": "omh_dispatch_model_preferences/v1", "profiles": {"claude-code": "claude-sonnet-5-6"}})
+        for before, model, status, says in (
+            (None, ours, "seeded", f"now use {ours}"), (kept, "claude-sonnet-5-6", "already_present", "keep using claude-sonnet-5-6"),
+            ("{", None, "unreadable", "not changed"),
+        ):
+            with self.subTest(status=status), TemporaryDirectory() as tmp:
+                paths = self._paths(Path(tmp))
+                path = paths.omh_home / "routing" / "dispatch-models.json"
+                command = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home), "model-chains", "provider", "subscription", "claude-code"]
+                if before is not None:
+                    path.parent.mkdir(parents=True)
+                    path.write_text(before, encoding="utf-8")
+                code, stdout, stderr = run_cli(command, output_json=False)
+                self.assertEqual(code, 0, stderr)
+                self.assertIn(says, stdout)
+                self.assertEqual(ours in stdout, model == ours)
+                if before is not None:
+                    self.assertEqual(path.read_text(encoding="utf-8"), before)
+                    seed = json.loads(run_cli([*command, "--json"])[1])["dispatch_model"]
+                    self.assertEqual((seed["status"], seed["model"]), (status, model))
+
 
 if __name__ == "__main__":
     unittest.main()

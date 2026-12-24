@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
-from ..capabilities.toggles import build_capability_policy
+from ..capabilities.toggles import build_capability_policy, read_capability_policy
 from ..executors import CODING_EXECUTOR_TARGETS, canonical_executor_profile
 from ..local_store import atomic_write_json, read_json_object, utc_now
 from ..paths import OmhPaths
@@ -75,7 +76,13 @@ _CATEGORY_ID_BY_EXECUTOR = {
 
 
 # What `--profile`, `--default-executor` and `--operating-model` decide.
-_CHOSEN_KEYS = ("selected_categories", "operating_model_id", "default_executor", "dispatch_policy")
+# Each with what makes a stored value one of setup's own; anything else is repaired.
+_CHOSEN: dict[str, Callable[[Any], bool]] = {
+    "selected_categories": lambda value: isinstance(value, list) and bool(value) and all(str(item) in _CATEGORY_BY_ID for item in value),
+    "operating_model_id": lambda value: value in operating_model_ids(),
+    "default_executor": lambda value: isinstance(value, str) and canonical_executor_profile(value) in CODING_EXECUTOR_TARGETS,
+    "dispatch_policy": lambda value: value in ("ask_before_dispatch", "prepare_only"),
+}
 
 
 def setup_profile_choices() -> list[dict[str, str]]:
@@ -145,19 +152,41 @@ def write_setup_profile(
     default_executor: str | None = None,
     operating_model: str | None = None,
     memory_mode: str | None = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
+    """Write the profile and return the fields setup knows.
+
+    What else a person keeps in the file stays in the file: the result is printed and logged.
+    """
     memory_mode = resolve_setup_memory_mode(paths, memory_mode)
     profile = build_setup_profile(values, default_executor=default_executor, operating_model=operating_model, memory_mode=memory_mode)
+    stored = profile
     existing = read_json_object(paths.setup_profile_path)
     if isinstance(existing, dict) and existing.get("schema_version") == SETUP_PROFILE_SCHEMA_VERSION:
         # A rerun changes what its flags name; every other choice in the file is the person's.
-        chosen = {} if values or default_executor or operating_model else {key: existing[key] for key in _CHOSEN_KEYS if key in existing}
-        own = {key: existing[key] for key in ("capability_policy", "parallelism") if key in existing}
-        profile = {**existing, **profile, **chosen, **own}
-        if {**profile, "updated_at": existing.get("updated_at")} == existing:
-            return existing
-    atomic_write_json(paths.setup_profile_path, profile, private=True)
+        if not (values or default_executor or operating_model):
+            profile.update({key: existing[key] for key, valid in _CHOSEN.items() if key in existing and valid(existing[key])})
+        own = {key: existing[key] for key in ("capability_policy", "parallelism") if isinstance(existing.get(key), dict)}
+        stored = {**existing, **profile, **own}
+        profile["capability_policy"] = read_capability_policy(paths)
+        profile["parallelism"] = _known_parallelism(own.get("parallelism", {}))
+        if {**stored, "updated_at": existing.get("updated_at")} == existing:
+            return {**profile, "updated_at": existing.get("updated_at")}
+    if not dry_run:
+        atomic_write_json(paths.setup_profile_path, stored, private=True)
     return profile
+
+
+def _known_parallelism(stored: dict[str, Any]) -> dict[str, Any]:
+    owners = stored.get("per_owner")
+    return {
+        **build_parallelism_settings(),
+        **{key: stored[key] for key in PARALLELISM_DEFAULTS if isinstance(stored.get(key), int)},
+        "per_owner": {
+            owner: width for owner, width in (owners.items() if isinstance(owners, dict) else ())
+            if canonical_executor_profile(owner) in CODING_EXECUTOR_TARGETS and isinstance(width, int)
+        },
+    }
 
 
 def resolve_setup_memory_mode(paths: OmhPaths, requested: str | None) -> str | None:

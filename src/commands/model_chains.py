@@ -1038,7 +1038,10 @@ def cmd_model_chains_provider_subscription(args: argparse.Namespace) -> int:
     else:
         print(f"{args.cli} subscription {'recorded' if payload['held'] else 'not recorded'} in {payload['path']}")
         if seed := payload.get("dispatch_model"):
-            print(f"Claude Code dispatches use {seed['model']} ({seed['status']}); change it in {seed['path']}")
+            print({
+                "seeded": f"Claude Code dispatches now use {seed['model']}; change it in {seed['path']}",
+                "already_present": f"Claude Code dispatches keep using {seed['model']}, your choice in {seed['path']}",
+            }.get(seed["status"], f"The model for Claude Code dispatches was not changed: {seed['path']} is not readable; fix or delete it, then run this again"))
     return 2 if payload["status"] == "refused_invalid_document" else 0
 
 

@@ -97,11 +97,7 @@ def record_target_observation(
         if error:
             registry = None
         next_registry = _merge_registry(registry, target)
-        known = (registry or {}).get("targets", {}).get(target["target_id"])
-        # Seen again exactly as recorded: a rerun of setup leaves the file as it is.
-        same = known and {**known, "observed_at": ""} == {**target, "observed_at": ""}
-        if source != "setup" or not same or registry.get("last_seen_target_id") != target["target_id"]:
-            atomic_write_json(paths.target_registry_path, next_registry, private=True)
+        atomic_write_json(paths.target_registry_path, next_registry, private=True)
     return _observation_payload(paths, registry, error, target, dry_run=False, persisted=True, config_changed=config_changed)
 
 

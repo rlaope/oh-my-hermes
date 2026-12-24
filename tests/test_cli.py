@@ -52,15 +52,6 @@ from omh.wrapper_sessions import (
 from omh.coding.pi_family_interop import RUNTIME_CONFIG_FILES, RUNTIME_HOME
 
 
-# Fake `_detect_external_cli_profiles` result for setup-wizard tests that
-# exercise an unrelated interactive question: neither external CLI detected,
-# so `_ask_maestro_delegation_choice` asks nothing and mutates nothing.
-_NO_EXTERNAL_CLI_DETECTED = {
-    "claude-code": {"binary_present": False, "login_marker": "absent"},
-    "codex": {"binary_present": False, "login_marker": "absent"},
-}
-
-
 @lru_cache(maxsize=None)
 def _release_quality(*, release_version: str, omh_command: str):
     return _build_release_quality_evidence(release_version=release_version, omh_command=omh_command)
