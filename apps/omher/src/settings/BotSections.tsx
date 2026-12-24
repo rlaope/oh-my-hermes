@@ -149,14 +149,15 @@ export function BotSections({ bot }: { bot: Bot }) {
 function DeleteSection({ bot }: { bot: Bot }) {
   const block = useDeleteBlock(bot);
   const [open, setOpen] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
   if (block !== null && block !== "working") return null;
   return (
     <div className="bp-del" data-testid="bp-delete">
-      <button type="button" className="bp-del-btn" data-testid="bp-delete-open" onClick={() => setOpen(true)}>
+      <button ref={opener} type="button" className="bp-del-btn" data-testid="bp-delete-open" onClick={() => setOpen(true)}>
         {t("del.menu")}
       </button>
       <span>{t("del.pageHint")}</span>
-      {open && <DeleteBotDialog bot={bot} onClose={() => setOpen(false)} />}
+      {open && <DeleteBotDialog bot={bot} opener={opener} onClose={() => setOpen(false)} />}
     </div>
   );
 }

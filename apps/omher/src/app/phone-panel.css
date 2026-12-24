@@ -600,6 +600,14 @@
   width: 100%;
   flex-wrap: nowrap;
 }
+/* a full-size one (Usage's quota sources) takes its own line: beside its title its padded words would break inside */
+.window.narrow .st-row:has(> .st-v > .mseg:not(.sm)) {
+  flex-wrap: wrap;
+}
+.window.narrow .st-row > .st-v:has(> .mseg:not(.sm)) {
+  flex: 1 0 100%;
+  max-width: 100%;
+}
 /* a plain button is outlined, not filled grey; a press still fills it (window and body portals alike). Details' Edit
    and a code block's copy button are plain buttons too */
 :is(.window.narrow, :root[data-narrow="true"]) :is(.btn:is([data-variant="secondary"], :not([data-variant])), .details-edit, .md-pre-copy):not(:active) {
