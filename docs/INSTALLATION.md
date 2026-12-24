@@ -4975,24 +4975,64 @@ setting.
 One line in the chat is enough. A new install has this in the main profile.
 Anywhere else `omh handover on` switches it on, `omh handover off` off again, and
 `--profile <name>` names a bot profile; `omh setup` and `omh update` change
-nothing about an install that is there already. The chat does small jobs itself: a message, a mail, a reminder, a note, a skill, an
-account to connect. Work on a project becomes one task for a Hermes board worker,
+nothing about an install that is there already. The chat does everyday jobs itself, with you there to approve them: apps, your screen,
+websites, accounts, messages, mail, reminders, notes and your own files. Only work on
+the code or files of a project becomes one task for a Hermes board worker,
 and you get one acknowledgement and one result. You never name a mode. It covers
 the omher app's main chat, the `omh` terminal, Hermes Desktop and messaging
 chats, but not Hermes' own terminal chat (`hermes`).
 
-- The chat has no shell, no code, no file changes, no browser and no helper
-  agents. A connected tool goes by the name of its server: one for local files,
-  git, a shell, SSH, a browser, an editor, containers, notebooks or running code
-  is the worker's, and of GitHub, GitLab and the like only what writes files or
-  commits. Everything else stays, also a tool that writes a note or moves a file
-  in your cloud drive. OMH cannot see what a server with another name does. A
-  skill that needs the shell runs in a worker.
+- The chat keeps computer use, the browser and the shell, which skills such as
+  Apple Notes, Reminders, Messages and mail need. A worker cannot do such jobs:
+  Hermes lets nobody click or type where no person can approve it. The chat also
+  writes and edits your own files, such as a list in Documents. It has no
+  `execute_code` and no helper agents. A connected tool goes by the name of its
+  server: one for local files, git, a shell, SSH, an editor, containers, notebooks or running code is the
+  worker's, and of GitHub, GitLab and the like only what writes files or commits.
+  Everything else stays, also a browser or screen server and a tool that writes a
+  note or moves a file in your cloud drive. OMH cannot see what a server with
+  another name does.
+- An edit of a project's files goes to the worker. A project is a git repository.
+  Your home folder kept in git, Hermes' own folder, an Obsidian vault, Homebrew's
+  folder and a hidden folder right in your home folder, such as `~/.oh-my-zsh`, are
+  not. With `write_file` and `patch` every file named has to be outside a project,
+  also behind a link. When Hermes keeps its files in a container or on another
+  machine, OMH cannot tell and refuses both tools, whatever the path; there the
+  chat writes a file of your own with the shell. Hermes' own protections of its
+  settings and of secret files stay as they are.
+- In the shell, a command that plainly changes files or the history of a project
+  goes to the worker too. OMH reads redirects (`>`, `>>`), `rm`, `mv`, `cp`,
+  `mkdir`, `touch`, `tee`, `ln`, `chmod` and the like, `sed -i`, `perl -i`,
+  `patch`, git commands that change files or history (also making or deleting a
+  branch or a tag, worktrees and submodules), `gh pr merge` and `gh pr checkout`
+  in the project's folder, and adding, removing or syncing packages with
+  npm, pnpm, yarn, bun, uv, poetry or cargo, also behind `cd`, `env`, `sudo` and
+  `sh -c`. Reading a project and running its tests stay in the chat. It misses what
+  a script or another program writes: `python fix.py`, `python - <<EOF`, `make`, a
+  formatter, `find -delete`, `xargs`, a download, a path held in a variable, and
+  whatever comes after the first 50,000 characters of a command. This
+  sorts work and is no security boundary; Hermes' own approvals are.
 - The chat acts on what you write or send, a photo or a voice message included,
   and on a `/goal`, `/loop` or `/heartbeat` you set. Board news, a worker's
-  report, another bot, or a message that only quotes something sends and changes
-  nothing. On the email platform the chat only answers, since anybody can send a
-  mail.
+  report, another bot, or a message that only mentions the bot or quotes something,
+  or on Slack only forwards something, with or without a file, sends and changes
+  nothing, whatever the channel's history above it says: no screen,
+  no browser, no shell. The chat is not offered those tools then, and a call is
+  refused. When OMH itself fails and cannot tell who wrote, it holds them back too;
+  what you type in the app or the terminal goes on as usual.
+  What a forwarded message says about its own end counts for nothing. Words Hermes
+  puts below a forward in the same message are not seen as yours; send them again.
+  Other platforms do not mark a forwarded message, so there it reads as your own
+  words. **One word of your own beside a forward or a quote opens every tool for the
+  whole turn, and the model reads the other person's text in that turn too.** From
+  there only Hermes' approvals stand between that text and your computer, so read
+  what you pass on, above all when you have approvals switched off. On the email
+  platform the chat only answers, since anybody can send a mail.
+- **This protection is part of the hand-over and is off whenever the hand-over is.**
+  That is so while no worker can take a card: Hermes' gateway does not run,
+  `kanban.max_spawn` is `0`, no profile may take the card, or the chat has no board
+  tools. Then every turn has all its tools, also one that a bot, a mail, a worker's
+  report or a forwarded message started, as in Hermes without OMH.
 - The task has a goal, constraints, a "done when" with a command, evidence and
   known facts. The command has to fail before the work starts and to pass on the
   final commit ([the card's contract](AGENT-BOARD.md#hold-a-card-to-its-own-contract)).
@@ -5052,8 +5092,8 @@ chat keeps all its tools. Open a new chat after switching.
 
 The main profile's gateway (`hermes gateway start`) starts every worker. While it
 does not run, or the board lets nothing start, the chat does the work itself with
-all its tools, and hands over again from the first message after that. Each message
-asks Hermes anew. `omh doctor` names the reason and what helps; for another profile
+all its tools, also in turns no person started, and hands over again from the first
+message after that. Each message asks Hermes anew. `omh doctor` names the reason and what helps; for another profile
 `omh handover on --profile <name>` does.
 
 ### Build identity

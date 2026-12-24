@@ -28,12 +28,7 @@ export function Header({ bot }: { bot: Bot }) {
         <span className="head-title">{bot.display_name}</span>
       </button>
       {bot.host && <SshMarker bot={bot} full testId="head-ssh" />}
-      {Places && (
-        <>
-          <span className="th-head-sep" aria-hidden="true">/</span>
-          <Places bot={bot} />
-        </>
-      )}
+      {Places && <Places bot={bot} />}
       <div className="head-right" data-testid="head-right">
         <PanelButton bot={bot} />
       </div>

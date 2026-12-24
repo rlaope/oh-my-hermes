@@ -18,6 +18,10 @@ All notable changes will be documented here.
     `provider subscription claude-code`.
   - A second `omh setup` keeps what you changed in `setup-profile.json`.
   - `omh --onboard` is gone: open `omh` and say "set up my models".
+- **omher: several scheduled jobs on one card can be allowed again.** Hermes v1.1.0
+  asks once for all the jobs it proposes, and Allow failed there. The card now has a
+  checkbox per job, and only the ticked ones are saved. A phone notification for such a
+  card offers Deny only, and so does a room. When Hermes refuses an answer, the card says so.
 - **An agents launch says what each agent runs as.** In the OMH TUI a row of a
   launch ends with the role, identity or category OMH gave that agent's work,
   `├─ Audit the site (visual-engineering)`. Where OMH has no such name for it, or
@@ -27,10 +31,42 @@ All notable changes will be documented here.
   - After a reconnect, a chat attaches again even when a read from the old connection never finished, and Elsewhere asks once for a fresh list instead of showing old rows (#4134, by @vivekmyers).
   - After a `/login` to an account whose window resets earlier than the last one's, the usage card shows the new account's numbers at once. An idle terminal still showing the last account does not bring the old ones back (#4144).
   - Dictation in a terminal works again on the phone page (#4124).
+- **omher: what you send is always in view, and the phone's model picker fits.**
+  - A message you send goes to the bottom of the chat, also right after you opened a
+    work log or while the bot works, and an approval it raises shows with it.
+    Messages that arrive, and queued ones that go out later, never move you while
+    you read further up.
+  - Opening the bottom terminal keeps the last message of the chat in view.
+  - The model picker stays inside its box on a phone and in a short window: the
+    list scrolls, and the reasoning levels and footer stay in place.
+  - The "hide snow" button over the message box is gone. The switch is in
+    **Settings › General › Appearance**, Composer aura, and your choice is kept.
+  - Smaller fixes: no "/" after a bot's name when it has no other places, side panel
+    headings as written ("Kami's plans") and on the left, and no slice of an unread
+    mark where the bot list is cut.
+- **The website works better on phones and with a keyboard.**
+  - On phones, the purple glow on the home page sits behind the app picture again
+    instead of covering it and the download buttons.
+  - Every page has a link home in its phone header, and install commands wrap
+    instead of being cut off.
+  - The Copy, Pause and workflow buttons show a focus ring, and the ring on
+    "Download omher" stands out from the pink picture.
 - **omher: unread answers and typing show on the bot's face.** In the sidebar, a
   round mark on the picture counts the answers you have not read, `1` to `9` and
   then `9+`. While the bot writes, three moving dots show there. Both were small
   marks at the end of the row's second line.
+- **omher on a phone: the Room header and New bot fit the screen.** In a room, Back,
+  Stop, settings and a "…" menu with Refresh and Create room share the first row, and
+  Chat | Board has its own. Before, they lay over one another and Create room was off
+  the screen. Room settings scrolls on a short phone, so Save can be reached. New bot is
+  one column, with its whole footer in view.
+- **omher: small faults on the pages.** Escape in New bot, Delete bot and Connect over
+  SSH returns the keyboard to the button that opened it, and deleting a bot moves it to
+  the next row or to All bots. Quota sources in Settings › Usage no longer
+  run together, and Unblock on a room's board is as tall as the other buttons. In
+  Settings, the Memory icon is centred, the line of an empty GitHub list stays inside its
+  card, and the cards on a bot's page no longer touch. On a provider's row, Add key shows
+  in the model count's place while the pointer is on it.
 - **What you leave open goes on by itself, and nobody nags.** With the same choice
   as the next entry, "keep the open issues below 10" or "get the site ready by
   Friday" becomes one task that workers come back to, also after a restart. One
@@ -39,6 +75,13 @@ All notable changes will be documented here.
   other news of goals and Outcomes is one message in 24 hours at most, and none for
   7 days after one you did not answer. "Stop that" is final.
   See [A main chat that stays free](docs/INSTALLATION.md#a-main-chat-that-stays-free).
+- **omher: every part of the sidebar can be reached in a short window.** With long
+  lists, Rooms shrank in a desktop window under about 820px tall, and at 640px and on a
+  short phone its heading lay over Terminals and its rows could not be pressed. The
+  phone's sidebar now scrolls as one list, also with the phone held sideways. On the
+  desktop Rooms keeps at least one row, and under 600px the tiles of bots scrolled out
+  of view give their place to the lists. Room settings scrolls in a short
+  window, so Save can be reached.
 - **A new install hands project work to a worker without a step by hand.** After
   the first `omh setup`, "add this feature to my repo" in the chat becomes a card,
   the main profile works it in a session of its own, and one checked result comes
@@ -47,18 +90,27 @@ All notable changes will be documented here.
   in an install that is there already: `omh handover on` turns it on, and
   `--profile <name>` names a bot profile. A setting of yours is never overwritten;
   when one stands against it, nothing changes and the command says which.
-  While nothing takes a card, such as without Hermes' background service, the chat
-  does the work itself; `omh doctor` names the reason.
+  While nothing takes a card, such as without Hermes' background service or with
+  `kanban.max_spawn: 0`, the hand-over is off: the chat does the work itself, and
+  bots, mails and forwarded messages are not held back either. `omh doctor` names
+  the reason.
 - **One line is enough, and the chat stays free.** With
   `plugins.entries.omh.settings.main_session: free` and Hermes'
   `kanban` tools, the omher main chat, the `omh` terminal and messaging chats do
-  small jobs themselves, such as a message, a mail or a reminder, and turn work on
-  a project into a card for a board worker. The card closes only after its check
-  passed, and a check that passes before the work starts is refused. You get one
-  short result, with OMH's own line about the check below it. When you change your
+  everyday jobs themselves, in apps, on the screen, on websites, in the shell, with
+  messages, mail and reminders, and with your own files, and turn work on the code
+  or files of a project into a card for a board worker. An edit, or a shell command
+  that plainly changes files or history, in a git repository goes to the worker too;
+  what a script writes is not seen. The
+  card closes only after its check passed, and a check that passes before the work
+  starts is refused. You get one short result, with OMH's own line about the check below it. When you change your
   mind, the card and its check change with you. The chat acts on what you send
   and on a `/goal`, `/loop` or `/heartbeat` you set, never on board news, another
-  bot or an email. Threads and workers keep their tools. See
+  bot, an email, or a message that only mentions the bot or quotes something or, on Slack, only forwards
+  it, with or without a file; those turns are not offered tools that change
+  something, also when OMH fails and cannot tell who wrote. A word of your own beside
+  a forward opens all tools for that turn, with the forwarded text in it; Hermes'
+  approvals are what remains then. Threads and workers keep their tools. See
   [A main chat that stays free](docs/INSTALLATION.md#a-main-chat-that-stays-free).
 - **A Kanban card can hold itself to its contract.** With
   `plugins.entries.omh.settings.card_contract: on` (off by default), a card needs

@@ -24,7 +24,12 @@ export const slot = "addBot";
 export default function AddBot({ onClose, onSsh }: SlotProps["addBot"]) {
   const [view, setView] = useState<"new" | "here">("new");
   // a Hermes on another computer: the same confirm card a bot's draft opens (the sidebar holds it)
-  const ssh = () => (onClose(), onSsh?.());
+  const ssh = () => {
+    // the link pressed here goes away: the card gives the keyboard back to the +
+    document.querySelector<HTMLElement>(".side-add-bot")?.focus();
+    onClose();
+    onSsh?.();
+  };
   if (view === "new") return <NewBotDialog onClose={onClose} onHere={() => setView("here")} onSsh={ssh} />;
   return <HerePopover onClose={onClose} onNew={() => setView("new")} onSsh={ssh} />;
 }

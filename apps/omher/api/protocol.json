@@ -35,6 +35,14 @@
           "optional": true,
           "type": "string"
         },
+        "deny_only": {
+          "optional": true,
+          "type": "boolean"
+        },
+        "jobs": {
+          "optional": true,
+          "type": "ApprovalJob[]"
+        },
         "peer_host": {
           "optional": true,
           "type": "string"
@@ -1922,6 +1930,10 @@
         "choice": {
           "optional": false,
           "type": "ApprovalChoice"
+        },
+        "include": {
+          "optional": true,
+          "type": "number[]"
         },
         "request_id": {
           "optional": false,
@@ -3821,7 +3833,7 @@
           "type": "string"
         }
       },
-      "result": "{ room_id: string; name: string; revision?: number | null; members: string[]; room_members?: { member_id: string; profile: string; handle: string; display_name: string }[]; context?: { purpose: string; notes: string; routing: string; lead_member_id: string }; routing_modes?: string[]; driver_status: string; member_activity?: { member_id: string; profile: string; display_name: string; status: string; round_index?: number; started_at?: number; progress_at?: number; tool?: string }[]; max_rounds?: number | null; max_continues?: number | null; last_error?: string | null; pending_actions_count?: number; pending_actions?: { kind: string; member_id: string; display_name: string; task_id: string; execution_generation: number; request_id?: string; command?: string; description?: string; reason?: string }[]; change_events?: boolean }"
+      "result": "{ room_id: string; name: string; revision?: number | null; members: string[]; room_members?: { member_id: string; profile: string; handle: string; display_name: string }[]; context?: { purpose: string; notes: string; routing: string; lead_member_id: string }; routing_modes?: string[]; driver_status: string; member_activity?: { member_id: string; profile: string; display_name: string; status: string; round_index?: number; started_at?: number; progress_at?: number; tool?: string }[]; max_rounds?: number | null; max_continues?: number | null; last_error?: string | null; pending_actions_count?: number; pending_actions?: { kind: string; member_id: string; display_name: string; task_id: string; execution_generation: number; request_id?: string; command?: string; description?: string; reason?: string; deny_only?: boolean }[]; change_events?: boolean }"
     },
     "rooms.stop": {
       "params": {

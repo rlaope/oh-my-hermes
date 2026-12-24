@@ -24,7 +24,7 @@ import type { PortStop, TermPort } from "./termPorts";
 export type ChatInput =
   | { kind: "send"; text: string; images?: string[]; /** the bubble's id: a queued message is reported by it */ id?: string }
   | { kind: "interrupt" }
-  | { kind: "approve"; request_id: string; choice: ApprovalChoice }
+  | { kind: "approve"; request_id: string; choice: ApprovalChoice; /** a Hermes chat's schedule card: the jobs kept */ include?: number[] }
   | { kind: "clarify"; request_id: string; answer: string | ClarifyAnswers }
   | { kind: "model"; model: string }
   /** the permission mode, one the shell offers for the agent (controls.ts MODES) */

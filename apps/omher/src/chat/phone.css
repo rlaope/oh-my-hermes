@@ -747,3 +747,8 @@
   overflow-wrap: anywhere;
   text-align: center;
 }
+
+/* a schedule card's jobs: the whole row ticks */
+.window.narrow .card-job {
+  min-height: 44px;
+}

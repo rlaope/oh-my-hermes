@@ -4,13 +4,14 @@
 // bridge runs Hermes' own `hermes -p default profile delete -y <name>`; omher deletes no file itself. Not offered for
 // `default`, for a bot on another computer and on a server; refused while omher runs a turn for the bot, and by the
 // bridge while the bot's own gateway runs. Afterwards omher forgets what it kept of the bot (remove.ts).
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { Bot, BotInfo } from "../lib/protocol";
 import { getStore, useStore } from "../state/store";
 import { t, tx } from "../i18n";
 import { Spinner } from "../ui";
 import { isTopDialog } from "../lib/topDialog";
+import { useReturnFocus } from "../lib/returnFocus";
 import { useServerMode } from "../app/remote";
 import { botRead, platformName } from "../platforms/platforms";
 import { withBridge } from "../addbot/bots";
@@ -38,7 +39,26 @@ export function profileFolder(home: string | undefined, bot: string): string {
   return `${home.replace(/[\\/]+$/, "")}${sep}profiles${sep}${bot}`;
 }
 
-export function DeleteBotDialog({ bot, onClose }: { bot: Bot; onClose: () => void }) {
+/** The sidebar row beside the bot's: the next one, or the one before the last; Add a bot when it is the only one. */
+function rowBeside(bot: string): HTMLElement | null {
+  const rows = [...document.querySelectorAll<HTMLElement>("button.bot")];
+  const at = rows.findIndex((r) => r.dataset.testid === `bot-${bot}`);
+  return rows[at + 1] ?? rows[at - 1] ?? document.querySelector<HTMLElement>(".side-add-bot");
+}
+
+/** `opener`: the button that opened it, for a browser that did not focus it on the press. `next`: what takes the
+ *  keyboard once the bot is deleted; the sidebar row beside it when not given. */
+export function DeleteBotDialog({
+  bot,
+  onClose,
+  opener,
+  next,
+}: {
+  bot: Bot;
+  onClose: () => void;
+  opener?: RefObject<HTMLElement | null>;
+  next?: () => HTMLElement | null;
+}) {
   const s = useStore();
   const block = useDeleteBlock(bot);
   const [info, setInfo] = useState<BotInfo | null | undefined>(undefined);
@@ -49,6 +69,7 @@ export function DeleteBotDialog({ bot, onClose }: { bot: Bot; onClose: () => voi
   const field = useRef<HTMLInputElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
+  useReturnFocus(box, () => opener?.current ?? null, next ?? (() => rowBeside(bot.name)));
 
   useEffect(() => {
     let live = true;

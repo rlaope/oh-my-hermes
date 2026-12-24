@@ -121,3 +121,9 @@ describe("createNoteGate: a ring with no words waits for the question", () => {
     expect(n).toMatchObject({ title: "Kami has a question", body: "It is waiting for you." });
   });
 });
+
+it("a card that lists several jobs is announced with every name, not the first job's stand-in command", () => {
+  const jobs = [{ index: 1, name: "Pack", summary: "a" }, { index: 2, name: "", summary: "water the plants" }];
+  expect(noteFor(ev({ event: "approval.request", request_id: "r", title: "t", command: '<cronjob_manage> (schedule "Pack")', choices: ["once", "deny"], jobs }), ctx())?.body)
+    .toBe("Schedule 2 jobs? Pack, water the plants");
+});

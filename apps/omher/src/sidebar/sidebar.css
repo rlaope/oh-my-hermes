@@ -388,6 +388,9 @@
   line-height: 17px;
   font-variant-numeric: tabular-nums;
 }
+.bot-mark[data-cut] {
+  visibility: hidden;
+}
 .bot.active .bot-mark {
   box-shadow: 0 0 0 2px var(--active-row);
 }
@@ -1900,6 +1903,12 @@ body.row-dragging .bot-w .bot-new {
     display: none;
   }
 }
+/* a short window has no room for it: its 55px left the lists under it less than one row each */
+@media (max-height: 599px) {
+  .window:not(.narrow) .dock {
+    display: none;
+  }
+}
 /* a thread whose pull request is open with failing checks (rule 21): its own tag, in the failing colour */
 .needs-tag-pr {
   color: var(--danger);
@@ -2427,19 +2436,37 @@ body.row-dragging .bot-w .bot-new {
 }
 
 /* Multi-Bot Rooms section in the left sidebar (1-click access, no double sidebar) */
+/* gives way to BOTS and TERMINALS, but never under its heading and one room row (14 + 24 + 43 + 4); with a min-height
+   of 0 a short window shrank it to nothing, and its heading was drawn over TERMINALS */
 .side-rooms {
   flex: 0 1 auto;
-  min-height: 0;
+  min-height: 85px;
   display: flex;
   flex-direction: column;
   padding: 2px 0 4px;
 }
+/* more rooms than one: the next row shows its top, so it is seen that the list scrolls */
+.side-rooms:has(.side-room-wrap + .side-room-wrap) {
+  min-height: 102px;
+}
+/* choosing rooms: the bar over the list (30px) and one whole row */
+.side-rooms:has(.side-rooms-bulk):has(.side-room-wrap) {
+  min-height: 115px;
+}
 .side-rooms.collapsed {
+  flex: none;
+  min-height: 0;
   padding: 4px 0 2px;
   border-top: 1px solid var(--line-soft);
 }
 .side-rooms-resize {
   margin: -3px 0 2px;
+}
+/* one scrolled column: the handle's line, with nothing to drag */
+.side-rooms-line {
+  height: 1px;
+  margin: 2px 0 7px;
+  background: var(--line-soft);
 }
 .side-rooms-sh {
   display: flex;
@@ -2852,8 +2879,8 @@ body.row-dragging .bot-w .bot-new {
 .search .search-clear:hover { color: var(--ink); }
 .search .search-clear svg { width: 12px; }
 
-/* ---- The phone's drawer (a window under 700px: .window.narrow) -------------------------------------------------- */
-.window.narrow .side-scroll {
+/* ---- One scrolled column: the phone's drawer, and a window under 520px tall (Sidebar.tsx) ------------------------- */
+.side > .side-scroll {
   flex: 1 1 0;
   min-height: 0;
   display: flex;
@@ -2863,17 +2890,27 @@ body.row-dragging .bot-w .bot-new {
   margin-inline: -8px;
   padding-inline: 8px;
 }
-.window.narrow .side-sec {
+/* the column scrolls: no section gives way to another */
+.side > .side-scroll > .side-rooms {
+  flex: none;
+  min-height: 0;
+}
+.side > .side-scroll .side-rooms-list {
+  max-height: none;
+  overflow: visible;
+}
+.side > .side-scroll > .side-sec {
   flex: none;
   min-height: 0;
   max-height: none;
 }
-/* the Agents inbox too: its desktop basis 0 fills a sidebar of set height, and in the drawer's content-high section it
+/* the Agents inbox too: its desktop basis 0 fills a sidebar of set height, and in a content-high section it
    came out 0px tall, its rows cut to a sliver under GitHub */
-.window.narrow .side-sec > :is(.bot-list, .ss-list, .agent-inbox) {
+.side > .side-scroll > .side-sec > :is(.bot-list, .ss-list, .agent-inbox) {
   flex: 1 1 auto;
   overflow: visible;
 }
+/* ---- The phone's drawer (a window under 700px: .window.narrow) -------------------------------------------------- */
 .window.narrow .side-top {
   height: 48px;
 }
