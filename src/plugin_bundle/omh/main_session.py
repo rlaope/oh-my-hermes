@@ -236,7 +236,7 @@ def _bring_again(turn: _Turn, board: str, row: sqlite3.Row) -> None:
     """The person never got this. When Hermes has taken it from the board, its cursor goes back, so it wakes this conversation once more."""
     from hermes_cli import kanban_db_connect, kanban_db_notify
 
-    if row["cursor"] >= row["id"]:
+    if row["id"] <= row["cursor"] < open_goals._MUTE:  # a goal at work stays quiet
         with kanban_db_connect.connect_closing(board=board) as conn:
             kanban_db_notify.rewind_notify_cursor(conn, task_id=row["task"], platform=turn.chat[0], chat_id=turn.chat[1],
                                                   thread_id=turn.chat[2] or None, claimed_cursor=row["cursor"], old_cursor=row["id"] - 1)
