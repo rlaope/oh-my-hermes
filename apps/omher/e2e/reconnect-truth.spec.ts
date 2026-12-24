@@ -58,6 +58,7 @@ test("an approval still waiting after the bridge comes back is in Needs you agai
   await page.getByTestId("bot-friren").click();
   const cards = page.getByTestId("timeline").getByTestId("card-approval");
   await expect(cards).toHaveCount(1);
+  await expect(cards.getByRole("button", { name: "Allow once", exact: true })).toBeEnabled();
   await cards.focus();
   await page.keyboard.press("2"); // Allow once
   await expect(page.getByTestId("timeline").getByTestId("card-line")).toHaveText(/Allowed once/);

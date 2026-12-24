@@ -21,6 +21,7 @@ import {
   type RoomMemberActivity,
   type RoomPendingAction,
 } from "./roomBoardModel";
+import { RoomAsk } from "./RoomAsk";
 import { errorLine } from "../kit";
 
 type RoomMemberMeta = NonNullable<OpMap["rooms.state"]["result"]["room_members"]>[number];
@@ -257,6 +258,11 @@ export function RoomBoard({
     return map;
   }, [memberActivity]);
 
+  // What waits for the person comes first: as the fourth column it starts past the edge of a phone or a small window.
+  // It is the order of the page itself, so the keyboard and a screen reader meet it first too.
+  const columns: readonly RoomBoardColumn[] = buckets.needs_you.length
+    ? ["needs_you", ...ROOM_BOARD_COLUMNS.filter((col) => col !== "needs_you")]
+    : ROOM_BOARD_COLUMNS;
   const totalCards = ROOM_BOARD_COLUMNS.reduce((n, col) => n + buckets[col].length, 0);
 
   const handleUnblock = async (card: RoomBoardCard) => {
@@ -360,7 +366,7 @@ export function RoomBoard({
         </div>
       ) : (
         <div className="rmb-cols" data-testid="room-board-cols">
-          {ROOM_BOARD_COLUMNS.map((col) => {
+          {columns.map((col) => {
             const cards = buckets[col];
             const needsAttn = col === "needs_you" && cards.length > 0;
             return (
@@ -527,7 +533,7 @@ function BoardCard({
       {card.step && !card.alert && (
         <div className="rmb-step">
           {card.column === "working" && <span className="rmb-step-dot" aria-hidden="true" />}
-          <span className={card.source === "pending" ? "mono" : undefined}>{card.step}</span>
+          <span>{card.step}</span>
         </div>
       )}
 
@@ -538,81 +544,37 @@ function BoardCard({
         </div>
       )}
 
-      {card.pending?.deny_only && <div className="rmb-reason">{t("rooms.denyOnly")}</div>}
+      {card.pending?.request_id && (
+        <RoomAsk
+          pa={card.pending}
+          busy={actionBusy}
+          onAnswer={onApprovePending}
+          cls={{ btn: "rmb-btn", acts: "rmb-acts" }}
+          testid={{ allow: "room-card-allow", deny: "room-card-deny", acts: "room-card-inline-acts" }}
+        />
+      )}
 
-      {card.source === "pending" && card.pending && (
+      {card.pending && !card.pending.request_id && (
         <div className="rmb-acts" data-testid="room-card-inline-acts">
-          {card.pending.request_id ? (
-            card.denyFirst ? (
-              <>
-                <button
-                  type="button"
-                  className="rmb-btn danger"
-                  disabled={actionBusy}
-                  onClick={() => void onApprovePending(card.pending!, "deny")}
-                  data-testid="room-card-deny"
-                >
-                  {t("rooms.deny")}
-                </button>
-                {!card.pending.deny_only && (
-                  <button
-                    type="button"
-                    className="rmb-btn pri"
-                    disabled={actionBusy}
-                    onClick={() => void onApprovePending(card.pending!, "once")}
-                    data-testid="room-card-allow"
-                  >
-                    {t("rooms.allowOnce")}
-                  </button>
-                )}
-              </>
-            ) : (
-              <>
-                {!card.pending.deny_only && (
-                  <button
-                    type="button"
-                    className="rmb-btn pri"
-                    disabled={actionBusy}
-                    onClick={() => void onApprovePending(card.pending!, "once")}
-                    data-testid="room-card-allow"
-                  >
-                    {t("rooms.allowOnce")}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="rmb-btn danger"
-                  disabled={actionBusy}
-                  onClick={() => void onApprovePending(card.pending!, "deny")}
-                  data-testid="room-card-deny"
-                >
-                  {t("rooms.deny")}
-                </button>
-              </>
-            )
-          ) : (
-            <>
-              <button
-                type="button"
-                className="rmb-btn pri"
-                disabled={actionBusy}
-                onClick={() => void onResolvePendingTask(card.pending!, "retry")}
-                data-testid="room-card-retry"
-              >
-                {t("rooms.retry")}
-              </button>
-              {!card.pending.task_id.startsWith("prepare-stall:") && (
-                <button
-                  type="button"
-                  className="rmb-btn"
-                  disabled={actionBusy}
-                  onClick={() => void onResolvePendingTask(card.pending!, "discard")}
-                  data-testid="room-card-discard"
-                >
-                  {t("rooms.discard")}
-                </button>
-              )}
-            </>
+          <button
+            type="button"
+            className="rmb-btn pri"
+            disabled={actionBusy}
+            onClick={() => void onResolvePendingTask(card.pending!, "retry")}
+            data-testid="room-card-retry"
+          >
+            {t("rooms.retry")}
+          </button>
+          {!card.pending.task_id.startsWith("prepare:") && (
+            <button
+              type="button"
+              className="rmb-btn"
+              disabled={actionBusy}
+              onClick={() => void onResolvePendingTask(card.pending!, "discard")}
+              data-testid="room-card-discard"
+            >
+              {t("rooms.discard")}
+            </button>
           )}
         </div>
       )}

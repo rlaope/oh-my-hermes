@@ -12,7 +12,7 @@ export function roomSummary(st: RoomState) {
   const status = needsAction ? "needs_you" : st.driver_status === "working" || busy ? "running" : "done";
   return {
     name: st.name, members: st.members, status,
-    action: pending?.command || pending?.description || pending?.reason,
+    action: (pending?.command || pending?.description)?.slice(0, 300),
     member: busy?.display_name,
   } as const;
 }

