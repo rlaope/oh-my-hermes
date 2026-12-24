@@ -262,6 +262,67 @@ Each observed operation records only its own fact: `create`, `link`,
 not dispatch proof. `complete` proves the completion call landed; it implies
 no review approval, CI result, or merge.
 
+### Hold a card to its own contract
+
+Off by default. Set `plugins.entries.omh.settings.card_contract: on` in the
+`config.yaml` of the profile that works the cards. A card's body then names
+five things:
+
+```text
+Goal: the greeting uses the person's name
+Constraints: standard library only
+Done when: hello("Kim") returns "Hello, Kim". `python3 -m unittest test_hello`
+Evidence: the test run
+Known facts: hello.py holds the function
+```
+
+A card that lacks one of them, or whose "done when" has no command in code
+marks that OMH can run, does not start; the board shows what is missing. The
+card closes once `omh coding verify-task` has passed on the workspace's current
+commit, so the workspace is a git repository. `kanban_complete` is refused
+until then. Hermes offers no veto for a close from a terminal, so OMH moves
+such a card back to blocked right after it, with the reason. Cards that
+prescribe steps get a hint. Persistent goals and Outcomes keep their own rules.
+
+#### What a check may run
+
+A check runs what the project holds. OMH's own run of it fetches, installs and
+publishes nothing. When a dependency is missing the check fails, and the worker
+installs it in the workspace first.
+
+| Project | Write |
+| --- | --- |
+| npm | `npm test`, with options `npm test -- --run` |
+| pnpm or yarn | `pnpm test`, `yarn test` |
+| uv | `uv run pytest` |
+| Python | `pytest`, taken from `.venv` first, or `python3 -m unittest` |
+| Another test tool | `npx jest`, `cargo test`, `go test ./...`, `make test` |
+| Anything else | a committed script: `./check.sh` |
+
+A card may name the usual test tools and linters, reading commands that answer
+with their exit code such as `git diff --exit-code` and `grep -q`, or a file in
+the commit. A command that only prints, such as `git diff --stat`, is no check. Code on the command line,
+shells, installs and paths outside the project are refused, and the refusal
+gives the text to write instead.
+
+On Windows a `.sh` file does not start, so `./check.sh` never passes there; name
+a Python file (`python check.py`) instead. `npm test` and the like have not been
+tried on Windows.
+
+Two limits. What `make test`, `./check.sh` or a package's test script does is
+the project's own business: it may still install or fetch, and OMH does not stop
+it. And OMH does not judge whether a check is a good one.
+
+Contracts registered with `register_task_contract` or `compile-dag --register`
+follow the same rule but may name any other program. They now also accept
+`npm test`, `pnpm test`, `yarn test` and `uv run <command>`. They no longer
+accept `npx` for a tool outside the usual test tools (write
+`node_modules/.bin/<tool>`), `cargo` and `go` commands that install or publish,
+`cargo --config`, `script`, `watch`, `caffeinate`, or any spelling of inline
+code for Python, Node, Ruby and Perl. `cargo test` and `go test` run offline,
+and `pytest`, `jest` and the other test tools come from the project's `.venv`
+or `node_modules` first.
+
 ### Identify a verified deliverable
 
 An operator can declare one file on a node's `verify_commands` entry when
