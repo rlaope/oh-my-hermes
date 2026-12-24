@@ -748,8 +748,6 @@ export const zh: Record<Key, string> = {
   "look.aura": "输入框光晕效果",
   "look.auraAlias": "aura glow particles snow sparkles composer input animation motion effect 光晕 粒子 雪花 输入框 动效",
   "look.auraHint": "输入消息时在输入框上方与两侧显示柔和光晕和飘落雪花粒子。",
-  "look.hideSnow": "隐藏雪花",
-  "look.hideSnowTip": "隐藏输入框雪花效果",
   "look.blobs": "计划页的小团子",
   "look.blobsAlias": "blobs creatures characters animation motion plans panel empty space 小团子 角色 动画 动效 计划 面板",
   "look.blobsHint": "短计划下方空白处的小角色，演出各节点的状态。",

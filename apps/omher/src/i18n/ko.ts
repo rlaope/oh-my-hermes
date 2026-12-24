@@ -748,8 +748,6 @@ export const ko: Record<Key, string> = {
   "look.aura": "입력창 오라 효과",
   "look.auraAlias": "aura glow particles snow sparkles composer input animation motion effect 오라 파티클 눈 입력창 효과 애니메이션",
   "look.auraHint": "메시지를 입력할 때 입력창 위와 옆면에 부드러운 오라와 눈 파티클을 보여 줘요",
-  "look.hideSnow": "눈 숨기기",
-  "look.hideSnowTip": "입력창 눈 효과 숨기기",
   "look.blobs": "계획 탭의 블롭",
   "look.blobsAlias": "blobs creatures characters animation motion plans panel empty space 블롭 캐릭터 애니메이션 움직임 계획 패널",
   "look.blobsHint": "짧은 계획 아래 빈 곳에서 노드 상태를 보여 주는 작은 캐릭터",

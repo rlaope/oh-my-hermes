@@ -230,6 +230,27 @@
   border-radius: var(--r-bubble);
   border-color: var(--line-strong);
   padding: 8px;
+  display: flex;
+  flex-direction: column;
+  /* only a window too short for the list's least height scrolls the box itself */
+  overflow: hidden auto;
+}
+/* the popover never outgrows the height it is given (Popover's maxHeight): the model list gives way and scrolls, the
+   search field above it and the reasoning levels and footer below it stay whole */
+.mp-pop > div {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.mp-pop > div > * {
+  flex: none;
+}
+.mp-pop > div > .mp-list {
+  flex: 0 1 auto;
+  min-height: 88px;
+}
+.mp-pop > [data-empty] > .mp-list {
+  min-height: 0;
 }
 .mp-row {
   display: flex;

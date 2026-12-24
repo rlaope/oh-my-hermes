@@ -750,8 +750,6 @@ export const en = {
   "look.aura": "Composer aura",
   "look.auraAlias": "aura glow particles snow sparkles composer input animation motion effect",
   "look.auraHint": "Soft ambient aura and falling snow particles around the message box when typing",
-  "look.hideSnow": "hide snow",
-  "look.hideSnowTip": "Hide composer snow effect",
   "look.blobs": "Blobs in Plans",
   "look.blobsAlias": "blobs creatures characters animation motion plans panel empty space",
   "look.blobsHint": "Small creatures under a short plan, acting out what its nodes do",

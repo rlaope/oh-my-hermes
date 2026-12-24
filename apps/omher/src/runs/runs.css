@@ -201,7 +201,7 @@
   color: var(--muted);
   white-space: nowrap;
 }
-/* the Plans section's header row: "KAMI'S PLANS" 11px caps, the plan list toggle and refresh in one grey family;
+/* the Plans section's header row: "Kami's plans" at 11px, the plan list toggle and refresh in one grey family;
    12px down to the plan */
 .rn > .pn-sec:first-child {
   margin-bottom: 12px;

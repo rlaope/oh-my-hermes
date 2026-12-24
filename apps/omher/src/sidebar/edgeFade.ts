@@ -132,6 +132,8 @@ export function useEdgeFade<T extends HTMLElement>(own?: { current: T | null }, 
         let clip = "";
         let fade = m === "both";
         let end = Infinity;
+        // where the clip ends the list
+        let shown = Infinity;
         if (m === "below" || m === "both") {
           const box = el.getBoundingClientRect();
           const rows = [...el.querySelectorAll<HTMLElement>(CUT_ROWS)].map((r) => {
@@ -152,10 +154,13 @@ export function useEdgeFade<T extends HTMLElement>(own?: { current: T | null }, 
           // under the fade only the chevron's band is clipped: the cut row shows above it, never under the chevron
           if (fade) clip = `inset(0 0 ${CUE_PX}px 0)`;
           const cutPx = Number(/inset\(0 0 (\d+)px 0\)/.exec(clip)?.[1] ?? 0);
+          shown = box.bottom - cutPx;
           // under the fade the cut row still reads: only rows past its middle count as hidden
-          end = fade ? box.bottom - CUE_PX - 12 : box.bottom - cutPx;
+          end = fade ? shown - 12 : shown;
         }
         const sec = el.parentElement;
+        // a face's mark (BotRow) sits above the face, so a cut row showed a sliver of it alone: it draws whole or not at all
+        for (const mark of el.querySelectorAll(".bot-mark")) mark.toggleAttribute("data-cut", mark.getBoundingClientRect().bottom > shown + 0.5);
         if (label && sec) {
           const n =
             end === Infinity
