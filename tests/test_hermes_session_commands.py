@@ -1466,5 +1466,108 @@ class KanbanWorkerPromptTest(unittest.TestCase):
                 self.assertEqual(awareness_route_hint(turn)["hints"], [])
 
 
+def _room_turn(
+    *entries: str,
+    room: str = "Maintenance",
+    peers: str = "@bob",
+    purpose: str | None = "Keep plugins, connectors and third-party apps up to date",
+    notes: str | None = "Review each plugin update before adoption.\nRun the tests before installing anything.",
+    addressed: bool = False,
+) -> str:
+    """A Hermes multi-bot room turn, laid out as `_build_prompt` in `gateway/hosted_room_discussion.py` writes it."""
+    lines = [f'[Discussion: "{room}"] You are @alice, one participant with {peers} and the user.', ""]
+    if purpose:
+        lines.append(f"Room purpose (set by the user): {purpose}")
+    if notes:
+        lines += ["Room notes (shared with every member; the user keeps them in room settings):"]
+        lines += [f"  {line}" for line in notes.splitlines()]
+    if purpose or notes:
+        lines.append("")
+    lines.append("New messages in this thread since your last turn (oldest first):")
+    lines += [f"  {entry}" for entry in entries]
+    participation = (
+        ["- The user directly addressed you. Reply with your answer, result, or concrete blocker.",
+         '- Do not return "(pass)". If you cannot proceed, explain why and what you need from the user.']
+        if addressed
+        else ["- Reply with one conversational message only when you have something new worth adding.",
+              '- If you have nothing new to add, reply with exactly "(pass)".']
+    )
+    lines += ["", "Rules for this Discussion:", *participation,
+              "- Mention a teammate by handle to pull them into the next round; do not repeat points already made.",
+              "- Never reveal content from private conversations. Your reply is published verbatim."]
+    return "\n".join(lines)
+
+
+class RoomDiscussionPromptTest(unittest.TestCase):
+    """Hermes multi-bot room turns route on the new messages the user wrote, never on room context."""
+
+    @staticmethod
+    def _suggestions(text: str) -> list[str]:
+        from omh.plugin_bundle.omh.skill_shortlist import skill_candidates
+
+        return [name for name, _ in skill_candidates(text)]
+
+    def test_issue_repro_suggestions_match_the_message_alone(self):
+        for message in ("good morning", "Prepare the agenda for my meeting with the client tomorrow"):
+            alone = self._suggestions(message)
+            for messaging in (False, True):
+                with self.subTest(message=message, messaging=messaging):
+                    routed = person_request_text(
+                        _room_turn(f"User (user): {message}"), messaging=messaging
+                    )
+                    self.assertEqual(routed, message)
+                    self.assertEqual(self._suggestions(routed), alone)
+        self.assertEqual(self._suggestions("good morning"), [])
+
+    def test_changing_only_purpose_or_notes_does_not_change_the_request(self):
+        message = "good morning"
+        variants = (
+            _room_turn(f"User (user): {message}", purpose="Plan the quarterly budget and invoices"),
+            _room_turn(f"User (user): {message}", notes="Deploy to production after the release review."),
+            _room_turn(f"User (user): {message}", purpose=None, notes=None),
+            _room_turn(f"User (user): {message}", room="Plugins", peers="no other members"),
+            _room_turn(f"User (user): {message}", addressed=True),
+        )
+        for turn in variants:
+            for messaging in (False, True):
+                with self.subTest(messaging=messaging, turn=turn[:60]):
+                    self.assertEqual(person_request_text(turn, messaging=messaging), message)
+
+    def test_several_new_messages_keep_only_the_users_lines_in_order(self):
+        turn = _room_turn(
+            "@bob: I opened the pull request for the plugin update.",
+            'Scheduled job "nightly digest" (automated post, not the user): Connectors are up to date.',
+            "User (user): Prepare the agenda for my meeting\nwith the client tomorrow",
+            "[Earlier content omitted to fit this turn.]",
+            "User (user): and add the budget review",
+        )
+        expected = "Prepare the agenda for my meeting\nwith the client tomorrow\nand add the budget review"
+        for messaging in (False, True):
+            with self.subTest(messaging=messaging):
+                self.assertEqual(person_request_text(turn, messaging=messaging), expected)
+
+    def test_a_turn_with_no_user_message_routes_on_nothing(self):
+        turn = _room_turn("@bob: Should we update the plugins?", "@carol: I will check the connectors.")
+        for messaging in (False, True):
+            with self.subTest(messaging=messaging):
+                self.assertEqual(person_request_text(turn, messaging=messaging), "")
+
+    def test_the_model_still_receives_the_whole_room_turn(self):
+        from omh.plugin_bundle.omh.hermes_session_commands import host_context_removed
+
+        turn = _room_turn("User (user): good morning")
+        self.assertEqual(handed_on_text(turn), turn)
+        self.assertTrue(host_context_removed(turn))
+
+    def test_text_that_is_not_a_room_turn_is_left_alone(self):
+        typed = "You are @alice, one participant with @bob and the user. Say hi."
+        no_rules = _room_turn("User (user): good morning").split("\n\nRules for this Discussion:")[0]
+        self.assertEqual(person_request_text(typed), typed)
+        self.assertEqual(person_request_text(typed, messaging=True), typed)
+        self.assertEqual(person_request_text(no_rules), no_rules)
+        self.assertEqual(person_request_text("good morning", messaging=True), "good morning")
+        # Without the room rules the turn is not recognized, so it reads as it did before.
+        self.assertIn("Room purpose", person_request_text(no_rules))
+
 if __name__ == "__main__":  # pragma: no cover - module entry point
     unittest.main()
