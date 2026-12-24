@@ -49,8 +49,9 @@ no `read_only`, which declared nothing to hold it to; a node already settled or
 a run cancelled, whose late calls are not this run's work any more; and a target
 outside the workspace (scratch files, another checkout). Shell commands are not
 judged in general, except for whole-tree, index, or stash git commands from a
-bound child while another writing node's attempt is out (`dag_shared_git`,
-#4097). An unresolvable lookup passes and warns once.
+bound child while another writing node's attempt is out, and from a `read_only`
+node's child at any time (`dag_shared_git`, #4097). An unresolvable lookup
+passes and warns once.
 """
 
 from __future__ import annotations
@@ -260,7 +261,8 @@ def _shared_git_terminal_directive(
     hermes_home: str,
     run_command: Callable[..., Mapping[str, object]] | None = None,
 ) -> dict[str, str] | None:
-    """Refuse whole-tree, index, or stash git commands from a bound child while another writer is out."""
+    """Refuse whole-tree, index, or stash git commands from a bound child while another writer is out,
+    and from a `read_only` node's child at any time."""
     raw_cmd = tool_input.get("command")
     if not isinstance(raw_cmd, str) or not raw_cmd.strip():
         raw_cmd = tool_input.get("cmd")
@@ -277,7 +279,7 @@ def _shared_git_terminal_directive(
             return None
         record, node, _owner, _parent_lane = bound
         siblings = active_writing_siblings(record, node)
-        if not siblings:
+        if not siblings and node.get("read_only") is not True:
             return None
         cwd = _workspace_root(task_id) or os.getcwd()
         workdir = str(tool_input.get("workdir") or "").strip()
@@ -288,6 +290,7 @@ def _shared_git_terminal_directive(
             record=record,
             node=node,
             active_siblings=siblings,
+            worktree_root=_linked_worktree_root,
             run_command=run_command,
         )
     except (OSError, ValueError, TypeError, KeyError) as exc:

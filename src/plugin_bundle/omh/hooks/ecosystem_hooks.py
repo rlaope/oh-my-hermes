@@ -16,7 +16,7 @@ import sys
 import threading
 from typing import Any
 
-from .. import cache_breaks, kanban_lifecycle, runtime_paths
+from .. import cache_breaks, card_review, kanban_lifecycle, runtime_paths
 
 _LOGGER = logging.getLogger(__name__)
 _LOCK = threading.Lock()
@@ -212,6 +212,8 @@ def _make_kanban_transition_hook(transition: str) -> Any:
     ) -> dict[str, Any]:
         if transition != "blocked":
             _judge_card(transition, task_id=task_id, board=board, run_id=run_id)
+        if transition == "completed":
+            card_review.note_finished_card(task_id=task_id, board=board)
         return _record_kanban_transition(
             transition,
             task_id=task_id,
