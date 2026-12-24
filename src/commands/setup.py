@@ -4293,7 +4293,7 @@ def _ask_agent(paths: OmhPaths, language: str, progress: _HumanProgress) -> dict
         finished.set()
     events = []
     for line in completed.stdout.splitlines():
-        with suppress(ValueError):
+        with suppress(ValueError, RecursionError):
             events.append(json.loads(line))
     result = next((event for event in events if isinstance(event, dict) and event.get("type") == "result"), {})
     text = str(result.get("text") or "").strip()

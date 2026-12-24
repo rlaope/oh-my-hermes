@@ -1477,7 +1477,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("Restart or reload Hermes Agent", stdout)
             self.assertIn("If Hermes cannot see OMH yet", stdout)
             self.assertIn("Run `omh` to open", stdout)
-            self.assertNotIn("omh model-chains interview", stdout)
+            self.assertIn("omh model-chains interview", stdout)
             # No verdict on whether bare `hermes` shows OMH: it does not.
             self.assertNotIn("OMH TUI:", stdout)
             self.assertNotIn("For machine-readable output", stdout)
