@@ -1454,7 +1454,8 @@ wake pipe on real Windows pipes.
   `NO_COLOR`; `display.inline_images: off` in Hermes' config turns it off. The
   prompt waits up to 2 seconds for its previews before it is printed, and
   prints with only the image names when they do not come in time. `/history`
-  shows a kitty preview as its name only. A `!` line or a command that sends no prompt gives its
+  shows a kitty preview as its name only. An image the prompt already holds is
+  not attached a second time: a notice names the token it has. A `!` line or a command that sends no prompt gives its
   tokens back to the composer. Enter right after a paste or a drop waits for
   Hermes to answer it, under `waiting for the image…`, and the prompt goes
   with that image (a one-line paste shaped like a path joins it the same
