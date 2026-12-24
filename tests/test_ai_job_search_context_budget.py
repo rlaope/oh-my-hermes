@@ -729,7 +729,8 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # Merged: main's bodies (the three design skills folded into two) plus every F7 change above; dropping the
         # `fallback_for_tools` line leaves only F7's fourteen edited bodies different from main's.
         # Re-derived from the merged producer.
-        self.assertEqual(_digest(legacy_hashes), '06c3815ada4fa6179d37ca495ecd028db5eb27c10723bba63ec5d805c3eb42ab')
+        # `omh setup` asks nothing now: only model-setup's onboarding line moves. The pin before it was 06c3815a...42ab.
+        self.assertEqual(_digest(legacy_hashes), 'bb9a0a5030428b54fffb24e131b3d0d63569bca9353b3c1aaa89f83d89ab6a21')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.
