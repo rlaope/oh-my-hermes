@@ -21,6 +21,7 @@ from omh.tui.theme import build_theme
 from omh.tui.watch_pulse import (
     WatchPulsePoller,
     WatchPulseState,
+    places_chip,
     read_watch_pulse,
     watch_chip,
     watch_fingerprint,
@@ -278,6 +279,102 @@ class WatchPulseTests(unittest.TestCase):
             profiles.mkdir()
             (profiles / "linked").symlink_to(outside)
             self.assertEqual(watch_fingerprint(home), fp2)
+
+    def test_event_only_worker_reads_on_refresh_not_on_fallback_timer(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            read = threading.Event()
+
+            def snapshot(_home: Path, prev: WatchPulseState | None) -> WatchPulseState:
+                return WatchPulseState(needs_action=1 + (prev.needs_action if prev else 0))
+
+            worker = WatchPulsePoller(Path(tmp), read=snapshot, interval=0.02, max_backoff=0.04, min_gap=0.01)
+            worker.set_polling(False)
+            try:
+                worker.start(read.set)
+                self.assertTrue(read.wait(2))
+                read.clear()
+                self.assertFalse(read.wait(0.12))
+                worker.refresh()
+                self.assertTrue(read.wait(2))
+                self.assertEqual(worker.state.needs_action, 2)
+                read.clear()
+                worker.set_polling(True)
+                self.assertTrue(read.wait(2))
+                read.clear()
+                self.assertTrue(read.wait(2))  # periodic fallback resumed without an event
+            finally:
+                worker.stop()
+
+    def test_attached_change_capability_disables_periodic_watch_reads_except_cross_profile(self) -> None:
+        from unittest.mock import Mock
+        from test_tui_modes import make_app
+
+        app, _client = make_app()
+        app.watch_pulse = Mock(spec=WatchPulsePoller)
+        app._places_change_events = True  # stdio can advertise hints without session authority
+        app._sync_watch_pulse()
+        self.assertFalse(app.places_live)
+        app.watch_pulse.set_polling.assert_called_with(True)
+        app.shared_gateway = True
+        app._sync_watch_pulse()
+        self.assertTrue(app.places_live)
+        app.watch_pulse.set_polling.assert_called_with(False)
+        app.environ["OMH_TUI_BOTS_HOME"] = "/other-profile"
+        app._sync_watch_pulse()
+        app.watch_pulse.set_polling.assert_called_with(True)
+
+    def test_passive_places_events_refresh_readers_without_touching_coding_state(self) -> None:
+        from unittest.mock import Mock
+        from test_tui_modes import make_app, type_text
+        from omh.tui.app import QueuedLine
+        from omh.tui.gateway import Event, ServerRequest
+        from omh.tui.pager import Pager
+
+        app, client = make_app(busy=True)
+        app.watch_pulse = Mock(spec=WatchPulsePoller)
+        app.poller.refresh = Mock()
+        type_text(app, "unsent draft")
+        app.composer.caret = 3
+        app.queued.append(QueuedLine("queued prompt"))
+        app._on_server_request(ServerRequest("approve-1", "approval", {"command": "pwd"}))
+        slot = app.slot
+        self.assertIsNotNone(slot)
+        view = Pager("Places", (), top=3)
+        app._show_pager(view)
+        events: list[str] = []
+        app.set_places_view_invalidator(events.append)
+        before = (app.composer._state(), list(app.queued), list(app.transcript.blocks), list(client.answers))
+        for event in ("cron.changed", "sessions.changed", "bot_relay.outbox.pending"):
+            app._on_event(Event(event, None, {}))
+        for event in ("plugin.card", "plugin.omh.dag.changed", "plugin.omh.kanban.changed"):
+            app._on_event(Event(event, "other-session", {}))
+            app._on_event(Event(event, app.sid, {}))
+        self.assertEqual(events, ["cron.changed", "sessions.changed", "bot_relay.outbox.pending",
+                                  "plugin.card", "plugin.omh.dag.changed", "plugin.omh.kanban.changed"])
+        self.assertEqual(app.watch_pulse.refresh.call_count, 2)
+        self.assertEqual(app.poller.refresh.call_count, 6)
+        self.assertEqual((app.composer._state(), list(app.queued), list(app.transcript.blocks), list(client.answers)),
+                         before)
+        self.assertIs(app.slot, slot)
+        self.assertIs(app.pager, view)
+        self.assertEqual(view.top, 3)
+        app._show_pager(Pager("Replacement", ()))
+        app._on_event(Event("cron.changed", None, {}))
+        self.assertEqual(len(events), 6)
+        app.set_places_view_invalidator(events.append)
+        app._leave_pager()
+        app._on_event(Event("sessions.changed", None, {}))
+        self.assertEqual(len(events), 6)
+
+    def test_places_counts_share_one_quiet_chip(self) -> None:
+        theme = build_theme(default_theme(), "#0E151E")
+        self.assertEqual(places_chip(theme), ())
+        quiet = places_chip(theme, inbox=4, signals=1)
+        self.assertEqual(line_text(quiet), "1 signal · 4 unread · Ctrl+S")
+        self.assertEqual(quiet[0].style, theme.muted)
+        combined = places_chip(theme, watches=2, inbox=4, signals=1)
+        self.assertEqual(line_text(combined), "! 2 watches · 1 signal · 4 unread · Ctrl+S")
+        self.assertEqual(combined[0].style, theme.warn)
 
     def test_poller_survives_transient_read_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

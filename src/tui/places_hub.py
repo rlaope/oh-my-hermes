@@ -1,0 +1,498 @@
+"""Read-only Places shell. App owns readers, canonical fences and confirmed actions."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
+from itertools import zip_longest
+from typing import TypeAlias
+
+from .bot_board import BoardSnapshot, BoardView, MessageRow, inert_lines
+from .kanban_actions import Ticket
+from .keys import CHAR, END, ENTER, ESCAPE, HOME, LEFT, PAGE_DOWN, PAGE_UP, RIGHT, Key, Mouse, Paste, list_nav_step
+from .layout import max_height
+from .pager import Pager
+from .places_initiatives import InitiativeCard
+from .places_reader import PlacesSnapshot
+from .places_store import PLACES_ORDER, ArtifactEntry, InboxEntry, PlaceName, sanitize_inline
+from .session_picker import pointer
+from .style import Line, Span
+from .theme import Theme
+from .width import line_width, truncate, truncate_line, wrap_line
+
+MIN_COLS, MIN_ROWS, SPLIT_COLS = 40, 10, 100
+SIZE_NOTICE = "Places needs at least 40 × 10."
+ActionTarget: TypeAlias = InboxEntry | InitiativeCard | ArtifactEntry | Ticket | None
+
+
+@dataclass(frozen=True)
+class _Item:
+    id: str
+    title: str
+    state: str
+    glyph: str
+    text: str = ""
+    meta: str = ""
+    target: ActionTarget = None
+    next_view: BoardView | None = None
+    messages: tuple[MessageRow, ...] = ()
+    detail_error: str = ""
+
+
+@dataclass
+class _Pane:
+    items: tuple[_Item, ...] = ()
+    index: int = 0
+    top: int = 0
+    detail_top: int = 0
+    detail: bool = False
+    new_below: bool = False
+    banner: str = "Reading…"
+    notice: str = ""
+    loading: bool = False
+
+    @property
+    def selected(self) -> _Item | None:
+        return self.items[self.index] if self.items else None
+
+    def replace(self, items: tuple[_Item, ...]) -> None:
+        old = self.selected
+        anchor = self.items[self.top].id if self.top < len(self.items) else None
+        indices = {row.id: i for i, row in enumerate(items)}
+        self.index = indices.get(old.id, min(self.index, max(0, len(items) - 1))) if old else 0
+        self.top = indices.get(anchor, min(self.top, max(0, len(items) - 1)))
+        self.items = items
+        current = self.selected
+        if old is None or current is None or current.id != old.id:
+            self.detail_top = 0
+            self.new_below = False
+            self.detail = False
+        elif (len(current.messages) > len(old.messages) and current.messages[:len(old.messages)] == old.messages
+              or len(current.text) > len(old.text) and current.text.startswith(old.text)):
+            self.new_below = True
+
+
+def _inbox_item(entry: InboxEntry) -> _Item:
+    state, glyph = ("Running", "○") if entry.running else ("Unread", "◆") if entry.unread else ("Read", "●")
+    return _Item(entry.id, entry.job_name or entry.job_id, state, glyph, entry.preview,
+                 f"Session: {entry.session_id} · {entry.source}", entry)
+
+
+def _artifact_item(entry: ArtifactEntry) -> _Item:
+    state = "Oversized" if entry.oversized else "Preview clipped" if entry.preview_truncated else "Read-only"
+    size = f" · {entry.size_bytes:,} bytes" if entry.size_bytes is not None else ""
+    meta = f"{entry.kind.replace('_', ' ')} · {entry.content_type}{size} · {entry.source}"
+    text = "\n\n".join(filter(None, (entry.reference_path, entry.preview_text)))
+    return _Item(entry.id, entry.title, state, "!" if entry.oversized else "·", text, meta, entry)
+
+
+def _signal_items(snapshot: PlacesSnapshot) -> tuple[_Item, ...]:
+    covered = {(card.source, card.incident_key) for card in snapshot.initiatives if card.place == "signals"}
+    rows = [_Item(card.id, card.title, card.status, "!", card.summary, card.attribution, card)
+            for card in snapshot.initiatives if card.place == "signals" and not (card.dismissed or card.muted)]
+    signals = snapshot.signals
+    if signals is not None:
+        rows.extend(_Item(f"watch:{row.id}", row.job_name, row.health, "!", row.summary)
+                    for row in signals.watches if ("watch", f"watch:{row.job_id}") not in covered)
+        rows.extend(_Item(f"incident:{row.id}", row.job_id, row.state, "✗", row.error, row.failure_type)
+                    for row in signals.incidents
+                    if ("cron_incident", f"incident:{row.job_id}:{row.error_sig}") not in covered)
+        rows.extend(_Item(f"execution:{row.execution_id}", row.job_id, row.status,
+                          "✗" if row.error else "·", row.error, row.delivery_outcome or row.source)
+                    for row in signals.executions
+                    if ("cron_execution", f"exec:{row.job_id}:{row.execution_id}") not in covered)
+        rows.extend(_Item(f"suggestion:{row.id}", row.title, row.status, "+", row.description, row.source)
+                    for row in signals.suggestions
+                    if ("suggestion", f"suggestion:{row.dedup_key}") not in covered)
+        rows.extend(_Item(f"conduit:{row.id}", row.title, "Unavailable" if row.encrypted_or_unavailable else row.kind,
+                          "·", "" if row.encrypted_or_unavailable else row.text, row.source)
+                    for row in signals.conduit_events
+                    if ("conduit_inbox", f"conduit:{row.id}") not in covered)
+    return tuple(rows)
+
+
+class PlacesHub(Pager):
+    """One alt screen; callbacks are synchronous UI dispatch, never I/O in frame()."""
+
+    FOOTER_ROWS = 2
+    SEARCHABLE = False
+
+    def __init__(
+        self,
+        place: PlaceName = "inbox",
+        *,
+        target_id: str | None = None,
+        on_place: Callable[[PlaceName], None] | None = None,
+        on_refresh: Callable[[PlaceName], None] | None = None,
+        on_bot_view: Callable[[BoardView], None] | None = None,
+        on_inbox_detail: Callable[[InboxEntry], None] | None = None,
+        prepare_action: Callable[[str, ActionTarget], str | None] | None = None,
+        on_confirm: Callable[[str, ActionTarget], None] | None = None,
+    ) -> None:
+        super().__init__("Places", ())
+        self.place = place
+        self.on_place = on_place
+        self.on_refresh = on_refresh
+        self.on_bot_view = on_bot_view
+        self.on_inbox_detail = on_inbox_detail
+        self.prepare_action = prepare_action
+        self.on_confirm = on_confirm
+        self.bot_view = BoardView()
+        self._panes: dict[PlaceName, _Pane] = {name: _Pane() for name in PLACES_ORDER if name != "bots"}
+        self._bot_panes: dict[BoardView, _Pane] = {self.bot_view: _Pane()}
+        self._scope_ok = True
+        self._landing = (place, target_id) if target_id is not None else None
+        self._confirmation: tuple[str, _Item | None, str] | None = None
+        self._dimensions: tuple[int, int] | None = None
+        self._scope: tuple[str, str, str] | None = None
+        self._generation = -1
+
+    @staticmethod
+    def fits(cols: int, rows: int) -> bool:
+        return cols >= MIN_COLS and rows >= MIN_ROWS
+
+    @property
+    def _pane(self) -> _Pane:
+        return self._bot_panes[self.bot_view] if self.place == "bots" else self._panes[self.place]
+
+    @property
+    def selected_id(self) -> str | None:
+        row = self._pane.selected
+        return row.id if row is not None else None
+
+    def disarm(self) -> None:
+        self._confirmation = None
+
+    def resize(self, cols: int, rows: int) -> bool:
+        """Call on SIGWINCH before dispatching subsequent input; false means leave for Chat."""
+        dimensions = (cols, rows)
+        if dimensions != self._dimensions:
+            self.disarm()
+            self.clear_selection()
+            self._dimensions = dimensions
+        return self.fits(cols, rows)
+
+    def select_place(self, place: PlaceName) -> None:
+        if place == self.place:
+            return
+        self.disarm()
+        self.clear_selection()
+        self.place = place
+        # Retain anchors but conceal cached content until the new read passes its fence.
+        self._pane.loading = True
+        if self.on_place is not None:
+            self.on_place(place)
+
+    def take(self, snapshot: PlacesSnapshot) -> bool:
+        if snapshot.view != self.place or snapshot.fence.view != snapshot.view:
+            return False
+        fence = snapshot.fence
+        if fence.generation < self._generation:
+            return False
+        self._generation = fence.generation
+        scope = (fence.profile, fence.principal, fence.connection_epoch)
+        if self._scope is not None and self._scope != scope:
+            self.disarm()
+            self.clear_selection()
+            self._panes = {name: _Pane() for name in PLACES_ORDER if name != "bots"}
+            self._bot_panes = {self.bot_view: _Pane()}
+            self._landing = None
+        self._scope = scope
+        self._scope_ok = snapshot.inspection.ok
+        pane = self._pane
+        if self.place not in ("bots", "board"):
+            pane.loading = False
+        pane.banner = snapshot.banner or {
+            "source_unavailable": "Source unavailable", "hold": "Updates held", "absent": "Source absent",
+        }.get(snapshot.status, "")
+        if not snapshot.inspection.ok:
+            self.disarm()
+            pane.replace(())
+            pane.loading = False
+            pane.notice = ""
+            pane.banner = pane.banner or "Source unavailable"
+            return True
+        if snapshot.view == "inbox":
+            inbox = snapshot.inbox
+            pane.notice = ""
+            if inbox is None:
+                self._replace(())
+            else:
+                pane.notice = f"{inbox.unread_count} unread · In-place continuation unavailable in TUI"
+                if inbox.read_only_fallback:
+                    pane.notice = f"Read-only; mark-read unavailable · {pane.notice}"
+                old = {row.id: row for row in pane.items}
+                self._replace(tuple(
+                    replace(_inbox_item(row), messages=old[row.id].messages, detail_error=old[row.id].detail_error)
+                    if row.id in old and old[row.id].target == row else _inbox_item(row)
+                    for row in inbox.items
+                ))
+        elif snapshot.view == "signals":
+            self._replace(_signal_items(snapshot))
+        elif snapshot.view == "artifacts":
+            pane.notice = "Read-only · previews are inert"
+            self._replace(tuple(_artifact_item(row) for row in snapshot.artifacts.items) if snapshot.artifacts else ())
+        return True
+
+    def _replace(self, items: tuple[_Item, ...]) -> None:
+        pane = self._pane
+        pane.loading = False
+        pane.replace(items)
+        if self._landing is not None and self._landing[0] == self.place and items:
+            _, target_id = self._landing
+            pane.index = next((i for i, row in enumerate(items) if row.id == target_id), pane.index)
+            self._landing = None
+        if self._confirmation is not None and self._confirmation[1] != pane.selected:
+            self.disarm()
+
+    def take_board(self, tickets: Sequence[Ticket], *, banner: str = "") -> bool:
+        """Take existing Kanban reader rows. App owns board generation and action routing."""
+        if self.place != "board" or not self._scope_ok:
+            return False
+        self._pane.banner = banner
+        self._pane.notice = "Read-only · use /kanban for ticket actions"
+        self._replace(tuple(_Item(f"{t.ref.board}:{t.ref.id}", t.title, t.status,
+                                  "!" if t.needs_you else "○" if t.status == "running" else "·",
+                                  "\n\n".join(filter(None, (t.detail, *t.updates))),
+                                  f"{t.ref.board} · {t.ref.id} · {t.assignee or 'Unassigned'}", t)
+                            for t in tickets))
+        return True
+
+    def take_bots(self, snapshot: BoardSnapshot) -> bool:
+        if self.place != "bots" or not self._scope_ok or snapshot.view != self.bot_view or snapshot.view.tab != "bots":
+            return False
+        self._pane.banner = snapshot.problem
+        self._pane.notice = "Read-only · r refresh"
+        view = snapshot.view
+        if view.session:
+            session = next((row for row in snapshot.sessions if row.id == view.session), None)
+            rows = (_Item(view.session, (session.title or session.id) if session else view.session,
+                          "Transcript", "·", meta=f"Profile: {view.profile}", messages=snapshot.messages),)
+        elif view.profile:
+            rows = tuple(_Item(row.id, row.title or row.id, row.source, "·",
+                               meta=f"{row.message_count} messages · {row.model}",
+                               next_view=BoardView(view.profile, row.id)) for row in snapshot.sessions)
+            if snapshot.unlisted:
+                self._pane.notice = f"{snapshot.unlisted} delegated sessions not listed · {self._pane.notice}"
+        else:
+            rows = tuple(_Item(row.name, (row.display or row.name) + (" (this TUI)" if row.this_tui else ""), row.gateway.state, "·", row.store,
+                               f"{row.active} active sessions · {row.model}", next_view=BoardView(row.name))
+                         for row in snapshot.profiles)
+        self._replace(rows)
+        if view.session:
+            self._pane.detail = True
+        return True
+
+    def take_inbox_transcript(
+        self, entry: InboxEntry, messages: Sequence[MessageRow], *, error: str = ""
+    ) -> bool:
+        """Accept a fenced read-only transcript for the currently selected Inbox entry."""
+        if (self.place != "inbox" or self._pane.loading or not self._scope_ok
+                or self._pane.selected is None or self._pane.selected.target != entry):
+            return False
+        pane = self._pane
+        clean_error = sanitize_inline(error, max_chars=240)
+        self._replace(tuple(
+            replace(row, messages=tuple(messages), detail_error=clean_error) if row.id == entry.id else row
+            for row in pane.items
+        ))
+        return True
+
+    def _show_bots(self, view: BoardView) -> None:
+        self.disarm()
+        self.clear_selection()
+        self.bot_view = view
+        self._bot_panes.setdefault(view, _Pane()).loading = True
+        if self.on_bot_view is not None:
+            self.on_bot_view(view)
+
+    def handle_key(self, event: Key | Paste, rows: int) -> bool:
+        if not isinstance(event, Key):
+            return True
+        char = event.char if event.name == CHAR and not event.ctrl and not event.alt else ""
+        if char == "q":
+            self.disarm()
+            return False
+        if self._dimensions is not None and not self.fits(*self._dimensions):
+            return False
+        if event.name == "focus-out":
+            self.disarm()
+            return True
+        pane = self._pane
+        if char and char in "12345[]":
+            self.disarm()
+            index = PLACES_ORDER.index(self.place)
+            self.select_place(PLACES_ORDER[(index + (1 if char == "]" else -1)) % len(PLACES_ORDER)]
+                              if char in "[]" else PLACES_ORDER[int(char) - 1])
+        elif pane.loading and event.name not in (ESCAPE, LEFT) and char not in ("h", "r"):
+            return True
+        elif self._confirmation is not None:
+            action, item, _ = self._confirmation
+            self.disarm()
+            if char == "y" and item == pane.selected and self.on_confirm is not None:
+                self.on_confirm(action, item.target if item else None)
+        elif event.name in (ESCAPE, LEFT) or char == "h":
+            if self.place == "bots" and self.bot_view.session:
+                self._show_bots(BoardView(self.bot_view.profile))
+            elif pane.detail:
+                pane.detail = False
+                self.clear_selection()
+            elif self.place == "bots" and self.bot_view.profile:
+                self._show_bots(BoardView())
+            elif event.name == ESCAPE:
+                return False
+        elif event.name in (ENTER, RIGHT) or char == "l":
+            row = pane.selected
+            if row is not None:
+                self.clear_selection()
+                if row.next_view is not None and pane.detail:
+                    self._show_bots(row.next_view)
+                else:
+                    pane.detail = True
+                    if self.on_inbox_detail is not None and isinstance(row.target, InboxEntry):
+                        self.on_inbox_detail(row.target)
+        elif char == "r":
+            if self.on_refresh is not None:
+                self.on_refresh(self.place)
+        elif char in ("d", "m", "n", "p", "s", "u") and self.prepare_action is not None and self.on_confirm is not None:
+            item = pane.selected
+            target = item.target if item else None
+            if char == "m" and not (isinstance(target, InboxEntry) and target.can_mark_read
+                                    and not target.running and "mark-read unavailable" not in pane.notice):
+                return True
+            if char in ("d", "u") and not (self.place == "signals" and isinstance(target, InitiativeCard)):
+                return True
+            prompt = self.prepare_action(char, target)
+            if prompt:
+                self._confirmation = (char, item, prompt)
+        else:
+            step = list_nav_step(event) or {"j": 1, "k": -1, " ": self._room(rows), "b": -self._room(rows)}.get(char, 0)
+            if event.name in (PAGE_UP, PAGE_DOWN):
+                step = self._room(rows) * (1 if event.name == PAGE_DOWN else -1)
+            end = event.name == END or char == "G"
+            start = event.name == HOME or char == "g"
+            if step or end or start:
+                self.clear_selection()
+                if pane.detail:
+                    pane.detail_top = max(0, 10**6 if end else 0 if start else pane.detail_top + step)
+                elif pane.items:
+                    index = len(pane.items) - 1 if end else 0 if start else pane.index + step
+                    index = max(0, min(index, len(pane.items) - 1))
+                    if index != pane.index:
+                        pane.index = index
+                        pane.detail_top = 0
+                        pane.new_below = False
+        return True
+
+    def handle_mouse(self, event: Mouse, rows: int, now: float) -> str:
+        if event.pressed:
+            self.disarm()
+        return super().handle_mouse(event, rows, now)
+
+    def _scroll(self, step: int, rows: int) -> None:
+        # Pager delegates wheel input here; keep it in the pane with keyboard focus.
+        pane = self._pane
+        if pane.loading:
+            return
+        self.disarm()
+        if pane.detail:
+            pane.detail_top = max(0, pane.detail_top + step)
+        elif pane.items:
+            index = min(max(pane.index + step, 0), len(pane.items) - 1)
+            if index != pane.index:
+                pane.index, pane.detail_top, pane.new_below = index, 0, False
+
+    def _room(self, rows: int) -> int:
+        return max(1, max_height(rows) - self.FOOTER_ROWS - 1)
+
+    def _page(self, cols: int, rows: int, theme: Theme) -> tuple[list[Line], str]:
+        if not self.resize(cols, rows):
+            return [(Span(SIZE_NOTICE, theme.muted),)], ""
+        pane = self._pane
+        tabs: list[Span] = []
+        for number, name in enumerate(PLACES_ORDER, 1):
+            label = name.title() if cols >= 56 or name == self.place else ""
+            tabs.append(Span(f"[{number}]{' ' + label if label else ''}  ",
+                             theme.menu_current if name == self.place else theme.menu))
+        header = [tuple(tabs), (Span("─" * cols, theme.rule),)]
+        if pane.loading:
+            return header + [(Span("Reading…", theme.muted),)], ""
+        room = self._room(rows)
+        split = cols >= SPLIT_COLS
+        left = cols * 37 // 100 if split else cols
+        master = self._master(left, room, theme) if split or not pane.detail else []
+        if not split and not pane.detail:
+            return header + master, ""
+        detail = self._detail(cols - left - 1 if split else cols, room, theme)
+        if not split:
+            return header + detail, ""
+        combined = [(*a, Span(" " * max(0, left - line_width(a))), Span("│", theme.rule), *b)
+                    for a, b in zip_longest(master, detail, fillvalue=())]
+        return header + combined, ""
+
+    def _master(self, cols: int, room: int, theme: Theme) -> list[Line]:
+        pane = self._pane
+        lead = [(Span(sanitize_inline(pane.banner), theme.muted),)] if pane.banner else []
+        if not pane.items:
+            return lead or [(Span(f"No {self.place} items.", theme.muted),)]
+        visible = max(1, room - len(lead))
+        pane.top = min(pane.top, max(0, len(pane.items) - visible))
+        pane.top = min(max(pane.top, pane.index - visible + 1), pane.index)
+        for index, item in enumerate(pane.items[pane.top:pane.top + visible], pane.top):
+            current = index == pane.index
+            status = {"○": theme.running, "✗": theme.error, "!": theme.warn, "◆": theme.hint}.get(item.glyph, theme.muted)
+            lead.append(truncate_line((pointer(current, theme), Span(f"{item.glyph} ", status),
+                                       Span(sanitize_inline(item.title), theme.menu_current if current else theme.text),
+                                       Span(f"  {sanitize_inline(item.state)}", theme.muted)), cols))
+        return [truncate_line(row, cols) for row in lead]
+
+    def _detail(self, cols: int, room: int, theme: Theme) -> list[Line]:
+        pane = self._pane
+        row = pane.selected
+        if row is None:
+            return []
+        title = truncate_line((Span(f" {sanitize_inline(row.title)}", theme.heading),), cols)
+        body = inert_lines(row.meta, cols, theme.muted) if row.meta else []
+        if row.next_view is not None:
+            body.append((Span("Enter open sessions" if row.next_view.session == "" else "Enter open transcript", theme.hint),))
+        body.extend(inert_lines(row.text, cols, theme.text) if row.text else [])
+        for message in row.messages:
+            role = sanitize_inline(message.role)
+            body += [(), (Span(role, theme.label),), *inert_lines(message.text, cols, theme.text)]
+        if row.detail_error:
+            body += [(), *inert_lines(f"Transcript unavailable: {row.detail_error}", cols, theme.warn)]
+        if not row.text and not row.messages and not row.detail_error and row.next_view is None:
+            body.append((Span("No preview available.", theme.muted),))
+        visible = max(1, room - 1)
+        last_top = max(0, len(body) - visible)
+        pane.detail_top = min(pane.detail_top, last_top)
+        if pane.detail_top == last_top:
+            pane.new_below = False
+        return [title, *body[pane.detail_top:pane.detail_top + visible]]
+
+    def footer(self, position: str, theme: Theme) -> list[Line]:
+        pane = self._pane
+        if self._confirmation is not None:
+            hint = " [y/Esc]"
+            notice = sanitize_inline(self._confirmation[2])
+            if self._dimensions is not None:  # the answer keys must survive a narrow screen
+                cols = self._dimensions[0]
+                asked = wrap_line((Span(notice + hint, theme.warn),), cols - 1)
+                if len(asked) == 2 and self.fits(*self._dimensions):
+                    return [(Span(" ", theme.warn), *row) for row in asked]  # no other key acts now
+                notice = truncate(notice, cols - len(hint) - 1)
+            notice += hint
+            style = theme.warn
+        else:
+            notices = [] if pane.loading else [pane.notice]
+            if pane.new_below and not pane.loading:
+                notices.insert(0, "new below")
+            notice = " · ".join(filter(None, notices))
+            style = theme.muted
+        nav = "j/k scroll · Esc back" if pane.detail else "j/k move · Enter open"
+        keys = f"q close · 1–5/[] place · {nav} · r refresh"
+        if self.place == "signals" and pane.selected is not None and isinstance(pane.selected.target, InitiativeCard):
+            keys = f"{keys} · d/u dismiss/mute"
+        if self._dimensions is not None and not self.fits(*self._dimensions):
+            return [(), (Span("q close", theme.status),)]
+        return [(Span(f" {notice}", style),), (Span(f" {keys}", theme.status),)]

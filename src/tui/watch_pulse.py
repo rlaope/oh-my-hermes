@@ -1,4 +1,4 @@
-"""Lightweight off-thread cron/watch pulse poller for the info line's alert chip.
+"""Off-thread cron/watch pulse reader: event-driven with a polling fallback.
 
 Stats `<profile>/cron/{jobs.json,executions.db,executions.db-wal}` across the
 root Hermes home and its profiles, calling `cron_proof_payload()` only when at
@@ -44,10 +44,21 @@ class WatchPulseState:
 
 def watch_chip(needs_action: int, theme: Theme) -> Line:
     """Alert-only info-line chip (`! N watch(es) · Ctrl+S` in `theme.warn`); empty when healthy."""
-    if needs_action <= 0:
+    return places_chip(theme, watches=needs_action)
+
+
+def places_chip(theme: Theme, *, watches: int = 0, inbox: int = 0, signals: int = 0) -> Line:
+    """One quiet Ctrl+S hint; zero or unavailable counts need no space."""
+    parts = []
+    if watches > 0:
+        parts.append(f"! {watches} {'watch' if watches == 1 else 'watches'}")
+    if signals > 0:
+        parts.append(f"{signals} {'signal' if signals == 1 else 'signals'}")
+    if inbox > 0:
+        parts.append(f"{inbox} unread")
+    if not parts:
         return ()
-    word = "watch" if needs_action == 1 else "watches"
-    return (Span(f"! {needs_action} {word} · Ctrl+S", theme.warn),)
+    return (Span(" · ".join([*parts, "Ctrl+S"]), theme.warn if watches > 0 else theme.muted),)
 
 
 def watch_pulse_home(environ: Mapping[str, str]) -> Path | None:
@@ -178,6 +189,7 @@ class WatchPulsePoller:
         self._min_gap = min_gap
         self._lock = threading.Lock()
         self._changed = False
+        self._polling = True
         self._wake = threading.Event()
         self._stopping = threading.Event()
         self._thread: threading.Thread | None = None
@@ -191,8 +203,16 @@ class WatchPulsePoller:
         self._thread = threading.Thread(target=self._run, name="omh-watch-pulse", daemon=True)
         self._thread.start()
 
+    def set_polling(self, enabled: bool) -> None:
+        """Switch the existing worker between periodic fallback and event-only reads."""
+        with self._lock:
+            if self._polling == enabled:
+                return
+            self._polling = enabled
+            self._wake.set()
+
     def refresh(self) -> None:
-        """Ask the poller to re-stat soon (throttled by `min_gap`)."""
+        """Ask the worker to re-stat soon (throttled by `min_gap`)."""
         self._wake.set()
 
     def take(self) -> bool:
@@ -212,6 +232,7 @@ class WatchPulsePoller:
         assert self.hermes_home is not None
         backoff = self._interval
         while not self._stopping.is_set():
+            self._wake.clear()
             read_at = time.monotonic()
             with self._lock:
                 prev = self.state
@@ -230,8 +251,8 @@ class WatchPulsePoller:
                     self.on_change()
             else:
                 backoff = min(backoff * 2.0, self._max_backoff)
-            woken = self._wake.wait(backoff)
-            self._wake.clear()
-            if woken and not self._stopping.is_set():
+            with self._lock:
+                interval = backoff if self._polling else None
+            if self._wake.wait(interval):
                 backoff = self._interval
-                self._stopping.wait(max(self._min_gap - (time.monotonic() - read_at), 0.0))
+            self._stopping.wait(max(self._min_gap - (time.monotonic() - read_at), 0.0))

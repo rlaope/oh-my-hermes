@@ -1,0 +1,415 @@
+"""Drive Places through App input, gateway dispatch, and the UI callback drain."""
+from dataclasses import replace
+import json
+from pathlib import Path
+import sqlite3
+import time
+import unittest
+from unittest.mock import Mock, patch
+
+from _test_temp_root import make_test_tempdir
+from test_tui_modes import make_app
+from test_tui_muscle_memory import answer_call, send, sent
+from omh.tui.gateway import Event
+from omh.tui.keys import CHAR, ENTER, ESCAPE, Key
+from omh.tui.places_hub import PlacesHub
+from omh.tui.places_initiatives import InitiativeCard, InitiativePreferenceStore, preferences_path
+
+
+class PlacesAppTests(unittest.TestCase):
+    def setUp(self):
+        root = make_test_tempdir(prefix="places-app-")
+        self.addCleanup(root.cleanup)
+        self.home = Path(root.name)
+        self.app, self.client = make_app(environ={"HERMES_HOME": root.name, "OMH_HOME": root.name})
+        self.app.shared_gateway = self.app._places_change_events = True
+        self.addCleanup(self.app._stop_places)
+
+    def key(self, char, *, ctrl=False):
+        self.app._on_input(Key(CHAR, char, ctrl=ctrl))
+
+    def until(self, predicate):
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            self.app._take_places()
+            if predicate():
+                return
+            time.sleep(0.005)
+        self.fail(f"Places did not settle; gateway methods: {[method for method, _ in self.client.calls]}")
+
+    def inbox(self, title="Morning report", *, count=1, running=False):
+        self.until(lambda: len(sent(self.client, "inbox.list")) == count)
+        answer_call(self.app, self.client, "inbox.list", {"items": [{"session_id": "run-1",
+            "job_name": title, "preview": "Reference preview", "unread": True, "running": running}],
+            "unread_count": 1})
+        self.until(lambda: self.app.pager is not None and self.app.pager.place == "inbox"
+                   and self.app._places_cache.get("inbox") is not None
+                   and self.app._places_cache["inbox"].inbox.items[0].job_name == title)
+
+    def test_open_live_refresh_close_and_slash_links(self):
+        send(self.app, "/inbox")
+        self.inbox()
+        self.assertIsInstance(self.app.pager, PlacesHub)
+        self.app._on_event(Event("cron.changed", None, {"job_name": "not projection data"}))
+        self.inbox("Updated report", count=2)
+        self.app._render()
+        self.assertIn("Updated report", "\n".join(self.app.terminal.screen.lines()))
+        reader = self.app._places_reader
+        self.key("q")
+        self.assertIsNone(self.app.pager)
+        self.assertIsNone(reader.current_fence())
+        self.app._on_event(Event("cron.changed", None, {}))
+        self.app._take_places()
+        self.assertEqual(len(sent(self.client, "inbox.list")), 2)
+        for command, place in (("/signals", "signals"), ("/artifacts", "artifacts"),
+                               ("/places board", "board"), ("/places bots", "bots")):
+            with self.subTest(command=command):
+                send(self.app, command)
+                self.assertEqual(self.app.pager.place, place)
+                self.key("q")
+
+    def test_ctrl_s_ranks_unread_and_preserves_composer(self):
+        self.app.composer.replace(0, 0, "unsent draft")
+        self.app.composer.caret = 3
+        before = self.app._draft_version(), self.app.composer.caret, tuple(self.app.queued), self.app.slot
+        self.key("s", ctrl=True)
+        self.until(lambda: len(sent(self.client, "inbox.list")) == 1)
+        answer_call(self.app, self.client, "inbox.list", {"items": [{"session_id": "run-1",
+            "job_name": "Morning report", "unread": True}], "unread_count": 1})
+        self.until(lambda: self.app.pager.place == "inbox")
+        self.key("3")
+        self.key("q")
+        self.assertEqual((self.app._draft_version(), self.app.composer.caret, tuple(self.app.queued), self.app.slot), before)
+
+    def test_tool_rows_in_a_run_transcript_show_their_name_and_preview(self):
+        send(self.app, "/inbox")
+        self.inbox()
+        self.app._on_input(Key(ENTER, ""))
+        self.until(lambda: len(sent(self.client, "session.transcript")) == 1)
+        answer_call(self.app, self.client, "session.transcript", {"rows": [
+            {"role": "tool", "name": "terminal", "context": "pytest -q"},
+            {"role": "assistant", "text": "Report ready"}]})
+        self.app._render()
+        screen = "\n".join(self.app.terminal.screen.lines())
+        self.assertIn("terminal: pytest -q", screen)
+        self.assertIn("Report ready", screen)
+
+    def test_mark_read_requires_fresh_confirmation_and_refuses_running_row(self):
+        send(self.app, "/inbox")
+        self.inbox(running=True)
+        self.key("m")
+        self.key("y")
+        self.assertFalse(sent(self.client, "inbox.read"))
+        self.app._on_event(Event("sessions.changed", None, {}))
+        self.inbox("Finished report", count=2)
+        self.key("m")
+        self.assertFalse(sent(self.client, "inbox.read"))
+        self.key("y")
+        self.key("y")
+        self.assertEqual(len(sent(self.client, "inbox.read")), 1)
+        self.assertEqual(sent(self.client, "inbox.read")[0]["session_id"], "run-1")
+
+    def test_staging_requires_confirmation_and_revalidates_changed_draft(self):
+        send(self.app, "/inbox")
+        self.inbox()
+        self.app.composer.replace(0, 0, "my draft")
+        self.key("s")
+        self.assertEqual(self.app.composer.text, "my draft")
+        self.app.composer.replace(0, 2, "our")
+        self.key("y")
+        self.assertEqual(self.app.composer.text, "our draft")
+        self.key("s")
+        self.key("y")
+        self.assertIsNone(self.app.pager)
+        self.assertIn("Reference preview", self.app.composer.text)
+        self.assertEqual([method for method, _ in self.client.calls], ["inbox.list"])
+
+    def test_new_chat_never_resumes_or_sends_the_run(self):
+        send(self.app, "/inbox")
+        self.inbox()
+        self.key("n")
+        self.assertFalse(sent(self.client, "session.create"))
+        self.key("y")
+        self.assertIsNone(self.app.pager)
+        self.assertEqual([method for method, _ in self.client.calls], ["inbox.list", "session.create"])
+        self.assertNotIn("run-1", str(sent(self.client, "session.create")[0]))
+
+    def test_promotion_invokes_guarded_client_only_after_confirmation(self):
+        client = Mock(fenced=False)
+        client.board_info.return_value.is_archived = False
+        client.create_triage_worktree_ticket.return_value = {"task_id": "ticket-123"}
+        with patch("omh.tui.kanban_actions.KanbanClient", return_value=client):
+            send(self.app, "/signals")
+            self.until(lambda: self.app._places_reader.take() is not None)
+            reader = self.app._places_reader
+            snap = reader.take()
+            card = InitiativeCard("watch-1", "watch:job", "watch", "signals", 1, "Watch failed", "Diagnosed",
+                                  "watch/default/job", connection_epoch=snap.fence.connection_epoch,
+                                  structured_diagnosis=True)
+            snap = replace(snap, initiatives=(card,), status="ok")
+            with patch.object(reader, "take", return_value=snap):
+                self.app.pager.take(snap)
+                self.key("p")
+                client.create_triage_worktree_ticket.assert_not_called()
+                self.key("y")
+                self.until(lambda: not self.app._places_promotion)
+        client.create_triage_worktree_ticket.assert_called_once()
+        self.assertEqual(client.create_triage_worktree_ticket.call_args.kwargs["board"], "ztd")
+
+    def test_standalone_is_read_only_and_ignores_live_events(self):
+        self.app.shared_gateway = self.app._places_change_events = False
+        send(self.app, "/inbox")
+        self.until(lambda: self.app._places_cache.get("inbox") is not None)
+        reader = self.app._places_reader
+        with patch.object(reader, "invalidate", wraps=reader.invalidate) as invalidate:
+            self.app._on_event(Event("cron.changed", None, {}))
+            invalidate.assert_not_called()
+        self.key("m")
+        self.key("y")
+        self.assertEqual(self.client.calls, [])
+
+    @staticmethod
+    def _seed_signals_home(hermes_home: Path) -> None:
+        cron_dir = hermes_home / "cron"
+        cron_dir.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(cron_dir / "executions.db")
+        try:
+            conn.execute(
+                "CREATE TABLE cron_incidents ("
+                "id TEXT, job_id TEXT, error_sig TEXT, state TEXT, failure_type TEXT, "
+                "first_seen_at TEXT, last_seen_at TEXT, error TEXT, output_file TEXT, commit_sha TEXT)"
+            )
+            conn.execute(
+                "INSERT INTO cron_incidents VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    "inc-1",
+                    "nightly-backup",
+                    "disk-full",
+                    "open",
+                    "runtime",
+                    "2026-12-23T08:00:00+00:00",
+                    "2026-12-23T09:00:00+00:00",
+                    "Backup disk full",
+                    "",
+                    "",
+                ),
+            )
+            conn.execute(
+                "CREATE TABLE executions ("
+                "id TEXT, job_id TEXT, status TEXT, source TEXT, started_at TEXT, "
+                "finished_at TEXT, error TEXT, delivery_outcome TEXT, scheduled_instant TEXT, commit_sha TEXT)"
+            )
+            conn.execute(
+                "INSERT INTO executions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    "exec-clean-1",
+                    "daily-report",
+                    "completed",
+                    "cron",
+                    "2026-12-23T07:00:00+00:00",
+                    "2026-12-23T07:05:00+00:00",
+                    "",
+                    "delivered",
+                    "",
+                    "",
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        (cron_dir / "suggestions.json").write_text(
+            json.dumps([
+                {
+                    "id": "sug-1",
+                    "title": "Add weekly digest",
+                    "description": "Summarize weekly cron reports",
+                    "source": "cron",
+                    "dedup_key": "weekly-digest",
+                    "status": "pending",
+                    "created_at": "2026-12-23T10:00:00+00:00",
+                }
+            ]),
+            encoding="utf-8",
+        )
+
+    def test_signals_dismiss_and_mute_confirm_persist_and_reload_from_disk(self):
+        hermes_dir = make_test_tempdir(prefix="places-hermes-")
+        omh_dir = make_test_tempdir(prefix="places-omh-")
+        self.addCleanup(hermes_dir.cleanup)
+        self.addCleanup(omh_dir.cleanup)
+        hermes_home = Path(hermes_dir.name)
+        omh_home = Path(omh_dir.name)
+        self._seed_signals_home(hermes_home)
+
+        app, client = make_app(environ={"HERMES_HOME": str(hermes_home), "OMH_HOME": str(omh_home)})
+        app.shared_gateway = app._places_change_events = True
+        self.addCleanup(app._stop_places)
+
+        def press_on(target_app, char, *, ctrl=False):
+            target_app._on_input(Key(CHAR, char, ctrl=ctrl))
+
+        def wait_on(target_app, predicate):
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                target_app._take_places()
+                if predicate():
+                    return
+                time.sleep(0.005)
+            self.fail("Places did not settle")
+
+        def screen_text(target_app) -> str:
+            target_app._render()
+            return "\n".join(target_app.terminal.screen.lines())
+
+        send(app, "/signals")
+        wait_on(app, lambda: app._places_cache.get("signals") is not None and len(app._places_cache["signals"].initiatives) == 2)
+        self.assertEqual(app._places_signals, 2)
+        before = screen_text(app)
+        self.assertIn("Cron incident (runtime): nightly-backup", before)
+        self.assertIn("Pending suggestion: Add weekly digest", before)
+        self.assertIn("daily-report", before)
+
+        def resize_terminal() -> None:
+            app.terminal.screen.resize(40, 120)
+            app._on_resize()
+
+        # Confirmation must disarm on Esc, focus loss, resize, and Place switch.
+        for cancel in (
+            lambda: app._on_input(Key(ESCAPE)),
+            lambda: app._on_input(Key("focus-out")),
+            resize_terminal,
+            lambda: press_on(app, "1"),
+        ):
+            press_on(app, "d")
+            self.assertIn("Dismiss this signal locally? [y/Esc]", screen_text(app))
+            cancel()
+            press_on(app, "y")
+            if app.pager.place != "signals":
+                press_on(app, "2")
+                wait_on(app, lambda: app.pager.place == "signals" and not app.pager._pane.loading)
+        self.assertEqual(app._places_signals, 2)
+
+        # Dismiss the first active signal (cron incident) through real hub key handling.
+        press_on(app, "d")
+        press_on(app, "y")
+        after_dismiss = screen_text(app)
+        self.assertNotIn("nightly-backup", after_dismiss)
+        self.assertIn("Pending suggestion: Add weekly digest", after_dismiss)
+        self.assertEqual(app._places_signals, 1)
+
+        # Mute the pending suggestion rule through real hub key handling.
+        press_on(app, "u")
+        self.assertIn("Underlying reports stay readable. [y/Esc]", screen_text(app))
+        press_on(app, "y")
+        after_mute = screen_text(app)
+        self.assertNotIn("Add weekly digest", after_mute)
+        # Underlying completed report remains readable in Signals and Inbox.
+        self.assertIn("daily-report", after_mute)
+        self.assertEqual(app._places_signals, 0)
+
+        reader = app._places_reader
+        assert reader is not None
+        self.assertTrue(reader.wait_idle())
+        press_on(app, "q")
+        # Quiet chip in Chat reflects the 0 active signals count.
+        self.assertEqual((app._places_inbox, app._places_signals), (0, 0))
+
+        # Preferences persisted strictly under OMH_HOME (never Hermes config or SQLite DB).
+        prefs_file = preferences_path(omh_home, "default")
+        assert prefs_file is not None
+        self.assertTrue(prefs_file.is_file())
+        self.assertFalse((hermes_home / "tui").exists())
+        reloaded_store = InitiativePreferenceStore.load(prefs_file)
+        dismissed_ids, muted_keys = reloaded_store.snapshot()
+        self.assertEqual(len(dismissed_ids), 1)
+        self.assertIn("profile:default|suggestion:weekly-digest", muted_keys)
+
+        # Restart with a fresh App instance: preferences reload from disk off render thread and rows stay gone.
+        app2, client2 = make_app(environ={"HERMES_HOME": str(hermes_home), "OMH_HOME": str(omh_home)})
+        app2.shared_gateway = app2._places_change_events = True
+        self.addCleanup(app2._stop_places)
+        send(app2, "/signals")
+        wait_on(app2, lambda: app2._places_cache.get("signals") is not None)
+        restarted_screen = screen_text(app2)
+        self.assertNotIn("nightly-backup", restarted_screen)
+        self.assertNotIn("Add weekly digest", restarted_screen)
+        self.assertIn("daily-report", restarted_screen)
+        self.assertEqual(app2._places_signals, 0)
+        press_on(app2, "q")
+
+        # Ctrl+S ranking skips dismissed/muted signals and lands on unread Inbox (keeping Inbox report readable).
+        press_on(app2, "s", ctrl=True)
+        # The first read ranks the landing; arriving on Inbox re-reads it under a new fence.
+        for reads in (1, 2):
+            wait_on(app2, lambda: len(sent(client2, "inbox.list")) == reads)
+            answer_call(app2, client2, "inbox.list", {
+                "items": [{"session_id": "run-1", "job_name": "Weekly digest report",
+                           "preview": "Underlying report body", "unread": True}],
+                "unread_count": 1,
+            })
+        wait_on(app2, lambda: app2.pager is not None and app2.pager.place == "inbox" and not app2.pager._pane.loading)
+        self.assertIn("Weekly digest report", screen_text(app2))
+        press_on(app2, "q")
+
+        # Profile scoping: another profile does not inherit default's dismiss/mute preferences.
+        work_app, _ = make_app(environ={"HERMES_HOME": str(hermes_home), "OMH_HOME": str(omh_home)})
+        work_app.launch_profile = "work"
+        self.addCleanup(work_app._stop_places)
+        send(work_app, "/signals")
+        wait_on(work_app, lambda: work_app._places_cache.get("signals") is not None)
+        self.assertEqual(work_app._places_signals, 2)
+        work_screen = screen_text(work_app)
+        self.assertIn("nightly-backup", work_screen)
+        self.assertIn("Add weekly digest", work_screen)
+        press_on(work_app, "q")
+
+        # Corrupt preference file degrades safely without crashing.
+        prefs_file.write_text("{corrupt json", encoding="utf-8")
+        corrupt_app, _ = make_app(environ={"HERMES_HOME": str(hermes_home), "OMH_HOME": str(omh_home)})
+        self.addCleanup(corrupt_app._stop_places)
+        send(corrupt_app, "/signals")
+        wait_on(corrupt_app, lambda: corrupt_app._places_cache.get("signals") is not None)
+        self.assertEqual(corrupt_app._places_signals, 2)
+        press_on(corrupt_app, "q")
+
+        # Unwritable (symlink) preference target fails safely in memory and notices without crashing.
+        prefs_file.unlink()
+        decoy = omh_home / "decoy.json"
+        decoy.write_text("{}", encoding="utf-8")
+        prefs_file.symlink_to(decoy)
+        ro_app, _ = make_app(environ={"HERMES_HOME": str(hermes_home), "OMH_HOME": str(omh_home)})
+        self.addCleanup(ro_app._stop_places)
+        send(ro_app, "/signals")
+        wait_on(ro_app, lambda: ro_app._places_cache.get("signals") is not None)
+        press_on(ro_app, "d")
+        press_on(ro_app, "y")
+        self.assertEqual(ro_app._places_signals, 1)
+        assert ro_app._places_reader is not None
+        self.assertTrue(ro_app._places_reader.wait_idle())
+        wait_on(ro_app, lambda: any("memory only" in str(b) for b in ro_app.transcript.blocks))
+        self.assertEqual(decoy.read_text(encoding="utf-8"), "{}")
+
+    def test_inbox_detail_error_renders_and_new_chat_preserves_images_and_respects_intakes(self):
+        from omh.tui.app import Attachment, Intake
+
+        send(self.app, "/inbox")
+        self.inbox()
+        self.app._on_input(Key(ENTER, ""))
+        self.until(lambda: len(sent(self.client, "session.transcript")) == 1)
+        answer_call(self.app, self.client, "session.transcript", error={"code": -32000, "message": "db locked"})
+        self.app._render()
+        self.assertIn("Transcript unavailable: db locked", "\n".join(self.app.terminal.screen.lines()))
+
+        # Attached draft image stays in composer across `n`, while an in-flight intake blocks `n`.
+        img = Attachment("/tmp/a.png", "a.png", "1x1", label="[Image #1]", data=b"png")
+        self.app.composer.insert_image("[Image #1]", img)
+        self.app.intakes.append(Intake(owner=self.app._screen_owner()))
+        self.key("n")
+        self.key("y")
+        self.assertFalse(sent(self.client, "session.create"))
+        self.app.intakes.clear()
+        self.key("n")
+        self.key("y")
+        self.until(lambda: len(sent(self.client, "session.create")) == 1)
+        answer_call(self.app, self.client, "session.create", {"session_id": "new-s2", "stored_id": "new-s2"})
+        self.assertEqual(list(self.app.composer.images.values()), [("[Image #1]", img)])
