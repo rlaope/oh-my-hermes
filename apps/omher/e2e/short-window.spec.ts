@@ -1,5 +1,6 @@
 // A short window: every part of the sidebar (BOTS, ROOMS, TERMINALS, the footer) keeps its own place and each row can be
-// scrolled to and pressed, on a phone and in a desktop window down to its least height (520px).
+// scrolled to and pressed, on a phone and in a desktop window down to its least height (520px); the Room settings
+// popover ends inside the window with Save in reach.
 import { expect, test, type Page } from "@playwright/test";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -111,4 +112,25 @@ test.describe("a short desktop window", () => {
       await page.locator(".side .search input").fill("o");
       await expect.poll(() => wrong(page)).toEqual([]);
     });
+
+  test("Room settings ends inside the window and scrolls to Save", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await rooms(1);
+    await page.setViewportSize({ width: 1280, height: 600 });
+    await page.goto("/");
+    await page.getByTestId("side-room-room-short-0").click();
+    await page.getByTestId("room-settings-btn").click();
+    const pop = page.getByTestId("room-settings-pop");
+    for (const height of [600, 520]) {
+      await page.setViewportSize({ width: 1280, height });
+      const box = (await pop.boundingBox())!;
+      expect(box.y + box.height).toBeLessThanOrEqual(height - 8);
+      await pop.evaluate((e) => (e.scrollTop = e.scrollHeight));
+      const save = (await page.getByTestId("room-settings-save").boundingBox())!;
+      expect(save.y + save.height).toBeLessThanOrEqual(box.y + box.height);
+    }
+    // a taller window shows the whole form, nothing to scroll
+    await page.setViewportSize({ width: 1280, height: 820 });
+    expect(await pop.evaluate((e) => e.scrollHeight - e.clientHeight)).toBe(0);
+  });
 });

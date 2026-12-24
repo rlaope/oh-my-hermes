@@ -29,7 +29,8 @@ All notable changes will be documented here.
   phone, and in a desktop window under about 650px tall, the Rooms heading lay over
   Terminals and its rows could not be pressed. The phone's sidebar now scrolls as one
   list. On the desktop Rooms keeps at least one row, and under 600px the tiles of bots
-  scrolled out of view give their place to the lists.
+  scrolled out of view give their place to the lists. Room settings scrolls in a short
+  window, so Save can be reached.
 - **A new install hands project work to a worker without a step by hand.** After
   the first `omh setup`, "add this feature to my repo" in the chat becomes a card,
   the main profile works it in a session of its own, and one checked result comes
