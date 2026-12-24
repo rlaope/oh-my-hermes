@@ -74,7 +74,7 @@ from ..paths import (
     managed_command_venv_dir,
     managed_current_workflow_pack_dir,
 )
-from ..plugin_bundle.omh import runtime_paths
+from ..plugin_bundle.omh import card_contract, runtime_paths
 from ..plugin_bundle.omh.installed_skills import (
     TIER_CREATE_DIR,
     TIER_EXTERNAL,
@@ -106,6 +106,8 @@ from ..plugin_observations import (
 from ..plugin_pack import PLUGIN_NAME, inspect_plugin_bundle
 from ..install.plugin_pack import HERMES_PLUGIN_UPDATE_COMMAND, host_managed_plugin
 from ..install.config_reversal import MANAGED_CONFIG_WRITES_STATE_KEY, PLUGIN_OMH_HOME_KEY, load_managed_config_writes
+from ..install.hand_over import worker_problem
+from ..install.lifecycle_safety import primary_hermes_home
 from ..runtime.artifacts import read_state, read_state_error
 from ..skill_pack import CORE_SKILLS, builtin_skill_templates
 from ..system.security_posture import SECURITY_POSTURE_ENV_VAR, STRICT_POSTURE, resolve_security_posture
@@ -568,6 +570,7 @@ def run_doctor(paths: OmhPaths, *, state_write: bool = True) -> list[Check]:
     checks.append(_tui_own_runtime_check(paths))
     checks.append(_auto_resume_check(paths))
     checks.extend(_hermes_gateway_checks(paths))
+    checks.extend(hand_over_checks(paths, config_text))
     checks.append(_gateway_health_check(paths))
     checks.append(_delegation_protocol_platform_check(paths))
     checks.append(_delegate_route_fallback_chain_check(paths))
@@ -983,6 +986,23 @@ def _tui_own_runtime_check(paths: OmhPaths) -> Check:
         f"{status.built_from}, {status.skill_count} skills{profiles}, no messaging credential; {gateway}",
         detail=detail,
     )
+
+
+def hand_over_checks(paths: OmhPaths, config_text: str) -> list[Check]:
+    """Whether a worker can take what the main chat hands over; nothing to say while it keeps its work."""
+    from .hermes_gateway import gateway_is_running
+
+    if card_contract.setting(paths.hermes_home, "main_session") != "free":
+        return []
+    try:
+        problem = worker_problem(paths.hermes_home, config_text)
+    except (OSError, ValueError) as exc:
+        problem = str(exc)
+    if not problem and not gateway_is_running(primary_hermes_home(paths.hermes_home)):
+        problem = "Hermes' gateway starts the worker, and it is not running. `hermes gateway start` starts it"
+    why, _, action = problem.partition(". ")
+    said = f"the chat does project work itself for now, since no worker takes it: {why}" if why else "the chat gives project work to a worker"
+    return [Check("hand_over", True, said, severity="warning" if why else "ok", next_action=action)]
 
 
 def _hermes_gateway_checks(paths: OmhPaths) -> list[Check]:

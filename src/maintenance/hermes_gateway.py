@@ -744,6 +744,10 @@ def _fresh_wait_line(log_path: Path, now: float) -> tuple[int, int] | None:
     return int(match["units"]), max(0, round(int(match["left"]) - age))
 
 
+def gateway_is_running(hermes_home: Path) -> bool:
+    return _running_gateway_record(hermes_home, time.time()) is not None
+
+
 def _running_gateway_record(hermes_home: Path, now: float) -> dict[str, object] | None:
     """`gateway_state.json` when every file agrees its gateway runs in this home now, else None.
 

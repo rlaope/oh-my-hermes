@@ -45,6 +45,7 @@ SUBCOMMAND_REGISTRARS: dict[str, tuple[str, str]] = {
     "doctor": ("setup", "_add_top_level_commands"),
     "ecosystem": ("ecosystem", "_add_ecosystem_commands"),
     "goal": ("goal", "_add_goal_commands"),
+    "handover": ("setup", "_add_top_level_commands"),
     "handoff-risk-scan": ("handoff_risk_scan", "add_handoff_risk_scan_command"),
     "harness": ("docs", "_add_harness_commands"),
     "hermes": ("hermes", "_add_hermes_commands"),
@@ -571,6 +572,7 @@ def build_fast_parser(registrar) -> argparse.ArgumentParser:
 def run_command(args: argparse.Namespace, raw_argv: list[str]) -> int:
     """Run a parsed subcommand: the tail `omh.commands.main.main` and the fast path share."""
     from ..core.errors import OmhError
+    from ..plugin_bundle.omh.runtime_paths import RuntimeBindingError
     from .bare_launch import _TUI_PASSTHROUGH_OPTIONS
     from .common import set_json_output_pretty
 
@@ -594,6 +596,9 @@ def run_command(args: argparse.Namespace, raw_argv: list[str]) -> int:
         return int(args.func(args))
     except OmhError as exc:
         print(f"omh: {exc}", file=sys.stderr)
+        return 2
+    except RuntimeBindingError as exc:
+        print(f"omh: {exc}; config.yaml in the Hermes home has to be plain YAML in UTF-8", file=sys.stderr)
         return 2
 
 

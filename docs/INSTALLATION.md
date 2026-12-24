@@ -4982,8 +4982,10 @@ setting.
 
 ### A main chat that stays free
 
-Off by default. When a profile chooses it, one line in the chat is enough. The
-chat does small jobs itself: a message, a mail, a reminder, a note, a skill, an
+One line in the chat is enough. A new install has this in the main profile.
+Anywhere else `omh handover on` switches it on, `omh handover off` off again, and
+`--profile <name>` names a bot profile; `omh setup` and `omh update` change
+nothing about an install that is there already. The chat does small jobs itself: a message, a mail, a reminder, a note, a skill, an
 account to connect. Work on a project becomes one task for a Hermes board worker,
 and you get one acknowledgement and one result. You never name a mode. It covers
 the omher app's main chat, the `omh` terminal, Hermes Desktop and messaging
@@ -5031,22 +5033,38 @@ chats, but not Hermes' own terminal chat (`hermes`).
 - All of this needs Hermes' gateway to run. While it is off nothing starts and
   nobody is messaged; goals wait on the board and go on when it is back.
 
-Settings of the profile's `config.yaml`:
+The command sets these in the profile's `config.yaml`, all of them or none. A
+value of your own stays, and `off` takes back only what the command noted that it
+wrote, plus the switch itself. When a setting of yours stands against it, or `off`
+could not give the file back, nothing changes and the command says why.
+
+| Setting | Value | What for |
+| --- | --- | --- |
+| `plugins.entries.omh.settings.main_session` | `free` | the chat hands work over, and cards are held to their contract |
+| `platform_toolsets.<platform>` | `kanban` added to every list that is there | the chat can file a card. `x_search` goes in beside it, since Hermes would otherwise drop X search for an xAI login. Without a `cli` list one is added |
+| `kanban.default_assignee` | the profile itself | who works the cards. Hermes runs a card in a session of its own, so no second profile is needed. Name another profile here and the chat gives its work to that one, once `omh handover on --profile <name>` ran for it |
+| `kanban.auto_decompose` | `false` | a worker's second question waits for you. With Hermes' default, `true`, Hermes plans such a task anew and runs it without your answer |
+| `delegation.oneshot_max_children` | `3` | a worker may start three helpers; Hermes' default is two |
+
+Worth setting yourself:
 
 | Setting | Value | What it changes for workers |
 | --- | --- | --- |
-| `plugins.entries.omh.settings.main_session` | `free` | cards are held to their contract, and one reminder line says who reads the report. `card_contract: off` beside it lifts the contract |
 | `model.default` | `claude-sonnet-5-6` | the worker runs the same model. A smaller one is not recommended: Haiku got 4 of 12 follow-up messages right, Sonnet 12 |
-| `toolsets` | keep the list and add `kanban` | nothing; a worker has the board tools already. Scheduled and API sessions gain them |
 | `kanban.dispatch_interval_seconds` | `2` (Hermes' default is 60) | a worker starts within about 2 seconds of the hand-over instead of up to a minute |
-| `kanban.auto_decompose` | `false` | a worker's second question waits for you. With Hermes' default, `true`, Hermes plans such a task anew and runs it without your answer |
 | `display.platforms.<platform>.tool_progress` and `.interim_assistant_messages` | `off` and `false`, messaging chats only | nothing; the chat sends only the two messages |
 
 The project has to be a git repository, since a check counts for a commit. A
-profile with its own `platform_toolsets.<platform>` list needs `kanban` in that
-list instead; do not shorten `platform_toolsets.cli` for this, because the app,
-the terminal and every worker read it. Without the board tools a chat keeps all
-its tools. Start a new chat after changing `toolsets`.
+platform without a list of its own in `platform_toolsets`, such as Matrix, keeps
+doing the work in the chat. Do not shorten `platform_toolsets.cli` for this,
+because the app, the terminal and every worker read it. Without the board tools a
+chat keeps all its tools. Open a new chat after switching.
+
+The main profile's gateway (`hermes gateway start`) starts every worker. While it
+does not run, or the board lets nothing start, the chat does the work itself with
+all its tools, and hands over again from the first message after that. Each message
+asks Hermes anew. `omh doctor` names the reason and what helps; for another profile
+`omh handover on --profile <name>` does.
 
 ### Build identity
 

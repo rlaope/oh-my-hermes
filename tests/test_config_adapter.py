@@ -287,6 +287,19 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class QuotedMemoryProviderTests(unittest.TestCase):
+    """`"provider": x` is the same key to Hermes as `provider: x`."""
+
+    def test_a_provider_under_a_quoted_key_is_read_and_never_doubled(self) -> None:
+        for key in ('"provider"', "'provider'", "provider"):
+            with self.subTest(key=key):
+                taken, empty = (f"memory:\n    {key}: {value}\n    limit: 3\n" for value in ("honcho", "''"))
+                self.assertEqual(memory_provider_selection(taken), "honcho")
+                self.assertFalse(set_memory_provider(taken, "omh").changed)
+                self.assertEqual(set_memory_provider(empty, "omh").text, "memory:\n    provider: omh\n    limit: 3\n")
+                self.assertEqual(clear_memory_provider(taken, "honcho").text, "memory:\n    provider: ''\n    limit: 3\n")
+
+
 class ExternalDirRegistrationTests(unittest.TestCase):
     """The installer registers `current/skills`; a running command knows only
     its generation directory. Measured live 2026-09-08: doctor and probe

@@ -225,9 +225,9 @@ def _section_lists(config_text: str, section: str, *keys: str) -> tuple[dict[str
             plain = plain and (not value or value in _BARE_YAML_NULLS)
         followed = followed and plain
         for key, listed, items in children:
-            if key in lists:
+            if key in lists or not keys:
                 values, plain = _list_values(listed, items)
-                lists[key] += values
+                lists[key] = lists.get(key, []) + values
                 followed = followed and plain
     return lists, followed
 
@@ -1946,7 +1946,7 @@ def set_memory_provider(config_text: str, name: str) -> ConfigChange:
             break
         if _is_key_at(line, indent):
             key, _, _rest = line.strip().partition(":")
-            if key.strip() == "provider":
+            if key.strip().strip("\"'") == "provider":
                 lines[idx] = provider
                 return ConfigChange(True, "set memory.provider", "\n".join(lines) + "\n")
 
@@ -1969,7 +1969,7 @@ def clear_memory_provider(config_text: str, name: str) -> ConfigChange:
         if not _is_key_at(line, indent):
             continue
         key, _, _rest = line.strip().partition(":")
-        if key.strip() == "provider" and _enclosing_section(lines, idx) == "memory":
+        if key.strip().strip("\"'") == "provider" and _enclosing_section(lines, idx) == "memory":
             lines[idx] = " " * indent + "provider: ''"
             return ConfigChange(True, "cleared memory.provider", "\n".join(lines) + "\n")
     return ConfigChange(False, "memory.provider line not found", config_text)
@@ -2379,7 +2379,7 @@ def _section_scalars(
             values.append(read(stripped[len(dotted) :]))
         elif _is_key_at(line, indent):
             candidate, separator, rest = stripped.partition(":")
-            if separator and candidate.strip() == key and _enclosing_section(lines, index) == section:
+            if separator and candidate.strip().strip("\"'") == key and _enclosing_section(lines, index) == section:
                 values.append(read(rest))
     return values
 

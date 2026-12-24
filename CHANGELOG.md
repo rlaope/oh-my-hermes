@@ -17,8 +17,18 @@ All notable changes will be documented here.
   other news of goals and Outcomes is one message in 24 hours at most, and none for
   7 days after one you did not answer. "Stop that" is final.
   See [A main chat that stays free](docs/INSTALLATION.md#a-main-chat-that-stays-free).
+- **A new install hands project work to a worker without a step by hand.** After
+  the first `omh setup`, "add this feature to my repo" in the chat becomes a card,
+  the main profile works it in a session of its own, and one checked result comes
+  back: no second profile, no tool to switch on, no rule to write. `omh handover
+  off` turns it off and gives the config back as it was. Nothing changes by itself
+  in an install that is there already: `omh handover on` turns it on, and
+  `--profile <name>` names a bot profile. A setting of yours is never overwritten;
+  when one stands against it, nothing changes and the command says which.
+  While nothing takes a card, such as without Hermes' background service, the chat
+  does the work itself; `omh doctor` names the reason.
 - **One line is enough, and the chat stays free.** With
-  `plugins.entries.omh.settings.main_session: free` (off by default) and Hermes'
+  `plugins.entries.omh.settings.main_session: free` and Hermes'
   `kanban` tools, the omher main chat, the `omh` terminal and messaging chats do
   small jobs themselves, such as a message, a mail or a reminder, and turn work on
   a project into a card for a board worker. The card closes only after its check
@@ -79,6 +89,9 @@ All notable changes will be documented here.
   on, it changes nothing and says so. Profiles that have OMH on keep it; one an
   earlier version switched on stays on until you run
   `hermes -p <name> plugins disable omh`.
+- **`omh uninstall` no longer crashes on a Hermes profile it cannot read.** It
+  removes nothing, names the profile and asks you to repair its config. A memory
+  provider written as `"provider": ...` is read, so OMH does not add a second one.
 - **omher 1.3.8.** ⌘T opens a terminal at once, opening the app no longer jumps to Settings, files and websites open beside the chat, Rooms get a board, and your phone's browser can reach omher when you turn that on.
   - ⌘T (Ctrl+Shift+T off macOS) starts a terminal on your default shell (Settings › Terminal › Default shell), in the folder of the terminal you are in. ⌘N still opens the menu to pick an agent, a folder or another shell, and there ↑ and ↓ go past the small shell arrow, so Enter on Terminal starts one (#4128).
   - A warning shown in the background no longer makes the next switch to omher open Settings › General. Click the warning or its sidebar chip to open it; on macOS the system does not report a click on the warning, so use the chip there (#4102).

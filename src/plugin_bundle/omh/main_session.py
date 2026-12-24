@@ -139,13 +139,12 @@ def _chat(home: Path, session: str) -> tuple[str, str, str] | None:
 
 def _hand_over(home: Path) -> str:
     folder = _safe(runtime_paths.runtime_cwd)
-    profile = home.name if home.parent.name == "profiles" else "default"
     place = f" with workspace_kind dir and workspace_path {folder}, or the folder the person names" if folder else ""
     board = " Use the board even where a note in this chat offers omher-thread blocks." if omher_turn() else ""
     return ("[OMH main session] You do small jobs yourself, now and without a task: a message, a mail, a reminder, a note, a skill, an account to "
             "connect, whatever your own and connected tools settle in a few calls. You answer conversation and questions about files, the "
             f"web, tasks or how one would do something. Whatever changes a project, runs something or takes research goes to the worker "
-            f"`{profile}` as one task{place}; never do it here, nor turn it down for a tool you lack: the worker has it.{board} A complaint, a "
+            f"`{card_contract.worker(home)}` as one task{place}; never do it here, nor turn it down for a tool you lack: the worker has it.{board} A complaint, a "
             "wish or a hint that something in the project is wrong is such work too, however vague: file the task that finds the cause and "
             "settles it, not a diagnosis or a list of things to check.\n"
             "First look up what the card needs, in a few quick reads: the project, your memory, earlier tasks. Then write the body "
@@ -166,6 +165,28 @@ def _hand_over(home: Path) -> str:
             "Leave out steps and design, the worker chooses them. Decide small things yourself. Only when nothing here can answer "
             "and a wrong guess would waste the work, ask one question with options instead. Write nothing to the person before the "
             "task exists.")
+
+
+def _nobody(home: Path) -> str:
+    """Why nobody takes and checks a card of this chat now, as Hermes' board code answers for the main profile; "" when somebody does.
+
+    The main profile's gateway starts every card. A chat's own gateway proves nothing: it starts cards only when no other did at its start.
+    """
+    from hermes_cli import kanban, kanban_db_dispatch
+    from hermes_constants import reset_hermes_home_override, set_hermes_home_override
+
+    root, worker = kanban_board_reader.hermes_root(home), card_contract.worker(home)
+    scope = set_hermes_home_override(root)
+    try:
+        started, why = kanban._check_dispatcher_presence(root)
+        limit, takes = kanban_db_dispatch.resolve_dispatch_caps()["max_spawn"], kanban_db_dispatch._profile_exists_fn()
+    finally:
+        reset_hermes_home_override(scope)
+    if not started:
+        return why
+    if limit is not None and limit < 1 or takes and not takes(worker):
+        return f"Hermes starts no card for {worker}; `omh doctor` says why."
+    return "" if card_contract.enabled(home, worker) else f"OMH checks no cards of {worker}; `omh doctor` says what helps."
 
 
 def open_turn(**kwargs: Any) -> dict[str, str] | None:
@@ -195,8 +216,12 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
     kind, _, whose = key.split(":", 3)[-1].partition(":")  # `build_session_key`: a direct chat is its chat's, a shared one names nobody
     place = ":".join(filter(None, chat[1:]))
     person = frozenset() if kind == "dm" or whose in (place, f"{scope}:{place}") else _ids(chat[0], user, other)
-    turn = _turns[str(kwargs["turn_id"])] = _Turn(chat, key, person, profile or current_profile_name("default"), home, _hand_over(home),
-                                                  turn_origin())
+    turn = _Turn(chat, key, person, profile or current_profile_name("default"), home,
+                 _hand_over(home), turn_origin())
+    if turn.origin != "kanban_wake" and (why := _safe(_nobody, home, failed="")):  # cannot tell: hand over
+        left = [f"- {task} \"{rows[-1]['title']}\"" for (_, task), rows in _events(turn, "t.status = 'ready'", kinds=("created",)).items()]
+        return {"context": "\n".join([f"[OMH main session] Nobody works on these tasks now. {why}", *left])} if left else None
+    _turns[str(kwargs["turn_id"])] = turn
     while len(_turns) > 500:
         del _turns[next(iter(_turns))]
     if turn.origin == "kanban_wake":
@@ -254,7 +279,7 @@ def _ids(platform: str, *ids: str | None) -> frozenset[str]:
     return frozenset(filter(None, ids))
 
 
-def _events(turn: _Turn, where: str, *values: str) -> dict[tuple[str, str], list[sqlite3.Row]]:
+def _events(turn: _Turn, where: str, *values: str, kinds: tuple[str, ...] = _NEWS) -> dict[tuple[str, str], list[sqlite3.Row]]:
     """(board, task) -> its news for this conversation, oldest first. `ping`: the last event Hermes' plain notice told; a local chat has none."""
     found: dict[tuple[str, str], list[sqlite3.Row]] = {}
     query = ("SELECT e.id, e.run_id, e.kind, e.payload, r.summary, t.id AS task, t.title, t.body, t.status, "
@@ -262,13 +287,13 @@ def _events(turn: _Turn, where: str, *values: str) -> dict[tuple[str, str], list
              "FROM kanban_notify_subs s JOIN tasks t ON t.id = s.task_id JOIN task_events e ON e.task_id = t.id "
              "LEFT JOIN task_runs r ON r.id = e.run_id WHERE s.platform = ? AND s.chat_id = ? AND "
              "COALESCE(s.thread_id, '') = ? "
-             f"AND COALESCE(s.notifier_profile, '') IN ('', ?) AND e.kind IN ({','.join('?' * len(_NEWS))}) AND {where} ORDER BY e.id")
+             f"AND COALESCE(s.notifier_profile, '') IN ('', ?) AND e.kind IN ({','.join('?' * len(kinds))}) AND {where} ORDER BY e.id")
     for board in kanban_board_reader.board_slugs(turn.home):
         if path := kanban_board_reader.kanban_db_path(turn.home, board):
             try:
                 with closing(connect_readonly(path, timeout=1.0)) as db:
                     db.row_factory = sqlite3.Row
-                    for row in db.execute(query, (*turn.chat, turn.profile, *_NEWS, *values)):
+                    for row in db.execute(query, (*turn.chat, turn.profile, *kinds, *values)):
                         theirs = turn.person and _ids(turn.chat[0], row["user_id"], row["user_id_alt"])
                         if not theirs or theirs & turn.person:
                             found.setdefault((board, row["task"]), []).append(row)

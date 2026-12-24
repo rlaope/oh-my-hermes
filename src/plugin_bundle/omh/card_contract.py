@@ -63,6 +63,17 @@ def enabled(hermes_home: str | Path, assignee: object = "") -> bool:
     return setting(home, "main_session") == "free" if value is None else value in {"1", "true", "on", "yes"}
 
 
+def worker(home: Path, config_text: str | None = None) -> str:
+    """Who works the cards this home's chat files: the person's `kanban.default_assignee`, else the profile itself."""
+    try:
+        text = (home / "config.yaml").read_text(encoding="utf-8") if config_text is None else config_text
+        named = str(runtime_paths.config_scalar_text(text, ("kanban", "default_assignee")) or "").strip().lower()
+    except (OSError, UnicodeDecodeError, runtime_paths.RuntimeBindingError):
+        named = ""
+    own = home.name if home.parent.name == "profiles" and home.name != "omh-tui" else "default"  # the terminal's own profile
+    return named if _PROFILE_ID_RE.fullmatch(named) else own
+
+
 def setting(home: Path, name: str) -> str | None:
     try:
         value = runtime_paths.plugin_setting_text((home / "config.yaml").read_text(encoding="utf-8"), name)
