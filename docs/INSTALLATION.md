@@ -5130,9 +5130,11 @@ chats, but not Hermes' own terminal chat (`hermes`).
   model call that is under way then still finishes. Another command, target, budget
   or folder, or a changed measuring script, needs a new yes. A run that crashed
   before OMH could measure stands as `?` in the history, and one without recorded
-  tokens is asked about. An Outcome that ended or was stopped never starts again. Its
-  question waits too in the 7 days after a message you did not answer, until you
-  write.
+  tokens is asked about. After two runs in a row that brought the number no closer it
+  pauses and asks you, with the readings. OMH reads the number up to five times
+  before a worker starts or the Outcome ends, so one odd reading decides nothing. An
+  Outcome that ended or was stopped never starts again. Its question waits too in the
+  7 days after a message you did not answer, until you write.
 - "Keep the open todos below 5" is an Outcome too, and may be true today. The same
   schedule measures it at every look, without a model. While the number is where it
   should be, nothing runs, nobody is told, and the card gets no line. When it leaves,
