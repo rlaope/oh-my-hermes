@@ -80,6 +80,19 @@ function steeredTurn(): AppState {
   return { ...s, chats: { ...s.chats, kami: reduceQueue(s.chats.kami, { type: "queue.steered", bot: "kami", id: "local-2", ok: true, now: T0 + 2100 }) } };
 }
 
+it("counts only what the person sends or retries, not when it goes out, is taken, restored or read back", () => {
+  let s = steeredTurn();
+  const sends = () => s.chats.kami.sends;
+  expect(sends()).toBe(2);
+  s = reduce(s, { type: "local.user", bot: "kami", id: "local-3", text: "restored", now: T0 + 3000, held: true, silent: true });
+  s = reduce(s, { type: "queue.take", bot: "kami", id: "local-3", now: T0 + 4000 });
+  s = reduce(s, { type: "chat.opened", bot: "kami", res: opened(true), now: T0 + 5000 });
+  s = reduce(s, { type: "send.failed", bot: "kami", id: "local-3", error: "no answer" });
+  expect(sends()).toBe(2);
+  s = reduce(s, { type: "send.retry", bot: "kami", id: "local-3" });
+  expect(sends()).toBe(3);
+});
+
 describe("a re-read mid-turn keeps the live block where it was", () => {
   it("under the steered message, whether Hermes has saved that message yet or not", () => {
     const s = steeredTurn();

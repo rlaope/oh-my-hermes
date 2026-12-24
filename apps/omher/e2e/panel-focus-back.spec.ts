@@ -86,3 +86,18 @@ test("in a split, the first open of the panel remembers the pane that had the ke
   await toggle(page, false);
   await expect.poll(() => where(page)).toBe(`session:${right}`);
 });
+
+test("a terminal's side panel: the heading over its subagents starts where the text under it does", async ({ page }) => {
+  await openApp(page);
+  await newTerminal(page);
+  await page.getByTestId("panel-button").first().click();
+  const panelRuns = page.getByTestId("panel-runs");
+  const heading = panelRuns.getByText("This session's subagents");
+  await expect(heading).toBeVisible();
+  const left = await heading.evaluate((el) => {
+    const r = document.createRange();
+    r.selectNodeContents(el);
+    return r.getBoundingClientRect().left - el.closest(".pn-sec")!.getBoundingClientRect().left;
+  });
+  expect(Math.abs(left)).toBeLessThan(1);
+});

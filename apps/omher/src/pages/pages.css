@@ -2150,6 +2150,12 @@
      textareas moves the window instead of selecting text. Buttons are already no-drag, text boxes are not. */
   -webkit-app-region: no-drag;
 }
+/* in a window shorter than the form it scrolls, so Save at its end stays in reach */
+.window:not(.narrow) .rm-set-pop {
+  max-height: calc(100dvh - 60px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .rm-set-sec {
   display: flex;
   flex-direction: column;

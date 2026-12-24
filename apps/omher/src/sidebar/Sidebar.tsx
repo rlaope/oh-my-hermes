@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { getRestarts } from "./restart";
 import "./sidebar.css";
 import { getStore, selectAsks, selectSidebarBots, useStore } from "../state/store";
@@ -28,7 +28,7 @@ import { Dock } from "./Dock";
 import { useBotsAbove } from "./dockState";
 import { revealBotTop, revealPending, wholeTopOf } from "./revealBot";
 import { useEdgeFade } from "./edgeFade";
-import { SplitDivider, useOpenBotRoom, useSideSplit } from "./SideSplit";
+import { SplitDivider, useSideSplit, useSplitMins } from "./SideSplit";
 
 /** The chevron's words for n threads of a cut bot below BOTS' edge (one function, so the list's ref stays put). */
 const hiddenBelowLabel = (n: number) => t("thread.hiddenBelow", { n });
@@ -44,7 +44,7 @@ import { PLATFORMS_POLL_MS } from "../platforms/platforms";
 import { matchesSearch, searchKey } from "../lib/textMatch";
 import { getLayoutSnapshot, useLayoutConfig, writeLayout } from "../layout/layoutConfig";
 import { RoomsSection } from "./RoomsSection";
-import { useNarrow } from "../app/narrow";
+import { useLow, useNarrow } from "../app/narrow";
 
 const sessionBackground = (target: EventTarget) => target instanceof Element && !target.closest(".ss-row, .tg-h, button, input, textarea, select, a, [contenteditable], [role=menu], [role=menuitem]");
 
@@ -74,6 +74,9 @@ function useRevealBot(bot: string | null, thread: string | null, inChat: boolean
 export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = {}) {
   const s = useStore();
   const narrow = useNarrow();
+  // BOTS, Rooms and TERMINALS under one another in one scrolled column: the phone's drawer, a window under 520px tall
+  const low = useLow();
+  const column = narrow || low;
   const [q, setQ] = useState("");
   const search = useRef<HTMLInputElement>(null);
   const [sessionMenu, setSessionMenu] = useState<{ x: number; y: number; focus: HTMLElement } | null>(null);
@@ -126,10 +129,14 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
   // the chevron under BOTS says how many of a cut bot's threads wait below it ("2 more")
   const botNav = useEdgeFade<HTMLElement>(botList, hiddenBelowLabel);
   // the dock: the bots scrolled out of view at the top of BOTS (none at the top: no dock)
-  const above = useBotsAbove(botList);
+  const above = useBotsAbove(botList, column);
   const scroller = useRef<HTMLDivElement>(null);
+  // another search is another list: its first match shows, however far down the column was
+  useLayoutEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = 0;
+  }, [needle]);
   const oneList = (rows: ReactNode) =>
-    narrow ? (
+    column ? (
       <div ref={scroller} className="side-scroll" data-testid="side-scroll">
         {rows}
       </div>
@@ -139,9 +146,6 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
   // BOTS | TERMINALS: auto (each takes what its rows need and they share the rest) or the share the person dragged
   const botSec = useRef<HTMLElement>(null);
   const termSec = useRef<HTMLElement>(null);
-  // a saved share never hides the open bot's threads: BOTS keeps room for its row and up to 3 of them
-  const openRoom = useOpenBotRoom(botSec, termSec, botList, s.selectedBot);
-  const split = useSideSplit(botSec, termSec, openRoom);
   const layout = useLayoutConfig();
   const focusTerminals = layout.config.view === "focus-terminals";
   const sidebarHidden = layout.config.sidebar.hidden;
@@ -152,6 +156,9 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
       : layout.config.sidebar.mode === "spaces-agents"
         ? saTab
         : "classic";
+  // a saved share never hides the open bot's threads: BOTS keeps room for its row and up to 3 of them
+  const mins = useSplitMins(botSec, termSec, botList, s.selectedBot, `${mode} ${column}`);
+  const split = useSideSplit(botSec, termSec, mins);
   const switchMode = useCallback((next: "classic" | "spaces" | "bots" | "agents") => {
     const cur = getLayoutSnapshot().config;
     if (next === "classic") {
@@ -194,8 +201,9 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
     void writeLayout({ ...cur, sidebar: { ...cur.sidebar, rail: !cur.sidebar.rail } });
   };
   const [roomsCollapsed, setRoomsCollapsed] = useState(false);
-  // auto (nothing dragged, no search, not in focus-terminals, classic split mode): each region as tall as its rows, or cut on a whole row
-  useAutoSplit(botSec, termSec, mode === "classic" && SESSIONS_ENTRY && !needle && !focusTerminals && split.share === null, [s.rooms.length, roomsCollapsed]);
+  // auto (nothing dragged, no search, not in focus-terminals, classic split mode): each region as tall as its rows, or cut on a whole row.
+  // Not in the one scrolled column, where each section is as tall as its rows.
+  useAutoSplit(botSec, termSec, !column && mode === "classic" && SESSIONS_ENTRY && !needle && !focusTerminals && split.share === null, [s.rooms.length, roomsCollapsed]);
 
   return (
     <aside
@@ -336,7 +344,7 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
       {oneList(
         <>
       {(mode === "classic" || mode === "bots") && (
-      <section ref={botSec} className={`side-sec${mode === "bots" ? " side-sec-full" : ""}${needle && bots.length === 0 ? " side-sec-fit" : ""}`} data-testid="side-bots" style={mode === "bots" || needle || narrow || focusTerminals ? undefined : split.bots}>
+      <section ref={botSec} className={`side-sec${mode === "bots" ? " side-sec-full" : ""}${needle && bots.length === 0 ? " side-sec-fit" : ""}`} data-testid="side-bots" style={mode === "bots" || needle || column || focusTerminals ? undefined : split.bots}>
         {/* the overview (working · quiet) sits on the BOTS header's right: it adds no height, so the sidebar's two
             regions keep the sizes their rows give them (autoSplit) */}
         <div className="side-sh side-sh-bots">
@@ -401,14 +409,14 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
         </nav>
       </section>
       )}
-      {(mode === "classic" || mode === "bots") && !focusTerminals && <RoomsSection needle={needle} onCollapsedChange={setRoomsCollapsed} />}
-      {mode === "classic" && SESSIONS_ENTRY && !narrow && <SplitDivider share={split.share} onDrag={split.onDrag} onReset={split.reset} onKey={split.onKey} />}
+      {(mode === "classic" || mode === "bots") && !focusTerminals && <RoomsSection needle={needle} column={column} onCollapsedChange={setRoomsCollapsed} />}
+      {mode === "classic" && SESSIONS_ENTRY && !column && <SplitDivider share={split.share} onDrag={split.onDrag} onReset={split.reset} onKey={split.onKey} />}
       {SESSIONS_ENTRY && mode === "classic" && (
       <section
         ref={termSec}
         className="side-sec"
         data-testid="side-sessions"
-        style={needle || narrow || focusTerminals ? undefined : split.terms}
+        style={needle || column || focusTerminals ? undefined : split.terms}
         tabIndex={-1}
         onPointerDown={(e) => {
           // Keep the previous focus available for Escape, before the right press can blur it.

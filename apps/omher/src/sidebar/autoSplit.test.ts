@@ -54,6 +54,14 @@ describe("auto BOTS | TERMINALS split", () => {
     // a few px left over is no band: the whole-row end stays
     expect(planSplit(576, b, t)).toEqual([300, 268]);
   });
+  it("halves a room too low for both minimums, in whole px that never add up to more than it", () => {
+    for (const room of [193, 150, 101]) {
+      const [hb, ht] = planSplit(room, rows(30, 200, 3), rows(30, 200, 3));
+      expect(hb + ht).toBe(room);
+      expect(Math.round(hb) + Math.round(ht)).toBe(room);
+      expect(Math.abs(hb - ht)).toBeLessThanOrEqual(1);
+    }
+  });
   it("keeps each region at least the minimum", () => {
     const [hb, ht] = planSplit(300, rows(30, 200, 3), rows(30, 200, 3));
     expect(hb).toBeGreaterThanOrEqual(96);

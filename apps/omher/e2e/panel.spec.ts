@@ -241,6 +241,8 @@ test("a bot with no other places opens Details from its name in the header", asy
   await page.goto("/");
   await page.getByTestId("bot-default").click();
   await expect(page.getByTestId("places")).toHaveCount(0);
+  // nothing after the name, so no "/" after it either
+  await expect(page.getByTestId("header").locator(".th-head-sep")).toHaveCount(0);
   const who = page.getByTestId("who");
   await expect(who).toHaveAttribute("title", /^Details \((⌘|Ctrl\+)\.\)$/);
   await who.click();
