@@ -1274,9 +1274,7 @@ absent is on). `omh auto-resume status` shows the mode, the shell hooks and the
 dropped sessions waiting, naming each terminal variable without its value.
 
 A new terminal reopens it too only after an explicit opt-in: `omh auto-resume
-shell install [--shell zsh|bash|powershell] [--dry-run]`, or a Yes to `omh
-setup`'s question (default No, asked on a terminal while the shell's rc exists
-without the block). It appends one block between `# >>> omh auto-resume >>>`
+shell install [--shell zsh|bash|powershell] [--dry-run]`. It appends one block between `# >>> omh auto-resume >>>`
 and `# <<< omh auto-resume <<<` at the end of `${ZDOTDIR:-$HOME}/.zshrc`,
 `~/.bashrc`, or PowerShell's current-user profile (`src/tui/shell_hook.py`),
 written through a temporary file and a rename with the file's mode kept; a

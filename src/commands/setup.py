@@ -2728,9 +2728,8 @@ def _setup_operator_summary(
 def _provider_operator_summary(paths: OmhPaths) -> dict[str, object]:
     """The providers routing counts after this setup, and the record's status.
 
-    A `--yes`, `--json`, or non-TTY setup asks no provider question, and
-    before this field it also said nothing about providers -- while the
-    chains were already reordering around whatever Hermes is linked to.
+    Setup asks no provider question, while the chains reorder around whatever
+    Hermes is linked to.
     `counted` is every provider row routing judges served marks against,
     each with where it was found (`recorded`, `login`, `config`, `env`);
     `document_status` is the record's own status, so an `invalid:` record

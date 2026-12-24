@@ -258,7 +258,9 @@ CLI keeps its own default model.
 Setup ends by sending the user's agent one message (one model call; `--skip-test`
 leaves it out). Report `agent_answer` from its JSON: only `answered` means that
 the agent works. Exit code 4 means that everything is installed but no answer
-came; pass on `agent_answer.message`.
+came; pass on `agent_answer.message`. `not_tested` with code 0 means that there
+was no agent to test, such as before a model is connected; its message, when
+there is one, says what to run.
 
 If no compatible candidate is confirmed, setup makes no model-config write,
 records `status: defaulted`, and keeps the native default model of Hermes or the

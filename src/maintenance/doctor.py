@@ -1357,7 +1357,7 @@ def _provider_entitlements_check(paths: OmhPaths) -> Check:
 
     Chains reorder around the providers this machine holds -- linked to
     Hermes (a `hermes auth` login, a `providers:` key, a key name in `.env`)
-    or recorded by the setup interview in `providers.json` -- and nothing
+    or recorded with `omh model-chains provider` in `providers.json` -- and nothing
     else in the CLI says which ones were counted. Two faults stay silent
     without this check: an invalid `providers.json` yields no document at
     all, so its recorded kinds AND its `excluded_providers` stop applying
@@ -1442,8 +1442,8 @@ def _provider_entitlements_check(paths: OmhPaths) -> Check:
         message,
         severity="warning",
         next_action=(
-            "Repair the named routing document under ~/.omh/routing (rerun `omh setup` interactively to "
-            "re-record providers), or link the named provider to Hermes; then rerun `omh doctor`."
+            "Repair the named routing document under ~/.omh/routing (`omh model-chains provider set <id> <kind>` "
+            "records a provider), or link the named provider to Hermes; then rerun `omh doctor`."
         ),
     )
 

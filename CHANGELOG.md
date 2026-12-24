@@ -10,7 +10,8 @@ All notable changes will be documented here.
   `--json` and in scripts.
   - It says "complete" only when an answer came. Otherwise everything stays
     installed, setup says why in one sentence, and exits with the new code 4,
-    which the installers treat as installed.
+    which the installers treat as installed. Without Hermes or a connected
+    model there is nothing to test: setup says what to run and exits with 0.
   - What the questions could set has a command: `omh model-chains interview`,
     `omh update-check set`, `omh auto-resume shell install`, `omh setup --scope
     project`, and the new `omh model-chains provider exclude <id>` and

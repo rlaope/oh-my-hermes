@@ -389,7 +389,11 @@ chat`, in your own Hermes home, and waits up to 180 seconds.
 - **Your agent answered:** setup is complete, exit code 0.
 - **No answer:** everything stays installed. Setup says why in one sentence and
   what to do, and exits with code 4. No answer within 180 seconds is not called
-  broken: the model may only be slow.
+  broken: the model may only be slow. The reason never repeats what the
+  provider wrote, which can contain a key; `hermes logs` has the details.
+- **No Hermes, or no model connected yet:** there is no agent to test. Setup
+  says what is missing and what to run, and exits with code 0. The same holds
+  for a Hermes too old for the message.
 
 The first message in a new Hermes can take a minute longer, because Hermes
 installs the parts its agent needs. A first chat would do the same.
@@ -600,8 +604,7 @@ wake pipe on real Windows pipes.
   the ask in `<omh_home>/tui/update-check.json`, and says nothing when it
   fails; `OMH_TUI_UPDATE_CHECK=0` holds it off in one terminal, `omh theme
   update-check off` in every later session, and so does choosing `off` for the
-  launch check (`omh update-check set --mode off`, or `off` confirmed in
-  `omh setup`); without an OMH home nothing is asked. The request honours
+  launch check (`omh update-check set --mode off`); without an OMH home nothing is asked. The request honours
   `HTTPS_PROXY`, `no_proxy` and the system's proxy settings, as Python's
   urllib reads them, so a proxy you set sees `registry.npmjs.org`. Then the session directory's git branch
   (`branch:<name> | !3 ?128`: tracked files changed, then untracked, each
@@ -3946,7 +3949,7 @@ implicit default.
    string, e.g. `{"schema_version": "omh_dispatch_model_preferences/v1",
    "profiles": {"claude-code": "opus"}}`). Neither profile ships a shipped
    default; `"opus"` is documented here as the alias to use when the account
-   does not serve the pinned `claude-opus-5-6` id the setup seeds, or when
+   does not serve the pinned `claude-opus-5-6` id the command writes, or when
    the entry should follow whichever Opus the client recommends. Claude Code
    resolves that alias to the provider's recommended Opus. Use
    [Claude Code v2.1.354 or later](https://code.claude.com/docs/en/model-config)
@@ -6768,10 +6771,9 @@ Live Windows behavior under real file locking remains **Not-tested**.
 By default, `omh`/`hermes` never runs this check on launch. It is separate
 from the OMH TUI's update notice (see [The OMH TUI](#the-omh-tui)), which asks
 npm for the latest published version at most once a day unless it is turned
-off. Choosing `off` here (`omh update-check set --mode off`, or `off`
-confirmed in `omh setup`, where it is the preselected answer) turns that
+off. Choosing `off` here (`omh update-check set --mode off`) turns that
 notice off too: what counts is a mode stored in
-`<omh_home>/setup-profile.json`, so a home that never answered keeps the
+`<omh_home>/setup-profile.json`, so a home without a stored mode keeps the
 notice on, and `notify` or `auto` leaves it on. `omh theme update-check off`
 turns off only the notice. `omh update-check`
 turns on a bounded, best-effort comparison against the `main` branch of

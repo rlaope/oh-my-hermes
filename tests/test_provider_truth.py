@@ -246,7 +246,7 @@ class DoctorProviderCheckTests(unittest.TestCase):
             # The linked row the record might have excluded is counted again,
             # and the check shows exactly that.
             self.assertIn("counted: zai (config, config.yaml)", check.message)
-            self.assertIn("omh setup", check.next_action)
+            self.assertIn("`omh model-chains provider set <id> <kind>`", check.next_action)
             self.assertIn("omh doctor", check.next_action)
 
     def test_a_route_to_an_unknown_provider_is_named_as_a_demotion(self) -> None:

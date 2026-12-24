@@ -1,4 +1,4 @@
-"""Provider entitlements: the setup interview's answer and how it reshapes chains.
+"""Provider entitlements: the recorded answer and how it reshapes chains.
 
 Chains stay provider-neutral alias lists; the entitlement document is the one
 place a machine's own accounts are described. Shaping reorders, never drops.
@@ -170,7 +170,7 @@ class ParityTests(unittest.TestCase):
         self.assertEqual(sorted(self._RETAINED_PROVIDER_FAMILIES & union), [])
         self.assertEqual(list(PROVIDER_FAMILY_VOCABULARY), sorted(union | self._RETAINED_PROVIDER_FAMILIES))
         # A recognition-only alias may only name families the vocabulary
-        # already holds; it never widens what the setup interview knows.
+        # already holds; it never widens what a person can record.
         vocabulary = union | self._RETAINED_PROVIDER_FAMILIES
         for alias, families in self._RECOGNITION_ONLY_ALIAS_FAMILIES.items():
             self.assertEqual(sorted(set(families) - vocabulary), [], alias)
