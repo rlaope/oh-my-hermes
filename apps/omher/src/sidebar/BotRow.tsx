@@ -100,7 +100,7 @@ export function FaceMark({ unread, typing }: { unread: number; typing: boolean }
   return (
     <span className="bot-mark" data-testid="bot-mark">
       {unread > 0 && (
-        <span data-testid="unread" title={t("thread.unread", { n: unread })}>
+        <span data-testid="unread" title={t("thread.unread", { n: unread })} aria-hidden="true">
           {unread > 9 ? "9+" : unread}
         </span>
       )}
@@ -361,6 +361,8 @@ export function BotRow({
             <span className={bot.host ? "bot-n has-ssh" : "bot-n"}>
               {bot.host ? <span className="bot-nt">{bot.display_name}</span> : bot.display_name}
               {bot.host && <SshMarker bot={bot} testId={`ssh-mark-${bot.name}`} />}
+              {/* a screen reader hears the full count, after the name; the mark on the face is for the eye */}
+              {unread > 0 && !needs && <span className="vh">{` · ${t("thread.unread", { n: unread })}`}</span>}
               {pinned && <span className="bot-pin" data-testid="pinned" aria-label={t("row.pinned")} title={t("row.pinned")} />}
             </span>
             {restarting ? (

@@ -271,6 +271,8 @@
   text-align: left;
   width: 100%;
   position: relative;
+  /* the face's mark stays under the list's edge fade */
+  isolation: isolate;
   flex: none;
 }
 .bot:hover {
@@ -388,6 +390,10 @@
 }
 .bot.active .bot-mark {
   box-shadow: 0 0 0 2px var(--active-row);
+}
+/* a row held to move it is filled with the page's colour */
+.bot-w.lifted .bot-mark {
+  box-shadow: 0 0 0 2px var(--bg);
 }
 .bot-mark .ui-typing i {
   --dot-rest: 0.7;

@@ -70,7 +70,8 @@ describe("bot row work marks", () => {
     expect(row(undefined)).not.toContain('data-testid="bot-mark"');
     expect(face(row(undefined, 1))).toMatch(/data-testid="unread"[^>]*>1</);
     expect(face(row(undefined, 9))).toMatch(/data-testid="unread"[^>]*>9</);
-    expect(face(row(undefined, 12))).toMatch(/data-testid="unread" title="12 unread">9\+</);
+    expect(face(row(undefined, 12))).toMatch(/data-testid="unread" title="12 unread" aria-hidden="true">9\+</);
+    expect(row(undefined, 12)).toContain('Friren<span class="vh"> · 12 unread</span>');
     expect(face(row(undefined, 1))).not.toContain('data-testid="bot-typing"');
     expect(face(row(live))).toContain('data-testid="bot-typing"');
     expect(face(row(live))).not.toContain('data-testid="unread"');
