@@ -369,7 +369,7 @@ class CommandTests(HandOverCase):
                 raise KeyboardInterrupt
 
         with mock.patch.object(setup_command, "_setup_should_interact", return_value=True), mock.patch.object(
-                setup_command, "_run_setup_wizard", side_effect=answered):
+                setup_command, "_ask_mcp_host_choice", side_effect=answered):
             leaves = True
             with self.assertRaises(KeyboardInterrupt):
                 self.run_omh("setup", "--no-menubar", "--json")

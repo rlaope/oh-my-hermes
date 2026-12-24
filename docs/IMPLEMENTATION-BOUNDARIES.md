@@ -352,12 +352,7 @@ check-then-use window remains under the per-user temp root.
   gateway, not an execution surface: it relays only what the person types,
   answers no request on their behalf, and makes no model call; the one switch
   it makes on its own is the session's model, at a turn boundary, when Hermes'
-  configured default model moved (owner, 2026-10-25). The one prompt it sends
-  that the person did not type is OMH's fixed onboarding prompt
-  (`src/tui/onboarding.py`), once, in a new session, only under `omh --onboard
-  model-setup`; the accepted last question of an interactive `omh setup` is
-  its only automatic caller, and a person may run it themselves (owner,
-  2026-11-18). Its gateway
+  configured default model moved (owner, 2026-10-25). Its gateway
   child, `src/tui/attach/gateway_attach.py`, runs on Hermes' interpreter under
   INVARIANT 2's `HERMES_INTERPRETER_SCRIPTS` allow list. Inside a herdr pane
   only, gated on the same pane environment (`HERDR_ENV=1`, `HERDR_PANE_ID`)
@@ -392,9 +387,7 @@ check-then-use window remains under the per-user temp root.
 - **Auto-resume shell hook** (scoped opt-in exception, one of the two places
   OMH writes outside its own and Hermes' homes; the other is `omh mobile pair`,
   under omh-mobile below): `omh auto-resume shell install
-  [--shell zsh|bash|powershell]`, or a Yes to `omh setup`'s question (default
-  No, asked only on a terminal while the shell's rc exists without the block),
-  appends one block between `# >>> omh auto-resume >>>` and `# <<< omh
+  [--shell zsh|bash|powershell]` appends one block between `# >>> omh auto-resume >>>` and `# <<< omh
   auto-resume <<<` to the end of `${ZDOTDIR:-$HOME}/.zshrc`, `~/.bashrc` or
   PowerShell's current-user profile. `src/tui/shell_hook.py` is its only
   writer, and nothing in OMH runs a shell.

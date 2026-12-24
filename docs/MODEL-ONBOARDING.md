@@ -504,8 +504,9 @@ Rules that have held across every onboarding so far:
   `opus` alias is the always-resolving tail. A pinned id can need a newer
   client than the alias does: a Claude Code OAuth route refused
   `claude-fable-5-2` below v2.1.290 (observed 2026-11-10), so record such a
-  floor in the contract's `surface_notes.claude_code`. The setup interview
-  seeds the Claude Code `--model` preference with that head.
+  floor in the contract's `surface_notes.claude_code`. `omh
+  model-chains provider subscription claude-code` seeds the Claude Code
+  `--model` preference with that head.
 - Know whether a slot names a pinned id or a vendor-tracking alias before
   deciding it needs an edit. The Hermes lane names pinned ids
   (`claude-opus-5-6`), so a generation bump is a repo change, and since
@@ -590,7 +591,7 @@ omh model-chains set architect "claude-fable-5-2:xhigh, claude-fable-5-1:xhigh, 
 `dispatch-models.json` (the Claude Code profile's `--model`) is gated on the
 CLI's own account, not on any provider; the providers a machine holds —
 linked to Hermes (a `hermes auth` login, a `providers:` entry, an API-key
-name in `.env`) or recorded by the setup interview in `providers.json` —
+name in `.env`) or recorded with `omh model-chains provider set` in `providers.json` —
 reorder chains per machine, so a new id whose family no recorded or linked
 provider serves lands behind the served entries automatically. Record which
 lane got the new id.

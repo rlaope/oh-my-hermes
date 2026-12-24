@@ -77,7 +77,7 @@ Une session de terminal ouverte ou une passerelle Hermes partagée peut conserve
 <https://omher.app/fr/faq/#models>
 ## Comment OMH choisit-il un modèle pour une tâche ?
 
-OMH utilise les modèles que vous confirmez lors de la configuration. Chaque type de tâche a sa liste de modèles par ordre de priorité et son réglage de l’effort de raisonnement. Une recherche rapide et une analyse complexe peuvent donc utiliser des modèles différents. Hermes gère l’accès aux fournisseurs. Découvrez comment les modèles sont sélectionnés (en anglais).
+OMH suit un ordre recommandé et commence par les modèles que proposent vos fournisseurs connectés à Hermes. Chaque type de tâche a sa liste de modèles par ordre de priorité et son réglage de l’effort de raisonnement. Une recherche rapide et une analyse complexe peuvent donc utiliser des modèles différents. Hermes gère l’accès aux fournisseurs. Découvrez comment les modèles sont sélectionnés (en anglais).
 
 <https://omher.app/fr/faq/#local-models>
 ## Puis-je utiliser un modèle qui tourne sur mon ordinateur ?

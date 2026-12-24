@@ -3905,9 +3905,7 @@ def cmd_setup(args: argparse.Namespace) -> int:
     language = _setup_language(args)
     paths = _paths(args)
     if getattr(args, "interactive", False) and _setup_should_interact(args) and not _wizard_has_terminal():
-        # Without a terminal on stdin every prompt reads EOF and takes its
-        # default, so the user would never see the choices the wizard exists
-        # to ask. Refuse before anything is written.
+        # Without a terminal on stdin the prompt reads EOF and takes its default. Refuse before anything is written.
         next_command = _noninteractive_rerun_command(getattr(args, "_argv", None) or sys.argv[1:])
         print(tr(language, "setup_interactive_needs_terminal", command=next_command), file=sys.stderr)
         refusal: dict[str, object] = {
@@ -6693,8 +6691,8 @@ def _add_top_level_commands(sub) -> None:
     )
     setup.add_argument("--json", action="store_true", help="Print the full machine-readable setup payload.")
     setup.add_argument("--yes", action="store_true", help="Use default setup choices without interactive prompts.")
-    setup.add_argument("--interactive", action="store_true", help="Force the interactive setup wizard.")
-    setup.add_argument("--no-interactive", action="store_true", help="Disable the interactive setup wizard.")
+    setup.add_argument("--interactive", action="store_true", help="Ask which tool to connect with `--with-mcp`; setup asks nothing else.")
+    setup.add_argument("--no-interactive", action="store_true", help="Ask nothing, not even which tool to connect with `--with-mcp`.")
     setup.add_argument(
         "--no-omh-tui",
         action="store_true",

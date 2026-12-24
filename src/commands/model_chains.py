@@ -17,8 +17,8 @@ supported editing surface over that file:
   (keep / shipped default / Ultrafast tier / custom entry) on a terminal.
 * `omh model-chains provider set <id> <kind>` / `clear <id>` — record what
   one of this machine's providers serves, which is what reorders the chains
-  above. The scriptable counterpart of the `omh setup` provider question,
-  which a `--yes`, `--json`, or non-TTY install never reaches.
+  above. `exclude <id>` leaves a linked provider out, `subscription <cli>`
+  records a plan nothing on disk shows. `omh setup` asks none of this.
 
 Editing the JSON file directly stays equally supported; every path converges
 on the same validated document.

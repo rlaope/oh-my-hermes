@@ -4,6 +4,19 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **`omh setup` asks nothing and ends by telling you whether your agent answers.**
+  It asked up to seven questions. Now it uses safe defaults and sends your agent
+  one message (one model call; `--skip-test` leaves it out), also with `--yes`,
+  `--json` and in scripts.
+  - It says "complete" only when an answer came. Otherwise everything stays
+    installed, setup says why in one sentence, and exits with the new code 4,
+    which the installers treat as installed.
+  - What the questions could set has a command: `omh model-chains interview`,
+    `omh update-check set`, `omh auto-resume shell install`, `omh setup --scope
+    project`, and the new `omh model-chains provider exclude <id>` and
+    `provider subscription claude-code`.
+  - A second `omh setup` keeps what you changed in `setup-profile.json`.
+  - `omh --onboard` is gone: open `omh` and say "set up my models".
 - **omher 1.3.9.** The Agents tab in the sidebar has its layout back, chats come back after a reconnect, and the usage card follows a `/login`.
   - Agents tab: in 1.3.8 its headings, counts, names and details ran together as plain text. Each agent is a row again, with a status dot, its name and a detail line under a heading for its state (#4160).
   - After a reconnect, a chat attaches again even when a read from the old connection never finished, and Elsewhere asks once for a fresh list instead of showing old rows (#4134, by @vivekmyers).

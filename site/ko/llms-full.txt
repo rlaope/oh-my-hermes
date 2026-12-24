@@ -406,7 +406,7 @@ $curl -fsSL https://omher.app/install | sh
 2
 ### Hermes에 연결
 
-skill을 설치하고 OMH를 Hermes에 등록합니다.
+skill을 설치하고 OMH를 Hermes에 등록합니다. 그다음 테스트 메시지를 한 번 보내 에이전트가 응답하는지 알려 줍니다.
 
 $omh setup
 
@@ -837,7 +837,7 @@ OMH는 macOS, Linux, Windows에서 실행됩니다. Windows에서는 Windows Pow
 <https://omher.app/ko/faq/#models>
 ## OMH는 작업에 사용할 모델을 어떻게 고르나요?
 
-OMH는 초기 설정 때 사용자가 확인한 모델을 사용합니다. 작업 유형마다 모델을 시도할 순서와 추론 수준을 설정할 수 있습니다. 예를 들어 간단한 조회와 복잡한 검토에 서로 다른 모델을 쓸 수 있습니다. 모델 제공업체와의 연결은 Hermes가 관리합니다. 모델 선택 방식 (영문 문서)을 확인하세요.
+OMH는 권장 순서를 따르며, Hermes에 연결된 제공업체가 제공하는 모델부터 사용합니다. 작업 유형마다 모델을 시도할 순서와 추론 수준을 설정할 수 있습니다. 예를 들어 간단한 조회와 복잡한 검토에 서로 다른 모델을 쓸 수 있습니다. 모델 제공업체와의 연결은 Hermes가 관리합니다. 모델 선택 방식 (영문 문서)을 확인하세요.
 
 <https://omher.app/ko/faq/#local-models>
 ## 내 컴퓨터에서 실행하는 모델도 쓸 수 있나요?

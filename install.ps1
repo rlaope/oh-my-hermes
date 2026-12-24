@@ -1397,7 +1397,14 @@ try {
         $OmhSetupArgv += (Split-OmhArgString $OmhSetupArgs)
 
         Write-OmhStep (Get-OmhStepLabel $OmhSetupStep) (Get-OmhMessage 'step_setup')
-        Invoke-OmhCli $OmhSetupArgv
+        # 4: everything is installed, but the agent did not answer the test message.
+        # Setup said so; that is no reason to stop here.
+        try {
+            Invoke-OmhCli $OmhSetupArgv
+        } catch {
+            if ($script:OmhExitCode -ne 4) { throw }
+            $script:OmhExitCode = 0
+        }
 
         if ($OmhRunDoctor -eq '0') {
             Write-OmhNote 'Skipped doctor check because OMH_RUN_DOCTOR=0.'

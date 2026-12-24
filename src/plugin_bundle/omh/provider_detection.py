@@ -40,8 +40,7 @@ pickers can count a provider the moment Hermes can use it:
   or returned, and the process environment is not read: a key exported only
   in a shell is not something Hermes recorded, and reading it would make the
   same home answer differently per terminal (and every test answer
-  differently per developer). The setup interview, where a person confirms
-  each row, still offers shell-exported names.
+  differently per developer).
 
 Detection is read-only and invokes nothing. A found id is evidence that
 Hermes is linked to the provider, not that the account works or has quota;
@@ -467,8 +466,7 @@ def env_key_names(
     as given. Only names in ``allowed`` are returned, and ``allowed`` defaults
     to the registry table, so the name can still be printed beside a provider
     row. Detection passes no
-    ``environ`` (see the module docstring); the setup interview passes the
-    process environment because a person confirms every row it offers.
+    ``environ`` (see the module docstring).
 
     The parameter exists so a caller asking about credential names OUTSIDE
     the provider registry -- the Jev sidekick posture reader is the first --
@@ -809,7 +807,7 @@ def detect_linked_providers(
     the home, a variable NAME). One row per id,
     ordered by source strength then id; a provider found in several places
     keeps the strongest. `env_names` lets a caller supply the variable names
-    it already read (the setup interview does, and includes the shell's);
+    it already read;
     otherwise only `.env` is read. An unbound profile home yields no rows
     rather than another home's rows. A `providers.<id>` block whose id names
     no vendor family is read from its `base_url` host (`config_kind`), so a
@@ -878,7 +876,7 @@ def detect_linked_providers(
 def env_row_is_covered(row: Mapping[str, Any], recorded: Mapping[str, str]) -> bool:
     """Whether an `env` row names an account the recorded document already holds.
 
-    The setup interview once recorded `OPENAI_API_KEY` as the id `openai`
+    `omh setup` once recorded `OPENAI_API_KEY` as the id `openai`
     (the family name); detection names the Hermes provider, `openai-api`.
     Both describe one key, so an env row whose kind a recorded provider
     already carries -- or whose kind IS a recorded id -- adds nothing and is

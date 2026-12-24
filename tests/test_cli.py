@@ -1465,7 +1465,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(stderr, "")
             self.assertIn("[1/", stdout)
             self.assertIn("Installing OMH workflows", stdout)
-            self.assertIn("OMH setup complete.", stdout)
+            self.assertIn("OMH is installed. Whether your agent answers was not tested.", stdout)
             self.assertIn("workflow(s) ready", stdout)
             self.assertNotIn("Install location:", stdout)
             self.assertNotIn("Terminal command: omh found", stdout)
@@ -1566,7 +1566,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
             self.assertEqual(status, 0, stderr)
             self.assertEqual(stderr, "")
-            self.assertIn("OMH setup complete.", stdout)
+            self.assertIn("OMH is installed. Whether your agent answers was not tested.", stdout)
 
             with patch("omh.command_path.shutil.which", return_value="/usr/local/bin/omh"):
                 status, stdout, stderr = run_cli(base + ["quickstart"], output_json=False)
@@ -1751,7 +1751,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
             self.assertEqual(status, 0, stderr)
             self.assertEqual(stderr, "")
-            self.assertIn("OMH setup complete.", stdout)
+            self.assertIn("OMH is installed. Whether your agent answers was not tested.", stdout)
             config_text = config_path.read_text(encoding="utf-8")
             self.assertEqual(external_dirs(config_text), [(omh_home / "skills").resolve().as_posix()])
             self.assertIn("  external_dirs:\n    - ", config_text)
@@ -2567,7 +2567,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertNotIn("Show advanced tool bridge options", stdout)
             self.assertNotIn("GitHub star", stdout)
             self.assertNotIn("Add an optional visible team role preset", stdout)
-            self.assertIn("OMH setup complete.", stdout)
+            self.assertIn("OMH is installed. Whether your agent answers was not tested.", stdout)
             self.assertIn("OMH status helper:", stdout)
             self.assertIn("coding preference saved: Ask every time", stdout)
             self.assertNotIn("omh setup --default-executor", stdout)
@@ -2608,7 +2608,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(status, 0, stderr)
             self.assertEqual(stderr, "")
             self.assertIn("OMH setup", stdout)
-            self.assertIn("OMH setup complete.", stdout)
+            self.assertIn("OMH is installed. Whether your agent answers was not tested.", stdout)
             # Clean home with no second provider or scheduled jobs asks 0 questions.
             single_choice.assert_not_called()
             yes_no.assert_not_called()
@@ -2970,7 +2970,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(stderr, "")
             self.assertIn("OMH 설정", stdout)
             self.assertIn("OMH 워크플로 설치", stdout)
-            self.assertIn("OMH 설정이 완료되었습니다.", stdout)
+            self.assertIn("OMH를 설치했습니다. 에이전트가 답하는지는 확인하지 않았습니다.", stdout)
             self.assertIn("`omh`를 실행해", stdout)
             self.assertIn("코딩 요청: 매번 물어보기", stdout)
             self.assertNotIn("skills.external_dirs", stdout)

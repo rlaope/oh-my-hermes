@@ -379,22 +379,40 @@ Hermes:
 omh setup
 ```
 
-On a terminal, setup's last question is **Set up your models now?** (default
-Yes). Yes opens the OMH TUI in a new session and sends OMH's fixed onboarding
-prompt as its first turn; Hermes then walks you through your providers, keys and
-model choices by conversation (the `model-setup` skill), one question at a time,
-and keeps at most one fallback model. Setup waits while the TUI is open and
-returns the TUI's exit code. If Hermes has no main model yet, Yes first runs
-your own `hermes model` in the same terminal and opens the conversation only when
-a main model exists afterwards; if none was set it says so and stops. No prints
-how to come back: run `omh` later and say "set up my models".
+Setup installs with safe defaults and asks nothing. It ends by telling you
+whether your agent answers: it sends your agent one short message with `hermes
+chat`, in your own Hermes home, and waits up to 180 seconds.
 
-The question needs both a terminal on stdin and stdout, a platform other than
-Windows, `hermes` on PATH, and a terminal the OMH TUI can open on. Without
-them, and under `--yes`, `--json`, `--dry-run` or `--no-interactive` (even
-beside `--interactive`), setup does not ask and does not open anything. Where
-the offer cannot be made, the wizard keeps its per-category model-chains
-question instead.
+- **It costs one model call**, with your agent's full instructions, and leaves
+  one short session in Hermes' history. `omh setup --skip-test` leaves it out;
+  setup then says that the answer was not tested.
+- **Your agent answered:** setup is complete, exit code 0.
+- **No answer:** everything stays installed. Setup says why in one sentence and
+  what to do, and exits with code 4. No answer within 180 seconds is not called
+  broken: the model may only be slow.
+
+The first message in a new Hermes can take a minute longer, because Hermes
+installs the parts its agent needs. A first chat would do the same.
+
+Setup sends the message with `--yes`, `--json` and without a terminal too. It
+does not with `--skip-apply`, `--dry-run`, `--model-setup` or `--scope project`,
+or when `--omh-home` or `--hermes-home` names the homes. `omh update` never
+sends one. The one question left is which coding tool to connect, and only for
+`omh setup --with-mcp --interactive`.
+
+What setup no longer asks has a command:
+
+| To choose | Run |
+| --- | --- |
+| Models, by conversation | `omh`, then say "set up my models" |
+| Which providers count | `omh model-chains provider set`, `exclude` or `clear` |
+| A Claude Code subscription | `omh model-chains provider subscription claude-code` |
+| Models per kind of work | `omh model-chains interview` |
+| Models for coding tools | `omh coding category-maestro interview` |
+| Update check at launch | `omh update-check set --mode notify` |
+| Reopening a dropped session | `omh auto-resume shell install` |
+| Setup in this repository only | `omh setup --scope project` |
+| A backup model | `hermes fallback add` |
 
 ### Workflows in Claude Code, Codex, Cursor, opencode, OpenClaw, or pi
 
@@ -3323,8 +3341,8 @@ A fourth sibling, `~/.omh/routing/dispatch-models.json`
 (`omh_dispatch_model_preferences/v1`), applies to a different surface:
 `omh coding fanout dispatch`'s `--model` fallback for a spawned agent CLI,
 used only when a unit's prepared handoff routed no model at all. It is
-operator-edited (the interactive `omh setup` maestro question seeds it empty
-on an explicit "yes"; nothing else writes it). See `docs/FANOUT.md`
+operator-edited (`omh model-chains provider subscription claude-code` adds the
+`claude-code` entry when there is none; nothing else writes it). See `docs/FANOUT.md`
 (Dispatch-model preference) for the schema and the `claude-code`/`codex`
 behavior it fills the gap for; on `omh coding run` it sits below that
 command's own `--model` flag and any routed handoff model, above only the
@@ -3338,8 +3356,7 @@ effective category → model table (operator overrides marked, invalid pieces
 named), `omh coding category-maestro set <profile> <category>
 <model[:effort]>...` is the scriptable write,
 `omh coding category-maestro clear` restores a built-in chain, and
-`omh coding category-maestro interview` walks it guided — the interactive
-`omh setup` offers that walk right after the maestro question. The file's
+`omh coding category-maestro interview` walks it guided. The file's
 presence is the opt-in: machines without it keep byte-identical routes, and
 routes resolved against it record `catalog_kind: "operator_category_config"`
 plus the config fingerprint in the frozen contract. Catalogless profiles
@@ -3506,42 +3523,10 @@ under what name, belongs to one account — so OMH ships no routes and hardcodes
 no provider.
 
 Which providers and subscriptions a machine holds is a third, separate
-question. The interactive `omh setup` asks it as one ticked list of the
-services you have an account, key, or login for: every provider family, plus
-each provider id in Hermes' config (`providers.<id>` and `model.provider`,
-except `auto`) and each builtin provider whose key has a value in
-`$HERMES_HOME/.env` or whose key NAME appears in the environment
-(`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...; `X=` is no key, and a value is
-never copied or shown), plus OpenGateway — OMH's own
-gateway, offered whether or not `OPENGATEWAY_API_KEY` is set yet, because a
-row that appears only once the key exists is a row nobody discovers. Rows
-found on the machine arrive ticked, because a found config key or variable
-name is a sensible default — it is not proof of a working account, so every
-ticked row can be cleared and only what you leave ticked is recorded.
-
-The list's last row is **Skip — leave everything as it is**. Choosing it
-writes nothing at all: no entitlement document, no dispatch-model seed. An
-earlier record stays as it is, and the providers Hermes is linked to keep
-counting on their own (see below), so the machine behaves exactly as it does
-for someone who never answered — which is not the built-in chain order
-unless nothing is linked. It is exclusive — ticked beside a provider the
-prompt asks again rather than guessing which half you meant — and it is
-never pre-ticked.
-
-The row just above it is **Other provider — type its name**. Tick it to add a
-provider id the list does not show: after Enter you type each id (each is
-asked for its kind, since OMH knows nothing about it) and an empty line ends
-the list. Left unticked, Enter on the list ends the step without that
-prompt. Like skip it is never pre-ticked, and ticked beside skip the prompt
-asks again. Picking it never unticks another row. In the typed menu, where a
-typed answer otherwise replaces the ticked rows, an answer naming only this
-row is added to them. In the arrow-key menus, including the kind menu that
-follows a typed name, a two-digit row number is typed as its two digits. A
-note under the menu shows a first digit that is still waiting, and Space or
-Enter picks that row instead. Then, when the Claude Code CLI is
-on PATH, you are asked whether you have a Claude Code subscription. The
-answers are recorded in `~/.omh/routing/providers.json`
-(`provider_entitlements/v1`):
+question. OMH finds the providers itself, as described below, and `omh setup`
+does not ask. What you record with `omh model-chains provider` goes into
+`~/.omh/routing/providers.json` (`provider_entitlements/v1`) and wins over what
+OMH finds:
 
 ```json
 {
@@ -3551,7 +3536,7 @@ answers are recorded in `~/.omh/routing/providers.json`
 }
 ```
 
-You do not have to answer for the common case. OMH reads the providers
+OMH reads the providers
 Hermes is already linked to and counts them on its own, the moment they are
 linked: the ids under `providers` in `auth.json` and the `credential_pool`
 entries Hermes itself counts (a `hermes auth` device-code or PKCE login, a
@@ -3560,7 +3545,7 @@ credential borrowed from another CLI), every `providers.<id>` key and
 `model.provider` in `config.yaml`, an installed model-provider plugin OMH
 can place (see below), and the API-key variable NAMES Hermes' registry
 lists, read from `$HERMES_HOME/.env`. A key exported only in a shell is not
-counted (Hermes did not record it; the interview below still offers it).
+counted (Hermes did not record it; `omh model-chains provider set` does).
 Only ids, names, and a pool row's `source` label are read — never a token
 or a key — and nothing is invoked. A registry id carries its
 vendor family (`openai-codex`, `zai`, `kimi-coding`); an id OMH cannot place
@@ -3575,8 +3560,9 @@ provider whose models the catalog never describes (MiniMax, StepFun) is
 ignored rather than guessed, and so is `CLAUDE_CODE_OAUTH_TOKEN`, which
 Hermes' registry marks implicit. The recorded document sits on top: its kind
 wins for an id both name, it is the only source of `subscription_clis`, and
-a linked row you untick in the interview is written as `excluded_providers`
-and stops counting — the one way short of unlinking it from Hermes. Beyond
+`omh model-chains provider exclude <id>` writes a linked row to
+`excluded_providers`, so it stops counting — the one way short of unlinking it
+from Hermes. Beyond
 that neither side removes the other's providers. `omh model-chains show`,
 the CLI picker, and `/omh-model` list the providers counted, each with where
 it was found (`login`, `config`, `plugin`, `env`, or `recorded`).
@@ -3618,35 +3604,29 @@ not pick between two billing paths on its own. To prefer the subscription:
 - record only it: `omh model-chains provider set
   claude-subscription-directsdk-experimental anthropic`. When several
   providers could be pinned and exactly one of them is recorded, that one
-  wins. `omh setup` records every provider it found, the plugin included,
-  so after a default setup the plugin is set aside and the other provider
-  stays the pin; to prefer the plugin, the other provider must not be in
-  the record as well (`omh model-chains provider clear <id>`, or untick it
-  in `omh setup`, below);
+  wins. The other provider must not be in the record as well
+  (`omh model-chains provider clear <id>`);
 - or route the alias to it in `~/.omh/routing/model-providers.json`, for
   example `"claude-opus-5-6": {"provider":
   "claude-subscription-directsdk-experimental", "model": "claude-opus-5-6"}`;
-- or clear the other provider: untick it in `omh setup` (a linked one is
-  written to `excluded_providers`) or remove it from the record.
+- or leave the other provider out: `omh model-chains provider exclude <id>`.
 
 To stop OMH counting the plugin, add it to `plugins.disabled` in Hermes'
 `config.yaml` or in Hermes' managed config (Hermes then stops loading it as
-well), or untick it in `omh setup`.
+well), or run `omh model-chains provider exclude <id>`.
 
-A private gateway is the case no host can answer, and the interview does not
-answer it either: a detected `providers.<id>` row arrives ticked at the kind
-detection gave it, and re-entering the same id after the list is refused as
-already recorded — while a `--yes`, `--json`, or non-TTY `omh setup` asks no
-provider question at all. So recording what such a provider serves is a
-command, for people and install scripts alike:
+A private gateway is the case no host can answer. `omh setup` asks nothing
+about providers, so recording what one serves is a command, for people and
+install scripts alike:
 
 ```sh
 omh model-chains provider set work-gateway openrouter   # record what it serves
+omh model-chains provider exclude work-gateway          # do not route to it
 omh model-chains provider clear work-gateway            # go back to detection
+omh model-chains provider subscription claude-code      # you hold this plan (--remove undoes it)
 ```
 
-It writes the same `providers.json` through the same validation the
-interview uses, refuses a kind outside the vocabulary by naming the accepted
+It validates before it writes `providers.json`, refuses a kind outside the vocabulary by naming the accepted
 values, refuses to overwrite a record it cannot read, and is idempotent — so
 an install script can run it on every run. `omh model-chains show` says when
 a machine's providers all resolve to nothing, and names this command as the
@@ -3667,10 +3647,7 @@ subscription's plan allowance only through the DirectSDK provider plugin,
 which is counted under providers as above; Hermes' own Anthropic OAuth login
 draws on extra-usage credits instead; a Codex login is spent by Hermes' own
 `openai-codex` provider and is counted under providers the moment `hermes
-auth` records it). `--yes`, `--json`, and runs without
-`--interactive` on a non-TTY ask nothing and write nothing; rerun `omh setup`
-interactively to answer again (existing answers arrive pre-ticked) or edit
-the file.
+auth` records it).
 
 Supply wire-id routes in `~/.omh/routing/model-providers.json`
 (`model_provider_routes/v1`), a sibling of the chain document:
@@ -3952,8 +3929,7 @@ implicit default.
    unit's model from a category → model table (`ultrabrain`, `deep`, `quick`,
    `writing`, ...). Override it per profile with
    `omh coding category-maestro set codex ultrabrain gpt-6.2-sol:xhigh`, walk
-   it guided with `omh coding category-maestro interview` (the interactive
-   `omh setup` offers this walk too), and inspect the effective table with
+   it guided with `omh coding category-maestro interview`, and inspect the effective table with
    `omh coding category-maestro show`. A unit declares its category
    (`omh coding run --category <c>`, or a `category` field on a fanout unit);
    an explicit `--model` always wins. See `docs/FANOUT.md`
@@ -3961,10 +3937,9 @@ implicit default.
 4. **Optional: set a dispatch-model preference.** `omh coding fanout
    dispatch` spawns each CLI headlessly and falls back to a `--model` value
    only when a unit's prepared handoff routed no model at all. That fallback
-   lives at `~/.omh/routing/dispatch-models.json` — seeded empty only by an
-   explicit "yes" to the interactive setup's maestro question, given a
-   `"claude-code": "claude-opus-5-6"` entry by the setup's provider question
-   once a Claude Code subscription is confirmed and no entry exists (the head
+   lives at `~/.omh/routing/dispatch-models.json` — given a
+   `"claude-code": "claude-opus-5-6"` entry by
+   `omh model-chains provider subscription claude-code` when no entry exists (the head
    of the Maestro lane's Claude chain, a pinned id since 2026-10-13),
    otherwise operator-edited —
    (`omh_dispatch_model_preferences/v1`, a `profiles` map from owner to model
@@ -4749,8 +4724,9 @@ The curl installer intentionally stops before setup. It installs the isolated
 command package and `omh` executable only. `omh setup` is the explicit,
 repairable step that installs generated managed skills and registers them with
 Hermes through `skills.external_dirs`.
-When `omh setup` is run in a real terminal, it asks exactly one question —
-install scope (user or project). Output is English by default (`--language`
+`omh setup` asks nothing: it installs into the user scope (`--scope project`
+for one repository) and ends with one test message
+([Set up OMH](#set-up-omh)). Output is English by default (`--language`
 or `OMH_LANG` opt into ko/ja/zh), Hermes registration
 defaults to on (`--skip-apply` opts out), and there is no upfront coding-agent
 question: Hermes asks who should own coding work at the first coding request,
@@ -4758,9 +4734,8 @@ in natural language. Optional surfaces stay behind flags — `--with-mcp` for
 the tool bridge, `--with-menubar`/`--no-menubar` for the menu bar, `--star`
 to star the GitHub repo. Team/profile packs and operating models stay
 available as explicit commands or flags, but setup does not make a user lock
-the whole organization shape during first install. In non-interactive shells
-it uses the same safe defaults and
-prints a concise step-by-step summary. Use
+the whole organization shape during first install. Without a terminal it
+uses the same safe defaults and prints a concise step-by-step summary. Use
 `omh setup --json` or `OMH_OUTPUT=json omh setup` for the full
 machine-readable payload.
 
@@ -5839,9 +5814,8 @@ the setup location, overall readiness, terminal command availability, OMH
 workflow path, Hermes connection path, coding request preference, profile
 check, and OMH status helper state. It should not require first-time users to
 understand internal config keys, topology names, MCP state, state-log entries,
-or plugin manifests. In a real terminal it first asks for setup language, then
-only asks for a simple coding-agent suggestion plus optional tool bridge
-settings when advanced setup is explicitly opened. The same command with `--json` should include install and apply
+or plugin manifests. It ends with the test message
+([Set up OMH](#set-up-omh)). The same command with `--json` should include install and apply
 steps, an `operator_summary` block, and a `hermes_native_setup/v2` block that
 names the equivalent Hermes skill install path, managed skill directory, and
 `skills.external_dirs` registration key. v2 marks the payload that no longer
@@ -6814,16 +6788,9 @@ omh update-check set --mode off                  # shipped default
 omh update-check set --interval-hours 12          # default is 24, 1-8760 accepted
 ```
 
-Interactive `omh setup` asks this once, as its last question, and writes
-whichever mode you pick. `off` is the pre-selected answer, so pressing Enter
-through the wizard stores `off`: no launch check, and, because an `off` you
-confirmed is a choice, no OMH TUI update notice either, so that install makes
-no network request on launch. The question is settled by having been
-answered, not by which answer: choosing `off` records `off` and setup never
-asks again. `omh setup --yes`, `--json`, `--no-interactive`, and any run
-without a terminal never ask and write nothing, which leaves the key absent
-so a later interactive run can still ask; with nothing stored, the launch
-check stays off and the OMH TUI's update notice stays on. Changing your mind afterwards is
+`omh setup` does not ask about this and writes nothing. With nothing stored, the
+launch check stays off and the OMH TUI's update notice stays on. A stored `off`
+turns both off, so that install makes no network request on launch. To change it, run
 `omh update-check set`.
 
 `notify` prints a single line such as `OMH update available: 3f2a1c9 ->
