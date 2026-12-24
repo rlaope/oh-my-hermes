@@ -18,10 +18,30 @@ All notable changes will be documented here.
     `provider subscription claude-code`.
   - A second `omh setup` keeps what you changed in `setup-profile.json`.
   - `omh --onboard` is gone: open `omh` and say "set up my models".
+- **omher: a room approval shows what it asks.** A room said "Paused, action required"
+  with Allow once and no command, because omher looked for it in the wrong place. The
+  room's chat and board now show the description, the reason and the whole command, and
+  Deny comes first for a risky one. A long command says that only its start is shown, and
+  Allow waits until you open the rest. With no command, only Deny is offered. A room whose bots could not be woken no
+  longer offers a Discard that Hermes refuses. On the room's board, Needs you is the first
+  column while something waits there, and its buttons are a finger tall on a phone.
+- **omher: an approval card shows the whole command.** A long one scrolled in a small box,
+  so its end could be missed with Allow in reach. The card now shows its start, and Allow
+  waits until you open the rest, as in a room. Hidden characters are written out. A phone
+  notification offers no answer for a command with a character that draws nothing.
+- **omher: a hidden part of a command takes a second step.** Hermes and omher hide what
+  looks like a secret, and `API_TOKEN=***` can have been `API_TOKEN=x;` with another command
+  behind it. In the chat, in a room and on its board the card now says that the hidden part
+  could run something not shown, and Allow waits until you tick that you know what it is.
+  Deny stays one press. A phone notification for such a command only opens the chat.
+- **omher: a double click answers one approval.** When a card appears, moves or takes the
+  place of another, its answers count only after half a second. After a press that came
+  too early the buttons look inactive for a moment.
 - **omher: several scheduled jobs on one card can be allowed again.** Hermes v1.1.0
   asks once for all the jobs it proposes, and Allow failed there. The card now has a
   checkbox per job, and only the ticked ones are saved. A phone notification for such a
   card offers Deny only, and so does a room. When Hermes refuses an answer, the card says so.
+  What you unticked stays unticked after a page reload.
 - **An agents launch says what each agent runs as.** In the OMH TUI a row of a
   launch ends with the role, identity or category OMH gave that agent's work,
   `├─ Audit the site (visual-engineering)`. Where OMH has no such name for it, or

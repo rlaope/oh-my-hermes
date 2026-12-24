@@ -129,8 +129,6 @@
   padding: 6px 9px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  max-height: 160px;
-  overflow-y: auto;
 }
 .card-shell {
   display: flex;
