@@ -1378,7 +1378,8 @@ class GuardDiffTableTests(_Home):
 
     def test_the_execute_code_refusal_points_text_writes_to_the_file_tools(self):
         directive = self.directive("execute_code", "code", self.CODE_REFUSED[-1])
-        self.assertIn("write_file", directive["message"])
+        self.assertIn(" To change a file, use write_file or patch; to run git or gh, use a terminal command of its own. ",
+                      directive["message"])
         self.assertNotIn("write_file", self.directive("terminal", "command", "$G push origin main")["message"])
 
     def test_the_allowed_rows_keep_their_reason(self):
@@ -1402,6 +1403,54 @@ class GuardDiffTableTests(_Home):
             with self.subTest(tool=tool, args=args):
                 if not gate._can_reach_forge(tool, args, None):
                     self.assertIn(gate._tool_class(tool, args, "bot/", OPENED), (gate.LOCAL, gate.NOT_GOVERNED))
+
+
+class ShellReadsStdinTests(unittest.TestCase):
+    """`-s` makes a shell read commands from stdin only among the shell's own options, not after its script."""
+
+    SCRIPT_ARGUMENT = (
+        "sh x.sh a -s b",
+        "bash /r/run_tests.sh tests/test_a.py -s -k 'a or b'",
+        "sh ~/q/heavy.sh quick python3 -m pytest -s tests/test_a.py",
+        "bash -eux ./x.sh -s",
+        "bash -euo pipefail x.sh -s",
+        "cd /r && sh x.sh -s; echo done",
+        "cd /r\nsh x.sh a -s b\necho done",
+        "bash -c 'sh x.sh a -s b'",
+        "env A=1 zsh x.zsh -s",
+    )
+    # Refused before this rule too: a `-s` that is, or may be, the option of a shell.
+    OWN_OPTION = (
+        "sh -s a", "bash -x -s a", "bash -o pipefail -s a", "bash -ox pipefail -s a", "bash +x -s a", "bash --norc -s a",
+        "bash --rcfile x.sh -s a", "bash -O extglob -s a", "ksh -R x.sh -s a", "sh -- -s", "sh - -s",
+        "sh /dev/stdin -s", "sh /dev/fd/0 -s", "cd /dev && sh stdin -s", "sh $X -s", "sh $X x.sh -s", "sh x* -s",
+        "sh x.sh bash -s a", "sh x.sh quick /bin/bash -s a", "sh x.sh $SHELL -s a", "sh x.sh /bin/b*sh -s a",
+        "sh x.sh {bash,-x} -s a", "sh x.sh quick git shipit -s", "sh x.sh quick g?t shipit -s",
+        "sh x.sh a\nbash -s 'c\nd'", "sh x.sh a\nalias q=bash\nq -s 'c\nd'", "sh x.sh -s\nbash",
+    )
+    # Let through before this rule: other spellings of a shell that reads its commands from stdin.
+    OTHER_SPELLINGS = (
+        "bash -xs a", "sh -es x.sh", "bash +s a", "bash +x", "bash -o pipefail -xs a", "bash -o pipefail",
+        "zsh -o shinstdin a", "dash -o stdin a", "sh /dev/stdin", "sh /dev/fd/0 a", "bash /proc/self/fd/0",
+    )
+
+    def assert_class(self, commands: tuple[str, ...], expected: str) -> None:
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertEqual(gate.classify_command(command, prefix="bot/"), expected)
+
+    def test_an_option_after_the_script_is_the_scripts(self):
+        self.assert_class(self.SCRIPT_ARGUMENT, gate.LOCAL)
+
+    def test_a_shell_that_may_read_stdin_stays_refused(self):
+        self.assert_class(self.OWN_OPTION, gate.UNCLASSIFIED)
+
+    def test_every_other_spelling_of_reading_stdin_is_refused(self):
+        self.assert_class(self.OTHER_SPELLINGS, gate.UNCLASSIFIED)
+
+    def test_a_shell_that_runs_a_script_or_a_string_is_not_refused(self):
+        self.assert_class(("sh x.sh a b", "sh $D/x.sh -rs", "bash -o pipefail x.sh", "bash --posix x.sh", "sh /dev/shm/x.sh",
+                           "bash -euo pipefail -c 'cat /dev/stdin'"), gate.LOCAL)
 
 
 class OpenedPrRecordTests(_Home):
