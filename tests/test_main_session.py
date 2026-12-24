@@ -37,6 +37,7 @@ except ImportError:
 SESSION = "20261223_120000_abcdef"
 SILENT = {"action": "block", "message": "[SILENT]"}
 KEPT = [
+    "write_file", "patch",
     "read_file", "kanban_create", "kanban_show", "kanban_comment", "kanban_block", "kanban_unblock", "clarify", "web_search", "tool_call",
     "skills_list", "skill_view", "skill_manage", "manage_connections", "cronjob_manage", "memory", "omh_remember", "omh_memory",
     "image_generate", "discord", "mcp__mail__send_email", "mcp__phone__send_message", "mcp__calendar__create_event",
@@ -65,7 +66,7 @@ KEPT = [
     "mcp__chrome_devtools__click", "mcp__playwright__browser_click", "mcp__browserbase__stagehand_act", "mcp__stagehand__act",
     "mcp__mcp_chrome__chrome_navigate", "mcp__browser_use__click", "mcp__peekaboo__click", "mcp__applescript__run"]
 WORK = [
-    "write_file", "patch", "execute_code", "delegate_task", "kanban_complete", "kanban_request_review", "kanban_request_changes",
+    "execute_code", "delegate_task", "kanban_complete", "kanban_request_review", "kanban_request_changes",
     "omh_gather_evidence", "omh_dag", "omh_omher_terminal", "lsp_rename", "mcp__github__create_or_update_file",
     "mcp__github__push_files", "mcp__github__delete_file", "mcp__gitlab__create_commit", "mcp__my_github__push_files",
     "connectors__github__GITHUB_CREATE_OR_UPDATE_FILE", "connectors__github__GITHUB_CREATE_OR_UPDATE_FILE_CONTENTS",
@@ -193,7 +194,7 @@ class HostCase(Case):
             get=lambda: SimpleNamespace(source=SimpleNamespace(is_bot=self.host.get("bot", False))))
         made["gateway.session_ingress"].admission_author = SimpleNamespace(get=lambda: self.host.get("author"))
         # Outside a native host the home is the one the call names, as in CI.
-        for patcher in (patch_modules({**made, "hermes_constants": None, "agent.secret_scope": None}),
+        for patcher in (patch_modules({**made, "hermes_constants": None, "agent.secret_scope": None, "tools.file_tools_paths": None}),
                         mock.patch.object(main_session, "_title", lambda home, session: self.host["title"])):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -366,10 +367,11 @@ class ToolTests(HostCase):
             self.assertIsNone(self.before(name), name)
         # Deferred tools, and what Hermes 1.1.0 packs into one computer_use call.
         args = {"calls": [{"name": "mcp__mail__send_email", "arguments": {}}], "name": "computer_use", "arguments": {"action": "click"},
-                "action": "run_steps", "steps": [{"action": "type", "text": "hi"}], "code": "click(1)", "command": "open -a Mail"}
+                "action": "run_steps", "steps": [{"action": "type", "text": "hi"}], "code": "click(1)", "command": "open -a Mail",
+                "path": str(self.home.parent / "own" / "list.md"), "content": "x"}
         said = {(self.before(name, args) or {"message": ""})["message"] for name in (
             "mcp__mail__send_email", "tool_call", "kanban_create", "kanban_block", "cronjob_manage", "manage_connections", "skill_manage",
-            "memory", "discord", "web_extract", "terminal", "process_manage", "read_terminal", "computer_use", "browser_exec",
+            "memory", "discord", "web_extract", "write_file", "patch", "terminal", "process_manage", "read_terminal", "computer_use", "browser_exec",
             "browser_vault", "drive_preview", "mcp__playwright__browser_click", "mcp__peekaboo__click")}
         self.assertEqual(len(said), 1, said)
         self.assertIn("No person's message" if said != {""} else "", said.pop() or "No person's message")
@@ -459,7 +461,7 @@ class ToolTests(HostCase):
         self.open("hello")
         mark = {"type": "ephemeral"}
         tools = [{"name": "mcp__kanban_create", "description": "x"}, {"name": "mcp__mcp__mail__send_email"}, {"name": "mcp__mcp__filesystem__write_file"},
-                 {"name": "mcp__write_file", "cache_control": mark}]
+                 {"name": "mcp__execute_code", "cache_control": mark}]
         kept = self.request(tools)
         self.assertEqual([t["name"] for t in kept], ["mcp__kanban_create", "mcp__mcp__mail__send_email"])
         self.assertEqual(kept[-1]["cache_control"], mark)
@@ -636,10 +638,10 @@ class NobodyTests(BoardCase):
                 gateway_status.write_pid_file()
 
     def handed_over(self) -> bool:
-        """One turn of the person's: whether the chat gives work away, which it does exactly when it cannot edit files."""
+        """One turn of the person's: whether the chat gives work away, which it does exactly when it cannot run code."""
         with self.chat():
             self.said = (self.open("add a --shout flag to my repo") or {}).get("context", "")
-            names, refused = self.names(), self.before("write_file")
+            names, refused = self.names(), self.before("execute_code")
         self.assertEqual(names is None, refused is None, "what is offered and what is allowed go together")
         return names is not None
 

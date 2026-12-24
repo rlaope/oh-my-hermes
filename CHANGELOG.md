@@ -58,9 +58,10 @@ All notable changes will be documented here.
   `plugins.entries.omh.settings.main_session: free` and Hermes'
   `kanban` tools, the omher main chat, the `omh` terminal and messaging chats do
   everyday jobs themselves, in apps, on the screen, on websites, in the shell, with
-  messages, mail and reminders, and turn work on the code or files of a project
-  into a card for a board worker. A shell command that plainly changes files in a
-  git repository goes to the worker too; what a script writes is not seen. The
+  messages, mail and reminders, and with your own files, and turn work on the code
+  or files of a project into a card for a board worker. An edit, or a shell command
+  that plainly changes files, in a git repository goes to the worker too; what a
+  script writes is not seen. The
   card closes only after its check passed, and a check that passes before the work
   starts is refused. You get one short result, with OMH's own line about the check below it. When you change your
   mind, the card and its check change with you. The chat acts on what you send

@@ -32,12 +32,12 @@ _CREATE, _STOP, _ANSWER, _NOTE = "kanban_create", "kanban_block", "kanban_unbloc
 _READS = frozenset({"read_file", "search_files"})
 _LOOKUPS = _READS | {"web_search", "web_extract"}
 _LOOKS = 12
-# The worker's tools: code and project files. Screen, browser and Hermes' own shell stay with the chat, where a person can approve them;
-# `project_shell` reads what the shell is asked to do. A connected tool goes by its server's name: a word that stands for one thing counts
-# anywhere in it, `terminal` only as the whole name (Stripe has one too), and GitHub and its like go by what the tool writes. In doubt the
-# chat keeps the tool.
+# The worker's tools: code and project files. Screen, browser and Hermes' own shell and file tools stay with the chat, where a person can
+# approve them; `project_shell` reads whether a command or an edit is for a project. A connected tool goes by its server's name: a word that
+# stands for one thing counts anywhere in it, `terminal` only as the whole name (Stripe has one too), and GitHub and its like go by what the
+# tool writes. In doubt the chat keeps the tool.
 _WORK = re.compile(
-    r"write_file|patch|execute_code|delegate_task|lsp_\w+|omh_(?!remember$|memory$)\w+|kanban_(?!(?:create|show|list|block|unblock|comment)$)\w+|"
+    r"execute_code|delegate_task|lsp_\w+|omh_(?!remember$|memory$)\w+|kanban_(?!(?:create|show|list|block|unblock|comment)$)\w+|"
     r"(?:mcp|connectors)__(?:(?:[^_]+_)*(?:filesystem|git|ssh|bash|zsh|powershell|tmux|iterm|"
     r"desktop_commander|serena|jupyter|e2b|run_python|code_(?:sandbox|runner|interpreter)|kubernetes|vscode|jetbrains|"
     r"neovim|xcode[^_]*|language_server|local_files|claude_code|codex)(?:_[^_]+)*|"
@@ -73,6 +73,8 @@ _NEW_CARD = ("The whole card as it has to read now, not a note: a line `Reply:` 
 _NEXT = ("If the person's message asks for something in a project to be made, changed or fixed, or complains or hints that something is wrong "
          "there, the next step is a card (kanban_create, or kanban_comment for a task that exists), not an answer. A question gets its answer, "
          "and a job outside a project is yours to do now.")
+_WHOSE = ("OMH cannot tell which file {} would change here, or whether it belongs to a project, so it does not run. Name a file outside a project "
+          "by its full path, or give project work to the board with kanban_create.")
 _ACK = "If the person asked nothing else, your whole answer is this line, word for word: "
 _SHORT = "Tell the person what they will have, in at most two short sentences. No cause, no list: the card holds the rest."
 _JUDGE = ("[OMH main session] Send the person one text message about this, in the language they wrote in, without a tool and without a question: "
@@ -482,8 +484,10 @@ def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | Non
                        "what else should happen is the person's to say.")
     args = args if isinstance(args, Mapping) else {}
     if _WORK.fullmatch(name):
-        return _refuse(f"This chat hands project work over, so {name} does not run here. Give the work to the board with {_CREATE}. A file of "
-                       "the person's own, outside a project, you can write in the shell.")
+        return _refuse(f"This chat hands project work over, so {name} does not run here. Give the work to the board with {_CREATE}; an "
+                       "everyday job outside a project you do with your other tools.")
+    if name in ("write_file", "patch"):
+        return _safe(_edit, name, kwargs, args, turn.home, failed=_refuse(_WHOSE.format(name)))
     if name == "terminal" and (project := _safe(_project_of, kwargs, args, turn.home)):
         return _refuse(f"This command changes files of the project {project}, and project work is the worker's: give it to the board with "
                        f"{_CREATE}. If this is no project work, use a folder outside {project}.")
@@ -514,9 +518,34 @@ def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | Non
     return None
 
 
+def _edit(name: str, kwargs: Mapping[str, Any], args: Mapping[str, Any], home: Path) -> dict[str, str] | None:
+    """An edit of the person's own files passes, and Hermes' protections come after this; one in a project is the worker's."""
+    ends = [end for path, link in project_shell.edited(args) for end in _ends(path, link, kwargs)]
+    if not ends or None in ends:
+        return _refuse(_WHOSE.format(name))
+    project = project_shell.project_of(map(str, ends), home, kanban_board_reader.hermes_root(home))
+    return _refuse(f"This edit is in the project {project}, and project work is the worker's: give it to the board with {_CREATE}. If this is no "
+                   f"project work, use a folder outside {project}.") if project else None
+
+
+def _ends(path: str, link: bool, kwargs: Mapping[str, Any]) -> list[Path | None]:
+    """Where Hermes' file tools find this path, and behind a link too when they write; None for a file on another machine or in a container."""
+    try:
+        from tools.file_tools_paths import _resolve_entry_for_task, _resolve_path_for_task
+    except ModuleNotFoundError:
+        place = Path(_folder(kwargs), Path(path).expanduser())
+        return [place] if link else [place, place.resolve()]
+    steps = (_resolve_entry_for_task,) if link else (_resolve_entry_for_task, _resolve_path_for_task)
+    places = [step(path, str(kwargs.get("task_id") or "default")) for step in steps]
+    return [place if isinstance(place, Path) else None for place in places]
+
+
+def _folder(kwargs: Mapping[str, Any]) -> Path:
+    return Path(_safe(_shell_folder, kwargs.get("task_id")) or _safe(runtime_paths.runtime_cwd) or Path.home())
+
+
 def _project_of(kwargs: Mapping[str, Any], args: Mapping[str, Any], home: Path) -> Path | None:
-    folder = _safe(_shell_folder, kwargs.get("task_id")) or _safe(runtime_paths.runtime_cwd) or Path.home()
-    folder = Path(folder, Path(str(args.get("workdir") or "")).expanduser())
+    folder = Path(_folder(kwargs), Path(str(args.get("workdir") or "")).expanduser())
     return project_shell.changed_project(args.get("command"), folder, home, kanban_board_reader.hermes_root(home))
 
 

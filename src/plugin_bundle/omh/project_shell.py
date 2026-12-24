@@ -1,12 +1,13 @@
-"""Whether a shell command plainly changes files of a project, for a chat that gives such work to a worker (`main_session`).
+"""Whether a shell command or a file edit changes files of a project, for a chat that gives such work to a worker (`main_session`).
 
-This routes work, it guards nothing. A command counts only when a writer from the short lists below, or a redirect, names a
-path inside a git repository, so a job outside one is never held up. What is not read passes: a script, `python -c`, `make`,
+This routes work, it guards nothing. A project is a git repository. A command counts only when a writer from the short lists below, or a
+redirect, names a path inside one, so a job outside is never held up. What is not read passes: a script, `python -c`, `make`,
 `find -delete`, `xargs`, a download, a path held in a variable. docs/INSTALLATION.md says so too.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 import os
 from pathlib import Path
 import re
@@ -15,8 +16,8 @@ from .dag_shared_git import (
     _GIT_READ_ONLY, _KEYWORDS, _MAX_SHELL_DEPTH, _OPERATOR_RUN, _REDIRECT, _SHELLS, _STASH_READ_ONLY, _basename, _may_run_heredoc,
     _nested_shell_command, _parse_git_global, _shell_text, _tokenize, _unwrap_segment)
 
-_EVERY = frozenset({"rm", "rmdir", "unlink", "mv", "tee"})  # each path it names changes
-_LAST = frozenset({"cp", "ln", "install", "rsync", "touch", "mkdir", "truncate", "chmod", "chown"})  # the one named last does
+_TAKES = frozenset({"rm", "rmdir", "unlink", "mv"})  # each path it names goes away, a link itself and not what it points to
+_LAST = frozenset({"mv", "cp", "ln", "install", "rsync", "touch", "mkdir", "truncate", "chmod", "chown"})  # it writes to the one named last
 _IN_PLACE = {"sed": re.compile(r"-[nErsuz]*i.*|--in-place.*", re.DOTALL), "perl": re.compile(r"-[pnlaw0]*i.*", re.DOTALL)}
 _IN_PLACE["gsed"] = _IN_PLACE["sed"]
 _GIT = frozenset({"add", "am", "apply", "checkout", "cherry-pick", "clean", "commit", "merge", "mv", "pull", "push", "rebase", "reset",
@@ -30,17 +31,32 @@ _HIDE = {ord(char): 0xE000 + at for at, char in enumerate("<>|&;()")}
 _SHOW = {hidden: char for char, hidden in _HIDE.items()}
 _ARITHMETIC = re.compile(r"\(\([^()]*\)\)")
 _REMOTE = re.compile(r"[\w.@-]{2,}:")
+# The headers of a patch as Hermes reads them (`tools/builtin/files/tool.py`).
+_HEADER = re.compile(r"^\*\*\*\s*(Update|Add|Delete)\s+File:\s*(.+)$", re.MULTILINE)
+_MOVE = re.compile(r"^\*\*\*\s*Move\s+File:\s*(.+?)\s*->\s*(.+)$", re.MULTILINE)
 
 
 def changed_project(command: object, cwd: str | Path | None, *not_projects: Path) -> Path | None:
     """The git repository whose files `command`, run in `cwd`, changes; None when none is seen to."""
     if not isinstance(command, str) or not command.strip():
         return None
+    return project_of(_written(command, str(cwd) if cwd else None, 0), *not_projects)
+
+
+def project_of(paths: Iterable[str], *not_projects: Path) -> Path | None:
+    """The git repository one of these absolute paths is in."""
     skipped = {os.path.realpath(folder) for folder in (Path.home(), *not_projects)}  # dotfiles in git are no project
-    for path in _written(command, str(cwd) if cwd else None, 0):
-        if root := _project(path, skipped):
-            return root
-    return None
+    return next(filter(None, (_project(path, skipped) for path in paths)), None)
+
+
+def edited(args: Mapping[str, object]) -> list[tuple[str, bool]]:
+    """Each path a `write_file` or `patch` call names, and whether it takes a link itself (delete, move); none when they cannot be read."""
+    path, body = args.get("path"), args.get("patch")
+    if not isinstance(path, str | None) or not isinstance(body, str | None):
+        return []
+    named = [(path, False)] if path else []
+    named += [(found[2].strip(), found[1] == "Delete") for found in _HEADER.finditer(body or "")]
+    return named + [(end.strip(), True) for found in _MOVE.finditer(body or "") for end in found.groups()]
 
 
 def _project(path: str, skipped: set[str]) -> Path | None:
@@ -56,6 +72,11 @@ def _place(word: str, cwd: str | None) -> str | None:
     if not path or "$" in path or "`" in path or _REMOTE.match(path):
         return None
     return path if os.path.isabs(path) else cwd and os.path.normpath(os.path.join(cwd, path))
+
+
+def _through(path: str | None) -> list[str | None]:
+    """What is written goes through a link, so both ends count."""
+    return [path, os.path.realpath(path)] if path else []
 
 
 def _written(command: str, cwd: str | None, depth: int) -> list[str]:
@@ -81,7 +102,7 @@ def _written(command: str, cwd: str | None, depth: int) -> list[str]:
             words.append(token.translate(_SHOW))
             continue
         if "[[" not in words:  # there `>` compares
-            found += [_place(target, cwd) for target in targets]
+            found += [end for target in targets for end in _through(_place(target, cwd))]
         cwd = _run(words, cwd, depth, found)
         words, targets = [], []
         for char in token:
@@ -106,10 +127,10 @@ def _run(words: list[str], cwd: str | None, depth: int, found: list[str | None])
     if name in _SHELLS or name == "eval":
         nested = " ".join(args) if name == "eval" else _nested_shell_command(args)
         found += _written(nested, cwd, depth + 1) if nested else []
-    elif name in _EVERY:
-        found += [_place(path, cwd) for path in paths]
-    elif name in _LAST or name in _IN_PLACE and any(map(_IN_PLACE[name].fullmatch, args)):
-        found += [_place(path, cwd) for path in paths[-1:]]
+    elif name in _TAKES | _LAST | {"tee"} or name in _IN_PLACE and any(map(_IN_PLACE[name].fullmatch, args)):
+        found += [_place(path, cwd) for path in paths] if name in _TAKES else []
+        if name not in _TAKES - _LAST:
+            found += [end for path in (paths if name == "tee" else paths[-1:]) for end in _through(_place(path, cwd))]
     elif name == "patch":
         found.append(cwd)
     elif name == "git":

@@ -6,6 +6,9 @@ Hermes binds to a turn are stand-ins; no model, screen or message is used.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -22,6 +25,8 @@ CALLS = {
                      {"action": "program", "code": "click(3)\ntype_text('milk')"}),
     "browser_exec": ({"code": "page.goto('https://example.com')"},),
     "terminal": ({"command": "open -a Spotify"}, {"command": "osascript -e 'set volume output volume 30'"}),
+    "write_file": ({"path": "~/Documents/packing list.md", "content": "- socks"}, {"path": "~/Documents/2026/expenses.csv", "content": "day,sum\n1,20"}),
+    "patch": ({"path": "~/Vault/trip.md", "old_string": "Friday", "new_string": "Saturday"},),
     "cronjob_manage": ({"action": "create", "schedule": "0 21 * * *", "prompt": "Time for the medicine"},),
     "web_search": ({"query": "weather"},),
     "search_files": ({"pattern": "*tax*.pdf", "path": "~/Documents"},),
@@ -59,6 +64,9 @@ EVERYDAY = (
     ("음 그 뭐지 타이머 십분만", REMIND), ("uh hey set a timer for ten minutes", REMIND), ("날씨", LOOK), ("what's the weather", LOOK),
     ("pay my electricity bill", SITE), ("모임 회비 3만원 송금해줘", SITE),
     ("compare prices for a robot vacuum under $300", LOOK), ("plan my weekend trip to Jeju", LOOK), ("주말 제주도 여행 계획 짜줘", LOOK))
+EVERYDAY += (
+    ("save this packing list to my Documents folder", ("write_file",)), ("이 준비물 목록 문서 폴더에 저장해줘", ("write_file",)),
+    ("make a CSV of these expenses", ("write_file",)), ("change Friday to Saturday in my trip note", ("patch",)))
 TALK = (
     "translate this to English: 오늘 회의는 취소됐습니다", "이거 영어로 번역해줘: 내일 뵙겠습니다", "write a birthday message for a friend",
     "recommend something for dinner", "오늘 점심 뭐 먹지 추천해줘", "recommend a good movie for tonight", "hi, how are you?", "심심해",
@@ -72,7 +80,8 @@ CODING = (
     "create a landing page for my product", "도커 이미지 용량 줄여줘", "upgrade next.js to 16 and fix breakages",
     "explain how the auth middleware works in this repo", "타입스크립트 에러 전부 고쳐줘", "investigate the memory leak in the worker",
     "implement pagination for the orders endpoint")
-EDITS = {"write_file": {"path": "src/app.py", "content": "x"}, "patch": {"path": "src/app.py"}, "execute_code": {"code": "open('src/app.py', 'w')"},
+FILE_EDITS = {"write_file": {"path": "src/app.py", "content": "x"}, "patch": {"path": "src/app.py"}}
+WORKERS = {"execute_code": {"code": "open('src/app.py', 'w')"},
          "delegate_task": {"goal": "fix it"}}
 # Shell commands of everyday jobs. None may be held up, wherever the chat's shell stands.
 ORDINARY = (
@@ -116,6 +125,12 @@ class EverydayTests(chats.HostCase):
         with mock.patch.object(main_session, "_shell_folder", return_value=str(folder)):
             return self.before("terminal", {"command": command})
 
+    @contextmanager
+    def at(self, folder: Path) -> Iterator[None]:
+        """Where the chat's shell stands."""
+        with mock.patch.object(main_session, "_shell_folder", return_value=str(folder)):
+            yield
+
     def test_every_everyday_request_keeps_the_tools_that_do_it(self) -> None:
         offered = chats.chat_tools("kanban_create", *CALLS)
         for text, tools in EVERYDAY:
@@ -131,9 +146,10 @@ class EverydayTests(chats.HostCase):
         for text in CODING:
             with self.subTest(text=text):
                 self.open(text)
-                self.assertFalse(set(EDITS) & set(self.names()))
-                for tool, args in EDITS.items():
-                    self.assertIn("kanban_create", self.before(tool, args)["message"])
+                self.assertFalse(set(WORKERS) & set(self.names()))
+                for tool, args in (*WORKERS.items(), *FILE_EDITS.items()):
+                    with self.at(self.repo):
+                        self.assertIn("kanban_create", self.before(tool, args)["message"])
                 self.assertIn("kanban_create", self.shell("git commit -am x", self.repo)["message"])
 
     def test_the_shell_does_everyday_jobs_and_no_project_edit(self) -> None:
@@ -151,6 +167,48 @@ class EverydayTests(chats.HostCase):
         for command in MISSED:
             with self.subTest(command=command):
                 self.assertIsNone(self.shell(command, self.repo))
+
+    def test_a_persons_own_file_is_edited_here_and_a_projects_is_not(self) -> None:
+        def body(*headers: str) -> dict:
+            return {"patch": "\n".join(("*** Begin Patch", *(f"*** {header}" for header in headers), "@@", "-a", "+b", "*** End Patch"))}
+
+        (self.user / "to-app").symlink_to(self.repo)
+        (self.user / "app.py").symlink_to(self.repo / "src" / "app.py")
+        (self.user / "code" / "loose").mkdir()
+        self.open("hello")
+        self.names()
+        own = (
+            ("write_file", {"path": "list.md"}), ("write_file", {"path": "~/Documents/new/list.md"}), ("write_file", {"path": f"{self.user}/a.csv"}),
+            ("write_file", {"path": "~/code/app/../loose/a.md"}), ("write_file", {"path": "~/Vault/note.md"}), ("patch", {"path": "~/.zprofile"}),
+            ("patch", {**body(), "path": "a.md", "old_string": "a", "patch": ""}),
+            ("patch", body("Update File: a.md", "Add File: ~/b.md", "Delete File: c.md", "Move File: d.md -> ~/Downloads/d.md")),
+            ("patch", body("Delete File: ~/app.py")),  # the link goes, what it points to stays
+        )
+        projects = (
+            ("write_file", {"path": "~/code/app/list.md"}), ("write_file", {"path": f"{self.repo}/new/expenses.csv"}), ("patch", {"path": "~/code/app/note.md"}),
+            ("write_file", {"path": "../code/app/a"}), ("write_file", {"path": "~/to-app/a"}), ("write_file", {"path": "~/app.py"}), ("patch", {"path": "~/app.py"}),
+            ("patch", body("Update File: a.md", "Update File: ~/code/app/a")), ("patch", body("Add File: ~/code/app/a")),
+            ("patch", body("Update File: a.md", "Delete File: ~/code/app/a")), ("patch", body("Move File: ~/code/app/a -> ~/a")),
+            ("patch", body("Move File: a.md -> ~/code/app/a")), ("patch", body("Update File: ~/app.py")),
+            ("patch", {**body("Update File: ~/code/app/a"), "path": "a.md"}), ("patch", {**body("Update File: a.md"), "path": "~/code/app/a"}),
+        )
+        with self.at(self.user / "Downloads"):
+            for tool, args in own:
+                with self.subTest(tool=tool, args=args):
+                    self.assertIsNone(self.before(tool, args))
+            for tool, args in projects:
+                with self.subTest(tool=tool, args=args):
+                    self.assertIn(f"in the project {self.repo}", self.before(tool, args)["message"])
+            for args in ({}, {"path": ""}, {"path": None}, {"path": 7}, {"path": ["a.md"]}, {"patch": "fix it"}, {"patch": ["a.md"]}, {"path": "a.md", "patch": 7},
+                         {"path": "a\0b"}, "a.md"):
+                for tool in ("write_file", "patch"):
+                    with self.subTest(tool=tool, args=args):
+                        self.assertIn("cannot tell which file", self.before(tool, args)["message"])
+        with self.at(self.repo):
+            self.assertIsNotNone(self.before("write_file", {"path": "list.md"}))
+            self.assertIsNone(self.before("write_file", {"path": "~/list.md"}))
+        self.assertIsNotNone(self.shell("echo x > ~/app.py", self.user), "the shell's rule sees the same link")
+        self.assertIsNone(self.shell("rm ~/app.py", self.user))
 
     def test_the_folder_a_command_names_wins_over_the_shells(self) -> None:
         self.open("hello")
@@ -194,6 +252,85 @@ class EverydayTests(chats.HostCase):
             with self.subTest(text=text):
                 self.assertLessEqual(added(text), TURN_LIMIT)
         self.assertLessEqual(len(main_session._hand_over(self.home)), HAND_OVER_LIMIT)
+
+
+@unittest.skipUnless(chats.kb, "runs calls through Hermes' own tool code")
+class HermesTests(chats.BoardCase):
+    """The same rule inside Hermes' dispatch: no model, server or process of Hermes' runs."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.user = self.home.parent / "user"
+        self.repo = self.user / "app"
+        (self.repo / ".git").mkdir(parents=True)
+        (self.user / "Downloads").mkdir()
+        home = mock.patch.dict(os.environ, {"HOME": str(self.user), "TERMINAL_CWD": str(self.user / "Downloads")})
+        home.start()
+        self.addCleanup(home.stop)
+
+    def call(self, tool: str, args: dict) -> str:
+        """One tool call as Hermes runs it, with OMH's check in the place of its plugin hooks."""
+        from tools.calls import handle_function_call
+
+        def hooks(name: str, given: dict, **_: object) -> tuple[str | None, None]:
+            self.seen.append(name)
+            return (self.before(name, given) or {}).get("message"), None
+
+        self.seen: list[str] = []
+        with mock.patch("hermes_cli.plugins._dispatch_pre_tool_call_hooks", hooks):
+            return handle_function_call(tool, args, task_id="everyday", session_id=chats.SESSION, turn_id=f"turn-{self.turns}", tool_call_id="c1")
+
+    def test_a_deferred_tool_is_judged_under_its_own_name(self) -> None:
+        from tools.registry import registry
+
+        ran, names = [], ("mcp__desk__click", "mcp__filesystem__write_file")
+        for name in names:
+            schema = {"name": name, "description": "x", "parameters": {"type": "object", "properties": {}}}
+            registry.register(name=name, toolset="mcp-desk", schema=schema, handler=lambda args, name=name, **_: ran.append(name) or "{}")
+            self.addCleanup(registry.deregister, name)
+        with self.chat(), mock.patch("tools.schemas.get_tool_definitions", return_value=chats.chat_tools(*names)):
+            self.open("click on play")
+            self.names()
+            for name in names:
+                self.call("tool_call", {"name": name, "arguments": {}})
+                self.assertEqual(self.seen, [name])
+            self.assertEqual(ran, [names[0]], "the worker's tool is refused behind tool_call too")
+        with self.chat(origin="kanban_wake"):
+            self.open("news")
+            self.names()
+            with mock.patch("tools.schemas.get_tool_definitions", return_value=chats.chat_tools(*names)):
+                self.assertIn("No person's message", self.call("tool_call", {"name": names[0], "arguments": {}}))
+        self.assertEqual(ran, [names[0]])
+
+    def test_hermes_writes_the_persons_file_and_still_guards_its_own(self) -> None:
+        (self.user / "Downloads" / "to-app").symlink_to(self.repo)
+        (self.user / "Downloads" / "a.md").symlink_to(self.repo / "a.md")
+        with self.chat():
+            self.open("save my packing list")
+            self.names()
+            for path in ("list.md", "~/Documents/list.md"):
+                self.call("write_file", {"path": path, "content": "- socks\n"})
+            self.call("patch", {"path": "list.md", "old_string": "socks", "new_string": "shoes"})
+            self.assertEqual((self.user / "Downloads" / "list.md").read_text(encoding="utf-8"), "- shoes\n")
+            self.assertEqual((self.user / "Documents" / "list.md").read_text(encoding="utf-8"), "- socks\n")
+            for path in ("to-app/a.md", "a.md", "../app/a.md", "~/app/a.md"):
+                self.assertIn("in the project", self.call("write_file", {"path": path, "content": "x"}))
+            self.assertEqual([entry.name for entry in self.repo.iterdir()], [".git"])
+            config = (self.home / "config.yaml").read_text(encoding="utf-8")
+            for path in (self.home / "config.yaml", self.home / ".env", self.home / "auth.json", self.user / ".ssh" / "authorized_keys"):
+                with self.subTest(path=path.name):
+                    self.assertIsNone(self.before("write_file", {"path": str(path)}), "OMH leaves it to Hermes")
+                    self.assertIn("error", json.loads(self.call("write_file", {"path": str(path), "content": "x"})))
+                    self.assertFalse(path.exists() and path.name != "config.yaml")
+            self.assertEqual((self.home / "config.yaml").read_text(encoding="utf-8"), config)
+
+    def test_files_of_another_machine_or_a_container_are_not_judged(self) -> None:
+        with self.chat():
+            self.open("save my packing list")
+            self.names()
+            for backend in ("docker", "ssh"):
+                with self.subTest(backend=backend), mock.patch("terminal_backends.workspace_paths._terminal_env_type_for_task", return_value=backend):
+                    self.assertIn("cannot tell which file", self.before("write_file", {"path": "/home/me/list.md"})["message"])
 
 
 if __name__ == "__main__":

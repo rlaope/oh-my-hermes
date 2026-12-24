@@ -5006,17 +5006,22 @@ chats, but not Hermes' own terminal chat (`hermes`).
 
 - The chat keeps computer use, the browser and the shell, which skills such as
   Apple Notes, Reminders, Messages and mail need. A worker cannot do such jobs:
-  Hermes lets nobody click or type where no person can approve it. The chat has no
-  file editing tools (`write_file`, `patch`), no `execute_code` and no helper
-  agents. A connected tool goes by the name of its server: one for local files,
-  git, a shell, SSH, an editor, containers, notebooks or running code is the
+  Hermes lets nobody click or type where no person can approve it. The chat also
+  writes and edits your own files, such as a list in Documents. It has no
+  `execute_code` and no helper agents. A connected tool goes by the name of its
+  server: one for local files, git, a shell, SSH, an editor, containers, notebooks or running code is the
   worker's, and of GitHub, GitLab and the like only what writes files or commits.
   Everything else stays, also a browser or screen server and a tool that writes a
   note or moves a file in your cloud drive. OMH cannot see what a server with
   another name does.
+- An edit of a project's files goes to the worker. A project is a git repository;
+  your home folder kept in git, Hermes' own folder and an Obsidian vault are not.
+  With `write_file` and `patch` every file named has to be outside a project, also
+  behind a link. When OMH cannot tell, such as with files in a container or on
+  another machine, the edit is refused. Hermes' own protections of its settings and
+  of secret files stay as they are.
 - In the shell, a command that plainly changes files of a project goes to the
-  worker. A project is a git repository; your home folder kept in git and an
-  Obsidian vault are not. OMH reads redirects (`>`, `>>`), `rm`, `mv`, `cp`,
+  worker too. OMH reads redirects (`>`, `>>`), `rm`, `mv`, `cp`,
   `mkdir`, `touch`, `tee`, `ln`, `chmod` and the like, `sed -i`, `perl -i`,
   `patch`, git commands that change something, and adding or removing packages with
   npm, pnpm, yarn, bun, uv, poetry or cargo, also behind `cd`, `env`, `sudo` and

@@ -1,7 +1,7 @@
 """The hand-over, switched on and off as one piece: a chat that gives project work to a Hermes board worker.
 
-The worker is the chat's own profile. Hermes runs a card there in a session of its own, with the file tools the chat gives
-up, so nobody needs a second profile. The tool lists are edited here because `hermes tools enable kanban` replaces a
+The worker is the chat's own profile. Hermes runs a card there in a session of its own, with the project the chat leaves
+to it, so nobody needs a second profile. The tool lists are edited here because `hermes tools enable kanban` replaces a
 short list by every tool it knows today, and nothing can take that back.
 
 An edit that could not be taken back is not made, and only what the record names is taken out.
