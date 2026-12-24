@@ -99,7 +99,7 @@ from ..code_mode_guidance import annotate_execute_code_result
 from ..delegation_ledger import annotate_refused_continue
 from ..delegation_snapshot import appended, messenger_snapshot
 from ..engagement_nudges import annotate_engagement_nudge
-from .. import runtime_paths
+from .. import main_session, runtime_paths
 from ..kanban_readback import KANBAN_READBACK_TOOLS, transform_kanban_readback
 from .. import local_session_status
 from ..local_long_horizon import check_false_completion, record_local_tool_outcome
@@ -233,6 +233,10 @@ def _transform_tool_result(**kwargs: Any) -> str | None:
     if hinted is not None:
         annotated = hinted
         kwargs = {**kwargs, "result": hinted}
+    noted = main_session.result_note(kwargs)
+    if noted is not None:
+        annotated = noted
+        kwargs = {**kwargs, "result": noted}
     waited = annotate_remote_wait(
         tool_name=kwargs.get("tool_name"),
         args=kwargs.get("args"),
@@ -318,6 +322,10 @@ def transform_llm_output(**kwargs: Any) -> str | None:
     if stripped is not None:
         stripped = stripped if stripped.strip() else BLOCK_ONLY_REPLY
         kwargs = {**kwargs, "response_text": stripped}
+    told = main_session.written(kwargs)
+    if told is not None:
+        stripped = told
+        kwargs = {**kwargs, "response_text": told}
     changed = _transform_reply(**kwargs)
     session_id = str(kwargs.get("session_id") or "")
     if is_local_session_active(session_id):

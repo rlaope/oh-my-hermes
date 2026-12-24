@@ -29,6 +29,14 @@ def user(text: str, **extra) -> dict:
 
 
 class UserRowPictures(unittest.TestCase):
+    def test_a_board_news_row_omh_answered_is_not_shown_as_the_persons_message(self):
+        withheld = "[Message withheld: a pre_llm_call policy hook blocked it.]"
+        rows = [user(withheld, display_kind="internal_notification"),
+                {"role": "assistant", "text": "✅ Fix the login", "timestamp": 1001.0, "row_id": 8}]
+        self.assertEqual([(m["role"], m["text"]) for m in ob.chat_messages(rows)], [("assistant", "✅ Fix the login")])
+        [typed] = ob.chat_messages([user(withheld)])  # a message of the person's own that a policy hook stopped
+        self.assertEqual(typed["text"], withheld)
+
     def test_typed_ask_is_preferred_over_the_flattened_row(self):
         flat = f"look here\n\n[Image attached at: /p/cache/a.png]\n[screenshot]\n\n\n{REPLY_LANGUAGE}"
         typed = "look here\n\n[Image attached at: /p/cache/a.png]"

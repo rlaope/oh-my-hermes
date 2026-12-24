@@ -9,6 +9,17 @@ All notable changes will be documented here.
   - After a reconnect, a chat attaches again even when a read from the old connection never finished, and Elsewhere asks once for a fresh list instead of showing old rows (#4134, by @vivekmyers).
   - After a `/login` to an account whose window resets earlier than the last one's, the usage card shows the new account's numbers at once. An idle terminal still showing the last account does not bring the old ones back (#4144).
   - Dictation in a terminal works again on the phone page (#4124).
+- **One line is enough, and the chat stays free.** With
+  `plugins.entries.omh.settings.main_session: free` (off by default) and Hermes'
+  `kanban` tools, the omher main chat, the `omh` terminal and messaging chats do
+  small jobs themselves, such as a message, a mail or a reminder, and turn work on
+  a project into a card for a board worker. The card closes only after its check
+  passed, and a check that passes before the work starts is refused. You get one
+  short result, with OMH's own line about the check below it. When you change your
+  mind, the card and its check change with you. The chat acts on what you send
+  and on a `/goal`, `/loop` or `/heartbeat` you set, never on board news, another
+  bot or an email. Threads and workers keep their tools. See
+  [A main chat that stays free](docs/INSTALLATION.md#a-main-chat-that-stays-free).
 - **A Kanban card can hold itself to its contract.** With
   `plugins.entries.omh.settings.card_contract: on` (off by default), a card needs
   a goal, constraints, a "done when" with a command, evidence and known facts

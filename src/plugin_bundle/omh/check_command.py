@@ -48,8 +48,8 @@ TOOLS: Final = frozenset({"pytest", "coverage", "ruff", "mypy", "black", "flake8
                           "tsc", "eslint", "prettier", "rspec", "phpunit"})
 _TOOL_DIRS: Final = (".venv/bin", "node_modules/.bin")
 _MODULES: Final = frozenset({"unittest", "doctest", "compileall", "py_compile"})
-_READERS: Final = frozenset({"git", "grep", "test", "diff", "cmp", "ls"})
-_MACHINE: Final = _READERS | {"python", "node", "npm", "pnpm", "yarn", "uv", "make", "cargo", "go"}
+READERS: Final = frozenset({"git", "grep", "test", "diff", "cmp", "ls"})
+_MACHINE: Final = READERS | {"python", "node", "npm", "pnpm", "yarn", "uv", "make", "cargo", "go"}
 KNOWN: Final = TOOLS | _MACHINE
 _CARD_VERBS: Final = {
     "git": frozenset({"grep", "diff", "status", "log", "show", "ls-files", "ls-tree", "rev-parse", "cat-file", "merge-base"}),
@@ -155,7 +155,7 @@ def _card_refusal(head: str, name: str, rest: list[str]) -> Refusal | None:
         return Refusal(f"forbidden_program:{name}", True)
     if name == "make" and any(re.match(r"[^-]\w*[:+?]*=", word) for word in rest):
         return Refusal("a make variable is code from the card")
-    if name not in _READERS and any(_outside(word) for word in rest):
+    if name not in READERS and any(_outside(word) for word in rest):
         return Refusal("outside the project")
     return None
 

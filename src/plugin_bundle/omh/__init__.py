@@ -636,10 +636,11 @@ def register(ctx: _PluginContext) -> None:
         register_omh_native_surfaces(ctx)
     # Pre-boundary memory flush (`memory_flush`) + opt-in warm-cache reviewer
     # (`warm_reviewer: on`): both use `ctx.fork_session` and fail open.
-    from . import cache_breaks, memory_flush
+    from . import cache_breaks, main_session, memory_flush
     from .memory_flush import post_llm_call as memory_flush_post_llm_call
 
     def _omh_post_llm_call(*args: object, **kwargs: object) -> object:
+        main_session.answered(**kwargs)
         res = memory_flush_post_llm_call(ctx, *args, **kwargs)
         maybe_run_warm_reviewer(
             ctx,
@@ -659,12 +660,12 @@ def register(ctx: _PluginContext) -> None:
     from .local_context_engine import build_local_context_engine
     from .local_middleware import (
         local_llm_execution_middleware,
-        local_llm_request_middleware,
         local_tool_request_middleware,
     )
     from .local_runtime import read_local_runtime_posture
+    from .main_session import llm_request_middleware
 
-    _register_optional_middleware(ctx, "llm_request", local_llm_request_middleware)
+    _register_optional_middleware(ctx, "llm_request", llm_request_middleware)
     _register_optional_middleware(ctx, "llm_execution", local_llm_execution_middleware)
     _register_optional_middleware(ctx, "tool_request", local_tool_request_middleware)
     _register_optional_middleware(ctx, "tool_execution", delegate_call_middleware)

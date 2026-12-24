@@ -16951,6 +16951,11 @@ def _typed_ask(row: dict) -> str | None:
     return typed if isinstance(typed, str) else None
 
 
+# What Hermes keeps in place of a prompt a plugin answered before the model read it. On a row Hermes wrote itself this is
+# a board notice OMH answered with the result or question (`main_session: free`); that answer is the next row.
+WITHHELD_PROMPT = "[Message withheld: a pre_llm_call policy hook blocked it.]"
+
+
 def user_row_shown(text: str, display_kind=None, watch_names: set[str] | frozenset[str] = frozenset(),
                    typed: str | None = None) -> tuple[str, dict | None, bool, str | None, list[dict]]:
     """A user row as the page shows it, for a transcript row (``chat_messages``) and a row still in Hermes' queue
@@ -16959,6 +16964,8 @@ def user_row_shown(text: str, display_kind=None, watch_names: set[str] | frozens
     What the bridge added to the person's words (the threads note, the peer hint, terminal links, a Reply there
     block) comes off; the reply target comes back as ``reply_to``. The pictures sent with it are ``files``
     (``split_user_images``; ``typed``: Hermes' `typed_ask`), and Hermes' picture lines and injected context come off."""
+    if display_kind == "internal_notification" and text.strip() == WITHHELD_PROMPT:
+        return "", None, False, None, []
     name = watch_of(text) if display_kind in (None, "internal_notification") else None
     if name in watch_names:
         return "", None, False, name, []

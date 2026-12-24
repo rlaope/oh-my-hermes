@@ -4980,6 +4980,56 @@ message, so a quiet word batched with other text does not mute. The 🫡 goes
 through the adapter's private reaction method and follows its reactions
 setting.
 
+### A main chat that stays free
+
+Off by default. When a profile chooses it, one line in the chat is enough. The
+chat does small jobs itself: a message, a mail, a reminder, a note, a skill, an
+account to connect. Work on a project becomes one task for a Hermes board worker,
+and you get one acknowledgement and one result. You never name a mode. It covers
+the omher app's main chat, the `omh` terminal, Hermes Desktop and messaging
+chats, but not Hermes' own terminal chat (`hermes`).
+
+- The chat has no shell, no code, no file changes, no browser and no helper
+  agents. A connected tool goes by the name of its server: one for local files,
+  git, a shell, SSH, a browser, an editor, containers, notebooks or running code
+  is the worker's, and of GitHub, GitLab and the like only what writes files or
+  commits. Everything else stays, also a tool that writes a note or moves a file
+  in your cloud drive. OMH cannot see what a server with another name does. A
+  skill that needs the shell runs in a worker.
+- The chat acts on what you write or send, a photo or a voice message included,
+  and on a `/goal`, `/loop` or `/heartbeat` you set. Board news, a worker's
+  report, another bot, or a message that only quotes something sends and changes
+  nothing. On the email platform the chat only answers, since anybody can send a
+  mail.
+- The task has a goal, constraints, a "done when" with a command, evidence and
+  known facts. The command has to fail before the work starts and to pass on the
+  final commit ([the card's contract](AGENT-BOARD.md#hold-a-card-to-its-own-contract)).
+- Change your mind in one line, at any time: the task gets your new wish and a new
+  check, and you get the result of the new wish only.
+- The result says what you have now and at most two things that are weak,
+  unchecked or were decided for you. The line `✓ OMH` below it is the check OMH
+  ran itself. The rest is on the card.
+- If Hermes is killed while it writes you a result, the result comes right after
+  the answer to your next message.
+- A worker's question reaches you as it stands, and only you can answer it.
+
+Settings of the profile's `config.yaml`:
+
+| Setting | Value | What it changes for workers |
+| --- | --- | --- |
+| `plugins.entries.omh.settings.main_session` | `free` | cards are held to their contract, and one reminder line says who reads the report. `card_contract: off` beside it lifts the contract |
+| `model.default` | `claude-sonnet-5-6` | the worker runs the same model. A smaller one is not recommended: Haiku got 4 of 12 follow-up messages right, Sonnet 12 |
+| `toolsets` | keep the list and add `kanban` | nothing; a worker has the board tools already. Scheduled and API sessions gain them |
+| `kanban.dispatch_interval_seconds` | `2` (Hermes' default is 60) | a worker starts within about 2 seconds of the hand-over instead of up to a minute |
+| `kanban.auto_decompose` | `false` | a worker's second question waits for you. With Hermes' default, `true`, Hermes plans such a task anew and runs it without your answer |
+| `display.platforms.<platform>.tool_progress` and `.interim_assistant_messages` | `off` and `false`, messaging chats only | nothing; the chat sends only the two messages |
+
+The project has to be a git repository, since a check counts for a commit. A
+profile with its own `platform_toolsets.<platform>` list needs `kanban` in that
+list instead; do not shorten `platform_toolsets.cli` for this, because the app,
+the terminal and every worker read it. Without the board tools a chat keeps all
+its tools. Start a new chat after changing `toolsets`.
+
 ### Build identity
 
 `omh --version` and `omh doctor` both name the code behind the command that

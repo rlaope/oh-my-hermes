@@ -1451,6 +1451,15 @@ def reopen_unverified_card(*, omh_home: str | Path, hermes_home: str | Path, boa
     return reason if _block_card(board, task_id, reason, reopen=True) else ""
 
 
+def unpin_card(*, omh_home: str | Path, hermes_home: str | Path, board: object, task_id: str) -> None:
+    """The card's text changed by its owner's wish, so the check of the old text no longer closes it, not even by hand."""
+    path = _binding_path(omh_home, board, task_id, hermes_home)
+    pinned = _read_json(path) or {}
+    if pinned.get("card"):
+        pins = {"card", "card_problem", "card_run_id", "verify_required", "verify_commands", "checks_digest"}
+        _atomic_write_json(path, {key: value for key, value in pinned.items() if key not in pins})
+
+
 def _block_card(board: str, task_id: str, reason: str, *, run_id: int | None = None, reopen: bool = False) -> bool:
     """Block the card through Hermes, so the board shows why. Hermes has no call that reopens a done card."""
     try:
