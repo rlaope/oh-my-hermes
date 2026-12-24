@@ -4162,7 +4162,7 @@ def cmd_setup(args: argparse.Namespace) -> int:
             answer = _ask_agent(paths, language, progress)
         except KeyboardInterrupt:
             answer = {"status": "stopped", "message": tr(language, "agent_stopped")}
-        (progress.done if answer["status"] == "answered" else progress.fail)(answer["message"])
+        {"answered": progress.done, "not_tested": progress.skip}.get(answer["status"], progress.fail)(answer["message"])
     payload: dict[str, object] = {
         "ok": setup_ok,
         "steps": steps,

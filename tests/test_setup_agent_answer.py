@@ -218,6 +218,8 @@ class SetupEndsWithTheMessageTests(unittest.TestCase):
                         self.assertIn(tr("en", "setup_not_tested"), stdout)
                         self.assertIn(tr("en", "agent_no_hermes"), stdout.split("\nNext\n")[1])
                         self.assertNotIn(tr("en", "setup_answered"), stdout)
+                        self.assertIn(f"[skip] {tr('en', 'agent_no_hermes')}", stdout)
+                        self.assertNotIn("[fail]", stdout)
 
     def test_what_sends_no_message(self) -> None:
         for flag in ("--skip-test", "--skip-apply", "--dry-run"):
