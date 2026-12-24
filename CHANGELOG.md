@@ -223,6 +223,11 @@ All notable changes will be documented here.
   shell that reads its commands from stdin, such as `bash -xs a` and
   `sh /dev/stdin`. When it refuses Python code that names git or gh, it says in
   one sentence what to use instead.
+- **OMH installs on Debian and Ubuntu images that lack `python3-venv`.** Their
+  `python3` has no `ensurepip`, so `install.sh` stopped at step 1 of 3 and asked
+  for an `apt install`. It now creates the environment without pip and adds pip
+  from its own wheel, pinned by version and SHA-256, with no root and no system
+  package. `omh update` handles the same machines.
 
 ## 6.0.1 - 2026-12-21
 
