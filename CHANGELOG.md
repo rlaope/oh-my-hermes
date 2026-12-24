@@ -7,7 +7,7 @@ All notable changes will be documented here.
 - **OMH TUI: Ctrl+S opens Places.** One full-screen hub holds your Inbox of scheduled runs, Signals that need
   you, Artifacts, the Board and your Bots; `/places`, `/inbox`, `/signals` and `/artifacts` open it too. Ctrl+S used
   to open the bot board, which is still at `/bots` and `/watches`. Your draft stays while you look around, and every
-  action asks first. Dismissing a signal hides it until it happens again, and a muted one can be unmuted from its row.
+  action asks first. Dismissing a signal hides it until it happens again, and a muted one can be unmuted from its row (#4175, by @DanRioDev).
 - **omher: several scheduled jobs on one card can be allowed again.** Hermes v1.1.0
   asks once for all the jobs it proposes, and Allow failed there. The card now has a
   checkbox per job, and only the ticked ones are saved. A phone notification for such a
