@@ -145,6 +145,8 @@ describe("selectAsks", () => {
     expect(a.item.kind === "clarify" && a.item.questions?.map((q) => q.qid)).toEqual(["q1", "q2", "q3"]);
     expect(askText(a.item)).toBe("3 questions: Who is it for?");
     expect(askText(run(initialState(), [approval("kami", "x")]).chats.kami.items[0] as never)).toBe("Allow `rm -rf build/`?");
+    const jobs = ["Pack", "Water"].map((name, i) => ({ index: i + 1, name, summary: "s" }));
+    expect(askText(run(initialState(), [{ ...approval("kami", "y"), jobs } as BridgeEvent]).chats.kami.items[0] as never)).toBe("Schedule 2 jobs? Pack, Water");
   });
 
   it("an interview answered in one go keeps the per-question answers", () => {

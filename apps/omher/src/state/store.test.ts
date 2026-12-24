@@ -1208,6 +1208,59 @@ describe("store", () => {
     expect(store.getState().chats.kami.items.find((i) => i.kind === "approval")).toMatchObject({ resolved: "deny" });
   });
 
+  describe("a card that lists several jobs", () => {
+    const jobs = [1, 2, 3].map((index) => ({ index, name: `Job ${index}`, summary: `does ${index}` }));
+    const ask = { event: "approval.request", bot: "kami", request_id: "s1", title: "t", command: "c", choices: ["once", "deny"], jobs } as BridgeEvent;
+    const setup = async () => {
+      const f = fakeBridge();
+      const store = createStore(f.bridge, { now: () => T0 });
+      await store.actions.init();
+      f.emit(ask);
+      return { f, store, sent: () => f.calls.filter((c) => c.op === "approval.respond").map((c) => c.params) };
+    };
+
+    it("an allow sends the ticked jobs, also after Hermes sends the card again; the row keeps what was allowed", async () => {
+      const { f, store, sent } = await setup();
+      store.actions.tickJob("s1", 2, false, "kami");
+      store.actions.tickJob("s1", 3, false, "kami");
+      store.actions.tickJob("s1", 3, true, "kami");
+      f.emit(ask);
+      await store.actions.respondApproval("s1", "once");
+      expect(sent()).toEqual([{ bot: "kami", request_id: "s1", choice: "once", include: [1, 3] }]);
+      expect(store.getState().chats.kami.items.find((i) => i.kind === "approval")).toMatchObject({ resolved: "once", off: [2] });
+    });
+
+    it("sends nothing with no job ticked, and a deny names none", async () => {
+      const { store, sent } = await setup();
+      for (const n of [1, 2, 3]) store.actions.tickJob("s1", n, false, "kami");
+      await store.actions.respondApproval("s1", "once");
+      expect(sent()).toEqual([]);
+      expect(store.getState().lastError).toContain("Nothing is selected");
+      await store.actions.respondApproval("s1", "deny");
+      expect(sent()).toEqual([{ bot: "kami", request_id: "s1", choice: "deny" }]);
+    });
+
+    it("a folder chat's answer carries the selection", async () => {
+      const { store, sent } = await setup();
+      await store.actions.folderApprove("kami", "f-1", "s1", "once", [2]);
+      expect(sent()).toEqual([{ bot: "kami", session: "f-1", request_id: "s1", choice: "once", include: [2] }]);
+    });
+
+    it("a card asked again after an outage keeps what was unticked", () => {
+      const run = (s: AppState, ev: BridgeEvent, now: number) => reduce(s, { type: "event", ev, now });
+      let s = run(initialState(), { event: "turn.start", bot: "kami" }, T0);
+      s = run(s, ask, T0 + 1000);
+      s = reduce(s, { type: "approval.job", bot: "kami", request_id: "s1", index: 2, on: false });
+      const chat = s.chats.kami;
+      s = { ...s, chats: { ...s.chats, kami: { ...chat, turn: null, items: chat.items.map((i) => (i.kind === "activity" ? { ...i, turn: { ...i.turn, endedAt: T0 + 2000, connLost: true } } : i)) } } } as AppState;
+      s = run(s, { event: "turn.start", bot: "kami" }, T0 + 3000);
+      s = run(s, ask, T0 + 4000);
+      const cards = s.chats.kami.items.filter((i) => i.kind === "approval");
+      expect(cards).toHaveLength(1);
+      expect(cards[0]).toMatchObject({ ts: (T0 + 4000) / 1000, off: [2] });
+    });
+  });
+
   it("losing the bridge mid-turn ends the turn as interrupted, not done after reconnect", async () => {
     const f = fakeBridge();
     const store = createStore(f.bridge, { now: () => T0 });

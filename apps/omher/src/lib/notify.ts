@@ -3,7 +3,7 @@
 // mark their row; the body is what the bot said, as it would say it (`spoken`). In the desktop app this
 // goes through the Tauri notification plugin (macOS Notification Center, Windows toasts); in a plain
 // browser (dev, e2e) through the Web Notification API.
-import type { BridgeEvent } from "./protocol";
+import type { ApprovalJob, BridgeEvent } from "./protocol";
 import { t } from "../i18n";
 import { phonePage } from "../app/remote";
 import { phoneNoteData } from "./notifyClick";
@@ -34,6 +34,9 @@ export function shortenRefs(s: string): string {
 const HONORIFIC = /선생님|님|sir|ma'?am|madam|さん|様|先生/gi;
 /** A sentence that is only a greeting or filler ("Done!", "네, 선생님!"): six letters or fewer once the honorifics go. */
 const filler = (s: string) => (s.replace(HONORIFIC, "").match(/[\p{L}\p{N}]/gu) ?? []).length <= 6;
+
+/** The jobs of a schedule card by name, for one line. */
+export const jobNames = (jobs: ApprovalJob[]) => jobs.map((j) => j.name.trim() || j.summary).join(", ");
 
 /** What a bot or agent said, as a notification says it: its first sentence, or up to three when the first is only a
  *  greeting, at most 140 characters. Code blocks, tables, headings, markdown marks, list bullets and asides in
@@ -91,7 +94,8 @@ export function noteFor(
     case "approval.request":
       return {
         title: t("note.approval", { bot: who }),
-        body: clip(shortenRefs(ev.command || ev.title || t("ask.allowThis"))),
+        // a card with several jobs: its command names only the first of them
+        body: clip(ev.jobs?.length ? t("ask.scheduleJobs", { n: ev.jobs.length, names: jobNames(ev.jobs) }) : shortenRefs(ev.command || ev.title || t("ask.allowThis"))),
         bot,
         tag: `${bot}:approval`,
       };

@@ -44,6 +44,17 @@ class TrackDBridgeOpsTests(unittest.TestCase):
             bridge._bot = lambda _name: {"name": "default", "path": bot_dir}  # type: ignore[method-assign]
         return bridge, calls
 
+    def test_a_room_can_only_deny_a_card_that_lists_several_jobs(self) -> None:
+        # `groups.approve` carries a choice alone, and Hermes v1.1.0 refuses to allow such a card without its jobs.
+        action = {"kind": "approval", "member_id": "alpha", "task_id": "t1", "execution_generation": 2, "request_id": "q1"}
+        bridge, _ = self._bridge({"groups.state": {
+            "room": {"room_id": "r1", "name": "Ops", "members": []},
+            "driver_status": {"pending_actions": [
+                {**action, "approval": {"request_id": "q1", "jobs": [{"index": 1, "name": "a", "summary": "b"}]}},
+                {**action, "approval": {"request_id": "q1", "command": "ls"}}]}}})
+        pending = asyncio.run(bridge.op_rooms_state({"bot": "default", "room_id": "r1"}))["pending_actions"]
+        self.assertEqual([p.get("deny_only") for p in pending], [True, None])
+
     def test_rooms_inbox_and_display_ops_match_hermes_v0236(self) -> None:
         member_objs = [
             {"member_id": "alpha", "profile": "alpha", "handle": "alpha", "display_name": "Alpha"},

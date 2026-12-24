@@ -51,6 +51,48 @@
   -webkit-user-select: text;
   user-select: text;
 }
+/* A schedule card's jobs: one row each, the box beside the name and everything the job would do under it, uncut. */
+.card-jobs {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.card-job {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 9px;
+  align-items: center;
+  min-height: 32px;
+  padding: 5px 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.card-job input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--ink);
+}
+.card-job input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.card-job-n {
+  color: var(--ink);
+  font-size: var(--fs-msg);
+  font-weight: 500;
+}
+.card-job-s {
+  grid-column: 2;
+  color: var(--muted);
+  font-size: 12.5px;
+  white-space: pre-line;
+}
+.card-jobs-count {
+  color: var(--muted);
+  font-size: 12px;
+}
 .card.card-approval.risky {
   border-inline-start: 2px solid var(--danger);
   padding-inline-start: 12px;

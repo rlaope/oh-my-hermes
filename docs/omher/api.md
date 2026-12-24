@@ -126,7 +126,7 @@ Protocol version 1: 177 ops, 60 events. `?` marks an optional param. Types are T
 | `acp.icon` | `agent` | `AcpRegistryIcon` |
 | `acp.registry` | `refresh?` | `AcpRegistryResult` |
 | `agents.catalog` | `refresh?` | `AgentsCatalogResult` |
-| `approval.respond` | `bot`, `request_id`, `choice`, `session?` | `Record<string, never>` |
+| `approval.respond` | `bot`, `request_id`, `choice`, `session?`, `include?` | `Record<string, never>` |
 | `apps.install` | `bot`, `name` | `AppRun` |
 | `apps.list` | `bot` | `{ catalog: boolean; apps: AppRow[]; skills: AppSkill[] }` |
 | `apps.login` | `bot`, `name` | `AppRun` |
@@ -250,7 +250,7 @@ Protocol version 1: 177 ops, 60 events. `?` marks an optional param. Types are T
 | `rooms.rename` | `bot`, `room_id`, `name` | `{ room_id: string; name: string }` |
 | `rooms.retry` | `bot`, `room_id`, `task_id`, `member_id?`, `execution_generation?` | `{ retried: boolean }` |
 | `rooms.send` | `bot`, `room_id`, `text`, `thread_id?`, `attachments?` | `{ accepted: boolean; driver_started: boolean }` |
-| `rooms.state` | `bot`, `room_id` | `{ room_id: string; name: string; revision?: number \| null; members: string[]; room_members?: { member_id: string; profile: string; handle: string; display_name: string }[]; context?: { purpose: string; notes: string; routing: string; lead_member_id: string }; routing_modes?: string[]; driver_status: string; member_activity?: { member_id: string; profile: string; display_name: string; status: string; round_index?: number; started_at?: number; progress_at?: number; tool?: string }[]; max_rounds?: number \| null; max_continues?: number \| null; last_error?: string \| null; pending_actions_count?: number; pending_actions?: { kind: string; member_id: string; display_name: string; task_id: string; execution_generation: number; request_id?: string; command?: string; description?: string; reason?: string }[]; change_events?: boolean }` |
+| `rooms.state` | `bot`, `room_id` | `{ room_id: string; name: string; revision?: number \| null; members: string[]; room_members?: { member_id: string; profile: string; handle: string; display_name: string }[]; context?: { purpose: string; notes: string; routing: string; lead_member_id: string }; routing_modes?: string[]; driver_status: string; member_activity?: { member_id: string; profile: string; display_name: string; status: string; round_index?: number; started_at?: number; progress_at?: number; tool?: string }[]; max_rounds?: number \| null; max_continues?: number \| null; last_error?: string \| null; pending_actions_count?: number; pending_actions?: { kind: string; member_id: string; display_name: string; task_id: string; execution_generation: number; request_id?: string; command?: string; description?: string; reason?: string; deny_only?: boolean }[]; change_events?: boolean }` |
 | `rooms.stop` | `bot`, `room_id` | `{ cancelled: boolean }` |
 | `rooms.update_members` | `bot`, `room_id`, `expected_revision`, `members` | `{ room_id: string; name: string; revision: number; members: string[]; room_members: { member_id: string; profile: string; handle: string; display_name: string }[] }` |
 | `routines.list` | `bot` | `{ routines: Routine[] }` |
@@ -301,7 +301,7 @@ Every event also carries `bot` and, for a folder chat, `session`.
 | event | fields |
 |---|---|
 | `accounts.update` | `peer_host?` |
-| `approval.request` | `peer_host?`, `request_id`, `receipt_key?`, `title`, `command`, `choices`, `subagent?`, `cwd?`, `timeout_s?`, `plan?` |
+| `approval.request` | `peer_host?`, `request_id`, `receipt_key?`, `title`, `command`, `choices`, `jobs?`, `deny_only?`, `subagent?`, `cwd?`, `timeout_s?`, `plan?` |
 | `bot.incoming` | `peer_host?`, `delivery_id`, `from_name`, `from_handle`, `from_bot?`, `text`, `expects_reply`, `expecting?`, `retry?` |
 | `bot.reply` | `peer_host?`, `delivery_id`, `status`, `reply?`, `reason?` |
 | `bot.restarted` | `peer_host?`, `ok` |
