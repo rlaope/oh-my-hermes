@@ -9,7 +9,7 @@ from _tui_lines import line_text
 from omh.tui.frame import RULE
 from omh.tui.keys import BACKSPACE, CHAR, DOWN, ENTER, ESCAPE, PAGE_DOWN, PAGE_UP, UP, Key, Paste
 from omh.tui.session_picker import (
-    CLOSE, CURRENT_NOT_DELETED, DAY_GROUPS, DELETE, DELETE_CONFIRM, DELETING, EMPTY_TITLE, KEYS, PICK, RENAME,
+    CLOSE, CURRENT_NOT_DELETED, DAY_GROUPS, DELETE, DELETE_CONFIRM, DISCARD_DELETE_CONFIRM, DISCARD_QUEUE_DELETE_CONFIRM, DELETING, EMPTY_TITLE, KEYS, PICK, RENAME,
     RENAME_KEYS, PickerAction, SessionPicker, SessionRow, age_text, day_group, session_rows,
 )
 from omh.tui.style import Span
@@ -325,6 +325,42 @@ class LinesTests(unittest.TestCase):
         filtered = picker()
         filtered.handle_key(Key(CHAR, "R"))
         self.assertEqual(line_text(filtered.lines(60, DEFAULT_THEME, 6, NOW)[-1]), "❯ R")
+
+
+class ArmedDeleteTests(unittest.TestCase):
+    def test_the_delete_confirmation_is_whole_in_both_layouts(self) -> None:
+        for layout in ("lines", "card_lines"):
+            for width in (40, 120):
+                with self.subTest(layout=layout, width=width):
+                    chooser = picker()
+                    chooser.arming = chooser.visible()[1].id
+                    chooser.index = 1
+                    painted = "\n".join(map(line_text, getattr(chooser, layout)(width, DEFAULT_THEME, 40, NOW)))
+                    self.assertIn(DELETE_CONFIRM, painted)
+                    if width == 120:  # room for both, on one row or on the card's two
+                        self.assertIn("Refactor the router", painted)
+
+    def test_a_note_too_long_to_share_its_row_still_shows(self) -> None:
+        for note in (DISCARD_DELETE_CONFIRM, CURRENT_NOT_DELETED):
+            for layout in ("lines", "card_lines"):
+                with self.subTest(note=note, layout=layout):
+                    chooser = picker()
+                    chooser.notes[chooser.visible()[1].id] = note
+                    chooser.index = 1
+                    painted = "\n".join(map(line_text, getattr(chooser, layout)(40, DEFAULT_THEME, 40, NOW)))
+                    self.assertIn(note[:20], painted)
+
+
+class NarrowDiscardConfirmTests(unittest.TestCase):
+    def test_the_discard_confirmations_are_whole_at_forty_columns(self) -> None:
+        for note in (DISCARD_DELETE_CONFIRM, DISCARD_QUEUE_DELETE_CONFIRM.format(count=99)):
+            for layout in ("lines", "card_lines"):
+                with self.subTest(note=note, layout=layout):
+                    chooser = picker()
+                    chooser.notes[chooser.visible()[1].id] = note
+                    chooser.index = 1
+                    rows = [line_text(line).strip(" ❯") for line in getattr(chooser, layout)(40, DEFAULT_THEME, 40, NOW)]
+                    self.assertIn(note, " ".join(rows))
 
 
 class FrameTests(unittest.TestCase):

@@ -553,6 +553,30 @@ class UndoTests(unittest.TestCase):
         composer.handle(Key(CHAR, "_", ctrl=True))  # the composer's own undo key works in NORMAL too
         self.assertEqual(composer.text, "one two three")
 
+    def test_a_range_deletion_in_insert_splits_the_undo_step(self) -> None:
+        for char in "uw":
+            with self.subTest(ctrl=char):
+                composer = normal("abc")
+                keys(composer, "a def")
+                composer.handle(Key(CHAR, char, ctrl=True))
+                composer.handle(ESC)
+                for typed, expected in (("u", "abc def"), ("u", "abc")):
+                    keys(composer, typed)
+                    self.assertEqual(composer.text, expected)
+                composer.handle(Key(CHAR, "r", ctrl=True))
+                self.assertEqual(composer.text, "abc def")
+
+    def test_a_deletion_after_retyping_the_starting_text_still_undoes(self) -> None:
+        composer = normal("make test")
+        keys(composer, "az")
+        composer.handle(Key(CHAR, "w", ctrl=True))
+        keys(composer, "test")
+        self.assertEqual(composer.text, "make test")
+        composer.handle(Key(CHAR, "u", ctrl=True))
+        composer.handle(ESC)
+        keys(composer, "u")
+        self.assertEqual(composer.text, "make test")
+
     def test_each_x_is_its_own_undo_step(self) -> None:
         composer = normal("abc", 0)
         keys(composer, "xx")

@@ -441,7 +441,7 @@ from .update_notice_switch import update_check_off
 from .wallpaper import TICK_SECONDS as WALLPAPER_TICK_SECONDS
 from .wallpaper import SCENES, Cell, scene
 from .whats_new import is_due as whats_new_due, read_shown, record_shown, whats_new_forms, whats_new_text
-from .width import cell_width, clusters, line_width, truncate, truncate_left, truncate_line, wrap_line
+from .width import TAB_CELLS, cell_width, clusters, line_width, truncate, truncate_left, truncate_line, wrap_line
 from ..version import __version__
 
 # What `/dag` says, in one line and without opening the pager, when there is neither a live graph nor a saved run.
@@ -6070,7 +6070,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         result = answer.frame.get("result")
         choice = result.get("choice") if slot is not None and slot.method == "approval" and isinstance(result, dict) else None
         if choice in APPROVAL_OUTCOMES:
-            command = first_line(as_text(slot.params.get("command"))) if slot is not None else ""
+            command = first_line(as_text(slot.params.get("command"))).expandtabs(TAB_CELLS) if slot is not None else ""
             outcome, level = APPROVAL_OUTCOMES[choice]
             self.transcript.add_answer(f"{outcome} · {command}" if command else outcome, level)
 

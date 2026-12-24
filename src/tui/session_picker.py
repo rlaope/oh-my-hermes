@@ -76,15 +76,13 @@ RENAME_KEYS = ("enter renames · esc cancels", "esc cancels")
 RENAME_PLACEHOLDER = "type the session's new title"
 # What a row says in place of its age and message count.
 DELETE_CONFIRM = "press ctrl+d again to delete"
-DISCARD_DELETE_CONFIRM = "Ctrl+D to discard the lost turn and delete"
-DISCARD_QUEUE_DELETE_CONFIRM = "Ctrl+D: discard lost turn and {count} queued {inputs}; delete"
+DISCARD_DELETE_CONFIRM = "Ctrl+D: delete, discard lost turn"
+DISCARD_QUEUE_DELETE_CONFIRM = "Ctrl+D: delete, discard turn+{count} queued"
 CURRENT_NOT_DELETED = "the session you are in is not deleted from here"
 EMPTY_TITLE = "a title cannot be empty"
 RENAMING = "renaming…"
 DELETING = "deleting…"
 DISCARDING = "discarding inputs and deleting…"
-# A row's note never takes more than this share of the row, so its name keeps some room.
-NOTE_SHARE = 0.6
 FILTER_PROMPT = PROMPT  # the composer's mark, on the row that stands where the composer was
 FILTER_PLACEHOLDER = "type to filter"
 # The filter row while the picker waits for typing to stop before it takes keys (`SessionPicker.waiting`).
@@ -304,6 +302,15 @@ def picker_row(
         return truncate_line((head, Span(lead + label, name)), width)
     label = truncate(label, room)
     return (head, Span(lead + label, name), Span(" " * (room - cell_width(label)) + meta, words))
+
+
+def note_row(highlighted: bool, lead: str, label: str, note: str, width: int, theme: Theme, style: Style) -> Line:
+    """A row's note beside its label, or alone on the row where both do not fit: a note can ask for the key
+    that deletes, so it never drops."""
+    head = pointer(highlighted, theme)
+    if width - cell_width(head.text) - cell_width(lead) - cell_width(f" {note} ") < 8:
+        return truncate_line((head, Span(note, style)), width)
+    return picker_row(highlighted, lead, label, note, width, theme, style)
 
 
 def picker_rule(width: int, theme: Theme) -> Line:
@@ -824,7 +831,7 @@ class SessionPicker:
                 queued = lost_turn.get("queued_admission_ids")
                 if isinstance(queued, list) and queued:
                     count = len(queued)
-                    message = DISCARD_QUEUE_DELETE_CONFIRM.format(count=count, inputs="input" if count == 1 else "inputs")
+                    message = DISCARD_QUEUE_DELETE_CONFIRM.format(count=count)
         if not any(row.id == session_id for row in self.rows):
             return False
         self.notes[session_id] = message
@@ -951,7 +958,7 @@ class SessionPicker:
             style = theme.menu_current if on else theme.menu
             note = self.notes.get(row.id) or (DELETE_CONFIRM if row.id and row.id == self.arming else self.out.get(row.id))
             if note:
-                return picker_row(on, f"{mark} ", row.label, note, width, theme, theme.warn)
+                return note_row(on, f"{mark} ", row.label, note, width, theme, theme.warn)
             if self._needs_you(row):
                 active = ("needs you", theme.warn)
             elif row.running and not self._current(row):
@@ -1004,9 +1011,8 @@ class SessionPicker:
         lead = f"{CURRENT_MARK if current else ' '} "
         note = self.notes.get(entry.id) or (DELETE_CONFIRM if entry.id == self.arming else self.out.get(entry.id, ""))
         if note:
-            note = truncate(note, max(int(width * NOTE_SHARE), 1))
             style = theme.warn if entry.id == self.arming or entry.id not in self.out else theme.muted
-            return picker_row(highlighted, lead, label, note, width, theme, style)
+            return note_row(highlighted, lead, label, note, width, theme, style)
         age = f"{age_text(entry.activity_at or entry.started_at, now):>{ages}}{COLUMN_GAP}" if ages else ""
         meta = age + _messages(entry.message_count, digits)
         return picker_row(highlighted, lead, label, meta, width, theme)

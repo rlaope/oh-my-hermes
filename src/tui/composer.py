@@ -991,6 +991,20 @@ class Composer:
         self._redo.clear()
         self._typing_at = self.caret if typed else None
 
+    def _break_undo(self) -> None:
+        """Split the insert session's undo step before a range deletion, so `u` brings the text back."""
+        session = self._insert_change
+        if session is None or self._replaying or self.masked:
+            return
+        if not session.recorded:
+            if self.text == session.before[0]:
+                return  # nothing changed yet: the session's own step covers this deletion
+            self._undo.append(session.before)
+            session.recorded = True
+        self._undo.append(self._state())
+        del self._undo[:-UNDO_CAP]
+        self._redo.clear()
+
     def _take_step(self, source: list[_Snapshot], target: list[_Snapshot]) -> None:
         """Undo (from `_undo`) or redo (from `_redo`) one step; the state left goes on the other list."""
         # Traversal ends capture even when there is no step to take. Do not
@@ -2112,8 +2126,12 @@ class Composer:
         units, bounds, index = self._units()
         by_word = key.ctrl or key.alt
         if key.name == BACKSPACE and index > 0:
+            if by_word:
+                self._break_undo()
             self._replace(bounds[_word_start(units, index) if by_word else index - 1], self.caret)
         elif key.name == DELETE and index < len(units):
+            if by_word:
+                self._break_undo()
             self._replace(self.caret, bounds[index + 1])
         elif key.name == LEFT:
             self.caret = bounds[_word_start(units, index) if by_word else max(index - 1, 0)]
@@ -2144,13 +2162,22 @@ class Composer:
             self.caret = self._line_end()
         elif char == "u":
             start = self._line_start()
-            self._replace(start - 1 if start == self.caret and start > 0 else start, self.caret)
+            start = start - 1 if start == self.caret and start > 0 else start
+            if start < self.caret:
+                self._break_undo()
+            self._replace(start, self.caret)
         elif char == "k":
             end = self._line_end()
-            self._replace(self.caret, end + 1 if end == self.caret and end < len(self.text) else end)
+            end = end + 1 if end == self.caret and end < len(self.text) else end
+            if self.caret < end:
+                self._break_undo()
+            self._replace(self.caret, end)
         elif char == "w":
             units, bounds, index = self._units()
-            self._replace(bounds[_word_start(units, index)], self.caret)
+            start = bounds[_word_start(units, index)]
+            if start < self.caret:
+                self._break_undo()
+            self._replace(start, self.caret)
         return NOTHING
 
     def _line_start(self) -> int:

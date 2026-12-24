@@ -74,7 +74,7 @@ from .keys import CHAR, ENTER, ESCAPE, LEFT, RIGHT, Key, Paste, list_nav_step
 from .markdown import wrap_prefixed
 from .style import Line, Span, Style, fill, is_fill
 from .theme import CATCH_MARK, Theme
-from .width import cell_width, char_width, line_width, truncate, truncate_left, truncate_line, wrap_line
+from .width import TAB_CELLS, cell_width, char_width, line_width, truncate, truncate_left, truncate_line, wrap_line
 
 # The order is the distance from safe: deny first, then the narrowest allow
 # (selected as the slot opens, `APPROVAL_DEFAULT`), then the broadest. `always` is Hermes' permanent allow:
@@ -798,7 +798,7 @@ class PromptSlot:
         found = self._segments[1]
         count: Line = (Span(f" · {len(found)} commands", theme.muted),) if len(found) > 1 else ()
         head = wrap_prefixed(
-            (Span(f"Hermes asks to run {description}", theme.warn), *count, *queued), (Span("⚠ ", theme.warn),),
+            (Span(f"Hermes asks to run {description.expandtabs(TAB_CELLS)}", theme.warn), *count, *queued), (Span("⚠ ", theme.warn),),
             (Span("  "),), width,
         )
         unnamed = command_risk.unnamed_risks(found, description)
@@ -810,7 +810,7 @@ class PromptSlot:
             head.extend(wrap_prefixed(words, (Span("  "),), (Span("  "),), width))
         indent: Line = (Span("  ", theme.code),)
         if whole:
-            rows = wrap_prefixed((Span(command, theme.code),), indent, indent, width) if command else []
+            rows = wrap_prefixed((Span(command.expandtabs(TAB_CELLS), theme.code),), indent, indent, width) if command else []
             bodies = [(rows, [("!", 0)] * len(rows))]
         else:
             # Folding hides commands, so only when what Hermes flagged is one of the risky rows that stay.
@@ -880,7 +880,7 @@ class PromptSlot:
             indent: Line = (Span("  ", theme.code),)
             rows, kinds = [], []
             for index, segment in enumerate(found):
-                wrapped_rows = wrap_prefixed((Span(segment.text, theme.code),), indent, indent, width)
+                wrapped_rows = wrap_prefixed((Span(segment.text.expandtabs(TAB_CELLS), theme.code),), indent, indent, width)
                 rows.extend(wrapped_rows)
                 kinds.extend([("!", index)] * len(wrapped_rows))
             yield rows, kinds
@@ -891,9 +891,9 @@ class PromptSlot:
         under: Line = (Span(" " * (2 + cell_width(RISK_MARK))),)
         plain: Line = (Span(" " * (2 + cell_width(RISK_MARK)), theme.code),)
         wrapped = [
-            wrap_prefixed((Span(_home_short(_joined(segment.text), home), replace(theme.warn, bold=True)),), mark,
+            wrap_prefixed((Span(_home_short(_joined(segment.text), home).expandtabs(TAB_CELLS), replace(theme.warn, bold=True)),), mark,
                           under, width)
-            if segment.risks else wrap_prefixed((Span(segment.text, theme.code),), plain, plain, width)
+            if segment.risks else wrap_prefixed((Span(segment.text.expandtabs(TAB_CELLS), theme.code),), plain, plain, width)
             for segment in found
         ]
         aiming: set[int] = set()  # the last directory change or assignment before each risky command

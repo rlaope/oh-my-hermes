@@ -188,7 +188,8 @@ only confirmed `waiting` rows get `needs you` and move first),
 `session.delete` (after a second Ctrl+D, and again on a third press if the row
 asks to discard a lost turn and any counted queued inputs; never the current session) and
 `session.transcript` (after Enter on a row Hermes lists as not resumable, a read
-that writes nothing). The gateway child sends `session.title` and `session.delete`
+that writes nothing). Where a row's label and the first
+Ctrl+D's confirmation do not both fit, the confirmation takes the row. The gateway child sends `session.title` and `session.delete`
 to a shared gateway as the owner's revision-fenced `session.mutate rename` and
 `delete`, reading the revision first with `session.resume`. On a shared gateway,
 `/queue` also shows the queued and lost inputs from the owner's `pending` array
@@ -247,7 +248,8 @@ Hermes instead; Esc there sends nothing more.
 
 A grant requires a readable command preview (or the supplied description for
 a non-command request) and the current approval scope on screen. Empty or
-invisible targets can be denied but cannot be granted.
+invisible targets can be denied but cannot be granted. A tab in the command is
+drawn as spaces, so the words it separates never read as one.
 The quiet interval for granting starts with the first readable frame
 after opening or resizing. An earlier Enter cannot carry over into that frame.
 The denial keys retain their original timing.

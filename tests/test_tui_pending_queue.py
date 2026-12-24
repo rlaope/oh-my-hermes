@@ -218,7 +218,7 @@ class PendingQueueTests(unittest.TestCase):
         for width, height in ((80, 24), (120, 40)):
             with self.subTest(width=width, height=height):
                 shown = "\n".join(map(line_text, picker.lines(width, DEFAULT_THEME, height, 450)))
-                self.assertIn("Ctrl+D to discard the lost turn and delete", shown)
+                self.assertIn("Ctrl+D: delete, discard lost turn", shown)
         self.app._on_input(CTRL_D)
         self.app._on_input(CTRL_D)
         self.assertEqual(self.client.calls, [ordinary, ("session.delete", {
@@ -244,7 +244,7 @@ class PendingQueueTests(unittest.TestCase):
         for width, height in ((80, 24), (120, 40)):
             with self.subTest(width=width, height=height):
                 shown = "\n".join(map(line_text, picker.lines(width, DEFAULT_THEME, height, 450)))
-                self.assertIn("Ctrl+D: discard lost turn and 2 queued inputs; delete", shown)
+                self.assertIn("Ctrl+D: delete, discard turn+2 queued", shown)
         self.app._on_input(CTRL_D)
         self.assertEqual(self.client.calls, [ordinary, ("session.delete", {
             "session_id": row.id, "discard_lost_turn": discard,
