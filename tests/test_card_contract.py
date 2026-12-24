@@ -28,7 +28,7 @@ from test_kanban_lifecycle_e2e import _STOCK_SCHEMA_SQL, _commit_file, _git, _in
 
 load_local_package()
 
-from omh.plugin_bundle.omh import card_contract, kanban_lifecycle, persistent_objectives  # noqa: E402
+from omh.plugin_bundle.omh import card_contract, check_command, kanban_lifecycle, persistent_objectives  # noqa: E402
 from omh.plugin_bundle.omh.hooks import ecosystem_hooks, llm_hooks  # noqa: E402
 from omh.plugin_bundle.omh.hooks.result_transforms import transform_tool_result  # noqa: E402
 from omh.plugin_bundle.omh.hooks.tool_hooks import pre_tool_call  # noqa: E402
@@ -511,10 +511,67 @@ class OpenGoalTests(CardBoard):
         (self.repo / "june.csv").write_text("1\n", encoding="utf-8")
         self.goal("test -s june.csv")
         with mock.patch.object(kanban_lifecycle, "run_check", return_value={"outcome": "timeout", "exit_code": None, "output": ""}) as run:
-            self.assertIn("checks_failed", self.complete())
+            self.assertIn("missing_receipt", self.complete())
         self.assertLessEqual(run.call_args.kwargs["timeout"], 20, "Hermes gives the hook 30 seconds")
         with mock.patch.object(kanban_lifecycle, "_atomic_write_json", side_effect=OSError("disk full")):
             self.assertIn("disk full", self.complete())
+
+    def slow(self, committed: bool, seconds: float, code: int = 0) -> None:
+        """A goal whose check only reads and takes its time. Both can change without a trace in the repository."""
+        self.pace = self.repo.parent / "pace"
+        self.pace.write_text(f"{seconds} {code}", encoding="utf-8")
+        text = "import sys, time\nseconds, code = open('../pace').read().split()\ntime.sleep(float(seconds))\nsys.exit(int(code))\n"
+        (self.repo / "look.py").write_text(text, encoding="utf-8")
+        (self.repo / "june.csv").write_text("1\n", encoding="utf-8")
+        for step in (("add", "look.py", *["june.csv"][:committed]), ("commit", "-qm", "look")):
+            _git(self.repo, *step)
+        for patcher in (mock.patch.object(kanban_lifecycle, "_CLOSE_LOOK_SECONDS", 1),
+                        mock.patch.object(check_command, "READERS", check_command.READERS | {"python"})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.goal("python3 look.py june.csv")
+
+    def test_a_look_that_runs_out_of_time_leaves_it_to_what_this_run_showed(self) -> None:
+        for committed in (True, False):
+            with self.subTest(committed=committed):
+                self.setUp()
+                self.slow(committed, 0)
+                self.assertTrue(self.verify())
+                before = self.receipt()
+                self.assertEqual(bool(before["commit_sha"]), committed)
+                self.pace.write_text("5 0", encoding="utf-8")
+                self.assertEqual(self.complete(), "")
+                self.close()
+                self.assertEqual((self.status(), self.receipt()), ("done", before))
+                self.sql("INSERT INTO task_runs (id, task_id, status) VALUES (2, ?, 'completed')", TASK)  # Hermes' own, for a close by hand
+                self.close(run=2)
+                self.assertEqual((self.status(), self.receipt()), ("done", before))
+                self.pace.write_text("0 1", encoding="utf-8")
+                self.assertIn("checks_failed", self.complete(), "it ended in time and failed")
+
+    def test_a_look_that_runs_out_of_time_closes_nothing_on_its_own(self) -> None:
+        for committed in (True, False):
+            with self.subTest(committed=committed):
+                self.setUp()
+                self.slow(committed, 5)
+                self.assertIn("missing_receipt", self.complete())
+                self.assertEqual(self.receipt(), {})
+                self.pace.write_text("0 0", encoding="utf-8")
+                self.assertTrue(self.verify())
+                self.pace.write_text("5 0", encoding="utf-8")
+                self.claim(self.sql("SELECT body FROM tasks WHERE id = ?", TASK)[0][0], run=2)
+                self.assertIn("stale_receipt_run", self.complete(), "what an earlier run showed is no longer known")
+                self.close(run=2)
+                self.assertEqual((self.status(), self.receipt()["run_id"]), ("blocked", 1))
+
+    def test_all_checks_of_a_look_share_its_time(self) -> None:
+        for name in ("june.csv", "july.csv"):
+            (self.repo / name).write_text("1\n", encoding="utf-8")
+        self.goal("test -s june.csv` and `test -s july.csv")
+        with mock.patch.object(kanban_lifecycle, "run_check", side_effect=lambda *_, **__: time.sleep(0.2) or {"outcome": "exited", "exit_code": 0, "output": ""}) as run:
+            self.complete()
+        first, second = (call.kwargs["timeout"] for call in run.call_args_list)
+        self.assertLessEqual(second, first - 0.2, "Hermes gives the hook 30 seconds for all of them")
 
     def test_its_worker_is_not_told_to_commit_a_file_from_outside(self) -> None:
         self.goal("test -s june.csv")

@@ -940,6 +940,7 @@ def verify_kanban_task(
     # Pin every declaration before any check runs. A later check may replace
     # an earlier one's output even when git status stays clean.
     stamps = {path: _deliverable_stamp(ws, path) for path in outputs}
+    end = time.monotonic() + (limit or 0)
     check_results: list[dict[str, Any]] = []
     all_passed = True
     for cmd in commands:
@@ -961,9 +962,11 @@ def verify_kanban_task(
         # The contract's declared timeout (validated 1..86400) is the bound; a
         # hidden lower cap would time out a slow suite on every run and block
         # completion for good.
-        timeout_s = limit or int(cmd.get("timeout_s") or 60)
+        timeout_s = max(0, end - time.monotonic()) if limit else int(cmd.get("timeout_s") or 60)
         run = run_check(argv, workdir=ws, timeout=timeout_s)
         outcome = str(run.get("outcome") or "")
+        if limit and outcome == "timeout":
+            raise TimeoutError(f"no answer within {limit} seconds")
         exit_code = run.get("exit_code") if isinstance(run.get("exit_code"), int) else -1
         output = str(run.get("output") or "")
         passed = _check_passed(argv, run)
@@ -1247,9 +1250,12 @@ def evaluate_completion_gate(
     if target_run_id is None:
         return False, "missing_active_run", f"task {clean_tid} has no active or reviewed run to bind verification"
 
+    oldest = 0
     if contract.get("reads"):  # what passed may be gone since: no commit holds a file outside, not even behind a link
         try:
             verify_kanban_task(omh_home=omh_home, hermes_home=hermes_home, board=board_name, task_id=clean_tid, limit=_CLOSE_LOOK_SECONDS)
+        except TimeoutError:  # that look says nothing, so what OMH saw earlier in this run decides
+            oldest = snapshot.get("work_run_id") or target_run_id
         except (OSError, ValueError) as exc:
             return False, "check_not_run", str(exc)
     receipt = load_task_receipt(omh_home=omh_home, board=board_name, task_id=clean_tid, hermes_home=hermes_home)
@@ -1262,7 +1268,7 @@ def evaluate_completion_gate(
     if not _receipt_is_structurally_valid(receipt, expected_task_id=clean_tid, contract=contract):
         return False, "malformed_receipt", f"verification receipt for {clean_tid} is malformed"
     # Hermes opens a new run for a close by hand. The commit and the checks below already tie a card's receipt.
-    if receipt.get("run_id") != target_run_id and not contract.get("card"):
+    if receipt["run_id"] < oldest or receipt["run_id"] != target_run_id and not contract.get("card"):
         return (
             False,
             "stale_receipt_run",
