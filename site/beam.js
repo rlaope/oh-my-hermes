@@ -126,12 +126,14 @@ void main(){
   function measure() {
     const sy = scrollY, sr = sec.getBoundingClientRect(), st = sr.top + sy;
     G.sy = sy;
+    // Under 760px the stage is static, so .omher (not the stage) is the shot's offsetParent and its offsets already hold the stage's own
+    const inStage = !!stage && shot.offsetParent === stage;
     const so = stage ? shot.offsetTop + win.offsetTop : 0;
     // Derive the stage's scroll-invariant static offset from non-sticky .omher__meta so sticky offsetTop never drifts mid-scroll
-    const stageStaticTop = stage
+    const stageStaticTop = inStage
       ? (meta ? meta.offsetTop + meta.offsetHeight + (parseFloat(getComputedStyle(stage).marginTop) || 0) : stage.offsetTop)
       : 0;
-    G.wl = sr.left + (stage ? stage.offsetLeft : 0) + shot.offsetLeft + win.offsetLeft;
+    G.wl = sr.left + (inStage ? stage.offsetLeft : 0) + shot.offsetLeft + win.offsetLeft;
     G.ww = win.offsetWidth;
     G.wh = win.offsetHeight;
     G.so = so;

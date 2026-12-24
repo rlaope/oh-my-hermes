@@ -339,7 +339,7 @@ details.agent pre{white-space:pre-wrap;font:400 12.5px/1.7 var(--mono);color:var
 .meet__tag{position:absolute;z-index:3;left:2%;top:calc(var(--lt,200px) - 34px);padding:8px 14px;border-radius:999px;background:var(--spectrum);color:#140f1c;font-weight:600;transform:rotate(-9deg);box-shadow:0 10px 30px rgba(242,123,182,.25)}
 .meet__hint{margin:22px 0 0;text-align:center;color:var(--ink-3);transition:opacity 300ms}
 @media (max-width:900px){.meet__head{top:0;bottom:auto;max-width:none}}
-@media (max-width:760px){.meet__tag{top:calc(var(--lt,100px) - 30px);left:0;font-size:10px;padding:6px 10px}.meet__say{font-size:12px}}
+@media (max-width:760px){.meet__tag{top:calc(var(--lt,100px) - 30px);left:0;font-size:10px;padding:6px 10px}.meet__say{font-size:12px;max-width:49%;padding:8px 14px;white-space:normal;border-radius:18px}}
 .comm{display:grid;grid-template-columns:repeat(4,1fr);margin-top:44px;border-top:1px solid var(--line)}
 .comm a{position:relative;display:block;padding:28px 28px 30px;border-bottom:1px solid var(--line)}
 .comm a:not(:first-child){border-left:1px solid var(--line)}
@@ -400,6 +400,8 @@ footer{position:relative;padding:110px var(--edge) 40px;overflow:hidden;border-t
   #trail{z-index:3}
   .compat{margin-top:22px}
   .inst__os{display:none}
+  .inst__cmd{padding:16px 14px;white-space:normal;overflow-wrap:anywhere;-webkit-mask-image:none;mask-image:none}
+  .inst__cmd [data-cmd],.inst__cmd code:not([hidden]){display:inline}
   .inst__tabs{gap:16px}
   .inst__tabs button{padding:12px 0}
   .show{height:300vh}
@@ -557,7 +559,7 @@ details.agent .copy--agent{margin-top:12px;padding:8px 14px;border:1px solid var
 @media (prefers-reduced-motion:reduce){.top__in,.omher__t,.omher__d,.omher__win,.omher__shot,.omher__get,.omher__cmd,.omher__try::before{animation:none}.omher__live{transition:none}}
 .omher__meta{position:relative;z-index:2;order:0;margin:0 auto;display:flex;flex-direction:column;align-items:center;gap:10px}
 .omher__t{margin:0;min-height:0;font:650 var(--tf)/1.02 var(--sans);letter-spacing:-.045em;color:var(--ink)}
-.omher__t span{color:#c9c1dc;font-weight:500}
+.omher__t span{display:inline-block;color:#c9c1dc;font-weight:500}
 .omher__d{margin:0;font:450 clamp(16px,1.4vw,20px)/1.35 var(--sans);letter-spacing:-.005em;color:var(--ink-2)}
 .omher__act{position:relative;z-index:2;width:100%;display:flex;flex-direction:column;align-items:center;margin-top:24px;opacity:calc(.55 + .45 * var(--rise,1));transform:translateY(calc((1 - var(--rise,1)) * 10px))}
 .omher__get{position:relative;z-index:2;display:inline-flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:4px;padding:4px;border-radius:999px;border:1px solid rgba(255,255,255,.09);background:rgba(19,17,26,.72);margin:0 auto 14px}
@@ -627,10 +629,16 @@ body.rail-off .rail{opacity:0;pointer-events:none;visibility:hidden}
 @media (max-width:760px){.faces__win{width:100%;margin-top:16px}.faces__win::before{display:none}}
 @media (max-width:760px){.faces{padding:0 20px 56px}.faces__in{width:100%}.faces__in::before{display:none}.faces__copy{position:static;order:-1;padding:0 0 22px}.faces__t{color:var(--ink)}.faces__d{color:var(--ink-2)}
   .faces__go{background:var(--ink);color:#0c0a12}.faces__go:hover{background:#fff}}
+/* on the picture, the ring is light then dark, so one of the two always shows; phones set the button on the dark page */
+@media (min-width:761px){.faces__go:focus-visible{outline:2px solid #fff;outline-offset:0;box-shadow:0 0 0 4px #1b1020}}
 @media (prefers-reduced-motion:reduce){.faces__pic > video,.faces__screen > video{display:none}.faces__go{transition:none}}
 @media (max-width:600px){.omher__shot{--win-l:.03611;--win-t:.01625;--win-w:.92917;--win-h:.9675;--win-ar:669 / 774}}
 @media (max-width:760px){.omher__rim{display:none}}
-@media (max-width:760px){.omher{min-height:0;padding:88px 18px 40px;--ww:min(380px,100%)}.omher__stage{position:static;margin-top:24px}.omher__act{margin-top:0;opacity:1;transform:none}.omher__shot{margin:0 auto;transform:none!important;opacity:1!important;will-change:auto}.omher__meta{gap:10px}.omher__win{border-radius:8px}.omher__cmd{border-radius:10px}.omher__cmd > div{padding:10px 28px 10px 18px}.omher__d{font-size:16px;max-width:340px}.osbtn{height:42px;justify-content:center}.omher + .hero{padding-top:72px}.omher__get{flex-direction:column;align-items:stretch;gap:10px;width:min(380px,100%);max-width:none;margin:22px auto 12px}.omher__cmd{width:min(380px,100%)}.omher__cmd > div{padding-right:28px}}
+@media (max-width:760px){.omher{min-height:0;padding:88px 18px 40px;--ww:min(380px,100%)}.omher__stage{position:static;margin-top:24px}.omher__act{margin-top:0;opacity:1;transform:none}.omher__shot{margin:0 auto;transform:none!important;opacity:1!important;will-change:auto}.omher__meta{gap:10px}.omher__win{border-radius:8px}.omher__cmd{border-radius:10px}.omher__cmd{height:auto;min-height:46px}.omher__cmd > div{align-items:baseline;padding:12px 18px;line-height:1.5;white-space:normal;overflow-wrap:anywhere;-webkit-mask-image:none;mask-image:none}.omher__d{font-size:16px;max-width:340px}.osbtn{height:42px;justify-content:center}.omher + .hero{padding-top:72px}.omher__get{flex-direction:column;align-items:stretch;gap:10px;width:min(380px,100%);max-width:none;margin:22px auto 12px}.omher__cmd{width:min(380px,100%)}}
+/* all:unset on a button also clears the outline above, so the ring is set again here; inset where the box would clip it */
+button:focus-visible{outline:2px solid var(--pink);outline-offset:2px}
+.copy:focus-visible,.pal__list button:focus-visible,.macdlg__cmd button:focus-visible{outline-offset:-3px}
+:is(.omher__cmd,.inst__box) .copy:focus-visible,.macdlg__cmd button:focus-visible{border-top-right-radius:inherit;border-bottom-right-radius:inherit}
 </style>
 <script type="application/ld+json">
 {
