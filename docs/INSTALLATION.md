@@ -1241,7 +1241,11 @@ wake pipe on real Windows pipes.
   ┃      pnpm test  0.4s
   ```
 
-  What each printed is left out until Ctrl+O unfolds the run. A call with an
+  Calls the model sends together are one run from the start, `…` standing for
+  a command it still writes. What each printed is left out until Ctrl+O
+  unfolds the run. When a call follows one that already showed its output, the
+  last of those lines stay under it and give way one by one to the commands
+  that join, so nothing jumps while the turn works. A call with an
   answer under it, a diff, recalled records, or a failure keeps a row of its
   own. A shell call whose heredoc feeds an interpreter its script
   (`python3 - <<'PY'`, `uv run python - <<'PY'`, `bash <<EOF`) names the

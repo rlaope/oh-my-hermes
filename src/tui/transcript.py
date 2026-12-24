@@ -62,7 +62,7 @@ where the aura moves (`_glint_band`). A run of consecutive plumbing calls
 `● Loaded 4 skills + tool details · a, b, c, d  3.5s` (a failed one keeps its own
 row, and the details view unfolds the run); a run of consecutive calls of one other tool folds into one row
 over each call's command, `● terminal · 3 calls  0.9s` (`_runs_with`, `_run_rows`; a call with an answer, a diff, a
-recall or a failure keeps its own row), and a shell call that
+recall or a failure keeps its own row; a live run is never shorter than the lone call it grew from), and a shell call that
 feeds a script through a heredoc reads `terminal(python3 script · 23 lines)`
 (`_heredoc_summary`). A `delegate_task` call that hands out work is drawn, while it
 runs and once it succeeds, as a launch: a count row and one branch per agent's
@@ -475,6 +475,9 @@ class ToolRow:
     anchor_id: str = ""
     # The titles of the agents a `delegate_task` call hands out, in order (`_launched`): drawn as a tree, one row each.
     lanes: tuple[str, ...] = ()
+    # It came after a lone finished call of its tool whose output was on screen: their live run keeps that output's
+    # last rows while it has fewer rows than the lone call had (`_run_rows`), so it never gets shorter.
+    after_output: bool = False
 
     def diff_lines(self, hold: bool = False) -> tuple[DiffLine, ...]:
         """The diff colour-stripped and classified, its file names relative to `diff_root`.
@@ -1628,7 +1631,10 @@ def _launch_rows(tool: ToolRow, width: int, theme: Theme, now: float | None, exp
     return rows
 
 
-def _output_rows(tool: ToolRow, width: int, theme: Theme, expanded: bool, now: float | None = None) -> list[Line]:
+def _output_rows(
+    tool: ToolRow, width: int, theme: Theme, expanded: bool, now: float | None = None,
+    leads: tuple[Line, Line] | None = None,
+) -> list[Line]:
     """The tool's printed lines under its name, each cut to the width: three of them, or all kept with `expanded`.
 
     A failed tool's, and a successful shell run's, are its last ones, with the count of the rest above them
@@ -1644,7 +1650,7 @@ def _output_rows(tool: ToolRow, width: int, theme: Theme, expanded: bool, now: f
     tail = _shows_tail(tool.name, tool.status)
     shown = output if expanded else output[-TOOL_OUTPUT_ROWS:] if tail else output[:TOOL_OUTPUT_ROWS]
     hidden = len(output) - len(shown) + tool.output_more
-    first, rest = _output_leads(theme)  # a failure's lines too: its mark and its rail say it failed
+    first, rest = leads or _output_leads(theme)  # a failure's lines too: its mark and its rail say it failed
     texts = [Span(line, theme.faint) for line in shown]
     more = [Span(f"… +{hidden} line{'' if hidden == 1 else 's'}{SHOWS_ALL}", theme.faint)] if hidden else []
     ordered = [*more, *texts] if tail else [*texts, *more]
@@ -1683,23 +1689,25 @@ SKILL_TOOL = "skill_view"
 FOLD_LABEL_SEPARATOR = " → "  # how Hermes labels a skill_view that read a file in a skill: `skill → references/x.md`
 
 
-# The states of a plumbing call that loaded, or is loading, what it names: only these join a run. A failed or
-# refused call keeps its row and says why; a draft names nothing yet and a cut-off call loaded nothing.
-FOLDED_STATUSES = frozenset({TOOL_OK, TOOL_RECORDED, TOOL_RUNNING})
+# The states of a call that joins a run: it did its work, does it, or is being written. A failed or refused call keeps
+# its row and says why, and so does a cut-off one. A draft joins, so calls sent together are one run from their first
+# frame: drawn apart until each started, they folded as they ran and left blank rows over the composer.
+RUN_STATUSES = frozenset({TOOL_GENERATING, TOOL_OK, TOOL_RECORDED, TOOL_RUNNING})
+UNSETTLED = frozenset({TOOL_GENERATING, TOOL_RUNNING})  # a run in either state says no total time yet
 
 
 def _folds(tool: ToolRow) -> bool:
-    """Whether a call joins a run of plumbing calls (`FOLDED_STATUSES`)."""
-    return tool.name in PLUMBING_TOOLS and tool.status in FOLDED_STATUSES
+    """Whether a call joins a run of plumbing calls (`RUN_STATUSES`)."""
+    return tool.name in PLUMBING_TOOLS and tool.status in RUN_STATUSES
 
 
 def _runs_with(tool: ToolRow, before: ToolRow) -> bool:
     """Whether a call joins the run of same-tool calls `before` ends (the owner, 2026-11-20: six `terminal` calls in
-    a row took twenty rows): the same tool, not a plumbing one, both in `FOLDED_STATUSES`, and neither with an
+    a row took twenty rows): the same tool, not a plumbing one, both in `RUN_STATUSES`, and neither with an
     answer under it, a diff, or recalled records (`_recall_lines`), which keep their own rows. A failed or refused
     call keeps its row and says why."""
     return (tool.name == before.name and not _folds(tool) and not tool.lanes and not before.lanes
-            and all(call.status in FOLDED_STATUSES and not call.answers and not call.inline_diff
+            and all(call.status in RUN_STATUSES and not call.answers and not call.inline_diff
                     and call.recalled_at is None and call.surface is None and not call.chart_call for call in (tool, before)))
 
 
@@ -1715,9 +1723,24 @@ def _units(tools: list[ToolRow], fold: bool = True) -> list[list[ToolRow]]:
     return units
 
 
+def _drawn_tools(tools: list[ToolRow]) -> list[ToolRow]:
+    """The group's calls that have rows: all but a draft of the `tool_call` bridge under another call. It names no
+    tool yet, and the start that takes it may join the run above, which would take its rows away again."""
+    return [tool for index, tool in enumerate(tools)
+            if not index or tool.status != TOOL_GENERATING or tool.name != TOOL_CALL_BRIDGE]
+
+
+def _follows_output(row: ToolRow, before: list[ToolRow]) -> bool:
+    """Whether `row` joins a lone finished call, the last of `before`, whose output is on screen under it."""
+    units = _units(_drawn_tools(before))
+    return bool(units) and len(units[-1]) == 1 and bool(units[-1][0].output) and _runs_with(row, units[-1][0])
+
+
 def _unit_status(unit: list[ToolRow]) -> str:
-    """A unit's state: a folded run's is running while a member runs, else its last member's."""
-    return TOOL_RUNNING if any(tool.status == TOOL_RUNNING for tool in unit) else unit[-1].status
+    """A unit's state: a folded run's is running while a member runs, then a draft's while one is still written, else
+    its last member's."""
+    states = [tool.status for tool in unit]
+    return next((state for state in (TOOL_RUNNING, TOOL_GENERATING) if state in states), states[-1])
 
 
 def _loaded_label(tool: ToolRow) -> str:
@@ -1741,22 +1764,28 @@ def _folded_row(unit: list[ToolRow], width: int, theme: Theme, now: float | None
         words += " + tool details"
     head: Line = (mark, Span(" "), Span(words, kind_style(SKILL_TOOL, theme)))
     durations = [tool.duration_s for tool in unit if tool.duration_s is not None]
-    tail: Line = (Span(COLUMN_GAP + _seconds(sum(durations)), theme.faint),) if durations and running is None else ()
+    tail: Line = (Span(COLUMN_GAP + _seconds(sum(durations)), theme.faint),) if durations and status not in UNSETTLED else ()
     names = ", ".join(label for label in (_loaded_label(tool) for tool in skills) if label)
     room = width - line_width(head) - line_width(tail) - len(LABEL_SEPARATOR)
     args: Line = (Span(LABEL_SEPARATOR + truncate(names, room), theme.muted),) if names and room > 1 else ()
     return truncate_line((*head, *args, *tail), width)
 
 
-def _run_rows(unit: list[ToolRow], width: int, theme: Theme, now: float | None) -> list[Line]:
+def _run_rows(unit: list[ToolRow], width: int, theme: Theme, now: float | None, live: bool = False) -> list[Line]:
     """A run of same-tool calls: `● terminal · 6 calls  3.1s`, then each call's command on its own row under `⎿`,
-    its time after it. What each printed is left out; the details view (ctrl+o) unfolds the run with it."""
+    its time after it, `…` for one the model still writes. What each printed is left out; the details view (ctrl+o)
+    unfolds the run with it.
+
+    A `live` run whose first call stood alone with its output keeps the last of those rows under that call, one fewer
+    for each call that joins (`ToolRow.after_output`). Folded at once they left a band of blank rows over the
+    composer until the reply came (the owner, 2026-12-24).
+    """
     status = _unit_status(unit)
     running = next((tool for tool in unit if tool.status == TOOL_RUNNING), None)
     mark = _tool_mark(status, theme, running is not None and _pulse_dim(running, now))
     name = unit[0].name
     durations = [tool.duration_s for tool in unit if tool.duration_s is not None]
-    tail: Line = (Span(COLUMN_GAP + _seconds(sum(durations)), theme.faint),) if durations and running is None else ()
+    tail: Line = (Span(COLUMN_GAP + _seconds(sum(durations)), theme.faint),) if durations and status not in UNSETTLED else ()
     head: Line = (mark, Span(" "), Span(name, kind_style(name, theme)), Span(f"{LABEL_SEPARATOR}{len(unit)} calls",
                                                                            theme.muted), *tail)
     first, rest = _output_leads(theme)
@@ -1764,11 +1793,16 @@ def _run_rows(unit: list[ToolRow], width: int, theme: Theme, now: float | None) 
     for index, tool in enumerate(unit):
         lead = rest if index else first
         took: Line = (Span(COLUMN_GAP + _seconds(tool.duration_s), theme.faint),) if tool.duration_s is not None else ()
-        shown = tool.script or tool.args_summary or name
+        draft = tool.status == TOOL_GENERATING
+        shown = "…" if draft else tool.script or tool.args_summary or name
         room = width - line_width(lead) - line_width(took)
         cut = truncate_left if _is_path(shown) else truncate
-        style = theme.dim if tool.status == TOOL_RUNNING and _pulse_dim(tool, now) else theme.muted
+        style = theme.dim if draft or tool.status == TOOL_RUNNING and _pulse_dim(tool, now) else theme.muted
         rows.append(truncate_line((*lead, Span(cut(shown, max(room, 1)), style), *took), width))
+    if live and unit[1].after_output:
+        under = (*rest, Span("  "))
+        kept = _output_rows(unit[0], width, theme, expanded=False, leads=(under, under))
+        rows[2:2] = kept[len(unit):]
     return rows
 
 
@@ -1781,12 +1815,12 @@ def _tool_rows(
     `glint` (the aura moves) and `now`, a recall's output rows carry the band that sweeps them once."""
     inner = max(width - len(RAIL), 1)
     rows: list[Line] = []
-    for unit in _units(group.tools, fold=not expanded):
+    for unit in _units(_drawn_tools(group.tools), fold=not expanded):
         status = _unit_status(unit)
-        if not expanded and _folds(unit[0]):
+        if not expanded and _folds(unit[0]) and (len(unit) > 1 or status != TOOL_GENERATING):
             own = [_folded_row(unit, inner, theme, now)]
         elif not expanded and len(unit) > 1:
-            own = _run_rows(unit, inner, theme, now)
+            own = _run_rows(unit, inner, theme, now, live=not group.done)
         else:
             tool = unit[0]
             launched = tool.lanes and tool.status in (TOOL_RUNNING, TOOL_OK)
@@ -2668,7 +2702,10 @@ class Transcript:
     def _on_tool_generating(self, payload: dict[str, Any]) -> None:
         name = _first_line(as_text(payload.get("name")))
         if name:
-            self._tool_group().tools.append(ToolRow(tool_id="", name=name))
+            group = self._tool_group()
+            row = ToolRow(tool_id="", name=name)
+            row.after_output = _follows_output(row, group.tools)
+            group.tools.append(row)
 
     def _on_tool_start(self, payload: dict[str, Any]) -> None:
         self._clear_recovery_status()
@@ -2676,11 +2713,15 @@ class Transcript:
         name = _first_line(as_text(payload.get("name"))) or "tool"
         group = self._tool_group()
         row = _find_row(group, tool_id) or _drafted_row(group, name)
+        renamed = row is None or row.name != name  # a draft of the bridge learns its tool here
         if row is None:
             row = ToolRow(tool_id=tool_id, name=name)
             group.tools.append(row)
         row.tool_id = tool_id
         row.name = name
+        if renamed:
+            at = next(index for index, tool in enumerate(group.tools) if tool is row)
+            row.after_output = _follows_output(row, group.tools[:at])
         row.status = TOOL_RUNNING
         row.started_at = self._clock()
         row.args_summary = self._display_args(_args_summary(payload))
