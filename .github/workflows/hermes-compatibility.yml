@@ -8,7 +8,8 @@ name: Hermes compatibility
 # skipped leg here: `tools/check_hermes_compatibility.py` loads the built
 # plugin bundle through Hermes' own PluginManager in a disposable home, runs a
 # harmless tool handler, hook and cross-session plan recovery, and fails when any observation is
-# missing.
+# missing.  Then the candidate's own tests that need a Hermes run against the
+# same host with `tools/run_hermes_tests.py`, which fails when one is skipped.
 
 on:
   pull_request:
@@ -189,6 +190,15 @@ jobs:
             --resume-check "${{ matrix.omh }}" \
             --home "$RUNNER_TEMP/probe-home" \
             --json-out "$GITHUB_WORKSPACE/ci-evidence/receipt.json" | tee "$GITHUB_WORKSPACE/ci-evidence/gate-stdout.json"
+      - name: Run the tests that need Hermes
+        env:
+          HOST_DIR: ${{ runner.temp }}/hermes-host
+        run: |
+          set -euo pipefail
+          python "$GITHUB_WORKSPACE/tools/run_hermes_tests.py" \
+            --hermes-root "$HOST_DIR" \
+            --hermes-python "$HOST_PYTHON" \
+            --omh-wheel dist/oh_my_hermes-*.whl
       - name: Upload the observed receipt
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -344,6 +354,16 @@ jobs:
             --resume-check "${{ matrix.omh }}" \
             --home "$RUNNER_TEMP/probe-home" \
             --json-out "$GITHUB_WORKSPACE/ci-evidence/receipt.json" | tee "$GITHUB_WORKSPACE/ci-evidence/gate-stdout.json"
+      - name: Run the tests that need Hermes
+        if: matrix.omh == 'candidate'
+        env:
+          HOST_DIR: ${{ runner.temp }}/hermes-host
+        run: |
+          set -euo pipefail
+          python "$GITHUB_WORKSPACE/tools/run_hermes_tests.py" \
+            --hermes-root "$HOST_DIR" \
+            --hermes-python "$HOST_PYTHON" \
+            --omh-wheel dist/oh_my_hermes-*.whl
       - name: Upload the observed receipt
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

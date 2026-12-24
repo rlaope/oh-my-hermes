@@ -1035,8 +1035,8 @@ wake pipe on real Windows pipes.
   to queue. The preview estimates the initial status; Hermes resolves the
   default owner when it creates the ticket. `Enter` or `Esc` cancels without
   discarding the draft.
-- A view on the alternate screen (Ctrl+O, `/history`, `/logs`, `/dag`, an
-  agent's log, the bot board, `/keys`) takes the mouse for itself, since that
+- A view on the alternate screen (Ctrl+O, `/history`, `/logs`, `/dag`, Places,
+  an agent's log, the bot board, `/keys`) takes the mouse for itself, since that
   screen has no scrollback for the terminal to scroll: the wheel scrolls the
   page three lines a notch (on the bot board too, where the highlight stays
   on its row), a drag selects text (shown reversed) and copies it when you
@@ -1578,7 +1578,7 @@ Vim mode help, `/keys vim` opens it directly, and `q` or `Esc` closes it):
 | Ctrl+R | Searches the input history; Ctrl+R again finds an older match, Enter puts it in the composer as ↑ would, Esc leaves the composer as it was |
 | Ctrl+X | Opens the all-profile sessions table |
 | Alt+P | Opens correction or dictionary actions at cursor; Cancel/Esc closes; never sends |
-| Ctrl+S | Opens the bot board, as `/bots` does: this machine's Hermes profiles, their gateways and sessions, read-only |
+| Ctrl+S | Opens Places (Inbox, Signals, Artifacts, Board, Bots; `/places`, `/inbox`, `/signals`, `/artifacts` also open it); lands on the most urgent unread signal or Inbox item, else last Place or Bots |
 | Ctrl+P | Folds the plan above the composer to its header and the item it is on, or expands it again, while a turn runs or between turns; the header says which on its right; on an open menu, Ctrl+P and Ctrl+N move the menu instead |
 | ↑ | On an empty composer with prompts queued, takes them back into the composer to edit; a queued shell line comes back on its own |
 | ↓ / Ctrl+N | On an empty composer while the agent view under the info line shows subagents, gives its rows the keys as the agent list; in a DAG run, to its folding tree; while it shows `↓ Kanban`, focuses the existing ticket rows |
@@ -1611,14 +1611,15 @@ Vim mode help, `/keys vim` opens it directly, and `q` or `Esc` closes it):
 | Enter, Esc | In a subagent's session on the main screen, Enter sends what you typed to that agent (a steer while it runs; after it ended, a turn that continues it where Hermes can); Esc goes back to main; slash commands, `!` lines and images stay in the composer |
 | ← / →, q or Esc | In an agent's log, show the agent before or after, or go back; the pager's keys scroll it |
 | Tab / n, Shift+Tab / p, Space / Enter, d | In `/dag`, highlight the next or the previous box, fold or unfold the highlighted one, or show or hide Node details; ↑ / ↓, PageUp / PageDown, Ctrl+D / Ctrl+U, Ctrl+F / Ctrl+B and g / G scroll, h opens Runs, q or Esc leaves |
-| ↑ / ↓, Enter or →, ← or Esc or q, r | On the bot board (Bots and Watches, Tab or 1 / 2; / filters lists, n opens new-watch templates), move, open a profile's sessions or a session's last messages or watch details (l / h also drill in/out), go back (on the top list, close the board), or read it again now; it reads again every 5 s by itself |
+| 1-5 or [ / ], Enter or →, Esc or ←, q, r | In Places (Ctrl+S, `/places`), switch between Inbox, Signals, Artifacts, Board and Bots, move with j / k or ↑ / ↓, open or back out (l / h too), refresh, or close; m marks a live Inbox run read, n starts a new empty chat, s stages a reference without sending, p promotes a verified signal, d dismisses a signal until it happens again, and u mutes its profile rule or, on a Muted row, unmutes it (each asks y/Esc) |
+| ↑ / ↓, Enter or →, ← or Esc or q, r | On the bot board (`/bots`, `/watches`; Bots and Watches, Tab or 1 / 2; / filters lists, n opens new-watch templates), move, open a profile's sessions or a session's last messages or watch details (l / h also drill in/out), go back (on the top list, close the board), or read it again now; it reads again every 5 s by itself |
 | a / f / x | In Watch detail, open actions, draft a fix, or draft a run-once request; the board stays read-only |
 | ↑ / ↓, Enter, y, Esc / q | In watch actions, choose and select, confirm after the prompt appears, or go back |
 | e | In a watch that needs action, prepare a worktree fix draft without creating a ticket |
 | ↑ / ↓, a, Enter, Esc / q | On focused Kanban rows, select a ticket, open actions beneath it, read details, or go back without changing the chat draft |
 | Tab / n, b, /, f, c, o, ?, r | In `/kanban`, `/kanban needs`, or `/kanban resume`, cycle lenses, pin a board, search, filter by status, capture triage, open board/worker ops, show help, or refresh |
 | j / k, Space / b, g / G, q or Esc | In a pager (`/history`, `/logs`, an agent's log, this list), move a line, a page (Ctrl+D / Ctrl+U half-page, Ctrl+F / Ctrl+B full-page), or to either end (g / gg top), or leave; flat pagers (diff, keys, /logs, bot-board detail) also support / line search and n / N (Esc clears search before closing) |
-| Drag, double click, triple click, wheel | In a pager (`/dag` and the bot board too), select text and copy it when you let go (without the rails), copy a word, copy a row, or scroll three lines; the footer says what the copy did |
+| Drag, double click, triple click, wheel | In a pager (`/dag`, Places and the bot board too), select text and copy it when you let go (without the rails), copy a word, copy a row, or scroll three lines; the footer says what the copy did |
 
 In Vim NORMAL, Esc cancels a pending Space leader and discards any earlier
 Escape confirmation without clearing the draft, interrupting a turn or opening
@@ -2011,8 +2012,11 @@ words, any skill whose name a built-in command takes, such as Hermes' own
 stderr, kept in memory only), `/dag` (the session's delegation graph as
 boxes, full screen in the pager and redrawn from the HUD's newest read: Tab
 and Shift+Tab move the highlight, Space folds a box, d shows or hides Node
-details; it sends nothing anywhere; q or Esc closes it), `/bots` (the bot
-board, also Ctrl+S, described below), `/copy`, `/image`,
+details; it sends nothing anywhere; q or Esc closes it), `/places` (opens the
+Places hub, also Ctrl+S, optionally naming `inbox`, `signals`, `artifacts`,
+`board`, or `bots`; `/inbox`, `/signals`, and `/artifacts` jump straight to
+those Places), `/bots` (the standalone read-only bot board, described below),
+`/copy`, `/image`,
 `/paste` (the clipboard
 image), `/theme`, `/wallpaper`, `/omh-model`, `/rewind`, `/todos` (the session's whole
 plan), `/whats-new` (this version's What's new, also `/whatsnew`), `/model` (alone, a picker of the models Hermes offers this session,
@@ -2068,8 +2072,46 @@ Names whose letters only appear in order come last, so `/rld` offers
 `/model`, `/sessions` and `/rewind` filters rank the same way: rows that
 contain what you type first, then rows holding its letters in order.
 
-The bot board (Ctrl+S, `/bots`, or `/watches`; `Space b` / `Space w` in Vim
-NORMAL) unifies Bots and Watches (`Tab` or `1`/`2` switches tabs) full screen,
+Places (Ctrl+S, `/places [inbox|signals|artifacts|board|bots]`, `/inbox`,
+`/signals`, or `/artifacts`) is a full-screen hub on the alternate screen while
+Chat stays home. It groups five Places (`[1] Inbox`, `[2] Signals`,
+`[3] Artifacts`, `[4] Board`, and `[5] Bots`), with `1`–`5` or `[` / `]` to
+switch Places, `j` / `k` or `↑` / `↓` (plus `Space` / `b`, `PageUp` /
+`PageDown`, `g` / `G`, `Home` / `End`, and the wheel) to move or scroll,
+`Enter` / `→` / `l` to open detail, `Esc` / `←` / `h` to back out, `r` to
+refresh, and `q` (or `Esc` at the top level) to return to Chat. A terminal
+under 100 columns shows a single-pane list or detail view; 100 columns or wider
+shows a split master/detail view; below `40 × 10` it refuses to open (or
+returns to Chat on resize) with a muted size notice. `Ctrl+S` lands on the most
+urgent active failure/watch signal, then a waiting/review signal, then an
+unread Inbox run, otherwise the last visited Place or Bots on first open. When
+any count is positive, the info line shows one quiet chip (`watch`, `signal`,
+and unread Inbox counts with `Ctrl+S`; warning styling only when a watch needs
+action; zero/unavailable counts take no space). Navigating through Places keeps
+your composer draft, caret, attachments, queue, and approvals intact. When the
+TUI is on a shared gateway with native change events, open Places refresh from
+those events; on standalone stdio or when an optional RPC
+is unavailable, Places degrades honestly to bounded read-only local projections
+(marking Inbox read requires a live connected gateway, and `permission_denied`
+never bypasses to local reads). Every preview is inert sanitized text (no
+HTML/JS execution or Kitty image sequences). Artifacts and Board stay read-only
+inside Places (Kanban ticket actions stay in `/kanban`), and Inbox continuation
+is unavailable in the TUI under stock Hermes; the actions available inside
+Places (`m` to mark an eligible live Inbox run read, `n` to start a new empty
+chat when idle, with a notice naming the Inbox run, `s` to stage a reference into the composer
+without sending, `p` to promote an active verified signal with a structured
+diagnosis to a `ztd` triage ticket, `d` to dismiss an active signal locally
+until it happens again, and `u` to mute an active signal's profile rule locally
+while keeping underlying reports readable, persisted off the render thread under
+`<OMH_HOME>/tui/places-preferences/<profile>.json`) each require an explicit
+`y` confirmation and disarm on `Esc`, resize, focus loss, selection change,
+Place switch, or a refresh that changed the item. A muted rule that hides
+something stays as one `Muted:` row at the end of Signals; `u` there takes the
+mute back. TUIs open side by side share these choices. The footer lists the
+keys that act on the selected row, and says why when one cannot.
+
+The standalone bot board (`/bots` or `/watches`; `Space b` / `Space w` in Vim
+NORMAL; Bots is also Place 5 in Places) unifies Bots and Watches (`Tab` or `1`/`2` switches tabs) full screen,
 and changes nothing. Every region on it is a rounded box, in the
 launch card's style, its columns divided by lines that meet the edges in
 joints. Its first page opens with a box of what every profile adds up to
@@ -4699,7 +4741,7 @@ degraded, connecting, turned off, failed, disconnected, reconnecting, or
 unknown when nothing read says what it is now), whether a person must act,
 since when it is not connected, the reason and Hermes' own guidance, the fix
 and the restart command for the gateway that serves it. The OMH TUI bot board
-(`/bots`, Ctrl+S) draws them on each bot's card and box, and omher's sidebar
+(`/bots`, and Place 5 in Places via Ctrl+S) draws them on each bot's card and box, and omher's sidebar
 and bot page show them by running that command (its boundary rule 43).
 Nothing on any of them restarts or changes anything.
 
@@ -4997,24 +5039,64 @@ setting.
 One line in the chat is enough. A new install has this in the main profile.
 Anywhere else `omh handover on` switches it on, `omh handover off` off again, and
 `--profile <name>` names a bot profile; `omh setup` and `omh update` change
-nothing about an install that is there already. The chat does small jobs itself: a message, a mail, a reminder, a note, a skill, an
-account to connect. Work on a project becomes one task for a Hermes board worker,
+nothing about an install that is there already. The chat does everyday jobs itself, with you there to approve them: apps, your screen,
+websites, accounts, messages, mail, reminders, notes and your own files. Only work on
+the code or files of a project becomes one task for a Hermes board worker,
 and you get one acknowledgement and one result. You never name a mode. It covers
 the omher app's main chat, the `omh` terminal, Hermes Desktop and messaging
 chats, but not Hermes' own terminal chat (`hermes`).
 
-- The chat has no shell, no code, no file changes, no browser and no helper
-  agents. A connected tool goes by the name of its server: one for local files,
-  git, a shell, SSH, a browser, an editor, containers, notebooks or running code
-  is the worker's, and of GitHub, GitLab and the like only what writes files or
-  commits. Everything else stays, also a tool that writes a note or moves a file
-  in your cloud drive. OMH cannot see what a server with another name does. A
-  skill that needs the shell runs in a worker.
+- The chat keeps computer use, the browser and the shell, which skills such as
+  Apple Notes, Reminders, Messages and mail need. A worker cannot do such jobs:
+  Hermes lets nobody click or type where no person can approve it. The chat also
+  writes and edits your own files, such as a list in Documents. It has no
+  `execute_code` and no helper agents. A connected tool goes by the name of its
+  server: one for local files, git, a shell, SSH, an editor, containers, notebooks or running code is the
+  worker's, and of GitHub, GitLab and the like only what writes files or commits.
+  Everything else stays, also a browser or screen server and a tool that writes a
+  note or moves a file in your cloud drive. OMH cannot see what a server with
+  another name does.
+- An edit of a project's files goes to the worker. A project is a git repository.
+  Your home folder kept in git, Hermes' own folder, an Obsidian vault, Homebrew's
+  folder and a hidden folder right in your home folder, such as `~/.oh-my-zsh`, are
+  not. With `write_file` and `patch` every file named has to be outside a project,
+  also behind a link. When Hermes keeps its files in a container or on another
+  machine, OMH cannot tell and refuses both tools, whatever the path; there the
+  chat writes a file of your own with the shell. Hermes' own protections of its
+  settings and of secret files stay as they are.
+- In the shell, a command that plainly changes files or the history of a project
+  goes to the worker too. OMH reads redirects (`>`, `>>`), `rm`, `mv`, `cp`,
+  `mkdir`, `touch`, `tee`, `ln`, `chmod` and the like, `sed -i`, `perl -i`,
+  `patch`, git commands that change files or history (also making or deleting a
+  branch or a tag, worktrees and submodules), `gh pr merge` and `gh pr checkout`
+  in the project's folder, and adding, removing or syncing packages with
+  npm, pnpm, yarn, bun, uv, poetry or cargo, also behind `cd`, `env`, `sudo` and
+  `sh -c`. Reading a project and running its tests stay in the chat. It misses what
+  a script or another program writes: `python fix.py`, `python - <<EOF`, `make`, a
+  formatter, `find -delete`, `xargs`, a download, a path held in a variable, and
+  whatever comes after the first 50,000 characters of a command. This
+  sorts work and is no security boundary; Hermes' own approvals are.
 - The chat acts on what you write or send, a photo or a voice message included,
   and on a `/goal`, `/loop` or `/heartbeat` you set. Board news, a worker's
-  report, another bot, or a message that only quotes something sends and changes
-  nothing. On the email platform the chat only answers, since anybody can send a
-  mail.
+  report, another bot, or a message that only mentions the bot or quotes something,
+  or on Slack only forwards something, with or without a file, sends and changes
+  nothing, whatever the channel's history above it says: no screen,
+  no browser, no shell. The chat is not offered those tools then, and a call is
+  refused. When OMH itself fails and cannot tell who wrote, it holds them back too;
+  what you type in the app or the terminal goes on as usual.
+  What a forwarded message says about its own end counts for nothing. Words Hermes
+  puts below a forward in the same message are not seen as yours; send them again.
+  Other platforms do not mark a forwarded message, so there it reads as your own
+  words. **One word of your own beside a forward or a quote opens every tool for the
+  whole turn, and the model reads the other person's text in that turn too.** From
+  there only Hermes' approvals stand between that text and your computer, so read
+  what you pass on, above all when you have approvals switched off. On the email
+  platform the chat only answers, since anybody can send a mail.
+- **This protection is part of the hand-over and is off whenever the hand-over is.**
+  That is so while no worker can take a card: Hermes' gateway does not run,
+  `kanban.max_spawn` is `0`, no profile may take the card, or the chat has no board
+  tools. Then every turn has all its tools, also one that a bot, a mail, a worker's
+  report or a forwarded message started, as in Hermes without OMH.
 - The task has a goal, constraints, a "done when" with a command, evidence and
   known facts. The command has to fail before the work starts and to pass on the
   final commit ([the card's contract](AGENT-BOARD.md#hold-a-card-to-its-own-contract)).
@@ -5074,8 +5156,8 @@ chat keeps all its tools. Open a new chat after switching.
 
 The main profile's gateway (`hermes gateway start`) starts every worker. While it
 does not run, or the board lets nothing start, the chat does the work itself with
-all its tools, and hands over again from the first message after that. Each message
-asks Hermes anew. `omh doctor` names the reason and what helps; for another profile
+all its tools, also in turns no person started, and hands over again from the first
+message after that. Each message asks Hermes anew. `omh doctor` names the reason and what helps; for another profile
 `omh handover on --profile <name>` does.
 
 ### Build identity

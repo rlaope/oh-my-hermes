@@ -389,6 +389,22 @@ check-then-use window remains under the per-user temp root.
   `cron_proof_payload()`, distinguishes exit-0 no-ops and `doctor` exit-1
   findings, and refuses synchronous `cron run` under a 30s cap or from inside
   the OMH TUI (requiring explicit CLI `foreground=True`).
+- **Places Hub (Phase 1)** (`src/tui/places_hub.py`, `src/tui/places_reader.py`,
+  `src/tui/places_store.py`, `src/tui/places_initiatives.py`): opens from
+  `Ctrl+S` and `/places`, `/inbox`, `/signals`, `/artifacts` while Chat stays
+  home and `/bots`, `/watches`, `/kanban`, and `/plan` keep their existing
+  contracts. Uses optional gateway RPCs and native gateway/plugin change events
+  when on a shared gateway (`places_live`), degrades honestly to bounded
+  read-only local projections on standalone stdio (never falling back to local
+  SQLite on `permission_denied`), adds zero new background pollers, zero OMH
+  LLM calls, zero Hermes-core or lifecycle-hook edits (`kanban_lifecycle.py`,
+  `hooks/ecosystem_hooks.py`), and zero new `PROCESS_SPAWN_ALLOWLIST` or
+  `NETWORK_CLIENT_BRIDGES` entries. All Hub actions require explicit `y`
+  confirmation (`m` live `inbox.read`, `n` new empty chat, `s` composer staging
+  without sending, `p` guarded `ztd` triage promotion reusing
+  `src/tui/kanban_actions.py`). Read
+  [`docs/OMH-TUI-BOUNDARY.md`](OMH-TUI-BOUNDARY.md#places-hub) before changing
+  Places Hub RPCs, projections, or actions.
 - **Auto-resume shell hook** (scoped opt-in exception, one of the two places
   OMH writes outside its own and Hermes' homes; the other is `omh mobile pair`,
   under omh-mobile below): `omh auto-resume shell install
