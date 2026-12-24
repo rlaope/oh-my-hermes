@@ -457,7 +457,7 @@ class ToolTests(Case):
             return main_session.written({"turn_id": f"turn-{self.turns}", "response_text": text})
 
         self.open("is the login fixed?")
-        for line in ("✓ OMH: `pytest` (abc1234567)", "**✓ OMH:** all tests pass", "✓ **OMH: all tests pass**"):
+        for line in ("✓ OMH: `pytest` (abc1234567)", "**✓ OMH:** all tests pass", "✓ **OMH: all tests pass**", "**✓** OMH: all tests pass", "✓OMH: all tests pass"):
             self.assertEqual(sent(f"Yes.\n\n{line}\n\nAnything else?").split(), ["Yes.", "Anything", "else?"])
             self.assertEqual(sent(f"Yes.\n\n{line}"), "Yes.")
         self.assertEqual((sent("✓ OMH: verified"), sent("**✓ OMH:** verified")), ("verified", "verified"))
@@ -513,11 +513,13 @@ class BoardCase(Case):
         self.addCleanup(env.stop)
 
     @contextmanager
-    def chat(self, platform: str = "local", chat: str = "chat-1", origin: str | None = None, user: str = "", thread: str = "", profile: str = ""):
+    def chat(self, platform: str = "local", chat: str = "chat-1", origin: str | None = None, user: str = "", thread: str = "", profile: str = "",
+             alt: str = ""):
         """The turn Hermes runs for one chat, bound the way its gateway binds it."""
         event = SimpleNamespace(turn_origin=lambda: origin, turn_client=lambda: None)
-        source = SessionSource(platform=Platform(platform), chat_id=chat, chat_type="group" if user else "dm", thread_id=thread or None, user_id=user or None)
-        tokens = session_context.set_session_vars(platform=platform, chat_id=chat, thread_id=thread, user_id=user, profile=profile, session_id=SESSION,
+        source = SessionSource(platform=Platform(platform), chat_id=chat, chat_type="group" if user else "dm", thread_id=thread or None, user_id=user or None,
+                               user_id_alt=alt or None)
+        tokens = session_context.set_session_vars(platform=platform, chat_id=chat, thread_id=thread, user_id=user, user_id_alt=alt, profile=profile, session_id=SESSION,
                                                   session_key=build_session_key(source, profile=profile or None), turn_event=event)
         try:
             with mock.patch.object(plugin_session, "session_source", return_value="tui" if platform == "local" else ""):
@@ -526,11 +528,11 @@ class BoardCase(Case):
             session_context.clear_session_vars(tokens)
 
     def task(self, title: str, *, board: str | None = None, platform: str = "local", chat: str = "chat-1", user: str = "", thread: str = "",
-             profile: str = "") -> str:
+             profile: str = "", alt: str = "") -> str:
         with kbc.connect_closing(board=board) as conn:
             tid = kb.create_task(conn, title=title, body=CARD, assignee="default")
             kbn.add_notify_sub(conn, task_id=tid, platform=platform, chat_id=chat, delivery_mode="notify+wake", thread_id=thread or None,
-                               user_id=user or None, notifier_profile=profile or None)
+                               user_id=user or None, user_id_alt=alt or None, notifier_profile=profile or None)
         return tid
 
     def work(self, tid: str, *, board: str | None = None, done: str = "", ask: str | None = None, crash: bool = False) -> None:
@@ -550,11 +552,12 @@ class BoardCase(Case):
         with kbc.connect_closing(board=board) as conn:
             kbn.record_notify_ping(conn, task_id=tid, platform=platform, chat_id=chat, event_id=kb.list_events(conn, tid)[-1].id)
 
-    def collect(self, platform: str = "local", chat: str = "chat-1", user: str = "", thread: str = "", profile: str = "") -> list[str]:
+    def collect(self, platform: str = "local", chat: str = "chat-1", user: str = "", thread: str = "", profile: str = "", alt: str = "") -> list[str]:
         """What Hermes' notifier takes from the board for this conversation; it wakes the conversation right after, unless it dies."""
         with kbc.connect_closing() as conn:
             mine = [{"task_id": sub["task_id"], "platform": platform, "chat_id": chat, "thread_id": thread} for sub in kbn.list_notify_subs(conn)
-                    if [sub[key] or "" for key in ("platform", "chat_id", "user_id", "thread_id", "notifier_profile")] == [platform, chat, user, thread, profile]]
+                    if [sub[key] or "" for key in ("platform", "chat_id", "user_id", "thread_id", "notifier_profile", "user_id_alt")]
+                    == [platform, chat, user, thread, profile, alt]]
             return [sub["task_id"] for sub in mine if kbn.claim_unseen_events_for_sub(conn, kinds=TERMINAL_KINDS, **sub)[2]]
 
     def brings(self, **chat: str) -> dict | None:
@@ -586,10 +589,10 @@ class BoardCase(Case):
         with self.chat():
             return self.before("kanban_unblock", {"task_id": tid, **args})
 
-    def stop(self, tid: str) -> str:
+    def stop(self, tid: str, **chat: str) -> str:
         """The person said "stop it", and the chat's model calls the tool: through OMH's hook, Hermes, and OMH again."""
         args = {"task_id": tid, "reason": "They do not want it any more", "kind": "needs_input"}
-        with self.chat():
+        with self.chat(**chat):
             self.assertIsNone(self.before("kanban_block", args))
             result = kanban_tools._handle_block(args)
             main_session.after_tool({"tool_name": "kanban_block", "turn_id": f"turn-{self.turns}", "result": result}, args)
@@ -1063,6 +1066,16 @@ class LostNewsTests(BoardCase):
                 self.over(completed=True)
                 self.assertEqual((self.state(tid), self.says(), self.told()), (("ready", ["the ledger"]), "", None))
 
+    def test_a_question_comes_again_though_hermes_went_past_it(self) -> None:
+        tid = self.task("Refunds")
+        self.work(tid, ask="Which table?")
+        self.collect()
+        with kbc.connect_closing() as conn, kb.write_txn(conn):  # somebody moves the card on the dashboard: no wake, but the cursor goes on
+            conn.execute("UPDATE tasks SET status = 'triage' WHERE id = ?", (tid,))
+            kb._append_event(conn, tid, "status", {"status": "triage"})
+        self.collect()
+        self.assertEqual((self.says(), self.told(), self.told()), ("", f"⏸ Refunds ({tid})\n\nWhich table?", None))
+
     def test_a_card_that_works_again_or_was_stopped_is_no_news(self) -> None:
         tid = self.begun()
         self.died()
@@ -1145,6 +1158,28 @@ class GroupTests(BoardCase):
         self.assertIn("Which table?", self.told(**self.ANA, profile="work"))
         self.assertEqual(self.says(**self.ANA), "")
         self.assertIn("Which table?", self.person("the ledger", **self.ANA, profile="work"))
+
+    def test_a_person_is_known_by_both_of_their_ids(self) -> None:
+        """Signal names somebody by phone number or by UUID; Hermes keeps one conversation for both."""
+        group = {"platform": "signal", "chat": "room"}
+        phone, uuid, other = ({**group, "user": user, "alt": alt} for user, alt in (("+1555", "uuid-a"), ("uuid-a", "uuid-a"), ("+1777", "uuid-b")))
+        asks, unnamed = self.task("Refunds", **phone), self.task("Colour", **group, alt="uuid-a")
+        for tid, chat in ((asks, phone), (unnamed, {**group, "alt": "uuid-a"})):
+            self.work(tid, ask="Which one?")
+            self.assertIn("Which one?", self.told(**chat))
+        self.assertEqual(self.says(**other), "")
+        for chat in (phone, uuid):
+            said = self.person("the ledger", **chat)
+            self.assertTrue(asks in said and unnamed in said, said)
+
+    def test_a_stop_by_somebody_else_in_the_group_is_no_question(self) -> None:
+        tid = self.task("Rename", **self.ANA)
+        with kbc.connect_closing() as conn:
+            kb.claim_task(conn, tid)
+        self.person("stop Ana's job", **self.BO)
+        self.stop(tid, **self.BO)
+        self.over(completed=True)
+        self.assertEqual((self.told(**self.ANA), self.says(**self.ANA), self.told(**self.ANA)), (None, "", None))
 
 
 class ChangeTests(BoardCase):
