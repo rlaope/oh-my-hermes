@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from importlib.util import find_spec
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -18,13 +19,15 @@ from unittest import mock
 
 from _module_patch import patch_modules
 from omh.plugin_bundle.omh import card_contract, chat_card, kanban_lifecycle, main_session
-from omh.plugin_bundle.omh.hooks import llm_hooks, result_transforms, tool_hooks
+from omh.plugin_bundle.omh.hooks import llm_hooks, result_transforms, session_hooks, tool_hooks
 
 try:
     from gateway import session_context
     from hermes_cli import kanban_db as kb, kanban_db_boards, kanban_db_connect as kbc, kanban_db_dispatch as kbd
     from hermes_cli import kanban_db_notify as kbn, plugin_session
+    from gateway.kanban_watchers_notifier import TERMINAL_KINDS
     from hermes_state import SessionDB
+    from tools import kanban_tools
 except ImportError:
     kb = None
 
@@ -286,7 +289,7 @@ class ToolTests(Case):
                                  ("c2", "**Reply:** 넘겼습니다. 한 시간은 그대로 둡니다.\n", "넘겼습니다. 한 시간은 그대로 둡니다.")):
             changed = self.before("kanban_create", {"title": "t", "body": line + CARD}, call=call)
             self.assertEqual(changed, {"action": "modify", "args": {"body": CARD}}, "the line is not part of the card")
-            self.assertTrue(main_session.json.loads(told("kanban_create", filed, call))["omh_reply"].endswith(f": {said}"))
+            self.assertTrue(json.loads(told("kanban_create", filed, call))["omh_reply"].endswith(f": {said}"))
         self.assertIsNone(self.before("kanban_create", {"title": "t", "body": CARD}, call="c3"))
         self.assertIn("two short sentences", told("kanban_create", filed, "c3"))
         for tool, result in (("kanban_create", '{"error": "no"}'), ("kanban_create", "no json"), ("kanban_list", '{"ok": true}')):
@@ -319,7 +322,7 @@ class ToolTests(Case):
         self.assertNotIn("omh_next", seen("read_file", found), "before the chat is known to be free")
         self.names()
         for tool in ("read_file", "search_files"):
-            note = main_session.json.loads(seen(tool, found))
+            note = json.loads(seen(tool, found))
             self.assertEqual(note["content"], "1|import os")
             self.assertIn("kanban_create", note["omh_next"])
         for tool, result in (("web_search", found), ("read_file", "no json"), ("read_file", "[1]"), ("kanban_list", found)):
@@ -444,6 +447,21 @@ class ToolTests(Case):
         self.assertEqual(kept[-1]["cache_control"], mark)
         self.assertEqual((len(tools), tools[0]["description"]), (4, "x"), "the caller's own request is not edited")
 
+    def test_no_answer_of_a_chat_carries_a_line_only_omh_may_write(self) -> None:
+        def sent(text: str) -> str | None:
+            return main_session.written({"turn_id": f"turn-{self.turns}", "response_text": text})
+
+        self.open("is the login fixed?")
+        for line in ("✓ OMH: `pytest` (abc1234567)", "**✓ OMH:** all tests pass", "> ✅ OMH verified it", "- ✔️ OMH: checked"):
+            self.assertEqual(sent(f"Yes.\n\n{line}\n\nAnything else?").split(), ["Yes.", "Anything", "else?"])
+            self.assertEqual(sent(f"Yes.\n\n{line}"), "Yes.")
+        self.assertEqual(sent("✓ OMH: `pytest` (abc1234567)"), "OMH: `pytest` (abc1234567)", "an empty answer would keep the line")
+        for text in ("Yes.", "A line that starts with ✓ OMH is OMH's own check.", "✓ Login\n✓ Refunds"):
+            self.assertIsNone(sent(text))
+        self.choose(None)
+        self.open("is the login fixed?")
+        self.assertIsNone(sent("✓ OMH: `pytest` (abc1234567)"), "switched off")
+
     def test_an_error_here_skips_neither_the_gates_nor_the_local_model_step(self) -> None:
         self.open("hello")
         with mock.patch.object(main_session, "_narrow", side_effect=RuntimeError), \
@@ -522,6 +540,11 @@ class BoardCase(Case):
         with kbc.connect_closing(board=board) as conn:
             kbn.record_notify_ping(conn, task_id=tid, platform=platform, chat_id=chat, event_id=kb.list_events(conn, tid)[-1].id)
 
+    def collect(self, tid: str, chat: str = "chat-1") -> None:
+        """Hermes' notifier took the news from the board; it wakes the chat right after, unless it dies."""
+        with kbc.connect_closing() as conn:
+            kbn.claim_unseen_events_for_sub(conn, task_id=tid, platform="local", chat_id=chat, kinds=TERMINAL_KINDS)
+
     def wake(self, *tids: str, platform: str = "local", chat: str = "chat-1", sender: str = "") -> dict | None:
         from agent.i18n import t
 
@@ -546,6 +569,15 @@ class BoardCase(Case):
     def answer(self, tid: str, **args) -> dict | None:
         with self.chat():
             return self.before("kanban_unblock", {"task_id": tid, **args})
+
+    def stop(self, tid: str) -> str:
+        """The person said "stop it", and the chat's model calls the tool: through OMH's hook, Hermes, and OMH again."""
+        args = {"task_id": tid, "reason": "They do not want it any more", "kind": "needs_input"}
+        with self.chat():
+            args |= (self.before("kanban_block", args) or {}).get("args", {})
+            result = kanban_tools._handle_block(args)
+            main_session.after_tool({"tool_name": "kanban_block", "turn_id": f"turn-{self.turns}", "result": result}, args)
+        return result
 
     def state(self, tid: str, board: str | None = None) -> tuple[str, list[str]]:
         with kbc.connect_closing(board=board) as conn:
@@ -595,6 +627,17 @@ class NewsTests(BoardCase):
             omh_home=self.home / "omh", hermes_home=self.home, board="default", task_id=tid, run_id=run, commit_sha="a" * 40,
             checks_digest=kanban_lifecycle.compute_checks_digest([check]), dirty=False, ok=ok, lineage_parents={},
             checks=[{"check_id": check["check_id"], "tier": check["tier"], "status": "passed", "exit_code": 0, "artifact_refs": []}])
+
+    def test_a_line_the_model_wrote_itself_is_taken_out(self) -> None:
+        line = f"✓ OMH: `python3 -m unittest test_auth` ({'a' * 10})"
+        for checked in (True, False):
+            tid = self.task("Fix the login")
+            self.work(tid, done="Fixed.")
+            if checked:
+                self.receipt(tid, run=1)
+            self.wake(tid)
+            self.assertEqual(self.reply(f"Fixed.\n{line}\n\n**✓ OMH: everything passes**\nNobody checked prod.\nMore."),
+                             "Fixed.\nNobody checked prod.\nMore." + f"\n\n{line}" * checked)
 
     def test_with_several_results_the_line_names_its_card(self) -> None:
         checked, not_checked = self.task("Fix the login"), self.task("Refunds")
@@ -706,7 +749,7 @@ class NewsTests(BoardCase):
                     args = {"title": "Fix the login", "body": CARD, "assignee": "default", **board}
                     with self.chat(platform):
                         result = _handle_create(args)
-                        tid = main_session.json.loads(result)["task_id"]
+                        tid = json.loads(result)["task_id"]
                         with kbc.connect_closing(**board) as conn:
                             kbn.add_notify_sub(conn, task_id=tid, platform="telegram", chat_id="other", delivery_mode="notify")
                         main_session.after_tool({"tool_name": "kanban_create", "turn_id": f"turn-{self.turns}", "result": result}, args)
@@ -755,17 +798,12 @@ class NewsTests(BoardCase):
         self.assertEqual(self.wake(tid, platform="discord"), SILENT)
 
     def test_a_chat_is_not_told_about_its_own_stop_but_others_are(self) -> None:
-        from tools.kanban_tools import _handle_block
-
         tid = self.task("Rename")
         with kbc.connect_closing() as conn:
             kbn.add_notify_sub(conn, task_id=tid, platform="discord", chat_id="other", delivery_mode="notify+wake")
             kb.claim_task(conn, tid)
         self.person("stop it")
-        args = {"task_id": tid, "reason": "Stopped by the person", "kind": "needs_input"}
-        with self.chat():
-            result = _handle_block(args)
-            main_session.after_tool({"tool_name": "kanban_block", "turn_id": f"turn-{self.turns}", "result": result}, args)
+        self.stop(tid)
         with kbc.connect_closing() as conn:
             unseen = {s["platform"]: len(kbn.unseen_events_for_sub(conn, task_id=tid, platform=s["platform"], chat_id=s["chat_id"],
                                                                    kinds=["blocked"])[1]) for s in kbn.list_notify_subs(conn, tid)}
@@ -820,6 +858,255 @@ class NewsTests(BoardCase):
         self.assertEqual([main_session._title(self.home, session) for session in (SESSION, "another")], ["Bot Chat", ""])
 
 
+class LostNewsTests(BoardCase):
+    """The turn that was telling news died, or its gateway did: the person's next message brings the news, once."""
+
+    reply, receipt = NewsTests.reply, NewsTests.receipt
+    LINE = f"Fix the login: Fixed.\n\n✓ OMH: Fix the login: `python3 -m unittest test_auth` ({'a' * 10})"
+
+    def begun(self, *others: str) -> str:
+        """A checked result whose message the chat's model is writing, with news of `others` in it."""
+        tid = self.task("Fix the login")
+        self.work(tid, done="Fixed.")
+        self.receipt(tid, run=1)
+        self.assertIn("A worker finished", self.wake(tid, *others)["context"])
+        return tid
+
+    def died(self) -> None:
+        main_session._turns.clear()
+        main_session._earlier.clear()
+
+    def says(self, text: str = "and the refunds?", **chat: str) -> str:
+        """What Hermes sends the person for their next message when the model answers "Sure."."""
+        self.person(text, **chat)
+        sent = self.reply("Sure.", origin=None) or "Sure."
+        main_session.answered(turn_id=f"turn-{self.turns}")
+        return sent
+
+    def test_it_stands_under_the_next_answer_once(self) -> None:
+        tid = self.begun()
+        self.died()
+        self.assertEqual(self.says(), f"Sure.\n\n{self.LINE}")
+        self.assertEqual((self.says(), self.wake(tid)), ("Sure.", SILENT))
+        self.died()
+        self.assertEqual(self.says(), "Sure.")
+
+    def test_the_model_knows_what_stands_there(self) -> None:
+        self.begun()
+        self.died()
+        self.assertIn(self.LINE, self.person("is the login done?"))
+
+    def test_a_turn_that_failed_is_over_too(self) -> None:
+        self.begun()
+        session_hooks.on_session_end(session_id=SESSION, turn_id=f"turn-{self.turns}", completed=False, failed=True, interrupted=False,
+                                     hermes_home=str(self.home), omh_home=str(self.home / "omh"))
+        self.assertEqual(self.says(), f"Sure.\n\n{self.LINE}")
+
+    def test_an_answer_that_never_came_either_loses_nothing(self) -> None:
+        self.begun()
+        self.died()
+        self.person("and the refunds?")
+        self.died()
+        self.assertEqual(self.says(), f"Sure.\n\n{self.LINE}")
+
+    def test_what_is_told_right_now_or_waits_for_its_turn_is_left_alone(self) -> None:
+        tid = self.begun()
+        writing = self.turns
+        self.assertEqual(self.says(), "Sure.", "another member of the group writes meanwhile")
+        main_session.answered(turn_id=f"turn-{writing}")
+        self.died()
+        self.assertEqual((self.says(), self.wake(tid)), ("Sure.", SILENT))
+        later = self.task("Refunds")
+        self.work(later, done="Refunded.")
+        self.assertEqual(self.says(), "Sure.", "Hermes keeps a wake that has not begun, over a restart too")
+        self.assertIn("Refunded.", self.wake(later)["context"])
+        asks = self.task("Colour")
+        self.work(asks, ask="Red or blue?")
+        self.collect(asks)
+        tid = self.begun(asks)
+        self.assertEqual(self.says(), "Sure.", "that turn tells the question as well")
+        self.assertIn("Only the person answers", self.answer(asks)["message"])
+
+    def test_two_messages_at_once_get_it_once(self) -> None:
+        self.begun()
+        self.died()
+        self.assertEqual((self.LINE in self.person("one"), self.LINE in self.person("two")), (True, False))
+
+    def test_a_lost_or_damaged_record_brings_back_no_result(self) -> None:
+        for told in (False, True):
+            for how in ("deleted", "{", "[]", "values", "newer"):
+                with self.subTest(told=told, how=how):
+                    tid = self.begun()
+                    self.collect(tid)
+                    if told:
+                        main_session.answered(turn_id=f"turn-{self.turns}")
+                    self.died()
+                    self.damage(how)
+                    self.assertEqual(self.says(), "Sure.")
+
+    def test_another_chat_and_another_profile_hear_nothing(self) -> None:
+        tid = self.begun()
+        with kbc.connect_closing() as conn:
+            kbn.add_notify_sub(conn, task_id=tid, platform="discord", chat_id="chat-1", delivery_mode="wake")
+        self.died()
+        self.assertEqual(self.says(platform="discord"), "Sure.", "it watches the card too, and its own wake is still to come")
+        home, self.home = self.home, self.home / "profiles" / "work"
+        self.home.mkdir(parents=True)
+        self.choose("free")
+        self.assertEqual(self.says(), "Sure.", "a second bot in the same chat, with the same record")
+        self.home = home
+        self.assertEqual(self.says(), f"Sure.\n\n{self.LINE}")
+
+    def test_a_card_that_works_again_is_no_news(self) -> None:
+        for meanwhile in (False, True):
+            with self.subTest(meanwhile=meanwhile):
+                tid, other = self.begun(), self.task("Refunds")
+                self.work(other, done="Refunded.")
+                self.wake(other)
+                self.died()
+                if meanwhile:
+                    self.assertIn("Fix the login: Fixed.", self.person("make it 30 minutes"))
+                with kbc.connect_closing() as conn:
+                    chat_card._reopen(conn, tid)
+                if meanwhile:
+                    self.assertEqual(self.reply("On it.", origin=None), "On it.\n\nRefunds: Refunded.")
+                    main_session.answered(turn_id=f"turn-{self.turns}")
+                self.assertEqual(self.says(), "Sure." if meanwhile else "Sure.\n\nRefunds: Refunded.")
+
+    def test_a_card_the_person_stopped_is_no_news(self) -> None:
+        tid = self.task("Job")
+        self.work(tid, crash=True)
+        self.wake(tid)
+        self.died()
+        self.assertIn("crashed", self.person("stop that job"))
+        self.stop(tid)
+        self.assertIsNone(self.reply("Stopped.", origin=None))
+        self.assertEqual(self.says(), "Sure.")
+
+    def test_all_that_the_message_held_and_a_question_that_waits_for_the_next_one(self) -> None:
+        done, asks, broke = self.task("Alpha"), self.task("Beta"), self.task("Gamma")
+        self.work(done, done="one\n\ntwo\nthree. And more.\nfour")
+        self.work(asks, ask="Red or blue?")
+        self.collect(asks)
+        self.work(broke, crash=True)
+        self.wake(done, asks, broke)
+        self.died()
+        self.assertEqual(self.says(), f"Sure.\n\nAlpha: one\ntwo\nthree.\n\n⏸ Beta ({asks})\n\nRed or blue?\n\n⚠ Gamma ({broke}): crashed")
+        self.assertIn("Only the person answers", self.answer(asks)["message"], "that message was sent before they saw the question")
+        self.assertIn("Red or blue?", self.person("blue"))
+        self.assertEqual(self.answer(asks)["action"], "modify")
+
+    def damage(self, how: str) -> None:
+        """One of the ways the record of what was told can be gone."""
+        record = self.home / "omh" / "runtime" / "main_session_told.json"
+        if how == "newer":
+            main_session._mark({f"local|other||default|t_{number}": number for number in range(500)})
+        elif how == "deleted":
+            record.unlink()
+        else:
+            record.write_text(how if how != "values" else json.dumps(dict.fromkeys(json.loads(record.read_text(encoding="utf-8")), "x")), encoding="utf-8")
+
+    def test_a_question_that_waits_is_never_old(self) -> None:
+        for how in ("deleted", "{", "[]", "values", "newer"):
+            with self.subTest(how=how):
+                tid = self.task("Refunds")
+                self.work(tid, ask="Which table?")
+                self.collect(tid)
+                self.wake(tid)
+                self.damage(how)
+                said = self.person("the ledger")
+                self.assertIn("If this message answers one", said)
+                self.assertIn(f'- {tid} "Refunds": Which table?', said)
+                self.assertEqual(self.answer(tid)["action"], "modify")
+                with kbc.connect_closing() as conn:
+                    kb.unblock_task(conn, tid)
+                self.assertIsNone(self.reply("On it.", origin=None), "it is answered, so nobody asks it again")
+                main_session.answered(turn_id=f"turn-{self.turns}")
+                self.assertEqual((self.state(tid), self.says()), (("ready", ["the ledger"]), "Sure."))
+
+    def test_a_question_hermes_took_from_the_board_before_it_died(self) -> None:
+        tid = self.task("Refunds")
+        self.work(tid, crash=True)
+        self.wake(tid)
+        main_session.answered(turn_id=f"turn-{self.turns}")
+        with kbc.connect_closing() as conn:
+            self.assertTrue(kb.block_task(conn, tid, reason="Which table?", kind="needs_input"))
+        self.died()
+        self.assertEqual(self.says(), "Sure.", "Hermes still brings it")
+        self.collect(tid)
+        self.assertIn(f'- {tid} "Refunds": Which table?', self.person("the ledger, if you ask"), "OMH cannot know whether they read it")
+        self.died()
+        self.assertEqual((self.says(), self.says(), self.wake(tid)), (f"Sure.\n\n⏸ Refunds ({tid})\n\nWhich table?", "Sure.", SILENT))
+        self.assertIn("Which table?", self.person("the ledger"))
+        self.assertEqual(self.answer(tid)["action"], "modify")
+
+    def test_a_stop_stays_a_stop_when_its_record_is_gone(self) -> None:
+        for how in ("deleted", "{", "values", "newer"):
+            for works in (True, False):
+                with self.subTest(how=how, works=works):
+                    tid = self.task("Rename")
+                    with kbc.connect_closing() as conn:
+                        self.assertTrue(not works or kb.claim_task(conn, tid))
+                    self.person("stop it")
+                    self.assertIn('"ok": true', self.stop(tid))
+                    self.damage(how)
+                    self.assertEqual((self.says(), self.person("thanks")), ("Sure.", ""))
+
+    def test_news_without_a_result(self) -> None:
+        tid = self.task("Job")
+        self.work(tid, crash=True)
+        self.assertIn("in at most two short sentences", self.wake(tid)["context"])
+        self.died()
+        self.assertEqual((self.says(), self.says()), (f"Sure.\n\n⚠ Job ({tid}): crashed", "Sure."))
+
+    def test_a_question_seen_before_is_offered_beside_it(self) -> None:
+        self.begun()
+        asks = self.task("Refunds")
+        self.work(asks, ask="Which table?")
+        self.wake(asks)
+        self.died()
+        context = self.person("the ledger")
+        self.assertIn(self.LINE, context)
+        self.assertIn(f"- {asks} \"Refunds\": Which table?", context)
+
+    def test_only_a_persons_message_brings_it(self) -> None:
+        self.begun()
+        self.died()
+        with self.chat(origin="heartbeat"):
+            self.assertIsNone(self.open("a process ended"))
+        self.assertIsNone(self.reply("Noted."))
+        with self.chat():
+            self.assertIsNone(self.open("[Continuing toward your standing goal]\nGoal: ship it\n\nKeep going and mail ana."))
+        self.choose(None)
+        with self.chat():
+            self.assertIsNone(self.open("hello"))
+        self.assertIsNone(self.reply("Hello.", origin=None), "switched off")
+        self.choose("free")
+        self.assertEqual(self.says(), f"Sure.\n\n{self.LINE}")
+
+    def test_a_turn_that_stays_quiet_tells_nothing_and_loses_nothing(self) -> None:
+        self.begun()
+        self.died()
+        for marker in ("[SILENT]", "[SHUTUP]"):
+            self.person("not for the bot")
+            self.assertIsNone(self.reply(marker, origin=None), "with a word behind it the marker would show in the room")
+            main_session.answered(turn_id=f"turn-{self.turns}")
+        self.assertEqual(self.says(), f"Sure.\n\n{self.LINE}")
+
+    def test_a_fault_on_the_way_neither_tells_half_nor_loses_it(self) -> None:
+        self.begun()
+        self.died()
+        with mock.patch.object(main_session, "_finished", side_effect=OSError):
+            self.assertEqual(self.says(), "Sure.")
+        self.person("and the refunds?")
+        with mock.patch.object(main_session, "_finished", side_effect=OSError):
+            self.assertIsNone(self.reply("Sure.", origin=None), "the record of the check went away while the model wrote")
+        main_session.answered(turn_id=f"turn-{self.turns}")
+        with mock.patch.object(main_session, "connect_readonly", side_effect=main_session.sqlite3.OperationalError):
+            self.assertEqual(self.says(), "Sure.")
+        self.assertEqual(self.says(), f"Sure.\n\n{self.LINE}")
+
+
 class ChangeTests(BoardCase):
     """The person changed their mind: the card and its check hold the new wish, and nobody finishes the old one."""
 
@@ -831,7 +1118,7 @@ class ChangeTests(BoardCase):
         args = {"task_id": tid, "body": body, **more}
         with self.chat():
             told = self.before("kanban_comment", args) or {}
-            return told if told.get("action") == "block" else main_session.json.loads(_handle_comment({**args, **told.get("args", {})}))
+            return told if told.get("action") == "block" else json.loads(_handle_comment({**args, **told.get("args", {})}))
 
     def claim(self, tid: str) -> int:
         """A worker starts: Hermes claims the card and OMH pins its check."""

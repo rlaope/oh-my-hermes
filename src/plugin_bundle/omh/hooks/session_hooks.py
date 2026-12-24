@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .. import runtime_paths
+from .. import main_session, runtime_paths
 
 from datetime import datetime, timezone
 import json
@@ -131,6 +131,7 @@ def on_session_end(**kwargs) -> dict[str, object] | None:
         hermes_home = runtime_paths.plugin_home(kwargs.get("hermes_home"), hermes=True)
     except (runtime_paths.RuntimeBindingError, OSError, RuntimeError) as exc:
         return runtime_binding_degradation(exc)
+    main_session.ended(kwargs)
     observe_plugin_hook_call("on_session_end", kwargs)
     # Scoped to the task that wrote the route, falling back to the session
     # when no task was recorded. This hook fires per turn, so a later turn
