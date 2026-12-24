@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -19,7 +21,7 @@ from test_open_goals import DAY, HOUR, GoalCase
 import test_main_session as chats
 
 try:
-    from hermes_cli import kanban_db as kb, kanban_db_connect as kbc
+    from hermes_cli import kanban_db as kb, kanban_db_connect as kbc, kanban_db_dispatch
     from hermes_state import SessionDB
     from persistence.conversation.usage import BillingRoute, TokenCounts, UsageDelta
     from persistence_assembly import open_persistence, profile_scope
@@ -312,6 +314,28 @@ class RunTests(OutcomeCase):
         self.assertIn(f"{STORY.format('5 → 4 → 4', '1,010')}; ended", self.look())
         self.assertIn("budget is used up", self.wake(tid, platform="discord")["context"])
         self.never_again(tid)
+
+    def test_a_worker_that_does_not_end_is_ended(self) -> None:
+        for closes in ("budget", "park"):
+            with self.subTest(closes=closes):
+                tid = self.agreed()
+                self.begins(tid)
+                process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+                self.addCleanup(process.wait)
+                self.addCleanup(process.kill)
+                with kbc.connect_closing() as conn:
+                    kanban_db_dispatch._set_worker_pid(conn, tid, process.pid)
+                self.uses(f"run-{self.number}", 950)
+                self.assertIn("Only 50 tokens", self.asked(tid, "write_file")["message"])
+                self.assertIsNone(process.poll())
+                if closes == "budget":
+                    self.uses(f"run-{self.number}", 100)
+                else:
+                    self.worker(tid, "kanban_schedule", reason="enough")
+                self.assertEqual(self.asked(tid, "terminal")["action"], "block")
+                self.assertNotEqual(process.wait(timeout=10), 0)
+                self.person("stop that")
+                self.calls("kanban_block", task_id=tid)
 
     def test_a_run_over_the_budget_may_still_say_what_it_did(self) -> None:
         tid = self.agreed()

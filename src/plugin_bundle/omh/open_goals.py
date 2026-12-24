@@ -153,12 +153,16 @@ def before_tool(kwargs: Mapping[str, Any], args: Mapping[str, Any]) -> dict[str,
 
 
 def _held(home: Path, card: Mapping[str, Any], session: str, tool: str) -> str:
-    from hermes_cli import kanban_db_connect
+    from hermes_cli import kanban_db, kanban_db_connect
 
-    if str(card["current_run_id"] or "") != os.environ.get("HERMES_KANBAN_RUN_ID", ""):
-        return "This run of the card is over. End here, without another tool."
+    run = os.environ.get("HERMES_KANBAN_RUN_ID", "")
     with kanban_db_connect.connect_closing() as conn:
-        return outcome_card.hold(conn, card, session, home, tool)
+        why = outcome_card.hold(conn, card, session, home, tool) if str(card["current_run_id"] or "") == run else (
+            "This run of the card is over. End here, without another tool.")
+        over = why and conn.execute("SELECT * FROM task_runs WHERE id = ? AND ended_at IS NOT NULL", (run,)).fetchone()
+        if over:  # a model that goes on all the same costs tokens until Hermes ends it, two minutes later
+            kanban_db._terminate_reclaimed_worker(over["worker_pid"], over["claim_lock"], started_at=over["worker_started_at"])
+        return why
 
 
 def _no_question(home: Path, card: Mapping[str, Any], until: str, kind: object) -> str:
