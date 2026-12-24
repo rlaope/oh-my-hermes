@@ -6,10 +6,11 @@ All notable changes will be documented here.
 
 - **Discord, Telegram and Slack hand project work over too.** After `omh setup`
   only the terminal chat and the app could file a card; in a messenger the chat did
-  the work itself and nothing said so. Now every messenger can, connected before or
-  after. Email, webhooks and scheduled jobs keep the tools they had. The next `omh
-  update` repairs an install that has the hand-over already. What you switched off
-  in `hermes tools` stays off, and `omh doctor` names a chat that cannot hand over.
+  the work itself and nothing said so. Now ten chats can, connected before or after.
+  Every other place, such as a webhook, email or a plugin's platform, keeps the tools
+  it had. What you switched off in `hermes tools` stays off, and `omh doctor` names a
+  chat that cannot hand over and the command that changes it. Whoever has the
+  hand-over from a preview runs `omh handover off` and then `omh handover on`.
 - **An agents launch says what each agent runs as.** In the OMH TUI a row of a
   launch ends with the role, identity or category OMH gave that agent's work,
   `├─ Audit the site (visual-engineering)`. Where OMH has no such name for it, or

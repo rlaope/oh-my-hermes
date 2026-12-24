@@ -396,6 +396,20 @@ class ChatTests(HandOverCase):
         hand_over.switch(self.paths, False)
         self.refused("`hermes tools enable kanban`")
 
+    def test_off_after_an_edit_by_hand_takes_its_tools_out(self) -> None:
+        offered = f"{SMALL}known_builtin_toolsets:\n  cli: [kanban, web]\n"  # and no list: an edit by hand is not a save
+        self.write(offered)
+        hand_over.switch(self.paths, True)
+        self.write(self.text().replace("cli: [hermes-cli, ", "cli: [hermes-cli, web, "))
+        hand_over.switch(self.paths, False)
+        self.assertEqual(self.text(), f"{offered}\nplatform_toolsets:\n  cli: [hermes-cli, web]\n")
+        self.write(FRESH)
+        hand_over.remember(self.paths, {})
+        hand_over.switch(self.paths, True)
+        self.write(self.text().replace("cli: [hermes-cli, kanban, x_search]", "cli: [kanban]"))
+        hand_over.switch(self.paths, False)
+        self.assertEqual(self.text(), FRESH.replace("[hermes-cli]", "[]"))
+
     def test_on_again_writes_a_line_that_was_taken_out(self) -> None:
         hand_over.switch(self.paths, True)
         on = self.text()

@@ -230,7 +230,8 @@ def turn_off(text: str, record: dict[str, Any]) -> ConfigChange:
     """The config without what `record` says OMH wrote; a value that reads differently by now is the person's."""
     wrote, made = record["wrote"], [*record["made"]]
     lists, offered = (adapter._section_lists(text, section)[0] for section in (_LISTS, _OFFERED))
-    saved = {key for key, tools in lists.items() if f"{_LISTS}.{key}" in wrote and "kanban" in tools and "kanban" in offered.get(key, [])}
+    saved = {key for key, tools in lists.items() if f"{_LISTS}.{key}" in wrote and "kanban" in tools and "kanban" in offered.get(key, [])
+             and not any(tool.startswith("hermes-") for tool in tools)}  # `hermes tools` names each toolset itself
     lines = text.splitlines()
     for at in (_line(lines, path) for path in wrote if path.startswith(_LISTS)):  # a list the person wrapped goes back on one line
         while at is not None and (code := adapter._yaml_code(lines[at])).count("[") > code.count("]"):
@@ -314,7 +315,7 @@ def _edit_list(lines: list[str], at: int, tools: list[str], *, add: bool) -> Non
             inner = value[:-1].rstrip(" ,")
             value = f"{inner}, {', '.join(tools)}{value[len(inner) :].replace(',', '')}"
         for tool in () if add else tools:
-            value = re.sub(rf",\s*(['\"]?){tool}\1(?=\s*[,\]])|(?<=\[)\s*(['\"]?){tool}\2\s*,", "", value, count=1)
+            value = re.sub(rf",\s*(['\"]?){tool}\1(?=\s*[,\]])|(?<=\[)\s*(['\"]?){tool}\2(?:\s*,|(?=\s*\]))", "", value, count=1)
         lines[at] = f"{head}:{value}{comment}"
         return
     last = end = at
