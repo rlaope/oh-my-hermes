@@ -400,7 +400,7 @@ def settle(conn: sqlite3.Connection, card: sqlite3.Row, home: Path, board: str) 
             return f"{story(now)}; {_amount(value)} now, where it should be", True
         if card["status"] == "scheduled":
             open_goals.quiet(conn, task)
-            _put(conn, task, "blocked", reason=f"◎ OMH: no worker starts while the metric gives no number. {problem}", kind="needs_input", stuck=True)
+            _put(conn, task, "blocked", reason=f"◎ OMH: The metric gives no number, so no worker starts. {problem}", kind="needs_input", stuck=True)
     return story(now), False
 
 
