@@ -18,7 +18,7 @@ import shlex
 import sqlite3
 from typing import Any, Final
 
-from . import card_contract, card_review, check_command, kanban_board_reader, kanban_lifecycle, open_goals, persistent_outcome, runtime_paths
+from . import card_contract, card_review, check_command, kanban_board_reader, kanban_lifecycle, open_goals, runtime_paths
 from .memory_state_files import state_file_lock
 from .sqlite_readonly import connect_readonly
 
@@ -203,10 +203,6 @@ def open_one(home: Path, besides: str = "") -> str:
     for _, card, now in _cards(home):
         if card["id"] != besides and now.open:
             return f"\"{card['title']}\" ({card['id']})"
-    for record in sorted(persistent_outcome._dir(home).glob("*.json")):  # /persistent outcome
-        said = persistent_outcome._step(persistent_outcome._load, record)[0]
-        if isinstance(said, dict) and said.get("state") == "active":
-            return f"\"{said.get('objective')}\" ({record.stem}, /persistent unwatch {record.stem})"
     return ""
 
 

@@ -29,6 +29,8 @@ class Consent(unittest.TestCase):
                 self.assertIsNone(persistent.parse(text, policy="off"))
                 self.assertEqual(persistent.parse(text, policy="natural"), ("start", text))
         self.assertEqual(persistent.parse("persistent dag-ulw fix CI", policy="natural"), ("start", "dag-ulw fix CI"))
+        self.assertEqual(persistent.parse("persistent fix the build with no more than 3 commits", policy="natural"),
+                         ("start", "fix the build with no more than 3 commits"))
         self.assertEqual(persistent.parse("/persistent start ulw fix CI"), ("start", "ulw fix CI"))
         self.assertEqual(persistent.parse("persistent 로그인 시스템 구현하고 테스트까지 완료해", policy="natural"),
                          ("start", "로그인 시스템 구현하고 테스트까지 완료해"))

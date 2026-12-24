@@ -15,10 +15,11 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import sys
 import time
 from typing import Any
 
-from . import card_contract, kanban_board_reader, kanban_lifecycle, main_session, outcome_card, persistent_outcome, runtime_paths
+from . import card_contract, kanban_board_reader, kanban_lifecycle, main_session, outcome_card, persistent_input, runtime_paths
 from .iso_datetime import strict_fromisoformat
 from .memory_state_files import state_file_lock
 
@@ -39,12 +40,17 @@ _SENDS = re.compile(
     r"(?:mcp|connectors)__[\w-]+?__(?!(?:[A-Z]+_)?(?:get|list|search|read|find|fetch)_)\w*(?:send|message|reply|forward|notify|sms)\w*", re.IGNORECASE)
 _SHELL = re.compile(r"\bhermes(?:_cli)?\b[^\n]*?\b(?:send|chat|(?:cron|kanban) (?!list|show))")
 _FILE = "omh-goals-by-oh-my-hermes.py"  # what the loop runs, and how it is known; a person may call a schedule or a script `omh-goals` too
-_SCRIPT = """import json, pathlib, sys
-if not pathlib.Path({bundle!r}).is_dir():  # OMH was removed
+_SCRIPT = """import importlib, importlib.util, json, pathlib, sys
+bundle = {bundle!r}
+if not pathlib.Path(bundle).is_dir():  # OMH was removed
     from tools.cronjob_tools import cronjob
     jobs = json.loads(cronjob(action="list", include_disabled=True))["jobs"]
     sys.exit(print(*(cronjob(action="remove", job_id=job["job_id"]) for job in jobs if job.get("script") == {file!r})))
-{load}print(importlib.import_module(spec.name + ".open_goals").look(pathlib.Path({home!r})))
+spec = importlib.util.spec_from_file_location("_omh_goals_bundle", bundle + "/__init__.py", submodule_search_locations=[bundle])
+package = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = package
+spec.loader.exec_module(package)
+print(importlib.import_module(spec.name + ".open_goals").look(pathlib.Path({home!r})))
 """
 _loops: set[Path] = set()
 _runs: dict[str, str] = {}
@@ -68,9 +74,8 @@ def person_wrote(home: Path) -> None:
     if home not in _loops or not script.exists():
         script.parent.mkdir(parents=True, exist_ok=True)
         with state_file_lock(main_session.told_path()):  # the gateway and a terminal chat may both be at their first message
-            load = persistent_outcome.LOAD_BUNDLE.format(bundle=bundle)
-            script.write_text(_SCRIPT.format(bundle=bundle, file=_FILE, load=load, home=str(home)), encoding="utf-8")
-            if (new := not _loop()) and not persistent_outcome._cron(
+            script.write_text(_SCRIPT.format(bundle=bundle, file=_FILE, home=str(home)), encoding="utf-8")
+            if (new := not _loop()) and not _cron(
                     action="create", schedule=f"every {_EVERY // 60}m", name=LOOP, script=_FILE, no_agent=True, deliver="local").get("success"):
                 raise RuntimeError("the scheduler did not take the loop")
         _loops.add(home)
@@ -91,10 +96,43 @@ def _now_that_they_write(home: Path, now: float) -> None:
                 _step(conn, card, now)
 
 
+def _cron(**kwargs: Any) -> dict[str, Any]:
+    from tools.cronjob_tools import cronjob
+
+    return json.loads(cronjob(**kwargs))
+
+
 def _loop(name: object = None) -> str | None:
     """The id of the schedule that is the loop; with a name or an id, only when it is that one."""
-    jobs = persistent_outcome._cron(action="list", include_disabled=True).get("jobs", [])
+    jobs = _cron(action="list", include_disabled=True).get("jobs", [])
     return next((job["job_id"] for job in jobs if job.get("script") == _FILE and name in (None, job["job_id"], job["name"])), None)
+
+
+def end_old_watch(script: Path) -> None:
+    """The next tick of a schedule that `/persistent outcome` left in this home ends it. It runs every minute, so an error would come every minute."""
+    if re.fullmatch(r"omh-outcome-[0-9a-f]{16}\.py", script.name):
+        print(main_session._safe(_last_word, script, script.parent.parent, failed=""))
+        sys.exit()
+
+
+def _last_word(script: Path, home: Path) -> str:
+    from hermes_cli import kanban_db, kanban_db_connect
+
+    with kanban_db_connect.connect_closing() as conn:
+        for (task,) in conn.execute("SELECT id FROM tasks WHERE idempotency_key LIKE ? AND created_by = 'omh-outcome' "
+                                    "AND status NOT IN ('done', 'archived')", (f"{script.stem}-%",)).fetchall():
+            kanban_db.archive_task(conn, task)
+    record = home / "runtime" / "persistent" / "outcomes" / f"{script.stem.removeprefix('omh-outcome-')}.json"
+    over, what = record.with_name(f".{record.stem}.stopped").exists(), "a number"
+    try:
+        old = json.loads(record.read_text(encoding="utf-8"))
+        over, what = over or old["state"] in ("met", "budget_out", "stopped"), f"\"{old['objective']}\""
+    except (OSError, ValueError, TypeError, KeyError):
+        pass  # damaged: then without its name
+    if not over and hold_back() or not _cron(action="remove", job_id=script.stem).get("success"):
+        return ""
+    script.unlink()
+    return "" if over else f"OMH no longer watches {what}: `/persistent outcome` is gone. {persistent_input.OUTCOME}"
 
 
 def stop(board: Any, task: str) -> str:
@@ -262,7 +300,7 @@ def look(home: Path) -> str:
     from hermes_cli import kanban_db_connect
 
     if not _on(home):
-        persistent_outcome._cron(action="remove", job_id=_loop())
+        _cron(action="remove", job_id=_loop())
         (home / "scripts" / _FILE).unlink(missing_ok=True)
         return "`main_session: free` is switched off, so the loop removed itself. Open goals stay on the board and wait."
     now, lines = time.time(), []

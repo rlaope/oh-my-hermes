@@ -17,7 +17,7 @@ import threading
 import unittest
 from unittest import mock
 
-from omh.plugin_bundle.omh import main_session, open_goals, outcome_card, persistent_outcome
+from omh.plugin_bundle.omh import main_session, open_goals, outcome_card
 from omh.plugin_bundle.omh.hooks import ecosystem_hooks, tool_hooks
 from test_kanban_lifecycle_e2e import _commit_file, _git, _init_repo
 from test_open_goals import DAY, HOUR, GoalCase
@@ -288,7 +288,6 @@ class YesTests(OutcomeCase):
     def test_a_second_one_is_refused_while_one_is_open(self) -> None:
         tid = self.agreed()
         self.assertRegex(self.files()[0], f"one Outcome at a time, and \"Todos\" \\({tid}\\) is open")
-        self.assertIn(tid, persistent_outcome.handle(self.home, "outcome", "keep the counter at least 10", deliver="x"))
         self.person("stop that")
         self.calls("kanban_block", task_id=tid)
         self.assertRegex(self.files()[0], "^t_")
@@ -299,13 +298,6 @@ class YesTests(OutcomeCase):
         self.assertEqual(self.says(first)["action"], "modify")
         self.assertIn("one Outcome at a time", self.says(second, chat="chat-2")["message"])
         self.assertEqual(self.status(second), "blocked")
-
-    def test_an_outcome_of_the_older_command_counts_too(self) -> None:
-        folder = persistent_outcome._dir(self.home)
-        folder.mkdir(parents=True)
-        for state, words in (("active", "one Outcome at a time"), ("met", "^t_")):
-            (folder / f"{'a' * 16}.json").write_text(json.dumps({"id": "a" * 16, "state": state, "objective": "counter"}), encoding="utf-8")
-            self.assertRegex(self.files()[0], words)
 
     def test_its_numbers_do_not_change_after_the_yes(self) -> None:
         tid = self.agreed()

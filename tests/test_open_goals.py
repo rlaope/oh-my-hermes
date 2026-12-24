@@ -16,7 +16,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from omh.plugin_bundle.omh import card_contract, chat_card, kanban_lifecycle, main_session, open_goals, persistent_outcome
+from omh.plugin_bundle.omh import card_contract, chat_card, kanban_lifecycle, main_session, open_goals
 from omh.plugin_bundle.omh.hooks import ecosystem_hooks, tool_hooks
 from test_kanban_lifecycle_e2e import _commit_file, _init_repo
 import test_main_session as chats
@@ -300,7 +300,7 @@ class LoopTests(GoalCase):
         own = self.home / "scripts" / "omh-goals.py"
         own.parent.mkdir()
         own.write_text("print('mine')\n", encoding="utf-8")
-        theirs = persistent_outcome._cron(action="create", schedule="every 1h", name="omh-goals", script=own.name, no_agent=True, deliver="local")["job_id"]
+        theirs = open_goals._cron(action="create", schedule="every 1h", name="omh-goals", script=own.name, no_agent=True, deliver="local")["job_id"]
         self.person("hello")
         self.assertEqual(own.read_text(encoding="utf-8"), "print('mine')\n")
         [loop] = [job for job in jobs.load_jobs() if job["id"] != theirs]
@@ -356,6 +356,9 @@ class LoopTests(GoalCase):
             return done.stdout.strip()
 
         self.assertEqual(run(), "Nothing to do: no goal is open.")
+        text = script.read_text(encoding="utf-8")
+        script.write_text(text.replace("_omh_goals_bundle", "_omh_outcome_bundle"), encoding="utf-8")
+        self.assertEqual(run(), "Nothing to do: no goal is open.", "one written before an update, until the next message")
         bundle = str(Path(open_goals.__file__).resolve().parent)
         script.write_text(script.read_text(encoding="utf-8").replace(bundle, str(self.home / "gone")), encoding="utf-8")
         self.assertIn("removed", run())
@@ -763,23 +766,88 @@ class MessageTests(GoalCase):
         self.assertIn("not before", open_goals.hold_back())
 
 
-class OutcomeTests(chats.Case):
-    def test_an_outcomes_message_goes_through_the_same_count(self) -> None:
-        record = Path(tempfile.mkdtemp(dir=self.home)) / "o.json"
+class OldWatchTests(GoalCase):
+    """`/persistent outcome` was a schedule of its own for each number, and an update leaves those schedules in a home."""
 
-        def tick() -> str | None:
-            """One run of an Outcome's script with a message in its outbox: the text Hermes would deliver."""
-            record.write_text(json.dumps({"outbox": [{"id": "1", "text": "The value is 9."}]}), encoding="utf-8")
-            return persistent_outcome._send(record, {"wakeAgent": False}, True).get("message")
+    KEY = "0123456789abcdef"
+    SCRIPT = """import importlib, importlib.util, json, sys
+bundle = {bundle!r}
+spec = importlib.util.spec_from_file_location("_omh_outcome_bundle", bundle + "/__init__.py",
+                                              submodule_search_locations=[bundle])
+package = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = package
+spec.loader.exec_module(package)
+raise ImportError("the module it asks for next is gone")
+"""
 
-        main_session._mark({open_goals._SAID: 0})
-        homes = mock.patch.object(open_goals.runtime_paths, "plugin_home", side_effect=lambda *_, hermes=False: self.home if hermes else self.home / "omh")
-        with homes, mock.patch.object(persistent_outcome, "_load", side_effect=lambda path, **_: json.loads(path.read_text(encoding="utf-8"))), \
-                mock.patch.object(persistent_outcome, "_save", side_effect=lambda path, data: path.write_text(json.dumps(data), encoding="utf-8")):
-            self.assertEqual((tick(), tick()), ("The value is 9.", None))
-            self.assertNotIn("claimed", record.read_text(encoding="utf-8"), "it waits, it is not lost")
-            self.choose("off")
-            self.assertEqual((tick(), tick()), ("The value is 9.", "The value is 9."))
+    def setUp(self) -> None:
+        super().setUp()
+        self.script = self.home / "scripts" / f"omh-outcome-{self.KEY}.py"
+        self.record = self.home / "runtime" / "persistent" / "outcomes" / f"{self.KEY}.json"
+        self.record.parent.mkdir(parents=True)
+
+    def watched(self, record: object = None) -> str:
+        """What that command left behind, with an attempt at work: its card."""
+        self.record.write_text(json.dumps(record or {"state": "active", "objective": "keep the counter at least 10"}), encoding="utf-8")
+        self.script.parent.mkdir(exist_ok=True)
+        self.script.write_text(self.SCRIPT.format(bundle=str(Path(open_goals.__file__).resolve().parent)), encoding="utf-8")
+        self.assertTrue(open_goals._cron(action="create", schedule="every 1m", name=self.script.stem, script=self.script.name,
+                                        no_agent=True, deliver="discord:chat-1")["success"])
+        with kbc.connect_closing() as conn:
+            tid = kb.create_task(conn, title="OMH Outcome attempt 1", body="raise it", assignee="default",
+                                 created_by="omh-outcome", idempotency_key=f"{self.script.stem}-1-{'ab' * 8}")
+            kb.claim_task(conn, tid)
+        return tid
+
+    def tick(self) -> str:
+        """What Hermes would send to the chat."""
+        done = subprocess.run([sys.executable, "-B", str(self.script)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.strip()
+
+    def left(self) -> tuple[list, bool]:
+        return [job["name"] for job in jobs.load_jobs()], self.script.exists()
+
+    def test_its_next_tick_ends_it_and_says_so(self) -> None:
+        for choice, words in (("off", "omh handover on"), ("free", "say it in the chat")):
+            with self.subTest(choice=choice):
+                self.choose(choice)
+                tid = self.watched()
+                self.assertRegex(self.tick(), f'^OMH no longer watches "keep the counter at least 10".*{words}')
+                self.assertEqual((self.left(), self.status(tid)), (([], False), "archived"))
+
+    def test_it_ends_no_card_that_somebody_else_made(self) -> None:
+        with kbc.connect_closing() as conn:
+            tid = kb.create_task(conn, title="mine", body="x", assignee="default", idempotency_key=f"{self.script.stem}-2")
+        self.watched()
+        self.assertIn("no longer watches", self.tick())
+        self.assertEqual(self.status(tid), "ready")
+
+    def test_one_that_had_ended_goes_without_a_word(self) -> None:
+        for state in ("met", "budget_out", "stopped"):
+            with self.subTest(state=state):
+                self.watched({"state": state, "objective": "x"})
+                self.assertEqual((self.tick(), self.left()), ("", ([], False)))
+        marker = self.record.with_name(f".{self.KEY}.stopped")
+        marker.write_text("stopped\n", encoding="utf-8")
+        self.watched()
+        self.assertEqual((self.tick(), self.left()), ("", ([], False)), "stopped, though its record says active")
+
+    def test_a_damaged_record_is_no_error_every_minute(self) -> None:
+        for record in ([1], {"state": 5}, "x"):
+            with self.subTest(record=record):
+                self.watched(record)
+                self.choose("off")
+                self.assertRegex(self.tick(), "^OMH no longer watches")
+                self.assertEqual(self.left(), ([], False))
+
+    def test_its_last_word_waits_for_its_turn(self) -> None:
+        main_session._mark({open_goals._SAID: 2 ** 40})
+        tid = self.watched()
+        self.assertEqual(self.tick(), "")
+        self.assertEqual((self.left(), self.status(tid)), (([self.script.stem], True), "archived"), "nothing works on, and it is told later")
+        self.choose("off")
+        self.assertIn("no longer watches", self.tick())
 
 
 if __name__ == "__main__":

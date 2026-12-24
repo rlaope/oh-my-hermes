@@ -104,18 +104,14 @@ def goal(conn: sqlite3.Connection, task: str, body: object) -> str:
 
 
 def opened_by_omh(hermes_home: str | Path, board: str, key: object) -> bool:
-    """A card of a recorded Persistent goal or Outcome, which those features judge in their own code.
+    """A card of a recorded Persistent goal, which that feature judges in its own code.
 
     The key alone proves nothing, since any caller can write one; the record sits in the home of the chat that asked.
     """
     text = str(key or "")
-    outcome = re.fullmatch(r"omh-outcome-([0-9a-f]{16})-\d+(?:-[0-9a-f]{16})?", text)
-    if outcome:
-        record = f"runtime/persistent/outcomes/{outcome[1]}.json"
-    elif text.startswith("omh-persistent-"):
-        record = f"omh-persistent/{hashlib.sha256(f'{board}{chr(0)}{text}'.encode()).hexdigest()}.json"
-    else:
+    if not text.startswith("omh-persistent-"):
         return False
+    record = f"omh-persistent/{hashlib.sha256(f'{board}{chr(0)}{text}'.encode()).hexdigest()}.json"
     root = hermes_root(hermes_home)
     return any((home / record).is_file() for home in (root, *root.glob("profiles/*")))
 

@@ -182,53 +182,14 @@ Use the same chat to control the task. In Slack DMs use `/hermes persistent` wit
 An identical start in that chat reuses the original task. A different
 objective must wait until the current one finishes or is stopped.
 
-**Watched outcomes.** A checkable sentence such as `keep the counter at
-least 10` gets an approval card instead of a worker. `/persistent approve
-<id>` starts a scheduled check that runs no model. The check opens one
-bounded Kanban card only when the metric drifts. `/persistent unwatch
-<id>` stops it. A stop is final. It removes the schedule by its job name,
-so the stop still works when the outcome's file is damaged. It also
-archives an attempt card that is still open. The reply names anything it
-could not do, and says "unknown" when it cannot tell whether an attempt is
-running. The chat that approved the outcome gets one message when the
-goal is met, when the budget is used up, when the terms or the metric
-script were changed from outside, or when an attempt could not be judged.
-While the metric stays in range, nothing is sent. Some limits apply:
-
-- The stop lives in two files in the profile's `runtime/persistent/outcomes`
-  folder. If a backup restores the outcome file without its
-  `.<id>.stopped` file, the outcome can start again.
-- A stop is final for that outcome. Its card cannot be approved again.
-  To watch the same goal again, send the goal again: every card gets its
-  own id, so the new outcome has its own schedule and messages.
-- Approving changed terms creates a second outcome. The first one keeps
-  running until you unwatch it.
-- A crash between creating an attempt card and saving its ID can leave
-  that card running after a stop. Check the board for `OMH Outcome` cards
-  after a crash.
-- If you stop an outcome while it is opening an attempt card and the task
-  board then fails, that card keeps running until its time limit ends it;
-  later checks do not touch it. To end it sooner,
-  send /persistent unwatch <id> again.
-- OMH ends only a card it can prove it made for that attempt. If the card
-  was replaced or the record was damaged, the stop reply says whether the
-  attempt is running is unknown; check the task board.
-- After the goal is met, a limit is used up, or the outcome pauses, its
-  schedule stays until you send `/persistent unwatch <id>` (each of those
-  messages says so). Until then it runs a quick check about once a minute
-  that sends nothing and uses no model.
-- A crash right after a message is printed can send that message twice,
-  about two minutes apart. OMH cannot see whether Hermes delivered it; a
-  failed delivery shows as the cron job's last delivery error.
-- If the measuring command gives no number three checks in a row, you get
-  one message saying so; until it gives a number again, nothing is judged
-  and no attempt starts.
-- A question the attempt's worker asks on its card does not reach you: the
-  attempt is judged by the value alone and pauses as unchanged. Read the
-  card on the task board.
-- The record lock needs a local disk. On a network drive (NFS, SMB) the
-  lock or the write can fail. The check then skips that run and records
-  the error in the cron job's output; no message is sent.
+**A number to reach or to keep** has its place in the main chat, not here: see
+[A main chat that stays free](INSTALLATION.md#a-main-chat-that-stays-free).
+`/persistent outcome` and its `approve`, `reject` and `unwatch` existed only between
+releases and are gone. A schedule they left in a home ends itself at its next run: it
+archives an attempt that is still open, tells its chat once that the number is no
+longer watched, and removes itself. One that had ended before goes without a message.
+With `main_session: free` that message waits for its turn like other news. The
+records in the profile's `runtime/persistent/outcomes` stay and do nothing.
 
 Hermes can deliver native notifications to Discord or Telegram DMs when
 automatic subscriptions are enabled. Check status directly in groups

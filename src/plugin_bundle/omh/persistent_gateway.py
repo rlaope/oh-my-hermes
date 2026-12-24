@@ -19,7 +19,7 @@ import threading
 import time
 from typing import Any
 
-from . import messenger_gate, persistent_chat, persistent_input, persistent_outcome, runtime_paths, slack_workflow_event
+from . import messenger_gate, persistent_chat, persistent_input, runtime_paths, slack_workflow_event
 
 WORKFLOW_PLATFORMS = frozenset({"discord", "slack", "telegram"})
 _PREFIX = "[OMH Persistent] "
@@ -97,12 +97,6 @@ def _redeem(token: str, source: object, session_key: str, platform: str) -> str:
         goal, other = _control(ticket.store, session_key)
         if other or (goal and goal["status"] not in ("done", "cleared")):
             return _NOTICES["busy"]
-    if action in persistent_outcome.ACTIONS:
-        if persistent_input.policy(home) == "off":
-            return _NOTICES["disabled"]
-        thread = _field(source, "thread_id")  # the wake goes back to this chat, whatever the cron default
-        deliver = f"{platform}:{source.chat_id}" + (f":{thread}" if thread else "")
-        return persistent_outcome.handle(home, action, ticket.objective, deliver=deliver)
     return persistent_chat.execute(home, source, ticket.scope, action, ticket.objective)
 
 
@@ -124,6 +118,8 @@ def _command_reply(raw_args: str, source: object, session_key: str, platform: st
             return _UNCONFIRMED
     if raw_args in _NOTICES:
         return _NOTICES[raw_args]
+    if raw_args.split(" ")[0] in ("outcome", "approve", "reject", "unwatch"):  # what is gone
+        return persistent_input.OUTCOME
     if platform in WORKFLOW_PLATFORMS and raw_args and raw_args != "help":
         return ("No change confirmed. Retry /persistent when this chat is idle. "
                 "If this gateway lacks background support, update Hermes and OMH. "
@@ -303,7 +299,7 @@ def _route(event: object, gateway: object, store: object) -> dict[str, str] | No
         return {"action": "skip", "reason": "muted_workflow"}
     if action == "disabled":
         return rewrite("/persistent disabled")
-    if action in ("start", "background", "outcome") and (not objective or len(objective) > 3900
+    if action in ("start", "background") and (not objective or len(objective) > 3900
             or len(text.splitlines()) != 1 or any(ord(c) < 32 for c in objective)):
         return rewrite("/persistent input")
     key = gateway._session_key_for_source(source)
