@@ -26,7 +26,7 @@ FIRST_SECONDS: Final = 20  # the baseline is measured inside a tool hook, which 
 _SECONDS: Final = 600
 _LINE: Final = re.compile(r"^[ \t#*]*(metric|target|budget)[ \t*]*:[ \t*]*(.*?)[ \t*]*$", re.IGNORECASE | re.MULTILINE)
 _N: Final = r"(?:\d{1,3}(?:[,_]\d{3}){1,99}|\d{1,300})(?:\.\d+)?(?![,_.]?\d|e[-+]?\d)"  # read whole or not at all, and never too long for a float
-_TARGET: Final = re.compile(rf"(at most|at least|<=|>=|≤|≥)\s*([-+]?{_N})", re.IGNORECASE)
+_TARGET: Final = re.compile(rf"(keep[\s*]+)?(at most|at least|<=|>=|≤|≥)\s*([-+]?{_N})", re.IGNORECASE)
 _BUDGET: Final = re.compile(rf"(?<![-−+.,\w])({_N})\s*(k|m|thousand|million)?\s*tokens?\b", re.IGNORECASE)
 _NUMBER: Final = re.compile(rf"(?<!\S)([-+]?{_N})(?:%|[a-z]{{1,3}})?(?!\S)", re.IGNORECASE)
 _LAST_CALLS: Final = frozenset({"terminal", "kanban_schedule", "kanban_block", "kanban_comment"})
@@ -40,6 +40,7 @@ class Terms:
     argv: list[str]
     most: bool
     target: float
+    keep: bool  # the number has to stay there, so reaching it is no end
     budget: int
     folder: str
     held: str
@@ -57,6 +58,7 @@ class State:
     agreed_at: int | None = None  # the last run there was at their last yes
     ended: str = ""  # "target" while its card is still open, then "closed"
     undone: bool = False  # the number is where it should be, but Done when fails
+    stuck: bool = False  # what blocked the card last is that OMH gets no number
     values: dict[int, list[float | None]] = field(default_factory=dict)  # run -> its number, None when none came, and what it was later; 0 is before any
     tokens: dict[int, int] = field(default_factory=dict)  # run -> what Hermes recorded for it
     sessions: dict[str, tuple[int, str]] = field(default_factory=dict)  # -> its run, and the home that holds its records
@@ -75,8 +77,9 @@ class State:
 
     @property
     def rests(self) -> bool:
-        """The number is where it should be, so there is nothing for a worker to do."""
-        return bool(self.asked and self.asked.met(self.value)) and not self.undone
+        """There is nothing for a worker to do: the number is where it should be, or nobody knows one to keep."""
+        stands = self.asked and self.asked.met(self.value)
+        return bool(stands and not self.undone or self.asked and self.asked.keep and stands is None)
 
 
 def lines(body: object) -> dict[str, str]:
@@ -99,12 +102,12 @@ def terms(body: object, folder: str = "") -> Terms:
                          "that script first, without `Metric:`")
     target, budget = _TARGET.search(said.get("target", "")), _BUDGET.search(said.get("budget", ""))
     if not target:
-        raise ValueError("write `Target: at most N` or `Target: at least N`")
+        raise ValueError("write `Target: at most N` or `Target: at least N`, with `keep` before it when the number has to stay there")
     scale = {"k": 1e3, "t": 1e3, "m": 1e6}.get((budget[2] or " ")[0].lower(), 1) if budget else 0
     tokens = int(_float(budget[1]) * scale) if budget else 0
     if tokens <= 0:
         raise ValueError("write `Budget: N tokens`, for all runs together")
-    return Terms(command, argv, target[1].lower() in ("at most", "<=", "≤"), _float(target[2]), tokens, folder, _held(argv, folder))
+    return Terms(command, argv, target[2].lower() in ("at most", "<=", "≤"), _float(target[3]), bool(target[1]), tokens, folder, _held(argv, folder))
 
 
 def _float(number: str) -> float:
@@ -143,6 +146,7 @@ def state(conn: sqlite3.Connection, task: str) -> State:
         if kind in ("completed", "archived"):  # for good, though Hermes' dashboard can take the card back
             now.ended = "closed"
         elif kind == "blocked":
+            now.stuck = "stuck" in said
             if said.get("proposal"):
                 now.asked, now.yes = Terms(**said["proposal"]), False
         elif "yes" in said:
@@ -187,7 +191,7 @@ def story(now: State) -> str:
     """`cmd` 1,480 → 1,320 → ? → 940 (≤ 1,000) · 1,204,331 / 2,000,000 tokens"""
     values = [_amount(value) for run in sorted(now.tokens) for value in now.values.get(run, [None] if run != max(now.tokens) else [])]
     values = values if len(values) < 9 else [values[0], "…", *values[-6:]]
-    return (f"`{now.asked.command}` {' → '.join(values)} ({'≤' if now.asked.most else '≥'} {_amount(now.asked.target)}) · "
+    return (f"`{now.asked.command}` {' → '.join(values)} ({'keep ' * now.asked.keep}{'≤' if now.asked.most else '≥'} {_amount(now.asked.target)}) · "
             f"{now.used:,} / {now.asked.budget:,} tokens")
 
 
@@ -224,7 +228,7 @@ def baseline(body: str, folder: str, home: Path) -> float:
     if other := open_one(home):
         raise ValueError(f"one Outcome at a time, and {other} is open. Tell the person: that one has to end or be stopped first")
     value = measure(asked, FIRST_SECONDS)
-    if asked.met(value):
+    if asked.met(value) and not asked.keep:
         raise ValueError(f"`{asked.command}` gives {_amount(value)} today, so that target is reached already")
     return value
 
@@ -294,11 +298,12 @@ def agree(conn: sqlite3.Connection, task: str, home: Path, proposal: Mapping[str
 
 def rest(conn: sqlite3.Connection, task: str) -> str:
     """Instead of a worker for a number that is where it should be: the loop looks at it next. What to tell the person, or ""."""
-    if not card_contract.is_outcome(conn, task) or not state(conn, task).rests:
+    if not card_contract.is_outcome(conn, task) or not (now := state(conn, task)).rests:
         return ""
-    _put(conn, task, "scheduled", reason=f"The number is where it should be, so OMH looks at it first.{open_goals.next_look()}")
-    return ("Done, not an error: their words are on the card, and no worker starts, because the number is where it should be. OMH measures it "
-            "again within half an hour and goes on from there by itself. Tell the person in one line.")
+    why = "the metric gives no number yet" if now.value is None else "the number is where it should be"
+    _put(conn, task, "scheduled", reason=f"OMH looks at it first: {why}.{open_goals.next_look()}")
+    return (f"Done, not an error: their words are on the card, and no worker starts, because {why}. OMH measures it again within half an hour "
+            "and goes on from there by itself. Tell the person in one line.")
 
 
 # ---- a run ----
@@ -316,7 +321,7 @@ def hold(conn: sqlite3.Connection, card: Mapping[str, Any], session: str = "", h
     if not now.yes or not tool and (now.rests or any(_doubts(card, now))):
         if card["status"] in ("ready", "running"):  # the loop asks, under a number it has measured then
             kanban_db.schedule_task(conn, task, reason=f"OMH looks at it first.{open_goals.next_look()}")
-        return ("The person has not said yes to this Outcome as it stands, or its number is where it should be. End here, without another tool.")
+        return "The person has not said yes to this Outcome as it stands, or it needs no worker now. End here, without another tool."
     if session and run and session not in seen:  # a delegated or a continued one is in there
         now.sessions[session], now.tokens = (run, str(home)), {run: 0} | now.tokens
         usage(now)
@@ -333,53 +338,60 @@ def hold(conn: sqlite3.Connection, card: Mapping[str, Any], session: str = "", h
 
 def brief(conn: sqlite3.Connection, card: Mapping[str, Any]) -> str:
     """What a run of an Outcome reads instead of a goal's."""
-    so_far = story(state(conn, card["id"]))
-    return (f"This card is an Outcome, and you are one run of it. So far: {so_far}. OMH runs that command after every run and "
+    now = state(conn, card["id"])
+    ends = "when the tokens are used up; while the number is there it starts no run" if now.asked.keep else (
+        "at the target, once Done when passes on the commit, or when the tokens are used up")
+    return (f"This card is an Outcome, and you are one run of it. So far: {story(now)}. OMH runs that command after every run and "
             "writes the number on the card. Make one change that should move it towards the target, commit it, and park the card with "
             "kanban_schedule: `reason` says what you changed and what you expect of it, `until` is now unless something has to pass first. "
-            "When an earlier change made the number worse, undo it first. Never change what is measured or how. OMH ends the card at the "
-            "target, once Done when passes on the commit, or when the tokens are used up. The person hears of it only through that, or "
-            "kanban_block when it cannot go on without them. Never message them another way.")
+            "When an earlier change made the number worse, undo it first. Never change what is measured or how. OMH ends the card "
+            f"{ends}. The person hears of it only through that, or kanban_block when it cannot go on without them. Never message them another way.")
 
 
 # ---- after a run, in the loop ----
 
 
-def settle(conn: sqlite3.Connection, card: sqlite3.Row, home: Path, board: str) -> str:
-    """Measure what the last run left, then end the Outcome or hold it for the person, as its events say. How it stands, or ""."""
+def settle(conn: sqlite3.Connection, card: sqlite3.Row, home: Path, board: str) -> tuple[str, bool]:
+    """Measure what the last run left, or whether a number to keep is still there, then end the Outcome, hold it for the person or let it rest.
+
+    (How it stands, or "" where a goal's own steps say all of it; whether there is nothing more to do at this look.)
+    """
     from hermes_cli import kanban_db
 
     task, now = card["id"], state(conn, card["id"])
     if card["status"] in ("running", "done") or not now.values:
-        return ""
+        return "", False
     if now.ended == "closed":
         kanban_db.archive_task(conn, task)
-        return "it has ended already, so its card is put away again"
+        return "it has ended already, so its card is put away again", True
     if not now.yes and now.asked and card["status"] == "blocked":
-        return ""
+        return "", False
     noted, run = now.used, max(now.tokens)
     usage(now)
     changed, uncounted = _doubts(card, now) if now.yes else ("", "")
     why = changed + uncounted
     if asks := bool(why) or not now.yes:
         now.asked = _today(card, now.asked)
-    if not now.ended and (asks or run not in now.values or now.rests and card["status"] == "scheduled"):
+    fresh, parked = run not in now.values, card["status"] == "scheduled" or now.stuck  # else a worker's question stands
+    if not now.ended and (asks or fresh or parked and (now.asked.keep or now.rests)):
         try:
             value, problem = measure(now.asked), ""
         except ValueError as error:
-            value, problem = None, str(error)
-        ended = ""
-        if now.asked.met(value) and not asks:
-            problem = _not_done(home, board, task)
-            ended = "" if problem else "target"
-            problem = problem and f"The target is reached, but the card stays open: {problem}"
-        undone = bool(problem) and value is not None
-        if run not in now.values or value != now.value or ended or undone != now.undone:
+            value, problem = None, " ".join(str(error).split())
+        stands, ended = now.asked.met(value), ""
+        undone = bool(now.undone and stands and not asks)
+        if stands and not asks and (fresh or not now.asked.keep):
+            undone = bool(problem := _not_done(home, board, task))
+            ended = "" if undone or now.asked.keep else "target"
+            problem = problem and f"The number is where it should be, but the card stays open: {problem}"
+        if fresh or ended or undone != now.undone or (value != now.value if asks else stands != now.asked.met(now.value)):
             now.values.setdefault(run, []).append(value)
             now.ended, now.undone = ended, undone
             with kanban_db.write_txn(conn):  # all of it or nothing: what follows is read from the card
                 _note(conn, task, run=run, value=value, ended=ended, undone=undone, tokens=now.tokens)
                 kanban_db.add_comment(conn, task, "omh", f"{story(now)}\n{problem}".strip())
+                if now.asked.keep and not asks and not fresh and value is not None:  # a worker is due now, not when the last one said
+                    _put(conn, task, "scheduled", reason=f"The number is {_amount(value)} now.{open_goals.next_look()}")
     elif now.used > noted:
         _note(conn, task, tokens=now.tokens)
     if now.ended or now.yes and not changed and now.used >= now.asked.budget:
@@ -387,7 +399,13 @@ def settle(conn: sqlite3.Connection, card: sqlite3.Row, home: Path, board: str) 
     elif asks:
         open_goals.quiet(conn, task)
         _ask(conn, task, now, why)
-    return story(now)
+    elif now.asked.keep and parked and now.rests:
+        if value is not None:
+            return f"{story(now)}; {_amount(value)} now, where it should be", True
+        if card["status"] == "scheduled":
+            open_goals.quiet(conn, task)
+            _put(conn, task, "blocked", reason=f"◎ OMH: no worker starts while the metric gives no number. {problem}", kind="needs_input", stuck=True)
+    return story(now), False
 
 
 def _not_done(home: Path, board: str, task: str) -> str:
@@ -407,7 +425,8 @@ def _end(conn: sqlite3.Connection, task: str, now: State) -> None:
     with kanban_db.write_txn(conn):  # Hermes completes no parked card; one that a worker has just taken waits for the next look
         if not conn.execute("UPDATE tasks SET status = 'blocked' WHERE id = ? AND status NOT IN ('running', 'done', 'archived')", (task,)).rowcount:
             return
-    how = "The target is reached." if now.ended else "The token budget is used up and the target is not reached. Nothing more is done."
+    how = "The target is reached." if now.ended else "The token budget is used up. Nothing more is done, and OMH looks at the number no more." if (
+        now.asked.keep) else "The token budget is used up and the target is not reached. Nothing more is done."
     last = kanban_db.latest_run(conn, task)
     said = open_goals._NEXT.sub("", last.summary or "").strip() if last else ""
     kanban_db.complete_task(conn, task, summary=f"◎ OMH: {story(now)}\n{how}\nThe last run said: {said or '(nothing)'}", fire_lifecycle_hook=False)

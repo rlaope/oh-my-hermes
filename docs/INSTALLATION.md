@@ -5026,8 +5026,8 @@ chats, but not Hermes' own terminal chat (`hermes`).
 - If Hermes is killed while it writes you a result, the result comes right after
   the answer to your next message.
 - A worker's question reaches you as it stands, and only you can answer it.
-- What one go cannot settle stays open: "keep the open issues below 10", "get the
-  site ready by Friday". It is one task on the board with a line `Stays open:`,
+- What one go cannot settle stays open: "keep the docs in step with the code", "get
+  the site ready by Friday". It is one task on the board with a line `Stays open:`,
   and workers come back to it, also after a restart or a day without Hermes. A
   schedule named `omh-goals` looks at all of them every 30 minutes without a
   model and writes one line for each: started, busy, nothing to do yet, waiting
@@ -5051,6 +5051,12 @@ chats, but not Hermes' own terminal chat (`hermes`).
   tokens is asked about. An Outcome that ended or was stopped never starts again. Its
   question waits too in the 7 days after a message you did not answer, until you
   write.
+- "Keep the open todos below 5" is an Outcome too, and may be true today. The same
+  schedule measures it at every look, without a model. While the number is where it
+  should be, nothing runs, nobody is told, and the card gets no line. When it leaves,
+  a worker brings it back within the budget. It has no end of its own: you stop it,
+  or the tokens are used up and you hear that once. When the command gives no number,
+  you hear that once and no worker starts; it goes on by itself when one comes again.
 - "Done" is OMH's own check here too. A goal that waits for a file from outside
   needs no commit for it: OMH looks at the file where it is, and the `✓ OMH` line
   says that no commit holds it.

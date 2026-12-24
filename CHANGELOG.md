@@ -54,7 +54,7 @@ All notable changes will be documented here.
   card, and the cards on a bot's page no longer touch. On a provider's row, Add key shows
   in the model count's place while the pointer is on it.
 - **What you leave open goes on by itself, and nobody nags.** With the same choice
-  as the next entry, "keep the open issues below 10" or "get the site ready by
+  as the next entry, "keep the docs in step with the code" or "get the site ready by
   Friday" becomes one task that workers come back to, also after a restart. One
   schedule without a model moves all of them and writes down for each look what it
   did or why it did nothing. A goal that cannot go on without you asks at once;
@@ -66,7 +66,9 @@ All notable changes will be documented here.
   your project prints today, the target, and the most tokens it may use. Nothing
   starts before you say yes. OMH measures after every run and keeps the numbers on
   the card, and ends it at the target or when the tokens are used up. One is open
-  at a time, and one that ended never starts again.
+  at a time, and one that ended never starts again. "Keep the open todos below 5"
+  works the same way: OMH looks at the number without a model, and a worker starts
+  only when it is out of its range.
   See [A main chat that stays free](docs/INSTALLATION.md#a-main-chat-that-stays-free).
 - **omher: every part of the sidebar can be reached in a short window.** With long
   lists, Rooms shrank in a desktop window under about 820px tall, and at 640px and on a

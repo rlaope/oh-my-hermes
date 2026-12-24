@@ -287,10 +287,10 @@ def _before() -> list[str]:
 
 
 def _moved(conn: sqlite3.Connection, card: sqlite3.Row, now: float, home: Path, board: str) -> str:
-    if said := outcome_card.settle(conn, card, home, board):
+    said, rests = outcome_card.settle(conn, card, home, board)
+    if said and not rests:
         card = conn.execute("SELECT * FROM tasks WHERE id = ?", (card["id"],)).fetchone()
-    line = "" if card["status"] == "archived" else _step(conn, card, now)
-    return "; ".join(filter(None, (said, line)))
+    return said if rests else "; ".join(filter(None, (said, _step(conn, card, now))))
 
 
 def _step(conn: sqlite3.Connection, card: sqlite3.Row, now: float) -> str:
@@ -316,8 +316,9 @@ def _step(conn: sqlite3.Connection, card: sqlite3.Row, now: float) -> str:
     if state not in ("scheduled", "blocked", "triage", "done"):
         return _waits(state, card["last_failure_error"])
     asks = event["kind"] in main_session._QUESTIONS
+    urgent = asks and "stuck" not in payload  # that OMH gets no number is news: nobody has to answer it
     number = card_contract.is_outcome(conn, task)  # its question waits in the silent days too, and then until they write
-    news = "" if state == "scheduled" else _tell(conn, task, event["id"], asks and not (number and _silent()))
+    news = "" if state == "scheduled" else _tell(conn, task, event["id"], urgent and not (number and _silent()))
     if state == "done":
         return f"{'ended' if number else 'reached'}; {news}" if news else ""
     if asks:

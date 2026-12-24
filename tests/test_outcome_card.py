@@ -19,7 +19,7 @@ from unittest import mock
 
 from omh.plugin_bundle.omh import main_session, open_goals, outcome_card, persistent_outcome
 from omh.plugin_bundle.omh.hooks import ecosystem_hooks, tool_hooks
-from test_kanban_lifecycle_e2e import _commit_file, _init_repo
+from test_kanban_lifecycle_e2e import _commit_file, _git, _init_repo
 from test_open_goals import DAY, HOUR, GoalCase
 import test_main_session as chats
 
@@ -35,6 +35,8 @@ except ImportError:
 LINES = "Metric: `python3 count.py`\nTarget: at most 2\nBudget: 1000 tokens\n"
 CARD = LINES + chats.CARD.replace("python3 -m unittest test_auth", "python3 -m unittest test_app")
 STORY = "`python3 count.py` {} (≤ 2) · {} / 1,000 tokens"
+KEEP = CARD.replace("at most 2", "keep at most 5")
+KEPT = "`python3 count.py` {} (keep ≤ 5) · {} / 1,000 tokens"
 
 
 class ReadingTests(unittest.TestCase):
@@ -44,6 +46,8 @@ class ReadingTests(unittest.TestCase):
                 ("Metric: `grep -c TODO a.py`\nTarget: ≤ 0\nBudget: 300k tokens", True, 0, 300_000)):
             said = outcome_card.terms(body)
             self.assertEqual((said.most, said.target, said.budget), (most, target, budget))
+        for target, keep in (("at most 2", False), ("**Keep** at least 2", True), ("keep ≥ 2", True), ("at most 2, and keep the notes", False)):
+            self.assertEqual(outcome_card.terms(CARD.replace("at most 2", target)).keep, keep, target)
         for change, words in ((("`python3 count.py`", "`python3 -c 1`"), "inline_code"), (("`python3 count.py`", "the load time"), "cannot run the metric"),
                               (("`python3 count.py`", "`rm -r x`"), "forbidden_program"), (("at most 2", "fast"), "Target: at most N"),
                               (("1000 tokens", "$5"), "Budget: N tokens"), (("1000 tokens", "0 tokens"), "Budget: N tokens"),
@@ -91,7 +95,9 @@ class OutcomeCase(GoalCase):
         self.number = 0
 
     def left(self, count: int) -> None:
-        _commit_file(self.repo, "todo.txt", "x " * count + f"\n{'' if count else ' '}", f"{count} left")
+        (self.repo / "todo.txt").write_text("x " * count, encoding="utf-8")
+        _git(self.repo, "add", "todo.txt")
+        _git(self.repo, "commit", "--allow-empty", "-m", f"{count} left")
 
     def person(self, text: str, **chat: str) -> str:
         return super().person(text, **{"platform": "discord", **chat})
@@ -180,6 +186,45 @@ class OutcomeCase(GoalCase):
 
     def comments(self, tid: str) -> list[str]:
         return self.state(tid)[1]
+
+    def killed_before(self, write: int) -> bool:
+        """A look whose process ends before its n-th write to the board; whether it got through before that."""
+        class Killed(BaseException):
+            pass
+
+        writes, real = iter(range(1, 100)), kb.write_txn
+
+        def dying(*args, **kwargs):
+            if next(writes) == write:
+                raise Killed
+            return real(*args, **kwargs)
+
+        with mock.patch.object(kb, "write_txn", dying):
+            try:
+                self.look(2 * DAY)
+            except Killed:
+                return False
+        return True
+
+    def never_again(self, tid: str) -> None:
+        """Whatever a person, the board or the loop does with it, no worker gets to work."""
+        self.person("go on with that")
+        self.assertEqual(self.calls("kanban_comment", task_id=tid, body=f"Title: Todos\n{CARD}")["action"], "block")
+        self.assertEqual(self.calls("kanban_unblock", task_id=tid)["action"], "block")
+        results = self.results(tid)
+        for meets in (lambda: self.look(2 * DAY), lambda: self.assertEqual(self.begins(tid)["action"], "block")):
+            with kbc.connect_closing() as conn:
+                self.assertFalse(kb.unblock_task(conn, tid))
+                with kb.write_txn(conn):  # the dashboard takes a finished or an archived card back
+                    conn.execute("UPDATE tasks SET status = 'ready' WHERE id = ?", (tid,))
+            meets()
+            self.assertEqual((self.status(tid), self.results(tid)), ("archived", results), "and no second result")
+        for _ in range(10):
+            self.look(DAY)
+        with kbc.connect_closing() as conn:
+            kb.recompute_ready(conn)
+            self.assertIsNone(kb.claim_task(conn, tid))
+        self.assertEqual(self.status(tid), "archived")
 
 
 class YesTests(OutcomeCase):
@@ -389,26 +434,6 @@ class RunTests(OutcomeCase):
         shown = main_session.written({"turn_id": f"turn-{self.turns}", "response_text": "One left.\n◎ OMH: 0"})
         self.assertEqual(shown, f"One left.\n\n◎ OMH: {STORY.format('5 → 1', '100')}")
 
-    def never_again(self, tid: str) -> None:
-        """Whatever a person, the board or the loop does with it, no worker gets to work."""
-        self.person("go on with that")
-        self.assertEqual(self.calls("kanban_comment", task_id=tid, body=f"Title: Todos\n{CARD}")["action"], "block")
-        self.assertEqual(self.calls("kanban_unblock", task_id=tid)["action"], "block")
-        results = self.results(tid)
-        for meets in (lambda: self.look(2 * DAY), lambda: self.assertEqual(self.begins(tid)["action"], "block")):
-            with kbc.connect_closing() as conn:
-                self.assertFalse(kb.unblock_task(conn, tid))
-                with kb.write_txn(conn):  # the dashboard takes a finished or an archived card back
-                    conn.execute("UPDATE tasks SET status = 'ready' WHERE id = ?", (tid,))
-            meets()
-            self.assertEqual((self.status(tid), self.results(tid)), ("archived", results), "and no second result")
-        for _ in range(10):
-            self.look(DAY)
-        with kbc.connect_closing() as conn:
-            kb.recompute_ready(conn)
-            self.assertIsNone(kb.claim_task(conn, tid))
-        self.assertEqual(self.status(tid), "archived")
-
     def test_a_stopped_one_never_starts_again(self) -> None:
         for way, left in (("chat", 4), ("board", 3)):
             with self.subTest(way=way):
@@ -577,25 +602,6 @@ class RunTests(OutcomeCase):
                     self.assertGreater(write, 3)
                     break
 
-    def killed_before(self, write: int) -> bool:
-        """A look whose process ends before its n-th write to the board; whether it got through before that."""
-        class Killed(BaseException):
-            pass
-
-        writes, real = iter(range(1, 100)), kb.write_txn
-
-        def dying(*args, **kwargs):
-            if next(writes) == write:
-                raise Killed
-            return real(*args, **kwargs)
-
-        with mock.patch.object(kb, "write_txn", dying):
-            try:
-                self.look(2 * DAY)
-            except Killed:
-                return False
-        return True
-
     def test_only_the_worker_of_this_card_is_ended(self) -> None:
         other = self.reached("Site")
         tid = self.agreed()
@@ -672,6 +678,164 @@ class RunTests(OutcomeCase):
         with mock.patch.object(outcome_card, "usage", side_effect=OSError):
             self.assertIn("could not read", self.asked(tid, "write_file")["message"])
         self.assertIsNone(self.asked(tid, "write_file"))
+
+
+class KeepTests(OutcomeCase):
+    def kept(self) -> str:
+        """Agreed to while the number is where it should be."""
+        tid, shown = self.files(KEEP, "Keep the todos at 5 or below")
+        self.assertIn(f"◎ OMH: {KEPT.format('5', '0')}", shown)
+        self.assertIn("no worker starts", self.says(tid)["message"])
+        return tid
+
+    def events(self, tid: str) -> int:
+        with kbc.connect_closing() as conn:
+            return conn.execute("SELECT COUNT(*) FROM task_events WHERE task_id = ?", (tid,)).fetchone()[0]
+
+    def test_while_it_is_where_it_should_be_nothing_happens(self) -> None:
+        tid = self.kept()
+        before = self.events(tid), self.comments(tid)
+        for left in (5, 3, 0, 4) * 6:
+            (self.repo / "todo.txt").write_text("x " * left, encoding="utf-8")
+            self.assertIn(f"{KEPT.format('5', '0')}; {left} now, where it should be", self.look(2 * HOUR))
+        self.assertEqual((self.events(tid), self.comments(tid)), before, "not even a line on the card")
+        self.assertEqual((self.status(tid), self.told()), ("scheduled", []))
+        self.assertIn("one Outcome at a time", self.files()[0])
+
+    def test_when_it_leaves_a_worker_brings_it_back_and_it_is_watched_again(self) -> None:
+        tid = self.kept()
+        for at, history in enumerate(("5 → 8", "5 → 8 → 4 → 8")):
+            self.left(8)
+            self.assertIn(f"{KEPT.format(history, f'{100 * at}')}; woken, a worker goes on", self.look(HOUR / 2))
+            self.run_once(tid, 4)
+            self.assertIn("4 now, where it should be", self.look(HOUR / 2))
+            self.assertIn("4 now, where it should be", self.look(2 * DAY))
+        self.assertEqual((self.status(tid), self.results(tid), self.told()), ("scheduled", 0, []))
+
+    def test_one_that_is_out_when_the_person_agrees_starts_at_once(self) -> None:
+        self.left(8)
+        tid, _ = self.files(KEEP)
+        self.assertEqual(self.says(tid)["action"], "modify")
+        self.assertIn(KEPT.format("8", "0"), self.begins(tid)["context"])
+
+    def test_a_run_that_did_not_bring_it_back_is_followed_by_the_next_when_it_is_due(self) -> None:
+        tid = self.kept()
+        self.left(8)
+        self.look()
+        self.run_once(tid, 7)
+        self.assertIn(f"{KEPT.format('5 → 8 → 7', '100')}; nothing to do before", self.look(HOUR))
+        self.left(6)
+        self.assertIn(f"{KEPT.format('5 → 8 → 7', '100')}; nothing to do before", self.look(HOUR))
+        self.left(3)
+        self.assertIn(f"{KEPT.format('5 → 8 → 7 → 3', '100')}; 3 now, where it should be", self.look(HOUR), "somebody else brought it back")
+        self.assertIn("3 now, where it should be", self.look(2 * DAY))
+        self.left(9)
+        self.assertIn("woken", self.look(HOUR / 2))
+
+    def test_a_run_that_brought_it_back_and_broke_something_is_followed_by_one_that_repairs_it(self) -> None:
+        tid = self.kept()
+        self.left(8)
+        self.look()
+        self.begins(tid)
+        _commit_file(self.repo, "app.py", "VALUE = 0\n", "breaks a test")
+        self.left(4)
+        self.uses("run-1", 100)
+        self.worker(tid, "kanban_schedule", reason="cut")
+        self.assertIn("nothing to do before", self.look())
+        self.assertIn("`python3 -m unittest test_app` fails", self.comments(tid)[-1])
+        self.assertIn("woken", self.look(DAY))
+        self.begins(tid)
+        _commit_file(self.repo, "app.py", "VALUE = 1\n", "repairs it")
+        self.uses("run-2", 100)
+        self.worker(tid, "kanban_schedule", reason="repaired")
+        self.assertIn("4 now, where it should be", self.look())
+        self.assertIn("4 now, where it should be", self.look(2 * DAY))
+
+    def test_a_stop_is_for_good(self) -> None:
+        tid = self.kept()
+        self.person("stop that")
+        self.assertIn("stopped for good", self.calls("kanban_block", task_id=tid)["message"])
+        self.left(9)
+        self.never_again(tid)
+
+    def test_the_budget_ends_it_wherever_the_number_is(self) -> None:
+        for left in (4, 9):
+            with self.subTest(left=left):
+                self.left(5)
+                tid = self.kept()
+                self.left(8)
+                self.look(2 * DAY)
+                self.run_once(tid, left, 1000)
+                self.assertIn(f"{KEPT.format(f'5 → 8 → {left}', '1,000')}; ended; on its way", self.look(2 * DAY))
+                self.assertIn("budget is used up", self.wake(tid, platform="discord")["context"])
+                self.assertEqual(self.fetched(), [tid])
+                self.never_again(tid)
+
+    def test_a_number_that_does_not_come_is_told_once_and_repaired_by_nobody(self) -> None:
+        tid = self.kept()
+        self.reached("Site")
+        self.look()
+        self.assertEqual(len(self.told()), 1)
+        self.person("fine")
+        (self.repo / "todo.txt").unlink()
+        self.assertRegex(self.look(HOUR), r"5 → \?.*not told yet: one message in 24 hours")
+        self.assertEqual(self.told(), [])
+        self.look(DAY)
+        self.assertEqual(self.told(), [tid])
+        for _ in range(8):
+            self.look(DAY)
+        self.assertEqual((self.told(), self.status(tid)), ([], "blocked"))
+        self.assertRegex(self.person("ok"), "gives no number.*No such file")
+        self.assertIn("no worker starts", self.says(tid, "I have repaired it")["message"], "a yes does not make it a number")
+        self.left(3)
+        self.assertIn(f"{KEPT.format('5 → ? → 3', '0')}; 3 now, where it should be", self.look())
+        self.assertEqual((self.told(), self.status(tid)), ([], "scheduled"))
+        (self.repo / "todo.txt").unlink()
+        self.look(HOUR)
+        self.left(8)
+        self.assertIn("woken", self.look(HOUR), "out of its range again, which a worker can settle")
+
+    def test_a_question_of_its_worker_stands_whatever_the_number_does(self) -> None:
+        tid = self.kept()
+        self.left(8)
+        self.look()
+        self.begins(tid)
+        self.uses("run-1", 100)
+        with mock.patch.object(open_goals, "_no_question", return_value=""):
+            self.worker(tid, "kanban_block", reason="May I drop the notes?", kind="needs_input")
+        for left in (8, 3, None, 8):
+            (self.repo / "todo.txt").unlink(missing_ok=True) if left is None else self.left(left)
+            self.assertIn("paused: it waits for the person", self.look(HOUR))
+        self.assertEqual(self.told(), [tid])
+        self.assertIn("May I drop", self.person("hm"))
+        self.assertEqual(self.says(tid)["action"], "modify")
+
+    def test_a_restart_between_any_two_writes_loses_nothing(self) -> None:
+        for left, status, history in ((8, "ready", "5 → 8"), (None, "blocked", "5 → ?")):
+            for write in range(1, 20):
+                with self.subTest(left=left, write=write):
+                    self.left(5)
+                    tid = self.kept()
+                    (self.repo / "todo.txt").unlink() if left is None else self.left(left)
+                    whole = self.killed_before(write)
+                    if not whole:
+                        self.look(8 * DAY)
+                    self.assertEqual(self.status(tid), status)
+                    self.assertEqual(sum(history in said for said in self.comments(tid)), 1, "said once")
+                    if left is None:
+                        self.assertEqual(self.told(), [tid])
+                    self.person("stop that")
+                    self.calls("kanban_block", task_id=tid)
+                if whole:
+                    break
+
+    def test_changed_terms_ask_again_while_it_rests(self) -> None:
+        tid = self.kept()
+        self.on_the_board(tid, "body = replace(body, 'keep at most 5', 'keep at most 1')")
+        self.assertIn("paused: it waits for the person", self.look())
+        self.told()
+        self.assertRegex(self.person("hm"), r"was changed after your yes.* 5 \(keep ≤ 1\)")
+        self.assertEqual(self.says(tid)["action"], "modify")
 
 
 class SilenceTests(OutcomeCase):
