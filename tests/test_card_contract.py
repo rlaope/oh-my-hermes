@@ -440,14 +440,32 @@ class OpenGoalTests(CardBoard):
 
     def test_in_a_project_it_closes_like_any_card(self) -> None:
         self.goal('grep -q "VALUE = 2" app.py')
-        self.assertIn("missing_receipt", self.complete())
-        self.assertFalse(self.verify())
         self.assertIn("checks_failed", self.complete())
         (self.repo / "app.py").write_text("VALUE = 2\n", encoding="utf-8")
         self.assertIn("dirty_worktree", self.complete())
         self.fix()
-        self.assertTrue(self.verify())
         self.assertEqual((self.complete(), self.receipt()["commit_sha"]), ("", kanban_lifecycle._git_head_sha(self.repo)))
+
+    @requires_posix  # a link needs a privilege on Windows
+    def test_a_link_in_a_commit_is_followed_at_every_close(self) -> None:
+        away = self.repo.parent / "june.csv"
+        away.write_text("1\n", encoding="utf-8")
+        (self.repo / "june.csv").symlink_to(away)
+        for step in (("add", "june.csv"), ("commit", "-qm", "link")):
+            _git(self.repo, *step)
+        self.goal("test -s june.csv")
+        self.assertTrue(self.verify())
+        self.assertEqual(self.complete(), "")
+        away.unlink()
+        self.assertIn("checks_failed", self.complete())
+
+    def test_a_goal_without_a_commit_lends_no_other_to_the_card_after_it(self) -> None:
+        (self.repo / "june.csv").write_text("1\n", encoding="utf-8")
+        self.goal("test -s june.csv")
+        self.close()
+        self.assertEqual((self.status(), self.receipt()["commit_sha"]), ("done", ""))
+        where = {"omh_home": self.omh, "hermes_home": self.hermes, "board": "default"}
+        self.assertEqual(kanban_lifecycle._resolve_parent_commit_sha(**where, parent_id=TASK), "")
 
     def test_a_change_that_is_not_committed_is_not_covered_by_a_file_from_outside(self) -> None:
         self.goal('grep -rq "VALUE = 2" .')

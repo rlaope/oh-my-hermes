@@ -38,7 +38,7 @@ _LABEL: Final = re.compile(
     rf"|(?P<plain>{_FIELD_NAMES})\s*:)", re.IGNORECASE)
 _STAYS_OPEN: Final = re.compile(r"^[ \t#*]*stays open[ \t*]*:[ \t*]*(.*?)[ \t*]*$", re.IGNORECASE | re.MULTILINE)
 _FENCE: Final = re.compile(r"\s*(?:```|~~~)")
-_FENCED: Final = re.compile(r"^[ \t]*(```|~~~).*?(?:^[ \t]*\1|\Z)", re.MULTILINE | re.DOTALL)
+_FENCED: Final = re.compile(r"^[ \t]*(`{3,}|~{3,}).*?(?:^[ \t]*\1|\Z)", re.MULTILINE | re.DOTALL)
 _CODE: Final = re.compile(r"`([^`\n]+)`")
 _CANNOT_FAIL: Final = frozenset({"true", ":", "echo", "printf"})
 # What makes a git command answer with its exit code. Any other only prints, and passes whatever the work did.

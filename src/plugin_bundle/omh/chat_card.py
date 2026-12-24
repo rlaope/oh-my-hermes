@@ -109,6 +109,7 @@ def _one_fails_in_a_copy(checks: Sequence[Sequence[str]], place: Path, until: fl
 def change(home: Path, board: Any, task: str, title: str, body: str) -> str:
     """Put the person's new wish on a card and let it run again, or say why not."""
     from hermes_cli import kanban_db, kanban_db_connect
+    from hermes_cli.profiles import current_profile_name, profile_exists
 
     lock = kanban_db_connect._dispatch_tick_lock  # private: a Hermes without it fails here, before anything changed
     gone = "There is no such open task. File what the person wants as a new one with kanban_create."
@@ -120,6 +121,8 @@ def change(home: Path, board: Any, task: str, title: str, body: str) -> str:
             return "This card did not change: another part of OMH wrote it and closes it by its own check. Tell the person."
         if (until := card_contract.goal(conn, task, card.body)) and not card_contract.stays_open(body):
             body = f"Stays open: {until}\n{body}"  # only a stop ends a goal
+        elif not until and card_contract.stays_open(body) and card.created_by != current_profile_name() and profile_exists(card.created_by or ""):
+            return "This card did not change: another profile filed it, so it cannot become a goal here. File the goal with kanban_create."
         problem = card_contract.read(body)[0] or already_passes(body, card.workspace_path)
         if not problem.startswith("missing") and not card_contract.enabled(home, card.assignee):
             problem = ""

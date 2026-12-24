@@ -24,7 +24,7 @@ import test_main_session as chats
 try:
     from cron import executions, jobs
     from gateway.kanban_watchers_notifier import TERMINAL_KINDS
-    from hermes_cli import kanban_db as kb, kanban_db_connect as kbc, kanban_db_notify as kbn
+    from hermes_cli import kanban_db as kb, kanban_db_connect as kbc, kanban_db_notify as kbn, profiles
     from tools import kanban_tools
 except ImportError:
     kb = None
@@ -40,6 +40,7 @@ class ReadingTests(unittest.TestCase):
         for body, said in ((GOAL, "no end"), (BY_FRIDAY, "2027-01-08"), ("**Stays open:** `No end`.\nGoal: x", "no end"),
                            ("Stays open: until the bank answers\nGoal: x", "until the bank answers"), (chats.CARD, ""), (None, ""),
                            ("```\nStays open: no end\n```\nGoal: x", ""), ("Goal: x\n~~~yaml\nStays open: no end", ""),
+                           ("````\n```\nStays open: no end\n```\n````\nGoal: x", ""), ("````\n```\n````\nStays open: no end", "no end"),
                            ("```sh\nmake\n```\nStays open: no end\nGoal: x", "no end"), ("Stays open:\nGoal: x", ""), ("Stays open: no\nGoal: x", ""), ("The shop stays open: no end in sight?", "")):
             with self.subTest(body=body):
                 self.assertEqual(card_contract.stays_open(body), said)
@@ -80,6 +81,7 @@ class GoalCase(chats.BoardCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.addCleanup(open_goals._loops.clear)
+        self.addCleanup(open_goals._sent_back.clear)
         main_session._mark({open_goals._SAID: 0})  # as after the person's first message
 
     def goal(self, title: str = "Issues of shop-app below 10", body: str = GOAL, mode: str = "wake", folder: Path | None = None) -> str:
@@ -407,12 +409,28 @@ class WishTests(GoalCase):
         self.assertIn(f"README ({json.loads(result)['task_id']}): busy: it waits for a free worker", self.look())
 
     def test_a_task_becomes_a_goal_when_the_person_wants_it_kept_so(self) -> None:
-        tid = self.task("Fix the login")
+        (self.home / "profiles" / "work").mkdir(parents=True)
+        (self.home / "profiles" / "work" / "config.yaml").write_text("{}\n", encoding="utf-8")
+        self.assertTrue(profiles.profile_exists("work"))
+        with kbc.connect_closing() as conn:
+            mine, by_hand, theirs = (kb.create_task(conn, title="Fix the login", body=chats.CARD, assignee="default", created_by=who)
+                                     for who in (profiles.current_profile_name(), None, "work"))
         self.assertEqual(self.look(), "Nothing to do: no goal is open.")
         self.person("and keep it so")
         with self.chat():
-            self.assertEqual(self.before("kanban_comment", {"task_id": tid, "body": f"Title: Login\n{GOAL}"})["action"], "modify")
-        self.assertIn("busy", self.look())
+            said = self.before("kanban_comment", {"task_id": theirs, "body": f"Title: Login\n{GOAL}"})
+            self.assertIn("another profile", said.get("message", ""))
+            with kbc.connect_closing() as conn:
+                self.assertEqual(kb.get_task(conn, theirs).body, chats.CARD)
+            self.assertEqual(self.look(), "Nothing to do: no goal is open.")
+            for tid in (mine, by_hand):
+                self.assertEqual(self.before("kanban_comment", {"task_id": tid, "body": f"Title: Login\n{GOAL}"})["action"], "modify")
+            with kbc.connect_closing() as conn, kb.write_txn(conn):
+                conn.execute("UPDATE tasks SET created_by = 'work' WHERE id = ?", (mine,))
+            changed = self.before("kanban_comment", {"task_id": mine, "body": f"Title: Login\n{GOAL}"})
+            self.assertEqual(changed["action"], "modify", "what is a goal already can still be changed")
+        said = self.look()
+        self.assertTrue(f"({mine}): busy" in said and f"({by_hand}): busy" in said and theirs not in said, said)
 
     def test_a_changed_wish_changes_the_goal_and_leaves_it_open(self) -> None:
         tid = self.parked()
@@ -600,13 +618,19 @@ class QuestionTests(GoalCase):
         self.run_of(tid)
         return tid
 
-    def test_it_is_done_all_right_is_no_question(self) -> None:
-        tid = self.project(BY_FRIDAY)
-        _commit_file(self.repo, "app.py", "VALUE = 2\n", "two")
-        self.assertTrue(kanban_lifecycle.verify_kanban_task(omh_home=self.home / "omh", hermes_home=self.home, board="default", task_id=tid)["ok"])
-        for _ in range(3):
-            self.assertIn("call kanban_complete", self.asks(tid, "It is done, all right?")["refused"])
-        self.assertEqual(self.status(tid), "running")
+    def test_a_real_question_is_never_refused_for_good(self) -> None:
+        for body, file in ((BY_FRIDAY, "hours.csv"), (BY_FRIDAY, "app.py"), (GOAL, "app.py")):
+            with self.subTest(file=file, body=body[:30]):
+                tid = self.project(body.replace("python3 -m unittest test_auth", f"test -s {file}"))
+                if file == "app.py":
+                    where = {"omh_home": self.home / "omh", "hermes_home": self.home, "board": "default", "task_id": tid}
+                    self.assertTrue(kanban_lifecycle.verify_kanban_task(**where)["ok"], "the check is on record as passed")
+                else:
+                    (self.repo / file).write_text("Monday,9-18\n", encoding="utf-8")  # enough for the check, not for the goal
+                self.assertIn("call kanban_block again", self.asks(tid, "What about Saturday?")["refused"])
+                self.assertNotIn(tid, self.told())
+                self.assertTrue((said := self.asks(tid, "What about Saturday?")).get("ok"), said)
+                self.assertIn(tid, self.told())
 
     def test_a_passing_check_sends_the_worker_back_once_and_a_real_question_still_goes_out(self) -> None:
         for body, way in ((BY_FRIDAY, "kanban_complete"), (GOAL, "kanban_schedule")):

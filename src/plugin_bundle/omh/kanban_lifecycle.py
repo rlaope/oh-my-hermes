@@ -775,7 +775,7 @@ def _resolve_parent_commit_sha(
             hermes_home=hermes_home,
         )
         target_run_id = _resolve_target_run_id(snap)
-        if parent_contract and parent_contract.get("verify_required") and not parent_contract.get("reads"):
+        if parent_contract and parent_contract.get("verify_required"):
             receipt = load_task_receipt(omh_home=omh_home, board=board, task_id=parent_id, hermes_home=hermes_home)
             if (
                 receipt is not None
@@ -1247,7 +1247,7 @@ def evaluate_completion_gate(
     if target_run_id is None:
         return False, "missing_active_run", f"task {clean_tid} has no active or reviewed run to bind verification"
 
-    if as_it_is:  # no commit says that what passed is still there, so look now
+    if contract.get("reads"):  # what passed may be gone since: no commit holds a file outside, not even behind a link
         try:
             verify_kanban_task(omh_home=omh_home, hermes_home=hermes_home, board=board_name, task_id=clean_tid, limit=_CLOSE_LOOK_SECONDS)
         except (OSError, ValueError) as exc:

@@ -141,19 +141,16 @@ def _no_question(home: Path, card: Mapping[str, Any], until: str, kind: object) 
     """Why this is the end of a run and no question. A question goes out past the limit, so news may not pass for one."""
     if kind in ("transient", "dependency"):
         return "Nobody has to answer this. Park the card with kanban_schedule and say in `until` when to try again."
+    if card["current_run_id"] in _sent_back:
+        return ""  # what a check sees may be enough for it and not for the goal
     where = {"omh_home": runtime_paths.plugin_home(), "hermes_home": home, "board": kanban_lifecycle._board_slug("", home), "task_id": card["id"]}
     checks = (kanban_lifecycle.load_task_contract(**where) or {}).get("verify_commands") or ()
     if not kanban_lifecycle.passes_now(Path(card["workspace_path"] or ""), checks):
         return ""
-    run = card["current_run_id"]
-    reached = until != "no end" and kanban_lifecycle.evaluate_completion_gate(**where, tool_name="kanban_complete")[0]
-    if not reached and run in _sent_back:
-        return ""
-    _sent_back.add(run)
-    way = ("park the card with kanban_schedule" if until == "no end" else "call kanban_complete; what the person should know goes into its summary"
-           if reached else "commit what you changed, run `omh coding verify-task` and call kanban_complete")
-    return f"The command in Done when passes now, so {way}." + (
-        "" if reached else " Only if the goal cannot go on without the person, call kanban_block again.")
+    _sent_back.add(card["current_run_id"])
+    way = ("park the card with kanban_schedule" if until == "no end" else "commit what you changed, run `omh coding verify-task` and call "
+           "kanban_complete; what the person should know goes into its summary")
+    return f"The command in Done when passes now, so {way}. Only if the goal cannot go on without the person, call kanban_block again."
 
 
 def asked(home: Path) -> None:

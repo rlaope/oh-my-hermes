@@ -286,9 +286,9 @@ such a card back to blocked right after it, with the reason. Cards that
 prescribe steps get a hint. Persistent goals and Outcomes keep their own rules.
 A goal, which is a card a person's chat filed with a line `Stays open:`, may wait
 for something from outside, which no commit holds. When its checks only look at
-files, such as `test -s data/june.csv`, and the file is untracked or outside the
-repository, OMH runs them in the folder as it is, once more at the close, and asks
-for no commit. A changed file that git tracks still has to be committed.
+files, such as `test -s data/june.csv`, OMH runs them again at every close, and a
+file that is untracked or outside the repository counts as it is, without a
+commit. A changed file that git tracks still has to be committed.
 
 #### What a check may run
 
