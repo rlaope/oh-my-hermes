@@ -13,9 +13,11 @@ import unittest
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
 import omher_bridge as ob  # noqa: E402
+from symlink_support import CAN_SYMLINK, NO_SYMLINK  # noqa: E402
 
 FIXTURE = (HERE / "fixtures" / "acp_registry.json").read_bytes()
 
@@ -231,6 +233,7 @@ class CacheAndOffline(unittest.TestCase):
             ob.read_acp_registry(self.home, request_fn=self.net(fail="registry_unreachable"))
         self.assertEqual(e.exception.code, "registry_unreachable")
 
+    @unittest.skipUnless(CAN_SYMLINK, NO_SYMLINK)
     def test_a_symlinked_cache_folder_is_refused(self):
         self.home.mkdir()
         target = Path(self.tmp.name) / "elsewhere"

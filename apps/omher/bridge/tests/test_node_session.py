@@ -13,9 +13,11 @@ from contextlib import closing
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
 import omher_bridge as ob  # noqa: E402
+from symlink_support import CAN_SYMLINK, NO_SYMLINK  # noqa: E402
 
 FIX = HERE / "fixtures" / "node_session"
 AT = 1793634000.0  # 2026-11-02T15:40:00Z, the transcripts' default start
@@ -271,6 +273,7 @@ class CliSessions(unittest.TestCase):
         self.assertNotIn("PRIVATE-THINKING", dump)
         self.assertNotIn(SECRET, dump)
 
+    @unittest.skipUnless(CAN_SYMLINK, NO_SYMLINK)
     def test_symlinked_transcript_refused(self):
         real = write_claude(self.root / "elsewhere", self.wt, "s2", "secret prompt", "ls", "x")
         d = self.claude / "projects" / ob.claude_slug(self.wt)

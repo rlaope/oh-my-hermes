@@ -31,6 +31,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
 import omher_bridge as ob  # noqa: E402
+from symlink_support import CAN_SYMLINK  # noqa: E402
 from test_bridge import MAIN_STORED, BridgeCase, Env, FakeClient  # noqa: E402
 
 THREAD = "stored-th-1"
@@ -215,10 +216,11 @@ class FolderResume(BridgeCase):
             self.assertEqual(r["error"]["code"], "not_found")
             self.assertEqual(env.clients["kami"].find("session.resume"), [])
             # the folder is compared by its real path: a link to it is the same folder
-            link = Path(self.tmp.name) / "link-to-web-app"
-            os.symlink(self.folder, link)
-            env.recorded((str(link), "stored-folder-0"))
-            ok(await s.req("folder.resume", bot="kami", cwd=self.folder, stored="stored-folder-0"))
+            if CAN_SYMLINK:
+                link = Path(self.tmp.name) / "link-to-web-app"
+                os.symlink(self.folder, link)
+                env.recorded((str(link), "stored-folder-0"))
+                ok(await s.req("folder.resume", bot="kami", cwd=self.folder, stored="stored-folder-0"))
 
     async def test_folder_open_records_its_chat_owner_only_and_thread_list_leaves_it_out(self):
         """folder.open writes the record (bot, real folder, stored id) in omher's own folder, mode 600, replaced
@@ -330,11 +332,12 @@ class FolderResume(BridgeCase):
             (home / ob.FOLDER_CHATS_FILE).mkdir()
             self.assertEqual(ob.read_folder_chats(home), [])
             (home / ob.FOLDER_CHATS_FILE).rmdir()
-            real = home / "elsewhere.json"
-            real.write_text(json.dumps({"chats": [{"profile": "kami", "cwd": d, "stored": "x"}]}), encoding="utf-8")
-            os.symlink(real, home / ob.FOLDER_CHATS_FILE)
-            self.assertEqual(ob.read_folder_chats(home), [])  # never through a link
-            (home / ob.FOLDER_CHATS_FILE).unlink()
+            if CAN_SYMLINK:
+                real = home / "elsewhere.json"
+                real.write_text(json.dumps({"chats": [{"profile": "kami", "cwd": d, "stored": "x"}]}), encoding="utf-8")
+                os.symlink(real, home / ob.FOLDER_CHATS_FILE)
+                self.assertEqual(ob.read_folder_chats(home), [])  # never through a link
+                (home / ob.FOLDER_CHATS_FILE).unlink()
             (home / ob.FOLDER_CHATS_FILE).write_text("not json", encoding="utf-8")
             self.assertEqual(ob.read_folder_chats(home), [])
             with self.assertRaises(OSError):
