@@ -261,6 +261,9 @@ test("text size changes messages and the composer; every choice survives a reloa
   await page.getByTestId("look-aura").click();
   await page.getByRole("button", { name: "Close settings" }).click();
   await expect(page.locator(".composer-aura")).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByTestId("composer")).toBeVisible();
+  await expect(page.locator(".composer-aura")).toHaveCount(0);
   expect(JSON.parse((await page.evaluate(() => localStorage.getItem("omher.look"))) ?? "{}").aura).toBe(false);
 });
 
@@ -316,4 +319,13 @@ test("screenshots: the chat in several looks, and the Appearance page", async ({
   await page.getByTestId("theme-seg").getByRole("radio", { name: "Light" }).click();
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(SHOTS, "appearance-hermes-light.png") });
+});
+
+test("the composer's snow is switched in Appearance: no control for it lies over the chat", async ({ page }) => {
+  await open(page);
+  await expect(page.locator(".composer-aura")).toHaveCount(1);
+  await page.getByTestId("composer").hover();
+  await expect(page.locator(".composer-stage > button")).toHaveCount(0);
+  await appearance(page);
+  await expect(page.getByTestId("look-aura")).toBeVisible();
 });

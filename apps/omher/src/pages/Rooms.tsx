@@ -2025,7 +2025,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                       <Avatar bot={resolveRoomBot(pa.member_id || pa.display_name, localBots)} size={22} />
                       <div className="rm-pending-copy">
                         <div className="rm-pending-who">{pa.display_name}</div>
-                        <div className="rm-pending-desc">{pa.command || pa.description || pa.reason || t("rooms.blockedIdle")}</div>
+                        <div className="rm-pending-desc">{pa.deny_only ? t("rooms.denyOnly") : pa.command || pa.description || pa.reason || t("rooms.blockedIdle")}</div>
                       </div>
                       <div className="rm-pending-acts">
                         {isApproval ? (
@@ -2040,27 +2040,31 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                               >
                                 {t("rooms.deny")}
                               </button>
-                              <button
-                                type="button"
-                                className="pg-btn pri"
-                                disabled={actionBusy}
-                                onClick={() => void resolvePendingApproval(pa, "once")}
-                                data-testid="room-approve-once"
-                              >
-                                {t("rooms.allowOnce")}
-                              </button>
+                              {!pa.deny_only && (
+                                <button
+                                  type="button"
+                                  className="pg-btn pri"
+                                  disabled={actionBusy}
+                                  onClick={() => void resolvePendingApproval(pa, "once")}
+                                  data-testid="room-approve-once"
+                                >
+                                  {t("rooms.allowOnce")}
+                                </button>
+                              )}
                             </>
                           ) : (
                             <>
-                              <button
-                                type="button"
-                                className="pg-btn pri"
-                                disabled={actionBusy}
-                                onClick={() => void resolvePendingApproval(pa, "once")}
-                                data-testid="room-approve-once"
-                              >
-                                {t("rooms.allowOnce")}
-                              </button>
+                              {!pa.deny_only && (
+                                <button
+                                  type="button"
+                                  className="pg-btn pri"
+                                  disabled={actionBusy}
+                                  onClick={() => void resolvePendingApproval(pa, "once")}
+                                  data-testid="room-approve-once"
+                                >
+                                  {t("rooms.allowOnce")}
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 className="pg-btn danger"

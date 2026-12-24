@@ -373,3 +373,39 @@ test("with no model listed the popover offers only the way to set one up", async
   await expect(page.getByTestId("model-pop")).toHaveCount(0);
   await expect(page.getByTestId("settings")).toBeVisible();
 });
+
+for (const [name, viewport, touch] of [["a phone", { width: 390, height: 844 }, true], ["a short window", { width: 1280, height: 520 }, false]] as const) {
+  test.describe(name, () => {
+    test.use({ viewport, hasTouch: touch, isMobile: touch });
+    test("the picker holds all of itself: only the model list scrolls, the footer stays in view", async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: "reduce" }); // measured at rest, not while it pops in
+      const pop = await openPicker(page);
+      const box = page.locator(".mp-pop");
+      const list = pop.locator(".mp-list");
+      const foot = pop.getByRole("button", { name: "Bot settings" });
+      const rects = () => page.evaluate(() => {
+        const r = (sel: string) => document.querySelector(sel)!.getBoundingClientRect();
+        const b = document.querySelector(".mp-pop")!;
+        return { pop: r(".mp-pop"), foot: r(".mp-pop .mp-f"), pill: r(".mp-wrap > .mp"), over: b.scrollHeight - b.clientHeight, sideways: b.scrollWidth - b.clientWidth };
+      });
+      await expect(foot).toBeInViewport({ ratio: 1 });
+      const at = await rects();
+      expect(at.pop.top).toBeGreaterThanOrEqual(0);
+      expect(at.foot.bottom).toBeLessThanOrEqual(at.pop.bottom);
+      expect(at.pop.bottom).toBeLessThanOrEqual(at.pill.top);
+      expect(at.over).toBe(0);
+      expect(at.sideways).toBe(0);
+      // the last model is reached by scrolling the list, and the footer has not moved
+      await list.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+      await expect(pop.getByTestId("model-opt").last()).toBeInViewport({ ratio: 1 });
+      expect((await rects()).foot.top).toBe(at.foot.top);
+      // a search that finds little makes it shorter, still right above the button; cleared, it is whole again
+      await pop.getByTestId("model-search").fill("terra");
+      await expect.poll(async () => (await box.boundingBox())!.height).toBeLessThan(at.pop.height);
+      await expect.poll(async () => Math.round((await rects()).pop.bottom)).toBe(Math.round(at.pop.bottom));
+      await pop.getByTestId("model-search").fill("");
+      await expect.poll(async () => Math.round((await rects()).pop.height)).toBe(Math.round(at.pop.height));
+      await expect(foot).toBeInViewport({ ratio: 1 });
+    });
+  });
+}

@@ -86,10 +86,14 @@
   display: inline-flex;
   align-items: center;
 }
+/* room under the footer's link for its ring, so the ring alone never makes the picker scroll */
+:is(.window.narrow, :root[data-narrow="true"]) .mp-pop {
+  padding-bottom: 12px;
+}
 .window.narrow .mp-chips {
   gap: 8px 4px;
-  margin-inline: -12px;
-  padding-inline: 12px;
+  margin-inline: -8px;
+  padding-inline: 8px;
 }
 /* the plan list's refresh sits in the panel's right gutter at 44px (runs.css draws it 24) */
 .window.narrow :is(.rn > .pn-sec:first-child .pn-ref, .her-ctl .ui-ib) {

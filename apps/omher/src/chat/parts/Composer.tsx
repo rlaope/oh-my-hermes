@@ -1100,20 +1100,6 @@ export function Composer({
           </div>
         </div>
       </div>
-      {store.ui.look.aura && store.ui.look.palette !== "hermes" && (
-        <button
-          type="button"
-          className="composer-aura-hide"
-          tabIndex={-1}
-          onClick={() => store.setLook({ aura: false })}
-          aria-label={t("look.hideSnowTip")}
-          title={t("look.hideSnowTip")}
-          data-testid="composer-aura-hide"
-        >
-          <span>{t("look.hideSnow")}</span>
-          <CloseIcon />
-        </button>
-      )}
       </div>
       {heldNote && has && (
         <div className="cmp-held" role="note" data-testid="composer-held">

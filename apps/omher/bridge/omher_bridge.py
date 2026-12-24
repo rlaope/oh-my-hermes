@@ -18895,6 +18895,15 @@ def _work_receipt(profile, stored, admission, pid, command) -> dict | None:
             "preview": _work_hash(_terminal_preview(text, TOOL_DETAIL_MAX)) if text and not tool else ""}
 
 
+def _approval_jobs(rows) -> list[dict]:
+    """The jobs a schedule card lists (Hermes v1.1.0), each under Hermes' own number for it. Empty when any row
+    cannot be shown: a person can only allow what they can read, so such a card is never cut down to the rest."""
+    jobs = [{"index": r["index"], "name": r["name"], "summary": r["summary"]} for r in rows
+            if isinstance(r, dict) and type(r.get("index")) is int and isinstance(r.get("name"), str)
+            and isinstance(r.get("summary"), str) and r["summary"].strip()] if isinstance(rows, list) else []
+    return jobs if jobs and len({j["index"] for j in jobs}) == len(rows) else []
+
+
 def _valid_receipt(row) -> bool:
     return (isinstance(row, dict) and set(row) == {"bot", "chat", "turn", "prompt", "choice", "tool", "preview"}
             and all(isinstance(row[k], str) and _WORK_DIGEST.fullmatch(row[k]) for k in ("bot", "chat", "turn", "prompt"))
@@ -19212,6 +19221,7 @@ class FolderChat:
         self.prompt_replay: dict[tuple[str, str], int | None] = {}  # only until the open reply is written
         self.resume_admission: str | None = None
         self.approval_targets: dict[str, dict] = {}  # rule 101: hashes of observed prompts, held until settled
+        self.approval_jobs: dict[str, frozenset[int]] = {}  # open schedule card -> the job numbers it lists (empty: unreadable)
         self.asked: dict[str, tuple[float, float | None]] = {}  # open prompt_id -> (asked at, gateway timeout s)
         self.batches: dict[str, list[str]] = {}  # open batch clarify request id -> question ids, in order
         self.lost_turns: dict[str, int] = {}  # turns Hermes lost in a restart (pending_turns): admission id -> generation
@@ -19455,6 +19465,7 @@ class Conn:
         self.prompt_replay: dict[tuple[str, str], int | None] = {}
         self.resume_admission: str | None = None
         self.approval_targets: dict[str, dict] = {}
+        self.approval_jobs: dict[str, frozenset[int]] = {}
         self.folders: dict[str, FolderChat] = {}  # folder chats and threads this bridge created or listed, by id
         # folder.open and folder.resume take this one at a time (the folder chat cap is checked and filled under it);
         # a folder.resume of a stored id already on its way waits for that one's answer instead of resuming again
@@ -20310,6 +20321,7 @@ class Bridge:
         conn.prompt_replay.clear()
         conn.resume_admission = None
         conn.approval_targets.clear()
+        conn.approval_jobs.clear()
         folders = list(conn.folders.values())
         conn.folders.clear()
         for f in folders:
@@ -20747,6 +20759,7 @@ class Bridge:
         t.prompt_replay.clear()
         t.resume_admission = None
         t.approval_targets.clear()
+        t.approval_jobs.clear()
         t.asked.clear()
         t.batches.clear()
         sid = chat.runtime_id if chat else conn.main_id
@@ -21253,6 +21266,7 @@ class Bridge:
             t.replying.pop(pid, None)
             t.asked.pop(pid, None)
             t.approval_targets.pop(pid, None)
+            t.approval_jobs.pop(pid, None)
         t.prompts[pid] = generation
 
     def _timeout(self, conn: Conn, pid: str, p: dict, chat: FolderChat | None = None) -> dict:
@@ -21270,8 +21284,18 @@ class Bridge:
             if receipt:
                 (chat or conn).approval_targets[pid] = receipt
         choices = [c for c in (p.get("choices") or ["once", "deny"]) if c in ("once", "session", "always", "deny")]
+        listed = {}
+        if p.get("jobs"):
+            # Several scheduled jobs on one card: an allow names the ones to keep. A session or lasting grant would let
+            # Hermes save any later job with no card, one left out here included, so neither is offered.
+            jobs = _approval_jobs(p["jobs"])
+            (chat or conn).approval_jobs[pid] = frozenset(j["index"] for j in jobs)
+            choices = [c for c in choices if c in ("once", "deny")] if jobs else ["deny"]
+            listed = {"jobs": jobs} if jobs else {"deny_only": True}
+        else:
+            (chat or conn).approval_jobs.pop(pid, None)
         cwd = p.get("cwd")
-        await self._chat_emit(conn, chat, "approval.request", request_id=pid,
+        await self._chat_emit(conn, chat, "approval.request", request_id=pid, **listed,
                               **({"receipt_key": receipt["prompt"]} if receipt else {}),
                               **({"cwd": mask_secrets(cwd)} if isinstance(cwd, str) and cwd.strip() else {}),
                               title=str(p.get("description") or "Allow this command?"),
@@ -21324,6 +21348,7 @@ class Bridge:
         t = chat or conn
         t.prompts.pop(pid, None)
         t.approval_targets.pop(pid, None)
+        t.approval_jobs.pop(pid, None)
         asked_at, timeout = t.asked.get(pid, (None, None))
         reason = "cancelled"
         if asked_at is not None and timeout is not None:
@@ -22089,6 +22114,7 @@ class Bridge:
         t.prompt_replay.clear()
         t.resume_admission = None
         t.approval_targets.clear()
+        t.approval_jobs.clear()
         t.asked.clear()
         t.batches.clear()
         t.lost_turns.clear()
@@ -22797,6 +22823,7 @@ class Bridge:
                 t.prompts.pop(rid, None)
                 t.asked.pop(rid, None)
                 t.approval_targets.pop(rid, None)
+                t.approval_jobs.pop(rid, None)
                 if (isinstance(result, dict) and result.get("status") in ("resolved", "already_resolved")
                         and result.get("prompt_id", rid) == rid):
                     t.prompt_replay.pop(("prompt", rid), None)
@@ -22811,11 +22838,37 @@ class Bridge:
             raise BridgeError("bad_request", "need request_id and choice once|session|always|deny")
         conn = await self._conn(p.get("bot"))
         main, chat = await self._target(conn, p)
-        target = (chat or conn).approval_targets.get(rid)
+        t = chat or conn
+        target = t.approval_targets.get(rid)
+        fields = {}
+        if choice != "deny":  # Deny covers the whole card and never names jobs
+            include, listed = p.get("include"), t.approval_jobs.get(rid)
+            if include is not None and (not isinstance(include, list) or not include
+                                        or any(type(i) is not int for i in include)):
+                raise BridgeError("bad_request", "include must list the numbers of the jobs to keep")
+            if listed is not None:
+                if not listed:
+                    raise BridgeError("deny_only", "omher cannot read this request's list of jobs, so it can only be "
+                                                   "denied here. To allow it, answer it in Hermes itself.")
+                if include is None or not listed.issuperset(include):
+                    raise BridgeError("jobs_required", "This request lists several jobs. Choose the ones to keep on "
+                                                       "its card in the chat, or deny it.")
+                if choice != "once":
+                    raise BridgeError("bad_request", "a card that lists jobs takes once or deny")
+            elif include is not None and rid in t.prompts:
+                raise BridgeError("bad_request", "this request lists no jobs")
+            if include is not None:
+                fields["include"] = sorted(set(include))
 
         async def send(gen):
-            return await self._call(conn, "approval.respond", session_id=main, prompt_id=rid, choice=choice,
-                                    execution_generation=gen)
+            try:
+                return await self._call(conn, "approval.respond", session_id=main, prompt_id=rid, choice=choice,
+                                        execution_generation=gen, **fields)
+            except Exception as e:
+                if choice != "deny" and _named(e, "GatewayRPCError") and str(e) == "invalid_params":
+                    raise BridgeError("approval_refused", "Hermes refused this answer. The request still waits: deny "
+                                                          "it here, or answer it in Hermes itself.") from None
+                raise
 
         result = await self._reply_prompt(conn, main, chat, rid, send)
         if isinstance(result, dict) and result.get("status") == "already_resolved":
@@ -26036,6 +26089,8 @@ class Bridge:
                 pa_entry["description"] = mask_secrets(pa["description"].strip())[:300]
             if isinstance(pa.get("reason"), str) and pa["reason"].strip():
                 pa_entry["reason"] = mask_secrets(pa["reason"].strip())[:300]
+            if isinstance(pa.get("approval"), dict) and pa["approval"].get("jobs"):
+                pa_entry["deny_only"] = True  # Hermes' room answer cannot name jobs: it refuses to allow this card
             pending_actions.append(pa_entry)
 
         raw_ctx = res.get("context") if isinstance(res.get("context"), dict) else {}

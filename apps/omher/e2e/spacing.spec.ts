@@ -451,3 +451,29 @@ test.describe("auto split: no blank band", () => {
     }
   });
 });
+
+test("a bot row cut at the list's end never shows a sliver of the mark on its face", async ({ page }) => {
+  await mock("mock.threads", { bot: "kami", threads: ["Release notes", "Nightly build", "Slack alert copy", "Docs dark mode"].map((title, i) => ({ title, ago: (i + 1) * 600 })) });
+  await open(page);
+  await mock("mock.emit", { events: ["friren", "default", "omh-tui"].map((bot) => ({ event: "message", bot, id: `mark-${bot}`, text: "Done." })) });
+  await expect(page.getByTestId("bot-mark")).toHaveCount(3);
+  for (let i = 0; i < 4; i++) await newTerm(page, "shell", WEB);
+  let cuts = 0;
+  for (let h = 760; h <= 920; h += 5) {
+    await page.setViewportSize({ width: 1280, height: h });
+    await page.waitForTimeout(80);
+    const marks = await page.evaluate(() => {
+      const list = document.querySelector<HTMLElement>('[data-testid="side-bots"] > .bot-list')!;
+      const end = list.getBoundingClientRect().bottom - Number(/inset\(0(?:px)? 0(?:px)? (\d+)px/.exec(list.style.clipPath)?.[1] ?? 0);
+      return [...list.querySelectorAll<HTMLElement>(".bot-mark")].map((m) => {
+        const b = m.getBoundingClientRect();
+        return { cut: b.top < end && b.bottom > end + 0.5, whole: b.bottom <= end + 0.5, seen: getComputedStyle(m).visibility === "visible" };
+      });
+    });
+    for (const m of marks) {
+      if (m.cut) cuts++;
+      if (m.cut || m.whole) expect(m.seen, `${h}: ${JSON.stringify(marks)}`).toBe(m.whole);
+    }
+  }
+  expect(cuts).toBeGreaterThan(0);
+});

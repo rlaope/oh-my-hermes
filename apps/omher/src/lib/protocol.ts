@@ -336,6 +336,8 @@ export interface Routine {
 }
 
 export type ApprovalChoice = "once" | "session" | "always" | "deny";
+/** One job of a card that proposes several (Hermes v1.1.0). `index` is Hermes' own number for it. */
+export type ApprovalJob = { index: number; name: string; summary: string };
 
 export type WatchFamily = "channel_watch" | "pr_watch" | "api_watch" | "google_watch" | "vault_watch";
 
@@ -1296,7 +1298,8 @@ export interface OpMap {
     result: { supported: boolean; paused: boolean };
   };
   "approval.respond": {
-    params: { bot: string; request_id: string; choice: ApprovalChoice; session?: string };
+    /** `include`: the `index` of each job to keep, on an allow of a card that lists `jobs`; refused on any other. */
+    params: { bot: string; request_id: string; choice: ApprovalChoice; session?: string; include?: number[] };
     result: Record<string, never>;
   };
   /** One answer (`answer`) for a single question, or every answer of an interview at once (`answers`). */
@@ -1411,6 +1414,8 @@ export interface OpMap {
         command?: string;
         description?: string;
         reason?: string;
+        /** It lists several scheduled jobs, which Hermes takes no allow for from a room. */
+        deny_only?: boolean;
       }[];
       change_events?: boolean;
     };
@@ -2247,6 +2252,10 @@ export type BridgeEvent =
       title: string;
       command: string;
       choices: ApprovalChoice[];
+      /** Several scheduled jobs on one card: an allow names the ones to keep (`include`). */
+      jobs?: ApprovalJob[];
+      /** The card lists jobs this bridge cannot read, so it can only be denied here. */
+      deny_only?: boolean;
       /** Asked inside a subagent: which one (its id and name or task). */
       subagent?: AskSubagent;
       /** The folder the command runs in (agent sessions say it). */
