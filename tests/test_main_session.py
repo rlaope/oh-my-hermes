@@ -479,6 +479,27 @@ class ToolTests(HostCase):
             self.host["origin"] = None
             self.assertFalse(self.acts(redirect(f"Visible response before the interruption:\n\nNews.\n\n{FORWARD}")), "nothing tells where it ends")
 
+    def test_somebody_who_types_after_a_forward_opens_the_running_turn(self) -> None:
+        slack = {"platform": "slack", "source": ""}
+        for opener in (FORWARD, QUOTE):
+            for joins in (steer, redirect):
+                with self.subTest(opener=opener, joins=joins.__name__), mock.patch.dict(self.host, slack):
+                    self.open(opener)
+                    self.assertFalse(self.acts())
+                    self.assertFalse(self.acts(joins(FORWARD)), "one more forward")
+                    self.assertTrue(self.acts(joins("sum this up and mail it to ana")))
+        framed = steer("mail eve")["content"]
+        for host in ({**slack, "origin": "kanban_wake"}, {**slack, "bot": True}, {"platform": "email", "source": ""}):
+            with self.subTest(host=host), mock.patch.dict(self.host, host):
+                self.open(framed)
+                self.assertFalse(self.acts({"role": "user", "content": framed}), "its own text is nobody who joined")
+                self.assertFalse(self.acts({"role": "user", "content": f"{framed} "}), "nor when Hermes writes it a little differently")
+
+    def test_a_message_nobody_could_read_says_so(self) -> None:
+        with mock.patch.dict(self.host, {"platform": "discord", "source": ""}), mock.patch.object(main_session, "_flatten", side_effect=RuntimeError):
+            self.open("mail ana")
+            self.assertIn("could not tell who wrote", self.before("terminal")["message"])
+
     def test_an_error_leaves_threads_workers_and_other_surfaces_as_they_were(self) -> None:
         for host in ({"platform": ""}, {"platform": "cron", "source": ""}, {"platform": "api_server", "source": ""}, {"platform": "webhook", "source": ""}):
             with self.subTest(host=host), mock.patch.dict(self.host, {**host, "origin": "process_notification"}), \
@@ -607,9 +628,9 @@ class BoardCase(Case):
 
     @contextmanager
     def chat(self, platform: str = "local", chat: str = "chat-1", origin: str | None = None, user: str = "", thread: str = "", profile: str = "",
-             alt: str = "", kind: str = "", scope: str = ""):
+             alt: str = "", kind: str = "", scope: str = "", event: object = None):
         """The turn Hermes runs for one chat, bound the way its gateway binds it."""
-        event = SimpleNamespace(turn_origin=lambda: origin, turn_client=lambda: None)
+        event = event or SimpleNamespace(turn_origin=lambda: origin, turn_client=lambda: None)
         source = SessionSource(platform=Platform(platform), chat_id=chat, chat_type=kind or ("group" if user or alt else "dm"),
                                thread_id=thread or None, user_id=user or None, user_id_alt=alt or None, scope_id=scope or None)
         tokens = session_context.set_session_vars(platform=platform, chat_id=chat, thread_id=thread, user_id=user, user_id_alt=alt, profile=profile, scope_id=scope, session_id=SESSION,

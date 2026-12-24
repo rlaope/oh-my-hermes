@@ -18,7 +18,7 @@ import sqlite3
 from typing import Any
 
 from . import card_contract, chat_card, kanban_board_reader, kanban_lifecycle, open_goals, project_shell, runtime_paths
-from .hermes_session_commands import host_command_turn, person_request_text
+from .hermes_session_commands import BACKFILL_SEPARATOR, host_command_turn, person_request_text
 from .jev_consent import _flatten
 from .local_middleware import local_llm_request_middleware
 from .memory_query_sanitizer import GATEWAY_ORIGIN_CLOSING, GATEWAY_ORIGIN_OPENING
@@ -58,9 +58,16 @@ _SENT = re.compile(r"^\[The user sent ", re.MULTILINE)
 _PASSED_ON = re.compile(r"^(?:\[[^\]\n]*\] )?\[(?:Forwarded|Linked) Slack message\b", re.MULTILINE)  # Hermes puts it below the person's words
 # What Hermes writes above the text of a Slack message for its files, also for those of the message it passes on: a forwarded voice clip reads
 # like words. Everything down to the last such note goes.
-_NOTES = re.compile(r"\A.*^(?:\[[^\]\n]*\] )?(?:\[(?:The user sent|User sent|voice message|If you need a closer look) [^\n]*\]|"
+_NOTES = re.compile(r"\A.*^(?:\[[^\]\n]*\] )?(?:\[(?:The user sent|User sent|voice message|If you need a closer look)\b[^\n]*\]|"
                     r"\[Slack attachment notice\](?:\n- [^\n]*)+)[ \t]*$", re.MULTILINE | re.DOTALL)
 _OPEN_NOTE = re.compile(r"^(?:\[[^\]\n]*\] )?\[(?:The user sent|Slack attachment notice)", re.MULTILINE)
+# Text of somebody else that can stand above a forward: where it ends, only its own writer says. The rest of the pattern is what Hermes puts
+# behind a skipped file's name; below the notice it means that the name had a line break and goes on there.
+_OTHERS = re.compile(r"^(?:\[[^\]\n]*\] )?\[(?:Replying to|Quoted message\]|Content of |Thread context|Recent channel messages|New message\])|"
+                     r"was not downloaded: |with HTTP 40[13]\. The bot |returned HTTP 404 and is |because the bot (?:token|does) |"
+                     r"is no longer available \(|: Slack returned an HTML|\. Missing (?:scope: |required Slack scope)", re.MULTILINE)
+_QUOTES = re.compile(r"^(?:\[[^\]\n]*\] )?\[Replying to", re.MULTILINE)
+_ONE_BRACKET = re.compile(r"\[[^\]\n]*\]")
 _CARD_FIELDS = ("title", "body", "assignee", "workspace_kind", "workspace_path", "parents", "board")
 _MACHINES = frozenset({"", "cron", "api_server", "webhook", "msgraph_webhook", "a2a", "acp"})
 _BEGUN = 0.5
@@ -109,6 +116,7 @@ class _Turn:
     hand_over: str
     origin: str | None  # what Hermes itself opened the turn for, until somebody writes into it
     persons: bool = False  # a person's own words, or an order they gave, stand behind it: it may act
+    bot: bool = False
     narrowed: bool | None = None  # whether the chat has the board's tools, without which it hands nothing over; None before OMH saw them
     earlier: Counter[str] | None = None  # messages that joined a turn before this one; nobody joins one before its first request
     results: int = 0  # finished cards this turn tells about
@@ -219,7 +227,7 @@ def _hold(kwargs: dict[str, Any]) -> None:
     home, name = runtime_paths.plugin_home(kwargs.get("hermes_home"), hermes=True), str(kwargs.get("turn_id") or "")
     if not name or name in _turns or card_contract.setting(home, "main_session") != "free":
         return
-    platform, origin, persons = _safe(_seen, kwargs, failed=(_ANYBODY, _UNKNOWN, False))
+    platform, origin, persons = _safe(_seen, kwargs, failed=(_ANYBODY, _UNKNOWN, False))  # which error it was stands in Hermes' log
     if not persons and (platform == "local" or platform not in _MACHINES):
         _turns[name] = _Turn((platform, "", ""), "", frozenset(), "", home, _safe(_hand_over, home, failed=""), origin)
 
@@ -232,31 +240,47 @@ def _seen(kwargs: dict[str, Any]) -> tuple[str, str | None, bool]:
         return "", None, False  # a Hermes without them has no hand-over, so nothing is held back
     platform, origin = bound_session_env("HERMES_SESSION_PLATFORM"), turn_origin()
     typed = platform == "local" and not host_synthesized_turn(kwargs.get("display_kind") or "")  # there only a person writes
-    return platform, origin, not origin and _safe(_who, kwargs, platform, origin, failed=(typed,))[0]
+    who = None if origin else _safe(_who, kwargs, platform, origin)
+    return platform, origin if origin or who else _UNKNOWN, who[0] if who else typed and not origin
 
 
-def _who(kwargs: Mapping[str, Any], platform: str, origin: str | None) -> tuple[bool, bool, str]:
-    """Whether a person stands behind the turn, whether it is an order they gave (`/goal`, `/loop`), and their words."""
+def _who(kwargs: Mapping[str, Any], platform: str, origin: str | None) -> tuple[bool, bool, str, bool]:
+    """Whether a person stands behind the turn, whether it is an order they gave (`/goal`, `/loop`), their words, and whether a bot wrote."""
     from gateway import session_context, session_ingress
 
     message = _flatten(kwargs.get("user_message"))[0]
     said = _RESUMED.sub("", f"{message}\n\n")
-    words = _own_words(said, platform != "local").partition("\n\n[omher] ")[0].strip()
-    source = getattr(session_context._SESSION_TURN_EVENT.get(), "source", None)
-    bot = getattr(source, "is_bot", False) or (session_ingress.admission_author.get() or {}).get("is_bot") or (
+    event = session_context._SESSION_TURN_EVENT.get()
+    typed = getattr(event, "text", None) if platform != "local" else None
+    if not isinstance(typed, str) or not typed.strip() or typed.strip() not in said:
+        typed = ""  # a voice message, an `@` reference that Hermes filled in
+    words = _own_words(said, platform != "local", typed).partition("\n\n[omher] ")[0].strip()
+    bot = getattr(getattr(event, "source", None), "is_bot", False) or (session_ingress.admission_author.get() or {}).get("is_bot") or (
         GATEWAY_ORIGIN_OPENING in said.partition("\n")[0] and _BOTS_NOTE.search(said))  # left over from the turn before
-    order = bool(host_command_turn(message))
+    order = any(host_command_turn(_one_piece(sent)) for sent in (typed, message)) and (bool(words) or not _PASSED_ON.search(message))
     return not (origin or bot or platform == _ANYBODY) and (
-        order or bool(words) and turn_opened_by_person(message, kwargs.get("display_kind") or "")), order, words
+        order or bool(words) and turn_opened_by_person(message, kwargs.get("display_kind") or "")), order, words, bool(bot)
 
 
-def _own_words(text: str, messaging: bool) -> str:
-    """What somebody says or sends of their own. A file counts as words: a worker that waits for it gets its path. Beside a message they pass
-    on it does not, since Hermes writes the same note for that message's files."""
-    own = person_request_text(text, messaging=messaging)
-    if _PASSED_ON.search(own):
-        above = _NOTES.sub("", _PASSED_ON.split(own)[0])
-        return "" if _OPEN_NOTE.search(above) else person_request_text(above.lstrip(), messaging=messaging).strip()
+def _one_piece(text: str) -> str:
+    """The text without the mark at which `person_request_text` cuts: Hermes writes it only below a chat's history, and anybody can write it."""
+    return text.replace(BACKFILL_SEPARATOR, "\n\n[New message] \n")
+
+
+def _own_words(text: str, messaging: bool, typed: str = "") -> str:
+    """What somebody says or sends of their own. A file counts as words: a worker that waits for it gets its path.
+
+    `typed` is the message as Hermes keeps it, without the quote, the history and most notes it puts above. From the first mark of a message
+    they pass on, nothing counts, whatever that message says about its own end. Files beside it do not count, since Hermes writes the same
+    notes for that message's files, and neither does text above it of which nothing tells who wrote it."""
+    raw = typed or text
+    if passed := _PASSED_ON.search(raw):
+        above = _NOTES.sub("", raw[:passed.start()])
+        words = "" if _OTHERS.search(above) or _OPEN_NOTE.search(above) else person_request_text(above.lstrip(), messaging=messaging).strip()
+        return "" if _ONE_BRACKET.fullmatch(words) else words  # the sender's name
+    if not typed and _QUOTES.search(text):  # a quote can hold its own closing mark, so the last one counts
+        text = text.rpartition('"]\n\n')[2] if '"]\n\n' in text else ""
+    own = person_request_text(_one_piece(typed) or text, messaging=messaging and not typed)
     sent = _SENT.search(text, 0, len(text) - len(own))
     return text[sent.start():] if sent else own
 
@@ -285,7 +309,7 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
     person = frozenset() if kind == "dm" or whose in (place, f"{scope}:{place}") else _ids(chat[0], user, other)
     turn = _Turn(chat, key, person, profile or current_profile_name("default"), home,
                  _hand_over(home), turn_origin())
-    turn.persons, order, words = _who(kwargs, chat[0], turn.origin)
+    turn.persons, order, words, turn.bot = _who(kwargs, chat[0], turn.origin)
     if turn.origin != "kanban_wake" and (why := _safe(_nobody, home, failed="")):  # cannot tell: hand over
         left = [f"- {task} \"{rows[-1]['title']}\"" for (_, task), rows in _events(turn, "t.status = 'ready'", kinds=("created",)).items()]
         return {"context": "\n".join([f"[OMH main session] Nobody works on these tasks now. {why}", *left])} if left else None
@@ -491,6 +515,8 @@ def _speaks(joined: str, messaging: bool, answers: list[str]) -> bool:
         if above[1] and not shown and _PASSED_ON.search(text):
             return False  # nothing tells where the answer ends
         text = text.removeprefix(f"{shown}\n\n") if shown else text
+    if BACKFILL_SEPARATOR in f"{text}\n" and not _PASSED_ON.search(text):
+        return False  # a chat's history: Hermes puts none into a running turn, so nothing tells whose words these are
     return bool(_own_words(f"{text}\n\n", messaging).strip())
 
 
@@ -509,7 +535,7 @@ def _narrow(request: Any, turn: _Turn | None) -> dict[str, Any] | None:
     framed = Counter(text for row in rows if row.get("role") == "user" and (text := _flatten(row.get("content"))[0]).startswith(_JOINED))
     turn.earlier = framed if turn.earlier is None else turn.earlier
     joined = framed - turn.earlier
-    if joined and turn.origin and turn_origin() is None:
+    if joined and not (turn.persons or turn.bot) and turn_origin() is None:
         answers = [_flatten(row.get("content"))[0].strip() for row in rows if row.get("role") == "assistant"]
         if any(_speaks(text, turn.chat[0] != "local", answers) for text in joined):
             turn.origin, turn.persons = None, turn.chat[0] != _ANYBODY
@@ -541,8 +567,8 @@ def held(kwargs: Mapping[str, Any]) -> dict[str, str] | None:
     if turn is None or turn.persons or turn.narrowed is False or kwargs.get("tool_name") in _ONLY_READS and not turn.results:
         return None
     if turn.origin == _UNKNOWN:
-        return _refuse("OMH could not tell who wrote this message, so this turn sends and changes nothing. Tell the person, and that sending it again "
-                       "should help.")
+        return _refuse("OMH could not tell who wrote this message because of an error of its own, so this turn sends and changes nothing. Tell the "
+                       "person that, and to send it once more; if that does not help, Hermes' log names the error (omh: main_session).")
     return _refuse("No person's message stands behind this turn, so it sends and changes nothing. Write your answer now, without a tool; "
                    "what else should happen is the person's to say.")
 
