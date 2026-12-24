@@ -424,6 +424,13 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
     ),
     ClassifiedSite(
         "src/plugin_bundle/omh/hooks/tool_hooks.py",
+        "pre_tool_call",
+        INTENTIONAL,
+        "Whatever a gate raises goes on to Hermes unchanged, which logs it and runs the call. Only a turn of the main chat that "
+        "no person started returns its refusal instead, so an error in a gate does not let it act.",
+    ),
+    ClassifiedSite(
+        "src/plugin_bundle/omh/hooks/tool_hooks.py",
         "_rule_directive_or_recorded_fault",
         INTENTIONAL,
         "The point of the handler is the exception the rules module did not anticipate: a "
@@ -1281,8 +1288,9 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
 # Merged with main: 141 - 6 = 135 / 128 - 6 = 122.
 # 135 -> 136 / 122 -> 123: `main_session._safe`, the one guard of the free main chat inside the shared hooks.
 # 136 -> 137 / 123 -> 124: `_look_before_work`, the run of a Kanban card's check before the work begins.
-EXPECTED_HANDLER_COUNT = 137
-EXPECTED_ANCHOR_COUNT = 124
+# 137 -> 138 / 124 -> 125: `pre_tool_call`, which refuses for a turn no person started before it raises a gate's error again.
+EXPECTED_HANDLER_COUNT = 138
+EXPECTED_ANCHOR_COUNT = 125
 
 
 class DerivedSite(NamedTuple):
