@@ -65,8 +65,8 @@ class State:
     yes: bool = False  # they agreed to it, and OMH has not asked again
     agreed_at: int | None = None  # the last run there was at their last yes
     ended: str = ""  # "target" while its card is still open, then "closed"
-    undone: bool = False  # the number is where it should be, but Done when fails
-    stuck: bool = False  # what blocked the card last is that OMH gets no number
+    undone: bool | None = False  # Done when fails since a run, wherever the number is; None: nobody has looked since that run
+    stuck: bool = False  # it is blocked because OMH gets no number, and nothing followed
     answered: bool = False  # they said yes, and nothing followed: Hermes ended in between
     values: dict[int, list[float | None]] = field(default_factory=dict)  # run -> its number, None when none came, and what it was later; 0 is before any
     tokens: dict[int, int] = field(default_factory=dict)  # run -> what Hermes recorded for it
@@ -149,12 +149,11 @@ def state(conn: sqlite3.Connection, task: str) -> State:
                                       "(?, 'blocked', 'completed', 'archived', 'unblocked', 'scheduled', 'claimed') ORDER BY id", (task, card_contract.OUTCOME)):
         said = json.loads(payload or "{}") or {}
         now.answered = kind == card_contract.OUTCOME and ("yes" in said or now.answered)
+        now.stuck = "stuck" in said or kind == card_contract.OUTCOME and now.stuck
         if kind in ("completed", "archived"):  # for good, though Hermes' dashboard can take the card back
             now.ended = "closed"
-        elif kind == "blocked":
-            now.stuck = "stuck" in said
-            if said.get("proposal"):
-                now.asked, now.yes = Terms(**said["proposal"]), False
+        elif said.get("proposal"):
+            now.asked, now.yes = Terms(**said["proposal"]), False
         elif kind != card_contract.OUTCOME:
             continue
         elif "yes" in said:
@@ -253,13 +252,14 @@ def _doubts(card: Mapping[str, Any], now: State) -> tuple[str, str]:
             "Hermes recorded no tokens for one of its runs, so the budget cannot hold. " if uncounted else "")
 
 
-def _put(conn: sqlite3.Connection, task: str, status: str, **said: Any) -> int:
-    """Block or park a card nobody works on, which Hermes does not do with a parked one. The event, or 0 when a worker has just taken it."""
+def _put(conn: sqlite3.Connection, task: str, status: str, seen: str = "", **said: Any) -> int:
+    """Block or park a card nobody works on, which Hermes does not do with a parked one. The event, or 0 when a worker has just taken it or it is
+    not in the status any more in which it was `seen`."""
     from hermes_cli import kanban_db
 
     with kanban_db.write_txn(conn, allow_nested=True):
-        if not conn.execute("UPDATE tasks SET status = ?, block_kind = ? WHERE id = ? AND status NOT IN ('running', 'done', 'archived')",
-                            (status, said.get("kind"), task)).rowcount:
+        if not conn.execute("UPDATE tasks SET status = ?, block_kind = ? WHERE id = ? AND status NOT IN ('running', 'done', 'archived') "
+                            "AND ? IN ('', status)", (status, said.get("kind"), task, seen)).rowcount:
             return 0
         kanban_db._append_event(conn, task, status, said)
         return conn.execute("SELECT MAX(id) FROM task_events WHERE task_id = ?", (task,)).fetchone()[0]
@@ -376,18 +376,20 @@ def settle(conn: sqlite3.Connection, card: sqlite3.Row, home: Path, board: str) 
     noted, run = now.used, max(now.tokens)
     usage(now)
     changed, uncounted = _doubts(card, now) if now.yes else ("", "")
-    why = changed + uncounted
-    if asks := bool(why) or not now.yes:
+    why, fresh = changed + uncounted, run not in now.values
+    # The only cards OMH moves: one that waits for its turn, and one that nothing but the missing number holds. Any other waits for somebody:
+    # a worker's question (Hermes puts the second one into `triage`), a review, a worker Hermes gave up on.
+    parked = card["status"] in ("todo", "ready", "scheduled") or card["status"] == "blocked" and now.stuck
+    if asks := parked and (bool(why) or not now.yes):
         now.asked = _today(card, now.asked)
-    fresh, parked = run not in now.values, card["status"] != "blocked" or now.stuck  # else a worker's question stands
     if not now.ended and (asks or fresh or parked and (now.asked.keep or now.rests)):
         try:
             value, problem = measure(now.asked), ""
         except ValueError as error:
             value, problem = None, " ".join(str(error).split())
         stands, ended = now.asked.met(value), ""
-        undone = bool(now.undone and stands and not asks)
-        if stands and not asks and (fresh or not now.asked.keep):
+        undone = None if fresh or asks and now.undone else now.undone
+        if stands and not asks and (undone is None or not now.asked.keep):
             undone = bool(problem := _not_done(home, board, task))
             ended = "" if undone or now.asked.keep else "target"
             problem = problem and f"The number is where it should be, but the card stays open: {problem}"
@@ -398,7 +400,7 @@ def settle(conn: sqlite3.Connection, card: sqlite3.Row, home: Path, board: str) 
                 _note(conn, task, run=run, value=value, ended=ended, undone=undone, tokens=now.tokens)
                 kanban_db.add_comment(conn, task, "omh", f"{story(now)}\n{problem}".strip())
                 if now.asked.keep and not asks and not fresh and value is not None:  # a worker is due now, not when the last one said
-                    _put(conn, task, "scheduled", reason=f"The number is {_amount(value)} now.{open_goals.next_look()}")
+                    _put(conn, task, "scheduled", card["status"], reason=f"The number is {_amount(value)} now.{open_goals.next_look()}")
     elif now.used > noted:
         _note(conn, task, tokens=now.tokens)
     if now.ended or now.yes and not changed and now.used >= now.asked.budget:
@@ -411,7 +413,8 @@ def settle(conn: sqlite3.Connection, card: sqlite3.Row, home: Path, board: str) 
             return f"{story(now)}; {_amount(value)} now, where it should be", True
         if card["status"] != "blocked":
             open_goals.quiet(conn, task)
-            _put(conn, task, "blocked", reason=f"◎ OMH: The metric gives no number, so no worker starts. {problem}", kind="needs_input", stuck=True)
+            _put(conn, task, "blocked", card["status"], reason=f"◎ OMH: The metric gives no number, so no worker starts. {problem}",
+                 kind="needs_input", stuck=True)
     return story(now), False
 
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 from datetime import datetime
+import itertools
 import json
 import os
 from pathlib import Path
@@ -894,6 +895,183 @@ class KeepTests(OutcomeCase):
         self.assertEqual(self.told(), [tid])
         self.assertIn("May I drop", self.person("hm"))
         self.assertEqual(self.says(tid)["action"], "modify")
+
+    def in_every(self, status: str, left: str, tid: str = "") -> str:
+        """A number to keep that went out once. Its worker left it `left`, with the check as `self.fails` says, and the card is `status` now."""
+        def asks() -> None:
+            with mock.patch.object(open_goals, "_no_question", return_value=""):
+                self.assertTrue(self.worker(tid, "kanban_block", reason="May I drop the notes?", kind="needs_input").get("ok"))
+
+        def works() -> None:
+            self.assertIn("one run of it", self.begins(tid)["context"])
+            self.uses(f"run-{self.number}", 10)
+
+        self.at = "in"
+        tid, self.at = self.kept(), "out"
+        self.look()
+        works()
+        if status == "triage":  # Hermes puts a second question of one card there
+            asks()
+            self.look()
+            self.told()
+            self.says(tid)
+            works()
+        self.at = left
+        if status in ("triage", "question"):
+            asks()
+        elif status == "review":
+            with kbc.connect_closing() as conn:
+                self.assertTrue(kb.request_review(conn, tid, summary="look at it", expected_run_id=int(self.runs[tid])))
+        elif status != "running":
+            self.assertTrue(self.worker(tid, "kanban_schedule", reason="did a part").get("ok"))
+        self.look(HOUR / 2)
+        if status == "no number":
+            self.at = "gone"
+            self.look(HOUR / 2)
+        with kbc.connect_closing() as conn:
+            if status == "todo":
+                self.before_it = kb.create_task(conn, title="first this", assignee="default")
+                kb.link_tasks(conn, self.before_it, tid)
+            if status in ("todo", "ready"):
+                self.assertTrue(kb.unblock_task(conn, tid))
+        self.told()
+        return tid
+
+    def kept_state(self):
+        """The board with its runs, what was told and the clock; calling it brings them back."""
+        told, now, runs = main_session._told(), self.clock.now, dict(self.runs)
+        with kbc.connect_closing() as conn:
+            tables = [name for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
+            board = {table: [tuple(row) for row in conn.execute(f"SELECT * FROM {table}")] for table in tables}
+
+        def back() -> None:
+            self.clock.now = now
+            self.runs.update(runs)
+            main_session.told_path().write_text(json.dumps(told), encoding="utf-8")
+            with kbc.connect_closing() as conn, kb.write_txn(conn):
+                for table, rows in board.items():
+                    conn.execute(f"DELETE FROM {table}")
+                    for row in rows:
+                        conn.execute(f"INSERT INTO {table} VALUES ({','.join('?' * len(row))})", row)
+        return back
+
+    def test_wherever_the_card_is_no_question_and_no_repair_is_lost(self) -> None:
+        """Every status, times what the last run left, times two moves of the number, times the check: it stays where somebody else holds it, and
+        once they let it go, it ends where the number and the check say."""
+        numbers = {"in": 5.0, "out": 8.0, "gone": ValueError("no such file")}
+        stays = {"triage": "triage", "question": "blocked", "running": "running", "review": "review"}
+        self.enterContext(mock.patch.object(outcome_card, "measure", lambda *_: mock.Mock(side_effect=[numbers[self.at]])()))
+        self.enterContext(mock.patch.object(outcome_card, "_not_done", lambda *_: "the check fails" if self.fails else ""))
+        # Nine tenths of the time: Hermes' ledger of looks, and the journal a board writes back when its last connection closes.
+        self.enterContext(mock.patch.object(open_goals, "_before", return_value=()))
+        self.enterContext(kbc.connect_closing())
+        for status, self.fails, left in itertools.product((*stays, "todo", "ready", "scheduled", "no number"), (False, True), numbers):
+            tid = self.in_every(status, left)
+            start = {**stays, "no number": "blocked"}.get(status, status)
+            again = self.kept_state()
+            for then, last in itertools.product(numbers, numbers):
+                with self.subTest(status=status, fails=self.fails, left=left, then=then, last=last):
+                    again()
+                    self.assertIn(self.status(tid), (start, "blocked") if left == "gone" else (start,))
+                    for self.at, later in ((then, HOUR / 2), (last, DAY)):
+                        self.look(later)
+                        self.assertEqual(self.status(tid), stays.get(status, self.status(tid)))
+                    if status in ("triage", "question"):
+                        self.told()
+                        self.assertIn("May I drop", self.person("hm"))
+                        self.says(tid)
+                    elif status == "running":
+                        self.assertTrue(self.worker(tid, "kanban_schedule", reason="did a part").get("ok"))
+                    with kbc.connect_closing() as conn:
+                        if status == "review":
+                            self.assertTrue(kb.reopen_review_task(conn, tid))
+                        elif status == "todo":
+                            self.assertIsNone(kb.claim_task(conn, tid))
+                            kb.archive_task(conn, self.before_it)
+                        kb.recompute_ready(conn)
+                    self.look()
+                    self.look(DAY)
+                    if self.status(tid) == "ready":
+                        self.run_of(tid)
+                    self.assertEqual(self.status(tid), {"in": "running" if self.fails else "scheduled", "out": "running", "gone": "blocked"}[last])
+            again()
+            with kbc.connect_closing() as conn:
+                kb.archive_task(conn, tid)
+
+    def test_a_question_of_its_worker_comes_before_one_of_omhs_own(self) -> None:
+        for tokens, body, why in ((0, KEEP, "recorded no tokens"), (100, KEEP.replace("at most 5", "at most 6"), "changed after your yes")):
+            with self.subTest(why=why):
+                self.left(5)
+                tid = self.kept()
+                self.left(8)
+                self.look()
+                self.begins(tid)
+                self.uses(f"run-{self.number}", tokens)
+                with mock.patch.object(open_goals, "_no_question", return_value=""):
+                    self.worker(tid, "kanban_block", reason="May I drop the notes?", kind="needs_input")
+                self.on_the_board(tid, "body = ?", f"Stays open: no end\n{body}")
+                for asked in ("May I drop", why):
+                    self.look(HOUR / 2)
+                    self.assertEqual(self.told(), [tid])
+                    self.assertIn(asked, self.person("hm"))
+                    self.assertEqual(self.says(tid)["action"], "modify")
+                    said = self.begins(tid)
+                self.assertIn("one run of it", said["context"])
+                self.person("stop that")
+                self.calls("kanban_block", task_id=tid)
+
+    def test_a_question_asked_while_the_number_is_measured_stands(self) -> None:
+        for left in (5, None):
+            with self.subTest(left=left):
+                self.left(5)
+                tid, measure = self.kept(), outcome_card.measure
+                self.left(8)
+                self.look()
+
+                def meanwhile(*args):
+                    self.begins(tid)
+                    self.uses(f"run-{self.number}", 100)
+                    with mock.patch.object(open_goals, "_no_question", return_value=""):
+                        self.worker(tid, "kanban_block", reason="May I drop the notes?", kind="needs_input")
+                    (self.repo / "todo.txt").unlink() if left is None else self.left(left)
+                    return measure(*args)
+
+                with mock.patch.object(outcome_card, "measure", meanwhile):
+                    self.look(HOUR / 2)
+                self.assertEqual(self.status(tid), "blocked")
+                self.look(HOUR / 2)
+                self.assertEqual(self.told(), [tid])
+                self.assertIn("May I drop", self.person("hm"))
+                self.person("stop that")
+                self.calls("kanban_block", task_id=tid)
+
+    def test_a_worker_hermes_gave_up_on_gets_its_day_whatever_the_number_does(self) -> None:
+        tid = self.kept()
+        (self.repo / "todo.txt").unlink()
+        self.look()
+        self.left(8)
+        self.look(HOUR)
+        self.run_of(tid)
+        with kbc.connect_closing() as conn:
+            kb._record_task_failure(conn, tid, "exit 1", outcome="crashed", failure_limit=1, release_claim=True, end_run=True)
+        for left in (8, 5, 8):
+            self.left(left)
+            self.assertIn("nothing to do before", self.look(HOUR))
+        self.assertIn("woken", self.look(DAY))
+
+    def test_a_check_that_failed_is_not_forgotten_when_the_terms_change(self) -> None:
+        with mock.patch.object(outcome_card, "_not_done", return_value="the check fails"):
+            tid = self.kept()
+            self.left(8)
+            self.look()
+            self.run_once(tid, 4)
+            self.look()
+            self.on_the_board(tid, "body = replace(body, 'keep at most 5', 'keep at most 6')")
+            self.look()
+            self.told()
+            self.person("hm")
+            self.says(tid)
+            self.assertIn("woken", self.look())
 
     def test_a_restart_between_any_two_writes_loses_nothing(self) -> None:
         for left, status, history in ((8, "ready", "5 → 8"), (None, "blocked", "5 → ?")):
