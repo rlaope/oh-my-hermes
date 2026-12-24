@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 from _cli_harness import run_cli
+from _installer_home import InstallerNeedsItsOwnHome, own_home
 
 # A whole-pack install.sh forks mkdir/cp per file; Windows runners take close to
 # a minute for the full pack, so allow three.
@@ -172,11 +173,15 @@ class CommittedPackTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("sh"), "POSIX shell unavailable")
 class InstallTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.enterClassContext(patch("subprocess.Popen", InstallerNeedsItsOwnHome))
+
     def test_claude_installer_writes_the_short_descriptions_and_codex_keeps_portable_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp).resolve()
             for host in ("claude", "codex"):
-                result = subprocess.run(["sh", str(ROOT / f".{host}/install.sh")], cwd=repo,
+                result = subprocess.run(["sh", str(ROOT / f".{host}/install.sh")], cwd=repo, env=own_home(repo),
                                         capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
                 self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(tree(repo / ".claude/skills"), tree(ROOT / ".claude/agent-skills"))
@@ -226,7 +231,7 @@ class InstallTests(unittest.TestCase):
                 code, output, error = run_cli(["install", "--target", "agents", "--host", "claude", "--json"])
             self.assertEqual(code, 0, error)
             self.assertEqual(json.loads(output)["projection"], "fresh")
-            result = subprocess.run(["sh", str(ROOT / ".claude/install.sh")], cwd=script,
+            result = subprocess.run(["sh", str(ROOT / ".claude/install.sh")], cwd=script, env=own_home(root),
                                     capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(tree(cli / ".claude/skills"), tree(script / ".claude/skills"))

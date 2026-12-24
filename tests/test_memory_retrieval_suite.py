@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ast
 import copy
+import functools
 import hashlib
 import json
 from pathlib import Path
@@ -30,6 +31,7 @@ load_local_package()
 from omh.workflows.memory_evaluation import (
     RETRIEVAL_EVALUATION_SCHEMA_VERSION,
     RETRIEVAL_IDENTITY_FIELDS,
+    _retrieval_totals,
     compare_retrieval_reports,
     retrieval_report_identity,
     run_memory_evaluation,
@@ -42,6 +44,9 @@ from omh.workflows.memory_retrieval_fixtures import (
     materialize_fixture_record,
 )
 
+# Two records are recalled, so an order fault and a missing record both show.
+_PLAIN_CASE = "exact_and_partial_relevance"
+_ONE_RECORD_CASE = "partial_match_never_falls_back"
 _SOURCE_ROOT = Path(__file__).resolve().parents[1] / "src" / "workflows"
 
 
@@ -51,6 +56,29 @@ def _case(case_id: str) -> dict:
 
 def _serialize(report: dict) -> str:
     return json.dumps(report, sort_keys=True, separators=(",", ":"))
+
+
+@functools.lru_cache(maxsize=1)
+def _whole_corpus_report() -> dict:
+    return run_memory_retrieval_evaluation(target_revision="rev-a")
+
+
+def _retained_report() -> dict:
+    """The whole corpus against the production builder, evaluated once for this file."""
+    return copy.deepcopy(_whole_corpus_report())
+
+
+def _evaluate(*case_ids: str, **kwargs) -> dict:
+    """The named cases and the plain two-record one.
+
+    Each case has its own store, so a fault seeded into one reads the same
+    without the rest. The plain case shows the fault is counted once, under
+    its own name, and not wherever the leaking builder runs.
+    """
+    names = {*case_ids, _PLAIN_CASE}
+    report = run_memory_retrieval_evaluation(cases=tuple(case for case in RETRIEVAL_CASES if case["case_id"] in names), **kwargs)
+    assert report["case_count"] == len(names), names
+    return report
 
 
 def _case_result(report: dict, case_id: str) -> dict:
@@ -96,14 +124,14 @@ def _leak_builder(record_id: str, source_case_id: str):
 
 class RetrievalSuiteDeterminismTests(unittest.TestCase):
     def test_identical_inputs_produce_identical_report_bytes(self) -> None:
-        first = run_memory_retrieval_evaluation(target_revision="rev-a")
+        first = _retained_report()
         second = run_memory_retrieval_evaluation(target_revision="rev-a")
 
         self.assertEqual(_serialize(first), _serialize(second))
         self.assertEqual(first["schema_version"], RETRIEVAL_EVALUATION_SCHEMA_VERSION)
 
     def test_the_retained_corpus_passes_against_the_production_recall_builder(self) -> None:
-        report = run_memory_retrieval_evaluation()
+        report = _retained_report()
 
         self.assertTrue(report["passed"], report["summary"])
         self.assertEqual(report["summary"]["failed_cases"], 0)
@@ -117,7 +145,7 @@ class RetrievalSuiteDeterminismTests(unittest.TestCase):
         self.assertNotEqual(fixture_digest(RETRIEVAL_CASES), fixture_digest(tuple(changed)))
 
     def test_the_report_is_bound_to_fixture_configuration_clock_and_revision(self) -> None:
-        report = run_memory_retrieval_evaluation(target_revision="rev-a")
+        report = _retained_report()
         identity = retrieval_report_identity(report)
 
         self.assertEqual(set(identity), set(RETRIEVAL_IDENTITY_FIELDS))
@@ -200,11 +228,12 @@ class SeededRegressionTests(unittest.TestCase):
             pack = build_project_memory_recall_pack(paths, query, **kwargs)
             return {**pack, "included_records": list(reversed(pack["included_records"]))}
 
-        report = run_memory_retrieval_evaluation(pack_builder=_reversed)
+        report = _evaluate(_ONE_RECORD_CASE, pack_builder=_reversed)
 
         self.assertFalse(report["passed"])
         self.assertLess(report["summary"]["exact_order_cases"], report["case_count"])
-        self.assertGreater(report["summary"]["failed_cases"], 0)
+        # One failed case fails the report although the other one passes.
+        self.assertEqual((report["summary"]["passed_cases"], report["summary"]["failed_cases"]), (1, 1))
 
     def test_a_seeded_expected_hit_regression_fails_the_suite(self) -> None:
         from omh.memory import build_project_memory_recall_pack
@@ -213,16 +242,28 @@ class SeededRegressionTests(unittest.TestCase):
             pack = build_project_memory_recall_pack(paths, query, **kwargs)
             return {**pack, "included_records": pack["included_records"][1:]}
 
-        report = run_memory_retrieval_evaluation(pack_builder=_drops_the_leader)
+        report = _evaluate(pack_builder=_drops_the_leader)
 
         self.assertFalse(report["passed"])
         self.assertGreater(report["summary"]["missing_inclusion_count"], 0)
         self.assertLess(report["summary"]["expected_hit_count"], report["summary"]["expected_included_count"])
 
+    def test_the_totals_count_every_case_of_the_corpus(self) -> None:
+        """The seeded faults below run on a few cases, so a sum that stops early passes there."""
+        cases = _retained_report()["cases"]
+        for case in cases:
+            case["contamination"] = {name: 1 for name in case["contamination"]}
+            case["budget_violations"] = [{}]
+
+        totals = _retrieval_totals(cases)
+
+        self.assertEqual({totals[f"{name}_contamination"] for name in CONTAMINATION_CLASSES}, {len(RETRIEVAL_CASES)})
+        self.assertEqual(totals["budget_violation_count"], len(RETRIEVAL_CASES))
+
     def test_a_seeded_scope_leak_increments_the_scope_counter_and_fails(self) -> None:
         builder = _leak_builder("mem_r51_other_scope", "scope_lens_isolates_a_foreign_scope")
 
-        report = run_memory_retrieval_evaluation(pack_builder=builder)
+        report = _evaluate("scope_lens_isolates_a_foreign_scope", pack_builder=builder)
         case = _case_result(report, "scope_lens_isolates_a_foreign_scope")
 
         self.assertFalse(report["passed"])
@@ -236,7 +277,7 @@ class SeededRegressionTests(unittest.TestCase):
     def test_a_seeded_perspective_leak_increments_the_perspective_counter_and_fails(self) -> None:
         builder = _leak_builder("mem_r62_theirs", "perspective_lens_isolates_another_actors_record")
 
-        report = run_memory_retrieval_evaluation(pack_builder=builder)
+        report = _evaluate("perspective_lens_isolates_another_actors_record", pack_builder=builder)
 
         self.assertFalse(report["passed"])
         self.assertEqual(report["summary"]["foreign_perspective_contamination"], 1)
@@ -245,7 +286,7 @@ class SeededRegressionTests(unittest.TestCase):
     def test_a_seeded_expiry_leak_increments_the_expired_counter_and_fails(self) -> None:
         builder = _leak_builder("mem_r31_expired", "expired_volatile_record_leaves_the_pack")
 
-        report = run_memory_retrieval_evaluation(pack_builder=builder)
+        report = _evaluate("expired_volatile_record_leaves_the_pack", pack_builder=builder)
         case = _case_result(report, "expired_volatile_record_leaves_the_pack")
 
         self.assertFalse(report["passed"])
@@ -258,7 +299,7 @@ class SeededRegressionTests(unittest.TestCase):
     def test_a_seeded_archive_leak_increments_the_archive_counter_and_fails(self) -> None:
         builder = _leak_builder("mem_r91_archived", "archive_tier_leaves_the_default_pack_named")
 
-        report = run_memory_retrieval_evaluation(pack_builder=builder)
+        report = _evaluate("archive_tier_leaves_the_default_pack_named", pack_builder=builder)
 
         self.assertFalse(report["passed"])
         self.assertEqual(report["summary"]["archived_contamination"], 1)
@@ -266,7 +307,7 @@ class SeededRegressionTests(unittest.TestCase):
     def test_a_seeded_stale_leak_increments_the_stale_counter_and_fails(self) -> None:
         builder = _leak_builder("mem_r41_stale", "stale_review_is_excluded_by_default")
 
-        report = run_memory_retrieval_evaluation(pack_builder=builder)
+        report = _evaluate("stale_review_is_excluded_by_default", pack_builder=builder)
 
         self.assertFalse(report["passed"])
         self.assertEqual(report["summary"]["stale_contamination"], 1)
@@ -280,7 +321,7 @@ class SeededRegressionTests(unittest.TestCase):
             pack = build_project_memory_recall_pack(paths, query, **{**kwargs, "limit": 99, "max_chars": None})
             return {**pack, "truncated": bool(kwargs.get("limit", 6) < len(pack["included_records"]))}
 
-        report = run_memory_retrieval_evaluation(pack_builder=_ignores_the_budget)
+        report = _evaluate("record_limit_truncation_reports_over_budget", "character_budget_truncation_is_reported_separately", pack_builder=_ignores_the_budget)
         case = _case_result(report, "record_limit_truncation_reports_over_budget")
 
         self.assertFalse(report["passed"])
@@ -290,6 +331,19 @@ class SeededRegressionTests(unittest.TestCase):
             [("record_limit_exceeded", 2, 4)],
         )
         self.assertEqual(report["summary"]["missing_inclusion_count"], 0)
+
+    def test_a_pack_that_wrongly_says_it_was_cut_fails_on_its_budget(self) -> None:
+        from omh.memory import build_project_memory_recall_pack
+
+        def _says_truncated(paths, query="", **kwargs):
+            return {**build_project_memory_recall_pack(paths, query, **kwargs), "truncated": True}
+
+        report = _evaluate(pack_builder=_says_truncated)
+
+        self.assertFalse(report["passed"])
+        self.assertEqual(
+            [row["violation"] for row in _case_result(report, _PLAIN_CASE)["budget_violations"]], ["truncation_flag_drift"]
+        )
 
     def test_a_seeded_ineligible_evidence_regression_fails_the_stale_inspection_case(self) -> None:
         """--include-stale must deliver the stale record still marked ineligible."""
@@ -303,7 +357,7 @@ class SeededRegressionTests(unittest.TestCase):
             ]
             return {**pack, "included_records": included}
 
-        report = run_memory_retrieval_evaluation(pack_builder=_blesses_the_stale_record)
+        report = _evaluate("include_stale_surfaces_the_record_carrying_ineligible_evidence", pack_builder=_blesses_the_stale_record)
         case = _case_result(report, "include_stale_surfaces_the_record_carrying_ineligible_evidence")
 
         self.assertFalse(case["passed"])
@@ -311,7 +365,7 @@ class SeededRegressionTests(unittest.TestCase):
 
     def test_every_finding_names_the_fixture_record_and_both_dispositions(self) -> None:
         builder = _leak_builder("mem_r51_other_scope", "scope_lens_isolates_a_foreign_scope")
-        report = run_memory_retrieval_evaluation(pack_builder=builder)
+        report = _evaluate("scope_lens_isolates_a_foreign_scope", pack_builder=builder)
 
         findings = [
             row
@@ -330,8 +384,8 @@ class SeededRegressionTests(unittest.TestCase):
 
 class RetrievalReportComparisonTests(unittest.TestCase):
     def test_reports_with_different_revisions_refuse_comparison(self) -> None:
-        left = run_memory_retrieval_evaluation(target_revision="rev-a")
-        right = run_memory_retrieval_evaluation(target_revision="rev-b")
+        left = _evaluate(target_revision="rev-a")
+        right = _evaluate(target_revision="rev-b")
 
         comparison = compare_retrieval_reports(left, right)
 
@@ -339,7 +393,7 @@ class RetrievalReportComparisonTests(unittest.TestCase):
         self.assertEqual(comparison["mismatched_identity_fields"], ["target_revision"])
 
     def test_reports_with_a_different_fixture_digest_refuse_comparison(self) -> None:
-        left = run_memory_retrieval_evaluation(target_revision="rev-a")
+        left = _retained_report()
         right = {**copy.deepcopy(left), "fixture_digest": "0" * 64}
 
         comparison = compare_retrieval_reports(left, right)
@@ -354,8 +408,8 @@ class RetrievalReportComparisonTests(unittest.TestCase):
             pack = build_project_memory_recall_pack(paths, query, **kwargs)
             return {**pack, "included_records": list(reversed(pack["included_records"]))}
 
-        left = run_memory_retrieval_evaluation(target_revision="rev-a")
-        right = run_memory_retrieval_evaluation(target_revision="rev-a", pack_builder=_reversed)
+        left = _evaluate(target_revision="rev-a")
+        right = _evaluate(target_revision="rev-a", pack_builder=_reversed)
 
         comparison = compare_retrieval_reports(left, right)
 
@@ -398,14 +452,14 @@ class RetrievalExecutionBoundaryTests(unittest.TestCase):
             (store / "existing.json").write_text(json.dumps(record, sort_keys=True), encoding="utf-8")
             before = hashlib.sha256(b"".join(sorted(path.read_bytes() for path in (root / ".omh").rglob("*") if path.is_file()))).hexdigest()
 
-            report = run_memory_retrieval_evaluation()
+            report = _evaluate()
 
             after = hashlib.sha256(b"".join(sorted(path.read_bytes() for path in (root / ".omh").rglob("*") if path.is_file()))).hexdigest()
             self.assertEqual(before, after)
             self.assertNotIn(str(root), _serialize(report))
 
     def test_the_report_states_its_offline_execution_and_claim_boundary(self) -> None:
-        report = run_memory_retrieval_evaluation()
+        report = _retained_report()
 
         self.assertIn("no model call", report["execution_boundary"])
         self.assertIn("never execution, review, CI, merge", report["claim_boundary"])
@@ -425,7 +479,14 @@ class RetrievalSchemaCompatibilityTests(unittest.TestCase):
 
 class RetrievalSuiteCliTests(unittest.TestCase):
     def test_the_cli_writes_the_report_and_exits_zero_when_the_corpus_passes(self) -> None:
-        with TemporaryDirectory() as tmp:
+        asked: list[dict] = []
+
+        def _plain_case_only(**kwargs) -> dict:
+            asked.append(kwargs)
+            return _evaluate(**kwargs)
+
+        evaluator = mock.patch("omh.commands.memory.run_memory_retrieval_evaluation", side_effect=_plain_case_only)
+        with evaluator, TemporaryDirectory() as tmp:
             root = Path(tmp)
             output = root / "retrieval.json"
             status, stdout, stderr = run_cli(
@@ -433,6 +494,8 @@ class RetrievalSuiteCliTests(unittest.TestCase):
             )
 
             self.assertEqual((status, stderr), (0, ""))
+            # The command names no cases: it asks for the whole retained corpus.
+            self.assertEqual(asked, [{"target_revision": "rev-a"}])
             payload = json.loads(stdout)
             self.assertEqual(payload["schema_version"], RETRIEVAL_EVALUATION_SCHEMA_VERSION)
             self.assertTrue(payload["passed"])
@@ -440,7 +503,7 @@ class RetrievalSuiteCliTests(unittest.TestCase):
             self.assertEqual(payload, json.loads(output.read_text(encoding="utf-8")))
 
     def test_the_cli_exits_non_zero_when_the_report_fails(self) -> None:
-        failing = {**run_memory_retrieval_evaluation(), "passed": False}
+        failing = {**_retained_report(), "passed": False}
         with mock.patch("omh.commands.memory.run_memory_retrieval_evaluation", return_value=failing):
             status, stdout, _stderr = run_cli(["memory", "recall-suite"])
 
