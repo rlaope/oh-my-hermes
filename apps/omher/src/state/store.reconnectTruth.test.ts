@@ -4,7 +4,7 @@
 // - a thread that finished during the outage reads done, not "Connection to Hermes lost"
 // - a thread's held message waits for the thread's re-read (it went out before thread.list and failed)
 // - a thread Hermes runs or that waits on the person, never opened in this run, is read without a click
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createStore, selectAsks, type BridgeLike } from "./store";
 import type { BridgeEvent, Msg, WorkLog } from "../lib/protocol";
 import { foldApprovalReceipts, orderTimeline } from "../chat/parts/liveFace";
@@ -130,6 +130,8 @@ function fixture(o: Opts = {}) {
   };
 }
 const settle = (ms = 80) => new Promise((r) => setTimeout(r, ms));
+/** Waits for what the test is about to read, however slow the machine: a reconnect re-reads over several timers. */
+const until = (seen: () => boolean) => vi.waitFor(() => expect(seen()).toBe(true), { timeout: 4000, interval: 10 });
 const TH = "fold:kami:th1";
 
 const active: WorkLog = {
@@ -327,7 +329,7 @@ it("a thread that finished while the bridge was away reads done, not connection 
     ],
   };
   f.status("open");
-  await settle();
+  await until(() => f.store.getState().chats[TH].lastTurn?.outcome !== "interrupted");
   const chat = f.store.getState().chats[TH];
   expect(chat.turn).toBeNull();
   expect(chat.lastTurn?.outcome).toBe("done");
@@ -355,6 +357,7 @@ it("a message held in a running thread waits for the thread's re-read after a re
   f.status("connecting");
   expect(f.store.getState().chats[TH].stale).toBe(true);
   f.status("open");
+  await until(() => !f.store.getState().chats[TH].queue?.length);
   await settle();
   const after = f.calls.slice(f.calls.map((c) => c.op).lastIndexOf("bots.list"));
   const send = after.findIndex((c) => c.op === "chat.send" && c.params.session === "th1");
@@ -506,6 +509,7 @@ it("an SSH bot's thread chat is read again after a reconnect, its held message a
   f.status("connecting");
   expect(f.store.getState().chats[SSH_TH].stale).toBe(true);
   f.status("open");
+  await until(() => !f.store.getState().chats[SSH_TH].queue?.length);
   await settle();
   const after = f.calls.slice(f.calls.map((c) => c.op).lastIndexOf("bots.list"));
   const open = after.findIndex((c) => c.op === "thread.open" && c.params.bot === SSH && c.params.thread === "th1");
