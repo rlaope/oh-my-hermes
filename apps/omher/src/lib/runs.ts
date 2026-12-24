@@ -61,7 +61,13 @@ export interface RunNode {
   pr?: NodePr;
   /** A running helper whose log has not moved for 10 minutes: when it last wrote (epoch seconds). Not a failure. */
   quiet?: number;
+  /** A node its record still holds open (`state` is "running") while every helper of its last attempt has ended, and
+   *  when the last one did: nobody works on it, and the bot has not settled it (bridge `attach_delegations`). */
+  returned?: { outcome: "done" | "failed" | "cancelled"; at?: number };
 }
+
+/** A node somebody is working on now: running, and its helper has not ended. */
+export const isWorking = (n: Pick<RunNode, "state" | "returned">) => n.state === "running" && !n.returned;
 
 /** A pull request's state as GitHub says it (`unknown`: no `gh`, no login, no network, or no repository). */
 export type PrState = "open" | "merged" | "closed" | "draft" | "unknown";
@@ -176,6 +182,8 @@ export type AgentRunSummary = Omit<AgentRun, "nodes"> & {
   /** Its running nodes that are quiet, each with its last log time (bridge `run_summary`): a helper going quiet or
    *  writing again moves no time and no count, so an open graph re-reads on this. */
   quiet?: Record<string, number>;
+  /** Its open nodes whose helper has ended, each with how (bridge `run_summary`); not in `counts.running`. */
+  returned?: Record<string, string>;
 };
 
 /** `runs.get`: the run plus each node's handoff text (at most 8000 chars). */
@@ -207,7 +215,7 @@ export function countsOf(run: Pick<AgentRun, "nodes">): RunCounts {
   let fixed = 0;
   for (const n of run.nodes) {
     if (n.state === "done") c.done++;
-    else if (n.state === "running") c.running++;
+    else if (isWorking(n)) c.running++;
     else if (n.state === "failed" || n.state === "blocked") {
       if (isRepaired(n, run.nodes)) fixed++;
       else c.failed++;

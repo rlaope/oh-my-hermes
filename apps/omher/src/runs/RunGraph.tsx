@@ -10,7 +10,7 @@
 // Nothing here changes a run.
 import { harnessByName } from "../harness/registry";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as RPE, type ReactNode } from "react";
-import type { AgentRun } from "../lib/runs";
+import { isWorking, type AgentRun } from "../lib/runs";
 import { t } from "../i18n";
 import { AgentIcon, ModelIcon, PrIcon } from "../ui";
 import { boxText, durationOf, estimate, factsOf, GEOMETRY, layoutBoxes, movedLines, statusOf, titleOf, titleParts, twoLineTitle, waitRows, type BoxLayout, type Mark, type Measure, type Rect, type StatusIcon } from "./boxView";
@@ -237,7 +237,7 @@ export function RunGraph({
         rect,
         new Set(Object.keys(over).filter((id) => lay.at.has(id))),
         (id) => statusOf(byId.get(id)!, run).tone,
-        (id) => byId.get(id)!.state === "running",
+        (id) => isWorking(byId.get(id)!),
       ),
     [lay, rect, over, byId, run],
   );
@@ -413,7 +413,7 @@ export function RunGraph({
   const deps = useMemo(() => waitRows(lay.shape), [lay]);
   const shownDeps = allDeps || deps.length <= DEPS_CAP + 2 ? deps : deps.slice(0, DEPS_CAP);
   const nameOf = (id: string) => titleOf(byId.get(id)!);
-  const live = lay.boxes.map((b) => byId.get(b.id)!).filter((n) => n.state === "running" && n.id !== open);
+  const live = lay.boxes.map((b) => byId.get(b.id)!).filter((n) => isWorking(n) && n.id !== open);
 
   const texts = new Map(lay.boxes.map((b) => [b.id, boxText(byId.get(b.id)!, run, lay, lay.inner, nowS, measureText, bot)]));
   // the edges of a net lie on each other where they share a stretch: the lit ones are drawn last, on top

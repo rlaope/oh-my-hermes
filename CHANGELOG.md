@@ -223,6 +223,26 @@ All notable changes will be documented here.
   shell that reads its commands from stdin, such as `bash -xs a` and
   `sh /dev/stdin`. When it refuses Python code that names git or gh, it says in
   one sentence what to use instead.
+- **omher: a plan's part no longer reads "Running" after its helper ended.** When
+  a helper finished or failed and the bot had not settled that part, the Plans tab
+  kept its clock going for days. The part now says "Stopped early" or "Finished,
+  not checked", and an hour later the plan stops counting as live. A helper Hermes
+  is continuing still reads as running.
+- **Pictures follow a message into its thread in omher.** Send there moved only
+  the words of a message, so the thread was asked about a picture it never got.
+  Its pictures and files now go too, and the card shows them first. When one
+  cannot be sent, nothing is, and the card says which. Threads a bot opens from
+  your message get its pictures with their task.
+- **omher: a picture sent while the bot works stays in the chat after a
+  reload.** Until the bot's turn took the message, a reload showed its words
+  without the picture, or only `[User attached image: …]` when the picture was
+  sent alone. The picture now comes back in the main chat, threads and folder
+  chats.
+- **OMH installs on Debian and Ubuntu images that lack `python3-venv`.** Their
+  `python3` has no `ensurepip`, so `install.sh` stopped at step 1 of 3 and asked
+  for an `apt install`. It now creates the environment without pip and adds pip
+  from its own wheel, pinned by version and SHA-256, with no root and no system
+  package. `omh update` handles the same machines.
 
 ## 6.0.1 - 2026-12-21
 

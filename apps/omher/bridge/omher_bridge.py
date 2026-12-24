@@ -1827,8 +1827,9 @@ USER_MEDIA_ROOTS = ("cache", "attachments")  # where Hermes keeps the pictures a
 
 def media_user_named(profile_dir: Path, path: str) -> bool:
     """True when a user row of the bot's main chat or one of its omher threads or folder chats names *path* as a
-    picture it was sent with (`split_user_images`: an `[Image attached at: …]` line or an `@image:` ref). state.db is
-    opened read-only."""
+    picture it was sent with (`split_user_images`: an `[Image attached at: …]` line or an `@image:` ref), or a message
+    of those chats that Hermes still holds (waiting, or its turn running) was sent with it. state.db is opened
+    read-only."""
     import sqlite3
     db = profile_dir / "state.db"
     if not path or not db.is_file():
@@ -1838,9 +1839,17 @@ def media_user_named(profile_dir: Path, path: str) -> bool:
            " ORDER BY m.id DESC LIMIT ?")
     args = (path, BOT_CHAT_TITLE, THREAD_PREFIX, "subagent", "oneshot")
     hit = lambda rows: any(isinstance(c, str) and path in [f["path"] for f in split_user_images(c)[1]] for (c,) in rows)
+    # CROSS JOIN: from the few chats into Hermes' (session, status) index, never a scan of every payload
+    held = ("SELECT a.payload_json FROM sessions s CROSS JOIN session_admissions a ON a.target_session_id = s.id"
+            f" WHERE a.status IN ('queued', 'started') AND {_USER_MEDIA_SESSIONS}")
     try:
         con = sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)
         try:
+            try:
+                if any(path in [f["path"] for f in _admission_pictures(c)] for (c,) in con.execute(held, args[1:])):
+                    return True
+            except sqlite3.Error:  # an older Hermes without the table: its saved rows below still count
+                pass
             if hit(con.execute(sql.format(recent=" AND m.id > (SELECT MAX(id) FROM messages) - ?"),
                                (*args, MEDIA_RECENT, MEDIA_SCAN)).fetchall()):
                 return True
@@ -1850,6 +1859,45 @@ def media_user_named(profile_dir: Path, path: str) -> bool:
     except sqlite3.Error:
         return False
     return hit(rows)
+
+
+def _admission_pictures(raw) -> list[dict]:
+    """The pictures of one Hermes admission (`session_admissions.payload_json`), as a user row's ``files``."""
+    try:
+        media = json.loads(raw)["attachments_v1"]["media"]
+    except (ValueError, TypeError, KeyError, RecursionError):
+        return []
+    paths = [m.get("path") for m in media if isinstance(m, dict)] if isinstance(media, list) else []
+    return [{"name": re.split(r"[\\/]", p)[-1], "kind": "image", "path": p} for p in paths
+            if isinstance(p, str) and USER_IMAGE_PATH.match(p) and p.rsplit(".", 1)[-1].lower() in USER_IMAGE_EXTS]
+
+
+def pending_pictures(profile_dir: Path, snap: dict) -> dict[str, list[dict]]:
+    """admission id -> the pictures sent with it, for the snapshot's messages Hermes has not finished. Its ``pending``
+    rows carry the text only (`session_authority._pending_receipt`); the pictures are in the admission itself, in
+    state.db, opened read-only. {} when there is nothing to read."""
+    import sqlite3
+    rows = snap.get("pending") if isinstance(snap.get("pending"), list) else []
+    ids = [r["admission_id"] for r in rows if isinstance(r, dict) and isinstance(r.get("admission_id"), str)
+           and r.get("status") in ("queued", "started")]
+    db = profile_dir / "state.db"
+    if not ids or not db.is_file():
+        return {}
+    out: dict[str, list[dict]] = {}
+    try:
+        con = sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)
+        try:
+            for i in range(0, len(ids), 500):
+                chunk = ids[i:i + 500]
+                for aid, raw in con.execute("SELECT admission_id, payload_json FROM session_admissions"
+                                            f" WHERE admission_id IN ({','.join('?' * len(chunk))})", chunk):
+                    if files := _admission_pictures(raw):
+                        out[aid] = files
+        finally:
+            con.close()
+    except sqlite3.Error as e:
+        log.debug("reading the waiting messages' pictures failed: %s", e)
+    return out
 
 
 def user_picture(profile_dir: Path, path: str) -> str | None:
@@ -6699,6 +6747,12 @@ def run_summary(run: dict) -> dict:
                      "failed": states.count("failed") + states.count("blocked") - fixed}
     if fixed:
         out["counts"]["repaired"] = fixed
+    # a node whose helper has ended works no more, though its record is still open: it is out of `running`, and the
+    # open graph reads the run again on this mark as it does on `quiet`
+    returned = {n["id"]: n["returned"]["outcome"] for n in run["nodes"] if n["state"] == "running" and n.get("returned")}
+    if returned:
+        out["counts"]["running"] -= len(returned)
+        out["returned"] = returned
     # which running nodes are quiet, and since when: a helper going quiet or writing again moves no time and no count,
     # so without this an open graph would not read the run again
     quiet = {n["id"]: n["quiet"] for n in run["nodes"] if n["state"] == "running" and n.get("quiet") is not None}
@@ -11528,10 +11582,50 @@ def attach_planned(run: dict, table: dict[str, dict]) -> dict:
     return run
 
 
-def attach_delegations(run: dict, delegs: list[dict]) -> dict:
+def resuming_nodes(profile_dir: Path, now: float | None = None) -> set[tuple[str, str]]:
+    """The (run, node) pairs whose helper Hermes is continuing, or has promised to continue by itself, from the
+    profile's `resumable_subagents` opened read-only. A continued helper writes a new log whose goal is the message it
+    was continued with, without the dag marker, so its first log alone reads as ended while it works. A Hermes
+    without the table, or a store this cannot read, answers none."""
+    import sqlite3
+    db = profile_dir / "state.db"
+    if not db.is_file():
+        return set()
+    now = time.time() if now is None else now
+    out: set[tuple[str, str]] = set()
+    try:
+        con = sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)
+        try:
+            rows = con.execute("SELECT state, record_json, expires_at FROM resumable_subagents"
+                               " WHERE state IN ('running', 'claimed', 'resumable') AND record_json LIKE '%[dag:%'").fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return set()
+    for state, raw, expires in rows:
+        try:
+            rec = json.loads(raw)
+        except (TypeError, ValueError, RecursionError):
+            continue
+        m = DAG_MARK.search(str(rec.get("goal") or "")) if isinstance(rec, dict) else None
+        if not m:
+            continue
+        # stopped, and only a promise of Hermes' own brings it back (OMH's `_resume_promises` reads the same fields)
+        if state == "resumable" and (rec.get("auto_promised") is not True or rec.get("auto_gave_up") or rec.get("auto_off")
+                                     or (_num(expires) is not None and expires <= now)):
+            continue
+        out.add((m.group(1), m.group(2)))
+    return out
+
+
+def attach_delegations(run: dict, delegs: list[dict], resuming: set[tuple[str, str]] | frozenset = frozenset()) -> dict:
     """Fill a dag run's nodes with what their helpers ran on (model, provider, effort, route record, summary).
     A task belongs to a node through the `[dag:<run>/<node>]` marker in its goal; attempt k pairs with the
-    first matching task that started at or after that attempt was handed out. The dag's own fields win."""
+    first matching task that started at or after that attempt was handed out. The dag's own fields win.
+
+    A node its record still holds open while every helper of its last attempt has ended carries `returned`
+    (`{outcome, at?}`): nobody works on it, and the bot has not settled it. The state stays as the record says.
+    `resuming` (`resuming_nodes`) names the nodes whose helper goes on in another log."""
     name = run["id"].rsplit("/", 1)[-1]
     tasks = sorted(((t, d) for d in delegs for t in d["tasks"]
                     if t.get("dag", {}).get("run") == name and d["started"] >= run["started"] - 60),
@@ -11560,13 +11654,24 @@ def attach_delegations(run: dict, delegs: list[dict]) -> dict:
         # a running node whose latest helper's log went quiet says when it last wrote (as a fan-out's node does)
         if node.get("state") == "running" and last[0].get("quiet") is not None:
             node["quiet"] = last[0]["quiet"]
+        at = node["attempts"][-1].get("started")
+        if node.get("state") != "running" or at is None or (name, node["id"]) in resuming:
+            continue
+        helpers = [(t, d) for t, d in mine if t.get("started", d["started"]) >= at - 5]
+        if helpers and all(_TASK_STATE.get(t["status"], "running") != "running" for t, _ in helpers):
+            node["returned"] = {"outcome": _TASK_STATE[helpers[-1][0]["status"]]}
+            ends = [end for t, d in helpers if (end := t.get("ended", d.get("ended"))) is not None]
+            if ends:
+                node["returned"]["at"] = max(ends)
     return run
 
 
 def mark_stale(run: dict, path: Path | None, delegs: list[dict], now: float) -> dict:
     """`stale: true` on a running dag run that is not live any more: its record (the `updated_at` it carries, and
     the file's own mtime) did not change for QUIET_RUN, and none of its helpers is still reporting (a task log
-    that has not moved for STALE_AFTER already reads as stalled). The state stays as the record says."""
+    that has not moved for STALE_AFTER already reads as stalled). When every node still out has had its helper end
+    (`returned`), nothing is left to wait a day for: STALE_AFTER since the last of them is enough, and `updated` is
+    that moment when it is the later one. The state stays as the record says."""
     if run["state"] != "running":
         return run
     changed = run["updated"]
@@ -11577,8 +11682,15 @@ def mark_stale(run: dict, path: Path | None, delegs: list[dict], now: float) -> 
     name = run["id"].rsplit("/", 1)[-1]
     reporting = any(t.get("dag", {}).get("run") == name and t["status"] == "running"
                     and (t.get("quiet") is None or now - t["quiet"] <= STALE_AFTER) for d in delegs for t in d["tasks"])
-    if now - changed > QUIET_RUN and not reporting:
+    limit = QUIET_RUN
+    out = [n for n in run["nodes"] if n["state"] in ("running", "parked")]
+    if out and all(n.get("returned") for n in out):
+        limit = STALE_AFTER
+        changed = max([changed, *(n["returned"].get("at", 0.0) for n in out)])
+    if now - changed > limit and not reporting:
         run["stale"] = True
+        if limit == STALE_AFTER:
+            run["updated"] = changed
     return run
 
 
@@ -11635,6 +11747,7 @@ class DagRuns:
         delegs = attach_routes(self.delegations.list(profile_dir, now=now), records, mine)
         table = route_table(records, mine)
         dags = self._dag(bot, profile_dir, mine)
+        resuming = resuming_nodes(profile_dir, now) if dags else set()
         parents, facts = read_run_origins(profile_dir, [d["id"] for d in delegs],
                                           [str(rec.get("session_id")) for _, rec, _ in dags if rec.get("session_id")])
         for d in delegs:
@@ -11645,7 +11758,7 @@ class DagRuns:
             origin = origin_of(str(rec.get("session_id") or ""), facts)
             if origin:
                 run["origin"] = origin
-        out = [(path, rec, mark_stale(attach_planned(attach_delegations(run, delegs), table), path, delegs, now))
+        out = [(path, rec, mark_stale(attach_planned(attach_delegations(run, delegs, resuming), table), path, delegs, now))
                for path, rec, run in dags]
         for d in delegs:
             if d["tasks"] and not any(t.get("dag") for t in d["tasks"]):
@@ -17289,24 +17402,29 @@ def _machine_input(row: dict) -> bool:
             and any(h.match(text) for h in (PROCESS_HEAD, BATCH_HEAD, FOLD_HEAD)))
 
 
-def _started_unsaved(snap: dict, row: dict, text: str) -> bool:
+def _started_unsaved(snap: dict, row: dict, text: str, files: list[dict] | None = None) -> bool:
     """Whether a ``started`` admission's words are missing from the snapshot's transcript: no user row after the
-    transcript's last answer reads the same (whitespace aside). A turn whose row is already flushed is shown by
-    ``chat_messages`` and is not added twice."""
+    transcript's last answer reads the same (whitespace aside) with the same pictures. A turn whose row is already
+    flushed is shown by ``chat_messages`` and is not added twice."""
     if row.get("steering"):  # a queued row in transfer to the running turn: it shows as that turn's steer
         return False
     said = " ".join(text.split())
     for m in reversed([r for r in (snap.get("messages") or []) if isinstance(r, dict)]):
         if m.get("role") == "assistant" and m.get("display_kind") != "hidden" and _row_text(m) and not m.get("tool_calls"):
             break
-        if m.get("role") == "user" and " ".join(user_row_shown(_row_text(m), m.get("display_kind"))[0].split()) == said:
+        if m.get("role") != "user":
+            continue
+        shown = user_row_shown(_row_text(m), m.get("display_kind"), typed=_typed_ask(m))
+        # a row that names no picture says nothing about them, so the words alone decide
+        same = not files or not shown[4] or [f["name"] for f in files] == [f["name"] for f in shown[4]]
+        if " ".join(shown[0].split()) == said and same:
             return False
     return True
 
 
 def pending_turns(snap: dict, watch_names: set[str] | frozenset[str] = frozenset(),
-                  seen: dict[str, float] | None = None, split: dict | None = None
-                  ) -> tuple[dict[str, int], list[dict], list[dict]]:
+                  seen: dict[str, float] | None = None, split: dict | None = None,
+                  pictures: dict[str, list[dict]] | None = None) -> tuple[dict[str, int], list[dict], list[dict]]:
     """The chat's admissions Hermes has not finished, from a ``session.resume`` snapshot or a ``session.info`` event
     (``pending``): ``lost`` (admission id -> execution generation) are turns Hermes lost across a restart of its
     gateway (status ``unknown``). Hermes holds every later message of that chat in its queue until one of them is
@@ -17321,6 +17439,7 @@ def pending_turns(snap: dict, watch_names: set[str] | frozenset[str] = frozenset
     read): Hermes writes a turn's user row to the transcript only at the turn's first flush (its first tool call or
     its end), so a chat read in between (Ctrl+R, a reconnect) had that message nowhere. ``split``: omher's record of a
     thread the bot opened; the admission Hermes holds under the input id the task went with is its `split_task` card.
+    ``pictures`` (`pending_pictures`): what each message was sent with, which Hermes leaves out of ``pending``.
     """
     lost: dict[str, int] = {}
     shown_lost: list[dict] = []
@@ -17342,11 +17461,13 @@ def pending_turns(snap: dict, watch_names: set[str] | frozenset[str] = frozenset
             continue
         text, reply, _, name, files = user_row_shown(raw, None, watch_names)
         text = text.strip()
+        if not files and (files := (pictures or {}).get(aid, [])):
+            text = "\n".join(x for x in text.split("\n") if not USER_IMAGE_STANDIN.fullmatch(x.strip())).strip()
         if status == "unknown" and type(row.get("execution_generation")) is int:
             lost[aid] = row["execution_generation"]
             shown_lost.append({"id": aid, "text": text})
         elif (status == "started" and (text or files) and not name and not _machine_input(row)
-              and _started_unsaved(snap, row, text)):
+              and _started_unsaved(snap, row, text, files)):
             keep.add(aid)
             m = {"id": f"s-{aid}", "role": "user", "text": text, "ts": seen.setdefault(aid, now), **_admission_key(aid)}
             if reply:
@@ -17935,15 +18056,17 @@ def split_task_text(task: str, asked: str = "") -> str:
 
 
 def split_task_shown(text) -> dict | None:
-    """A thread's user row sent by `split_task_text`, as {task, asked?}; None for any other row."""
+    """A thread's user row sent by `split_task_text`, as {task, asked?, files?} (``files``: the pictures that went with
+    it, `split_user_images`); None for any other row."""
     if not isinstance(text, str) or not text.startswith(SPLIT_TASK_HEAD + "\n"):
         return None
+    text, files = split_user_images(text)
     body = text[len(SPLIT_TASK_HEAD) + 1:]
     m = _SPLIT_ASKED_TAIL.search(body)
     task = (body[:m.start()] if m else body).strip()
     if not task:
         return None
-    return {"task": task, **({"asked": m.group(1)} if m and m.group(1) else {})}
+    return {"task": task, **({"asked": m.group(1)} if m and m.group(1) else {}), **({"files": files} if files else {})}
 
 
 def split_preview(preview) -> tuple[str, bool]:
@@ -21381,6 +21504,15 @@ class Bridge:
             return {}
         return active if snap.get("execution_generation") in (None, target.generation) else {}
 
+    async def _waiting_pictures(self, conn: Conn, snap: dict, waiting: list[dict], watch_names=frozenset(),
+                                seen=None, split=None) -> list[dict]:
+        """``waiting`` (`pending_turns`) with the pictures those messages were sent with. Read after the chat's own
+        state is set from the snapshot, so an event that arrives during the read is not overwritten by it."""
+        if not snap.get("pending"):
+            return waiting
+        pictures = await asyncio.to_thread(pending_pictures, conn.bot["path"], snap)
+        return pending_turns(snap, watch_names, seen, split, pictures)[2] if pictures else waiting
+
     async def op_chat_open(self, p) -> Reply:
         bot_name = self._bot(p.get("bot"))["name"]
         existing_only = p.get("existing_only") is True
@@ -21396,6 +21528,7 @@ class Bridge:
             replay = self._resume_prompts(conn, snap)
             conn.watch_names = self._watch_names(conn.name)
             conn.lost_turns, lost, waiting = pending_turns(snap, conn.watch_names, conn.queued_seen)
+            waiting = await self._waiting_pictures(conn, snap, waiting, conn.watch_names, conn.queued_seen)
             try:
                 async with asyncio.timeout(self.read_post_timeout):
                     bots = await asyncio.to_thread(self._bot_names)
@@ -21778,6 +21911,8 @@ class Bridge:
         if kick is not None:  # /goal ran through slash.exec: what goes now is the goal's first turn, if it has one
             text = kick
         attachments = _take_staged_attachments(conn, main, attachment_ids)
+        if asked is not None and attachments:
+            asked["pictures"] = attachments  # the threads its turn opens get them with their task (`_split_effects`)
         aid = None
         if text:
             # the person's send waits for the turn that answers it (`_split_start`); listed before the submit, since
@@ -23075,6 +23210,7 @@ class Bridge:
             chat.revision = snap["revision"]
         chat.in_turn = running
         chat.lost_turns, lost, waiting = pending_turns(snap, seen=chat.queued_seen)
+        waiting = await self._waiting_pictures(conn, snap, waiting, seen=chat.queued_seen)
         result = {"session": chat.id, "stored": stored, "cwd": str(info.get("cwd") or cwd),
                   "model": str(info.get("model") or conn.bot["model"]),
                   "provider": str(info.get("provider") or conn.bot["provider"]),
@@ -23562,6 +23698,7 @@ class Bridge:
                 if rec is not None:
                     conn.split_threads[tid] = rec
             chat.lost_turns, lost, waiting = pending_turns(snap, seen=chat.queued_seen, split=rec)
+            waiting = await self._waiting_pictures(conn, snap, waiting, seen=chat.queued_seen, split=rec)
             receipts, timings = await asyncio.to_thread(_chat_history, self.omher_home, conn.name, chat.stored_id)
             active = _resumed_work(snap, receipts, timings) if running else {}
             messages = chat_messages(snap.get("messages"), running=running, split=rec, work_receipts=receipts, work_timings=timings,
@@ -23640,6 +23777,7 @@ class Bridge:
                 chat.revision_known = True
             chat.in_turn = running
             chat.lost_turns, lost, waiting = pending_turns(snap, seen=chat.queued_seen)
+            waiting = await self._waiting_pictures(conn, snap, waiting, seen=chat.queued_seen)
             raw_msgs = chat_messages(snap.get("messages"), running=running) + waiting
             if any(isinstance(m, dict) and m.get("role") == "user" and isinstance(m.get("text"), str) and m["text"].startswith(HER_NOTE_TAG) for m in raw_msgs):
                 chat.her_primed = True
@@ -23787,7 +23925,9 @@ class Bridge:
         if route and not creates and conn.split_route is None:
             conn.split_route = (aid, route)
         if fresh:
-            self._spawn(self._split_effects(conn, aid, fresh, None, conn.split_asked))
+            # of every message this turn answers: a steer after the picture ("and this too") does not lose it
+            pictures = [pic for one in conn.split_turn for pic in one.get("pictures", ())]
+            self._spawn(self._split_effects(conn, aid, fresh, None, conn.split_asked, pictures))
 
     def _split_start(self, conn: Conn, aid) -> None:
         """A main-chat turn starts (``aid``: the admission id its message.start names, or None): whether it is the
@@ -23866,7 +24006,7 @@ class Bridge:
                 log.error("split thread %s NOT recorded in %s: %s", tid, self.omher_home / SPLIT_THREADS_FILE, e)
 
     async def _split_effects(self, conn: Conn, mid: str, creates: list[dict], route: dict | None,
-                             asked: dict | None = None) -> None:
+                             asked: dict | None = None, pictures: list[dict[str, str]] | None = None) -> None:
         """What a main-chat answer's blocks do. Each ``omher-thread`` block: a thread made for it, its task sent
         there, and one `thread.split` event (the app's link line). A route block to an open thread: one
         `thread.route` event (the app's "Send this to …?" card); nothing is sent until the person presses Send there.
@@ -23875,7 +24015,9 @@ class Bridge:
         chat's error line) with the block's title, the step that failed and Hermes' reason.
 
         The task goes out as the bot's (`split_task_text`: SPLIT_TASK_HEAD, the task, ``asked`` = the person's own
-        words in the main chat), and `thread.split` (with the task and ``asked``) is sent only after that send: the
+        words in the main chat) with the ``pictures`` the person sent there (Hermes' own staged receipts, staged again
+        for this thread's one send; no file is opened), and `thread.split` (with the task and ``asked``) is sent only
+        after that send: the
         app shows the thread when its first turn is already Hermes', so what the person types there next waits for
         that turn (steered into it) instead of going ahead of the task. The thread is not announced as `thread.added`
         before that either."""
@@ -23905,8 +24047,10 @@ class Bridge:
                 if chat is not None:
                     chat.split = True
                 stage = "send"
+                aids = [_stage_attachment(conn, chat.runtime_id, "image", pic) for pic in pictures or ()] if chat else []
                 sent = await self.op_chat_send({"bot": conn.name, "session": tid,
-                                                "text": split_task_text(block["task"], said)})
+                                                "text": split_task_text(block["task"], said),
+                                                **({"attachment_ids": aids} if aids else {})})
                 stage = ""
                 # omher's record: this thread is the bot's, its task went with this input id (never the row's words)
                 conn.split_threads[tid] = {

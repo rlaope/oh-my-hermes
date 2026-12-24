@@ -472,6 +472,10 @@ RULES = (
     " session, and never removes the main chat or a session the bridge did not create or list as a thread.",
     "Files the person attaches go to that same chat only, as bytes through Hermes' own `image.attach_bytes`,",
     "the bridge never opens the person's files.",
+    "A main-chat message's files go on to a thread of the same bot in two cases only, each time staged again for that"
+    " thread's one send:",
+    "and sends nothing when one cannot go), and, pictures only, with the task of each thread the bot's answer to that"
+    " message opens.",
     "omher may instead steer it into that chat's running turn through Hermes' own `session.steer` (`chat.steer`),"
     " only in the main chat or a thread or folder chat the bridge created (the same chats `chat.send` takes, with that"
     " chat's own execution generation) and never any other session;",
@@ -1291,6 +1295,8 @@ RULES = (
     # rule 13: a picture the person sent, served back only from the bot's own chats' user rows and profile folders
     "A picture the person sent shows again in their own bubble after a reload only when a user row of the bot's"
     " main chat or of a thread or folder chat omher made names it",
+    "or a message of those chats that Hermes still holds, waiting or running, was sent with it (Hermes' own"
+    " `session_admissions` row, read-only), and its real file,",
     "lies under the bot's profile `cache/` or `attachments/` folder; a workspace `.hermes/attachments` folder is not"
     " served.",
     # rule 53: a browser step's label, method or action only; a step's capture read once, bounded, from Hermes' own
@@ -2705,8 +2711,12 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         self.assertIn("ro_uri(db)", user_named)
         self.assertIn("role = 'user'", user_named)
         self.assertIn("_USER_MEDIA_SESSIONS", user_named)
+        self.assertIn("a.status IN ('queued', 'started')", user_named)
+        waiting = ast.unparse(fns["pending_pictures"])
+        self.assertIn("ro_uri(db)", waiting)
         for write in ("INSERT", "UPDATE", "DELETE", "commit"):
             self.assertNotIn(write, user_named, write)
+            self.assertNotIn(write, waiting, write)
         picture = ast.unparse(fns["user_picture"])
         self.assertIn("media_file(path)", picture)
         self.assertIn("USER_IMAGE_EXTS", picture)
@@ -7590,8 +7600,9 @@ class RemoteOnlyMode(unittest.TestCase):
         for op in ("folder.open", "folder.resume"):
             at = store.index(f'bridge.request("{op}"')
             self.assertIn('if (remoteOnly()) throw new Error(tr("remote.noFolderChat"));', store[at - 200: at])
-        self.assertEqual(store.count('if (remoteOnly()) throw new Error(tr("remote.noFiles"));'), 2)
-        self.assertEqual(store.count('bridge.request("chat.attach"'), 2)
+        # each place that attaches a file refuses first: a send, a held send, a message moved to a thread (Send there)
+        self.assertEqual(store.count('if (remoteOnly()) throw new Error(tr("remote.noFiles"));'), 3)
+        self.assertEqual(store.count('bridge.request("chat.attach"'), 3)
         # a thread's composer offers no file on a server either, as the main chat's does
         thread = (UI_SRC / "threads" / "ThreadChat.tsx").read_text(encoding="utf-8")
         self.assertIn("onSendFiles={serverMode ? undefined :", thread)
