@@ -2025,6 +2025,10 @@ export interface Worktree {
   dirty: number | null;
   /** Newest terminal run of the bot in this worktree (seconds). */
   last: number;
+  /** The folder the shell's worktree remove takes as this tree's repository: the main worktree (for a submodule its git
+   *  folder), or for a bare repository another of its worktrees. Not what a new worktree branches from: that is a tree's
+   *  own `path`. Absent when there is neither, for a bot on another computer, and from an older bridge. */
+  repoRoot?: string;
 }
 
 /** How a Branch diff's comparison ref was resolved: `refs/remotes/<remote>/HEAD` or a `main`/`master` fallback. */

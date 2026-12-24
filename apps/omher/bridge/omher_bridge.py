@@ -1017,9 +1017,40 @@ def cached_worktrees(profile_dir: Path, max_age: float = WORKTREES_TTL) -> list[
     return read_worktrees(profile_dir)
 
 
+def _with_repo_root(wts: list[dict], listing: str) -> list[dict]:
+    """`wts` (one repository's `worktree list --porcelain`, parsed), each with `repoRoot`: the folder the window passes
+    to the shell's worktree remove (src-tauri/src/worktrees.rs) as that tree's repository. It is the first one git
+    lists, spelled as its own row's `path`: the main work tree, or a submodule's git folder, from which the shell finds
+    the checkout. A bare repository, or a git folder kept elsewhere, leads to no main tree and the shell refuses it, so
+    another linked tree stands in; with neither the row gets no `repoRoot`. No git runs here: `listing` was read in a
+    folder the bot used, and the first one may be none of those (rule 10)."""
+    if not wts:
+        return wts
+    first = listing.partition("\n\n")[0].splitlines()
+    main = head = first[0].removeprefix("worktree ")
+    if "bare" in first or not (
+        os.path.lexists(os.path.join(head, ".git"))
+        # <the git folder of the repository around it>/modules/<name>
+        or any(p.name == "modules" and os.path.lexists(p.parent / "HEAD") for p in Path(head).parents)
+    ):
+        main = ""
+    if main:
+        real = os.path.realpath(main)
+        main = main if os.path.normpath(main) == real else real
+    # the shell removes only trees under the folder that holds the root it was given
+    linked = [] if main else [(w["path"], os.path.dirname(_norm(w["path"])).rstrip(os.sep) + os.sep)
+                              for w in wts if w["path"] != head]
+    for w in wts:
+        root = main or next((p for p, near in linked if p != w["path"] and _norm(w["path"]).startswith(near)), "")
+        if root:
+            w["repoRoot"] = root
+    return wts
+
+
 def read_worktrees(profile_dir: Path, runs: list[dict] | None = None, max_repos: int = 6) -> list[dict]:
     """Git worktrees of the repositories the bot worked in, found from the folders its terminal runs used.
-    Each: path, branch, head, dirty (changed files), last (newest run there), repo. Newest first.
+    Each: path, branch, head, dirty (changed files), last (newest run there), repo, repoRoot (_with_repo_root).
+    Newest first.
     A scan from the bot's own runs is kept for cached_worktrees()."""
     scan = runs is None
     runs = read_terminal_runs(profile_dir, limit=400) if runs is None else runs
@@ -1081,7 +1112,8 @@ def read_worktrees(profile_dir: Path, runs: list[dict] | None = None, max_repos:
                 elif line == "detached":
                     cur["branch"] = ""
             main = Path(common.strip()).parent
-            repos[key] = {"repo": main.name, "worktrees": [w for w in wts if os.path.isdir(w["path"])]}
+            wts = _with_repo_root([w for w in wts if os.path.isdir(w["path"])], listing)
+            repos[key] = {"repo": main.name, "worktrees": wts}
         owners = [w for w in repos[key]["worktrees"] if under(cwd, w["path"])]
         if owners:
             w = max(owners, key=lambda w: len(nm(w["path"])))
@@ -1972,7 +2004,7 @@ def read_folder_worktrees(cwd: str, max_worktrees: int = 30) -> list[dict]:
         return []
     listing = _git(["worktree", "list", "--porcelain"], folder) or ""
     repo = Path(common.strip()).parent.name
-    wts = _parse_worktrees_porcelain(listing)
+    wts = _with_repo_root(_parse_worktrees_porcelain(listing), listing)
     if not wts:
         return []
     now = time.time()
@@ -28378,6 +28410,11 @@ class Bridge:
         if op == "media.read" and isinstance(out, dict):
             # the file is on the other computer: the bytes came over the link; nothing here may open its path
             out = {**out, "remote": True}
+        if op == "panel.worktrees":
+            # `repoRoot` is for that computer's own shell, and may name a tree its bot never worked in
+            trees = out.get("worktrees") if isinstance(out, dict) else None
+            out = {"worktrees": [{k: v for k, v in w.items() if k != "repoRoot"}
+                                 for w in (trees if isinstance(trees, list) else []) if isinstance(w, dict)]}
         if op == "her.open" and isinstance(out, dict) and isinstance(out.get("session"), str):
             link.her[name] = out["session"]
         if op == "chat.send":
