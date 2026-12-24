@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 import hashlib
+import importlib.util
 import os
 from pathlib import Path
 import shutil
@@ -206,13 +207,25 @@ def stable_base_python(seed: str, *, runner: Runner, platform: SelfUpdatePlatfor
     return seed
 
 
+def _has_ensurepip() -> bool:
+    """Whether `python -m venv` can put pip in a venv here; Debian and Ubuntu keep `ensurepip` in python3-venv."""
+    return importlib.util.find_spec("ensurepip") is not None
+
+
 def _stage(candidate: Path, package_url: str, base_python: str, *, runner: Runner, json_mode: bool, platform: SelfUpdatePlatform) -> tuple[bool, str]:
     candidate.parent.mkdir(parents=True, exist_ok=True)
     try:
-        built = _run(runner, [base_python, "-m", "venv", str(candidate / "venv")], capture=json_mode)
+        venv, python = str(candidate / "venv"), _python(candidate, platform)
+        if _has_ensurepip():
+            create, pip, packages = [base_python, "-m", "venv", venv], [python, "-m", "pip"], [package_url]
+        else:
+            # The running generation's pip fills the candidate, pip included: the next update runs from it.
+            create = [base_python, "-m", "venv", "--without-pip", venv]
+            pip, packages = [sys.executable, "-m", "pip", "--python", python], ["pip", package_url]
+        built = _run(runner, create, capture=json_mode)
         if built.returncode:
             return False, _detail(built, "candidate venv creation failed")
-        command = [_python(candidate, platform), "-m", "pip", "install", "--disable-pip-version-check", "--no-cache-dir", "--upgrade", package_url]
+        command = [*pip, "install", "--disable-pip-version-check", "--no-cache-dir", "--upgrade", *packages]
         if json_mode:
             command.insert(command.index("install") + 1, "-q")
         installed = _run(runner, command, capture=json_mode)

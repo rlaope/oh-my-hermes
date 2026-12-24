@@ -525,6 +525,57 @@ link_omh_command() {
   OMH_COMMAND_HINT="$OMH_TARGET_COMMAND"
 }
 
+# Debian and Ubuntu ship python3 without `ensurepip` (it is in python3-venv), so
+# `python3 -m venv` fails there on a minimal image. The venv module itself works
+# with --without-pip, and pip can then install itself from its own wheel. That
+# needs no root and no system package. The wheel is pinned by version AND digest:
+# it is code this script runs, and it is fetched only on such a machine.
+OMH_PIP_WHEEL_NAME="pip-26.3.1-py3-none-any.whl"
+OMH_PIP_WHEEL_SHA256="5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb"
+OMH_PIP_WHEEL_URL="https://files.pythonhosted.org/packages/81/58/267b69da183283de67d6f1567dca30b7725f556a5a96451a096e426097e4/$OMH_PIP_WHEEL_NAME"
+
+python_has_ensurepip() {
+  "$1" -I -c 'import ensurepip' >/dev/null 2>&1
+}
+
+fetch_pip_wheel() {
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL -o "$1" "$OMH_PIP_WHEEL_URL"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -q -O "$1" "$OMH_PIP_WHEEL_URL"
+  else
+    printf '%s\n' "curl or wget is needed to download pip."
+    return 1
+  fi
+}
+
+install_pip_wheel() {
+  # $1 the venv's python, $2 the downloaded wheel. The digest is checked before
+  # anything in the wheel runs.
+  "$1" -I -c '
+import hashlib, sys
+with open(sys.argv[1], "rb") as wheel:
+    found = hashlib.sha256(wheel.read()).hexdigest()
+if found != sys.argv[2]:
+    sys.exit(f"The downloaded pip does not match its pinned SHA-256 (got {found}). Nothing from it was run.")
+' "$2" "$OMH_PIP_WHEEL_SHA256" || return 1
+  PIP_DISABLE_PIP_VERSION_CHECK=1 "$1" -I "$2/pip" install -q --no-index --no-deps --upgrade "$2"
+}
+
+create_venv_without_ensurepip() {
+  "$OMH_PYTHON" -Im venv --without-pip "$OMH_VENV_DIR" || return 1
+  omh_pip_tmp="$(omh_temp_dir)" || return 1
+  if fetch_pip_wheel "$omh_pip_tmp/$OMH_PIP_WHEEL_NAME" \
+    && install_pip_wheel "$OMH_VENV_DIR/bin/python" "$omh_pip_tmp/$OMH_PIP_WHEEL_NAME"; then
+    rm -rf "$omh_pip_tmp"
+    return 0
+  fi
+  rm -rf "$omh_pip_tmp"
+  printf '%s\n' "This Python has no ensurepip, and pip could not be added another way (above)." \
+    "Install your distribution's venv package (Debian/Ubuntu: apt install python3-venv), then run this installer again."
+  return 1
+}
+
 install_into_venv() {
   if [ -z "$OMH_VENV_DIR" ]; then
     say "omh installer: HOME or XDG_DATA_HOME is required for default venv install."
@@ -532,7 +583,12 @@ install_into_venv() {
     exit 1
   fi
   # -Im combines isolated mode and module execution in one Python option.
-  run_step "$(step_label 1)" "$(msg step_create_venv) $OMH_VENV_DIR" "$OMH_PYTHON" -Im venv "$OMH_VENV_DIR"
+  if python_has_ensurepip "$OMH_PYTHON"; then
+    run_step "$(step_label 1)" "$(msg step_create_venv) $OMH_VENV_DIR" "$OMH_PYTHON" -Im venv "$OMH_VENV_DIR"
+  else
+    say_note "This Python has no ensurepip (Debian/Ubuntu keep it in python3-venv). Adding pip from its own wheel instead."
+    run_step "$(step_label 1)" "$(msg step_create_venv) $OMH_VENV_DIR" create_venv_without_ensurepip
+  fi
   OMH_RUNTIME_PYTHON="$OMH_VENV_DIR/bin/python"
   run_step "$(step_label 2)" "$(msg step_install_package)" sh -c '
     # Intentional shell splitting: OMH_PIP_ARGS is an advanced operator escape hatch.
