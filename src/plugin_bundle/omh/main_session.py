@@ -25,11 +25,12 @@ from .memory_query_sanitizer import GATEWAY_ORIGIN_CLOSING, GATEWAY_ORIGIN_OPENI
 from .memory_state_files import state_file_lock, write_text_atomic
 from .omher_surface import omher_turn
 from .sqlite_readonly import connect_readonly
-from .turn_authorship import turn_opened_by_person
+from .turn_authorship import host_synthesized_turn, turn_opened_by_person
 
 _LOG = logging.getLogger("omh.main_session")
 _CREATE, _STOP, _ANSWER, _NOTE = "kanban_create", "kanban_block", "kanban_unblock", "kanban_comment"
 _READS = frozenset({"read_file", "search_files"})
+_ONLY_READS = _READS | {"kanban_show", "kanban_list"}  # what a turn no person started may use
 _LOOKUPS = _READS | {"web_search", "web_extract"}
 _LOOKS = 12
 # The worker's tools: code and project files. Screen, browser and Hermes' own shell and file tools stay with the chat, where a person can
@@ -50,10 +51,16 @@ _ANYBODY = "email"  # who can send one is not Hermes' choice, so there the chat 
 _BOTS_NOTE = re.compile(re.escape(GATEWAY_ORIGIN_OPENING) + r'\n\{.*"from_bot": true.*\}\n' + re.escape(GATEWAY_ORIGIN_CLOSING))
 _JOINED = ("[OUT-OF-BAND USER MESSAGE", "[Context from the interrupted assistant response]")
 _JOINED_END = "\n[/OUT-OF-BAND USER MESSAGE]"
+_CUT_SHORT = re.compile(r"\A[^\n]*\n\n(?:\[the reply degenerated [^\n]*\]\n\n)?(Visible response before the interruption:\n\n)?")
 _RESUMED = re.compile(r"\A\[System note: (?:Your previous turn was interrupted mid-run.*|"
                       r"(?:The previous turn was interrupted by |A new message has arrived\. ).*?\]\n\n)", re.DOTALL)
 _SENT = re.compile(r"^\[The user sent ", re.MULTILINE)
 _PASSED_ON = re.compile(r"^(?:\[[^\]\n]*\] )?\[(?:Forwarded|Linked) Slack message\b", re.MULTILINE)  # Hermes puts it below the person's words
+# What Hermes writes above the text of a Slack message for its files, also for those of the message it passes on: a forwarded voice clip reads
+# like words. Everything down to the last such note goes.
+_NOTES = re.compile(r"\A.*^(?:\[[^\]\n]*\] )?(?:\[(?:The user sent|User sent|voice message|If you need a closer look) [^\n]*\]|"
+                    r"\[Slack attachment notice\](?:\n- [^\n]*)+)[ \t]*$", re.MULTILINE | re.DOTALL)
+_OPEN_NOTE = re.compile(r"^(?:\[[^\]\n]*\] )?\[(?:The user sent|Slack attachment notice)", re.MULTILINE)
 _CARD_FIELDS = ("title", "body", "assignee", "workspace_kind", "workspace_path", "parents", "board")
 _MACHINES = frozenset({"", "cron", "api_server", "webhook", "msgraph_webhook", "a2a", "acp"})
 _BEGUN = 0.5
@@ -72,9 +79,13 @@ _NEW_CARD = ("The whole card as it has to read now, not a note: a line `Reply:` 
              "a line `Stays open:` if it has one, then the five labels. The old wish is out of it, and the command in Done when fails until the new wish is done.")
 _NEXT = ("If the person's message asks for something in a project to be made, changed or fixed, or complains or hints that something is wrong "
          "there, the next step is a card (kanban_create, or kanban_comment for a task that exists), not an answer. A question gets its answer, "
-         "and a job outside a project is yours to do now.")
+         "and a job outside a project that the person asked for you do yourself.")
 _WHOSE = ("OMH cannot tell which file {} would change here, or whether it belongs to a project, so it does not run. Name a file outside a project "
           "by its full path, or give project work to the board with kanban_create.")
+_ELSEWHERE = ("Files are in a container or on another machine here, where OMH cannot tell a project from the person's own files, so {} does not run, "
+              "whatever the path. A file of the person's own you can write in the shell; project work goes to the board with kanban_create.")
+_NO_WAY_ROUND = "Do not do it another way here, such as with a script."
+_UNKNOWN = "unknown"  # the origin of a turn OMH failed to read
 _ACK = "If the person asked nothing else, your whole answer is this line, word for word: "
 _SHORT = "Tell the person what they will have, in at most two short sentences. No cause, no list: the card holds the rest."
 _JUDGE = ("[OMH main session] Send the person one text message about this, in the language they wrote in, without a tool and without a question: "
@@ -98,7 +109,7 @@ class _Turn:
     hand_over: str
     origin: str | None  # what Hermes itself opened the turn for, until somebody writes into it
     persons: bool = False  # a person's own words, or an order they gave, stand behind it: it may act
-    narrowed: bool = False
+    narrowed: bool | None = None  # whether the chat has the board's tools, without which it hands nothing over; None before OMH saw them
     earlier: Counter[str] | None = None  # messages that joined a turn before this one; nobody joins one before its first request
     results: int = 0  # finished cards this turn tells about
     below: list[str] = field(default_factory=list)  # what goes under that answer as it stands
@@ -180,25 +191,74 @@ def _nobody(home: Path) -> str:
     The main profile's gateway starts every card. A chat's own gateway proves nothing: it starts cards only when no other did at its start.
     """
     from hermes_cli import kanban, kanban_db_dispatch
+    from hermes_cli.config import load_config_readonly
     from hermes_constants import reset_hermes_home_override, set_hermes_home_override
 
     root, worker = kanban_board_reader.hermes_root(home), card_contract.worker(home)
     scope = set_hermes_home_override(root)
     try:
         started, why = kanban._check_dispatcher_presence(root)
-        limit, takes = kanban_db_dispatch.resolve_dispatch_caps()["max_spawn"], kanban_db_dispatch._profile_exists_fn()
+        limit, takes = ((load_config_readonly() or {}).get("kanban") or {}).get("max_spawn"), kanban_db_dispatch._profile_exists_fn()
     finally:
         reset_hermes_home_override(scope)
     if not started:
         return why
-    if limit is not None and limit < 1 or takes and not takes(worker):
+    if type(limit) is int and limit < 1 or takes and not takes(worker):
         return f"Hermes starts no card for {worker}; `omh doctor` says why."
     return "" if card_contract.enabled(home, worker) else f"OMH checks no cards of {worker}; `omh doctor` says what helps."
 
 
 def open_turn(**kwargs: Any) -> dict[str, str] | None:
     """`pre_llm_call`: the whole answer to board news, or a note for this turn's context (`alone`: and no other note)."""
-    return _safe(_open, kwargs)
+    opened = _safe(_open, kwargs, failed=_UNKNOWN)
+    return _safe(_hold, kwargs) if opened == _UNKNOWN else opened
+
+
+def _hold(kwargs: dict[str, Any]) -> None:
+    """OMH failed on this turn. A person's chat goes on as Hermes made it; any other turn, also one nobody can tell, changes nothing."""
+    home, name = runtime_paths.plugin_home(kwargs.get("hermes_home"), hermes=True), str(kwargs.get("turn_id") or "")
+    if not name or name in _turns or card_contract.setting(home, "main_session") != "free":
+        return
+    platform, origin, persons = _safe(_seen, kwargs, failed=(_ANYBODY, _UNKNOWN, False))
+    if not persons and (platform == "local" or platform not in _MACHINES):
+        _turns[name] = _Turn((platform, "", ""), "", frozenset(), "", home, _safe(_hand_over, home, failed=""), origin)
+
+
+def _seen(kwargs: dict[str, Any]) -> tuple[str, str | None, bool]:
+    try:
+        from gateway.session_context import bound_session_env
+        from hermes_cli.plugin_session import turn_origin
+    except ImportError:
+        return "", None, False  # a Hermes without them has no hand-over, so nothing is held back
+    platform, origin = bound_session_env("HERMES_SESSION_PLATFORM"), turn_origin()
+    typed = platform == "local" and not host_synthesized_turn(kwargs.get("display_kind") or "")  # there only a person writes
+    return platform, origin, not origin and _safe(_who, kwargs, platform, origin, failed=(typed,))[0]
+
+
+def _who(kwargs: Mapping[str, Any], platform: str, origin: str | None) -> tuple[bool, bool, str]:
+    """Whether a person stands behind the turn, whether it is an order they gave (`/goal`, `/loop`), and their words."""
+    from gateway import session_context, session_ingress
+
+    message = _flatten(kwargs.get("user_message"))[0]
+    said = _RESUMED.sub("", f"{message}\n\n")
+    words = _own_words(said, platform != "local").partition("\n\n[omher] ")[0].strip()
+    source = getattr(session_context._SESSION_TURN_EVENT.get(), "source", None)
+    bot = getattr(source, "is_bot", False) or (session_ingress.admission_author.get() or {}).get("is_bot") or (
+        GATEWAY_ORIGIN_OPENING in said.partition("\n")[0] and _BOTS_NOTE.search(said))  # left over from the turn before
+    order = bool(host_command_turn(message))
+    return not (origin or bot or platform == _ANYBODY) and (
+        order or bool(words) and turn_opened_by_person(message, kwargs.get("display_kind") or "")), order, words
+
+
+def _own_words(text: str, messaging: bool) -> str:
+    """What somebody says or sends of their own. A file counts as words: a worker that waits for it gets its path. Beside a message they pass
+    on it does not, since Hermes writes the same note for that message's files."""
+    own = person_request_text(text, messaging=messaging)
+    if _PASSED_ON.search(own):
+        above = _NOTES.sub("", _PASSED_ON.split(own)[0])
+        return "" if _OPEN_NOTE.search(above) else person_request_text(above.lstrip(), messaging=messaging).strip()
+    sent = _SENT.search(text, 0, len(text) - len(own))
+    return text[sent.start():] if sent else own
 
 
 def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
@@ -206,7 +266,7 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
     if card_contract.setting(home, "main_session") != "free" or not kwargs.get("turn_id"):
         return None
     from agent.delegation_context import owned_kanban_task
-    from gateway import session_context, session_ingress
+    from gateway import session_context
     from hermes_cli.plugin_session import turn_origin
     from hermes_cli.profiles import current_profile_name
 
@@ -225,6 +285,7 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
     person = frozenset() if kind == "dm" or whose in (place, f"{scope}:{place}") else _ids(chat[0], user, other)
     turn = _Turn(chat, key, person, profile or current_profile_name("default"), home,
                  _hand_over(home), turn_origin())
+    turn.persons, order, words = _who(kwargs, chat[0], turn.origin)
     if turn.origin != "kanban_wake" and (why := _safe(_nobody, home, failed="")):  # cannot tell: hand over
         left = [f"- {task} \"{rows[-1]['title']}\"" for (_, task), rows in _events(turn, "t.status = 'ready'", kinds=("created",)).items()]
         return {"context": "\n".join([f"[OMH main session] Nobody works on these tasks now. {why}", *left])} if left else None
@@ -233,16 +294,6 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
         del _turns[next(iter(_turns))]
     if turn.origin == "kanban_wake":
         return _news(turn, message)
-    said = _RESUMED.sub("", f"{message}\n\n")
-    own = person_request_text(said, messaging=chat[0] != "local")
-    sent = _SENT.search(said, 0, len(said) - len(own))  # a file counts as words: a worker that waits for it gets its path
-    words = (said[sent.start():] if sent else own).partition("\n\n[omher] ")[0].strip()
-    source = getattr(session_context._SESSION_TURN_EVENT.get(), "source", None)
-    bot = getattr(source, "is_bot", False) or (session_ingress.admission_author.get() or {}).get("is_bot") or (
-        GATEWAY_ORIGIN_OPENING in said.partition("\n")[0] and _BOTS_NOTE.search(said))  # left over from the turn before
-    order = host_command_turn(message)
-    turn.persons = not (turn.origin or bot or chat[0] == _ANYBODY) and (
-        order or bool(_PASSED_ON.split(words)[0].strip()) and turn_opened_by_person(message, kwargs.get("display_kind") or ""))
     if turn.persons:
         _safe(open_goals.person_wrote, home)
     if order or not turn.persons:
@@ -429,10 +480,18 @@ def llm_request_middleware(*, request: Any = None, **kwargs: Any) -> dict[str, A
     return result or (narrowed and {"request": narrowed, "source": "omh", "reason": "main_session"})
 
 
-def _speaks(joined: str, messaging: bool) -> bool:
-    """Whether somebody who wrote into a running turn says or sends something of their own, not only a message they pass on."""
-    own = _PASSED_ON.split(joined.partition("\n")[2].removesuffix(_JOINED_END))[0]
-    return bool(_SENT.search(own) or person_request_text(own, messaging=messaging).strip())
+def _speaks(joined: str, messaging: bool, answers: list[str]) -> bool:
+    """Whether somebody who wrote into a running turn says or sends something of their own, not only a message they pass on.
+
+    Whoever broke off an answer has its text above theirs; the same text stands in the request as the answer before (`answers`)."""
+    text = joined.partition("\n")[2].removesuffix(_JOINED_END)
+    if joined.startswith(_JOINED[1]) and (above := _CUT_SHORT.match(text)):
+        text = text[above.end():]
+        shown = max((answer for answer in answers if above[1] and answer and text.startswith(f"{answer}\n\n")), key=len, default="")
+        if above[1] and not shown and _PASSED_ON.search(text):
+            return False  # nothing tells where the answer ends
+        text = text.removeprefix(f"{shown}\n\n") if shown else text
+    return bool(_own_words(f"{text}\n\n", messaging).strip())
 
 
 def _narrow(request: Any, turn: _Turn | None) -> dict[str, Any] | None:
@@ -446,16 +505,19 @@ def _narrow(request: Any, turn: _Turn | None) -> dict[str, Any] | None:
         return None
     from hermes_cli.plugin_session import turn_origin
 
-    texts = (_flatten(row.get("content"))[0] for row in request.get("messages") or request.get("input") or ()
-             if isinstance(row, Mapping) and row.get("role") == "user")
-    framed = Counter(text for text in texts if text.startswith(_JOINED))
+    rows = [row for row in request.get("messages") or request.get("input") or () if isinstance(row, Mapping)]
+    framed = Counter(text for row in rows if row.get("role") == "user" and (text := _flatten(row.get("content"))[0]).startswith(_JOINED))
     turn.earlier = framed if turn.earlier is None else turn.earlier
     joined = framed - turn.earlier
-    if turn.origin and turn_origin() is None and any(_speaks(text, turn.chat[0] != "local") for text in joined):
-        turn.origin, turn.persons = None, turn.chat[0] != _ANYBODY
+    if joined and turn.origin and turn_origin() is None:
+        answers = [_flatten(row.get("content"))[0].strip() for row in rows if row.get("role") == "assistant"]
+        if any(_speaks(text, turn.chat[0] != "local", answers) for text in joined):
+            turn.origin, turn.persons = None, turn.chat[0] != _ANYBODY
     if any(map(_BOTS_NOTE.search, joined)):
         turn.persons = False
     kept = [tool for tool, name in zip(tools, names) if name.startswith(wire) and not _WORK.fullmatch(name[len(wire):])]
+    if not turn.persons:  # not offered, and refused by `before_tool` too; a request keeps a tool in any case
+        kept = [tool for tool in kept if (tool.get("function") or tool)["name"][len(wire):] in _ONLY_READS] or kept
     for at, tool in enumerate(kept):
         inner = tool.get("function") or tool
         if (name := inner["name"][len(wire):]) in (_CREATE, _NOTE):  # the hand-over text sits on the tool, so a chat without it is told nothing
@@ -473,24 +535,35 @@ def _narrow(request: Any, turn: _Turn | None) -> dict[str, Any] | None:
     return {**request, "tools": kept}
 
 
+def held(kwargs: Mapping[str, Any]) -> dict[str, str] | None:
+    """The refusal of a tool that sends or changes something in a turn no person started, whatever else fails."""
+    turn = _turns.get(str(kwargs.get("turn_id")))
+    if turn is None or turn.persons or turn.narrowed is False or kwargs.get("tool_name") in _ONLY_READS and not turn.results:
+        return None
+    if turn.origin == _UNKNOWN:
+        return _refuse("OMH could not tell who wrote this message, so this turn sends and changes nothing. Tell the person, and that sending it again "
+                       "should help.")
+    return _refuse("No person's message stands behind this turn, so it sends and changes nothing. Write your answer now, without a tool; "
+                   "what else should happen is the person's to say.")
+
+
 def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | None:
     turn, name = _turns.get(str(kwargs.get("turn_id"))), str(kwargs.get("tool_name") or "")
     if turn is None:
         return _safe(open_goals.before_tool, kwargs, args if isinstance(args, Mapping) else {})
+    if refused := held(kwargs):
+        return refused
     if not turn.narrowed:
         return None
-    if not turn.persons and (turn.results or name not in _READS | {"kanban_show", "kanban_list"}):
-        return _refuse("No person's message stands behind this turn, so it sends and changes nothing. Write your answer now, without a tool; "
-                       "what else should happen is the person's to say.")
     args = args if isinstance(args, Mapping) else {}
     if _WORK.fullmatch(name):
-        return _refuse(f"This chat hands project work over, so {name} does not run here. Give the work to the board with {_CREATE}; an "
-                       "everyday job outside a project you do with your other tools.")
+        return _refuse(f"This chat hands project work over, so {name} does not run here. Give the work to the board with {_CREATE}. "
+                       f"{_NO_WAY_ROUND} An everyday job outside a project you do with your other tools.")
     if name in ("write_file", "patch"):
         return _safe(_edit, name, kwargs, args, turn.home, failed=_refuse(_WHOSE.format(name)))
     if name == "terminal" and (project := _safe(_project_of, kwargs, args, turn.home)):
-        return _refuse(f"This command changes files of the project {project}, and project work is the worker's: give it to the board with "
-                       f"{_CREATE}. If this is no project work, use a folder outside {project}.")
+        return _refuse(f"This command changes files or the history of the project {project}, and project work is the worker's: give it to the "
+                       f"board with {_CREATE}. {_NO_WAY_ROUND} A job that has nothing to do with the project needs a folder outside {project}.")
     if name == _STOP and (stopped := _safe(open_goals.stop, args.get("board"), str(args.get("task_id")))):
         return _refuse(stopped)
     if name == "cronjob_manage" and args.get("job_id") and _safe(open_goals._loop, args["job_id"]):
@@ -522,22 +595,23 @@ def _edit(name: str, kwargs: Mapping[str, Any], args: Mapping[str, Any], home: P
     """An edit of the person's own files passes, and Hermes' protections come after this; one in a project is the worker's."""
     ends = [end for path, link in project_shell.edited(args) for end in _ends(path, link, kwargs)]
     if not ends or None in ends:
-        return _refuse(_WHOSE.format(name))
+        return _refuse((_ELSEWHERE if ends else _WHOSE).format(name))
     project = project_shell.project_of(map(str, ends), home, kanban_board_reader.hermes_root(home))
-    return _refuse(f"This edit is in the project {project}, and project work is the worker's: give it to the board with {_CREATE}. If this is no "
-                   f"project work, use a folder outside {project}.") if project else None
+    return _refuse(f"This edit is in the project {project}, and project work is the worker's: give it to the board with {_CREATE}. "
+                   f"{_NO_WAY_ROUND} A file that has nothing to do with the project belongs in a folder outside {project}.") if project else None
 
 
 def _ends(path: str, link: bool, kwargs: Mapping[str, Any]) -> list[Path | None]:
     """Where Hermes' file tools find this path, and behind a link too when they write; None for a file on another machine or in a container."""
     try:
-        from tools.file_tools_paths import _resolve_entry_for_task, _resolve_path_for_task
+        from tools.file_tools_paths import _resolve_entry_for_task, _resolve_path_for_task, _terminal_env_type_for_task, _uses_container_paths
     except ModuleNotFoundError:
         place = Path(_folder(kwargs), Path(path).expanduser())
         return [place] if link else [place, place.resolve()]
-    steps = (_resolve_entry_for_task,) if link else (_resolve_entry_for_task, _resolve_path_for_task)
-    places = [step(path, str(kwargs.get("task_id") or "default")) for step in steps]
-    return [place if isinstance(place, Path) else None for place in places]
+    task = str(kwargs.get("task_id") or "default")
+    if _uses_container_paths(task) or _terminal_env_type_for_task(task) == "ssh":
+        return [None]
+    return [Path(step(path, task)) for step in ((_resolve_entry_for_task,) if link else (_resolve_entry_for_task, _resolve_path_for_task))]
 
 
 def _folder(kwargs: Mapping[str, Any]) -> Path:

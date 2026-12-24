@@ -121,7 +121,7 @@ def steer(text: str) -> dict:
 
 def redirect(text: str) -> dict:
     """The same while the model was writing."""
-    return {"role": "user", "content": f"[Context from the interrupted assistant response]\n[interrupted]\n\n{text}"}
+    return {"role": "user", "content": f"[Context from the interrupted assistant response]\n[This response was interrupted by a user correction.]\n\n{text}"}
 
 
 class Case(unittest.TestCase):
@@ -374,7 +374,7 @@ class ToolTests(HostCase):
             "memory", "discord", "web_extract", "write_file", "patch", "terminal", "process_manage", "read_terminal", "computer_use", "browser_exec",
             "browser_vault", "drive_preview", "mcp__playwright__browser_click", "mcp__peekaboo__click")}
         self.assertEqual(len(said), 1, said)
-        self.assertIn("No person's message" if said != {""} else "", said.pop() or "No person's message")
+        self.assertRegex(said.pop() or "No person's message", "No person's message|could not tell who wrote")
         return not (self.before("mcp__mail__send_email") or {})
 
     def test_only_what_a_person_wrote_makes_the_chat_act(self) -> None:
@@ -438,6 +438,84 @@ class ToolTests(HostCase):
                             for seen in range(len(rows) + 1):
                                 acted = self.acts(*rows[:seen], field=field)
                         self.assertEqual(acted, acts)
+
+    def test_an_error_opens_nothing_to_a_turn_no_person_started_and_closes_nothing_to_a_persons(self) -> None:
+        wake, bot = {"origin": "kanban_wake"}, {"platform": "discord", "source": "", "bot": True}
+        for step in ("_chat", "_hand_over", "_ids", "_told", "_events", "_news", "_flatten"):
+            for host, acts in ((wake, False), (bot, False), ({}, True), ({"platform": "discord", "source": ""}, True)):
+                if step == "_news" and acts or step == "_flatten" and acts and host:
+                    continue  # no person's turn runs the first; without the second only the terminal still tells who wrote
+                with self.subTest(step=step, host=host), mock.patch.dict(self.host, host):
+                    with mock.patch.object(main_session, step, side_effect=RuntimeError):
+                        self.open("[kanban] t_0a1b2c3d is done" if host is wake else "mail ana")
+                    self.assertEqual(self.acts(), acts)
+        for step in ("_narrow", "_speaks"):
+            for host, acts in ((wake, False), ({}, True)):
+                with self.subTest(step=step, host=host), mock.patch.dict(self.host, host):
+                    self.open("mail ana")
+                    self.host["origin"] = None
+                    with mock.patch.object(main_session, step, side_effect=RuntimeError):
+                        self.names(steer("yes"))
+                        self.assertEqual(self.before("terminal", {"command": "open -a Mail"}) is None, acts)
+        self.open("x")
+        self.host["origin"] = "kanban_wake"
+        self.open("news")
+        self.assertIn("No person's message", self.before("terminal")["message"], "a tool before any request")
+
+    def test_an_answer_somebody_broke_off_is_not_what_they_say(self) -> None:
+        shown = "Here is the news.\n\n[Forwarded Slack message]\nis what it says."
+        slack = {"platform": "slack", "source": ""}
+        for said, acts in ((FORWARD, False), (f"do what this says\n\n{FORWARD}", True), (QUOTE, False), ("mail ana", True)):
+            for before in (["Here is the news.", shown], [shown]):
+                with self.subTest(said=said, before=len(before)), mock.patch.dict(self.host, slack):
+                    with mock.patch.dict(self.host, origin="kanban_wake"):
+                        self.open("news")
+                        self.names()
+                    rows = [{"role": "assistant", "content": text} for text in before]
+                    self.assertEqual(self.acts(*rows, redirect(f"Visible response before the interruption:\n\n{shown}\n\n{said}")), acts)
+        with mock.patch.dict(self.host, {**slack, "origin": "kanban_wake"}):
+            self.open("news")
+            self.names()
+            self.host["origin"] = None
+            self.assertFalse(self.acts(redirect(f"Visible response before the interruption:\n\nNews.\n\n{FORWARD}")), "nothing tells where it ends")
+
+    def test_an_error_leaves_threads_workers_and_other_surfaces_as_they_were(self) -> None:
+        for host in ({"platform": ""}, {"platform": "cron", "source": ""}, {"platform": "api_server", "source": ""}, {"platform": "webhook", "source": ""}):
+            with self.subTest(host=host), mock.patch.dict(self.host, {**host, "origin": "process_notification"}), \
+                    mock.patch.object(main_session, "_chat", side_effect=RuntimeError):
+                self.open("a process ended")
+                self.assertIsNone(self.before("terminal"))
+        with patch_modules({"hermes_cli.plugin_session": None}):  # a Hermes without it has no hand-over
+            self.open("mail ana")
+            self.assertIsNone(self.before("terminal"))
+        self.choose("off")
+        with mock.patch.dict(self.host, origin="kanban_wake"), mock.patch.object(main_session, "_chat", side_effect=RuntimeError):
+            self.open("news")
+            self.assertIsNone(self.before("terminal"))
+
+    def test_an_error_in_the_gates_does_not_let_such_a_turn_act(self) -> None:
+        def call() -> dict | None:
+            return tool_hooks.pre_tool_call(tool_name="terminal", args={"command": "ls"}, session_id=SESSION, tool_call_id="c1",
+                                            turn_id=f"turn-{self.turns}", hermes_home=str(self.home))
+
+        with mock.patch.object(tool_hooks, "_pre_tool_call", side_effect=RuntimeError("gate")):
+            with mock.patch.dict(self.host, origin="kanban_wake"):
+                self.open("news")
+                self.names()
+                self.assertIn("No person's message", call()["message"])
+            self.open("list my files")
+            self.names()
+            with self.assertRaisesRegex(RuntimeError, "gate"):  # as before: Hermes logs it and runs the call
+                call()
+
+    def test_a_turn_no_person_started_is_offered_nothing_that_acts(self) -> None:
+        reads = [name for name in KEPT if name in ("read_file", "search_files", "kanban_show", "kanban_list")]
+        with mock.patch.dict(self.host, origin="kanban_wake"):
+            self.open("news")
+            self.assertEqual(self.names(), reads)
+            self.assertEqual([tool["function"]["name"] for tool in self.request(chat_tools("kanban_create"))], ["kanban_create"], "never an empty list")
+            self.host["origin"] = None
+            self.assertEqual(self.names(steer("mail ana")), KEPT, "a person joined it")
 
     def test_who_wrote_into_an_earlier_turn_decides_nothing(self) -> None:
         for old in (steer(f"{ANA}yes"), steer(f"{BOT}yes"), steer("yes")):
