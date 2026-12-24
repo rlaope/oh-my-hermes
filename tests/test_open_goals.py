@@ -16,7 +16,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from omh.plugin_bundle.omh import card_contract, kanban_lifecycle, main_session, open_goals, persistent_outcome
+from omh.plugin_bundle.omh import card_contract, chat_card, kanban_lifecycle, main_session, open_goals, persistent_outcome
 from omh.plugin_bundle.omh.hooks import ecosystem_hooks, tool_hooks
 from test_kanban_lifecycle_e2e import _commit_file, _init_repo
 import test_main_session as chats
@@ -617,6 +617,19 @@ class QuestionTests(GoalCase):
         tid = self.goal(body=body.replace("python3 -m unittest test_auth", "grep -q 2 app.py"), folder=self.repo)
         self.run_of(tid)
         return tid
+
+    def test_a_message_of_the_person_does_not_unmute_a_goal_at_work(self) -> None:
+        tid = self.reached("Site")
+        self.look()
+        self.assertEqual(self.fetched(), [tid])
+        self.assertIn("A worker finished", self.wake(tid, platform="discord")["context"])
+        main_session._turns.clear()  # Hermes died before the message was out
+        with kbc.connect_closing() as conn:
+            chat_card._reopen(conn, tid)
+        self.run_of(tid)
+        self.person("hello?", platform="discord")
+        with kbc.connect_closing() as conn:
+            self.assertEqual(kbn.list_notify_subs(conn, tid)[0]["last_event_id"], open_goals._MUTE)
 
     def test_a_real_question_is_never_refused_for_good(self) -> None:
         for body, file in ((BY_FRIDAY, "hours.csv"), (BY_FRIDAY, "app.py"), (GOAL, "app.py")):
