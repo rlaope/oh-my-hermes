@@ -72,22 +72,25 @@ All notable changes will be documented here.
   in an install that is there already: `omh handover on` turns it on, and
   `--profile <name>` names a bot profile. A setting of yours is never overwritten;
   when one stands against it, nothing changes and the command says which.
-  While nothing takes a card, such as without Hermes' background service, the chat
-  does the work itself; `omh doctor` names the reason.
+  While nothing takes a card, such as without Hermes' background service or with
+  `kanban.max_spawn: 0`, the hand-over is off: the chat does the work itself, and
+  bots, mails and forwarded messages are not held back either. `omh doctor` names
+  the reason.
 - **One line is enough, and the chat stays free.** With
   `plugins.entries.omh.settings.main_session: free` and Hermes'
   `kanban` tools, the omher main chat, the `omh` terminal and messaging chats do
   everyday jobs themselves, in apps, on the screen, on websites, in the shell, with
   messages, mail and reminders, and with your own files, and turn work on the code
   or files of a project into a card for a board worker. An edit, or a shell command
-  that plainly changes files, in a git repository goes to the worker too; what a
-  script writes is not seen. The
+  that plainly changes files or history, in a git repository goes to the worker too;
+  what a script writes is not seen. The
   card closes only after its check passed, and a check that passes before the work
   starts is refused. You get one short result, with OMH's own line about the check below it. When you change your
   mind, the card and its check change with you. The chat acts on what you send
   and on a `/goal`, `/loop` or `/heartbeat` you set, never on board news, another
   bot, an email, or a message that only quotes something or, on Slack, only forwards
-  it. Threads and workers keep their tools. See
+  it, with or without a file; those turns are not offered tools that change
+  something, also when OMH fails and cannot tell who wrote. Threads and workers keep their tools. See
   [A main chat that stays free](docs/INSTALLATION.md#a-main-chat-that-stays-free).
 - **A Kanban card can hold itself to its contract.** With
   `plugins.entries.omh.settings.card_contract: on` (off by default), a card needs
