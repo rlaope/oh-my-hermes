@@ -55,25 +55,24 @@ test("sidebar: turn.start rings the face, the live step slides into the preview,
   const ring = row.getByTestId("live-ring");
   await expect(ring).toBeVisible();
   await expect(row.getByTestId("live-dot")).toHaveCount(0);
-  // no step yet: Thinking…, then the typing dots at the end of the line
+  // no step yet: Thinking…, with the typing dots on the face
   await expect(sub).toHaveText("Thinking…");
   await expect(row.getByTestId("bot-typing")).toBeVisible();
   await expect(row.getByTestId("bot-typing").locator("i")).toHaveCount(3);
-  // readable: 3px dots in the --muted text colour, the same colour as the live preview text
+  // readable: 3px dots in the accent's ink that hop, though the ring stands still beside a working face
   const dotLook = await row.getByTestId("bot-typing").locator("i").first().evaluate((e) => {
     const cs = getComputedStyle(e);
-    return { w: cs.width, bg: cs.backgroundColor, text: getComputedStyle(e.closest(".bot-r2")!.querySelector(".bot-p")!).color };
+    return { w: cs.width, bg: cs.backgroundColor, ink: getComputedStyle(e.closest(".bot-mark")!).color, run: cs.animationPlayState, anim: cs.animationName };
   });
-  expect(dotLook.w).toBe("3px");
-  expect(dotLook.bg).toBe(dotLook.text);
-  // the dots end the preview text, not the row
-  const gapPx = await row.evaluate((el) => {
-    const t = el.querySelector("[data-testid=bot-sub]")!.getBoundingClientRect();
-    const d = el.querySelector("[data-testid=bot-typing]")!.getBoundingClientRect();
-    return d.left - t.right;
+  expect(dotLook).toEqual({ w: "3px", bg: dotLook.ink, ink: dotLook.ink, run: "running", anim: "ui-typing-hop" });
+  // the mark sits on the face's top right corner and stays off the name
+  const at = await row.evaluate((el) => {
+    const box = (q: string) => el.querySelector(q)!.getBoundingClientRect();
+    const [mark, face, name] = [box("[data-testid=bot-mark]"), box(".ui-ring-w"), box(".bot-m")];
+    return { over: mark.left < face.right && mark.bottom > face.top, up: mark.top < face.top, gap: name.left - mark.right };
   });
-  expect(gapPx).toBeGreaterThanOrEqual(0);
-  expect(gapPx).toBeLessThan(12);
+  expect(at.over && at.up).toBe(true);
+  expect(at.gap).toBeGreaterThanOrEqual(2);
 
   // the ring hugs the 34px face from outside: a 2.5px, 140 degree arc with a faded tail (a conic gradient from
   // transparent into the brand stops, masked to a band), a brighter round head, a faint pink glow in dark,
