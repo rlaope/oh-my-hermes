@@ -283,13 +283,20 @@ const Transcript = memo(function Transcript({
   }, [bot.name, items, writing, typing, nav.measure, sends, historyReady, scrollKey]);
 
   // the column changed width: the rows rewrapped, put the message being read back where it was (before paint).
-  // It got shorter (the bottom terminal opened): the browser keeps the top, so a chat at its end goes back there
+  // It got shorter (the bottom terminal opened): the browser keeps the top, so a chat that was at its end goes back
+  // there, at a click's hold's end if one runs. A log opened with rows below it keeps its place
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || typeof ResizeObserver === "undefined") return;
+    let height = el.clientHeight;
     const ro = new ResizeObserver(() => {
+      const wasAtEnd = el.scrollHeight - el.scrollTop - height < 40;
+      height = el.clientHeight;
       if (holdReading()) nav.measure();
-      else if (pinned.current && !keepHeld()) el.scrollTop = el.scrollHeight;
+      else if (pinned.current && wasAtEnd) {
+        if (keepHeld()) held.current!.missed = true;
+        else el.scrollTop = el.scrollHeight;
+      }
     });
     ro.observe(el);
     return () => ro.disconnect();
