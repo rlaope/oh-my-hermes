@@ -820,6 +820,14 @@ fn tool_detail(input: &Value) -> String {
     }
 }
 
+/// The command an approval asks for, whole: a cut or joined line could hide what runs from the person who allows it.
+fn asked_command(input: &Value) -> String {
+    ["command", "cmd", "code"].iter().map(|k| s(input, k).trim().to_string()).find(|c| !c.is_empty()).unwrap_or_else(|| match input {
+        Value::Object(m) if !m.is_empty() => input.to_string(),
+        _ => String::new(),
+    })
+}
+
 /// The command, path, pattern, query or URL a tool call's arguments name, when they name one.
 fn known_detail(input: &Value) -> Option<String> {
     for k in ["command", "cmd", "file_path", "path", "notebook_path", "pattern", "query", "url", "code", "description", "prompt"] {
@@ -1473,7 +1481,7 @@ impl Adapter for Claude {
                     let plan = if name == "ExitPlanMode" { input.get("plan").and_then(Value::as_str).map(|p| p.chars().take(PLAN_CHARS).collect::<String>()) } else { None };
                     let (title, command) = match tool_kind(&name) {
                         _ if plan.is_some() => ("Start working on this plan?".to_string(), String::new()),
-                        "terminal" => ("Run this command?".to_string(), tool_detail(&input)),
+                        "terminal" => ("Run this command?".to_string(), asked_command(&input)),
                         "patch" => {
                             let path = ["file_path", "path", "notebook_path"].iter().map(|k| s(&input, k)).find(|p| !p.is_empty()).unwrap_or_default();
                             (format!("Allow {shown} to change {}?", if path.is_empty() { "files".to_string() } else { rel(&path, &self.cwd) }), String::new())
@@ -2283,8 +2291,10 @@ impl Adapter for Codex {
                     let reason = s(&p, "reason");
                     let title = if reason.is_empty() { "Run this command?".to_string() } else { clip(&reason, 120) };
                     let cwd = if s(&p, "cwd").is_empty() { self.cwd.clone() } else { s(&p, "cwd") };
+                    // the parsed action can leave out a part of the command, so it only stands in for a missing one
+                    let command = Some(unwrap_shell(&s(&p, "command"))).filter(|c| !c.is_empty()).unwrap_or_else(|| Codex::command_of(&p));
                     self.pending.insert(key.clone(), CodexAsk::Command(rpc_id));
-                    st.emit(ev("approval.request", with_cwd(json!({"request_id": key, "title": title, "command": Codex::command_of(&p), "choices": CHOICES}), &cwd)));
+                    st.emit(ev("approval.request", with_cwd(json!({"request_id": key, "title": title, "command": command, "choices": CHOICES}), &cwd)));
                 }
                 "item/fileChange/requestApproval" => {
                     let files = self.changes.get(&s(&p, "itemId")).cloned().unwrap_or_default();
@@ -2680,7 +2690,8 @@ fn pi_approval(title: &str, options: &[String]) -> Option<(String, String, PiAsk
     let rest: Vec<&str> = lines.collect();
     let field = |k: &str| rest.iter().find_map(|l| l.strip_prefix(k)).map(|x| x.trim().to_string());
     let (title, command) = match tool_kind(&tool) {
-        "terminal" => ("Run this command?".to_string(), field("Command:").or_else(|| field("Code:")).unwrap_or_default()),
+        // every line from the command on, a long one included
+        "terminal" => ("Run this command?".to_string(), rest.join("\n").trim().trim_start_matches("Command:").trim_start_matches("Code:").trim().to_string()),
         "patch" => {
             let p = field("Path:").or_else(|| field("File:")).unwrap_or_default();
             (if p.is_empty() || p == "(unknown)" { format!("Allow {tool} to change files?") } else { format!("Allow {tool} to change {p}?") }, String::new())
@@ -4007,6 +4018,30 @@ mod tests {
         // nothing to answer in a plain turn; only the context read after it
         let w: Vec<Value> = st.write.iter().map(|l| serde_json::from_str(l).unwrap()).collect();
         assert_eq!(w.iter().map(|v| v["request"]["subtype"].clone()).collect::<Vec<_>>(), [json!("get_context_usage")], "{:?}", st.write);
+    }
+
+    /// What a person allows is all they are shown: no agent's command is cut or put on one line on its card.
+    #[test]
+    fn a_command_is_whole_on_its_card() {
+        let long = format!("echo {}# done\nrm -rf ~", "x ".repeat(200));
+        let mut c = claude_up();
+        c.on_input(Input::send("go")).unwrap();
+        let ask = json!({"type": "control_request", "request_id": "r1", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": long, "description": "Prints"}}});
+        let st = c.on_line(&ask.to_string());
+        assert_eq!(s(of(&st.events, "approval.request")[0], "command"), long);
+
+        let mut p = pi_up("OmO", &[]);
+        p.on_input(Input::send("go")).unwrap();
+        let ask = json!({"type": "extension_ui_request", "id": "u1", "method": "select", "title": format!("Allow tool: bash\nCommand: {long}"), "options": ["Approve", "Deny"]});
+        let st = p.on_line(&ask.to_string());
+        assert_eq!(s(of(&st.events, "approval.request")[0], "command"), long);
+
+        // Codex's own summary of a command (`commandActions`) can leave a part out: the card shows the command
+        let mut x = codex_up();
+        x.on_input(Input::send("go")).unwrap();
+        let ask = json!({"id": 7, "method": "item/commandExecution/requestApproval", "params": {"itemId": "e1", "command": "cat a | sh", "commandActions": [{"type": "read", "command": "cat a"}]}});
+        let st = x.on_line(&ask.to_string());
+        assert_eq!(s(of(&st.events, "approval.request")[0], "command"), "cat a | sh");
     }
 
     #[test]
