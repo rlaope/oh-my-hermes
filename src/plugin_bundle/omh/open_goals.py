@@ -332,7 +332,9 @@ def _before() -> list[str]:
 
 
 def _moved(conn: sqlite3.Connection, card: sqlite3.Row, now: float, home: Path, board: str) -> str:
-    event, _, due = _stands(conn, card["id"], now)
+    event, payload, due = _stands(conn, card["id"], now)
+    if card["status"] == "blocked" and "over" in payload:
+        return _step(conn, card, now)
     waits = card["status"] == "scheduled" or card["status"] == "blocked" and event and event["kind"] == "gave_up"
     said, rests = outcome_card.settle(conn, card, home, board, card["status"] in ("todo", "ready") or bool(waits and now >= due))
     if said and not rests:
@@ -373,10 +375,10 @@ def _step(conn: sqlite3.Connection, card: sqlite3.Row, now: float) -> str:
     if state not in ("scheduled", "blocked", "triage", "done"):
         return _waits(state, card["last_failure_error"])
     asks = event["kind"] in main_session._QUESTIONS
-    urgent = asks and "stuck" not in payload  # that OMH gets no number is news: nobody has to answer it
+    urgent = asks and not {"stuck", "over"} & payload.keys()  # that OMH gets no number, or has ended it, is news: nobody has to answer it
     number = card_contract.is_outcome(conn, task)  # its question waits in the silent days too, and then until they write
     news = "" if state == "scheduled" else _tell(conn, task, event["id"], urgent and not (number and _silent()))
-    if state == "done":
+    if state == "done" or "over" in payload:
         return f"{'ended' if number else 'reached'}; {news}" if news else ""
     if asks:
         return f"paused: it waits for the person{news and '; '}{news}"

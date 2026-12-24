@@ -156,7 +156,7 @@ def change(home: Path, board: Any, task: str, title: str, body: str) -> str:
     return ""
 
 
-def adopt(conn: Any, task: str, home: Path, value: float | None = None) -> None:
+def adopt(conn: Any, task: str, home: Path, value: tuple[float, float] | None = None) -> None:
     """A card this chat wrote is a goal from now on, when it says `Stays open:`, and an Outcome with its first number."""
     from hermes_cli import kanban_db
 
@@ -165,7 +165,7 @@ def adopt(conn: Any, task: str, home: Path, value: float | None = None) -> None:
         with kanban_db.write_txn(conn):
             kanban_db._append_event(conn, task, card_contract.GOAL, {"home": str(home)})
             if value is not None:
-                kanban_db._append_event(conn, task, card_contract.OUTCOME, {"run": 0, "value": value, "ended": "", "tokens": {0: 0},
+                kanban_db._append_event(conn, task, card_contract.OUTCOME, {"run": 0, "value": value[0], "differ": value[1], "ended": "", "tokens": {0: 0},
                                                                              "done": outcome_card.done_when(body)})
 
 

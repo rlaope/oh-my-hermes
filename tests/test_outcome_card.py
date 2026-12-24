@@ -83,6 +83,25 @@ class ReadingTests(unittest.TestCase):
             self.assertEqual(outcome_card.measure(outcome_card.terms(LINES.replace("python3 count.py", command), str(folder))), value)
         self.assertRaisesRegex(ValueError, "workspace_path", outcome_card.measure, outcome_card.terms(LINES))
 
+    def test_which_run_gets_credit(self) -> None:
+        for what, credit, *seen in (  # keep at most 1,800; each is (run, number, Done when fails, how much the readings differ)
+                ("one less", 1, (0, 1810, False, 0), (1, 1809, None, 0)), ("one more", 0, (0, 1810, False, 0), (1, 1811, None, 0)),
+                ("within what it swings now", 0, (0, 2200, False, 0), (1, 2000, None, 300)),
+                ("within what it swung before", 0, (0, 2200, False, 300), (1, 2000, None, 0)),
+                ("by as much as it swings", 0, (0, 2200, False, 100), (1, 2100, None, 100)),
+                ("by more than it swings", 1, (0, 2200, False, 100), (1, 2099, None, 100)),
+                ("in range by what it swings", 0, (0, 1850, False, 300), (1, 1750, False, 300)),
+                ("the check repaired", 2, (0, 1900, False, 0), (1, 1700, True, 0), (2, 1700, False, 0)),
+                ("brought back in range", 3, (0, 1900, False, 0), (1, 1700, True, 0), (2, 1900, None, 0), (3, 1700, False, 0)),
+                ("swung up by itself before", 0, (0, 2200, False, 300), (0, 2400, False, 300), (1, 2050, None, 300)),
+                ("went up by itself before", 1, (0, 2200, False, 0), (0, 2400, False, 0), (1, 2300, None, 0)),
+                ("went down by itself before", 0, (0, 2200, False, 0), (0, 2000, False, 0), (1, 2000, None, 0))):
+            with self.subTest(what=what):
+                now = outcome_card.State(outcome_card.terms(KEEP.replace("most 5", "most 1800")))
+                for run in seen:
+                    now.saw(*run)
+                self.assertEqual(now.helped, credit)
+
 
 @unittest.skipIf(kb is None, "needs Hermes")
 class OutcomeCase(GoalCase):
@@ -244,7 +263,7 @@ class OutcomeCase(GoalCase):
         results = self.results(tid)
         for meets in (lambda: self.look(2 * DAY), lambda: self.assertEqual(self.begins(tid)["action"], "block")):
             with kbc.connect_closing() as conn:
-                self.assertFalse(kb.unblock_task(conn, tid))
+                self.assertEqual(self.status(tid) == "blocked", kb.unblock_task(conn, tid))
                 with kb.write_txn(conn):  # the dashboard takes a finished or an archived card back
                     conn.execute("UPDATE tasks SET status = 'ready' WHERE id = ?", (tid,))
             meets()
@@ -495,6 +514,29 @@ class RunTests(OutcomeCase):
         self.assertIn("budget is used up", self.wake(tid, platform="discord")["context"])
         self.never_again(tid)
 
+    def test_one_that_ends_short_of_its_target_is_not_done_on_the_board(self) -> None:
+        for body, start, left, status in ((CARD, 5, 4, "blocked"), (CARD, 5, 1, "done"), (KEEP, 8, 7, "done")):
+            with self.subTest(body=body[-40:], left=left):
+                self.clock.now += DAY
+                self.left(start)
+                tid = self.agreed(body=body)
+                self.run_once(tid, left, 1000)
+                self.assertIn("; ended; on its way to the person", self.look())
+                self.assertEqual((self.status(tid), self.results(tid)), (status, int(status == "done")))
+                self.assertEqual(self.fetched(), [tid])
+                said = self.wake(tid, platform="discord")["context"]
+                self.assertIn("The target is reached." if left == 1 else "The token budget is used up", said)
+                main_session.answered(turn_id=f"turn-{self.turns}")
+                self.assertNotIn(tid, self.person("yes, go on"), "it is no question")
+                self.assertIn("is closed", self.calls("kanban_unblock", task_id=tid)["message"])
+                for _ in range(8):
+                    self.assertEqual(self.look(DAY), "Nothing to do: no goal is open.")
+                self.assertEqual((self.told(), self.status(tid)), ([], status))
+                other, _ = self.files(CARD.replace("most 2", "most 0"))
+                self.assertRegex(other, "^t_", "it keeps no other one out")
+                self.stops(other)
+                self.never_again(tid)
+
     def test_a_worker_that_does_not_end_is_ended(self) -> None:
         for closes in ("budget", "park"):
             with self.subTest(closes=closes):
@@ -660,7 +702,7 @@ class RunTests(OutcomeCase):
         self.assertIn(STORY.format("5 → 4 → 3", "200"), self.look())
 
     def test_a_restart_between_any_two_writes_of_a_look_loses_nothing(self) -> None:
-        for left, tokens, status, history in ((1, 100, "done", "6 → 1"), (4, 1000, "done", "6 → 4"), (4, 0, "blocked", "6 → 4")):
+        for left, tokens, status, history in ((1, 100, "done", "6 → 1"), (4, 1000, "blocked", "6 → 4"), (4, 0, "blocked", "6 → 4")):
             for write in range(1, 20):
                 whole = True
                 with self.subTest(left=left, tokens=tokens, write=write):
@@ -693,7 +735,7 @@ class RunTests(OutcomeCase):
         self.look()
         self.uses("run-1", 20)
         self.assertIn("; ended", self.look())
-        self.assertEqual(self.status(tid), "done")
+        self.assertEqual(self.status(tid), "blocked")
 
     def test_tokens_nobody_counts_are_asked_about(self) -> None:
         tid = self.agreed()
@@ -765,6 +807,23 @@ class RunTests(OutcomeCase):
             self.assertIn("nothing to do before", self.works(tid, left))
         self.assertIn(STORY.format("5 → 6 → 4 → 4 → 3 → 3 → 3", "600"), self.works(tid, 3, 3))
         self.assertEqual(self.status(tid), "blocked")
+
+    def test_a_run_gets_no_credit_for_what_the_number_swings_by_itself(self) -> None:
+        for target, seed in itertools.product((1000, 1630), range(4)):  # below the swing, and inside it
+            with self.subTest(target=target, seed=seed):
+                swings = random.Random(seed)
+                with mock.patch.object(outcome_card, "measure", lambda *_: float(swings.randint(1591, 1986))):  # one start-up time, nothing changed
+                    tid = self.agreed(body=CARD.replace("at most 2", f"at most {target}"))
+                    ran = self.number
+                    while self.status(tid) != "blocked":
+                        if self.status(tid) == "ready":
+                            self.assertLess(self.number - ran, 2, "a third run")
+                            self.run_once(tid, 5)
+                        self.look(DAY)
+                self.told()
+                self.assertRegex(self.person("hm"), r"two runs in a row brought it no closer, beyond the \d+ it swings by itself\. ")
+                self.assertEqual(self.number - ran, 2)
+                self.stops(tid)
 
     def test_what_the_number_did_by_itself_is_no_runs_work(self) -> None:
         tid = self.agreed()
@@ -1264,7 +1323,7 @@ class SearchTests(OutcomeCase):
     EVENTS = (*WORLD, "starts", "ends", "dies", "dies at once", "dies for good", "asks", "answers", "is freed on the board", *LOOKS, "writes a day later", "stops")
     READS = ("ends", "dies", "dies at once", "dies for good", "asks", *LOOKS)
     BUDGET, USES = 1000, {"ends": 500, "dies": 500, "dies for good": 400, "asks": 400, "dies at once": 0}
-    DEPTH = 8  # about a minute; every fault known so far shows by then
+    DEPTH = 8  # a minute and a half; every fault known so far shows by then
 
     def setUp(self) -> None:
         super().setUp()
@@ -1347,6 +1406,7 @@ class SearchTests(OutcomeCase):
             self.off = False
             if self.over(tid) and not now["ended"]:
                 self.assertTrue(self.spent() or not now["keeps"] and now["number"] == "in" and not now["fails"], "it ended without a reason")
+                self.assertTrue(self.status(tid) != "done" or now["keeps"] or now["number"] == "in" and not now["fails"], "short of its target and called done")
                 now.update(ended=True, question=False)
         elif event == "writes a day later":
             self.clock.now += DAY + HOUR
@@ -1391,7 +1451,9 @@ class SearchTests(OutcomeCase):
         return True
 
     def over(self, tid: str) -> bool:
-        return self.status(tid) in ("done", "archived")
+        """Closed for Hermes, or with OMH's word on it that it ended short of its target."""
+        return self.status(tid) in ("done", "archived") or bool(self.db.execute(
+            "SELECT 1 FROM task_events WHERE task_id = ? AND kind = 'blocked' AND payload LIKE '%target is not reached%'", (tid,)).fetchone())
 
     def given_up(self, tid: str) -> bool:
         last = self.db.execute("SELECT kind FROM task_events WHERE task_id = ? AND kind IN ('gave_up', 'claimed') ORDER BY id DESC", (tid,)).fetchone()
@@ -1433,8 +1495,8 @@ class SearchTests(OutcomeCase):
         number, fresh = now["number"], now["fresh"]
         if fresh or event == "looks" and now["yes"] and not now["question"]:
             now.update(fresh=False, still=max(0, now["still"]))
-        if fresh and number == "in" and not now["fails"]:
-            now["tried"] = 0  # runs since the yes, or since one that left all as it should be
+        if fresh and number == "in" and not now["fails"] and "off" not in event:
+            now["tried"] = 0  # runs since the yes, or since one that surely left all as it should be
         if not now["yes"] or now["question"]:
             now["idle"] = False
             return
@@ -1497,7 +1559,7 @@ class SearchTests(OutcomeCase):
 
     def test_no_order_of_events_loses_a_question_or_a_repair_or_starts_a_worker_nobody_agreed_to(self) -> None:
         found, graph, _ = self.search(self.DEPTH)
-        self.assertGreater(len(graph), 15_000)
+        self.assertGreater(len(graph), 25_000)
         self.assertEqual({wrong: ways[0] for wrong, ways in found.items()}, {})
 
 
@@ -1523,15 +1585,29 @@ class SilenceTests(OutcomeCase):
         self.assertIn("May I drop", self.person("yes"))
 
     def test_its_result_too(self) -> None:
-        tid = self.agreed()
+        for left, tokens in ((1, 100), (4, 1000)):
+            with self.subTest(left=left):
+                self.left(5)
+                tid = self.agreed()
+                self.reached("Site")
+                self.look(DAY)
+                self.told()
+                self.run_once(tid, left, tokens)
+                self.look()
+                self.look(2 * DAY)
+                self.assertEqual(self.told(), [])
+                self.person("hello")
+                self.assertEqual(self.told(), [tid])
+
+    def test_an_end_short_of_the_target_is_news_and_no_question(self) -> None:
         self.reached("Site")
         self.look()
         self.told()
-        self.run_once(tid, 1)
-        self.look()
-        self.look(2 * DAY)
+        tid = self.agreed()
+        self.run_once(tid, 4, 1000)
+        self.assertIn("ended; not told yet: one message in 24 hours", self.look())
         self.assertEqual(self.told(), [])
-        self.person("hello")
+        self.assertIn("ended; on its way to the person", self.look(DAY))
         self.assertEqual(self.told(), [tid])
 
     def test_a_new_proposal_leaves_a_result_nobody_has_heard(self) -> None:

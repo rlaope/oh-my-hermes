@@ -132,7 +132,7 @@ class _Turn:
     marks: dict[str, int] = field(default_factory=dict)  # what counts as told once that answer is out
     looks: int = 0
     replies: dict[str, str] = field(default_factory=dict)  # tool call that wrote a card -> what the chat wrote above it for the person
-    baselines: dict[str, float] = field(default_factory=dict)  # tool call -> what the metric of its Outcome gave
+    baselines: dict[str, tuple[float, float]] = field(default_factory=dict)  # tool call -> what the metric of its Outcome gave
     words: str = ""  # what the person just wrote
     waiting: dict[str, tuple[str, int]] = field(default_factory=dict)  # task -> board and event of a question shown before
     restarted: set[str] = field(default_factory=set)  # tasks this turn put back to work
@@ -355,7 +355,7 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
     telling = {key for other in _turns.values() for key in other.marks}
     for (board, task), rows in _events(turn, "t.status != 'archived'").items():
         last, key = rows[-1], _key(turn, board, task)
-        mark, asks = told.get(key, 0), last["kind"] in _QUESTIONS and last["status"] in ("blocked", "triage") and _text(last)
+        mark, asks = told.get(key, 0), last["kind"] in _QUESTIONS and last["status"] in ("blocked", "triage") and _text(last) and not _over(last)
         if asks and mark != -last["id"] and max(mark, last["ping"]) >= last["id"]:
             turn.waiting[task] = (board, last["id"])
             lines.append(f"- {task} \"{last['title']}\": {_text(last)[:1500]}{_PROPOSAL if _proposal(last) else ''}")
@@ -422,6 +422,11 @@ def _proposal(row: sqlite3.Row) -> dict[str, Any] | None:
     return (json.loads(row["payload"] or "{}") or {}).get("proposal")
 
 
+def _over(row: sqlite3.Row) -> bool:
+    """OMH ended this Outcome short of its target: a result, though the card stands under `blocked`."""
+    return "over" in (json.loads(row["payload"] or "{}") or {})
+
+
 def _news(turn: _Turn, wake: str) -> dict[str, Any] | None:
     """The answer to a board wake, or what the chat's model needs to write it; None leaves all of it to the model."""
     told, marks, done, asks, others, tasks = _told(), {}, [], [], [], dict.fromkeys(_TASK.findall(wake))
@@ -431,7 +436,7 @@ def _news(turn: _Turn, wake: str) -> dict[str, Any] | None:
             return None
         for (board, _), rows in found.items():
             last, mark = rows[-1], told.get(_key(turn, board, task), 0)
-            closed = [row for row in rows if row["kind"] == "completed" and last["status"] in ("done", "archived")][-1:]
+            closed = [row for row in rows if row["kind"] == "completed" and last["status"] in ("done", "archived") or _over(row)][-1:]
             for row in rows:
                 if row["id"] <= max(abs(mark), row["ping"]):
                     continue
@@ -668,7 +673,7 @@ def _card(turn: _Turn, name: str, args: Mapping[str, Any], call: str, reply: str
     return {"action": "modify", "args": changed} if changed else None
 
 
-def _baseline(turn: _Turn, card: str, folder: Any) -> float | str:
+def _baseline(turn: _Turn, card: str, folder: Any) -> tuple[float, float] | str:
     try:
         return outcome_card.baseline(card, str(folder or ""), turn.home)
     except ValueError as problem:
@@ -734,10 +739,10 @@ def _answer(turn: _Turn, args: Mapping[str, Any]) -> dict[str, Any]:
     if task in turn.restarted:
         return _refuse(f"Already done, not an error: {task} has the person's words and runs again.")
     board, event = turn.waiting.pop(task, ("", 0))
-    rows = _events(turn, "t.id = ?", task).get((board, task))
+    rows = (found := _events(turn, "t.id = ?", task)).get((board, task))
     if not turn.words or not rows or rows[-1]["id"] != event:
         card = kanban_lifecycle._read_hermes_task_snapshot(turn.home, kanban_lifecycle._board_slug(args.get("board"), turn.home), task) or {}
-        if card.get("outcome") and card["status"] in ("done", "archived"):
+        if card.get("outcome") and card["status"] in ("done", "archived") or any(_over(rows[-1]) for rows in found.values()):
             return _refuse("This Outcome is closed: it ended, was stopped, or a newer proposal replaced it. Tell the person; if they still want "
                            f"it, propose it with {_CREATE}.")
         return _refuse("Only the person answers a worker, with a message sent after they saw its question. Ask them.")
@@ -801,7 +806,7 @@ def after_tool(kwargs: Mapping[str, Any], args: object) -> None:
             _safe(_stopped, turn, str(args.get("task_id")))
 
 
-def _filed(turn: _Turn, args: Mapping[str, Any], result: str, value: float | None) -> None:
+def _filed(turn: _Turn, args: Mapping[str, Any], result: str, value: tuple[float, float] | None) -> None:
     from hermes_cli import kanban_db_connect, kanban_db_notify
 
     created = json.loads(result)
