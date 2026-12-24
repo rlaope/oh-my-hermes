@@ -14,6 +14,7 @@ Invariants enforced here:
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence, Set as AbstractSet
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from enum import IntEnum
 import json
@@ -279,10 +280,17 @@ class InitiativePreferenceStore:
             with os.fdopen(os.open(tmp_path, flags, 0o600), "wb") as handle:
                 handle.write(encoded)
             if state == "damaged":  # someone's choices may still be readable in it by hand
-                os.replace(path, path.with_name(f"{path.name}.unreadable.{unique}"))
+                kept = path.with_name(f"{path.name}.unreadable.{unique}")
+                os.replace(path, kept)
             os.replace(tmp_path, path)
         finally:
             tmp_path.unlink(missing_ok=True)
+        if state == "damaged":
+            older = re.compile(re.escape(f"{path.name}.unreadable.") + r"\d+\.[0-9a-f]{12}")
+            with suppress(OSError):  # the save is done; a copy left over goes with the next one
+                for entry in path.parent.iterdir():
+                    if entry != kept and older.fullmatch(entry.name):
+                        entry.unlink(missing_ok=True)
         with self._lock:
             # A choice made while this was writing is still unsaved; its own save follows.
             for key, seen in taken_dismissed.items():

@@ -559,6 +559,15 @@ class TestPlacesInitiatives(unittest.TestCase):
                 self.assertEqual(_saved(path)[1], {"before", "after"})
                 kept = [p for p in path.parent.iterdir() if ".unreadable." in p.name]
                 self.assertEqual([p.read_bytes() for p in kept], [damaged])
+                # Damaged again: the newest copy alone stays, and another profile's is not this one's to remove.
+                other = path.with_name("default.json.unreadable.1.0123456789ab.json")
+                other.write_text("{}", encoding="utf-8")
+                path.write_bytes(b"{damaged again")
+                store.mute("later")
+                self.assertTrue(store.save(path))
+                kept = [p for p in path.parent.iterdir() if ".unreadable." in p.name and p != other]
+                self.assertEqual([p.read_bytes() for p in kept], [b"{damaged again"])
+                self.assertTrue(other.exists())
 
     @unittest.skipUnless(hasattr(os, "mkfifo"), "named pipes")
     def test_a_named_pipe_in_place_of_the_preferences_or_lock_does_not_block(self) -> None:

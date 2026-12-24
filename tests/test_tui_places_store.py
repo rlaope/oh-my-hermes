@@ -127,6 +127,10 @@ class PlacesStoreTest(unittest.TestCase):
         size = store.MAX_FILE_PREVIEW_BYTES * 2
         start = time.process_time()
         self.assertEqual(store._extract_media_refs('\n' * size + '  MEDIA: /tmp/보고서.png'), ['/tmp/보고서.png'])
+        blanks = ' ' * 200_000
+        self.assertEqual(store._extract_media_refs(f'MEDIA:{blanks}\r'), [])
+        self.assertEqual(store._extract_media_refs(f'MEDIA:{blanks}/tmp/a b.png \r\nMEDIA: /tmp/c.png'),
+                         ['/tmp/a b.png', '/tmp/c.png'])
         for unit in ('<', '<script', '<script>', '<style >', '< a'):
             store._html_to_inert_text(unit * (size // len(unit)))
         self.assertLess(time.process_time() - start, 5)
@@ -173,6 +177,24 @@ class PlacesStoreTest(unittest.TestCase):
         self.assertEqual(state.status, 'ok')
         self.assertEqual(sorted((entry.session_id, entry.kind) for entry in entries),
                          [(sid, kind) for sid in ('chat', 'cron-run') for kind in ('tool_output', 'transcript_media')])
+
+    def test_artifacts_leave_out_a_subagents_older_row_without_its_marker(self):
+        with closing(sqlite3.connect(self.db)) as conn:
+            conn.executescript(SESSIONS_SCHEMA + 'ALTER TABLE sessions ADD COLUMN created_source TEXT;')
+            for sid, created, config in (
+                ('chat', 'cli', '{}'), ('unset', None, None), ('worker', 'subagent', '{}'),
+                ('worker-no-config', 'subagent', None), ('adopted', 'subagent', '{"_chat_adopted": true}'),
+                ('continued', 'subagent', '{"_reset_from": "worker"}'),
+            ):
+                conn.execute('INSERT INTO sessions (id, created_source, model_config) VALUES (?, ?, ?)',
+                             (sid, created, config))
+                conn.execute("INSERT INTO messages (session_id, role, content, timestamp) VALUES (?, 'tool', 'output', ?)",
+                             (sid, STAMP))
+            conn.commit()
+        entries, state = store.read_transcript_artifacts(self.home)
+        self.assertEqual(state.status, 'ok')
+        # A row the person switched onto, or continued with /new, is their own chat.
+        self.assertEqual({entry.session_id for entry in entries}, {'chat', 'unset', 'adopted', 'continued'})
 
     def test_tool_output_size_is_the_stored_size_not_the_preview(self):
         with closing(sqlite3.connect(self.db)) as conn:
