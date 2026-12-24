@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,7 +23,7 @@ from test_kanban_lifecycle_e2e import _commit_file, _init_repo
 import test_main_session as chats
 
 try:
-    from cron import executions, jobs
+    from cron import executions, jobs, scheduler
     from gateway.kanban_watchers_notifier import TERMINAL_KINDS
     from hermes_cli import kanban_db as kb, kanban_db_connect as kbc, kanban_db_notify as kbn, profiles
     from tools import kanban_tools
@@ -800,13 +801,13 @@ raise ImportError("the module it asks for next is gone")
         return tid
 
     def tick(self) -> str:
-        """What Hermes would send to the chat."""
-        done = subprocess.run([sys.executable, "-B", str(self.script)], capture_output=True, text=True, timeout=60)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        return done.stdout.strip()
+        """What Hermes sends to the chat after one run of the schedule."""
+        with mock.patch.object(scheduler, "_deliver_result", return_value=None) as sent:
+            scheduler.run_one_job(jobs.load_jobs()[-1])
+        return "\n".join(call.args[1] for call in sent.call_args_list)
 
-    def left(self) -> tuple[list, bool]:
-        return [job["name"] for job in jobs.load_jobs()], self.script.exists()
+    def left(self) -> list[str]:
+        return [job["name"] for job in jobs.load_jobs()]
 
     def test_its_next_tick_ends_it_and_says_so(self) -> None:
         for choice, words in (("off", "omh handover on"), ("free", "say it in the chat")):
@@ -814,7 +815,10 @@ raise ImportError("the module it asks for next is gone")
                 self.choose(choice)
                 tid = self.watched()
                 self.assertRegex(self.tick(), f'^OMH no longer watches "keep the counter at least 10".*{words}')
-                self.assertEqual((self.left(), self.status(tid)), (([], False), "archived"))
+                self.assertEqual(self.status(tid), "archived")
+                self.assertEqual((self.tick(), self.left()), ("", []), "and the tick after that takes the schedule away")
+                shutil.rmtree(self.record.parent)
+                self.record.parent.mkdir()
 
     def test_it_ends_no_card_that_somebody_else_made(self) -> None:
         with kbc.connect_closing() as conn:
@@ -827,25 +831,29 @@ raise ImportError("the module it asks for next is gone")
         for state in ("met", "budget_out", "stopped"):
             with self.subTest(state=state):
                 self.watched({"state": state, "objective": "x"})
-                self.assertEqual((self.tick(), self.left()), ("", ([], False)))
+                self.assertEqual((self.tick(), self.left()), ("", []))
         marker = self.record.with_name(f".{self.KEY}.stopped")
         marker.write_text("stopped\n", encoding="utf-8")
         self.watched()
-        self.assertEqual((self.tick(), self.left()), ("", ([], False)), "stopped, though its record says active")
+        self.assertEqual((self.tick(), self.left()), ("", []), "stopped, though its record says active")
 
-    def test_a_damaged_record_is_no_error_every_minute(self) -> None:
-        for record in ([1], {"state": 5}, "x"):
+    def test_a_damaged_or_missing_record_is_no_error(self) -> None:
+        self.choose("off")
+        for record in ([1], {"state": 5}, "x", None):
             with self.subTest(record=record):
                 self.watched(record)
-                self.choose("off")
+                if record is None:
+                    shutil.rmtree(self.record.parent)
                 self.assertRegex(self.tick(), "^OMH no longer watches")
-                self.assertEqual(self.left(), ([], False))
+                self.assertEqual((self.tick(), self.left()), ("", []))
+                shutil.rmtree(self.record.parent)
+                self.record.parent.mkdir()
 
     def test_its_last_word_waits_for_its_turn(self) -> None:
         main_session._mark({open_goals._SAID: 2 ** 40})
         tid = self.watched()
         self.assertEqual(self.tick(), "")
-        self.assertEqual((self.left(), self.status(tid)), (([self.script.stem], True), "archived"), "nothing works on, and it is told later")
+        self.assertEqual((self.left(), self.status(tid)), ([self.script.stem], "archived"), "nothing works on, and it is told later")
         self.choose("off")
         self.assertIn("no longer watches", self.tick())
 

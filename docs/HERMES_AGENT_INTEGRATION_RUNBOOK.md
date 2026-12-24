@@ -185,9 +185,10 @@ objective must wait until the current one finishes or is stopped.
 **A number to reach or to keep** has its place in the main chat, not here: see
 [A main chat that stays free](INSTALLATION.md#a-main-chat-that-stays-free).
 `/persistent outcome` and its `approve`, `reject` and `unwatch` existed only between
-releases and are gone. A schedule they left in a home ends itself at its next run: it
-archives an attempt that is still open, tells its chat once that the number is no
-longer watched, and removes itself. One that had ended before goes without a message.
+releases and are gone. A schedule they left in a home ends itself: its next run
+archives an attempt that is still open and tells its chat once that the number is no
+longer watched, and the run after that removes the schedule. One that had ended before
+goes without a message.
 With `main_session: free` that message waits for its turn like other news. The
 records in the profile's `runtime/persistent/outcomes` stay and do nothing.
 

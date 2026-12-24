@@ -118,7 +118,7 @@ def _command_reply(raw_args: str, source: object, session_key: str, platform: st
             return _UNCONFIRMED
     if raw_args in _NOTICES:
         return _NOTICES[raw_args]
-    if raw_args.split(" ")[0] in ("outcome", "approve", "reject", "unwatch"):  # what is gone
+    if persistent_input.GONE.match(raw_args):
         return persistent_input.OUTCOME
     if platform in WORKFLOW_PLATFORMS and raw_args and raw_args != "help":
         return ("No change confirmed. Retry /persistent when this chat is idle. "
@@ -263,7 +263,7 @@ def _limits_allow(home: Path, gateway: object, remaining: int | None = None) -> 
 
 def route(event: object, gateway: object, store: object) -> dict[str, str] | None:
     """Resolve an explicit command off the event loop. No sender, no rewrite to an executable command."""
-    if not candidate(event) or not _owned():
+    if not candidate(event) or persistent_input.GONE.match(event.text.strip()) or not _owned():
         return None
     try:
         # A profile-level quick command takes precedence over a plugin or a built-in.

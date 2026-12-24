@@ -109,7 +109,7 @@ def _loop(name: object = None) -> str | None:
 
 
 def end_old_watch(script: Path) -> None:
-    """The next tick of a schedule that `/persistent outcome` left in this home ends it. It runs every minute, so an error would come every minute."""
+    """What a schedule still runs that `/persistent outcome` left in this home: it says once that it is over, then it goes. It may not fail each minute."""
     if re.fullmatch(r"omh-outcome-[0-9a-f]{16}\.py", script.name):
         print(main_session._safe(_last_word, script, script.parent.parent, failed=""))
         sys.exit()
@@ -123,16 +123,22 @@ def _last_word(script: Path, home: Path) -> str:
                                     "AND status NOT IN ('done', 'archived')", (f"{script.stem}-%",)).fetchall():
             kanban_db.archive_task(conn, task)
     record = home / "runtime" / "persistent" / "outcomes" / f"{script.stem.removeprefix('omh-outcome-')}.json"
-    over, what = record.with_name(f".{record.stem}.stopped").exists(), "a number"
+    stopped, what = record.with_name(f".{record.stem}.stopped"), "a number"
+    over = stopped.exists()
     try:
         old = json.loads(record.read_text(encoding="utf-8"))
         over, what = over or old["state"] in ("met", "budget_out", "stopped"), f"\"{old['objective']}\""
     except (OSError, ValueError, TypeError, KeyError):
         pass  # damaged: then without its name
-    if not over and hold_back() or not _cron(action="remove", job_id=script.stem).get("success"):
+    if over:
+        if _cron(action="remove", job_id=script.stem).get("success"):
+            script.unlink()
         return ""
-    script.unlink()
-    return "" if over else f"OMH no longer watches {what}: `/persistent outcome` is gone. {persistent_input.OUTCOME}"
+    if hold_back():
+        return ""
+    stopped.parent.mkdir(parents=True, exist_ok=True)
+    stopped.touch()  # Hermes drops what a run says that removes its own schedule, so that is for the next one
+    return f"OMH no longer watches {what}: `/persistent outcome` is gone. {persistent_input.OUTCOME}"
 
 
 def stop(board: Any, task: str) -> str:

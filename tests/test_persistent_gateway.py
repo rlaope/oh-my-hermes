@@ -120,10 +120,10 @@ class GatewayPersistent(unittest.TestCase):
 
     def test_the_old_way_to_an_outcome_says_the_new_one(self):
         for typed in ("outcome keep the counter at least 10", "outcome", "approve 0123456789abcdef", "unwatch 0123456789abcdef"):
-            for platform in ("discord", ""):
-                with self.subTest(typed=typed, platform=platform):
-                    self.assertIsNone(self.route(f"/persistent {typed}"))
-                    self.assertRegex(pg.command(typed, platform=platform), "say it in the chat.*omh handover on")
+            for kind in ("dm", "group"):
+                with self.subTest(typed=typed, kind=kind), patch.object(self.source, "chat_type", kind):
+                    self.assertIsNone(self.route(f"/persistent {typed}"), "Hermes then runs the command itself")
+                    self.assertRegex(pg.command(typed, platform="discord"), "say it in the chat.*omh handover on")
 
     def test_an_unsupported_or_failed_host_never_downgrades_to_a_native_goal(self):
         with patch.object(pg.persistent_chat, "execute", side_effect=ImportError):

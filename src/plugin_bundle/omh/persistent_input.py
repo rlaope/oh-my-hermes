@@ -13,6 +13,7 @@ from .name_report_cues import asks_after_the_name
 
 OUTCOME = ("A number to reach or to keep is an Outcome: say it in the chat, such as \"keep the open todos below 5\". "
            "The chat takes it once `omh handover on` is set.")
+GONE = re.compile(r"(?:/persistent\s+)?(?:outcome|approve|reject|unwatch)\b", re.IGNORECASE)
 HELP = ("Persistent mode: /persistent start [objective], /persistent status, /persistent pause, "
         "/persistent resume, /persistent stop. Without an objective, start arms your next message. "
         "/persistent background <objective> queues a separate Hermes Kanban task. " + OUTCOME)
