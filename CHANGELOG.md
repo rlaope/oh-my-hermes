@@ -184,87 +184,6 @@ All notable changes will be documented here.
 - **Security reports have a private form.** `SECURITY.md` and the new issue page
   link GitHub's private vulnerability form, which is now on for this repository
   (#4046, asked by @Sefurio).
-- **omher: removing or adding remote machines at the same time keeps every change
-  (#4048, reported by @Sefurio).** Two quick edits each rewrote the saved list
-  from their own copy, so a machine you had just removed could come back, or a new
-  one could go missing. Each edit now waits for the one before it.
-- **omher: a remote machine named Server or Local can be picked for a terminal
-  (#4052, reported by @Sefurio).** The terminal launcher uses those two names for
-  the server omher runs on and for this computer. New machines now get another
-  internal id; the name you see stays the same. If you saved one before this
-  version, remove it and connect it again.
-- **omher: a Check left open closes its connection after 3 minutes (#4064,
-  reported by @Sefurio).** The SSH connection behind the confirm card stayed up
-  until you started another Check or closed the card. It now ends by itself, and
-  Connect after that opens a new one.
-- **omher: a plan's part no longer reads "Running" after its helper ended.** When
-  a helper finished or failed and the bot had not settled that part, the Plans tab
-  kept its clock going for days. The part now says "Stopped early" or "Finished,
-  not checked", and an hour later the plan stops counting as live. A helper Hermes
-  is continuing still reads as running.
-- **Program Resume keeps the programs of your other terminals.** When omher
-  could not read its resume file, the next program that asked to be restarted
-  replaced the whole file. omher now leaves the file alone until it can read it
-  (#4071, reported by @Sefurio).
-- **A program is resumed once.** When omher could not save that a program had
-  been taken, it started the program anyway and offered it again after the next
-  restart. It now keeps the record and starts a plain shell
-  (#4047, reported by @Sefurio).
-- **Adding an agent can no longer hide the ones you have.** An Add that would
-  make the saved list too big for omher to read back is refused, and the list
-  stays as it was (#4049, reported by @Sefurio).
-- **Two agents confirmed at the same moment are both kept.** One of the two
-  could be lost (#4050, reported by @Sefurio).
-- **The Claude usage meter no longer drops back within a period.** A chat and a
-  terminal reporting at the same moment could put a lower percent over a higher
-  one (#4051, reported by @Sefurio).
-- **A layout edit made while you press Save or Reset shows up.** If another
-  program changed `layout.json` at that moment, omher kept showing the old
-  layout until the next edit (#4053, reported by @Sefurio).
-- **omher: a closed terminal's history stays gone.** Closing a pane while its
-  history was being saved could put the file back in `~/.omher/term-history`.
-  The removal now waits for the saves sent before it, and a pane opened again
-  under the same key keeps its own history (#4054, reported by @Sefurio).
-- **omher: terminal output stays in order after a failed update.** With "Keep
-  running on update" on, output held during the install could arrive after
-  newer output once the install failed. It now comes first, once, and a program
-  that ends during the install still shows its last output before its exit
-  (#4055, reported by @Sefurio).
-- **omher: a terminal that fails to start leaves no process behind.** Both
-  terminal handles are taken before the program starts, in the app and in the
-  opt-in daemon (#4057, reported by @Sefurio).
-- **omher daemon: one live session per name.** Requests that arrived together
-  could each start a session under the same name or pass the session limit. A
-  start now holds its name and slot until it is listed or fails (#4062,
-  reported by @Sefurio).
-- **omher daemon: a finished session refuses input.** `send` reported success
-  for a session that had already exited. It now returns an error, and the
-  session's output stays readable (#4063, reported by @Sefurio).
-- **omher: a chat whose agent cannot start says so.** When an ACP agent
-  (OpenCode, Gemini CLI and others) failed its handshake or could not open a
-  conversation, a message could wait forever. The turn now ends with the
-  reason, and further messages ask for a Restart (#4058, reported by
-  @Sefurio).
-- **omher: closing a DeepSeek Harness chat is final.** A message still on its
-  way when the chat closed could prepare a new run. It is now refused; Stop
-  still leaves the chat open for the next message (#4059, reported by
-  @Sefurio).
-- **omher: Cancel finds a device command whose id came with spaces around it**
-  (#4060, reported by @Sefurio).
-- **omher: a device command runs even when an unrelated environment variable
-  is not valid text** (#4061, reported by @Sefurio).
-- **omher: Built-in preview shows large pages whole.** An HTML page over
-  16 MiB was cut there and sent as if complete. It now arrives whole, without
-  Design Mode, and a page the server itself cut short no longer looks
-  complete (#4065, reported by @Sefurio).
-- **omher: one bad time zone offset no longer breaks the Tasks list.** The row
-  stays, without a time (#4066, reported by @Sefurio).
-- **omher: Built-in preview skips policy words it does not know**, also when
-  they are not ASCII (#4067, reported by @Sefurio).
-- **omher: the background count of an OmO chat keeps its last value when an
-  update cannot be right** (#4068, reported by @Sefurio).
-- **omher: the disk warning recovers correctly at an extreme warn value**
-  (#4069, reported by @Sefurio).
 - **Opening the omh-mobile terminal again keeps the newer session (#4056, reported by @Sefurio).**
   When two opens overlapped, the older one could close the channel the newer one had just
   opened. An open now closes only a channel opened before it.
@@ -319,6 +238,11 @@ All notable changes will be documented here.
   Its pictures and files now go too, and the card shows them first. When one
   cannot be sent, nothing is, and the card says which. Threads a bot opens from
   your message get its pictures with their task.
+- **omher: a plan's part no longer reads "Running" after its helper ended.** When
+  a helper finished or failed and the bot had not settled that part, the Plans tab
+  kept its clock going for days. The part now says "Stopped early" or "Finished,
+  not checked", and an hour later the plan stops counting as live. A helper Hermes
+  is continuing still reads as running.
 - **Solar Mini 4.5 is priced.** Upstage released `solar-mini-4-5` on 2026-12-03 at Solar Mini 4's list price
   (0.10/0.40 per MTok, cached input 0.01). A run that names the id now gets an approximate cost at that list price,
   not at the promotional rate Upstage shows through 2027-01-06 UTC; it joins no chain and carries no provider row.

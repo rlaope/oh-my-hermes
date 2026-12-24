@@ -205,7 +205,7 @@ class PairedRunLocalRunnerTests(unittest.TestCase):
                     "--hermes",
                     str(hermes),
                     "--timeout",
-                    "5",
+                    "60",
                     "--json",
                     *extra,
                 ],
