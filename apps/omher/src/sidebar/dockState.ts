@@ -24,7 +24,7 @@ function read(list: HTMLElement): string[] {
 }
 
 /** The bots scrolled out of view above the BOTS list; follows its scroll, its size and its rows. */
-export function useBotsAbove(list: { current: HTMLElement | null }): string[] {
+export function useBotsAbove(list: { current: HTMLElement | null }, column = false): string[] {
   const [above, setAbove] = useState<string[]>([]);
   useEffect(() => {
     const el = list.current;
@@ -49,6 +49,6 @@ export function useBotsAbove(list: { current: HTMLElement | null }): string[] {
       ro?.disconnect();
       mo?.disconnect();
     };
-  }, [list]);
+  }, [list, column]); // the list is drawn anew when the sidebar turns into one column or back
   return above;
 }

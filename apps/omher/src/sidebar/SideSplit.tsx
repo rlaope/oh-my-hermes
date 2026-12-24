@@ -4,6 +4,7 @@
 // Double-click goes back to auto. Arrow keys move it by SPLIT_STEP px.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
 import { t } from "../i18n";
+import { leastHeight, regionRoom } from "./autoSplit";
 import { CUE_PX } from "./edgeFade";
 
 export const SPLIT_KEY = "omher.side.split";
@@ -28,18 +29,34 @@ export function openBotRoom(head: number, span: number, room: number, min = SPLI
   return Math.max(0, Math.min(Math.ceil(head + span + CUE_PX), room - min));
 }
 
-/** openBotRoom measured: the selected bot's row and its first OPEN_ROWS thread rows in the BOTS list, read again as
- *  rows come and go and as the sidebar resizes. */
-export function useOpenBotRoom(bots: Sec, terms: Sec, list: Sec, bot: string | null): number {
-  const [px, setPx] = useState(0);
+/** The least height of each region when they have `room` px between them: SPLIT_MIN, or half of a lower room. */
+export function splitMin(room: number): number {
+  return Math.min(SPLIT_MIN, Math.max(0, Math.floor(room / 2)));
+}
+
+/** The least heights a saved share keeps, `[BOTS, TERMINALS]`: splitMin, and for BOTS openBotRoom measured (the selected
+ *  bot's row and its first OPEN_ROWS thread rows). Read again as rows come and go and as the sidebar or a part of it
+ *  resizes. The room is what the window has with Rooms at its least height, not what the two regions take now: their
+ *  own minimums would hold that up, and in a short window push the footer out of it. `shown`: changes when the regions are
+ *  drawn anew (another sidebar tab, the phone's drawer). */
+export function useSplitMins(bots: Sec, terms: Sec, list: Sec, bot: string | null, shown = ""): readonly [number, number] {
+  const [open, setPx] = useState(0);
+  const [min, setMin] = useState(SPLIT_MIN);
   useLayoutEffect(() => {
     const sec = bots.current;
+    const term = terms.current;
+    const side = sec?.parentElement;
     const el = list.current;
-    if (!sec || !el || !bot) {
+    if (!sec || !term || !side || !el) {
       setPx(0);
+      setMin(SPLIT_MIN);
       return;
     }
     const read = () => {
+      const room = regionRoom(sec, term, leastHeight);
+      const least = splitMin(room);
+      setMin(least);
+      if (!bot) return setPx(0);
       const row = el.querySelector<HTMLElement>(`[data-testid="bot-${CSS.escape(bot)}"]`);
       const wrap = row?.closest(".bot-w");
       if (!row || !wrap) return setPx(0);
@@ -47,20 +64,30 @@ export function useOpenBotRoom(bots: Sec, terms: Sec, list: Sec, bot: string | n
       const top = row.getBoundingClientRect().top;
       const bottom = (rows[rows.length - 1] ?? row).getBoundingClientRect().bottom;
       const head = el.getBoundingClientRect().top - sec.getBoundingClientRect().top;
-      const room = sec.getBoundingClientRect().height + (terms.current?.getBoundingClientRect().height ?? 0);
-      setPx(openBotRoom(head, bottom - top, room));
+      setPx(openBotRoom(head, bottom - top, room, least));
+    };
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(read) : null;
+    const watch = () => {
+      ro?.observe(side);
+      for (const c of side.children) if (c !== sec && c !== term) ro?.observe(c);
     };
     read();
-    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(read) : null;
-    if (sec.parentElement) ro?.observe(sec.parentElement);
-    const mo = typeof MutationObserver === "function" ? new MutationObserver(read) : null;
+    watch();
+    const mo =
+      typeof MutationObserver === "function"
+        ? new MutationObserver((recs) => {
+            if (recs.some((r) => r.target === side)) watch();
+            read();
+          })
+        : null;
     mo?.observe(el, { childList: true, subtree: true });
+    mo?.observe(side, { childList: true });
     return () => {
       ro?.disconnect();
       mo?.disconnect();
     };
-  }, [bots, terms, list, bot]);
-  return px;
+  }, [bots, terms, list, bot, shown]);
+  return [Math.max(min, open), min];
 }
 
 /** The saved share, or null (auto) when none or not a number between 0 and 1. */
@@ -87,13 +114,16 @@ function save(share: number | null) {
 
 type Sec = RefObject<HTMLElement | null>;
 
-/** The two regions' styles for the saved share (none in auto) and the handle's actions. `minBots`: the px BOTS keeps
- *  under a saved share (useOpenBotRoom), past SPLIT_MIN. */
-export function useSideSplit(bots: Sec, terms: Sec, minBots = 0) {
+/** The two regions' styles for the saved share (none in auto) and the handle's actions. `mins`: the least height each
+ *  keeps under a saved share (useSplitMins). */
+export function useSideSplit(bots: Sec, terms: Sec, mins: readonly [number, number] = [SPLIT_MIN, SPLIT_MIN]) {
   const [share, setShare] = useState<number | null>(load);
   const stopDrag = useRef<(() => void) | null>(null);
   useEffect(() => () => stopDrag.current?.(), []);
   const heights = () => [bots.current?.getBoundingClientRect().height ?? 0, terms.current?.getBoundingClientRect().height ?? 0] as const;
+  // the window has no room for both minimums (useSplitMins halves it): the line cannot move, so the saved share stays.
+  // Not told from the regions' heights, which are as low in a tall window with short lists
+  const fixed = mins[1] < SPLIT_MIN;
   const onDrag = useCallback(
     (e: PointerEvent<HTMLElement>) => {
       if (e.button !== 0) return;
@@ -131,6 +161,7 @@ export function useSideSplit(bots: Sec, terms: Sec, minBots = 0) {
           finish(true);
           return;
         }
+        if (fixed) return;
         last = clampSplit(total, hb + ev.clientY - y0);
         setShare(last);
       };
@@ -152,7 +183,7 @@ export function useSideSplit(bots: Sec, terms: Sec, minBots = 0) {
       addEventListener("blur", onBlur);
       target.addEventListener("lostpointercapture", onLost);
     },
-    [],
+    [fixed],
   );
   const reset = useCallback(() => {
     save(null);
@@ -163,15 +194,16 @@ export function useSideSplit(bots: Sec, terms: Sec, minBots = 0) {
     if (!d) return;
     e.preventDefault();
     const [hb, ht] = heights();
+    if (fixed) return;
     const next = clampSplit(hb + ht, hb + d);
     save(next);
     setShare(next);
-  }, []);
-  const style = (grow: number, min = SPLIT_MIN): CSSProperties => ({ flex: `${grow} 1 0px`, minHeight: min, maxHeight: "none" });
+  }, [fixed]);
+  const style = (grow: number, min: number): CSSProperties => ({ flex: `${grow} 1 0px`, minHeight: min, maxHeight: "none" });
   return {
     share,
-    bots: share === null ? undefined : style(share, Math.max(SPLIT_MIN, minBots)),
-    terms: share === null ? undefined : style(1 - share),
+    bots: share === null ? undefined : style(share, mins[0]),
+    terms: share === null ? undefined : style(1 - share, mins[1]),
     onDrag,
     reset,
     onKey,

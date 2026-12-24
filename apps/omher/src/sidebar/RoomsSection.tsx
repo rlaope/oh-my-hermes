@@ -361,7 +361,8 @@ function nextRoomTimeChange(rooms: Room[], now: number): number | null {
   return next;
 }
 
-type RoomsProps = { needle: string; onCollapsedChange?: (collapsed: boolean) => void };
+/** `column`: the sidebar is one scrolled column, so the list is as tall as its rows and has no height to set. */
+type RoomsProps = { needle: string; column?: boolean; onCollapsedChange?: (collapsed: boolean) => void };
 
 /** Only the list's inputs cross the memo boundary. With a fixed list each age moves in
  *  the same direction, so a sum changes whenever a quiet label changes, even on clock rollback. */
@@ -384,7 +385,7 @@ export function RoomsSection(props: RoomsProps) {
 type ListProps = RoomsProps & ReturnType<typeof roomListInputs> & Pick<Actions, "openRooms" | "selectBot">;
 
 const RoomList = memo(function RoomList(s: ListProps) {
-  const { needle, onCollapsedChange } = s;
+  const { needle, column, onCollapsedChange } = s;
   const boardSummaries = useRoomBoardSummaries();
   const [collapsed, setCollapsed] = useState<boolean>(readCollapsed);
   const [listH, setListH] = useState<number | null>(readRoomsH);
@@ -839,7 +840,8 @@ const RoomList = memo(function RoomList(s: ListProps) {
       data-collapsed={shut ? "true" : undefined}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {!shut && (
+      {!shut && column && <div className="side-rooms-line" aria-hidden="true" />}
+      {!shut && !column && (
         <div
           className="side-split side-rooms-resize"
           role="separator"
@@ -946,7 +948,7 @@ const RoomList = memo(function RoomList(s: ListProps) {
           ref={listRef}
           className="side-rooms-list"
           aria-label={t("rooms.title")}
-          style={listH !== null ? { height: `${listH}px`, maxHeight: `${listH}px` } : undefined}
+          style={listH !== null && !column ? { height: `${listH}px`, maxHeight: `${listH}px` } : undefined}
         >
           {own.map(renderRow)}
           {elsewhere.length > 0 && (

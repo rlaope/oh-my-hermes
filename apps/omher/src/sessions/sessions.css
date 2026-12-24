@@ -12,6 +12,12 @@
   display: flex;
   flex-direction: column;
 }
+/* a short window: Rooms keeps its least height between them, and the footer stays in the window */
+@media (max-height: 599px) {
+  .side-sec {
+    min-height: 72px;
+  }
+}
 /* A search that leaves BOTS with only its "No bot named …" line: that line's height, SESSIONS right under it. */
 /* a row's menu or confirm opened inside a clipped list is never cut by that clip */
 .side-sec > .bot-list:has(.row-menu, .th-confirm, [role="menu"], [role="dialog"]) {
