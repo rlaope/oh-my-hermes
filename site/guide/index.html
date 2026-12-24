@@ -426,9 +426,10 @@ code{white-space:nowrap}
   .guide-page .nav .pill:not(.langswitch__button),.guide-page .nav .nav__icon{display:none}
   .g-hero h1{font-size:42px}
   .g-hero__acts{flex-direction:column;align-items:stretch}
-  .g-hero .cmd{width:100%}
+  .g-hero .cmd{width:100%;height:auto}
+  .g-hero .cmd > div{align-items:baseline;padding:18px 16px}
   .g-hero .btn{justify-content:center}
-  .cmd > div{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent)}
+  .cmd > div,.cmd code{white-space:normal;overflow-wrap:anywhere}
 }
 .g-omher .body{max-width:640px}
 kbd{margin:0 2px}
@@ -451,6 +452,10 @@ kbd{margin:0 2px}
 #mobile .g-step .cmd > div{white-space:normal;-webkit-mask-image:none;mask-image:none}
 #mobile .g-step .cmd code{white-space:normal}
 
+/* all:unset on a button also clears the outline above, so the ring is set again here; inset where the box would clip it */
+button:focus-visible{outline:2px solid var(--pink);outline-offset:2px}
+.copy:focus-visible{outline-offset:-3px}
+.cmd .copy:focus-visible{border-top-right-radius:inherit;border-bottom-right-radius:inherit}
 </style>
 <!-- locale:owned:seo:begin --><link rel="alternate" hreflang="en" href="https://omher.app/guide/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/guide/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/guide/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/guide/"><link rel="alternate" hreflang="x-default" href="https://omher.app/guide/"><meta property="og:locale" content="en_US"><!-- locale:owned:seo:end --><!-- locale:owned:css:begin --><link rel="stylesheet" href="/locales.css"><!-- locale:owned:css:end --><!-- locale:owned:runtime:begin --><script src="/locale-runtime.js"></script><!-- locale:owned:runtime:end --></head>
 <body class="guide-page">
