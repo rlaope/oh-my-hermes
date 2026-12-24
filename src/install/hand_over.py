@@ -182,8 +182,15 @@ def without_board(text: str, chats: Iterable[str]) -> str:
 def _names(text: str, section: str, key: str) -> list[str] | None:
     """The names a setting holds as a list or as one line of text, lower case as Hermes compares them; None without the key."""
     lists = adapter._section_lists(text, section)[0]
-    line = "" if lists.get(key) else str(config_scalar_text(text, (section, key)) or "")
-    return [name.lower() for name in lists[key] or re.findall(r"[\w-]+", line)] if key in lists else None
+    if key not in lists:
+        return None
+    lines, said = adapter._document_body(text).splitlines(), ""
+    if not lists[key] and (at := _line(lines, f"{section}.{key}")) is not None:
+        said = adapter._yaml_code(lines[at]).partition(":")[2]
+        while said.count("[") > said.count("]") and at + 1 < len(lines):  # a list over several lines
+            at += 1
+            said += f" {adapter._yaml_code(lines[at])}"
+    return [name.lower() for name in lists[key] or re.findall(r"[\w-]+", said)]
 
 
 def worker_problem(home: Path, text: str) -> str:

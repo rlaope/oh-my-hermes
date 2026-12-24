@@ -337,6 +337,17 @@ class ChatTests(HandOverCase):
         hand_over.switch(self.paths, False)
         self.assertEqual(self.text(), before)
 
+    def test_a_list_over_several_lines_is_read_whole(self) -> None:
+        for name, more, said in (
+                ("switched off everywhere", "agent:\n  disabled_toolsets: [tts,\n    kanban]\n", "`hermes tools enable kanban`"),
+                ("with a note in it", "agent:\n  disabled_toolsets: [tts,  # mine\n    # and\n    kanban]\n", "`hermes tools enable kanban`"),
+                ("others work the cards", "kanban:\n  dispatch_profiles: [sage,\n    coder]\n", "`kanban.dispatch_profiles` leaves out `default`")):
+            with self.subTest(name=name):
+                self.write(f"{SMALL}{more}")
+                self.assertIn(said, hand_over.switch(self.paths, True)["reason"])
+        self.write(f"{SMALL}kanban:\n  dispatch_profiles: [sage,\n    Default]\n")
+        self.assertEqual(hand_over.switch(self.paths, True)["status"], "on")
+
     def test_an_install_from_before_is_repaired_once(self) -> None:
         # What main wrote until this change: `kanban` in every saved list, one for `cli`, and nothing for a messenger without one.
         old = (f"{SMALL}  entries:\n    omh:\n      settings:\n        main_session: free\n\nkanban:\n  default_assignee: default\n  auto_decompose: false\n"
