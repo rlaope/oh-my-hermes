@@ -7,6 +7,7 @@ Invariants enforced here:
 - Distinct ``execution_id``s with identical error/body text remain distinct entries (never collapsed by body hash).
 - A green recovery event carrying a different commit SHA (or missing SHA when the incident has one) NEVER resolves an active incident.
 - Unstructured CI/log reports remain attributed raw summaries with ``structured_diagnosis=False`` and ZERO fabricated diagnosis.
+- A dismissal hides one occurrence of a card; a mute hides its rule until the person takes it back.
 - Local dismiss/mute state never writes to Hermes SQLite databases or external channels.
 """
 
@@ -24,6 +25,7 @@ import stat
 import threading
 from typing import Literal
 
+from ..system.local_store import file_lock
 from .places_store import (
     MAX_LINES,
     MAX_PENDING_SUGGESTIONS,
@@ -38,6 +40,7 @@ from .places_store import (
 )
 
 MAX_PREFERENCES_BYTES = 256 * 1024
+PREFERENCES_LOCK_SECONDS = 2.0  # another TUI holds it for one small read and write
 DEFAULT_PREFERENCES_SUBDIR = "tui"
 PREFERENCES_DIR_NAME = "places-preferences"
 _PROFILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -55,7 +58,8 @@ _SOURCE_STATE_NAMES = {
     "plugin_work_board": "plugin_work_board",
 }
 _MAX_PLUGIN_CARDS = 20
-_WAITING_STATES = frozenset({"waiting", "review", "held", "parked", "needs_input", "needs_you", "blocked"})
+_WAITING_STATES = frozenset({"waiting", "review", "held", "paused", "parked", "needs_input", "needs_you", "blocked"})
+_FINISHED_RUN_STATES = frozenset({"done", "cancelled", "stopped"})
 
 
 class UrgencyTier(IntEnum):
@@ -147,176 +151,149 @@ def _has_symlink_boundary(path: Path) -> bool:
     return False
 
 
+def _read_preferences(path: Path) -> tuple[Literal["ok", "absent", "damaged", "refused"], dict[str, float], set[str]]:
+    """The saved dismissals and mutes. ``damaged`` is a regular file this cannot read as preferences (or one past the
+    size cap); ``refused`` is a link, something that is no regular file, or a file that cannot be opened."""
+    try:
+        if _has_symlink_boundary(path):
+            return "refused", {}, set()
+        # Nonblocking: a named pipe put here would hold a plain open until something wrote to it.
+        flags = os.O_RDONLY
+        for name in ("O_NOFOLLOW", "O_BINARY", "O_NONBLOCK"):
+            flags |= getattr(os, name, 0)
+        fd = os.open(path, flags)
+        with os.fdopen(fd, "rb") as handle:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return "refused", {}, set()
+            raw = handle.read(MAX_PREFERENCES_BYTES + 1)
+    except FileNotFoundError:
+        return "absent", {}, set()
+    except OSError:
+        return "refused", {}, set()
+    try:
+        data = json.loads(raw.decode("utf-8")) if len(raw) <= MAX_PREFERENCES_BYTES else None
+    except (ValueError, RecursionError):
+        data = None
+    if not isinstance(data, dict):
+        return "damaged", {}, set()
+    saved, keys = data.get("dismissed"), data.get("muted_keys")
+    dismissed = {key: parse_strict_iso_timestamp(seen) for key, seen in saved.items()} if isinstance(saved, dict) else {}
+    muted = {key for key in keys if isinstance(key, str)} if isinstance(keys, list) else set()
+    return "ok", {key: seen for key, seen in dismissed.items() if seen is not None}, muted
+
+
 class InitiativePreferenceStore:
-    """Local-only dismiss/mute preference store (in-memory by default; explicit optional JSON persistence)."""
+    """This profile's dismissals and mutes: in memory, and in one JSON file every open TUI shares.
 
-    def __init__(
-        self,
-        *,
-        dismissed_ids: Sequence[str] = (),
-        muted_keys: Sequence[str] = (),
-    ) -> None:
+    A dismissal is a card's key and when the occurrence it hides was last seen, so a newer one shows again. What this
+    process changed since the file last took it is kept apart (``_unsaved_*``) and laid over the file's own content on
+    each read and write: two TUIs add to each other's choices, and one's unmute is not brought back by the other.
+    """
+
+    def __init__(self) -> None:
         self._lock = threading.Lock()
-        # Readers share one store, so writes are ordered here: the last replace holds the latest state.
-        self._save_lock = threading.Lock()
-        self._dismissed: set[str] = {s.strip() for s in dismissed_ids if isinstance(s, str) and s.strip()}
-        self._muted: set[str] = {s.strip() for s in muted_keys if isinstance(s, str) and s.strip()}
+        # One read or write of the file at a time in this process; never taken on the render thread.
+        self._file_lock = threading.Lock()
+        self._dismissed: dict[str, float] = {}
+        self._muted: set[str] = set()
+        self._unsaved_dismissed: dict[str, float] = {}
+        self._unsaved_muted: dict[str, bool] = {}  # False: taken back
 
-    def dismiss(self, card_id: str) -> bool:
-        clean = card_id.strip()
-        if not clean:
-            return False
+    def dismiss(self, key: str, seen_at: float | None) -> bool:
+        """Hide the occurrence of ``key`` last seen at ``seen_at`` (0 for a source that says no time), and older ones."""
+        seen = seen_at or 0.0
         with self._lock:
-            if clean in self._dismissed:
+            if not key or self._dismissed.get(key, -1.0) >= seen:
                 return False
-            self._dismissed.add(clean)
-            return True
-
-    def undismiss(self, card_id: str) -> bool:
-        clean = card_id.strip()
-        with self._lock:
-            if clean not in self._dismissed:
-                return False
-            self._dismissed.remove(clean)
+            self._dismissed[key] = self._unsaved_dismissed[key] = seen
             return True
 
     def mute(self, key: str) -> bool:
-        clean = key.strip()
-        if not clean:
-            return False
         with self._lock:
-            if clean in self._muted:
+            if not key or key in self._muted:
                 return False
-            self._muted.add(clean)
+            self._muted.add(key)
+            self._unsaved_muted[key] = True
             return True
 
     def unmute(self, key: str) -> bool:
-        clean = key.strip()
         with self._lock:
-            if clean not in self._muted:
+            if key not in self._muted:
                 return False
-            self._muted.remove(clean)
+            self._muted.discard(key)
+            self._unsaved_muted[key] = False
             return True
 
-    def is_dismissed(self, card_id: str) -> bool:
-        clean = card_id.strip()
+    def snapshot(self) -> tuple[dict[str, float], frozenset[str]]:
         with self._lock:
-            return clean in self._dismissed
+            return dict(self._dismissed), frozenset(self._muted)
 
-    def is_muted(self, card_id: str, incident_key: str = "", job_id: str = "", *, profile: str = "") -> bool:
-        clean_id = card_id.strip()
-        clean_inc = incident_key.strip()
-        clean_job = job_id.strip()
-        clean_profile = profile.strip()
-        with self._lock:
-            if clean_id and clean_id in self._muted:
-                return True
-            if clean_inc and (
-                clean_inc in self._muted
-                or (clean_profile and f"profile:{clean_profile}|{clean_inc}" in self._muted)
-            ):
-                return True
-            if clean_job and (
-                clean_job in self._muted
-                or f"job:{clean_job}" in self._muted
-                or (clean_profile and f"profile:{clean_profile}|job:{clean_job}" in self._muted)
-            ):
-                return True
-            return False
+    def _lay_unsaved_over(self, dismissed: dict[str, float], muted: set[str]) -> None:
+        """This process's unsaved changes over what the file holds; the caller holds ``_lock``."""
+        for key, seen in self._unsaved_dismissed.items():
+            dismissed[key] = max(dismissed.get(key, seen), seen)
+        for key, on in self._unsaved_muted.items():
+            (muted.add if on else muted.discard)(key)
 
-    def snapshot(self) -> tuple[frozenset[str], frozenset[str]]:
-        with self._lock:
-            return frozenset(self._dismissed), frozenset(self._muted)
-
-    def merge(self, other: InitiativePreferenceStore) -> None:
-        """Union another store's dismissed/muted entries into this store."""
-        other_dismissed, other_muted = other.snapshot()
-        if not other_dismissed and not other_muted:
-            return
-        with self._lock:
-            self._dismissed.update(other_dismissed)
-            self._muted.update(other_muted)
-
-    @classmethod
-    def load(cls, path: Path) -> InitiativePreferenceStore:
-        """Load preferences from a local JSON file; returns empty store if absent or invalid."""
-        try:
-            if _has_symlink_boundary(path):
-                return cls()
-            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
-            fd = os.open(path, flags)
-            try:
-                if not stat.S_ISREG(os.fstat(fd).st_mode):
-                    return cls()
-                with os.fdopen(fd, "rb") as handle:
-                    fd = -1
-                    raw = handle.read(MAX_PREFERENCES_BYTES + 1)
-            finally:
-                if fd >= 0:
-                    os.close(fd)
-            if len(raw) > MAX_PREFERENCES_BYTES:
-                return cls()
-            data = json.loads(raw.decode("utf-8", "replace"))
-        except (OSError, ValueError, RecursionError):
-            return cls()
-        if not isinstance(data, Mapping):
-            return cls()
-        dismissed = data.get("dismissed_ids") if isinstance(data.get("dismissed_ids"), list) else ()
-        muted = data.get("muted_keys") if isinstance(data.get("muted_keys"), list) else ()
-        return cls(dismissed_ids=dismissed, muted_keys=muted)
+    def sync(self, path: Path) -> None:
+        """Take what the file says now, another TUI's changes included; one that cannot be read changes nothing."""
+        with self._file_lock:
+            state, dismissed, muted = _read_preferences(path)
+            if state in ("ok", "absent"):
+                with self._lock:
+                    self._lay_unsaved_over(dismissed, muted)
+                    self._dismissed, self._muted = dismissed, muted
 
     def save(self, path: Path) -> bool:
-        """Atomically persist local dismiss/mute state when explicitly requested."""
-        with self._save_lock:
-            return self._write(path)
-
-    def _write(self, path: Path) -> bool:
-        tmp_path: Path | None = None
-        dismissed, muted = self.snapshot()
+        """Merge the unsaved changes into the file, under a lock every TUI takes. False: they stay in memory only."""
         try:
-            if _has_symlink_boundary(path):
-                return False
-            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            if _has_symlink_boundary(path):
-                return False
-            payload = {
-                "version": 1,
-                "dismissed_ids": sorted(dismissed),
-                "muted_keys": sorted(muted),
-            }
-            tmp_path = path.with_name(f".{path.name}.tmp.{os.getpid()}.{secrets.token_hex(6)}")
-            encoded = json.dumps(payload, indent=2, sort_keys=True).encode("utf-8")
-            if len(encoded) > MAX_PREFERENCES_BYTES:
-                # load() discards an oversized file, so keep the last readable one.
-                return False
-            flags = (
-                os.O_WRONLY
-                | os.O_CREAT
-                | os.O_EXCL
-                | getattr(os, "O_NOFOLLOW", 0)
-                | getattr(os, "O_BINARY", 0)
-            )
-            fd = os.open(tmp_path, flags, 0o600)
-            try:
-                with os.fdopen(fd, "wb") as handle:
-                    fd = -1
-                    handle.write(encoded)
-                    handle.flush()
-            finally:
-                if fd >= 0:
-                    os.close(fd)
-            if _has_symlink_boundary(path):
-                raise OSError("refusing to overwrite symlink")
-            os.replace(tmp_path, path)
-            tmp_path = None
-            return True
-        except OSError:
-            if tmp_path is not None:
-                try:
-                    tmp_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
+            with self._file_lock:
+                if _has_symlink_boundary(path):
+                    return False
+                path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                sidecar = path.with_name(f".{path.name}.lock")
+                if _has_symlink_boundary(path) or sidecar.is_symlink() or (sidecar.exists() and not sidecar.is_file()):
+                    return False
+                with file_lock(path, private=True, timeout_seconds=PREFERENCES_LOCK_SECONDS) as lock:
+                    return bool(lock["enforced"]) and self._merge_into(path)
+        except OSError:  # the lock's timeout is one too
             return False
+
+    def _merge_into(self, path: Path) -> bool:
+        state, dismissed, muted = _read_preferences(path)
+        if state == "refused":
+            return False
+        with self._lock:
+            if state == "damaged":  # nothing to merge with: what this process knows is all there is
+                dismissed, muted = dict(self._dismissed), set(self._muted)
+            taken_dismissed, taken_muted = dict(self._unsaved_dismissed), dict(self._unsaved_muted)
+            self._lay_unsaved_over(dismissed, muted)
+        payload = {"version": 1, "dismissed": dismissed, "muted_keys": sorted(muted)}
+        encoded = json.dumps(payload, indent=2, sort_keys=True).encode("utf-8")
+        if len(encoded) > MAX_PREFERENCES_BYTES:
+            return False  # the next read would refuse it, so the last readable file stays
+        unique = f"{os.getpid()}.{secrets.token_hex(6)}"
+        tmp_path = path.with_name(f".{path.name}.tmp.{unique}")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+        try:
+            with os.fdopen(os.open(tmp_path, flags, 0o600), "wb") as handle:
+                handle.write(encoded)
+            if state == "damaged":  # someone's choices may still be readable in it by hand
+                os.replace(path, path.with_name(f"{path.name}.unreadable.{unique}"))
+            os.replace(tmp_path, path)
+        finally:
+            tmp_path.unlink(missing_ok=True)
+        with self._lock:
+            # A choice made while this was writing is still unsaved; its own save follows.
+            for key, seen in taken_dismissed.items():
+                if self._unsaved_dismissed.get(key) == seen:
+                    del self._unsaved_dismissed[key]
+            for key, on in taken_muted.items():
+                if self._unsaved_muted.get(key) is on:
+                    del self._unsaved_muted[key]
+            self._lay_unsaved_over(dismissed, muted)
+            self._dismissed, self._muted = dismissed, muted
+        return True
 
 
 def scoped_card_id(
@@ -332,7 +309,7 @@ def scoped_card_id(
 
 
 def durable_card_key(card: InitiativeCard) -> str:
-    """The card's identity without the connection epoch: dismiss/mute with this to survive a reconnect."""
+    """The card's identity without the connection epoch: a dismissal under this survives a reconnect."""
     return f"{card.profile}|{card.canonical_lineage}|{card.source}|{card.incident_key}"
 
 
@@ -346,6 +323,12 @@ def mute_rule_key(card: InitiativeCard) -> str:
     if clean_inc:
         return f"profile:{clean_profile}|{clean_inc}"
     return durable_card_key(card)
+
+
+def mute_keys(card: InitiativeCard) -> tuple[str, ...]:
+    """Every key that mutes ``card``: the one Places writes (`mute_rule_key`), and those a hand-edited file may use."""
+    job = (card.job_id, f"job:{card.job_id}") if card.job_id else ()
+    return (mute_rule_key(card), card.id, durable_card_key(card), card.incident_key, *job)
 
 
 def _merge_timestamps(
@@ -468,7 +451,9 @@ def _extract_plugin_waiting_cards(
                 parked_n = raw_parked if isinstance(raw_parked, int) and not isinstance(raw_parked, bool) else 0
                 failed_n = raw_failed if isinstance(raw_failed, int) and not isinstance(raw_failed, bool) else 0
                 is_failed = state == "failed" or failed_n > 0
-                is_waiting = state in _WAITING_STATES or waiting_n > 0 or parked_n > 0
+                # `waiting` counts the nodes whose turn has not come, which every healthy run has: it is no reason
+                # by itself. The person's own pause (`paused`) and a node parked on something outside are.
+                is_waiting = state in _WAITING_STATES or (parked_n > 0 and state not in _FINISHED_RUN_STATES)
                 if not run_id or (not is_failed and not is_waiting):
                     continue
                 title = sanitize_inline(run.get("title") or run_id, max_chars=180)
@@ -565,7 +550,7 @@ def project_initiatives(
     previous: Sequence[InitiativeCard] = (),
     recoveries: Sequence[RecoverySignal] = (),
     unstructured_reports: Sequence[UnstructuredReport] = (),
-    dismissed_ids: AbstractSet[str] = frozenset(),
+    dismissed: Mapping[str, float] | None = None,
     muted_keys: AbstractSet[str] = frozenset(),
     profile: str = "default",
     connection_epoch: str = "",
@@ -837,16 +822,9 @@ def project_initiatives(
     # 9. Apply local dismiss/mute preferences without erasing underlying identity.
     final_cards: list[InitiativeCard] = []
     for card in by_id.values():
-        durable = durable_card_key(card)
-        rule_key = mute_rule_key(card)
-        is_dismissed = card.id in dismissed_ids or durable in dismissed_ids
-        is_muted = (
-            card.id in muted_keys
-            or durable in muted_keys
-            or rule_key in muted_keys
-            or card.incident_key in muted_keys
-            or (bool(card.job_id) and (card.job_id in muted_keys or f"job:{card.job_id}" in muted_keys))
-        )
+        hidden_until = (dismissed or {}).get(durable_card_key(card))
+        is_dismissed = hidden_until is not None and (card.last_seen_at or 0.0) <= hidden_until
+        is_muted = any(key in muted_keys for key in mute_keys(card))
         if card.status == "resolved":
             status: InitiativeStatus = "resolved"
         elif is_muted:

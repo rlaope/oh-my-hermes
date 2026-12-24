@@ -7,21 +7,31 @@ from dataclasses import dataclass, replace
 from itertools import zip_longest
 from typing import TypeAlias
 
-from .bot_board import BoardSnapshot, BoardView, MessageRow, inert_lines
+from .bot_board import BoardSnapshot, BoardView, MessageRow, Profile, _gateway_parts, _served_by, inert_lines
 from .kanban_actions import Ticket
 from .keys import CHAR, END, ENTER, ESCAPE, HOME, LEFT, PAGE_DOWN, PAGE_UP, RIGHT, Key, Mouse, Paste, list_nav_step
 from .layout import max_height
 from .pager import Pager
-from .places_initiatives import InitiativeCard
+from .places_initiatives import InitiativeCard, mute_rule_key
 from .places_reader import PlacesSnapshot
 from .places_store import PLACES_ORDER, ArtifactEntry, InboxEntry, PlaceName, sanitize_inline
 from .session_picker import pointer
 from .style import Line, Span
-from .theme import Theme
+from .theme import DEFAULT_THEME, Theme
 from .width import line_width, truncate, truncate_line, wrap_line
 
 MIN_COLS, MIN_ROWS, SPLIT_COLS = 40, 10, 100
 SIZE_NOTICE = "Places needs at least 40 × 10."
+# Why a key asked nothing, said where the person is looking.
+_REFUSED = {
+    "d": "Only an active signal can be dismissed.",
+    "m": "Only an unread, finished run on a live gateway can be marked read.",
+    "n": "A new chat opens from an Inbox run, once Chat is idle.",
+    "p": "Only an active, verified signal can become a ticket, one at a time.",
+    "s": "This row has nothing to stage.",
+    "u": "Only a signal can be muted or unmuted.",
+}
+ITEM_CHANGED = "Something changed, so nothing was done. Look again."
 ActionTarget: TypeAlias = InboxEntry | InitiativeCard | ArtifactEntry | Ticket | None
 
 
@@ -90,6 +100,11 @@ def _signal_items(snapshot: PlacesSnapshot) -> tuple[_Item, ...]:
     covered = {(card.source, card.incident_key) for card in snapshot.initiatives if card.place == "signals"}
     rows = [_Item(card.id, card.title, card.status, "!", card.summary, card.attribution, card)
             for card in snapshot.initiatives if card.place == "signals" and not (card.dismissed or card.muted)]
+    # One row per muted rule, last: what it hides stays out of the way, and `u` there takes the mute back.
+    muted: dict[str, InitiativeCard] = {}
+    for card in snapshot.initiatives:
+        if card.place == "signals" and card.muted:
+            muted.setdefault(mute_rule_key(card), card)
     signals = snapshot.signals
     if signals is not None:
         rows.extend(_Item(f"watch:{row.id}", row.job_name, row.health, "!", row.summary)
@@ -108,7 +123,18 @@ def _signal_items(snapshot: PlacesSnapshot) -> tuple[_Item, ...]:
                           "·", "" if row.encrypted_or_unavailable else row.text, row.source)
                     for row in signals.conduit_events
                     if ("conduit_inbox", f"conduit:{row.id}") not in covered)
+    rows.extend(_Item(f"muted:{rule}", f"Muted: {card.title}", "", "·", card.summary, card.attribution, card)
+                for rule, card in muted.items())
     return tuple(rows)
+
+
+def _bot_item(profile: Profile, profiles: Sequence[Profile]) -> _Item:
+    """A profile's row, its gateway in the bot board's words: a record left by a dead one never reads as running."""
+    _, (state, *why), style = _gateway_parts(profile, _served_by(profiles, profile), DEFAULT_THEME)
+    count = "" if profile.store else f"{profile.active} {'session' if profile.active == 1 else 'sessions'} active in 24 h"
+    return _Item(profile.name, (profile.display or profile.name) + (" (this TUI)" if profile.this_tui else ""), state,
+                 "!" if style == DEFAULT_THEME.warn else "·", profile.store,
+                 " · ".join(filter(None, (*why, count, profile.model))), next_view=BoardView(profile.name))
 
 
 class PlacesHub(Pager):
@@ -143,6 +169,7 @@ class PlacesHub(Pager):
         self._scope_ok = True
         self._landing = (place, target_id) if target_id is not None else None
         self._confirmation: tuple[str, _Item | None, str] | None = None
+        self._said = ""  # what the last key or answer came to, until the next key
         self._dimensions: tuple[int, int] | None = None
         self._scope: tuple[str, str, str] | None = None
         self._generation = -1
@@ -162,6 +189,9 @@ class PlacesHub(Pager):
 
     def disarm(self) -> None:
         self._confirmation = None
+
+    def say(self, text: str) -> None:
+        self._said = text
 
     def resize(self, cols: int, rows: int) -> bool:
         """Call on SIGWINCH before dispatching subsequent input; false means leave for Chat."""
@@ -242,8 +272,15 @@ class PlacesHub(Pager):
             _, target_id = self._landing
             pane.index = next((i for i, row in enumerate(items) if row.id == target_id), pane.index)
             self._landing = None
-        if self._confirmation is not None and self._confirmation[1] != pane.selected:
+        if self._confirmation is not None and not self._still_selected(self._confirmation[1]):
             self.disarm()
+            self.say(ITEM_CHANGED)
+
+    def _still_selected(self, asked: _Item | None) -> bool:
+        """Whether the item a question was asked about is still the selected one, unchanged. A transcript that
+        arrived for it meanwhile changes what is shown beside it, not the item."""
+        now = self._pane.selected
+        return asked is not None and now is not None and (asked.id, asked.target) == (now.id, now.target)
 
     def take_board(self, tickets: Sequence[Ticket], *, banner: str = "") -> bool:
         """Take existing Kanban reader rows. App owns board generation and action routing."""
@@ -275,9 +312,7 @@ class PlacesHub(Pager):
             if snapshot.unlisted:
                 self._pane.notice = f"{snapshot.unlisted} delegated sessions not listed · {self._pane.notice}"
         else:
-            rows = tuple(_Item(row.name, (row.display or row.name) + (" (this TUI)" if row.this_tui else ""), row.gateway.state, "·", row.store,
-                               f"{row.active} active sessions · {row.model}", next_view=BoardView(row.name))
-                         for row in snapshot.profiles)
+            rows = tuple(_bot_item(row, snapshot.profiles) for row in snapshot.profiles)
         self._replace(rows)
         if view.session:
             self._pane.detail = True
@@ -309,6 +344,8 @@ class PlacesHub(Pager):
     def handle_key(self, event: Key | Paste, rows: int) -> bool:
         if not isinstance(event, Key):
             return True
+        if event.name != "focus-out":
+            self.say("")
         char = event.char if event.name == CHAR and not event.ctrl and not event.alt else ""
         if char == "q":
             self.disarm()
@@ -329,7 +366,7 @@ class PlacesHub(Pager):
         elif self._confirmation is not None:
             action, item, _ = self._confirmation
             self.disarm()
-            if char == "y" and item == pane.selected and self.on_confirm is not None:
+            if char == "y" and self._still_selected(item) and self.on_confirm is not None:
                 self.on_confirm(action, item.target if item else None)
         elif event.name in (ESCAPE, LEFT) or char == "h":
             if self.place == "bots" and self.bot_view.session:
@@ -357,14 +394,18 @@ class PlacesHub(Pager):
         elif char in ("d", "m", "n", "p", "s", "u") and self.prepare_action is not None and self.on_confirm is not None:
             item = pane.selected
             target = item.target if item else None
-            if char == "m" and not (isinstance(target, InboxEntry) and target.can_mark_read
-                                    and not target.running and "mark-read unavailable" not in pane.notice):
-                return True
-            if char in ("d", "u") and not (self.place == "signals" and isinstance(target, InitiativeCard)):
-                return True
-            prompt = self.prepare_action(char, target)
+            if char == "m" and "mark-read unavailable" in pane.notice:
+                return True  # the notice already says why
+            if char == "m" and not self._can_mark_read(target):
+                prompt = None
+            elif char in ("d", "u") and not (self.place == "signals" and isinstance(target, InitiativeCard)):
+                prompt = None
+            else:
+                prompt = self.prepare_action(char, target)
             if prompt:
                 self._confirmation = (char, item, prompt)
+            else:
+                self.say(_REFUSED[char])
         else:
             step = list_nav_step(event) or {"j": 1, "k": -1, " ": self._room(rows), "b": -self._room(rows)}.get(char, 0)
             if event.name in (PAGE_UP, PAGE_DOWN):
@@ -470,6 +511,22 @@ class PlacesHub(Pager):
             pane.new_below = False
         return [title, *body[pane.detail_top:pane.detail_top + visible]]
 
+    def _can_mark_read(self, target: ActionTarget) -> bool:
+        return (isinstance(target, InboxEntry) and target.can_mark_read and target.unread and not target.running
+                and "mark-read unavailable" not in self._pane.notice)
+
+    def _action_keys(self) -> tuple[str, ...]:
+        """The keys that act on the selected row."""
+        target = self._pane.selected.target if self._pane.selected is not None and not self._pane.loading else None
+        if isinstance(target, InitiativeCard):
+            if target.muted:
+                return ("u unmute", "s stage")
+            act = ("d/u dismiss/mute",) if target.status == "active" else ()
+            return (*act, "s stage", *(("p ticket",) if act and target.structured_diagnosis else ()))
+        if isinstance(target, InboxEntry):
+            return (*(("m read",) if self._can_mark_read(target) else ()), "n new chat", "s stage")
+        return ("s stage",) if isinstance(target, ArtifactEntry) else ()
+
     def footer(self, position: str, theme: Theme) -> list[Line]:
         pane = self._pane
         if self._confirmation is not None:
@@ -487,12 +544,14 @@ class PlacesHub(Pager):
             notices = [] if pane.loading else [pane.notice]
             if pane.new_below and not pane.loading:
                 notices.insert(0, "new below")
-            notice = " · ".join(filter(None, notices))
-            style = theme.muted
-        nav = "j/k scroll · Esc back" if pane.detail else "j/k move · Enter open"
-        keys = f"q close · 1–5/[] place · {nav} · r refresh"
-        if self.place == "signals" and pane.selected is not None and isinstance(pane.selected.target, InitiativeCard):
-            keys = f"{keys} · d/u dismiss/mute"
+            notice = self._said or " · ".join(filter(None, notices))
+            style = theme.warn if self._said else theme.muted
+        step, move = ("Esc back", "j/k scroll") if pane.detail else ("Enter open", "j/k move")
+        # What acts on this row comes before what works everywhere; a key that does not fit goes whole, last first.
+        named = ["q close", "1–5 place", step, *self._action_keys(), "r refresh", move]
+        while self._dimensions is not None and len(named) > 1 and len(" · ".join(named)) + 1 > self._dimensions[0]:
+            named.pop()
+        keys = " · ".join(named)
         if self._dimensions is not None and not self.fits(*self._dimensions):
             return [(), (Span("q close", theme.status),)]
         return [(Span(f" {notice}", style),), (Span(f" {keys}", theme.status),)]

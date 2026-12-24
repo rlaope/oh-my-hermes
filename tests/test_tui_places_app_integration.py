@@ -109,6 +109,76 @@ class PlacesAppTests(unittest.TestCase):
         self.assertEqual(len(sent(self.client, "inbox.read")), 1)
         self.assertEqual(sent(self.client, "inbox.read")[0]["session_id"], "run-1")
 
+    def test_an_event_keeps_the_question_and_y_acts_once_on_the_item_shown(self):
+        send(self.app, "/inbox")
+        self.inbox()
+        self.app._render()
+        self.key("m")
+        self.app._on_event(Event("sessions.changed", None, {}))
+        self.app._render()
+        self.assertIn("Mark this Inbox run read? [y/Esc]", "\n".join(self.app.terminal.screen.lines()))
+        self.inbox(count=2)  # the read the event started, with the same run in it
+        for _ in range(3):
+            self.key("y")
+        self.assertEqual([row["session_id"] for row in sent(self.client, "inbox.read")], ["run-1"])
+        # Refused by the gateway: said here, where the person is, not behind Places in Chat.
+        answer_call(self.app, self.client, "inbox.read", error={"code": -32000, "message": "no"})
+        self.app._render()
+        self.assertIn("Could not mark this Inbox run read.", "\n".join(self.app.terminal.screen.lines()))
+
+    def test_an_event_that_changes_the_item_withdraws_the_question_and_says_so(self):
+        send(self.app, "/inbox")
+        self.inbox()
+        self.app._render()
+        self.key("m")
+        self.app._on_event(Event("sessions.changed", None, {}))
+        self.inbox("Another report", count=2)
+        self.app._render()
+        self.assertIn("Something changed, so nothing was done.", "\n".join(self.app.terminal.screen.lines()))
+        self.key("y")
+        self.assertFalse(sent(self.client, "inbox.read"))
+
+    def test_a_half_typed_vim_command_ends_at_places_and_the_draft_stays(self):
+        composer = self.app.composer
+        composer.replace(0, 0, "hello world again")
+        composer.set_vim(True)
+        self.app._on_input(Key(ESCAPE))
+        for pending in ("d", "2d", "c"):
+            with self.subTest(pending=pending):
+                composer.caret = 6
+                for char in pending:
+                    self.key(char)
+                self.key("s", ctrl=True)
+                self.assertIsInstance(self.app.pager, PlacesHub)
+                self.key("q")
+                self.assertEqual((composer.text, composer.caret), ("hello world again", 6))
+                self.key("w")
+                self.assertEqual((composer.text, composer.caret), ("hello world again", 12))
+
+    def test_closed_places_drops_a_count_an_event_made_doubtful(self):
+        send(self.app, "/signals")
+        self.key("q")
+        self.app.set_places_counts(inbox=3, signals=2)
+        self.app._on_event(Event("sessions.changed", None, {}))
+        self.assertEqual((self.app._places_inbox, self.app._places_signals), (0, 2))
+        self.app._on_event(Event("cron.changed", None, {}))
+        self.assertEqual((self.app._places_inbox, self.app._places_signals), (0, 0))
+        # With no live events nothing would ever take the count back, so it does not outlive the hub.
+        self.app._places_change_events = False
+        send(self.app, "/signals")
+        self.app.set_places_counts(signals=2)
+        self.key("q")
+        self.assertEqual(self.app._places_signals, 0)
+
+    def test_new_chat_question_says_the_chat_is_empty(self):
+        send(self.app, "/inbox")
+        self.inbox()
+        self.app._render()
+        self.key("n")
+        self.app._render()
+        self.assertIn("Start a new empty chat? It only names this run; your draft stays. [y/Esc]",
+                      "\n".join(self.app.terminal.screen.lines()))
+
     def test_staging_requires_confirmation_and_revalidates_changed_draft(self):
         send(self.app, "/inbox")
         self.inbox()
@@ -281,7 +351,7 @@ class PlacesAppTests(unittest.TestCase):
             lambda: press_on(app, "1"),
         ):
             press_on(app, "d")
-            self.assertIn("Dismiss this signal locally? [y/Esc]", screen_text(app))
+            self.assertIn("Dismiss this signal here? It comes back if it happens again. [y/Esc]", screen_text(app))
             cancel()
             press_on(app, "y")
             if app.pager.place != "signals":
@@ -302,7 +372,7 @@ class PlacesAppTests(unittest.TestCase):
         self.assertIn("Underlying reports stay readable. [y/Esc]", screen_text(app))
         press_on(app, "y")
         after_mute = screen_text(app)
-        self.assertNotIn("Add weekly digest", after_mute)
+        self.assertIn("Muted: Pending suggestion: Add weekly", after_mute)
         # Underlying completed report remains readable in Signals and Inbox.
         self.assertIn("daily-report", after_mute)
         self.assertEqual(app._places_signals, 0)
@@ -319,12 +389,13 @@ class PlacesAppTests(unittest.TestCase):
         assert prefs_file is not None
         self.assertTrue(prefs_file.is_file())
         self.assertFalse((hermes_home / "tui").exists())
-        reloaded_store = InitiativePreferenceStore.load(prefs_file)
-        dismissed_ids, muted_keys = reloaded_store.snapshot()
-        self.assertEqual(len(dismissed_ids), 1)
+        reloaded_store = InitiativePreferenceStore()
+        reloaded_store.sync(prefs_file)
+        dismissed, muted_keys = reloaded_store.snapshot()
+        self.assertEqual(len(dismissed), 1)
         self.assertIn("profile:default|suggestion:weekly-digest", muted_keys)
 
-        # Restart with a fresh App instance: preferences reload from disk off render thread and rows stay gone.
+        # Restart with a fresh App instance: preferences reload from disk off render thread and still hold.
         app2, client2 = make_app(environ={"HERMES_HOME": str(hermes_home), "OMH_HOME": str(omh_home)})
         app2.shared_gateway = app2._places_change_events = True
         self.addCleanup(app2._stop_places)
@@ -332,9 +403,22 @@ class PlacesAppTests(unittest.TestCase):
         wait_on(app2, lambda: app2._places_cache.get("signals") is not None)
         restarted_screen = screen_text(app2)
         self.assertNotIn("nightly-backup", restarted_screen)
-        self.assertNotIn("Add weekly digest", restarted_screen)
+        self.assertIn("Muted: Pending suggestion: Add weekly", restarted_screen)
         self.assertIn("daily-report", restarted_screen)
         self.assertEqual(app2._places_signals, 0)
+        # `u` on the muted row takes the mute back, here and on disk; muting it again keeps the rest of this test.
+        press_on(app2, "G")
+        for asked, count in (("Unmute this signal rule here? What it hid shows again. [y/Esc]", 1),
+                             ("Underlying reports stay readable. [y/Esc]", 0)):
+            press_on(app2, "u")
+            self.assertIn(asked, screen_text(app2))
+            press_on(app2, "y")
+            self.assertEqual(app2._places_signals, count)
+            assert app2._places_reader is not None
+            self.assertTrue(app2._places_reader.wait_idle())
+            reloaded_store.sync(prefs_file)
+            self.assertEqual(len(reloaded_store.snapshot()[1]), 1 - count)
+            press_on(app2, "g")
         press_on(app2, "q")
 
         # Ctrl+S ranking skips dismissed/muted signals and lands on unread Inbox (keeping Inbox report readable).

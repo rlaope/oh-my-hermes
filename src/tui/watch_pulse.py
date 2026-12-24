@@ -1,4 +1,4 @@
-"""Off-thread cron/watch pulse reader: event-driven with a polling fallback.
+"""Off-thread cron/watch pulse reader: a slow poll, and at once when a change event asks (`refresh`).
 
 Stats `<profile>/cron/{jobs.json,executions.db,executions.db-wal}` across the
 root Hermes home and its profiles, calling `cron_proof_payload()` only when at
@@ -189,7 +189,6 @@ class WatchPulsePoller:
         self._min_gap = min_gap
         self._lock = threading.Lock()
         self._changed = False
-        self._polling = True
         self._wake = threading.Event()
         self._stopping = threading.Event()
         self._thread: threading.Thread | None = None
@@ -202,14 +201,6 @@ class WatchPulsePoller:
             return
         self._thread = threading.Thread(target=self._run, name="omh-watch-pulse", daemon=True)
         self._thread.start()
-
-    def set_polling(self, enabled: bool) -> None:
-        """Switch the existing worker between periodic fallback and event-only reads."""
-        with self._lock:
-            if self._polling == enabled:
-                return
-            self._polling = enabled
-            self._wake.set()
 
     def refresh(self) -> None:
         """Ask the worker to re-stat soon (throttled by `min_gap`)."""
@@ -251,8 +242,6 @@ class WatchPulsePoller:
                     self.on_change()
             else:
                 backoff = min(backoff * 2.0, self._max_backoff)
-            with self._lock:
-                interval = backoff if self._polling else None
-            if self._wake.wait(interval):
+            if self._wake.wait(backoff):
                 backoff = self._interval
             self._stopping.wait(max(self._min_gap - (time.monotonic() - read_at), 0.0))

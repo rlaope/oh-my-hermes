@@ -258,16 +258,91 @@ class PlacesHubTests(unittest.TestCase):
         press(hub, "u")
         press(hub, "y")
         self.assertEqual(outcomes, [("d", card), ("u", card)])
-        # Muted card and its covered raw suggestion leave Signals, while the underlying clean report stays readable.
+        # A muted card is one quiet last row, its covered raw suggestion gone; the clean report stays readable.
         muted_card = replace(card, status="muted", muted=True)
         hub.take(snapshot("signals", signals=signals, initiatives=(muted_card,)))
         after = draw(hub)
-        self.assertNotIn("Weekly digest", after)
-        self.assertIn("nightly", after)
+        self.assertEqual(after.count("Weekly digest"), 1)
+        self.assertIn("· Muted: Pending suggestion: Weekly digest", after)
+        self.assertLess(after.index("nightly"), after.index("Weekly digest"))
         # Non-card rows cannot arm d/u.
         press(hub, "d")
+        self.assertIn("Only an active signal can be dismissed.", draw(hub))
         press(hub, "u")
         self.assertNotIn("[y/Esc]", draw(hub))
+
+    def test_one_muted_row_per_rule_offers_to_take_the_mute_back(self) -> None:
+        def card(run: int, status: str = "muted") -> InitiativeCard:
+            return InitiativeCard(f"c{run}", f"exec:nightly:{run}", "cron_execution", "signals", 1, f"야간 백업 실패 {run}",
+                                  "boom", "cron", status=status, muted=status == "muted", job_id="nightly")
+
+        asked = []
+        hub = PlacesHub("signals", prepare_action=lambda key, target: asked.append((key, target)) or "Unmute?",
+                        on_confirm=lambda key, target: None)
+        hub.take(snapshot("signals", signals=SignalsProjection(), initiatives=(card(2), card(1))))
+        shown = draw(hub)
+        self.assertEqual(shown.count("Muted"), 1)
+        self.assertIn("Muted: 야간 백업 실패 2", shown)
+        self.assertIn("u unmute", shown)
+        self.assertNotIn("dismiss", shown)
+        press(hub, "u")
+        self.assertEqual(asked, [("u", card(2))])
+
+    def test_a_dead_gateway_never_reads_as_running(self) -> None:
+        hub = PlacesHub("bots")
+        hub.take(snapshot("bots"))
+        dead = Profile("default", Path("/unused"), Gateway("running", False, 4242), active=1)
+        live = Profile("work", Path("/unused"), Gateway("running", True, 77), active=2, model="glm-5")
+        served = Profile("side", Path("/unused"), Gateway("", False, problem="no gateway record"))
+        hub.take_bots(BoardSnapshot(BoardView(), (dead, live, served)))
+        shown = draw(hub, 120, 40)
+        self.assertIn("! default  gateway not running", shown)
+        self.assertIn("its record still says running (pid 4242 is gone)", " ".join(shown.replace("│", " ").split()))
+        self.assertIn("· work  gateway running", shown)
+        self.assertIn("· side  no gateway record", shown)
+        press(hub, "j")
+        self.assertIn("pid 77 · 2 sessions active in 24 h · glm-5", draw(hub, 120, 40))
+        # Served by the default home's live gateway, as the bot board says it.
+        host = replace(live, name="default", gateway=Gateway("running", True, 77, served=("side",)))
+        hub.take_bots(BoardSnapshot(BoardView(), (host, served)))
+        self.assertIn("· side  served by the default gateway", draw(hub, 120, 40))
+
+    def test_a_refresh_keeps_the_question_only_while_its_item_is_the_same(self) -> None:
+        done = []
+        hub = PlacesHub(prepare_action=lambda key, target: "Mark read?", on_confirm=lambda key, target: done.append(target))
+        other = replace(RUN, id="other", session_id="other", job_name="Other run")
+        hub.take(snapshot(inbox=inbox(RUN, other)))
+        draw(hub)
+        press(hub, "m")
+        hub.take(snapshot(inbox=inbox(replace(other, id="new", session_id="new"), RUN, other), fetched_at=9.0))
+        hub.take_inbox_transcript(RUN, (MessageRow("assistant", "arrived meanwhile", 0),))
+        self.assertIn("Mark read? [y/Esc]", draw(hub))
+        press(hub, "y")
+        press(hub, "y")
+        self.assertEqual(done, [RUN])
+        # The item changed, or another one took its place: the question goes, and says so.
+        for rows in ((replace(RUN, preview="Changed"), other), (other,)):
+            hub.take(snapshot(inbox=inbox(RUN, other)))
+            hub._pane.index = 0
+            press(hub, "m")
+            hub.take(snapshot(inbox=inbox(*rows)))
+            self.assertIn("Something changed, so nothing was done.", draw(hub))
+            press(hub, "y")
+            self.assertEqual(done, [RUN])
+
+    def test_footer_names_the_keys_of_the_selected_row(self) -> None:
+        hub = PlacesHub()
+        hub.take(snapshot(inbox=inbox(RUN)))
+        self.assertIn("m read · n new chat · s stage", draw(hub))
+        hub.take(snapshot(inbox=inbox(replace(RUN, unread=False))))
+        self.assertNotIn("m read", draw(hub))
+        # At 80 columns every key of the row is whole, and what works everywhere gives way.
+        card = InitiativeCard("c", "job:nightly", "cron_execution", "signals", 1, "야간 백업", "boom", "cron",
+                              status="active", structured_diagnosis=True)
+        hub = PlacesHub("signals")
+        hub.take(snapshot("signals", signals=SignalsProjection(), initiatives=(card,)))
+        self.assertTrue(draw(hub).rstrip().endswith("Enter open · d/u dismiss/mute · s stage · p ticket"))
+        self.assertTrue(draw(hub, 120, 40).rstrip().endswith("p ticket · r refresh · j/k move"))
 
     def test_mouse_press_disarms_confirmation_and_detail_error_renders(self) -> None:
         from omh.tui.keys import BUTTON_LEFT, Mouse

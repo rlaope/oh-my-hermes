@@ -400,7 +400,7 @@ check-then-use window remains under the per-user temp root.
   LLM calls, zero Hermes-core or lifecycle-hook edits (`kanban_lifecycle.py`,
   `hooks/ecosystem_hooks.py`), and zero new `PROCESS_SPAWN_ALLOWLIST` or
   `NETWORK_CLIENT_BRIDGES` entries. All Hub actions require explicit `y`
-  confirmation (`m` live `inbox.read`, `n` new chat, `s` composer staging
+  confirmation (`m` live `inbox.read`, `n` new empty chat, `s` composer staging
   without sending, `p` guarded `ztd` triage promotion reusing
   `src/tui/kanban_actions.py`). Read
   [`docs/OMH-TUI-BOUNDARY.md`](OMH-TUI-BOUNDARY.md#places-hub) before changing

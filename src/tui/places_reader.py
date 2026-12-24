@@ -28,6 +28,7 @@ from .places_initiatives import (
     InitiativePreferenceStore,
     LandingDecision,
     durable_card_key,
+    mute_keys,
     mute_rule_key,
     preferences_path,
     project_initiatives,
@@ -167,7 +168,6 @@ class PlacesReader:
         self._rpc_request = rpc_request
         self._preferences = preferences if preferences is not None else InitiativePreferenceStore()
         self._preferences_path = preferences_path
-        self._preferences_loaded = preferences_path is None
         self._on_snapshot = on_snapshot
         self._expected_inode = expected_inode
         self._profile_subdir = profile_subdir
@@ -337,7 +337,6 @@ class PlacesReader:
             if profile_changed and self._preferences_path is not None and self._preferences_path.parent.name == PREFERENCES_DIR_NAME:
                 self._preferences_path = preferences_path(self._preferences_path.parent.parent.parent, self._profile)
                 self._preferences = InitiativePreferenceStore()
-                self._preferences_loaded = self._preferences_path is None
             if principal is not None:
                 self._principal = principal
             if connection_epoch is not None:
@@ -613,19 +612,6 @@ class PlacesReader:
         if again and rpc_request is not None:
             self._request_plugin_signals(fence, rpc_request, session_id, only=source)
 
-    def _ensure_preferences_loaded(self) -> None:
-        """Load persisted preferences off the render thread once per store/path and merge into memory."""
-        with self._lock:
-            if self._preferences_loaded or self._preferences_path is None:
-                return
-            path = self._preferences_path
-            store = self._preferences
-        loaded = InitiativePreferenceStore.load(path)
-        store.merge(loaded)
-        with self._lock:
-            if self._preferences_path == path and self._preferences is store:
-                self._preferences_loaded = True
-
     def _start_preference_save(
         self,
         path: Path,
@@ -635,7 +621,6 @@ class PlacesReader:
     ) -> None:
         def run() -> None:
             try:
-                self._ensure_preferences_loaded()
                 ok = store.save(path)
                 if not ok and on_save_error is not None:
                     if self._call_soon is not None:
@@ -653,16 +638,20 @@ class PlacesReader:
 
     def apply_preference(
         self,
-        action: Literal["dismiss", "mute"],
+        action: Literal["dismiss", "mute", "unmute"],
         card: InitiativeCard,
         *,
         deliver: bool = True,
         on_save_error: Callable[[], None] | None = None,
     ) -> PlacesSnapshot | None:
-        """Apply a confirmed local dismiss/mute, re-project Signals, and persist off the render thread."""
-        key = durable_card_key(card) if action == "dismiss" else mute_rule_key(card)
+        """Apply a confirmed local dismiss, mute or unmute, re-project Signals, and persist off the render thread."""
         with self._lock:
-            changed = self._preferences.dismiss(key) if action == "dismiss" else self._preferences.mute(key)
+            if action == "dismiss":
+                changed = self._preferences.dismiss(durable_card_key(card), card.last_seen_at)
+            elif action == "mute":
+                changed = self._preferences.mute(mute_rule_key(card))
+            else:
+                changed = any([self._preferences.unmute(key) for key in mute_keys(card)])
             if not changed:
                 return None
             path = self._preferences_path
@@ -671,11 +660,11 @@ class PlacesReader:
             if committed is None and not self._closed:
                 latest = self._latest.get("signals")
                 if latest is not None and self._fence_matches_locked(latest.fence):
-                    dismissed_ids, muted_keys = store.snapshot()
+                    dismissed, muted_keys = store.snapshot()
                     initiatives = project_initiatives(
                         latest.signals,
                         previous=latest.initiatives,
-                        dismissed_ids=dismissed_ids,
+                        dismissed=dismissed,
                         muted_keys=muted_keys,
                         profile=latest.fence.profile,
                         connection_epoch=latest.fence.connection_epoch,
@@ -709,11 +698,11 @@ class PlacesReader:
             plugin_work_board=payloads.get("plugin_work_board"),
             source_states=(*local.source_states, *(entry[1] for _, entry in answered)),
         )
-        dismissed_ids, muted_keys = self._preferences.snapshot()
+        dismissed, muted_keys = self._preferences.snapshot()
         initiatives = project_initiatives(
             signals,
             previous=self._last_initiatives,
-            dismissed_ids=dismissed_ids,
+            dismissed=dismissed,
             muted_keys=muted_keys,
             profile=fence.profile,
             connection_epoch=fence.connection_epoch,
@@ -902,7 +891,10 @@ class PlacesReader:
             return
 
         if fence.view == "signals":
-            self._ensure_preferences_loaded()
+            with self._lock:
+                store, path = self._preferences, self._preferences_path
+            if path is not None:
+                store.sync(path)  # another open TUI may have dismissed or muted something since
             signals = read_signals_local(root, profile=fence.profile, timeout=self._db_timeout)
             with self._lock:
                 owned = self._release_slot_locked(fence)

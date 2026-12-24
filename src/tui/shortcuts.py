@@ -167,9 +167,10 @@ SHORTCUTS: tuple[tuple[str, str], ...] = (
     ("1-5 or [ / ], Enter or →, Esc or ←, q, r", "In Places (Ctrl+S, /places), switch between Inbox, Signals, "
                                                  "Artifacts, Board and Bots, move with j / k or ↑ / ↓, open or "
                                                  "back out (l / h too), refresh, or close; m marks a live Inbox "
-                                                 "run read, n starts a new chat, s stages a reference without "
-                                                 "sending, p promotes a verified signal, d dismisses a signal "
-                                                 "locally, and u mutes its profile rule (each asks y/Esc)"),
+                                                 "run read, n starts a new empty chat, s stages a reference "
+                                                 "without sending, p promotes a verified signal, d dismisses a "
+                                                 "signal until it happens again, and u mutes its profile rule "
+                                                 "or, on a Muted row, unmutes it (each asks y/Esc)"),
     ("↑ / ↓, Enter or →, ← or Esc or q, r", "On the bot board (/bots, /watches; Bots and Watches, Tab or 1 / 2; "
                                             "/ filters lists, n opens new-watch templates), move, open a profile's "
                                             "sessions or a session's last messages or watch details (l / h also "

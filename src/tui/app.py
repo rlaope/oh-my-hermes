@@ -2636,7 +2636,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self.faults = FaultLog()  # shown by /logs after the gateway's stderr
         self.faults.wake = self._wake_loop  # a background thread's exception is said at once (`_take_thread_fault`)
         self.git = git  # the session directory's branch for the row under the info line; None draws no branch
-        self.watch_pulse = watch_pulse
+        self.watch_pulse = watch_pulse  # alert-only cron watch chip off the main thread; None draws no chip
         self._places_change_events = False
         self._places_view_invalidator: Callable[[str], None] | None = None
         self._places_inbox = self._places_signals = 0
@@ -3995,8 +3995,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             if self.git is not None:
                 self.git.start(self._wake_loop)  # so does a branch or a file count that moved
             if self.watch_pulse is not None:
-                self._sync_watch_pulse()
-                self.watch_pulse.start(self._wake_loop)  # initial snapshot, then invalidation or fallback
+                self.watch_pulse.start(self._wake_loop)  # and a cron watch that needs action
             self._start_update_check()  # and npm's answer about the latest release
             try:
                 if typed:
@@ -4516,7 +4515,6 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         """
         self._reset_places_scope()
         self._places_change_events = False
-        self._sync_watch_pulse()
         self._hold_persistent("Gateway disconnected")
         key_entry_cancelled = self.model_picker is not None and bool(self.model_picker.key_entry_slug)
         masked_prompt_active = self.composer.masked or (self.slot is not None and self.slot.masked)
@@ -4738,7 +4736,6 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self.inbound_at = self.clock()
         self._adopt_session(result, fallback_stored=stored)
         self._places_change_events = isinstance(gateway_ready, Event) and gateway_ready.payload.get("change_events") is True
-        self._sync_watch_pulse()
         if self.watch_pulse is not None:
             self.watch_pulse.refresh()  # the connection may have missed changes while away
         # A different authority epoch is a gateway that started again, whatever the child's exit said: the turn went
@@ -5474,20 +5471,20 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             self._places_inbox, self._places_signals = inbox, signals
             self.dirty = True
 
-    def _sync_watch_pulse(self) -> None:
-        if self.watch_pulse is not None:
-            from .launch import BOTS_HOME_ENV
-
-            # An explicit bots home is a separate runtime; the attached watcher's cron signal covers its own home.
-            self.watch_pulse.set_polling(not self.places_live or bool(self.environ.get(BOTS_HOME_ENV)))
-
     def _invalidate_places(self, event: Event) -> None:
         # Plugin events are session-scoped; the three stock change notices are gateway-wide.
         if event.type.startswith("plugin.") and event.session_id and event.session_id != self.sid:
             return
         self.poller.refresh()
         if self.watch_pulse is not None and event.type in ("cron.changed", "sessions.changed"):
-            self.watch_pulse.refresh()
+            self.watch_pulse.refresh()  # earlier than its own slow poll, which other profiles' watches still need
+        if self._places_reader is None and (self._places_inbox or self._places_signals):
+            from .places_reader import _EVENT_TO_VIEWS
+
+            # Nothing reads for the chip while Places is closed: a count this event may have made wrong goes.
+            stale = _EVENT_TO_VIEWS.get(event.type, ())
+            self.set_places_counts(inbox=0 if "inbox" in stale else self._places_inbox,
+                                   signals=0 if "signals" in stale else self._places_signals)
         if self.board_reader is not None and self.pager is not None:
             from .bot_board import BotBoard
 
@@ -12673,7 +12670,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             self._open_places(place)
 
     def _open_places(self, place: PlaceName | None = None) -> None:
-        from .places_hub import SIZE_NOTICE, PlacesHub
+        from .places_hub import ITEM_CHANGED, SIZE_NOTICE, PlacesHub
         from .places_initiatives import InitiativePreferenceStore, preferences_path, rank_ctrl_s_landing
         from .places_reader import PlacesReader
 
@@ -12710,7 +12707,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                               expected_inode=next((s.inspection.root_inode for s in previous.values()
                                                    if s.inspection.ok), None),
                               call_soon=soon, on_snapshot=lambda snap: soon(lambda: accept(snap)))
-        armed: tuple[object, ...] | None = None
+        armed: tuple[str, str, ActionTarget, PlacesSnapshot, Composer, object, int] | None = None
         bots_started = False
         board_busy = board_again = False
 
@@ -12821,42 +12818,40 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 self._places_bots.show(view)
 
         def invalidate(event: str) -> None:
-            nonlocal armed
             if not self.places_live:
                 return
-            hub.disarm()
-            armed = None
+            # An open question stays: the hub withdraws it if the read this starts changes the item it is about.
             if hub.place == "bots" and event in ("sessions.changed", "cron.changed", "bot_relay.outbox.pending"):
                 reader.refresh()
             else:
                 reader.invalidate(event)
 
-        def action_state(key: str, target: ActionTarget) -> tuple[str, ActionTarget, PlacesSnapshot, Composer, object, int] | None:
+        def action_state(
+            key: str, target: ActionTarget,
+        ) -> tuple[str, str, ActionTarget, PlacesSnapshot, Composer, object, int] | None:
             snap = reader.take()
             if snap is None or not current(snap) or not live_root(snap) or self.decoder.unfocused_at is not None:
                 return None
             draft = self._draft()
-            return (key, target, snap, draft, self._draft_version(draft), draft.caret)
+            prompt = self._places_action_prompt(key, target, snap)
+            return (prompt, key, target, snap, draft, self._draft_version(draft), draft.caret) if prompt else None
 
         def prepare(key: str, target: ActionTarget) -> str | None:
             nonlocal armed
-            armed = None
-            state = action_state(key, target)
-            if state is None:
-                return None
-            prompt = self._places_action_prompt(key, target, state[2])
-            if prompt:
-                armed = state
-            return prompt
+            armed = action_state(key, target)
+            return armed[0] if armed is not None else None
 
         def confirm(key: str, target: ActionTarget) -> None:
             nonlocal armed
             expected, armed = armed, None
             state = action_state(key, target)
-            if expected is not None and state == expected and state[3] is expected[3]:
-                snap = reader.take()
-                if snap is not None and self._places_action_prompt(key, target, snap):
-                    self._run_places_action(key, target, snap, reader, hub)
+            # A newer read of the same scope may have come between the question and `y`. The question must still be
+            # the same one, about this very target as that read has it, over the same draft.
+            if (expected is not None and state is not None and state[:3] == expected[:3]
+                    and state[3].fence == expected[3].fence and state[4] is expected[4] and state[5:] == expected[5:]):
+                self._run_places_action(key, target, state[3], reader, hub)
+            else:
+                hub.say(ITEM_CHANGED)
 
         def cancel_landing() -> None:
             nonlocal rank_pending
@@ -12866,7 +12861,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                         on_inbox_detail=lambda entry: self._places_detail(entry, reader, hub, soon),
                         prepare_action=prepare, on_confirm=confirm)
         hub.resize(*self.size)
-        self._show_pager(hub, preserve_draft=True)
+        self._show_pager(hub)
         self._places_reader, self._places_callbacks = reader, callbacks
         self.set_places_view_invalidator(invalidate)
         select(selected)
@@ -12934,6 +12929,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             self._places_bots.close()
         self._places_reader = self._places_bots = self._places_callbacks = None
         self._places_cancel_landing = None
+        if not self.places_live:
+            self.set_places_counts()  # no event would say when they stop being true
 
     def _reset_places_scope(self) -> None:
         if self._places_reader is not None:
@@ -13001,14 +12998,18 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                     return "Mark this Inbox run read?"
             elif (self.sid and not self._switching() and self.slot is None and not self.waiting_requests
                   and not self._busy() and not self.queued and not self.intakes and self.viewing is None):
-                return "Start a new chat about this run? Your unsent draft stays."
+                return "Start a new empty chat? It only names this run; your draft stays."
         if key == "s" and self._places_draft_text(target, snap):
             return ("Replace your unsent draft with this reference?" if self._live_draft_nonempty()
                     else "Stage this reference in the composer without sending?")
-        if (isinstance(target, InitiativeCard) and target in snap.initiatives and target.status == "active"
+        if (isinstance(target, InitiativeCard) and target in snap.initiatives
                 and target.profile == snap.fence.profile and target.connection_epoch == snap.fence.connection_epoch):
+            if target.muted:
+                return "Unmute this signal rule here? What it hid shows again." if key == "u" else None
+            if target.status != "active":
+                return None
             if key == "d":
-                return "Dismiss this signal locally?"
+                return "Dismiss this signal here? It comes back if it happens again."
             if key == "u":
                 return ("Mute this suggestion rule? Underlying reports stay readable."
                         if target.source == "suggestion"
@@ -13050,8 +13051,16 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 if hub is self.pager and reader.current_fence() == snap.fence:
                     reader.refresh()
 
+            def refused(_reason: str) -> None:
+                said = "Could not mark this Inbox run read."
+                if hub is self.pager:
+                    hub.say(said)
+                else:
+                    self.transcript.add_notice(said)
+                self.dirty = True
+
             self.request_places("inbox.read", {"profile": target.profile, "session_id": target.session_id, "read": True},
-                                done, lambda _reason: self.transcript.add_notice("Could not mark this Inbox run read."))
+                                done, refused)
         elif key == "n" and isinstance(target, InboxEntry):
             self._leave_pager()
             self._new_places_chat(target)
@@ -13066,21 +13075,21 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         elif key in ("d", "u") and isinstance(target, InitiativeCard):
             from .places_initiatives import project_initiatives
 
-            action = "dismiss" if key == "d" else "mute"
+            action = "dismiss" if key == "d" else "unmute" if target.muted else "mute"
 
             def warn_unwritable() -> None:
-                self.transcript.add_notice(
-                    "Saved signal preference in memory only; could not write preferences file."
-                )
+                said = "Saved signal preference in memory only; could not write preferences file."
+                hub.say(said)
+                self.transcript.add_notice(said)
                 self.dirty = True
 
             committed = reader.apply_preference(action, target, deliver=False, on_save_error=warn_unwritable)
             if committed is None:
-                dismissed_ids, muted_keys = reader.preferences.snapshot()
+                dismissed, muted_keys = reader.preferences.snapshot()
                 initiatives = project_initiatives(
                     snap.signals,
                     previous=snap.initiatives,
-                    dismissed_ids=dismissed_ids,
+                    dismissed=dismissed,
                     muted_keys=muted_keys,
                     profile=snap.fence.profile,
                     connection_epoch=snap.fence.connection_epoch,
@@ -13948,7 +13957,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         """`lines` in a pager on the alternate screen (`_show_pager`)."""
         self._show_pager(Pager(title, lines))
 
-    def _show_pager(self, pager: Pager, *, preserve_draft: bool = False) -> None:
+    def _show_pager(self, pager: Pager) -> None:
         """`pager` on the alternate screen; a pager already open is replaced without switching to that screen again.
 
         A second `ALT_SCREEN_ON` would save the main screen's cursor over the
@@ -13966,8 +13975,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self._stop_diff_reader()  # a diff pager this replaces reads no more
         self.pager = pager
         self.log_agent = ""
-        if not preserve_draft:
-            self.composer._drop_pending()
+        self.composer._drop_pending()
 
     def _close_stale_chart_pager(self) -> bool:
         if isinstance(self.pager, ChartPager) and self.pager.view is not self._screen_transcript().chart_view:
@@ -13978,7 +13986,6 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
     def _leave_pager(self) -> None:
         pending_draft = getattr(self.pager, "pending_draft", None)
         watch_target = getattr(self.pager, "pending_watch_action_target", None)
-        was_places = self._places_reader is not None
         self._stop_places()
         self.pager = None
         forget_cells()  # what the pager measured for its selection goes with it
@@ -13988,8 +13995,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self._stop_diff_reader()
         self.terminal.write(ALT_SCREEN_OFF + self._caret_visibility())
         self._write_owed_transmits()
-        if not was_places:
-            self.composer._drop_pending()
+        self.composer._drop_pending()
         if isinstance(pending_draft, str) and pending_draft:
             self._stage_watch_draft(pending_draft)
         if watch_target is not None:

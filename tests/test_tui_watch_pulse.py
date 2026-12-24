@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 
 from _tui_lines import line_text
@@ -280,48 +281,62 @@ class WatchPulseTests(unittest.TestCase):
             (profiles / "linked").symlink_to(outside)
             self.assertEqual(watch_fingerprint(home), fp2)
 
-    def test_event_only_worker_reads_on_refresh_not_on_fallback_timer(self) -> None:
+    def test_live_change_events_leave_the_slow_poll_on_for_other_profiles(self) -> None:
+        from unittest.mock import patch
+        from test_tui_modes import make_app
+
+        class Started(Exception):
+            """The app got as far as starting its readers."""
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "hermes"
+            work = root / "profiles" / "work"
+
+            def record(home: Path, status: str) -> None:
+                job = {"id": "j1", "name": "nightly", "enabled": True, "last_status": status}
+                (home / "cron" / "jobs.json").write_text(json.dumps({"jobs": [job]}), encoding="utf-8")
+
+            for home in (root, work):
+                (home / "cron").mkdir(parents=True)
+                (home / "config.yaml").write_text("x: 1\n", encoding="utf-8")
+                record(home, "ok")
+            app, _client = make_app(environ={"HERMES_HOME": str(root)})
+            app.shared_gateway = app._places_change_events = True
+            self.assertTrue(app.places_live)
+            app.contain_faults = False
+            app.watch_pulse = WatchPulsePoller(root, interval=0.05, max_backoff=0.1, min_gap=0.01)
+            try:
+                with patch.object(app, "_start_update_check", side_effect=Started), self.assertRaises(Started):
+                    app.run()
+                deadline = time.monotonic() + 5
+                while not app.watch_pulse.state.fingerprint and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertTrue(app.watch_pulse.state.fingerprint, "the first read, every job fine")
+                record(work, "error")  # another profile's job failed: no event of the active home says so
+                deadline = time.monotonic() + 5
+                while not app.watch_pulse.state.needs_action and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertEqual(app.watch_pulse.state.needs_action, 1)
+            finally:
+                app.watch_pulse.stop()
+                app.poller.stop()
+
+    def test_refresh_reads_before_the_poll_is_due(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             read = threading.Event()
 
             def snapshot(_home: Path, prev: WatchPulseState | None) -> WatchPulseState:
                 return WatchPulseState(needs_action=1 + (prev.needs_action if prev else 0))
 
-            worker = WatchPulsePoller(Path(tmp), read=snapshot, interval=0.02, max_backoff=0.04, min_gap=0.01)
-            worker.set_polling(False)
+            worker = WatchPulsePoller(Path(tmp), read=snapshot, interval=60, min_gap=0.01)
             try:
                 worker.start(read.set)
                 self.assertTrue(read.wait(2))
                 read.clear()
-                self.assertFalse(read.wait(0.12))
                 worker.refresh()
                 self.assertTrue(read.wait(2))
-                self.assertEqual(worker.state.needs_action, 2)
-                read.clear()
-                worker.set_polling(True)
-                self.assertTrue(read.wait(2))
-                read.clear()
-                self.assertTrue(read.wait(2))  # periodic fallback resumed without an event
             finally:
                 worker.stop()
-
-    def test_attached_change_capability_disables_periodic_watch_reads_except_cross_profile(self) -> None:
-        from unittest.mock import Mock
-        from test_tui_modes import make_app
-
-        app, _client = make_app()
-        app.watch_pulse = Mock(spec=WatchPulsePoller)
-        app._places_change_events = True  # stdio can advertise hints without session authority
-        app._sync_watch_pulse()
-        self.assertFalse(app.places_live)
-        app.watch_pulse.set_polling.assert_called_with(True)
-        app.shared_gateway = True
-        app._sync_watch_pulse()
-        self.assertTrue(app.places_live)
-        app.watch_pulse.set_polling.assert_called_with(False)
-        app.environ["OMH_TUI_BOTS_HOME"] = "/other-profile"
-        app._sync_watch_pulse()
-        app.watch_pulse.set_polling.assert_called_with(True)
 
     def test_passive_places_events_refresh_readers_without_touching_coding_state(self) -> None:
         from unittest.mock import Mock

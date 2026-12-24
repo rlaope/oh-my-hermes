@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -40,6 +41,17 @@ from omh.tui.places_store import (
     SuggestionRecord,
     WatchSignalRecord,
 )
+
+
+def _saved(path: Path) -> tuple[dict[str, float], frozenset[str]]:
+    store = InitiativePreferenceStore()
+    store.sync(path)
+    return store.snapshot()
+
+
+def _incident(seen_at: float | None, state: str = "detected") -> SignalsProjection:
+    record = IncidentRecord("i", "nightly", "sig", state, "script", seen_at, seen_at, "boom")
+    return SignalsProjection(incidents=(record,), source_states=(SourceState("cron_incidents", "ok"),))
 
 
 def _create_state_db(home: Path, *, rows: list[tuple[str, str, str, float, str]] | None = None) -> Path:
@@ -481,33 +493,143 @@ class TestPlacesInitiatives(unittest.TestCase):
     def test_preference_save_refuses_a_file_load_would_discard(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "prefs.json"
-            self.assertTrue(InitiativePreferenceStore(dismissed_ids=["kept"]).save(path))
+            store = InitiativePreferenceStore()
+            store.mute("kept")
+            self.assertTrue(store.save(path))
             before = path.read_bytes()
-            oversized = InitiativePreferenceStore(dismissed_ids=["x" * (256 * 1024)])
-            self.assertFalse(oversized.save(path))
+            store.mute("x" * (256 * 1024))
+            self.assertFalse(store.save(path))
             self.assertEqual(path.read_bytes(), before)
-            self.assertEqual(list(path.parent.iterdir()), [path])
+            self.assertEqual(sorted(path.parent.iterdir()), [path.with_name(".prefs.json.lock"), path])
+
+    def test_two_open_tuis_add_to_each_others_choices_and_take_their_own_back(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "tui" / "places-preferences" / "default.json"
+            first, second = InitiativePreferenceStore(), InitiativePreferenceStore()
+            for store in (first, second):
+                store.sync(path)
+            first.mute("rule-a")
+            first.dismiss("card", 1_780_000_000.0)
+            self.assertTrue(first.save(path))
+            second.mute("rule-b")
+            second.dismiss("card", 1_780_000_900.0)
+            self.assertTrue(second.save(path))
+            both = ({"card": 1_780_000_900.0}, frozenset({"rule-a", "rule-b"}))
+            self.assertEqual(_saved(path), both)
+            self.assertEqual(second.snapshot(), both)
+            # The second takes the first's mute back. The first still remembers it, and must not write it again.
+            self.assertTrue(second.unmute("rule-a"))
+            self.assertTrue(second.save(path))
+            first.mute("rule-c")
+            self.assertTrue(first.save(path))
+            self.assertEqual(_saved(path)[1], frozenset({"rule-b", "rule-c"}))
+            self.assertEqual(first.snapshot(), _saved(path))
+
+    def test_stores_saving_at_once_lose_no_choice(self) -> None:
+        from unittest import mock
+
+        patient = mock.patch("omh.tui.places_initiatives.PREFERENCES_LOCK_SECONDS", 60.0)
+        with tempfile.TemporaryDirectory() as tmp, patient:
+            path = Path(tmp) / "default.json"
+            stores = [InitiativePreferenceStore() for _ in range(4)]
+
+            def work(number: int) -> None:
+                for step in range(5):
+                    stores[number].mute(f"{number}-{step}")
+                    self.assertTrue(stores[number].save(path))
+
+            threads = [threading.Thread(target=work, args=(number,)) for number in range(len(stores))]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            self.assertEqual(_saved(path)[1], {f"{number}-{step}" for number in range(4) for step in range(5)})
+
+    def test_an_unreadable_preference_file_is_kept_before_it_is_replaced(self) -> None:
+        for damaged in (b"{mine, half written", b"[]", b"\xff\xfe", b'{"muted_keys": ["' + b"x" * (256 * 1024) + b'"]}'):
+            with self.subTest(damaged=damaged[:20]), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "default.json"
+                store = InitiativePreferenceStore()
+                store.mute("before")
+                self.assertTrue(store.save(path))
+                path.write_bytes(damaged)
+                store.sync(path)
+                store.mute("after")
+                self.assertTrue(store.save(path))
+                self.assertEqual(_saved(path)[1], {"before", "after"})
+                kept = [p for p in path.parent.iterdir() if ".unreadable." in p.name]
+                self.assertEqual([p.read_bytes() for p in kept], [damaged])
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "named pipes")
+    def test_a_named_pipe_in_place_of_the_preferences_or_lock_does_not_block(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "default.json"
+            store = InitiativePreferenceStore()
+            store.mute("rule")
+            for pipe in (path, path.with_name(".default.json.lock")):
+                pipe.unlink(missing_ok=True)
+                os.mkfifo(pipe)
+                saved: list[bool] = []
+                worker = threading.Thread(target=lambda: (store.sync(path), saved.append(store.save(path))), daemon=True)
+                worker.start()
+                worker.join(3)
+                self.assertEqual(saved, [False])
+                self.assertEqual(store.snapshot(), ({}, frozenset({"rule"})))
+                pipe.unlink()
+
+    def test_a_dismissal_hides_one_occurrence_and_a_mute_all_of_them(self) -> None:
+        def status(signals: SignalsProjection, **preferences: Any) -> list[str]:
+            return [card.status for card in project_initiatives(signals, **preferences)]
+
+        (card,) = project_initiatives(_incident(1_780_000_000.0))
+        store = InitiativePreferenceStore()
+        store.dismiss(durable_card_key(card), card.last_seen_at)
+        dismissed = store.snapshot()[0]
+        self.assertEqual(status(_incident(1_780_000_000.0), dismissed=dismissed), ["dismissed"])
+        self.assertEqual(status(_incident(1_780_003_600.0), dismissed=dismissed), ["active"])
+        (untimed,) = project_initiatives(_incident(None))
+        store.dismiss(durable_card_key(untimed), untimed.last_seen_at)
+        self.assertEqual(status(_incident(None), dismissed=store.snapshot()[0]), ["dismissed"])
+        store.mute(mute_rule_key(card))
+        self.assertEqual(status(_incident(1_780_003_600.0), muted_keys=store.snapshot()[1]), ["muted"])
+
+    def test_only_a_run_that_waits_on_someone_is_a_waiting_signal(self) -> None:
+        # The counts `desktop_runs._summary` sends: `waiting` is every node whose turn has not come.
+        def urgencies(state: str, **counts: int) -> list[int]:
+            run = {"run": "r1", "title": "Run", "state": state, "updated": 1_780_000_000.0,
+                   "counts": {"total": 4, "done": 0, "running": 0, "out": 0, "failed": 0, "parked": 0, "waiting": 0, **counts}}
+            return [card.urgency for card in project_initiatives(SignalsProjection(plugin_dag_state={"dag": {"runs": [run]}}))]
+
+        waiting, failure = [int(UrgencyTier.WAITING_OR_REVIEW)], [int(UrgencyTier.FAILURE_OR_WATCH)]
+        self.assertEqual(urgencies("running", running=1, out=1, waiting=3), [])
+        self.assertEqual(urgencies("running", parked=1, waiting=2), waiting)
+        self.assertEqual(urgencies("paused", waiting=3), waiting)
+        self.assertEqual(urgencies("paused", out=1), waiting)
+        self.assertEqual(urgencies("needs_repair", failed=1, waiting=1), failure)
+        for over in ("done", "cancelled", "stopped"):
+            self.assertEqual(urgencies(over, waiting=2, parked=1), [], over)
 
     def test_dismiss_mute_and_preference_store_persistence_and_safety(self) -> None:
-        store = InitiativePreferenceStore(dismissed_ids=["  id-1  ", ""], muted_keys=["  job:nightly  "])
-        self.assertTrue(store.is_dismissed("id-1"))
-        self.assertTrue(store.is_muted("other", job_id="nightly"))
-        self.assertFalse(store.dismiss("id-1"))
-        self.assertTrue(store.dismiss("id-2"))
-        self.assertTrue(store.undismiss("id-1"))
-        self.assertFalse(store.undismiss("id-1"))
+        store = InitiativePreferenceStore()
+        self.assertTrue(store.dismiss("id-1", 1_780_000_000.5))
+        self.assertFalse(store.dismiss("id-1", 1_780_000_000.5))
+        self.assertTrue(store.dismiss("id-1", 1_780_000_001.5))
+        self.assertTrue(store.dismiss("untimed", None))
+        self.assertFalse(store.dismiss("", 1.0))
         self.assertTrue(store.mute("incident:x"))
+        self.assertTrue(store.mute("job:nightly"))
         self.assertTrue(store.unmute("job:nightly"))
+        self.assertFalse(store.unmute("job:nightly"))
+        self.assertEqual(store.snapshot(), ({"id-1": 1_780_000_001.5, "untimed": 0.0}, frozenset({"incident:x"})))
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             prefs_file = tmp_path / "prefs.json"
             self.assertTrue(store.save(prefs_file))
             # No leftover temp files.
-            self.assertEqual([p.name for p in tmp_path.iterdir()], ["prefs.json"])
+            self.assertEqual(sorted(p.name for p in tmp_path.iterdir()), [".prefs.json.lock", "prefs.json"])
 
-            loaded = InitiativePreferenceStore.load(prefs_file)
-            self.assertEqual(loaded.snapshot(), store.snapshot())
+            self.assertEqual(_saved(prefs_file), store.snapshot())
 
             # Symlink target is refused on both load and save.
             real_target = tmp_path / "real.json"
@@ -515,12 +637,12 @@ class TestPlacesInitiatives(unittest.TestCase):
             link_path = tmp_path / "link.json"
             link_path.symlink_to(real_target)
             self.assertFalse(store.save(link_path))
-            self.assertEqual(InitiativePreferenceStore.load(link_path).snapshot(), (frozenset(), frozenset()))
+            self.assertEqual(_saved(link_path), ({}, frozenset()))
 
             # Corrupt JSON degrades to empty store.
             corrupt = tmp_path / "corrupt.json"
             corrupt.write_text("{not json", encoding="utf-8")
-            self.assertEqual(InitiativePreferenceStore.load(corrupt).snapshot(), (frozenset(), frozenset()))
+            self.assertEqual(_saved(corrupt), ({}, frozenset()))
 
         # Projection respects durable key dismiss across connection_epoch change, and job_id mute.
         signals = SignalsProjection(
@@ -538,7 +660,7 @@ class TestPlacesInitiatives(unittest.TestCase):
             signals,
             connection_epoch="epoch-2",
             canonical_lineage="lin-1",
-            dismissed_ids={durable_a},
+            dismissed={durable_a: 0.0},
             muted_keys={"job:watch-b"},
         )
         by_job = {c.job_id: c for c in epoch2}
@@ -1169,14 +1291,14 @@ class TestPlacesReader(unittest.TestCase):
             assert prefs_file is not None
 
             load_threads: list[int] = []
-            orig_load = InitiativePreferenceStore.load
+            orig_sync = InitiativePreferenceStore.sync
 
-            def tracked_load(path: Path) -> InitiativePreferenceStore:
+            def tracked_sync(store: InitiativePreferenceStore, path: Path) -> None:
                 load_threads.append(threading.get_ident())
-                return orig_load(path)
+                orig_sync(store, path)
 
             main_tid = threading.get_ident()
-            with mock.patch.object(InitiativePreferenceStore, "load", side_effect=tracked_load):
+            with mock.patch.object(InitiativePreferenceStore, "sync", tracked_sync):
                 reader = PlacesReader(home=home, profile="default", principal=str(home),
                                       connection_epoch="1", preferences_path=prefs_file)
                 self.assertEqual(load_threads, [])
@@ -1196,8 +1318,7 @@ class TestPlacesReader(unittest.TestCase):
                 reader.stop()
 
             self.assertTrue(prefs_file.is_file())
-            reloaded = InitiativePreferenceStore.load(prefs_file)
-            self.assertTrue(reloaded.is_muted(card.id, card.incident_key, card.job_id, profile="default"))
+            self.assertEqual(_saved(prefs_file), ({}, frozenset({mute_rule_key(card)})))
             self.assertFalse((home / "tui").exists())
 
     def test_worker_exception_delivers_unavailable_snapshot_instead_of_hanging(self) -> None:

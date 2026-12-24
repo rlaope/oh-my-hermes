@@ -1611,7 +1611,7 @@ Vim mode help, `/keys vim` opens it directly, and `q` or `Esc` closes it):
 | Enter, Esc | In a subagent's session on the main screen, Enter sends what you typed to that agent (a steer while it runs; after it ended, a turn that continues it where Hermes can); Esc goes back to main; slash commands, `!` lines and images stay in the composer |
 | ← / →, q or Esc | In an agent's log, show the agent before or after, or go back; the pager's keys scroll it |
 | Tab / n, Shift+Tab / p, Space / Enter, d | In `/dag`, highlight the next or the previous box, fold or unfold the highlighted one, or show or hide Node details; ↑ / ↓, PageUp / PageDown, Ctrl+D / Ctrl+U, Ctrl+F / Ctrl+B and g / G scroll, h opens Runs, q or Esc leaves |
-| 1-5 or [ / ], Enter or →, Esc or ←, q, r | In Places (Ctrl+S, `/places`), switch between Inbox, Signals, Artifacts, Board and Bots, move with j / k or ↑ / ↓, open or back out (l / h too), refresh, or close; m marks a live Inbox run read, n starts a new chat, s stages a reference without sending, p promotes a verified signal, d dismisses a signal locally, and u mutes its profile rule (each asks y/Esc) |
+| 1-5 or [ / ], Enter or →, Esc or ←, q, r | In Places (Ctrl+S, `/places`), switch between Inbox, Signals, Artifacts, Board and Bots, move with j / k or ↑ / ↓, open or back out (l / h too), refresh, or close; m marks a live Inbox run read, n starts a new empty chat, s stages a reference without sending, p promotes a verified signal, d dismisses a signal until it happens again, and u mutes its profile rule or, on a Muted row, unmutes it (each asks y/Esc) |
 | ↑ / ↓, Enter or →, ← or Esc or q, r | On the bot board (`/bots`, `/watches`; Bots and Watches, Tab or 1 / 2; / filters lists, n opens new-watch templates), move, open a profile's sessions or a session's last messages or watch details (l / h also drill in/out), go back (on the top list, close the board), or read it again now; it reads again every 5 s by itself |
 | a / f / x | In Watch detail, open actions, draft a fix, or draft a run-once request; the board stays read-only |
 | ↑ / ↓, Enter, y, Esc / q | In watch actions, choose and select, confirm after the prompt appears, or go back |
@@ -2090,22 +2090,25 @@ and unread Inbox counts with `Ctrl+S`; warning styling only when a watch needs
 action; zero/unavailable counts take no space). Navigating through Places keeps
 your composer draft, caret, attachments, queue, and approvals intact. When the
 TUI is on a shared gateway with native change events, open Places refresh from
-those events with no new pollers; on standalone stdio or when an optional RPC
+those events; on standalone stdio or when an optional RPC
 is unavailable, Places degrades honestly to bounded read-only local projections
 (marking Inbox read requires a live connected gateway, and `permission_denied`
 never bypasses to local reads). Every preview is inert sanitized text (no
 HTML/JS execution or Kitty image sequences). Artifacts and Board stay read-only
 inside Places (Kanban ticket actions stay in `/kanban`), and Inbox continuation
 is unavailable in the TUI under stock Hermes; the actions available inside
-Places (`m` to mark an eligible live Inbox run read, `n` to start a new chat
-referencing an Inbox run when idle, `s` to stage a reference into the composer
+Places (`m` to mark an eligible live Inbox run read, `n` to start a new empty
+chat when idle, with a notice naming the Inbox run, `s` to stage a reference into the composer
 without sending, `p` to promote an active verified signal with a structured
-diagnosis to a `ztd` triage ticket, `d` to dismiss an active signal locally,
-and `u` to mute an active signal's profile rule locally while keeping
-underlying reports readable, persisted off the render thread under
+diagnosis to a `ztd` triage ticket, `d` to dismiss an active signal locally
+until it happens again, and `u` to mute an active signal's profile rule locally
+while keeping underlying reports readable, persisted off the render thread under
 `<OMH_HOME>/tui/places-preferences/<profile>.json`) each require an explicit
-`y` confirmation and disarm on `Esc`, resize, focus loss, selection change, or
-Place switch.
+`y` confirmation and disarm on `Esc`, resize, focus loss, selection change,
+Place switch, or a refresh that changed the item. A muted rule that hides
+something stays as one `Muted:` row at the end of Signals; `u` there takes the
+mute back. TUIs open side by side share these choices. The footer lists the
+keys that act on the selected row, and says why when one cannot.
 
 The standalone bot board (`/bots` or `/watches`; `Space b` / `Space w` in Vim
 NORMAL; Bots is also Place 5 in Places) unifies Bots and Watches (`Tab` or `1`/`2` switches tabs) full screen,
