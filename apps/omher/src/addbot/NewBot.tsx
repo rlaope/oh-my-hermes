@@ -15,6 +15,7 @@ import { getStore, useStore } from "../state/store";
 import { t, tx, type Key } from "../i18n";
 import { CloseIcon, Spinner } from "../ui";
 import { isTopDialog } from "../lib/topDialog";
+import { useReturnFocus } from "../lib/returnFocus";
 import { faceSrc, POOL, type FaceId } from "../ui/Avatar";
 import { squarePicture } from "../settings/BotIdentity";
 import { addToList, withBridge } from "./bots";
@@ -96,6 +97,7 @@ export function NewBotDialog({ onClose, onHere, onSsh }: { onClose: () => void; 
   const box = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
+  useReturnFocus(box, () => document.querySelector<HTMLElement>(".side-add-bot"));
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.key !== "Escape" && e.key !== "Tab") || !isTopDialog(box.current)) return;

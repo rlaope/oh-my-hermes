@@ -16,6 +16,7 @@ import { SshIcon } from "./SshMarker";
 import { markFresh } from "./links";
 import { CopyButton } from "../chat/parts/Copy";
 import { isTopDialog } from "../lib/topDialog";
+import { useReturnFocus } from "../lib/returnFocus";
 import { agentDef } from "../sessions/agents";
 
 /** The command as the card shows it: one option per line (`\` continuations), so it never breaks inside a word. */
@@ -105,6 +106,7 @@ export function AttachCard({ seed, onClose, onDone }: { seed: AttachSeed; onClos
   const [err, setErr] = useState("");
   const box = useRef<HTMLDivElement>(null);
   const link = useCheck();
+  useReturnFocus(box);
 
   useEffect(() => {
     void getPeersHost()

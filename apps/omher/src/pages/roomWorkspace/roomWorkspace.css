@@ -984,6 +984,11 @@
   padding-top: 2px;
 }
 
+/* in this column .rmb-btn's 54px basis would be its height */
+.rmb-unblock > .rmb-btn {
+  flex: none;
+}
+
 .rmb-note-in {
   height: 26px;
   padding: 0 7px;

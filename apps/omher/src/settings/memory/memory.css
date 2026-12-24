@@ -30,7 +30,7 @@
   color: var(--ink);
   line-height: 1.25;
 }
-.mem-head-id span {
+.mem-head-id > div > span {
   display: block;
   font-size: 11.5px;
   color: var(--quiet);
