@@ -517,7 +517,7 @@ class BoardCase(Case):
              alt: str = ""):
         """The turn Hermes runs for one chat, bound the way its gateway binds it."""
         event = SimpleNamespace(turn_origin=lambda: origin, turn_client=lambda: None)
-        source = SessionSource(platform=Platform(platform), chat_id=chat, chat_type="group" if user else "dm", thread_id=thread or None, user_id=user or None,
+        source = SessionSource(platform=Platform(platform), chat_id=chat, chat_type="group" if user or alt else "dm", thread_id=thread or None, user_id=user or None,
                                user_id_alt=alt or None)
         tokens = session_context.set_session_vars(platform=platform, chat_id=chat, thread_id=thread, user_id=user, user_id_alt=alt, profile=profile, session_id=SESSION,
                                                   session_key=build_session_key(source, profile=profile or None), turn_event=event)
@@ -1162,7 +1162,8 @@ class GroupTests(BoardCase):
     def test_a_person_is_known_by_both_of_their_ids(self) -> None:
         """Signal names somebody by phone number or by UUID; Hermes keeps one conversation for both."""
         group = {"platform": "signal", "chat": "room"}
-        phone, uuid, other = ({**group, "user": user, "alt": alt} for user, alt in (("+1555", "uuid-a"), ("uuid-a", "uuid-a"), ("+1777", "uuid-b")))
+        phone, uuid, plain, other = ({**group, "user": user, "alt": alt} for user, alt in (
+            ("+1555", "uuid-a"), ("uuid-a", "uuid-a"), ("+1555", ""), ("+1777", "uuid-b")))
         asks, unnamed = self.task("Refunds", **phone), self.task("Colour", **group, alt="uuid-a")
         for tid, chat in ((asks, phone), (unnamed, {**group, "alt": "uuid-a"})):
             self.work(tid, ask="Which one?")
@@ -1171,6 +1172,20 @@ class GroupTests(BoardCase):
         for chat in (phone, uuid):
             said = self.person("the ledger", **chat)
             self.assertTrue(asks in said and unnamed in said, said)
+        self.assertIn(asks, self.person("the ledger", **plain), "the UUID is not always known")
+
+    def test_an_empty_id_is_nobodys(self) -> None:
+        asks = self.task("Refunds", **self.ANA)
+        with kbc.connect_closing() as conn, kb.write_txn(conn):
+            conn.execute("UPDATE kanban_notify_subs SET user_id_alt = ''")
+        self.work(asks, ask="Which table?")
+        with kbc.connect_closing() as conn:
+            kbn.claim_unseen_events_for_sub(conn, task_id=asks, platform="discord", chat_id="room", kinds=TERMINAL_KINDS)
+        self.assertIn("Which table?", self.wake(asks, **self.ANA)["message"])
+        self.assertEqual(self.says(**self.BO), "")
+        with self.chat(platform="discord", chat="room", alt="bo-alt"):  # a sender Hermes knows by the second id alone
+            self.assertNotIn("Which table?", (self.open("hello") or {}).get("context", ""))
+        self.assertIn("Which table?", self.person("the ledger", **self.ANA))
 
     def test_a_stop_by_somebody_else_in_the_group_is_no_question(self) -> None:
         tid = self.task("Rename", **self.ANA)

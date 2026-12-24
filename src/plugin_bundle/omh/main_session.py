@@ -205,7 +205,7 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
     if (chat := _chat(home, str(kwargs.get("session_id") or ""))) is None:
         return None
     key, user, other, profile = (session_context.bound_session_env(f"HERMES_SESSION_{name}") for name in ("KEY", "USER_ID", "USER_ID_ALT", "PROFILE"))
-    turn = _Turn(chat, (other or user, user) if key.endswith((f":{user}", f":{other}")) else ("", ""),
+    turn = _Turn(chat, (other or user, user or other) if key.endswith((f":{user}", f":{other}")) else ("", ""),
                  profile or current_profile_name("default"), home, _hand_over(home), turn_origin())
     if turn.origin != "kanban_wake" and (why := _safe(_nobody, home, failed="")):  # cannot tell: hand over
         left = [f"- {task} \"{rows[-1]['title']}\"" for (_, task), rows in _events(turn, "t.status = 'ready'", kinds=("created",)).items()]
@@ -264,14 +264,15 @@ def _events(turn: _Turn, where: str, *values: str, kinds: tuple[str, ...] = _NEW
              "s.last_event_id AS cursor, CASE s.platform WHEN 'local' THEN 0 ELSE s.last_ping_event_id END AS ping "
              "FROM kanban_notify_subs s JOIN tasks t ON t.id = s.task_id JOIN task_events e ON e.task_id = t.id "
              "LEFT JOIN task_runs r ON r.id = e.run_id WHERE s.platform = ? AND s.chat_id = ? AND "
-             "COALESCE(s.thread_id, '') = ? AND (? = '' OR COALESCE(s.user_id_alt, s.user_id, '') IN ('', ?, ?)) "
+             "COALESCE(s.thread_id, '') = ? AND (? IN ('', s.user_id, s.user_id_alt) OR ? IN (s.user_id, s.user_id_alt) "
+             "OR COALESCE(s.user_id, '') || COALESCE(s.user_id_alt, '') = '') "
              f"AND COALESCE(s.notifier_profile, '') IN ('', ?) AND e.kind IN ({','.join('?' * len(kinds))}) AND {where} ORDER BY e.id")
     for board in kanban_board_reader.board_slugs(turn.home):
         if path := kanban_board_reader.kanban_db_path(turn.home, board):
             try:
                 with closing(connect_readonly(path, timeout=1.0)) as db:
                     db.row_factory = sqlite3.Row
-                    for row in db.execute(query, (*turn.chat, turn.person[0], *turn.person, turn.profile, *kinds, *values)):
+                    for row in db.execute(query, (*turn.chat, *turn.person, turn.profile, *kinds, *values)):
                         found.setdefault((board, row["task"]), []).append(row)
             except sqlite3.Error:
                 continue
