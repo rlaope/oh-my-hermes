@@ -20,7 +20,8 @@ export function PanelBlobs({ run }: { run: AgentRun }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const glow = useRef<HTMLDivElement>(null);
   const lightsBox = useRef<HTMLDivElement>(null);
-  const nodes = useMemo(() => sceneNodes(run.nodes), [run.nodes]);
+  // a node whose helper has ended sits like a parked one: nobody works on it
+  const nodes = useMemo(() => sceneNodes(run.nodes.map((n) => (n.returned ? { ...n, state: "parked" as const } : n))), [run.nodes]);
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
   const kick = useRef<() => void>(() => undefined);
