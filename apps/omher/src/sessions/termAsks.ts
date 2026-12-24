@@ -15,6 +15,7 @@ import { showNote, windowWatched } from "../lib/notify";
 import { t } from "../i18n";
 import { onTermSettings, readTermSettings } from "./term/settings";
 import type { MenuOption, ScreenAskKind } from "./term/screenAsk";
+import { written } from "../chat/cards/written";
 
 /** A terminal ask's numbered menu as read off the screen, for answering it from the card. */
 export interface TermAskMenu {
@@ -23,6 +24,8 @@ export interface TermAskMenu {
   /** the option the cursor is on (0-based) */
   cursor: number;
   options: (MenuOption & { once: boolean })[];
+  /** the screen does not show all of the dialog, so only the terminal can allow it */
+  partial?: boolean;
   /** the dialog offers Esc */
   esc: boolean;
 }
@@ -70,8 +73,10 @@ export const termAsksOn = () => readTermSettings().agentAsks;
 /** Row `session` shows this dialog now (a new one, or the same one read again). Returns true when it is new: a wait
  *  the CLI's words told of first, then read off the screen, is the same wait (no second notification), and the CLI's
  *  words never replace a dialog the screen shows. */
-export function setTermAsk(session: string, a: Omit<TermAsk, "session" | "ts" | "id" | "from"> & { from?: TermAsk["from"] }): boolean {
+export function setTermAsk(session: string, ask: Omit<TermAsk, "session" | "ts" | "id" | "from"> & { from?: TermAsk["from"] }): boolean {
   if (!termAsksOn()) return false;
+  // what would run is written out as on the other approval cards; a question's own words keep their emoji
+  const a = { ...ask, title: ask.kind === "approve" ? written(ask.title) : ask.title, context: ask.context?.map(written) };
   const from = a.from ?? "screen";
   const was = asks.get(session);
   if (was && was.title === a.title && was.kind === a.kind && was.options.join("\n") === a.options.join("\n") && was.from === from) {

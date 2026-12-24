@@ -27,6 +27,13 @@ All notable changes will be documented here.
 - **omher: a double click answers one approval.** When a card appears, moves or takes the
   place of another, its answers count only after half a second. After a press that came
   too early the buttons look inactive for a moment.
+- **omher: a terminal agent's long command shows up under Needs you.** In a narrow
+  terminal Claude Code or Codex could ask with a choice over more than four rows, and
+  omher missed it. Its card also cut a longer command without saying so. Now "Yes" waits until
+  all of it is shown. When the card cannot show all of it, as with Codex's input, edit and
+  network requests, it says so and "Yes" stays in the terminal.
+- **omher: a bot's prompt for a terminal must be read to its end again** when the window
+  gets narrower and the prompt no longer fits its card.
 - **omher: several scheduled jobs on one card can be allowed again.** Hermes v1.1.0
   asks once for all the jobs it proposes, and Allow failed there. The card now has a
   checkbox per job, and only the ticked ones are saved. A phone notification for such a

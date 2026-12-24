@@ -160,6 +160,32 @@ test("a prompt longer than its card must be read to its end before Allow", async
   await expect(second.getByTestId("term-share-prompt")).toContainText("other 40");
 });
 
+test("a prompt that no longer fits its card in a narrower window holds Allow again, unless it was read to its end", async ({ page }) => {
+  await openApp(page);
+  const a = await claudeRow(page);
+  await ask(page, a.link, Array.from({ length: 7 }, (_, i) => `line ${i + 1} of a prompt that just fits the card`).join("\n"));
+  const card = page.getByTestId("term-share-card");
+  const allow = card.getByRole("button", { name: "Allow once" });
+  const box = card.getByTestId("term-share-prompt");
+  const fits = () => box.evaluate((e) => e.scrollHeight <= e.clientHeight + 1);
+  expect(await fits()).toBe(true);
+  await expect(allow).toBeEnabled();
+  await page.setViewportSize({ width: 560, height: 820 });
+  await expect.poll(fits).toBe(false);
+  await expect(allow).toBeDisabled();
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await expect(allow).toBeEnabled();
+  await page.setViewportSize({ width: 560, height: 820 });
+  await expect(allow).toBeDisabled();
+  await box.evaluate((e) => { e.scrollTop = e.scrollHeight; });
+  await expect(allow).toBeEnabled();
+  // read to its end once: another size does not ask for it again
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await page.setViewportSize({ width: 540, height: 820 });
+  await expect.poll(fits).toBe(false);
+  await expect(allow).toBeEnabled();
+});
+
 /** A Shell row with its prompt drawn, its pty and its link id, once its status file is written. */
 async function shellRow(page: Page): Promise<{ id: string; pty: number; link: string }> {
   const id = (await page.evaluate(() => (window as unknown as W).__omherSessions.startTerminal("shell", "/home/you/code/web-app")))!;

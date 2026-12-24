@@ -124,7 +124,7 @@ for (const { phone, width, height } of [{ phone: false, width: 1280, height: 820
       // the tick is for these words: the same request with others asks again
       await known.check();
       await expect(allow).toBeEnabled();
-      await mock("mock.emit", { held: true, events: [ask("hid2", "ls; password=***")] });
+      await mock("mock.emit", { held: true, events: [ask("hid2", "gh-tool --token \\rbuild$...done")] });
       const next = card.nth(1);
       await expect(next.getByTestId("ask-known")).not.toBeChecked();
       await answer(allow.first());
