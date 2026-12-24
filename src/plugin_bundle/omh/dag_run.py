@@ -2984,6 +2984,8 @@ def _call_route(
         route.update(identity=identity, attempt=retries)
     if local:
         route["local"] = True
+    if name == "omh":  # `delegation_provider` reads the node off the goal's marker
+        return {"backend": name, "status": "picked_in_code"}, ""
     if name != "model_map" or (backend or {}).get("status") != "read":
         route["status"] = "not_applied"
         return route, ""
@@ -3022,9 +3024,11 @@ def calls_for(
     record: dict[str, Any], derived: Mapping[str, Mapping[str, Any]], *, free_slots: int, per_call: int,
     omh_home: Path, now: float, skip: Iterable[str] = (), task_budget: int | None = None,
     backend: Mapping[str, Any] | None = None, limits: Limits = DEFAULT_LIMITS, separate: bool = False,
-    read_workspace: dag_workspace.Reader | None = None,
+    read_workspace: dag_workspace.Reader | None = None, together: bool = False,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Ready nodes as `delegate_task` calls, one per category (and route fallback), at most ``free_slots`` calls.
+
+    ``together``: nodes of every category share a call, under a backend that picks each task's model itself.
 
     ``separate``: Hermes answers a call once, when its slowest task ends (``delegation.independent_completions``
     off, its default), so a node that shares a call with a longer one is settled late and the nodes waiting on it
@@ -3064,8 +3068,8 @@ def calls_for(
         if (selected and selected["model_chain"] and not by_option
                 and retries >= len(selected["model_chain"])):
             raise DagRefusal("identity_chain_exhausted", "This node has tried every entry in its identity chain.")
-        groups.setdefault((str(node["category"]), fallback, retries, bool(node.get("local")), identity),
-                          []).append(node_id)
+        key = (str(node["category"]), fallback, retries, bool(node.get("local")), identity)
+        groups.setdefault(("", False, 0, False, identity) if together else key, []).append(node_id)
     calls: list[dict[str, Any]] = []
     held: list[str] = []
     size = max(1, per_call)
@@ -3112,7 +3116,8 @@ def calls_for(
                      for node_id in chunk]
             if option:
                 tasks = [{**task, "option": option} for task in tasks]
-            call = {"category": category, "route": dict(route), "nodes": chunk, "tasks": tasks}
+            named = category or ", ".join(dict.fromkeys(str(nodes[node_id]["category"]) for node_id in chunk))
+            call = {"category": named, "route": dict(route), "nodes": chunk, "tasks": tasks}
             if len(tasks) > 1:
                 call["note"] = SAME_LAYER_NOTE
             if identity:
@@ -3530,6 +3535,9 @@ def settle(
             attempt["verify_ran"] = ran_verify
     if retrying:
         attempt["outcome"] = "retry"
+        route = (child or {}).get("route") or {}
+        if route.get("origin") == "omh":
+            attempt["model"] = route["wire_model"]  # `delegation_provider` looks past it
         return "retry"
     attempt["outcome"] = outcome
     if outcome in ("failed", "blocked") and attempt.get("lane") not in ("fanout", "parent"):

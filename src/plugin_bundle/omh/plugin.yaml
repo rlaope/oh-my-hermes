@@ -30,6 +30,7 @@ capabilities:
 provides_middleware:
   - llm_execution
   - llm_request
+  - tool_execution
   - tool_request
 provides_hooks:
   - kanban_task_blocked

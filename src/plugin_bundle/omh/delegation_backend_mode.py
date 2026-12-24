@@ -12,6 +12,8 @@ config.yaml names the one that routes the next `delegate_task` spawn:
   ``daybreak: true`` (OpenAI Daybreak trusted-access routes) are parsed and
   validated like `advanced-delegation` does, and never auto-selected for
   ordinary categories.
+* ``omh`` (OMH's own, `delegation_provider`): OMH picks each task's model in
+  code, so nothing travels with the task.
 * ``profile_routes``: each task names one of
   `delegation.backends.profile_routes.profiles` in a ``profile`` field; the
   child runs as that whole Hermes profile, credentials and tools included.
@@ -21,7 +23,7 @@ next session (`/new`); `--now` also rebuilds the calling session's tools at
 its next turn. A backend OMH does not know is reported as such and never
 guessed at.
 
-OMH does not register a backend and never writes these keys: under a
+OMH never writes these keys: under another
 non-default backend it hands the matching option name to the parent, and the
 backend that Hermes runs decides. This module only reads.
 
@@ -50,7 +52,8 @@ from .route_endpoint_guard import BOM
 DEFAULT_BACKEND = "default"
 MODEL_MAP_BACKEND = "model_map"
 PROFILE_ROUTES_BACKEND = "profile_routes"
-KNOWN_BACKENDS = (DEFAULT_BACKEND, MODEL_MAP_BACKEND, PROFILE_ROUTES_BACKEND)
+OMH_BACKEND = "omh"
+KNOWN_BACKENDS = (DEFAULT_BACKEND, MODEL_MAP_BACKEND, PROFILE_ROUTES_BACKEND, OMH_BACKEND)
 
 # `status` values of `read_backend_mode`.
 STATUS_READ = "read"

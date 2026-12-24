@@ -37,6 +37,16 @@ All notable changes will be documented here.
   If it already passes, the card gets one comment that says so. Nothing is refused.
 - **A check that runs into its time limit ends completely.** The tests that
   `npm test`, `uv run pytest` or a script had started used to run on.
+- **OMH can pick each subagent's model in code, inside a Kanban card too.** Off
+  by default. With `delegation.backend: omh` in Hermes' `config.yaml`, a
+  `dag-ulw` part runs on the model of its category even when the dispatching
+  model names no route, and a review runs on a maker that wrote nothing in that
+  conversation. If no other maker is set up, the route and the finished card
+  both say so. In a card, parts that do not wait for each other now go into one
+  `delegate_task` call and run at the same time. The backend existed before and
+  only followed what you configured under `delegation.backends.omh`; a
+  `default_route`, and a tier or role the task names, still come first. It also
+  turns on the `card_review` comment.
 - **omher 1.3.8.** ⌘T opens a terminal at once, opening the app no longer jumps to Settings, files and websites open beside the chat, Rooms get a board, and your phone's browser can reach omher when you turn that on.
   - ⌘T (Ctrl+Shift+T off macOS) starts a terminal on your default shell (Settings › Terminal › Default shell), in the folder of the terminal you are in. ⌘N still opens the menu to pick an agent, a folder or another shell, and there ↑ and ↓ go past the small shell arrow, so Enter on Terminal starts one (#4128).
   - A warning shown in the background no longer makes the next switch to omher open Settings › General. Click the warning or its sidebar chip to open it; on macOS the system does not report a click on the warning, so use the chip there (#4102).

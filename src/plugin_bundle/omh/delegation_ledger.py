@@ -51,7 +51,8 @@ never with something wrong, and is counted (`ledger_declines`).
 from __future__ import annotations
 
 from collections import Counter, OrderedDict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from contextvars import ContextVar
 import hashlib
 import json
 import os
@@ -125,6 +126,7 @@ _TASK_LABEL: Final = re.compile(r"^(?:TASK|Task)\s*:\s*")
 _roots: OrderedDict[str, str] = OrderedDict()
 _titles: OrderedDict[str, str] = OrderedDict()
 _child_categories: OrderedDict[str, str] = OrderedDict()
+_call: ContextVar[dict[str, Any] | None] = ContextVar("omh_delegate_call", default=None)
 # Top-level children started in this process, per conversation root; never written to disk.
 _spawned: OrderedDict[str, int] = OrderedDict()
 _spawned_ids: OrderedDict[str, str] = OrderedDict()
@@ -176,6 +178,45 @@ def dag_binding(goal: object) -> dict[str, str]:
         return {}
     run, node = found[-1]
     return {"run": run, "node": node}
+
+
+def delegate_call_middleware(
+    tool_name: str = "", args: object = None, next_call: Any = None, session_id: str = "", **_: object
+) -> object:
+    """`tool_execution` middleware: the one place that names the caller and runs in the call's own context, where Hermes
+    then asks for each route and builds each child. `pre_tool_call` runs in a copy of it."""
+    if tool_name != "delegate_task":
+        return next_call(args)
+    token = _call.set({"session": session_id, "routes": {}})
+    try:
+        return next_call(args)
+    finally:
+        _call.reset(token)
+
+
+def current_call() -> dict[str, Any]:
+    """The running `delegate_task` call: its ``session``, and the ``routes`` OMH's own backend picked, by the start of the
+    subagent id Hermes gives the task (``sa-<index>``). {} outside of one."""
+    return _call.get() or {}
+
+
+def bound_node(omh_home: Path, hermes_home: Path, session: str, goal: object) -> dict[str, Any] | None:
+    """The handed-out dag node a goal's marker names, in a run of ``session``'s own conversation only."""
+    binding = dag_binding(goal)
+    owners = {session, *_kanban_board_reader.conversation_session_ids(hermes_home, session)} if binding else ()
+    for owner in sorted(owners):
+        run = _dag_run.read_run(_dag_run.record_path(omh_home, owner, binding["run"]))
+        node = next((item for item in run["nodes"] if item["id"] == binding["node"]), None) if run else None
+        if node and node.get("attempts"):
+            return node
+    return None
+
+
+def asks_for_review(node: Mapping[str, Any] | None, goal: object) -> bool:
+    """Whether a task is a review: a dag part by its recorded role, a task without a mark by its first word."""
+    if node or dag_binding(goal):
+        return bool(node) and _dag_run.node_role(node) == "review"
+    return _dag_run.leading_check_role(title_from_goal(goal)) == "review"
 
 
 def child_title(subagent_id: str) -> str:
@@ -397,6 +438,7 @@ def _valid_child(value: object) -> dict[str, Any] | None:
         "role": _text(value.get("role"), WORD_LIMIT),
         "started_at": started,
         "route": _valid_route(value.get("route")),
+        "review": value.get("review") is True,
     }
     observed = valid_observed_route(value.get("observed_route"))
     if observed:
@@ -717,6 +759,9 @@ def observe_subagent_start(kwargs: dict[str, object], *, now: float | None = Non
     title = title_from_goal(kwargs.get("child_goal"))
     if title:
         _remember(_titles, subagent_id, title, TITLE_CACHE_LIMIT)
+    call = current_call()
+    picked = _valid_route(call["routes"].get(subagent_id.rpartition("-")[0])) if call.get("session") == parent else {}
+    node = bound_node(omh_home, hermes_home, parent, kwargs.get("child_goal"))
     entry = {
         "subagent_id": subagent_id,
         "child_session_id": child,
@@ -725,7 +770,8 @@ def observe_subagent_start(kwargs: dict[str, object], *, now: float | None = Non
         "parent_turn_id": _text(kwargs.get("parent_turn_id")),
         "role": _text(kwargs.get("child_role"), WORD_LIMIT),
         "started_at": moment,
-        "route": _route_now(omh_home, parent, moment),
+        "route": picked or _route_now(omh_home, parent, moment),
+        "review": asks_for_review(node, kwargs.get("child_goal")),
     }
     dag_category = ""
     dag_has_identity = False
@@ -733,19 +779,14 @@ def observe_subagent_start(kwargs: dict[str, object], *, now: float | None = Non
     if binding:
         entry["dag"] = binding
         # Bind only a direct child of the run owner, never an inherited scope.
-        for owner in sorted({parent, *_kanban_board_reader.conversation_session_ids(hermes_home, parent)}):
-            run = _dag_run.read_run(_dag_run.record_path(omh_home, owner, binding["run"]))
-            node = next((item for item in run["nodes"] if item["id"] == binding["node"]), None) if run else None
-            attempts = node.get("attempts") or [] if node else []
-            if node and attempts:
-                attempt = attempts[-1]
-                binding["attempt"] = attempt["n"]
-                if node.get("identity"):
-                    dag_has_identity = True
-                    entry["route"].update(identity=node["identity"], identity_digest=attempt.get("identity_digest", ""))
-                elif node.get("category"):
-                    dag_category = _text(node.get("category"), WORD_LIMIT)
-                break
+        if node:
+            attempt = node["attempts"][-1]
+            binding["attempt"] = attempt["n"]
+            if node.get("identity"):
+                dag_has_identity = True
+                entry["route"].update(identity=node["identity"], identity_digest=attempt.get("identity_digest", ""))
+            elif node.get("category"):
+                dag_category = _text(node.get("category"), WORD_LIMIT)
         # The Hermes process the child runs in and ends with: a restart fires no `subagent_stop`, so `omh_dag`
         # tells a node whose child it ended from one still running by this.
         if (process := this_process()) is not None:
