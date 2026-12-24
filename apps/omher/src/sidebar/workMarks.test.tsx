@@ -9,7 +9,7 @@ import { STALL_MS } from "../state/workStatus";
 
 const bot = { name: "friren", display_name: "Friren", status: "online", running: false } as Bot;
 const ev = (s: AppState, e: Record<string, unknown>, now: number) => reduce(s, { type: "event", ev: { bot: "friren", ...e } as BridgeEvent, now });
-const row = (chat: Chat | undefined) => renderToStaticMarkup(<BotRow bot={bot} chat={chat} unread={0} active={false} onSelect={() => undefined} />);
+const row = (chat: Chat | undefined, unread = 0) => renderToStaticMarkup(<BotRow bot={bot} chat={chat} unread={unread} active={false} onSelect={() => undefined} />);
 
 describe("bot row work marks", () => {
   it("a finished turn not yet looked at: ✓ and its length in the time slot", () => {
@@ -61,6 +61,22 @@ describe("bot row work marks", () => {
     expect(said).not.toContain('data-testid="bot-typing"');
     // not quiet: the live step with its dots, as before
     expect(row(ev(s, { event: "delta", text: "x" }, now).chats.friren)).toContain('data-testid="bot-typing"');
+  });
+
+  it("the face carries the unread count, 9+ past nine, and the typing dots while the bot writes", () => {
+    const face = (html: string) => /class="ui-ring-w"[\s\S]*?<span class="bot-m">/.exec(html)![0];
+    const now = Date.now();
+    const live = ev(initialState(), { event: "turn.start" }, now).chats.friren;
+    expect(row(undefined)).not.toContain('data-testid="bot-mark"');
+    expect(face(row(undefined, 1))).toMatch(/data-testid="unread"[^>]*>1</);
+    expect(face(row(undefined, 9))).toMatch(/data-testid="unread"[^>]*>9</);
+    expect(face(row(undefined, 12))).toMatch(/data-testid="unread" title="12 unread" aria-hidden="true">9\+</);
+    expect(row(undefined, 12)).toContain('Friren<span class="vh"> · 12 unread</span>');
+    expect(face(row(undefined, 1))).not.toContain('data-testid="bot-typing"');
+    expect(face(row(live))).toContain('data-testid="bot-typing"');
+    expect(face(row(live))).not.toContain('data-testid="unread"');
+    // answers unread while it writes the next one: neither hides the other
+    expect(face(row(live, 2))).toMatch(/data-testid="unread"[^>]*>2<.*data-testid="bot-typing"/);
   });
 
   it("DoneMark on a thread row carries its own test id", () => {

@@ -22,6 +22,10 @@ All notable changes will be documented here.
   - After a reconnect, a chat attaches again even when a read from the old connection never finished, and Elsewhere asks once for a fresh list instead of showing old rows (#4134, by @vivekmyers).
   - After a `/login` to an account whose window resets earlier than the last one's, the usage card shows the new account's numbers at once. An idle terminal still showing the last account does not bring the old ones back (#4144).
   - Dictation in a terminal works again on the phone page (#4124).
+- **omher: unread answers and typing show on the bot's face.** In the sidebar, a
+  round mark on the picture counts the answers you have not read, `1` to `9` and
+  then `9+`. While the bot writes, three moving dots show there. Both were small
+  marks at the end of the row's second line.
 - **What you leave open goes on by itself, and nobody nags.** With the same choice
   as the next entry, "keep the open issues below 10" or "get the site ready by
   Friday" becomes one task that workers come back to, also after a restart. One
@@ -256,6 +260,10 @@ All notable changes will be documented here.
   for an `apt install`. It now creates the environment without pip and adds pip
   from its own wheel, pinned by version and SHA-256, with no root and no system
   package. `omh update` handles the same machines.
+- **Solar Mini 4.5 is priced.** Upstage released `solar-mini-4-5` on 2026-12-03 at Solar Mini 4's list price
+  (0.10/0.40 per MTok, cached input 0.01). A run that names the id now gets an approximate cost at that list price,
+  not at the promotional rate Upstage shows through 2027-01-06 UTC; it joins no chain and carries no provider row.
+  (`src/plugin_bundle/omh/hermes_delegation.py`)
 
 ## 6.0.1 - 2026-12-21
 

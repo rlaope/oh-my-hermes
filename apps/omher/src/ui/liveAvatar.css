@@ -7,9 +7,9 @@
 .wp-corner { position: absolute; width: 50%; bottom: -4%; right: -5%; filter: drop-shadow(0 1px 1px #161a2a99); }
 .wp-page { opacity: 0; }
 .wp-ink { stroke-dasharray: 44; }
-/* The ring still carries its accessible label. Only one moving cue per face. */
+/* The ring still carries its accessible label. It stands still beside a working face; the typing dots on the face
+   (BotRow FaceMark) keep moving. */
 .ui-ring-w:has(.wp) > .ui-ring,
-.bot:has(.wp) .bot-r2 .ui-typing i,
 .dk-t.ring:has(.wp)::after { animation-play-state: paused; }
 .ui-ring-w:has(.wp) > .ui-ring { opacity: .38; }
 @media (prefers-reduced-motion: no-preference) {

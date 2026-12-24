@@ -630,6 +630,10 @@ class HandedOver(BridgeCase):
                                              "input_id": "in-1"}]}
         _, _, queued = ob.pending_turns(snap, split=rec)
         self.assertEqual(queued[0]["kind"], "split_task")
+        self.assertNotIn("files", queued[0]["split_task"])
+        # the pictures that went with it are in the admission, not in its text: the card has them before the first save
+        files = [{"name": "a.png", "kind": "image", "path": "/p/cache/a.png"}]
+        self.assertEqual(ob.pending_turns(snap, split=rec, pictures={"a1": files})[2][0]["split_task"]["files"], files)
         # the admission is the task only under the input id the task went with
         self.assertNotIn("kind", ob.pending_turns(snap, split={**rec, "input": "other"})[2][0])
         self.assertEqual(ob.pending_turns(snap)[2][0]["text"], sent.strip())  # the main chat reads it as typed

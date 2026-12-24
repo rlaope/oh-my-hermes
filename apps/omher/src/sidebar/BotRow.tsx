@@ -93,6 +93,22 @@ const flat = (t: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
+/** The mark on a bot's face, top right, as a messenger draws it: how many answers wait to be read ("1" to "9", then
+ *  "9+"; the full number in the tooltip), and three moving dots while the bot writes. Both at once share one pill. */
+export function FaceMark({ unread, typing }: { unread: number; typing: boolean }) {
+  if (unread <= 0 && !typing) return null;
+  return (
+    <span className="bot-mark" data-testid="bot-mark">
+      {unread > 0 && (
+        <span data-testid="unread" title={t("thread.unread", { n: unread })} aria-hidden="true">
+          {unread > 9 ? "9+" : unread}
+        </span>
+      )}
+      {typing && <TypingDots size={3} testId="bot-typing" />}
+    </span>
+  );
+}
+
 const MENU_W = 188;
 const MENU_H = 308;
 
@@ -337,12 +353,16 @@ export function BotRow({
         {/* answering: a thin rotating ring around the face; an open ask stops it (the amber dot takes over) */}
         <LiveRing on={(running && !needs) || restarting} still={stalled && !restarting} size={34} gap={3.5} label={restarting ? t("rs.restarting") : t("row.answering")} seed={bot.name}>
           <LiveAvatar bot={bot.name} size={34} chat={needs || restarting || !connected ? undefined : work?.chat} />
+          {/* an open ask has its own amber dot, and a number beside it would read as a second question */}
+          <FaceMark unread={needs ? 0 : unread} typing={live && !restarting} />
         </LiveRing>
         <span className="bot-m">
           <span className="bot-r1">
             <span className={bot.host ? "bot-n has-ssh" : "bot-n"}>
               {bot.host ? <span className="bot-nt">{bot.display_name}</span> : bot.display_name}
               {bot.host && <SshMarker bot={bot} testId={`ssh-mark-${bot.name}`} />}
+              {/* a screen reader hears the full count, after the name; the mark on the face is for the eye */}
+              {unread > 0 && !needs && <span className="vh">{` · ${t("thread.unread", { n: unread })}`}</span>}
               {pinned && <span className="bot-pin" data-testid="pinned" aria-label={t("row.pinned")} title={t("row.pinned")} />}
             </span>
             {restarting ? (
@@ -391,17 +411,10 @@ export function BotRow({
                 text
               )}
             </span>
-            {live && <TypingDots size={3} testId="bot-typing" />}
             <RowPlatforms bot={bot.name} read={platforms} />
-            {needs > 0 ? (
+            {needs > 0 && (
               // a plain amber dot, no number: a count here would read as unread (the strip carries the count)
               <span className="needs-dot" data-testid="needs" role="status" aria-label={t("row.needsAnswer")} title={t("row.needsAnswer")} />
-            ) : (
-              unread > 0 && (
-                <span className="badge" data-testid="unread">
-                  {unread}
-                </span>
-              )
             )}
           </span>
         </span>

@@ -110,10 +110,11 @@ test("a silent run: no notification, no unread, no badge call, no line", async (
   await expect(page.getByTestId("routine-line")).toHaveCount(0);
 });
 
-test("40 answers that came in while omher was closed: one summary notification, unread 40", async ({ page }) => {
+test("40 answers that came in while omher was closed: one summary notification, unread 9+ (40 in its tooltip)", async ({ page }) => {
   await mock("mock.watchQueued", { bot: "friren", name: "deploys", n: 40 });
   await setup(page, 1);
-  await expect(unread(page, "friren")).toHaveText("40");
+  await expect(unread(page, "friren")).toHaveText("9+");
+  await expect(unread(page, "friren")).toHaveAttribute("title", "40 unread");
   await expect.poll(() => notes(page)).toEqual([{ title: "Friren: 40 watch alerts", body: expect.stringContaining("match 40") }]);
   await expect.poll(() => badgeCalls(page)).toContain(40);
   await page.waitForTimeout(300);

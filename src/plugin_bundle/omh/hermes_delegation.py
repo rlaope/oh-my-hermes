@@ -2290,6 +2290,18 @@ APPROX_PRICE_PER_MTOK: dict[str, tuple[float, float]] = {
     # deprecated on 2026-10-30 and says to upgrade to `solar-mini4`. No provider row, on the `solar-pro4`
     # terms. Recognition-only, in no shipped chain.
     "solar-mini4": (0.10, 0.40),
+    # Upstage list price (console.upstage.ai/docs/models/solar-mini-4-5 and
+    # upstage.ai/pricing/api, read 2026-12-24): Solar Mini 4.5 0.10/0.40,
+    # cached input 0.01 (the default tenth), excluding VAT. Upstage also
+    # shows a 70%-off promotional rate (0.03/0.12), which the pricing page
+    # runs through 2027-01-06 UTC; this is the standard one.
+    # `solar-mini-4-5` is the alias of
+    # `solar-mini-4-5-261203` (released 2026-12-03): 512K context, 128K
+    # output, reasoning and tool calling. Upstage's history page says the
+    # `solar-mini-4` and `solar-mini4` aliases point to it since 2026-12-03,
+    # at the same list price. No provider row, on the `solar-pro4` terms.
+    # Recognition-only, in no shipped chain.
+    "solar-mini-4-5": (0.10, 0.40),
     # Upstage list price (console.upstage.ai/docs/models/solar-pro-4 and
     # /docs/models/history, read 2026-11-26): `solar-pro-4-contributor`, the
     # alias of `solar-pro-4-260806-contributor` (released 2026-11-23), is

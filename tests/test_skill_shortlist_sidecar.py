@@ -372,6 +372,9 @@ KOREAN_WORK_REQUESTS = (
     # Spec-based local routing recipes live in docs/LOCAL-MODELS.md (#owner request 2026-12-16).
     ("내 사양에 맞는 omh 로컬 모델 추천해줘", "omh-docs"),
     ("램 64기가 맥스튜디오에서 omh 로컬 추천 레시피 알려줘", "omh-docs"),
+    ("우리 omh 카테고리 스팩별 라우팅 추천 레시피 알려줘", "omh-docs"),
+    ("omh routing recipe for 128GB mac studio", "omh-docs"),
+    ("우리 omh 로컬 유저용 스팩별 카테거리라우팅 추천레시피 알려줘", "omh-docs"),
 )
 
 # Everyday Korean: weather, food, weekend plans, feelings, family. Several
@@ -391,6 +394,11 @@ KOREAN_EVERYDAY_MESSAGES = (
     "감사합니다",
     "동생 결혼식에서 사진 공유해줄게",
     "오늘 점심 메뉴 추천해줘",
+    # Two-syllable pieces of 카테고리, 라우팅 and 스팩별 must not become omh-docs triggers.
+    "먹거리 추천해줘",
+    "커튼 고리 추천해줘",
+    "공유기 라우터 추천해줘",
+    "스팩별 노트북 추천해줘",
 )
 
 

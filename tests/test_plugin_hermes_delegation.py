@@ -625,6 +625,9 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # Catalog sync, 2026-11-26: Solar Pro 4 Contributor's own card,
         # cached input a fifth of input (console.upstage.ai/docs/models/solar-pro-4).
         "solar-pro-4-contributor": (0.09, 0.36, 0.018),
+        # Catalog sync, 2026-12-24: Solar Mini 4.5's list price, not the 70%
+        # promotion (console.upstage.ai/docs/models/solar-mini-4-5).
+        "solar-mini-4-5": (0.10, 0.40, 0.01),
         # Catalog sync, 2026-12-02: Amazon Ergo-1.0 on the Bedrock model
         # card, Global and US cross-Region profiles, cache read 3% of input;
         # the bare id carries the vendor's headline (Global) card.
@@ -744,9 +747,9 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
                 self.assertNotIn(
                     "opencode", hermes_delegation_module.HERMES_MIXTURE_ALIAS_PROVIDER_FAMILIES[model_id]
                 )
-        # Qwen 3.8, Qwen4-Max, Solar Pro 4 (and its Contributor variant), and
-        # MiniMax have no first-party family in the vocabulary that was
-        # observed serving them. OpenRouter lists some of
+        # Qwen 3.8, Qwen4-Max, Solar Pro 4 (and its Contributor variant), Solar
+        # Mini 4.5, and MiniMax have no first-party family in the vocabulary
+        # that was observed serving them. OpenRouter lists some of
         # these ids, but a relay-only row would turn every first-party
         # provider's verdict into False, so there is no row and the verdict
         # stays unknown.
@@ -756,6 +759,7 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
             "qwen4-max",
             "solar-pro4",
             "solar-pro-4-contributor",
+            "solar-mini-4-5",
             "minimax-m3",
             "minimax-m3.1-flash",
             "minimax-m4",
