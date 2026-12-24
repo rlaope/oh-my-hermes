@@ -26,7 +26,8 @@ export function RoomAsk({
       type="button"
       className={`${cls.btn} pri`}
       disabled={busy || gate.held}
-      onClick={() => void onAnswer(pa, "once")}
+      aria-disabled={gate.fresh || undefined}
+      onClick={(e) => gate.takes(e) && void onAnswer(pa, "once")}
       data-testid={testid.allow}
     >
       {t("rooms.allowOnce")}
@@ -38,7 +39,8 @@ export function RoomAsk({
       type="button"
       className={`${cls.btn} danger`}
       disabled={busy}
-      onClick={() => void onAnswer(pa, "deny")}
+      aria-disabled={gate.fresh || undefined}
+      onClick={(e) => gate.takes(e) && void onAnswer(pa, "deny")}
       data-testid={testid.deny}
     >
       {t("rooms.deny")}
@@ -57,7 +59,7 @@ export function RoomAsk({
           {t(only)}
         </div>
       )}
-      <div className={cls.acts} data-testid={testid.acts}>
+      <div ref={gate.row} className={cls.acts} data-testid={testid.acts}>
         {isRiskyApproval(pa) || gate.hidden ? [deny, allow] : [allow, deny]}
       </div>
     </>

@@ -150,6 +150,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
     id: item.request_id,
     command: tool || jobs || item.denyOnly ? "" : written(item.command ?? ""),
     also: [item.title, ...(jobs ?? []).flatMap((j) => [j.name, j.summary])],
+    open: open && !item.resolved && !item.expired,
     allows: item.choices.some((c) => c !== "deny"),
   });
   if (jobs && item.resolved && item.resolved !== "deny")
@@ -176,7 +177,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
     const b = keyed.find((x) => x.key === e.key);
     if (!b) return;
     e.preventDefault();
-    void pick(b.choice);
+    if (!gate.fresh) void pick(b.choice);
   };
 
   const risks = jobs ? [] : riskOf(item.command || "");
@@ -209,7 +210,8 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
         aria-describedby={allowJobs ? jobsId : undefined}
         title={jobs ? undefined : label + " (" + b.key + ")"}
         disabled={!!busy || (allowJobs && none) || (b.choice !== "deny" && gate.held)}
-        onClick={() => void pick(b.choice)}
+        aria-disabled={gate.fresh || undefined}
+        onClick={(e) => gate.takes(e) && void pick(b.choice)}
       >
         {label}
       </button>
@@ -265,7 +267,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
           </div>
         )}
       </div>
-      <div className="card-options">
+      <div className="card-options" ref={gate.row}>
         {inline.map(button)}
         {(session || source) && (
           <>

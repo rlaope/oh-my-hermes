@@ -133,6 +133,26 @@ for (const { phone, width, height } of [{ phone: false, width: 1280, height: 820
   });
 }
 
+for (const [name, lines] of [["Allow once", 3], ["Deny", 6]] as const) for (const pause of [80, 200, 400]) {
+  test(`approval: a second ${name} click ${pause} ms later never answers the next card`, async ({ page }) => {
+    await open(page);
+    await mock("mock.emit", { held: true, events: [{ event: "turn.start", bot: "kami" }, ...Array.from({ length: 6 }, (_, i) => ask(`q${i}`, i ? `echo ${i}` : Array(lines).fill("echo first").join("\n")))] });
+    const button = page.getByTestId("card-approval").getByRole("button", { name, exact: true });
+    await expect(button).toHaveCount(6);
+    // scrolled up to the first, which is taller: once it is answered, the next one's button stands where its own was
+    await page.waitForTimeout(800);
+    await page.getByTestId("card-approval").first().evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await page.waitForTimeout(900);
+    const box = (await button.first().boundingBox())!;
+    const press = () => page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await press();
+    await page.waitForTimeout(pause);
+    await press();
+    await page.waitForTimeout(500);
+    expect((await calls("approval.respond")).map((c: any) => c.params.request_id)).toEqual(["q0"]);
+  });
+}
+
 test("approval: compact controls keep a risky command deny-first and Deny stops the turn", async ({ page }) => {
   const events = recordEvents(page);
   await open(page);

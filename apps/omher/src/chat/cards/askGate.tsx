@@ -1,22 +1,25 @@
 // What has to happen before a command can be allowed, the same on the chat card, in a Room and on its board: a long command
-// is opened to its end, and a hidden part is acknowledged.
+// is opened to its end, a hidden part is acknowledged, and the answer stood still under the pointer (settled.ts).
 import "./askGate.css";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { t } from "../../i18n";
 import { HIDDEN_PART } from "./hiddenPart";
+import { useSettled } from "./settled";
 
 const LONG = { chars: 400, lines: 8 };
 const START = { chars: 240, lines: 4 };
 
-/** `command` is what the card draws of the command, `also` the other words it asks with, `allows` whether it
- *  offers an Allow. */
-export function useAskGate({ id, command, also = [], allows = true }: {
-  id: string; command: string; also?: readonly (string | undefined)[]; allows?: boolean;
+/** `command` is what the card draws of the command, `also` the other words it asks with, `open` whether it can still be
+ *  answered, `allows` whether it offers an Allow. */
+export function useAskGate({ id, command, also = [], open = true, allows = true }: {
+  id: string; command: string; also?: readonly (string | undefined)[]; open?: boolean; allows?: boolean;
 }) {
   // Each step is done for these very words: another ask, or other words under the same id, starts over.
   const what = JSON.stringify([id, command, ...also]);
   const [opened, setOpened] = useState<string | null>(null);
   const [known, setKnown] = useState<string | null>(null);
+  const row = useRef<HTMLDivElement>(null);
+  const { fresh, takes } = useSettled(row, open ? what : null);
   const lines = command.split("\n");
   const cut = opened !== what && (command.length > LONG.chars || lines.length > LONG.lines);
   const start = cut ? lines.slice(0, START.lines).join("\n").slice(0, START.chars) : command;
@@ -42,5 +45,5 @@ export function useAskGate({ id, command, also = [], allows = true }: {
       )}
     </>
   );
-  return { shown: cut ? `${start}…` : command, notes, hidden, held: cut || (hidden && known !== what) };
+  return { shown: cut ? `${start}…` : command, notes, hidden, held: cut || (hidden && known !== what), row, fresh, takes };
 }

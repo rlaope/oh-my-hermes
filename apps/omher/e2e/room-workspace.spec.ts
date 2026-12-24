@@ -3,6 +3,7 @@
 // Workbenches strip, sidebar board summary, empty /dag quick-fill, and split toggle persistence).
 import { readFileSync } from "node:fs";
 import { expect, test, type Locator } from "@playwright/test";
+import { answer } from "./answer";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const NOW = Math.floor(Date.now() / 1000);
@@ -547,5 +548,34 @@ for (const { phone, width, height } of [
       await open([]);
       expect(await order()).toEqual(["todo", "working", "checking", "needs_you", "done"]);
     });
+  });
+}
+
+for (const s of [{ where: "chat", at: "room-pending-actions", allow: "room-approve-once", deny: "room-approve-deny" }, { where: "board", at: "room-board-col-needs_you", allow: "room-card-allow", deny: "room-card-deny" }]) {
+  test(`a second click on the ${s.where} never answers the next Room request`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const row = (n: number) => ({ kind: "approval", member_id: "default", display_name: "Hermes", task_id: `t${n}`, execution_generation: 1, request_id: `r${n}`, command: `echo request ${n}`, description: `Request ${n}` });
+    for (const id of [s.allow, s.deny]) for (const pause of [80, 200, 400]) {
+      await mock("mock.reset");
+      await mock("mock.roomSeed", { room_id: "room-eng", name: "Engineering", members: ["kami", "friren", "default"], driver_status: "blocked", pending_actions: [1, 2, 3, 4, 5].map(row) });
+      await page.goto("/");
+      await page.getByTestId("side-room-room-eng").click();
+      const button = page.getByTestId(s.at).getByTestId(id);
+      await expect(button).toHaveCount(5);
+      await page.waitForTimeout(900);
+      await button.first().evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await page.waitForTimeout(900);
+      const box = (await button.first().boundingBox())!;
+      const press = () => page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      await press();
+      await page.waitForTimeout(pause);
+      await press();
+      await expect(button).toHaveCount(4);
+      await page.waitForTimeout(700);
+      await expect(button).toHaveCount(4);
+      // once it stood still for a while, the next request can be answered
+      await answer(button.first());
+      await expect(button).toHaveCount(3);
+    }
   });
 }
