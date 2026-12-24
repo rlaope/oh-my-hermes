@@ -167,8 +167,8 @@
 },
 {
 "anchors":"capability catalog category documentation explain fit hardwar machin oh ollama put recip recommend recommendation stor system together",
-"hangul":"레시 로컬 모델 사양 스팩 스펙 시피 양별 추천 팩별 펙별",
-"hangul_anchors":"레시 로컬 모델 사양 스팩 스펙 시피 양별 추천 팩별 펙별",
+"hangul":"레시 로컬 모델 사양 스펙 시피 양별 추천 펙별",
+"hangul_anchors":"레시 로컬 모델 사양 스펙 시피 양별 추천 펙별",
 "label":"omh-docs",
 "name":"product-docs",
 "situation":"Explaining OMH itself",

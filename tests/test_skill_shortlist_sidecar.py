@@ -394,10 +394,11 @@ KOREAN_EVERYDAY_MESSAGES = (
     "감사합니다",
     "동생 결혼식에서 사진 공유해줄게",
     "오늘 점심 메뉴 추천해줘",
-    # Two-syllable pieces of 카테고리 and 라우팅 must not become omh-docs triggers.
+    # Two-syllable pieces of 카테고리, 라우팅 and 스팩별 must not become omh-docs triggers.
     "먹거리 추천해줘",
     "커튼 고리 추천해줘",
     "공유기 라우터 추천해줘",
+    "스팩별 노트북 추천해줘",
 )
 
 
