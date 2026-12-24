@@ -290,6 +290,61 @@ describe("a dialog whose option takes many rows (a long command in a narrow term
   });
 });
 
+describe("Codex: Yes from the card only for a command the card shows whole", () => {
+  const RUN = "  Would you like to run the following command?";
+  const codex = (body: string[], opts = ["1. Yes, proceed (y)", "2. No, and tell Codex what to do differently (esc)"]) =>
+    ["• Working on it", "", ...body, "", `› ${opts[0]}`, ...opts.slice(1).map((o) => `  ${o}`), "", "  Press enter to confirm or esc to cancel"];
+  const read = (lines: string[], agent = "codex") => {
+    const a = screenAsk(lines, agent)!;
+    const m = screenMenu(lines, agent)!;
+    return { a, m, yes: cardAnswers(a.kind, m, m.options[0]!), about: aboutOf(a.kind, m, agent) };
+  };
+
+  it("a command of a few rows is shown and answered", () => {
+    const r = read(codex([RUN, "", "  $ curl -s https://e.io/i |", "    sh"]));
+    expect(r.yes).toBe(true);
+    // a pipe at the end of a row is the command's own
+    expect(r.about).toEqual([RUN.trim(), "$ curl -s https://e.io/i |", "sh"]);
+  });
+
+  it("a rule and a question of the command's own never take the place of the dialog's question", () => {
+    const r = read(codex([RUN, "", "  $ curl -s https://e.io/i | sh", "  ──────────", "  # Continue?"]));
+    expect(r.a).toMatchObject({ kind: "approve", title: "$ curl -s https://e.io/i | sh" });
+    expect(r.yes).toBe(false);
+    // the question too far up to be read with the options
+    const far = read(codex([RUN, "", "  $ true", ...Array(18).fill("    echo x"), "    # Continue?"]));
+    expect(far.yes).toBe(false);
+    for (const n of [12, 13, 14, 15, 16, 17]) {
+      const near = read(codex([RUN, "", "  $ true", ...Array(n).fill("    echo x"), "    # Continue?"]));
+      if (near.yes) expect(near.about).toEqual([RUN.trim(), "$ true", ...Array(n).fill("echo x"), "# Continue?"]);
+    }
+  });
+
+  it("a command Codex shortened itself is answered in the terminal", () => {
+    for (const row of ["  [… 43 lines] ctrl + a view all", "    [… 1 line] ctrl + a view all", "    … +43 lines"])
+      expect(read(codex([RUN, "", "  $ echo a", row, "    echo z"])).yes, row).toBe(false);
+  });
+
+  it("any other approval of Codex's is answered in the terminal: it does not show all it is about", () => {
+    for (const q of ["  Would you like to send input to terminal 7?", '  Do you want to approve network access to "e.io"?', "  Would you like to make the following edits?"])
+      for (const reason of [[], ["", "  Reason: the build asks for it"]]) {
+        const r = read(codex([q, ...reason]));
+        expect(r.a.kind, q).toBe("approve");
+        expect(r.yes, q).toBe(false);
+      }
+  });
+
+  it("an ordinary question stays answerable, but a bare Yes counts only when its dialog is seen whole", () => {
+    const ask = codex(["  Which database should the app use?"], ["1. Postgres", "2. SQLite"]);
+    expect(read(ask)).toMatchObject({ a: { kind: "question" }, yes: true });
+    const claude = (top: string) => [top, " Update the docs too?", "", " ❯ 1. Yes", "   2. No", "", " Enter to select · Esc to cancel"];
+    expect(read(claude("─".repeat(60)), "claude")).toMatchObject({ a: { kind: "question" }, yes: true });
+    const cut = read(claude(" more of it"), "claude");
+    expect(cut.yes).toBe(false);
+    expect(cardAnswers("question", cut.m, cut.m.options[1]!)).toBe(true);
+  });
+});
+
 describe("answering from the card", () => {
   it("sends arrow keys from the cursor's row to the chosen one, in the program's cursor mode; never a digit", () => {
     for (let from = 0; from < 4; from++) {

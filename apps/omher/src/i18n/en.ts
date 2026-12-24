@@ -1673,6 +1673,7 @@ export const en = {
   "needs.termDismiss": "Dismiss",
   "needs.termInTerminal": "This one changes the agent's own rules or needs typing: answer it in the terminal",
   "needs.termNotSent": "Not sent: the menu changed before Enter. Check the terminal and answer again.",
+  "needs.termPartial": "This card can't show all of this request. Read it in the terminal to allow it.",
   "needs.checks": "Checks",
   "needs.prFailing": "checks failing on #{n}",
   "needs.overlap": "Same file",

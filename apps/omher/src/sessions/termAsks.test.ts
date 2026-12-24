@@ -23,6 +23,14 @@ describe("termAsks", () => {
     expect(hasTermAsk("s1")).toBe(true);
   });
 
+  it("an approval's characters that draw nothing or reorder the line are written out; a question's title keeps its emoji", () => {
+    setTermAsk("s1", { ...dialog, title: "Bash command: ls \u202e# x", context: ["ls \u202e# x", "a\u200bb"] });
+    expect(termAsks()[0]).toMatchObject({ title: "Bash command: ls \\u202e# x", context: ["ls \\u202e# x", "a\\u200bb"] });
+    expect(setTermAsk("s1", { ...dialog, title: "Bash command: ls \u202e# x", context: ["ls \u202e# x", "a\u200bb"] })).toBe(false);
+    setTermAsk("s2", { ...dialog, kind: "question", title: "Send a \u2764\ufe0f?" });
+    expect(termAsks()[1].title).toBe("Send a \u2764\ufe0f?");
+  });
+
   it("another dialog in the same row replaces it, as a new ask", () => {
     setTermAsk("s1", dialog);
     const was = termAsks()[0].id;

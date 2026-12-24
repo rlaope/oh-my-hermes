@@ -34,7 +34,7 @@ import { SessionFace } from "../sessions/SessionFace";
 import { AgentMark } from "../sessions/AgentMark";
 import { TermRowMark } from "../sessions/TermRowMark";
 import { termAskKey, useTermAsks, type TermAsk } from "../sessions/termAsks";
-import { refuses } from "../sessions/term/screenAsk";
+import { allows } from "../sessions/term/screenAsk";
 import { getSessions } from "../sessions/sessions";
 import { choiceIndexForKey } from "../chat/cards/choices";
 import { Avatar, ChevronDown } from "../ui";
@@ -102,7 +102,7 @@ export function TermAskActs({ x }: { x: TermAsk }) {
   }, [about, all]);
   if (!m) return null;
   const answer = (pick: number | "dismiss") => void getSessions().answerTermAsk(x.session, m.key, pick);
-  const waits = (label: string) => x.kind === "approve" && !!about && cut && !all && !refuses(label);
+  const waits = (label: string) => !!about && cut && !all && allows(x.kind, label);
   return (
     <div
       className="needs-acts"
@@ -127,6 +127,11 @@ export function TermAskActs({ x }: { x: TermAsk }) {
           {t("tshare.showAll")}
         </button>
       )}
+      {m.partial && (
+        <span className="needs-ctx" role="note" data-testid="needs-term-partial">
+          {t("needs.termPartial")}
+        </span>
+      )}
       {x.unsent && (
         <span className="needs-ctx" role="status" data-testid="needs-term-unsent">
           {t("needs.termNotSent")}
@@ -140,7 +145,7 @@ export function TermAskActs({ x }: { x: TermAsk }) {
           data-testid="needs-term-opt"
           data-n={o.n}
           disabled={!o.once || waits(o.label)}
-          title={!o.once ? t("needs.termInTerminal") : waits(o.label) ? t("tshare.readAll") : o.note || undefined}
+          title={m.partial && !o.once && allows(x.kind, o.label) ? t("needs.termPartial") : !o.once ? t("needs.termInTerminal") : waits(o.label) ? t("tshare.readAll") : o.note || undefined}
           onClick={() => answer(i)}
         >
           <span className="needs-opt-n">{o.n}</span>

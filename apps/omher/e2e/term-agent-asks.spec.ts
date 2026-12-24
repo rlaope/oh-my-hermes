@@ -235,7 +235,9 @@ test("a long command in a narrow terminal is an ask, and nothing allows it befor
   // its top out of sight: only the terminal can allow it
   await show(rows.slice(5).join("\r\n"));
   await expect(yes).toBeDisabled();
-  await expect(yes).toHaveAttribute("title", /answer it in the terminal/);
+  await expect(acts.getByTestId("needs-term-partial")).toHaveText("This card can't show all of this request. Read it in the terminal to allow it.");
+  await expect(yes).toHaveAttribute("title", /Read it in the terminal/);
+  await page.screenshot({ path: info.outputPath("partial.png") });
   await expect(acts.getByTestId("needs-term-opt").nth(2)).toBeEnabled();
 });
 

@@ -56,7 +56,7 @@ import { getHost, type ChatEvent, type ChatInput, type ConvState, type SessionHo
 import { localBot } from "../peers/peerKey";
 import { modeKnown, remoteOnly } from "../app/remote";
 import { folderKey, getStore, notifyEnabled, notifySessionEvent, notifySessionNote, onBridgeEvent, selectAsks, setChatRoute, setSessionKeyLookup, setTermAskOpen, type OutFile, type SentFile, type Store } from "../state/store";
-import { aboutOf, ASK_AGENTS, cardAnswers, createAskDebounce, menuKeys, screenAsk, screenMenu, screenPicks, type ScreenAskKind, type ScreenMenu } from "./term/screenAsk";
+import { aboutOf, ASK_AGENTS, cardAnswers, createAskDebounce, menuKeys, screenAsk, screenMenu, screenPicks, unseen, type ScreenAskKind, type ScreenMenu } from "./term/screenAsk";
 import { BOX_AGENTS, boxScreen, inputBox } from "./term/inputBox";
 import { cleanPrompt, createKeyHold, HOLD_MAX_MS, leavesDraft, passiveReport, type FreshFront, type KeyHold, type Look } from "./termDeliver";
 import { asSecretInput, keyOrPaste, writePty, type TraceMeta, type Writer } from "./inputTrace";
@@ -237,7 +237,7 @@ function dialogRows(term: Terminal) {
 }
 
 /** A dialog's menu as its card keeps it: each option with whether the card may answer it. */
-const askMenu = (kind: ScreenAskKind, m: ScreenMenu): TermAskMenu => ({ key: m.key, cursor: m.cursor, esc: m.esc, options: m.options.map((o) => ({ ...o, once: cardAnswers(kind, m, o) })) });
+const askMenu = (kind: ScreenAskKind, m: ScreenMenu): TermAskMenu => ({ key: m.key, cursor: m.cursor, esc: m.esc, options: m.options.map((o) => ({ ...o, once: cardAnswers(kind, m, o) })), partial: m.options.some((o) => unseen(kind, m, o)) });
 
 
 const utf8 = new TextEncoder();

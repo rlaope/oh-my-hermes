@@ -36,7 +36,11 @@ const OPTION = /^\s*([❯›>])?\s*(\d{1,2})\.\s+(.*\S)\s*$/;
 const HINT = /\b(esc|enter|confirm|cancel|navigate|tab to)\b/i;
 /** a dialog's own question line: "Do you want to proceed?", "Would you like to run the following command?" */
 const QUESTION_LEAD = /^(do you want|would you like)\b.*\?$/i;
-const APPROVE = /^(do you want to (proceed|make this edit|create|run|allow|fetch|delete|overwrite)|would you like to (run|make|apply|allow|grant)|allow |approve )/i;
+const APPROVE = /^(do you want to (proceed|make this edit|create|run|allow|approve|fetch|delete|overwrite)|would you like to (run|make|apply|allow|grant|send input)|allow |approve )/i;
+/** Codex's one approval that shows all it is about: the command, as `$ …` under this question. */
+const CODEX_RUN = /^would you like to run the following command\?$/i;
+/** the row Codex puts in place of what it left out of a tall command: "[… 43 lines] ctrl + a view all" */
+const LEFT_OUT = /…\s*\+?\d+ (more )?lines?\b|\bctrl ?\+ ?a\b/i;
 /** the solid rule above a Claude Code dialog (its dashed ones frame the command inside it) */
 const RULE = /^[─━]{8,}$/;
 
@@ -93,7 +97,8 @@ export function screenAsk(lines: Pick<readonly string[], "length" | "at">, agent
   const block: string[] = [];
   for (let k = top - 1; k >= Math.max(0, top - HEAD_MAX); k--) {
     const l = lines.at(k)!.trim();
-    if (RULE.test(l)) break;
+    // Codex draws none: there it is a row of the command
+    if (agent !== "codex" && RULE.test(l)) break;
     if (l) block.unshift(l);
   }
   // a known dialog phrase first ("Reason: Allow touch …?" under Codex's question is not the question), else the lowest
@@ -305,8 +310,10 @@ export function screenMenu(lines: readonly string[], agent: string | null | unde
   const first = opts[0]!.y;
   let title = "";
   let titleAt = first;
+  // only the box character is a frame: a `|` at the end of a row is the command's pipe
+  const text = (y: number) => lines[y]!.trim().replace(/^│\s*|\s*│$/g, "").trim();
   for (let y = first - 1; y >= Math.max(0, first - 6); y--) {
-    const s = lines[y]!.trim().replace(/^[│|]\s*|\s*[│|]$/g, "").trim();
+    const s = text(y);
     if (!s || /^[─—\-╭╰╮╯>❯›●╌]/.test(s)) continue;
     title = s;
     titleAt = y;
@@ -336,18 +343,24 @@ export function screenMenu(lines: readonly string[], agent: string | null | unde
       whole = true;
       break;
     }
-    const s = lines[y]!.trim().replace(/^[│|]\s*|\s*[│|]$/g, "").trim();
+    const s = text(y);
     if (!s || /^[╌┄┈·]+$/.test(s)) continue;
     if (MENU_RULE.test(s) || /^[╭╰•⏺●❯›>⎿✻✢✽]/.test(s)) break;
     context.unshift(s);
   }
-  // Codex draws no rule: its question is the top, and a second one would be the command's own words. Its command ends
-  // right above the options, so a row passed over there for the title is a part of it.
-  if (agent === "codex")
+  // Codex draws no rule: the question over its command is the top, and a second question would be the command's own
+  // words. The command ends right above the options, so a row passed over there for the title is a part of it.
+  if (agent === "codex") {
+    const rows = lines.slice(0, first).map((l) => l.trim());
+    const asked = rows.findIndex((l) => QUESTION_LEAD.test(l));
+    const under = rows.slice(asked + 1);
     whole =
-      context.some((l) => QUESTION_LEAD.test(l)) &&
-      lines.slice(0, first).filter((l) => QUESTION_LEAD.test(l.trim())).length === 1 &&
-      !lines.slice(titleAt + 1, first).some((l) => l.trim());
+      context.some((l) => CODEX_RUN.test(l)) &&
+      rows.filter((l) => QUESTION_LEAD.test(l)).length === 1 &&
+      under.some((l) => l.startsWith("$ ")) &&
+      !under.some((l) => LEFT_OUT.test(l)) &&
+      !rows.slice(titleAt + 1).some(Boolean);
+  }
   const cursor = opts.findIndex((o) => o.cur);
   // what the dialog is about (the command, the file: its context, as the card shows it), its question and its options
   // with their notes: two dialogs that ask the same about another command are not the same menu
@@ -395,17 +408,23 @@ export function onceOnly(kind: ScreenAskKind, o: Pick<MenuOption, "label" | "not
 }
 
 /** An option that refuses: it runs nothing, so it never waits. */
-export const refuses = (label: string) => /^(no|cancel|deny|reject)\b/i.test(label);
+const refuses = (label: string) => /^(no|cancel|deny|reject)\b/i.test(label);
 
-/** Whether the card may answer with option `o`: a once-only one, and to allow something only when the dialog is on
- *  screen up to its top, so that the card can show all of it. */
+/** Whether option `label` allows something, so that the person must have seen all of the dialog first: any but a refusal
+ *  in an approval, and a bare yes in a question too, since a dialog that is cut can read as one. */
+export const allows = (kind: ScreenAskKind, label: string): boolean => !refuses(label) && (kind === "approve" || ONCE.test(bare(label)));
+
+/** Whether only the terminal can take option `o` because this screen does not show all of its dialog. */
+export const unseen = (kind: ScreenAskKind, m: ScreenMenu, o: MenuOption): boolean => !m.whole && allows(kind, o.label);
+
+/** Whether the card may answer with option `o`: a once-only one that does not allow something the card cannot show. */
 export const cardAnswers = (kind: ScreenAskKind, m: ScreenMenu, o: MenuOption): boolean =>
-  onceOnly(kind, o, m.options, [m.title, ...m.context]) && (m.whole || kind !== "approve" || refuses(o.label));
+  onceOnly(kind, o, m.options, [m.title, ...m.context]) && !unseen(kind, m, o);
 
 /** What the card shows of the dialog: its context, and in Codex's approval the line above the options too, where its
  *  command ends (anywhere else that line is the question). */
 export const aboutOf = (kind: ScreenAskKind, m: ScreenMenu, agent: string | null | undefined): string[] =>
-  agent === "codex" && kind === "approve" ? [...m.context, m.title] : m.context;
+  agent === "codex" && (kind === "approve" || m.whole) ? [...m.context, m.title] : m.context;
 
 /** Claude Code's folder-trust dialog ("Quick safety check: Is this a project you created or one you trust?"), whose
  *  options carry no numbers and whose first, focused option in 2.1.x is "No, exit": Enter there quits. */
