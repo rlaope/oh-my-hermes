@@ -102,12 +102,23 @@ PROJECT = (
     "sed -i.bak -e s/a/b/ src/x.py", "perl -pi -e s/a/b/ src/x.py", "echo x > src/x.py", "printf x >> README.md", "cat > src/new.py <<'EOF'\nprint(1)\nEOF",
     "cat <<EOF > src/new.py\nx\nEOF", "npm install react", "pnpm add zod", "uv add rich", "rm src/x.py", "mv src/x.py src/y.py", "mkdir -p src/lib",
     "touch src/a.py", "cp /tmp/x src/", "patch -p1 < /tmp/d.diff", "git apply /tmp/d.diff", "env A=1 git commit -m x", "sh -c 'echo x > src/x.py'",
-    "bash <<'EOF'\nrm src/x.py\nEOF", "sudo rm src/x.py", "tee src/a.py < /tmp/a", "(cd src && rm x.py)")
+    "bash <<'EOF'\nrm src/x.py\nEOF", "sudo rm src/x.py", "tee src/a.py < /tmp/a", "(cd src && rm x.py)", "cp -t src /tmp/a", "cp --target-directory=src /tmp/a",
+    "ln -st src /tmp/a", "rsync -a /tmp/a src --exclude cache", "rm src/x.py # old", "git tag v1", "git tag -d v1", "git branch -D old", "git branch new",
+    "git worktree add ../b", "git submodule update --init", "gh pr merge 12 --squash", "gh pr checkout 12", "yarn", "uv sync")
 # Known to pass, as docs/INSTALLATION.md says: what a script or another program writes is not read.
 MISSED = ("python3 fix.py", "python3 - <<'EOF'\nopen('src/x.py', 'w')\nEOF", "make format", "npx prettier --write .", "find . -name '*.pyc' -delete",
           "grep -rl a src | xargs sed -i s/a/b/", "curl -o src/d.json https://example.com", "F=src/x.py; echo a > $F")
 HAND_OVER_LIMIT = 2800  # characters on `kanban_create`, in every request
 TURN_LIMIT = 650  # characters added to one later everyday turn
+
+
+# Everyday commands that look like project work: a program's own folder kept in git, a target that is not the last word, a comment.
+HARD = (
+    "echo 'alias a=b' > ~/.oh-my-zsh/custom/a.zsh", "ln -sf ~/bin/hello {brew}/bin/hello", "echo x > {brew}/etc/my.conf",
+    "rsync -av ./assets/ ~/Desktop/assets/ --exclude node_modules", "cp -t ~/Desktop README.md", "cp -rt ~/Desktop README.md", "git diff > /tmp/x.diff",
+    "cp --target-directory ~/Desktop README.md", "touch -r README.md ~/Desktop/a.txt", "mv ~/Downloads/a.pdf ~/Desktop/ # tidy", "echo '# a' > ~/a.md",
+    "ls # don't; rm src/x.py", "git tag", "git tag -l 'v1*'", "git tag -v v1", "git branch", "git branch --contains v1", "git branch -vv", "git branch --show-current",
+    "git worktree list", "git submodule status", "gh pr merge 12 -R me/other", "gh pr view 12", "yarn --version", "uv --version")
 
 
 class EverydayTests(chats.HostCase):
@@ -210,6 +221,34 @@ class EverydayTests(chats.HostCase):
             self.assertIsNone(self.before("write_file", {"path": "~/list.md"}))
         self.assertIsNotNone(self.shell("echo x > ~/app.py", self.user), "the shell's rule sees the same link")
         self.assertIsNone(self.shell("rm ~/app.py", self.user))
+
+    def test_an_everyday_job_that_looks_like_project_work_is_done_here(self) -> None:
+        brew = self.user.parent / "homebrew"
+        for folder in (brew / ".git", brew / "Cellar", brew / "bin", self.user / ".oh-my-zsh" / ".git", self.user / ".codex" / "worktrees" / "app" / ".git"):
+            folder.mkdir(parents=True)
+        self.open("hello")
+        self.names()
+        for command in HARD:
+            for folder in (self.repo, self.user):
+                with self.subTest(command=command, folder=folder.name):
+                    self.assertIsNone(self.shell(command.format(brew=brew), folder))
+        self.assertIsNotNone(self.shell("touch ~/.codex/worktrees/app/a", self.user), "a project in a program's folder is one")
+        with self.at(self.user):
+            self.assertIsNone(self.before("write_file", {"path": "~/.oh-my-zsh/custom/a.zsh"}))
+
+    def test_of_a_huge_command_the_start_is_read(self) -> None:
+        text = "echo hi; rm src/x.py\n" * 60_000
+        with mock.patch.object(project_shell, "_run", wraps=project_shell._run) as read:
+            for command, project in ((f"cat > src/a.md <<'EOF'\n{text}EOF", self.repo), (f"cat > ~/a.md <<'EOF'\n{text}EOF", None),
+                                     (f"bash <<'EOF'\n{text}EOF", self.repo), ("ls ~\n" * 200_000 + "rm src/x.py", None),
+                                     ("rm ~/a " + "~/code/ap" * 9_000, None),
+                                     ("rm src/x.py " + "~/a " * 20_000, self.repo)):
+                with self.subTest(command=command[:30]):
+                    read.reset_mock()
+                    self.assertEqual(project_shell.changed_project(command, self.repo, self.user), project)
+                    self.assertLessEqual(sum(len(word) for call in read.call_args_list for word in call.args[0]), project_shell._READ)
+        body = "*** Move File:" + " " * 20_000 + "\n" + "+x\n" * 100_000 + "*** Delete File: ~/code/app/a"
+        self.assertEqual(project_shell.edited({"patch": body})[-1], ("~/code/app/a", True), "every header of a patch is read, however long it is")
 
     def test_a_refusal_closes_the_way_round_and_names_one_that_works(self) -> None:
         self.open("hello")
