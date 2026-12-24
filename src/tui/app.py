@@ -1373,6 +1373,7 @@ IMAGE_KEEP_BYTES = 20 * 1024 * 1024
 # before it is printed with what it has.
 PREVIEW_WAIT_SECONDS = 2.0
 IMAGE_LABEL_NUMBERS = re.compile(r"\[Image #(\d+)\]")  # the numbers a resumed session's prompts already gave
+IMAGE_ALREADY_NOTICE = "{label} is already this image, so it was not attached twice."
 IMAGE_UNREADABLE_NOTICE = "{name} could not be read for its token (over 20 MB, or gone), so it is not attached."
 IMAGE_NOT_SENT_NOTICE = "{label} did not go with the prompt: Hermes did not take it ({reason})."
 IMAGES_KEPT_NOTICE = "{what} takes no image: {labels} stay in the composer for a prompt."
@@ -11935,7 +11936,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         """An image Hermes staged for `sid` becomes the TUI's: its bytes are read from the path Hermes named, Hermes
         is told to let go of it (`image.detach`, by that path), and an `[Image #N]` token for it goes at the draft's
         caret, or, when the person sent while it was out, into that held submit (`_join_held`); for a session since
-        left, or bytes the TUI cannot read, a notice instead."""
+        left, bytes the TUI cannot read, or an image that prompt already holds (`_attached_label`), a notice instead."""
         data = read_image(attachment.path)
         self._request("image.detach", {"session_id": sid, "path": attachment.path}, lambda result: None,
                       self._detach_failed)
@@ -11947,11 +11948,28 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         if data is None:
             self.transcript.add_notice(IMAGE_UNREADABLE_NOTICE.format(name=attachment.name), NOTICE_WARN)
             return
+        label = self._attached_label(data)
+        if label:
+            self.transcript.add_aside(NoticeBlock(IMAGE_ALREADY_NOTICE.format(label=label)))  # never closes what runs
+            return
         self.image_count += 1
         attachment = replace(attachment, label=IMAGE_LABEL.format(number=self.image_count), data=data)
         self._request_preview(attachment)
         if not self._join_held(self.intake_answering, attachment):
             self._into_intake_draft(image=attachment)
+
+    def _attached_label(self, data: bytes) -> str:
+        """The label of the image with these very bytes in the prompt the answered intake's image would join (the
+        submit held for it, else its draft); "" for none. A second Ctrl+V sent one screenshot as two images (the
+        owner, 2026-12-24)."""
+        held = self.intake_answering.held if self.intake_answering is not None else None
+        if held is not None and not held.cancelled and held in self.held_submits:
+            images = held.images
+        else:
+            draft = self._intake_draft()
+            images = () if draft is None else tuple(
+                image for token, (_label, image) in draft.images.items() if token in draft.text)
+        return next((image.label for image in images if isinstance(image, Attachment) and image.data == data), "")
 
     def _request_preview(self, attachment: Attachment) -> None:
         """Ask Hermes to render `attachment` for the prompt echo (`image.render`, by the path it staged it at): kitty

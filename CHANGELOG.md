@@ -256,6 +256,16 @@ All notable changes will be documented here.
   not at the promotional rate Upstage shows through 2027-01-06 UTC; it joins no chain and carries no provider row.
   (`src/plugin_bundle/omh/hermes_delegation.py`)
 
+- **No more blank gap over the composer while the model thinks, one image once, and mode colours as you type.**
+  Three fixes in the OMH TUI (#4166):
+  - Two calls of one tool sent together used to open the first one's output and then fold into one run, and the rows
+    that gave up stood blank until the reply filled them all at once. Such calls are one run from their first frame,
+    and a run that grows from a call already showing its output keeps the last of those lines until the commands
+    have taken their rows.
+  - Pasting or dropping an image the prompt already holds no longer attaches it again. A notice names the token it has.
+  - `/dag`, `/agents` and `/persistent` light up in their mode's colours as soon as they are typed, before a task
+    follows, as `dag ulw` did. What each command does is unchanged.
+
 ## 6.0.1 - 2026-12-21
 
 - **Follow parallel work from chat.** In Slack, Discord and Telegram, progress

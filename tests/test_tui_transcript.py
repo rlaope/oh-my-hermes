@@ -1027,12 +1027,13 @@ class ToolDraftTests(LoopTestCase):
         self.assertEqual(self.live(), ["┃ ○ todo_list(planning 1 task(s))", "", "", "┃ ○ read_file(a.py)"])
 
     def test_two_bridge_drafts_become_their_calls_in_the_order_they_started(self) -> None:
-        # Each start claims the first unclaimed bridge draft, so the rows keep the order the calls began in.
+        # Each start claims the first unclaimed bridge draft, so the rows keep the order the calls began in. The draft
+        # left has no row under another call (`_drawn_tools`): it names no tool, and its rows could go as it starts.
         self.step(ev("message.start"))
         self.step(ev("tool.generating", name="tool_call"))
         self.step(ev("tool.generating", name="tool_call"))
         self.step(ev("tool.start", tool_id="a", name="todo_list", context="planning 1 task(s)"))
-        self.assertEqual(self.live(), ["┃ ○ todo_list(planning 1 task(s))", "", "", "┃ ◌ tool_call"])
+        self.assertEqual(self.live(), ["┃ ○ todo_list(planning 1 task(s))"])
         self.step(ev("tool.start", tool_id="b", name="web_search", context="hermes agent"))
         self.assertEqual(self.live(), ["┃ ○ todo_list(planning 1 task(s))", "", "", "┃ ○ web_search(hermes agent)"])
 
