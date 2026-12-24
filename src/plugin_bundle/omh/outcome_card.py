@@ -66,6 +66,7 @@ class State:
     ended: str = ""  # "target" while its card is still open, then "closed"
     undone: bool = False  # the number is where it should be, but Done when fails
     stuck: bool = False  # what blocked the card last is that OMH gets no number
+    answered: bool = False  # they said yes, and nothing followed: Hermes ended in between
     values: dict[int, list[float | None]] = field(default_factory=dict)  # run -> its number, None when none came, and what it was later; 0 is before any
     tokens: dict[int, int] = field(default_factory=dict)  # run -> what Hermes recorded for it
     sessions: dict[str, tuple[int, str]] = field(default_factory=dict)  # -> its run, and the home that holds its records
@@ -143,15 +144,18 @@ def measure(asked: Terms, seconds: float = _SECONDS) -> float:
 
 def state(conn: sqlite3.Connection, task: str) -> State:
     now = State()
-    for kind, payload in conn.execute("SELECT kind, payload FROM task_events WHERE task_id = ? AND kind IN (?, 'blocked', 'completed', 'archived') ORDER BY id",
-                                      (task, card_contract.OUTCOME)):
+    for kind, payload in conn.execute("SELECT kind, payload FROM task_events WHERE task_id = ? AND kind IN "
+                                      "(?, 'blocked', 'completed', 'archived', 'unblocked', 'scheduled', 'claimed') ORDER BY id", (task, card_contract.OUTCOME)):
         said = json.loads(payload or "{}") or {}
+        now.answered = kind == card_contract.OUTCOME and ("yes" in said or now.answered)
         if kind in ("completed", "archived"):  # for good, though Hermes' dashboard can take the card back
             now.ended = "closed"
         elif kind == "blocked":
             now.stuck = "stuck" in said
             if said.get("proposal"):
                 now.asked, now.yes = Terms(**said["proposal"]), False
+        elif kind != card_contract.OUTCOME:
+            continue
         elif "yes" in said:
             now.asked, now.yes, now.agreed_at = Terms(**said["yes"]), True, max(now.tokens)
         else:  # whoever writes adds what it saw, so nobody takes back what another one wrote meanwhile
@@ -365,13 +369,16 @@ def settle(conn: sqlite3.Connection, card: sqlite3.Row, home: Path, board: str) 
         return "it has ended already, so its card is put away again", True
     if not now.yes and now.asked and card["status"] == "blocked":
         return "", False
+    if now.answered and card["status"] == "blocked":
+        _put(conn, task, "scheduled", reason=f"The person said yes.{open_goals.next_look()}")
+        card = conn.execute("SELECT * FROM tasks WHERE id = ?", (task,)).fetchone()
     noted, run = now.used, max(now.tokens)
     usage(now)
     changed, uncounted = _doubts(card, now) if now.yes else ("", "")
     why = changed + uncounted
     if asks := bool(why) or not now.yes:
         now.asked = _today(card, now.asked)
-    fresh, parked = run not in now.values, card["status"] == "scheduled" or now.stuck  # else a worker's question stands
+    fresh, parked = run not in now.values, card["status"] != "blocked" or now.stuck  # else a worker's question stands
     if not now.ended and (asks or fresh or parked and (now.asked.keep or now.rests)):
         try:
             value, problem = measure(now.asked), ""
@@ -401,7 +408,7 @@ def settle(conn: sqlite3.Connection, card: sqlite3.Row, home: Path, board: str) 
     elif now.asked.keep and parked and now.rests:
         if value is not None:
             return f"{story(now)}; {_amount(value)} now, where it should be", True
-        if card["status"] == "scheduled":
+        if card["status"] != "blocked":
             open_goals.quiet(conn, task)
             _put(conn, task, "blocked", reason=f"◎ OMH: The metric gives no number, so no worker starts. {problem}", kind="needs_input", stuck=True)
     return story(now), False

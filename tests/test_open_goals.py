@@ -25,7 +25,7 @@ import test_main_session as chats
 try:
     from cron import executions, jobs, scheduler
     from gateway.kanban_watchers_notifier import TERMINAL_KINDS
-    from hermes_cli import kanban_db as kb, kanban_db_connect as kbc, kanban_db_notify as kbn, profiles
+    from hermes_cli import kanban_db as kb, kanban_db_boards, kanban_db_connect as kbc, kanban_db_notify as kbn, profiles
     from tools import kanban_tools
 except ImportError:
     kb = None
@@ -819,6 +819,15 @@ raise ImportError("the module it asks for next is gone")
                 self.assertEqual((self.tick(), self.left()), ("", []), "and the tick after that takes the schedule away")
                 shutil.rmtree(self.record.parent)
                 self.record.parent.mkdir()
+
+    def test_it_ends_its_attempt_on_another_board_too(self) -> None:
+        tid = self.watched()
+        kanban_db_boards.create_board("later")
+        kb.set_current_board("later")
+        self.addCleanup(kb.set_current_board, "default")
+        self.assertIn("no longer watches", self.tick())
+        with kbc.connect_closing(board="default") as conn:
+            self.assertEqual(kb.get_task(conn, tid).status, "archived")
 
     def test_it_ends_no_card_that_somebody_else_made(self) -> None:
         with kbc.connect_closing() as conn:

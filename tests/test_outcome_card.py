@@ -560,6 +560,37 @@ class RunTests(OutcomeCase):
             self.assertEqual(outcome_card._put(conn, tid, "scheduled", reason="x"), 0)
         self.assertEqual(self.status(tid), "running")
 
+    def test_a_restart_right_after_the_yes_loses_nothing(self) -> None:
+        for body, left, history, line in ((KEEP, 5, KEPT.format("5", "0"), "5 now, where it should be"), (KEEP, 8, KEPT.format("8", "0"), "woken"),
+                                          (CARD, 5, STORY.format("5", "0"), "woken")):
+            for lost in ("add_comment", "unblock"):
+                with self.subTest(left=left, body=body[-40:], lost=lost):
+                    self.left(left)
+                    tid, _ = self.files(body)
+                    self.person("yes")
+                    with mock.patch.object(kb, "add_comment", side_effect=KeyboardInterrupt) if lost == "add_comment" else mock.patch.object(
+                            outcome_card, "rest", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                        self.calls("kanban_unblock", task_id=tid)
+                    self.assertEqual(self.status(tid), "blocked")
+                    self.assertIn(f"{history}; {line}", self.look())
+                    if body == KEEP and left == 5:
+                        self.assertEqual((self.told(), self.status(tid)), ([], "scheduled"))
+                        self.left(8)
+                        self.assertIn("woken", self.look(HOUR / 2))
+                    self.assertIn("one run of it", self.begins(tid)["context"])
+                    self.person("stop that")
+                    self.calls("kanban_block", task_id=tid)
+
+    def test_a_worker_hermes_gave_up_on_after_the_yes_is_not_started_again_by_that_yes(self) -> None:
+        tid = self.agreed()
+        with kbc.connect_closing() as conn:
+            for _ in range(9):
+                if kb.claim_task(conn, tid):
+                    kb._record_task_failure(conn, tid, "exit 1", outcome="crashed", release_claim=True, end_run=True)
+        self.assertEqual(self.status(tid), "blocked")
+        self.look()
+        self.assertEqual(self.status(tid), "blocked")
+
     def test_a_run_that_starts_while_the_one_before_is_measured_keeps_its_entry(self) -> None:
         tid = self.agreed()
         self.begins(tid)
@@ -711,6 +742,22 @@ class KeepTests(OutcomeCase):
             self.assertIn("4 now, where it should be", self.look(HOUR / 2))
             self.assertIn("4 now, where it should be", self.look(2 * DAY))
         self.assertEqual((self.status(tid), self.results(tid), self.told()), ("scheduled", 0, []))
+
+    def test_a_worker_that_waited_for_its_turn_does_not_start_for_a_number_that_is_back(self) -> None:
+        for left, history, status in ((5, "5 → 8 → 5", "scheduled"), (None, "5 → 8 → ?", "blocked")):
+            with self.subTest(left=left):
+                self.left(5)
+                tid = self.kept()
+                self.left(8)
+                self.assertIn("woken, a worker goes on", self.look())
+                self.assertIn("it waits for a free worker", self.look(HOUR / 2))
+                (self.repo / "todo.txt").unlink() if left is None else self.left(left)
+                self.assertIn(KEPT.format(history, "0"), self.look(HOUR / 2))
+                self.assertEqual(self.status(tid), status)
+                with kbc.connect_closing() as conn:
+                    self.assertIsNone(kb.claim_task(conn, tid))
+                self.person("stop that")
+                self.calls("kanban_block", task_id=tid)
 
     def test_freed_on_the_board_it_starts_nothing_while_it_is_fine(self) -> None:
         tid = self.kept()

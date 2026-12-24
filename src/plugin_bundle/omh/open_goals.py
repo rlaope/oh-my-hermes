@@ -118,10 +118,11 @@ def end_old_watch(script: Path) -> None:
 def _last_word(script: Path, home: Path) -> str:
     from hermes_cli import kanban_db, kanban_db_connect
 
-    with kanban_db_connect.connect_closing() as conn:
-        for (task,) in conn.execute("SELECT id FROM tasks WHERE idempotency_key LIKE ? AND created_by = 'omh-outcome' "
-                                    "AND status NOT IN ('done', 'archived')", (f"{script.stem}-%",)).fetchall():
-            kanban_db.archive_task(conn, task)
+    for board in kanban_board_reader.board_slugs(home):
+        with kanban_db_connect.connect_closing(board=board) as conn:
+            for (task,) in conn.execute("SELECT id FROM tasks WHERE idempotency_key LIKE ? AND created_by = 'omh-outcome' "
+                                        "AND status NOT IN ('done', 'archived')", (f"{script.stem}-%",)).fetchall():
+                kanban_db.archive_task(conn, task)
     record = home / "runtime" / "persistent" / "outcomes" / f"{script.stem.removeprefix('omh-outcome-')}.json"
     stopped, what = record.with_name(f".{record.stem}.stopped"), "a number"
     over = stopped.exists()
