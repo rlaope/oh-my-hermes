@@ -327,4 +327,6 @@ def _edit_list(lines: list[str], at: int, tools: list[str], *, add: bool) -> Non
         pad = lines[last].partition("-")[0]
         lines[last + 1 : last + 1] = [f"{pad}- {tool}" for tool in tools]
     else:
-        lines[at + 1 : last + 1] = [line for line in lines[at + 1 : last + 1] if _value(f":{line.strip()[1:]}") not in tools]
+        lines[at + 1 : last + 1] = kept = [line for line in lines[at + 1 : last + 1] if _value(f":{line.strip()[1:]}") not in tools]
+        if last > at and not any(line.strip().startswith("-") for line in kept):
+            lines[at] = f"{head}: []{comment}"  # without a value Hermes gives the chat every default tool

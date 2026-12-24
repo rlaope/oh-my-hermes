@@ -418,6 +418,18 @@ class ChatTests(HandOverCase):
         hand_over.switch(self.paths, False)
         self.assertEqual(self.text(), FRESH.replace("[hermes-cli]", "[]"))
 
+    def test_off_opens_no_tools_where_only_the_board_was_left(self) -> None:
+        # Hermes gives a chat whose key has no value every default tool, the shell too.
+        for row in ("  telegram:  # phone\n    - web\n    # and\n", "  telegram:\n  - web\n", "  telegram: [web]\n"):
+            with self.subTest(row=row):
+                self.write(f"{SMALL}platform_toolsets:\n{row}  slack: [web]\n")
+                hand_over.switch(self.paths, True)
+                self.write(self.text().replace("    - web\n", "").replace("  - web\n", "").replace("telegram: [web, ", "telegram: ["))
+                self.assertEqual(hand_over.tool_lists(self.text())["telegram"], ["kanban"])
+                hand_over.switch(self.paths, False)
+                self.assertRegex(self.text(), r"  telegram: \[\]")
+                self.assertEqual(hand_over.tool_lists(self.text())["slack"], ["web"])
+
     def test_on_again_writes_a_line_that_was_taken_out(self) -> None:
         hand_over.switch(self.paths, True)
         on = self.text()
