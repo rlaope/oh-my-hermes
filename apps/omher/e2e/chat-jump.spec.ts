@@ -223,3 +223,61 @@ test("shots: the pill and the pinned header, light", async ({ page }) => {
   await page.waitForTimeout(300);
     await page.screenshot({ path: join(SHOTS, "chat-jump-light.png") });
 });
+
+/** A finished turn with a long work log, its heading pressed open: the log reaches far below the view. */
+async function openLongLog(page: Page) {
+  await usePlatform(page);
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await page.getByTestId("composer").fill("/failmany");
+  await page.getByTestId("composer").press("Enter");
+  const heading = tl(page).locator(".act-h[aria-expanded]").last();
+  await expect(tl(page).getByText("Every part failed.")).toBeVisible();
+  await expect(page.getByTestId("stop")).toHaveCount(0);
+  await heading.click();
+  await expect(heading).toHaveAttribute("aria-expanded", "true");
+  await expect.poll(() => gap(page)).toBeGreaterThan(400);
+}
+
+test("a message sent right after opening a work log, and the approval it raises, are in view", async ({ page }) => {
+  await openLongLog(page);
+  await page.getByTestId("composer").fill("/approve");
+  await page.getByTestId("composer").press("Enter");
+  await expect(tl(page).getByTestId("bubble-user").last()).toBeInViewport({ timeout: 900 });
+  await expect(tl(page).getByRole("button", { name: "Allow once" })).toBeInViewport();
+  await expect.poll(() => gap(page)).toBeLessThan(2);
+});
+
+test("a message sent into a running turn while reading further up goes to the bottom", async ({ page }) => {
+  await longAnswer(page);
+  await mock("mock.manual", { bot: "kami", on: true });
+  await page.getByTestId("composer").fill("Start on it");
+  await page.getByTestId("composer").press("Enter");
+  await expect(page.getByTestId("stop")).toBeVisible();
+  await tl(page).hover();
+  await page.mouse.wheel(0, -2500);
+  await expect(page.getByTestId("jump-bottom")).toBeVisible();
+  await page.getByTestId("composer").fill("And the jitter too");
+  await page.getByTestId("composer").press("Enter");
+  await expect(tl(page).getByText("And the jitter too")).toBeInViewport();
+  await expect.poll(() => gap(page)).toBeLessThan(2);
+});
+
+test("someone reading further up, or a log they just opened, is not moved by messages that arrive", async ({ page }) => {
+  await openLongLog(page);
+  const top = () => tl(page).evaluate((el) => el.scrollTop);
+  const opened = await top();
+  await mock("mock.emit", { events: [{ event: "message", bot: "kami", id: "other-1", text: "The nightly run is green." }] });
+  await expect(tl(page).getByText("The nightly run is green.")).toBeAttached();
+  await page.waitForTimeout(1300); // past the hold
+  expect(Math.abs((await top()) - opened)).toBeLessThan(4);
+  await tl(page).hover();
+  await page.mouse.wheel(0, -300);
+  await expect.poll(top).toBeLessThan(opened - 100);
+  await page.waitForTimeout(300);
+  const read = await top();
+  await mock("mock.emit", { events: [{ event: "message", bot: "kami", id: "other-2", text: "And the docs build too." }] });
+  await expect(tl(page).getByText("And the docs build too.")).toBeAttached();
+  await page.waitForTimeout(300);
+  expect(Math.abs((await top()) - read)).toBeLessThan(4);
+});

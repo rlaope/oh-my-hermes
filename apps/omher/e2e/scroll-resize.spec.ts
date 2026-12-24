@@ -109,3 +109,25 @@ test("opening and closing the side panel keeps the message being read at the top
   expect(closed.id).toBe(before.id);
   expect(Math.abs(closed.off - before.off)).toBeLessThan(24);
 });
+
+test("opening the bottom terminal keeps a chat at its end there, and leaves a reader where they are", async ({ page }) => {
+  await longChat(page);
+  const height = () => tl(page).evaluate((el) => el.clientHeight);
+  const full = await height();
+  const toggle = async (open: boolean) => {
+    await page.keyboard.press("Control+Backquote");
+    if (open) await expect.poll(height).toBeLessThan(full - 100);
+    else await expect.poll(height).toBe(full);
+  };
+  expect((await settled(page)).gap).toBe(0);
+  await toggle(true);
+  expect((await settled(page)).gap).toBe(0);
+  await expect(tl(page).getByText("Message 60:")).toBeInViewport({ ratio: 1 });
+  await toggle(false);
+  expect((await settled(page)).gap).toBe(0);
+  const before = await readMiddle(page, 30);
+  await toggle(true);
+  const open = await settled(page);
+  expect(open.id).toBe(before.id);
+  expect(Math.abs(open.off - before.off)).toBeLessThan(4);
+});
