@@ -450,20 +450,22 @@ def settle(conn: sqlite3.Connection, card: sqlite3.Row, home: Path, board: str, 
     if not now.ended and (asks or fresh or parked and (due or now.asked.keep or now.rests)):
         asked, new = now.asked, asks or fresh
         stood, decides = asked.met(now.value), new or due or not asked.keep and now.rests  # a worker may start now, or it may end
+        wish = done_when(card["body"])
+        unseen = stood and (now.undone is None or wish not in ("", now.done))  # nobody has looked at its Done when
 
         def enough(seen: list[float | None]) -> bool:
             """What changes nothing is read once, and a number that says both changes nothing."""
-            return not decides and (asked.met(seen[0]) is stood or now.value is not None and len(set(map(asked.met, seen))) > 1)
+            return not (decides or unseen) and (asked.met(seen[0]) is stood or now.value is not None and len(set(map(asked.met, seen))) > 1)
 
         seen, problem = _readings(asked, enough)
-        value, sure = _middle(asked, seen), _agree(asked, seen)
+        value = middle = _middle(asked, seen)
+        sure = _agree(asked, seen)
         if now.value is not None and (not decides or due and not new and asked.met(value) is stood) and (
                 not sure or value is not None and min(seen) <= now.value <= max(seen)):
             value = now.value  # it swings by itself
         stands, ended, done, problem = asked.met(value), "", now.done, "" if value is not None else problem
         undone = None if fresh or asks and now.undone else now.undone
-        wish = done_when(card["body"])
-        if stands and not asks and (undone is None or due and undone or sure and not asked.keep or wish not in ("", done)):
+        if stands and asked.met(middle) and not asks and (undone is None or due and undone or sure and not asked.keep or wish not in ("", done)):
             if not fresh:  # what the card says today counts; a run is held against what it said when that run began
                 kanban_lifecycle.unpin_card(omh_home=runtime_paths.plugin_home(), hermes_home=home, board=board, task_id=task)
                 done = wish or done

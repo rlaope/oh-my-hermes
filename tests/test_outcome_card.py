@@ -1196,6 +1196,19 @@ class KeepTests(OutcomeCase):
                     self.assertIn("one run of it", self.begins(tid)["context"])
                 self.stops(tid)
 
+    def test_a_changed_done_when_is_not_judged_on_one_reading(self) -> None:
+        tid = self.kept()
+        self.on_the_board(tid, "body = ?", f"Stays open: no end\n{KEEP.replace('test_app', 'test_notes')}")
+        before = self.events(tid)
+        for others in (None, 8):
+            with self.reads(4, others):
+                self.assertIn("nothing starts or ends", self.look(HOUR / 2))
+        self.assertEqual((self.events(tid), self.status(tid)), (before, "scheduled"))
+        with self.reads(8, 4):
+            self.look(HOUR / 2)
+        self.assertIn("`python3 -m unittest test_notes` fails", self.comments(tid)[-1])
+        self.assertEqual(self.status(tid), "ready")
+
     def test_a_check_that_failed_is_not_forgotten_when_the_terms_change(self) -> None:
         with mock.patch.object(outcome_card, "_not_done", return_value="the check fails"):
             tid = self.kept()
@@ -1406,7 +1419,8 @@ class SearchTests(OutcomeCase):
         now, status = self.now, self.status(tid)
         self.assertEqual(self.over(tid), now["ended"], "an ended Outcome is open again, or an open one is gone")
         self.assertEqual(status == "running", now["running"], "a worker runs that OMH did not let start")
-        said = self.db.execute("SELECT payload FROM task_events WHERE task_id = ? AND kind IN ('blocked', 'block_loop_detected') ORDER BY id DESC", (tid,)).fetchone()
+        said = self.db.execute("SELECT payload FROM task_events WHERE task_id = ? AND kind IN ('blocked', 'block_loop_detected', 'gave_up') ORDER BY id DESC",
+                               (tid,)).fetchone()
         if now["question"]:
             self.assertTrue(status in ("blocked", "triage") and "May I" in said[0], f"a pending question is skipped: {status}")
         if now["agreed"] and not now["ended"]:
