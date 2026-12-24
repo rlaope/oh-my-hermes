@@ -22,7 +22,7 @@ from omh.plugin_bundle.omh import card_contract, chat_card, kanban_lifecycle, ma
 from omh.plugin_bundle.omh.hooks import llm_hooks, result_transforms, session_hooks, tool_hooks
 
 try:
-    from gateway import session_context
+    from gateway import session_context, whatsapp_identity
     from gateway.config import Platform
     from gateway.session import SessionSource, build_session_key
     from hermes_cli import kanban_db as kb, kanban_db_boards, kanban_db_connect as kbc, kanban_db_dispatch as kbd
@@ -1108,6 +1108,25 @@ class GroupTests(BoardCase):
             said = self.person("the ledger", **chat)
             self.assertTrue(asks in said and unnamed in said, said)
         self.assertIn(asks, self.person("the ledger", **plain), "the UUID is not always known")
+
+    def test_a_whatsapp_group_keeps_its_members_apart(self) -> None:
+        """Hermes writes a WhatsApp id shorter in its key, and one person may come as a phone number or as a LID."""
+        ana, lid, bo = ({"platform": "whatsapp", "chat": "room@g.us", "user": user} for user in ("1555@s.whatsapp.net", "98765@lid", "1777@s.whatsapp.net"))
+        store = whatsapp_identity._lid_mapping_session_dir(None)
+        store.mkdir(parents=True)
+        for name, other in (("1555", "98765"), ("98765_reverse", "1555")):
+            (store / f"lid-mapping-{name}.json").write_text(json.dumps(other), encoding="utf-8")
+        asks = self.task("Refunds", **ana)
+        self.work(asks, ask="Which table?")
+        self.assertIn("Which table?", self.told(**ana))
+        self.begun(**ana)
+        self.died()
+        self.assertEqual((self.says(**bo), self.told(**ana)), ("", None))
+        with self.chat(**bo):
+            self.assertIn("Only the person answers", self.before("kanban_unblock", {"task_id": asks})["message"])
+        for chat in (ana, lid):
+            self.assertIn("Which table?", self.person("the ledger", **chat))
+        self.assertEqual(self.told(**ana), f"Done.\n\n{self.LINE}")
 
     def test_an_empty_id_is_nobodys(self) -> None:
         asks = self.task("Refunds", **self.ANA)
