@@ -80,6 +80,29 @@ class WorkspaceTests(unittest.TestCase):
                     self.assertEqual(status["nodes"][-1]["workspace"]["paths"], ["outside.txt"])
                     self.assertNotIn("SECRET CHANGE", dag_run.record_path(home.omh, PARENT, "window").read_text())
 
+    def test_the_copy_of_a_worktree_card_hides_no_change(self):
+        """Hermes keeps it in `.worktrees/<card>`; a project that has one is watched like any other."""
+        for changed, seen in (("outside.txt", ["outside.txt"]), (".worktrees/note.txt", [".worktrees/note.txt"]), (".worktrees/t_1/outside.txt", [])):
+            for copy in (False, True):
+                with self.subTest(changed=changed, copy=copy), homes() as home:
+                    root = home.omh.parent / "repo"
+                    (root / ".worktrees" / "t_1").mkdir(parents=True)
+                    checkout(root)
+                    if copy:
+                        checkout(root / ".worktrees" / "t_1")
+                    elif not seen:
+                        continue
+                    with patch.dict(os.environ, TERMINAL_CWD=str(root)):
+                        call(action="define", run="window", nodes=[node("edit", scope=("allowed.txt",))])
+                        call(action="ready", run="window")
+                        (root / changed).write_text("CHANGE")
+                        returned(home, "edit")
+                        result = call(action="settle", run="window", node="edit", outcome="accepted")
+                        self.assertEqual(result["status"], "refused" if changed == "outside.txt" else "ok", result)
+                        call(action="settle", run="window", node="edit", outcome="failed")
+                        workspace = call(action="status", run="window")["nodes"][0]["workspace"]
+                        self.assertEqual((workspace["state"], workspace["paths"]), ("changed" if seen else "clean", seen))
+
     def test_overlap_batch_and_later_verification(self):
         with homes() as home, patch.dict(os.environ, TERMINAL_CWD=str(home.omh.parent / "repo")):
             root = Path(os.environ["TERMINAL_CWD"])

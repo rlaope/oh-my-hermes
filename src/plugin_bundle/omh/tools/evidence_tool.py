@@ -695,6 +695,11 @@ def run_verification_command(tokens: list[str], *, workdir: Path, timeout: float
     return {"outcome": "exited", "exit_code": proc.returncode, "output": stdout + marker + stderr, "stdout": stdout}
 
 
+def is_card_copy(path: str) -> bool:
+    """Whether git's untracked ``path`` is the checkout Hermes keeps for a worktree card. Only for a checkout git ends it with a slash."""
+    return re.fullmatch(r"\.worktrees/[^/]+/", path) is not None
+
+
 def _run_command(command_text: str, tokens: list[str], *, workdir: Path, timeout: int) -> dict[str, object]:
     try:
         run = run_verification_command(tokens, workdir=workdir, timeout=timeout)
