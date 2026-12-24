@@ -501,7 +501,7 @@ class _Folders:
                 return
 
 
-def _nested_shell_command(args: list[str], shell: str) -> str | None:
+def _nested_shell_command(args: list[str], shell: str = "sh") -> str | None:
     """The command string of ``<shell> -c '<string>'``, or None when it takes no ``-c``.
 
     It is the first word after all options, not the one after ``-c``

@@ -502,6 +502,16 @@ class SharedGitGuardTests(_SharedGitFixture):
             ),
         )
 
+    def test_nested_shell_command_accepts_single_argument_callers(self) -> None:
+        from omh.plugin_bundle.omh import dag_shared_git
+
+        self.assertEqual(dag_shared_git._nested_shell_command(["-c", "echo x > src/x.py"]), "echo x > src/x.py")
+        self.assertEqual(
+            dag_shared_git._nested_shell_command(["-euo", "pipefail", "-c", "git stash"]),
+            "git stash",
+        )
+        self.assertIsNone(dag_shared_git._nested_shell_command(["script.sh", "arg"]))
+
     def test_cd_dash_and_bare_cd_follow_the_shell(self) -> None:
         other = (self.home.omh.parent / "unrelated-repo").resolve()
         house = (self.home.omh.parent / "house").resolve()
