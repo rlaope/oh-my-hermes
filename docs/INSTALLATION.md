@@ -525,8 +525,11 @@ wake pipe on real Windows pipes.
   prompts a redraw prints. A
   path such as `src/a.py`, a `/name` nothing answers to and
   a word with a slash inside it stay plain. An explicit `/dag <task>` or
-  `DAG: <task>` has the same effect as the old command. A bare `/dag`
-  opens the graph and keeps its ordinary slash style. While the draft holds `dag-ulw`,
+  `DAG: <task>` has the same effect as the old command. `/dag`, `/agents` and
+  `/persistent` light up as soon as you have typed them, each in its mode's
+  colours, and go plain again when a control such as `status` follows. The
+  colour shows the mode, it starts nothing: a bare `/dag` sent as it is still
+  opens the graph. While the draft holds `dag-ulw`,
   `dag ulw` or `/dag-ulw` (any case, as a whole word), its letters run
   violet, magenta, pink and lavender with a brighter band sweeping through
   them, and the composer's two rules are drawn heavy (`━`) in the same
