@@ -882,7 +882,9 @@ without live events neither count outlives the hub.
   `conduit-inbox.sqlite3` and Conduit pages (64 KiB preview; HTML flattened to
   inert text; encrypted payloads shown as `[encrypted conduit payload]`),
   `state.db` transcript `MEDIA:` lines and tool outputs (16 KiB per-message
-  scan cap), read-only Kanban ticket listing (`KanbanClient.list`), and
+  scan cap; never from a hidden, archived or delegated session, by the session
+  picker's own rule; shown as stored, with no secret masking, as on the bot
+  board), read-only Kanban ticket listing (`KanbanClient.list`), and
   text-like Kanban attachments inside the board attachment root (25 MiB cap;
   symlinks, non-regular files, and NUL bytes rejected). Unavailable optional
   plugin RPCs do not block local Signals snapshots (prior active cards show an

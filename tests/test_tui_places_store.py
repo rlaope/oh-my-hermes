@@ -151,9 +151,33 @@ class PlacesStoreTest(unittest.TestCase):
         rows, state = store.read_cron_suggestions(self.home)
         self.assertEqual((state.status, [(row.id, row.created_at) for row in rows]), ('ok', [('a', None)]))
 
+    def test_artifacts_leave_out_sessions_the_picker_hides(self):
+        with closing(sqlite3.connect(self.db)) as conn:
+            conn.executescript(SESSIONS_SCHEMA + """
+                ALTER TABLE sessions ADD COLUMN source TEXT;
+                ALTER TABLE sessions ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
+            """)
+            for sid, source, hidden, archived, config in (
+                ('chat', 'local', 0, 0, None), ('cron-run', 'cron', 0, 0, 'not json'),
+                ('hidden', 'local', 1, 0, '{}'), ('archived', 'local', 0, 1, '{}'),
+                ('child', 'subagent', 0, 0, '{"_delegate_from": "hidden"}'),
+            ):
+                conn.execute('INSERT INTO sessions (id, source, hidden, archived, model_config) VALUES (?, ?, ?, ?, ?)',
+                             (sid, source, hidden, archived, config))
+                for role, content in (('tool', 'output'), ('assistant', 'MEDIA: /tmp/보고서.png')):
+                    conn.execute('INSERT INTO messages (session_id, role, content, timestamp) VALUES (?, ?, ?, ?)',
+                                 (sid, role, content, STAMP))
+            conn.commit()
+        entries, state = store.read_transcript_artifacts(self.home)
+        self.assertEqual(state.status, 'ok')
+        self.assertEqual(sorted((entry.session_id, entry.kind) for entry in entries),
+                         [(sid, kind) for sid in ('chat', 'cron-run') for kind in ('tool_output', 'transcript_media')])
+
     def test_tool_output_size_is_the_stored_size_not_the_preview(self):
         with closing(sqlite3.connect(self.db)) as conn:
             conn.executescript(SESSIONS_SCHEMA)
+            self.add_session(conn, 's')
             conn.execute("INSERT INTO messages VALUES (1, 's', 'tool', ?, ?, 1)", ('가' * 50_000, STAMP))
             conn.commit()
         (entry,), _state = store.read_transcript_artifacts(self.home)
@@ -511,6 +535,8 @@ class PlacesStoreTest(unittest.TestCase):
         with closing(sqlite3.connect(h4 / 'state.db')) as conn, conn:
             conn.execute('CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT)')
             conn.execute("INSERT INTO messages VALUES (1, 's1', 'assistant', 'MEDIA: /tmp/shot.png')")
+            conn.execute('CREATE TABLE sessions (id TEXT PRIMARY KEY)')
+            conn.execute("INSERT INTO sessions VALUES ('s1')")
         t_items, t_state = store.read_transcript_artifacts(h4)
         self.assertEqual(t_state.status, 'ok')
         self.assertEqual(t_items[0].content_type, 'image/png')

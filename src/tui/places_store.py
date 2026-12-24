@@ -30,6 +30,7 @@ from ..plugin_bundle.omh.sqlite_readonly import connect_readonly
 from .bot_board import _no_connection_open
 from .escapes import strip_escapes
 from .markdown import clean_text
+from .profile_sessions import visible_session
 
 DB_BUSY_TIMEOUT_SECONDS: float = 0.25
 MAX_TEXT: int = 4096
@@ -1327,6 +1328,10 @@ def read_transcript_artifacts(
         if "active" in cols:
             where_parts.append("active = 1")
         where_parts.append("(role = 'tool' OR content LIKE '%MEDIA:%')")
+        # What the session picker hides stays out of here too. Its source list does not apply: a scheduled run's
+        # output belongs in Places.
+        where_parts.append("EXISTS (SELECT 1 FROM sessions s WHERE s.id = messages.session_id"
+                           f"{visible_session(_table_columns(conn, 'sessions'))})")
         sql = (
             f"SELECT {', '.join(select_cols)} FROM messages "
             f"WHERE {' AND '.join(where_parts)} "
