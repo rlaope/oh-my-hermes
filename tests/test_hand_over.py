@@ -280,7 +280,8 @@ class ChatTests(HandOverCase):
     """Every chat a person writes in can file a card, connected before or after; what nobody chats in stays as it was."""
 
     CHATS = ("cli", "discord", "telegram", "slack")
-    OTHERS = {"email": "[hermes-email]", "webhook": "[hermes-webhook]", "api_server": "[hermes-api-server]", "cron": "[hermes-cron]"}
+    OTHERS = {"email": "[hermes-email]", "webhook": "[hermes-webhook]", "api_server": "[hermes-api-server]", "cron": "[hermes-cron]", "a2a": "[hermes-a2a]",
+              "acp": "[hermes-acp]", "msgraph_webhook": "[context_engine]"}
 
     def boards(self, *places: str, paths: OmhPaths | None = None) -> list[str]:
         """Those of `places` where a session gets the `kanban` tools: Hermes' own answer where it is installed, else its rule."""
@@ -314,6 +315,7 @@ class ChatTests(HandOverCase):
         self.assertIn("toolsets: [web, hermes-cli, kanban]  # mine\n", self.text(), "their order and entries stay")
 
     def test_what_nobody_chats_in_keeps_the_tools_it_had(self) -> None:
+        self.assertEqual({"", *self.OTHERS}, {*main_session._MACHINES, main_session._ANYBODY}, "where the chat does not hand over")
         # A card starts a worker with a shell, which a webhook has none of on purpose; a mail could only be answered any more.
         self.write(f"{SMALL}platform_toolsets:\n  webhook: [web]\n")
         hand_over.switch(self.paths, True)
@@ -454,7 +456,7 @@ class CommandTests(HandOverCase):
         new, home = self.text(), OmhPaths(omh_home=self.paths.omh_home, hermes_home=self.root.resolve())
         record = hand_over._recorded(home)
         rows = [path for path in record["wrote"] if path == "toolsets" or path.rpartition(".")[2] in ChatTests.OTHERS]
-        self.assertEqual(len(rows), 5)
+        self.assertEqual(len(rows), 1 + len(ChatTests.OTHERS))
         for command in (["setup", "--no-interactive", "--no-menubar"], ["update"]):
             with self.subTest(command=command[0]):
                 old = "".join(line for line in new.splitlines(True) if line.strip().partition(":")[0] not in {row.rpartition(".")[2] for row in rows})

@@ -5053,7 +5053,9 @@ could not give the file back, nothing changes and the command says why.
 | Setting | Value | What for |
 | --- | --- | --- |
 | `plugins.entries.omh.settings.main_session` | `free` | the chat hands work over, and cards are held to their contract |
+| `toolsets` | `[hermes-cli, kanban]`, or `kanban` added to your own list | every messenger without a tool list of its own can file a card, also one you connect later |
 | `platform_toolsets.<platform>` | `kanban` added to every list that is there | the chat can file a card. `x_search` goes in beside it, since Hermes would otherwise drop X search for an xAI login. Without a `cli` list one is added |
+| `platform_toolsets.` `email`, `webhook`, `api_server`, `cron`, `a2a`, `acp`, `msgraph_webhook` | the tools Hermes gives them anyway | nobody hands work over there, so `toolsets` must not give them the board. A list of yours stays |
 | `kanban.default_assignee` | the profile itself | who works the cards. Hermes runs a card in a session of its own, so no second profile is needed. Name another profile here and the chat gives its work to that one, once `omh handover on --profile <name>` ran for it |
 | `kanban.auto_decompose` | `false` | a worker's second question waits for you. With Hermes' default, `true`, Hermes plans such a task anew and runs it without your answer |
 | `delegation.oneshot_max_children` | `3` | a worker may start three helpers; Hermes' default is two |
@@ -5066,11 +5068,15 @@ Worth setting yourself:
 | `kanban.dispatch_interval_seconds` | `2` (Hermes' default is 60) | a worker starts within about 2 seconds of the hand-over instead of up to a minute |
 | `display.platforms.<platform>.tool_progress` and `.interim_assistant_messages` | `off` and `false`, messaging chats only | nothing; the chat sends only the two messages |
 
-The project has to be a git repository, since a check counts for a commit. A
-platform without a list of its own in `platform_toolsets`, such as Matrix, keeps
-doing the work in the chat. Do not shorten `platform_toolsets.cli` for this,
-because the app, the terminal and every worker read it. Without the board tools a
-chat keeps all its tools. Open a new chat after switching.
+The project has to be a git repository, since a check counts for a commit. Do not
+shorten `platform_toolsets.cli` for this, because the app, the terminal and every
+worker read it. Without the board tools a chat keeps all its tools and does the
+work itself. That is so where you left `kanban` unticked in `hermes tools` or in
+Hermes' setup, since OMH does not tick it for you; `omh doctor` names such a chat
+and the command that changes it. Open a new chat after switching.
+
+An install that got the hand-over before messengers had it is brought up to date
+by the next `omh setup` or `omh update`, once. What you took out stays out.
 
 The main profile's gateway (`hermes gateway start`) starts every worker. While it
 does not run, or the board lets nothing start, the chat does the work itself with

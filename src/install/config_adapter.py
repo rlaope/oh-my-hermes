@@ -2555,7 +2555,7 @@ def _remove_skills_items(
 
         def close_block() -> None:
             nonlocal header
-            if key == "disabled" and header is not None and count and not kept:
+            if key == "disabled" and header is not None and not kept:
                 output[header] = f"{' ' * indent}disabled: []{_trailing_comment(output[header].partition(':')[2])}"
             header = None
 
