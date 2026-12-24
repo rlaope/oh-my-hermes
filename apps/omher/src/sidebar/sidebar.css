@@ -362,19 +362,36 @@
 .bot-p .omh-recall-status {
   height: 17px;
 }
-/* the typing dots end the preview text (not the row): the live preview only takes the width it needs */
-.bot-p.live {
-  flex: 0 1 auto;
+/* the mark on the face (FaceMark): the unread count, or three moving dots while the bot writes, in the theme's accent.
+   Held by its right edge, so a wider pill grows over the face and never onto the name; the edge in the sidebar's colour
+   parts it from the picture and the live ring under it */
+.bot-mark {
+  position: absolute;
+  z-index: 1;
+  top: -5px;
+  right: -6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 9999px;
+  background: var(--accent-fill);
+  color: var(--on-accent);
+  box-shadow: 0 0 0 2px var(--side);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 17px;
+  font-variant-numeric: tabular-nums;
 }
-.bot-r2 .ui-typing {
-  margin-left: 7px;
-  /* sit on the x-height middle of the 12px preview, not the line box middle */
-  transform: translateY(1.5px);
+.bot.active .bot-mark {
+  box-shadow: 0 0 0 2px var(--active-row);
 }
-/* --muted at near full strength: at 3px a dimmed dot disappears */
-.bot-r2 .ui-typing i {
-  --dot-rest: 0.85;
-  background: var(--muted);
+.bot-mark .ui-typing i {
+  --dot-rest: 0.7;
+  background: var(--on-accent);
 }
 /* the live step's command or path in mono, as the activity line shows it */
 .bot-p.live code {
