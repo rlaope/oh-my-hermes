@@ -157,7 +157,15 @@ function DeleteSection({ bot }: { bot: Bot }) {
         {t("del.menu")}
       </button>
       <span>{t("del.pageHint")}</span>
-      {open && <DeleteBotDialog bot={bot} opener={opener} onClose={() => setOpen(false)} />}
+      {open && (
+        <DeleteBotDialog
+          bot={bot}
+          opener={opener}
+          // deleting it opens All bots (bots/remove.ts)
+          next={() => document.querySelector<HTMLElement>("[data-testid=settings-nav-bots]")}
+          onClose={() => setOpen(false)}
+        />
+      )}
     </div>
   );
 }

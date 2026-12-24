@@ -39,8 +39,26 @@ export function profileFolder(home: string | undefined, bot: string): string {
   return `${home.replace(/[\\/]+$/, "")}${sep}profiles${sep}${bot}`;
 }
 
-/** `opener`: the button that opened it, for a browser that did not focus it on the press. */
-export function DeleteBotDialog({ bot, onClose, opener }: { bot: Bot; onClose: () => void; opener?: RefObject<HTMLElement | null> }) {
+/** The sidebar row beside the bot's: the next one, or the one before the last; Add a bot when it is the only one. */
+function rowBeside(bot: string): HTMLElement | null {
+  const rows = [...document.querySelectorAll<HTMLElement>("button.bot")];
+  const at = rows.findIndex((r) => r.dataset.testid === `bot-${bot}`);
+  return rows[at + 1] ?? rows[at - 1] ?? document.querySelector<HTMLElement>(".side-add-bot");
+}
+
+/** `opener`: the button that opened it, for a browser that did not focus it on the press. `next`: what takes the
+ *  keyboard once the bot is deleted; the sidebar row beside it when not given. */
+export function DeleteBotDialog({
+  bot,
+  onClose,
+  opener,
+  next,
+}: {
+  bot: Bot;
+  onClose: () => void;
+  opener?: RefObject<HTMLElement | null>;
+  next?: () => HTMLElement | null;
+}) {
   const s = useStore();
   const block = useDeleteBlock(bot);
   const [info, setInfo] = useState<BotInfo | null | undefined>(undefined);
@@ -51,7 +69,7 @@ export function DeleteBotDialog({ bot, onClose, opener }: { bot: Bot; onClose: (
   const field = useRef<HTMLInputElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
-  useReturnFocus(box, () => opener?.current ?? null);
+  useReturnFocus(box, () => opener?.current ?? null, next ?? (() => rowBeside(bot.name)));
 
   useEffect(() => {
     let live = true;

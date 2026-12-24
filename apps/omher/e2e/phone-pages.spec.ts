@@ -97,7 +97,35 @@ for (const [width, lang] of [[390, "en"], [390, "ko"], [320, "en"]] as const) {
     await expect(p.getByTestId("room-settings-pop")).toBeInViewport({ ratio: 1 });
     await p.getByTestId("room-settings-btn").tap();
 
+    // the keyboard goes through the header in the order it is drawn: row by row, left to right
+    const order = await p.evaluate(() => {
+      const top = document.querySelector(".rm-top")!;
+      const drawn = (e: Element) => {
+        const r = e.getBoundingClientRect();
+        return (r.top + r.height / 2 - top.getBoundingClientRect().top > 52 ? 10_000 : 0) + r.left;
+      };
+      const els = [...top.querySelectorAll("button")].filter((e) => e.checkVisibility());
+      const name = (e: Element) => e.getAttribute("data-testid") ?? e.textContent;
+      return { tab: els.map(name), drawn: [...els].sort((a, b) => drawn(a) - drawn(b)).map(name) };
+    });
+    expect(order.tab.length).toBe(6);
+    expect(order.tab).toEqual(order.drawn);
+
     const more = p.getByTestId("room-more");
+    await more.focus();
+    await p.keyboard.press("Enter");
+    await expect(p.locator(".rm-more-pop")).toBeVisible();
+    await p.keyboard.press("Tab");
+    await expect(p.getByTestId("room-refresh")).toBeFocused();
+    await p.keyboard.press("Escape");
+    await expect(p.locator(".rm-more-pop")).toHaveCount(0);
+    await expect(more).toBeFocused();
+    await p.keyboard.press("Enter");
+    await p.keyboard.press("Tab");
+    await p.keyboard.press("Enter");
+    await expect(p.locator(".rm-more-pop")).toHaveCount(0);
+    await expect(more).toBeFocused();
+
     await more.tap();
     expect(await faults(p, ".rm-more-pop button")).toEqual([]);
     const reads = async () => ((await mock("mock.calls")).calls as { op: string }[]).filter((c) => c.op === "rooms.state").length;
@@ -157,3 +185,46 @@ for (const [width, lang] of [[390, "en"], [390, "ko"], [320, "en"]] as const) {
     await p.context().close();
   });
 }
+
+test("a room made elsewhere says so on a phone, however long its name", async ({ page, browser }) => {
+  await mock("mock.roomSeed", { room_id: "room-long", name: "Quarterly planning and release coordination", members: ["kami", "friren"], origin: "elsewhere", driver_status: "blocked" });
+  const p = await phone(browser, page, 320, "en");
+  await p.locator(".menu-b").tap();
+  await p.getByTestId("side-room-room-long").tap();
+  await expect(p.locator(".rm-top .pg-btn.danger")).toBeVisible();
+  expect(await faults(p, ".menu-b, .rm-top button, .rm-top .rm-status, .rm-top .rm-mode-tag")).toEqual([]);
+  expect(await p.locator(".rm-ws-tab").evaluateAll((els) => els.map((e) => e.scrollWidth - e.clientWidth))).toEqual([0, 0]);
+  const badge = p.getByTestId("room-elsewhere-badge");
+  await expect(badge).toBeInViewport({ ratio: 1 });
+  expect(await badge.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
+  await p.context().close();
+});
+
+test("a finger reaches Save in Room settings on a short phone", async ({ page, browser }) => {
+  await mock("mock.roomSeed", { room_id: "room-eng", name: "Engineering", members: ["kami", "friren", "default"], can_edit_members: true });
+  await mock("rooms.context", { bot: "kami", room_id: "room-eng", purpose: "", notes: "", routing: "lead", lead_member_id: "kami" });
+  const p = await phone(browser, page, 375, "en");
+  await p.locator(".menu-b").tap();
+  await p.getByTestId("side-room-room-eng").tap();
+  await p.setViewportSize({ width: 375, height: 667 });
+  await p.getByTestId("room-settings-btn").tap();
+  const pop = p.getByTestId("room-settings-pop");
+  await expect(p.getByTestId("room-lead-kami")).toBeVisible();
+  await expect(pop).toBeInViewport({ ratio: 1 });
+  expect(await pop.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
+
+  const cdp = await p.context().newCDPSession(p);
+  const touch = (type: string, y?: number) =>
+    cdp.send("Input.dispatchTouchEvent", { type: type as "touchStart", touchPoints: y === undefined ? [] : [{ x: 187, y }] });
+  for (let i = 0; i < 3; i++) {
+    await touch("touchStart", 500);
+    for (let y = 480; y >= 120; y -= 20) await touch("touchMove", y);
+    await touch("touchEnd");
+  }
+  const save = p.getByTestId("room-settings-save");
+  await expect(save).toBeInViewport({ ratio: 1 });
+  expect(await faults(p, "[data-testid=room-settings-save], [data-testid=room-disband-btn]")).toEqual([]);
+  await save.tap();
+  await expect(pop).toHaveCount(0);
+  await p.context().close();
+});

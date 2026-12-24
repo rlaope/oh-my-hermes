@@ -1,7 +1,7 @@
 // Small faults of the pages outside the chat, held by measurement: words clear of a segment's edge, one height for a
 // button, an icon in the middle of its tile, cards that do not touch, and the keyboard back on the button that opened
 // a dialog.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const NOW = Math.floor(Date.now() / 1000);
@@ -188,4 +188,64 @@ test("Escape in Delete bot returns the keyboard to the button or the row that op
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("delete-dialog")).toHaveCount(0);
   await expect(page.getByTestId("bot-more-friren")).toBeFocused();
+});
+
+/** Deletes the bot the open dialog names, by keyboard and pointer as a person does. */
+async function confirmDelete(page: Page, bot: string) {
+  await page.getByTestId("delete-name").fill(bot);
+  await page.getByTestId("delete-go").click();
+  await expect(page.getByTestId("delete-dialog")).toHaveCount(0);
+  await expect(page.getByTestId(`bot-${bot}`)).toHaveCount(0);
+}
+
+for (const [bot, next] of [["friren", "default"], ["omh-tui", "default"]] as const) {
+  test(`deleting ${bot} from its row moves the keyboard to the row beside it`, async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+    await page.getByTestId(`bot-${bot}`).hover();
+    await page.getByTestId(`bot-more-${bot}`).click();
+    await page.getByTestId("row-delete").click();
+    await confirmDelete(page, bot);
+    await expect(page.getByTestId(`bot-${next}`)).toBeFocused();
+  });
+}
+
+test("deleting a bot from its Settings page moves the keyboard to All bots in the list of pages", async ({ page }) => {
+  await settings(page, "bots");
+  await page.getByTestId("bot-card-friren").click();
+  await page.getByTestId("bp-delete-open").click();
+  await confirmDelete(page, "friren");
+  await expect(page.getByTestId("settings-page-bots")).toBeVisible();
+  await expect(page.getByTestId("settings-nav-bots")).toBeFocused();
+});
+
+test("Escape in Connect over SSH returns the keyboard to Add a bot, from New bot and from the list of bots here", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  const add = page.getByRole("button", { name: "Add a bot" });
+  for (const here of [false, true]) {
+    await add.click();
+    if (here) await page.getByTestId("addbot-tab-here").click();
+    await page.getByTestId("addbot-ssh").click();
+    await expect(page.getByTestId("peer-host")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("peer-card")).toHaveCount(0);
+    await expect(add).toBeFocused();
+  }
+});
+
+test("Escape in Connect over SSH returns the keyboard to the Terminals and Settings buttons that open it", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  const back = async (opener: Locator) => {
+    await opener.click();
+    await expect(page.getByTestId("peer-host")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("peer-card")).toHaveCount(0);
+    await expect(opener).toBeFocused();
+  };
+  await back(page.getByTestId("session-add-machine"));
+  await page.getByTestId("nav-settings").click();
+  await page.getByTestId("settings-nav-general").click();
+  await back(page.getByTestId("remote-add"));
 });

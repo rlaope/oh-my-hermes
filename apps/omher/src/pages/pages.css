@@ -2367,7 +2367,8 @@
   flex: 1 1 0;
   height: 52px;
 }
-/* the name comes first: a tag that does not fit beside it wraps out of the one line shown (Room settings has it too) */
+/* the name comes first: a routing tag that does not fit beside it wraps out of the one line shown (Room settings has the
+   routing too; "elsewhere" is on the second row) */
 .window.narrow .rm-top .rm-top-meta {
   flex: 1 1 0;
   min-width: 0;
@@ -2384,22 +2385,18 @@
 .window.narrow .rm-top .rm-icon-btn {
   justify-content: center;
 }
-.window.narrow .rm-top:has(.rm-ws-tabs) .rm-chat-ctrl {
-  display: contents;
+.window.narrow .rm-top .rm-chat-ctrl {
+  gap: 6px;
 }
-.window.narrow .rm-top:has(.rm-ws-tabs)::after {
-  content: "";
-  order: 1;
-  flex: 0 0 100%;
-}
-.window.narrow .rm-top .rm-ws-tabs {
-  order: 2;
-  flex: 1 1 0;
+.rm-top-row2 {
+  flex: 0 0 calc(100% + 38px);
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin: 0 0 8px -38px;
 }
-.window.narrow .rm-top .rm-status {
-  order: 3;
-  margin-bottom: 8px;
+.rm-top-row2 > .rm-ws-tabs {
+  flex: 1 1 0;
 }
 .window.narrow .rm-ws-tab {
   flex: 1 1 0;
@@ -2415,6 +2412,10 @@
   top: 56px;
   right: 10px;
   width: min(320px, calc(100% - 20px));
+  /* on a short phone it scrolls, so Save at its end stays in reach, above the on-screen keyboard too */
+  max-height: calc(100dvh - var(--vv-bottom, 0px) - var(--vv-top, 0px) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 66px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .rm-more {
   position: relative;
