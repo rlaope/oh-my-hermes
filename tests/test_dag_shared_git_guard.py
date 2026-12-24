@@ -642,10 +642,11 @@ class SharedGitGuardTests(_SharedGitFixture):
         root = (self.home.omh.parent / "real").resolve()
         _git(self.repo, "clone", "-q", ".", str(root))
         _git(root, "checkout", "-q", "-b", "topic")
-        (root / "src" / "api.py").write_text("api = 2\n", encoding="utf-8")
+        (root / "src" / "api.py").write_text("api = 2\n", encoding="utf-8", newline="\n")
         _git(root, "commit", "-qam", "topic")
         for name, args in (("fix.patch", ("diff", "main", "topic")), ("fix.mbox", ("format-patch", "--stdout", "main"))):
-            (root / name).write_bytes(_git(root, *args).encode())
+            raw = subprocess.run(["git", *args], cwd=root, env=GIT_ENV, capture_output=True, check=True).stdout
+            (root / name).write_bytes(raw)
         _git(root, "checkout", "-q", "main")
         _git(root, "apply", "fix.patch")
         # `src/api.py` now differs from the mail's base: `am` stops, and has a current patch to show.
@@ -655,7 +656,7 @@ class SharedGitGuardTests(_SharedGitFixture):
         path = root / "src" / "api.py"
         for state, change in (
             ("clean", lambda: None),
-            ("touched", lambda: os.utime(path, (1, 1))),  # git would refresh its index entry
+            ("touched", lambda: os.utime(path, (1_700_000_000, 1_700_000_000))),  # git would refresh its index entry
             ("deleted", path.unlink),
         ):
             change()
