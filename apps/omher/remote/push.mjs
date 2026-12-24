@@ -1210,7 +1210,8 @@ export function createPushService({
     // the first job alone, so the banner says them all or nothing.
     const jobs = approval && Array.isArray(ev.jobs) && ev.jobs.length ? ev.jobs : null;
     const raw = jobs ? jobs.map((j) => j?.name).join(", ") : approval ? ev.command : ev.question;
-    const legible = fitsBanner(raw, 96) && fitsBanner(bot, 36);
+    // a character that draws nothing could hide a part of a command; in a question it is only an emoji's
+    const legible = fitsBanner(raw, 96) && fitsBanner(bot, 36) && !(approval && /[\p{Default_Ignorable_Code_Point}\u2800]/u.test(raw));
     const actions = [];
     const optionMap = new Map();
     if (legible && approval) {

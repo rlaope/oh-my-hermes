@@ -122,6 +122,14 @@ function Jobs({ bot, item, busy, statusId, label }: { bot: string; item: Approva
   );
 }
 
+/** A command with each character that draws nothing or reorders the line as its escape. Hermes sends it so already; an
+ *  agent of a terminal session does not. */
+const written = (command: string) =>
+  command.replace(/(?![\n\t])[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/gu, (ch) => {
+    const hex = ch.codePointAt(0)!.toString(16);
+    return hex.length > 4 ? `\\u{${hex}}` : hex.length > 2 ? `\\u${hex.padStart(4, "0")}` : `\\x${hex.padStart(2, "0")}`;
+  });
+
 function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   const s = useStore();
   const open = useOpen(bot, item);
@@ -232,7 +240,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
         {item.command && !tool && !jobs && !item.denyOnly && (
           <div className="card-shell">
             <span aria-hidden="true">›</span>
-            <pre className="card-cmd">{item.command}</pre>
+            <pre className="card-cmd">{written(item.command)}</pre>
           </div>
         )}
         {item.plan && (

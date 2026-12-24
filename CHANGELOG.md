@@ -11,6 +11,10 @@ All notable changes will be documented here.
   Allow waits until you open the rest. With no command, or with a part hidden because it
   looks like a secret, only Deny is offered. A room whose bots could not be woken no
   longer offers a Discard that Hermes refuses.
+- **omher: an approval card shows the whole command.** A long one scrolled in a small box,
+  so its end could be missed with Allow in reach. It is now drawn to its end, and hidden
+  characters are written out. A phone notification offers no answer for a command with a
+  character that draws nothing.
 - **omher: several scheduled jobs on one card can be allowed again.** Hermes v1.1.0
   asks once for all the jobs it proposes, and Allow failed there. The card now has a
   checkbox per job, and only the ticked ones are saved. A phone notification for such a

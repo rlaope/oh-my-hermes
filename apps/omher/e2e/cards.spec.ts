@@ -61,6 +61,21 @@ test.beforeEach(async () => {
   await mock("mock.reset");
 });
 
+test("approval: a long command is drawn to its end before the answers", async ({ page }) => {
+  await open(page);
+  await mock("mock.emit", { events: [
+    { event: "turn.start", bot: "kami" },
+    { event: "approval.request", bot: "kami", request_id: "long", title: "Run shell command",
+      command: `${"echo step\n".repeat(40)}rm -rf ~/work`, choices: ["deny", "once"] },
+  ] });
+  const card = page.getByTestId("card-approval");
+  const cmd = card.locator(".card-cmd");
+  await expect(cmd).toContainText("rm -rf ~/work");
+  expect(await cmd.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1); // no scroll of its own
+  const end = await cmd.evaluate((el) => el.getBoundingClientRect().bottom);
+  expect((await card.getByRole("button", { name: "Allow once", exact: true }).boundingBox())!.y).toBeGreaterThanOrEqual(end);
+});
+
 test("approval: compact controls keep a risky command deny-first and Deny stops the turn", async ({ page }) => {
   const events = recordEvents(page);
   await open(page);

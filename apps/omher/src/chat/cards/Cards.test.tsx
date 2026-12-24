@@ -77,6 +77,11 @@ describe("open approval card", () => {
     expect(text(html)).toContain("DenyAllow once");
   });
 
+  it("writes out a character of the command that draws nothing or reorders it", () => {
+    const html = render({ command: "echo ok \u202e# fr- mr\u2066\u3164\ufe0f\r\x1b[8m\n\tls 한글" });
+    expect(html).toContain('<pre class="card-cmd">echo ok \\u202e# fr- mr\\u2066\\u3164\\ufe0f\\x0d\\x1b[8m\n\tls 한글</pre>');
+  });
+
   it("names a plugin tool and keeps the rule's reason as text without inventing a shell command", () => {
     const command = "<terminal> (plugin approval rule)";
     const title = "Print `printf ready` once.\nAsked by the OMH toolcall rule <check>.";
