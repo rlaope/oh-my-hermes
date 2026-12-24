@@ -506,7 +506,7 @@ class DoctorTests(HandOverCase):
         free = "  entries:\n    omh:\n      settings:\n        main_session: free\n"
         self.write(f"{SMALL}{free}platform_toolsets:\n  cli: [hermes-cli, kanban]\n  telegram: [web]\n")
         self.assertIn("ok", self.found()[0], "no messenger is connected")
-        self.assertIn("ok", self.found(True, "webhook", "email", "shop:slack")[0], "nobody hands work over there, and a bot's chat reads another config")
+        self.assertIn("ok", self.found(True, "webhook", "email", "homeassistant", "shop:slack")[0], "nobody hands work over there, and a bot's chat reads another config")
         again, telegram, irc = "`omh handover off` and then `omh handover on`", "`hermes tools enable kanban --platform telegram`", "`hermes tools enable kanban --platform irc`"
         for connected, said, helps in ((("discord",), "in: discord", again), (("telegram",), "in: telegram", telegram), (("irc",), "in: irc", f"{irc}, if only people you trust write there"),
                                        (("discord", "slack", "telegram"), "in: discord, slack, telegram", f"{again}; {telegram}")):

@@ -1006,7 +1006,7 @@ def hand_over_checks(paths: OmhPaths, config_text: str) -> list[Check]:
             states = record.get("platforms")
             connected = [name for name, entry in (states if isinstance(states, dict) else {}).items() if isinstance(entry, dict) and entry.get("state") == "connected"]
             # `shop:discord` is a bot profile's, which reads another config.
-            off = without_board(config_text, paths.hermes_home, ["cli", *(name for name in connected if ":" not in name and name not in {*_MACHINES, _ANYBODY})])
+            off = without_board(config_text, paths.hermes_home, ["cli", *(name for name in connected if ":" not in name and name not in {*_MACHINES, _ANYBODY, "homeassistant"})])
     except (OSError, ValueError) as exc:
         problem = str(exc)
     why, _, action = (problem or off).partition(". ")
