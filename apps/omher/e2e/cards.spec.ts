@@ -153,6 +153,69 @@ for (const [name, lines] of [["Allow once", 3], ["Deny", 6]] as const) for (cons
   });
 }
 
+for (const phone of [false, true]) {
+  test.describe(phone ? "with a finger" : "with a wheel", () => {
+    test.use({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 820 }, hasTouch: phone, isMobile: phone });
+
+    test("approval: a press right after the person's own scroll counts", async ({ page }) => {
+      await open(page);
+      await mock("mock.emit", { held: true, events: [{ event: "turn.start", bot: "kami" }, ask("long", `${SHELL}${"echo step\n".repeat(60)}ls`)] });
+      const card = page.getByTestId("card-approval");
+      const allow = card.getByRole("button", { name: "Allow once", exact: true });
+      await card.getByTestId("ask-show-all").click();
+      await card.evaluate((el) => el.scrollIntoView({ block: "start" }));
+      await expect(allow).not.toBeInViewport();
+      await page.waitForTimeout(800);
+      const top = () => allow.evaluate((el) => el.getBoundingClientRect().top);
+      const { width, height } = page.viewportSize()!;
+      const cdp = await page.context().newCDPSession(page);
+      await page.mouse.move(width / 2, height / 2);
+      const scroll = (by: number) => phone
+        ? cdp.send("Input.synthesizeScrollGesture", { x: width / 2, y: height / 2, yDistance: -by, speed: 3000, gestureSourceType: "touch" })
+        : page.mouse.wheel(0, by);
+      const still = async () => {
+        for (let was = NaN, now = await top(); now !== was; now = await top()) {
+          was = now;
+          await page.waitForTimeout(40);
+        }
+      };
+      for (const by of [500, 500, 500, 500, -100]) {
+        await scroll(by);
+        await still();
+      }
+      await page.waitForTimeout(700);
+      // the last bit down to the answer, and the press as soon as the page stands
+      const before = await top();
+      await scroll(300);
+      await expect.poll(async () => before - (await top()), { intervals: [10] }).toBeGreaterThan(30);
+      await still();
+      const { x: left, y, width: wide, height: tall } = (await allow.boundingBox())!;
+      const [x, moved] = [left + wide / 2, y + tall / 2];
+      if (phone) await page.touchscreen.tap(x, moved);
+      else await page.mouse.click(x, moved);
+      await expect.poll(async () => (await calls("approval.respond")).length, { timeout: 2000 }).toBe(1);
+    });
+  });
+}
+
+test("approval: a press does not count when new content has just moved the card", async ({ page }) => {
+  await open(page);
+  await mock("mock.emit", { held: true, events: [{ event: "turn.start", bot: "kami" }, ask("q0", "echo first")] });
+  const allow = page.getByTestId("card-approval").getByRole("button", { name: "Allow once", exact: true }).first();
+  await expect(allow).toBeEnabled();
+  await page.waitForTimeout(700);
+  const top = () => allow.evaluate((el) => el.getBoundingClientRect().top);
+  const before = await top();
+  await mock("mock.emit", { held: true, events: [ask("q1", "echo second")] });
+  await expect.poll(async () => before - (await top()), { intervals: [10] }).toBeGreaterThan(60);
+  const box = (await allow.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.waitForTimeout(300);
+  expect(await calls("approval.respond")).toEqual([]);
+  await answer(allow);
+  await expect.poll(async () => (await calls("approval.respond")).length).toBe(1);
+});
+
 test("approval: compact controls keep a risky command deny-first and Deny stops the turn", async ({ page }) => {
   const events = recordEvents(page);
   await open(page);

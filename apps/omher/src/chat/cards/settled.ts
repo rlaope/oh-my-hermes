@@ -1,5 +1,5 @@
 // A press on an answer counts only when that answer stood under the pointer for the last half second: the second click of
-// a double click must not answer the request that just took the first one's place.
+// a double click must not answer the request that just took the first one's place. The person's own scroll is no such move.
 import { useCallback, useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
 
 const SETTLE_MS = 500;
@@ -15,29 +15,57 @@ export function wasThere(places: readonly Place[], now: number, at: { x: number;
     || (at.x >= p.left && at.x <= p.right && at.y >= p.top && at.y <= p.bottom));
 }
 
+/** How far everything around `el` is scrolled, and how large it is. */
+function around(el: HTMLElement | null) {
+  let x = 0, y = 0, size = "";
+  for (let p = el?.parentElement; p; p = p.parentElement) {
+    x += p.scrollLeft;
+    y += p.scrollTop;
+    size += `${p.scrollHeight},${p.clientHeight} `;
+  }
+  return { x, y, size };
+}
+
 /** Follows the buttons in `row` while `what` is asked. `fresh` is true in the first half second of it; `takes` says
  *  whether a click counts. */
 export function useSettled(row: RefObject<HTMLElement | null>, what: string | null) {
   const places = useRef(new Map<Element, Place[]>());
+  const scroll = useRef({ x: 0, y: 0, size: "", grew: 0, hand: 0 });
   const [settled, setSettled] = useState<string | null>(null);
   const look = useCallback(() => {
     const now = performance.now();
+    const s = scroll.current;
+    const { x, y, size } = around(row.current);
+    const [dx, dy] = [s.x - x, s.y - y];
+    if (size !== s.size) s.grew = now;
+    // the chat also scrolls by itself, right after its content changed and until that glide ends
+    const own = s.hand > s.grew || now - s.grew > SETTLE_MS;
+    if ((dx || dy) && !own) s.grew = now;
+    Object.assign(s, { x, y, size });
     for (const button of row.current?.querySelectorAll("button") ?? []) {
       const { left, top, right, bottom } = button.getBoundingClientRect();
-      const past = places.current.get(button) ?? [];
+      let past = places.current.get(button) ?? [];
+      // the person's own scroll takes the places along
+      if (own && (dx || dy)) past = past.map((p) => ({ since: p.since, left: p.left + dx, top: p.top + dy, right: p.right + dx, bottom: p.bottom + dy }));
       const last = past[past.length - 1];
-      if (last && last.left === left && last.top === top && last.right === right && last.bottom === bottom) continue;
-      places.current.set(button, [...past.filter((_, i) => (past[i + 1]?.since ?? now) > now - SETTLE_MS), { since: now, left, top, right, bottom }]);
+      const stays = last && [last.left - left, last.top - top, last.right - right, last.bottom - bottom].every((d) => Math.abs(d) < 1);
+      places.current.set(button, stays ? past
+        : [...past.filter((_, i) => (past[i + 1]?.since ?? now) > now - SETTLE_MS), { since: now, left, top, right, bottom }]);
     }
   }, [row]);
   useLayoutEffect(() => {
     if (what === null) return;
     places.current = new Map();
     look();
+    const hand = () => { scroll.current.hand = performance.now(); };
+    window.addEventListener("wheel", hand, { passive: true });
+    window.addEventListener("touchmove", hand, { passive: true });
     // A clock, not an event: a transition moves a card with no change of the page. A move seen late only holds longer.
     const clock = setInterval(look, 100);
     const timer = setTimeout(() => setSettled(what), SETTLE_MS);
     return () => {
+      window.removeEventListener("wheel", hand);
+      window.removeEventListener("touchmove", hand);
       clearInterval(clock);
       clearTimeout(timer);
     };
