@@ -516,7 +516,8 @@ def receipt_verifies(
     task_id = payload.get("task_id")
     if not isinstance(task_id, str) or not task_id or (expected_task_id and task_id != expected_task_id):
         return False
-    if payload.get("snapshot_mode") not in _VALID_SNAPSHOT_MODES:
+    snapshot_mode = payload.get("snapshot_mode")
+    if not isinstance(snapshot_mode, str) or snapshot_mode not in _VALID_SNAPSHOT_MODES:
         return False
     checks_digest = payload.get("checks_digest")
     if not isinstance(checks_digest, str) or not _SHA256_HEX_RE.fullmatch(checks_digest):
@@ -533,7 +534,8 @@ def receipt_verifies(
             return False
         if not isinstance(check.get("check_id"), str) or not check.get("check_id"):
             return False
-        if check.get("tier") not in _VALID_CHECK_TIERS:
+        tier = check.get("tier")
+        if not isinstance(tier, str) or tier not in _VALID_CHECK_TIERS:
             return False
         if check.get("status") != "passed":
             return False

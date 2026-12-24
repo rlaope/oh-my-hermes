@@ -30,6 +30,7 @@ from omh.plugin_bundle.omh.kanban_readback import (
     READBACK_FIELD_CEILING,
     READBACK_LIST_ROW_CEILING,
     READBACK_PAYLOAD_CEILING,
+    receipt_verifies,
     transform_kanban_readback,
 )
 
@@ -779,6 +780,17 @@ class VerificationReceiptReadbackTest(unittest.TestCase):
                 label, payload = _split(transformed)
                 self.assertEqual(payload[KANBAN_READBACK_KEY]["confidence"], labels.CONFIDENCE_REPORTED_DONE)
                 self.assertNotIn("-> verified", label)
+
+    def test_a_list_or_object_where_a_word_belongs_is_a_refusal_not_a_crash(self) -> None:
+        self.assertTrue(receipt_verifies(self._receipt(), {"id": "t_1a2b3c4d"}, run_id=42))
+        for value in ([], {}, ["detached_commit"], ["unit"], {"unit": True}):
+            check = {**self._receipt()["checks"][0], "tier": value}
+            for field, receipt in (
+                ("snapshot_mode", {**self._receipt(), "snapshot_mode": value}),
+                ("tier", {**self._receipt(), "checks": [check]}),
+            ):
+                with self.subTest(field=field, value=value):
+                    self.assertIs(receipt_verifies(receipt, {"id": "t_1a2b3c4d"}, run_id=42), False)
 
 
 if __name__ == "__main__":

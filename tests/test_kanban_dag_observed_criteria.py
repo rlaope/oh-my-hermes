@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import tempfile
 from types import SimpleNamespace
@@ -14,6 +15,7 @@ from unittest.mock import patch
 from _delegation_state import PARENT, homes
 from _module_patch import patch_modules
 from test_dag_tool import call, handoff, node, slots_table
+from test_kanban_lifecycle_e2e import _STOCK_SCHEMA_SQL, _commit_file
 
 from omh.plugin_bundle.omh import dag_run, kanban_dag_evidence, kanban_lifecycle
 from omh.plugin_bundle.omh.hooks.tool_hooks import pre_tool_call
@@ -27,6 +29,9 @@ from omh.plugin_bundle.omh.kanban_receipt_store import (
     KANBAN_LIFECYCLE_STORE_DIR,
     RECEIPT_SCHEMA_VERSION,
     lifecycle_board_ref,
+    lifecycle_command_digest,
+    lifecycle_workdir_ref,
+    load_lifecycle_receipt,
 )
 from omh.plugin_bundle.omh.tools import evidence_tool
 
@@ -299,46 +304,413 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         self.assertEqual(call(action="settle", run="subjective", node="verify", outcome="accepted")["status"], "ok")
         self.assertIsNone(self._complete())
 
-    def _prepare_lifecycle_reuse(self) -> None:
-        self._define_observed(run="reused", check="python -m unittest test_fixture", prose=False)
-        handoff(self.home, "reused", "build")
-        self.assertEqual(call(action="settle", run="reused", node="build", outcome="accepted")["status"], "ok")
+    @property
+    def _lifecycle_receipt_path(self) -> Path:
+        return (self.home.omh / "runtime" / KANBAN_LIFECYCLE_STORE_DIR / lifecycle_board_ref("dev")
+                / "receipts" / "t_12345678.json")
 
-        store = (
-            self.home.omh
-            / "runtime"
-            / KANBAN_LIFECYCLE_STORE_DIR
-            / lifecycle_board_ref("dev")
-            / "receipts"
-        )
-        store.mkdir(parents=True, exist_ok=True)
-        (store / "t_12345678.json").write_text(
+    def _lifecycle_receipt(self) -> dict:
+        return json.loads(self._lifecycle_receipt_path.read_text(encoding="utf-8"))["receipt"]
+
+    def _write_lifecycle_receipt(self, receipt: dict) -> None:
+        """Store ``receipt`` in the envelope `kanban_lifecycle._persist_and_return_receipt` writes."""
+        path = self._lifecycle_receipt_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
             json.dumps(
                 {
-                    "schema_version": RECEIPT_SCHEMA_VERSION,
+                    "schema_version": kanban_lifecycle.RECEIPT_LEDGER_SCHEMA_VERSION,
+                    "board": "dev",
                     "task_id": "t_12345678",
-                    "run_id": 42,
-                    "head_sha": self.head_sha,
-                    "overall_status": "verified",
-                    "checks": [{"command": "python -m unittest test_fixture", "status": "passed"}],
+                    "recorded_at": "2026-12-24T00:00:00Z",
+                    "receipt": receipt,
                 }
             ),
             encoding="utf-8",
         )
+
+    def _settle_reused(self) -> dict:
+        return call(action="settle", run="reused", node="verify", outcome="accepted")
+
+    def _assert_not_reused(self) -> None:
+        refused = self._settle_reused()
+        self.assertEqual((refused["status"], refused.get("reason")), ("refused", "criteria_evidence_missing"), refused)
+
+    def _observed(self, **changes: str) -> tuple[str, list[str], dict[str, dict[str, str]]]:
+        """The verdict alone, so one wrongly accepted receipt does not settle the node for the next case."""
+        record = dag_run.read_run(dag_run.record_path(self.home.omh, PARENT, "reused"))
+        assert record is not None
+        return kanban_dag_evidence.verify_observed_criteria(
+            record,
+            next(item for item in record["nodes"] if item["id"] == "verify"),
+            omh_home=self.home.omh,
+            workspace=self.repo,
+            **{"board": "dev", "task_id": "t_12345678", "kanban_run_id": "42", **changes},
+        )
+
+    def _define_reused_run(self) -> None:
+        """A bound run whose verify handoff claims the check, with no runner receipt of its own."""
+        self._define_observed(run="reused", check="python -m unittest test_fixture", prose=False)
+        handoff(self.home, "reused", "build")
+        self.assertEqual(call(action="settle", run="reused", node="build", outcome="accepted")["status"], "ok")
         tok = self._token("reused", "verify")
         handoff(self.home, "reused", "verify", text=f"CRITERION suite #{tok}: met - reused host receipt")
 
+    def _prepare_lifecycle_reuse(self) -> None:
+        contract = self._register_contract()
+        self._define_reused_run()
+        self._write_lifecycle_receipt(
+            {
+                "schema_version": RECEIPT_SCHEMA_VERSION,
+                "task_id": "t_12345678",
+                "run_id": 42,
+                "commit_sha": self.head_sha,
+                "snapshot_mode": "clean_worktree",
+                "workdir_ref": lifecycle_workdir_ref(self.repo),
+                "checks_digest": contract["checks_digest"],
+                "verified_at": "2026-12-24T00:00:00Z",
+                "dirty": False,
+                "ok": True,
+                "checks": [
+                    {
+                        "check_id": "suite-tests",
+                        "command_digest": lifecycle_command_digest("python -m unittest test_fixture"),
+                        "tier": "unit",
+                        "status": "passed",
+                        "exit_code": 0,
+                        "artifact_refs": [],
+                    }
+                ],
+                "lineage_parents": {},
+            }
+        )
+
+    def _create_board(self, idempotency_key: str = "") -> None:
+        """A stock board with the dispatched card."""
+        db = self.home.hermes / "kanban" / "boards" / "dev" / "kanban.db"
+        db.parent.mkdir(parents=True)
+        conn = sqlite3.connect(db)
+        try:
+            conn.executescript(_STOCK_SCHEMA_SQL)
+            conn.execute(
+                "INSERT INTO tasks (id, title, status, assignee, workspace_kind, workspace_path, current_run_id, idempotency_key) "
+                "VALUES ('t_12345678', 'Build', 'running', 'builder', 'worktree', ?, 42, ?)",
+                (str(self.repo), idempotency_key),
+            )
+            conn.execute("INSERT INTO task_runs (id, task_id, profile, status) VALUES (42, 't_12345678', 'builder', 'running')")
+            conn.commit()
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _contract_commands(*more: list[str]) -> list[dict]:
+        """The declared check and ``more``. Its id differs from the command: only the command line can match the criterion."""
+        return [
+            {"check_id": "suite-tests", "tier": "unit", "argv": ["python", "-m", "unittest", "test_fixture"]},
+            *({"check_id": f"more-{index}", "tier": "unit", "argv": argv} for index, argv in enumerate(more)),
+        ]
+
+    def _register_contract(self, *more: list[str]) -> dict:
+        return kanban_lifecycle.register_task_contract(
+            omh_home=self.home.omh,
+            hermes_home=self.home.hermes,
+            board="dev",
+            task_id="t_12345678",
+            verify_commands=self._contract_commands(*more),
+        )
+
+    def _register_lifecycle_task(self, *more: list[str]) -> None:
+        self._create_board()
+        self._register_contract(*more)
+
+    def _mint_lifecycle_receipt(self, **options: object) -> dict:
+        return kanban_lifecycle.verify_kanban_task(
+            omh_home=self.home.omh, hermes_home=self.home.hermes, board="dev", task_id="t_12345678", **options
+        )
+
+    def _commit_passing_fixture(self) -> None:
+        self.head_sha = _commit_file(
+            self.repo,
+            "test_fixture.py",
+            "import unittest\n\nclass T(unittest.TestCase):\n    def test_pass(self):\n        self.assertEqual(1, 1)\n",
+            "make the fixture pass",
+        )
+
+    def test_receipt_minted_by_verify_kanban_task_satisfies_the_observed_criterion(self) -> None:
+        """Writer to reader with no hand-written receipt in between."""
+        self._commit_passing_fixture()
+        self._register_lifecycle_task()
+        self._define_reused_run()
+        self._assert_not_reused()
+
+        minted = self._mint_lifecycle_receipt()
+        self.assertEqual((minted["ok"], minted["dirty"], minted["commit_sha"]), (True, False, self.head_sha), minted)
+        settled = self._settle_reused()
+        self.assertEqual(settled["status"], "ok", settled.get("reason"))
+        self.assertEqual(
+            minted["checks"][0]["command_digest"], lifecycle_command_digest("python -m unittest test_fixture"))
+        self.assertIsNone(self._complete())
+
+        reason, failing, summary = self._observed()
+        self.assertEqual((reason, failing), ("", []))
+        self.assertEqual(summary["suite"]["source"], "kanban_lifecycle")
+        # The receipt speaks for one commit: the next one, just as clean, needs its own.
+        _commit_file(self.repo, "notes.txt", "later\n", "later work")
+        self.assertEqual(self._observed(), ("criteria_evidence_missing", ["suite"], {}))
+
+    def test_refused_receipts_minted_by_verify_kanban_task_are_not_reused(self) -> None:
+        self._register_lifecycle_task()
+        self._define_reused_run()
+        failed = self._mint_lifecycle_receipt()
+        self.assertEqual((failed["ok"], failed["dirty"], failed["refusal_reason"]), (False, False, "checks_failed"))
+        self._assert_not_reused()
+
+        self._commit_passing_fixture()
+        stray = self.repo / "stray.txt"
+        stray.touch()
+        dirty = self._mint_lifecycle_receipt()
+        self.assertEqual((dirty["ok"], dirty["dirty"], dirty["commit_sha"]), (False, True, self.head_sha))
+        stray.unlink()  # clean again at the recorded commit: the receipt itself must refuse
+        self._assert_not_reused()
+
+        self.assertTrue(self._mint_lifecycle_receipt()["ok"])
+        self.assertEqual(self._settle_reused()["status"], "ok")
+
+    def test_an_unsafe_check_records_its_command_digest_too(self) -> None:
+        self._register_lifecycle_task()
+        with patch.object(kanban_lifecycle, "validate_verification_argv", side_effect=[None, "refused"]):
+            receipt = self._mint_lifecycle_receipt()
+        self.assertFalse(receipt["ok"])
+        self.assertEqual(
+            (receipt["checks"][0]["failure_excerpt"], receipt["checks"][0]["command_digest"]),
+            ("refused", lifecycle_command_digest("python -m unittest test_fixture")),
+        )
+
+    def test_hand_written_receipt_has_the_fields_of_a_minted_one(self) -> None:
+        """The tests below edit a hand-written receipt; it must not drift from what the writer stores."""
+        self._commit_passing_fixture()
+        self._register_lifecycle_task()
+        self._mint_lifecycle_receipt()
+        minted_envelope = json.loads(self._lifecycle_receipt_path.read_text(encoding="utf-8"))
+        self._prepare_lifecycle_reuse()
+        written_envelope = json.loads(self._lifecycle_receipt_path.read_text(encoding="utf-8"))
+        minted, written = minted_envelope["receipt"], written_envelope["receipt"]
+        self.assertEqual(set(written_envelope), set(minted_envelope))
+        self.assertEqual(set(written), set(minted))
+        self.assertEqual(written["checks"], minted["checks"])
+
+    def test_lifecycle_reuse_fails_closed_on_every_bound_field(self) -> None:
+        self._prepare_lifecycle_reuse()
+        original = self._lifecycle_receipt()
+        check = original["checks"][0]
+        command = "python -m unittest test_fixture"
+        lint = {**check, "check_id": "lint", "command_digest": lifecycle_command_digest("ruff check")}
+
+        def without(source: dict, *keys: str) -> dict:
+            return {key: value for key, value in source.items() if key not in keys}
+
+        cases = {
+            "ok false": {**original, "ok": False},
+            "ok truthy but no bool": {**original, "ok": 1},
+            "ok missing": without(original, "ok"),
+            "dirty true": {**original, "dirty": True},
+            "dirty falsy but no bool": {**original, "dirty": 0},
+            "dirty null": {**original, "dirty": None},
+            "dirty missing": without(original, "dirty"),
+            "other commit": {**original, "commit_sha": "0" * 40},
+            "commit missing": without(original, "commit_sha"),
+            "other run": {**original, "run_id": 41},
+            "run id as text": {**original, "run_id": "42"},
+            "folder snapshot": {**original, "snapshot_mode": "folder"},
+            "detached snapshot": {**original, "snapshot_mode": "detached_commit"},
+            "snapshot mode missing": without(original, "snapshot_mode"),
+            "checks digest missing": without(original, "checks_digest"),
+            "checks digest malformed": {**original, "checks_digest": "a" * 63},
+            "verified_at missing": without(original, "verified_at"),
+            "verified_at impossible": {**original, "verified_at": "2026-13-41T00:00:00Z"},
+            "sha claimed by the worker": {**original, "sha_source": "worker"},
+            "other workdir": {**original, "workdir_ref": lifecycle_workdir_ref(self.repo / "sub")},
+            "workdir missing": without(original, "workdir_ref"),
+            "another check failed": {
+                **original, "checks": [check, {**lint, "status": "failed"}]},
+            "another check exited 1": {
+                **original, "checks": [check, {**lint, "exit_code": 1}]},
+            "another check is no object": {**original, "checks": [check, "lint"]},
+            "check id missing": {**original, "checks": [without(check, "check_id")]},
+            "check tier unknown": {**original, "checks": [{**check, "tier": "smoke"}]},
+            "artifact refs missing": {**original, "checks": [without(check, "artifact_refs")]},
+            "snapshot mode is a list": {**original, "snapshot_mode": ["clean_worktree"]},
+            "check tier is an object": {**original, "checks": [{**check, "tier": {"unit": True}}]},
+            "command digest missing": {**original, "checks": [without(check, "command_digest")]},
+            "command digest of another command": {**original, "checks": [lint]},
+            "command digest in a list": {**original, "checks": [{**check, "command_digest": [check["command_digest"]]}]},
+            "command in place of its digest": {**original, "checks": [{**check, "command_digest": command}]},
+            "command in plain text": {**original, "checks": [{**without(check, "command_digest"), "command": command}]},
+            "command only as check id": {
+                **original, "checks": [{**without(check, "command_digest"), "check_id": command}]},
+            "check failed": {**original, "checks": [{**check, "status": "failed"}]},
+            "exit code missing": {**original, "checks": [without(check, "exit_code")]},
+            "no checks": {**original, "checks": []},
+            "fields no writer ever wrote": {
+                **without(original, "commit_sha", "ok", "dirty"),
+                "head_sha": self.head_sha, "overall_status": "verified"},
+        }
+        for name, receipt in cases.items():
+            with self.subTest(name):
+                self._write_lifecycle_receipt(receipt)
+                self.assertEqual(self._observed(), ("criteria_evidence_missing", ["suite"], {}))
+        self._write_lifecycle_receipt(original)
+        self.assertEqual(self._settle_reused()["status"], "ok")
+
+    def test_lifecycle_reuse_needs_the_dispatch_the_run_was_defined_under(self) -> None:
+        """A later dispatch of the same card has a receipt of its own; it says nothing for the earlier run."""
+        self._prepare_lifecycle_reuse()
+        original = self._lifecycle_receipt()
+        for name, env, receipt in (
+            ("next run", {"HERMES_KANBAN_RUN_ID": "43"}, {**original, "run_id": 43}),
+            ("other database", {"HERMES_KANBAN_DB": str(self.home.hermes / "other.db")}, original),
+        ):
+            with self.subTest(name), patch.dict(os.environ, env):
+                self._write_lifecycle_receipt(receipt)
+                self.assertEqual(self._observed(kanban_run_id=os.environ["HERMES_KANBAN_RUN_ID"])[0],
+                                 "criteria_evidence_missing")
+                self._assert_not_reused()
+        self._write_lifecycle_receipt({**original, "run_id": 43})
+        with self.subTest("run id that is not this dispatch's"):
+            self.assertEqual(self._observed(kanban_run_id="43")[0], "criteria_evidence_missing")
+        self._write_lifecycle_receipt(original)
+        with self.subTest("a child that only inherited the environment"), \
+                patch.object(self.context, "owned_kanban_task", lambda: ""):
+            self._assert_not_reused()
+        self.assertEqual(self._settle_reused()["status"], "ok")
+
+    def test_receipt_from_another_folder_of_the_same_commit_is_not_reused(self) -> None:
+        """`verify-task --workdir` runs the same command line on other tests there: these pass, the declared ones fail."""
+        passing = "import unittest\n\nclass T(unittest.TestCase):\n    def test_pass(self):\n        pass\n"
+        self.head_sha = _commit_file(self.repo, "sub/test_fixture.py", passing, "a passing test elsewhere")
+        self._register_lifecycle_task()
+        self._define_reused_run()
+        elsewhere = self._mint_lifecycle_receipt(workdir_override=self.repo / "sub")
+        self.assertEqual((elsewhere["ok"], elsewhere["dirty"], elsewhere["commit_sha"]), (True, False, self.head_sha))
+        self._assert_not_reused()
+        self.assertFalse(self._mint_lifecycle_receipt()["ok"])
+        self._assert_not_reused()
+
+    def test_receipt_names_its_folder_without_the_path(self) -> None:
+        self._commit_passing_fixture()
+        self._register_lifecycle_task()
+        self._define_reused_run()
+        with tempfile.TemporaryDirectory() as directory:
+            link = Path(directory) / "link"
+            try:
+                link.symlink_to(self.repo, target_is_directory=True)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"directory symlinks unavailable: {exc}")
+            minted = self._mint_lifecycle_receipt(workdir_override=link)
+        self.assertEqual(minted["workdir_ref"], lifecycle_workdir_ref(self.repo))
+        self.assertNotIn(str(self.repo), json.dumps(minted))
+        self.assertEqual(self._settle_reused()["status"], "ok")
+
+    def test_a_receipt_shows_no_word_of_a_registered_command(self) -> None:
+        """`verify-task --json` prints the receipt, and an argument may be a token, a local path or very long."""
+        self._commit_passing_fixture()
+        self._register_lifecycle_task(
+            ["git", "ls-files", "--", "api_key=hunter2hunter2"],
+            ["git", "ls-files", "--", str(self.repo / "test_fixture.py")],
+            ["git", "ls-files", "--", "x" * 5_000],
+        )
+        self._define_reused_run()
+        minted = self._mint_lifecycle_receipt()
+        self.assertTrue(minted["ok"], minted)
+        shown = json.dumps(minted)
+        for word in ("hunter2", json.dumps(str(self.repo))[1:-1], "x" * 100, "test_fixture"):
+            with self.subTest(word=word):
+                self.assertNotIn(word, shown)
+        for check in minted["checks"]:
+            self.assertRegex(check["command_digest"], r"\A[0-9a-f]{64}\Z")
+        self.assertEqual(self._settle_reused()["status"], "ok")
+
+    def test_receipt_of_a_superseded_contract_is_not_reused(self) -> None:
+        self._commit_passing_fixture()
+        self._register_lifecycle_task()
+        self._define_reused_run()
+        self.assertTrue(self._mint_lifecycle_receipt()["ok"])
+        self.assertEqual(self._observed()[0], "")
+        with self.subTest("a check was added"):
+            self._register_contract(["git", "status"])
+            self.assertEqual(self._observed(), ("criteria_evidence_missing", ["suite"], {}))
+        with self.subTest("the contract asks for no check any more"):
+            kanban_lifecycle.register_task_contract(
+                omh_home=self.home.omh, hermes_home=self.home.hermes, board="dev", task_id="t_12345678", verify_required=False)
+            self.assertEqual(self._observed(), ("criteria_evidence_missing", ["suite"], {}))
+        binding_path = (
+            self.home.omh / "runtime" / KANBAN_LIFECYCLE_STORE_DIR / lifecycle_board_ref("dev")
+            / "bindings" / "t_12345678.json"
+        )
+        with self.subTest("the contract binding is unreadable"):
+            binding_path.write_text("{broken json", encoding="utf-8")
+            self.assertEqual(self._observed(), ("criteria_evidence_missing", ["suite"], {}))
+        with self.subTest("the contract binding is missing"):
+            binding_path.unlink()
+            self.assertEqual(self._observed(), ("criteria_evidence_missing", ["suite"], {}))
+        self._register_contract(["git", "status"])
+        self.assertTrue(self._mint_lifecycle_receipt()["ok"])
+        self.assertEqual(self._settle_reused()["status"], "ok")
+
+    def test_receipt_is_held_to_a_contract_only_the_board_leads_to(self) -> None:
+        """A compiled DAG's contract is found by the card's idempotency key; the task's own binding names none."""
+
+        def compiled(*more: list[str]) -> None:
+            kanban_lifecycle.register_compiled_dag_contracts(
+                omh_home=self.home.omh, hermes_home=self.home.hermes, board="dev", dag_id="d",
+                node_bindings={"n": {"idempotency_key": "omh-dag-n", "verify_commands": self._contract_commands(*more)}})
+
+        self._commit_passing_fixture()
+        self._create_board("omh-dag-n")
+        compiled()
+        self._define_reused_run()
+        self.assertTrue(self._mint_lifecycle_receipt()["ok"])
+        self.assertEqual(self._observed()[0], "")
+        with self.subTest("the board cannot be read"), tempfile.TemporaryDirectory() as elsewhere, \
+                patch.dict(os.environ, {"HERMES_KANBAN_HOME": elsewhere}):
+            self.assertEqual(self._observed()[0], "criteria_evidence_missing")
+        with self.subTest("compiled again with another check"):
+            compiled(["git", "status"])
+            self.assertEqual(self._observed()[0], "criteria_evidence_missing")
+        compiled()
+        self.assertEqual(self._settle_reused()["status"], "ok")
+
+    def test_the_fields_for_reuse_never_cost_a_receipt_its_readers(self) -> None:
+        """Every reader drops a file over the limit whole, so these fields go, the digests first, before the verdict does."""
+
+        def persist(padding: int, digest: dict[str, str]) -> tuple[dict, int]:
+            check = {"check_id": "x" * padding, **digest, "tier": "unit", "status": "passed", "exit_code": 0, "artifact_refs": []}
+            receipt = kanban_lifecycle._persist_and_return_receipt(
+                omh_home=self.home.omh, hermes_home=self.home.hermes, board="dev", task_id="t_12345678", run_id=42,
+                commit_sha=self.head_sha, checks_digest="a" * 64, dirty=False, ok=True, checks=[check],
+                lineage_parents={}, workdir_ref="e" * 64)
+            stored = self._lifecycle_receipt_path.read_text(encoding="utf-8")
+            return receipt, len(stored) + stored.count("\n")  # Windows stores a line end as two bytes
+
+        digest = {"command_digest": "d" * 64}
+        room = 262_144 - persist(0, digest)[1]
+        digest_line = persist(0, digest)[1] - persist(0, {})[1]
+        for over, kept in ((0, {"command_digest", "workdir_ref"}), (1, {"workdir_ref"}), (digest_line, {"workdir_ref"}),
+                           (digest_line + 1, set())):
+            with self.subTest(over=over):
+                receipt, size = persist(room + over, digest)
+                self.assertLessEqual(size, 262_144)
+                self.assertEqual({"command_digest", "workdir_ref"} & {*receipt, *receipt["checks"][0]}, kept)
+                self.assertEqual(load_lifecycle_receipt(self.home.omh, board="dev", task_id="t_12345678"), receipt)
+
     def test_lifecycle_reuse_requires_the_receipt_task_to_match(self) -> None:
         self._prepare_lifecycle_reuse()
-        path = (self.home.omh / "runtime" / KANBAN_LIFECYCLE_STORE_DIR
-                / lifecycle_board_ref("dev") / "receipts" / "t_12345678.json")
-        original = json.loads(path.read_text(encoding="utf-8"))
+        original = self._lifecycle_receipt()
         for task in ("t_87654321", None):
-            path.write_text(json.dumps(dict(original, task_id=task)), encoding="utf-8")
-            result = call(action="settle", run="reused", node="verify", outcome="accepted")
-            self.assertEqual(result.get("reason"), "criteria_evidence_missing", result)
-        path.write_text(json.dumps(original), encoding="utf-8")
-        self.assertEqual(call(action="settle", run="reused", node="verify", outcome="accepted")["status"], "ok")
+            self._write_lifecycle_receipt(dict(original, task_id=task))
+            self._assert_not_reused()
+        self._write_lifecycle_receipt(original)
+        self.assertEqual(self._settle_reused()["status"], "ok")
 
     def test_lifecycle_reuse_checks_untracked_files_hidden_by_git_config(self) -> None:
         subprocess.run(["git", "config", "status.showUntrackedFiles", "no"], cwd=self.repo, check=True)
@@ -357,17 +729,13 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
 
     def test_reuse_requires_consistent_check_results(self) -> None:
         self._prepare_lifecycle_reuse()
-        path = (self.home.omh / "runtime" / KANBAN_LIFECYCLE_STORE_DIR / lifecycle_board_ref("dev")
-                / "receipts" / "t_12345678.json")
-        receipt = json.loads(path.read_text(encoding="utf-8"))
+        receipt = self._lifecycle_receipt()
         check = receipt["checks"][0]
         for checks in ([dict(check, exit_code=1)], [dict(check, exit_code=False)], 42):
-            path.write_text(json.dumps(dict(receipt, checks=checks)), encoding="utf-8")
-            refused = call(action="settle", run="reused", node="verify", outcome="accepted")
-            self.assertEqual(refused.get("reason"), "criteria_evidence_missing", refused)
-        check["exit_code"] = 0
-        path.write_text(json.dumps(receipt), encoding="utf-8")
-        self.assertEqual(call(action="settle", run="reused", node="verify", outcome="accepted")["status"], "ok")
+            self._write_lifecycle_receipt(dict(receipt, checks=checks))
+            self._assert_not_reused()
+        self._write_lifecycle_receipt(receipt)
+        self.assertEqual(self._settle_reused()["status"], "ok")
 
     def test_reuses_existing_lifecycle_receipt_on_clean_head_and_blocks_receipt_forgery(self) -> None:
         # Clean worktree matching an existing OMH kanban_verification_receipt/v1 satisfies the check without running handoff commands.
