@@ -103,9 +103,10 @@
   min-width: 0;
 }
 
-.rm-ws.split .rm-pending-desc {
-  white-space: normal;
-  word-break: break-word;
+.rmb-card .rm-ask-cmd,
+.rmb-card .ask-note {
+  margin-top: 0;
+  font-size: 11px;
 }
 
 .rm-ws.split .rm-pending-acts {
@@ -947,7 +948,7 @@
 }
 
 .rmb-btn {
-  flex: 1 1 54px;
+  flex: 1 1 auto;
   min-height: 28px;
   padding: 0 7px;
   border-radius: var(--r-sm);
@@ -959,6 +960,11 @@
   line-height: 1.2;
   white-space: nowrap;
   cursor: pointer;
+}
+
+.rmb-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .rmb-btn:hover:not(:disabled) {
@@ -984,7 +990,7 @@
   padding-top: 2px;
 }
 
-/* in this column .rmb-btn's 54px basis would be its height */
+/* in this column .rmb-btn would grow in height */
 .rmb-unblock > .rmb-btn {
   flex: none;
 }

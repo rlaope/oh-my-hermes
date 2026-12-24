@@ -180,6 +180,7 @@ test("1/2/3 answer an approval only while its card has focus", async ({ page }) 
   await expect(card).toBeVisible();
 
   // focused: 2 = Allow once
+  await expect(card.getByRole("button", { name: "Allow once", exact: true })).toBeEnabled();
   await card.focus();
   await page.screenshot({ path: join(SHOTS, "T12-card-focused-dark.png"), animations: "disabled" });
   await page.keyboard.press("2");

@@ -2371,6 +2371,11 @@ body.split-dragging .xterm {
 [data-theme="light"] .ss-idle > .tshare-cards .tshare-card {
   box-shadow: 0 6px 22px rgba(0, 0, 0, 0.12);
 }
+/* a long prompt scrolls in its own box, which is how the card knows that it was read to its end (TermShareCard.tsx) */
+.tshare-card .card-cmd {
+  max-height: 160px;
+  overflow-y: auto;
+}
 /* a long prompt opened whole (Show all): the card's own scroll shows the rest */
 .tshare-card .card-cmd.tshare-all {
   max-height: none;

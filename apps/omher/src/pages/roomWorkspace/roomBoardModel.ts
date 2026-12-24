@@ -1,11 +1,12 @@
 // Pure projection of a Room's live factory board: merges Room pending_actions, member-filtered (or linked-board)
 // Hermes Kanban tasks, and member /dag run nodes into five compact columns:
-//   To do · Working · Checking · Needs you · Done
+//   To do · Working · Checking · Needs you · Done (the board draws Needs you first while something is in it)
 // Strictly observed data only: never fabricates cross-model checks, recall hits, or verification badges.
 import type { OpMap } from "../../lib/protocol";
 import type { KanbanBoard, KanbanTask } from "../../lib/kanbanBoard";
 import type { AgentRun, RunNode, RunOrigin } from "../../lib/runs";
-import { t } from "../../i18n";
+import { t, type Key } from "../../i18n";
+import { riskOf } from "../../chat/cards/risk";
 import { doneEvidence, waitsOnPerson } from "../../items/board";
 
 export type RoomBoardColumn = "todo" | "working" | "checking" | "needs_you" | "done";
@@ -43,8 +44,6 @@ export interface RoomBoardCard {
   alert?: string;
   /** Observed done evidence line + whether Hermes/OMH verified it. */
   evidence?: { text: string; verified: boolean };
-  /** True when a command approval is potentially risky (renders Deny first per DESIGN.md). */
-  denyFirst?: boolean;
   /** Sort timestamp (epoch seconds). */
   ts: number;
   /** Original payload refs for click/inline actions. */
@@ -73,7 +72,13 @@ const RISKY_CMD_RE = /\b(rm\s+-rf|git\s+push|gh\s+release|deploy|publish|drop\s+
 
 export function isRiskyApproval(pa: Pick<RoomPendingAction, "command" | "description" | "reason">): boolean {
   const hay = [pa.command, pa.description, pa.reason].filter(Boolean).join(" ");
-  return RISKY_CMD_RE.test(hay);
+  return RISKY_CMD_RE.test(hay) || riskOf(hay).length > 0;
+}
+
+/** Why this approval can only be denied, or null when it can be allowed. */
+export function denyOnlyWhy(pa: Pick<RoomPendingAction, "command" | "description" | "deny_only">): Key | null {
+  if (!pa.command) return "rooms.denyNoText";
+  return pa.deny_only ? "rooms.denyOnly" : null;
 }
 
 export function readRoomBoardSlug(roomId: string): string | null {
@@ -267,8 +272,8 @@ export function buildRoomBoard(input: BuildRoomBoardInput): Record<RoomBoardColu
   input.pendingActions.forEach((pa, idx) => {
     const assignee = (pa.member_id || "").toLowerCase();
     const isApproval = !!pa.request_id;
-    const title = pa.description || pa.command || pa.reason || "Waiting for approval";
-    const step = pa.command && pa.description ? pa.command : pa.reason || "";
+    // The card itself shows the command, whole (RoomAsk).
+    const title = pa.description || (pa.command ? t("card.runCommand") : t("rooms.blockedIdle"));
     buckets.needs_you.push({
       id: `pending:${pa.task_id}:${pa.request_id || idx}`,
       column: "needs_you",
@@ -278,10 +283,9 @@ export function buildRoomBoard(input: BuildRoomBoardInput): Record<RoomBoardColu
       assignee,
       assigneeLabel: pa.display_name || input.displayNameOf(assignee),
       model: "",
-      step,
+      step: "",
       badge: isApproval ? t("rmw.badgeApproval") : t("rmw.badgeAction"),
-      alert: pa.reason && pa.reason !== title ? pa.reason : undefined,
-      denyFirst: isApproval ? isRiskyApproval(pa) : false,
+      alert: pa.reason,
       ts: nowSec + 1000 - idx,
       pending: pa,
     });

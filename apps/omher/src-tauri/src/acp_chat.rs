@@ -723,7 +723,11 @@ impl Acp {
         let kind = Acp::kind_of(&s(&tc, "kind"), &title);
         let detail = self.tool_detail(&kind, &title, &raw);
         let (title, command) = match kind.as_str() {
-            "terminal" => ("Run this command?".to_string(), detail),
+            // whole, not the step's one short line: a cut could hide what runs
+            "terminal" => {
+                let whole = ["command", "CommandLine"].iter().map(|k| s(&raw, k).trim().to_string()).find(|c| !c.is_empty());
+                ("Run this command?".to_string(), whole.unwrap_or(if title.trim().contains(' ') { title } else { String::new() }))
+            }
             "patch" => (if detail.is_empty() { format!("Allow {} to change files?", self.agent.label) } else { format!("Allow {} to change {detail}?", self.agent.label) }, String::new()),
             _ => (if title.is_empty() { format!("Allow {}?", self.agent.label) } else { clip(&title, 120) }, String::new()),
         };
@@ -1797,6 +1801,10 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
         // another session's updates (a helper's own) are not this chat's
         let other = json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "ses_other", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "x"}}}}).to_string();
         assert!(a.on_line(&other).events.is_empty());
+        // a command is whole on its card, never cut or put on one line
+        let long = format!("echo {}# done\nrm -rf ~", "x ".repeat(200));
+        let ask = json!({"jsonrpc": "2.0", "id": "p0", "method": "session/request_permission", "params": {"sessionId": "ses_e34e28c01ffeKlpLA61p3XV1cy", "toolCall": {"toolCallId": "t0", "kind": "execute", "title": "bash", "rawInput": {"command": long}}, "options": [{"optionId": "once", "kind": "allow_once", "name": "Allow"}]}});
+        assert_eq!(s(of(&a.on_line(&ask.to_string()).events, "approval.request")[0], "command"), long);
         // a permission request that offers only "always" is refused, never shown as a card
         let st = a.on_line(r#"{"jsonrpc":"2.0","id":"p1","method":"session/request_permission","params":{"sessionId":"ses_e34e28c01ffeKlpLA61p3XV1cy","toolCall":{"toolCallId":"t","title":"x"},"options":[{"optionId":"always","kind":"allow_always","name":"Always allow"}]}}"#);
         assert!(st.events.is_empty());
