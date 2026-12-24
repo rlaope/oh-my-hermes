@@ -991,6 +991,7 @@ def _tui_own_runtime_check(paths: OmhPaths) -> Check:
 
 def hand_over_checks(paths: OmhPaths, config_text: str) -> list[Check]:
     """Whether the main profile's chats can file a card and a worker can take it; nothing to say while they keep their work."""
+    from ..plugin_bundle.omh.main_session import _ANYBODY, _MACHINES
     from .hermes_gateway import _running_gateway_record
 
     if card_contract.setting(paths.hermes_home, "main_session") != "free":
@@ -1003,15 +1004,13 @@ def hand_over_checks(paths: OmhPaths, config_text: str) -> list[Check]:
             problem = "Hermes' gateway starts the worker, and it is not running. `hermes gateway start` starts it"
         elif not problem:
             states = record.get("platforms")
-            chats = ["cli"]
-            for name, entry in (states if isinstance(states, dict) else {}).items():
-                if ":" not in name and isinstance(entry, dict) and entry.get("state") == "connected":  # `shop:discord` is a bot profile's
-                    chats.append(name)
-            off = without_board(config_text, chats)
+            connected = [name for name, entry in (states if isinstance(states, dict) else {}).items() if isinstance(entry, dict) and entry.get("state") == "connected"]
+            # `shop:discord` is a bot profile's, which reads another config.
+            off = without_board(config_text, paths.hermes_home, ["cli", *(name for name in connected if ":" not in name and name not in {*_MACHINES, _ANYBODY})])
     except (OSError, ValueError) as exc:
         problem = str(exc)
     why, _, action = (problem or off).partition(". ")
-    said = "project work stays in the chat, since Hermes' `kanban` tools are off, in: " if off else said
+    said = "project work stays in the chat, since Hermes gives it no `kanban` tools, in: " if off else said
     return [Check("hand_over", True, f"{said}{why}" if why else "the chat gives project work to a worker", severity="warning" if why else "ok", next_action=action)]
 
 

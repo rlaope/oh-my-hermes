@@ -665,8 +665,6 @@ def cmd_update(args: argparse.Namespace) -> int:
                 failures.append({"phase": "plugin_bundle", "error": "plugin refresh refused; preserve local changes and run `omh setup --force` after reviewing them"})
             primary_registration = _apply_result(args)
             _seed_model_chains_result(paths, dry_run=bool(args.dry_run))
-            if repaired := hand_over.repair(paths, dry_run=bool(args.dry_run)):
-                payload["hand_over"] = _with_gateway(paths, repaired)
         elif switch == "new":
             primary_registration = _bootstrap_tui_surface(args, smoke_cache=plugin_smoke_cache)
         else:
@@ -723,7 +721,6 @@ def cmd_update(args: argparse.Namespace) -> int:
                   else "Agent Skills (Codex/.agents): already up to date")
         if primary_registration and primary_registration.get("note"):
             print(f"  {primary_registration['note']}")
-        _print_hand_over(payload.get("hand_over"), _resolve_language(args))
         _print_display_release_lines(primary_registration, profile_results)
         _print_registration_migrations(primary_registration, profile_results)
         _print_dangling_link_repairs(
@@ -2987,11 +2984,6 @@ def _with_gateway(paths: OmhPaths, handed: dict[str, Any]) -> dict[str, Any]:
     """`waits`: switched on, but nothing starts a worker now. The main profile's gateway does that for every profile."""
     waits = handed["status"] == "on" and not gateway_is_running(primary_hermes_home(paths.hermes_home))
     return {**handed, **({"waits": True} if waits else {})}
-
-
-def _print_hand_over(handed: object, language: str) -> None:
-    if isinstance(handed, dict) and handed.get("changed") and handed["status"] == "on":
-        print(f"  {tr(language, 'hand_over_waits' if handed.get('waits') else 'hand_over_on')}")
 
 
 def _carry_theme_choice(
@@ -6216,9 +6208,9 @@ def _print_setup_summary(payload: dict[str, object], *, language: str = "en") ->
 
     _print_memory_provider_summary(steps, language)
     handed = cast(dict[str, Any], steps.get("hand_over", {}))
-    _print_hand_over(handed, language)
-    if handed.get("status") in ("available", "refused"):
-        print(f"  {tr(language, 'hand_over_' + handed['status'], reason=handed.get('reason', ''))}")
+    if handed.get("changed") and handed["status"] == "on" or handed.get("status") in ("available", "refused"):
+        key = "waits" if handed.get("waits") else handed["status"]
+        print(f"  {tr(language, f'hand_over_{key}', reason=handed.get('reason', ''))}")
 
     menubar = steps.get("menubar")
     if isinstance(menubar, dict) and str(menubar.get("status", "not_requested")) != "not_requested":

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 import json
 import os
 from pathlib import Path
+import re
 import shutil
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -13,6 +16,7 @@ from unittest import mock
 from _cli_harness import run_cli
 from omh.commands import setup as setup_command
 from omh.install import config_adapter as adapter, hand_over
+from omh.install.plugin_loader_observation import places_with_board
 from omh.maintenance.doctor import hand_over_checks
 from omh.paths import OmhPaths
 from omh.plugin_bundle.omh import card_contract, main_session
@@ -31,8 +35,22 @@ FRESH = ("model:\n  default: claude-sonnet-5-6\nplugins:\n  enabled:\n    - omh\
 SMALL = "model:\n  default: claude-sonnet-5-6\nplugins:\n  enabled:\n  - omh\n"
 
 
+def hermes_tools(text: str, places: Iterable[str]) -> dict[str, set[str]]:
+    """The toolsets of a session in each place, for somebody with an xAI login."""
+    with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"HERMES_HOME": home}):
+        Path(home, "config.yaml").write_text(text, encoding="utf-8")
+        config = load_config()
+    with mock.patch.object(hermes, "_xai_credentials_present", return_value=True):
+        return {place: hermes._get_platform_tools(config, place) for place in places}
+
+
 class HandOverCase(unittest.TestCase):
     def setUp(self) -> None:
+        # The Hermes in this process answers, or nobody does; `AnswerTests` starts the real one.
+        self.asked = mock.patch.object(hand_over, "places_with_board", side_effect=lambda text, places, _home: [
+            place for place, tools in hermes_tools(text, places).items() if "kanban" in tools] if hermes else None)
+        self.asked.start()
+        self.addCleanup(self.asked.stop)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name) / "hermes"
@@ -80,7 +98,7 @@ class SwitchTests(HandOverCase):
                 self.assertIn("oneshot_max_children: 3", text)
                 self.assertIn("auto_decompose: false", text)
                 lists = hand_over.tool_lists(text)
-                self.assertTrue(all("kanban" in tools for place, tools in lists.items() if place not in hand_over._NO_CHAT), lists)
+                self.assertTrue(all("kanban" in tools for tools in lists.values()), lists)
                 self.assertEqual(lists["cli"], ["hermes-cli", "web", "kanban"] if name == "quotes" else ["hermes-cli", "kanban", "x_search"],
                                  "an xAI login keeps its X search")
                 self.assertFalse(hand_over.switch(self.paths, True)["changed"], "twice changes nothing")
@@ -265,125 +283,171 @@ class SwitchTests(HandOverCase):
             with self.subTest(wrapped=wrapped):
                 self.write(FRESH)
                 hand_over.switch(self.paths, True)
-                self.write(self.text().replace("[hermes-cli, kanban, x_search]", wrapped))
+                self.write(self.text().replace("cli: [hermes-cli, kanban, x_search]", f"cli: {wrapped}"))
                 self.assertEqual(hand_over.switch(self.paths, False)["status"], "off")
                 self.assertEqual("".join(self.text().split()), "".join(FRESH.replace("[hermes-cli]", left).split()))
         self.write(FRESH)
         hand_over.switch(self.paths, True)
-        noted = self.text().replace("[hermes-cli, kanban, x_search]", "[hermes-cli,  # mine\n    kanban, x_search]")
+        noted = self.text().replace("cli: [hermes-cli, kanban, x_search]", "cli: [hermes-cli,  # mine\n    kanban, x_search]")
         self.write(noted)
         self.assertEqual(hand_over.switch(self.paths, False)["status"], "refused", "it does not say off while its tools are still there")
         self.assertEqual(self.text(), noted)
 
 
 class ChatTests(HandOverCase):
-    """Every chat a person writes in can file a card, connected before or after; what nobody chats in stays as it was."""
+    """Every chat OMH knows can file a card, connected before or after; no other place can, whatever Hermes or a person adds or takes out."""
 
-    CHATS = ("cli", "discord", "telegram", "slack")
-    OTHERS = {"email": "[hermes-email]", "webhook": "[hermes-webhook]", "api_server": "[hermes-api-server]", "cron": "[hermes-cron]", "a2a": "[hermes-a2a]",
-              "acp": "[hermes-acp]", "msgraph_webhook": "[context_engine]"}
+    MACHINES = ("email", "webhook", "api_server", "cron", "a2a", "acp", "msgraph_webhook")
+    UNKNOWN = ("irc", "homeassistant", "a_later_one")
 
-    def boards(self, *places: str, paths: OmhPaths | None = None) -> list[str]:
-        """Those of `places` where a session gets the `kanban` tools: Hermes' own answer where it is installed, else its rule."""
-        lists, everywhere = hand_over.tool_lists(self.text(paths)), hand_over._everywhere(self.text(paths)) or []
-        found = [place for place in places if "kanban" in lists.get(place, everywhere)]
-        if hermes:
-            with mock.patch.dict(os.environ, {"HERMES_HOME": str((paths or self.paths).hermes_home)}):
-                config = load_config()
-            self.assertEqual([place for place in places if "kanban" in hermes._get_platform_tools(config, place)], found)
-        return found
+    def tools(self, *places: str) -> dict[str, set[str]]:
+        """The toolsets a session there gets: Hermes' answer where it is installed, else its rule."""
+        lists = hand_over.tool_lists(self.text())
+        return hermes_tools(self.text(), places) if hermes else {
+            place: {*(lists.get(place) or ["hermes-cli"])} - {f"hermes-{place}", "x_search"} | {"hermes-cli"} for place in places}
 
-    def test_every_chat_gets_the_board_whenever_it_is_connected(self) -> None:
+    def boards(self, *places: str) -> list[str]:
+        return [place for place, tools in self.tools(*places).items() if "kanban" in tools]
+
+    def test_every_chat_omh_knows_gets_the_board_and_nothing_else(self) -> None:
+        chats = hand_over._CHATS
+        self.assertFalse({*chats} & {*main_session._MACHINES, main_session._ANYBODY}, "where `main_session` hands nothing over")
         saved = "platform_toolsets:\n  cli: [hermes-cli]\n"
         for name, before in {
                 "none connected": SMALL, "Discord connected, no list": f"{SMALL}discord:\n  auto_thread: false\n",
-                "a list for each": f"{SMALL}{saved}  discord: [hermes-discord]\n  telegram: [web, file]\n  slack: [hermes-slack]\n",
-                "their own `toolsets`": f"{SMALL}toolsets: [web, hermes-cli]  # mine\n{saved}", "one per line": f"toolsets:\n- hermes-cli\n- file\n{SMALL}",
-                "an empty one": f"{SMALL}toolsets: []\n", "one without a value": f"toolsets:\n{SMALL}"}.items():
+                "a list for some": f"{SMALL}{saved}  discord: [hermes-discord]\n  telegram: [web, file]\n  slack: [hermes-slack]\n",
+                "their own `toolsets`": f"{SMALL}toolsets: [web, hermes-cli]  # mine\n{saved}"}.items():
             with self.subTest(name=name):
                 self.write(before)
-                self.assertEqual(self.boards(*self.CHATS, "matrix", *self.OTHERS), [])
+                had = self.tools(*chats)
+                self.assertEqual(self.boards(*chats), [])
                 self.assertEqual(hand_over.switch(self.paths, True)["status"], "on")
-                self.assertEqual(self.boards(*self.CHATS, "matrix", *self.OTHERS), [*self.CHATS, "matrix"])
-                text = self.text()
-                self.assertFalse(hand_over.switch(self.paths, True)["changed"])
-                self.assertEqual(self.text(), text)
+                self.assertEqual(self.tools(*chats), {chat: {*tools, "kanban"} for chat, tools in had.items()})
                 hand_over.switch(self.paths, False)
                 self.assertEqual(self.text(), before)
-        self.write(f"{SMALL}toolsets: [web, hermes-cli]  # mine\n")
-        hand_over.switch(self.paths, True)
-        self.assertIn("toolsets: [web, hermes-cli, kanban]  # mine\n", self.text(), "their order and entries stay")
 
-    def test_what_nobody_chats_in_keeps_the_tools_it_had(self) -> None:
-        self.assertEqual({"", *self.OTHERS}, {*main_session._MACHINES, main_session._ANYBODY}, "where the chat does not hand over")
-        # A card starts a worker with a shell, which a webhook has none of on purpose; a mail could only be answered any more.
-        self.write(f"{SMALL}platform_toolsets:\n  webhook: [web]\n")
+    def test_a_place_omh_does_not_know_gets_no_board(self) -> None:
+        # A card starts a worker with a shell, which a webhook has none of on purpose.
+        for name, lists in {"no lists": "", "without a value": "platform_toolsets:\n  webhook:\n  irc: null\n",
+                            "lists of their own": "platform_toolsets:\n  webhook: [web]\n  irc: [hermes-irc]\n  homeassistant: [web]\n  msgraph_webhook: [web]\n"}.items():
+            with self.subTest(name=name):
+                self.write(f"{SMALL}{lists}")
+                places = (*self.MACHINES, *self.UNKNOWN)
+                had, noted = self.tools(*places), hand_over.tool_lists(self.text())
+                hand_over.switch(self.paths, True)
+                self.assertEqual(self.tools(*places), had)
+                self.assertEqual({place: hand_over.tool_lists(self.text()).get(place) for place in noted}, noted)
+                on = self.text()
+                for chat in hand_over._CHATS:  # a line the person takes out gives nothing to anybody
+                    self.write("".join(line for line in on.splitlines(True) if not line.startswith(f"  {chat}: ")))
+                    self.assertEqual(self.boards(chat, *places), [])
+
+    def test_who_gave_the_board_to_a_machine_keeps_it_there(self) -> None:
+        before = f"{SMALL}platform_toolsets:\n  webhook: [web, kanban]\ntoolsets: [hermes-cli, kanban]\n"
+        self.write(before)
+        had = self.tools(*self.MACHINES)
         hand_over.switch(self.paths, True)
-        lists = adapter._section_lists(self.text(), "platform_toolsets")[0]
-        self.assertEqual({place: lists[place] for place in self.OTHERS}, {**{place: [row[1:-1]] for place, row in self.OTHERS.items()}, "webhook": ["web"]})
+        self.assertEqual(self.tools(*self.MACHINES), had)
+        self.assertIn("  webhook: [web, kanban]\n", self.text())
         hand_over.switch(self.paths, False)
-        own = f"{SMALL}toolsets: [hermes-cli, kanban]\n"  # who has given it to every place keeps it there
-        self.write(own)
-        hand_over.switch(self.paths, True)
-        self.assertEqual(self.boards(*self.CHATS, *self.OTHERS), [*self.CHATS, *self.OTHERS])
-        hand_over.switch(self.paths, False)
-        self.assertEqual(self.text(), own)
+        self.assertEqual(self.text(), before)
 
     def test_what_the_person_switched_off_stays_off(self) -> None:
         before = f"{SMALL}platform_toolsets:\n  telegram: [web, file]\n  slack: []\nknown_builtin_toolsets:\n  telegram: [kanban, web, file]\n"
         self.write(before)
         hand_over.switch(self.paths, True)
-        self.assertEqual(self.boards(*self.CHATS), ["cli", "discord"])
+        self.assertEqual(self.boards("cli", "discord", "telegram", "slack"), ["cli", "discord"])
         hand_over.switch(self.paths, False)
         self.assertEqual(self.text(), before)
 
-    def test_a_list_over_several_lines_is_read_whole(self) -> None:
-        for name, more, said in (
-                ("switched off everywhere", "agent:\n  disabled_toolsets: [tts,\n    kanban]\n", "`hermes tools enable kanban`"),
-                ("with a note in it", "agent:\n  disabled_toolsets: [tts,  # mine\n    # and\n    kanban]\n", "`hermes tools enable kanban`"),
-                ("others work the cards", "kanban:\n  dispatch_profiles: [sage,\n    coder]\n", "`kanban.dispatch_profiles` leaves out `default`")):
+    def save(self, place: str, *, add: str = "", drop: str = "") -> None:
+        """What `hermes tools` saves: every toolset by name, and which ones it offered."""
+        named = {"browser", "terminal", add, *hand_over.tool_lists(self.text())[place]} - {"", "hermes-cli", drop}
+        lines = "".join(f"  - {tool}\n" for tool in sorted(named))
+        offered = f"known_builtin_toolsets:\n  {place}:\n    - browser\n    - file\n    - kanban\n    - web\n    - x_search\n"
+        self.write(re.sub(rf"(?m)^  {place}: .*\n", f"  {place}:\n{lines}", self.text()) + offered)
+
+    def test_off_and_on_again_brings_an_install_from_main_up_to_date(self) -> None:
+        # What main wrote until now: `kanban` in every saved list, a webhook's too, one for `cli`, and nothing for another messenger.
+        old = (f"{SMALL}  entries:\n    omh:\n      settings:\n        main_session: free\nplatform_toolsets:\n  telegram: [web, kanban]\n  webhook: [web, kanban]\n"
+               "  cli: [hermes-cli, kanban, x_search]\n\nkanban:\n  default_assignee: default\n  auto_decompose: false\n\ndelegation:\n  oneshot_max_children: 3\n")
+        record = {"wrote": {"plugins.entries.omh.settings.main_session": "free", "kanban.default_assignee": "default", "kanban.auto_decompose": "false",
+                            "delegation.oneshot_max_children": "3", "platform_toolsets.cli": "[hermes-cli, kanban, x_search]",
+                            "platform_toolsets.telegram": ["kanban"], "platform_toolsets.webhook": ["kanban"]},
+                  "made": ["plugins.entries", "plugins.entries.omh", "plugins.entries.omh.settings", "kanban", "delegation"]}
+        for name, edit in {"as main left it": lambda: None, "file added to Telegram": lambda: self.save("telegram", add="file"),
+                           "the terminal's tools saved": lambda: self.save("cli"), "X search taken out": lambda: self.save("cli", drop="x_search")}.items():
             with self.subTest(name=name):
-                self.write(f"{SMALL}{more}")
-                self.assertIn(said, hand_over.switch(self.paths, True)["reason"])
+                self.write(old)
+                hand_over.remember(self.paths, record)
+                edit()
+                self.assertEqual("kanban" in hand_over.tool_lists(self.text())["telegram"], True)
+                had = {place: hand_over.tool_lists(self.text())[place] for place in ("cli", "telegram")}
+                self.assertEqual(hand_over.switch(self.paths, False)["status"], "off")
+                self.assertEqual(self.boards(*hand_over._CHATS, "webhook"), [])
+                self.assertEqual(hand_over.switch(self.paths, True), {"status": "on", "changed": True})
+                self.assertEqual(self.boards(*hand_over._CHATS, "webhook"), [*hand_over._CHATS])
+                now = hand_over.tool_lists(self.text())
+                self.assertEqual({place: {*now[place]} for place in had}, {place: {*tools} for place, tools in had.items()}, "every other tool stays, X search too")
+        self.write(FRESH)
+        hand_over.remember(self.paths, {})
+        hand_over.switch(self.paths, True)
+        self.save("cli", drop="kanban")
+        hand_over.switch(self.paths, False)
+        self.refused("`hermes tools enable kanban`")
+
+    def test_on_again_writes_a_line_that_was_taken_out(self) -> None:
+        hand_over.switch(self.paths, True)
+        on = self.text()
+        for line in ("  auto_decompose: false\n", "  discord: [hermes-cli, kanban, x_search]\n"):
+            with self.subTest(line=line):
+                self.write(on.replace(line, ""))
+                self.assertEqual(hand_over.switch(self.paths, True), {"status": "on", "changed": True})
+                self.assertIn(line, self.text())
+                hand_over.switch(self.paths, False)
+                self.assertEqual(self.text(), FRESH)
+                hand_over.switch(self.paths, True)
+
+    def test_a_list_over_several_lines_is_read_whole(self) -> None:
+        self.write(f"{SMALL}kanban:\n  dispatch_profiles: [sage,\n    coder]\n")
+        self.refused("`kanban.dispatch_profiles` leaves out `default`")
         self.write(f"{SMALL}kanban:\n  dispatch_profiles: [sage,\n    Default]\n")
         self.assertEqual(hand_over.switch(self.paths, True)["status"], "on")
 
-    def test_an_install_from_before_is_repaired_once(self) -> None:
-        # What main wrote until this change: `kanban` in every saved list, one for `cli`, and nothing for a messenger without one.
-        old = (f"{SMALL}  entries:\n    omh:\n      settings:\n        main_session: free\n\nkanban:\n  default_assignee: default\n  auto_decompose: false\n"
-               "\ndelegation:\n  oneshot_max_children: 3\n\nplatform_toolsets:\n  cli: [hermes-cli, kanban, x_search]\n")
-        record = {"wrote": {"plugins.entries.omh.settings.main_session": "free", "kanban.default_assignee": "default", "kanban.auto_decompose": "false",
-                            "delegation.oneshot_max_children": "3", "platform_toolsets.cli": "[hermes-cli, kanban, x_search]"},
-                  "made": ["plugins.entries", "plugins.entries.omh", "plugins.entries.omh.settings", "kanban", "delegation", "platform_toolsets"]}
-        shop = self.write(old.replace("assignee: default", "assignee: shop"), "shop")
-        hand_over.remember(shop, {**record, "wrote": {**record["wrote"], "kanban.default_assignee": "shop"}})
-        self.write(old)
-        hand_over.remember(self.paths, record)
-        self.assertEqual(self.boards(*self.CHATS), ["cli"])
-        self.assertTrue(hand_over.at_setup(self.paths, dry_run=True)["changed"])
-        self.assertEqual(self.text(), old)
-        self.assertEqual(hand_over.at_setup(self.paths), {"status": "on", "changed": True})
-        for paths in (self.paths, shop):
-            self.assertEqual(self.boards(*self.CHATS, *self.OTHERS, paths=paths), [*self.CHATS])
-        text = self.text()
-        self.assertFalse(hand_over.at_setup(self.paths)["changed"])
-        self.write(text.replace("toolsets: [hermes-cli, kanban]\n", "toolsets: [hermes-cli]\n"))
-        self.assertFalse(hand_over.at_setup(self.paths)["changed"], "taken out after the repair, it stays out")
-        self.write(text)
-        for paths in (self.paths, shop):
-            hand_over.switch(paths, False)
-            self.assertEqual(self.text(paths), SMALL)
-        for name, now, gone in (
-                ("switched off", old.replace("main_session: free", "main_session: 'off'"), ""),
-                ("no board tools in the terminal", f"{old.replace(', kanban, x_search', '')}known_builtin_toolsets:\n  cli: [kanban]\n", ""),
-                ("no board tools anywhere", f"{old}agent:\n  disabled_toolsets: [kanban]\n", ""),
-                ("a line of OMH's taken out", old.replace("  auto_decompose: false\n", ""), "auto_decompose")):
-            with self.subTest(name=name):
-                self.write(now)
-                hand_over.remember(self.paths, record)
-                hand_over.at_setup(self.paths)
-                self.assertEqual(self.text() == now, not gone)
-                self.assertFalse(gone and gone in self.text(), "it is not written again")
+
+class AnswerTests(HandOverCase):
+    """Whether the board is switched off is Hermes' answer: it reads more forms than a line shows."""
+
+    OFF = ("agent: {disabled_toolsets: kanban}", "agent: {disabled_toolsets: [tts, kanban]}", "agent:\n  disabled_toolsets: \"['kanban']\"",
+           "agent:\n  disabled_toolsets: |\n    kanban", "agent:\n  disabled_toolsets:\n    kanban", "x: &off [kanban]\nagent:\n  disabled_toolsets: *off",
+           "agent:\n  disabled_toolsets: [tts,  # mine\n    kanban]")
+    ONLY_HERMES_KNOWS = "agent:\n  disabled_toolsets: [all]"
+
+    def test_a_board_that_is_off_is_not_said_to_be_on(self) -> None:
+        free = "  entries:\n    omh:\n      settings:\n        main_session: free\nplatform_toolsets:\n  cli: [hermes-cli, kanban]\n"
+        for form in (*self.OFF, *([self.ONLY_HERMES_KNOWS] if hermes else [])):
+            with self.subTest(form=form):
+                self.write(f"{SMALL}{form}\n")
+                self.refused("config.yaml" if "&off" in form else "`hermes tools enable kanban`")
+                self.write(f"{SMALL}{free}{form}\n")
+                self.assertIn("warning", DoctorTests.found(self)[0])
+        self.write(f"{SMALL}agent:\n  disabled_toolsets:  # kanban\n    - tts\n  note: kanban\n")
+        self.assertEqual(hand_over.switch(self.paths, True)["status"], "on")
+        self.assertIn("ok", DoctorTests.found(self)[0])
+
+    @unittest.skipUnless(hermes, "asks the Hermes that is installed")
+    def test_hermes_own_python_is_asked(self) -> None:
+        self.asked.stop()
+        with mock.patch.dict(os.environ, {"HERMES_PYTHON": sys.executable}):
+            self.assertEqual(places_with_board("toolsets: [kanban]\nplatform_toolsets:\n  cli: [web]\n", ["cli", "irc"], self.root), ["irc"])
+            self.write(f"{SMALL}{self.OFF[0]}\n")
+            self.refused("`hermes tools enable kanban`")
+        self.asked.start()
+
+    def test_no_answer_is_none(self) -> None:
+        for name, more in {"no Hermes": {}, "no such file": {"HERMES_PYTHON": str(self.root / "none")}}.items():
+            with self.subTest(name=name), mock.patch.dict(os.environ, {"PATH": "", "HOME": str(self.root), "USERPROFILE": str(self.root), **more}):
+                self.assertIsNone(places_with_board("", ["cli"], self.root))
 
 
 class DoctorTests(HandOverCase):
@@ -403,19 +467,21 @@ class DoctorTests(HandOverCase):
         self.write(self.text().replace("default_assignee: gone", "dispatch_in_gateway: false"))
         self.assertIn("hermes config set kanban.dispatch_in_gateway true", self.found()[0])
 
-    def test_it_names_a_chat_that_cannot_hand_over(self) -> None:
+    def test_it_names_a_chat_that_cannot_hand_over_and_what_helps(self) -> None:
+        # The lists an install from main has: one for the terminal, and Telegram's saved without the board.
         free = "  entries:\n    omh:\n      settings:\n        main_session: free\n"
-        self.write(f"{SMALL}{free}platform_toolsets:\n  cli: [hermes-cli, kanban]\n  telegram: [web]\nknown_builtin_toolsets:\n  telegram: [kanban]\n")
+        self.write(f"{SMALL}{free}platform_toolsets:\n  cli: [hermes-cli, kanban]\n  telegram: [web]\n")
         self.assertIn("ok", self.found()[0], "no messenger is connected")
-        row = self.found(True, "discord", "telegram", "email", "webhook", "shop:slack")[0]
-        for part in ("warning", "discord, telegram", "`omh handover on` and `hermes tools enable kanban --platform telegram` change that"):
-            self.assertIn(part, row)
-        self.assertNotIn("email", row)
-        self.assertNotIn("shop", row, "a bot profile's chat reads another config")
+        self.assertIn("ok", self.found(True, "webhook", "email", "shop:slack")[0], "nobody hands work over there, and a bot's chat reads another config")
+        again, telegram, irc = "`omh handover off` and then `omh handover on`", "`hermes tools enable kanban --platform telegram`", "`hermes tools enable kanban --platform irc`"
+        for connected, said, helps in ((("discord",), "in: discord", again), (("telegram",), "in: telegram", telegram), (("irc",), "in: irc", f"{irc}, if only people you trust write there"),
+                                       (("discord", "slack", "telegram"), "in: discord, slack, telegram", f"{again}; {telegram}")):
+            with self.subTest(connected=connected):
+                row = self.found(True, *connected)[0]
+                self.assertTrue(row.startswith("warning") and row.endswith(helps) and said in row, row)
+        hand_over.switch(self.paths, False)
         hand_over.switch(self.paths, True)
-        self.assertIn("ok", self.found(True, "discord", "email")[0])
-        self.write(f"{self.text()}agent:\n  disabled_toolsets: [kanban]\n")
-        self.assertIn("`hermes tools enable kanban`", self.found(True, "discord")[0])
+        self.assertIn("ok", self.found(True, "discord", "telegram", "slack")[0])
 
 
 class CommandTests(HandOverCase):
@@ -461,28 +527,6 @@ class CommandTests(HandOverCase):
         self.assertEqual(self.run_omh("uninstall", "--all")[0], 0)
         self.assertNotIn("kanban", self.text())
         self.assertNotIn("oneshot_max_children", self.text())
-
-    def test_setup_and_update_repair_an_install_from_before(self) -> None:
-        self.write(FRESH.replace("  enabled:\n    - omh\n", "  enabled: []\n").replace("  telegram: [hermes-telegram]  # phone\n", ""))
-        self.setup()
-        new, home = self.text(), OmhPaths(omh_home=self.paths.omh_home, hermes_home=self.root.resolve())
-        record = hand_over._recorded(home)
-        rows = [path for path in record["wrote"] if path == "toolsets" or path.rpartition(".")[2] in ChatTests.OTHERS]
-        self.assertEqual(len(rows), 1 + len(ChatTests.OTHERS))
-        for command in (["setup", "--no-interactive", "--no-menubar"], ["update"]):
-            with self.subTest(command=command[0]):
-                old = "".join(line for line in new.splitlines(True) if line.strip().partition(":")[0] not in {row.rpartition(".")[2] for row in rows})
-                self.write(old)
-                hand_over.remember(home, {**record, "wrote": {path: value for path, value in record["wrote"].items() if path not in rows}})
-                code, said = self.run_omh(*command)
-                self.assertEqual(code, 0)
-                self.assertIn("(`hermes gateway start`); until then it does the work itself", said)
-                self.assertIn("toolsets: [hermes-cli, kanban]", self.text())
-                repaired = self.text()
-                code, said = self.run_omh(*command)
-                self.assertEqual(code, 0)
-                self.assertNotIn("omh handover off", said)
-                self.assertEqual(self.text(), repaired)
 
     def test_the_line_says_what_is_missing_while_nothing_starts_a_worker(self) -> None:
         self.write(FRESH.replace("  enabled:\n    - omh\n", "  enabled: []\n"))

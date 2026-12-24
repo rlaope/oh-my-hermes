@@ -2617,15 +2617,15 @@ def ensure_external_dir(
     target = _normalize(skill_dir)
     present = "external dir already present"
 
-    def named(text: str) -> bool:
-        listed = external_dirs(text)
+    def named(listed: list[str]) -> bool:
         return target in listed or (hermes_home is not None and _names_directory(listed, skill_dir, hermes_home))
 
     def edit(body: str) -> ConfigChange:
-        followed = _section_lists(body, "skills", "external_dirs")[1]
-        if not (named(body) and followed):
+        lists, followed = _section_lists(body, "skills", "external_dirs")
+        there = named(lists["external_dirs"])
+        if not (there and followed):
             _validate_skills_list_entries(body, "external_dirs")
-        if named(body):
+        if there:
             return ConfigChange(False, present, body)
         _validate_external_dirs_document(body)
         if not followed:  # a second list would hide the one this reader did not see
@@ -2634,7 +2634,7 @@ def ensure_external_dir(
         said = {"expanded": "expanded inline external_dirs", "added": "added external dir"}
         return ConfigChange(True, said.get(how, f"{how} skills.external_dirs"), text)
 
-    return _edit_skills_list(config_text, edit, named, present)
+    return _edit_skills_list(config_text, edit, lambda text: named(external_dirs(text)), present)
 
 
 def remove_external_dir(config_text: str, skill_dir: str | Path) -> ConfigChange:

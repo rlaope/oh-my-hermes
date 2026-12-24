@@ -9,7 +9,6 @@ An edit that could not be taken back is not made, and only what the record names
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from contextlib import suppress
 from pathlib import Path
 import re
@@ -22,23 +21,22 @@ from ..plugin_bundle.omh.runtime_paths import config_scalar_text, plugin_setting
 from ..runtime.artifacts import read_state_result, update_state
 from . import config_adapter as adapter
 from .config_adapter import ConfigChange
+from .plugin_loader_observation import places_with_board
 
 # Whether the first `omh setup` of a home switches it on. An install that is there already never changes by itself.
 ON_FOR_NEW_INSTALLS = True
 
 STATE_KEY = "hand_over"
-_SWITCH, _LISTS = "plugins.entries.omh.settings.main_session", "platform_toolsets"
+_SWITCH, _LISTS, _OFFERED = "plugins.entries.omh.settings.main_session", "platform_toolsets", "known_builtin_toolsets"
 _OLDER = "plugins.entries.omh.config.main_session"  # where Hermes looks next
 # Hermes adds X search for an xAI login only while a list names none of its tools, so `kanban` alone would take it away.
 _TOOLS = ["kanban", "x_search"]
+# Where a person chats. No other place gets the board, also none OMH does not know: a card starts a worker with a shell, and what
+# files it may be a webhook. Hermes gives each of these the tools of `hermes-cli`; `hermes-discord` in a list adds its admin tools.
+_CHATS = ("cli", "discord", "telegram", "slack", "whatsapp", "whatsapp_cloud", "signal", "bluebubbles", "mattermost", "matrix")
 _SECTIONS = ("plugins", "kanban", "delegation", _LISTS)
-_ALL = "toolsets"  # what Hermes gives every platform without a list of its own, also one that is connected later
-# Where `main_session` keeps out of it, or only answers (email). Each gets a list with the tools Hermes gives it anyway: `_ALL` would
-# add the board, and with it a worker's shell for what a webhook brings. For Teams' Graph webhook Hermes names no toolset, so it gets an empty one.
-_NO_CHAT = {name: f"[hermes-{name.replace('_', '-')}]" for name in ("email", "webhook", "api_server", "cron", "a2a", "acp")}
-_NO_CHAT["msgraph_webhook"] = "[context_engine]"
 _OFF = {"false", "off", "no", "0"}
-_SHAPE = "config.yaml is written in a way OMH does not edit. Write `plugins`, `kanban`, `delegation`, `toolsets` and `platform_toolsets` as plain YAML"
+_SHAPE = "config.yaml is written in a way OMH does not edit. Write `plugins`, `kanban`, `delegation` and `platform_toolsets` as plain YAML"
 _LEFT = f"{_SHAPE}, or take `main_session: free` out yourself"
 
 
@@ -46,25 +44,15 @@ class CannotHandOver(ValueError):
     """Why this home cannot hand work over, in words for the person."""
 
 
-def switch(paths: OmhPaths, on: bool, *, dry_run: bool = False, anew: bool = False) -> dict[str, Any]:
-    """Switch it in this home. What it writes is recorded first, so a run cut short is finished or taken back by the next.
-
-    `anew`: take out what is noted and write what is written today, without what the person took out since."""
+def switch(paths: OmhPaths, on: bool, *, dry_run: bool = False) -> dict[str, Any]:
+    """Switch it in this home. What it writes is recorded first, so a run cut short is finished or taken back by the next."""
     before = _recorded(paths) or {}
     record: dict[str, Any] = {}
 
     def edit(text: str) -> ConfigChange:
         nonlocal record
         record = written(text, before)
-        gone: set[str] = set()
-        if anew:
-            lines, lists = adapter._document_body(text).splitlines(), tool_lists(text)
-            for path in record["wrote"]:
-                emptied = path.startswith(_LISTS) and "kanban" not in lists.get(path.rpartition(".")[2], [])
-                if emptied or _line(lines, path) is None:
-                    gone.add(path)
-            text, record = turn_off(text, record).text, {"wrote": {}, "made": []}
-        return _turn_on(text, paths.hermes_home, record, gone) if on else turn_off(
+        return _turn_on(text, paths.hermes_home, record) if on else turn_off(
             text, {**record, "wrote": {_SWITCH: "free", _OLDER: "free", **record["wrote"]}})
 
     try:
@@ -83,8 +71,6 @@ def switch(paths: OmhPaths, on: bool, *, dry_run: bool = False, anew: bool = Fal
 
 def at_setup(paths: OmhPaths, *, new: bool = False, dry_run: bool = False) -> dict[str, Any]:
     """Switch it on in a new home, or where a run was cut short; of any other home only say how it stands."""
-    if (done := repair(paths, dry_run=dry_run)).get("status") == "on":
-        return done
     record = _recorded(paths)
     pending = "on" if new else (record or {}).get("pending")
     if pending in ("on", "off"):
@@ -95,16 +81,6 @@ def at_setup(paths: OmhPaths, *, new: bool = False, dry_run: bool = False) -> di
     return {"status": "on" if on else "available" if record is None else "off", "changed": False}
 
 
-def repair(paths: OmhPaths, *, dry_run: bool = False) -> dict[str, Any]:
-    """Where it is on from before `_ALL` was written, in a bot profile too, give the messengers what they lack, once. Says what this home got."""
-    renewed = {}
-    for config, noted in _homes(paths).items():
-        home = OmhPaths(omh_home=paths.omh_home, hermes_home=Path(config).parent)
-        if noted.get("wrote") and not noted.get("pending") and _ALL not in noted["wrote"] and _lacks_all(home):
-            renewed[config] = switch(home, True, dry_run=dry_run, anew=True)
-    return renewed.get(str(paths.hermes_config_path), {})
-
-
 def is_new(paths: OmhPaths, config_text: str) -> bool:
     """Whether nothing here knows OMH: no word of it in the config, and in its own home no setup or choice from before."""
     state, error = read_state_result(paths)
@@ -112,25 +88,14 @@ def is_new(paths: OmhPaths, config_text: str) -> bool:
     return not (error or earlier or paths.setup_profile_path.exists() or re.search(r"\bomh\b", config_text))
 
 
-def _homes(paths: OmhPaths) -> dict[str, dict[str, Any]]:
-    return (read_state_result(paths)[0] or {}).get(STATE_KEY) or {}
-
-
 def _recorded(paths: OmhPaths) -> dict[str, Any] | None:
-    return _homes(paths).get(str(paths.hermes_config_path))
-
-
-def _lacks_all(paths: OmhPaths) -> bool:
-    try:
-        return card_contract.setting(paths.hermes_home, "main_session") == "free" and "kanban" not in (
-            _everywhere(adapter.read_config(paths.hermes_config_path)) or [])
-    except (OSError, ValueError):
-        return False
+    return ((read_state_result(paths)[0] or {}).get(STATE_KEY) or {}).get(str(paths.hermes_config_path))
 
 
 def remember(paths: OmhPaths, record: dict[str, Any]) -> None:
     """Keep `record` for this home; `pending: on` in it has the next setup switch the hand-over on."""
-    if "state_write_error" in update_state(paths, {STATE_KEY: {**_homes(paths), str(paths.hermes_config_path): record}}):
+    homes = (read_state_result(paths)[0] or {}).get(STATE_KEY) or {}
+    if "state_write_error" in update_state(paths, {STATE_KEY: {**homes, str(paths.hermes_config_path): record}}):
         raise OSError(f"OMH cannot write {paths.runtime_state_path}, where it notes what it changes")
 
 
@@ -148,35 +113,28 @@ def tool_lists(text: str, section: str = _LISTS) -> dict[str, list[str]]:
     return lists
 
 
-def _everywhere(text: str) -> list[str] | None:
-    """The top-level `toolsets`, None without one."""
-    lines = adapter._document_body(text).splitlines()
-    if (at := _line(lines, _ALL)) is None:
-        return None
-    end = next((i for i in range(at + 1, len(lines)) if adapter._ends_top_level_node(lines[i]) and lines[i][0] != "-"), len(lines))
-    lists, followed = adapter._section_lists("\n".join(["all:", *(f"  {line}" for line in lines[at:end])]), "all", _ALL)
-    if not followed:
-        raise CannotHandOver(_SHAPE)
-    return lists[_ALL]
+def with_board(text: str, home: Path, places: list[str]) -> list[str]:
+    """Those of `places` whose sessions can file a card. Hermes says it, since a line does not show every form it reads; without an answer the lists do."""
+    if (said := places_with_board(text, places, home)) is not None:
+        return said
+    off, followed = adapter._section_lists(text, "agent", "disabled_toolsets")
+    lists = adapter._section_lists(text, _LISTS)[0]
+    return [place for place in places if followed and "kanban" not in off["disabled_toolsets"] and "kanban" in lists.get(place, [])]
 
 
-def _unchecked(text: str, lists: dict[str, list[str]]) -> set[str]:
-    """Hermes' own rule: what its checklist offered and the saved list leaves out was unchecked by the person."""
-    offered = tool_lists(text, "known_builtin_toolsets")
-    return {key for key, tools in lists.items() if "kanban" not in tools and (not tools or "kanban" in offered.get(key, []))}
-
-
-def without_board(text: str, chats: Iterable[str]) -> str:
-    """Which of `chats` cannot file a card, since Hermes gives them no `kanban` tools, and what helps; "" when all can."""
-    if "kanban" in (_names(text, "agent", "disabled_toolsets") or []):
-        return "every chat. `hermes tools enable kanban` changes that"
-    lists, others = tool_lists(text), _everywhere(text) or []
-    unchecked = _unchecked(text, lists)
-    without = [chat for chat in chats if chat not in _NO_CHAT and "kanban" not in lists.get(chat, others)]
-    if not without:
-        return ""
-    helps = {f"`hermes tools enable kanban --platform {chat}`" if chat in unchecked else "`omh handover on`": None for chat in without}
-    return f"{', '.join(without)}. {' and '.join(helps)} {'changes' if len(helps) == 1 else 'change'} that"
+def without_board(text: str, home: Path, places: list[str]) -> str:
+    """Which of `places` cannot file a card, and what helps; "" when all can."""
+    can, lists = with_board(text, home, places), adapter._section_lists(text, _LISTS)[0]
+    without = [place for place in places if place not in can]
+    helps = []
+    for place in without:
+        command = f"`hermes tools enable kanban --platform {place}`"
+        if place not in _CHATS:
+            command += ", if only people you trust write there"
+        elif place not in lists:
+            command = "`omh handover off` and then `omh handover on`"
+        helps.append(command)
+    return f"{', '.join(without)}. {'; '.join(dict.fromkeys(helps))}" if without else ""
 
 
 def _names(text: str, section: str, key: str) -> list[str] | None:
@@ -212,8 +170,8 @@ def worker_problem(home: Path, text: str) -> str:
     return ""
 
 
-def _turn_on(text: str, home: Path, record: dict[str, Any], gone: set[str]) -> ConfigChange:
-    """The config with all of it but `gone`; raises where a setting of the person's stands against it, or `turn_off` could not take it back."""
+def _turn_on(text: str, home: Path, record: dict[str, Any]) -> ConfigChange:
+    """The config with all of it; raises where a setting of the person's stands against it, or `turn_off` could not take it back."""
     if problem := worker_problem(home, text):
         raise CannotHandOver(problem)
     for key, fits in (("main_session", {"free"}), (card_contract.SETTING, {"1", "true", "on", "yes"})):
@@ -221,41 +179,33 @@ def _turn_on(text: str, home: Path, record: dict[str, Any], gone: set[str]) -> C
         if value is not None and value not in fits:
             raise CannotHandOver(f"`{key}` is set to `{value}` in config.yaml, and OMH leaves your own settings alone")
     profile = home.name if home.parent.name == "profiles" else "default"
-    lists, others = tool_lists(text), _everywhere(text)
-    refused = _unchecked(text, lists)
-    if "cli" in refused or "kanban" in (_names(text, "agent", "disabled_toolsets") or []):
-        hermes = "hermes" if profile == "default" else f"hermes -p {profile}"
-        raise CannotHandOver(f"Hermes' `kanban` tools are switched off here. `{hermes} tools enable kanban` allows them")
+    switched_off = f"Hermes' `kanban` tools are switched off here. `hermes{'' if profile == 'default' else f' -p {profile}'} tools enable kanban` allows them"
+    lists, offered = tool_lists(text), tool_lists(text, _OFFERED)
+    # Hermes' own rule: what its checklist offered and the saved list leaves out was unchecked by the person.
+    refused = {key for key, tools in lists.items() if "kanban" not in tools and (not tools or "kanban" in offered.get(key, []))}
+    if "cli" in refused:
+        raise CannotHandOver(switched_off)
+    bare = turn_off(text, record).text
     leaves = {} if _setting(text, "main_session") else {_SWITCH: "free"}
     leaves |= {"kanban.default_assignee": profile, "kanban.auto_decompose": "false"}
     if card_contract.worker(home, text) == profile:
         leaves["delegation.oneshot_max_children"] = "3"
-    if "cli" not in lists:
-        leaves[f"{_LISTS}.cli"] = f"[hermes-cli, {', '.join(_TOOLS)}]"
-    if "kanban" not in (others or []) or _ALL in record["wrote"]:  # who gave the board to every place keeps it there
-        leaves[_ALL] = "[hermes-cli, kanban]"
-        leaves |= {f"{_LISTS}.{name}": row for name, row in _NO_CHAT.items()}
-    chats = {f"{_LISTS}.{key}": tools for key, tools in lists.items() if key not in refused and key not in _NO_CHAT}
-    if others is not None:
-        chats[_ALL] = others
-    for path in gone:
-        chats.pop(path, None)
-        leaves.pop(path, None)
+    leaves |= {f"{_LISTS}.{chat}": f"[hermes-cli, {', '.join(_TOOLS)}]" for chat in _CHATS if chat not in lists}
 
     def edit(body: str) -> ConfigChange:
         lines = body.splitlines()
         ours, judged = False, []  # a quoted key below another section, such as Discord's channel ids, is no concern of this edit
         for line in lines:
-            ours = line.partition(":")[0] in (*_SECTIONS, _ALL) if adapter._ends_top_level_node(line) else ours
+            ours = line.partition(":")[0] in _SECTIONS if adapter._ends_top_level_node(line) else ours
             judged.append(line if ours else re.sub(r"""(^\s+|[{,]\s*)(["'])[^"']*\2(?=\s*:)""", r"\1k", line))
         if any(adapter.section_edit_guard(judged, section) for section in _SECTIONS):
             raise CannotHandOver(_SHAPE)
-        for path, tools in chats.items():
-            at = _line(lines, path)
-            if at is not None and "kanban" not in tools:
-                wanted = _TOOLS if path != _ALL and all(tool.startswith("hermes-") for tool in tools) else _TOOLS[:1]
+        for key, tools in lists.items():
+            at = _line(lines, f"{_LISTS}.{key}")
+            if at is not None and key in _CHATS and key not in refused and "kanban" not in tools:
+                wanted = _TOOLS if all(tool.startswith("hermes-") for tool in tools) else _TOOLS[:1]
                 _edit_list(lines, at, wanted, add=True)
-                record["wrote"][path] = wanted
+                record["wrote"][f"{_LISTS}.{key}"] = wanted
         for path, value in leaves.items():
             if _line(lines, path) is None:  # else it is the person's own
                 parts = path.split(".")
@@ -267,19 +217,22 @@ def _turn_on(text: str, home: Path, record: dict[str, Any], gone: set[str]) -> C
         return ConfigChange(new != body, "hand-over on", new)
 
     change = adapter._with_document_body(text, edit)
-    now = {f"{_LISTS}.{key}": tools for key, tools in tool_lists(change.text).items()}
-    now[_ALL] = _everywhere(change.text) or []
-    if (_setting(change.text, "main_session") != "free" or not all("kanban" in now.get(path, []) for path in {f"{_LISTS}.cli", _ALL, *chats} - gone)
-            or change.changed and turn_off(change.text, record).text.rstrip("\n") != text.rstrip("\n")):
+    now = tool_lists(change.text)
+    if (_setting(change.text, "main_session") != "free" or not all("kanban" in now.get(chat, []) for chat in {*_CHATS} - refused)
+            or turn_off(change.text, record).text.rstrip("\n") != bare.rstrip("\n")):
         raise CannotHandOver(_SHAPE)
+    if "disabled_toolsets" in text and not with_board(change.text, home, ["cli"]):
+        raise CannotHandOver(switched_off)
     return change
 
 
 def turn_off(text: str, record: dict[str, Any]) -> ConfigChange:
     """The config without what `record` says OMH wrote; a value that reads differently by now is the person's."""
     wrote, made = record["wrote"], [*record["made"]]
+    lists, offered = (adapter._section_lists(text, section)[0] for section in (_LISTS, _OFFERED))
+    saved = {key for key, tools in lists.items() if f"{_LISTS}.{key}" in wrote and "kanban" in tools and "kanban" in offered.get(key, [])}
     lines = text.splitlines()
-    for at in (_line(lines, path) for path in wrote if path.startswith((_LISTS, _ALL))):  # a list the person wrapped goes back on one line
+    for at in (_line(lines, path) for path in wrote if path.startswith(_LISTS)):  # a list the person wrapped goes back on one line
         while at is not None and (code := adapter._yaml_code(lines[at])).count("[") > code.count("]"):
             if code.rstrip() != lines[at].rstrip() or at + 1 == len(lines):
                 raise CannotHandOver(_LEFT)
@@ -288,41 +241,34 @@ def turn_off(text: str, record: dict[str, Any]) -> ConfigChange:
 
     def edit(body: str) -> ConfigChange:
         lines = body.splitlines()
-
-        def drop(at: int, path: str) -> None:
-            del lines[at]
-            if "." not in path and at and not lines[at - 1].strip():
-                del lines[at - 1]
-
         if _line(lines, _SWITCH) is not None and _SWITCH in wrote:
             made.extend(["plugins.entries.omh", "plugins.entries.omh.settings"])  # they go with the switch when it was all they held
         for path, value in wrote.items():
             at = _line(lines, path)
             if at is not None and _value(lines[at]) == value:
-                drop(at, path)
-            elif at is not None and path.startswith((_LISTS, _ALL)):
-                _edit_list(lines, at, [tool for tool in _TOOLS if tool in value], add=False)
+                del lines[at]
+            elif at is not None and path.startswith(_LISTS):
+                key = path.rpartition(".")[2]
+                # Saved in `hermes tools` since: X search was ticked there, and `kanban` noted as offered would read as unticked.
+                _edit_list(lines, at, _TOOLS[:1] if key in saved else _TOOLS if isinstance(value, str) else value, add=False)
+                if key in saved and (at := _line(lines, f"{_OFFERED}.{key}")) is not None:
+                    _edit_list(lines, at, _TOOLS[:1], add=False)
         for path in sorted(made, key=len, reverse=True):
             at = _line(lines, path)
             if at is not None and lines[at].rstrip().endswith(":") and not any(where.startswith(f"{path}.") for where, _ in _outline(lines, [])):
-                drop(at, path)
+                del lines[at]
+                if "." not in path and at and not lines[at - 1].strip():
+                    del lines[at - 1]
         new = adapter._joined(lines)
         return ConfigChange(new != body, "hand-over off", new)
 
-    change, named = adapter._with_document_body(text, edit), [*wrote, *made]
-    was, now = _others(text), _others(change.text)
+    change, named = adapter._with_document_body(text, edit), [*wrote, *made, *(f"{_OFFERED}.{key}" for key in saved)]
+    was, now = ({key: [tool for tool in tools if tool not in _TOOLS] for key, tools in adapter._section_lists(config, _LISTS)[0].items()}
+                for config in (text, change.text))
     if (_outline(text.splitlines(), named) != _outline(change.text.splitlines(), named) or any(was.get(key) != now[key] for key in now)
             or _SWITCH in wrote and _setting(change.text, "main_session") == "free"):
         raise CannotHandOver(_LEFT)
     return change
-
-
-def _others(text: str) -> dict[str, list[str]]:
-    """Every tool list without the tools OMH adds."""
-    lists = adapter._section_lists(text, _LISTS)[0]
-    if (everywhere := _everywhere(text)) is not None:
-        lists[_ALL] = everywhere
-    return {key: [tool for tool in tools if tool not in _TOOLS] for key, tools in lists.items()}
 
 
 def _outline(lines: list[str], named: list[str]) -> list[tuple[str, str]]:
@@ -366,9 +312,9 @@ def _edit_list(lines: list[str], at: int, tools: list[str], *, add: bool) -> Non
     if value:
         if add:
             inner = value[:-1].rstrip(" ,")
-            value = f"{inner}{'' if inner.strip() == '[' else ', '}{', '.join(tools)}{value[len(inner) :].replace(',', '')}"
+            value = f"{inner}, {', '.join(tools)}{value[len(inner) :].replace(',', '')}"
         for tool in () if add else tools:
-            value = re.sub(rf",\s*(['\"]?){tool}\1(?=\s*[,\]])|(?<=\[)\s*(['\"]?){tool}\2(?:\s*,|(?=\s*\]))", "", value, count=1)
+            value = re.sub(rf",\s*(['\"]?){tool}\1(?=\s*[,\]])|(?<=\[)\s*(['\"]?){tool}\2\s*,", "", value, count=1)
         lines[at] = f"{head}:{value}{comment}"
         return
     last = end = at
@@ -376,7 +322,7 @@ def _edit_list(lines: list[str], at: int, tools: list[str], *, add: bool) -> Non
         end += 1
         last = end if lines[end].strip().startswith("-") else last
     if add:
-        pad = "  " if last == at else lines[last].partition("-")[0]
+        pad = lines[last].partition("-")[0]
         lines[last + 1 : last + 1] = [f"{pad}- {tool}" for tool in tools]
     else:
         lines[at + 1 : last + 1] = [line for line in lines[at + 1 : last + 1] if _value(f":{line.strip()[1:]}") not in tools]
