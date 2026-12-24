@@ -25,11 +25,12 @@ All notable changes will be documented here.
   other news of goals and Outcomes is one message in 24 hours at most, and none for
   7 days after one you did not answer. "Stop that" is final.
   See [A main chat that stays free](docs/INSTALLATION.md#a-main-chat-that-stays-free).
-- **omher: every part of the sidebar can be reached in a short window.** On a short
-  phone, and in a desktop window under about 650px tall, the Rooms heading lay over
-  Terminals and its rows could not be pressed. The phone's sidebar now scrolls as one
-  list. On the desktop Rooms keeps at least one row, and under 600px the tiles of bots
-  scrolled out of view give their place to the lists. Room settings scrolls in a short
+- **omher: every part of the sidebar can be reached in a short window.** With long
+  lists, Rooms shrank in a desktop window under about 820px tall, and at 640px and on a
+  short phone its heading lay over Terminals and its rows could not be pressed. The
+  phone's sidebar now scrolls as one list, also with the phone held sideways. On the
+  desktop Rooms keeps at least one row, and under 600px the tiles of bots scrolled out
+  of view give their place to the lists. Room settings scrolls in a short
   window, so Save can be reached.
 - **A new install hands project work to a worker without a step by hand.** After
   the first `omh setup`, "add this feature to my repo" in the chat becomes a card,

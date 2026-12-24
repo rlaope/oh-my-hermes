@@ -26,6 +26,13 @@ async function rooms(n: number) {
   for (let i = 0; i < n; i++) await mock("mock.roomSeed", { room_id: `room-short-${i}`, name: `Room ${i + 1}` });
 }
 
+/** 12 more bots, listed in the sidebar under the mock's own. */
+async function bots(page: Page) {
+  await mock("mock.manyBots", { n: 12 });
+  const names = ["kami", "friren", ...Array.from({ length: 12 }, (_, i) => `bot${String(i + 1).padStart(2, "0")}`)];
+  await page.addInitScript((r) => localStorage.setItem("omher.roster", JSON.stringify(r)), names);
+}
+
 test.beforeEach(async () => mock("mock.reset"));
 
 /** The parts of the sidebar, top to bottom, as drawn: a part's heading counts even where its box is shorter. */
@@ -47,10 +54,10 @@ const parts = (page: Page) =>
 /** What is wrong with the sidebar now: parts drawn over each other, or a footer outside the window ([]: nothing). */
 async function wrong(page: Page): Promise<string[]> {
   const p = await parts(page);
-  const phone = (await page.getByTestId("side-scroll").count()) > 0;
+  const column = (await page.getByTestId("side-scroll").count()) > 0;
   const names = ["bots", "rooms", "terminals", "footer"];
-  // the phone's sections scroll under the footer
-  const all = phone ? p.list : [...p.list, p.foot];
+  // in one scrolled column the sections go under the footer
+  const all = column ? p.list : [...p.list, p.foot];
   const out = all.slice(1).flatMap((b, i) => (b.top < all[i]!.bottom - 0.5 ? [`${names[i + 1]} over ${names[i]}`] : []));
   if (p.foot.bottom > p.win + 0.5) out.push("footer outside");
   return out;
@@ -71,21 +78,71 @@ test.describe("a short phone", () => {
   for (const many of [false, true])
     test(`the drawer scrolls through BOTS, ROOMS and TERMINALS${many ? " with many bots, threads and rooms" : ""}`, async ({ page }) => {
       await rooms(many ? 9 : 1);
+      if (many) await bots(page);
       if (many) await mock("mock.threads", { bot: "kami", threads: Array.from({ length: 6 }, (_, i) => ({ title: `Thread ${i + 1}`, ago: i * 600 })) });
       await page.goto("/");
       await page.getByTestId("menu").tap();
       await expect(page.getByTestId("side-room-room-short-0")).toBeVisible();
       await expect.poll(() => wrong(page)).toEqual([]);
-      await press(page, ["bot-kami", "bot-friren", "side-rooms-toggle", "side-room-room-short-0", "session-start"]);
+      await press(page, ["bot-kami", "bot-friren", "side-rooms-toggle", "side-room-room-short-0", `side-room-room-short-${many ? 8 : 0}`, "session-start"]);
+      // the column scrolls, not the Rooms list in it
+      expect(await page.locator(".side-rooms-list").evaluate((e) => e.scrollHeight - e.clientHeight)).toBe(0);
       await page.getByTestId("side-room-room-short-0").tap();
       await expect(page.getByTestId("room-settings-btn")).toHaveCount(1);
     });
 });
 
+// wider than the drawer's 699px (all but 667x375), so the sidebar stands beside the chat, too low for a region each
+test.describe("a phone held sideways", () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  for (const [width, height] of [[844, 390], [932, 430], [667, 375]] as const)
+    for (const many of [false, true])
+      test(`${width}x${height}: bots, rooms, New terminal and the footer take a tap${many ? " with full lists" : ""}`, async ({ page }) => {
+        await page.setViewportSize({ width, height });
+        if (many) {
+          await bots(page);
+          await mock("mock.threads", { bot: "kami", threads: Array.from({ length: 6 }, (_, i) => ({ title: `Thread ${i + 1}`, ago: i * 600 })) });
+        }
+        await rooms(many ? 9 : 1);
+        const last = `side-room-room-short-${many ? 8 : 0}`;
+        const menu = async () => {
+          if (width < 700) await page.getByTestId("menu").tap();
+        };
+        await page.goto("/");
+        await menu();
+        await expect(page.getByTestId(last)).toBeAttached();
+        if (many) await expect(page.getByTestId("bot-bot12")).toBeAttached();
+        await expect.poll(() => wrong(page)).toEqual([]);
+        await press(page, ["bot-kami", "bot-friren", "side-rooms-toggle", "side-room-room-short-0", last, "session-start", "nav-settings", ...(many ? ["bot-bot12"] : [])]);
+        await page.getByTestId("bot-friren").tap();
+        await expect(page.getByTestId("bot-friren")).toHaveAttribute("aria-current", /.+/);
+        await menu();
+        await page.getByTestId(last).tap();
+        await expect(page.getByTestId("room-settings-btn")).toHaveCount(1);
+        await menu();
+        await page.getByTestId("session-start").tap();
+        await expect(page.getByTestId("session-menu")).toBeVisible();
+      });
+});
+
+test("a window made tall again has its regions and the dock back", async ({ page }) => {
+  await bots(page);
+  await rooms(1);
+  await page.setViewportSize({ width: 1180, height: 390 });
+  await page.goto("/");
+  await expect(page.getByTestId("side-scroll")).toBeVisible();
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await expect(page.getByTestId("side-scroll")).toHaveCount(0);
+  await expect.poll(() => wrong(page)).toEqual([]);
+  await page.locator('[data-testid="side-bots"] > .bot-list').evaluate((e) => (e.scrollTop = 200));
+  await expect(page.getByTestId("dock")).toBeVisible();
+});
+
 test.describe("a short desktop window", () => {
   for (const kept of [null, "0.7"])
     test(`every part keeps its place from 700 to 520px, the split ${kept ? "dragged" : "automatic"}`, async ({ page }) => {
-      await mock("mock.manyBots", { n: 12 });
+      await bots(page);
       await mock("mock.threads", { bot: "kami", threads: Array.from({ length: 6 }, (_, i) => ({ title: `Thread ${i + 1}`, ago: i * 600 })) });
       await rooms(9);
       await page.addInitScript((v) => (v ? localStorage.setItem("omher.side.split", v) : localStorage.removeItem("omher.side.split")), kept);

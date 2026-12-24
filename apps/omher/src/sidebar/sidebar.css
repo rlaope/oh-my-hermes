@@ -2459,6 +2459,12 @@ body.row-dragging .bot-w .bot-new {
 .side-rooms-resize {
   margin: -3px 0 2px;
 }
+/* one scrolled column: the handle's line, with nothing to drag */
+.side-rooms-line {
+  height: 1px;
+  margin: 2px 0 7px;
+  background: var(--line-soft);
+}
 .side-rooms-sh {
   display: flex;
   align-items: center;
@@ -2870,8 +2876,8 @@ body.row-dragging .bot-w .bot-new {
 .search .search-clear:hover { color: var(--ink); }
 .search .search-clear svg { width: 12px; }
 
-/* ---- The phone's drawer (a window under 700px: .window.narrow) -------------------------------------------------- */
-.window.narrow .side-scroll {
+/* ---- One scrolled column: the phone's drawer, and a window under 520px tall (Sidebar.tsx) ------------------------- */
+.side > .side-scroll {
   flex: 1 1 0;
   min-height: 0;
   display: flex;
@@ -2881,22 +2887,27 @@ body.row-dragging .bot-w .bot-new {
   margin-inline: -8px;
   padding-inline: 8px;
 }
-/* the drawer scrolls: no section gives way to another */
-.window.narrow .side-rooms {
+/* the column scrolls: no section gives way to another */
+.side > .side-scroll > .side-rooms {
   flex: none;
   min-height: 0;
 }
-.window.narrow .side-sec {
+.side > .side-scroll .side-rooms-list {
+  max-height: none;
+  overflow: visible;
+}
+.side > .side-scroll > .side-sec {
   flex: none;
   min-height: 0;
   max-height: none;
 }
-/* the Agents inbox too: its desktop basis 0 fills a sidebar of set height, and in the drawer's content-high section it
+/* the Agents inbox too: its desktop basis 0 fills a sidebar of set height, and in a content-high section it
    came out 0px tall, its rows cut to a sliver under GitHub */
-.window.narrow .side-sec > :is(.bot-list, .ss-list, .agent-inbox) {
+.side > .side-scroll > .side-sec > :is(.bot-list, .ss-list, .agent-inbox) {
   flex: 1 1 auto;
   overflow: visible;
 }
+/* ---- The phone's drawer (a window under 700px: .window.narrow) -------------------------------------------------- */
 .window.narrow .side-top {
   height: 48px;
 }
