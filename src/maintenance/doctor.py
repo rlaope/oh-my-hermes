@@ -1003,8 +1003,11 @@ def hand_over_checks(paths: OmhPaths, config_text: str) -> list[Check]:
             problem = "Hermes' gateway starts the worker, and it is not running. `hermes gateway start` starts it"
         elif not problem:
             states = record.get("platforms")
-            connected = [name for name, entry in (states if isinstance(states, dict) else {}).items() if isinstance(entry, dict) and entry.get("state") == "connected"]
-            off = without_board(config_text, ["cli", *connected])
+            chats = ["cli"]
+            for name, entry in (states if isinstance(states, dict) else {}).items():
+                if ":" not in name and isinstance(entry, dict) and entry.get("state") == "connected":  # `shop:discord` is a bot profile's
+                    chats.append(name)
+            off = without_board(config_text, chats)
     except (OSError, ValueError) as exc:
         problem = str(exc)
     why, _, action = (problem or off).partition(". ")

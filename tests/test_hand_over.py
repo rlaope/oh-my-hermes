@@ -396,10 +396,11 @@ class DoctorTests(HandOverCase):
         free = "  entries:\n    omh:\n      settings:\n        main_session: free\n"
         self.write(f"{SMALL}{free}platform_toolsets:\n  cli: [hermes-cli, kanban]\n  telegram: [web]\nknown_builtin_toolsets:\n  telegram: [kanban]\n")
         self.assertIn("ok", self.found()[0], "no messenger is connected")
-        row = self.found(True, "discord", "telegram", "email", "webhook")[0]
+        row = self.found(True, "discord", "telegram", "email", "webhook", "shop:slack")[0]
         for part in ("warning", "discord, telegram", "`omh handover on`", "`hermes tools enable kanban --platform telegram`"):
             self.assertIn(part, row)
         self.assertNotIn("email", row)
+        self.assertNotIn("shop", row, "a bot profile's chat reads another config")
         hand_over.switch(self.paths, True)
         self.assertIn("ok", self.found(True, "discord", "email")[0])
         self.write(f"{self.text()}agent:\n  disabled_toolsets: [kanban]\n")
@@ -462,10 +463,14 @@ class CommandTests(HandOverCase):
                 old = "".join(line for line in new.splitlines(True) if line.strip().partition(":")[0] not in {row.rpartition(".")[2] for row in rows})
                 self.write(old)
                 hand_over.remember(home, {**record, "wrote": {path: value for path, value in record["wrote"].items() if path not in rows}})
-                self.assertEqual(self.run_omh(*command)[0], 0)
+                code, said = self.run_omh(*command)
+                self.assertEqual(code, 0)
+                self.assertIn("(`hermes gateway start`); until then it does the work itself", said)
                 self.assertIn("toolsets: [hermes-cli, kanban]", self.text())
                 repaired = self.text()
-                self.assertEqual(self.run_omh(*command)[0], 0)
+                code, said = self.run_omh(*command)
+                self.assertEqual(code, 0)
+                self.assertNotIn("omh handover off", said)
                 self.assertEqual(self.text(), repaired)
 
     def test_the_line_says_what_is_missing_while_nothing_starts_a_worker(self) -> None:
