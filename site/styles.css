@@ -2391,7 +2391,7 @@ a.reference-link:hover,
   }
 }
 
-/* Keeps the home link and the menu on one row. */
+/* Tighter header, so the home link does not push the menu onto a second row on most pages. */
 @media (max-width: 430px) {
   .topbar {
     gap: 6px;
