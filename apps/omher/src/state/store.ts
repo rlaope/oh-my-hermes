@@ -730,6 +730,9 @@ export interface Chat {
   /** A status that came while no turn ran (Hermes says "Resuming interrupted turn…" just before the turn starts):
    *  never shown on its own; a turn that starts within EARLY_STATUS_MS opens with it. */
   early?: { text: string; at: number } | null;
+  /** How many messages the person sent or retried here. The timeline goes to its end when it grows: a held message
+   *  that goes out later, a steer Hermes takes or a row read back from Hermes is no new press and never counts. */
+  sends?: number;
   /** Steer queue (a bot's main chat): the held user rows' ids in the order they go out (head first). */
   queue?: string[];
   /** The id of a held message just sent whose turn has not started yet: nothing else goes out until it does. */
@@ -1960,7 +1963,7 @@ export type Action =
       held?: boolean;
       /** Held, and steered into the running turn at once: it joins that turn, so the answer is not kept above it. */
       steer?: boolean;
-      /** Restored from sessionStorage after reload: skip the send chime. */
+      /** Restored from sessionStorage after reload: no send of the person's (no chime, no jump to the end). */
       silent?: boolean;
       /** Sent into Hermes' queue behind the running turn: that turn's answer stays above it, as for a held one. */
       queued?: boolean;
@@ -2991,7 +2994,7 @@ function reduceAction(state: AppState, a: Action): AppState {
         // turn, so the answer never covers it) or typed once the answer already shows; one steered in joins the
         // turn, so the answer and the live dots come under it, as in a messenger
         const c = c0.turn && !c0.turn.before && !a.steer && (a.held || a.queued || answerSoFar(c0.turn)) ? patchTurn(c0, (t) => ({ ...t, before: a.id })) : c0;
-        const next = withItems(c, [
+        const next = withItems(a.silent ? c : { ...c, sends: (c.sends ?? 0) + 1 }, [
           ...c.items,
           {
             kind: "user",
@@ -3043,6 +3046,7 @@ function reduceAction(state: AppState, a: Action): AppState {
         ...withItems(c, c.items.map((i) => i.kind === "user" && i.id === a.id ?
           (({ error: _e, steerUnknown: _u, steerUnused: _s, steerPending: _p, readAt: _r, ...m }) => ({ ...m, held: true }))(i) : i)),
         queue: [...(c.queue ?? []).filter((id) => id !== a.id), a.id],
+        sends: (c.sends ?? 0) + 1,
       }));
     case "send.failed":
       return touchChat(state, a.bot, (c) => ({

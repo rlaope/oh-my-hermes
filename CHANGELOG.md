@@ -12,7 +12,8 @@ All notable changes will be documented here.
 - **omher: what you send is always in view, and the phone's model picker fits.**
   - A message you send goes to the bottom of the chat, also right after you opened a
     work log or while the bot works, and an approval it raises shows with it.
-    Messages that arrive never move you while you read further up.
+    Messages that arrive, and queued ones that go out later, never move you while
+    you read further up.
   - Opening the bottom terminal keeps the last message of the chat in view.
   - The model picker stays inside its box on a phone and in a short window: the
     list scrolls, and the reasoning levels and footer stay in place.

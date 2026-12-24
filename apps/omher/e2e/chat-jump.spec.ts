@@ -281,3 +281,111 @@ test("someone reading further up, or a log they just opened, is not moved by mes
   await page.waitForTimeout(300);
   expect(Math.abs((await top()) - read)).toBeLessThan(4);
 });
+
+const top = (page: Page) => tl(page).evaluate((el) => Math.round(el.scrollTop));
+
+/** Say something in the composer, sent with `key`. */
+async function say(page: Page, text: string, key = "Enter") {
+  await page.getByTestId("composer").fill(text);
+  await page.getByTestId("composer").press(key);
+}
+
+/** The person scrolls well up and stops there; returns where. */
+async function readUp(page: Page): Promise<number> {
+  await tl(page).hover();
+  await page.mouse.wheel(0, -1500);
+  await expect(page.getByTestId("jump-bottom")).toBeVisible();
+  await page.waitForTimeout(300);
+  return top(page);
+}
+
+/** A long chat with a turn running that the test ends. */
+async function longRunning(page: Page) {
+  await longAnswer(page);
+  await mock("mock.manual", { bot: "kami", on: true });
+  await say(page, "Start on it");
+  await expect(page.getByTestId("stop")).toBeVisible();
+}
+
+for (const [how, mode, key] of [["queued with Ctrl+Enter", "accept", "Control+Enter"], ["whose steer was refused", "reject", "Enter"]] as const) {
+  test(`a message ${how} goes out later without moving someone who scrolled up since`, async ({ page }) => {
+    await longRunning(page);
+    await mock("mock.steerMode", { bot: "kami", mode });
+    await say(page, "Then the docs", key);
+    const waiting = page.locator("[data-testid=bubble-user][data-held]", { hasText: "Then the docs" });
+    await expect(waiting).toBeVisible();
+    await expect(waiting.getByTestId("queue-acts")).toBeVisible();
+    await expect.poll(() => gap(page)).toBeLessThan(2);
+    const read = await readUp(page);
+    await mock("mock.endTurn", { bot: "kami" });
+    await expect(waiting).toHaveCount(0);
+    await expect(page.getByTestId("stop")).toBeVisible(); // its own turn runs
+    await page.waitForTimeout(400);
+    expect(Math.abs((await top(page)) - read)).toBeLessThan(4);
+    // and the place is still the one kept for this chat
+    await page.getByTestId("bot-friren").click();
+    await expect(page.getByTestId("bot-friren")).toHaveAttribute("aria-current", "true");
+    await page.getByTestId("bot-kami").click();
+    await expect(tl(page).getByText("Then the docs")).toBeAttached();
+    await expect.poll(async () => Math.abs((await top(page)) - read)).toBeLessThan(4);
+  });
+}
+
+/** Holds or refuses the bridge's answers to one op while `on` says so. */
+async function onReply(page: Page, op: string, act: (msg: Record<string, unknown>, pass: () => void) => void) {
+  await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
+    const server = ws.connectToServer();
+    const ops = new Map<string, string>();
+    ws.onMessage((raw) => {
+      const msg = JSON.parse(String(raw));
+      ops.set(msg.id, msg.op);
+      server.send(raw);
+    });
+    server.onMessage((raw) => {
+      const msg = JSON.parse(String(raw));
+      if (ops.get(msg.id) !== op) return ws.send(raw);
+      act(msg, () => ws.send(JSON.stringify(msg)));
+    });
+  });
+}
+
+test("a steer Hermes takes a moment later does not move someone who scrolled up since", async ({ page }) => {
+  let release: (() => void) | undefined;
+  await onReply(page, "chat.steer", (_msg, pass) => (release = pass));
+  await longRunning(page);
+  await say(page, "And the jitter too");
+  await expect.poll(() => !!release).toBe(true);
+  await expect.poll(() => gap(page)).toBeLessThan(2);
+  const read = await readUp(page);
+  release!();
+  await expect(page.locator("[data-testid=bubble-user][data-steered=true]", { hasText: "And the jitter too" })).toBeAttached();
+  await page.waitForTimeout(400);
+  expect(Math.abs((await top(page)) - read)).toBeLessThan(4);
+});
+
+test("Retry of a message that failed goes to the bottom with it", async ({ page }) => {
+  let fail = false;
+  await onReply(page, "chat.send", (msg, pass) => {
+    if (fail) Object.assign(msg, { ok: false, result: undefined, error: { code: "gateway", message: "no answer" } });
+    pass();
+  });
+  await longAnswer(page);
+  await mock("mock.manual", { bot: "kami", on: true });
+  fail = true;
+  await say(page, "Start on it");
+  const retry = page.getByTestId("bubble-retry");
+  await expect(retry).toBeVisible();
+  await mock("mock.endTurn", { bot: "kami" });
+  await expect(page.getByTestId("stop")).toHaveCount(0);
+  await mock("mock.emit", { events: [{ event: "message", bot: "kami", id: "after-fail", text: LONG }] });
+  await expect(tl(page).getByText("Paragraph 40:")).toHaveCount(2);
+  await tl(page).hover();
+  await page.mouse.wheel(0, -700);
+  await expect.poll(() => gap(page)).toBeGreaterThan(300);
+  fail = false;
+  await retry.scrollIntoViewIfNeeded();
+  await retry.click();
+  await expect(retry).toHaveCount(0);
+  await expect(tl(page).getByText("Start on it")).toBeInViewport();
+  await expect.poll(() => gap(page)).toBeLessThan(2);
+});
