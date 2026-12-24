@@ -5,6 +5,7 @@ back under the namespaced name, ends its live turn when the link drops, and stil
 folder on this computer. No Hermes, no network beyond loopback."""
 from __future__ import annotations
 
+import base64
 import sys
 import unittest
 from contextlib import AsyncExitStack
@@ -20,6 +21,7 @@ from test_thread_split import block  # noqa: E402
 from test_threads import HermesStore, ThreadEnv, ok  # noqa: E402
 
 PEER_TOKEN = "cd" * 16
+PNG = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * 32).decode()
 
 
 class PeerThreads(BridgeCase):
@@ -61,6 +63,20 @@ class PeerThreads(BridgeCase):
             self.assertEqual([(t["thread"], t["cwd"]) for t in listed], [(tid, "")])
             opened = ok(await s.req("thread.open", bot="mac:mini", thread=tid))
             self.assertEqual([m["text"] for m in opened["messages"]], ["first", "answer"])
+            # a file goes into that thread too, and only into a thread that computer answered
+            client, staged = remote.clients["mini"], {"path": "/there/cache/a.png", "mime": "image/png"}
+            rpc = client.rpc
+
+            async def staging(method, **params):
+                return {"attached": True, **staged} if method == "image.attach_bytes" else await rpc(method, **params)
+
+            client.rpc = staging
+            pic = {"kind": "image", "name": "a.png", "data_base64": PNG}
+            aid = ok(await s.req("chat.attach", bot="mac:mini", session=tid, **pic))["attachment_id"]
+            ok(await s.req("chat.send", bot="mac:mini", session=tid, text="look", attachment_ids=[aid]))
+            self.assertEqual(client.find("prompt.submit")[-1]["attachments"], [staged])
+            r = await s.req("chat.attach", bot="mac:mini", session="made-up", **pic)
+            self.assertEqual(r["error"]["code"], "remote_bot")
             ok(await s.req("chat.interrupt", bot="mac:mini", session=tid))
             gone = ok(await s.req("thread.remove", bot="mac:mini", thread=tid))
             self.assertEqual(gone, {"thread": tid, "archived": True})

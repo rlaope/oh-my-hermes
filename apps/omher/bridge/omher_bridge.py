@@ -17456,6 +17456,8 @@ def pending_turns(snap: dict, watch_names: set[str] | frozenset[str] = frozenset
         task = split_task_shown(raw) if split is not None and row.get("input_id") == split.get("input") else None
         if task is not None and status in ("started", "queued") and _started_unsaved(snap, row, str(raw).strip()):
             keep.add(aid)  # a handed-over task Hermes has not saved yet: its card, as `chat_messages` shows it
+            if files := (pictures or {}).get(aid):
+                task = {"files": files, **task}
             queued.append({"id": f"s-{aid}", "role": "user", "text": "", "ts": seen.setdefault(aid, now),
                            "kind": "split_task", "split_task": {**task, **split_extras(split)}})
             continue
@@ -17535,7 +17537,7 @@ PEER_SESSION_OPS = frozenset({
     "chat.compress", "chat.reset", "session.context",
     "rollback.list", "rollback.diff", "rollback.restore",
     "subagents.list", "subagents.tail", "subagents.steer", "subagents.interrupt",
-    "approval.respond", "clarify.respond", "chat.set_model",
+    "approval.respond", "clarify.respond", "chat.set_model", "chat.attach",
 })
 # Ops that need this computer: refused for a peer's bot, with the reason the person reads.
 PEER_REFUSED = {
