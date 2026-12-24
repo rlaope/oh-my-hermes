@@ -76,24 +76,17 @@
   margin: 2px 4px 8px;
   font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
   color: var(--quiet);
 }
+/* what a heading says at its right end (a count, "read-only") */
 .pn-sec > span {
   margin-left: auto;
-  text-transform: none;
-  letter-spacing: 0;
 }
-/* a bot's name inside a section label stays as the person wrote it ("Kami's plans", never "KAMI'S PLANS"); the
-   label around it is one inline run (.pn-of), so the name never becomes a flex item of its own */
+/* the heading itself in a span, from the left. A bot's name in it is one inline run with the words around it, all as
+   written ("Kami's plans"): caps drew "Kami'S PLANS" */
 .pn-sec > .pn-of {
+  flex: 1 1 auto;
   margin-left: 0;
-  text-transform: uppercase;
-  letter-spacing: inherit;
-}
-.pn-sec .pn-name {
-  text-transform: none;
 }
 .pn-ref {
   flex: none;

@@ -748,8 +748,6 @@ export const ja: Record<Key, string> = {
   "look.aura": "入力欄のオーラ",
   "look.auraAlias": "aura glow particles snow sparkles composer input animation motion effect オーラ パーティクル 雪 入力欄 アニメーション",
   "look.auraHint": "入力時にメッセージ欄の周囲へ柔らかなオーラと雪のパーティクルを表示します",
-  "look.hideSnow": "雪を隠す",
-  "look.hideSnowTip": "入力欄の雪エフェクトを隠す",
   "look.blobs": "計画タブのブロブ",
   "look.blobsAlias": "blobs creatures characters animation motion plans panel empty space ブロブ キャラクター アニメーション 動き 計画 パネル",
   "look.blobsHint": "短い計画の下の空きに、ノードの状態を演じる小さなキャラクター",

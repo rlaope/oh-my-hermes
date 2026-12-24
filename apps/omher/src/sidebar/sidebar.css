@@ -388,6 +388,9 @@
   line-height: 17px;
   font-variant-numeric: tabular-nums;
 }
+.bot-mark[data-cut] {
+  visibility: hidden;
+}
 .bot.active .bot-mark {
   box-shadow: 0 0 0 2px var(--active-row);
 }
