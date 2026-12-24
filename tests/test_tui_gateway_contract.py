@@ -53,7 +53,8 @@ class ClientMethodTests(unittest.TestCase):
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
             if isinstance(node, ast.Constant) and isinstance(node.value, str)
         }
-        self.assertEqual(sorted(set(contract.CLIENT_METHODS) - literals), [])
+        # The Places RPCs are called through a typed boundary; their individual callers land with the hub.
+        self.assertEqual(sorted(set(contract.CLIENT_METHODS) - contract.PLACES_METHODS - literals), [])
 
     def test_the_two_calls_this_phase_adds_carry_exactly_what_hermes_names(self) -> None:
         # Read from Hermes 6c61c3e27d's registry (tui_gateway/contracts/): ConfigSetParams is key, value,
@@ -166,6 +167,10 @@ class ClientMethodTests(unittest.TestCase):
                     "session.title", "session.delete",  # these two only rename or delete a picker row
                     "prompt.cancel", "prompt.resolve_unknown",  # explicit edits of gateway-held queue rows
                     "session.transcript"}  # only reads a picker row Hermes lists as not resumable
+        optional.update({
+            "inbox.list", "inbox.read",
+            "plugin.omh.status", "plugin.omh.dag_state", "plugin.omh.work_board", "plugin.omh.hooks_status",
+        })
         self.assertEqual(contract.OPTIONAL_METHODS, optional)
         self.assertEqual(contract.CLIENT_METHODS["session.transcript"],
                          {"session_id", "order", "limit", "subagent_id", "cursor"})
@@ -174,6 +179,53 @@ class ClientMethodTests(unittest.TestCase):
         self.assertEqual(contract.CLIENT_METHODS["model.save_key"], {"slug", "api_key", "session_id"})
         self.assertEqual(contract.CLIENT_METHODS["model.disconnect"], {"slug", "session_id"})
         self.assertLessEqual(contract.OPTIONAL_METHODS, set(contract.CLIENT_METHODS))
+
+    def test_places_rpc_params_are_strict(self) -> None:
+        valid = {
+            "inbox.list": {"limit": 200, "profile": "default"},
+            "inbox.read": {"session_id": "run-1", "read": False},
+            "plugin.omh.status": {},
+            "plugin.omh.dag_state": {"session_id": "live-1", "limit": 100},
+            "plugin.omh.work_board": {},
+            "plugin.omh.hooks_status": {},
+        }
+        self.assertEqual(contract.PLACES_METHODS, set(valid))
+        for method, params in valid.items():
+            with self.subTest(method=method):
+                self.assertEqual(contract.call_problem(method, params), "")
+                self.assertIn("extra", contract.call_problem(method, {**params, "extra": True}))
+        for method in ("inbox.read",):
+            self.assertIn("session_id", contract.call_problem(method, {}))
+            for sid in (None, True, "", " "):
+                self.assertIn("session_id", contract.call_problem(method, {"session_id": sid}))
+        for method, field, bad in (
+            ("inbox.read", "read", "true"),
+            ("inbox.list", "profile", True), ("inbox.list", "limit", True),
+            ("inbox.list", "limit", 201), ("inbox.list", "limit", 0),
+            ("plugin.omh.dag_state", "limit", 101), ("plugin.omh.status", "session_id", ""),
+        ):
+            with self.subTest(method=method, field=field, bad=bad):
+                self.assertIn(field, contract.call_problem(method, {**valid[method], field: bad}))
+
+    def test_places_request_degrades_without_notices_or_session_loss(self) -> None:
+        from test_tui_modes import answer, make_app
+
+        app, client = make_app()
+        results: list[dict] = []
+        unavailable: list[str] = []
+        self.assertIsNone(app.request_places("inbox.list", {}, results.append, unavailable.append))
+        self.assertEqual(client.calls, [])
+        self.assertEqual(unavailable, ["source_unavailable"])
+        app.shared_gateway = True
+        before = list(app.transcript.blocks)
+        for code, reason in ((-32601, ""), (4000, "invalid_params"), (4003, "permission_denied")):
+            self.assertIsNotNone(app.request_places("inbox.list", {}, results.append, unavailable.append))
+            answer(app, client, error={"code": code, "data": {"reason": reason}})
+        self.assertEqual(unavailable, ["source_unavailable"] * 3 + ["permission_denied"])
+        self.assertEqual(results, [])
+        self.assertEqual(app.transcript.blocks, before)
+        self.assertIsNone(app.exit_code)
+        self.assertEqual(app.respawn_reason, "")
 
     def test_model_save_key_and_disconnect_validate_required_params(self) -> None:
         self.assertEqual(contract.call_problem("model.save_key", {"slug": "deepseek", "api_key": "sk-test"}), "")
@@ -369,10 +421,14 @@ class InboundTests(unittest.TestCase):
                 self.assertEqual(folded == [], event_type in contract.APP_EVENTS)
 
     def test_every_event_type_is_declared_once_and_every_recorded_one_is_declared(self) -> None:
-        # 77: `len(tui_gateway.contracts.registry.EVENTS)` in Hermes 6c61c3e27d, plus the two newer ones the app takes
-        # (`skills.changed`, `session.replay_gap`).
+        # The old 77 + 2 inventory already contains three Places events; the three plugin events were absent.
         self.assertEqual(contract.HANDLED_EVENTS & contract.UNREAD_EVENTS, frozenset())
-        self.assertEqual(len(contract.HANDLED_EVENTS | contract.UNREAD_EVENTS), 77 + 2)
+        self.assertEqual(len(contract.HANDLED_EVENTS | contract.UNREAD_EVENTS), 77 + 2 + 3)
+        self.assertEqual(contract.PLACES_CHANGE_EVENTS, {
+            "cron.changed", "sessions.changed", "bot_relay.outbox.pending", "plugin.card",
+            "plugin.omh.dag.changed", "plugin.omh.kanban.changed",
+        })
+        self.assertLessEqual(contract.PLACES_CHANGE_EVENTS, contract.HANDLED_EVENTS)
         recorded = {
             kind
             for name in ("session", "approval", "subagent_relay", "notifications", "parity")

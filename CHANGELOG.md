@@ -4,20 +4,10 @@ All notable changes will be documented here.
 
 ## Unreleased
 
-- **`omh setup` asks nothing and ends by telling you whether your agent answers.**
-  It asked up to seven questions. Now it uses safe defaults and sends your agent
-  one message (one model call; `--skip-test` leaves it out), also with `--yes`,
-  `--json` and in scripts.
-  - It says "complete" only when an answer came. Otherwise everything stays
-    installed, setup says why in one sentence, and exits with the new code 4,
-    which the installers treat as installed. Without Hermes or a connected
-    model there is nothing to test: setup says what to run and exits with 0.
-  - What the questions could set has a command: `omh model-chains interview`,
-    `omh update-check set`, `omh auto-resume shell install`, `omh setup --scope
-    project`, and the new `omh model-chains provider exclude <id>` and
-    `provider subscription claude-code`.
-  - A second `omh setup` keeps what you changed in `setup-profile.json`.
-  - `omh --onboard` is gone: open `omh` and say "set up my models".
+- **OMH TUI: Ctrl+S opens Places.** One full-screen hub holds your Inbox of scheduled runs, Signals that need
+  you, Artifacts, the Board and your Bots; `/places`, `/inbox`, `/signals` and `/artifacts` open it too. Ctrl+S used
+  to open the bot board, which is still at `/bots` and `/watches`. Your draft stays while you look around, and every
+  action asks first. Dismissing a signal hides it until it happens again, and a muted one can be unmuted from its row (#4175, by @DanRioDev).
 - **omher: a room approval shows what it asks.** A room said "Paused, action required"
   with Allow once and no command, because omher looked for it in the wrong place. The
   room's chat and board now show the description, the reason and the whole command, and
@@ -351,6 +341,21 @@ All notable changes will be documented here.
   - Pasting or dropping an image the prompt already holds no longer attaches it again. A notice names the token it has.
   - `/dag`, `/agents` and `/persistent` light up in their mode's colours as soon as they are typed, before a task
     follows, as `dag ulw` did. What each command does is unchanged.
+
+- **`omh setup` asks nothing and ends by telling you whether your agent answers.**
+  It asked up to seven questions. Now it uses safe defaults and sends your agent
+  one message (one model call; `--skip-test` leaves it out), also with `--yes`,
+  `--json` and in scripts.
+  - It says "complete" only when an answer came. Otherwise everything stays
+    installed, setup says why in one sentence, and exits with the new code 4,
+    which the installers treat as installed. Without Hermes or a connected
+    model there is nothing to test: setup says what to run and exits with 0.
+  - What the questions could set has a command: `omh model-chains interview`,
+    `omh update-check set`, `omh auto-resume shell install`, `omh setup --scope
+    project`, and the new `omh model-chains provider exclude <id>` and
+    `provider subscription claude-code`.
+  - A second `omh setup` keeps what you changed in `setup-profile.json`.
+  - `omh --onboard` is gone: open `omh` and say "set up my models".
 
 ## 6.0.1 - 2026-12-21
 
