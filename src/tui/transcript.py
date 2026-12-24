@@ -66,7 +66,7 @@ recall or a failure keeps its own row), and a shell call that
 feeds a script through a heredoc reads `terminal(python3 script · 23 lines)`
 (`_heredoc_summary`). A `delegate_task` call that hands out work is drawn, while it
 runs and once it succeeds, as a launch: a count row and one branch per agent's
-title (`_launched`, `_launch_rows`), never folded into a run; its result shows
+title and what it runs as (`_launched`, `RouteLabels`, `_launch_rows`), never folded into a run; its result shows
 only in the details view, and its branches type themselves in while the render
 is given a time (`live_lines`' `now`). A
 `tool.generating` row (`◌`) is a draft: a `tool.start` takes over the first
@@ -475,6 +475,7 @@ class ToolRow:
     anchor_id: str = ""
     # The titles of the agents a `delegate_task` call hands out, in order (`_launched`): drawn as a tree, one row each.
     lanes: tuple[str, ...] = ()
+    lane_kinds: tuple[str, ...] = ()  # what each of `lanes` runs as (`RouteLabels.of`), "" where nothing says
 
     def diff_lines(self, hold: bool = False) -> tuple[DiffLine, ...]:
         """The diff colour-stripped and classified, its file names relative to `diff_root`.
@@ -884,23 +885,96 @@ def _args_summary(payload: dict[str, Any]) -> str:
     return _GOAL_MARKERS.sub("", summary).strip() if as_text(payload.get("name")) == "delegate_task" else summary
 
 
+def _handed_out(payload: dict[str, Any]) -> list[Any]:
+    """The tasks a `delegate_task` call hands out; [] for any other call and for its control actions."""
+    args = payload.get("args")
+    if as_text(payload.get("name")) != DELEGATE_TOOL or not isinstance(args, dict):
+        return []
+    if as_text(args.get("action")) not in ("", "spawn"):
+        return []
+    tasks = args.get("tasks")
+    return tasks if isinstance(tasks, list) else [args]  # the older single-goal shape
+
+
 def _launched(payload: dict[str, Any]) -> tuple[str, ...]:
     """The titles of the agents a `delegate_task` call hands out, as the agent rows name them (`short_title`); none
     for any other call, for its control actions (list, steer, stop, continue), and where a task has no goal: that
     call keeps the one-line row Hermes' own preview gives it."""
-    args = payload.get("args")
-    if as_text(payload.get("name")) != DELEGATE_TOOL or not isinstance(args, dict):
-        return ()
-    if as_text(args.get("action")) not in ("", "spawn"):
-        return ()
-    tasks = args.get("tasks")
-    if not isinstance(tasks, list):
-        tasks = [args]  # the older single-goal shape
     from .subagents import short_title
 
     titles = tuple(clean_text(short_title(as_text(task.get("goal")))).strip() if isinstance(task, dict) else ""
-                   for task in tasks)
+                   for task in _handed_out(payload))
     return titles if titles and all(titles) else ()
+
+
+class RouteLabels:
+    """What each agent of a launch runs as, read from the turn's own calls: `(visual-engineering)` beside its title.
+
+    Hermes' agents have no type, and no `delegate_task` frame names one. What OMH knows is the route. A dag node's
+    child has the identity or category OMH gave its node, from the last `omh_dag` result that listed it: what the
+    node is for, on any backend, also where no model of that category took it. Any other task has the role it names itself (`omh_role`, on OMH's delegation backend), else the identity or the mixture
+    category that `omh_delegate_route` last set, which Hermes gives every task of the calls after it until the turn
+    ends. Under a model_map backend a route is an `option` a task carries, so only a task that carries it is named
+    by it, and an option chosen for two different routes names neither. A route not seen here, one that was
+    cleared, and a category that says nothing (`unspecified-*`) leave the title alone.
+    """
+
+    def __init__(self) -> None:
+        self._route = ""
+        self._options: dict[str, str] = {}
+        self._nodes: dict[tuple[str, str], str] = {}  # (run, node) to its label, for every dag run seen here
+
+    def clear(self) -> None:
+        """A turn's routes end with it; a dag node keeps its own."""
+        self._route = ""
+        self._options.clear()
+
+    def observe_dag(self, result: object) -> None:
+        """Take an `omh_dag` result's nodes."""
+        if not isinstance(result, dict) or not isinstance(result.get("nodes"), list):
+            return
+        run = as_text(result.get("run"))
+        self._nodes.update({(run, as_text(node.get("id"))): _route_label(node)
+                            for node in result["nodes"] if isinstance(node, dict)})
+
+    def observe(self, result: object) -> None:
+        """Take an `omh_delegate_route` result; one that changed no route (an error, `status`) changes nothing."""
+        if not isinstance(result, dict):
+            return
+        status = as_text(result.get("status"))
+        label = _route_label(result)
+        if status in ROUTE_SET_STATUSES:
+            self._route = label
+        elif status in ROUTE_CLEARED_STATUSES:
+            self._route = ""
+        elif status == "option_selected" and as_text(result.get("option")):
+            option = as_text(result.get("option"))
+            self._options[option] = label if self._options.get(option, label) == label else ""
+
+    def of(self, payload: dict[str, Any]) -> tuple[str, ...]:
+        """One label per agent `_launched` names for this call."""
+        return tuple(self._label(task) for task in _handed_out(payload) if isinstance(task, dict))
+
+    def _label(self, task: dict[str, Any]) -> str:
+        from ..plugin_bundle.omh.delegation_ledger import dag_binding  # the ledger's own marker
+
+        bound = dag_binding(task.get("goal"))
+        if bound:  # a node no result listed here still runs on the route set for its call, but never on an option's
+            return self._nodes.get((bound["run"], bound["node"]), self._route)
+        return _one_word(task.get("omh_role")) or self._options.get(as_text(task.get("option")), "") or self._route
+
+
+def _one_word(value: object) -> str:
+    return clean_text(_first_line(as_text(value))).strip()
+
+
+def _route_label(result: dict[str, Any]) -> str:
+    """A route's identity without its `builtin:` or `custom:`, else its category, but for one that says nothing."""
+    identity = _one_word(result.get("identity"))
+    if identity:
+        return identity.removeprefix("builtin:").removeprefix("custom:")
+    category = _one_word(result.get("category"))
+    return "" if category.startswith("unspecified-") else category
 
 
 def _clarify_summary(payload: dict[str, Any]) -> str:
@@ -1601,6 +1675,16 @@ def _tool_row(tool: ToolRow, width: int, theme: Theme, now: float | None = None,
     return truncate_line((*head, *args, *tail), width)
 
 
+def _launch_name(title: str, kind: str, room: int, theme: Theme) -> Line:
+    """`Audit the site (visual-engineering)`: a long title is cut before its label is, and a row too narrow for both
+    keeps the title."""
+    label = f" ({kind})" if kind else ""
+    left = room - cell_width(label)
+    if not label or left < min(cell_width(title), LAUNCH_TITLE_CELLS):
+        return (Span(title, theme.user),)
+    return (Span(truncate(title, left), theme.user), Span(label, theme.muted))
+
+
 def _launch_rows(tool: ToolRow, width: int, theme: Theme, now: float | None, expanded: bool) -> list[Line]:
     """`● 5 agents launched  (↓ to manage)  0.7s`, then one branch per agent. Its rows stand at their full height
     from the first frame and type themselves in one after another while the call is live (`motion.entering`)."""
@@ -1617,12 +1701,14 @@ def _launch_rows(tool: ToolRow, width: int, theme: Theme, now: float | None, exp
         hint = ()
     rows = [truncate_line((*head, *hint, *took), width)]
     shown = tool.lanes if expanded or count <= LAUNCH_ROWS else tool.lanes[: LAUNCH_ROWS - 1]
-    names = [(title, theme.user) for title in shown]
+    room = width - cell_width(OUTPUT_INDENT + LAUNCH_BRANCH)
+    kinds = tool.lane_kinds if len(tool.lane_kinds) == count else ("",) * count
+    names = [_launch_name(title, kind, room, theme) for title, kind in zip(shown, kinds)]
     if len(shown) < count:
-        names.append((f"+{count - len(shown)} more", theme.muted))
-    for index, (title, style) in enumerate(names):
+        names.append((Span(f"+{count - len(shown)} more", theme.muted),))
+    for index, name in enumerate(names):
         branch = LAUNCH_LAST if index == len(names) - 1 else LAUNCH_BRANCH
-        row = truncate_line((Span(OUTPUT_INDENT + branch, theme.dim), Span(title, style)), width)
+        row = truncate_line((Span(OUTPUT_INDENT + branch, theme.dim), *name), width)
         begins = tool.started_at + index * ENTER_STAGGER if tool.started_at is not None and not tool.arrived else None
         rows.append(entering(row, entered(begins, now), theme.accent, keep=1))
     return rows
@@ -1671,8 +1757,16 @@ def _answer_rows(text: str, level: str, width: int, theme: Theme, marked: bool =
 
 
 DELEGATE_TOOL = "delegate_task"
+ROUTE_TOOL = "omh_delegate_route"
+DAG_TOOL = "omh_dag"
+# `omh_delegate_route` results after which the next agents run on its route, and after which they run on none.
+ROUTE_SET_STATUSES = frozenset({"routed", "fell_back"})
+# The last three left a value in place that is not OMH's, so no category describes it.
+ROUTE_CLEARED_STATUSES = frozenset({"exhausted_to_inherit", "cleared", "restored", "chain_foreign_edit",
+                                    "foreign_edit", "foreign_config", "unrecorded_value_not_ours"})
 LAUNCH_HINT = "  (↓ to manage)"
 LAUNCH_ROWS = 10  # the most branches a launch draws; ctrl+o shows all
+LAUNCH_TITLE_CELLS = 20  # a title is never cut shorter than this for the label beside it
 LAUNCH_BRANCH = "├─ "
 LAUNCH_LAST = "└─ "
 
@@ -1883,6 +1977,7 @@ class Transcript:
         self.activity = ""  # spinner / wait text from thinking.delta; "" when none
         self.status = ""  # the last status.update text of the running turn; "" when none
         self.moa = ""  # a MoA turn's progress (`MoA: refs 2/3`), added to the working row; "" when none
+        self._routes = RouteLabels()  # what the turn's next agents run as; Hermes puts the route back as a turn ends
         self.running = False
         # The app says, before each `message.complete`, whether it did not ask for the stop an `interrupted` status
         # reports (`App.interrupting`): then Hermes stopped the turn, and the notice says so.
@@ -2526,6 +2621,7 @@ class Transcript:
         self.next_suggestion = ""  # a suggestion is the last turn's only
         self._streamed_raw = ""
         self._steered = False
+        self._routes.clear()
         self.running = True
 
     def _clear_recovery_status(self) -> None:
@@ -2685,7 +2781,7 @@ class Transcript:
         row.started_at = self._clock()
         row.args_summary = self._display_args(_args_summary(payload))
         row.script = _heredoc_summary(payload)
-        row.lanes = _launched(payload)
+        row.lanes, row.lane_kinds = _launched(payload), self._routes.of(payload)
         if name == UI_TOOL:
             args = payload.get("args")
             row.args_summary, row.surface = "", None
@@ -2698,13 +2794,17 @@ class Transcript:
         if row is None:
             name = _first_line(as_text(payload.get("name"))) or "tool"
             row = ToolRow(tool_id=tool_id, name=name, args_summary=self._display_args(_args_summary(payload)),
-                          script=_heredoc_summary(payload), lanes=_launched(payload))
+                          script=_heredoc_summary(payload), lanes=_launched(payload), lane_kinds=self._routes.of(payload))
             group.tools.append(row)
         # A result may arrive undecoded (Hermes' `json.loads` refused it: a notice after the JSON, or JSON encoded
         # twice): its status and its lines are read from the decoded form, never from the escaped one-liner (#3396).
         result = _decoded_result(payload.get("result"))
         payload = {**payload, "result": result}
         row.status = tool_result_status(result)
+        if row.name == ROUTE_TOOL:
+            self._routes.observe(result)
+        elif row.name == DAG_TOOL:
+            self._routes.observe_dag(result)
         if isinstance(result, dict) and "results" in result:
             row.lanes = ()  # they ran to their end inside the call (a nested orchestrator's): nothing to manage
         if row.name == UI_TOOL:
