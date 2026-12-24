@@ -220,7 +220,7 @@ for (const [phone, zoom] of [[false, 1], [true, 1], [false, 1.25], [false, 0.8]]
   });
 }
 
-test("approval: a press does not count when new content has just moved the card", async ({ page }) => {
+test("approval: a press does not count when new content has just moved the card", async ({ page }, info) => {
   await open(page);
   await mock("mock.emit", { held: true, events: [{ event: "turn.start", bot: "kami" }, ask("q0", "echo first")] });
   const allow = page.getByTestId("card-approval").getByRole("button", { name: "Allow once", exact: true }).first();
@@ -239,7 +239,16 @@ test("approval: a press does not count when new content has just moved the card"
   }); });
   await mock("mock.emit", { held: true, events: [ask("q1", "echo second")] });
   await page.evaluate(() => (window as any).pressed);
-  await page.waitForTimeout(300);
+  // the buttons look inactive for a moment and stay where they are; a screen reader is told why
+  const said = page.getByTestId("card-approval").first().getByTestId("ask-moved");
+  await expect(said).toHaveText("The card just moved. Press again.");
+  await expect(said).toHaveAttribute("aria-live", "polite");
+  await expect(allow).toHaveCSS("opacity", "0.4");
+  const stands = (await allow.boundingBox())!;
+  await page.screenshot({ path: info.outputPath("moved.png") });
+  await expect(allow).toHaveCSS("opacity", "1");
+  await expect(said).toBeEmpty();
+  expect(await allow.boundingBox()).toEqual(stands);
   expect(await calls("approval.respond")).toEqual([]);
   await answer(allow);
   await expect.poll(async () => (await calls("approval.respond")).length).toBe(1);

@@ -3835,6 +3835,7 @@ export const en = {
   "ask.showAll": "Show the whole command",
   "ask.hidden": "A part of this command is hidden. The hidden part could run something that is not shown here.",
   "ask.known": "I know what the hidden part is",
+  "ask.moved": "The card just moved. Press again.",
   "rooms.deny": "Deny",
   "rooms.retry": "Retry",
   "rooms.discard": "Discard",

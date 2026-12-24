@@ -3830,6 +3830,7 @@ export const zh: Record<Key, string> = {
   "ask.showAll": "显示完整命令",
   "ask.hidden": "此命令有一部分被隐藏。隐藏的部分可能会运行这里没有显示的内容。",
   "ask.known": "我知道隐藏的部分是什么",
+  "ask.moved": "卡片刚刚移动了，请再按一次。",
   "rooms.deny": "拒绝",
   "rooms.retry": "重试",
   "rooms.discard": "丢弃",

@@ -21,7 +21,8 @@ All notable changes will be documented here.
   could run something not shown, and Allow waits until you tick that you know what it is.
   Deny stays one press. A phone notification for such a command only opens the chat.
 - **omher: a double click answers one approval.** When a card appears, moves or takes the
-  place of another, its answers count only after half a second.
+  place of another, its answers count only after half a second. After a press that came
+  too early the buttons look inactive for a moment.
 - **omher: several scheduled jobs on one card can be allowed again.** Hermes v1.1.0
   asks once for all the jobs it proposes, and Allow failed there. The card now has a
   checkbox per job, and only the ticked ones are saved. A phone notification for such a

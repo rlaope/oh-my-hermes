@@ -19,7 +19,7 @@ export function useAskGate({ id, command, also = [], open = true, allows = true 
   const [opened, setOpened] = useState<string | null>(null);
   const [known, setKnown] = useState<string | null>(null);
   const row = useRef<HTMLDivElement>(null);
-  const { fresh, takes } = useSettled(row, open ? what : null);
+  const { fresh, takes, missed, off, miss } = useSettled(row, open ? what : null);
   const lines = command.split("\n");
   const cut = opened !== what && (command.length > LONG.chars || lines.length > LONG.lines);
   const start = cut ? lines.slice(0, START.lines).join("\n").slice(0, START.chars) : command;
@@ -45,5 +45,7 @@ export function useAskGate({ id, command, also = [], open = true, allows = true 
       )}
     </>
   );
-  return { shown: cut ? `${start}…` : command, notes, hidden, held: cut || (hidden && known !== what), row, fresh, takes };
+  // always there, for a screen reader to hear it change; the key makes it say a second one too
+  const moved = <span className="vh" aria-live="polite" data-testid="ask-moved">{missed > 0 && <span key={missed}>{t("ask.moved")}</span>}</span>;
+  return { shown: cut ? `${start}…` : command, notes, hidden, held: cut || (hidden && known !== what), row, fresh, takes, miss, moved, off: off || undefined };
 }

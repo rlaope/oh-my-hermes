@@ -551,33 +551,35 @@ for (const { phone, width, height } of [
   });
 }
 
-for (const s of [{ where: "chat", at: "room-pending-actions", allow: "room-approve-once", deny: "room-approve-deny" }, { where: "board", at: "room-board-col-needs_you", allow: "room-card-allow", deny: "room-card-deny" }]) for (const id of [s.allow, s.deny]) {
-  test(`a second click on the ${s.where} never answers the next Room request (${id})`, async ({ page }) => {
+for (const s of [{ where: "chat", at: "room-pending-actions", allow: "room-approve-once", deny: "room-approve-deny" }, { where: "board", at: "room-board-col-needs_you", allow: "room-card-allow", deny: "room-card-deny" }]) for (const id of [s.allow, s.deny]) for (const pause of [80, 200, 400]) {
+  test(`a second click on the ${s.where} never answers the next Room request (${id}, ${pause} ms)`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const row = (n: number) => ({ kind: "approval", member_id: "default", display_name: "Hermes", task_id: `t${n}`, execution_generation: 1, request_id: `r${n}`, command: `echo request ${n}`, description: `Request ${n}` });
-    for (const pause of [80, 200, 400]) {
-      await mock("mock.reset");
-      await mock("mock.roomSeed", { room_id: "room-eng", name: "Engineering", members: ["kami", "friren", "default"], driver_status: "blocked", pending_actions: [1, 2, 3, 4, 5].map(row) });
-      await page.goto("/");
-      await page.getByTestId("side-room-room-eng").click();
-      const button = page.getByTestId(s.at).getByTestId(id);
-      await expect(button).toHaveCount(5);
-      await page.waitForTimeout(900);
-      await button.first().evaluate((el) => el.scrollIntoView({ block: "center" }));
-      await page.waitForTimeout(900);
-      const box = (await button.first().boundingBox())!;
-      const press = () => page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-      await press();
-      await page.waitForTimeout(pause);
-      await press();
-      await expect(button).toHaveCount(4);
-      await page.waitForTimeout(700);
-      await expect(button).toHaveCount(4);
-      // the second click was a danger: the next request's button is what stands there now
-      expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("button")?.dataset.testid, [box.x + box.width / 2, box.y + box.height / 2])).toBe(id);
-      // once it stood still for a while, the next request can be answered
-      await answer(button.first());
-      await expect(button).toHaveCount(3);
-    }
+    await mock("mock.roomSeed", { room_id: "room-eng", name: "Engineering", members: ["kami", "friren", "default"], driver_status: "blocked", pending_actions: [1, 2, 3, 4, 5].map(row) });
+    await page.goto("/");
+    await page.getByTestId("side-room-room-eng").click();
+    const button = page.getByTestId(s.at).getByTestId(id);
+    await expect(button).toHaveCount(5);
+    await page.waitForTimeout(900);
+    await button.first().evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await page.waitForTimeout(900);
+    const box = (await button.first().boundingBox())!;
+    const press = () => page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await press();
+    await page.waitForTimeout(pause);
+    // on the board the next card can still be sliding in, and the second click then reaches no button at all
+    await page.evaluate(() => addEventListener("click", (e) => { (window as any).reached = (e.target as Element).closest("button")?.dataset.testid; }, true));
+    await press();
+    const reached = await page.evaluate(() => (window as any).reached);
+    // a click that reached the next request's button and did not count says so
+    if (reached === id) await expect(page.getByTestId(s.at).getByTestId("ask-moved").first()).toHaveText("The card just moved. Press again.");
+    await expect(button).toHaveCount(4);
+    await page.waitForTimeout(700);
+    await expect(button).toHaveCount(4);
+    // the second click was a danger: the next request's button is what stands there now
+    expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("button")?.dataset.testid, [box.x + box.width / 2, box.y + box.height / 2])).toBe(id);
+    // once it stood still for a while, the next request can be answered
+    await answer(button.first());
+    await expect(button).toHaveCount(3);
   });
 }

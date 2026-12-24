@@ -32,3 +32,11 @@
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
+/* after a press that did not count the buttons look inactive until one counts again; the words are for a screen reader */
+.ask-row {
+  position: relative;
+}
+.ask-row[data-missed] button {
+  opacity: 0.4;
+  cursor: default;
+}

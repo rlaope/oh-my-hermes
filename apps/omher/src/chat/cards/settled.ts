@@ -1,6 +1,6 @@
 // A press on an answer counts only when that answer stood under the pointer for the last half second: the second click of
 // a double click must not answer the request that just took the first one's place. The person's own scroll is no such move.
-import { useCallback, useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
 
 const SETTLE_MS = 500;
 
@@ -27,11 +27,20 @@ function around(el: HTMLElement | null) {
 }
 
 /** Follows the buttons in `row` while `what` is asked. `fresh` is true in the first half second of it; `takes` says
- *  whether a click counts. */
+ *  whether a click counts. After one that did not, `missed` counts it for a
+ *  while and `off` is true until a press counts again; `miss` does the same for a key. */
 export function useSettled(row: RefObject<HTMLElement | null>, what: string | null) {
   const places = useRef(new Map<Element, Place[]>());
   const scroll = useRef({ x: 0, y: 0, size: "", grew: 0, hand: 0 });
   const [settled, setSettled] = useState<string | null>(null);
+  const missedAt = useRef(0);
+  const [missed, setMissed] = useState(0);
+  const [off, setOff] = useState(false);
+  useEffect(() => {
+    if (!missed) return;
+    const timer = setTimeout(() => setMissed(0), 3000);
+    return () => clearTimeout(timer);
+  }, [missed]);
   const look = useCallback(() => {
     const now = performance.now();
     const s = scroll.current;
@@ -45,6 +54,7 @@ export function useSettled(row: RefObject<HTMLElement | null>, what: string | nu
     const own = s.hand > s.grew || now - s.grew > SETTLE_MS;
     if ((dx || dy) && !own) s.grew = now;
     Object.assign(s, { x, y, size });
+    let since = missedAt.current;
     for (const button of row.current?.querySelectorAll("button") ?? []) {
       const { left, top, right, bottom } = button.getBoundingClientRect();
       let past = places.current.get(button) ?? [];
@@ -54,7 +64,9 @@ export function useSettled(row: RefObject<HTMLElement | null>, what: string | nu
       const stays = last && [last.left - left, last.top - top, last.right - right, last.bottom - bottom].every((d) => Math.abs(d) < 1);
       places.current.set(button, stays ? past
         : [...past.filter((_, i) => (past[i + 1]?.since ?? now) > now - SETTLE_MS), { since: now, left, top, right, bottom }]);
+      since = Math.max(since, stays ? last.since : now);
     }
+    if (now - since >= SETTLE_MS) setOff(false);
   }, [row]);
   useLayoutEffect(() => {
     if (what === null) return;
@@ -74,11 +86,18 @@ export function useSettled(row: RefObject<HTMLElement | null>, what: string | nu
     };
   }, [look, what]);
   const fresh = settled !== what;
+  const miss = () => {
+    missedAt.current = performance.now();
+    setMissed((n) => n + 1);
+    setOff(true);
+  };
   const takes = (e: MouseEvent<HTMLElement>) => {
     look();
     const own = places.current.get(e.currentTarget);
     // a button outside the row (the menu of more answers) opens only from the card
-    return own ? wasThere(own, performance.now(), e.detail ? { x: e.clientX, y: e.clientY } : null) : !fresh;
+    const counts = own ? wasThere(own, performance.now(), e.detail ? { x: e.clientX, y: e.clientY } : null) : !fresh;
+    if (!counts) miss();
+    return counts;
   };
-  return { fresh, takes };
+  return { fresh, takes, missed, off, miss };
 }

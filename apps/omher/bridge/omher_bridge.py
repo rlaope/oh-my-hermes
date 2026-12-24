@@ -12869,7 +12869,8 @@ def ask_text(value: Any, *, shell: bool = False) -> str:
         kind = unicodedata.category(ch)
         return ch not in "\n\t" and (kind[0] == "C" or kind in ("Zl", "Zp") or ch in _BLANK)
 
-    text = value.strip() if isinstance(value, str) else ""
+    # not trimmed: blanks at the end can be the last characters Hermes kept of a value, and the page looks for four
+    text = value if isinstance(value, str) and value.strip() else ""
     plain = "".join(ch for ch in text if not hidden(ch))
     masked = mask(plain)
     if masked != plain and plain != text:  # escapes left inside a token would keep it from being masked

@@ -177,7 +177,8 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
     const b = keyed.find((x) => x.key === e.key);
     if (!b) return;
     e.preventDefault();
-    if (!gate.fresh) void pick(b.choice);
+    if (gate.fresh) gate.miss();
+    else void pick(b.choice);
   };
 
   const risks = jobs ? [] : riskOf(item.command || "");
@@ -267,7 +268,8 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
           </div>
         )}
       </div>
-      <div className="card-options" ref={gate.row}>
+      <div className="card-options ask-row" ref={gate.row} data-missed={gate.off}>
+        {gate.moved}
         {inline.map(button)}
         {(session || source) && (
           <>

@@ -11,7 +11,7 @@ import path from "node:path";
 
 /** The marks of a part Hermes or omher hid: the same rule as src/chat/cards/hiddenPart.ts; push.test.mjs compares them.
  *  This file is installed on its own, so it cannot import it. */
-export const HIDDEN_PART = /••••|\*{3}|«redacted|\[REDACTED|… \(\d+ chars\)|(?<!(?:^|[;&|(\n]) *(?:(?:go|golangci-lint) (?=[a-z]{3} \.\/\.)|git (?:diff|log) (?:--(?:stat|oneline|name-only|name-status) )*(?=(?:[a-z]{6}|v\d\.\d\.\d|HEAD~\d)\.{3})))(?:(?<![\w-])|(?<=[_-]|-p)(?=\S{6})|(?=eyJ))[\s\S]{6}\.{3}[\s\S]{4}/;
+export const HIDDEN_PART = /••••|\*{3}|«redacted|\[REDACTED|… \(\d+ chars\)|(?:⟨[^⟩]{1,60}⟩|\\(?:x[\da-f]{2}|u[\da-f]{4}|U[\da-f]{8}|u\{[\da-f]+\}))[\s\S]{0,6}\.{3}|(?<!(?:^|[;&|(\n]) *(?:(?:go|golangci-lint) (?=[a-z]{3} \.\/\.)|git (?:diff|log) (?:--(?:stat|oneline|name-only|name-status) )*(?=(?:[a-z]{6}|v\d\.\d\.\d|HEAD~\d)\.{3})))(?:(?<![\w-])|(?<=[_-]|-p)(?=\S{6})|(?=eyJ))[\s\S]{6}\.{3}[\s\S]{4}|^(?=[\s\S]*\blogin\b)[\s\S]*\s-p[\s\S]{6}\.{3}[\s\S]{4}/u;
 
 const DEFAULT_SUBJECT = "mailto:omher@example.com";
 const MAX_STATE_BYTES = 1024 * 1024;

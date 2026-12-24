@@ -3830,6 +3830,7 @@ export const ko: Record<Key, string> = {
   "ask.showAll": "명령 전체 보기",
   "ask.hidden": "이 명령의 일부가 가려져 있어요. 가려진 부분이 여기 보이지 않는 것을 실행할 수도 있어요.",
   "ask.known": "가려진 부분이 무엇인지 알고 있어요",
+  "ask.moved": "카드가 방금 움직였어요. 다시 눌러 주세요.",
   "rooms.deny": "거부",
   "rooms.retry": "다시 시도",
   "rooms.discard": "폐기",

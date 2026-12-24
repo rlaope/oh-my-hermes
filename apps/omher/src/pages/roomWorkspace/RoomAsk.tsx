@@ -59,7 +59,8 @@ export function RoomAsk({
           {t(only)}
         </div>
       )}
-      <div ref={gate.row} className={cls.acts} data-testid={testid.acts}>
+      <div ref={gate.row} data-missed={gate.off} className={`${cls.acts} ask-row`} data-testid={testid.acts}>
+        {gate.moved}
         {isRiskyApproval(pa) || gate.hidden ? [deny, allow] : [allow, deny]}
       </div>
     </>

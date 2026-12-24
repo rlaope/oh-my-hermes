@@ -126,6 +126,8 @@ class TrackDBridgeOpsTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(ask(text)["command"], shown)
                 self.assertNotIn("deny_only", ask(text))
+        # the page tells Hermes' mask by the four characters after it, and they can be blanks
+        self.assertEqual(ask("x --token abcdef...l   ")["command"], "x --token abcdef...l   ")
 
     def test_a_room_approval_without_a_command_can_only_be_denied(self) -> None:
         for ask in ({"description": "Run shell command"}, {"command": " \n", "description": "Run shell command"}, {}):

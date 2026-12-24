@@ -3830,6 +3830,7 @@ export const ja: Record<Key, string> = {
   "ask.showAll": "コマンド全体を表示",
   "ask.hidden": "このコマンドの一部が隠されています。隠れた部分が、ここに表示されていないものを実行する可能性があります。",
   "ask.known": "隠れた部分の内容を把握しています",
+  "ask.moved": "カードが動いた直後です。もう一度押してください。",
   "rooms.deny": "拒否",
   "rooms.retry": "再試行",
   "rooms.discard": "破棄",
