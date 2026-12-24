@@ -397,7 +397,7 @@ class DoctorTests(HandOverCase):
         self.write(f"{SMALL}{free}platform_toolsets:\n  cli: [hermes-cli, kanban]\n  telegram: [web]\nknown_builtin_toolsets:\n  telegram: [kanban]\n")
         self.assertIn("ok", self.found()[0], "no messenger is connected")
         row = self.found(True, "discord", "telegram", "email", "webhook", "shop:slack")[0]
-        for part in ("warning", "discord, telegram", "`omh handover on`", "`hermes tools enable kanban --platform telegram`"):
+        for part in ("warning", "discord, telegram", "`omh handover on` and `hermes tools enable kanban --platform telegram` change that"):
             self.assertIn(part, row)
         self.assertNotIn("email", row)
         self.assertNotIn("shop", row, "a bot profile's chat reads another config")

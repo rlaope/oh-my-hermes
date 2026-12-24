@@ -34,7 +34,7 @@ _TOOLS = ["kanban", "x_search"]
 _SECTIONS = ("plugins", "kanban", "delegation", _LISTS)
 _ALL = "toolsets"  # what Hermes gives every platform without a list of its own, also one that is connected later
 # Where `main_session` keeps out of it, or only answers (email). Each gets a list with the tools Hermes gives it anyway: `_ALL` would
-# add the board, and with it a worker's shell for what a webhook brings. Hermes has no toolset named after the last; this one is empty.
+# add the board, and with it a worker's shell for what a webhook brings. For Teams' Graph webhook Hermes names no toolset, so it gets an empty one.
 _NO_CHAT = {name: f"[hermes-{name.replace('_', '-')}]" for name in ("email", "webhook", "api_server", "cron", "a2a", "acp")}
 _NO_CHAT["msgraph_webhook"] = "[context_engine]"
 _OFF = {"false", "off", "no", "0"}
@@ -175,8 +175,8 @@ def without_board(text: str, chats: Iterable[str]) -> str:
     without = [chat for chat in chats if chat not in _NO_CHAT and "kanban" not in lists.get(chat, others)]
     if not without:
         return ""
-    helps = [f"`hermes tools enable kanban --platform {chat}`" if chat in unchecked else "`omh handover on`" for chat in without]
-    return f"{', '.join(without)}. {' and '.join(dict.fromkeys(helps))} changes that"
+    helps = {f"`hermes tools enable kanban --platform {chat}`" if chat in unchecked else "`omh handover on`": None for chat in without}
+    return f"{', '.join(without)}. {' and '.join(helps)} {'changes' if len(helps) == 1 else 'change'} that"
 
 
 def _names(text: str, section: str, key: str) -> list[str] | None:
