@@ -92,7 +92,7 @@ All notable changes will be documented here.
   starts is refused. You get one short result, with OMH's own line about the check below it. When you change your
   mind, the card and its check change with you. The chat acts on what you send
   and on a `/goal`, `/loop` or `/heartbeat` you set, never on board news, another
-  bot, an email, or a message that only quotes something or, on Slack, only forwards
+  bot, an email, or a message that only mentions the bot or quotes something or, on Slack, only forwards
   it, with or without a file; those turns are not offered tools that change
   something, also when OMH fails and cannot tell who wrote. A word of your own beside
   a forward opens all tools for that turn, with the forwarded text in it; Hermes'

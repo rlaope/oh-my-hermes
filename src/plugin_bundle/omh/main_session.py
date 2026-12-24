@@ -68,6 +68,8 @@ _OTHERS = re.compile(r"^(?:\[[^\]\n]*\] )?\[(?:Replying to|Quoted message\]|Cont
                      r"is no longer available \(|: Slack returned an HTML|\. Missing (?:scope: |required Slack scope)", re.MULTILINE)
 _QUOTES = re.compile(r"^(?:\[[^\]\n]*\] )?\[Replying to", re.MULTILINE)
 _ONE_BRACKET = re.compile(r"\[[^\]\n]*\]")
+_NO_TEXT = "(The user sent a message with no text content)"  # Discord's text for a message that has none
+_NO_HISTORY = object()
 _CARD_FIELDS = ("title", "body", "assignee", "workspace_kind", "workspace_path", "parents", "board")
 _MACHINES = frozenset({"", "cron", "api_server", "webhook", "msgraph_webhook", "a2a", "acp"})
 _BEGUN = 0.5
@@ -252,14 +254,31 @@ def _who(kwargs: Mapping[str, Any], platform: str, origin: str | None) -> tuple[
     said = _RESUMED.sub("", f"{message}\n\n")
     event = session_context._SESSION_TURN_EVENT.get()
     typed = getattr(event, "text", None) if platform != "local" else None
-    if not isinstance(typed, str) or not typed.strip() or typed.strip() not in said:
-        typed = ""  # a voice message, an `@` reference that Hermes filled in
-    words = _own_words(said, platform != "local", typed).partition("\n\n[omher] ")[0].strip()
+    typed = typed if isinstance(typed, str) else ""
+    theirs = said
+    if platform != "local" and BACKFILL_SEPARATOR in said and (history := getattr(event, "channel_context", _NO_HISTORY)):
+        theirs = _without(said, f"{history}{BACKFILL_SEPARATOR}") if isinstance(history, str) else said
+        theirs = typed if theirs == said else theirs  # where the history ends, nothing tells
+    if typed.startswith('[IMPORTANT: The "'):  # a skill that Hermes loads for the channel stands above the message
+        from session_rules.turns import extract_user_instruction_from_skill_message
+
+        own = extract_user_instruction_from_skill_message(typed) or ""
+        theirs, typed = _without(theirs, typed[:typed.rfind(own)]), own
+    if typed.strip() == _NO_TEXT:
+        theirs, typed = _without(theirs, _NO_TEXT), ""
+    if not typed.strip() or typed.strip() not in theirs and not (_PASSED_ON.search(typed) and _PASSED_ON.search(theirs)):
+        typed = ""  # a voice message, an `@` reference that Hermes filled in: beside a message they pass on, the event still tells their words
+    words = _own_words(theirs, platform != "local", typed).partition("\n\n[omher] ")[0].strip()
     bot = getattr(getattr(event, "source", None), "is_bot", False) or (session_ingress.admission_author.get() or {}).get("is_bot") or (
         GATEWAY_ORIGIN_OPENING in said.partition("\n")[0] and _BOTS_NOTE.search(said))  # left over from the turn before
     order = any(host_command_turn(_one_piece(sent)) for sent in (typed, message)) and (bool(words) or not _PASSED_ON.search(message))
     return not (origin or bot or platform == _ANYBODY) and (
         order or bool(words) and turn_opened_by_person(message, kwargs.get("display_kind") or "")), order, words, bool(bot)
+
+
+def _without(text: str, part: str) -> str:
+    """The text without the last copy of `part`: one above it can stand in a quote."""
+    return "".join(text.rpartition(part)[::2])
 
 
 def _one_piece(text: str) -> str:

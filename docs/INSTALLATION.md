@@ -5036,8 +5036,9 @@ chats, but not Hermes' own terminal chat (`hermes`).
   sorts work and is no security boundary; Hermes' own approvals are.
 - The chat acts on what you write or send, a photo or a voice message included,
   and on a `/goal`, `/loop` or `/heartbeat` you set. Board news, a worker's
-  report, another bot, or a message that only quotes something, or on Slack only
-  forwards something, with or without a file, sends and changes nothing: no screen,
+  report, another bot, or a message that only mentions the bot or quotes something,
+  or on Slack only forwards something, with or without a file, sends and changes
+  nothing, whatever the channel's history above it says: no screen,
   no browser, no shell. The chat is not offered those tools then, and a call is
   refused. When OMH itself fails and cannot tell who wrote, it holds them back too;
   what you type in the app or the terminal goes on as usual.
