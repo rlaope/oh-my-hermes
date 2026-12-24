@@ -205,8 +205,11 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
     message = _flatten(kwargs.get("user_message"))[0]
     if (chat := _chat(home, str(kwargs.get("session_id") or ""))) is None:
         return None
-    key, user, other, profile = (session_context.bound_session_env(f"HERMES_SESSION_{name}") for name in ("KEY", "USER_ID", "USER_ID_ALT", "PROFILE"))
-    person = frozenset() if key.endswith(tuple(f":{place}" for place in chat[1:] if place)) else _ids(chat[0], user, other)
+    key, user, other, profile, scope = (session_context.bound_session_env(f"HERMES_SESSION_{name}") for name in (
+        "KEY", "USER_ID", "USER_ID_ALT", "PROFILE", "SCOPE_ID"))
+    kind, _, whose = key.split(":", 3)[-1].partition(":")  # `build_session_key`: a direct chat is its chat's, a shared one names nobody
+    place = ":".join(filter(None, chat[1:]))
+    person = frozenset() if kind == "dm" or whose in (place, f"{scope}:{place}") else _ids(chat[0], user, other)
     turn = _Turn(chat, key, person, profile or current_profile_name("default"), home,
                  _hand_over(home), turn_origin())
     if turn.origin != "kanban_wake" and (why := _safe(_nobody, home, failed="")):  # cannot tell: hand over
