@@ -772,7 +772,7 @@ const providersOf = (bot) => (codexRuntime.has(bot) ? [...PROVIDERS, SIGN_IN_MOD
 let calls = [];
 // What the bridge would hand Hermes' prompt.submit (the text after the reply-target block is added).
 let submits = [];
-let stagedAttachments = new Map(); // attachment_id -> bot name (single-use, main chat only)
+let stagedAttachments = new Map(); // attachment_id -> "<bot> <thread or empty>": single-use, only in the chat it was staged in
 // Pictures a person sent, as Hermes keeps them in the profile cache: path -> { bot, name, bytes }. A saved user row
 // names them (Msg.files, as the bridge's split_user_images reads Hermes' row) and media.read serves them.
 let stagedPictures = new Map(); // attachment_id -> { name, bytes }
@@ -2165,9 +2165,8 @@ const OPS = {
         throw new OpError("bad_request", "attachment_ids must be a list of non-empty strings");
       if (p.attachment_ids.length > 10) throw new OpError("bad_request", "at most 10 image attachments per message");
       if (new Set(p.attachment_ids).size !== p.attachment_ids.length) throw new OpError("bad_request", "duplicate attachment_id");
-      if (p.session !== undefined && p.attachment_ids.length) throw new OpError("bad_request", "unknown or expired attachment_id");
       for (const aid of p.attachment_ids) {
-        if (stagedAttachments.get(aid) !== b.name) throw new OpError("bad_request", "unknown or expired attachment_id");
+        if (stagedAttachments.get(aid) !== `${b.name} ${p.session ?? ""}`) throw new OpError("bad_request", "unknown or expired attachment_id");
       }
       for (const aid of p.attachment_ids) stagedAttachments.delete(aid);
     }
@@ -2213,7 +2212,7 @@ const OPS = {
         herHistory.get(p.session)?.push({ id: nextId("u"), role: "user", text, ts: now() });
       }
       if (f.thread) {
-        threadHistory.get(p.session)?.push({ id: nextId("u"), role: "user", text, ts: now() });
+        threadHistory.get(p.session)?.push({ id: nextId("u"), role: "user", text: shownText, ts: now(), ...(files.length ? { files } : {}) });
         if (!f.title) {
           const one = text.split(/\s+/).filter(Boolean).join(" ");
           f.title = one.length <= 40 ? one : `${one.slice(0, 39).trimEnd()}…`;
@@ -3200,7 +3199,7 @@ const OPS = {
     const bytes = Buffer.from(data, "base64").length;
     if (kind === "image") {
       const attachment_id = `att-${++idSeq}`;
-      stagedAttachments.set(attachment_id, b.name);
+      stagedAttachments.set(attachment_id, `${b.name} ${p.session ?? ""}`);
       stagedPictures.set(attachment_id, { name, bytes: Buffer.from(data, "base64") });
       return { kind, name, text: `[User attached image: ${name}]`, ref_text: "", bytes, attachment_id };
     }

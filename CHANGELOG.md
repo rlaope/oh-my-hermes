@@ -304,6 +304,11 @@ All notable changes will be documented here.
   shell that reads its commands from stdin, such as `bash -xs a` and
   `sh /dev/stdin`. When it refuses Python code that names git or gh, it says in
   one sentence what to use instead.
+- **Pictures follow a message into its thread in omher.** Send there moved only
+  the words of a message, so the thread was asked about a picture it never got.
+  Its pictures and files now go too, and the card shows them first. When one
+  cannot be sent, nothing is, and the card says which. Threads a bot opens from
+  your message get its pictures with their task.
 
 ## 6.0.1 - 2026-12-21
 

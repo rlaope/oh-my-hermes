@@ -9,7 +9,7 @@ import { appSounds, soundFor, type SoundBoard } from "../lib/sounds";
 import { stripAnsi } from "../lib/ansi";
 import { maskSecrets } from "../lib/secrets";
 import { chatScrollKey, forgetScroll, loadScroll, roomScrollKey } from "../chat/parts/scrollMemory";
-import { promptText } from "../chat/parts/attachFiles";
+import { attachKind, promptText } from "../chat/parts/attachFiles";
 import { COMPUTER_TOOL, computerLine } from "../chat/activity/computerSteps";
 import { browserLine, isBrowserSentence } from "../chat/activity/browserSteps";
 import { liveVerb } from "../chat/activity/verbs";
@@ -315,6 +315,9 @@ export interface SentFile {
   path?: string;
 }
 
+/** The pictures Hermes saved with a row, as its bubble or card shows them. */
+const savedFiles = (files: NonNullable<Msg["files"]>): SentFile[] => files.map((f) => ({ name: f.name, size: 0, kind: f.kind, url: null, path: f.path }));
+
 /** One file to send: the Hermes attach call it takes, its bytes, and how the bubble shows it. */
 export interface OutFile extends SentFile {
   attach: AttachKind;
@@ -425,8 +428,8 @@ export type ThreadSendResult =
   | { status: "open-failed"; error: string }
   | { status: "failed"; error: string };
 /** "Send this to <title>?" under a main-chat answer whose bot thought the person's message belongs in `thread`.
- *  `text` is that message; nothing is sent until Send there. `done`: what the person chose. `error`: the send was
- *  refused; `openError`: the thread could not be opened first, so nothing was sent (Send there tries again). */
+ *  `text` and `files` are that message; nothing is sent until Send there. `done`: what the person chose. `error`: a
+ *  file could not go or the send was refused, so nothing was sent; `openError`: the thread could not be opened first, so nothing was sent (Send there tries again). */
 export type ThreadRouteItem = {
   kind: "threadRoute";
   id: string;
@@ -435,6 +438,7 @@ export type ThreadRouteItem = {
   thread: string;
   title: string;
   text: string;
+  files?: SentFile[];
   done?: "sent" | "kept";
   error?: string;
   openError?: string;
@@ -483,8 +487,9 @@ export type ProcessDoneItem = { kind: "processDone"; id: string; ts: number; tim
 /** A thread's first row when the bot opened it from its main chat: the task it handed over (the bot's, drawn as its
  *  card on the left, never the person's bubble) and the person's own words there (`asked`). */
 /** `askedId` / `askedInput`: the main-chat message `asked` quotes (Hermes' row id, the input id it was sent with);
- *  `parent`: the main chat's stored id. Only from omher's record (bridge `split_task`), never guessed from words. */
-export type SplitTaskItem = { kind: "splitTask"; id: string; ts: number; task: string; asked?: string; askedId?: string; askedInput?: string; parent?: string };
+ *  `parent`: the main chat's stored id. Only from omher's record (bridge `split_task`), never guessed from words.
+ *  `files`: the pictures of that message, which went with the task. */
+export type SplitTaskItem = { kind: "splitTask"; id: string; ts: number; task: string; asked?: string; askedId?: string; askedInput?: string; parent?: string; files?: SentFile[] };
 const TEAMMATE_KINDS: ReadonlySet<ChatItem["kind"]> = new Set(["botAsk", "botReply", "botIn", "processDone", "splitTask"]);
 
 export type ChatItem =
@@ -593,6 +598,7 @@ function teammateItem(m: Msg): ChatItem | null {
       ...(t.asked_id ? { askedId: t.asked_id } : {}),
       ...(t.asked_input ? { askedInput: t.asked_input } : {}),
       ...(t.parent ? { parent: t.parent } : {}),
+      ...(t.files?.length ? { files: savedFiles(t.files) } : {}),
     };
   }
   return null;
@@ -1704,7 +1710,7 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     ...(m.steered && m.role === "user" ? { steered: true, ...(m.steer_reply ? { steerReply: m.steer_reply } : {}) } : {}),
     ...(m.queued && m.role === "user" ? { waiting: true } : {}),
     ...(m.admission_key && m.role === "user" ? { admissionKey: m.admission_key } : {}),
-    ...(m.files?.length && m.role === "user" ? { files: m.files.map((f) => ({ name: f.name, size: 0, kind: f.kind, url: null, path: f.path })) } : {}),
+    ...(m.files?.length && m.role === "user" ? { files: savedFiles(m.files) } : {}),
   }));
   // a reopened chat: a row of the person's with any bot row after it reached the bot (read at that row's time; a
   // steer at the time of the bot's first words after it); in a turn still running, its last row did too
@@ -4388,6 +4394,22 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   // Steer queue: what each held row sends (the wire text, a Reply there target, its files), kept out of the state
   const held = new Map<string, { bot: string; text: string; wire: string; reply_to?: string; files?: OutFile[] }>();
   const flushing = new Set<string>();
+  // A sent row's file -> its bytes, for as long as the row is here: "Send there" attaches it again in the thread
+  const sentBytes = new WeakMap<SentFile, OutFile>();
+  const shownFiles = (files: OutFile[]): SentFile[] =>
+    files.map((f) => {
+      const shown: SentFile = { name: f.name, size: f.size, kind: f.kind, url: f.url };
+      sentBytes.set(shown, f);
+      return shown;
+    });
+  /** A file of a sent message, to send again: the copy picked here, or the picture Hermes saved (`media.read`). */
+  const sentAgain = async (bot: string, f: SentFile): Promise<{ attach: OutFile["attach"]; data: string }> => {
+    const own = sentBytes.get(f);
+    if (own) return { attach: own.attach, data: await own.read() };
+    const saved = f.path ? await bridge.request("media.read", { bot, path: f.path }) : null;
+    if (!saved?.data_base64) throw new Error(tr("md.failed"));
+    return { attach: attachKind(f.name, saved.mime), data: saved.data_base64 };
+  };
   const heldQueueStore = opts.heldQueue;
   // bootResume constructs the store before BridgeGate learns the endpoint. Bind once, when init runs.
   let queueEndpoint: string | null = null;
@@ -4682,7 +4704,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const id = `local-${++localSeq}`;
       const t = text.trim();
       const wire = t;
-      const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
+      const shown = shownFiles(files);
       holdIfBusy(
         key,
         id,
@@ -4706,7 +4728,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const attachment_ids = results.map((r) => r.attachment_id).filter((aid): aid is string => !!aid);
     const sent = promptText(text, results);
     const id = `local-${++localSeq}`;
-    const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
+    const shown = shownFiles(files);
     dispatch({ type: "local.user", bot: key, id, text: text.trim(), now: now(), reply, files: shown, sent, ...(queueNow ? { queued: true } : {}) });
     if (chip) dispatch({ type: "reply.set", bot: key, chip: null });
     try {
@@ -5686,7 +5708,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             const upTo = at < 0 ? items : items.slice(0, at);
             const said = [...upTo].reverse().find((i): i is MessageItem => i.kind === "user");
             if (said && (state.threads[tev.bot] ?? []).some((r) => r.thread === tev.thread))
-              dispatch({ type: "thread.note", bot: tev.bot, message: tev.message, item: { kind: "threadRoute", id: `route-${tev.message}`, ts: now() / 1000, bot: tev.bot, thread: tev.thread, title: tev.title, text: said.text } });
+              dispatch({ type: "thread.note", bot: tev.bot, message: tev.message, item: { kind: "threadRoute", id: `route-${tev.message}`, ts: now() / 1000, bot: tev.bot, thread: tev.thread, title: tev.title, text: said.text, ...(said.files?.length ? { files: said.files } : {}) } });
           }
           // a thread the bot opened itself (or another window made): the list re-reads
           else if (!(state.threads[tev.bot] ?? []).some((r) => r.thread === tev.thread)) void loadThreads(tev.bot);
@@ -6613,12 +6635,36 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           if (!c?.loaded || c.openError) return dispatch({ type: "thread.routed", bot, id, openError: c?.openError || READ_LOST });
         }
         const local = `local-${++localSeq}`;
+        const to = { bot, session: card.thread };
+        const files = card.files ?? [];
         try {
-          await bridge.request("chat.send", { bot, session: card.thread, text: card.text });
+          if (!files.length) {
+            await bridge.request("chat.send", { ...to, text: card.text });
+            dispatch({ type: "local.user", bot: key, id: local, text: card.text, now: now() });
+          } else {
+            // the message's files go with its words, attached again in that thread (a staged file is good for one chat
+            // only); one that cannot go stops the send, so the thread never gets words about a picture it lacks
+            if (remoteOnly()) throw new Error(tr("remote.noFiles"));
+            const results: AttachResult[] = [];
+            for (const f of files) {
+              try {
+                const { attach, data } = await sentAgain(bot, f);
+                results.push(await bridge.request("chat.attach", { ...to, kind: attach, name: f.name, data_base64: data }));
+              } catch (e) {
+                throw new Error(tr("att.failed", { name: f.name, error: errText(e) }));
+              }
+            }
+            const attachment_ids = results.map((r) => r.attachment_id).filter((aid): aid is string => !!aid);
+            const sent = promptText(card.text, results);
+            const busy = !!state.chats[key]?.turn;
+            // queued: Hermes takes files behind a running turn, never as a steer
+            const r = await bridge.request("chat.send", { ...to, text: sent, ...(attachment_ids.length ? { attachment_ids } : {}), queued: true });
+            dispatch({ type: "local.user", bot: key, id: local, text: card.text, now: now(), files, sent, ...(busy ? { queued: true } : {}) });
+            dispatch({ type: "send.ok", bot: key, id: local, now: now(), paused: r?.paused || busy, inputId: r?.input_id, admissionKey: r?.admission_key });
+          }
         } catch (e) {
           return dispatch({ type: "thread.routed", bot, id, error: errText(e) });
         }
-        dispatch({ type: "local.user", bot: key, id: local, text: card.text, now: now() });
         dispatch({ type: "thread.routed", bot, id, done: "sent" });
         dispatch({ type: "thread.note", bot, message: id, item: { kind: "threadLink", id: `${id}-link`, ts: now() / 1000, bot, thread: card.thread, title: card.title } });
       } finally {
