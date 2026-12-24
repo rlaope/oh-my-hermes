@@ -173,13 +173,18 @@ def _store(home: Path) -> Iterator[tuple[sqlite3.Connection, tuple[int, int]]]:
         yield db, (info.st_dev, info.st_ino)
 
 
-def _eligibility(columns: set[str]) -> str:
+def visible_session(columns: set[str]) -> str:
+    """The ` AND ...` a query over `sessions s` adds to leave out hidden, archived and delegated sessions."""
     visible = "".join(f" AND COALESCE(s.{flag}, 0) = 0" for flag in ("hidden", "archived") if flag in columns)
     if "model_config" in columns:
         visible += (" AND json_extract(CASE WHEN json_valid(s.model_config) THEN s.model_config ELSE '{}' END, "
                     "'$._delegate_from') IS NULL")
+    return visible
+
+
+def _eligibility(columns: set[str]) -> str:
     marks = ",".join("?" for _ in _NOISE)
-    return (f"lower(trim(COALESCE(s.source, ''))) NOT IN ({marks}) AND s.message_count > 0{visible} "
+    return (f"lower(trim(COALESCE(s.source, ''))) NOT IN ({marks}) AND s.message_count > 0{visible_session(columns)} "
             "AND EXISTS (SELECT 1 FROM messages WHERE session_id = s.id)")
 
 

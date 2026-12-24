@@ -47,7 +47,17 @@ DRIFT_ERROR_CODES = frozenset({PARAM_REJECTED, METHOD_NOT_FOUND})
 # rename or delete a row of the session picker: a Hermes without them says so on the row. `session.transcript` only
 # reads a picker row Hermes lists as not resumable (another runtime holds it open): a Hermes without it says so in a
 # notice, and no stock Hermes lists such a row. The two queue controls only act on a pending row Hermes showed.
-OPTIONAL_METHODS = frozenset({
+# Places projections are optional even on an attached gateway (plugin may not be loaded).
+_PLACES_PARAMS = {
+    "inbox.list": frozenset({"profile", "limit"}),
+    "inbox.read": frozenset({"profile", "session_id", "read"}),
+    "plugin.omh.status": frozenset({"session_id"}),
+    "plugin.omh.dag_state": frozenset({"session_id", "limit"}),
+    "plugin.omh.work_board": frozenset({"session_id"}),
+    "plugin.omh.hooks_status": frozenset({"session_id"}),
+}
+PLACES_METHODS = frozenset(_PLACES_PARAMS)
+OPTIONAL_METHODS = PLACES_METHODS | frozenset({
     "commands.catalog", "config.get", "image.render", "model.disconnect", "model.options", "model.save_key",
     "prompt.cancel", "prompt.resolve_unknown",
     "session.active_list", "session.delete", "session.list", "session.title", "session.transcript", "skills.reload",
@@ -147,6 +157,7 @@ CLIENT_METHODS: dict[str, frozenset[str]] = {
     # the output.
     "shell.exec": frozenset({"command"}),
     "command.dispatch": frozenset({"name", "arg", "session_id"}),
+    **_PLACES_PARAMS,
 }
 
 # The reasoning efforts Hermes takes (`hermes_constants.VALID_REASONING_EFFORTS`), and `none` for thinking off.
@@ -237,6 +248,10 @@ SUBAGENT_EVENTS = (
 
 # The event types the TUI handles. `App._on_event` takes APP_EVENTS itself, `Transcript` folds TRANSCRIPT_EVENTS
 # and the roster SUBAGENT_EVENTS; `test_tui_gateway_contract` holds each of the three to these names.
+PLACES_CHANGE_EVENTS = frozenset({
+    "cron.changed", "sessions.changed", "bot_relay.outbox.pending", "plugin.card",
+    "plugin.omh.dag.changed", "plugin.omh.kanban.changed",
+})
 APP_EVENTS = (
     "request.cancel", "approval.cancelled", "session.info", "session.usage", "connection.request", "error",
     "notification.show", "notification.clear", "session.title", "todo.updated", "review.summary",
@@ -244,7 +259,7 @@ APP_EVENTS = (
     # Newer than 6c61c3e27d: `skills.changed` (a skill root moved; Ink refetches the catalog) and
     # `session.replay_gap` (`gateway/session_events.py`, sent raw: the gateway dropped this viewer's subscription for
     # falling behind and sends nothing more for the session until it resumes; Ink resumes it).
-    "skills.changed", "session.replay_gap",
+    "skills.changed", "session.replay_gap", *sorted(PLACES_CHANGE_EVENTS),
 )
 TRANSCRIPT_EVENTS = (
     "message.start", "message.delta", "message.interim", "message.complete", "thinking.delta", "reasoning.delta",
@@ -255,15 +270,15 @@ HANDLED_EVENTS = frozenset((*APP_EVENTS, *TRANSCRIPT_EVENTS, *SUBAGENT_EVENTS))
 # The rest of the 77 event types Hermes 6c61c3e27d registers (`tui_gateway.contracts.registry.EVENTS`). The event
 # loop reads nothing from these; `gateway.ready` is read once, by the client at startup (`gateway.READY_EVENT`).
 UNREAD_EVENTS = frozenset({
-    "agent.terminal.output", "billing.step_up.verification", "bot_relay.outbox.pending",
+    "agent.terminal.output", "billing.step_up.verification",
     "browser.controller.cancel", "browser.controller.command", "browser.progress",
-    "connection.update", "cron.changed", "display.install.done", "display.install.log", "display.lease",
+    "connection.update", "display.install.done", "display.install.log", "display.lease",
     "display.status", "free_tier.challenge", "gateway.ready", "layout.apply", "message.reaction",
     "moa.aggregating", "notice",
     "pairing.changed", "pane.reveal", "pet.changed", "pet.generate.progress",
     "pet.hatch.progress", "platforms.changed", "preview.close", "preview.open", "preview.restart.complete",
     "preview.restart.progress", "projects.changed", "reaction",
-    "session.reclaimed", "session.resume_progress", "sessions.changed", "setup.ready",
+    "session.reclaimed", "session.resume_progress", "setup.ready",
     "skin.changed", "terminal.close", "tip.show", "tool.output_risk", "voice.interrupted",
     "voice.partial", "voice.status", "voice.transcript", "wake.detected",
 })
@@ -486,6 +501,20 @@ def call_problem(method: str, params: dict[str, object]) -> str:
     undeclared = undeclared_params(method, params)
     if undeclared:
         return f"{method} does not declare {', '.join(undeclared)} in the gateway contract"
+    if method in PLACES_METHODS:
+        for key in ("session_id", "profile"):
+            if key in params or (key == "session_id" and method == "inbox.read"):
+                value = params.get(key)
+                if not isinstance(value, str) or not value.strip():
+                    return f"{method} needs a nonempty {key}"
+        for key in ("include_sessions", "read"):
+            if key in params and not isinstance(params[key], bool):
+                return f"{method} needs a boolean {key}"
+        if "limit" in params:
+            limit = params["limit"]
+            cap = 200 if method == "inbox.list" else 100
+            if type(limit) is not int or not 1 <= limit <= cap:
+                return f"{method} needs an integer limit from 1 to {cap}"
     if method == "session.list" and "page" in params:
         page = params["page"]
         if not isinstance(page, str) or not page or len(params) != 1:

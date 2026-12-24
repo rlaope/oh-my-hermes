@@ -571,7 +571,9 @@ class OpenGoalTests(CardBoard):
         with mock.patch.object(kanban_lifecycle, "run_check", side_effect=lambda *_, **__: time.sleep(0.2) or {"outcome": "exited", "exit_code": 0, "output": ""}) as run:
             self.complete()
         first, second = (call.kwargs["timeout"] for call in run.call_args_list)
-        self.assertLessEqual(second, first - 0.2, "Hermes gives the hook 30 seconds for all of them")
+        # Half the sleep: a coarse clock (about 16 ms a tick on Windows) reads it short, but two separate limits
+        # would differ by next to nothing.
+        self.assertLessEqual(second, first - 0.1, "Hermes gives the hook 30 seconds for all of them")
 
     def test_its_worker_is_not_told_to_commit_a_file_from_outside(self) -> None:
         self.goal("test -s june.csv")

@@ -13,11 +13,13 @@ import {
   decryptWebPushPayload,
   encryptWebPushPayload,
   generateVapidKeys,
+  HIDDEN_PART,
   isBlockedIp,
   loadOrCreateVapidKeys,
   safePost,
   validateExternalUrl,
 } from "./push.mjs";
+import { HIDDEN_PART as CARD_HIDDEN_PART } from "../src/chat/cards/hiddenPart";
 import { startServer } from "./server.mjs";
 
 // The made-up push services these tests subscribe to; the default list holds only the browsers' own.
@@ -646,15 +648,18 @@ describe("harden-remote: push answers and subscriptions", () => {
     expect(JSON.stringify(sent)).not.toContain("PRIVATE-TEXT");
   });
 
+  it("knows a hidden part by the same rule as the approval card", () => expect(String(HIDDEN_PART)).toBe(String(CARD_HIDDEN_PART)));
+
   it("does not offer an action when the message or its options differ from what the phone can show", async () => {
     const { svc, sent } = await withPrompt(tempDir(), async () => ({}));
     const examples = [
-      { command: "a\nb" }, { command: "a  b" }, { command: "a\u202eb" }, { command: "a".repeat(141) },
+      { command: "a\nb" }, { command: "a  b" }, { command: "a\u202eb" }, { command: "a\u3164b" }, { command: "a\u2800b" }, { command: "ls; API_TOKEN=***" },
+      { command: "API_TOKEN=x;evil...step ls" }, { command: "secret=••••|sh" }, { command: "docker login ghcr.io -u ci -pmy app...uild" }, { command: "gh-tool --token \\rbuild$...done" }, { command: "ls", title: "Use password=*** here" }, { command: "a".repeat(141) },
       { title: "Approve", command: "" }, { question: "", choices: ["yes", "no"] },
       { question: "ok?", choices: ["1\n2", "3"] }, { question: "ok?", choices: ["é", "e\u0301"] },
     ];
     examples.forEach((value, i) => svc.handleBridgeEvent({
-      event: "question" in value ? "clarify.request" : "approval.request", bot: "kami", request_id: "p" + i, ...value,
+      event: "question" in value ? "clarify.request" : "approval.request", bot: "kami", request_id: "p" + i, choices: ["once", "deny"], ...value,
     }));
     await vi.waitFor(() => expect(sent).toHaveLength(examples.length + 1));
     expect(sent.slice(1).filter(m => m.actionToken || m.actions)).toEqual([]);

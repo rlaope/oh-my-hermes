@@ -17,7 +17,7 @@ from omh.tui.slash import COMMANDS, LOCAL
 from omh.tui.transcript import AssistantBlock
 
 # The bare commands with nothing to attribute, and the ones that print and keep their echo.
-QUIET = ("keys", "history", "rewind", "sessions", "logs", "dag", "diff", "bots", "watches", "kanban", "redraw", "model",
+QUIET = ("keys", "history", "rewind", "sessions", "logs", "dag", "diff", "bots", "places", "inbox", "signals", "artifacts", "watches", "kanban", "redraw", "model",
          "theme")
 ECHOED = ("help", "todos", "persistent", "queue", "copy", "details", "export", "effort", "omh-model", "reload-skills", "image",
           "paste", "new", "quit", "steer", "topup", "wallpaper", "whats-new", "gateway", "reasoning", "yolo",
