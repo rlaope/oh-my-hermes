@@ -2,6 +2,7 @@
 // ones and nothing else can allow the card.
 import { expect, test, type Page } from "@playwright/test";
 import { join } from "node:path";
+import { answer } from "./answer";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.CARDS_SHOTS || "test-results";
@@ -39,7 +40,7 @@ test.beforeEach(async () => {
   await mock("mock.reset");
 });
 
-test("the ticked jobs are allowed, by keyboard, and stay ticked as left across chats", async ({ page }) => {
+test("the ticked jobs are allowed, by keyboard, and stay ticked as left across chats and a reload", async ({ page }) => {
   const { card, request_id, allow } = await ask(page);
   const box = (name: string) => card.getByRole("checkbox", { name, exact: true });
   for (const name of ["Pack for Osaka", "Water the plants", "Tax papers"]) await expect(box(name)).toBeChecked();
@@ -61,6 +62,11 @@ test("the ticked jobs are allowed, by keyboard, and stay ticked as left across c
   await expect(box("Water the plants")).not.toBeChecked();
   await expect(box("Tax papers")).toBeChecked();
 
+  await page.reload();
+  await expect(card.getByRole("status")).toHaveText("2 of 3 selected");
+  await expect(box("Water the plants")).not.toBeChecked();
+
+  await expect(allow).toBeEnabled();
   await allow.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("card-line").filter({ hasText: "Pack for Osaka, Tax papers" })).toBeVisible();
@@ -72,7 +78,7 @@ test("nothing ticked cannot be allowed; Deny names no job", async ({ page }) => 
   for (const box of await card.getByRole("checkbox").all()) await box.uncheck();
   await expect(allow).toBeDisabled();
   await expect(card.getByRole("status")).toContainText("Nothing is selected");
-  await deny.click();
+  await answer(deny);
   await expect(card).toHaveCount(0);
   expect(await answers()).toEqual([{ bot: "kami", request_id, choice: "deny" }]);
 });
@@ -83,7 +89,7 @@ test("a refused allow is said on the card, which keeps its ticks and Deny", asyn
   // a card from elsewhere whose request the bridge does not hold: every answer is refused
   await mock("mock.emit", { events: [{ event: "approval.request", bot: "kami", request_id: "gone", title: "t", command: "c", choices: ["once", "deny"], jobs: [{ index: 1, name: "Old job", summary: "s" }] }] });
   const old = page.getByTestId("card-approval").filter({ hasText: "Old job" });
-  await old.getByRole("button", { name: "Allow selected" }).click();
+  await answer(old.getByRole("button", { name: "Allow selected" }));
   await expect(old.getByRole("alert")).toContainText("Not sent");
   await expect(old.getByRole("button", { name: "Deny" })).toBeEnabled();
   await expect(card.getByRole("checkbox", { name: "Tax papers", exact: true })).not.toBeChecked();

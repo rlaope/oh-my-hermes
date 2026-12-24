@@ -12,6 +12,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { answer } from "./answer";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS || "";
@@ -110,7 +111,7 @@ for (const theme of ["dark", "light"] as const) {
     ]);
     expect(rowColor).toBe(sideColor);
     // answered: no longer waiting (it runs, then hands back)
-    await page.getByTestId("card-approval").locator(".card-btn", { hasText: "Allow once" }).click();
+    await answer(page.getByTestId("card-approval").locator(".card-btn", { hasText: "Allow once" }));
     await expect(row).not.toHaveAttribute("data-state", "waiting");
     await expect(row).toHaveAttribute("data-state", "done");
   });

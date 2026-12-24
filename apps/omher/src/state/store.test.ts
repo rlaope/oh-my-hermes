@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { answerSlot, answerSoFar, activityText, askText, chatRoute, chatTarget, createStore, folderKey, setChatRoute, initialState, reduce, replyChipFor, selectTimeline, type Action, type AppState, type BridgeLike, type MessageItem } from "./store";
 import type { Away, BridgeEvent, ChatOpenResult } from "../lib/protocol";
 import { chatScrollKey, getScroll, saveScroll } from "../chat/parts/scrollMemory";
@@ -1258,6 +1258,71 @@ describe("store", () => {
       const cards = s.chats.kami.items.filter((i) => i.kind === "approval");
       expect(cards).toHaveLength(1);
       expect(cards[0]).toMatchObject({ ts: (T0 + 4000) / 1000, off: [2] });
+      // the same outage, but the list came back in another order: job 2 is another job now
+      s = { ...s, chats: { ...s.chats, kami: { ...s.chats.kami, turn: null, items: s.chats.kami.items.map((i) => (i.kind === "activity" ? { ...i, turn: { ...i.turn, endedAt: T0 + 5000, connLost: true } } : i)) } } } as AppState;
+      s = run(s, { event: "turn.start", bot: "kami" }, T0 + 6000);
+      s = run(s, { ...ask, jobs: [jobs[1], jobs[0], jobs[2]].map((j, i) => ({ ...j, index: i + 1 })) } as BridgeEvent, T0 + 7000);
+      const again = s.chats.kami.items.filter((i) => i.kind === "approval");
+      expect(again).toHaveLength(1);
+      expect(again[0]).not.toHaveProperty("off");
+    });
+
+    it("a changed list under the same id replaces the open card, with every job ticked", async () => {
+      const { f, store, sent } = await setup();
+      store.actions.tickJob("s1", 2, false, "kami");
+      const wipe = [{ index: 1, name: "Wipe", summary: "does wipe" }, jobs[1]];
+      f.emit({ ...ask, jobs: wipe } as BridgeEvent);
+      const cards = () => store.getState().chats.kami.items.filter((i) => i.kind === "approval");
+      expect(cards()).toHaveLength(1);
+      expect(cards()[0]).toMatchObject({ jobs: wipe });
+      expect(cards()[0]).not.toHaveProperty("off");
+      await store.actions.respondApproval("s1", "once");
+      expect(sent()).toEqual([{ bot: "kami", request_id: "s1", choice: "once", include: [1, 2] }]);
+      // an answered card stays as it was answered
+      f.emit(ask);
+      expect(cards()).toHaveLength(1);
+      expect(cards()[0]).toMatchObject({ jobs: wipe, resolved: "once" });
+    });
+
+    describe("after a reload", () => {
+      const saved = new Map<string, string>();
+      beforeEach(() => {
+        saved.clear();
+        vi.stubGlobal("sessionStorage", {
+          getItem: (k: string) => saved.get(k) ?? null,
+          setItem: (k: string, v: string) => void saved.set(k, v),
+          removeItem: (k: string) => void saved.delete(k),
+        });
+      });
+      afterEach(() => vi.unstubAllGlobals());
+      const card = (store: ReturnType<typeof createStore>) => store.getState().chats.kami.items.find((i) => i.kind === "approval");
+
+      it("the unticked jobs stay unticked, and only their numbers are kept", async () => {
+        const first = await setup();
+        first.store.actions.tickJob("s1", 2, false, "kami");
+        first.store.actions.tickJob("s1", 3, false, "kami");
+        expect([...saved.values()].join()).toContain('{"s1":[2,3]}');
+        expect([...saved.values()].join()).not.toMatch(/Job|does/);
+        const { store, sent } = await setup();
+        expect(card(store)).toMatchObject({ off: [2, 3] });
+        await store.actions.respondApproval("s1", "once");
+        expect(sent()).toEqual([{ bot: "kami", request_id: "s1", choice: "once", include: [1] }]);
+        expect(saved.size).toBe(0); // answered
+      });
+
+      it("nothing is kept for a withdrawn, changed or fully ticked card", async () => {
+        const { f, store } = await setup();
+        store.actions.tickJob("s1", 2, false, "kami");
+        store.actions.tickJob("s1", 2, true, "kami");
+        expect(saved.size).toBe(0);
+        store.actions.tickJob("s1", 2, false, "kami");
+        f.emit({ ...ask, jobs: jobs.slice(0, 2) } as BridgeEvent);
+        expect(saved.size).toBe(0);
+        store.actions.tickJob("s1", 2, false, "kami");
+        expect(saved.size).toBe(1);
+        f.emit({ event: "prompt.expired", bot: "kami", request_id: "s1", reason: "cancelled" });
+        expect(saved.size).toBe(0);
+      });
     });
   });
 

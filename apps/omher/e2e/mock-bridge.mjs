@@ -2292,7 +2292,7 @@ const OPS = {
       throw new OpError("jobs_required", "This request lists several jobs. Choose the ones to keep on its card in the chat, or deny it.");
     pending.delete(id);
     clearTimeout(wait.timer);
-    resumeApproval(target, choice);
+    if (!wait.held) resumeApproval(target, choice); // no scripted turn waits behind a held one
     return {};
   },
   "clarify.respond": (p) => {
@@ -2706,6 +2706,8 @@ const OPS = {
     if (!r) throw new OpError("not_found", "room not found");
     const tid = String(p.task_id ?? "");
     const rid = String(p.request_id ?? "");
+    const held = (r.pending_actions ?? []).find((a) => a.task_id === tid && a.request_id === rid);
+    if (held?.deny_only && p.choice !== "deny") throw new OpError("bad_request", "this card can only be denied");
     r.pending_actions = (r.pending_actions ?? []).filter(
       (a) => !(a.task_id === tid && (!rid || a.request_id === rid)),
     );
@@ -3851,7 +3853,11 @@ const OPS = {
   "mock.submits": () => ({ submits: submits.map((x) => ({ ...x })) }),
   "mock.emit": (p) => {
     if (!Array.isArray(p.events)) throw new OpError("bad_request", "events must be an array");
-    for (const ev of p.events) broadcast(ev);
+    for (const ev of p.events) {
+      // `held`: an approval sent this way can be answered like any other
+      if (p.held && ev.event === "approval.request") pending.set(ev.request_id, { bot: ev.bot, kind: "approval", jobs: ev.jobs, held: true });
+      broadcast(ev);
+    }
     return { count: p.events.length };
   },
   // mock.sessionRun: the MockHost Claude session's own record appears (as the agent writes it during "/subagents")
@@ -4012,6 +4018,13 @@ const OPS = {
     return {};
   },
   "mock.roomSeed": (p) => {
+    // Only the rows the bridge can answer (bridge/tests/fixtures/room_pending_actions.json): an approval, or a retry
+    // row, which has no words of its own.
+    for (const a of Array.isArray(p.pending_actions) ? p.pending_actions : []) {
+      const words = a.request_id || a.command || a.description || a.reason;
+      if (a.kind === "approval" ? !a.request_id : a.kind !== "retry" || words)
+        throw new OpError("bad_request", `Hermes sends no such pending action: ${JSON.stringify(a)}`);
+    }
     const rid = String(p.room_id ?? `room-${++idSeq}`);
     const members = (Array.isArray(p.members) ? p.members : ["kami", "friren"]).map((m) => ({
       member_id: String(m),

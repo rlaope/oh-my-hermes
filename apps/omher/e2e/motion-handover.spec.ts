@@ -64,7 +64,7 @@ async function askAndFocus(page: Page) {
   // answer it from the card in the timeline, the way a person presses Allow
   await page.getByTestId("bot-friren").click();
   const card = page.getByTestId("timeline").getByTestId("card-approval");
-  await expect(card).toBeVisible();
+  await expect(card.getByRole("button", { name: "Allow once", exact: true })).toBeEnabled();
   await card.focus();
 }
 

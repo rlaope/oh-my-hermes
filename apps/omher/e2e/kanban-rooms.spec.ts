@@ -2,6 +2,7 @@
 // waiting on the person under Needs you, a quiet recent room under Done; old idle rooms stay off the board, and
 // clicking a room card opens that room.
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { answer } from "./answer";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const NOW = Math.floor(Date.now() / 1000);
@@ -64,11 +65,12 @@ test.beforeEach(async () => {
     updated_at: NOW - 120,
     pending_actions: [
       {
-        kind: "blocked",
+        kind: "approval",
         member_id: "kami",
         display_name: "Kami",
         task_id: "t1",
         execution_generation: 1,
+        request_id: "request-1",
         description: "Approve the release note",
       },
     ],
@@ -176,8 +178,9 @@ for (const approval of [true, false]) {
       const seed = (label: string) => mock("mock.roomSeed", {
         room_id: "room-need", name: "Docs Review", members: ["kami", "friren"], driver_status: "blocked",
         pending_actions: ["kami", "friren"].map((member_id, i) => ({
-          kind: "blocked", member_id, display_name: member_id, task_id: `task-${i}`, execution_generation: i + 1,
-          description: `${label} for ${member_id}`, ...(approval ? { request_id: `request-${i}` } : {}),
+          kind: approval ? "approval" : "retry", member_id, display_name: `${label} for ${member_id}`,
+          task_id: `task-${i}`, execution_generation: i + 1,
+          ...(approval ? { request_id: `request-${i}`, command: "pnpm test" } : {}),
         })),
       });
       await seed("Waiting");
@@ -201,7 +204,7 @@ for (const approval of [true, false]) {
       const stack = page.getByTestId("room-pending-actions");
       const first = page.getByTestId(approval ? "room-approve-once" : "room-retry-btn").first();
       const second = page.getByTestId(approval ? "room-approve-deny" : "room-discard-btn").last();
-      await first.click();
+      await answer(first);
       await expect.poll(() => decisions.length).toBe(1);
       expect(decisions[0]).toMatchObject({ task_id: "task-0", ...(approval ? { op: "rooms.approve", choice: "once" } : { op: "rooms.retry" }) });
       await expect(stack.locator("button:disabled")).toHaveCount(4);
@@ -212,7 +215,7 @@ for (const approval of [true, false]) {
       release!();
       await expect(second).toBeEnabled();
       expect(decisions).toHaveLength(1);
-      await second.click();
+      await answer(second);
       await expect.poll(() => decisions.length).toBe(2);
       await expect(second).toBeEnabled();
       expect(decisions).toHaveLength(2);

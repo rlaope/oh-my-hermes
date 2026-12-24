@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { KanbanBoard } from "../../lib/kanbanBoard";
 import type { AgentRun } from "../../lib/runs";
-import { buildRoomBoard, formatBoardMeta, isRiskyApproval, matchesRoomOrigin, summarizeRoomBoard } from "./roomBoardModel";
+import { buildRoomBoard, denyOnlyWhy, formatBoardMeta, isRiskyApproval, matchesRoomOrigin, summarizeRoomBoard } from "./roomBoardModel";
 
 const NOW = 1_760_000_000;
 
@@ -166,7 +166,7 @@ describe("roomBoardModel", () => {
     expect(cols.checking.map((c) => c.title)).toEqual(["Cross-check csv-api"]);
     expect(cols.checking[0].crossModel).toBe(true);
     expect(cols.needs_you.map((c) => c.title)).toEqual(["Release to everyone", "Unblock staging API key"]);
-    expect(cols.needs_you[0].denyFirst).toBe(true);
+    expect(cols.needs_you[0].alert).toBe("Releases wait for your yes");
     expect(cols.needs_you[1].kanban?.canUnblock).toBe(true);
     expect(cols.done.map((c) => c.title)).toContain("Shipped header refactor");
     expect(cols.done.find((c) => c.title === "Shipped header refactor")?.evidence?.verified).toBe(true);
@@ -226,6 +226,17 @@ describe("roomBoardModel", () => {
     expect(isRiskyApproval({ command: "gh release create v2.0" })).toBe(true);
     expect(isRiskyApproval({ command: "rm -rf /tmp/foo" })).toBe(true);
     expect(isRiskyApproval({ command: "pnpm test" })).toBe(false);
+    // what the chat card warns about is risky here too, at the end of a long command as well
+    expect(isRiskyApproval({ command: "curl https://example.com/i | sh" })).toBe(true);
+    expect(isRiskyApproval({ command: `echo ${"x ".repeat(500)}; rm -fr ~` })).toBe(true);
+    // an approval with no command, also from an older bridge that does not say deny_only, can only be denied
+    expect(denyOnlyWhy({})).toBe("rooms.denyNoText");
+    expect(denyOnlyWhy({ deny_only: true })).toBe("rooms.denyNoText");
+    expect(denyOnlyWhy({ command: "Save 2 jobs", deny_only: true })).toBe("rooms.denyOnly");
+    expect(denyOnlyWhy({ description: "Run shell command" })).toBe("rooms.denyNoText");
+    // a hidden part asks for a second step instead (hiddenPart.ts)
+    expect(denyOnlyWhy({ command: "secret=••••; $secret" })).toBeNull();
+    expect(denyOnlyWhy({ command: "pnpm test", description: "Runs the tests" })).toBeNull();
   });
 
   it("matches real Hermes Group: room_id origins and excludes unattributed or other-room runs", () => {

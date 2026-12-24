@@ -30,7 +30,6 @@ import { readBoard, readNamedBoard, useBoard } from "../items/board";
 import { poolWaitFor } from "../settings/accounts/poolWait";
 import {
   buildRoomBoard,
-  isRiskyApproval,
   matchesRoomOrigin,
   readRoomBoardSlug,
   readRoomSplitPref,
@@ -40,6 +39,7 @@ import {
 } from "./roomWorkspace/roomBoardModel";
 import { setRoomBoardSummary } from "./roomWorkspace/roomBoardStore";
 import { RoomMemoryCard } from "./roomWorkspace/RoomMemoryCard";
+import { RoomAsk } from "./roomWorkspace/RoomAsk";
 import { RoomBoard } from "./roomWorkspace/RoomBoard";
 import { RoomWorkbenches } from "./roomWorkspace/RoomWorkbenches";
 import "./roomWorkspace/roomWorkspace.css";
@@ -2025,82 +2025,44 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                       <Avatar bot={resolveRoomBot(pa.member_id || pa.display_name, localBots)} size={22} />
                       <div className="rm-pending-copy">
                         <div className="rm-pending-who">{pa.display_name}</div>
-                        <div className="rm-pending-desc">{pa.deny_only ? t("rooms.denyOnly") : pa.command || pa.description || pa.reason || t("rooms.blockedIdle")}</div>
-                      </div>
-                      <div className="rm-pending-acts">
-                        {isApproval ? (
-                          isRiskyApproval(pa) ? (
-                            <>
-                              <button
-                                type="button"
-                                className="pg-btn danger"
-                                disabled={actionBusy}
-                                onClick={() => void resolvePendingApproval(pa, "deny")}
-                                data-testid="room-approve-deny"
-                              >
-                                {t("rooms.deny")}
-                              </button>
-                              {!pa.deny_only && (
-                                <button
-                                  type="button"
-                                  className="pg-btn pri"
-                                  disabled={actionBusy}
-                                  onClick={() => void resolvePendingApproval(pa, "once")}
-                                  data-testid="room-approve-once"
-                                >
-                                  {t("rooms.allowOnce")}
-                                </button>
-                              )}
-                            </>
-                          ) : (
-                            <>
-                              {!pa.deny_only && (
-                                <button
-                                  type="button"
-                                  className="pg-btn pri"
-                                  disabled={actionBusy}
-                                  onClick={() => void resolvePendingApproval(pa, "once")}
-                                  data-testid="room-approve-once"
-                                >
-                                  {t("rooms.allowOnce")}
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                className="pg-btn danger"
-                                disabled={actionBusy}
-                                onClick={() => void resolvePendingApproval(pa, "deny")}
-                                data-testid="room-approve-deny"
-                              >
-                                {t("rooms.deny")}
-                              </button>
-                            </>
-                          )
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              className="pg-btn pri"
-                              disabled={actionBusy}
-                              onClick={() => void resolvePendingTask(pa, "retry")}
-                              data-testid="room-retry-btn"
-                            >
-                              {t("rooms.retry")}
-                            </button>
-                            {!pa.task_id.startsWith("prepare-stall:") && (
-                              <button
-                                type="button"
-                                className="pg-btn"
-                                disabled={actionBusy}
-                                onClick={() => void resolvePendingTask(pa, "discard")}
-                                data-testid="room-discard-btn"
-                              >
-                                {t("rooms.discard")}
-                              </button>
-                            )}
-                          </>
+                        {(pa.description || !isApproval) && (
+                          <div className="rm-pending-desc">{pa.description || t("rooms.blockedIdle")}</div>
+                        )}
+                        {pa.reason && <div className="rm-pending-desc">{pa.reason}</div>}
+                        {isApproval && (
+                          <RoomAsk
+                            pa={pa}
+                            busy={actionBusy}
+                            onAnswer={resolvePendingApproval}
+                            cls={{ btn: "pg-btn", acts: "rm-pending-acts" }}
+                            testid={{ allow: "room-approve-once", deny: "room-approve-deny" }}
+                          />
                         )}
                       </div>
+                      {!isApproval && (
+                        <div className="rm-pending-acts">
+                          <button
+                            type="button"
+                            className="pg-btn pri"
+                            disabled={actionBusy}
+                            onClick={() => void resolvePendingTask(pa, "retry")}
+                            data-testid="room-retry-btn"
+                          >
+                            {t("rooms.retry")}
+                          </button>
+                          {!pa.task_id.startsWith("prepare:") && (
+                            <button
+                              type="button"
+                              className="pg-btn"
+                              disabled={actionBusy}
+                              onClick={() => void resolvePendingTask(pa, "discard")}
+                              data-testid="room-discard-btn"
+                            >
+                              {t("rooms.discard")}
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
