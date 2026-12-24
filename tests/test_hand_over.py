@@ -393,7 +393,9 @@ class ChatTests(HandOverCase):
         hand_over.remember(self.paths, {})
         hand_over.switch(self.paths, True)
         self.save("cli", drop="kanban")
+        saved = hand_over.tool_lists(self.text())["cli"]
         hand_over.switch(self.paths, False)
+        self.assertEqual(hand_over.tool_lists(self.text())["cli"], saved)
         self.refused("`hermes tools enable kanban`")
 
     def test_off_after_an_edit_by_hand_takes_its_tools_out(self) -> None:
@@ -403,6 +405,12 @@ class ChatTests(HandOverCase):
         self.write(self.text().replace("cli: [hermes-cli, ", "cli: [hermes-cli, web, "))
         hand_over.switch(self.paths, False)
         self.assertEqual(self.text(), f"{offered}\nplatform_toolsets:\n  cli: [hermes-cli, web]\n")
+        self.write(offered)
+        hand_over.remember(self.paths, {})
+        hand_over.switch(self.paths, True)
+        self.write(self.text().replace("cli: [hermes-cli, ", "cli: [\n    hermes-cli, "))
+        hand_over.switch(self.paths, False)
+        self.assertEqual(hand_over.tool_lists(self.text()), {"cli": ["hermes-cli"]})
         self.write(FRESH)
         hand_over.remember(self.paths, {})
         hand_over.switch(self.paths, True)

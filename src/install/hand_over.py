@@ -229,9 +229,6 @@ def _turn_on(text: str, home: Path, record: dict[str, Any]) -> ConfigChange:
 def turn_off(text: str, record: dict[str, Any]) -> ConfigChange:
     """The config without what `record` says OMH wrote; a value that reads differently by now is the person's."""
     wrote, made = record["wrote"], [*record["made"]]
-    lists, offered = (adapter._section_lists(text, section)[0] for section in (_LISTS, _OFFERED))
-    saved = {key for key, tools in lists.items() if f"{_LISTS}.{key}" in wrote and "kanban" in tools and "kanban" in offered.get(key, [])
-             and not any(tool.startswith("hermes-") for tool in tools)}  # `hermes tools` names each toolset itself
     lines = text.splitlines()
     for at in (_line(lines, path) for path in wrote if path.startswith(_LISTS)):  # a list the person wrapped goes back on one line
         while at is not None and (code := adapter._yaml_code(lines[at])).count("[") > code.count("]"):
@@ -239,6 +236,10 @@ def turn_off(text: str, record: dict[str, Any]) -> ConfigChange:
                 raise CannotHandOver(_LEFT)
             lines[at] = f"{code.rstrip()} {lines.pop(at + 1).strip()}"
             text = adapter._joined(lines)
+    lists, offered = (adapter._section_lists(text, section)[0] for section in (_LISTS, _OFFERED))
+    # Saved in `hermes tools` since, which names each toolset itself; and whether `kanban` was left ticked.
+    saved = {key: "kanban" in tools for key, tools in lists.items() if f"{_LISTS}.{key}" in wrote and "kanban" in offered.get(key, [])
+             and not any(tool.startswith("hermes-") for tool in tools)}
 
     def edit(body: str) -> ConfigChange:
         lines = body.splitlines()
@@ -250,9 +251,9 @@ def turn_off(text: str, record: dict[str, Any]) -> ConfigChange:
                 del lines[at]
             elif at is not None and path.startswith(_LISTS):
                 key = path.rpartition(".")[2]
-                # Saved in `hermes tools` since: X search was ticked there, and `kanban` noted as offered would read as unticked.
+                # X search was ticked there, and `kanban` still noted as offered would read as unticked.
                 _edit_list(lines, at, _TOOLS[:1] if key in saved else _TOOLS if isinstance(value, str) else value, add=False)
-                if key in saved and (at := _line(lines, f"{_OFFERED}.{key}")) is not None:
+                if saved.get(key) and (at := _line(lines, f"{_OFFERED}.{key}")) is not None:
                     _edit_list(lines, at, _TOOLS[:1], add=False)
         for path in sorted(made, key=len, reverse=True):
             at = _line(lines, path)
