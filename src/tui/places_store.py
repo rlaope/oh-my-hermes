@@ -1331,8 +1331,17 @@ def read_transcript_artifacts(
         where_parts.append("(role = 'tool' OR content LIKE '%MEDIA:%')")
         # What the session picker hides stays out of here too. Its source list does not apply: a scheduled run's
         # output belongs in Places.
-        where_parts.append("EXISTS (SELECT 1 FROM sessions s WHERE s.id = messages.session_id"
-                           f"{visible_session(_table_columns(conn, 'sessions'))})")
+        session_cols = _table_columns(conn, "sessions")
+        shown = visible_session(session_cols)
+        if "created_source" in session_cols:
+            # Hermes' `_DELEGATE_CHILD_SQL`: an older subagent row has this and no `_delegate_from`. One the person
+            # switched onto or continued with /new is their own chat.
+            own = " AND ".join(
+                "json_extract(CASE WHEN json_valid(s.model_config) THEN s.model_config ELSE '{}' END, "
+                f"'$.{marker}') IS NULL" for marker in ("_reset_from", "_chat_adopted")
+            ) if "model_config" in session_cols else "1"
+            shown += f" AND NOT (COALESCE(s.created_source, '') = 'subagent' AND {own})"
+        where_parts.append(f"EXISTS (SELECT 1 FROM sessions s WHERE s.id = messages.session_id{shown})")
         sql = (
             f"SELECT {', '.join(select_cols)} FROM messages "
             f"WHERE {' AND '.join(where_parts)} "
