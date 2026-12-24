@@ -1,4 +1,4 @@
-"""`main_session: free`: a person's chat does small jobs, turns work into a card for a board worker, and judges the result.
+"""`main_session: free`: a person's chat does everyday jobs, turns project work into a card for a board worker, and judges the result.
 
 `open_turn` decides once per turn, from Hermes' own records, whose turn it is; without a `_Turn` nothing changes. Hermes
 has no setting for this: chats and workers read one tool list, `platform_toolsets.cli`.
@@ -17,7 +17,7 @@ import re
 import sqlite3
 from typing import Any
 
-from . import card_contract, chat_card, kanban_board_reader, kanban_lifecycle, open_goals, runtime_paths
+from . import card_contract, chat_card, kanban_board_reader, kanban_lifecycle, open_goals, project_shell, runtime_paths
 from .hermes_session_commands import host_command_turn, person_request_text
 from .jev_consent import _flatten
 from .local_middleware import local_llm_request_middleware
@@ -32,15 +32,16 @@ _CREATE, _STOP, _ANSWER, _NOTE = "kanban_create", "kanban_block", "kanban_unbloc
 _READS = frozenset({"read_file", "search_files"})
 _LOOKUPS = _READS | {"web_search", "web_extract"}
 _LOOKS = 12
-# The worker's tools. A connected one goes by its server's name: a word that stands for one thing counts anywhere in it, `terminal`
-# only as the whole name (Stripe has one too), and GitHub and its like go by what the tool writes. In doubt the chat keeps the tool.
+# The worker's tools: code and project files. Screen, browser and Hermes' own shell stay with the chat, where a person can approve them;
+# `project_shell` reads what the shell is asked to do. A connected tool goes by its server's name: a word that stands for one thing counts
+# anywhere in it, `terminal` only as the whole name (Stripe has one too), and GitHub and its like go by what the tool writes. In doubt the
+# chat keeps the tool.
 _WORK = re.compile(
-    r"terminal|close_terminal|read_terminal|process_manage|write_file|patch|execute_code|delegate_task|computer_use|drive_preview|"
-    r"browser_\w+|lsp_\w+|omh_(?!remember$|memory$)\w+|kanban_(?!(?:create|show|list|block|unblock|comment)$)\w+|"
-    r"(?:mcp|connectors)__(?:(?:[^_]+_)*(?:filesystem|git|ssh|bash|zsh|powershell|tmux|iterm|playwright|puppeteer|selenium|stagehand|"
-    r"browserbase|devtools|desktop_commander|serena|jupyter|e2b|run_python|code_(?:sandbox|runner|interpreter)|kubernetes|vscode|jetbrains|"
+    r"write_file|patch|execute_code|delegate_task|lsp_\w+|omh_(?!remember$|memory$)\w+|kanban_(?!(?:create|show|list|block|unblock|comment)$)\w+|"
+    r"(?:mcp|connectors)__(?:(?:[^_]+_)*(?:filesystem|git|ssh|bash|zsh|powershell|tmux|iterm|"
+    r"desktop_commander|serena|jupyter|e2b|run_python|code_(?:sandbox|runner|interpreter)|kubernetes|vscode|jetbrains|"
     r"neovim|xcode[^_]*|language_server|local_files|claude_code|codex)(?:_[^_]+)*|"
-    r"(?:(?:mcp|local|code|file|text|modal)_)*(?:fs|shell|terminal|browser|chrome|sandbox|editor|docker)(?:_(?:mcp|server|use))*)(?:__\w+)?|"
+    r"(?:(?:mcp|local|code|file|text|modal)_)*(?:fs|shell|terminal|sandbox|editor|docker)(?:_(?:mcp|server|use))*)(?:__\w+)?|"
     r"(?:mcp|connectors)__(?:[^_]+_)*(?:github|gitlab|bitbucket|gitea|forgejo)(?:_[^_]+)*__(?:GITHUB_)?"
     r"(?:create|update|delete|push|commit|edit|write)(?:_\w+)?_(?:file|content|commit)s?(?!_(?:comment|status|note))(?:_\w+)?",
     re.IGNORECASE)
@@ -48,9 +49,11 @@ _ANYBODY = "email"  # who can send one is not Hermes' choice, so there the chat 
 # Hermes' own marks: a bot joined, anybody joined, a restart (one kind repeats the old request, which nobody sent again), a file.
 _BOTS_NOTE = re.compile(re.escape(GATEWAY_ORIGIN_OPENING) + r'\n\{.*"from_bot": true.*\}\n' + re.escape(GATEWAY_ORIGIN_CLOSING))
 _JOINED = ("[OUT-OF-BAND USER MESSAGE", "[Context from the interrupted assistant response]")
+_JOINED_END = "\n[/OUT-OF-BAND USER MESSAGE]"
 _RESUMED = re.compile(r"\A\[System note: (?:Your previous turn was interrupted mid-run.*|"
                       r"(?:The previous turn was interrupted by |A new message has arrived\. ).*?\]\n\n)", re.DOTALL)
 _SENT = re.compile(r"^\[The user sent ", re.MULTILINE)
+_PASSED_ON = re.compile(r"^(?:\[[^\]\n]*\] )?\[(?:Forwarded|Linked) Slack message\b", re.MULTILINE)  # Hermes puts it below the person's words
 _CARD_FIELDS = ("title", "body", "assignee", "workspace_kind", "workspace_path", "parents", "board")
 _MACHINES = frozenset({"", "cron", "api_server", "webhook", "msgraph_webhook", "a2a", "acp"})
 _BEGUN = 0.5
@@ -67,8 +70,9 @@ _CHANGE = ("[OMH main session] For what the person adds to or changes about a ta
            "file a second task for that. The worker starts again from the card you write here. To drop a task call kanban_block.")
 _NEW_CARD = ("The whole card as it has to read now, not a note: a line `Reply:` as in kanban_create, a line `Title:` with the new title, "
              "a line `Stays open:` if it has one, then the five labels. The old wish is out of it, and the command in Done when fails until the new wish is done.")
-_NEXT = ("If the person's message asks for something to be made, changed or fixed, or complains or hints that something is wrong here, the next "
-         "step is a card (kanban_create, or kanban_comment for a task that exists), not an answer. A question gets its answer.")
+_NEXT = ("If the person's message asks for something in a project to be made, changed or fixed, or complains or hints that something is wrong "
+         "there, the next step is a card (kanban_create, or kanban_comment for a task that exists), not an answer. A question gets its answer, "
+         "and a job outside a project is yours to do now.")
 _ACK = "If the person asked nothing else, your whole answer is this line, word for word: "
 _SHORT = "Tell the person what they will have, in at most two short sentences. No cause, no list: the card holds the rest."
 _JUDGE = ("[OMH main session] Send the person one text message about this, in the language they wrote in, without a tool and without a question: "
@@ -141,10 +145,11 @@ def _hand_over(home: Path) -> str:
     folder = _safe(runtime_paths.runtime_cwd)
     place = f" with workspace_kind dir and workspace_path {folder}, or the folder the person names" if folder else ""
     board = " Use the board even where a note in this chat offers omher-thread blocks." if omher_turn() else ""
-    return ("[OMH main session] You do small jobs yourself, now and without a task: a message, a mail, a reminder, a note, a skill, an account to "
-            "connect, whatever your own and connected tools settle in a few calls. You answer conversation and questions about files, the "
-            f"web, tasks or how one would do something. Whatever changes a project, runs something or takes research goes to the worker "
-            f"`{card_contract.worker(home)}` as one task{place}; never do it here, nor turn it down for a tool you lack: the worker has it.{board} A complaint, a "
+    return ("[OMH main session] Everyday jobs are yours, now and without a task: apps, the screen, websites, accounts, messages, mail, reminders, "
+            "notes, a search or a comparison, the person's own files outside a project. Use your own and connected tools, the shell too; a "
+            "worker cannot click, type or ask. You answer conversation and questions about files, the web, tasks or how one would do "
+            "something. Only what changes the code or files of a project, or takes long work in one, goes to the worker "
+            f"`{card_contract.worker(home)}` as one task{place}; never do that here, nor turn it down for a tool you lack: the worker has it.{board} A complaint, a "
             "wish or a hint that something in the project is wrong is such work too, however vague: file the task that finds the cause and "
             "settles it, not a diagnosis or a list of things to check.\n"
             "First look up what the card needs, in a few quick reads: the project, your memory, earlier tasks. Then write the body "
@@ -235,7 +240,7 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
         GATEWAY_ORIGIN_OPENING in said.partition("\n")[0] and _BOTS_NOTE.search(said))  # left over from the turn before
     order = host_command_turn(message)
     turn.persons = not (turn.origin or bot or chat[0] == _ANYBODY) and (
-        order or bool(words) and turn_opened_by_person(message, kwargs.get("display_kind") or ""))
+        order or bool(_PASSED_ON.split(words)[0].strip()) and turn_opened_by_person(message, kwargs.get("display_kind") or ""))
     if turn.persons:
         _safe(open_goals.person_wrote, home)
     if order or not turn.persons:
@@ -422,6 +427,12 @@ def llm_request_middleware(*, request: Any = None, **kwargs: Any) -> dict[str, A
     return result or (narrowed and {"request": narrowed, "source": "omh", "reason": "main_session"})
 
 
+def _speaks(joined: str, messaging: bool) -> bool:
+    """Whether somebody who wrote into a running turn says or sends something of their own, not only a message they pass on."""
+    own = _PASSED_ON.split(joined.partition("\n")[2].removesuffix(_JOINED_END))[0]
+    return bool(_SENT.search(own) or person_request_text(own, messaging=messaging).strip())
+
+
 def _narrow(request: Any, turn: _Turn | None) -> dict[str, Any] | None:
     tools = request.get("tools") if turn else None
     if not tools:
@@ -438,7 +449,7 @@ def _narrow(request: Any, turn: _Turn | None) -> dict[str, Any] | None:
     framed = Counter(text for text in texts if text.startswith(_JOINED))
     turn.earlier = framed if turn.earlier is None else turn.earlier
     joined = framed - turn.earlier
-    if turn.origin and joined and turn_origin() is None:
+    if turn.origin and turn_origin() is None and any(_speaks(text, turn.chat[0] != "local") for text in joined):
         turn.origin, turn.persons = None, turn.chat[0] != _ANYBODY
     if any(map(_BOTS_NOTE.search, joined)):
         turn.persons = False
@@ -471,7 +482,11 @@ def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | Non
                        "what else should happen is the person's to say.")
     args = args if isinstance(args, Mapping) else {}
     if _WORK.fullmatch(name):
-        return _refuse(f"This chat hands work over, so {name} does not run here. Give the work to the board with {_CREATE}.")
+        return _refuse(f"This chat hands project work over, so {name} does not run here. Give the work to the board with {_CREATE}. A file of "
+                       "the person's own, outside a project, you can write in the shell.")
+    if name == "terminal" and (project := _safe(_project_of, kwargs, args, turn.home)):
+        return _refuse(f"This command changes files of the project {project}, and project work is the worker's: give it to the board with "
+                       f"{_CREATE}. If this is no project work, use a folder outside {project}.")
     if name == _STOP and (stopped := _safe(open_goals.stop, args.get("board"), str(args.get("task_id")))):
         return _refuse(stopped)
     if name == "cronjob_manage" and args.get("job_id") and _safe(open_goals._loop, args["job_id"]):
@@ -497,6 +512,19 @@ def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | Non
     if name in _LOOKUPS and turn.looks > _LOOKS:
         return _refuse(f"Enough looked up in the chat. Answer with what you have, or give the rest to a worker with {_CREATE}.")
     return None
+
+
+def _project_of(kwargs: Mapping[str, Any], args: Mapping[str, Any], home: Path) -> Path | None:
+    folder = _safe(_shell_folder, kwargs.get("task_id")) or _safe(runtime_paths.runtime_cwd) or Path.home()
+    folder = Path(folder, Path(str(args.get("workdir") or "")).expanduser())
+    return project_shell.changed_project(args.get("command"), folder, home, kanban_board_reader.hermes_root(home))
+
+
+def _shell_folder(task: Any) -> str | None:
+    """Where the chat's last `cd` left its shell."""
+    from tools.terminal_tool import tool_session_cwd
+
+    return tool_session_cwd(task)
 
 
 def _refuse(message: str) -> dict[str, str]:

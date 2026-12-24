@@ -4997,24 +4997,39 @@ setting.
 One line in the chat is enough. A new install has this in the main profile.
 Anywhere else `omh handover on` switches it on, `omh handover off` off again, and
 `--profile <name>` names a bot profile; `omh setup` and `omh update` change
-nothing about an install that is there already. The chat does small jobs itself: a message, a mail, a reminder, a note, a skill, an
-account to connect. Work on a project becomes one task for a Hermes board worker,
+nothing about an install that is there already. The chat does everyday jobs itself, with you there to approve them: apps, your screen,
+websites, accounts, messages, mail, reminders, notes and your own files. Only work on
+the code or files of a project becomes one task for a Hermes board worker,
 and you get one acknowledgement and one result. You never name a mode. It covers
 the omher app's main chat, the `omh` terminal, Hermes Desktop and messaging
 chats, but not Hermes' own terminal chat (`hermes`).
 
-- The chat has no shell, no code, no file changes, no browser and no helper
+- The chat keeps computer use, the browser and the shell, which skills such as
+  Apple Notes, Reminders, Messages and mail need. A worker cannot do such jobs:
+  Hermes lets nobody click or type where no person can approve it. The chat has no
+  file editing tools (`write_file`, `patch`), no `execute_code` and no helper
   agents. A connected tool goes by the name of its server: one for local files,
-  git, a shell, SSH, a browser, an editor, containers, notebooks or running code
-  is the worker's, and of GitHub, GitLab and the like only what writes files or
-  commits. Everything else stays, also a tool that writes a note or moves a file
-  in your cloud drive. OMH cannot see what a server with another name does. A
-  skill that needs the shell runs in a worker.
+  git, a shell, SSH, an editor, containers, notebooks or running code is the
+  worker's, and of GitHub, GitLab and the like only what writes files or commits.
+  Everything else stays, also a browser or screen server and a tool that writes a
+  note or moves a file in your cloud drive. OMH cannot see what a server with
+  another name does.
+- In the shell, a command that plainly changes files of a project goes to the
+  worker. A project is a git repository; your home folder kept in git and an
+  Obsidian vault are not. OMH reads redirects (`>`, `>>`), `rm`, `mv`, `cp`,
+  `mkdir`, `touch`, `tee`, `ln`, `chmod` and the like, `sed -i`, `perl -i`,
+  `patch`, git commands that change something, and adding or removing packages with
+  npm, pnpm, yarn, bun, uv, poetry or cargo, also behind `cd`, `env`, `sudo` and
+  `sh -c`. Reading a project and running its tests stay in the chat. It misses what
+  a script or another program writes: `python fix.py`, `python - <<EOF`, `make`, a
+  formatter, `find -delete`, `xargs`, a download, a path held in a variable. This
+  sorts work and is no security boundary; Hermes' own approvals are.
 - The chat acts on what you write or send, a photo or a voice message included,
   and on a `/goal`, `/loop` or `/heartbeat` you set. Board news, a worker's
-  report, another bot, or a message that only quotes something sends and changes
-  nothing. On the email platform the chat only answers, since anybody can send a
-  mail.
+  report, another bot, or a message that only quotes something, or on Slack only
+  forwards something, sends and changes nothing: no screen, no browser, no shell.
+  Other platforms do not mark a forwarded message, so there it reads as your own
+  words. On the email platform the chat only answers, since anybody can send a mail.
 - The task has a goal, constraints, a "done when" with a command, evidence and
   known facts. The command has to fail before the work starts and to pass on the
   final commit ([the card's contract](AGENT-BOARD.md#hold-a-card-to-its-own-contract)).
