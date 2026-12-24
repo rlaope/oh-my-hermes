@@ -309,6 +309,11 @@ All notable changes will be documented here.
   Its pictures and files now go too, and the card shows them first. When one
   cannot be sent, nothing is, and the card says which. Threads a bot opens from
   your message get its pictures with their task.
+- **omher: a picture sent while the bot works stays in the chat after a
+  reload.** Until the bot's turn took the message, a reload showed its words
+  without the picture, or only `[User attached image: …]` when the picture was
+  sent alone. The picture now comes back in the main chat, threads and folder
+  chats.
 
 ## 6.0.1 - 2026-12-21
 
