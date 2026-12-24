@@ -210,6 +210,17 @@ class YesTests(OutcomeCase):
         self.assertEqual(self.says(tid)["action"], "modify")
         self.assertIn("context", self.begins(tid))
 
+    def test_one_that_could_not_be_proposed_does_not_run_without_its_budget(self) -> None:
+        with mock.patch.object(outcome_card, "propose", side_effect=TimeoutError):
+            tid, _ = self.files()
+        with kbc.connect_closing() as conn:
+            self.assertTrue(kb.unblock_task(conn, tid))
+        self.assertEqual(self.begins(tid)["action"], "block")
+        self.look()
+        self.told()
+        self.assertEqual(self.says(tid)["action"], "modify")
+        self.assertIn(STORY.format("5", "0"), self.begins(tid)["context"])
+
     def test_a_no_ends_it_and_another_number_replaces_it(self) -> None:
         first, _ = self.files()
         second, shown = self.files(CARD.replace("most 2", "most 1"), "make it 1")
@@ -321,7 +332,7 @@ class YesTests(OutcomeCase):
 
         def proposes(tid: str) -> None:
             with kbc.connect_closing() as conn:
-                outcome_card.propose(conn, tid, self.home, 5.0)
+                outcome_card.propose(conn, tid, self.home)
 
         with mock.patch.object(outcome_card, "_cards", slowly):
             threads = [threading.Thread(target=proposes, args=(tid,)) for tid in tids]

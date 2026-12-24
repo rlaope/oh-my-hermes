@@ -5045,8 +5045,10 @@ chats, but not Hermes' own terminal chat (`hermes`).
   your yes, and one Outcome is open at a time. After every run OMH measures again
   and writes the number on the card. It ends at the target, once the task's own
   check passes, or when the tokens Hermes recorded for its runs are used up; a
-  model call that is under way then still finishes. Changing the measuring script
-  needs a new yes. An Outcome that ended or was stopped never starts again. Its
+  model call that is under way then still finishes. Another command, target, budget
+  or folder, or a changed measuring script, needs a new yes. A run that crashed
+  before OMH could measure stands as `?` in the history, and one without recorded
+  tokens is asked about. An Outcome that ended or was stopped never starts again. Its
   question waits too in the 7 days after a message you did not answer, until you
   write.
 - "Done" is OMH's own check here too. A goal that waits for a file from outside

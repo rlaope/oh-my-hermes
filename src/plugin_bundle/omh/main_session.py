@@ -612,12 +612,12 @@ def _filed(turn: _Turn, args: Mapping[str, Any], result: str, value: float | Non
 
     created = json.loads(result)
     with kanban_db_connect.connect_closing(board=args.get("board")) as conn:
-        chat_card.adopt(conn, created["task_id"], turn.home)
+        chat_card.adopt(conn, created["task_id"], turn.home, value)
         if created.get("subscribed"):
             kanban_db_notify.add_notify_sub(conn, task_id=created["task_id"], platform=turn.chat[0], chat_id=turn.chat[1],
                                             thread_id=turn.chat[2] or None, delivery_mode="wake")
         if value is not None:
-            event, line = outcome_card.propose(conn, created["task_id"], turn.home, value)
+            event, line = outcome_card.propose(conn, created["task_id"], turn.home)
             turn.below.append(line)
             key = _key(turn, kanban_lifecycle._board_slug(args.get("board"), turn.home), created["task_id"])
             turn.marks[key] = event

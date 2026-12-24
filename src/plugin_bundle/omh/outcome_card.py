@@ -242,7 +242,7 @@ def ask(conn: sqlite3.Connection, card: Mapping[str, Any], why: str = "") -> int
     text = f"◎ OMH: {why}{story(now)}"
     if kanban_db.get_task(conn, task).status == "running":
         kanban_db.block_task(conn, task, reason=text, kind="needs_input")
-    with kanban_db.write_txn(conn, allow_nested=True):  # Hermes blocks no parked card
+    with kanban_db.write_txn(conn):  # Hermes blocks no parked card
         conn.execute("UPDATE tasks SET status = 'blocked', block_kind = 'needs_input' WHERE id = ? AND status NOT IN ('running', 'done', 'archived')", (task,))
         kanban_db._append_event(conn, task, "blocked", {"reason": text, "kind": "needs_input", "proposal": asdict(now.asked)})
         return conn.execute("SELECT MAX(id) FROM task_events WHERE task_id = ?", (task,)).fetchone()[0]
@@ -252,20 +252,18 @@ def _one_at_a_time() -> Any:
     return state_file_lock(runtime_paths.plugin_home() / "runtime" / "outcome")
 
 
-def propose(conn: sqlite3.Connection, task: str, home: Path, value: float) -> tuple[int, str]:
-    """A card just filed: its baseline, and the question. An older proposal nobody agreed to is gone with it."""
+def propose(conn: sqlite3.Connection, task: str, home: Path) -> tuple[int, str]:
+    """The question about a card just filed. An older proposal nobody agreed to is gone with it."""
     from hermes_cli import kanban_db, kanban_db_connect
 
     with _one_at_a_time():
         for board, card, now in _cards(home):
-            if not now.open and not now.ended:
+            if now.asked and not now.open and not now.ended:
                 with kanban_db_connect.connect_closing(board=board) as other:
                     kanban_db.archive_task(other, card["id"])
-        with kanban_db.write_txn(conn):
-            _note(conn, task, run=0, value=value, ended="", tokens={0: 0})
-            event = ask(conn, conn.execute("SELECT * FROM tasks WHERE id = ?", (task,)).fetchone())
-            # the chat that filed it shows it, so Hermes does not
-            conn.execute("UPDATE kanban_notify_subs SET last_event_id = ? WHERE task_id = ?", (event, task))
+        event = ask(conn, conn.execute("SELECT * FROM tasks WHERE id = ?", (task,)).fetchone())
+    with kanban_db.write_txn(conn):  # the chat that filed it shows it, so Hermes does not
+        conn.execute("UPDATE kanban_notify_subs SET last_event_id = ? WHERE task_id = ?", (event, task))
     return event, f"◎ OMH: {story(state(conn, task))}"
 
 
