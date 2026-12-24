@@ -153,6 +153,10 @@ class OutcomeCase(GoalCase):
         with kbc.connect_closing() as conn:
             return kb.get_task(conn, tid)
 
+    def results(self, tid: str) -> int:
+        with kbc.connect_closing() as conn:
+            return conn.execute("SELECT COUNT(*) FROM task_events WHERE task_id = ? AND kind = 'completed'", (tid,)).fetchone()[0]
+
     def comments(self, tid: str) -> list[str]:
         return self.state(tid)[1]
 
@@ -271,11 +275,14 @@ class RunTests(OutcomeCase):
         self.person("go on with that")
         self.assertEqual(self.calls("kanban_comment", task_id=tid, body=f"Title: Todos\n{CARD}")["action"], "block")
         self.assertEqual(self.calls("kanban_unblock", task_id=tid)["action"], "block")
-        with kbc.connect_closing() as conn:
-            self.assertFalse(kb.unblock_task(conn, tid))
-            with kb.write_txn(conn):  # the dashboard takes a finished or an archived card back
-                conn.execute("UPDATE tasks SET status = 'ready' WHERE id = ?", (tid,))
-        self.assertEqual(self.begins(tid)["action"], "block")
+        results = self.results(tid)
+        for meets in (lambda: self.look(2 * DAY), lambda: self.assertEqual(self.begins(tid)["action"], "block")):
+            with kbc.connect_closing() as conn:
+                self.assertFalse(kb.unblock_task(conn, tid))
+                with kb.write_txn(conn):  # the dashboard takes a finished or an archived card back
+                    conn.execute("UPDATE tasks SET status = 'ready' WHERE id = ?", (tid,))
+            meets()
+            self.assertEqual((self.status(tid), self.results(tid)), ("archived", results), "and no second result")
         for _ in range(10):
             self.look(DAY)
         with kbc.connect_closing() as conn:

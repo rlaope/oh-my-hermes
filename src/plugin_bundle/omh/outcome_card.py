@@ -56,7 +56,7 @@ class State:
 
     yes: str = ""  # the digest a person agreed to; none while OMH asks
     open: bool = False  # a person agreed once, and it has not ended
-    ended: str = ""
+    ended: str = ""  # "target" or "budget" while its card is still open, then "closed"
     points: list[dict[str, Any]] = field(default_factory=lambda: [{"value": None, "run": 0, "tokens": 0}])  # then the baseline and one for each run
     sessions: dict[str, dict[str, Any]] = field(default_factory=dict)  # of the runs: which run, and the home that holds the records
 
@@ -113,11 +113,11 @@ def measure(asked: Terms, folder: str, seconds: float = _SECONDS) -> float:
 
 def state(conn: sqlite3.Connection, task: str) -> State:
     now = State()
-    for kind, payload in conn.execute("SELECT kind, payload FROM task_events WHERE task_id = ? AND kind IN (?, 'blocked', 'archived') ORDER BY id",
+    for kind, payload in conn.execute("SELECT kind, payload FROM task_events WHERE task_id = ? AND kind IN (?, 'blocked', 'completed', 'archived') ORDER BY id",
                                       (task, EVENT)):
         said = json.loads(payload or "{}") or {}
-        if kind == "archived":  # stopped; Hermes' dashboard can take the card back
-            now.ended, now.open = now.ended or "stopped", False
+        if kind in ("completed", "archived"):  # for good, though Hermes' dashboard can take the card back
+            now.ended, now.open = "closed", False
         elif kind == "blocked":
             now.yes = "" if said.get("proposal") else now.yes
         elif "value" in said:
@@ -291,7 +291,12 @@ def settle(conn: sqlite3.Connection, card: sqlite3.Row, home: Path, board: str) 
     from hermes_cli import kanban_db
 
     task, folder, now = card["id"], card["workspace_path"], state(conn, card["id"])
-    if card["status"] in ("running", "done") or not now.yes:
+    if card["status"] in ("running", "done"):
+        return ""
+    if now.ended == "closed":
+        kanban_db.archive_task(conn, task)
+        return "it has ended already, so its card is put away again"
+    if not now.yes:
         return ""
     asked, run, (used, _) = terms(card["body"]), max((said["run"] for said in now.sessions.values()), default=0), usage(now)
     if not now.ended and now.yes != asked.digest(folder):

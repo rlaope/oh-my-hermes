@@ -286,8 +286,10 @@ def _before() -> list[str]:
 
 def _moved(conn: sqlite3.Connection, card: sqlite3.Row, now: float, home: Path, board: str) -> str:
     said = outcome_card.settle(conn, card, home, board) if outcome_card.is_one(card["body"]) else ""
-    line = _step(conn, conn.execute("SELECT * FROM tasks WHERE id = ?", (card["id"],)).fetchone() if said else card, now)
-    return f"{said}; {line}" if said else line
+    if said:
+        card = conn.execute("SELECT * FROM tasks WHERE id = ?", (card["id"],)).fetchone()
+    line = "" if card["status"] == "archived" else _step(conn, card, now)
+    return "; ".join(filter(None, (said, line)))
 
 
 def _step(conn: sqlite3.Connection, card: sqlite3.Row, now: float) -> str:
