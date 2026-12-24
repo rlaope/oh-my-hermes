@@ -543,7 +543,7 @@ export function SessionPlans({ rec, chat, onClose }: { rec: SessionRec; chat: Ch
           <SplitMap rec={rec} />
           <SessionDetails rec={rec} />
           <div className="pn-sec">
-            <span>{t("plans.session")}</span>
+            <span className="pn-of">{t("plans.session")}</span>
             {multiRun && runs.length > 1 && (
               <button type="button" className="rn-toggle" data-testid="run-list-toggle" aria-expanded={listOpen} onClick={() => setListOpen((v) => !v)}>
                 {t("plans.all", { n: runs.length })}

@@ -334,6 +334,8 @@ test("in Korean the panel says its times in Korean, and the bot's name as writte
   await expect(sec).toContainText("Kami의 계획");
   await expect(sec.locator(".pn-name")).toHaveText("Kami");
   await expect(sec.locator(".pn-name")).toHaveCSS("text-transform", "none");
+  // and the words around it too: in English capitals gave "Kami'S PLANS"
+  await expect(sec.locator(".pn-of")).toHaveCSS("text-transform", "none");
   // one run of text: the name sits inline in its sentence, no gap from the label's flex layout
   const [name, rest] = await sec.evaluate((e) => {
     const n = e.querySelector(".pn-name")!.getBoundingClientRect();

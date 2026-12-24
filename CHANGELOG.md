@@ -4,6 +4,10 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: several scheduled jobs on one card can be allowed again.** Hermes v1.1.0
+  asks once for all the jobs it proposes, and Allow failed there. The card now has a
+  checkbox per job, and only the ticked ones are saved. A phone notification for such a
+  card offers Deny only, and so does a room. When Hermes refuses an answer, the card says so.
 - **An agents launch says what each agent runs as.** In the OMH TUI a row of a
   launch ends with the role, identity or category OMH gave that agent's work,
   `├─ Audit the site (visual-engineering)`. Where OMH has no such name for it, or
@@ -13,10 +17,42 @@ All notable changes will be documented here.
   - After a reconnect, a chat attaches again even when a read from the old connection never finished, and Elsewhere asks once for a fresh list instead of showing old rows (#4134, by @vivekmyers).
   - After a `/login` to an account whose window resets earlier than the last one's, the usage card shows the new account's numbers at once. An idle terminal still showing the last account does not bring the old ones back (#4144).
   - Dictation in a terminal works again on the phone page (#4124).
+- **omher: what you send is always in view, and the phone's model picker fits.**
+  - A message you send goes to the bottom of the chat, also right after you opened a
+    work log or while the bot works, and an approval it raises shows with it.
+    Messages that arrive, and queued ones that go out later, never move you while
+    you read further up.
+  - Opening the bottom terminal keeps the last message of the chat in view.
+  - The model picker stays inside its box on a phone and in a short window: the
+    list scrolls, and the reasoning levels and footer stay in place.
+  - The "hide snow" button over the message box is gone. The switch is in
+    **Settings › General › Appearance**, Composer aura, and your choice is kept.
+  - Smaller fixes: no "/" after a bot's name when it has no other places, side panel
+    headings as written ("Kami's plans") and on the left, and no slice of an unread
+    mark where the bot list is cut.
+- **The website works better on phones and with a keyboard.**
+  - On phones, the purple glow on the home page sits behind the app picture again
+    instead of covering it and the download buttons.
+  - Every page has a link home in its phone header, and install commands wrap
+    instead of being cut off.
+  - The Copy, Pause and workflow buttons show a focus ring, and the ring on
+    "Download omher" stands out from the pink picture.
 - **omher: unread answers and typing show on the bot's face.** In the sidebar, a
   round mark on the picture counts the answers you have not read, `1` to `9` and
   then `9+`. While the bot writes, three moving dots show there. Both were small
   marks at the end of the row's second line.
+- **omher on a phone: the Room header and New bot fit the screen.** In a room, Back,
+  Stop, settings and a "…" menu with Refresh and Create room share the first row, and
+  Chat | Board has its own. Before, they lay over one another and Create room was off
+  the screen. Room settings scrolls on a short phone, so Save can be reached. New bot is
+  one column, with its whole footer in view.
+- **omher: small faults on the pages.** Escape in New bot, Delete bot and Connect over
+  SSH returns the keyboard to the button that opened it, and deleting a bot moves it to
+  the next row or to All bots. Quota sources in Settings › Usage no longer
+  run together, and Unblock on a room's board is as tall as the other buttons. In
+  Settings, the Memory icon is centred, the line of an empty GitHub list stays inside its
+  card, and the cards on a bot's page no longer touch. On a provider's row, Add key shows
+  in the model count's place while the pointer is on it.
 - **What you leave open goes on by itself, and nobody nags.** With the same choice
   as the next entry, "keep the open issues below 10" or "get the site ready by
   Friday" becomes one task that workers come back to, also after a restart. One
@@ -32,6 +68,13 @@ All notable changes will be documented here.
   the card, and ends it at the target or when the tokens are used up. One is open
   at a time, and one that ended never starts again.
   See [A main chat that stays free](docs/INSTALLATION.md#a-main-chat-that-stays-free).
+- **omher: every part of the sidebar can be reached in a short window.** With long
+  lists, Rooms shrank in a desktop window under about 820px tall, and at 640px and on a
+  short phone its heading lay over Terminals and its rows could not be pressed. The
+  phone's sidebar now scrolls as one list, also with the phone held sideways. On the
+  desktop Rooms keeps at least one row, and under 600px the tiles of bots scrolled out
+  of view give their place to the lists. Room settings scrolls in a short
+  window, so Save can be reached.
 - **A new install hands project work to a worker without a step by hand.** After
   the first `omh setup`, "add this feature to my repo" in the chat becomes a card,
   the main profile works it in a session of its own, and one checked result comes

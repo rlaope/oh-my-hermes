@@ -888,7 +888,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (r?.paused && key && i.id) store().dispatch({ type: "send.ok", bot: key, id: i.id, now: Date.now(), paused: true });
     }
     else if (i.kind === "interrupt") await a.folderInterrupt(bot, fid);
-    else if (i.kind === "approve") await a.folderApprove(bot, fid, i.request_id, i.choice);
+    else if (i.kind === "approve") await a.folderApprove(bot, fid, i.request_id, i.choice, i.include);
     else if (i.kind === "clarify") await a.folderClarify(bot, fid, i.request_id, i.answer);
   };
 
@@ -1098,7 +1098,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       open: () => store().actions.openSession(id),
       send: (text) => send(id, text),
       interrupt: () => input(id, { kind: "interrupt" }),
-      approve: (request_id: string, choice: ApprovalChoice) => input(id, { kind: "approve", request_id, choice }),
+      approve: (request_id: string, choice: ApprovalChoice, include?: number[]) => input(id, { kind: "approve", request_id, choice, ...(include ? { include } : {}) }),
       clarify: (request_id: string, answer: string | ClarifyAnswers) => input(id, { kind: "clarify", request_id, answer }),
     });
   };

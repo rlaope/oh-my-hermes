@@ -2154,7 +2154,8 @@ a.reference-link:hover,
     padding-bottom: 10px;
   }
 
-  .brand {
+  /* The logo stands in for the name; a brand that is only text keeps it. */
+  .brand:has(img, .brand-mark) {
     font-size: 0;
   }
 
@@ -2387,6 +2388,17 @@ a.reference-link:hover,
 
   .footer {
     flex-direction: column;
+  }
+}
+
+/* Tighter header, so the home link does not push the menu onto a second row on most pages. */
+@media (max-width: 430px) {
+  .topbar {
+    gap: 6px;
+  }
+
+  .nav a {
+    padding: 8px 5px;
   }
 }
 

@@ -2,14 +2,15 @@
 // (or once its turn is over, or the gateway gave up on it) it collapses to one gray line.
 //
 // Keys, only while the card has focus (never global): on an approval 1 / 2 / 3 = Deny / Allow once / Allow for
-// session; on a question the digit of a numbered choice picks it ("Other…" is the last number, never while typing
-// in a field or composing) and Enter picks the focused choice or sends the text. The sidebar's Needs-you strip and ⌘J
-// scroll a card into view and focus it.
+// session, but none on a card that lists jobs, where a digit would read as a job's number; on a question the digit
+// of a numbered choice picks it ("Other…" is the last number, never while typing in a field or composing) and Enter
+// picks the focused choice or sends the text. The sidebar's Needs-you strip and ⌘J scroll a card into view and focus it.
 import "./cards.css";
 import { useEffect, useId, useImperativeHandle, useRef, useState, type KeyboardEvent, type Ref, type RefObject } from "react";
 import type { SlotProps } from "../../features";
-import type { ApprovalChoice, AskSubagent, ClarifyAnswers, ClarifyQuestion } from "../../lib/protocol";
-import { approvalTitle, approvalTool, askOpen, terminalPreview, useStore, type ApprovalItem, type AskExpiry, type ClarifyItem } from "../../state/store";
+import type { ApprovalChoice, ApprovalJob, AskSubagent, ClarifyAnswers, ClarifyQuestion } from "../../lib/protocol";
+import { jobNames } from "../../lib/notify";
+import { approvalTitle, approvalTool, askOpen, keptJobs, terminalPreview, useStore, type ApprovalItem, type AskExpiry, type ClarifyItem } from "../../state/store";
 import { answerOf, EMPTY, pickOf, pickText, type Pick } from "./answers";
 import { respond } from "./respond";
 import { choiceIndexForKey, parseChoice } from "./choices";
@@ -79,6 +80,48 @@ function Receipt({ choice, detail }: { choice: ApprovalChoice; detail: string })
   return <Line icon={choice === "deny" ? "✕" : "✓"} text={t(ALLOW_LABEL[choice])} detail={detail} testid="card-line" />;
 }
 
+/** Hermes writes every job out in the description too: what is left once the rows show them (why it asks, how long an
+ *  answer counts), or all of it when they differ. */
+function besideJobs(description: string, jobs: ApprovalJob[]): string {
+  const rows = jobs.map((j) => `${j.index}. ${j.summary}`).join("\n");
+  const at = description.indexOf(rows);
+  return at < 0 ? description : description.slice(at + rows.length).trim();
+}
+
+/** One checkbox per job of a schedule card, with the whole of what each would do: it is what the person agrees to. */
+function Jobs({ bot, item, busy, statusId, label }: { bot: string; item: ApprovalItem; busy: boolean; statusId: string; label: string }) {
+  const s = useStore();
+  const jobs = item.jobs!;
+  const kept = keptJobs(item);
+  return (
+    <div className="card-jobs" role="group" aria-label={label} data-testid="card-jobs">
+      {jobs.map((j) => {
+        const id = `${statusId}-${j.index}`;
+        const lead = `"${j.name}" `;
+        return (
+          <label key={j.index} className="card-job">
+            <input
+              type="checkbox"
+              checked={kept.includes(j)}
+              disabled={busy}
+              aria-labelledby={`${id}-n`}
+              aria-describedby={`${id}-s`}
+              onChange={(e) => s.tickJob(item.request_id, j.index, e.target.checked, bot)}
+            />
+            <span id={`${id}-n`} className="card-job-n" lang={koText(j.name)}>{j.name.trim() || j.index}</span>
+            <span id={`${id}-s`} className="card-job-s" lang={koText(j.summary)}>
+              {j.summary.startsWith(lead) ? j.summary.slice(lead.length) : j.summary}
+            </span>
+          </label>
+        );
+      })}
+      <div id={statusId} className="card-jobs-count" role="status">
+        {kept.length ? t("card.jobsKept", { n: kept.length, total: jobs.length }) : t("card.jobsNone")}
+      </div>
+    </div>
+  );
+}
+
 function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   const s = useStore();
   const open = useOpen(bot, item);
@@ -87,12 +130,16 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const panelId = useId();
+  const jobsId = useId();
   const [err, setErr] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   useFocusRequest(bot, item.id, ref, open);
 
+  const jobs = item.jobs;
+  if (jobs && item.resolved && item.resolved !== "deny")
+    return <Line icon="✓" text={t("card.allowedJobs")} detail={jobNames(keptJobs(item))} testid="card-line" />;
   const tool = approvalTool(item);
-  const receipt = tool ?? (item.command ? terminalPreview(item.command, 160) : item.title);
+  const receipt = jobs ? jobNames(jobs) : tool ?? (item.command ? terminalPreview(item.command, 160) : item.title);
   if (item.resolved) return <Receipt choice={item.resolved} detail={receipt} />;
   if (item.expired && !busy) return <Line icon="–" text={t(EXPIRED_LABEL[item.expired])} detail={receipt} testid="card-line" />;
   if (!open && !busy) return <Line icon="–" text={t("card.notAnswered")} detail={receipt} testid="card-line" />;
@@ -107,43 +154,52 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
     setBusy(null);
   };
   const shown = BUTTONS.filter((b) => item.choices.includes(b.choice));
+  const keyed = jobs ? [] : shown;
+  const none = !!jobs && !keptJobs(item).length;
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.repeat || composing(e)) return;
-    const b = shown.find((x) => x.key === e.key);
+    const b = keyed.find((x) => x.key === e.key);
     if (!b) return;
     e.preventDefault();
     void pick(b.choice);
   };
 
-  const risks = riskOf(item.command || "");
+  const risks = jobs ? [] : riskOf(item.command || "");
   // Only separate OMH's exact plugin attribution. A plugin description is prose,
   // never a source for the command, even if it includes a shell snippet.
   const description = item.title?.trim();
   const source = tool && description?.match(/\r?\n(Asked by the OMH toolcall rule '[\w.:-]+'\.)$/u);
-  const title = item.plan ? t("card.startPlan")
+  const title = jobs ? t("card.scheduleJobs", { n: jobs.length })
+    : item.denyOnly ? t("card.approvalNeeded")
+    : item.plan ? t("card.startPlan")
     : tool ? t("card.allowTool", { tool })
     : item.command ? t("card.runCommand") : approvalTitle(description);
   const generic = description === "Allow this command?" || (item.command && (description === "Run shell command" || description === "Run this command?"));
-  const reason = !item.plan && description && !generic && description !== title && description !== item.command ? description : null;
+  const reason = jobs ? besideJobs(description ?? "", jobs) : !item.plan && description && !generic && description !== title && description !== item.command ? description : null;
   const session = shown.find((b) => b.choice === "session");
   const inline = shown.filter((b) => b.choice !== "session");
   // Keep the safe first tab stop for flagged commands, plans and CLI sessions.
   const cautious = risks.length > 0 || item.plan || bot.startsWith("agent:");
   if (!cautious) inline.reverse();
-  const button = (b: (typeof BUTTONS)[number]) => (
-    <button
-      key={b.choice}
-      type="button"
-      className="card-btn card-option"
-      data-choice={b.choice}
-      aria-keyshortcuts={b.key}
-      title={t(b.label) + " (" + b.key + ")"}
-      disabled={!!busy}
-      onClick={() => void pick(b.choice)}
-    >
-      {t(b.label)}
-    </button>
-  );
+  const button = (b: (typeof BUTTONS)[number]) => {
+    const allowJobs = !!jobs && b.choice !== "deny";
+    const label = t(allowJobs ? "card.allowJobs" : b.label);
+    return (
+      <button
+        key={b.choice}
+        type="button"
+        className="card-btn card-option"
+        data-choice={b.choice}
+        aria-keyshortcuts={jobs ? undefined : b.key}
+        aria-describedby={allowJobs ? jobsId : undefined}
+        title={jobs ? undefined : label + " (" + b.key + ")"}
+        disabled={!!busy || (allowJobs && none)}
+        onClick={() => void pick(b.choice)}
+      >
+        {label}
+      </button>
+    );
+  };
   return (
     <div
       ref={ref}
@@ -152,7 +208,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
       data-testid="card-approval"
       role="group"
       aria-label={title}
-      aria-keyshortcuts={shown.map((b) => b.key).join(" ")}
+      aria-keyshortcuts={keyed.map((b) => b.key).join(" ") || undefined}
       onKeyDown={onKey}
     >
       <div className="card-request">
@@ -160,6 +216,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
         <div className="card-title" lang={koText(title)} title={item.plan && item.title !== title ? item.title : undefined}>
           {title}
         </div>
+        {jobs && <Jobs bot={bot} item={item} busy={!!busy} statusId={jobsId} label={title} />}
         {reason && (
           <div className="card-reason" data-testid="card-reason" lang={koText(reason)}>
             {source ? reason.slice(0, source.index) : reason}
@@ -171,7 +228,8 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
             {risks.join(" · ")}
           </div>
         )}
-        {item.command && !tool && (
+        {item.denyOnly && <div className="card-reason" data-testid="card-deny-only">{t("card.denyOnly")}</div>}
+        {item.command && !tool && !jobs && !item.denyOnly && (
           <div className="card-shell">
             <span aria-hidden="true">›</span>
             <pre className="card-cmd">{item.command}</pre>

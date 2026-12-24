@@ -150,15 +150,15 @@ const Transcript = memo(function Transcript({
   const pendingRestore = useRef<SavedScroll | null>(null);
   const scrollKey = chatScrollKey(bot.name);
   const historyReady = botChat ? !!chat?.loaded && !chat.openError : items.length > 0;
-  // the newest own message id, to tell a message the person just sent from the rows already there
-  const lastTail = useRef<string | null>(null);
+  // how many messages the person had sent here (`Chat.sends`) when the rows were last drawn: more means a fresh send
+  const sends = chat?.sends ?? 0;
+  const lastSends = useRef(0);
   // the person's last message, when the chat can take it back (a SESSIONS agent's own rewind)
   const lastUser = onEditLast ? lastItem(items, (i) => i.kind === "user") : undefined;
   // taking it back rewinds the conversation only: when its turn changed files, the Edit control says they stay
   const lastUserAt = lastUser ? items.indexOf(lastUser) : -1;
   // the person's last message that went out: it carries the messenger-style "Read" mark
   const lastSent = lastItem(items, (i) => i.kind === "user" && (!i.held || i.autoSteer) && !i.error && !i.steerUnknown)?.id;
-  const tailOwnId = items.length > 0 && items[items.length - 1].kind === "user" ? items[items.length - 1].id : null;
   // the way back: the Jump to bottom pill and the pinned own message (TimelineJump.tsx)
   const nav = useTimelineNav(ref, items, bot.name, pinned);
   const keptFiles =
@@ -241,7 +241,7 @@ const Transcript = memo(function Transcript({
       const saved = getScroll(scrollKey);
       pendingRestore.current = saved && !saved.pinned ? saved : null;
       pinned.current = !pendingRestore.current;
-      lastTail.current = tailOwnId;
+      lastSends.current = sends;
     }
     // Cold opens may draw a live event or an error before chat.open supplies the
     // transcript. A user row at the end of that transcript is not a fresh send.
@@ -260,31 +260,43 @@ const Transcript = memo(function Transcript({
         nav.letGo(!pinned.current);
         rememberScroll(scrollKey, el, pinned.current);
       }
-    } else if (keepHeld()) held.current!.missed = true;
-    else {
-      if (!pinned.current && tailOwnId && tailOwnId !== lastTail.current) {
+    } else {
+      // sending goes to the bottom, and ends the hold of a log opened just before it
+      if (sends > lastSends.current) {
         held.current = null;
-        pinned.current = true;
-        nav.letGo(false);
+        if (!pinned.current) {
+          pinned.current = true;
+          nav.letGo(false);
+        }
       }
-      if (pinned.current) {
+      if (keepHeld()) held.current!.missed = true;
+      else if (pinned.current) {
         el.scrollTop = el.scrollHeight;
         lastTop.current = el.scrollTop;
         if (historyReady) rememberScroll(scrollKey, el, true);
       }
     }
-    lastTail.current = tailOwnId;
+    lastSends.current = sends;
     lastBot.current = bot.name;
     markReading();
     nav.measure();
-  }, [bot.name, items, writing, typing, nav.measure, tailOwnId, historyReady, scrollKey]);
+  }, [bot.name, items, writing, typing, nav.measure, sends, historyReady, scrollKey]);
 
-  // the column changed width: the rows rewrapped, put the message being read back where it was (before paint)
+  // the column changed width: the rows rewrapped, put the message being read back where it was (before paint).
+  // It got shorter (the bottom terminal opened): the browser keeps the top, so a chat that was at its end goes back
+  // there, at a click's hold's end if one runs. A log opened with rows below it keeps its place
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || typeof ResizeObserver === "undefined") return;
+    let height = el.clientHeight;
     const ro = new ResizeObserver(() => {
+      const wasAtEnd = el.scrollHeight - el.scrollTop - height < 40;
+      height = el.clientHeight;
       if (holdReading()) nav.measure();
+      else if (pinned.current && wasAtEnd) {
+        if (keepHeld()) held.current!.missed = true;
+        else el.scrollTop = el.scrollHeight;
+      }
     });
     ro.observe(el);
     return () => ro.disconnect();

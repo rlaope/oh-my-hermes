@@ -43,6 +43,13 @@ export function useNarrow(): boolean {
   return useMedia(phonePage() ? NARROW_QUERY : PHONE_QUERY);
 }
 
+/** A window lower than the desktop app's least height (520px, tauri.conf.json): a phone held sideways, a small browser
+ *  window. The sidebar's lists have no room for a region each there: they are one scrolled column, as in the drawer. */
+export const LOW_QUERY = "(max-height: 519.98px)";
+export function useLow(): boolean {
+  return useMedia(LOW_QUERY);
+}
+
 /** A phone: narrower than 700px and a finger for a pointer. It types on a soft keyboard, with no hardware keys: Enter is
  *  a new line there and a button sends (a narrow desktop window with a mouse keeps Enter to send). */
 export const PHONE_QUERY = `${NARROW_QUERY} and (pointer: coarse)`;
