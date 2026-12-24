@@ -178,7 +178,7 @@ def write_setup_profile(
         profile["capability_policy"] = policy
         profile["parallelism"] = _known_parallelism(own.get("parallelism", {}))
         written_at = existing.get("updated_at")
-        if isinstance(written_at, str) and re.fullmatch(r"[0-9T:.+Z-]+", written_at) and {**stored, "updated_at": written_at} == existing:
+        if isinstance(written_at, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?(Z|\+00:00)", written_at) and {**stored, "updated_at": written_at} == existing:
             return {**profile, "updated_at": written_at}
     if not dry_run:
         atomic_write_json(paths.setup_profile_path, stored, private=True)

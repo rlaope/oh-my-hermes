@@ -115,7 +115,9 @@ class AskAgentTests(unittest.TestCase):
         answer = self.ask(code=2, stderr="usage: hermes\nhermes: error: unrecognized arguments: --format\n")
         self.assertEqual(answer, {"status": "not_tested", "message": tr("en", "agent_old_hermes")})
         no_chat = "hermes: error: argument command: invalid choice: 'chat' (choose from 'run')\n"
-        self.assertEqual(self.ask(code=2, stderr=no_chat)["message"], tr("en", "agent_old_hermes"))
+        no_stream = "hermes chat: error: argument --format: invalid choice: 'stream-json' (choose from 'text')\n"
+        for stderr in (no_chat, no_stream):
+            self.assertEqual(self.ask(code=2, stderr=stderr)["message"], tr("en", "agent_old_hermes"))
         # A model that was reached and refused is no old Hermes, whatever its error text repeats.
         refused = self.ask(result(error="HTTP 401: unrecognized arguments: --format"), code=2, stderr="error: unrecognized arguments: --format")
         self.assertEqual(refused, {"status": "no_answer", "message": tr("en", "agent_key_refused", code=401)})
@@ -199,7 +201,7 @@ class SetupEndsWithTheMessageTests(unittest.TestCase):
         family = good["capability_policy"]["enabled_families"][0]
         secret = {"token": "CANARY"}
         for damage, disabled in (
-            ({"updated_at": secret}, []), ({"updated_at": "CANARY"}, []),
+            ({"updated_at": secret}, []), ({"updated_at": "CANARY"}, []), ({"updated_at": "123456789012345678901234"}, []),
             ({"capability_policy": {**good["capability_policy"], "disabled_families": 1}}, []),
             ({"capability_policy": {**good["capability_policy"], "disabled_families": [secret, family]}}, [family]),
         ):
@@ -208,7 +210,9 @@ class SetupEndsWithTheMessageTests(unittest.TestCase):
                     path.write_text(json.dumps({**good, **damage}), encoding="utf-8")
                     exit_code, stdout, stderr = run_cli([*self.base, *flags])
                     self.assertEqual(exit_code, 0, stderr)
-                    self.assertNotIn("CANARY", stdout + stderr + json.dumps(self.last_setup()))
+                    shown = stdout + stderr + json.dumps(self.last_setup())
+                    self.assertNotIn("CANARY", shown)
+                    self.assertNotIn("123456789012345678901234", shown)
                     self.assertEqual(json.loads(stdout)["steps"]["profile"]["capability_policy"]["disabled_families"], disabled)
             self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["capability_policy"]["disabled_families"], disabled)
 

@@ -4316,7 +4316,7 @@ def _ask_agent(paths: OmhPaths, language: str, progress: _HumanProgress) -> dict
         if completed.returncode == 0 and text and (streamed or re.match(r"\W*ok\b", text, re.IGNORECASE)):
             return told("answered", "agent_answered", seconds=round(time.monotonic() - started))
         # Refused by the command line itself, before anything ran.
-        unknown = r"error: (unrecognized arguments: .*--format|.*invalid choice: '?chat\b)"
+        unknown = r"error: (unrecognized arguments: .*--format|argument --format: invalid choice|.*invalid choice: '?chat\b)"
         if completed.returncode == 2 and not events and re.search(unknown, completed.stderr):
             return told("not_tested", "agent_old_hermes")
         if no_model_connected():
