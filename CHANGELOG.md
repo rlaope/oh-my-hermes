@@ -253,7 +253,7 @@ All notable changes will be documented here.
   (`src/plugin_bundle/omh/hermes_delegation.py`)
 
 - **No more blank gap over the composer while the model thinks, one image once, and mode colours as you type.**
-  Three fixes in the OMH TUI (#TBD):
+  Three fixes in the OMH TUI (#4166):
   - Two calls of one tool sent together used to open the first one's output and then fold into one run, and the rows
     that gave up stood blank until the reply filled them all at once. Such calls are one run from their first frame,
     and a run that grows from a call already showing its output keeps the last of those lines until the commands
