@@ -3956,7 +3956,8 @@ def cmd_setup(args: argparse.Namespace) -> int:
     if not _wants_json(args):
         progress.header(tr(language, "setup_title"), tr(language, "setup_subtitle"))
     setup_menubar = _setup_should_attempt_menubar(args)
-    # Not in a repository's own homes: Hermes installs over 1 GB of its own into a home at its first chat there.
+    # Only in the person's own homes, not a repository's or ones named by flag: at its first chat in a home, Hermes
+    # installs over 1 GB of its own there.
     # `--model-setup` promises to call no provider.
     asks_agent = registers and _setup_scope(args) == "user" and not (args.dry_run or args.skip_test or args.model_setup)
     total_steps = 5 + sum(map(bool, (args.with_mcp, args.profile_pack, setup_menubar, asks_agent)))
@@ -4968,7 +4969,6 @@ def _print_setup_summary(payload: dict[str, object], *, language: str = "en") ->
         if executor:
             print(f"  {tr(language, 'default_handoff', summary=_executor_summary(language, executor))}")
 
-
     providers = operator_summary.get("providers")
     if isinstance(providers, dict):
         print(f"  {_provider_summary_line(providers, language=language)}")
@@ -4984,8 +4984,8 @@ def _print_setup_summary(payload: dict[str, object], *, language: str = "en") ->
 
     menubar = steps.get("menubar")
     if isinstance(menubar, dict) and str(menubar.get("status", "not_requested")) != "not_requested":
-        status = str(menubar.get("status", "unknown"))
-        print(f"  {tr(language, 'menubar_helper', status=_menubar_status_label(language, status))}")
+        label = _menubar_status_label(language, str(menubar.get("status", "unknown")))
+        print(f"  {tr(language, 'menubar_helper', status=label)}")
 
     if str(operator_summary.get("mcp_mode", "none")) == "bridge_requested":
         print(f"  {tr(language, 'setup_mcp_mode', mode=mcp_mode_label)}")

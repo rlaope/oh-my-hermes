@@ -245,73 +245,33 @@ class ModelChainsSetupWizardTests(unittest.TestCase):
     def _wizard_base(self, root: Path) -> list[str]:
         return ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
 
-    def test_wizard_offers_the_chain_walk_and_a_no_leaves_the_seed_untouched(self) -> None:
+    def test_wizard_does_not_prompt_chain_walk_and_seeds_empty_document(self) -> None:
         from omh.commands import setup as setup_module
 
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             with (
-                patch.object(
-                    setup_module, "_detect_external_cli_profiles", return_value=_NO_EXTERNAL_CLI_DETECTED
-                ),
-                patch.object(setup_module, "_env_key_names", return_value=set()),
                 patch.object(setup_module, "_stdin_is_tty", return_value=True),
-                # The chain-walk offer, declined. The maestro and
-                # provider-entitlement questions have nothing to ask: no CLI
-                # is on PATH and a fresh config names no provider.
-                patch.object(setup_module, "_ask_yes_no", side_effect=[False]) as yes_no,
+                patch.object(setup_module, "_ask_yes_no") as yes_no,
             ):
                 status, stdout, stderr = run_cli(
                     self._wizard_base(root) + ["setup", "--interactive"], output_json=False
                 )
 
             self.assertEqual((status, stderr), (0, ""), stdout)
-            self.assertEqual(yes_no.call_count, 1)
-            from omh.commands.language import tr
-
-            offer = yes_no.call_args_list[0]
-            self.assertEqual(offer.args[0], tr("en", "model_chains_interview_prompt"))
-            self.assertFalse(offer.kwargs["default"])
-            self.assertEqual(offer.kwargs["note"], tr("en", "model_chains_interview_note"))
+            yes_no.assert_not_called()
             self.assertEqual(
                 json.loads(_chains_path(root).read_text(encoding="utf-8")),
                 _SEEDED_EMPTY_DOCUMENT,
             )
 
-    def test_wizard_yes_reaches_the_interview_with_the_resolved_paths(self) -> None:
-        from omh.commands import model_chains as model_chains_module
-        from omh.commands import setup as setup_module
-
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            calls: list[object] = []
-            with (
-                patch.object(
-                    setup_module, "_detect_external_cli_profiles", return_value=_NO_EXTERNAL_CLI_DETECTED
-                ),
-                patch.object(setup_module, "_env_key_names", return_value=set()),
-                patch.object(setup_module, "_stdin_is_tty", return_value=True),
-                patch.object(setup_module, "_ask_yes_no", side_effect=[True]),
-                patch.object(
-                    model_chains_module,
-                    "model_chains_interview",
-                    side_effect=lambda received, *_language: calls.append(received.omh_home.resolve()) or 0,
-                ),
-            ):
-                status, stdout, stderr = run_cli(
-                    self._wizard_base(root) + ["setup", "--interactive"], output_json=False
-                )
-
-            self.assertEqual((status, stderr), (0, ""), stdout)
-            self.assertEqual(calls, [(root / ".omh").resolve()])
-
     def test_a_wizard_override_survives_the_step_3_seed(self) -> None:
-        # The wizard prompts before step 3 runs `_seed_model_chains_result`,
-        # so the real risk is the seed overwriting an answer given seconds
-        # earlier. It early-returns `already_present`, and the interview
-        # creates `routing/` itself, so the override has to come out intact.
+        # Normal interactive setup no longer asks the model-chains interview
+        # upfront; an override written via `omh model-chains interview` must
+        # still survive `omh setup --interactive` untouched.
         from omh.commands import model_chains as model_chains_module
         from omh.commands import setup as setup_module
+        from omh.paths import OmhPaths
 
         answers = []
         for name, chain in HERMES_MIXTURE_CATEGORY_CHAINS.items():
@@ -320,22 +280,17 @@ class ModelChainsSetupWizardTests(unittest.TestCase):
                 answers.extend(["3" if has_ultrafast else "2", "qwen3-coder:high"])
             else:
                 answers.append("")
-        # The update-check question follows the interview and reads the same
-        # typed prompt; Enter takes its pre-selected shipped default.
-        answers.append("")
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
+            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             responses = iter(answers)
             with (
-                patch.object(
-                    setup_module, "_detect_external_cli_profiles", return_value=_NO_EXTERNAL_CLI_DETECTED
-                ),
-                patch.object(setup_module, "_env_key_names", return_value=set()),
-                patch.object(setup_module, "_stdin_is_tty", return_value=True),
-                patch.object(setup_module, "_ask_yes_no", side_effect=[True]),
                 patch.object(model_chains_module, "_stdin_is_tty", return_value=True),
                 patch("builtins.input", side_effect=lambda *_: next(responses)),
+                redirect_stdout(io.StringIO()),
             ):
+                model_chains_module.model_chains_interview(paths, "en")
+            with patch.object(setup_module, "_stdin_is_tty", return_value=True):
                 status, stdout, stderr = run_cli(
                     self._wizard_base(root) + ["setup", "--interactive"], output_json=False
                 )
@@ -346,85 +301,6 @@ class ModelChainsSetupWizardTests(unittest.TestCase):
                 document["categories"],
                 {"writing": [{"model": "qwen3-coder", "reasoning_effort": "high"}]},
             )
-
-    def test_wizard_question_needs_a_terminal(self) -> None:
-        # `--interactive` forces the wizard on a pipe, but the interview
-        # refuses without a terminal, so the offer is skipped rather than
-        # asked and then refused into stderr.
-        import argparse
-        from types import SimpleNamespace
-
-        from omh.commands import setup as setup_module
-
-        with TemporaryDirectory() as tmp:
-            paths = SimpleNamespace(omh_home=Path(tmp) / ".omh")
-            args = argparse.Namespace()
-            with (
-                patch.object(setup_module, "_stdin_is_tty", return_value=False),
-                patch.object(setup_module, "_ask_yes_no") as yes_no,
-            ):
-                setup_module._ask_model_chains_interview(args, paths, "en")
-            yes_no.assert_not_called()
-            self.assertIsNone(args._model_chains_interview_choice)
-
-    def test_this_gate_and_the_keyboard_menu_guard_do_not_interact(self) -> None:
-        """The wizard's two terminal guards are deliberately different.
-
-        `_keyboard_menu_available` needs both streams on a terminal (plus
-        termios and a real TERM) and is what the provider multi-select and
-        `_ask_yes_no` consult to pick a renderer. This offer needs only stdin,
-        because stdin is all the interview reads. So a run whose stdin is a
-        terminal but whose stdout is piped is still asked -- through the typed
-        y/N fallback -- and a yes still reaches the interview. The reverse
-        combination cannot make it appear: stdin decides, not the renderer.
-        """
-        import argparse
-        from contextlib import redirect_stdout
-        from io import StringIO
-        from types import SimpleNamespace
-
-        from omh.commands import model_chains as model_chains_module
-        from omh.commands import setup as setup_module
-
-        for stdin_tty, keyboard, expected in (
-            (True, False, True),   # typed fallback: asked, and the yes lands
-            (True, True, True),    # keyboard menu: same answer, same landing
-            (False, True, False),  # no stdin terminal wins over any renderer
-            (False, False, False),
-        ):
-            with self.subTest(stdin_tty=stdin_tty, keyboard_menu=keyboard):
-                with TemporaryDirectory() as tmp:
-                    paths = SimpleNamespace(omh_home=Path(tmp) / ".omh")
-                    args = argparse.Namespace()
-                    with (
-                        patch.object(setup_module, "_stdin_is_tty", return_value=stdin_tty),
-                        patch.object(setup_module, "_keyboard_menu_available", return_value=keyboard),
-                        patch.object(setup_module, "_ask_single_choice", return_value="yes"),
-                        patch.object(setup_module, "_ask", return_value="y"),
-                        patch.object(model_chains_module, "model_chains_interview") as interview,
-                        redirect_stdout(StringIO()),
-                    ):
-                        setup_module._ask_model_chains_interview(args, paths, "en")
-                    self.assertEqual(interview.called, expected)
-                    self.assertEqual(args._model_chains_interview_choice, expected or None)
-
-    def test_wizard_question_is_asked_at_most_once(self) -> None:
-        import argparse
-        from types import SimpleNamespace
-
-        from omh.commands import setup as setup_module
-
-        with TemporaryDirectory() as tmp:
-            paths = SimpleNamespace(omh_home=Path(tmp) / ".omh")
-            args = argparse.Namespace()
-            with (
-                patch.object(setup_module, "_stdin_is_tty", return_value=True),
-                patch.object(setup_module, "_ask_yes_no", return_value=False) as yes_no,
-            ):
-                setup_module._ask_model_chains_interview(args, paths, "en")
-                setup_module._ask_model_chains_interview(args, paths, "en")
-            self.assertEqual(yes_no.call_count, 1)
-            self.assertFalse(args._model_chains_interview_choice)
 
     def test_every_suppressor_asks_nothing_and_never_reaches_the_interview(self) -> None:
         import argparse
@@ -479,18 +355,6 @@ class ModelChainsSetupWizardTests(unittest.TestCase):
             )
         )
 
-    def test_the_offer_copy_exists_in_every_locale(self) -> None:
-        from omh.commands.language import MESSAGES
-
-        for code, table in MESSAGES.items():
-            for key in ("model_chains_interview_prompt", "model_chains_interview_note"):
-                with self.subTest(locale=code, key=key):
-                    self.assertIn(key, table)
-            # The note has to name the later command, so a skipped offer is
-            # not a lost one.
-            self.assertIn("omh model-chains interview", table["model_chains_interview_note"])
-
-
 class ModelChainsSetupTerminalTests(unittest.TestCase):
     """`omh setup --interactive` driven through a real pty.
 
@@ -544,6 +408,8 @@ class ModelChainsSetupTerminalTests(unittest.TestCase):
             str(root / ".hermes"),
             "setup",
             "--interactive",
+            "--skip-test",
+            "--no-menubar",
         ]
 
         pid, fd = pty.fork()
@@ -585,49 +451,15 @@ class ModelChainsSetupTerminalTests(unittest.TestCase):
         self.assertEqual(os.waitstatus_to_exitcode(status), 0, transcript)
         return transcript
 
-    def test_declining_on_a_terminal_leaves_the_empty_seed(self) -> None:
+    def test_terminal_setup_skips_upfront_chain_prompt_and_seeds_empty_document(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            # The chain offer declined, then Enter through the update-check
-            # question. Without that second answer the child blocks on a
-            # prompt the pty never closes and the run times out.
-            transcript = self._run_setup_under_pty(root, ["n", ""])
+            transcript = self._run_setup_under_pty(root, [])
 
-            from omh.commands.language import tr
-
-            prompt = tr("en", "model_chains_interview_prompt")
-            self.assertIn(prompt, transcript)
-            # Default No: a bare Enter has to keep the shipped chains.
-            self.assertIn("[y/N]", transcript.split(prompt, 1)[1][:16])
             self.assertNotIn("Model chain interview", transcript)
             self.assertEqual(
                 json.loads(_chains_path(root).read_text(encoding="utf-8")),
                 _SEEDED_EMPTY_DOCUMENT,
-            )
-
-    def test_accepting_on_a_terminal_writes_an_override_that_survives_the_seed(self) -> None:
-        # The wizard prompts before step 3 runs `_seed_model_chains_result`,
-        # so the answer has to outlive it. Option numbering follows the
-        # interview's own rules: 1) keep, 2) Ultrafast when the chain has a
-        # swappable member, last) custom entry.
-        answers = ["y"]
-        for name, chain in HERMES_MIXTURE_CATEGORY_CHAINS.items():
-            has_ultrafast = _ultrafast_variant(tuple(chain)) is not None
-            if name == "writing":
-                answers.extend(["3" if has_ultrafast else "2", "qwen3-coder:high"])
-            else:
-                answers.append("")
-        # Enter through the update-check question, which follows the interview.
-        answers.append("")
-
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            transcript = self._run_setup_under_pty(root, answers)
-
-            self.assertIn("Model chain interview", transcript)
-            self.assertEqual(
-                json.loads(_chains_path(root).read_text(encoding="utf-8"))["categories"],
-                {"writing": [{"model": "qwen3-coder", "reasoning_effort": "high"}]},
             )
 
 

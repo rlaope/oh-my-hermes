@@ -310,21 +310,15 @@ class ProviderInheritanceGuardTests(unittest.TestCase):
         self._entitlements({"anthropic": "anthropic", DIRECTSDK: "anthropic"})
         self.assertEqual(self._pinned(), "anthropic")
 
-    def test_a_default_setup_beside_an_anthropic_login_keeps_the_anthropic_pin(self) -> None:
+    def test_recording_every_linked_provider_keeps_the_anthropic_pin(self) -> None:
         # Regression: Anthropic login + plugin + session on openai-codex.
-        # The setup interview pre-ticks every found row, so the default
-        # answer records all three; the pin must match the same home
-        # without the plugin instead of turning into a refusal.
-        from omh.commands import setup as setup_module
-        from omh.plugin_bundle.omh.provider_detection import LINKED_SOURCE_ENV, detect_linked_providers
+        # Setups before this one recorded every found row by default, and
+        # those documents stay; the pin must match the same home without
+        # the plugin instead of turning into a refusal.
+        from omh.plugin_bundle.omh.provider_detection import detect_linked_providers
 
-        def default_setup() -> dict[str, str]:
-            candidates = [
-                (row["id"], row["kind"], row["evidence"] if row["source"] == LINKED_SOURCE_ENV else row["source"])
-                for row in detect_linked_providers(self.home, env_names=())
-            ]
-            _options, preselected, kinds = setup_module._provider_entitlement_options(candidates, {}, "en")
-            recorded = {provider_id: kinds[provider_id] for provider_id in preselected}
+        def record_all() -> dict[str, str]:
+            recorded = {row["id"]: row["kind"] for row in detect_linked_providers(self.home, env_names=())}
             self._entitlements(recorded)
             return recorded
 
@@ -341,7 +335,7 @@ class ProviderInheritanceGuardTests(unittest.TestCase):
                 )
                 if with_plugin:
                     self._directsdk_plugin()
-                recorded = default_setup()
+                recorded = record_all()
                 expected = {"anthropic", "openai-codex"} | ({DIRECTSDK} if with_plugin else set())
                 self.assertEqual(set(recorded), expected)
                 self.assertEqual(self._pinned(), "anthropic")

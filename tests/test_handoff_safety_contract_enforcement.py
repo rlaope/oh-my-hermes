@@ -452,10 +452,9 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
         "in the process the person started, only on their yes at a terminal or an explicit "
         "`--restart-gateway`: the person's `hermes -p <profile> gateway restart --yes --detach` for each "
         "running gateway still on the old OMH plugin code (`commands/update_gateway.py` builds the argv), "
-        "in a session of its own with no stdin; and after an interactive setup, only on the person's yes to "
-        "the wizard's model-setup question, `hermes config get model --json`, the person's own `hermes model` "
-        "in the foreground when no main model is set, then the OMH TUI as a foreground "
-        "`python -P -m omh.cli ... --onboard model-setup` child."
+        "in a session of its own with no stdin; and as the last step of an `omh setup` the person ran, unless "
+        "`--skip-test`: one fixed message to their own agent, `hermes chat --format stream-json -q`, no stdin, "
+        "three minutes at most, only to report whether an answer came."
     ),
     "src/quality/cross_harness_adapter_sandbox.py": (
         "sandboxed child process for the cross-harness benchmark lane."
