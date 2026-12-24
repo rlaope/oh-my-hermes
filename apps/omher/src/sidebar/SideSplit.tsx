@@ -121,6 +121,9 @@ export function useSideSplit(bots: Sec, terms: Sec, mins: readonly [number, numb
   const stopDrag = useRef<(() => void) | null>(null);
   useEffect(() => () => stopDrag.current?.(), []);
   const heights = () => [bots.current?.getBoundingClientRect().height ?? 0, terms.current?.getBoundingClientRect().height ?? 0] as const;
+  // the window has no room for both minimums (useSplitMins halves it): the line cannot move, so the saved share stays.
+  // Not told from the regions' heights, which are as low in a tall window with short lists
+  const fixed = mins[1] < SPLIT_MIN;
   const onDrag = useCallback(
     (e: PointerEvent<HTMLElement>) => {
       if (e.button !== 0) return;
@@ -158,7 +161,7 @@ export function useSideSplit(bots: Sec, terms: Sec, mins: readonly [number, numb
           finish(true);
           return;
         }
-        if (total <= 2 * SPLIT_MIN) return; // each at its least: no room to move, so the saved share stays
+        if (fixed) return;
         last = clampSplit(total, hb + ev.clientY - y0);
         setShare(last);
       };
@@ -180,7 +183,7 @@ export function useSideSplit(bots: Sec, terms: Sec, mins: readonly [number, numb
       addEventListener("blur", onBlur);
       target.addEventListener("lostpointercapture", onLost);
     },
-    [],
+    [fixed],
   );
   const reset = useCallback(() => {
     save(null);
@@ -191,11 +194,11 @@ export function useSideSplit(bots: Sec, terms: Sec, mins: readonly [number, numb
     if (!d) return;
     e.preventDefault();
     const [hb, ht] = heights();
-    if (hb + ht <= 2 * SPLIT_MIN) return;
+    if (fixed) return;
     const next = clampSplit(hb + ht, hb + d);
     save(next);
     setShare(next);
-  }, []);
+  }, [fixed]);
   const style = (grow: number, min: number): CSSProperties => ({ flex: `${grow} 1 0px`, minHeight: min, maxHeight: "none" });
   return {
     share,

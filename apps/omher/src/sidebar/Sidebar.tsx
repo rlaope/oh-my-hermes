@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { getRestarts } from "./restart";
 import "./sidebar.css";
 import { getStore, selectAsks, selectSidebarBots, useStore } from "../state/store";
@@ -131,6 +131,10 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
   // the dock: the bots scrolled out of view at the top of BOTS (none at the top: no dock)
   const above = useBotsAbove(botList, column);
   const scroller = useRef<HTMLDivElement>(null);
+  // another search is another list: its first match shows, however far down the column was
+  useLayoutEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = 0;
+  }, [needle]);
   const oneList = (rows: ReactNode) =>
     column ? (
       <div ref={scroller} className="side-scroll" data-testid="side-scroll">

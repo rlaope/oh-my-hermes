@@ -126,6 +126,35 @@ test.describe("a phone held sideways", () => {
       });
 });
 
+for (const [name, width, height] of [["a phone held sideways", 844, 390], ["the phone's drawer", 375, 667]] as const)
+  test.describe(name, () => {
+    test.use({ hasTouch: true, isMobile: true, viewport: { width, height } });
+
+    test("a search shows its first match, also from further down the column", async ({ page }) => {
+      await bots(page);
+      await rooms(9);
+      await page.goto("/");
+      if (width < 700) await page.getByTestId("menu").tap();
+      await expect(page.getByTestId("bot-bot12")).toBeAttached();
+      const column = page.getByTestId("side-scroll");
+      const down = () => column.evaluate((e) => (e.scrollTop = e.scrollHeight));
+      const top = () => column.evaluate((e) => e.scrollTop);
+      expect(await down()).toBeGreaterThan(0);
+      const search = page.getByTestId("bot-search");
+      await search.fill("bot1");
+      await expect(page.getByTestId("bot-kami")).toHaveCount(0);
+      await expect.poll(top).toBe(0);
+      await expect(page.getByTestId("bot-bot10")).toBeInViewport({ ratio: 1 });
+      // the next letter too, and the whole list again
+      await down();
+      await search.fill("bot");
+      await expect(page.getByTestId("bot-bot01")).toBeInViewport({ ratio: 1 });
+      await down();
+      await search.fill("");
+      await expect(page.getByTestId("bot-kami")).toBeInViewport({ ratio: 1 });
+    });
+  });
+
 test("a window made tall again has its regions and the dock back", async ({ page }) => {
   await bots(page);
   await rooms(1);
@@ -188,6 +217,25 @@ test.describe("a short desktop window", () => {
     await page.mouse.move(at.x + 40, at.y + 30, { steps: 3 });
     await page.mouse.up();
     expect(await saved()).toBe("0.7");
+  });
+
+  test("short lists in a tall window still take a split", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("omher.roster", JSON.stringify(["friren"])));
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto("/");
+    await expect(page.getByTestId("bot-friren")).toBeVisible();
+    const height = (id: string) => page.getByTestId(id).evaluate((e) => e.getBoundingClientRect().height);
+    // both regions together are lower than their two minimums, with far more room under them
+    expect((await height("side-bots")) + (await height("side-sessions"))).toBeLessThan(240);
+    const at = (await page.getByTestId("side-split").boundingBox())!;
+    await page.mouse.move(at.x + 40, at.y + 5);
+    await page.mouse.down();
+    await page.mouse.move(at.x + 40, at.y + 155, { steps: 5 });
+    await page.mouse.up();
+    await expect(page.getByTestId("side-split")).toHaveAttribute("data-mode", "set");
+    expect(await page.evaluate(() => localStorage.getItem("omher.side.split"))).not.toBeNull();
+    expect(await height("side-bots")).toBeGreaterThan(200);
+    expect(await height("side-sessions")).toBeGreaterThan(200);
   });
 
   test("Room settings ends inside the window and scrolls to Save", async ({ page }) => {
