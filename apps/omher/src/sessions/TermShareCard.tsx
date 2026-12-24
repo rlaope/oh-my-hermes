@@ -29,9 +29,15 @@ function ShareCard({ r, title, live, first }: { r: PendingRequest; title: string
     if (first) ref.current?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
   }, [first]);
   // a prompt the card cannot show whole: Allow waits until it was read to its end
+  // (measured again when its box changes: in a narrower window the same prompt can need more lines than it shows)
   useLayoutEffect(() => {
     const p = pre.current;
-    if (p) setLong(p.scrollHeight > p.clientHeight + 1);
+    if (!p) return;
+    const look = () => setLong(p.scrollHeight > p.clientHeight + 1);
+    look();
+    const seen = new ResizeObserver(look);
+    seen.observe(p);
+    return () => seen.disconnect();
   }, [r.prompt]);
   const onScroll = () => {
     const p = pre.current;
