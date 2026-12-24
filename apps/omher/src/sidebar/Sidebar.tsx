@@ -28,7 +28,7 @@ import { Dock } from "./Dock";
 import { useBotsAbove } from "./dockState";
 import { revealBotTop, revealPending, wholeTopOf } from "./revealBot";
 import { useEdgeFade } from "./edgeFade";
-import { SplitDivider, useOpenBotRoom, useSideSplit } from "./SideSplit";
+import { SplitDivider, useSideSplit, useSplitMins } from "./SideSplit";
 
 /** The chevron's words for n threads of a cut bot below BOTS' edge (one function, so the list's ref stays put). */
 const hiddenBelowLabel = (n: number) => t("thread.hiddenBelow", { n });
@@ -139,9 +139,6 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
   // BOTS | TERMINALS: auto (each takes what its rows need and they share the rest) or the share the person dragged
   const botSec = useRef<HTMLElement>(null);
   const termSec = useRef<HTMLElement>(null);
-  // a saved share never hides the open bot's threads: BOTS keeps room for its row and up to 3 of them
-  const openRoom = useOpenBotRoom(botSec, termSec, botList, s.selectedBot);
-  const split = useSideSplit(botSec, termSec, openRoom);
   const layout = useLayoutConfig();
   const focusTerminals = layout.config.view === "focus-terminals";
   const sidebarHidden = layout.config.sidebar.hidden;
@@ -152,6 +149,9 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
       : layout.config.sidebar.mode === "spaces-agents"
         ? saTab
         : "classic";
+  // a saved share never hides the open bot's threads: BOTS keeps room for its row and up to 3 of them
+  const mins = useSplitMins(botSec, termSec, botList, s.selectedBot, `${mode} ${narrow}`);
+  const split = useSideSplit(botSec, termSec, mins);
   const switchMode = useCallback((next: "classic" | "spaces" | "bots" | "agents") => {
     const cur = getLayoutSnapshot().config;
     if (next === "classic") {
@@ -194,8 +194,9 @@ export function Sidebar({ drawerOpen: _drawerOpen }: { drawerOpen?: boolean } = 
     void writeLayout({ ...cur, sidebar: { ...cur.sidebar, rail: !cur.sidebar.rail } });
   };
   const [roomsCollapsed, setRoomsCollapsed] = useState(false);
-  // auto (nothing dragged, no search, not in focus-terminals, classic split mode): each region as tall as its rows, or cut on a whole row
-  useAutoSplit(botSec, termSec, mode === "classic" && SESSIONS_ENTRY && !needle && !focusTerminals && split.share === null, [s.rooms.length, roomsCollapsed]);
+  // auto (nothing dragged, no search, not in focus-terminals, classic split mode): each region as tall as its rows, or cut on a whole row.
+  // Not in the phone's drawer: its sections are one scrolled column, each as tall as its rows.
+  useAutoSplit(botSec, termSec, !narrow && mode === "classic" && SESSIONS_ENTRY && !needle && !focusTerminals && split.share === null, [s.rooms.length, roomsCollapsed]);
 
   return (
     <aside

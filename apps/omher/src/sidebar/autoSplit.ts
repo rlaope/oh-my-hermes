@@ -34,9 +34,11 @@ export function planSplit(room: number, b: Region, t: Region, min = AUTO_MIN): [
   return [hb, ht];
 }
 
-function wholeRows(room: number, b: Region, t: Region, min: number): [number, number] {
+function wholeRows(room: number, b: Region, t: Region, least: number): [number, number] {
   if (room <= 0) return [b.need, t.need];
   if (b.need + t.need <= room) return [b.need, t.need];
+  // a room too low for both minimums: half each, so neither is squeezed out
+  const min = Math.min(least, Math.floor(room / 2));
   const minB = Math.min(b.need, min);
   const minT = Math.min(t.need, min);
   // where an even split would put BOTS; the smaller one whole when it is small enough
@@ -68,7 +70,7 @@ function wholeRows(room: number, b: Region, t: Region, min: number): [number, nu
   if (best) return [best.hb, best.ht];
   // no pair of whole-row ends fits: still keep each region's first row whole when it fits beside the other's minimum
   // (a tall split card in TERMINALS is otherwise cut, and hidden, at once)
-  let hb = Math.max(minB, Math.min(room - minT, aim));
+  let hb = Math.floor(Math.max(minB, Math.min(room - minT, aim)));
   const first = (r: Region) => hs(r)[0]!;
   if (first(t) > room - hb && first(t) <= room - minB) hb = room - first(t);
   else if (first(b) > hb && first(b) <= room - minT) hb = first(b);
@@ -133,6 +135,27 @@ function measure(sec: HTMLElement): { need: number; chrome: number; list: HTMLEl
   return { need: chrome + listH, chrome, list };
 }
 
+/** The px BOTS and TERMINALS have between them: the sidebar's height less everything else in it (the footer's auto
+ *  margin is free room, not counted). `height`: what another part of the sidebar takes, its height now by default. */
+export function regionRoom(b: HTMLElement, t: HTMLElement, height = (el: HTMLElement) => el.getBoundingClientRect().height): number {
+  const side = b.parentElement!;
+  const scs = getComputedStyle(side);
+  let room = side.clientHeight - parseFloat(scs.paddingTop) - parseFloat(scs.paddingBottom);
+  for (const c of side.children) {
+    const el = c as HTMLElement;
+    const ccs = getComputedStyle(el);
+    if (ccs.position === "absolute" || ccs.position === "fixed" || ccs.display === "none") continue;
+    const own = el === b || el === t;
+    room -= (own ? 0 : height(el)) + (el.matches(".side-foot") ? 0 : parseFloat(ccs.marginTop)) + parseFloat(ccs.marginBottom);
+  }
+  return Math.floor(room);
+}
+
+/** What a part of the sidebar takes at the least: Rooms' min-height (it gives way down to that), any other's height. */
+export function leastHeight(el: HTMLElement): number {
+  return (el.matches(".side-rooms") && parseFloat(getComputedStyle(el).minHeight)) || el.getBoundingClientRect().height;
+}
+
 // only the height is inline; `data-auto` turns the flex sizing off in CSS (sessions.css), so the divider's own inline
 // flex (React's) is never touched here
 function clear(sec: HTMLElement | null) {
@@ -156,17 +179,8 @@ export function useAutoSplit(bots: RefObject<HTMLElement | null>, terms: RefObje
     let frame = 0;
     const apply = () => {
       frame = 0;
-      // the room: the sidebar's height less everything else in it (the footer's auto margin is free room, not counted)
-      const scs = getComputedStyle(side);
-      let room = side.clientHeight - parseFloat(scs.paddingTop) - parseFloat(scs.paddingBottom);
-      for (const c of side.children) {
-        const el = c as HTMLElement;
-        const ccs = getComputedStyle(el);
-        if (ccs.position === "absolute" || ccs.position === "fixed" || ccs.display === "none") continue;
-        const own = el === b || el === t;
-        room -= (own ? 0 : el.getBoundingClientRect().height) + (el.matches(".side-foot") ? 0 : parseFloat(ccs.marginTop)) + parseFloat(ccs.marginBottom);
-      }
-      room = Math.floor(room);
+      // Rooms keeps the height it has, but gives way before BOTS and TERMINALS go under their minimums
+      const room = Math.max(regionRoom(b, t), Math.min(regionRoom(b, t, leastHeight), 2 * AUTO_MIN));
       const mb = measure(b);
       const mt = measure(t);
       const region = (m: ReturnType<typeof measure>): Region => ({ need: m.need, stops: m.list ? listStops(m.list).map((s) => s + m.chrome) : [] });
