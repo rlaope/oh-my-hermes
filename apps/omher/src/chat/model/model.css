@@ -398,6 +398,10 @@
   color: var(--muted);
   white-space: nowrap;
 }
+/* the words stay clear of the segment's edges; a model popover shares a fixed width among up to seven levels instead */
+.mseg:where(:not(.mp-pop *)) button {
+  padding: 0 10px;
+}
 .mseg button:hover:not(:disabled) {
   color: var(--ink);
 }

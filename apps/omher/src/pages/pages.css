@@ -2354,3 +2354,78 @@
     animation: none;
   }
 }
+/* A phone's Room header: the room's name and its buttons on one row, Chat | Board and the room's state on the next. The
+   sidebar's menu button lies over the first 44px; Refresh and Create room are in the "…" menu. */
+.window.narrow .rm-top {
+  position: relative;
+  height: auto;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  padding: 0 10px 0 48px;
+}
+.window.narrow .rm-top-who {
+  flex: 1 1 0;
+  height: 52px;
+}
+/* the name comes first: a routing tag that does not fit beside it wraps out of the one line shown (Room settings has the
+   routing too; "elsewhere" is on the second row) */
+.window.narrow .rm-top .rm-top-meta {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.window.narrow .rm-chat-title-row {
+  flex-wrap: wrap;
+  height: 22px;
+  overflow: hidden;
+}
+.window.narrow .rm-chat-title-row > .rm-chat-title {
+  max-width: 100%;
+  line-height: 22px;
+}
+.window.narrow .rm-top .rm-icon-btn {
+  justify-content: center;
+}
+.window.narrow .rm-top .rm-chat-ctrl {
+  gap: 6px;
+}
+.rm-top-row2 {
+  flex: 0 0 calc(100% + 38px);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px -38px;
+}
+.rm-top-row2 > .rm-ws-tabs {
+  flex: 1 1 0;
+}
+.window.narrow .rm-ws-tab {
+  flex: 1 1 0;
+  min-height: 44px;
+}
+.window.narrow .rm-top .pg-btn.danger {
+  min-width: 44px;
+}
+.window.narrow .rm-top .rm-set-wrap {
+  position: static;
+}
+.window.narrow .rm-set-pop {
+  top: 56px;
+  right: 10px;
+  width: min(320px, calc(100% - 20px));
+  /* on a short phone it scrolls, so Save at its end stays in reach, above the on-screen keyboard too */
+  max-height: calc(100dvh - var(--vv-bottom, 0px) - var(--vv-top, 0px) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 66px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.rm-more {
+  position: relative;
+}
+.rm-more-pop {
+  display: flex;
+  flex-direction: column;
+  -webkit-app-region: no-drag;
+}
+.rm-more-pop .row-mi {
+  height: 44px;
+  font-size: 13px;
+}

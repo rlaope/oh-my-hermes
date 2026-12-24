@@ -26,10 +26,29 @@ All notable changes will be documented here.
   - Smaller fixes: no "/" after a bot's name when it has no other places, side panel
     headings as written ("Kami's plans") and on the left, and no slice of an unread
     mark where the bot list is cut.
+- **The website works better on phones and with a keyboard.**
+  - On phones, the purple glow on the home page sits behind the app picture again
+    instead of covering it and the download buttons.
+  - Every page has a link home in its phone header, and install commands wrap
+    instead of being cut off.
+  - The Copy, Pause and workflow buttons show a focus ring, and the ring on
+    "Download omher" stands out from the pink picture.
 - **omher: unread answers and typing show on the bot's face.** In the sidebar, a
   round mark on the picture counts the answers you have not read, `1` to `9` and
   then `9+`. While the bot writes, three moving dots show there. Both were small
   marks at the end of the row's second line.
+- **omher on a phone: the Room header and New bot fit the screen.** In a room, Back,
+  Stop, settings and a "…" menu with Refresh and Create room share the first row, and
+  Chat | Board has its own. Before, they lay over one another and Create room was off
+  the screen. Room settings scrolls on a short phone, so Save can be reached. New bot is
+  one column, with its whole footer in view.
+- **omher: small faults on the pages.** Escape in New bot, Delete bot and Connect over
+  SSH returns the keyboard to the button that opened it, and deleting a bot moves it to
+  the next row or to All bots. Quota sources in Settings › Usage no longer
+  run together, and Unblock on a room's board is as tall as the other buttons. In
+  Settings, the Memory icon is centred, the line of an empty GitHub list stays inside its
+  card, and the cards on a bot's page no longer touch. On a provider's row, Add key shows
+  in the model count's place while the pointer is on it.
 - **What you leave open goes on by itself, and nobody nags.** With the same choice
   as the next entry, "keep the open issues below 10" or "get the site ready by
   Friday" becomes one task that workers come back to, also after a restart. One
@@ -268,6 +287,16 @@ All notable changes will be documented here.
   (0.10/0.40 per MTok, cached input 0.01). A run that names the id now gets an approximate cost at that list price,
   not at the promotional rate Upstage shows through 2027-01-06 UTC; it joins no chain and carries no provider row.
   (`src/plugin_bundle/omh/hermes_delegation.py`)
+
+- **No more blank gap over the composer while the model thinks, one image once, and mode colours as you type.**
+  Three fixes in the OMH TUI (#4166):
+  - Two calls of one tool sent together used to open the first one's output and then fold into one run, and the rows
+    that gave up stood blank until the reply filled them all at once. Such calls are one run from their first frame,
+    and a run that grows from a call already showing its output keeps the last of those lines until the commands
+    have taken their rows.
+  - Pasting or dropping an image the prompt already holds no longer attaches it again. A notice names the token it has.
+  - `/dag`, `/agents` and `/persistent` light up in their mode's colours as soon as they are typed, before a task
+    follows, as `dag ulw` did. What each command does is unchanged.
 
 ## 6.0.1 - 2026-12-21
 

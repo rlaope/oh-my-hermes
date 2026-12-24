@@ -95,6 +95,14 @@
   border-radius: 12px;
   background: var(--grp-bg);
 }
+/* a line that stands in for a card's rows keeps a row's inset */
+.st-grp > .st-note {
+  margin: 0;
+  padding: 12px 13px;
+}
+.bp > .st-grp + .st-grp {
+  margin-top: 10px;
+}
 .st-row {
   display: flex;
   align-items: center;
@@ -1146,19 +1154,29 @@
   color: var(--quiet);
   font-size: 11px;
   white-space: nowrap;
-  opacity: 0;
-}
-.pv-head:hover .pv-key,
-.pv-key:focus-visible {
-  opacity: 1;
 }
 .pv-key:hover {
   color: var(--ink);
   background: var(--raise2);
 }
-@media (hover: none) {
+/* with a pointer it shows on the row under it, in the model count's place: a row at rest keeps no empty column for it */
+@media (hover: hover) {
+  .pv-head:has(.pv-key) {
+    position: relative;
+  }
   .pv-key {
+    position: absolute;
+    right: 22px;
+    margin-right: 0;
+    opacity: 0;
+  }
+  .pv-head:hover .pv-key,
+  .pv-key:focus-visible {
     opacity: 1;
+  }
+  .pv-head:has(.pv-key):hover .pv-count,
+  .pv-head:has(.pv-key:focus-visible) .pv-count {
+    opacity: 0;
   }
 }
 .pv-add {

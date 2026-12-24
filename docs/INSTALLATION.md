@@ -525,8 +525,11 @@ wake pipe on real Windows pipes.
   prompts a redraw prints. A
   path such as `src/a.py`, a `/name` nothing answers to and
   a word with a slash inside it stay plain. An explicit `/dag <task>` or
-  `DAG: <task>` has the same effect as the old command. A bare `/dag`
-  opens the graph and keeps its ordinary slash style. While the draft holds `dag-ulw`,
+  `DAG: <task>` has the same effect as the old command. `/dag`, `/agents` and
+  `/persistent` light up as soon as you have typed them, each in its mode's
+  colours, and go plain again when a control such as `status` follows. The
+  colour shows the mode, it starts nothing: a bare `/dag` sent as it is still
+  opens the graph. While the draft holds `dag-ulw`,
   `dag ulw` or `/dag-ulw` (any case, as a whole word), its letters run
   violet, magenta, pink and lavender with a brighter band sweeping through
   them, and the composer's two rules are drawn heavy (`━`) in the same
@@ -1241,7 +1244,11 @@ wake pipe on real Windows pipes.
   ┃      pnpm test  0.4s
   ```
 
-  What each printed is left out until Ctrl+O unfolds the run. A call with an
+  Calls the model sends together are one run from the start, `…` standing for
+  a command it still writes. What each printed is left out until Ctrl+O
+  unfolds the run. When a call follows one that already showed its output, the
+  last of those lines stay under it and give way one by one to the commands
+  that join, so nothing jumps while the turn works. A call with an
   answer under it, a diff, recalled records, or a failure keeps a row of its
   own. A shell call whose heredoc feeds an interpreter its script
   (`python3 - <<'PY'`, `uv run python - <<'PY'`, `bash <<EOF`) names the
@@ -1450,7 +1457,8 @@ wake pipe on real Windows pipes.
   `NO_COLOR`; `display.inline_images: off` in Hermes' config turns it off. The
   prompt waits up to 2 seconds for its previews before it is printed, and
   prints with only the image names when they do not come in time. `/history`
-  shows a kitty preview as its name only. A `!` line or a command that sends no prompt gives its
+  shows a kitty preview as its name only. An image the prompt already holds is
+  not attached a second time: a notice names the token it has. A `!` line or a command that sends no prompt gives its
   tokens back to the composer. Enter right after a paste or a drop waits for
   Hermes to answer it, under `waiting for the image…`, and the prompt goes
   with that image (a one-line paste shaped like a path joins it the same

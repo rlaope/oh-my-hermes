@@ -756,6 +756,92 @@ class GateTests(ImageTestCase):
         self.assertTrue(any("could not be read for its token" in said for said in notices(self.app, NOTICE_WARN)))
 
 
+class SameImageTests(ImageTestCase):
+    """One image goes once with a prompt. The owner sent one screenshot pasted twice, thirteen seconds apart, and the
+    model got two (2026-12-24)."""
+
+    ONE, TWO = PNG + b"one", PNG + b"two"
+
+    def paste(self, data: bytes, answer: bool = True) -> None:
+        self.app._on_input(CTRL_V)
+        if answer:
+            self.answer(data)
+
+    def answer(self, data: bytes) -> None:
+        with patch.object(self.hermes, "answer", side_effect=lambda method, params: self.hermes.stage(data)
+                          if method == "clipboard.paste" else FakeHermes.answer(self.hermes, method, params)):
+            self.hermes.pump()
+
+    def said(self) -> list[str]:
+        return [text for text in notices(self.app) if "already this image" in text]
+
+    def test_the_same_image_again_is_said_and_adds_no_token(self) -> None:
+        self.paste(self.ONE)
+        type_text(self.app, "why the gap ")
+        self.paste(self.ONE)
+        self.assertEqual(self.said(), ["[Image #1] is already this image, so it was not attached twice."])
+        self.assertEqual(self.hermes.held, [])  # Hermes let go of the second staging too
+        self.app._on_input(Key(ENTER))
+        self.hermes.pump()
+        self.hermes.admit()
+        ((text, images),) = self.hermes.turns
+        self.assertEqual((text.split(), images), (["[Image", "#1]", "why", "the", "gap"], [self.ONE]))
+
+    def test_said_mid_turn_it_leaves_the_running_call_running(self) -> None:
+        self.app._on_event(Event("message.start", SID, {}))
+        self.app._on_event(Event("tool.start", SID, {"tool_id": "t1", "name": "terminal", "context": "sleep 30"}))
+        self.paste(self.ONE)
+        self.paste(self.ONE)
+        screen = self.screen()
+        self.assertIn("○ terminal(sleep 30)", screen)
+        self.assertIn("[Image #1] is already this image", screen)
+
+    def test_another_image_still_joins_and_takes_the_next_number(self) -> None:
+        for data in (self.ONE, self.ONE, self.TWO):
+            self.paste(data)
+        self.assertEqual([label for label, _image in self.app.composer.images.values()], ["[Image #1]", "[Image #2]"])
+        self.assertEqual(len(self.said()), 1)
+
+    def test_an_image_whose_token_was_deleted_attaches_again(self) -> None:
+        self.paste(self.ONE)
+        self.app._on_input(Key(BACKSPACE))
+        self.app._on_input(Key(BACKSPACE))
+        self.assertEqual(self.app.composer.text, "")
+        self.paste(self.ONE)
+        self.assertEqual(self.said(), [])
+        self.assertEqual(len(self.app.composer.images), 1)
+
+    def test_the_next_prompt_may_carry_the_image_the_last_one_did(self) -> None:
+        for _ in range(2):
+            self.paste(self.ONE)
+            self.app._on_input(Key(ENTER))
+            self.hermes.pump()
+            self.hermes.admit()
+            self.hermes.complete()
+        self.assertEqual([images for _text, images in self.hermes.turns], [[self.ONE], [self.ONE]])
+        self.assertEqual(self.said(), [])
+
+    def test_a_submit_held_for_both_pastes_goes_with_one(self) -> None:
+        type_text(self.app, "look")
+        self.paste(self.ONE, answer=False)
+        self.paste(self.ONE, answer=False)
+        self.app._on_input(Key(ENTER))
+        self.answer(self.ONE)
+        self.hermes.admit()
+        self.assertEqual(self.hermes.turns, [("look [Image #1]", [self.ONE])])
+        self.assertEqual(len(self.said()), 1)
+
+    def test_a_draft_typed_after_a_held_submit_is_not_what_its_paste_is_compared_with(self) -> None:
+        type_text(self.app, "first")
+        self.paste(self.ONE, answer=False)
+        self.app._on_input(Key(ENTER))  # held for the paste
+        self.app.composer.insert_image("[Image #9]", Attachment("/x.png", "x.png", "", "[Image #9]", self.ONE))
+        self.answer(self.ONE)
+        self.hermes.admit()
+        self.assertEqual(self.hermes.turns, [("first [Image #1]", [self.ONE])])
+        self.assertEqual(self.said(), [])
+
+
 class RespawnTests(unittest.TestCase):
     """A new gateway holds no image: a prompt that was staging comes back, and the next send stages from the TUI."""
 

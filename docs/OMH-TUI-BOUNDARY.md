@@ -576,8 +576,10 @@ and the router recognizes them at the start of the request. The installed comman
 `/dag-ulw` continue to work. The bare commands keep their earlier
 behavior. `/agents` points to the Hermes dashboard and `/dag` opens the
 graph. A task-bearing DAG marker uses the same violet gradient as
-`dag ulw`. A bare graph lookup and a mention in ordinary prose do not
-activate the new marker.
+`dag ulw`. `/dag`, `/agents` and `/persistent` show their mode's colours as soon
+as they are typed, before a task follows. That is only a preview: sent bare they
+do what they did. A control after them (`/dag status`) and a mention in ordinary
+prose stay plain.
 
 A cyan preview marks an Agents request. Its three highlights move together.
 A leading `agents` followed by a direct work request also gets this preview.
