@@ -13,6 +13,15 @@ All notable changes will be documented here.
   round mark on the picture counts the answers you have not read, `1` to `9` and
   then `9+`. While the bot writes, three moving dots show there. Both were small
   marks at the end of the row's second line.
+- **omher on a phone: the Room header and New bot fit the screen.** In a room, Back,
+  Stop, settings and a "…" menu with Refresh and Create room share the first row, and
+  Chat | Board has its own. Before, they lay over one another and Create room was off
+  the screen. New bot is one column, with its whole footer in view.
+- **omher: small faults on the pages.** Escape in New bot and Delete bot returns the
+  keyboard to the button that opened it. Quota sources in Settings › Usage no longer
+  run together, Unblock on a room's board is as tall as the other buttons, and a few
+  icons, empty lines and cards in Settings sit where they should. On a provider's row,
+  Add key shows in the model count's place while the pointer is on it.
 - **What you leave open goes on by itself, and nobody nags.** With the same choice
   as the next entry, "keep the open issues below 10" or "get the site ready by
   Friday" becomes one task that workers come back to, also after a restart. One

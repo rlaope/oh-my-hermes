@@ -3,10 +3,11 @@ import type { Bot, OpMap } from "../lib/protocol";
 import { composing } from "../lib/ime";
 import { getStore, pickRoomHost, selectSidebarBots, useStore, type Actions, type AppState } from "../state/store";
 import { t, type Lang } from "../i18n";
-import { Avatar, GearIcon, LiveRing, PlusIcon } from "../ui";
+import { Avatar, GearIcon, LiveRing, PlusIcon, Popover } from "../ui";
 import { PoseAvatar } from "../ui/LiveAvatar";
 import { poseForTool } from "../state/avatarScene";
 import { PageBack } from "../app/PageBack";
+import { useNarrow } from "../app/narrow";
 import { useLayoutConfig } from "../layout/layoutConfig";
 import { Markdown } from "../chat/parts/Markdown";
 import { filesFromTransfer, useDropZone } from "../chat/parts/Attach";
@@ -15,6 +16,7 @@ import { OPEN_ROOM_SETTINGS_EVENT, resolveRoomBot, takePendingRoomSettings } fro
 import { cancelRoomDraftRestore, getDraft, onDraftChange, roomDraftKey, setDraft } from "../app/drafts";
 import { forgetScroll, getScroll, readingId, rememberScroll, restoreScroll, roomScrollKey, type SavedScroll } from "../chat/parts/scrollMemory";
 import { errorLine } from "./kit";
+import { DotsIcon } from "./icons";
 import { activeMentionAt, applyMention, filterMentionOptions, splitMentions, type ActiveMention } from "./roomMentions";
 import { RoomHistory } from "./RoomHistory";
 import { RoomSettingsPopover } from "./RoomSettingsPopover";
@@ -240,8 +242,10 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   const scrollKey = !creating && selectedId ? roomScrollKey(hostName, selectedId) : null;
 
   const layout = useLayoutConfig();
+  const narrow = useNarrow();
   const [showAllBots, setShowAllBots] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const pendingSettingsRoomRef = useRef<string | null>(null);
   const [splitOpen, setSplitOpen] = useState<boolean>(() => readRoomSplitPref());
   // null = the CSS default (420px, roomWorkspace.css); a number only when the person dragged the splitter
@@ -329,6 +333,11 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   const sendRef = useRef<symbol | null>(null);
   const mainRef = useRef<HTMLElement>(null);
   const settingsBtnRef = useRef<HTMLButtonElement>(null);
+  const moreBtnRef = useRef<HTMLButtonElement>(null);
+  const closeMore = useCallback((why: "escape" | "outside") => {
+    setMoreOpen(false);
+    if (why === "escape") moreBtnRef.current?.focus();
+  }, []);
   const stickyBottomRef = useRef(true);
   const initialScrolledRef = useRef(false);
   // a reading position still to be restored once the returned-to room's timeline has its rows laid out
@@ -1449,6 +1458,16 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
     void getStore().actions.selectBot(bot);
   }, []);
 
+  const refresh = () => {
+    if (showCreate || !selectedRoom) {
+      void refreshRooms();
+    } else {
+      void loadRoomDetail({ showBusy: true, full: true });
+      refreshWorkspaceBoard();
+    }
+  };
+  const openCreate = () => s.openRooms(undefined, { create: true });
+
   const routingBadge =
     roomContext.routing === "auto"
       ? t("rooms.routingAuto")
@@ -1491,7 +1510,8 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
       <header className="rm-top">
         <div className="rm-top-who">
           <PageBack />
-          {!showCreate && selectedRoom && (
+          {/* on a phone the menu button opens the sidebar */}
+          {!showCreate && selectedRoom && !narrow && (
             <button
               type="button"
               className={`pg-btn rm-icon-btn rm-side-toggle-btn${layout.config.sidebar.hidden ? " on" : ""}`}
@@ -1668,31 +1688,41 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
               </div>
             </>
           )}
-          <button
-            type="button"
-            className="pg-btn"
-            disabled={loading}
-            onClick={() => {
-              if (showCreate || !selectedRoom) {
-                void refreshRooms();
-              } else {
-                void loadRoomDetail({ showBusy: true, full: true });
-                refreshWorkspaceBoard();
-              }
-            }}
-          >
-            {t("rooms.refresh")}
-          </button>
-          {!showCreate && (
-            <button
-              type="button"
-              className="pg-btn"
-              onClick={() => s.openRooms(undefined, { create: true })}
-              data-testid="room-new-toggle"
-            >
-              <PlusIcon size={12} />
-              {t("rooms.create")}
-            </button>
+          {narrow && !showCreate && selectedRoom ? (
+            <div className="rm-more">
+              <button
+                ref={moreBtnRef}
+                type="button"
+                className={`pg-btn rm-icon-btn${moreOpen ? " on" : ""}`}
+                aria-label={t("rooms.actions", { name: selectedRoom.name })}
+                aria-haspopup="dialog"
+                aria-expanded={moreOpen}
+                onClick={() => setMoreOpen((v) => !v)}
+                data-testid="room-more"
+              >
+                <DotsIcon />
+              </button>
+              <Popover open={moreOpen} onClose={closeMore} width={200} label={t("rooms.actions", { name: selectedRoom.name })} className="rm-more-pop">
+                <button type="button" className="row-mi" disabled={loading} onClick={() => (setMoreOpen(false), refresh())} data-testid="room-refresh">
+                  {t("rooms.refresh")}
+                </button>
+                <button type="button" className="row-mi" onClick={() => (setMoreOpen(false), openCreate())} data-testid="room-new-toggle">
+                  {t("rooms.create")}
+                </button>
+              </Popover>
+            </div>
+          ) : (
+            <>
+              <button type="button" className="pg-btn" disabled={loading} onClick={refresh}>
+                {t("rooms.refresh")}
+              </button>
+              {!showCreate && (
+                <button type="button" className="pg-btn" onClick={openCreate} data-testid="room-new-toggle">
+                  <PlusIcon size={12} />
+                  {t("rooms.create")}
+                </button>
+              )}
+            </>
           )}
         </div>
       </header>
