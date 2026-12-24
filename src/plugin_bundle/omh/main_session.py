@@ -160,7 +160,7 @@ def _hand_over(home: Path) -> str:
             "Metric, Target, Budget: three lines, only for an Outcome: they want a number to move (faster, smaller, fewer errors, more tests) and "
             "one go will not do. Metric: in code marks the one command that prints the number alone on its last line, a committed script "
             "of the project, `wc -l file` or `grep -c`. If the project has none, file a task for that script first and say the Outcome "
-            "comes after it. Target: `at most N` or `at least N`. Budget: `N tokens` for all runs, one run takes one to two million. OMH "
+            "comes after it. Target: `at most N` or `at least N`. Budget: `N tokens` for all runs, and even a small run takes about 200,000. OMH "
             "measures, shows the person number, target and budget below your answer, and starts only after their yes, so Reply asks for "
             "it. Done when is then what has to stay true, such as the tests\n"
             "Goal: what the person has afterwards\n"
