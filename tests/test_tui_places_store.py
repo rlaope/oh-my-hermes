@@ -405,7 +405,7 @@ class PlacesStoreTest(unittest.TestCase):
         # 1. Valid empty default kanban.db + corrupt board DB -> source_unavailable (never ok/empty).
         h1 = self.root / 'h1'
         h1.mkdir()
-        with sqlite3.connect(h1 / 'kanban.db') as conn:
+        with closing(sqlite3.connect(h1 / 'kanban.db')) as conn, conn:
             conn.execute('CREATE TABLE task_attachments (id TEXT, task_id TEXT, filename TEXT, stored_path TEXT)')
         broken_board = h1 / 'kanban' / 'boards' / 'broken'
         broken_board.mkdir(parents=True)
@@ -437,7 +437,7 @@ class PlacesStoreTest(unittest.TestCase):
         work = h4 / 'profiles' / 'work'
         work.mkdir(parents=True)
         for db, fname in ((h4 / 'kanban.db', 'shared.png'), (work / 'kanban.db', 'local.png')):
-            with sqlite3.connect(db) as conn:
+            with closing(sqlite3.connect(db)) as conn, conn:
                 conn.execute(
                     'CREATE TABLE task_attachments (id TEXT, task_id TEXT, filename TEXT, stored_path TEXT, content_type TEXT)'
                 )
@@ -447,7 +447,7 @@ class PlacesStoreTest(unittest.TestCase):
         self.assertEqual({e.id for e in items}, {'kanban:default:1', 'kanban:shared:default:1'})
         # 6. Kanban NULL content_type and transcript MEDIA .png both guess image/png.
         self.assertTrue(all(e.content_type == 'image/png' for e in items))
-        with sqlite3.connect(h4 / 'state.db') as conn:
+        with closing(sqlite3.connect(h4 / 'state.db')) as conn, conn:
             conn.execute('CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT)')
             conn.execute("INSERT INTO messages VALUES (1, 's1', 'assistant', 'MEDIA: /tmp/shot.png')")
         t_items, t_state = store.read_transcript_artifacts(h4)
