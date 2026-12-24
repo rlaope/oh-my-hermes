@@ -4,7 +4,7 @@
 // the thread first (thread.open, as a click on the row does) and sends once that open landed; an open that fails sends
 // nothing and says so on the card, whose button stays for another try.
 import { expect, it } from "vitest";
-import { createStore, type BridgeLike } from "./store";
+import { createStore, type BridgeLike, type OutFile } from "./store";
 import type { BridgeEvent } from "../lib/protocol";
 import type { BridgeStatus } from "../lib/bridge";
 import { threadKey } from "../threads/types";
@@ -15,7 +15,7 @@ const ticks = async (n = 10) => {
   for (let i = 0; i < n; i++) await tick();
 };
 
-function fixture(opts: { openFails?: number } = {}) {
+function fixture(opts: { openFails?: number; saved?: unknown[]; media?: unknown; attachFails?: boolean } = {}) {
   const calls: { op: string; params: any }[] = [];
   let anyH: ((e: BridgeEvent) => void) | null = null;
   let openFails = opts.openFails ?? 0;
@@ -33,7 +33,7 @@ function fixture(opts: { openFails?: number } = {}) {
         case "bots.list":
           return { bots: [{ name: "kami", display_name: "Kami", is_default: true, model: "m", provider: "p", description: "", status: "online", running: false }] };
         case "chat.open":
-          return { session_id: "s-kami", messages: [], running: false, lost: [], model: "m", provider: "p", reasoning: "high" };
+          return { session_id: "s-kami", messages: opts.saved ?? [], running: false, lost: [], model: "m", provider: "p", reasoning: "high" };
         case "thread.list":
           return { threads: [{ thread: TH, title: "OG 502", cwd: "/w", started_at: 1, running: false, needs: false, message_count: 2, last: 1 }] };
         case "thread.open":
@@ -44,6 +44,14 @@ function fixture(opts: { openFails?: number } = {}) {
           }
           connected.add(params.thread);
           return { thread: params.thread, session_id: params.thread, title: "OG 502", cwd: "/w", running: false, messages: [{ id: "m1", role: "user", text: "502 again", ts: 1 }, { id: "m2", role: "assistant", text: "looking", ts: 2 }] };
+        case "chat.attach":
+          if (opts.attachFails) throw { code: "attach_failed", message: "unsupported image" };
+          if (params.session && !connected.has(params.session)) throw { code: "not_found", message: "no such folder chat" };
+          return params.kind === "image"
+            ? { kind: "image", name: params.name, text: `[User attached image: ${params.name}]`, ref_text: "", attachment_id: `aid-${params.session ?? "main"}-${params.name}` }
+            : { kind: params.kind, name: params.name, text: "", ref_text: `@file:attachments/${params.name}` };
+        case "media.read":
+          return opts.media ?? {};
         case "chat.send":
           if (params.session && !connected.has(params.session)) throw { code: "not_found", message: "no such folder chat" };
           return { input_id: "i" };
@@ -57,6 +65,7 @@ function fixture(opts: { openFails?: number } = {}) {
     store,
     emit: (e: unknown) => anyH!(e as BridgeEvent),
     ops: () => calls.filter((c) => c.op === "thread.open" || (c.op === "chat.send" && c.params.session === TH)).map((c) => c.op),
+    params: (op: string) => calls.filter((c) => c.op === op).map((c) => c.params),
     threadSends: () => calls.filter((c) => c.op === "chat.send" && c.params.session === TH).map((c) => c.params),
   };
 }
@@ -123,4 +132,67 @@ it("pressing Send there several times while it opens sends once", async () => {
   expect(f.ops()).toEqual(["thread.open", "chat.send"]);
   expect(card().done).toBe("sent");
   expect(users(f).filter((t) => t === TEXT)).toHaveLength(1);
+});
+
+// The person's message had files: Send there moved its words only, so the thread's bot was asked about a picture it
+// never got. The files go with the words, attached again in that thread (an attachment id is good for one chat only).
+const png: OutFile = { name: "shot.png", size: 24, kind: "image", attach: "image", url: null, read: async () => "iVBORw0KGgo=" };
+const csv: OutFile = { name: "rows.csv", size: 5, kind: "file", attach: "file", url: null, read: async () => "YSxiCg==" };
+
+async function fileCard(text: string, files: OutFile[], opts: Parameters<typeof fixture>[0] = {}) {
+  const f = fixture(opts);
+  await f.store.actions.init();
+  await ticks();
+  if (files.length) await f.store.actions.sendWithFiles(text, files);
+  f.emit({ event: "thread.route", bot: "kami", thread: TH, title: "OG 502", message: "a1" });
+  const card = () => f.store.getState().chats.kami.items.find((i) => i.kind === "threadRoute") as any;
+  expect(card()).toBeTruthy();
+  return { f, card };
+}
+const moved = (f: ReturnType<typeof fixture>) =>
+  (f.store.getState().chats[threadKey("kami", TH)]?.items ?? []).filter((i) => i.kind === "user").at(-1) as any;
+
+it("Send there takes the message's picture and file along: attached in that thread, then sent with its words", async () => {
+  const { f, card } = await fileCard("can this line go?", [png, csv]);
+  expect(card().files.map((x: { name: string }) => x.name)).toEqual(["shot.png", "rows.csv"]);
+  await f.store.actions.answerRoute("kami", card().id, "send");
+  expect(f.params("chat.attach").filter((p) => p.session === TH)).toEqual([
+    { bot: "kami", session: TH, kind: "image", name: "shot.png", data_base64: "iVBORw0KGgo=" },
+    { bot: "kami", session: TH, kind: "file", name: "rows.csv", data_base64: "YSxiCg==" },
+  ]);
+  // queued: a thread at work takes files after its turn, never as a steer
+  expect(f.threadSends()).toEqual([
+    { bot: "kami", session: TH, text: "@file:attachments/rows.csv\n\ncan this line go?", attachment_ids: [`aid-${TH}-shot.png`], queued: true },
+  ]);
+  expect(card().done).toBe("sent");
+  expect(moved(f)).toMatchObject({ text: "can this line go?", files: [{ name: "shot.png" }, { name: "rows.csv" }] });
+});
+
+it("a picture sent with no words can be moved too", async () => {
+  const { f, card } = await fileCard("", [png]);
+  await f.store.actions.answerRoute("kami", card().id, "send");
+  expect(f.threadSends()).toEqual([
+    { bot: "kami", session: TH, text: "[User attached image: shot.png]", attachment_ids: [`aid-${TH}-shot.png`], queued: true },
+  ]);
+  expect(card().done).toBe("sent");
+});
+
+const SAVED = [{ id: "7", role: "user", text: "can this line go?", ts: 1, files: [{ name: "upload_7.png", kind: "image", path: "/h/cache/upload_7.png" }] }];
+
+it("after a reload the picture is read back from the one Hermes saved", async () => {
+  const { f, card } = await fileCard("", [], { saved: SAVED, media: { path: "/h/cache/upload_7.png", name: "upload_7.png", mime: "image/png", size: 8, data_base64: "iVBORw0KGgo=" } });
+  await f.store.actions.answerRoute("kami", card().id, "send");
+  expect(f.params("media.read")).toEqual([{ bot: "kami", path: "/h/cache/upload_7.png" }]);
+  expect(f.params("chat.attach")).toEqual([{ bot: "kami", session: TH, kind: "image", name: "upload_7.png", data_base64: "iVBORw0KGgo=" }]);
+  expect(f.threadSends()).toEqual([{ bot: "kami", session: TH, text: "can this line go?", attachment_ids: [`aid-${TH}-upload_7.png`], queued: true }]);
+});
+
+it("a picture that cannot be read or attached sends nothing and the card names it", async () => {
+  for (const opts of [{ saved: SAVED, media: { too_big: true } }, { saved: SAVED, media: { data_base64: "AA==" }, attachFails: true }]) {
+    const { f, card } = await fileCard("", [], opts);
+    await f.store.actions.answerRoute("kami", card().id, "send");
+    expect(f.threadSends()).toEqual([]);
+    expect(card().done).toBeUndefined();
+    expect(card().error).toContain("upload_7.png");
+  }
 });

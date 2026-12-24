@@ -7,11 +7,13 @@
 // 3. Keep here moves nothing; a simple answer has no block and opens nothing.
 // Shots (taken first): OMHER_SHOTS=<dir> -> split-{links,route-card}.png
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_SHOTS || "";
+const PNG = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "media", "chart.png"));
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
@@ -183,6 +185,44 @@ test("a route block asks first; Send there moves the message into that thread; s
   await page.getByTestId("thread-link").last().click();
   await expect(page.getByTestId("thread-chat")).toHaveAttribute("data-thread", ogId);
   await expect(page.getByTestId("thread-chat").getByTestId("timeline")).toContainText(ask);
+});
+
+/** A real PNG pasted into the main box, as a screenshot from the clipboard arrives. */
+async function pastePng(page: Page) {
+  await page.getByTestId("composer").evaluate((el, b64) => {
+    const d = new DataTransfer();
+    d.items.add(new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], "chart.png", { type: "image/png" }));
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true }));
+  }, PNG.toString("base64"));
+  await expect(page.getByTestId("attach-chip")).toHaveCount(1);
+}
+
+test("Send there takes the message's picture into the thread, after a reload too", async ({ page }) => {
+  const { tree } = await splitIntoTwo(page);
+  const ogId = (await threadSubmits()).find((x) => x.text.includes("502"))!.session;
+  await expect.poll(async () => tree.getByRole("treeitem").evaluateAll((els) => els.map((e) => e.getAttribute("data-state")))).toEqual(["done", "done"]);
+  await mock("mock.answer", { bot: "kami", text: "그 스레드에서 이어가요.\n" + fence("omher-thread-route", { thread: ogId }) });
+  await pastePng(page);
+  await send(page, "이거 없어도 되지 않나");
+  const card = page.getByTestId("thread-route");
+  await expect(card).toBeVisible();
+  await expect(card.getByTestId("sent-files").locator("img")).toBeVisible(); // the card shows what goes
+  await page.mouse.move(900, 600);
+  await shot(page, "route-card-picture");
+  await card.getByTestId("thread-route-send").click();
+  await expect(page.getByTestId("thread-route-done")).toBeVisible();
+  const there = (await calls("chat.attach")).filter((c) => c.params.session === ogId);
+  expect(there.map((c) => [c.params.kind, c.params.data_base64])).toEqual([["image", PNG.toString("base64")]]);
+  const sent = (await calls("chat.send")).filter((c) => c.params.session === ogId).at(-1)!;
+  expect(sent.params.text).toBe("이거 없어도 되지 않나");
+  expect(sent.params.attachment_ids).toHaveLength(1);
+  await page.getByTestId("thread-link").last().click();
+  const picture = page.getByTestId("thread-chat").getByTestId("sent-files").locator("img");
+  await expect(picture).toBeVisible();
+  await shot(page, "route-thread-picture");
+  await page.reload();
+  await tree.locator(`[data-thread="${ogId}"]`).first().click();
+  await expect(page.getByTestId("thread-chat").getByTestId("sent-files").locator("img")).toBeVisible();
 });
 
 test("Reply from a thread link sends only to that thread, Escape keeps the text, main draft stays", async ({ page }) => {

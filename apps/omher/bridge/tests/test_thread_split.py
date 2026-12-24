@@ -219,6 +219,38 @@ class Effects(BridgeCase):
             listed = ok(await s.req("thread.list", bot="kami"))["threads"]
             self.assertEqual(len(listed), 2)
 
+    async def test_the_pictures_of_the_message_go_to_every_thread_with_the_task(self):
+        """The person sent a picture with the request: each thread its answer opens gets that picture on its task, not
+        only words about it. A later message without one hands over none."""
+        import base64
+        png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16).decode()
+        pic = {"path": "/h/cache/images/upload_1.png", "mime": "image/png"}
+        async with ThreadEnv(HermesStore()) as env:
+            s = await self.opened(env)
+            ok(await s.req("thread.list", bot="kami"))
+            c = env.clients["kami"]
+            orig = c.rpc
+
+            async def staging(method, **params):
+                if method == "image.attach_bytes":
+                    return {"attached": True, **pic, "text": "[User attached image: upload_1.png]"}
+                return await orig(method, **params)
+
+            c.rpc = staging
+            aid = ok(await s.req("chat.attach", bot="kami", kind="image", name="a.png", data_base64=png))["attachment_id"]
+            ok(await s.req("chat.send", bot="kami", text="나눠서 해 줘", attachment_ids=[aid]))
+            c.push("message.start")
+            c.push("message.complete", {"text": f"{block(A)}\n{block(B)}", "status": "complete"})
+            await s.until(lambda ev: sum(e["event"] == "thread.split" for e in ev) == 2
+                          and any(e["event"] == "turn.end" for e in ev))
+            self.assertEqual([x.get("attachments") for x in to_threads(c)], [[pic], [pic]])
+            self.assertEqual(env.bridge.conns["kami"].staged_attachments, {})
+            await said(s, "이것도 따로")
+            c.push("message.start")
+            c.push("message.complete", {"text": block({"title": "새 일", "task": "해 줘"}), "status": "complete"})
+            await s.until(lambda ev: sum(e["event"] == "thread.split" for e in ev) == 3)
+            self.assertNotIn("attachments", to_threads(c)[-1])
+
     async def test_open_line_blocks_make_two_threads_too(self):
         """The real model's layout (JSON on the opening fence line, close on the next) opens threads the same way."""
         async with ThreadEnv(HermesStore()) as env:
@@ -585,6 +617,12 @@ class HandedOver(BridgeCase):
         # no asked words known: the task alone; a person typing the head text keeps their words
         self.assertEqual(ob.split_task_shown(ob.split_task_text("t")), {"task": "t"})
         self.assertIsNone(ob.split_task_shown("[omher split] is what I typed"))
+        # a task that went with the person's picture: Hermes' picture lines are no words of theirs, the picture shows
+        pictured = ob.split_task_text("fix it", "look") + "\n\n[Image attached at: /p/cache/a.png]\n[screenshot]"
+        want = {"task": "fix it", "asked": "look", "files": [{"name": "a.png", "kind": "image", "path": "/p/cache/a.png"}]}
+        self.assertEqual(ob.split_task_shown(pictured), want)
+        shown = ob.chat_messages([{"role": "user", "text": pictured, "row_id": 1}], split=rec)
+        self.assertEqual(shown[0]["split_task"], want)
         # the main chat never has one
         self.assertNotIn("kind", ob.chat_messages(rows, main=True, split=rec)[0])
         # Hermes' queue before its first save (pending_turns), in a thread

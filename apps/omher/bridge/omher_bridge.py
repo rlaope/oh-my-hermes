@@ -17991,15 +17991,17 @@ def split_task_text(task: str, asked: str = "") -> str:
 
 
 def split_task_shown(text) -> dict | None:
-    """A thread's user row sent by `split_task_text`, as {task, asked?}; None for any other row."""
+    """A thread's user row sent by `split_task_text`, as {task, asked?, files?} (``files``: the pictures that went with
+    it, `split_user_images`); None for any other row."""
     if not isinstance(text, str) or not text.startswith(SPLIT_TASK_HEAD + "\n"):
         return None
+    text, files = split_user_images(text)
     body = text[len(SPLIT_TASK_HEAD) + 1:]
     m = _SPLIT_ASKED_TAIL.search(body)
     task = (body[:m.start()] if m else body).strip()
     if not task:
         return None
-    return {"task": task, **({"asked": m.group(1)} if m and m.group(1) else {})}
+    return {"task": task, **({"asked": m.group(1)} if m and m.group(1) else {}), **({"files": files} if files else {})}
 
 
 def split_preview(preview) -> tuple[str, bool]:
@@ -21844,6 +21846,8 @@ class Bridge:
         if kick is not None:  # /goal ran through slash.exec: what goes now is the goal's first turn, if it has one
             text = kick
         attachments = _take_staged_attachments(conn, main, attachment_ids)
+        if asked is not None and attachments:
+            asked["pictures"] = attachments  # the threads its turn opens get them with their task (`_split_effects`)
         aid = None
         if text:
             # the person's send waits for the turn that answers it (`_split_start`); listed before the submit, since
@@ -23856,7 +23860,9 @@ class Bridge:
         if route and not creates and conn.split_route is None:
             conn.split_route = (aid, route)
         if fresh:
-            self._spawn(self._split_effects(conn, aid, fresh, None, conn.split_asked))
+            # of every message this turn answers: a steer after the picture ("and this too") does not lose it
+            pictures = [pic for one in conn.split_turn for pic in one.get("pictures", ())]
+            self._spawn(self._split_effects(conn, aid, fresh, None, conn.split_asked, pictures))
 
     def _split_start(self, conn: Conn, aid) -> None:
         """A main-chat turn starts (``aid``: the admission id its message.start names, or None): whether it is the
@@ -23935,7 +23941,7 @@ class Bridge:
                 log.error("split thread %s NOT recorded in %s: %s", tid, self.omher_home / SPLIT_THREADS_FILE, e)
 
     async def _split_effects(self, conn: Conn, mid: str, creates: list[dict], route: dict | None,
-                             asked: dict | None = None) -> None:
+                             asked: dict | None = None, pictures: list[dict[str, str]] | None = None) -> None:
         """What a main-chat answer's blocks do. Each ``omher-thread`` block: a thread made for it, its task sent
         there, and one `thread.split` event (the app's link line). A route block to an open thread: one
         `thread.route` event (the app's "Send this to …?" card); nothing is sent until the person presses Send there.
@@ -23944,7 +23950,9 @@ class Bridge:
         chat's error line) with the block's title, the step that failed and Hermes' reason.
 
         The task goes out as the bot's (`split_task_text`: SPLIT_TASK_HEAD, the task, ``asked`` = the person's own
-        words in the main chat), and `thread.split` (with the task and ``asked``) is sent only after that send: the
+        words in the main chat) with the ``pictures`` the person sent there (Hermes' own staged receipts, staged again
+        for this thread's one send; no file is opened), and `thread.split` (with the task and ``asked``) is sent only
+        after that send: the
         app shows the thread when its first turn is already Hermes', so what the person types there next waits for
         that turn (steered into it) instead of going ahead of the task. The thread is not announced as `thread.added`
         before that either."""
@@ -23974,8 +23982,10 @@ class Bridge:
                 if chat is not None:
                     chat.split = True
                 stage = "send"
+                aids = [_stage_attachment(conn, chat.runtime_id, "image", pic) for pic in pictures or ()] if chat else []
                 sent = await self.op_chat_send({"bot": conn.name, "session": tid,
-                                                "text": split_task_text(block["task"], said)})
+                                                "text": split_task_text(block["task"], said),
+                                                **({"attachment_ids": aids} if aids else {})})
                 stage = ""
                 # omher's record: this thread is the bot's, its task went with this input id (never the row's words)
                 conn.split_threads[tid] = {

@@ -233,6 +233,11 @@ All notable changes will be documented here.
   without the picture, or only `[User attached image: …]` when the picture was
   sent alone. The picture now comes back in the main chat, threads and folder
   chats.
+- **Pictures follow a message into its thread in omher.** Send there moved only
+  the words of a message, so the thread was asked about a picture it never got.
+  Its pictures and files now go too, and the card shows them first. When one
+  cannot be sent, nothing is, and the card says which. Threads a bot opens from
+  your message get its pictures with their task.
 
 ## 6.0.1 - 2026-12-21
 
