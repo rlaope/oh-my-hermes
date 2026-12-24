@@ -839,9 +839,11 @@ raise ImportError("the module it asks for next is gone")
 
     def test_a_damaged_or_missing_record_is_no_error(self) -> None:
         self.choose("off")
-        for record in ([1], {"state": 5}, "x", None):
+        for record in ([1], {"state": 5}, "x", "deep", None):
             with self.subTest(record=record):
                 self.watched(record)
+                if record == "deep":
+                    self.record.write_text("[" * 100_000, encoding="utf-8")
                 if record is None:
                     shutil.rmtree(self.record.parent)
                 self.assertRegex(self.tick(), "^OMH no longer watches")

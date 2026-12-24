@@ -128,7 +128,7 @@ def _last_word(script: Path, home: Path) -> str:
     try:
         old = json.loads(record.read_text(encoding="utf-8"))
         over, what = over or old["state"] in ("met", "budget_out", "stopped"), f"\"{old['objective']}\""
-    except (OSError, ValueError, TypeError, KeyError):
+    except (OSError, ValueError, RecursionError, TypeError, KeyError):
         pass  # damaged: then without its name
     if over:
         if _cron(action="remove", job_id=script.stem).get("success"):
