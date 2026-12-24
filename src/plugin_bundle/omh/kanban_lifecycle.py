@@ -1367,9 +1367,7 @@ def _card_create_directive(args: Mapping[str, Any], omh_home: str, hermes_home: 
         return None
     problem, _ = card_contract.read(args.get("body"))
     if problem and card_contract.setting(Path(hermes_home), "main_session") == "free":
-        from . import outcome_card  # it runs its commands through this module
-
-        problem += f". And {outcome_card.HOW}" if "metric" in outcome_card.lines(args.get("body")) else ""
+        problem += f". And {_outcome_card.HOW}" if "metric" in _outcome_card.lines(args.get("body")) else ""
     return {"action": "block", "message": f"OMH did not create this card: {problem}."} if problem else None
 
 
@@ -1593,3 +1591,6 @@ def worker_lineage_context_line(*, omh_home: str | Path, hermes_home: str | Path
         f"[OMH kanban lifecycle] Task {task_id} on board {board_name} requires {needs} "
         f"`omh coding verify-task --board {board_name} --task-id {task_id}` before completion/review.{lineage_note}"
     )
+
+
+from . import outcome_card as _outcome_card  # noqa: E402 - it runs its commands through this module
