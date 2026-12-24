@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "ko",
-  "source_commit": "e3cfbc3d6a3191d452729707135ca09d78aa0222",
+  "source_commit": "11d13936cd381444adec616c266d693b21494fc8",
   "common": {
     "home_label": "홈",
     "docs_label": "문서",
@@ -30,7 +30,7 @@
     "guide.fresh.c1.t": "새 model",
     "guide.fresh.c3.d": "외부 작업을 참고한 skill은 어느 커밋을 보고 검토했는지 기록합니다. 원본이 바뀌면 반영하거나 거절하고 그 결정을 남기며, 결정 기록이 빠지면 CI가 막습니다.",
     "guide.fresh.c3.t": "skill 출처",
-    "guide.install.s2.d": "skill을 설치하고 OMH를 Hermes에 등록합니다.",
+    "guide.install.s2.d": "skill을 설치하고 OMH를 Hermes에 등록합니다. 그다음 테스트 메시지를 한 번 보내 에이전트가 응답하는지 알려 줍니다.",
     "guide.install.s3.d": "category마다 한 줄씩 나오는 피커가 열립니다. 화살표 키로 model과 effort를 바꿉니다.",
     "guide.install.s3.t": "model 고르기",
     "guide.lede": "OMH는 <a href=\"https://github.com/NousResearch/hermes-agent\">Hermes Agent</a> 위에 얹는 운영층입니다. 대화는 그대로 Hermes와 하고, OMH가 일을 여러 줄(lane)로 나눠 줄마다 맞는 model로 동시에 돌립니다.",
@@ -54,7 +54,7 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "42b170b07f9fb686ff7434c6fc4bca4a15f8d16ea8c9324039c6e00a5ebfc58b",
+        "site/index.html": "2901df0d7cddc83f24994aef915c8290ad26afc161bf9d30c99d698a68377df1",
         "site/i18n.js": "2753cd9a9c20c7bda0938bc6ccb8912e56b408267df8bed13b59c5202a6e9c01"
       },
       "metadata": {
@@ -667,9 +667,9 @@
     "/guide/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/guide/index.html": "11ef0cd37649952adc1df5859d3df862958462a40883889751208d752c1c768a",
+        "site/guide/index.html": "cfb163a61cbf1db792cc6428377083bacc6c188ee2a7426979dd965583a2a7c4",
         "site/i18n.js": "2753cd9a9c20c7bda0938bc6ccb8912e56b408267df8bed13b59c5202a6e9c01",
-        "site/guide/guide-i18n.js": "f0409434a94bc5dd97d2607f0715429a462141ca1ae9ca8bf10d5d4fff8e897d"
+        "site/guide/guide-i18n.js": "4c632e74b40a5486c62761943d1d20aaf2d71e536dca4e19043d60caf9d1eb37"
       },
       "metadata": {
         "title": "Oh My Hermes 시작 가이드 · 설치, model과 DAG",
@@ -854,7 +854,7 @@
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "85d742d2222db64ea091bdc1b2abdbd42d7018435028239a67f11e8973394ce6"
+        "site/faq/index.html": "e6cf89d91a0356212592dafee36886fefcef9eec8f171ac4fdd73b2949c19f16"
       },
       "metadata": {
         "title": "Oh My Hermes 자주 묻는 질문 | 설치, 업데이트, 작업 복구",
@@ -928,7 +928,7 @@
         {
           "id": "models",
           "question": "OMH는 작업에 사용할 모델을 어떻게 고르나요?",
-          "answer_html": "<p>OMH는 초기 설정 때 사용자가 확인한 모델을 사용합니다. 작업 유형마다 모델을 시도할 순서와 추론 수준을 설정할 수 있습니다. 예를 들어 간단한 조회와 복잡한 검토에 서로 다른 모델을 쓸 수 있습니다. 모델 제공업체와의 연결은 Hermes가 관리합니다. <a href=\"/docs/model-routing/\">모델 선택 방식</a>을 확인하세요.</p>"
+          "answer_html": "<p>OMH는 권장 순서를 따르며, Hermes에 연결된 제공업체가 제공하는 모델부터 사용합니다. 작업 유형마다 모델을 시도할 순서와 추론 수준을 설정할 수 있습니다. 예를 들어 간단한 조회와 복잡한 검토에 서로 다른 모델을 쓸 수 있습니다. 모델 제공업체와의 연결은 Hermes가 관리합니다. <a href=\"/docs/model-routing/\">모델 선택 방식</a>을 확인하세요.</p>"
         },
         {
           "id": "local-models",

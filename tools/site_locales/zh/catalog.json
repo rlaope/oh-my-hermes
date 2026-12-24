@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "zh",
-  "source_commit": "e3cfbc3d6a3191d452729707135ca09d78aa0222",
+  "source_commit": "11d13936cd381444adec616c266d693b21494fc8",
   "common": {
     "home_label": "首页",
     "docs_label": "文档",
@@ -67,7 +67,7 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "42b170b07f9fb686ff7434c6fc4bca4a15f8d16ea8c9324039c6e00a5ebfc58b",
+        "site/index.html": "2901df0d7cddc83f24994aef915c8290ad26afc161bf9d30c99d698a68377df1",
         "site/i18n.js": "2753cd9a9c20c7bda0938bc6ccb8912e56b408267df8bed13b59c5202a6e9c01"
       },
       "metadata": {
@@ -814,9 +814,9 @@
     "/guide/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/guide/index.html": "11ef0cd37649952adc1df5859d3df862958462a40883889751208d752c1c768a",
+        "site/guide/index.html": "cfb163a61cbf1db792cc6428377083bacc6c188ee2a7426979dd965583a2a7c4",
         "site/i18n.js": "2753cd9a9c20c7bda0938bc6ccb8912e56b408267df8bed13b59c5202a6e9c01",
-        "site/guide/guide-i18n.js": "f0409434a94bc5dd97d2607f0715429a462141ca1ae9ca8bf10d5d4fff8e897d"
+        "site/guide/guide-i18n.js": "4c632e74b40a5486c62761943d1d20aaf2d71e536dca4e19043d60caf9d1eb37"
       },
       "metadata": {
         "title": "Oh My Hermes 入门指南：安装、模型路由与工作流",
@@ -1000,7 +1000,7 @@
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "85d742d2222db64ea091bdc1b2abdbd42d7018435028239a67f11e8973394ce6"
+        "site/faq/index.html": "e6cf89d91a0356212592dafee36886fefcef9eec8f171ac4fdd73b2949c19f16"
       },
       "metadata": {
         "title": "Oh My Hermes 常见问题｜安装、更新与恢复工作",
@@ -1073,7 +1073,7 @@
         {
           "id": "models",
           "question": "OMH 如何为任务选择模型？",
-          "answer_html": "<p>OMH 使用你在设置时确认的模型。每种任务都可以指定尝试模型的先后顺序和推理强度。例如，快速查询和复杂审查可以使用不同模型。Hermes 负责管理对模型服务商的访问。详见<a href=\"/docs/model-routing/\">模型选择机制</a>。</p>"
+          "answer_html": "<p>OMH 按推荐顺序选择，并优先使用 Hermes 已连接的服务商提供的模型。每种任务都可以指定尝试模型的先后顺序和推理强度。例如，快速查询和复杂审查可以使用不同模型。Hermes 负责管理对模型服务商的访问。详见<a href=\"/docs/model-routing/\">模型选择机制</a>。</p>"
         },
         {
           "id": "local-models",

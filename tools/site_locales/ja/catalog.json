@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "ja",
-  "source_commit": "e3cfbc3d6a3191d452729707135ca09d78aa0222",
+  "source_commit": "11d13936cd381444adec616c266d693b21494fc8",
   "common": {
     "home_label": "ホーム",
     "docs_label": "ドキュメント",
@@ -45,7 +45,7 @@
     "footer.legal": "MIT ライセンスです。Oh My Hermes は独立したオープンソースプロジェクトであり、Anthropic や OpenAI とは提携していません。製品名と商標はそれぞれの所有者に帰属します。",
     "guide.what.c4.t": "長期プロジェクトメモリ",
     "guide.install.s1.d": "macOS と Linux 向けです。Python 3.11+ を自動で検出します。",
-    "guide.install.s2.d": "スキルをインストールし、OMH を Hermes に登録します。",
+    "guide.install.s2.d": "スキルをインストールし、OMH を Hermes に登録します。続けてテストメッセージを 1 通送り、エージェントが応答するかを知らせます。",
     "guide.install.s3.d": "カテゴリごとに 1 行の選択画面が開きます。矢印キーでモデルと effort を変更します。",
     "guide.route.body": "カテゴリは作業の種類です。各カテゴリでは、第一候補から次の候補へ、モデルの順序を保持します。",
     "guide.fresh.you": "ユーザーは <code>omh update</code> を実行するだけです。",
@@ -61,7 +61,7 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "42b170b07f9fb686ff7434c6fc4bca4a15f8d16ea8c9324039c6e00a5ebfc58b",
+        "site/index.html": "2901df0d7cddc83f24994aef915c8290ad26afc161bf9d30c99d698a68377df1",
         "site/i18n.js": "2753cd9a9c20c7bda0938bc6ccb8912e56b408267df8bed13b59c5202a6e9c01"
       },
       "metadata": {
@@ -783,9 +783,9 @@
     "/guide/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/guide/index.html": "11ef0cd37649952adc1df5859d3df862958462a40883889751208d752c1c768a",
+        "site/guide/index.html": "cfb163a61cbf1db792cc6428377083bacc6c188ee2a7426979dd965583a2a7c4",
         "site/i18n.js": "2753cd9a9c20c7bda0938bc6ccb8912e56b408267df8bed13b59c5202a6e9c01",
-        "site/guide/guide-i18n.js": "f0409434a94bc5dd97d2607f0715429a462141ca1ae9ca8bf10d5d4fff8e897d"
+        "site/guide/guide-i18n.js": "4c632e74b40a5486c62761943d1d20aaf2d71e536dca4e19043d60caf9d1eb37"
       },
       "metadata": {
         "title": "スタートガイド｜Oh My Hermes",
@@ -969,7 +969,7 @@
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "85d742d2222db64ea091bdc1b2abdbd42d7018435028239a67f11e8973394ce6"
+        "site/faq/index.html": "e6cf89d91a0356212592dafee36886fefcef9eec8f171ac4fdd73b2949c19f16"
       },
       "metadata": {
         "title": "Oh My Hermes よくある質問｜インストール、更新、作業の再開",
@@ -1042,7 +1042,7 @@
         {
           "id": "models",
           "question": "OMH は作業に使うモデルをどのように選びますか？",
-          "answer_html": "<p>OMH はセットアップ時に確認したモデルを使います。作業の種類ごとに、モデルを試す順序と推論の強度を設定できます。たとえば、簡単な調べものと複雑なレビューに異なるモデルを割り当てられます。プロバイダーへの接続は Hermes が管理します。詳しくは<a href=\"/docs/model-routing/\">モデルの選択方法</a>をご覧ください。</p>"
+          "answer_html": "<p>OMH は推奨順に従い、Hermes に接続したプロバイダーが提供するモデルから使います。作業の種類ごとに、モデルを試す順序と推論の強度を設定できます。たとえば、簡単な調べものと複雑なレビューに異なるモデルを割り当てられます。プロバイダーへの接続は Hermes が管理します。詳しくは<a href=\"/docs/model-routing/\">モデルの選択方法</a>をご覧ください。</p>"
         },
         {
           "id": "local-models",
