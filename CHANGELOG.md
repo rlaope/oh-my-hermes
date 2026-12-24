@@ -30,7 +30,8 @@ All notable changes will be documented here.
 - **omher: a terminal agent's long command shows up under Needs you.** In a narrow
   terminal Claude Code or Codex could ask with a choice over more than four rows, and
   omher missed it. Its card also cut a longer command without saying so. Now "Yes" waits until
-  all of it is shown, and stays in the terminal when its start has scrolled away.
+  all of it is shown. When the card cannot show all of it, as with Codex's input, edit and
+  network requests, it says so and "Yes" stays in the terminal.
 - **omher: a bot's prompt for a terminal must be read to its end again** when the window
   gets narrower and the prompt no longer fits its card.
 - **omher: several scheduled jobs on one card can be allowed again.** Hermes v1.1.0
