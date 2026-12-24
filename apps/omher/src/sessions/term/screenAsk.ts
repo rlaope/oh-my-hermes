@@ -28,6 +28,8 @@ const TAIL_MAX = 3;
 /** How far above the options the title and question are looked for. */
 const HEAD_MAX = 16;
 const TITLE_MAX = 120;
+/** The rows an option's name may take after its first: a long command in a narrow terminal. */
+const WRAP_MAX = 12;
 
 const OPTION = /^\s*([❯›>])?\s*(\d{1,2})\.\s+(.*\S)\s*$/;
 /** a line under the options that is the dialog's key hints */
@@ -65,18 +67,23 @@ export function screenAsk(lines: Pick<readonly string[], "length" | "at">, agent
   // the options upward: numbered lines, with an option's wrapped lines (indented, no number) between them
   const opts: { n: number; text: string; sel: boolean; y: number }[] = [];
   let more: string[] = [];
+  let cols: number[] = [];
   let y = end;
   for (; y >= 0; y--) {
     const l = lines.at(y)!;
     const m = OPTION.exec(l);
     if (m) {
+      // past three rows more, only a name that goes on right under its own first word: ordinary output seldom does
+      if (more.length > 3 && cols.some((c) => c !== l.indexOf(m[3]!, l.indexOf(`${m[2]}.`)))) return null;
       opts.unshift({ n: Number(m[2]), text: [m[3], ...more].join(" "), sel: !!m[1], y });
       more = [];
+      cols = [];
       if (m[2] === "1") break;
       continue;
     }
-    if (!l.trim() || !/^\s{3,}\S/.test(l) || more.length > 2) return null;
+    if (!l.trim() || !/^\s{3,}\S/.test(l) || more.length >= WRAP_MAX) return null;
     more.unshift(l.trim());
+    cols.push(l.search(/\S/));
   }
   if (opts.length < 2 || opts[0].n !== 1 || opts.some((o, i) => o.n !== i + 1)) return null;
   if (opts.filter((o) => o.sel).length !== 1) return null;
@@ -200,6 +207,8 @@ export interface ScreenMenu {
   options: MenuOption[];
   /** the option the cursor is on (0-based) */
   cursor: number;
+  /** its context goes back to the dialog's own top, so nothing of it is out of sight */
+  whole: boolean;
   /** the screen row of the first option */
   row: number;
   /** the dialog's key hints under its options offer Esc (it can be dismissed) */
@@ -320,18 +329,31 @@ export function screenMenu(lines: readonly string[], agent: string | null | unde
     return { n: o.n, label: o.label, note: [o.rest, ...more].filter(Boolean).join(" ") };
   });
   const context: string[] = [];
-  for (let y = titleAt - 1; y >= Math.max(0, titleAt - 16); y--) {
+  let whole = false;
+  for (let y = titleAt - 1; y >= (agent === "claude" ? 0 : Math.max(0, titleAt - 16)); y--) {
+    // the rule over a Claude Code dialog starts in the first column; what the command itself draws is set in
+    if (agent === "claude" && /^[─━]{8,}/.test(lines[y]!)) {
+      whole = true;
+      break;
+    }
     const s = lines[y]!.trim().replace(/^[│|]\s*|\s*[│|]$/g, "").trim();
     if (!s || /^[╌┄┈·]+$/.test(s)) continue;
     if (MENU_RULE.test(s) || /^[╭╰•⏺●❯›>⎿✻✢✽]/.test(s)) break;
     context.unshift(s);
   }
+  // Codex draws no rule: its question is the top, and a second one would be the command's own words. Its command ends
+  // right above the options, so a row passed over there for the title is a part of it.
+  if (agent === "codex")
+    whole =
+      context.some((l) => QUESTION_LEAD.test(l)) &&
+      lines.slice(0, first).filter((l) => QUESTION_LEAD.test(l.trim())).length === 1 &&
+      !lines.slice(titleAt + 1, first).some((l) => l.trim());
   const cursor = opts.findIndex((o) => o.cur);
   // what the dialog is about (the command, the file: its context, as the card shows it), its question and its options
   // with their notes: two dialogs that ask the same about another command are not the same menu
   const shape = [...context, title, ...options.map((o) => `${o.n}. ${o.label}${o.note ? ` — ${o.note}` : ""}`)].join("\n");
   const esc = lines.slice(opts[opts.length - 1]!.y + 1, last + 1).some((l) => /\besc\b/i.test(l));
-  return { title, context, options, cursor, row: first, esc, key: `${shape}\n@${cursor}`, shape };
+  return { title, context, options, cursor, whole, row: first, esc, key: `${shape}\n@${cursor}${whole ? "" : " cut"}`, shape };
 }
 
 /** Options that change the agent's own rules, mode or what it may do from then on ("Yes, and always allow access to
@@ -371,6 +393,19 @@ export function onceOnly(kind: ScreenAskKind, o: Pick<MenuOption, "label" | "not
   if (approve || lasting(o) || TYPED.test(`${o.label} ${o.note}`)) return false;
   return true;
 }
+
+/** An option that refuses: it runs nothing, so it never waits. */
+export const refuses = (label: string) => /^(no|cancel|deny|reject)\b/i.test(label);
+
+/** Whether the card may answer with option `o`: a once-only one, and to allow something only when the dialog is on
+ *  screen up to its top, so that the card can show all of it. */
+export const cardAnswers = (kind: ScreenAskKind, m: ScreenMenu, o: MenuOption): boolean =>
+  onceOnly(kind, o, m.options, [m.title, ...m.context]) && (m.whole || kind !== "approve" || refuses(o.label));
+
+/** What the card shows of the dialog: its context, and in Codex's approval the line above the options too, where its
+ *  command ends (anywhere else that line is the question). */
+export const aboutOf = (kind: ScreenAskKind, m: ScreenMenu, agent: string | null | undefined): string[] =>
+  agent === "codex" && kind === "approve" ? [...m.context, m.title] : m.context;
 
 /** Claude Code's folder-trust dialog ("Quick safety check: Is this a project you created or one you trust?"), whose
  *  options carry no numbers and whose first, focused option in 2.1.x is "No, exit": Enter there quits. */

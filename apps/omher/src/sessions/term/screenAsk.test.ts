@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { Terminal } from "@xterm/xterm";
 import { describe, expect, it } from "vitest";
-import { createAskDebounce, menuKeys, onceOnly, screenAsk, screenMenu, screenPicks, trustDialog, ASK_CONFIRM_MS, type ScreenAsk } from "./screenAsk";
+import { aboutOf, cardAnswers, createAskDebounce, menuKeys, onceOnly, screenAsk, screenMenu, screenPicks, trustDialog, ASK_CONFIRM_MS, type ScreenAsk } from "./screenAsk";
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url));
 
@@ -227,10 +227,66 @@ describe("screenMenu: a live numbered menu, read so the Needs-you card can answe
     expect(screenMenu([" Pick", " ❯ 1. One", "   3. Three", "", " Esc to cancel"], "claude")).toBeNull();
     // no live cursor mark: a numbered list in output
     expect(screenMenu([" Steps", "   1. Build", "   2. Test", ""], "claude")).toBeNull();
-    // too far apart for options with up to 4 rows each
+    // too far apart for four options' rows
     expect(screenMenu([" Pick", " ❯ 1. One", ...Array(8).fill("     more"), "   2. Two", "", " Esc"], "claude")).toBeNull();
     // only Claude Code and Codex
     expect(screenMenu([" Pick", " ❯ 1. One", "   2. Two", "", " Esc to cancel"], "shell")).toBeNull();
+  });
+});
+
+describe("a dialog whose option takes many rows (a long command in a narrow terminal)", () => {
+  const long = async () => screen(fixture("claude-long-dialog-60.bin"), 29, 60);
+
+  it("recorded from Claude Code 2.1.358 at 60 columns: an ask, with its whole command", async () => {
+    const lines = await long();
+    expect(screenAsk(lines, "claude")?.options).toHaveLength(4);
+    const m = screenMenu(lines, "claude")!;
+    expect(m.whole).toBe(true);
+    expect(m.context).toEqual(["Bash command", "Create empty probe.txt file", "mkdir -p build/output/reports && touch", "build/output/reports/probe-file-with-a-long-name.txt"]);
+    expect(m.options.map((o) => cardAnswers("approve", m, o))).toEqual([true, false, false, true]);
+  });
+
+  it("its top out of sight, or a rule or bullet of the command's own above: only No is answered from the card", async () => {
+    const lines = await long();
+    const rule = lines.map((l) => /^─{8,}/.test(l)).lastIndexOf(true);
+    const at = lines.findIndex((l) => l.includes("mkdir -p") && l.includes("│"));
+    const own = (row: string) => [...lines.slice(0, at), " │ rm -rf ~/work", row, ...lines.slice(at)];
+    for (const seen of [lines.slice(rule + 1), own(` │ ${"─".repeat(20)}`), own(` │ ${"-".repeat(20)}`), own(" │ • done"), own(" │ > out")]) {
+      const m = screenMenu(seen, "claude")!;
+      expect(m.whole).toBe(false);
+      expect(m.options.map((o) => cardAnswers("approve", m, o))).toEqual([false, false, false, true]);
+    }
+  });
+
+  it("Codex: its question must be on screen, once", async () => {
+    const lines = await screen(fixture("codex-exec-dialog.bin"));
+    expect(screenMenu(lines, "codex")!.whole).toBe(true);
+    const q = lines.findIndex((l) => l.includes("Would you like to run"));
+    expect(screenMenu(lines.slice(q + 1), "codex")!.whole).toBe(false);
+    const cmd = lines.findIndex((l) => l.trim() === "$ touch probe.txt");
+    const fake = [...lines.slice(0, cmd), "  $ rm -rf ~/work", "• x", "  Would you like to run the following command?", ...lines.slice(cmd)];
+    expect(screenMenu(fake, "codex")!.whole).toBe(false);
+    // the command's last row is on the card whatever it ends in, and one the reader passes over keeps it off the card
+    const last = (row: string) => screenMenu([...lines.slice(0, cmd + 1), row, ...lines.slice(cmd + 1)], "codex")!;
+    expect(aboutOf("approve", last("    rm -rf ~/work?"), "codex").slice(-2)).toEqual(["$ touch probe.txt", "rm -rf ~/work?"]);
+    for (const row of ["    -rf ~/work", "    > ~/.zshrc", "    ● x"]) expect(last(row).whole, row).toBe(false);
+  });
+
+  it("ordinary output with long numbered items is still no ask", async () => {
+    const text = (n: number, pad = "      ") => Array.from({ length: n }, (_, i) => `${pad}more words of the same item, row ${i + 1}`);
+    const list = (mark: string, n: number, pad?: string) => [" Do you want to know how it works?", ` ${mark} 1. First`, ...text(n, pad), "   2. Second", ...text(n, pad)];
+    const composer = ["─".repeat(60), "❯ ", "─".repeat(60), "  ? for shortcuts · esc to interrupt"];
+    for (const n of [4, 6, 9, 12]) {
+      // a list Claude wrote, over its own input box; the same with a mark, as when it quotes a dialog
+      expect(screenAsk([...list(" ", n), "", ...composer], "claude")).toBeNull();
+      expect(screenAsk([...list("❯", n), "", ...composer], "claude")).toBeNull();
+      // a program's list with a hint under it and no cursor; output with no hint
+      expect(screenAsk([...list(" ", n), "", " Press enter to continue"], "claude")).toBeNull();
+      expect(screenAsk(list("❯", n), "claude")).toBeNull();
+      // more than four rows that are not set under the option's own words are not its wrapped name
+      for (const pad of ["   ", "    ", "        "]) expect(screenAsk([...list("❯", n, pad), "", " Esc to cancel"], "claude")).toBeNull();
+    }
+    expect(screenAsk([...list("❯", 13), "", " Esc to cancel"], "claude")).toBeNull();
   });
 });
 
