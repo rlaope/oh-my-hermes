@@ -264,9 +264,11 @@ def _bring_again(turn: _Turn, board: str, row: sqlite3.Row) -> None:
 
 def _ids(platform: str, *ids: str | None) -> frozenset[str]:
     """What Hermes calls one person: on Signal a number and a UUID, on WhatsApp a phone number or a LID."""
-    from gateway.whatsapp_identity import canonical_whatsapp_identifier
+    if platform == "whatsapp":
+        from gateway.whatsapp_identity import canonical_whatsapp_identifier
 
-    return frozenset(canonical_whatsapp_identifier(one or "") if platform == "whatsapp" else one or "" for one in ids) - {""}
+        ids = tuple(canonical_whatsapp_identifier(one or "") for one in ids)
+    return frozenset(filter(None, ids))
 
 
 def _events(turn: _Turn, where: str, *values: str, kinds: tuple[str, ...] = _NEWS) -> dict[tuple[str, str], list[sqlite3.Row]]:
