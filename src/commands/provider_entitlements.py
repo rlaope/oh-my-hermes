@@ -170,8 +170,11 @@ def _seed_claude_code_dispatch_head(paths) -> dict[str, object]:
         document = loaded
     profiles = document["profiles"]
     assert isinstance(profiles, dict)
-    if chosen := str(profiles.get("claude-code", "") or "").strip():
-        return {**payload, "status": "already_present", "model": chosen}
+    chosen = profiles.get("claude-code") or ""
+    if not isinstance(chosen, str):  # the dispatch reader ignores it, and it may hold anything
+        return {**payload, "status": "unreadable"}
+    if chosen.strip():
+        return {**payload, "status": "already_present", "model": chosen.strip()}
     payload["model"] = profiles["claude-code"] = CLAUDE_FRONTIER_CHAIN_MODELS[0]
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(path, json.dumps(document, indent=2, sort_keys=True) + "\n")

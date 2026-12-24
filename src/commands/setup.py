@@ -4265,6 +4265,7 @@ def _setup_exit_code(payload: Any) -> int:
 
 
 AGENT_ANSWER_LIMIT_SECONDS = 180
+AGENT_STATUS_LIMIT_SECONDS = 30
 
 
 def _ask_agent(paths: OmhPaths, language: str, progress: _HumanProgress) -> dict[str, str]:
@@ -4281,14 +4282,22 @@ def _ask_agent(paths: OmhPaths, language: str, progress: _HumanProgress) -> dict
     if hermes is None:
         return told("not_tested", "agent_no_hermes")
 
-    def run(*arguments: str) -> subprocess.CompletedProcess[str]:
+    def run(*arguments: str, limit: int = AGENT_ANSWER_LIMIT_SECONDS) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [str(hermes), *arguments],
             env={**os.environ, "HERMES_HOME": str(paths.hermes_home)},
             cwd=paths.omh_home,  # no project's instructions come along
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            encoding="utf-8", errors="replace", timeout=AGENT_ANSWER_LIMIT_SECONDS, check=False,
+            encoding="utf-8", errors="replace", timeout=limit, check=False,
         )
+
+    def no_model_connected() -> bool:
+        # A status command that fails or hangs says nothing.
+        with suppress(subprocess.TimeoutExpired):
+            status = run("status", limit=AGENT_STATUS_LIMIT_SECONDS)
+            screen = re.sub(r"\x1b\[[0-9;]*m", "", status.stdout)
+            return status.returncode == 0 and bool(re.search(r"^\s*Providers:\s+none connected\s*$", screen, re.MULTILINE))
+        return False
 
     started, finished = time.monotonic(), threading.Event()
     threading.Thread(target=_report_still_running, args=(progress, finished), daemon=True).start()
@@ -4302,13 +4311,15 @@ def _ask_agent(paths: OmhPaths, language: str, progress: _HumanProgress) -> dict
         result = next((event for event in events if event.get("type") == "result"), {})
         text = str(result.get("text") or "").strip()
         # Hermes ends a turn without a reply with status 0 and a notice as the text. Only the model's words stream;
-        # without them the text has to be the word that was asked for.
+        # without them the text has to start with the word that was asked for.
         streamed = any(event.get("type") == "text" and str(event.get("text") or "").strip() for event in events)
-        if completed.returncode == 0 and text and (streamed or re.fullmatch(r"\W*ok\W*", text, re.IGNORECASE)):
+        if completed.returncode == 0 and text and (streamed or re.match(r"\W*ok\b", text, re.IGNORECASE)):
             return told("answered", "agent_answered", seconds=round(time.monotonic() - started))
-        if completed.returncode == 2 and "--format" in completed.stderr:
+        # Refused by the command line itself, before anything ran.
+        unknown = r"error: (unrecognized arguments: .*--format|.*invalid choice: '?chat\b)"
+        if completed.returncode == 2 and not events and re.search(unknown, completed.stderr):
             return told("not_tested", "agent_old_hermes")
-        if re.search(r"^\s*Providers:\s+none connected\s*$", run("status").stdout, re.MULTILINE):
+        if no_model_connected():
             return told("not_tested", "agent_no_model")
     except subprocess.TimeoutExpired:
         return told("late", "agent_late", seconds=AGENT_ANSWER_LIMIT_SECONDS)

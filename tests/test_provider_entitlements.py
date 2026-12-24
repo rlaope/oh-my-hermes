@@ -623,8 +623,9 @@ class SetupAsksNothingTests(unittest.TestCase):
         for before, model, status, says in (
             (None, ours, "seeded", f"now use {ours}"), (kept, "claude-sonnet-5-6", "already_present", "keep using claude-sonnet-5-6"),
             ("{", None, "unreadable", "not changed"),
+            (kept.replace('"claude-sonnet-5-6"', '{"api_key": "CANARY"}'), None, "unreadable", "not changed"),
         ):
-            with self.subTest(status=status), TemporaryDirectory() as tmp:
+            with self.subTest(before=before), TemporaryDirectory() as tmp:
                 paths = self._paths(Path(tmp))
                 path = paths.omh_home / "routing" / "dispatch-models.json"
                 command = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home), "model-chains", "provider", "subscription", "claude-code"]
@@ -634,10 +635,12 @@ class SetupAsksNothingTests(unittest.TestCase):
                 code, stdout, stderr = run_cli(command, output_json=False)
                 self.assertEqual(code, 0, stderr)
                 self.assertIn(says, stdout)
+                self.assertNotIn("CANARY", stdout + stderr)
                 self.assertEqual(ours in stdout, model == ours)
                 if before is not None:
                     self.assertEqual(path.read_text(encoding="utf-8"), before)
                     seed = json.loads(run_cli([*command, "--json"])[1])["dispatch_model"]
+                    self.assertNotIn("CANARY", json.dumps(seed))
                     self.assertEqual((seed["status"], seed["model"]), (status, model))
 
 

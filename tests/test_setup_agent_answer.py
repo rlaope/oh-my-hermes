@@ -33,7 +33,7 @@ def result(**fields: object) -> dict[str, object]:
 class AskAgentTests(unittest.TestCase):
     """The real child process, with a scripted `hermes` on PATH."""
 
-    def ask(self, *events: object, code: int = 0, stderr: str = "", sleep: float = 0, connected: str = CONNECTED) -> dict[str, str]:
+    def ask(self, *events: object, code: int = 0, stderr: str = "", sleep: float = 0, connected: str = CONNECTED, status: str = "sys.exit(0)") -> dict[str, str]:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             paths = resolve_paths(omh_home=root / "omh", hermes_home=root / "hermes")
@@ -42,7 +42,7 @@ class AskAgentTests(unittest.TestCase):
             hermes.parent.mkdir()
             hermes.write_text(
                 f"#!{sys.executable}\nimport json, os, sys, time\n"
-                f"if sys.argv[1:] == ['status']:\n    print({connected!r})\n    sys.exit(0)\n"
+                f"if sys.argv[1:] == ['status']:\n    print({connected!r}, flush=True)\n    {status}\n"
                 f"open({str(root / 'seen')!r}, 'w').write(json.dumps([sys.argv[1:], os.environ['HERMES_HOME'], sys.stdin.read()]))\n"
                 f"time.sleep({sleep})\nprint({chr(10).join(json.dumps(event) for event in events)!r})\n"
                 f"sys.stderr.write({stderr!r})\nsys.exit({code})\n",
@@ -63,7 +63,8 @@ class AskAgentTests(unittest.TestCase):
         self.assertEqual(self.ask({"type": "text", "text": "Sure, "}, {"type": "text", "text": "here"}, result(text="Sure, here"))["status"], "answered")
 
     def test_a_model_that_does_not_stream_answers_with_the_word_it_was_asked_for(self) -> None:
-        self.assertEqual(self.ask(result(text="OK."))["status"], "answered")
+        for text in ("OK.", "**OK**", "OK, I am ready."):
+            self.assertEqual(self.ask(result(text=text))["status"], "answered")
 
     def test_nothing_but_words_of_the_model_is_an_answer(self) -> None:
         empty = {"type": "text", "text": ""}
@@ -100,12 +101,24 @@ class AskAgentTests(unittest.TestCase):
         none = CONNECTED.replace("Demo", "none connected")
         for event in (result(error="credentials or agent init failed", session_id=""), result(text="⚠️ No Codex credentials stored.", session_id="s-1")):
             self.assertEqual(self.ask(event, code=1, connected=none), {"status": "not_tested", "message": tr("en", "agent_no_model")})
+        colored = "  Providers:    \x1b[33mnone connected\x1b[0m\n"
+        self.assertEqual(self.ask(result(error="no credentials"), code=1, connected=colored)["status"], "not_tested")
+        # A status command that fails or hangs says nothing, and hides nothing the message already told.
+        refused = {"status": "no_answer", "message": tr("en", "agent_limit", code=429)}
+        self.assertEqual(self.ask(result(error="HTTP 429: slow down"), code=1, connected=none, status="sys.exit(1)"), refused)
+        with patch.object(setup_cmd, "AGENT_STATUS_LIMIT_SECONDS", 1):
+            self.assertEqual(self.ask(result(error="HTTP 429: slow down"), code=1, connected=none, status="time.sleep(30)"), refused)
         # An answer is an answer, whatever the status screen says.
         self.assertEqual(self.ask(TEXT, result(text="OK"), connected=none)["status"], "answered")
 
     def test_a_hermes_that_cannot_send_the_message_was_not_tested(self) -> None:
         answer = self.ask(code=2, stderr="usage: hermes\nhermes: error: unrecognized arguments: --format\n")
         self.assertEqual(answer, {"status": "not_tested", "message": tr("en", "agent_old_hermes")})
+        no_chat = "hermes: error: argument command: invalid choice: 'chat' (choose from 'run')\n"
+        self.assertEqual(self.ask(code=2, stderr=no_chat)["message"], tr("en", "agent_old_hermes"))
+        # A model that was reached and refused is no old Hermes, whatever its error text repeats.
+        refused = self.ask(result(error="HTTP 401: unrecognized arguments: --format"), code=2, stderr="error: unrecognized arguments: --format")
+        self.assertEqual(refused, {"status": "no_answer", "message": tr("en", "agent_key_refused", code=401)})
 
     def test_a_slow_model_is_not_called_broken(self) -> None:
         with patch.object(setup_cmd, "AGENT_ANSWER_LIMIT_SECONDS", 2):
@@ -178,6 +191,26 @@ class SetupEndsWithTheMessageTests(unittest.TestCase):
         self.assertNotIn("CANARY", json.dumps(self.last_setup()))
         kept = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual((kept["api_key"], kept["notes"], kept["parallelism"]["api_key"]), (secret, {"token": secret}, secret))
+
+    def test_a_damaged_field_of_the_profile_is_neither_shown_nor_fatal(self) -> None:
+        self.assertEqual(run_cli(self.base)[0], 0)
+        path = self.root / ".omh" / "setup-profile.json"
+        good = json.loads(path.read_text(encoding="utf-8"))
+        family = good["capability_policy"]["enabled_families"][0]
+        secret = {"token": "CANARY"}
+        for damage, disabled in (
+            ({"updated_at": secret}, []), ({"updated_at": "CANARY"}, []),
+            ({"capability_policy": {**good["capability_policy"], "disabled_families": 1}}, []),
+            ({"capability_policy": {**good["capability_policy"], "disabled_families": [secret, family]}}, [family]),
+        ):
+            for flags in (["--dry-run"], []):
+                with self.subTest(damage=damage, flags=flags):
+                    path.write_text(json.dumps({**good, **damage}), encoding="utf-8")
+                    exit_code, stdout, stderr = run_cli([*self.base, *flags])
+                    self.assertEqual(exit_code, 0, stderr)
+                    self.assertNotIn("CANARY", stdout + stderr + json.dumps(self.last_setup()))
+                    self.assertEqual(json.loads(stdout)["steps"]["profile"]["capability_policy"]["disabled_families"], disabled)
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["capability_policy"]["disabled_families"], disabled)
 
     def test_a_dry_run_says_what_setup_would_do(self) -> None:
         self.assertEqual(run_cli([*self.base, "--default-executor", "codex"])[0], 0)

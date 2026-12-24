@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import re
 from typing import Any
 
-from ..capabilities.toggles import build_capability_policy, read_capability_policy
+from ..capabilities.toggles import build_capability_policy, read_capability_policy, toggleable_family_ids
 from ..executors import CODING_EXECUTOR_TARGETS, canonical_executor_profile
 from ..local_store import atomic_write_json, read_json_object, utc_now
 from ..paths import OmhPaths
@@ -167,11 +168,18 @@ def write_setup_profile(
         if not (values or default_executor or operating_model):
             profile.update({key: existing[key] for key, valid in _CHOSEN.items() if key in existing and valid(existing[key])})
         own = {key: existing[key] for key in ("capability_policy", "parallelism") if isinstance(existing.get(key), dict)}
+        try:
+            policy = read_capability_policy(paths)
+        except (TypeError, ValueError):  # damaged: repaired with the families in it that exist
+            listed = own["capability_policy"].get("disabled_families")
+            known = toggleable_family_ids()
+            policy = own["capability_policy"] = build_capability_policy([item for item in listed if item in known] if isinstance(listed, list) else [])
         stored = {**existing, **profile, **own}
-        profile["capability_policy"] = read_capability_policy(paths)
+        profile["capability_policy"] = policy
         profile["parallelism"] = _known_parallelism(own.get("parallelism", {}))
-        if {**stored, "updated_at": existing.get("updated_at")} == existing:
-            return {**profile, "updated_at": existing.get("updated_at")}
+        written_at = existing.get("updated_at")
+        if isinstance(written_at, str) and re.fullmatch(r"[0-9T:.+Z-]+", written_at) and {**stored, "updated_at": written_at} == existing:
+            return {**profile, "updated_at": written_at}
     if not dry_run:
         atomic_write_json(paths.setup_profile_path, stored, private=True)
     return profile
