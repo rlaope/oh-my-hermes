@@ -23,15 +23,24 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import types
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from omh.commands.main import build_parser
 from omh.plugin_bundle.omh import runtime_paths
 from omh.plugin_bundle.omh.tools import evidence_tool
 
-_REAL_RUN = subprocess.run
+_REAL_POPEN = subprocess.Popen
+
+
+def _ended(run: types.SimpleNamespace) -> MagicMock:
+    """What `with subprocess.Popen(...)` gives for a command that has ended."""
+    process = MagicMock(returncode=run.returncode)
+    process.__enter__.return_value = process
+    process.communicate.return_value = (run.stdout, run.stderr)
+    return process
 
 
 class _ParserCaptured(Exception):
@@ -84,10 +93,10 @@ class EvidenceProbeBoundsTests(unittest.TestCase):
         cwd_patch = patch.object(runtime_paths, "runtime_cwd", return_value=self.host_cwd)
         cwd_patch.start()
         self.addCleanup(cwd_patch.stop)
-        run_patch = patch.object(evidence_tool.subprocess, "run",
-                                 return_value=types.SimpleNamespace(returncode=0, stdout="", stderr=""))
-        self.child = run_patch.start()
-        self.addCleanup(run_patch.stop)
+        self.child = MagicMock(return_value=types.SimpleNamespace(returncode=0, stdout="", stderr=""))
+        popen_patch = patch.object(evidence_tool.subprocess, "Popen", lambda *args, **kwargs: _ended(self.child(*args, **kwargs)))
+        popen_patch.start()
+        self.addCleanup(popen_patch.stop)
 
     def gather(self, commands: list[str], **args: str) -> dict:
         return json.loads(evidence_tool.omh_evidence_handler({"commands": commands, **args}))
@@ -477,7 +486,7 @@ class EvidenceProbeBoundsTests(unittest.TestCase):
             "import unittest\n\n\nclass Other(unittest.TestCase):\n    def test_bug(self):\n        self.fail('unrelated')\n",
             encoding="utf-8")
         (self.host_cwd / "empty").mkdir()
-        with patch.object(evidence_tool.subprocess, "run", _REAL_RUN):
+        with patch.object(evidence_tool.subprocess, "Popen", _REAL_POPEN):
             whole = self.gather(["python3 -m unittest"])
             named = self.gather(["python3 -m unittest tests.test_fixed", "python3 -m unittest tests/test_fixed.py"])
             nothing = self.gather(["python3 -m unittest"], workdir=str(self.host_cwd / "empty"))
@@ -492,12 +501,13 @@ class EvidenceProbeBoundsTests(unittest.TestCase):
         python3 = shutil.which("python3")
         if python3 is None:
             self.skipTest("python3 unavailable")
-        version = _REAL_RUN([python3, "-c", "import sys; print(sys.version_info >= (3, 11))"],
-                            capture_output=True, text=True, check=False)
+        with patch.object(evidence_tool.subprocess, "Popen", _REAL_POPEN):
+            version = subprocess.run([python3, "-c", "import sys; print(sys.version_info >= (3, 11))"],
+                                     capture_output=True, text=True, check=False)
         if version.stdout.strip() != "True":
             self.skipTest("PYTHONSAFEPATH needs python3 >= 3.11")
         (self.host_cwd / "compileall.py").write_text('print("SHADOW compileall ran")\n', encoding="utf-8")
-        with patch.object(evidence_tool.subprocess, "run", _REAL_RUN):
+        with patch.object(evidence_tool.subprocess, "Popen", _REAL_POPEN):
             result = self.gather(["python3 -m compileall -q ."])
         self.assertTrue(result["all_pass"], result["results"][0]["output_tail"])
         self.assertNotIn("SHADOW", result["results"][0]["output_tail"])
@@ -513,7 +523,7 @@ class EvidenceProbeBoundsTests(unittest.TestCase):
             (source / "leak.py").symlink_to(self.outside / "leak.py")
         except (OSError, NotImplementedError):
             self.skipTest("symlinks unavailable")
-        with patch.object(evidence_tool.subprocess, "run", _REAL_RUN):
+        with patch.object(evidence_tool.subprocess, "Popen", _REAL_POPEN):
             result = self.gather(["python3 -m compileall -q src"])
         self.assertTrue(result["all_pass"], result["results"][0]["output_tail"])
         self.assertNotIn("leaked", result["results"][0]["output_tail"])
@@ -681,6 +691,86 @@ class EvidenceProbeBoundsTests(unittest.TestCase):
                     self.assertEqual(_options(_subcommand(parser, key[1:])), unbounded[key],
                                      f"`{' '.join(key)}` gained an option: if it opens a path, give the prefix "
                                      "an _OptionGrammar in evidence_tool before shipping it")
+
+
+class EndedCommandTests(unittest.TestCase):
+    """A command OMH ends takes along everything it started, as `npm test` or a script starts its tests."""
+
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        self.beat = self.folder / "beat"
+        # It would start the child again if the child ended first.
+        (self.folder / "parent.py").write_text(
+            "import subprocess\nimport sys\n\nfor _ in range(2):\n    subprocess.run([sys.executable, 'child.py'])\n", encoding="utf-8")
+        # It prints only once: printing on into the closed pipe would end it without any help.
+        (self.folder / "child.py").write_text(
+            "import time\n\nopen('beat', 'a').close()\nprint('more than ten bytes', flush=True)\nend = time.monotonic() + 20\nwhile time.monotonic() < end:\n"
+            "    with open('beat', 'a') as f:\n        f.write('.')\n    time.sleep(0.05)\n", encoding="utf-8")
+
+    def run_parent(self, **options: object) -> dict[str, object]:
+        return evidence_tool.run_verification_command([sys.executable, "parent.py"], workdir=self.folder, **options)
+
+    def assert_child_ended(self) -> None:
+        self.assertTrue(self.beat.exists(), "the child never started")
+        time.sleep(0.3)
+        size = self.beat.stat().st_size
+        time.sleep(1)
+        self.assertEqual(self.beat.stat().st_size, size, "the child goes on")
+
+    def test_at_the_time_limit(self) -> None:
+        self.assertEqual(self.run_parent(timeout=5)["outcome"], "timeout")
+        self.assert_child_ended()
+
+    def test_at_the_output_limit(self) -> None:
+        self.assertEqual(self.run_parent(timeout=15, max_output_bytes=10)["outcome"], "output_limit")
+        self.assert_child_ended()
+
+    @unittest.skipIf(os.name == "nt", "Windows does not use ps")
+    def test_a_process_table_that_goes_in_a_circle_ends(self) -> None:
+        """Process numbers are used again, so a stale table can name a process as its own ancestor."""
+        real, real_kill, killed = subprocess.run, os.kill, []
+
+        def kill(pid: int, signal: int) -> None:
+            killed.append(pid)
+            if pid == started[0].pid:
+                real_kill(pid, signal)
+
+        def circle(command: list[str], **kwargs: object) -> object:
+            if command[0] != "ps":
+                return real(command, **kwargs)
+            parent = started[0].pid
+            return types.SimpleNamespace(stdout=f"{parent} {parent}\n999999 {parent}\n{parent} 999999\n")
+
+        started = [subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"])]
+        self.addCleanup(started[0].wait, timeout=5)
+        self.addCleanup(started[0].kill)
+        with patch.object(subprocess, "run", circle), patch.object(os, "kill", kill):
+            evidence_tool._end(started[0])
+        self.assertEqual(killed, [started[0].pid, 999999])
+
+    def test_output_windows_could_not_read_is_empty(self) -> None:
+        for given, expected in (((None, "err"), "err"), (("out", None), "out"), ((None, None), "")):
+            with self.subTest(given=given), patch.object(subprocess.Popen, "communicate", return_value=given), patch.object(evidence_tool, "_end"):
+                result = evidence_tool.run_verification_command([sys.executable, "-c", ""], workdir=self.folder, timeout=5)
+            self.assertEqual((result["outcome"], result["output"]), ("exited", expected))
+
+    def test_when_the_waiting_process_is_interrupted(self) -> None:
+        wait = subprocess.Popen.communicate
+        interrupted = []
+
+        def interrupt(process: subprocess.Popen, *args: object, **kwargs: object) -> object:
+            if interrupted:
+                return wait(process, *args, **kwargs)
+            while not self.beat.exists() or not self.beat.stat().st_size:
+                time.sleep(0.05)
+            interrupted.append(process)
+            raise KeyboardInterrupt
+
+        with patch.object(subprocess.Popen, "communicate", interrupt), self.assertRaises(KeyboardInterrupt):
+            self.run_parent(timeout=15)
+        self.assert_child_ended()
 
 
 if __name__ == "__main__":
