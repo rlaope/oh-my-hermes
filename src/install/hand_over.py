@@ -56,7 +56,7 @@ def switch(paths: OmhPaths, on: bool, *, dry_run: bool = False, anew: bool = Fal
         nonlocal record
         record, gone = written(text, before), set()
         if anew:
-            lines, lists = _body(text).splitlines(), tool_lists(text)
+            lines, lists = adapter._document_body(text).splitlines(), tool_lists(text)
             gone = {path for path in record["wrote"] if _line(lines, path) is None
                     or path.startswith(_LISTS) and "kanban" not in lists.get(path.rpartition(".")[2], [])}
             text, record = turn_off(text, record).text, {"wrote": {}, "made": []}
@@ -144,15 +144,9 @@ def tool_lists(text: str, section: str = _LISTS) -> dict[str, list[str]]:
     return lists
 
 
-def _body(text: str) -> str:
-    with suppress(ValueError):
-        return adapter._document_parts(text)[1]
-    return text
-
-
 def _everywhere(text: str) -> list[str] | None:
     """The top-level `toolsets`, None without one."""
-    lines = _body(text.removeprefix("\ufeff")).splitlines()
+    lines = adapter._document_body(text).splitlines()
     if (at := _line(lines, _ALL)) is None:
         return None
     end = next((i for i in range(at + 1, len(lines)) if adapter._ends_top_level_node(lines[i]) and lines[i][0] != "-"), len(lines))
