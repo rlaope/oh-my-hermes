@@ -17,6 +17,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
 import omher_bridge as ob  # noqa: E402
+from symlink_support import CAN_SYMLINK  # noqa: E402
 from test_bridge import BridgeCase, Env  # noqa: E402
 
 WIN = r"C:\Users\demo\AppData\Local\hermes\cache\documents\native-inputs\a65f\upload_7f31ecj4.png"
@@ -151,7 +152,8 @@ class UserPictureMedia(BridgeCase):
             for f in (pic, att, outside, secret, store / "notes.txt", store / "never.png", store / "slack.png",
                       store / "bot.png"):
                 f.write_bytes(b"\x89PNG-ish")
-            (store / "link.png").symlink_to(secret)
+            if CAN_SYMLINK:
+                (store / "link.png").symlink_to(secret)
             hint = lambda p: f"[Image attached at: {p}]"
             self._db(prof, [
                 ("main", "user", f"look\n\n{hint(pic)}\n{hint(outside)}\n{hint(store / 'link.png')}\n"

@@ -15,9 +15,11 @@ from pathlib import Path
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
 import omher_bridge as ob  # noqa: E402
+from symlink_support import CAN_SYMLINK, NO_SYMLINK  # noqa: E402
 
 # The fixture repositories do not depend on the runner's own git config: no global or system file, a fixed user, a
 # fixed first branch, and no line-end conversion (a Windows runner's checkout may set `core.autocrlf`).
@@ -195,6 +197,7 @@ class Stamp(unittest.TestCase):
         self.assertIsNone(ob.folder_git_stamp(str(repo)))
         self.assertLess(time.monotonic() - t, 2)
 
+    @unittest.skipUnless(CAN_SYMLINK, NO_SYMLINK)
     def test_a_link_in_place_of_a_small_file_is_not_followed(self):
         """HEAD (or a worktree's `.git` file) swapped for a link to a real one reads as nothing: the open does not
         follow a link (O_NOFOLLOW where the system has it, else a link is refused before the open)."""

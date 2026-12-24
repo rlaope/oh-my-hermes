@@ -12,8 +12,10 @@ import unittest
 BRIDGE_DIR = Path(__file__).resolve().parents[1]
 if str(BRIDGE_DIR) not in sys.path:
     sys.path.insert(0, str(BRIDGE_DIR))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import omher_bridge as ob
+from symlink_support import CAN_SYMLINK
 
 
 class _WS:
@@ -69,9 +71,10 @@ class RealHomeDetection(unittest.TestCase):
             root.mkdir()
             env = {"HOME": home}
             self.assertTrue(ob.is_real_hermes_home(Path(home) / "x" / ".." / ".hermes", env, "darwin"))
-            link = Path(home) / "link-to-hermes"
-            link.symlink_to(root)
-            self.assertTrue(ob.is_real_hermes_home(link, env, "darwin"))
+            if CAN_SYMLINK:
+                link = Path(home) / "link-to-hermes"
+                link.symlink_to(root)
+                self.assertTrue(ob.is_real_hermes_home(link, env, "darwin"))
             upper = Path(home) / ".HERMES"
             if upper.exists():  # a case-insensitive file system (macOS' default APFS)
                 self.assertTrue(ob.is_real_hermes_home(upper, env, "darwin"))

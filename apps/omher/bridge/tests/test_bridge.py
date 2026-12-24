@@ -14,9 +14,11 @@ from unittest import mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
 import omher_bridge as ob  # noqa: E402
+from symlink_support import CAN_SYMLINK, NO_SYMLINK  # noqa: E402
 from websockets.asyncio.client import connect  # noqa: E402
 from websockets.exceptions import InvalidStatus  # noqa: E402
 
@@ -3809,8 +3811,9 @@ class Media(BridgeCase):
              "fake": out / "fake.png", "like": out / "like.png"}
         for p in f.values():
             p.write_bytes(b"\x89PNG-ish")
-        (out / "link.png").symlink_to(f["secret"])
-        (out / "inner.png").symlink_to(f["png"])
+        if CAN_SYMLINK:
+            (out / "link.png").symlink_to(f["secret"])
+            (out / "inner.png").symlink_to(f["png"])
         (out / "dir.png").mkdir()
         return f
 
@@ -3843,8 +3846,9 @@ class Media(BridgeCase):
             self.assertNotIn("data_base64", info["result"])
             self.assertEqual(info["result"]["size"], 8)
             self.assertTrue((await s.req("media.read", bot="kami", path=str(f["slack"])))["ok"], "elsewhere session")
-            self.assertTrue((await s.req("media.read", bot="kami", path=str(out / "inner.png")))["ok"],
-                            "a symlink inside its own folder")
+            if CAN_SYMLINK:
+                self.assertTrue((await s.req("media.read", bot="kami", path=str(out / "inner.png")))["ok"],
+                                "a symlink inside its own folder")
             # a thread (or folder chat) omher made is the bot's own chat too: what it sends there plays in the thread
             self.assertTrue((await s.req("media.read", bot="kami", path=str(f["thread"])))["ok"], "a thread's answer")
             for path, why in [(f["user"], "a user message"), (f["cli"], "a cli session"), (f["sub"], "a subagent"),
@@ -4827,6 +4831,7 @@ class CliRunsClaude(unittest.TestCase):
                                  "message": {"content": [{"type": "tool_use", "id": "x", "name": "Agent"}]}}) + "\n")
         self.assertEqual(cli.list("claude", None, 0.0)["runs"][0]["counts"]["nodes"], 3)
 
+    @unittest.skipUnless(CAN_SYMLINK, NO_SYMLINK)
     def test_a_symlinked_project_folder_is_refused(self):
         import shutil
         outside = self.root / "elsewhere"
@@ -4999,6 +5004,8 @@ class CliRunsOmoFolder(unittest.TestCase):
         # asked for another folder (or for none), the records inside this one are not read
         self.assertEqual(cli.list("omo", str(Path(self._d.name) / "elsewhere"), 0.0)["runs"], [])
         self.assertEqual(cli.list("omo", None, 0.0)["runs"], [])
+        if not CAN_SYMLINK:
+            self.skipTest(NO_SYMLINK)
         # a linked .omo, or a linked senpi-task inside it, is skipped
         for link in (".omo", "senpi-task"):
             other = Path(self._d.name) / f"linked-{link.strip('.')}"
@@ -5661,7 +5668,8 @@ class Usage(unittest.TestCase):
         )
         logs_dir = h / ".gemini" / "antigravity-cli" / "brain" / "conv-link" / ".system_generated" / "logs"
         logs_dir.mkdir(parents=True)
-        (logs_dir / "transcript.jsonl").symlink_to(secret_file)
+        if CAN_SYMLINK:
+            (logs_dir / "transcript.jsonl").symlink_to(secret_file)
 
         self.assertIsNone(ob._agy_usage(h, now))
         r = ob.read_usage(h, now=now, which=lambda c: "/usr/local/bin/agy" if c == "agy" else None)
@@ -5693,7 +5701,8 @@ class Usage(unittest.TestCase):
             ("s9", "evil", "evilprov", "", "", "", 1, 1000, 1000, 0, 5.0, 5.0, now - 100),
         ])
         (hermes / "profiles" / "linked").mkdir(parents=True)
-        (hermes / "profiles" / "linked" / "state.db").symlink_to(outside_db)
+        if CAN_SYMLINK:
+            (hermes / "profiles" / "linked" / "state.db").symlink_to(outside_db)
 
         rows = ob.read_api_usage(hermes, now=now)
         self.assertEqual([r["provider"] for r in rows], ["og", "deepseek", "custom"])
@@ -5945,12 +5954,13 @@ class Usage(unittest.TestCase):
             ("s2", "nano", "deepseek", "", "", "", 1, 50, 10, 0, 1e-7, 0.0, now - 600),
         ])
         # Profile whose -wal sidecar is a symlink: must be skipped cleanly
-        wal_target = h / "outside-wal"
-        wal_target.write_bytes(b"")
-        prof_db = self._make_state_db(hermes / "profiles" / "symwal" / "state.db", [
-            ("s3", "bad", "symprov", "", "", "", 1, 1000, 1000, 0, 1.0, 1.0, now - 100),
-        ])
-        Path(f"{prof_db}-wal").symlink_to(wal_target)
+        if CAN_SYMLINK:
+            wal_target = h / "outside-wal"
+            wal_target.write_bytes(b"")
+            prof_db = self._make_state_db(hermes / "profiles" / "symwal" / "state.db", [
+                ("s3", "bad", "symprov", "", "", "", 1, 1000, 1000, 0, 1.0, 1.0, now - 100),
+            ])
+            Path(f"{prof_db}-wal").symlink_to(wal_target)
 
         rows = {r["provider"]: r for r in ob.read_api_usage(hermes, now=now)}
         self.assertEqual(set(rows), {"og", "deepseek"})
@@ -6162,7 +6172,8 @@ class Accounts(unittest.TestCase):
         keep = h / "keep"
         keep.mkdir()
         (h / ".omher/accounts/claude").mkdir(parents=True)
-        (h / ".omher/accounts/claude/link").symlink_to(keep)
+        if CAN_SYMLINK:
+            (h / ".omher/accounts/claude/link").symlink_to(keep)
         for cli, aid in (("claude", "../../keep"), ("claude", ".."), ("claude", "/tmp"), ("claude", "default"),
                          ("claude", "a/b"), ("claude", ""), ("bash", "x"), ("claude", None), ("claude", "link")):
             with self.assertRaises(ob.BridgeError, msg=(cli, aid)):

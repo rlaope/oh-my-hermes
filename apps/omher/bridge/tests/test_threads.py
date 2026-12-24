@@ -18,6 +18,7 @@ sys.path.insert(0, str(HERE.parent))
 
 import omher_bridge as ob  # noqa: E402
 import test_bridge  # noqa: E402
+from symlink_support import CAN_SYMLINK, NO_SYMLINK  # noqa: E402
 from test_bridge import BridgeCase, Env, FakeClient, GatewayRPCError, LEGACY_ONLY, MAIN_STORED  # noqa: E402
 
 
@@ -1238,6 +1239,7 @@ class Threads(BridgeCase):
             self.assertEqual(res["s-0"], "/work/s-0")
             self.assertEqual(res["s-599"], "/work/s-599")
 
+    @unittest.skipUnless(CAN_SYMLINK, NO_SYMLINK)
     def test_read_session_cwds_refuses_immutable_fallback_when_symlinked_db_or_sidecar_exists(self):
         """If ro_uri fails, read_session_cwds never falls back to immutable=1 when the resolved DB target has
         a -wal/-shm/-journal sidecar or when a sidecar path is a symlink (even dangling)."""

@@ -16,9 +16,11 @@ from pathlib import Path
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
 import omher_bridge as ob  # noqa: E402
+from symlink_support import CAN_SYMLINK, NO_SYMLINK  # noqa: E402
 
 ob._ensure_omh_importable()
 from omh.memory import approve_project_memory_candidate, capture_project_memory_candidate  # noqa: E402
@@ -137,6 +139,8 @@ class MemoryBridgeOpsTest(unittest.TestCase):
                 asyncio.run(bridge.op_memory_export_wiki({"output_dir": bad}))
             self.assertEqual(ctx.exception.code, "bad_request")
 
+        if not CAN_SYMLINK:
+            self.skipTest(NO_SYMLINK)
         real_dir = self.root / "real-vault"
         real_dir.mkdir()
         link_dir = self.root / "link-vault"
@@ -161,6 +165,8 @@ class MemoryBridgeOpsTest(unittest.TestCase):
         self.assertEqual(png_path.read_bytes(), assets["png"].read_bytes())
         self.assertTrue(png_path.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
 
+        if not CAN_SYMLINK:
+            self.skipTest(NO_SYMLINK)
         # Refuses symlinked target file
         victim = self.root / "victim.png"
         victim.write_bytes(b"original")
@@ -387,12 +393,13 @@ class MemoryBridgeOpsTest(unittest.TestCase):
             asyncio.run(bridge._auto_sync_discord_emoji({"name": "default", "path": self.hermes_home}))
 
     def test_env_reader_refuses_symlink_and_fifo_and_export_icons_wraps_oserror(self) -> None:
-        secret_file = self.root / "real-secret.env"
-        secret_file.write_text(f"DISCORD_BOT_TOKEN={FAKE_TOKEN}\n", encoding="utf-8")
-        env_link = self.hermes_home / ".env"
-        env_link.symlink_to(secret_file)
-        self.assertIsNone(ob._read_discord_bot_token(self.hermes_home))
-        env_link.unlink()
+        if CAN_SYMLINK:
+            secret_file = self.root / "real-secret.env"
+            secret_file.write_text(f"DISCORD_BOT_TOKEN={FAKE_TOKEN}\n", encoding="utf-8")
+            env_link = self.hermes_home / ".env"
+            env_link.symlink_to(secret_file)
+            self.assertIsNone(ob._read_discord_bot_token(self.hermes_home))
+            env_link.unlink()
 
         if hasattr(os, "mkfifo"):
             fifo_path = self.hermes_home / ".env"
