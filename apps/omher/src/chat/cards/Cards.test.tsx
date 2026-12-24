@@ -131,3 +131,55 @@ describe("open approval card", () => {
     expect(render({ command: "", title: "Allow access?" })).toContain(">Allow access?<");
   });
 });
+
+describe("a card that lists several jobs", () => {
+  const jobs = [
+    { index: 1, name: "Pack", summary: '"Pack" (once, Fri 08:00): remind me to pack; results go to this chat' },
+    { index: 2, name: "Water", summary: '"Water" (every day at 9am): water the plants' },
+  ];
+  const card: ApprovalItem = {
+    kind: "approval", id: "a3", ts: 1, request_id: "a3", command: '<cronjob_manage> (schedule "Pack")', choices: ["once", "deny"], jobs,
+    title: `Schedule these 2 jobs:\n1. ${jobs[0].summary}\n2. ${jobs[1].summary}\nWhy: you said "a trip, and the plants"`,
+  };
+  const render = (patch: Partial<ApprovalItem> = {}) => renderToStaticMarkup(<Cards bot="kami" item={{ ...card, ...patch }} />);
+  const allow = (html: string) => /<button[^>]*data-choice="once"[^>]*>/.exec(html)![0];
+  afterEach(() => setLang("en"));
+
+  it("shows every job ticked, whole and once, with the reason and without Hermes' stand-in command", () => {
+    const html = render();
+    expect(html).toContain('aria-label="Schedule these 2 jobs?"');
+    expect(html.match(/type="checkbox"[^>]*checked=""/g)).toHaveLength(2);
+    expect(html.match(/remind me to pack; results go to this chat/g)).toHaveLength(1);
+    expect(text(html)).toContain("Why: you said");
+    expect(text(html)).toContain("2 of 2 selected");
+    expect(html).not.toContain("cronjob_manage");
+    expect(allow(html)).not.toContain("disabled");
+    // a digit would read as a job's number, so none answers the card
+    expect(html).not.toContain("aria-keyshortcuts");
+  });
+
+  it("keeps Hermes' own text whole when it differs from the rows", () => {
+    expect(text(render({ title: "Schedule these 2 jobs:\n1. something else" }))).toContain("1. something else");
+  });
+
+  it("cannot be allowed with nothing ticked, and says why; Deny still can", () => {
+    const html = render({ off: [1, 2] });
+    expect(allow(html)).toContain("disabled");
+    expect(text(html)).toContain("Nothing is selected.");
+    expect(/<button[^>]*data-choice="deny"[^>]*>/.exec(html)![0]).not.toContain("disabled");
+  });
+
+  it("afterwards names the jobs that were allowed, or all of a denied card", () => {
+    expect(text(render({ off: [1], resolved: "once" }))).toBe("✓Allowed · Water");
+    expect(text(render({ off: [1], resolved: "deny" }))).toBe("✕Denied · Pack, Water");
+  });
+
+  it.each(["en", "ko", "ja", "zh"] as const)("a card omher cannot read says so and offers Deny alone (%s)", (lang) => {
+    setLang(lang);
+    const html = render({ jobs: undefined, denyOnly: true, choices: ["deny"] });
+    expect(html).toContain('data-testid="card-deny-only"');
+    expect(html.match(/data-choice=/g)).toHaveLength(1);
+    expect(html).toContain('data-choice="deny"');
+    expect(html).not.toContain("card-shell");
+  });
+});

@@ -1193,7 +1193,7 @@ export function createPushService({
     const requestId = ev.request_id;
     const promptKey = occurrence(type, bot, session, requestId);
     if (settledPrompts.has(promptKey)) return;
-    const fingerprint = sha256Hex(JSON.stringify([ev.command, ev.title, ev.question, ev.choices, ev.multi_select, ev.questions]));
+    const fingerprint = sha256Hex(JSON.stringify([ev.command, ev.title, ev.question, ev.choices, ev.multi_select, ev.questions, ev.jobs]));
     const prior = livePrompts.get(promptKey);
     const deadline = ev.timeout_s == null ? Infinity : Number.isFinite(ev.timeout_s) && ev.timeout_s > 0
       ? Date.now() + Math.min(Math.floor(ev.timeout_s * 1000), 0x7fffffff) : 0;
@@ -1206,12 +1206,15 @@ export function createPushService({
     if (livePrompts.size >= MAX_TRACKED_MAPS) return;
     const tag = "ask:" + crypto.randomBytes(16).toString("hex");
     const choices = Array.isArray(ev.choices) ? ev.choices : [];
-    const raw = approval ? ev.command : ev.question;
+    // A card that lists jobs is allowed only on the card, where each one can be read and unticked. Its command names
+    // the first job alone, so the banner says them all or nothing.
+    const jobs = approval && Array.isArray(ev.jobs) && ev.jobs.length ? ev.jobs : null;
+    const raw = jobs ? jobs.map((j) => j?.name).join(", ") : approval ? ev.command : ev.question;
     const legible = fitsBanner(raw, 96) && fitsBanner(bot, 36);
     const actions = [];
     const optionMap = new Map();
     if (legible && approval) {
-      if (choices.includes("once")) actions.push({ id: "once", localizedTitle: (l) => COPY[l].allow });
+      if (choices.includes("once") && !jobs) actions.push({ id: "once", localizedTitle: (l) => COPY[l].allow });
       if (choices.includes("deny")) actions.push({ id: "deny", localizedTitle: (l) => COPY[l].deny });
     } else if (legible && !approval && choices.length === 2 && !ev.multi_select && !Array.isArray(ev.questions)
       && choices.every(c => fitsBanner(c, 24))

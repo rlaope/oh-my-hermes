@@ -217,7 +217,8 @@ UI (React in a Tauri window)  ⇄  bridge (Python, loopback WebSocket)  ⇄  the
   The approval prompt shows the command when Hermes
   supplies one. Use **More approval options** for session access when offered, or to inspect the OMH rule
   behind a plugin request. With the prompt focused, 1 denies, 2 allows once and 3 allows for the session
-  when that choice is available. From this version on, omher also
+  when that choice is available. When Hermes proposes several scheduled jobs at once (v1.1.0), the card lists
+  them with a checkbox each: only the ticked ones are saved. From this version on, omher also
   keeps up to 2,048 confirmed approval choices on this computer in `~/.omher/approval-history.json`. An old
   command with no recorded choice shows the step alone. The file contains no command text or usable permissions.
   Reopening a receipt never reruns a command or accepts a request ([rule 101](../../docs/OMHER-BOUNDARY.md)).
