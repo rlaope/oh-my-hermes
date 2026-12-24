@@ -9,6 +9,18 @@ All notable changes will be documented here.
   - After a reconnect, a chat attaches again even when a read from the old connection never finished, and Elsewhere asks once for a fresh list instead of showing old rows (#4134, by @vivekmyers).
   - After a `/login` to an account whose window resets earlier than the last one's, the usage card shows the new account's numbers at once. An idle terminal still showing the last account does not bring the old ones back (#4144).
   - Dictation in a terminal works again on the phone page (#4124).
+- **omher: what you send is always in view, and the phone's model picker fits.**
+  - A message you send goes to the bottom of the chat, also right after you opened a
+    work log or while the bot works, and an approval it raises shows with it.
+    Messages that arrive never move you while you read further up.
+  - Opening the bottom terminal keeps the last message of the chat in view.
+  - The model picker stays inside its box on a phone and in a short window: the
+    list scrolls, and the reasoning levels and footer stay in place.
+  - The "hide snow" button over the message box is gone. The switch is in
+    **Settings › General › Appearance**, Composer aura, and your choice is kept.
+  - Smaller fixes: no "/" after a bot's name when it has no other places, side panel
+    headings as written ("Kami's plans") and on the left, and no slice of an unread
+    mark where the bot list is cut.
 - **omher: unread answers and typing show on the bot's face.** In the sidebar, a
   round mark on the picture counts the answers you have not read, `1` to `9` and
   then `9+`. While the bot writes, three moving dots show there. Both were small
