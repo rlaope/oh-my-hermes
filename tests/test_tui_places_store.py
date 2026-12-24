@@ -127,6 +127,10 @@ class PlacesStoreTest(unittest.TestCase):
         size = store.MAX_FILE_PREVIEW_BYTES * 2
         start = time.process_time()
         self.assertEqual(store._extract_media_refs('\n' * size + '  MEDIA: /tmp/보고서.png'), ['/tmp/보고서.png'])
+        blanks = ' ' * 200_000
+        self.assertEqual(store._extract_media_refs(f'MEDIA:{blanks}\r'), [])
+        self.assertEqual(store._extract_media_refs(f'MEDIA:{blanks}/tmp/a b.png \r\nMEDIA: /tmp/c.png'),
+                         ['/tmp/a b.png', '/tmp/c.png'])
         for unit in ('<', '<script', '<script>', '<style >', '< a'):
             store._html_to_inert_text(unit * (size // len(unit)))
         self.assertLess(time.process_time() - start, 5)

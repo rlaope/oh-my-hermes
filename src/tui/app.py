@@ -551,6 +551,9 @@ LIST_TAKEN_NOTICE = "{command}'s list came while another one was open, so it did
 LIST_LOADING_NOTICE = "A list is already on its way from Hermes: run {command} again once it opens."
 # A draft typed while a prefill or a rewind's pick was on its way, kept before that text takes the composer.
 DRAFT_KEPT_NOTICE = "What you had typed is in this session's history: Up brings it back."
+# History holds text alone; undo puts the draft back whole.
+DRAFT_WITH_IMAGES_KEPT_NOTICE = ("What you had typed is in this session's history: Up brings its text back. "
+                                 "Ctrl+_ (undo) brings it back with its images.")
 # A slash command's answer that came after the person switched away from the session it ran in.
 SLASH_LEFT_NOTICE = "/{name} answered after you left its session, so nothing it returned ran here."
 # The answers that act (send a prompt, fill the draft, run another command): none acts once its session was left.
@@ -7033,11 +7036,11 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
 
     def _keep_draft(self, draft: Composer, replacing: str) -> None:
         """Text that arrived on its own is about to replace `draft`: what the person typed there, unless it is that
-        same text, goes to this session's history first, and a notice says Up brings it back."""
+        same text, goes to this session's history first, and a notice says what brings it back."""
         typed = draft.expanded()
         if typed.strip() and typed.strip() != replacing.strip():
             draft.record(typed, sent=False)
-            self.transcript.add_notice(DRAFT_KEPT_NOTICE)
+            self.transcript.add_notice(DRAFT_WITH_IMAGES_KEPT_NOTICE if draft.images else DRAFT_KEPT_NOTICE)
 
     def _remember(self, text: str) -> None:
         """A line the composer recorded goes to the end of Hermes' history file too (best effort)."""
@@ -12887,7 +12890,9 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 if previous is None:
                     inbox = 0
         elif snap.view == "signals":
-            signals = sum(card.status == "active" for card in snap.initiatives) if snap.inspection.ok else 0
+            # A watch that needs action is the chip's own count already (`watch_pulse`).
+            signals = (sum(card.status == "active" and card.source != "watch" for card in snap.initiatives)
+                       if snap.inspection.ok else 0)
         self.set_places_counts(inbox=inbox, signals=signals)
 
     def _take_places(self) -> None:

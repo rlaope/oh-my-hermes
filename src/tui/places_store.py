@@ -56,8 +56,9 @@ _EPOCH_MAX = 4_102_444_800.0  # 2100-01-01T00:00:00Z
 
 _PROFILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _BOARD_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
-# Blanks before MEDIA: never cross a line: with `\s*` a run of empty lines was rescanned from each of them.
-_MEDIA_LINE_RE = re.compile(r"(?m)^[^\S\r\n]*MEDIA:[^\S\r\n]*([^\r\n]+)$")
+# Blanks before MEDIA: never cross a line: with `\s*` a run of empty lines was rescanned from each of them. The rest of
+# the line is one run, its blanks stripped by the caller: two runs that both take blanks are quadratic when `$` fails.
+_MEDIA_LINE_RE = re.compile(r"(?m)^[^\S\r\n]*MEDIA:([^\r\n]+)")
 _FENCED_CODE_RE = re.compile(r"```.*?```", re.DOTALL)
 _INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
 # An unclosed script or style runs to the end, as in a browser, so no opening tag is ever scanned twice.
