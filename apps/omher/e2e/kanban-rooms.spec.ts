@@ -64,11 +64,12 @@ test.beforeEach(async () => {
     updated_at: NOW - 120,
     pending_actions: [
       {
-        kind: "blocked",
+        kind: "approval",
         member_id: "kami",
         display_name: "Kami",
         task_id: "t1",
         execution_generation: 1,
+        request_id: "request-1",
         description: "Approve the release note",
       },
     ],
@@ -176,8 +177,9 @@ for (const approval of [true, false]) {
       const seed = (label: string) => mock("mock.roomSeed", {
         room_id: "room-need", name: "Docs Review", members: ["kami", "friren"], driver_status: "blocked",
         pending_actions: ["kami", "friren"].map((member_id, i) => ({
-          kind: "blocked", member_id, display_name: member_id, task_id: `task-${i}`, execution_generation: i + 1,
-          description: `${label} for ${member_id}`, ...(approval ? { request_id: `request-${i}` } : {}),
+          kind: approval ? "approval" : "retry", member_id, display_name: `${label} for ${member_id}`,
+          task_id: `task-${i}`, execution_generation: i + 1,
+          ...(approval ? { request_id: `request-${i}`, command: "pnpm test" } : {}),
         })),
       });
       await seed("Waiting");

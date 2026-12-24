@@ -12847,6 +12847,28 @@ _ANY_ESC = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]?|\][^\x07\x1b]*(?:\x07|\x1b\\
 _PAGE_CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 
+def ask_text(value: Any, *, shell: bool = False) -> str:
+    """A Room approval's own words, whole, since Allow must not answer words the person could not read: secrets masked,
+    and a character that draws nothing or reorders the line written as its escape, as Hermes does it (a member on
+    another computer can run a Hermes that does not). In a ``shell`` command a secret ends where the shell starts
+    something else, so `token=$(…)` and `secret=a|sh` keep what they run. "" for anything but text."""
+    import unicodedata
+
+    def mask(s: str) -> str:
+        return "".join(mask_secrets(part) for part in re.split(r"((?<!\\)[|$`(])", s)) if shell else mask_secrets(s)
+
+    def hidden(ch: str) -> bool:
+        kind = unicodedata.category(ch)
+        return ch not in "\n\t" and (kind[0] == "C" or kind in ("Zl", "Zp"))
+
+    text = value.strip() if isinstance(value, str) else ""
+    plain = "".join(ch for ch in text if not hidden(ch))
+    masked = mask(plain)
+    if masked != plain and plain != text:  # escapes left inside a token would keep it from being masked
+        return f"{masked} ⟨+{len(text) - len(plain)} hidden characters⟩"
+    return mask("".join(ch.encode("unicode_escape").decode("ascii") if hidden(ch) else ch for ch in text))
+
+
 def mask_coloured(text: str) -> str:
     """`mask_secrets` for text the page draws with its colour codes (rule 57's error, the session view's step input and
     result): masked as the text without its escape sequences, so a code before or inside a token (`grep --color`'s
@@ -26083,14 +26105,15 @@ class Bridge:
             }
             if isinstance(pa.get("request_id"), str) and pa["request_id"].strip():
                 pa_entry["request_id"] = pa["request_id"].strip()
-            if isinstance(pa.get("command"), str) and pa["command"].strip():
-                pa_entry["command"] = mask_secrets(pa["command"].strip())[:300]
-            if isinstance(pa.get("description"), str) and pa["description"].strip():
-                pa_entry["description"] = mask_secrets(pa["description"].strip())[:300]
-            if isinstance(pa.get("reason"), str) and pa["reason"].strip():
-                pa_entry["reason"] = mask_secrets(pa["reason"].strip())[:300]
-            if isinstance(pa.get("approval"), dict) and pa["approval"].get("jobs"):
-                pa_entry["deny_only"] = True  # Hermes' room answer cannot name jobs: it refuses to allow this card
+            ask = pa.get("approval")  # Hermes' room driver puts all it asks in here; a retry row has none
+            if isinstance(ask, dict):
+                for key, name in (("command", "command"), ("description", "description"), ("reason", "why")):
+                    if text := ask_text(ask.get(name), shell=key == "command"):
+                        pa_entry[key] = text
+                # Hermes' room answer cannot name jobs, so it refuses to allow a card that lists them. One with no
+                # text says nothing a person could allow.
+                if ask.get("jobs") or not (pa_entry.get("command") or pa_entry.get("description")):
+                    pa_entry["deny_only"] = True
             pending_actions.append(pa_entry)
 
         raw_ctx = res.get("context") if isinstance(res.get("context"), dict) else {}

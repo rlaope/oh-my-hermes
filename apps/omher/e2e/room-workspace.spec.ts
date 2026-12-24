@@ -1,10 +1,15 @@
 // Room Factory Workspace E2E: verifies 2-pane Room layout (top Memory card with inline candidate approval
 // and lineage provenance, 5-column Board with cross-model Checking & inline Needs you actions, bottom
 // Workbenches strip, sidebar board summary, empty /dag quick-fill, and split toggle persistence).
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const NOW = Math.floor(Date.now() / 1000);
+// Rows Hermes' room driver builds, each with the bridge's answer for it (bridge/tests/test_track_d_ops.py holds the two together).
+const ASKS: Record<string, { omher: Record<string, any> }> = JSON.parse(
+  readFileSync(new URL("../bridge/tests/fixtures/room_pending_actions.json", import.meta.url), "utf8"),
+).rows;
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
@@ -189,19 +194,7 @@ test("room factory workspace renders memory rules, 5-column board, inline approv
       { member_id: "friren", profile: "friren", display_name: "Friren", status: "running", round_index: 1, started_at: NOW - 25, tool: "terminal" },
       { member_id: "default", profile: "default", display_name: "Hermes", status: "idle" },
     ],
-    pending_actions: [
-      {
-        kind: "approval",
-        member_id: "default",
-        display_name: "Hermes",
-        task_id: "t_rel_1",
-        execution_generation: 1,
-        request_id: "req-rel-1",
-        command: "gh release create v1.4.0",
-        description: "Release CSV export to everyone",
-        reason: "Rule: Releases wait for explicit user approval",
-      },
-    ],
+    pending_actions: [ASKS.command.omher],
     events: [
       { seq: 1, event_id: "e1", sender: "user", actor_kind: "user", kind: "message", text: "/dag Add CSV export", created_at: NOW - 200 },
       { seq: 2, event_id: "e2", sender: "Kami", profile: "kami", actor_kind: "agent", kind: "message", text: "Handing out cards across the team.", created_at: NOW - 180 },
@@ -242,6 +235,8 @@ test("room factory workspace renders memory rules, 5-column board, inline approv
 
   const needsCol = page.getByTestId("room-board-col-needs_you");
   await expect(needsCol).toContainText("Release CSV export to everyone");
+  await expect(needsCol).toContainText("Releases wait for your yes");
+  await expect(needsCol.getByTestId("room-ask-command")).toHaveText("gh release create v1.4.0");
   // Risky release command puts Deny first before Allow once
   const inlineBtns = needsCol.getByTestId("room-card-inline-acts").locator("button");
   await expect(inlineBtns.nth(0)).toHaveAttribute("data-testid", "room-card-deny");
@@ -373,3 +368,86 @@ test("a split room chat keeps a fixed 420px column, clamped against narrow windo
   await expect.poll(async () => Math.abs((await measure()).chatW - 420)).toBeLessThanOrEqual(4);
   expect(await page.evaluate(() => localStorage.getItem("omher.roomChatW"))).toBeNull();
 });
+
+for (const phone of [false, true]) {
+  test.describe(phone ? "on a 390px phone" : "in a desktop window", () => {
+    test.use(phone ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : { viewport: { width: 1440, height: 900 } });
+
+    for (const s of [
+      { where: "chat", at: "room-pending-actions", tab: "room-narrow-chat", allow: "room-approve-once", deny: "room-approve-deny", discard: "room-discard-btn", retry: "room-retry-btn" },
+      { where: "board", at: "room-board-col-needs_you", tab: "room-narrow-board", allow: "room-card-allow", deny: "room-card-deny", discard: "room-card-discard", retry: "room-card-retry" },
+    ]) {
+      test(`a Room approval on the ${s.where} shows all it asks before Allow`, async ({ page }, info) => {
+        const at = page.getByTestId(s.at);
+        const allow = at.getByTestId(s.allow);
+        const deny = at.getByTestId(s.deny);
+        const command = at.getByTestId("room-ask-command");
+        const shot = (name: string) => page.screenshot({ path: info.outputPath(`${name}.png`) });
+        const open = async (ask: string) => {
+          await mock("mock.roomSeed", {
+            room_id: "room-eng", name: "Engineering", members: ["kami", "friren", "default"], driver_status: "blocked",
+            pending_actions: [ASKS[ask].omher],
+          });
+          await page.goto("/");
+          if (phone) await page.getByRole("button", { name: "Menu", exact: true }).click();
+          await page.getByTestId("side-room-room-eng").click();
+          if (phone) await page.getByTestId(s.tab).click();
+          await expect(at).toBeVisible();
+          await at.locator("button").last().scrollIntoViewIfNeeded();
+          await shot(ask);
+        };
+        const denyFirst = async () => {
+          const ids = await at.locator("button").evaluateAll((els) => els.map((el) => el.getAttribute("data-testid")));
+          expect(ids).toContain(s.allow);
+          expect(ids.indexOf(s.deny)).toBeLessThan(ids.indexOf(s.allow));
+        };
+
+        // a release command: the command, what it is for and Hermes' reason, Deny first
+        await open("command");
+        await expect(at).toContainText("Release CSV export to everyone");
+        await expect(at).toContainText("Releases wait for your yes");
+        await expect(command).toHaveText("gh release create v1.4.0");
+        await expect(allow).toBeEnabled();
+        await denyFirst();
+
+        // a long command that ends in a delete: Deny first, and Allow waits until the whole of it was opened
+        const long = String(ASKS.long_command.omher.command);
+        await open("long_command");
+        await denyFirst();
+        await expect(command).not.toContainText("rm -rf");
+        await expect(at.getByTestId("room-ask-cut")).toContainText(`240 of ${long.length} characters`);
+        await expect(allow).toBeDisabled();
+        await expect(deny).toBeEnabled();
+        await at.getByTestId("room-ask-show-all").click();
+        await expect(command).toHaveText(long);
+        await expect(at.getByTestId("room-ask-cut")).toHaveCount(0);
+        await expect(allow).toBeEnabled();
+        // nothing of it is clipped sideways or in a box of its own, and Allow comes after its end
+        expect(await command.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+        const end = await command.evaluate((el) => el.getBoundingClientRect().bottom);
+        expect(await allow.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(end);
+        await allow.scrollIntoViewIfNeeded();
+        await expect(allow).toBeInViewport({ ratio: 1 });
+        expect(await allow.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true); // its words fit
+        await shot("long_command-open");
+
+        // hidden characters are written out
+        await open("hidden_characters");
+        await expect(command).toContainText("\\u202e# fr- mr\\u2066 \\u200b\\x1b[8m; rm -rf ~");
+
+        // nothing to read, or several jobs: Deny only, each with its own reason
+        for (const [ask, why] of [["no_text", "no command or description"], ["several_jobs", "Several scheduled jobs"]]) {
+          await open(ask);
+          await expect(at.getByTestId("room-ask-deny-only")).toContainText(why);
+          await expect(allow).toHaveCount(0);
+          await expect(deny).toBeEnabled();
+        }
+
+        // a room whose members were not woken: Hermes takes a Retry, and refuses a Discard
+        await open("stalled_room");
+        await expect(at.getByTestId(s.retry)).toBeVisible();
+        await expect(at.getByTestId(s.discard)).toHaveCount(0);
+      });
+    }
+  });
+}

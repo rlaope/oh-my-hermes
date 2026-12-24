@@ -1411,10 +1411,11 @@ export interface OpMap {
         task_id: string;
         execution_generation: number;
         request_id?: string;
+        /** An approval's own words, never cut (`reason` is Hermes' `why`). A retry row has none of them. */
         command?: string;
         description?: string;
         reason?: string;
-        /** It lists several scheduled jobs, which Hermes takes no allow for from a room. */
+        /** It lists several scheduled jobs, which Hermes takes no allow for from a room, or has neither command nor description. */
         deny_only?: boolean;
       }[];
       change_events?: boolean;
