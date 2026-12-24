@@ -32,7 +32,7 @@ _CREATE, _STOP, _ANSWER, _NOTE = "kanban_create", "kanban_block", "kanban_unbloc
 _READS = frozenset({"read_file", "search_files"})
 _ONLY_READS = _READS | {"kanban_show", "kanban_list"}  # what a turn no person started may use
 _LOOKUPS = _READS | {"web_search", "web_extract"}
-_MEMORY = frozenset({"omh_remember", "memory"})
+_MEMORY = frozenset({"omh_remember", "omh_memory", "memory"})
 _LOOKS = 12
 # The worker's tools: code and project files. Screen, browser and Hermes' own shell and file tools stay with the chat, where a person can
 # approve them; `project_shell` reads whether a command or an edit is for a project. A connected tool goes by its server's name: a word that
@@ -131,7 +131,7 @@ class _Turn:
     below: list[str] = field(default_factory=list)  # what goes under that answer as it stands
     marks: dict[str, int] = field(default_factory=dict)  # what counts as told once that answer is out
     looks: int = 0
-    replies: dict[str, str] = field(default_factory=dict)  # tool call -> what the chat wrote above its card for the person
+    replies: dict[str, str] = field(default_factory=dict)  # tool call that wrote a card -> what the chat wrote above it for the person
     baselines: dict[str, float] = field(default_factory=dict)  # tool call -> what the metric of its Outcome gave
     words: str = ""  # what the person just wrote
     waiting: dict[str, tuple[str, int]] = field(default_factory=dict)  # task -> board and event of a question shown before
@@ -636,30 +636,36 @@ def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | Non
     if name == _ANSWER:
         return _safe(_answer, turn, args, failed=_refuse("The answer could not be passed on. Tell the person."))
     if name in (_NOTE, _CREATE):
-        reply, title, card = chat_card.head(args.get("body"))
-        turn.replies[str(kwargs.get("tool_call_id"))] = reply
-        if name == _NOTE:
-            return _safe(_change, turn, args, title, card, failed=_refuse(
-                "Something failed on the way, so the card may be new already. Look at it with kanban_show and tell the person what is true."))
-        folder, changed = args.get("workspace_path"), {"body": card} if reply else {}
-        if isinstance(folder, str) and folder and not Path(folder).is_absolute():  # Hermes never starts a card with "."
-            folder = changed["workspace_path"] = str((_safe(runtime_paths.runtime_cwd) or Path()) / Path(folder).expanduser())
-        if "metric" in outcome_card.lines(card):
-            if isinstance(value := _safe(_baseline, turn, card, folder, failed="OMH could not measure it"), str):
-                return _refuse(f"OMH did not create this card: {value}.")
-            turn.baselines[str(kwargs.get("tool_call_id"))] = value
-            card = card if card_contract.stays_open(card) else f"Stays open: no end\n{card}"
-            changed.update(body=card, initial_status="blocked")
-        if card_contract.stays_open(card):
-            changed["max_runtime_seconds"] = open_goals.RUN_SECONDS
-        if card and card_contract.enabled(turn.home, args.get("assignee")):
-            if problem := _safe(chat_card.already_passes, card, folder):
-                return _refuse(f"OMH did not create this card: {problem}.")
-        return {"action": "modify", "args": changed} if changed else None
+        call, head = str(kwargs.get("tool_call_id")), chat_card.head(args.get("body"))
+        said = _card(turn, name, args, call, *head)
+        if not said or said["action"] != "block":
+            turn.replies[call] = head[0]
+        return said
     turn.looks += name in _LOOKUPS
     if name in _LOOKUPS and turn.looks > _LOOKS:
         return _refuse(f"Enough looked up in the chat. Answer with what you have, or give the rest to a worker with {_CREATE}.")
     return None
+
+
+def _card(turn: _Turn, name: str, args: Mapping[str, Any], call: str, reply: str, title: str, card: str) -> dict[str, Any] | None:
+    if name == _NOTE:
+        return _safe(_change, turn, args, title, card, failed=_refuse(
+            "Something failed on the way, so the card may be new already. Look at it with kanban_show and tell the person what is true."))
+    folder, changed = args.get("workspace_path"), {"body": card} if reply else {}
+    if isinstance(folder, str) and folder and not Path(folder).is_absolute():  # Hermes never starts a card with "."
+        folder = changed["workspace_path"] = str((_safe(runtime_paths.runtime_cwd) or Path()) / Path(folder).expanduser())
+    if "metric" in outcome_card.lines(card):
+        if isinstance(value := _safe(_baseline, turn, card, folder, failed="OMH could not measure it"), str):
+            return _refuse(f"OMH did not create this card: {value}.")
+        turn.baselines[call] = value
+        card = card if card_contract.stays_open(card) else f"Stays open: no end\n{card}"
+        changed.update(body=card, initial_status="blocked")
+    if card_contract.stays_open(card):
+        changed["max_runtime_seconds"] = open_goals.RUN_SECONDS
+    if card and card_contract.enabled(turn.home, args.get("assignee")):
+        if problem := _safe(chat_card.already_passes, card, folder):
+            return _refuse(f"OMH did not create this card: {problem}.")
+    return {"action": "modify", "args": changed} if changed else None
 
 
 def _baseline(turn: _Turn, card: str, folder: Any) -> float | str:
@@ -775,6 +781,8 @@ def result_note(kwargs: Mapping[str, Any]) -> str | None:
         return None
     if not isinstance(payload, dict) or not (
             tool in _READS or (_safe(_saved, payload, kwargs.get("args") or {}) if tool in _MEMORY else payload.get("ok") is True)):
+        if not looked:  # Hermes did not take the card
+            turn.replies.pop(str(kwargs.get("tool_call_id")), None)
         return None
     if looked:
         return json.dumps({**payload, "omh_next": _SAVED if tool in _MEMORY else _NEXT}, ensure_ascii=False)

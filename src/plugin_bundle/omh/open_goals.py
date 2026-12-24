@@ -332,10 +332,25 @@ def _before() -> list[str]:
 
 
 def _moved(conn: sqlite3.Connection, card: sqlite3.Row, now: float, home: Path, board: str) -> str:
-    said, rests = outcome_card.settle(conn, card, home, board)
+    event, _, due = _stands(conn, card["id"], now)
+    waits = card["status"] == "scheduled" or card["status"] == "blocked" and event and event["kind"] == "gave_up"
+    said, rests = outcome_card.settle(conn, card, home, board, card["status"] in ("todo", "ready") or bool(waits and now >= due))
     if said and not rests:
         card = conn.execute("SELECT * FROM tasks WHERE id = ?", (card["id"],)).fetchone()
     return said if rests else "; ".join(filter(None, (said, _step(conn, card, now))))
+
+
+def _stands(conn: sqlite3.Connection, task: str, now: float) -> tuple[sqlite3.Row | None, dict[str, Any], float]:
+    """(The last event that says how the card stands, its payload, when the next run is due.)"""
+    event = conn.execute("SELECT id, kind, payload, created_at FROM task_events WHERE task_id = ? AND kind IN "
+                         "('spawned', 'spawn_failed', 'scheduled', 'completed', 'gave_up', 'blocked', 'block_loop_detected') ORDER BY id DESC LIMIT 1",
+                         (task,)).fetchone()
+    payload = event and json.loads(event["payload"] or "{}") or {}
+    return event, payload, _due(_said(payload)) or (event["created_at"] if event else now) + _DAY
+
+
+def _said(payload: Mapping[str, Any]) -> str:
+    return str(payload.get("reason") or payload.get("error") or "")
 
 
 def _step(conn: sqlite3.Connection, card: sqlite3.Row, now: float) -> str:
@@ -347,10 +362,7 @@ def _step(conn: sqlite3.Connection, card: sqlite3.Row, now: float) -> str:
         limit = card["max_runtime_seconds"] or RUN_SECONDS
         return f"busy: a worker is on it since {_at(since)}" if now <= since + limit + 60 else (
             f"failed: the run of {_at(since)} is past its limit of {limit // 60} minutes")
-    event = conn.execute("SELECT id, kind, payload, created_at FROM task_events WHERE task_id = ? AND kind IN "
-                         "('spawned', 'spawn_failed', 'scheduled', 'completed', 'gave_up', 'blocked', 'block_loop_detected') ORDER BY id DESC LIMIT 1",
-                         (task,)).fetchone()
-    payload = event and json.loads(event["payload"] or "{}") or {}
+    event, payload, due = _stands(conn, task, now)
     if state in ("ready", "blocked") and event and "spawn_failed" in (event["kind"], payload.get("trigger_outcome")):
         why = f"Hermes cannot start a worker for this: {payload.get('error')}"
         first = conn.execute("SELECT MIN(created_at) FROM task_events WHERE task_id = ?1 AND kind IN ('spawn_failed', 'gave_up') AND id > COALESCE((SELECT "
@@ -368,9 +380,7 @@ def _step(conn: sqlite3.Connection, card: sqlite3.Row, now: float) -> str:
         return f"{'ended' if number else 'reached'}; {news}" if news else ""
     if asks:
         return f"paused: it waits for the person{news and '; '}{news}"
-    reason = str(payload.get("reason") or payload.get("error") or "")
-    due = _due(reason) or event["created_at"] + _DAY
-    last = f"{' '.join(_NEXT.sub('', reason).split())[:300] or 'no word from the last run'}{news and '; '}{news}"
+    last = f"{' '.join(_NEXT.sub('', _said(payload)).split())[:300] or 'no word from the last run'}{news and '; '}{news}"
     if now < due:
         return f"nothing to do before {_at(due)}. Last: {last}"
     runs = [row[0] for row in conn.execute("SELECT started_at FROM task_runs WHERE task_id = ? AND started_at > ? ORDER BY id DESC", (task, now - _DAY))]

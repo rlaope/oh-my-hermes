@@ -359,17 +359,24 @@ class ToolTests(HostCase):
         self.assertEqual(after("omh_remember", save, saved), "", "before the chat is known to be free")
         self.names()
         for tool, args, answer in (("omh_remember", save, saved), ("omh_remember", {"replaces": "r1"}, {"status": "corrected"}), ("memory", batch("add"), done),
+                                   ("omh_memory", {"action": "capture"}, saved), ("omh_memory", {"action": "correct"}, {"status": "corrected"}),
                                    ("memory", batch("remove", "add"), done), ("memory", batch("patch"), done), ("memory", {"action": "add"}, done),
                                    ("memory", batch("add", "add"), {**done, "unchanged_operations": [1]})):
             with self.subTest(args=args, answer=answer):
                 self.assertRegex(after(tool, args, answer), "watches nothing.*kanban_create.*Stays open.*Metric")
         for tool, args, answer in (("omh_remember", save, {"status": "refused"}), ("omh_remember", save, {"status": "pending_review"}),
                                    ("omh_remember", save, {"status": "already_remembered"}), ("omh_remember", {"action": "recall"}, {"status": "ok"}),
+                                   ("omh_memory", {"action": "confirm"}, {"status": "confirmed"}), ("omh_memory", {"action": "retire"}, {"status": "retired"}),
                                    ("memory", batch("remove"), done), ("memory", {"action": "remove"}, done), ("memory", batch("add"), {"success": False}),
                                    ("memory", batch("add"), {"success": True, "staged": True}), ("memory", batch("add"), {**done, "unchanged_operations": [1]}),
                                    ("memory", {"action": "add"}, {**done, "unchanged": True}), ("memory", {"operations": 7}, done)):
             with self.subTest(args=args, answer=answer):
                 self.assertEqual(after(tool, args, answer), "")
+        self.assertEqual(self.before("kanban_create", {"title": "t", "body": f"Metric: `rm x`\n{CARD}"})["action"], "block")
+        self.assertIn("watches nothing", after("omh_remember", save, saved), "that card was refused")
+        self.before("kanban_create", {"title": "t", "body": CARD}, call="c9")
+        after("kanban_create", {}, {"error": "no such profile"})
+        self.assertIn("watches nothing", after("omh_remember", save, saved), "Hermes did not take that one")
         self.before("kanban_create", {"title": "t", "body": CARD})
         self.assertEqual(after("omh_remember", save, saved), "", "the card is written")
 

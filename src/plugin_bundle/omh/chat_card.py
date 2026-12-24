@@ -165,7 +165,8 @@ def adopt(conn: Any, task: str, home: Path, value: float | None = None) -> None:
         with kanban_db.write_txn(conn):
             kanban_db._append_event(conn, task, card_contract.GOAL, {"home": str(home)})
             if value is not None:
-                kanban_db._append_event(conn, task, card_contract.OUTCOME, {"run": 0, "value": value, "ended": "", "tokens": {0: 0}})
+                kanban_db._append_event(conn, task, card_contract.OUTCOME, {"run": 0, "value": value, "ended": "", "tokens": {0: 0},
+                                                                             "done": outcome_card.done_when(body)})
 
 
 def _reopen(conn: Any, task: str) -> None:

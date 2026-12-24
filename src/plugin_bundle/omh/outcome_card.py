@@ -7,7 +7,7 @@ own usage records, every session of the card's runs with all that was delegated 
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import closing
 from dataclasses import asdict, dataclass, field, replace
 import hashlib
@@ -16,6 +16,8 @@ from pathlib import Path
 import re
 import shlex
 import sqlite3
+import statistics
+import time
 from typing import Any, Final
 
 from . import card_contract, card_review, check_command, kanban_board_reader, kanban_lifecycle, open_goals, runtime_paths
@@ -24,6 +26,7 @@ from .sqlite_readonly import connect_readonly
 
 FIRST_SECONDS: Final = 20  # the baseline is measured inside a tool hook, which Hermes ends after 30
 _SECONDS: Final = 600
+_READINGS: Final = 5  # one alone can be a swing: a start-up time reads up to a quarter more or less by itself
 _LINE: Final = re.compile(r"^[ \t#*]*(metric|target|budget)[ \t*]*:[ \t*]*(.*?)[ \t*]*$", re.IGNORECASE | re.MULTILINE)
 _N: Final = r"(?:\d{1,3}(?:[,_]\d{3}){1,99}|\d{1,300})(?:\.\d+)?(?![,_.]?\d|e[-+]?\d)"  # read whole or not at all, and never too long for a float
 _TARGET: Final = re.compile(rf"(keep[\s*]+)?(at most|at least|<=|>=|≤|≥)\s*([-+]?{_N})", re.IGNORECASE)
@@ -56,6 +59,9 @@ class Terms:
     def met(self, value: float | None) -> bool | None:
         return None if value is None else value <= self.target if self.most else value >= self.target
 
+    def closer(self, value: float, before: float) -> bool:
+        return value < before if self.most else value > before
+
 
 @dataclass
 class State:
@@ -68,6 +74,10 @@ class State:
     undone: bool | None = False  # Done when fails since a run, wherever the number is; None: nobody has looked since that run
     stuck: bool = False  # it is blocked because OMH gets no number, and nothing followed
     answered: bool = False  # they said yes, and nothing followed: Hermes ended in between
+    given_up: str = ""  # Hermes gave up on its worker, and none has worked since: "new" until OMH looks, then "seen"
+    done: str = ""  # which Done when OMH has last looked at, or was there when the card was filed
+    before: float | None = None  # the number that the next runs have to improve
+    helped: int = 0  # the last run that improved it or left all as it should be, or the last one before their yes
     values: dict[int, list[float | None]] = field(default_factory=dict)  # run -> its number, None when none came, and what it was later; 0 is before any
     tokens: dict[int, int] = field(default_factory=dict)  # run -> what Hermes recorded for it
     sessions: dict[str, tuple[int, str]] = field(default_factory=dict)  # -> its run, and the home that holds its records
@@ -85,10 +95,26 @@ class State:
         return self.values[max(self.values)][-1]
 
     @property
+    def known(self) -> float | None:
+        return next((value for run in sorted(self.values, reverse=True) for value in reversed(self.values[run]) if value is not None), None)
+
+    @property
     def rests(self) -> bool:
-        """There is nothing for a worker to do: the number is where it should be, or nobody knows one to keep."""
+        """There is nothing for a worker to do: the number is where it should be, or nobody knows one to keep or after Hermes gave up."""
         stands = self.asked and self.asked.met(self.value)
-        return bool(stands and not self.undone or self.asked and self.asked.keep and stands is None)
+        return bool(stands and not self.undone or self.asked and stands is None and (self.asked.keep or self.given_up))
+
+    def saw(self, run: int, value: float | None, undone: bool | None) -> None:
+        """The number after that run, or one that it had later by itself."""
+        later, known = run in self.values, self.known
+        self.values.setdefault(run, []).append(value)
+        self.undone = undone
+        if value is None:
+            return
+        if self.before is None or not later and (self.asked.closer(value, self.before) or self.asked.met(value) and undone is False):
+            self.helped, self.before = run, value
+        elif later and value != known:
+            self.before = value
 
 
 def lines(body: object) -> dict[str, str]:
@@ -140,16 +166,46 @@ def measure(asked: Terms, seconds: float = _SECONDS) -> float:
     return _float(found[0])
 
 
+def _readings(asked: Terms, enough: Callable[[list[float | None]], bool] | None = None) -> tuple[list[float | None], str]:
+    """(Up to five readings, None for one that gave no number; why it gave none.) Before the proposal as many as the tool hook has time for,
+    in the loop at least two unless one is `enough`, and no third past ten minutes."""
+    seen, why, began, limit = [], "", time.monotonic(), _SECONDS if enough else FIRST_SECONDS
+    while len(seen) < _READINGS and not (enough and seen and enough(seen)):
+        spent = time.monotonic() - began
+        if len(seen) > bool(enough) and spent * (len(seen) + 1) / len(seen) > limit:
+            break
+        try:
+            seen.append(measure(asked, _SECONDS if enough else FIRST_SECONDS - spent))
+        except ValueError as error:
+            seen.append(None)
+            why = " ".join(str(error).split())
+    return seen, why
+
+
+def _middle(asked: Terms, seen: list[float | None]) -> float | None:
+    """The middle one, of two the one farther from the target; None when most gave no number."""
+    numbers = [value for value in seen if value is not None]
+    return (statistics.median_high if asked.most else statistics.median_low)(numbers) if 2 * len(numbers) >= len(seen) else None
+
+
+def _agree(asked: Terms, seen: list[float | None]) -> bool:
+    """Whether every reading says the same about the target, and missed is missed by twice what they differ among themselves."""
+    said = {asked.met(value) for value in seen}
+    return len(said) == 1 and (said != {False} or min(abs(value - asked.target) for value in seen) >= 2 * (max(seen) - min(seen)))
+
+
 # ---- what the card's events say ----
 
 
 def state(conn: sqlite3.Connection, task: str) -> State:
     now = State()
     for kind, payload in conn.execute("SELECT kind, payload FROM task_events WHERE task_id = ? AND kind IN "
-                                      "(?, 'blocked', 'completed', 'archived', 'unblocked', 'scheduled', 'claimed') ORDER BY id", (task, card_contract.OUTCOME)):
+                                      "(?, 'blocked', 'completed', 'archived', 'unblocked', 'scheduled', 'claimed', 'gave_up') ORDER BY id",
+                                      (task, card_contract.OUTCOME)):
         said = json.loads(payload or "{}") or {}
         now.answered = kind == card_contract.OUTCOME and ("yes" in said or now.answered)
         now.stuck = "stuck" in said or kind == card_contract.OUTCOME and now.stuck
+        now.given_up = "new" if kind == "gave_up" else "seen" if now.given_up and {"looked", "proposal"} & said.keys() else now.given_up
         if kind in ("completed", "archived"):  # for good, though Hermes' dashboard can take the card back
             now.ended = "closed"
         elif said.get("proposal"):
@@ -158,14 +214,15 @@ def state(conn: sqlite3.Connection, task: str) -> State:
             continue
         elif "yes" in said:
             now.asked, now.yes, now.agreed_at = Terms(**said["yes"]), True, max(now.tokens)
+            now.helped, now.before = now.agreed_at, now.known
         else:  # whoever writes adds what it saw, so nobody takes back what another one wrote meanwhile
             for run, tokens in {said.get("run", 0): 0, **said.get("tokens", {})}.items():
                 now.tokens[int(run)] = max(tokens, now.tokens.get(int(run), 0))
             if "session" in said:
-                now.sessions[said["session"]] = said["run"], said["home"]
+                now.sessions[said["session"]], now.given_up = (said["run"], said["home"]), ""
             if "value" in said:
-                now.values.setdefault(said["run"], []).append(said["value"])
-                now.ended, now.undone = now.ended or said.get("ended", ""), said.get("undone", False)
+                now.saw(said["run"], said["value"], said.get("undone", False))
+                now.ended, now.done = now.ended or said.get("ended", ""), said.get("done", now.done)
     return now
 
 
@@ -230,7 +287,9 @@ def baseline(body: str, folder: str, home: Path) -> float:
     asked = terms(body, folder)
     if other := open_one(home):
         raise ValueError(f"one Outcome at a time, and {other} is open. Tell the person: that one has to end or be stopped first")
-    value = measure(asked, FIRST_SECONDS)
+    seen, why = _readings(asked)
+    if (value := _middle(asked, seen)) is None:
+        raise ValueError(why)
     if asked.met(value) and not asked.keep:
         raise ValueError(f"`{asked.command}` gives {_amount(value)} today, so that target is reached already")
     return value
@@ -245,11 +304,14 @@ def _today(card: Mapping[str, Any], agreed: Terms) -> Terms:
         return replace(agreed, folder=folder, held=_held(agreed.argv, folder))
 
 
-def _doubts(card: Mapping[str, Any], now: State) -> tuple[str, str]:
-    """Why the last yes does not cover what comes next: other terms, or a run that nobody could count."""
+def _doubts(card: Mapping[str, Any], now: State) -> tuple[str, str, str]:
+    """Why the last yes does not cover what comes next: other terms, a run that nobody could count, or two in a row that did not help. A run
+    that nobody has measured did not."""
     uncounted = any(not tokens and run > now.agreed_at and run != card["current_run_id"] for run, tokens in now.tokens.items())
+    idle = sum(now.helped < run != card["current_run_id"] for run in now.tokens) > 1
     return ("what you agreed to was changed after your yes. " if _today(card, now.asked) != now.asked else "",
-            "Hermes recorded no tokens for one of its runs, so the budget cannot hold. " if uncounted else "")
+            "Hermes recorded no tokens for one of its runs, so the budget cannot hold. " if uncounted else "",
+            "two runs in a row brought it no closer. Shall the next one start? " if idle else "")
 
 
 def _put(conn: sqlite3.Connection, task: str, status: str, seen: str = "", **said: Any) -> int:
@@ -322,7 +384,7 @@ def hold(conn: sqlite3.Connection, card: Mapping[str, Any], session: str = "", h
         kanban_db.archive_task(conn, task)
         return "This Outcome has ended, and an ended one never starts again. End here, without another tool."
     seen = usage(now)
-    if not now.yes or not tool and (now.rests or any(_doubts(card, now))):
+    if not now.yes or not tool and (now.rests or now.given_up == "new" or any(_doubts(card, now))):
         if card["status"] in ("ready", "running"):  # the loop asks, under a number it has measured then
             kanban_db.schedule_task(conn, task, reason=f"OMH looks at it first.{open_goals.next_look()}")
         return "The person has not said yes to this Outcome as it stands, or it needs no worker now. End here, without another tool."
@@ -355,8 +417,9 @@ def brief(conn: sqlite3.Connection, card: Mapping[str, Any]) -> str:
 # ---- after a run, in the loop ----
 
 
-def settle(conn: sqlite3.Connection, card: sqlite3.Row, home: Path, board: str) -> tuple[str, bool]:
-    """Measure what the last run left, or whether a number to keep is still there, then end the Outcome, hold it for the person or let it rest.
+def settle(conn: sqlite3.Connection, card: sqlite3.Row, home: Path, board: str, due: bool = False) -> tuple[str, bool]:
+    """Measure what the last run left, whether a number to keep is still there, or, when a worker is `due`, whether it is still needed; then
+    end the Outcome, hold it for the person or let it rest.
 
     (How it stands, or "" where a goal's own steps say all of it; whether there is nothing more to do at this look.)
     """
@@ -370,52 +433,73 @@ def settle(conn: sqlite3.Connection, card: sqlite3.Row, home: Path, board: str) 
         return "it has ended already, so its card is put away again", True
     if not now.yes and now.asked and card["status"] == "blocked":
         return "", False
-    if now.answered and card["status"] == "blocked":
-        _put(conn, task, "scheduled", reason=f"The person said yes.{open_goals.next_look()}")
+    gave_up = card["status"] == "blocked" and now.given_up == "new"
+    if card["status"] == "blocked" and now.answered or now.given_up == "new" and due:
+        _put(conn, task, "scheduled", reason=f"{'The person said yes' if now.answered else 'Its day is over'}.{open_goals.next_look()}", looked=True)
         card = conn.execute("SELECT * FROM tasks WHERE id = ?", (task,)).fetchone()
+    due = due and not now.rests
     noted, run = now.used, max(now.tokens)
     usage(now)
-    changed, uncounted = _doubts(card, now) if now.yes else ("", "")
-    why, fresh = changed + uncounted, run not in now.values
+    changed, uncounted, _ = _doubts(card, now) if now.yes else ("", "", "")
+    why, fresh, problem, sure = changed + uncounted, run not in now.values, "", True
     # The only cards OMH moves: one that waits for its turn, and one that nothing but the missing number holds. Any other waits for somebody:
-    # a worker's question (Hermes puts the second one into `triage`), a review, a worker Hermes gave up on.
+    # a worker's question (Hermes puts the second one into `triage`), a review, a worker Hermes gave up on, until its day is over.
     parked = card["status"] in ("todo", "ready", "scheduled") or card["status"] == "blocked" and now.stuck
-    if asks := parked and (bool(why) or not now.yes):
+    if asks := (parked or gave_up) and (bool(why) or not now.yes):
         now.asked = _today(card, now.asked)
-    if not now.ended and (asks or fresh or parked and (now.asked.keep or now.rests)):
-        try:
-            value, problem = measure(now.asked), ""
-        except ValueError as error:
-            value, problem = None, " ".join(str(error).split())
-        stands, ended = now.asked.met(value), ""
-        undone = None if fresh or asks and now.undone else now.undone
-        if stands and not asks and (undone is None or not now.asked.keep):
+    if not now.ended and (asks or fresh or parked and (due or now.asked.keep or now.rests)):
+        asked, new = now.asked, asks or fresh
+        stood, afresh = asked.met(now.value), new or now.value is None or not asked.keep and now.rests  # one to reach may end at this look
+
+        def enough(seen: list[float | None]) -> bool:
+            """What changes nothing is read once, and a number that says both changes nothing."""
+            same = seen[0] == now.value or not due and asked.met(seen[0]) is stood
+            return same and not new and (asked.keep or not stood) or not afresh and len(set(map(asked.met, seen))) > 1
+
+        seen, problem = _readings(asked, enough)
+        value, sure = _middle(asked, seen), _agree(asked, seen)
+        if not afresh and (not sure or value is not None and min(seen) <= now.value <= max(seen)):
+            value = now.value  # it swings by itself
+        stands, ended, undone, done = asked.met(value), "", None if fresh or asks and now.undone else now.undone, now.done
+        problem = "" if value is not None else problem
+        wish = done_when(card["body"])
+        if stands and not asks and (undone is None or due and undone or sure and not asked.keep or wish not in ("", done)):
+            if not fresh:  # what the card says today counts; a run is held against what it said when that run began
+                kanban_lifecycle.unpin_card(omh_home=runtime_paths.plugin_home(), hermes_home=home, board=board, task_id=task)
+                done = wish or done
             undone = bool(problem := _not_done(home, board, task))
-            ended = "" if undone or now.asked.keep else "target"
+            ended = "" if undone or asked.keep or not sure else "target"
             problem = problem and f"The number is where it should be, but the card stays open: {problem}"
-        if fresh or ended or undone != now.undone or (value != now.value if asks else stands != now.asked.met(now.value)):
-            now.values.setdefault(run, []).append(value)
-            now.ended, now.undone = ended, undone
+        if fresh or ended or (undone, done) != (now.undone, now.done) or (value != now.value if asks or due else stands != stood):
+            now.saw(run, value, undone)
+            now.ended = ended
             with kanban_db.write_txn(conn):  # all of it or nothing: what follows is read from the card
-                _note(conn, task, run=run, value=value, ended=ended, undone=undone, tokens=now.tokens)
+                _note(conn, task, run=run, value=value, ended=ended, undone=undone, done=done, tokens=now.tokens)
                 kanban_db.add_comment(conn, task, "omh", f"{story(now)}\n{problem}".strip())
-                if now.asked.keep and not asks and not fresh and value is not None:  # a worker is due now, not when the last one said
+                if (asked.keep or now.stuck) and not new and value is not None:  # a worker is due now, not when the last one said
                     _put(conn, task, "scheduled", card["status"], reason=f"The number is {_amount(value)} now.{open_goals.next_look()}")
     elif now.used > noted:
         _note(conn, task, tokens=now.tokens)
+    idle = _doubts(card, now)[2] if now.agreed_at is not None and not now.rests else ""
     if now.ended or now.yes and not changed and now.used >= now.asked.budget:
         _end(conn, task, now)
-    elif asks:
+    elif asks or idle and (parked or gave_up):
         open_goals.quiet(conn, task)
-        _ask(conn, task, now, why)
-    elif now.asked.keep and parked and now.rests:
+        _ask(conn, task, now, f"{why}{idle}{problem and f'{problem}. '}")
+    elif parked and now.rests:
         if value is not None:
-            return f"{story(now)}; {_amount(value)} now, where it should be", True
-        if card["status"] != "blocked":
+            return f"{story(now)}; {_amount(value)} now, {'where it should be' if sure else 'and it swings, so nothing starts or ends'}", True
+        if not now.stuck:
             open_goals.quiet(conn, task)
             _put(conn, task, "blocked", card["status"], reason=f"◎ OMH: The metric gives no number, so no worker starts. {problem}",
                  kind="needs_input", stuck=True)
     return story(now), False
+
+
+def done_when(body: object) -> str:
+    """The checks that the card names, to see when they change; "" when it names none."""
+    checks = card_contract.read(body)[1]
+    return kanban_lifecycle.compute_checks_digest(checks) if checks else ""
 
 
 def _not_done(home: Path, board: str, task: str) -> str:

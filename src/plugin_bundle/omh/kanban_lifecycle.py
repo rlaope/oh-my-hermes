@@ -880,6 +880,8 @@ def verify_kanban_task(
     commands = normalize_verify_commands(contract["verify_commands"])
     checks_digest = compute_checks_digest(commands)
     target_run_id = _resolve_target_run_id(snapshot, explicit_run_id=run_id)
+    if target_run_id is None and snapshot.get("outcome"):
+        target_run_id = 0  # a number that is where it should be is looked after before its first run too
     if target_run_id is None:
         raise ValueError(f"missing_active_run:{clean_tid}")
 

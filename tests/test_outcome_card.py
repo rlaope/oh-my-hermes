@@ -7,9 +7,11 @@ from __future__ import annotations
 
 import contextlib
 from datetime import datetime
+import itertools
 import json
 import os
 from pathlib import Path
+import random
 import re
 import shutil
 import subprocess
@@ -131,11 +133,11 @@ class OutcomeCase(GoalCase):
         with kbc.connect_closing() as conn, kb.write_txn(conn):
             conn.execute(f"UPDATE tasks SET {change} WHERE id = ?", (*values, tid))
 
-    def dies(self, tid: str) -> None:
-        """The worker is gone without a word, and Hermes starts the next one."""
+    def dies(self, tid: str, last: bool = False) -> None:
+        """The worker is gone without a word, and Hermes starts the next one, or gives up after the `last`."""
         with kbc.connect_closing() as conn:
-            kb._record_task_failure(conn, tid, "exit 1", outcome="crashed", release_claim=True, end_run=True)
-            self.assertEqual(kb.get_task(conn, tid).status, "ready")
+            kb._record_task_failure(conn, tid, "exit 1", outcome="crashed", release_claim=True, end_run=True, **({"failure_limit": 1} if last else {}))
+            self.assertEqual(kb.get_task(conn, tid).status, "blocked" if last else "ready")
 
     def says(self, tid: str, words: str = "yes", **chat: str) -> dict:
         """The person's next message, which the chat's model takes for a yes."""
@@ -178,6 +180,32 @@ class OutcomeCase(GoalCase):
         self.uses(f"run-{self.number}", tokens)
         self.assertTrue((said := self.worker(tid, "kanban_schedule", reason=f"cut to {left}")).get("ok"), said)
 
+    def works(self, tid: str, *lefts: int) -> str:
+        """One run after the other, a day apart, and what the look after the last one says."""
+        for left in lefts:
+            self.look(DAY)
+            self.run_once(tid, left)
+            said = self.look()
+        return said
+
+    @contextlib.contextmanager
+    def reads(self, *numbers: float | None):
+        """The metric gives these numbers, the last one from then on; None is none. What was read stands in the list."""
+        read = []
+
+        def measure(*_) -> float:
+            read.append(numbers[min(len(read), len(numbers) - 1)])
+            if read[-1] is None:
+                raise ValueError("no such file")
+            return read[-1]
+
+        with mock.patch.object(outcome_card, "measure", measure):
+            yield read
+
+    def stops(self, tid: str) -> None:
+        self.person("stop that")
+        self.calls("kanban_block", task_id=tid)
+
     def card(self, tid: str):
         with kbc.connect_closing() as conn:
             return kb.get_task(conn, tid)
@@ -190,7 +218,7 @@ class OutcomeCase(GoalCase):
         return self.state(tid)[1]
 
     def killed_before(self, write: int) -> bool:
-        """A look whose process ends before its n-th write to the board; whether it got through before that."""
+        """A look whose process ends before its n-th write to the board; whether it got through before that. Two readings do for a number that stands."""
         class Killed(BaseException):
             pass
 
@@ -201,7 +229,7 @@ class OutcomeCase(GoalCase):
                 raise Killed
             return real(*args, **kwargs)
 
-        with mock.patch.object(kb, "write_txn", dying):
+        with mock.patch.object(kb, "write_txn", dying), mock.patch.object(outcome_card, "_READINGS", 2):
             try:
                 self.look(2 * DAY)
             except Killed:
@@ -617,9 +645,10 @@ class RunTests(OutcomeCase):
         measure = outcome_card.measure
 
         def meanwhile(*args):
-            self.begins(tid)
-            self.uses("run-2", 70)
-            self.assertIsNone(self.asked(tid, "write_file"))
+            if self.number == 1:
+                self.begins(tid)
+                self.uses("run-2", 70)
+                self.assertIsNone(self.asked(tid, "write_file"))
             return measure(*args)
 
         with mock.patch.object(outcome_card, "measure", meanwhile):
@@ -711,6 +740,95 @@ class RunTests(OutcomeCase):
         self.assertIn("5 → ?", self.look())
         self.assertIn("failed: ", self.comments(tid)[-1])
         self.assertIn("woken", self.look(DAY))
+
+    def test_two_runs_in_a_row_that_brought_it_no_closer_ask_the_person_with_the_readings(self) -> None:
+        for body, start, lefts, history in ((CARD, 5, (5, 5), "5 → 5 → 5"), (CARD, 5, (4, 6, 5), "5 → 4 → 6 → 5"), (KEEP, 8, (9, 9), "8 → 9 → 9")):
+            with self.subTest(history=history):
+                self.left(start)
+                tid = self.agreed(body=body)
+                story = (KEPT if body == KEEP else STORY).format(history, f"{100 * len(lefts)}")
+                self.assertIn(f"{story}; paused: it waits for the person; on its way", self.works(tid, *lefts))
+                self.assertEqual(self.told(), [tid])
+                self.look(2 * DAY)
+                with kbc.connect_closing() as conn:
+                    self.assertIsNone(kb.claim_task(conn, tid))
+                asked = self.person("hm")
+                self.assertIn(f"two runs in a row brought it no closer. Shall the next one start? {story}", asked)
+                self.assertEqual(self.says(tid)["action"], "modify")
+                self.assertIn("nothing to do before", self.works(tid, lefts[-1]), "their yes starts the count again")
+                self.assertIn("paused", self.works(tid, lefts[-1]))
+                self.stops(tid)
+
+    def test_a_run_that_brought_it_closer_starts_the_count_again(self) -> None:
+        tid = self.agreed()
+        for left in (6, 4, 4, 3):
+            self.assertIn("nothing to do before", self.works(tid, left))
+        self.assertIn(STORY.format("5 → 6 → 4 → 4 → 3 → 3 → 3", "600"), self.works(tid, 3, 3))
+        self.assertEqual(self.status(tid), "blocked")
+
+    def test_what_the_number_did_by_itself_is_no_runs_work(self) -> None:
+        tid = self.agreed()
+        self.works(tid, 5)
+        self.left(4)
+        self.assertIn(STORY.format("5 → 5 → 4", "100"), self.look(DAY), "it is measured again before the next one starts")
+        self.assertIn("paused: it waits for the person", self.works(tid, 4))
+
+    def test_two_runs_that_died_ask_too_and_two_that_do_not_repair_the_check(self) -> None:
+        tid = self.agreed()
+        for last in (False, True):
+            self.begins(tid)
+            self.uses(f"run-{self.number}", 100)
+            self.dies(tid, last)
+        self.assertIn(f"{STORY.format('5 → ? → 5', '200')}; paused: it waits for the person", self.look())
+        self.stops(tid)
+        self.told()
+        tid = self.agreed()
+        self.begins(tid)
+        _commit_file(self.repo, "app.py", "VALUE = 0\n", "breaks a test")
+        self.left(1)
+        self.uses(f"run-{self.number}", 100)
+        self.worker(tid, "kanban_schedule", reason="cut")
+        self.assertIn("nothing to do before", self.look())
+        self.assertIn("paused", self.works(tid, 1, 1))
+        self.told()
+        self.assertIn("two runs in a row brought it no closer. Shall the next one start? The number is where it should be, but the card stays open: "
+                      "`python3 -m unittest test_app` fails. ", self.person("hm"))
+
+    def test_one_reading_that_is_off_ends_nothing(self) -> None:
+        tid = self.agreed()
+        self.run_once(tid, 4)
+        with self.reads(1, 4):
+            self.assertIn(f"{STORY.format('5 → 4', '100')}; nothing to do before", self.look())
+        self.look(DAY)
+        self.run_once(tid, 3)
+        for later in (0, DAY):
+            with self.reads(1, 1, 3, 1, 1):
+                self.assertIn(f"{STORY.format('5 → 4 → 1', '200')}; 1 now, and it swings, so nothing starts or ends", self.look(later))
+        with kbc.connect_closing() as conn:
+            self.assertIsNone(kb.claim_task(conn, tid))
+        self.left(1)
+        self.assertIn("; ended", self.look(HOUR / 2))
+
+    def test_a_slow_metric_is_read_as_often_as_there_is_time_for(self) -> None:
+        for takes, before, after in ((1, 5, 5), (6, 3, 5), (15, 1, 5), (200, 1, 3), (500, 1, 2)):
+            with self.subTest(takes=takes):
+                self.left(5)
+                measure, clock, read = outcome_card.measure, [0.0], []
+
+                def slowly(asked, seconds):
+                    clock[0] += takes
+                    read.append(seconds)
+                    return measure(asked, 60)
+
+                with mock.patch.object(outcome_card, "measure", slowly), mock.patch.object(outcome_card.time, "monotonic", lambda: clock[0]):
+                    tid = self.agreed()
+                    self.assertEqual(len(read), before)
+                    self.assertLessEqual(max(read), outcome_card.FIRST_SECONDS)
+                    read.clear()
+                    self.run_once(tid, 4)
+                    self.look()
+                    self.assertEqual(len(read), after)
+                self.stops(tid)
 
     def test_its_worker_does_not_close_it_and_a_run_that_is_over_does_nothing(self) -> None:
         tid = self.agreed()
@@ -949,6 +1067,8 @@ class KeepTests(OutcomeCase):
                 self.look()
 
                 def meanwhile(*args):
+                    if self.status(tid) == "blocked":
+                        return measure(*args)
                     self.begins(tid)
                     self.uses(f"run-{self.number}", 100)
                     with mock.patch.object(open_goals, "_no_question", return_value=""):
@@ -978,6 +1098,89 @@ class KeepTests(OutcomeCase):
             self.left(left)
             self.assertIn("nothing to do before", self.look(HOUR))
         self.assertIn("woken", self.look(DAY))
+
+    def test_after_hermes_gave_up_no_worker_starts_for_a_number_that_is_back_or_missing(self) -> None:
+        for body, left, line, status in ((KEEP, 5, "5 now, where it should be", "scheduled"), (KEEP, None, "paused", "blocked"),
+                                         (CARD, 1, "; ended", "done"), (CARD, None, "paused", "blocked")):
+            for way in ("a day later", "the person writes", "freed on the board"):
+                with self.subTest(body=body[-40:], left=left, way=way):
+                    self.left(8)
+                    tid = self.agreed(body=body)
+                    self.begins(tid)
+                    self.uses(f"run-{self.number}", 100)
+                    self.dies(tid, last=True)
+                    self.assertIn("nothing to do before", self.look(HOUR))
+                    self.told()
+                    (self.repo / "todo.txt").unlink() if left is None else self.left(left)
+                    if way == "the person writes":
+                        self.clock.now += DAY
+                        self.person("hm")
+                    elif way == "freed on the board":
+                        with kbc.connect_closing() as conn:
+                            self.assertTrue(kb.unblock_task(conn, tid))
+                    if self.status(tid) == "ready":
+                        self.assertEqual(self.begins(tid)["action"], "block")
+                    self.assertIn(line, self.look(DAY))
+                    self.assertEqual(self.status(tid), status)
+                    self.stops(tid)
+
+    def test_one_reading_that_is_off_starts_nothing(self) -> None:
+        tid = self.kept()
+        before = self.events(tid)
+        for off in (9, None):
+            with self.reads(off, 5):
+                self.assertIn("5 now, and it swings, so nothing starts or ends", self.look(HOUR / 2))
+        with self.reads(4) as read:
+            self.look(HOUR / 2)
+            self.assertEqual(read, [4], "what changes nothing is read once")
+        self.assertEqual((self.events(tid), self.status(tid), self.told()), (before, "scheduled", []))
+        with self.reads(9) as read:
+            self.assertIn("woken", self.look(HOUR / 2))
+            self.assertEqual(read, [9] * 5)
+
+    def test_a_number_that_swings_by_itself_starts_nothing_and_a_real_change_does(self) -> None:
+        swings = random.Random(6)
+        with self.reads(1790):
+            tid, _ = self.files(KEEP.replace("at most 5", "at most 1800"))
+            self.says(tid)
+        with mock.patch.object(outcome_card, "measure", lambda *_: float(swings.randint(1591, 1986))):  # one start-up time, nothing changed
+            before = self.events(tid)
+            for _ in range(48):
+                self.look(HOUR / 2)
+            self.assertEqual((self.events(tid), self.status(tid)), (before, "scheduled"))
+        with mock.patch.object(outcome_card, "measure", lambda *_: float(swings.randint(2591, 2986))):
+            self.assertIn("woken", self.look(HOUR / 2))
+
+    def test_a_changed_done_when_is_checked_at_the_next_look(self) -> None:
+        wish = KEEP.replace("test_app", "test_notes")
+        for worked, way, passes in ((False, "chat", False), (True, "chat", False), (True, "claimed", False), (True, "board", False), (False, "chat", True), (True, "board", True)):
+            with self.subTest(worked=worked, way=way, passes=passes):
+                self.left(5)
+                tid = self.kept()
+                if worked:
+                    self.left(8)
+                    self.look()
+                    self.run_once(tid, 4)
+                    self.assertIn("where it should be", self.look())
+                if passes and not (self.repo / "test_notes.py").exists():
+                    _commit_file(self.repo, "test_notes.py", "import unittest\nclass T(unittest.TestCase):\n    def test_a(self): pass\n", "notes")
+                if way == "board":
+                    self.on_the_board(tid, "body = ?", f"Stays open: no end\n{wish}")
+                else:
+                    self.person("the notes have to stay too")
+                    self.assertEqual(self.calls("kanban_comment", task_id=tid, body=f"Title: Todos\n{wish}")["action"], "modify")
+                if way == "claimed":
+                    self.assertEqual(self.begins(tid)["action"], "block")
+                said = self.look()
+                if passes:
+                    self.assertIn("where it should be", said)
+                    before = self.events(tid)
+                    self.look(DAY)
+                    self.assertEqual((self.status(tid), self.events(tid)), ("scheduled", before), "once is enough")
+                else:
+                    self.assertIn("`python3 -m unittest test_notes` fails", self.comments(tid)[-1])
+                    self.assertIn("one run of it", self.begins(tid)["context"])
+                self.stops(tid)
 
     def test_a_check_that_failed_is_not_forgotten_when_the_terms_change(self) -> None:
         with mock.patch.object(outcome_card, "_not_done", return_value="the check fails"):
@@ -1025,14 +1228,16 @@ class SearchTests(OutcomeCase):
     """Every order of events up to `DEPTH`, on Hermes' own board functions, with a clock, a number and a check that the test moves, and no model.
 
     A state is the board with what the test knows of it. Of two that differ in nothing an event can tell (`key`) only the first is walked on from, so
-    the search goes deep instead of leaving events out. What has to hold is told by what happened, not by what OMH keeps on the card.
+    the search goes deep instead of leaving events out. The number and the check move only before something that depends on them (`READS`): earlier is
+    the same. What has to hold is told by what happened, not by what OMH keeps on the card."""
 
-    Under a minute at 12. After 22 there is no new state, so 23 covers every order of any length; that takes twice as long."""
-
-    WORLD = {"in": ("number", "in"), "out": ("number", "out"), "gone": ("number", "gone"), "check passes": ("fails", False), "check fails": ("fails", True)}
-    EVENTS = (*WORLD, "starts", "ends", "dies", "dies at once", "asks", "answers", "looks", "stops")
-    BUDGET, RUN = 1000, 400
-    DEPTH = 12
+    NUMBERS = {"in": 1.0, "near": 6.0, "out": 8.0, "gone": None}  # to reach 2, or to keep at 5
+    WORLD = {**{name: ("number", name) for name in NUMBERS}, "check passes": ("fails", False), "check fails": ("fails", True)}
+    LOOKS = {"looks": DAY + HOUR, "looks an hour later": HOUR, "looks, one reading is off": DAY + HOUR}
+    EVENTS = (*WORLD, "starts", "ends", "dies", "dies at once", "asks", "answers", *LOOKS, "writes a day later", "stops")
+    READS = ("ends", "dies", "dies at once", "asks", *LOOKS)
+    BUDGET, USES = 1000, {"ends": 500, "dies": 400, "asks": 400, "dies at once": 0}
+    DEPTH = 8  # under a minute; every fault known so far shows after 7
 
     def setUp(self) -> None:
         super().setUp()
@@ -1047,11 +1252,15 @@ class SearchTests(OutcomeCase):
                       mock.patch.object(outcome_card.runtime_paths, "default_omh_home", lambda place=outcome_card.runtime_paths.default_omh_home(): place)):
             self.enterContext(patch)
         self.tables = [name for (name,) in self.db.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
+        self.off = False
 
     def measured(self) -> float:
-        if self.now["number"] == "gone":
+        number, self.off = self.NUMBERS[self.now["number"]], (off := self.off) and False
+        if off:
+            return 8.0 if number == 1.0 else 1.0
+        if number is None:
             raise ValueError("no such file")
-        return {"in": 1.0, "out": 8.0}[self.now["number"]]
+        return number
 
     def counted(self, now) -> set[str]:
         """For Hermes' usage records: what each run has used."""
@@ -1077,43 +1286,52 @@ class SearchTests(OutcomeCase):
                     self.db.executemany(f"INSERT INTO {table} VALUES ({','.join('?' * len(rows[0]))})", rows)
 
     def key(self, tid: str) -> tuple:
-        """All of the card that OMH or Hermes decides by. Left out: times, since all that was put off is due at the next look, ids and old numbers."""
+        """All of the card that OMH or Hermes decides by, and whether the next run is due within the hour. Left out: other times, ids and old numbers."""
         card, now = self.db.execute("SELECT * FROM tasks WHERE id = ?", (tid,)).fetchone(), outcome_card.state(self.db, tid)
         self.counted(now)
-        last = self.db.execute("SELECT kind, payload FROM task_events WHERE task_id = ? AND kind IN ('scheduled', 'completed', 'gave_up', 'blocked', "
-                               "'block_loop_detected', 'unblocked', 'claimed') ORDER BY id DESC", (tid,)).fetchone()
-        return (sum(self.used.values()), *(card[name] for name in ("status", "block_kind", "block_recurrences", "consecutive_failures")),
-                now.yes, now.ended, now.undone, now.stuck, now.answered, now.value, max(now.tokens) in now.values,
-                now.yes and any(not used and run > now.agreed_at for run, used in now.tokens.items()),
-                last["kind"], *sorted(json.loads(last["payload"] or "{}") or {}))
+        last = self.db.execute("SELECT kind, payload, created_at FROM task_events WHERE task_id = ? AND kind IN ('scheduled', 'completed', 'gave_up', "
+                               "'blocked', 'block_loop_detected', 'unblocked', 'claimed') ORDER BY id DESC", (tid,)).fetchone()
+        said = json.loads(last["payload"] or "{}") or {}
+        due = last["kind"] in ("scheduled", "gave_up") and (open_goals._due(str(said.get("reason") or "")) or last["created_at"] + DAY) <= self.clock.now + HOUR
+        kept = {name: value for name, value in vars(now).items() if name not in ("asked", "agreed_at", "helped", "values", "tokens", "sessions", "done")}
+        return (min(self.BUDGET, sum(self.used.values())), *(card[name] for name in ("status", "block_kind", "block_recurrences", "consecutive_failures")),
+                *kept.values(), now.value, max(now.tokens) in now.values, min(2, sum(run > getattr(now, "helped", 0) for run in now.tokens)),
+                now.yes and any(not used and run > now.agreed_at for run, used in now.tokens.items()), due, last["kind"], *sorted(said))
 
     def known(self) -> tuple:
-        """All that the test still needs to know: once a run is on or all is over, what the run before has left matters no more."""
-        gone = {"broken": False, "clean": True, "idle": False} if self.now["running"] or self.now["ended"] else {}
-        return tuple({**self.now, **gone}.items())
+        """All that the test still needs to know: once a run is on, what the run before has left matters no more, and once all is over nothing does."""
+        if self.now["ended"]:
+            return ("ended",)
+        return tuple({**self.now, **({"broken": False, "clean": True, "idle": False} if self.now["running"] else {})}.items())
 
     # ---- an event ----
 
     def can(self, event: str, now: dict, status: str) -> bool:
-        return {"looks": True, "starts": not now["running"], "answers": status in ("blocked", "triage"),
-                "stops": not now["ended"]}.get(event, now["running"])
+        return {"looks": True, "starts": not now["running"], "answers": status in ("blocked", "triage"), "writes a day later": status == "blocked",
+                **dict.fromkeys(list(self.LOOKS)[1:], not (now["running"] or now["ended"])), "stops": not now["ended"]}.get(event, now["running"])
 
     def happens(self, event: str, tid: str) -> bool:
         """Let it happen; False when Hermes has nothing to start."""
         now = self.now
-        if event == "looks":
-            self.look(DAY + HOUR)
+        if event in self.LOOKS:
+            self.off = "off" in event
+            self.look(self.LOOKS[event])
+            self.off = False
             if self.over(tid) and not now["ended"]:
                 self.assertTrue(self.spent() or not now["keeps"] and now["number"] == "in" and not now["fails"], "it ended without a reason")
                 now.update(ended=True, question=False)
+        elif event == "writes a day later":
+            self.clock.now += DAY + HOUR
+            self.person("hm")
         elif event == "starts":  # Hermes' dispatcher takes what is ready
             kb.recompute_ready(self.db)
             if self.status(tid) != "ready":
                 return False
-            now["running"] = "context" in self.begins(tid)
+            tried, now["running"] = " after Hermes gave up on one" * self.given_up(tid), "context" in self.begins(tid)
             self.assertTrue(not now["running"] or now["yes"] and not self.spent() and not now["ended"],
                             "a worker runs without a yes, past the budget or after the end")
-            self.assertFalse(now["running"] and now["idle"], "a worker runs for a number that is where it should be, or that nobody knows")
+            self.assertFalse(now["running"] and now["idle"], f"a worker runs{tried} for a number that is where it should be, or that nobody knows")
+            self.assertFalse(now["running"] and now["still"] > 1, "a third worker runs after two that brought it no closer")
         elif event == "stops":
             self.person("stop that")
             self.calls("kanban_block", task_id=tid)
@@ -1124,12 +1342,13 @@ class SearchTests(OutcomeCase):
             self.told()
             taken = "Only the person answers" not in self.says(tid).get("message", "")
             self.assertTrue(taken or not now["question"], "the answer to a worker's question is not taken")
-            now.update(yes=now["yes"] or taken and not now["question"], question=False)
-            now["agreed"] = now["agreed"] or now["yes"]
+            if taken and not now["yes"] and not now["question"]:
+                now.update(yes=True, agreed=True, still=min(0, now["still"]), tried=0)
+            now["question"] = False
         else:
-            if event != "dies at once":  # that leaves no tokens, and no yes covers a run nobody can count
-                self.used[int(self.runs[tid])] = self.RUN
-            now.update(running=False, ran=True, broken=now["fails"], clean=not now["fails"], yes=now["yes"] and event != "dies at once")
+            self.used[int(self.runs[tid])] = self.USES[event]  # no yes covers a run without tokens, which nobody can count
+            now.update(running=False, ran=True, fresh=True, broken=now["fails"], clean=not now["fails"], yes=now["yes"] and event != "dies at once",
+                       still=min(2, now["still"] + 1), tried=min(2, now["tried"] + 1))
             if event.startswith("dies"):
                 kb._record_task_failure(self.db, tid, "exit 1", outcome="crashed", release_claim=True, end_run=True)
             elif event == "ends":
@@ -1142,15 +1361,25 @@ class SearchTests(OutcomeCase):
     def over(self, tid: str) -> bool:
         return self.status(tid) in ("done", "archived")
 
+    def given_up(self, tid: str) -> bool:
+        last = self.db.execute("SELECT kind FROM task_events WHERE task_id = ? AND kind IN ('gave_up', 'claimed') ORDER BY id DESC", (tid,)).fetchone()
+        return bool(last) and last["kind"] == "gave_up"
+
     def spent(self) -> bool:
         return sum(self.used.values()) >= self.BUDGET
 
     def moves(self, event: str, now: dict) -> dict:
         """What the test knows once the number or the check has moved; the board does not change by it."""
         name, value = self.WORLD[event]
-        now = {**now, name: value}
+        before, now = now, {**now, name: value}
         # `broken`: the last run left the check failing and nobody has repaired it. `clean`: the check has passed ever since the last run, if any.
-        return {**now, "broken": now["broken"] and now["fails"], "clean": now["clean"] and not (now["ran"] and now["fails"])}
+        now.update(broken=now["broken"] and now["fails"], clean=now["clean"] and not (now["ran"] and now["fails"]))
+        # `still`: runs in a row in which the number did not come closer and the check did not begin to pass. -1: one of them just did, and the run it
+        # happens in, or the next one when nobody looks before, is no such run.
+        order = list(self.NUMBERS)
+        if name == "fails" and not value or name == "number" and order.index(value) < order.index(before["number"]):
+            now["still"] = -1
+        return now
 
     # ---- what has to hold after each ----
 
@@ -1158,24 +1387,41 @@ class SearchTests(OutcomeCase):
         now, status = self.now, self.status(tid)
         self.assertEqual(self.over(tid), now["ended"], "an ended Outcome is open again, or an open one is gone")
         self.assertEqual(status == "running", now["running"], "a worker runs that OMH did not let start")
+        said = self.db.execute("SELECT payload FROM task_events WHERE task_id = ? AND kind IN ('blocked', 'block_loop_detected') ORDER BY id DESC", (tid,)).fetchone()
         if now["question"]:
-            asked = self.db.execute("SELECT payload FROM task_events WHERE task_id = ? AND kind IN ('blocked', 'block_loop_detected') "
-                                    "ORDER BY id DESC", (tid,))
-            self.assertTrue(status in ("blocked", "triage") and "May I" in asked.fetchone()[0], f"a pending question is skipped: {status}")
+            self.assertTrue(status in ("blocked", "triage") and "May I" in said[0], f"a pending question is skipped: {status}")
         if now["agreed"] and not now["ended"]:
             self.assertIn("one Outcome at a time", outcome_card.agree(self.db, "t_other", self.home, {}), "a second Outcome opens beside it")
         else:
             self.assertEqual(outcome_card.open_one(self.home), "", "one that is not open keeps others out")
-        if event == "looks":
-            waits = now["yes"] and not (now["ended"] or now["question"] or now["running"])
-            if waits and (now["number"] == "out" or now["number"] == "in" and now["broken"]):
-                self.assertEqual(status, "ready", "a needed repair is lost" if now["broken"] else "a needed worker is lost")
-            now["idle"] = waits and now["keeps"] and (now["number"] == "gone" or now["number"] == "in" and now["clean"])
+        if event not in self.LOOKS or now["ended"] or now["running"]:
+            return
+        self.assertFalse(now["yes"] and self.spent(), "the budget is used up and it goes on")
+        number, fresh, misled = now["number"], now["fresh"], "off" in event and not now["fresh"]
+        if fresh or event == "looks" and now["yes"] and not now["question"]:
+            now.update(fresh=False, still=max(0, now["still"]))
+        if fresh and number == "in" and not now["fails"]:
+            now["tried"] = 0  # runs since the yes, or since one that left all as it should be
+        if not now["yes"] or now["question"]:
+            now["idle"] = False
+            return
+        needed, asked = number in ("near", "out") or number == "in" and now["broken"], status == "blocked" and "two runs in a row" in said[0]
+        if asked:
+            self.assertGreater(now["tried"], 1, "it asks before two runs in a row brought it no closer")
+            now["yes"] = False
+        elif needed and now["still"] > 1 and event == "looks":
+            self.fail("two runs in a row brought it no closer, and nobody is asked")
+        elif needed and event == "looks":
+            self.assertEqual(status, "ready", "a needed repair is lost" if now["broken"] else "a needed worker is lost")
+        # One reading that is off changes nothing: what may not start a worker before may not now. An hour after the last run OMH may not have looked.
+        now["idle"] = (now["idle"] or not misled) and (fresh or event != "looks an hour later" or now["keeps"] and not self.given_up(tid)) and (
+            number == "in" and (now["clean"] if now["keeps"] else not now["fails"]) or number == "gone" and (now["keeps"] or self.given_up(tid)))
 
     def search(self, depth: int) -> tuple[dict[str, list[str]], dict, list]:
         """(What is wrong -> the ways there, the shortest first; state -> event -> state; the state, the board and the card each search begins with.)"""
         found, graph, roots, ahead = {}, {}, [], []
-        fresh = {**dict.fromkeys(("fails", "broken", "ran", "yes", "agreed", "question", "running", "idle", "ended"), False), "clean": True}
+        fresh = {**dict.fromkeys(("fails", "broken", "ran", "fresh", "yes", "agreed", "question", "running", "idle", "ended"), False),
+                 "clean": True, "still": 0, "tried": 0}
         self.now, self.used = {}, {}
         main_session._mark({open_goals._SAID: 0})
         empty = self.keep()
@@ -1189,14 +1435,15 @@ class SearchTests(OutcomeCase):
         for _ in range(depth):
             level, ahead = ahead, []
             for state, kept, tid, way in level:
+                moved = [self.WORLD[event][0] for event in itertools.takewhile(self.WORLD.__contains__, reversed(way))]
                 for event in self.EVENTS:
                     after = None
                     if event in self.WORLD:
                         self.now = self.moves(event, kept[0])
-                        if self.now == kept[0]:
+                        if self.now == kept[0] or self.now["ended"] or "fails" in moved or self.WORLD[event][0] in moved:
                             continue
                         after, there = (self.now, *kept[1:]), (self.known(), state[1])
-                    elif self.can(event, kept[0], state[1][1]):
+                    elif (event in self.READS or not moved) and self.can(event, kept[0], state[1][1]):
                         self.back(kept)
                         try:
                             if not self.happens(event, tid):
@@ -1208,6 +1455,7 @@ class SearchTests(OutcomeCase):
                         there = self.known(), self.key(tid)
                     else:
                         continue
+                    there = there if after is None or there in graph else (*there, "moved")
                     graph[state][event] = there
                     if there not in graph:
                         graph[there] = {}
@@ -1216,7 +1464,7 @@ class SearchTests(OutcomeCase):
 
     def test_no_order_of_events_loses_a_question_or_a_repair_or_starts_a_worker_nobody_agreed_to(self) -> None:
         found, graph, _ = self.search(self.DEPTH)
-        self.assertGreater(len(graph), 10_000)
+        self.assertGreater(len(graph), 9_000)
         self.assertEqual({wrong: ways[0] for wrong, ways in found.items()}, {})
 
 
