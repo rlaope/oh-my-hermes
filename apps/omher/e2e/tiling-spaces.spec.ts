@@ -57,6 +57,39 @@ test("Sidebar switches cleanly between All, Spaces, and Bots views and toggles t
   await expect(page.getByTestId("sidebar")).toHaveAttribute("data-mode", "classic");
 });
 
+test("the Agents tab draws each agent as its own two-line row under a state heading", async ({ page }) => {
+  await openApp(page);
+  const id = await start(page, "/w/alpha", "claude");
+  await expect(term(page, id)).toBeVisible();
+  await page.getByTestId("sidebar-mode-agents").click();
+  await expect(page.getByTestId("sidebar")).toHaveAttribute("data-mode", "agents");
+
+  const inbox = page.getByTestId("agent-inbox");
+  const own = page.getByTestId(`ai-row-term-${id}`);
+  await expect(own).toHaveAttribute("aria-current", "page");
+  const box = async (l: ReturnType<Page["locator"]>) => (await l.boundingBox())!;
+  const list = await box(inbox);
+  const rows = inbox.locator(".ai-row");
+  expect(await rows.count()).toBeGreaterThan(1);
+  for (const row of await rows.all()) {
+    const [r, dot, name, meta] = [await box(row), await box(row.locator(".ai-dot")), await box(row.locator(".ai-name")), await box(row.locator(".ai-meta"))];
+    expect(r.width).toBeGreaterThan(list.width - 24); // a full-width row, not words run together
+    expect(meta.y).toBeGreaterThanOrEqual(name.y + name.height); // the detail on its own line under the name
+    expect(dot.width).toBeGreaterThan(5); // the state's dot is drawn, left of the name
+    expect(dot.x + dot.width).toBeLessThan(name.x);
+  }
+  // the heading's count stands apart from its word
+  const head = inbox.locator(".ai-sec-h").first();
+  const [word, count] = [await box(head.locator("span").first()), await box(head.locator(".ai-sec-n"))];
+  expect(count.x).toBeGreaterThan(word.x + word.width + 8);
+  // the open one stands out from the others, and a working agent's dot from an idle one's
+  const bg = (l: ReturnType<Page["locator"]>) => l.evaluate((e) => getComputedStyle(e).backgroundColor);
+  expect(await bg(inbox.locator(".ai-dot.working").first())).not.toBe(await bg(inbox.locator(".ai-dot.idle").first()));
+  await expect(inbox).toHaveCSS("overflow-y", "auto"); // a long list scrolls inside the sidebar
+  expect(await bg(own)).not.toBe(await bg(inbox.locator(".ai-row:not(.active)").first()));
+  if (process.env.OMHER_SHOTS) await page.screenshot({ path: `${process.env.OMHER_SHOTS}/agents-tab.png` });
+});
+
 test("Goto Picker (⌘P / Ctrl+Shift+P) opens, filters, and jumps to a Space", async ({ page }) => {
   await openApp(page);
   const a = await start(page, "/w/alpha");
