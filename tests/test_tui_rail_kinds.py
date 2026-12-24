@@ -190,7 +190,10 @@ class GroupingTests(unittest.TestCase):
         # #2223 review 6: a draft names nothing yet (an empty label left `· x, ,`), a cut-off call loaded nothing.
         draft = ToolRow("b", "skill_view", "", TOOL_GENERATING)
         self.assertEqual(calls(loaded("a", "dag-ulw"), loaded("c", "hermes-agent"), draft),
-                         ["┃ ● Loaded 2 skills · dag-ulw, hermes-agent  1.4s", "", "", "┃ ◌ skill_view"])
+                         ["┃ ◌ Loaded 2 skills · dag-ulw, hermes-agent"])  # its row would go as it starts
+        self.assertEqual(calls(draft, ToolRow("e", "skill_view", "", TOOL_GENERATING)), ["┃ ◌ skill_view"])
+        described = ToolRow("f", "tool_describe", "", TOOL_GENERATING)
+        self.assertEqual(calls(loaded("a", "dag-ulw"), described), ["┃ ◌ Loaded 1 skill · dag-ulw"])
         cut = ToolRow("b", "skill_view", "omh-docs", TOOL_INTERRUPTED)
         self.assertEqual(calls(loaded("a", "dag-ulw"), cut),
                          ["┃ ● Loaded 1 skill · dag-ulw  0.7s", "", "", "┃ ▪ skill_view(omh-docs)"])

@@ -542,6 +542,15 @@ A `delegate_task` call that hands out work is drawn in the transcript as
 over one `├─`/`└─` branch per agent title, without the `[dag:…]` markers. Past
 10 agents it shows nine and `+N more`; Ctrl+O shows all of them and the call's
 result text. A call with a single `goal` and no `args.tasks` is a tree of one.
+What an agent runs as follows its title in brackets, on every row even when the
+rows agree: `├─ Audit the site (visual-engineering)`. Hermes' agents have no
+type, so this is what the transcript saw OMH name: the identity or category OMH
+gave a dag node (`omh_dag`'s result), else the task's own `omh_role`, else the
+identity or category `omh_delegate_route` set in the same turn. A title stands
+alone when none of these was seen (a model set without a category, or only an
+`omh_tier`), for `unspecified-*`, for a model_map option chosen for two routes,
+and where the row is too narrow for both. It says what the work was given as,
+not a specialist agent, a loaded skill or the model that ran.
 The call keeps its own one-line row for control actions (`list`, `steer`,
 `stop`, `continue`), for a failed or denied launch, for one whose results
 return inside the call, and where a task or the
@@ -554,8 +563,10 @@ and the router recognizes them at the start of the request. The installed comman
 `/dag-ulw` continue to work. The bare commands keep their earlier
 behavior. `/agents` points to the Hermes dashboard and `/dag` opens the
 graph. A task-bearing DAG marker uses the same violet gradient as
-`dag ulw`. A bare graph lookup and a mention in ordinary prose do not
-activate the new marker.
+`dag ulw`. `/dag`, `/agents` and `/persistent` show their mode's colours as soon
+as they are typed, before a task follows. That is only a preview: sent bare they
+do what they did. A control after them (`/dag status`) and a mention in ordinary
+prose stay plain.
 
 A cyan preview marks an Agents request. Its three highlights move together.
 A leading `agents` followed by a direct work request also gets this preview.

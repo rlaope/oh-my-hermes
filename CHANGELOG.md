@@ -18,6 +18,10 @@ All notable changes will be documented here.
     `provider subscription claude-code`.
   - A second `omh setup` keeps what you changed in `setup-profile.json`.
   - `omh --onboard` is gone: open `omh` and say "set up my models".
+- **An agents launch says what each agent runs as.** In the OMH TUI a row of a
+  launch ends with the role, identity or category OMH gave that agent's work,
+  `├─ Audit the site (visual-engineering)`. Where OMH has no such name for it, or
+  the terminal is too narrow, the row keeps its title alone.
 - **omher 1.3.9.** The Agents tab in the sidebar has its layout back, chats come back after a reconnect, and the usage card follows a `/login`.
   - Agents tab: in 1.3.8 its headings, counts, names and details ran together as plain text. Each agent is a row again, with a status dot, its name and a detail line under a heading for its state (#4160).
   - After a reconnect, a chat attaches again even when a read from the old connection never finished, and Elsewhere asks once for a fresh list instead of showing old rows (#4134, by @vivekmyers).
@@ -265,6 +269,16 @@ All notable changes will be documented here.
   (0.10/0.40 per MTok, cached input 0.01). A run that names the id now gets an approximate cost at that list price,
   not at the promotional rate Upstage shows through 2027-01-06 UTC; it joins no chain and carries no provider row.
   (`src/plugin_bundle/omh/hermes_delegation.py`)
+
+- **No more blank gap over the composer while the model thinks, one image once, and mode colours as you type.**
+  Three fixes in the OMH TUI (#4166):
+  - Two calls of one tool sent together used to open the first one's output and then fold into one run, and the rows
+    that gave up stood blank until the reply filled them all at once. Such calls are one run from their first frame,
+    and a run that grows from a call already showing its output keeps the last of those lines until the commands
+    have taken their rows.
+  - Pasting or dropping an image the prompt already holds no longer attaches it again. A notice names the token it has.
+  - `/dag`, `/agents` and `/persistent` light up in their mode's colours as soon as they are typed, before a task
+    follows, as `dag ulw` did. What each command does is unchanged.
 
 ## 6.0.1 - 2026-12-21
 

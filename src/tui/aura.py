@@ -5,6 +5,8 @@ cyan glints. A Persistent objective gets a mint band that goes around both
 rules. The legacy violet DAG marker keeps its wider token grammar.
 
 A task starting with `/dag` or `DAG:` lights up its opening marker the same way.
+`/dag`, `/agents` and `/persistent` light up as soon as they are typed, before
+their task; a control after them (`/dag status`) puts them out again.
 While the draft holds `dag-ulw`, `dag ulw` or `/dag-ulw` (any case, a whole
 token, though a Korean particle may follow it: `dag-ulwx`, `undag ulw` and
 a path's `src/dag-ulw/` are none), the
@@ -53,7 +55,7 @@ _KEYWORD = re.compile(r"(?<![\w./-])/?dag[- ]ulw(?![A-Za-z0-9_/-])", re.IGNORECA
 
 
 def aura_ranges(text: str) -> list[tuple[int, int]]:
-    """Paint the command marker, never a bare graph viewer, status request or ordinary mention."""
+    """Paint the command marker, never a status request or an ordinary mention. A bare `/dag` is `draft_aura`'s."""
     ranges = [match.span() for match in _KEYWORD.finditer(text)]
     draft = text.lstrip(" \t")
     if draft[:4].lower() in ("/dag", "dag:"):
@@ -70,6 +72,11 @@ class DraftAura(NamedTuple):
 
 
 PLAIN = DraftAura()
+# A mode's slash command alone, its task not typed yet. `/persistent` stays lit through its `start` or `background`,
+# each letter of it, and goes out as the word turns into another control (`stop`, `status`).
+_COMMAND = re.compile(
+    r"(?P<marker>/(?:(?P<kind>dag|agents)|persistent(?:[ \t]+(?:s(?:t(?:a(?:rt?)?)?)?"
+    r"|b(?:a(?:c(?:k(?:g(?:r(?:o(?:u(?:nd?)?)?)?)?)?)?)?)?))?))[ \t]*", re.I | re.ASCII)
 _AGENTS = re.compile(r"(?:/agents|agents:|agents|/ulw-work|ulw[- ]work)(?=[ \t]+\S)", re.I | re.ASCII)
 _PERSISTENT = re.compile(r"(?:/?persistent|/ulw-loop)(?:[ \t]+(?:start|background))?(?=[ \t]+\S)", re.I | re.ASCII)
 
@@ -80,6 +87,12 @@ def draft_aura(text: str, *, policy: str = "explicit", armed: bool = False) -> D
     start = len(text) - len(draft)
     if not draft or draft[0] in "\r\n!":
         return PLAIN
+    command = _COMMAND.fullmatch(draft)
+    if command:
+        kind = (command["kind"] or "persistent").lower()
+        if kind == "persistent" and policy not in ("explicit", "natural"):
+            return PLAIN
+        return DraftAura(kind, ((start, start + len(command["marker"])),))
     split = split_modes(text) if policy != "off" else None
     if split is not None:
         both = DraftAura("dag", (split.dag_range,)), DraftAura("persistent", (split.persistent_range,))
