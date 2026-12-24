@@ -228,6 +228,11 @@ All notable changes will be documented here.
   for an `apt install`. It now creates the environment without pip and adds pip
   from its own wheel, pinned by version and SHA-256, with no root and no system
   package. `omh update` handles the same machines.
+- **omher: a picture sent while the bot works stays in the chat after a
+  reload.** Until the bot's turn took the message, a reload showed its words
+  without the picture, or only `[User attached image: …]` when the picture was
+  sent alone. The picture now comes back in the main chat, threads and folder
+  chats.
 
 ## 6.0.1 - 2026-12-21
 
