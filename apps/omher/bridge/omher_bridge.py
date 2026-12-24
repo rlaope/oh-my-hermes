@@ -18926,6 +18926,13 @@ def _approval_jobs(rows) -> list[dict]:
     return jobs if jobs and len({j["index"] for j in jobs}) == len(rows) else []
 
 
+def _unlisted_jobs(ask: dict) -> bool:
+    """Whether a room's ask is a card for several jobs whose list was dropped: Hermes v1.1.0 passes on only the text of
+    what a member on another computer asks. A card for one job, or for a change of one, has no list to begin with."""
+    return (str(ask.get("command") or "").startswith("<cronjob_manage>")
+            and re.match(r"Schedule these \d+ jobs:", str(ask.get("description") or "")) is not None)
+
+
 def _valid_receipt(row) -> bool:
     return (isinstance(row, dict) and set(row) == {"bot", "chat", "turn", "prompt", "choice", "tool", "preview"}
             and all(isinstance(row[k], str) and _WORK_DIGEST.fullmatch(row[k]) for k in ("bot", "chat", "turn", "prompt"))
@@ -26112,7 +26119,7 @@ class Bridge:
                         pa_entry[key] = text
                 # Hermes' room answer cannot name jobs, so it refuses to allow a card that lists them. One with no
                 # text says nothing a person could allow.
-                if ask.get("jobs") or not (pa_entry.get("command") or pa_entry.get("description")):
+                if ask.get("jobs") or _unlisted_jobs(ask) or not (pa_entry.get("command") or pa_entry.get("description")):
                     pa_entry["deny_only"] = True
             pending_actions.append(pa_entry)
 

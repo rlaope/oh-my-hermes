@@ -55,6 +55,19 @@ class TrackDBridgeOpsTests(unittest.TestCase):
         pending = asyncio.run(bridge.op_rooms_state({"bot": "default", "room_id": "r1"}))["pending_actions"]
         self.assertEqual([p.get("deny_only") for p in pending], [True, None])
 
+    def test_a_room_can_only_deny_several_jobs_a_member_elsewhere_asks_for(self) -> None:
+        # Hermes v1.1.0 passes the ask of a member on another computer on without `jobs`
+        # (hosted_room_peer_http._run_status). One job, or a change of one, has no list and takes an allow in a room.
+        def deny_only(command: str, description: str) -> bool | None:
+            return self._pending({"kind": "approval", "member_id": "default", "task_id": "t1", "execution_generation": 1,
+                                  "request_id": "q1", "approval": {"request_id": "q1", "command": command,
+                                                                   "description": description}})[0].get("deny_only")
+
+        self.assertTrue(deny_only('<cronjob_manage> (schedule "Pack")', "Schedule these 2 jobs:\n1. Pack\n2. Rent\nYou asked"))
+        self.assertIsNone(deny_only('<cronjob_manage> (schedule "Pack")', 'Schedule "Pack" (every day at 9am): pack'))
+        self.assertIsNone(deny_only('<cronjob_manage> (change "Pack")', 'Change "Pack": schedule: 9am -> 8am'))
+        self.assertIsNone(deny_only("echo '<cronjob_manage>'", "Schedule these 2 jobs:"))
+
     def _pending(self, *rows) -> list[dict]:
         bridge, _ = self._bridge({"groups.state": {
             "room": {"room_id": "r1", "name": "Ops", "members": [{"member_id": "default", "display_name": "Hermes"}]},

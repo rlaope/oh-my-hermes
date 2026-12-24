@@ -14,6 +14,7 @@ All notable changes will be documented here.
   asks once for all the jobs it proposes, and Allow failed there. The card now has a
   checkbox per job, and only the ticked ones are saved. A phone notification for such a
   card offers Deny only, and so does a room. When Hermes refuses an answer, the card says so.
+  What you unticked stays unticked after a page reload.
 - **An agents launch says what each agent runs as.** In the OMH TUI a row of a
   launch ends with the role, identity or category OMH gave that agent's work,
   `├─ Audit the site (visual-engineering)`. Where OMH has no such name for it, or

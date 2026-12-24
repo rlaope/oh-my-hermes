@@ -141,3 +141,11 @@ class ScheduleCard(BridgeCase):
             self.assertEqual((await self.answer(s, choice="once"))["error"]["code"], "jobs_required")
             self.assertTrue((await self.answer(s, choice="once", include=[2]))["ok"])
             self.assertEqual(env.clients["kami"].find("approval.respond")[-1]["include"], [2])
+
+    async def test_a_list_changed_under_the_same_id_is_sent_again_and_the_answer_is_checked_against_it(self):
+        async with Env(answers={"approval.respond": gateway(CARD)}) as env:
+            s, _, c = await self.ask(env, CARD)
+            c.push("approval.request", {**CARD, "jobs": JOBS[:2]})
+            await s.until(lambda ev: sum(e["event"] == "approval.request" for e in ev) == 2)
+            self.assertEqual([e for e in s.events if e["event"] == "approval.request"][1]["jobs"], JOBS[:2])
+            self.assertEqual((await self.answer(s, choice="once", include=[3]))["error"]["code"], "jobs_required")

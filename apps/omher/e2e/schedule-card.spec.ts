@@ -39,7 +39,7 @@ test.beforeEach(async () => {
   await mock("mock.reset");
 });
 
-test("the ticked jobs are allowed, by keyboard, and stay ticked as left across chats", async ({ page }) => {
+test("the ticked jobs are allowed, by keyboard, and stay ticked as left across chats and a reload", async ({ page }) => {
   const { card, request_id, allow } = await ask(page);
   const box = (name: string) => card.getByRole("checkbox", { name, exact: true });
   for (const name of ["Pack for Osaka", "Water the plants", "Tax papers"]) await expect(box(name)).toBeChecked();
@@ -60,6 +60,10 @@ test("the ticked jobs are allowed, by keyboard, and stay ticked as left across c
   await page.getByTestId("bot-kami").click();
   await expect(box("Water the plants")).not.toBeChecked();
   await expect(box("Tax papers")).toBeChecked();
+
+  await page.reload();
+  await expect(card.getByRole("status")).toHaveText("2 of 3 selected");
+  await expect(box("Water the plants")).not.toBeChecked();
 
   await allow.focus();
   await page.keyboard.press("Enter");
