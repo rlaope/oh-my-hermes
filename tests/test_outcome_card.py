@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import contextlib
 from datetime import datetime
-import itertools
 import json
 import os
 from pathlib import Path
@@ -896,111 +895,6 @@ class KeepTests(OutcomeCase):
         self.assertIn("May I drop", self.person("hm"))
         self.assertEqual(self.says(tid)["action"], "modify")
 
-    def in_every(self, status: str, left: str, tid: str = "") -> str:
-        """A number to keep that went out once. Its worker left it `left`, with the check as `self.fails` says, and the card is `status` now."""
-        def asks() -> None:
-            with mock.patch.object(open_goals, "_no_question", return_value=""):
-                self.assertTrue(self.worker(tid, "kanban_block", reason="May I drop the notes?", kind="needs_input").get("ok"))
-
-        def works() -> None:
-            self.assertIn("one run of it", self.begins(tid)["context"])
-            self.uses(f"run-{self.number}", 10)
-
-        self.at = "in"
-        tid, self.at = self.kept(), "out"
-        self.look()
-        works()
-        if status == "triage":  # Hermes puts a second question of one card there
-            asks()
-            self.look()
-            self.told()
-            self.says(tid)
-            works()
-        self.at = left
-        if status in ("triage", "question"):
-            asks()
-        elif status == "review":
-            with kbc.connect_closing() as conn:
-                self.assertTrue(kb.request_review(conn, tid, summary="look at it", expected_run_id=int(self.runs[tid])))
-        elif status != "running":
-            self.assertTrue(self.worker(tid, "kanban_schedule", reason="did a part").get("ok"))
-        self.look(HOUR / 2)
-        if status == "no number":
-            self.at = "gone"
-            self.look(HOUR / 2)
-        with kbc.connect_closing() as conn:
-            if status == "todo":
-                self.before_it = kb.create_task(conn, title="first this", assignee="default")
-                kb.link_tasks(conn, self.before_it, tid)
-            if status in ("todo", "ready"):
-                self.assertTrue(kb.unblock_task(conn, tid))
-        self.told()
-        return tid
-
-    def kept_state(self):
-        """The board with its runs, what was told and the clock; calling it brings them back."""
-        told, now, runs = main_session._told(), self.clock.now, dict(self.runs)
-        with kbc.connect_closing() as conn:
-            tables = [name for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
-            board = {table: [tuple(row) for row in conn.execute(f"SELECT * FROM {table}")] for table in tables}
-
-        def back() -> None:
-            self.clock.now = now
-            self.runs.update(runs)
-            main_session.told_path().write_text(json.dumps(told), encoding="utf-8")
-            with kbc.connect_closing() as conn, kb.write_txn(conn):
-                for table, rows in board.items():
-                    conn.execute(f"DELETE FROM {table}")
-                    for row in rows:
-                        conn.execute(f"INSERT INTO {table} VALUES ({','.join('?' * len(row))})", row)
-        return back
-
-    def test_wherever_the_card_is_no_question_and_no_repair_is_lost(self) -> None:
-        """Every status, times what the last run left, times two moves of the number, times the check: it stays where somebody else holds it, and
-        once they let it go, it ends where the number and the check say."""
-        numbers = {"in": 5.0, "out": 8.0, "gone": ValueError("no such file")}
-        stays = {"triage": "triage", "question": "blocked", "running": "running", "review": "review"}
-        self.enterContext(mock.patch.object(outcome_card, "measure", lambda *_: mock.Mock(side_effect=[numbers[self.at]])()))
-        self.enterContext(mock.patch.object(outcome_card, "_not_done", lambda *_: "the check fails" if self.fails else ""))
-        # Nine tenths of the time: Hermes' ledger of looks, and the journal a board writes back when its last connection closes.
-        self.enterContext(mock.patch.object(open_goals, "_before", return_value=()))
-        self.enterContext(kbc.connect_closing())
-        for status, self.fails, left in itertools.product((*stays, "todo", "ready", "scheduled", "no number"), (False, True), numbers):
-            tid = self.in_every(status, left)
-            start, waits = {**stays, "no number": "blocked"}.get(status, status), "todo" if status == "todo" else "ready"
-            again = self.kept_state()
-            for then, last in itertools.product(numbers, numbers):
-                with self.subTest(status=status, fails=self.fails, left=left, then=then, last=last):
-                    again()
-                    self.assertIn(self.status(tid), (start, "blocked") if left == "gone" else (start,))
-                    for self.at, later in ((then, HOUR / 2), (last, DAY)):
-                        self.look(later)
-                        self.assertIn(self.status(tid), (stays[status],) if status in stays else ("scheduled", "blocked", waits))
-                    by_hand = start == waits and {left, then, last} == {"in"}  # somebody freed it and nothing changed: the claim sends it back
-                    self.assertEqual(self.status(tid), stays.get(status, {
-                        "in": waits if self.fails or by_hand else "scheduled", "out": waits, "gone": "blocked"}[last]))
-                    if status in ("triage", "question"):
-                        self.told()
-                        self.assertIn("May I drop", self.person("hm"))
-                        self.says(tid)
-                    elif status == "running":
-                        self.assertTrue(self.worker(tid, "kanban_schedule", reason="did a part").get("ok"))
-                    with kbc.connect_closing() as conn:
-                        if status == "review":
-                            self.assertTrue(kb.reopen_review_task(conn, tid))
-                        elif status == "todo":
-                            self.assertIsNone(kb.claim_task(conn, tid))
-                            kb.archive_task(conn, self.before_it)
-                        kb.recompute_ready(conn)
-                    self.look()
-                    self.look(DAY)
-                    if self.status(tid) == "ready":
-                        self.run_of(tid)
-                    self.assertEqual(self.status(tid), {"in": "running" if self.fails else "scheduled", "out": "running", "gone": "blocked"}[last])
-            again()
-            with kbc.connect_closing() as conn:
-                kb.archive_task(conn, tid)
-
     def test_a_question_of_its_worker_comes_before_one_of_omhs_own(self) -> None:
         for tokens, body, why in ((0, KEEP, "recorded no tokens"), (100, KEEP.replace("at most 5", "at most 6"), "changed after your yes")):
             with self.subTest(why=why):
@@ -1022,6 +916,29 @@ class KeepTests(OutcomeCase):
                 self.assertIn("one run of it", said["context"])
                 self.person("stop that")
                 self.calls("kanban_block", task_id=tid)
+
+    def test_a_review_and_a_card_that_waits_for_another_are_not_let_go_by_the_number(self) -> None:
+        tid = self.kept()
+        self.left(8)
+        self.look()
+        self.begins(tid)
+        self.uses(f"run-{self.number}", 100)
+        with kbc.connect_closing() as conn:
+            self.assertTrue(kb.request_review(conn, tid, summary="look at it", expected_run_id=int(self.runs[tid])))
+        for left in (8, 5, 8):
+            self.left(left)
+            self.look(DAY)
+            self.assertEqual(self.status(tid), "review")
+        with kbc.connect_closing() as conn:
+            before = kb.create_task(conn, title="first this", assignee="default")
+            kb.link_tasks(conn, before, tid)
+            self.assertTrue(kb.reopen_review_task(conn, tid))
+        for left, status in ((8, "todo"), (5, "scheduled"), (8, "todo")):
+            self.left(left)
+            self.look(DAY)
+            self.assertEqual(self.status(tid), status)
+        with kbc.connect_closing() as conn:
+            self.assertIsNone(kb.claim_task(conn, tid))
 
     def test_a_question_asked_while_the_number_is_measured_stands(self) -> None:
         for left in (5, None):
@@ -1102,6 +1019,205 @@ class KeepTests(OutcomeCase):
         self.told()
         self.assertRegex(self.person("hm"), r"was changed after your yes.* 5 \(keep ≤ 1\)")
         self.assertEqual(self.says(tid)["action"], "modify")
+
+
+class SearchTests(OutcomeCase):
+    """Every order of events up to `DEPTH`, on Hermes' own board functions, with a clock, a number and a check that the test moves, and no model.
+
+    A state is the board with what the test knows of it. Of two that differ in nothing an event can tell (`key`) only the first is walked on from, so
+    the search goes deep instead of leaving events out. What has to hold is told by what happened, not by what OMH keeps on the card.
+
+    Under a minute at 13. After 22 there is no new state, so 23 covers every order of any length; that takes a quarter more than a minute."""
+
+    WORLD = {"in": ("number", "in"), "out": ("number", "out"), "gone": ("number", "gone"), "check passes": ("fails", False), "check fails": ("fails", True)}
+    EVENTS = (*WORLD, "starts", "ends", "dies", "dies at once", "asks", "answers", "looks", "stops")
+    BUDGET, RUN = 1000, 400
+    DEPTH = 13
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.db = kbc.connect()
+        self.addCleanup(self.db.close)
+        self.db.execute("PRAGMA synchronous = OFF")
+        for patch in (mock.patch.object(kbc, "connect_closing", lambda *_, **__: contextlib.nullcontext(self.db)),
+                      mock.patch.object(outcome_card, "measure", lambda *_: self.measured()),
+                      mock.patch.object(outcome_card, "_not_done", lambda *_: "the check fails" if self.now["fails"] else ""),
+                      mock.patch.object(outcome_card, "usage", self.counted), mock.patch.object(open_goals, "_no_question", return_value=""),
+                      mock.patch.object(open_goals, "_before", return_value=()), mock.patch.object(self.sessions, "create_session"),
+                      mock.patch.object(outcome_card.runtime_paths, "default_omh_home", lambda place=outcome_card.runtime_paths.default_omh_home(): place)):
+            self.enterContext(patch)
+        self.tables = [name for (name,) in self.db.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
+
+    def measured(self) -> float:
+        if self.now["number"] == "gone":
+            raise ValueError("no such file")
+        return {"in": 1.0, "out": 8.0}[self.now["number"]]
+
+    def counted(self, now) -> set[str]:
+        """For Hermes' usage records: what each run has used."""
+        now.tokens = {run: max(tokens, self.used.get(run, 0)) for run, tokens in now.tokens.items()}
+        return set(now.sessions)
+
+    # ---- a state: kept, brought back, compared ----
+
+    def keep(self) -> tuple:
+        board = {table: rows for table in self.tables if (rows := [tuple(row) for row in self.db.execute(f"SELECT * FROM {table}")])}
+        return dict(self.now), dict(self.used), dict(self.runs), self.number, self.clock.now, json.dumps(main_session._told()), board
+
+    def back(self, kept: tuple) -> None:
+        now, used, runs, self.number, self.clock.now, told, board = kept
+        self.now, self.used, self.runs = dict(now), dict(used), dict(runs)
+        main_session.told_path().write_text(told, encoding="utf-8")
+        main_session._turns.clear()
+        main_session._earlier.clear()
+        with kb.write_txn(self.db):
+            for table in self.tables:
+                self.db.execute(f"DELETE FROM {table}")
+                if rows := board.get(table):
+                    self.db.executemany(f"INSERT INTO {table} VALUES ({','.join('?' * len(rows[0]))})", rows)
+
+    def key(self, tid: str) -> tuple:
+        """All of the card that OMH or Hermes decides by. Left out: times, since all that was put off is due at the next look, ids and old numbers."""
+        card, now = self.db.execute("SELECT * FROM tasks WHERE id = ?", (tid,)).fetchone(), outcome_card.state(self.db, tid)
+        self.counted(now)
+        last = self.db.execute("SELECT kind, payload FROM task_events WHERE task_id = ? AND kind IN ('scheduled', 'completed', 'gave_up', 'blocked', "
+                               "'block_loop_detected', 'unblocked', 'claimed') ORDER BY id DESC", (tid,)).fetchone()
+        return (sum(self.used.values()), *(card[name] for name in ("status", "block_kind", "block_recurrences", "consecutive_failures")),
+                now.yes, now.ended, now.undone, now.stuck, now.answered, now.value, max(now.tokens) in now.values,
+                now.yes and any(not used and run > now.agreed_at for run, used in now.tokens.items()),
+                last["kind"], *sorted(json.loads(last["payload"] or "{}") or {}))
+
+    def known(self) -> tuple:
+        """All that the test still needs to know: once a run is on or all is over, what the run before has left matters no more."""
+        gone = {"broken": False, "clean": True, "idle": False} if self.now["running"] or self.now["ended"] else {}
+        return tuple({**self.now, **gone}.items())
+
+    # ---- an event ----
+
+    def can(self, event: str, now: dict, status: str) -> bool:
+        return {"looks": True, "starts": not now["running"], "answers": status in ("blocked", "triage"),
+                "stops": not now["ended"]}.get(event, now["running"])
+
+    def happens(self, event: str, tid: str) -> bool:
+        """Let it happen; False when Hermes has nothing to start."""
+        now = self.now
+        if event == "looks":
+            self.look(DAY + HOUR)
+            if self.over(tid) and not now["ended"]:
+                self.assertTrue(self.spent() or not now["keeps"] and now["number"] == "in" and not now["fails"], "it ended without a reason")
+                now.update(ended=True, question=False)
+        elif event == "starts":  # Hermes' dispatcher takes what is ready
+            kb.recompute_ready(self.db)
+            if self.status(tid) != "ready":
+                return False
+            now["running"] = "context" in self.begins(tid)
+            self.assertTrue(not now["running"] or now["yes"] and not self.spent() and not now["ended"],
+                            "a worker runs without a yes, past the budget or after the end")
+            self.assertFalse(now["running"] and now["idle"], "a worker runs for a number that is where it should be, or that nobody knows")
+        elif event == "stops":
+            self.person("stop that")
+            self.calls("kanban_block", task_id=tid)
+            now.update(ended=True, running=False, question=False)
+        elif event == "answers":
+            self.told()
+            self.person("hm")  # in the days of silence a question waits until they write
+            self.told()
+            taken = "Only the person answers" not in self.says(tid).get("message", "")
+            self.assertTrue(taken or not now["question"], "the answer to a worker's question is not taken")
+            now.update(yes=now["yes"] or taken and not now["question"], question=False)
+            now["agreed"] = now["agreed"] or now["yes"]
+        else:
+            if event != "dies at once":  # that leaves no tokens, and no yes covers a run nobody can count
+                self.used[int(self.runs[tid])] = self.RUN
+            now.update(running=False, ran=True, broken=now["fails"], clean=not now["fails"], yes=now["yes"] and event != "dies at once")
+            if event.startswith("dies"):
+                kb._record_task_failure(self.db, tid, "exit 1", outcome="crashed", release_claim=True, end_run=True)
+            elif event == "ends":
+                self.assertTrue(self.worker(tid, "kanban_schedule", reason="did a part").get("ok"))
+            else:
+                now["question"] = bool(self.worker(tid, "kanban_block", reason="May I drop the notes?", kind="needs_input").get("ok"))
+                self.assertTrue(now["question"] or self.spent(), "a worker cannot ask")
+        return True
+
+    def over(self, tid: str) -> bool:
+        return self.status(tid) in ("done", "archived")
+
+    def spent(self) -> bool:
+        return sum(self.used.values()) >= self.BUDGET
+
+    def moves(self, event: str, now: dict) -> dict:
+        """What the test knows once the number or the check has moved; the board does not change by it."""
+        name, value = self.WORLD[event]
+        now = {**now, name: value}
+        # `broken`: the last run left the check failing and nobody has repaired it. `clean`: the check has passed ever since the last run, if any.
+        return {**now, "broken": now["broken"] and now["fails"], "clean": now["clean"] and not (now["ran"] and now["fails"])}
+
+    # ---- what has to hold after each ----
+
+    def holds(self, event: str, tid: str) -> None:
+        now, status = self.now, self.status(tid)
+        self.assertEqual(self.over(tid), now["ended"], "an ended Outcome is open again, or an open one is gone")
+        self.assertEqual(status == "running", now["running"], "a worker runs that OMH did not let start")
+        if now["question"]:
+            asked = self.db.execute("SELECT payload FROM task_events WHERE task_id = ? AND kind IN ('blocked', 'block_loop_detected') "
+                                    "ORDER BY id DESC", (tid,))
+            self.assertTrue(status in ("blocked", "triage") and "May I" in asked.fetchone()[0], f"a pending question is skipped: {status}")
+        if now["agreed"] and not now["ended"]:
+            self.assertIn("one Outcome at a time", outcome_card.agree(self.db, "t_other", self.home, {}), "a second Outcome opens beside it")
+        else:
+            self.assertEqual(outcome_card.open_one(self.home), "", "one that is not open keeps others out")
+        if event == "looks":
+            waits = now["yes"] and not (now["ended"] or now["question"] or now["running"])
+            if waits and (now["number"] == "out" or now["number"] == "in" and now["broken"]):
+                self.assertEqual(status, "ready", "a needed repair is lost" if now["broken"] else "a needed worker is lost")
+            now["idle"] = waits and now["keeps"] and (now["number"] == "gone" or now["number"] == "in" and now["clean"])
+
+    def search(self, depth: int) -> tuple[dict[str, list[str]], dict, list]:
+        """(What is wrong -> the ways there, the shortest first; state -> event -> state; the state, the board and the card each search begins with.)"""
+        found, graph, roots, ahead = {}, {}, [], []
+        fresh = {**dict.fromkeys(("fails", "broken", "ran", "yes", "agreed", "question", "running", "idle", "ended"), False), "clean": True}
+        self.now, self.used = {}, {}
+        main_session._mark({open_goals._SAID: 0})
+        empty = self.keep()
+        for keeps, number in ((True, "in"), (True, "out"), (False, "out")):
+            self.back(empty)
+            self.now = {**fresh, "keeps": keeps, "number": number}
+            tid, _ = self.files(KEEP if keeps else CARD)
+            roots.append(((self.known(), self.key(tid)), self.keep(), tid))
+            graph[roots[-1][0]] = {}
+            ahead.append((*roots[-1], (f"{'keep' if keeps else 'reach'}, {number}",)))
+        for _ in range(depth):
+            level, ahead = ahead, []
+            for state, kept, tid, way in level:
+                for event in self.EVENTS:
+                    after = None
+                    if event in self.WORLD:
+                        self.now = self.moves(event, kept[0])
+                        if self.now == kept[0]:
+                            continue
+                        after, there = (self.now, *kept[1:]), (self.known(), state[1])
+                    elif self.can(event, kept[0], state[1][1]):
+                        self.back(kept)
+                        try:
+                            if not self.happens(event, tid):
+                                continue
+                            self.holds(event, tid)
+                        except self.failureException as wrong:
+                            found.setdefault(str(wrong).rpartition(" : ")[2], []).append(" > ".join((*way, event)))
+                            continue
+                        there = self.known(), self.key(tid)
+                    else:
+                        continue
+                    graph[state][event] = there
+                    if there not in graph:
+                        graph[there] = {}
+                        ahead.append((there, after or self.keep(), tid, (*way, event)))
+        return found, graph, roots
+
+    def test_no_order_of_events_loses_a_question_or_a_repair_or_starts_a_worker_nobody_agreed_to(self) -> None:
+        found, graph, _ = self.search(self.DEPTH)
+        self.assertGreater(len(graph), 10_000)
+        self.assertEqual({wrong: ways[0] for wrong, ways in found.items()}, {})
 
 
 class SilenceTests(OutcomeCase):
