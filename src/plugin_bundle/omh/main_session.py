@@ -32,6 +32,7 @@ _CREATE, _STOP, _ANSWER, _NOTE = "kanban_create", "kanban_block", "kanban_unbloc
 _READS = frozenset({"read_file", "search_files"})
 _ONLY_READS = _READS | {"kanban_show", "kanban_list"}  # what a turn no person started may use
 _LOOKUPS = _READS | {"web_search", "web_extract"}
+_MEMORY = frozenset({"omh_remember", "memory"})
 _LOOKS = 12
 # The worker's tools: code and project files. Screen, browser and Hermes' own shell and file tools stay with the chat, where a person can
 # approve them; `project_shell` reads whether a command or an edit is for a project. A connected tool goes by its server's name: a word that
@@ -89,6 +90,9 @@ _NEW_CARD = ("The whole card as it has to read now, not a note: a line `Reply:` 
 _NEXT = ("If the person's message asks for something in a project to be made, changed or fixed, or complains or hints that something is wrong "
          "there, the next step is a card (kanban_create, or kanban_comment for a task that exists), not an answer. A question gets its answer, "
          "and a job outside a project that the person asked for you do yourself.")
+_SAVED = ("Saving changes nothing in the project and watches nothing there. If the person wants something there to become so or to stay so, the next step is "
+          "a card (kanban_create), also when it is so today: `Stays open: no end`, and `Metric:` when a number shows it. What they only want you to "
+          "know, or to do in your answers, needs no card.")
 _WHOSE = ("OMH cannot tell which file {} would change here, or whether it belongs to a project, so it does not run. Name a file outside a project "
           "by its full path, or give project work to the board with kanban_create.")
 _ELSEWHERE = ("Files are in a container or on another machine here, where OMH cannot tell a project from the person's own files, so {} does not run, "
@@ -752,9 +756,9 @@ def _answer(turn: _Turn, args: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def result_note(kwargs: Mapping[str, Any]) -> str | None:
-    """`transform_tool_result`: what comes next, said where the chat has just read; on the tools themselves it loses against a found cause."""
+    """`transform_tool_result`: what comes next, said where the chat has just read or saved; on the tools themselves it loses against a found cause."""
     turn, tool = _turns.get(str(kwargs.get("turn_id"))), kwargs.get("tool_name")
-    looked = tool in _READS
+    looked = tool in _READS or tool in _MEMORY
     if turn is None or not turn.narrowed or not (tool in (_CREATE, _NOTE) or (looked and turn.words and not turn.replies)):
         return None
     try:
@@ -764,7 +768,7 @@ def result_note(kwargs: Mapping[str, Any]) -> str | None:
     if not isinstance(payload, dict) or not (looked or payload.get("ok") is True):
         return None
     if looked:
-        return json.dumps({**payload, "omh_next": _NEXT}, ensure_ascii=False)
+        return json.dumps({**payload, "omh_next": _SAVED if tool in _MEMORY else _NEXT}, ensure_ascii=False)
     reply = turn.replies.get(str(kwargs.get("tool_call_id")))
     return json.dumps({**payload, "omh_reply": f"{_ACK}{reply}" if reply else _SHORT}, ensure_ascii=False)
 
