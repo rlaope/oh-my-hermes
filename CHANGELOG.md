@@ -4,6 +4,10 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: the Agents tab in the sidebar has its layout back.** In 1.3.8 its
+  headings, counts, names and details ran together as plain text. Each agent is
+  a row again, with a status dot, its name and a detail line under a heading for
+  its state.
 - **omher: the usage card follows a `/login` whichever account resets first.** After a `/login` to an account whose window
   resets earlier than the last one's, the card kept the last account's percent until that window had passed. The new
   account's numbers now replace it, and an idle terminal still showing the last account does not bring the old ones back.
