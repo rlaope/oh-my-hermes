@@ -25,6 +25,13 @@ All notable changes will be documented here.
   other news of goals and Outcomes is one message in 24 hours at most, and none for
   7 days after one you did not answer. "Stop that" is final.
   See [A main chat that stays free](docs/INSTALLATION.md#a-main-chat-that-stays-free).
+- **An objective with a number, a target and a budget.** With the same choice,
+  "get the start time below a second" becomes a proposal: the number a command of
+  your project prints today, the target, and the most tokens it may use. Nothing
+  starts before you say yes. OMH measures after every run and keeps the numbers on
+  the card, and ends it at the target or when the tokens are used up. One is open
+  at a time, and one that ended never starts again.
+  See [A main chat that stays free](docs/INSTALLATION.md#a-main-chat-that-stays-free).
 - **A new install hands project work to a worker without a step by hand.** After
   the first `omh setup`, "add this feature to my repo" in the chat becomes a card,
   the main profile works it in a session of its own, and one checked result comes

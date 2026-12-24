@@ -5038,6 +5038,17 @@ chats, but not Hermes' own terminal chat (`hermes`).
   hours for all of them together, and none for 7 days after one you did not
   answer. In between, ask the chat how it stands. A worker's other known ways to
   message you are refused; a script it writes itself is not looked into.
+- An objective with a number, such as "get the start time below a second", is an
+  Outcome. The chat proposes a command of your project that prints the number, a
+  target and a budget in tokens for all runs together; OMH measures and shows
+  `◎ OMH: <command> 1,480 (≤ 1,000) · 0 / 5,000,000 tokens`. Nothing starts before
+  your yes, and one Outcome is open at a time. After every run OMH measures again
+  and writes the number on the card. It ends at the target, once the task's own
+  check passes, or when the tokens Hermes recorded for its runs are used up; a
+  model call that is under way then still finishes. Changing the measuring script
+  needs a new yes. An Outcome that ended or was stopped never starts again. Its
+  question waits too in the 7 days after a message you did not answer, until you
+  write.
 - "Done" is OMH's own check here too. A goal that waits for a file from outside
   needs no commit for it: OMH looks at the file where it is, and the `✓ OMH` line
   says that no commit holds it.

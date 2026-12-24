@@ -271,16 +271,29 @@ class RunTests(OutcomeCase):
         self.assertEqual(self.calls("kanban_unblock", task_id=tid)["action"], "block")
         with kbc.connect_closing() as conn:
             self.assertFalse(kb.unblock_task(conn, tid))
-            if kb.get_task(conn, tid).status == "done":  # the dashboard can take a finished card back
-                with kb.write_txn(conn):
-                    conn.execute("UPDATE tasks SET status = 'ready' WHERE id = ?", (tid,))
-                self.assertEqual(self.begins(tid)["action"], "block")
+            with kb.write_txn(conn):  # the dashboard takes a finished or an archived card back
+                conn.execute("UPDATE tasks SET status = 'ready' WHERE id = ?", (tid,))
+        self.assertEqual(self.begins(tid)["action"], "block")
         for _ in range(10):
             self.look(DAY)
         with kbc.connect_closing() as conn:
             kb.recompute_ready(conn)
             self.assertIsNone(kb.claim_task(conn, tid))
         self.assertEqual(self.status(tid), "archived")
+
+    def test_a_stopped_one_never_starts_again(self) -> None:
+        for way, left in (("chat", 4), ("board", 3)):
+            with self.subTest(way=way):
+                tid = self.agreed()
+                self.run_once(tid, left)
+                if way == "chat":
+                    self.person("stop that")
+                    self.calls("kanban_block", task_id=tid)
+                else:
+                    with kbc.connect_closing() as conn:
+                        self.assertTrue(kb.archive_task(conn, tid))
+                self.assertEqual(self.status(tid), "archived")
+                self.never_again(tid)
 
     def test_the_budget_ends_it(self) -> None:
         tid = self.agreed()

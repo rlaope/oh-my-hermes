@@ -113,16 +113,19 @@ def measure(asked: Terms, folder: str, seconds: float = _SECONDS) -> float:
 
 def state(conn: sqlite3.Connection, task: str) -> State:
     now = State()
-    for kind, payload in conn.execute("SELECT kind, payload FROM task_events WHERE task_id = ? AND kind IN (?, 'blocked') ORDER BY id", (task, EVENT)):
+    for kind, payload in conn.execute("SELECT kind, payload FROM task_events WHERE task_id = ? AND kind IN (?, 'blocked', 'archived') ORDER BY id",
+                                      (task, EVENT)):
         said = json.loads(payload or "{}") or {}
-        if kind == "blocked":
+        if kind == "archived":  # stopped; Hermes' dashboard can take the card back
+            now.ended, now.open = now.ended or "stopped", False
+        elif kind == "blocked":
             now.yes = "" if said.get("proposal") else now.yes
         elif "value" in said:
             now.points.append(said)
         elif "session" in said:
             now.sessions[said["session"]] = said
         else:
-            now.yes, now.ended = said.get("yes", now.yes), said.get("ended", now.ended)
+            now.yes, now.ended = said.get("yes", now.yes), now.ended or said.get("ended", "")
             now.open = not now.ended
     return now
 
