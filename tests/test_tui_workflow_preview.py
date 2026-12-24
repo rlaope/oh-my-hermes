@@ -10,7 +10,7 @@ from _local_package import load_local_package
 load_local_package()
 
 from _delegation_state import PARENT, homes  # noqa: E402
-from omh.tui.aura import AURA_RULE, PLAIN, draft_aura  # noqa: E402
+from omh.tui.aura import AURA_RULE, PLAIN, DraftAura, draft_aura  # noqa: E402
 from omh.tui.composer import Composer  # noqa: E402
 from omh.tui.frame import RULE, build_frame  # noqa: E402
 from omh.tui.style import COLOR_16, COLOR_256, NO_COLOR, TRUECOLOR  # noqa: E402
@@ -51,9 +51,39 @@ class WorkflowDraftTests(unittest.TestCase):
                 self.assertTrue(all(x in base + glint for x in styles_over(line, text_of(line), marker)))
                 self.assertFalse(any(x in base + glint for x in styles_over(line, text_of(line), task)))
 
+    def test_a_modes_slash_command_is_lit_as_soon_as_it_is_typed(self):
+        # The owner (2026-12-24): `dag ulw` lit up alone while `/dag`, `/agents` and `/persistent` waited for a task.
+        for kind, marker in (("dag", "/dag"), ("agents", "/agents"), ("persistent", "/persistent"),
+                             ("dag", "/DAG"), ("persistent", "/persistent start"), ("persistent", "/persistent background")):
+            for text in (marker, f"  {marker}", f"{marker}  "):
+                for policy in ("natural", "explicit"):
+                    with self.subTest(text=text, policy=policy):
+                        at = text.index("/")
+                        self.assertEqual(draft_aura(text, policy=policy), DraftAura(kind, ((at, at + len(marker)),)))
+        for text in ("dag", "agents", "persistent", "/da", "/dags", "/agent", "/persisten", "/dag\n", "/agents\nx",
+                     "say /dag", "docs/dag", "DAG:", "Agents:", "`/dag`"):
+            with self.subTest(text=text):
+                self.assertEqual(draft_aura(text), PLAIN)
+
+    def test_it_stays_lit_letter_by_letter_into_a_task_and_goes_out_on_a_control(self):
+        for text, first in (("/dag Fix the build", 4), ("/agents Fix the build", 7), ("/persistent start Fix the build", 11),
+                            ("/persistent background Fix the build", 11)):
+            for end in range(first, len(text) + 1):
+                with self.subTest(text=text[:end]):
+                    self.assertNotEqual(draft_aura(text[:end]), PLAIN)
+        for text in ("/persistent stop", "/persistent status", "/persistent pause", "/persistent resume", "/persistent help",
+                     "/dag status", "/agents list"):
+            with self.subTest(text=text):
+                self.assertEqual(draft_aura(text), PLAIN)
+
+    def test_a_profile_with_persistent_mode_off_leaves_its_command_plain(self):
+        for text in ("/persistent", "/persistent start"):
+            self.assertEqual(draft_aura(text, policy="off"), PLAIN)
+        self.assertEqual(draft_aura("/dag", policy="off").kind, "dag")
+
     def test_lookups_examples_negation_and_prose_are_quiet(self):
         for text in (
-            "/agents", "Agents:", "agents", "/agents list", "/agents 20261212_120000_a12b",
+            "Agents:", "agents", "/agents list", "/agents 20261212_120000_a12b",
             "agents are helpful", "agents run in parallel", "Agents: what are you doing?",
             "Agents: why are these failing", "agents 사용법을 알려줘", "agents 실행하지 말아줘",
             "agents please", "agents please explain how this works", "Agents: can you explain the difference",
@@ -66,7 +96,7 @@ class WorkflowDraftTests(unittest.TestCase):
             "/agents Review the API?", "agents.md", "src/agents/index", "my-agents review this",
             "How do I use agents to build this?", "Compare Agents and Persistent", "Use `/agents fix it`",
             "> Agents: Fix the test", "`Agents: Fix the test`", "Agents: `build the app`",
-            "/persistent", "persistent", "/persistent start", "/persistent background",
+            "persistent",
             "/persistent help", "/persistent pause", "/persistent stop", "/persistent resume",
             "/persistent status t_ffff", "/persistent start What does this do?", "/persistent start help",
             "/persistent start 하지 마", "/persistent start `Fix the tests`", "/ulw-loop background Fix it",
