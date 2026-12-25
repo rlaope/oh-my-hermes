@@ -3,6 +3,7 @@
 // state like "1 waiting"). Waiting Spaces come first, `No project` last. Clicking a Space's name opens its Space
 // overview page; clicking the chevron expands/collapses; `+` starts a new thread in that Space's folder.
 import { useMemo } from "react";
+import { useServerMode } from "../app/remote";
 import { t } from "../i18n";
 import { isTerminalRec, tildePath } from "../sessions/agents";
 import {
@@ -28,8 +29,10 @@ import { AgentMark } from "../sessions/AgentMark";
 import { MoveToProjectButton } from "./MoveToProjectMenu";
 import {
   buildSpaces,
+  canMoveThread,
+  defaultSpaceBot,
   formatSpaceSummary,
-  type SpaceGroupItem,
+  newThreadBots,
   type SpaceSummaryLabels,
 } from "./spaceModel";
 import "./spaces.css";
@@ -44,16 +47,9 @@ function SpaceGlyph() {
   );
 }
 
-function defaultBotForSpace(space: SpaceGroupItem, onlineBots: readonly string[], selectedBot: string | null): string | null {
-  for (const b of space.bots) {
-    if (onlineBots.includes(b)) return b;
-  }
-  if (selectedBot && onlineBots.includes(selectedBot)) return selectedBot;
-  return onlineBots[0] ?? null;
-}
-
 export function SpacesList({ needle = "", query = "" }: { needle?: string; query?: string }) {
   const s = useStore();
+  const server = useServerMode().mode === "remote";
   const ss = useSessions();
   const folders = useFolderPrefs();
   const pendingReqs = usePendingRequests();
@@ -98,10 +94,7 @@ export function SpacesList({ needle = "", query = "" }: { needle?: string; query
     [s.ui.lang],
   );
 
-  const onlineBots = useMemo(
-    () => selectSidebarBots(s).filter((b) => b.status !== "offline").map((b) => b.name),
-    [s],
-  );
+  const onlineBots = useMemo(() => selectSidebarBots(s).filter((b) => b.status !== "offline"), [s]);
   const spaceKeys = useMemo(() => spaces.map((sp) => sp.cwd ?? sp.id), [spaces]);
   const allShut = allCollapsed(folders, spaceKeys);
   const activeSpaceId = s.ui.view === "space" ? s.ui.spaceId : null;
@@ -152,7 +145,7 @@ export function SpacesList({ needle = "", query = "" }: { needle?: string; query
           const shut = !needle && isCollapsed(folders, collapseKey);
           const sum = formatSpaceSummary(sp.counts, summaryLabels);
           const badge = spaceBadge(sp.cwd ?? sp.name);
-          const targetBot = defaultBotForSpace(sp, onlineBots, s.selectedBot);
+          const targetBot = defaultSpaceBot(sp, newThreadBots(sp, onlineBots, server), s.selectedBot);
           const selected = activeSpaceId === sp.id;
 
           return (
@@ -245,7 +238,7 @@ export function SpacesList({ needle = "", query = "" }: { needle?: string; query
                           </span>
                           {entry.unread > 0 && <span className="badge sp-row-unread">{entry.unread}</span>}
                         </button>
-                        {entry.bot.status !== "offline" && !entry.bot.host && (
+                        {canMoveThread(entry.bot, server) && (
                           <MoveToProjectButton
                             bot={entry.bot.name}
                             thread={entry.row.thread}

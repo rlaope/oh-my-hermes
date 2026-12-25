@@ -16,6 +16,7 @@ import { browserLine, isBrowserSentence } from "../chat/activity/browserSteps";
 import { liveVerb } from "../chat/activity/verbs";
 import { headline, liveStepLabel } from "../chat/activity/groups";
 import { findTokens, toWire } from "../chat/parts/skillTokens";
+import { isRemote } from "../peers/peerKey";
 import { forBots, parseResume, RESUME_KEY, type ResumeSnap } from "../app/resume";
 import { getDraft, roomDraftKey, setDraft, takeRoomDraft } from "../app/drafts";
 import { modeIsKnown, modeKnown, phonePage, remoteOnly, serverMode } from "../app/remote";
@@ -110,6 +111,7 @@ import type { AgentRunSummary, CliAgent, NodePr, RunDetail } from "../lib/runs";
 import type { KanbanBoardRead } from "../lib/kanbanBoard";
 import { firstWords, hideSplitBlocks, threadEvent, threadKey, type BotProjectsState, type ThreadOps, type ThreadRow } from "../threads/types";
 import { fromCache, localThreadCache, type ThreadCache } from "../threads/listCache";
+import { routedMessage, type RouteEvent } from "../threads/route";
 import { doneOf, lastHeard, openAskKind, sleptFor, STALL_MS, type LastDone } from "./workStatus";
 import { clearPendingDeviceAuthorizesForBot, handleDeviceBridgeEvent, syncUserDeviceDeclaration } from "../lib/userDevice";
 
@@ -447,6 +449,7 @@ export type ThreadRouteItem = {
   title: string;
   text: string;
   files?: SentFile[];
+  turnId?: string;
   done?: "sent" | "kept";
   error?: string;
   openError?: string;
@@ -2828,6 +2831,11 @@ export function reduce(state: AppState, a: Action): AppState {
   return seeOpen(heard);
 }
 
+/** A thread row as this app keeps it. A bot on another computer runs its threads in folders over there (BOUNDARY rule
+ *  31): the bridge sends none, and one that comes anyway is not kept, since a row's `cwd` is read as a folder here. */
+const hereRow = (state: AppState, bot: string, row: ThreadRow): ThreadRow =>
+  row.cwd && (isRemote(bot) || state.bots.some((b) => b.name === bot && b.host)) ? { ...row, cwd: "" } : row;
+
 function reduceAction(state: AppState, a: Action): AppState {
   switch (a.type) {
     case "woke": {
@@ -2912,9 +2920,9 @@ function reduceAction(state: AppState, a: Action): AppState {
           }
         }
         // a re-list keeps what the app already learned: the name, the last activity, and the folder thread.open gave
-        return old
+        return hereRow(state, a.bot, old
           ? { ...r, title: r.title || old.title, cwd: r.cwd || old.cwd, last: Math.max(old.last ?? 0, r.last ?? 0) || undefined, split: r.split || old.split }
-          : r;
+          : r);
       });
       // a row still being created is not in the bridge's list yet: it stays on top until its reply swaps it
       const pending = (state.threads[a.bot] ?? []).filter((r) => r.pending);
@@ -2934,14 +2942,16 @@ function reduceAction(state: AppState, a: Action): AppState {
     case "thread.upsert": {
       const list = state.threads[a.bot] ?? [];
       const i = list.findIndex((r) => r.thread === a.row.thread);
-      const rows = i < 0 ? [a.row, ...list] : list.map((r, j) => (j === i ? { ...r, ...a.row, title: a.row.title || r.title } : r));
+      const row = hereRow(state, a.bot, a.row);
+      const rows = i < 0 ? [row, ...list] : list.map((r, j) => (j === i ? { ...r, ...row, title: row.title || r.title } : r));
       return { ...state, threads: { ...state.threads, [a.bot]: rows } };
     }
     case "thread.swap": {
       // the real row takes the pending row's place; the person still on the pending chat moves with it
       const list = (state.threads[a.bot] ?? []).filter((r) => r.thread !== a.row.thread);
       const i = list.findIndex((r) => r.thread === a.from);
-      const rows = i < 0 ? [a.row, ...list] : list.map((r, j) => (j === i ? a.row : r));
+      const row = hereRow(state, a.bot, a.row);
+      const rows = i < 0 ? [row, ...list] : list.map((r, j) => (j === i ? row : r));
       const { [threadKey(a.bot, a.from)]: _pending, ...chats } = state.chats;
       const on = state.selectedBot === a.bot && state.ui.thread === a.from;
       return { ...state, chats, threads: { ...state.threads, [a.bot]: rows }, ui: on ? { ...state.ui, thread: a.row.thread } : state.ui };
@@ -4487,6 +4497,17 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const approvalOf = (chat: string, requestId: string) =>
     state.chats[chat]?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.request_id === requestId);
 
+  /** Route cards that wait for a send to come back with its name, per bot; asked again as each send settles. */
+  const routesLater = new Map<string, RouteEvent[]>();
+  /** The bot thinks the message it answered belongs in an open thread: ask about that message, move nothing. */
+  const askRoute = (ev: RouteEvent) => {
+    const chat = state.chats[ev.bot];
+    if (!chat || !(state.threads[ev.bot] ?? []).some((r) => r.thread === ev.thread)) return;
+    const said = routedMessage(chat, ev);
+    if (said === "later") routesLater.set(ev.bot, [...(routesLater.get(ev.bot) ?? []), ev]);
+    else if (said)
+      dispatch({ type: "thread.note", bot: ev.bot, message: ev.message, item: { kind: "threadRoute", id: `route-${ev.message}`, ts: now() / 1000, bot: ev.bot, thread: ev.thread, title: ev.title, text: said.text, ...(said.files?.length ? { files: said.files } : {}), ...(said.turnId ? { turnId: said.turnId } : {}) } });
+  };
   const dispatch = (a: Action) => {
     if (a.type === "local.user" && !a.silent) forgetScroll(chatScrollKey(a.bot));
     if (a.type === "thread.gone" || a.type === "chat.forget") {
@@ -4514,6 +4535,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       views.notify(continuing ? "append" : "first");
     } else views.notify("now");
     opts.onAction?.(a, state);
+    if (a.type === "send.ok" || a.type === "send.failed") {
+      const asks = routesLater.get(a.bot) ?? [];
+      routesLater.delete(a.bot);
+      asks.forEach(askRoute);
+    }
     // Text and thinking chunks cannot release a queue or alter its persisted rows.
     // The bridge still resets this chat's quiet timer on every event.
     if (!restoringQueue && !(a.type === "event" && (a.ev.event === "delta" || a.ev.event === "thinking"))) flushQueues();
@@ -5760,7 +5786,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
               ? { ...known, title: known.title || tev.title, cwd: tev.cwd || known.cwd, last: now() / 1000, split: true }
               : { thread: tev.thread, title: tev.title, cwd: tev.cwd ?? "", started_at: now() / 1000, running: false, needs: false, message_count: 0, last: now() / 1000, split: true };
             dispatch({ type: "thread.upsert", bot: tev.bot, row });
-            if (tev.cwd) void loadProjects(tev.bot);
+            // a bot on another computer sends no folder: only its own list says which project the thread went to
+            if (tev.cwd || isRemote(tev.bot)) void loadProjects(tev.bot);
             const key = threadRoute(tev.bot, tev.thread);
             // its task already went to Hermes (the bridge says so only after that send): until that turn starts here,
             // what the person types in the thread is held and then steered into it, never sent ahead of the task
@@ -5778,13 +5805,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
               : tev.stage === "unasked" ? "thread.splitUnasked" : "thread.splitFailed";
             dispatch({ type: "system.note", bot: tev.bot, text: tr(key, { title: tev.title, error: tev.error }), now: now() });
           } else if (tev.event === "thread.route") {
-            // the bot thinks the person's last message belongs in an open thread: ask, move nothing
-            const items = state.chats[tev.bot]?.items ?? [];
-            const at = items.findIndex((i) => i.kind === "assistant" && i.id === tev.message);
-            const upTo = at < 0 ? items : items.slice(0, at);
-            const said = [...upTo].reverse().find((i): i is MessageItem => i.kind === "user");
-            if (said && (state.threads[tev.bot] ?? []).some((r) => r.thread === tev.thread))
-              dispatch({ type: "thread.note", bot: tev.bot, message: tev.message, item: { kind: "threadRoute", id: `route-${tev.message}`, ts: now() / 1000, bot: tev.bot, thread: tev.thread, title: tev.title, text: said.text, ...(said.files?.length ? { files: said.files } : {}) } });
+            askRoute(tev);
           }
           // a thread the bot opened itself (or another window made): the list re-reads
           else if (!(state.threads[tev.bot] ?? []).some((r) => r.thread === tev.thread)) void loadThreads(tev.bot);

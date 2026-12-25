@@ -90,8 +90,10 @@ export type ThreadEvent =
    *  sent the block's task there. The main chat shows one link line under that answer. */
   | { event: "thread.split"; bot: string; thread: string; title: string; message: string; cwd?: string; task?: string; asked?: string }
   /** The answer held an ```omher-thread-route``` block naming an open thread: the main chat asks "Send this to
-   *  <title>?". Nothing moves until the person presses Send there. */
-  | { event: "thread.route"; bot: string; thread: string; title: string; message: string }
+   *  <title>?". Nothing moves until the person presses Send there. "This" is the last message the turn had read when it
+   *  wrote the block: `input_id` a send, as `chat.send` answered it, or `steer` the words of a steer (it has no id);
+   *  `admission_key` is its turn. An older bridge on another computer names none of them (threads/route.ts). */
+  | { event: "thread.route"; bot: string; thread: string; title: string; message: string; input_id?: string; steer?: string; admission_key?: string }
   /** An ```omher-thread``` block of the answer `message` opened no thread (`stage` create), or its thread was made
    *  but its task could not be sent there (`stage` send, `thread` set), or it came after the turn's three threads
    *  (`stage` limit, no error): the main chat says so, with Hermes' reason. */

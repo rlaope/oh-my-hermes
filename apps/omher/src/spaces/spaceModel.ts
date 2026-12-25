@@ -44,6 +44,9 @@ export interface SpaceGroupItem {
   id: string;
   name: string;
   cwd: string | null;
+  /** Something of this computer names exactly `cwd` (a bot's project or thread, a terminal or an added folder here).
+   *  False: only bots on another computer do, so it is a path over there (BOUNDARY rule 31). */
+  cwdHere: boolean;
   folders: string[];
   /** Per-bot Hermes project id, when backed by Hermes projects. */
   projectIds: Record<string, string>;
@@ -84,6 +87,25 @@ export interface MoveProjectTarget {
   cwd: string;
   isProject: boolean;
 }
+
+/** The bots of `online` that New thread in `space` can start on. A folder start needs a folder of this computer and a
+ *  bot that works in it: the bridge refuses a `cwd` for a bot on another computer (rule 31), and a server's page sends
+ *  none at all (`server`, rule 47). A Space without a folder takes every bot. */
+export function newThreadBots(space: Pick<SpaceGroupItem, "cwd" | "cwdHere">, online: readonly Bot[], server: boolean): readonly Bot[] {
+  if (!space.cwd) return online;
+  return server || !space.cwdHere ? [] : online.filter((b) => !b.host);
+}
+
+/** The bot New thread in `space` starts on unless the person picks: the first of the Space's own that `can` holds, else
+ *  the selected one, else the first. */
+export function defaultSpaceBot(space: Pick<SpaceGroupItem, "bots">, can: readonly Bot[], selected: string | null): string | null {
+  const names = can.map((b) => b.name);
+  return [...space.bots, selected].find((b) => b !== null && names.includes(b)) ?? names[0] ?? null;
+}
+
+/** Whether "Move to project…" is offered for a thread of `bot`: `thread.move` runs only on the computer the bot runs on
+ *  (refused for a peer's bot, and never sent to a server). */
+export const canMoveThread = (bot: Pick<Bot, "status" | "host">, server: boolean): boolean => !server && !bot.host && bot.status !== "offline";
 
 const THREAD_RANK: Record<ThreadStatus, number> = {
   needs_you: 0,
@@ -263,6 +285,7 @@ export function buildSpaces(
         id,
         name: init.name,
         cwd: init.cwd,
+        cwdHere: false,
         folders: [...init.folders],
         projectIds: {},
         bots: [],
@@ -296,6 +319,11 @@ export function buildSpaces(
         isProject: true,
         isNoProject: false,
       });
+      // two computers can name one project by the same id with other paths: the one here is the Space's folder
+      if (!bot.host && primary && !sp.cwdHere) {
+        sp.cwd = primary;
+        sp.cwdHere = true;
+      }
       sp.projectIds[bot.name] = proj.id;
       if (!sp.bots.includes(bot.name)) sp.bots.push(bot.name);
       for (const f of folders) {
@@ -326,6 +354,7 @@ export function buildSpaces(
       isNoProject: false,
     });
     if (!spaceByFolderKey.has(fk)) spaceByFolderKey.set(fk, spaceId);
+    if (sp.cwd && pathKey(sp.cwd) === fk) sp.cwdHere = true;
     for (const rec of g.rows) sp.terminals.push(rec);
     for (const wt of g.worktrees) sp.worktrees.push({ cwd: wt.cwd, label: wt.label, rows: [...wt.rows] });
   }
@@ -403,6 +432,7 @@ export function buildSpaces(
         });
       }
       const sp = spacesById.get(spaceId)!;
+      if (!bot.host && row.cwd && sp.cwd && pathKey(sp.cwd) === pathKey(row.cwd)) sp.cwdHere = true;
       sp.threads.push(entry);
       if (!sp.bots.includes(bot.name)) sp.bots.push(bot.name);
       if (pv.ts > sp.lastActivity) sp.lastActivity = pv.ts;

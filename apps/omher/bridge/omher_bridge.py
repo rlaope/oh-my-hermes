@@ -18909,6 +18909,12 @@ def _work_hash(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8", errors="replace")).hexdigest()
 
 
+def _event_admission(params: dict, payload: dict):
+    """The admission id a gateway event is about: its envelope's, else its payload's. Every reader of a turn's start or
+    end picks it here, so they cannot disagree on whose turn it is."""
+    return params.get("admission_id") or payload.get("admission_id")
+
+
 def _admission_key(aid) -> dict:
     """Join a send to its own queue and transcript rows, without disclosing stored identifiers."""
     return {"admission_key": _work_hash(aid)[:24]} if isinstance(aid, str) and 0 < len(aid) <= 512 else {}
@@ -19403,7 +19409,7 @@ class PersistentChat:
                 else:
                     self.children.add(child)
             return
-        aid = params.get("admission_id") or payload.get("admission_id")
+        aid = _event_admission(params, payload)
         if typ in ("message.start", "message.complete", "error") and aid == self.awaiting_start:
             self.awaiting_start = None
         if self.driver.state not in ("armed", "active", "waiting") and not self.pending:
@@ -19546,7 +19552,8 @@ class Conn:
         self.hint_sig: tuple | None = None  # (main id, open threads | "off") of the last note Hermes took (None: send it)
         self.hint_told: dict[str, tuple] = {}  # thread id -> its news (`_hint_rows`) in the last full note Hermes took
         self.hint_saw_split = False  # true when this main chat's history currently carries a split-on note
-        self.split_route: tuple[str, dict] | None = None
+        # the turn's route: (answer id, block, the input of `split_turn` it is about, the turn's admission id)
+        self.split_route: tuple[str, dict, dict | None, str | None] | None = None
         self.split_tag = ""
         self.split_n = 0
         self.lost_turns: dict[str, int] = {}  # main-chat turns Hermes lost in a restart (pending_turns): id -> generation
@@ -20899,7 +20906,7 @@ class Bridge:
                 chat.revision_known = True
         if typ == "message.start":
             # Hermes sends a turn's start again on a reconnect or a second socket: what it says is said once
-            aid = params.get("admission_id")
+            aid = _event_admission(params, p)
             if t.resume_admission and aid and aid != t.resume_admission:
                 t.resume_admission = None
                 t.prompt_replay.clear()
@@ -20914,8 +20921,7 @@ class Bridge:
                     conn.split_said, conn.split_keys, conn.split_route, conn.split_tag, conn.split_n = io.StringIO(), set(), None, "", 0
                     conn.split_over, conn.split_unasked, conn.split_steers, conn.split_slot = set(), set(), [], 0
                     self._split_start(conn, aid)
-            # Use the same envelope/payload precedence as PersistentChat.observe.
-            await self._begin_turn(conn, chat, admission_id=aid or p.get("admission_id"))
+            await self._begin_turn(conn, chat, admission_id=aid)
             if chat is None and conn.persistent and not t.waking:
                 await self._stop_persistent_admission(conn, conn.persistent)
         elif typ == "session.info" and isinstance(p.get("pending"), list):
@@ -21110,8 +21116,10 @@ class Bridge:
                         text = shown
                     self._split_answer(conn, str(mid), creates, route)
                 if status not in ("interrupted", "error") and conn.split_allowed and conn.split_route and not conn.split_keys:
-                    rid, route = conn.split_route  # a turn that opens threads does not also move the message
-                    self._spawn(self._split_effects(conn, rid, [], route))
+                    # a turn that opens threads does not also move the message; one this bridge did not see start is
+                    # named by its end
+                    rid, route, asked, turn_aid = conn.split_route
+                    self._spawn(self._split_effects(conn, rid, [], route, asked, aid=turn_aid or _event_admission(params, p)))
             settles_progress = (status not in ("interrupted", "error") and
                                 (p.get("response_previewed") is True or p.get("response_reused") is True))
             # rule 59: a turn a background completion opened that answered only Hermes' silence token (Bot Chat delivers
@@ -24016,7 +24024,9 @@ class Bridge:
                 self._spawn(self.emit("thread.split_failed", conn.name, title=block["title"], message=aid,
                                       stage="limit", error=""))
         if route and not creates and conn.split_route is None:
-            conn.split_route = (aid, route)
+            # the message it is about is the last one the turn had read when the block was written: never one queued
+            # behind the turn, nor a steer that comes later
+            conn.split_route = (aid, route, conn.split_turn[-1] if conn.split_turn else None, conn.split_aid)
         if fresh:
             # of every message this turn answers: a steer after the picture ("and this too") does not lose it
             pictures = [pic for one in conn.split_turn for pic in one.get("pictures", ())]
@@ -24067,6 +24077,8 @@ class Bridge:
         conn.split_asked = {"text": one["text"], "slot": conn.split_slot if conn.split_slot > 0 else None} if one else None
         if conn.split_asked:
             conn.split_turn.append(conn.split_asked)
+        elif certain:  # several at once: no thread quotes one, but the last one read is what a route is about
+            conn.split_turn.append({"text": certain[-1]["text"], "slot": None})
 
     def _split_rows_of(self, conn: Conn, turn: dict) -> None:
         """At the turn's end Hermes names the user rows it saved (the prompt, then each steer, in order): each input
@@ -24099,10 +24111,13 @@ class Bridge:
                 log.error("split thread %s NOT recorded in %s: %s", tid, self.omher_home / SPLIT_THREADS_FILE, e)
 
     async def _split_effects(self, conn: Conn, mid: str, creates: list[dict], route: dict | None,
-                             asked: dict | None = None, pictures: list[dict[str, str]] | None = None) -> None:
+                             asked: dict | None = None, pictures: list[dict[str, str]] | None = None,
+                             aid: str | None = None) -> None:
         """What a main-chat answer's blocks do. Each ``omher-thread`` block: a thread made for it, its task sent
         there, and one `thread.split` event (the app's link line). A route block to an open thread: one
         `thread.route` event (the app's "Send this to …?" card); nothing is sent until the person presses Send there.
+        It names the message it is about, ``asked``: ``input_id`` a send, as `op_chat_send` answered it, or ``steer``
+        the words of a steer, which has no id; ``admission_key`` is its turn (``aid``), as `turn.start` names it.
         A route never creates a thread; one to an id that is not an open thread is ignored. A thread that could not
         be made, or whose task could not be sent, is told to the person: one `thread.split_failed` event (the main
         chat's error line) with the block's title, the step that failed and Hermes' reason.
@@ -24117,7 +24132,9 @@ class Bridge:
         if route is not None:
             title = self._thread_title(conn, route["thread"])
             if title is not None:
-                await self.emit("thread.route", conn.name, thread=route["thread"], title=title, message=mid)
+                about = {} if not asked else {"input_id": asked["input"]} if asked.get("input") else {"steer": asked["text"]}
+                await self.emit("thread.route", conn.name, thread=route["thread"], title=title, message=mid,
+                                **about, **_admission_key(aid))
             return
         if self.read_only:  # rule 97: these call op_thread_create/op_chat_send directly, past _handle_frame's guard
             for block in creates:
@@ -28488,6 +28505,10 @@ class Bridge:
                 offset = f.get("command_at")
                 if type(offset) is int and 0 < offset < len(fields["detail"]) and fields["detail"] == f.get("detail"):
                     fields["command_at"] = offset
+        elif event.startswith("thread."):
+            # the thread's folder is a path on that computer (as in `_peer_thread_result`): nothing here, such as the
+            # terminal panel, may start in it
+            fields.pop("cwd", None)
         elif event == "subagent" and fields.get("tool") == "terminal" and "step" in fields:
             fields["step"] = _terminal_preview(fields["step"], SUBAGENT_STEP)
         elif event == "tool.end":  # rule 57: a failed step's error text, clipped and masked again here
