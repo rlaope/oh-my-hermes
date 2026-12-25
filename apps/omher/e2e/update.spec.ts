@@ -673,3 +673,62 @@ test("coming back twice while a check is in flight sends one request", async ({ 
   await expect(page.getByTestId("update-btn")).toHaveText("Update to 0.2.8");
   expect(await calls(page)).toEqual(["check", "check"]);
 });
+
+test("What's new stays quiet on a fresh install and records the running version", async ({ page }) => {
+  await stub(page, { version: null, current: "1.3.10" });
+  await page.goto("/");
+  await expect(page.getByTestId("me")).toBeVisible();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("omher.whatsNew.shown"))).toBe("1.3.10");
+  await expect(page.getByTestId("whats-new-dialog")).toHaveCount(0);
+});
+
+test("What's new appears once after an update, closes on Got it, and stays quiet after reload", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem("__wnSeeded")) {
+      sessionStorage.setItem("__wnSeeded", "1");
+      localStorage.setItem("omher.whatsNew.shown", "1.3.9");
+    }
+  });
+  await stub(page, { version: null, current: "1.3.10" });
+  await page.goto("/");
+  const dlg = page.getByTestId("whats-new-dialog");
+  await expect(dlg).toBeVisible();
+  await expect(dlg).toContainText("What's new in 1.3.10");
+  await expect(page.getByTestId("whats-new-list").locator("li")).toHaveCount(5);
+  await expect(page.getByTestId("whats-new-release-notes")).toHaveText("Full release notes");
+  await page.getByTestId("whats-new-dismiss").click();
+  await expect(dlg).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("omher.whatsNew.shown"))).toBe("1.3.10");
+
+  await page.reload();
+  await expect(page.getByTestId("me")).toBeVisible();
+  await expect.poll(() => calls(page)).toEqual(["check"]);
+  await expect(page.getByTestId("whats-new-dialog")).toHaveCount(0);
+});
+
+test("What's new appears after a Later (quit-and-install) update and re-opens from Settings › General with Esc focus return", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem("__wnQuitSeeded")) {
+      sessionStorage.setItem("__wnQuitSeeded", "1");
+      localStorage.setItem("omher.update.pending", JSON.stringify({ to: "1.3.10", how: "quit" }));
+    }
+  });
+  await stub(page, { version: null, current: "1.3.10" });
+  await page.goto("/");
+  const dlg = page.getByTestId("whats-new-dialog");
+  await expect(dlg).toBeVisible();
+  await expect(page.getByTestId("whats-new-dismiss")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dlg).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("omher.whatsNew.shown"))).toBe("1.3.10");
+
+  await page.getByTestId("nav-settings").click();
+  await page.getByTestId("settings-nav-general").click();
+  const openBtn = page.getByTestId("whats-new-open");
+  await openBtn.click();
+  await expect(dlg).toBeVisible();
+  await expect(dlg).toContainText("What's new in 1.3.10");
+  await page.keyboard.press("Escape");
+  await expect(dlg).toHaveCount(0);
+  await expect(openBtn).toBeFocused();
+});

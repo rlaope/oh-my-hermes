@@ -217,6 +217,7 @@ describe("the controller", () => {
       download?: "hold" | "fail";
       mode?: UpdateMode;
       failed?: FailedInstall;
+      onLaunchVersion?: (version: string, info: { updated: boolean }) => void;
     } = {},
   ) {
     const left = [...(o.answers ?? ["1.2.5"])];
@@ -261,6 +262,7 @@ describe("the controller", () => {
       save: () => calls.push("save"),
       storage,
       listenMenu: (f) => (menu = f),
+      onLaunchVersion: o.onLaunchVersion,
     });
     return { ctl, go: () => go(), progress: (p: UpdateProgress) => progress(p), menu: () => menu() };
   }
@@ -385,10 +387,12 @@ describe("the controller", () => {
 
   it("the launch after the quit installed it says Updated to, for 6 s, once", async () => {
     mem.set(PENDING_KEY, JSON.stringify({ to: "1.2.5", how: "quit" }));
-    const { ctl } = make({ current: "1.2.5", answers: [null] });
+    const launched: { version: string; updated: boolean }[] = [];
+    const { ctl } = make({ current: "1.2.5", answers: [null], onLaunchVersion: (version, { updated }) => launched.push({ version, updated }) });
     ctl.start();
     await settle();
     expect(ctl.get().note).toEqual({ k: "updated", version: "1.2.5" });
+    expect(launched).toEqual([{ version: "1.2.5", updated: true }]);
     expect(mem.has(PENDING_KEY)).toBe(false);
     await vi.advanceTimersByTimeAsync(UPDATED_MS - 1);
     expect(ctl.get().note.k).toBe("updated");
