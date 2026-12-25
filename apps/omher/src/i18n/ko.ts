@@ -1670,6 +1670,7 @@ export const ko: Record<Key, string> = {
   "needs.termDismiss": "닫기",
   "needs.termInTerminal": "에이전트 규칙을 바꾸거나 입력이 필요한 선택이에요. 터미널에서 답하세요",
   "needs.termNotSent": "보내지 않았어요: Enter 전에 메뉴가 바뀌었어요. 터미널을 확인하고 다시 답하세요.",
+  "needs.termPartial": "이 카드에 요청 전체를 보여 줄 수 없어요. 터미널에서 읽고 허용하세요.",
   "needs.checks": "체크",
   "needs.prFailing": "#{n} 체크 실패",
   "needs.overlap": "같은 파일",

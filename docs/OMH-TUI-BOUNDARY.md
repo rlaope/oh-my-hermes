@@ -834,7 +834,8 @@ falling back to the last Place or `bots` on first open; `places_chip`
 signal, or unread Inbox counts are positive (baselining the first authoritative
 Inbox read). Nothing reads for the signal and Inbox counts while Places is
 closed, so an event that may have made one wrong takes it off the chip, and
-without live events neither count outlives the hub.
+without live events neither count outlives the hub. A watch that needs action
+counts as a watch only, not as a signal too.
 
 - **Optional gateway RPCs and native events (`src/tui/gateway_contract.py`)**:
   `PLACES_METHODS` (part of `OPTIONAL_METHODS`, validated by `call_problem`)
@@ -886,8 +887,8 @@ without live events neither count outlives the hub.
   SQLite databases, or external channels). Each signals read takes in what
   another open TUI saved there, and a save lays only this TUI's own changes,
   a mute taken back among them, over the file under its lock. A corrupt or
-  oversized file is kept beside it as `<profile>.json.unreadable.*` before a
-  new one replaces it, and with an unwritable one the choice holds in memory
+  oversized file is kept beside it as `<profile>.json.unreadable.*`, the newest
+  one only, before a new one replaces it, and with an unwritable one the choice holds in memory
   and the hub says so. Muting a suggestion keeps underlying reports readable.
   A DAG run is a waiting signal when it is paused, or parked and not over; a
   running one whose nodes merely wait their turn is none. All

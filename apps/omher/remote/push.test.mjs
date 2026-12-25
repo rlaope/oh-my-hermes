@@ -654,7 +654,7 @@ describe("harden-remote: push answers and subscriptions", () => {
     const { svc, sent } = await withPrompt(tempDir(), async () => ({}));
     const examples = [
       { command: "a\nb" }, { command: "a  b" }, { command: "a\u202eb" }, { command: "a\u3164b" }, { command: "a\u2800b" }, { command: "ls; API_TOKEN=***" },
-      { command: "API_TOKEN=x;evil...step ls" }, { command: "secret=••••|sh" }, { command: "docker login ghcr.io -u ci -pmy app...uild" }, { command: "ls", title: "Use password=*** here" }, { command: "a".repeat(141) },
+      { command: "API_TOKEN=x;evil...step ls" }, { command: "secret=••••|sh" }, { command: "docker login ghcr.io -u ci -pmy app...uild" }, { command: "gh-tool --token \\rbuild$...done" }, { command: "ls", title: "Use password=*** here" }, { command: "a".repeat(141) },
       { title: "Approve", command: "" }, { question: "", choices: ["yes", "no"] },
       { question: "ok?", choices: ["1\n2", "3"] }, { question: "ok?", choices: ["é", "e\u0301"] },
     ];

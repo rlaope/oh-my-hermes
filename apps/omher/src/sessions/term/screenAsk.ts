@@ -28,13 +28,19 @@ const TAIL_MAX = 3;
 /** How far above the options the title and question are looked for. */
 const HEAD_MAX = 16;
 const TITLE_MAX = 120;
+/** The rows an option's name may take after its first: a long command in a narrow terminal. */
+const WRAP_MAX = 12;
 
 const OPTION = /^\s*([❯›>])?\s*(\d{1,2})\.\s+(.*\S)\s*$/;
 /** a line under the options that is the dialog's key hints */
 const HINT = /\b(esc|enter|confirm|cancel|navigate|tab to)\b/i;
 /** a dialog's own question line: "Do you want to proceed?", "Would you like to run the following command?" */
 const QUESTION_LEAD = /^(do you want|would you like)\b.*\?$/i;
-const APPROVE = /^(do you want to (proceed|make this edit|create|run|allow|fetch|delete|overwrite)|would you like to (run|make|apply|allow|grant)|allow |approve )/i;
+const APPROVE = /^(do you want to (proceed|make this edit|create|run|allow|approve|fetch|delete|overwrite)|would you like to (run|make|apply|allow|grant|send input)|allow |approve )/i;
+/** Codex's one approval that shows all it is about: the command, as `$ …` under this question. */
+const CODEX_RUN = /^would you like to run the following command\?$/i;
+/** the row Codex puts in place of what it left out of a tall command: "[… 43 lines] ctrl + a view all" */
+const LEFT_OUT = /…\s*\+?\d+ (more )?lines?\b|\bctrl ?\+ ?a\b/i;
 /** the solid rule above a Claude Code dialog (its dashed ones frame the command inside it) */
 const RULE = /^[─━]{8,}$/;
 
@@ -65,18 +71,23 @@ export function screenAsk(lines: Pick<readonly string[], "length" | "at">, agent
   // the options upward: numbered lines, with an option's wrapped lines (indented, no number) between them
   const opts: { n: number; text: string; sel: boolean; y: number }[] = [];
   let more: string[] = [];
+  let cols: number[] = [];
   let y = end;
   for (; y >= 0; y--) {
     const l = lines.at(y)!;
     const m = OPTION.exec(l);
     if (m) {
+      // past three rows more, only a name that goes on right under its own first word: ordinary output seldom does
+      if (more.length > 3 && cols.some((c) => c !== l.indexOf(m[3]!, l.indexOf(`${m[2]}.`)))) return null;
       opts.unshift({ n: Number(m[2]), text: [m[3], ...more].join(" "), sel: !!m[1], y });
       more = [];
+      cols = [];
       if (m[2] === "1") break;
       continue;
     }
-    if (!l.trim() || !/^\s{3,}\S/.test(l) || more.length > 2) return null;
+    if (!l.trim() || !/^\s{3,}\S/.test(l) || more.length >= WRAP_MAX) return null;
     more.unshift(l.trim());
+    cols.push(l.search(/\S/));
   }
   if (opts.length < 2 || opts[0].n !== 1 || opts.some((o, i) => o.n !== i + 1)) return null;
   if (opts.filter((o) => o.sel).length !== 1) return null;
@@ -86,7 +97,8 @@ export function screenAsk(lines: Pick<readonly string[], "length" | "at">, agent
   const block: string[] = [];
   for (let k = top - 1; k >= Math.max(0, top - HEAD_MAX); k--) {
     const l = lines.at(k)!.trim();
-    if (RULE.test(l)) break;
+    // Codex draws none: there it is a row of the command
+    if (agent !== "codex" && RULE.test(l)) break;
     if (l) block.unshift(l);
   }
   // a known dialog phrase first ("Reason: Allow touch …?" under Codex's question is not the question), else the lowest
@@ -200,6 +212,8 @@ export interface ScreenMenu {
   options: MenuOption[];
   /** the option the cursor is on (0-based) */
   cursor: number;
+  /** its context goes back to the dialog's own top, so nothing of it is out of sight */
+  whole: boolean;
   /** the screen row of the first option */
   row: number;
   /** the dialog's key hints under its options offer Esc (it can be dismissed) */
@@ -296,8 +310,10 @@ export function screenMenu(lines: readonly string[], agent: string | null | unde
   const first = opts[0]!.y;
   let title = "";
   let titleAt = first;
+  // only the box character is a frame: a `|` at the end of a row is the command's pipe
+  const text = (y: number) => lines[y]!.trim().replace(/^│\s*|\s*│$/g, "").trim();
   for (let y = first - 1; y >= Math.max(0, first - 6); y--) {
-    const s = lines[y]!.trim().replace(/^[│|]\s*|\s*[│|]$/g, "").trim();
+    const s = text(y);
     if (!s || /^[─—\-╭╰╮╯>❯›●╌]/.test(s)) continue;
     title = s;
     titleAt = y;
@@ -320,18 +336,37 @@ export function screenMenu(lines: readonly string[], agent: string | null | unde
     return { n: o.n, label: o.label, note: [o.rest, ...more].filter(Boolean).join(" ") };
   });
   const context: string[] = [];
-  for (let y = titleAt - 1; y >= Math.max(0, titleAt - 16); y--) {
-    const s = lines[y]!.trim().replace(/^[│|]\s*|\s*[│|]$/g, "").trim();
+  let whole = false;
+  for (let y = titleAt - 1; y >= (agent === "claude" ? 0 : Math.max(0, titleAt - 16)); y--) {
+    // the rule over a Claude Code dialog starts in the first column; what the command itself draws is set in
+    if (agent === "claude" && /^[─━]{8,}/.test(lines[y]!)) {
+      whole = true;
+      break;
+    }
+    const s = text(y);
     if (!s || /^[╌┄┈·]+$/.test(s)) continue;
     if (MENU_RULE.test(s) || /^[╭╰•⏺●❯›>⎿✻✢✽]/.test(s)) break;
     context.unshift(s);
+  }
+  // Codex draws no rule: the question over its command is the top, and a second question would be the command's own
+  // words. The command ends right above the options, so a row passed over there for the title is a part of it.
+  if (agent === "codex") {
+    const rows = lines.slice(0, first).map((l) => l.trim());
+    const asked = rows.findIndex((l) => QUESTION_LEAD.test(l));
+    const under = rows.slice(asked + 1);
+    whole =
+      context.some((l) => CODEX_RUN.test(l)) &&
+      rows.filter((l) => QUESTION_LEAD.test(l)).length === 1 &&
+      under.some((l) => l.startsWith("$ ")) &&
+      !under.some((l) => LEFT_OUT.test(l)) &&
+      !rows.slice(titleAt + 1).some(Boolean);
   }
   const cursor = opts.findIndex((o) => o.cur);
   // what the dialog is about (the command, the file: its context, as the card shows it), its question and its options
   // with their notes: two dialogs that ask the same about another command are not the same menu
   const shape = [...context, title, ...options.map((o) => `${o.n}. ${o.label}${o.note ? ` — ${o.note}` : ""}`)].join("\n");
   const esc = lines.slice(opts[opts.length - 1]!.y + 1, last + 1).some((l) => /\besc\b/i.test(l));
-  return { title, context, options, cursor, row: first, esc, key: `${shape}\n@${cursor}`, shape };
+  return { title, context, options, cursor, whole, row: first, esc, key: `${shape}\n@${cursor}${whole ? "" : " cut"}`, shape };
 }
 
 /** Options that change the agent's own rules, mode or what it may do from then on ("Yes, and always allow access to
@@ -371,6 +406,25 @@ export function onceOnly(kind: ScreenAskKind, o: Pick<MenuOption, "label" | "not
   if (approve || lasting(o) || TYPED.test(`${o.label} ${o.note}`)) return false;
   return true;
 }
+
+/** An option that refuses: it runs nothing, so it never waits. */
+const refuses = (label: string) => /^(no|cancel|deny|reject)\b/i.test(label);
+
+/** Whether option `label` allows something, so that the person must have seen all of the dialog first: any but a refusal
+ *  in an approval, and a bare yes in a question too, since a dialog that is cut can read as one. */
+export const allows = (kind: ScreenAskKind, label: string): boolean => !refuses(label) && (kind === "approve" || ONCE.test(bare(label)));
+
+/** Whether only the terminal can take option `o` because this screen does not show all of its dialog. */
+export const unseen = (kind: ScreenAskKind, m: ScreenMenu, o: MenuOption): boolean => !m.whole && allows(kind, o.label);
+
+/** Whether the card may answer with option `o`: a once-only one that does not allow something the card cannot show. */
+export const cardAnswers = (kind: ScreenAskKind, m: ScreenMenu, o: MenuOption): boolean =>
+  onceOnly(kind, o, m.options, [m.title, ...m.context]) && !unseen(kind, m, o);
+
+/** What the card shows of the dialog: its context, and in Codex's approval the line above the options too, where its
+ *  command ends (anywhere else that line is the question). */
+export const aboutOf = (kind: ScreenAskKind, m: ScreenMenu, agent: string | null | undefined): string[] =>
+  agent === "codex" && (kind === "approve" || m.whole) ? [...m.context, m.title] : m.context;
 
 /** Claude Code's folder-trust dialog ("Quick safety check: Is this a project you created or one you trust?"), whose
  *  options carry no numbers and whose first, focused option in 2.1.x is "No, exit": Enter there quits. */

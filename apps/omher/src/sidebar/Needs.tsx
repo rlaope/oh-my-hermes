@@ -26,7 +26,7 @@
 // block; the title in the tooltip); its item opens Tasks › Items on that bot
 // with the item page, where Unblock is. ⌘J steps
 // through it and the Dock counts it.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useNow } from "../elsewhere/useNow";
 import { t } from "../i18n";
 import { askFrom, askText, isSessionChat, useStore, type Ask } from "../state/store";
@@ -34,6 +34,7 @@ import { SessionFace } from "../sessions/SessionFace";
 import { AgentMark } from "../sessions/AgentMark";
 import { TermRowMark } from "../sessions/TermRowMark";
 import { termAskKey, useTermAsks, type TermAsk } from "../sessions/termAsks";
+import { allows } from "../sessions/term/screenAsk";
 import { getSessions } from "../sessions/sessions";
 import { choiceIndexForKey } from "../chat/cards/choices";
 import { Avatar, ChevronDown } from "../ui";
@@ -83,8 +84,25 @@ export function glued(text: string): ReactNode[] {
  *  longer matches sends nothing and the entry shows what is there now. */
 export function TermAskActs({ x }: { x: TermAsk }) {
   const m = x.menu;
+  const about = (x.context ?? []).join("\n");
+  const what = `${x.id}\n${about}`;
+  const ctx = useRef<HTMLSpanElement>(null);
+  const [cut, setCut] = useState(false);
+  const [opened, setOpened] = useState<string | null>(null);
+  const all = opened === what;
+  // what the box does not show whole is opened first: until then nothing in it is allowed
+  useLayoutEffect(() => {
+    const el = ctx.current;
+    if (!el) return;
+    const look = () => setCut(el.scrollHeight > el.clientHeight + 1);
+    look();
+    const seen = new ResizeObserver(look);
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [about, all]);
   if (!m) return null;
   const answer = (pick: number | "dismiss") => void getSessions().answerTermAsk(x.session, m.key, pick);
+  const waits = (label: string) => !!about && cut && !all && allows(x.kind, label);
   return (
     <div
       className="needs-acts"
@@ -94,14 +112,24 @@ export function TermAskActs({ x }: { x: TermAsk }) {
       data-term={x.session}
       onKeyDown={(e) => {
         const i = choiceIndexForKey(e, m.options.length);
-        if (i < 0 || !m.options[i]!.once) return;
+        if (i < 0 || !m.options[i]!.once || waits(m.options[i]!.label)) return;
         e.preventDefault();
         answer(i);
       }}
     >
-      {!!x.context?.length && (
-        <span className="needs-ctx" data-testid="needs-term-context">
-          {x.context.slice(-3).join("\n")}
+      {about && (
+        <span ref={ctx} className={`needs-ctx${all ? " all" : ""}`} data-testid="needs-term-context">
+          {about}
+        </span>
+      )}
+      {about && cut && !all && (
+        <button type="button" className="needs-opt" data-testid="needs-term-all" onClick={() => setOpened(what)}>
+          {t("tshare.showAll")}
+        </button>
+      )}
+      {m.partial && (
+        <span className="needs-ctx" role="note" data-testid="needs-term-partial">
+          {t("needs.termPartial")}
         </span>
       )}
       {x.unsent && (
@@ -116,8 +144,8 @@ export function TermAskActs({ x }: { x: TermAsk }) {
           className={`needs-opt${i === m.cursor ? " cur" : ""}`}
           data-testid="needs-term-opt"
           data-n={o.n}
-          disabled={!o.once}
-          title={o.once ? o.note || undefined : t("needs.termInTerminal")}
+          disabled={!o.once || waits(o.label)}
+          title={m.partial && !o.once && allows(x.kind, o.label) ? t("needs.termPartial") : !o.once ? t("needs.termInTerminal") : waits(o.label) ? t("tshare.readAll") : o.note || undefined}
           onClick={() => answer(i)}
         >
           <span className="needs-opt-n">{o.n}</span>
@@ -336,7 +364,8 @@ export function NeedsStrip({ asks, prs = [] }: { asks: Ask[]; prs?: FailingThrea
                       const i = m ? choiceIndexForKey(ev, m.options.length) : -1;
                       if (i < 0 || !m!.options[i]!.once) return;
                       ev.preventDefault();
-                      void getSessions().answerTermAsk(x.session, m!.key, i);
+                      // its button, which does nothing while the command is not shown whole
+                      ev.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`[data-testid="needs-term-opt"][data-n="${m!.options[i]!.n}"]`)?.click();
                     }}
                     onClick={() => {
                       setOpen(false);

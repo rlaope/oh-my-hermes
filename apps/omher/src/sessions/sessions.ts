@@ -56,7 +56,7 @@ import { getHost, type ChatEvent, type ChatInput, type ConvState, type SessionHo
 import { localBot } from "../peers/peerKey";
 import { modeKnown, remoteOnly } from "../app/remote";
 import { folderKey, getStore, notifyEnabled, notifySessionEvent, notifySessionNote, onBridgeEvent, selectAsks, setChatRoute, setSessionKeyLookup, setTermAskOpen, type OutFile, type SentFile, type Store } from "../state/store";
-import { ASK_AGENTS, createAskDebounce, menuKeys, onceOnly, screenAsk, screenMenu, screenPicks, type ScreenAskKind, type ScreenMenu } from "./term/screenAsk";
+import { aboutOf, ASK_AGENTS, cardAnswers, createAskDebounce, menuKeys, screenAsk, screenMenu, screenPicks, unseen, type ScreenAskKind, type ScreenMenu } from "./term/screenAsk";
 import { BOX_AGENTS, boxScreen, inputBox } from "./term/inputBox";
 import { cleanPrompt, createKeyHold, HOLD_MAX_MS, leavesDraft, passiveReport, type FreshFront, type KeyHold, type Look } from "./termDeliver";
 import { asSecretInput, keyOrPaste, writePty, type TraceMeta, type Writer } from "./inputTrace";
@@ -237,7 +237,7 @@ function dialogRows(term: Terminal) {
 }
 
 /** A dialog's menu as its card keeps it: each option with whether the card may answer it. */
-const askMenu = (kind: ScreenAskKind, m: ScreenMenu): TermAskMenu => ({ key: m.key, cursor: m.cursor, esc: m.esc, options: m.options.map((o) => ({ ...o, once: onceOnly(kind, o, m.options, [m.title, ...m.context]) })) });
+const askMenu = (kind: ScreenAskKind, m: ScreenMenu): TermAskMenu => ({ key: m.key, cursor: m.cursor, esc: m.esc, options: m.options.map((o) => ({ ...o, once: cardAnswers(kind, m, o) })), partial: m.options.some((o) => unseen(kind, m, o)) });
 
 
 const utf8 = new TextEncoder();
@@ -1882,7 +1882,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       const lines = Array.from({ length: rows.length }, (_, y) => rows.at(y));
       const name = `${r.cwd.split(/[\\/]/).filter(Boolean).pop() ?? r.cwd} · ${agentLabel(agent!, state.agents)}`;
       const m = screenMenu(lines, agent);
-      if (setTermAsk(id, { agent: agent!, kind: seen.live.kind, title: seen.live.title, options: seen.live.options, name, context: m?.context, menu: m && askMenu(seen.live.kind, m) })) {
+      if (setTermAsk(id, { agent: agent!, kind: seen.live.kind, title: seen.live.title, options: seen.live.options, name, context: m ? aboutOf(seen.live.kind, m, agent) : undefined, menu: m && askMenu(seen.live.kind, m) })) {
         const a = termAsks().find((x) => x.session === id);
         if (a) notifyTermAsk(a);
       }
@@ -2600,7 +2600,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** Answer the dialog of session `id`'s Claude Code or Codex from its Needs-you card, on the person's click: `pick`
    *  is the option clicked (0-based) or "dismiss" (Esc). It reads the screen again first and acts only when the menu
    *  there is the one the card showed, cursor and all (`menuKey`); otherwise it sends nothing and the card is read
-   *  again. Only a once-only option is answered (term/screenAsk.ts `onceOnly`), and a click within ANSWER_GAP_MS of
+   *  again. Only a once-only option is answered (term/screenAsk.ts `cardAnswers`), and a click within ANSWER_GAP_MS of
    *  the last one is ignored. It sends the arrow keys from the cursor's row to the option in one write, waits for the
    *  screen to show the cursor on that option (within ANSWER_STEP_MS), then, ANSWER_ENTER_MS later and only if that
    *  menu is still there in the same program with its cursor on the option clicked, Enter; for Dismiss, Esc. Nothing
@@ -2626,7 +2626,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const reread = (unsent: boolean) => {
       const now = look();
       if (!now.ask) clearTermAsk(id, "screen");
-      else if (ask?.from === "screen") setTermAsk(id, { agent: ask.agent, name: ask.name, kind: now.ask.kind, title: now.ask.title, options: now.ask.options, context: now.menu?.context, menu: now.menu && askMenu(now.ask.kind, now.menu) });
+      else if (ask?.from === "screen") setTermAsk(id, { agent: ask.agent, name: ask.name, kind: now.ask.kind, title: now.ask.title, options: now.ask.options, context: now.menu ? aboutOf(now.ask.kind, now.menu, agent) : undefined, menu: now.menu && askMenu(now.ask.kind, now.menu) });
       if (unsent && now.ask) markTermAskUnsent(id, true);
       return false;
     };
@@ -2636,7 +2636,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const at = Date.now();
     if (at - (answeredAt.get(id) ?? -Infinity) < ANSWER_GAP_MS) return false;
     const m = now.menu;
-    if (pick === "dismiss" ? !m.esc : !m.options[pick] || !onceOnly(now.ask.kind, m.options[pick]!, m.options, [m.title, ...m.context])) return false;
+    if (pick === "dismiss" ? !m.esc : !m.options[pick] || !cardAnswers(now.ask.kind, m, m.options[pick]!)) return false;
     answeredAt.set(id, at);
     markTermAskUnsent(id, false);
     // the card's keys reach the program as the person's own would: a hook's wait is met (agentState.ts, rule 66), and

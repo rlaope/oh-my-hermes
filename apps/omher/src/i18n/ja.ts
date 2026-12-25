@@ -1670,6 +1670,7 @@ export const ja: Record<Key, string> = {
   "needs.termDismiss": "閉じる",
   "needs.termInTerminal": "エージェントのルールを変えるか入力が必要な選択です。ターミナルで答えてください",
   "needs.termNotSent": "送信していません: Enter の前にメニューが変わりました。ターミナルを確認してもう一度答えてください。",
+  "needs.termPartial": "このカードには依頼の全体を表示できません。ターミナルで読んでから許可してください。",
   "needs.checks": "チェック",
   "needs.prFailing": "#{n} のチェック失敗",
   "needs.overlap": "同じファイル",

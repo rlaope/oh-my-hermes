@@ -27,7 +27,7 @@ $curl -fsSL https://omher.app/omher | sh
 
 omher 다운로드
 
-Hermes Agent 전용 · v6.0.1
+Hermes Agent 전용 · v7.0.0
 
 # 하나의 목표를 위해 여러 에이전트가 함께 일합니다.
 
