@@ -28,6 +28,18 @@ All notable changes will be documented here.
   - A second `omh setup` keeps what you changed in `setup-profile.json`.
   - `omh --onboard` is gone: open `omh` and say "set up my models".
 
+- **OMH finds the language server Hermes installed itself.** With a local model,
+  go to definition, find references and rename turn on by themselves when a Python
+  language server is there. OMH looked for one only on `PATH`, but Hermes keeps its
+  own copy in `<hermes_home>/lsp`, so the tools stayed off although the server was
+  installed. `omh doctor` and the impact check after an edit look there too.
+  `lsp_tools: false` still keeps the tools off.
+
+- **omher names a symbol rename.** The activity list shows "Renamed
+  `old → new`" in all four languages and groups renames with the other file edits,
+  instead of "lsp rename" and a file path. A rename that only asks what would
+  change ends with "(preview)".
+
 ## 7.0.0 - 2026-12-25
 
 - **OMH adds less text and lists two skills instead of 154.** The first message of a session carries 18% less OMH text than in 6.0.1 (2,470 instead of 3,003 characters on average over 3,167 test messages), and Hermes' skill index shows the router and the doctor. All skills stay installed and still work by name (#4127).

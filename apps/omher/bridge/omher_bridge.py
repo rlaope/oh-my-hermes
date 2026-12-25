@@ -15434,7 +15434,9 @@ _DETAIL_ARG = {
     "web_extract": ("urls", "url"), "delegate_task": ("goal",), "skill_view": ("name",), "skill_use": ("name",),
     "browser_navigate": ("url",),    # an older Hermes' browser tool; current Hermes has the four of BROWSER_TOOLS
     "message_agent": ("target",),    # rule 59: whom it is to; what it says goes in the step's own `bot_ask`
+    "lsp_rename": ("symbol", "new_name"),    # both of them, as `old → new` (rename_detail)
 }
+RENAME_NAME_MAX = 60
 
 
 # computer_use (rule 52): the step names its action and the app, nothing else. What the bot types (`text`, `value`,
@@ -15882,6 +15884,15 @@ def _labelled_command(command: str, label: str, detail: str) -> dict:
     return {"label": label}
 
 
+def rename_detail(args: dict) -> str:
+    """An `lsp_rename` call as `old → new`, each name masked, on one line and clipped, with ` (preview)` for a call that
+    only asks what would change; "" without both names. Never its path: "Renamed a.py" would say the file was renamed."""
+    old, new = (_terminal_preview(args.get(key), RENAME_NAME_MAX) for key in _DETAIL_ARG["lsp_rename"])
+    if not old or not new:
+        return ""
+    return f"{old} → {new}" + (" (preview)" if args.get("apply") is False else "")
+
+
 def tool_detail(tool: str, args: dict, context: str, n: int = TOOL_DETAIL_MAX) -> str:
     """One readable line for a tool call: the masked command preview / path / query when the args carry it.
     For computer_use only the app (computer_step), never what it types nor Hermes' preview; for a browser tool
@@ -15890,6 +15901,8 @@ def tool_detail(tool: str, args: dict, context: str, n: int = TOOL_DETAIL_MAX) -
         return computer_step(args)[1]
     if browser_quiet(tool):
         return browser_step(tool, args)[1]
+    if tool == "lsp_rename":
+        return rename_detail(args)
     value = None
     for key in _DETAIL_ARG.get(tool, ()):
         v = args.get(key)

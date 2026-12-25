@@ -618,7 +618,7 @@ def _local_llm_posture_check(paths: OmhPaths) -> Check:
     provider_key = str(posture.get("provider") or "").strip().casefold()
     profile = local_model_profile(model)
     recipes = engine_launch_recipes(model)
-    lsp_available = _local_lsp_binary_available()
+    lsp_available = _local_lsp_binary_available(paths.hermes_home)
     lsp_auto_active = bool(posture["active"] and lsp_available and _lsp_tools_enabled())
     flush_deferred = local_flush_deferred(paths.hermes_home)
 
@@ -659,7 +659,7 @@ def _local_llm_posture_check(paths: OmhPaths) -> Check:
         "warnings": [],
         "launch_recipes": recipes,
         "claim_boundary": (
-            "Read-only posture derived from Hermes config.yaml and local PATH; "
+            "Read-only posture derived from Hermes config.yaml, local PATH and Hermes' own LSP install; "
             "OMH never probes local HTTP servers or proves live model availability."
         ),
     }
