@@ -250,21 +250,14 @@ class CardGateTests(CardBoard):
             f"OMH did not start {TASK}: missing goal, constraints, done when, evidence, known facts"])
 
     def test_only_a_card_omh_recorded_itself_is_exempt(self) -> None:
-        goal, outcome = "omh-persistent-v2-" + "a" * 64, "omh-outcome-0123456789abcdef-1"
-        reserved = outcome + "-" + "ab" * 8  # an attempt that carries its reservation's nonce
-        for key in (goal, outcome, reserved):
-            with self.subTest(key=key, recorded=False):
-                self.claim("just do it", run=len(self.host.reasons) + 1, key=key)
-                self.assertEqual(self.status(), "blocked")
-        records = self.hermes / "profiles" / "chat"
-        for path in (records / "omh-persistent" / f"{persistent_objectives.digest(f'default{chr(0)}{goal}')}.json",
-                     records / "runtime" / "persistent" / "outcomes" / "0123456789abcdef.json"):
-            path.parent.mkdir(parents=True)
-            path.write_text("{}", encoding="utf-8")
-        for run, key in ((4, goal), (5, outcome), (6, reserved)):
-            with self.subTest(key=key, recorded=True):
-                self.claim("just do it", run=run, key=key)
-                self.assertEqual(self.status(), "running")
+        goal = "omh-persistent-v2-" + "a" * 64
+        self.claim("just do it", key=goal)
+        self.assertEqual(self.status(), "blocked")
+        path = self.hermes / "profiles" / "chat" / "omh-persistent" / f"{persistent_objectives.digest(f'default{chr(0)}{goal}')}.json"
+        path.parent.mkdir(parents=True)
+        path.write_text("{}", encoding="utf-8")
+        self.claim("just do it", run=2, key=goal)
+        self.assertEqual(self.status(), "running")
 
     def test_a_worker_whose_dispatcher_has_no_omh_stops_before_its_first_model_call(self) -> None:
         with mock.patch.object(ecosystem_hooks, "_judge_card"):

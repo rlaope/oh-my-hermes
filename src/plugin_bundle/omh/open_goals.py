@@ -15,10 +15,11 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import sys
 import time
 from typing import Any
 
-from . import card_contract, kanban_board_reader, kanban_lifecycle, main_session, persistent_outcome, runtime_paths
+from . import card_contract, kanban_board_reader, kanban_lifecycle, main_session, outcome_card, persistent_input, runtime_paths
 from .iso_datetime import strict_fromisoformat
 from .memory_state_files import state_file_lock
 
@@ -39,12 +40,17 @@ _SENDS = re.compile(
     r"(?:mcp|connectors)__[\w-]+?__(?!(?:[A-Z]+_)?(?:get|list|search|read|find|fetch)_)\w*(?:send|message|reply|forward|notify|sms)\w*", re.IGNORECASE)
 _SHELL = re.compile(r"\bhermes(?:_cli)?\b[^\n]*?\b(?:send|chat|(?:cron|kanban) (?!list|show))")
 _FILE = "omh-goals-by-oh-my-hermes.py"  # what the loop runs, and how it is known; a person may call a schedule or a script `omh-goals` too
-_SCRIPT = """import json, pathlib, sys
-if not pathlib.Path({bundle!r}).is_dir():  # OMH was removed
+_SCRIPT = """import importlib, importlib.util, json, pathlib, sys
+bundle = {bundle!r}
+if not pathlib.Path(bundle).is_dir():  # OMH was removed
     from tools.cronjob_tools import cronjob
     jobs = json.loads(cronjob(action="list", include_disabled=True))["jobs"]
     sys.exit(print(*(cronjob(action="remove", job_id=job["job_id"]) for job in jobs if job.get("script") == {file!r})))
-{load}print(importlib.import_module(spec.name + ".open_goals").look(pathlib.Path({home!r})))
+spec = importlib.util.spec_from_file_location("_omh_goals_bundle", bundle + "/__init__.py", submodule_search_locations=[bundle])
+package = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = package
+spec.loader.exec_module(package)
+print(importlib.import_module(spec.name + ".open_goals").look(pathlib.Path({home!r})))
 """
 _loops: set[Path] = set()
 _runs: dict[str, str] = {}
@@ -68,9 +74,8 @@ def person_wrote(home: Path) -> None:
     if home not in _loops or not script.exists():
         script.parent.mkdir(parents=True, exist_ok=True)
         with state_file_lock(main_session.told_path()):  # the gateway and a terminal chat may both be at their first message
-            load = persistent_outcome.LOAD_BUNDLE.format(bundle=bundle)
-            script.write_text(_SCRIPT.format(bundle=bundle, file=_FILE, load=load, home=str(home)), encoding="utf-8")
-            if (new := not _loop()) and not persistent_outcome._cron(
+            script.write_text(_SCRIPT.format(bundle=bundle, file=_FILE, home=str(home)), encoding="utf-8")
+            if (new := not _loop()) and not _cron(
                     action="create", schedule=f"every {_EVERY // 60}m", name=LOOP, script=_FILE, no_agent=True, deliver="local").get("success"):
                 raise RuntimeError("the scheduler did not take the loop")
         _loops.add(home)
@@ -78,12 +83,63 @@ def person_wrote(home: Path) -> None:
         main_session._mark(told := {_SAID: 0 if new else now})
     if told.get(_HEARD, 0) <= told[_SAID]:
         main_session._mark({_HEARD: max(now, told[_SAID] + 1)})
+        main_session._safe(_now_that_they_write, home, now)
+
+
+def _now_that_they_write(home: Path, now: float) -> None:
+    """What an Outcome had to ask or tell in the silent days goes out."""
+    from hermes_cli import kanban_db_connect
+
+    for board, card, _ in outcome_card._cards(home):
+        if card["status"] in ("blocked", "triage", "done"):
+            with kanban_db_connect.connect_closing(board=board) as conn:
+                _step(conn, card, now)
+
+
+def _cron(**kwargs: Any) -> dict[str, Any]:
+    from tools.cronjob_tools import cronjob
+
+    return json.loads(cronjob(**kwargs))
 
 
 def _loop(name: object = None) -> str | None:
     """The id of the schedule that is the loop; with a name or an id, only when it is that one."""
-    jobs = persistent_outcome._cron(action="list", include_disabled=True).get("jobs", [])
+    jobs = _cron(action="list", include_disabled=True).get("jobs", [])
     return next((job["job_id"] for job in jobs if job.get("script") == _FILE and name in (None, job["job_id"], job["name"])), None)
+
+
+def end_old_watch(script: Path) -> None:
+    """What a schedule still runs that `/persistent outcome` left in this home: it says once that it is over, then it goes. It may not fail each minute."""
+    if re.fullmatch(r"omh-outcome-[0-9a-f]{16}\.py", script.name):
+        print(main_session._safe(_last_word, script, script.parent.parent, failed=""))
+        sys.exit()
+
+
+def _last_word(script: Path, home: Path) -> str:
+    from hermes_cli import kanban_db, kanban_db_connect
+
+    for board in kanban_board_reader.board_slugs(home):
+        with kanban_db_connect.connect_closing(board=board) as conn:
+            for (task,) in conn.execute("SELECT id FROM tasks WHERE idempotency_key LIKE ? AND created_by = 'omh-outcome' "
+                                        "AND status NOT IN ('done', 'archived')", (f"{script.stem}-%",)).fetchall():
+                kanban_db.archive_task(conn, task)
+    record = home / "runtime" / "persistent" / "outcomes" / f"{script.stem.removeprefix('omh-outcome-')}.json"
+    stopped, what = record.with_name(f".{record.stem}.stopped"), "a number"
+    over = stopped.exists()
+    try:
+        old = json.loads(record.read_text(encoding="utf-8"))
+        over, what = over or old["state"] in ("met", "budget_out", "stopped"), f"\"{old['objective']}\""
+    except (OSError, ValueError, RecursionError, TypeError, KeyError):
+        pass  # damaged: then without its name
+    if over:
+        if _cron(action="remove", job_id=script.stem).get("success"):
+            script.unlink()
+        return ""
+    if hold_back():
+        return ""
+    stopped.parent.mkdir(parents=True, exist_ok=True)
+    stopped.touch()  # Hermes drops what a run says that removes its own schedule, so that is for the next one
+    return f"OMH no longer watches {what}: `/persistent outcome` is gone. {persistent_input.OUTCOME}"
 
 
 def stop(board: Any, task: str) -> str:
@@ -125,6 +181,9 @@ def before_tool(kwargs: Mapping[str, Any], args: Mapping[str, Any]) -> dict[str,
     card = _card(home) or {}
     if card.get("status") == "archived":
         return main_session._refuse("The person stopped this goal. End here, without another tool.")
+    if card.get("outcome") and (why := main_session._safe(_held, home, card, str(kwargs.get("session_id") or ""), name,
+                                                          failed="OMH could not read this Outcome. Try again.")):
+        return main_session._refuse(why)
     if name == "kanban_schedule":
         return _park(args)
     if name == "kanban_complete" and until == "no end":
@@ -135,6 +194,19 @@ def before_tool(kwargs: Mapping[str, Any], args: Mapping[str, Any]) -> dict[str,
         return main_session._refuse(f"A goal messages nobody and files nothing beside its card, so {name} does not do that here. Go on in this "
                                     "card. What the person has to know goes into kanban_complete, or kanban_block when you need them.")
     return None
+
+
+def _held(home: Path, card: Mapping[str, Any], session: str, tool: str) -> str:
+    from hermes_cli import kanban_db, kanban_db_connect
+
+    run = os.environ.get("HERMES_KANBAN_RUN_ID", "")
+    with kanban_db_connect.connect_closing() as conn:
+        why = outcome_card.hold(conn, card, session, home, tool) if str(card["current_run_id"] or "") == run else (
+            "This run of the card is over. End here, without another tool.")
+        over = why and conn.execute("SELECT * FROM task_runs WHERE id = ? AND task_id = ? AND ended_at IS NOT NULL", (run, card["id"])).fetchone()
+        if over:  # a model that goes on all the same costs tokens until Hermes ends it, two minutes later
+            kanban_db._terminate_reclaimed_worker(over["worker_pid"], over["claim_lock"], started_at=over["worker_started_at"])
+        return why
 
 
 def _no_question(home: Path, card: Mapping[str, Any], until: str, kind: object) -> str:
@@ -171,19 +243,33 @@ def _park(args: Mapping[str, Any]) -> dict[str, Any] | None:
         due = resolve_deadline(reason, args.get("until")) or now + _DAY
     except (ValueError, TypeError, AttributeError):
         return None  # Hermes refuses it and says how to write it
-    due = datetime.fromtimestamp(min(max(due, now + _EVERY), now + _WEEK)).astimezone()
     reason = re.sub(r"\s*SCHEDULED_UNTIL\S*", "", reason)
-    return {"action": "modify", "args": {"until": "", "reason": f"{reason}\nNext look: {due.isoformat(timespec='minutes')}"}}
+    return {"action": "modify", "args": {"until": "", "reason": f"{reason}{next_look(min(max(due, now + _EVERY), now + _WEEK))}"}}
 
 
-def mute(board: Any, task: str) -> None:
-    """At the start of a run: nothing that happens to a goal is told until `look` lets it."""
-    from hermes_cli import kanban_db, kanban_db_connect, kanban_db_notify
+def next_look(when: float = 0) -> str:
+    return f"\nNext look: {datetime.fromtimestamp(when or time.time()).astimezone().isoformat(timespec='minutes')}"
+
+
+def mute(board: Any, task: str, session: str = "", home: Path | None = None) -> tuple[str, str]:
+    """At the start of a run: nothing that happens to a goal is told until `look` lets it. (Why it may not run, what its worker reads.)"""
+    from hermes_cli import kanban_db_connect
 
     with kanban_db_connect.connect_closing(board=board) as conn:
-        card = kanban_db.get_task(conn, task)
-        for sub in kanban_db_notify.list_notify_subs(conn, task) if card and card_contract.goal(conn, task, card.body) else ():
-            kanban_db_notify.advance_notify_cursor(conn, task_id=task, new_cursor=_MUTE, **{key: sub[key] for key in _CHAT})
+        card = conn.execute("SELECT * FROM tasks WHERE id = ?", (task,)).fetchone()
+        if card is None or not card_contract.goal(conn, task, card["body"]):
+            return "", ""
+        quiet(conn, task)
+        if not card_contract.is_outcome(conn, task):
+            return "", WORKER
+        return (why, "") if (why := outcome_card.hold(conn, card, session, home)) else ("", outcome_card.brief(conn, card))
+
+
+def quiet(conn: sqlite3.Connection, task: str) -> None:
+    from hermes_cli import kanban_db_notify
+
+    for sub in kanban_db_notify.list_notify_subs(conn, task):
+        kanban_db_notify.advance_notify_cursor(conn, task_id=task, new_cursor=_MUTE, **{key: sub[key] for key in _CHAT})
 
 
 # ---- messages nobody asked for ----
@@ -202,6 +288,12 @@ def hold_back() -> str:
     return f"{why}, so not before {_at(_free(told))}"
 
 
+def _silent() -> bool:
+    """The days after a message that got no answer."""
+    told = main_session._told()
+    return told.get(_HEARD, 0) <= told.get(_SAID, 0) and time.time() < _free(told)
+
+
 def _free(told: Mapping[str, int]) -> int:
     said = told.get(_SAID, 0)
     return said + (_DAY if told.get(_HEARD, 0) > said else _WEEK) if said else 0
@@ -215,7 +307,7 @@ def look(home: Path) -> str:
     from hermes_cli import kanban_db_connect
 
     if not _on(home):
-        persistent_outcome._cron(action="remove", job_id=_loop())
+        _cron(action="remove", job_id=_loop())
         (home / "scripts" / _FILE).unlink(missing_ok=True)
         return "`main_session: free` is switched off, so the loop removed itself. Open goals stay on the board and wait."
     now, lines = time.time(), []
@@ -223,10 +315,12 @@ def look(home: Path) -> str:
         if (path := kanban_board_reader.kanban_db_path(home, board)) is None or not path.is_file():
             continue
         with kanban_db_connect.connect_closing(board=board) as conn:
-            for card in conn.execute("SELECT t.*, e.payload AS made FROM tasks t JOIN task_events e ON e.task_id = t.id AND e.kind = ? "
-                                     "WHERE t.status != 'archived' ORDER BY t.created_at, t.rowid", (card_contract.GOAL,)).fetchall():
-                if json.loads(card["made"])["home"] == str(home) and card_contract.stays_open(card["body"]):
-                    line = main_session._safe(_step, conn, card, now, failed="failed: OMH could not read or move this card")
+            for task, made in conn.execute("SELECT t.id, e.payload FROM tasks t JOIN task_events e ON e.task_id = t.id AND e.kind = ? "
+                                           "WHERE t.status != 'archived' ORDER BY t.created_at, t.rowid", (card_contract.GOAL,)).fetchall():
+                # as it is now: the cards before it may have taken an hour
+                card = conn.execute("SELECT * FROM tasks WHERE id = ? AND status != 'archived'", (task,)).fetchone()
+                if card and json.loads(made)["home"] == str(home) and card_contract.goal(conn, task, card["body"]):
+                    line = main_session._safe(_moved, conn, card, now, home, board, failed="failed: OMH could not read or move this card")
                     lines += [f"- {card['title']} ({card['id']}): {line}"] if line else []
     return "\n".join([*(main_session._safe(_before) or ()), *(lines or ["Nothing to do: no goal is open."])])
 
@@ -239,6 +333,31 @@ def _before() -> list[str]:
             for row in executions.list_executions(job_id=_loop() or LOOP, limit=2)[1:] if row["status"] != "completed"]
 
 
+def _moved(conn: sqlite3.Connection, card: sqlite3.Row, now: float, home: Path, board: str) -> str:
+    event, payload, due = _stands(conn, card["id"], now)
+    if card["status"] == "blocked" and "over" in payload:
+        return _step(conn, card, now)
+    waits = card["status"] == "scheduled" or card["status"] == "blocked" and event and event["kind"] == "gave_up"
+    said, rests = outcome_card.settle(conn, card, home, board, card["status"] in ("todo", "ready") or bool(waits and now >= due))
+    if said and not rests:
+        card = conn.execute("SELECT * FROM tasks WHERE id = ?", (card["id"],)).fetchone()
+    return said if rests else "; ".join(filter(None, (said, _step(conn, card, now))))
+
+
+def _stands(conn: sqlite3.Connection, task: str, now: float) -> tuple[sqlite3.Row | None, dict[str, Any], float]:
+    """(The last event that says how the card stands, its payload, when the next run is due.) Hermes writes `spawned` for a run that OMH has parked, too."""
+    event = conn.execute("SELECT id, kind, payload, created_at FROM task_events WHERE task_id = ? AND kind IN "
+                         "('spawned', 'spawn_failed', 'scheduled', 'completed', 'gave_up', 'blocked', 'block_loop_detected') AND NOT (kind = 'spawned' AND "
+                         "EXISTS (SELECT 1 FROM task_events e WHERE e.run_id = task_events.run_id AND e.kind = 'scheduled')) ORDER BY id DESC LIMIT 1",
+                         (task,)).fetchone()
+    payload = event and json.loads(event["payload"] or "{}") or {}
+    return event, payload, _due(_said(payload)) or (event["created_at"] if event else now) + _DAY
+
+
+def _said(payload: Mapping[str, Any]) -> str:
+    return str(payload.get("reason") or payload.get("error") or "")
+
+
 def _step(conn: sqlite3.Connection, card: sqlite3.Row, now: float) -> str:
     from hermes_cli import kanban_db
 
@@ -248,10 +367,7 @@ def _step(conn: sqlite3.Connection, card: sqlite3.Row, now: float) -> str:
         limit = card["max_runtime_seconds"] or RUN_SECONDS
         return f"busy: a worker is on it since {_at(since)}" if now <= since + limit + 60 else (
             f"failed: the run of {_at(since)} is past its limit of {limit // 60} minutes")
-    event = conn.execute("SELECT id, kind, payload, created_at FROM task_events WHERE task_id = ? AND kind IN "
-                         "('spawned', 'spawn_failed', 'scheduled', 'completed', 'gave_up', 'blocked', 'block_loop_detected') ORDER BY id DESC LIMIT 1",
-                         (task,)).fetchone()
-    payload = event and json.loads(event["payload"] or "{}") or {}
+    event, payload, due = _stands(conn, task, now)
     if state in ("ready", "blocked") and event and "spawn_failed" in (event["kind"], payload.get("trigger_outcome")):
         why = f"Hermes cannot start a worker for this: {payload.get('error')}"
         first = conn.execute("SELECT MIN(created_at) FROM task_events WHERE task_id = ?1 AND kind IN ('spawn_failed', 'gave_up') AND id > COALESCE((SELECT "
@@ -262,17 +378,18 @@ def _step(conn: sqlite3.Connection, card: sqlite3.Row, now: float) -> str:
     if state not in ("scheduled", "blocked", "triage", "done"):
         return _waits(state, card["last_failure_error"])
     asks = event["kind"] in main_session._QUESTIONS
-    news = "" if state == "scheduled" else _tell(conn, task, event["id"], asks)
-    if state == "done":
-        return f"reached; {news}" if news else ""
+    urgent = asks and not {"stuck", "over"} & payload.keys()  # that OMH gets no number, or has ended it, is news: nobody has to answer it
+    number = card_contract.is_outcome(conn, task)  # its question waits in the silent days too, and then until they write
+    news = "" if state == "scheduled" else _tell(conn, task, event["id"], urgent and not (number and _silent()))
+    if state == "done" or "over" in payload:
+        return f"{'ended' if number else 'reached'}; {news}" if news else ""
     if asks:
         return f"paused: it waits for the person{news and '; '}{news}"
-    reason = str(payload.get("reason") or payload.get("error") or "")
-    due = _due(reason) or event["created_at"] + _DAY
-    last = f"{' '.join(_NEXT.sub('', reason).split())[:300] or 'no word from the last run'}{news and '; '}{news}"
+    last = f"{' '.join(_NEXT.sub('', _said(payload)).split())[:300] or 'no word from the last run'}{news and '; '}{news}"
     if now < due:
         return f"nothing to do before {_at(due)}. Last: {last}"
-    runs = [row[0] for row in conn.execute("SELECT started_at FROM task_runs WHERE task_id = ? AND started_at > ? ORDER BY id DESC", (task, now - _DAY))]
+    runs = [row[0] for row in conn.execute("SELECT started_at FROM task_runs WHERE task_id = ? AND started_at > ? AND COALESCE(summary, '') NOT LIKE "
+                                           "'OMH looks at it first.%' ORDER BY id DESC", (task, now - _DAY))]  # in such a one no model was called
     if len(runs) >= _RUNS_A_DAY:
         return f"over the limit of {_RUNS_A_DAY} runs in 24 hours, next after {_at(runs[_RUNS_A_DAY - 1] + _DAY)}. Last: {last}"
     if not kanban_db.unblock_task(conn, task):

@@ -118,19 +118,12 @@ class GatewayPersistent(unittest.TestCase):
         self.assertEqual(self.route("/persistent start X"), "/persistent access")
         self.assertFalse(pg._pending)
 
-    # #4043 final review P1: the outcome job was registered deliver="local", so the pause wake reached nobody
-    def test_an_approved_outcome_wakes_the_chat_that_approved_it(self):
-        po = pg.persistent_outcome
-        spec = {"metric": "printf 4", "target": 10, "direction": "at_least", "hold": True, "work": [],
-                "max_attempts": 1, "max_minutes": 5}
-        for thread, deliver in ((None, "telegram:21"), ("7", "telegram:21:7")):
-            with self.subTest(thread=thread):
-                self.source.thread_id = thread
-                card = po.card_for(self.home, f"keep the counter at least 1{thread or 0}", spec)
-                cron = self.enterContext(patch.object(po, "_cron", return_value={"success": True, "job_id": "j1"}))
-                self.assertIn("approved", self.invoke(self.route(f"/persistent approve {card['id']}")))
-                self.assertEqual((cron.call_args.kwargs["deliver"], cron.call_args.kwargs["no_agent"]),
-                                 (deliver, True))
+    def test_the_old_way_to_an_outcome_says_the_new_one(self):
+        for typed in ("outcome keep the counter at least 10", "outcome", "approve 0123456789abcdef", "unwatch 0123456789abcdef"):
+            for kind in ("dm", "group"):
+                with self.subTest(typed=typed, kind=kind), patch.object(self.source, "chat_type", kind):
+                    self.assertIsNone(self.route(f"/persistent {typed}"), "Hermes then runs the command itself")
+                    self.assertRegex(pg.command(typed, platform="discord"), "say it in the chat.*omh handover on")
 
     def test_an_unsupported_or_failed_host_never_downgrades_to_a_native_goal(self):
         with patch.object(pg.persistent_chat, "execute", side_effect=ImportError):

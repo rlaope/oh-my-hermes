@@ -5086,8 +5086,8 @@ chats, but not Hermes' own terminal chat (`hermes`).
 - If Hermes is killed while it writes you a result, the result comes right after
   the answer to your next message.
 - A worker's question reaches you as it stands, and only you can answer it.
-- What one go cannot settle stays open: "keep the open issues below 10", "get the
-  site ready by Friday". It is one task on the board with a line `Stays open:`,
+- What one go cannot settle stays open: "keep the docs in step with the code", "get
+  the site ready by Friday". It is one task on the board with a line `Stays open:`,
   and workers come back to it, also after a restart or a day without Hermes. A
   schedule named `omh-goals` looks at all of them every 30 minutes without a
   model and writes one line for each: started, busy, nothing to do yet, waiting
@@ -5098,6 +5098,33 @@ chats, but not Hermes' own terminal chat (`hermes`).
   hours for all of them together, and none for 7 days after one you did not
   answer. In between, ask the chat how it stands. A worker's other known ways to
   message you are refused; a script it writes itself is not looked into.
+- An objective with a number, such as "get the start time below a second", is an
+  Outcome. The chat proposes a command of your project that prints the number, a
+  target and a budget in tokens for all runs together; OMH measures and shows
+  `◎ OMH: <command> 1,480 (≤ 1,000) · 0 / 5,000,000 tokens`. Nothing starts before
+  your yes, and one Outcome is open at a time. After every run, also a crashed
+  one, OMH measures again and writes the number on the card before the next run
+  starts. It ends at the target, once the task's own check passes, or when the
+  tokens Hermes recorded for its runs are used up; a model call that is under way
+  then still finishes. One that ran out of tokens stands under `blocked` on the
+  board, not under `done`, until you archive it, and a card that waits for it does
+  not start. When the task's own check failed then, the message says which one.
+  Another command, target, budget or folder, or a changed measuring script, needs
+  a new yes, and the question says what changed. The command's last line has to be
+  the number and nothing else, and so has the end of `Target:`. `950ms`, `74%` or
+  `12 open` is refused, since OMH does not read units. A run without recorded
+  tokens is asked about. After two runs in a row that brought the number no closer
+  it pauses and asks you, with the readings; a move no larger than the readings
+  differ by themselves does not count. OMH reads the number up to five times
+  before a worker starts or the Outcome ends, so one odd reading decides nothing.
+  An Outcome that ended or was stopped never starts again. Its question waits too
+  in the 7 days after a message you did not answer, until you write.
+- "Keep the open todos below 5" is an Outcome too, and may be true today. The same
+  schedule measures it at every look, without a model. While the number is where it
+  should be, nothing runs, nobody is told, and the card gets no line. When it leaves,
+  a worker brings it back within the budget. It has no end of its own: you stop it,
+  or the tokens are used up and you hear that once. When the command gives no number,
+  you hear that once and no worker starts; it goes on by itself when one comes again.
 - "Done" is OMH's own check here too. A goal that waits for a file from outside
   needs no commit for it: OMH looks at the file where it is, and the `✓ OMH` line
   says that no commit holds it.

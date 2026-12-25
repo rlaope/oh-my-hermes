@@ -631,6 +631,7 @@ def _read_hermes_task_snapshot(
                     pass
         task["latest_run"] = latest_run
         task["goal"] = card_contract.goal(conn, clean_tid, task.get("body"))
+        task["outcome"] = card_contract.is_outcome(conn, clean_tid)
         task["first_started_at"] = conn.execute("SELECT MIN(started_at) FROM task_runs WHERE task_id = ?", (clean_tid,)).fetchone()[0]
         task["parent_ids"] = parents
         task["review_requested_run_id"] = int(review_req["run_id"]) if review_req and isinstance(review_req["run_id"], int) else None
@@ -891,6 +892,8 @@ def verify_kanban_task(
     commands = normalize_verify_commands(contract["verify_commands"])
     checks_digest = compute_checks_digest(commands)
     target_run_id = _resolve_target_run_id(snapshot, explicit_run_id=run_id)
+    if target_run_id is None and snapshot.get("outcome"):
+        target_run_id = 0  # a number that is where it should be is looked after before its first run too
     if target_run_id is None:
         raise ValueError(f"missing_active_run:{clean_tid}")
 
@@ -1391,6 +1394,8 @@ def _card_create_directive(args: Mapping[str, Any], omh_home: str, hermes_home: 
     if key and (_read_json(_contract_path(omh_home, _board_slug(args.get("board"), hermes_home), key)) or {}).get("verify_commands"):
         return None
     problem, _ = card_contract.read(args.get("body"))
+    if problem and card_contract.setting(Path(hermes_home), "main_session") == "free":
+        problem += f". And {_outcome_card.HOW}" if "metric" in _outcome_card.lines(args.get("body")) else ""
     return {"action": "block", "message": f"OMH did not create this card: {problem}."} if problem else None
 
 
@@ -1614,3 +1619,6 @@ def worker_lineage_context_line(*, omh_home: str | Path, hermes_home: str | Path
         f"[OMH kanban lifecycle] Task {task_id} on board {board_name} requires {needs} "
         f"`omh coding verify-task --board {board_name} --task-id {task_id}` before completion/review.{lineage_note}"
     )
+
+
+from . import outcome_card as _outcome_card  # noqa: E402 - it runs its commands through this module
