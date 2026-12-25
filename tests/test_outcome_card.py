@@ -928,6 +928,19 @@ class RunTests(OutcomeCase):
                 self.assertEqual([said for said in self.comments(tid) if said.startswith("Written by")],
                                  ["Written by m · no clean review · not independent"] * (on and status == "done"))
 
+    def test_a_check_that_failed_while_no_number_came_is_looked_at_again_with_the_number(self) -> None:
+        tid = self.agreed()
+        _commit_file(self.repo, "app.py", "VALUE = 0\n", "breaks the app")
+        self.begins(tid)
+        self.uses(f"run-{self.number}", 100)
+        with self.reads(None):
+            self.dies(tid, last=True)
+            self.look(DAY)
+        _commit_file(self.repo, "app.py", "VALUE = 1  # repaired\n", "repairs the app")
+        with self.reads(8, 1):  # one reading is off, so it cannot end yet
+            self.look(DAY)
+        self.assertNotEqual(self.status(tid), "ready", "a worker for a number that is where it should be")
+
     def dies_first(self, tid: str) -> None:
         self.begins(tid)
         self.uses(f"run-{self.number}", 10)
@@ -1328,7 +1341,7 @@ class KeepTests(OutcomeCase):
 
     def test_a_due_worker_does_not_start_on_one_reading(self) -> None:
         for body in (CARD, KEEP):
-            for off, others, starts in ((8, (1,), False), (8, (None,), body == CARD), (1, (8,), True)):
+            for off, others, starts in ((8, (1,), False), (8, (None,), body == CARD), (8, (None, 8), True), (1, (8,), True)):
                 with self.subTest(body=body[-40:], off=off, others=others):
                     self.left(8)
                     tid = self.agreed(body=body)

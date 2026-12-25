@@ -1464,9 +1464,9 @@ def _look_before_work(omh_home: str | Path, hermes_home: str | Path, board: str,
         print(f"OMH did not look at the check of {task_id} before the work: {type(exc).__name__}", file=sys.stderr)
 
 
-def passes_now(ws: Path, commands: Sequence[Mapping[str, Any]], seconds: float = _FIRST_LOOK_SECONDS) -> bool:
+def passes_now(ws: Path, commands: Sequence[Mapping[str, Any]], seconds: float = 0) -> bool:
     """Whether every check passes in this folder, committed or not, within the time a hook has."""
-    end = time.monotonic() + seconds
+    end = time.monotonic() + (seconds or _FIRST_LOOK_SECONDS)
     return bool(commands) and all(
         _not_in_commit(ws, check["argv"]) is None
         and _check_passed(check["argv"], run_check(check["argv"], workdir=ws, timeout=max(0, end - time.monotonic())))

@@ -477,7 +477,7 @@ def settle(conn: sqlite3.Connection, card: sqlite3.Row, home: Path, board: str, 
         undone = None if fresh or asks and now.undone else now.undone
         now.holds = now.holds and wish == done
         if fresh and now.holds or stands and asked.met(middle) and not asks and (
-                undone is None or due and undone or sure and not asked.keep or wish not in ("", done)):
+                undone is None or (due or stood is None) and undone or sure and not asked.keep or wish not in ("", done)):
             if not fresh:  # what the card says today counts; a run is held against what it said when that run began
                 kanban_lifecycle.unpin_card(omh_home=runtime_paths.plugin_home(), hermes_home=home, board=board, task_id=task)
                 done = wish or done
