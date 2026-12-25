@@ -615,7 +615,7 @@ def run_command(args: argparse.Namespace, raw_argv: list[str]) -> int:
                 )
         return int(args.func(args))
     except OmhError as exc:
-        print(_broken(exc.__cause__) or f"omh: {exc}", file=sys.stderr)
+        print("\n".join(filter(None, (f"omh: {exc}", _broken(exc.__cause__)))), file=sys.stderr)
         return 2
     except RuntimeBindingError as exc:
         print(f"omh: {exc}; config.yaml in the Hermes home has to be plain YAML in UTF-8", file=sys.stderr)
