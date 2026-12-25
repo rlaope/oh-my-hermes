@@ -91,6 +91,7 @@ class ReadingTests(unittest.TestCase):
                 ("by as much as it swings", 0, (0, 2200, False, 100), (1, 2100, None, 100)),
                 ("by more than it swings", 1, (0, 2200, False, 100), (1, 2099, None, 100)),
                 ("in range by what it swings", 0, (0, 1850, False, 300), (1, 1750, False, 300)),
+                ("brought back after one odd reading", 2, (0, 2200, False, 0), (1, 2200, None, 700), (2, 1500, False, 0)),
                 ("the check repaired", 2, (0, 1900, False, 0), (1, 1700, True, 0), (2, 1700, False, 0)),
                 ("brought back in range", 3, (0, 1900, False, 0), (1, 1700, True, 0), (2, 1900, None, 0), (3, 1700, False, 0)),
                 ("swung up by itself before", 0, (0, 2200, False, 300), (0, 2400, False, 300), (1, 2050, None, 300)),
