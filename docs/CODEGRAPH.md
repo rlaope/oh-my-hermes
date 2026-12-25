@@ -132,11 +132,24 @@ The repo's own `omh codegraph` index is stdlib-`ast` and Python-only; for multi-
 
 | Command | Output |
 | --- | --- |
-| `omh codegraph build [--write]` | The full graph (`omh_codegraph/v1`: files, symbols, import edges); `--write` stores it at `.omh/codegraph/codegraph.json`. |
+| `omh codegraph build [--write] [--force]` | The full graph (`omh_codegraph/v1`: files, symbols, import edges); `--write` stores it at `.omh/codegraph/codegraph.json`. |
 | `omh codegraph summary` | Stats, entrypoint files, and warnings (`omh_codegraph_summary/v1`). |
 | `omh codegraph handoff --task <text> [--changed <paths...>]` | Structurally ranked focus files and task-matched symbols (`omh_codegraph_context/v1`). |
 | `omh codegraph uml` | An interface-level PlantUML diagram plus a render plan (`codebase_uml/v1`). |
 | `omh codegraph tests --changed <paths...>` | The test modules the recorded import edges reach from the changed files (`codegraph_test_selection/v1`). |
+
+### Build cache
+
+Every `omh codegraph` subcommand reads the same per-file parse cache at
+`<omh_home>/codegraph/<repo-hash>/entries.json`, keyed by repository-relative
+path and validated by `(size, mtime_ns)`, so unchanged Python files are not
+re-parsed and the repository itself stays clean. The cache is a speed-up only:
+a missing, corrupt or stale entry costs one parse, the graph's schema and
+content do not depend on it, and a changed `pyproject.toml` `package-dir`
+layout invalidates it. When a scan finds fewer than 20% of the files the
+previous cache indexed, the previous cache is kept and a `cache_guard` warning
+is recorded on the graph; pass `--force` to `omh codegraph build` to re-parse
+every file and accept the new tree.
 
 ### How focus files are ranked, and where they go
 
