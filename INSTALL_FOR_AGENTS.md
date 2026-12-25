@@ -243,20 +243,24 @@ for the answer they give. Never record a default on the user's behalf.
 | --- | --- | --- |
 | Update check at launch | `omh update-check status`, and the three modes: `off` (the default, no network request), `notify` (one line at launch when `main` is ahead), `auto` (also runs `omh update` at launch) | `omh update-check set --mode <off\|notify\|auto>` |
 | Active models and Hermes aliases | `steps.model_activation.candidates`, and the models listed under `steps.model_activation.recommendations.hermes_native.categories.<category>.inactive_candidates` | [Guided Model Configuration](#guided-model-configuration): preview, show the digest, apply only after approval |
-| Providers that serve the chains | the `Linked Hermes providers` line of `omh model-chains show` | `omh model-chains provider set <id> <kind>` for a provider whose kind is wrong or missing |
+| Providers that serve the chains | the `Linked Hermes providers` line of `omh model-chains show` | `omh model-chains provider set <id> <kind>` for a provider whose kind is wrong or missing; `omh model-chains provider exclude <id>` for one to leave out |
 | Coding tools for handed-off work, only when `codex` or `claude` is on PATH | whether the user wants OMH to configure the detected coding CLIs | for yes, step 5 of the [Model-Chain Interview](#model-chain-interview-run-right-after-setup): `omh coding category-maestro show`, then `set`; for no, nothing |
 
 The per-category model chains are the last choice. Ask them after Step 2, once
 doctor shows no blocking check, through the
 [Model-Chain Interview](#model-chain-interview-run-right-after-setup).
 
-The agent path does not ask one wizard question, because no command records
-the answer: whether the user holds a paid Claude Code subscription (asked only
-when `claude` is on PATH). Its default is no subscription recorded. That only
-leaves the Claude Code `--model` preference for handed-off work unset, so the
-CLI keeps its own default; Hermes' models do not change. Tell the user this.
-If they hold one, they can answer later by running `omh setup --interactive`
-in a real terminal.
+When `claude` is on PATH, also ask whether the user holds a paid Claude Code
+subscription; nothing on disk shows it. For yes, run
+`omh model-chains provider subscription claude-code`. For no, run nothing: the
+CLI keeps its own default model.
+
+Setup ends by sending the user's agent one message (one model call; `--skip-test`
+leaves it out). Report `agent_answer` from its JSON: only `answered` means that
+the agent works. Exit code 4 means that everything is installed but no answer
+came; pass on `agent_answer.message`. `not_tested` with code 0 means that there
+was no agent to test, such as before a model is connected; its message, when
+there is one, says what to run.
 
 If no compatible candidate is confirmed, setup makes no model-config write,
 records `status: defaulted`, and keeps the native default model of Hermes or the

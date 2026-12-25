@@ -82,18 +82,6 @@ def add_top_level_options(parser: argparse.ArgumentParser) -> None:
         metavar="NAME",
         help="Bare launch only: open the terminal on this Hermes bot profile.",
     )
-    # Not a Hermes flag: the OMH TUI reads it from its environment (`ONBOARD_ENV`). `omh setup`'s last question
-    # runs it; the TUI then sends that packaged prompt once, as the first turn of a new session.
-    from ..tui.onboarding import ONBOARDING_NAMES
-
-    parser.add_argument(
-        "--onboard",
-        dest="tui_onboard",
-        choices=ONBOARDING_NAMES,
-        default=None,
-        metavar="NAME",
-        help="Bare launch only: open a new session that starts with OMH's guided NAME conversation (model-setup).",
-    )
     # Not a Hermes flag either: it only stops this launch from reopening the session this terminal dropped
     # (`_claim_dropped_session`). `store_const` so it is None when absent, as `run_command`'s refusal reads it.
     parser.add_argument(
@@ -119,7 +107,6 @@ _TUI_PASSTHROUGH_OPTIONS: tuple[tuple[str, str], ...] = (
     ("tui_resume", "--resume"),
     ("tui_continue", "--continue"),
     ("tui_profile", "--profile"),
-    ("tui_onboard", "--onboard"),
     ("tui_new", "--new"),
     ("tui_worktree", "--worktree"),
 )
@@ -160,19 +147,12 @@ def bare_launch_args(argv: list[str]) -> argparse.Namespace | None:
 def run_bare_launch(args: argparse.Namespace) -> int:
     """Open the terminal for a bare launch; the welcome text when there is nothing to launch.
 
-    `--onboard` opens a new session, so it is refused beside `--resume` or `--continue`, which open an old one.
-    `--new` only says not to reopen a dropped session, so it is refused beside any of the three.
+    `--new` only says not to reopen a dropped session, so it is refused beside `--resume` or `--continue`.
     """
-    if getattr(args, "tui_onboard", None) and (
-        getattr(args, "tui_resume", None) is not None or getattr(args, "tui_continue", None) is not None
-    ):
-        print("omh: --onboard opens a new session and cannot be combined with --resume or --continue.", file=sys.stderr)
-        return 2
     if getattr(args, "tui_new", None) and (
         getattr(args, "tui_resume", None) is not None or getattr(args, "tui_continue", None) is not None
-        or getattr(args, "tui_onboard", None)
     ):
-        print("omh: --new opens a new session and cannot be combined with --resume, --continue or --onboard.",
+        print("omh: --new opens a new session and cannot be combined with --resume or --continue.",
               file=sys.stderr)
         return 2
     if getattr(args, "tui_worktree", None) and (
@@ -518,13 +498,13 @@ def _launch_hermes_tui(args: argparse.Namespace) -> int | None:
 def _auto_resume_applies(args: argparse.Namespace, paths) -> bool:
     """Whether this launch may reopen the session this terminal dropped (path A).
 
-    Only a bare launch that names no session of its own (no `--resume`, `--continue`, `--onboard`, `--new` or
+    Only a bare launch that names no session of its own (no `--resume`, `--continue`, `--new` or
     `--worktree`), with `auto_resume.mode` on and `OMH_AUTO_RESUME` not `0`. Both terminal ends are already settled by
     the caller.
     """
     if any(getattr(args, name, None) is not None for name in ("tui_resume", "tui_continue")):
         return False
-    if getattr(args, "tui_onboard", None) or getattr(args, "tui_new", None) or getattr(args, "tui_worktree", None):
+    if getattr(args, "tui_new", None) or getattr(args, "tui_worktree", None):
         return False
     from ..maintenance.auto_resume_state import auto_resume_enabled
 
@@ -992,8 +972,6 @@ def _run_terminal(
                 pick_session=getattr(args, "tui_resume", None) == "",
                 relaunch_file=marker if allow_relaunch else None,
                 bots_home=Path(paths.hermes_home) if hermes_home is not None else None,
-                onboard=getattr(args, "tui_onboard", None) or "",
-                onboard_language=_onboard_language(),
                 worktree=bool(getattr(args, "tui_worktree", None)),
             )
             child = subprocess.Popen([hermes, *_hermes_passthrough_argv(args, tui=True)], env=environment)
@@ -1010,15 +988,6 @@ def _run_terminal(
         blocker = "the OMH TUI did not start (its reason is above)"
     return _run_hermes_fallback(hermes, args, paths, blocker, said, hermes_home=launch_home,
                                 scrub=hermes_home is not None)
-
-
-def _onboard_language() -> str:
-    """The onboarding prompt's language: `OMH_LANG` when it names one the prompt is written in (`omh setup` sets it to
-    the setup's language), else English."""
-    from ..tui.onboarding import ONBOARDING_LANGUAGES
-
-    language = os.environ.get("OMH_LANG", "")
-    return language if language in ONBOARDING_LANGUAGES else "en"
 
 
 def _fallback_environment(scrub: bool) -> dict[str, str]:

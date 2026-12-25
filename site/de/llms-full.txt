@@ -77,7 +77,7 @@ Eine offene Terminalsitzung oder ein gemeinsam genutztes Hermes-Gateway kann noc
 <https://omher.app/de/faq/#models>
 ## Wie wählt OMH für eine Aufgabe ein Modell aus?
 
-OMH verwendet die Modelle, die du bei der Einrichtung bestätigst. Für jede Aufgabenart gibt es eine Rangfolge der Modelle und eine Einstellung für den Denkaufwand. So kann Hermes für eine kurze Recherche ein anderes Modell nutzen als für eine aufwendige Prüfung. Hermes verwaltet den Zugang zu den Anbietern. Mehr zur Modellauswahl (auf Englisch).
+OMH folgt einer empfohlenen Reihenfolge und beginnt mit den Modellen, die deine mit Hermes verbundenen Anbieter bereitstellen. Für jede Aufgabenart gibt es eine Rangfolge der Modelle und eine Einstellung für den Denkaufwand. So kann Hermes für eine kurze Recherche ein anderes Modell nutzen als für eine aufwendige Prüfung. Hermes verwaltet den Zugang zu den Anbietern. Mehr zur Modellauswahl (auf Englisch).
 
 <https://omher.app/de/faq/#local-models>
 ## Kann ich ein Modell auf meinem eigenen Rechner nutzen?

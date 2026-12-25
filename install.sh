@@ -1312,7 +1312,11 @@ if [ "$OMH_RUN_SETUP" = "1" ]; then
   fi
 
   say_step "$(step_label "$OMH_SETUP_STEP")" "$(msg step_setup)"
-  run_omh "$@"
+  # 4: everything is installed, but the agent did not answer the test message.
+  # Setup said so; that is no reason to stop here.
+  OMH_SETUP_STATUS=0
+  run_omh "$@" || OMH_SETUP_STATUS=$?
+  case "$OMH_SETUP_STATUS" in 0|4) ;; *) exit "$OMH_SETUP_STATUS" ;; esac
 
   if [ "$OMH_RUN_DOCTOR" = "0" ]; then
     say_note "Skipped doctor check because OMH_RUN_DOCTOR=0."

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "pt-br",
-  "source_commit": "089d59ee14181274c62cee5de3d2e89fd34ef154",
+  "source_commit": "11d13936cd381444adec616c266d693b21494fc8",
   "common": {
     "home_label": "Início",
     "docs_label": "Documentação",
@@ -35,7 +35,7 @@
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "85d742d2222db64ea091bdc1b2abdbd42d7018435028239a67f11e8973394ce6"
+        "site/faq/index.html": "e6cf89d91a0356212592dafee36886fefcef9eec8f171ac4fdd73b2949c19f16"
       },
       "metadata": {
         "title": "Perguntas frequentes sobre o Oh My Hermes e o omher",
@@ -109,7 +109,7 @@
         {
           "id": "models",
           "question": "Como o OMH escolhe o modelo para cada tarefa?",
-          "answer_html": "<p>O OMH usa os modelos que você confirma durante a configuração. Cada tipo de tarefa tem uma lista de modelos em ordem de preferência e uma configuração de raciocínio. Uma consulta rápida e uma revisão complexa, por exemplo, podem usar modelos diferentes. O Hermes gerencia o acesso aos provedores. Veja <a href=\"/docs/model-routing/\">como funciona a escolha do modelo</a>.</p>"
+          "answer_html": "<p>O OMH segue uma ordem recomendada e começa pelos modelos que os provedores conectados ao Hermes oferecem. Cada tipo de tarefa tem uma lista de modelos em ordem de preferência e uma configuração de raciocínio. Uma consulta rápida e uma revisão complexa, por exemplo, podem usar modelos diferentes. O Hermes gerencia o acesso aos provedores. Veja <a href=\"/docs/model-routing/\">como funciona a escolha do modelo</a>.</p>"
         },
         {
           "id": "local-models",

@@ -790,9 +790,8 @@ of review.
   `opus` as a claude-family model id). The alias tracks the provider's
   recommended Opus. Use [Claude Code v2.1.354 or later](https://code.claude.com/docs/en/model-config)
   for Opus 5.6 and Sonnet 5.6. Pin `claude-opus-5-6` to request that exact
-  generation. Interactive `omh setup` writes the first model in the Maestro
-  Claude chain only after the operator confirms a Claude Code subscription
-  and only when no preference exists. Since 2026-12-22 the chain is
+  generation. `omh model-chains provider subscription claude-code` writes the
+  first model in the Maestro Claude chain, only when no preference exists. Since 2026-12-22 the chain is
   `claude-opus-5-6`, then `claude-fable-5-2`, then `opus`. The
   Fable entry needs Claude Code v2.1.290 or later, observed 2026-11-10). The
   preference has no fallback walk, so an account that does not serve the
@@ -825,8 +824,7 @@ of review.
   (the tail after the last colon is the effort only when it is a known level
   — off/minimal/low/medium/high/xhigh/max/auto — so colon-tagged model ids
   like `qwen2.5-coder:7b` stay intact) or walk it guided with
-  `omh coding category-maestro interview` (also offered by the interactive
-  `omh setup` maestro step; non-terminal callers get the scriptable path
+  `omh coding category-maestro interview` (non-terminal callers get the scriptable path
   named instead of a hanging prompt), inspect the effective table with
   `omh coding category-maestro show` (operator overrides are marked, invalid
   config pieces are named, a broken file reads as absent and never blocks a

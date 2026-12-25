@@ -77,7 +77,7 @@ Una sesión de terminal abierta o una puerta de enlace de Hermes compartida pued
 <https://omher.app/es/faq/#models>
 ## ¿Cómo elige OMH el modelo para cada tarea?
 
-OMH usa los modelos que confirmas durante la configuración. Cada tipo de tarea tiene una lista de modelos en orden de preferencia y un nivel de razonamiento. Por ejemplo, una consulta rápida y una revisión compleja pueden usar modelos distintos. Hermes gestiona el acceso a los proveedores. Consulta cómo se eligen los modelos (en inglés).
+OMH sigue un orden recomendado y empieza por los modelos que ofrecen los proveedores conectados a Hermes. Cada tipo de tarea tiene una lista de modelos en orden de preferencia y un nivel de razonamiento. Por ejemplo, una consulta rápida y una revisión compleja pueden usar modelos distintos. Hermes gestiona el acceso a los proveedores. Consulta cómo se eligen los modelos (en inglés).
 
 <https://omher.app/es/faq/#local-models>
 ## ¿Puedo usar un modelo que se ejecute en mi equipo?

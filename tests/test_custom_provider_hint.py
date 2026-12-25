@@ -15,18 +15,14 @@ Three surfaces, pinned in both directions here:
 * `omh model-chains show` names the machine whose providers still resolve to
   nothing, and names both ways out.
 * `omh model-chains provider set|clear` is the way out that does not need a
-  terminal, since a `--yes`, `--json`, or non-TTY setup asks no provider
-  question at all.
+  terminal: `omh setup` asks no provider question.
 """
 
 from __future__ import annotations
 
-import argparse
-import io
 import json
 import os
 import unittest
-from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -34,7 +30,6 @@ from unittest.mock import patch
 from _cli_harness import run_cli
 
 from omh.commands import provider_entitlements as writer_module
-from omh.commands import setup as setup_cmd
 from omh.plugin_bundle.omh import provider_detection as detection
 from omh.plugin_bundle.omh.hermes_delegation import (
     PROVIDER_ENTITLEMENTS_SCHEMA_VERSION,
@@ -182,14 +177,9 @@ class ShowNamesTheInertCaseTests(unittest.TestCase):
         self.assertNotIn("(reordered by this machine's providers)", text)
         self.assertEqual(payload["unplaced_providers"], ["private"])
 
-    def test_the_hint_names_the_command_and_not_the_interview(self) -> None:
-        # The way out it names has to be one this reader has.
-        # `InterviewCannotRecordAFamilyForADetectedRowTests` below measures
-        # what the interview does for exactly this machine: neither path a
-        # person would take records a family, and a `--yes`, `--json`, or
-        # non-TTY setup asks nothing at all. Naming `omh setup` here would be
-        # this PR's own defect in miniature -- a sentence asserting something
-        # the code does not do, shown to the only people who read it.
+    def test_the_hint_names_the_command_and_not_setup(self) -> None:
+        # The way out it names has to be one this reader has, and `omh setup`
+        # asks no provider question.
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
             root = Path(tmp)
             _config(root, "providers:\n  private:\n    base_url: https://relay.mycorp.example/v1\n")
@@ -284,7 +274,7 @@ class ShowNamesTheInertCaseTests(unittest.TestCase):
 
 
 class ProviderRecordCommandTests(unittest.TestCase):
-    """The scriptable way to record a kind, for the installs setup never asks."""
+    """The way to record a kind; setup never asks for one."""
 
     def _run(self, root: Path, *argv: str):
         return run_cli([*_homes(root), "model-chains", "provider", *argv], output_json=False)
@@ -411,94 +401,17 @@ class ProviderRecordCommandTests(unittest.TestCase):
         self.assertEqual(payload["providers"], {"private": "deepseek"})
 
 
-class InterviewCannotRecordAFamilyForADetectedRowTests(unittest.TestCase):
-    """Why the hint names the command and not `omh setup`.
-
-    Measured, not reasoned: on the machine the hint is shown to -- one
-    `providers.<id>` block with a host nothing can place -- neither path a
-    person would take through the interview records a family. The row arrives
-    ticked at its detected kind, and the add loop refuses the same id as
-    already recorded. This is a property of the interview, not of this change;
-    it is pinned here because the hint's wording depends on it.
-
-    If the interview ever gains a way to record a family for a detected row,
-    these fail -- and the fix is to revisit the hint's sentence, not to relax
-    the assertion.
-    """
-
-    _CONFIG = "providers:\n  custom:\n    base_url: https://relay.mycorp.example/v1\n"
-
-    def _drive(self, ticked: list[str], typed: list[str]) -> tuple[dict, list[str], str]:
-        with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
-            root = Path(tmp)
-            args = argparse.Namespace(omh_home=str(root / ".omh"), hermes_home=str(root / ".hermes"), scope=None)
-            paths = setup_cmd._paths(args)
-            _write(paths.hermes_config_path, self._CONFIG)
-            typed_answers = iter([*typed, ""])
-            menus: list[str] = []
-            out = io.StringIO()
-            with patch.object(
-                setup_cmd,
-                "_detect_external_cli_profiles",
-                return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}},
-            ), patch.object(
-                setup_cmd,
-                "_ask_multi_choice",
-                # Typing a name is only offered once "other provider" is ticked.
-                return_value=[*ticked, setup_cmd._PROVIDER_OTHER_CHOICE] if typed else ticked,
-            ), patch.object(
-                setup_cmd, "_ask_single_choice", side_effect=lambda title, *a, **k: (menus.append(title), "deepseek")[1]
-            ), patch.object(
-                setup_cmd, "_ask", side_effect=lambda *a, **k: next(typed_answers)
-            ), patch.object(setup_cmd, "_use_color", return_value=False), redirect_stdout(out):
-                setup_cmd._ask_provider_entitlements(argparse.Namespace(), paths, "en")
-            document = json.loads(provider_entitlements_path(paths.omh_home).read_text(encoding="utf-8"))
-        return document, menus, out.getvalue()
-
-    def test_accepting_the_default_records_the_placeholder_kind(self) -> None:
-        document, menus, _out = self._drive(ticked=["custom"], typed=[])
-        self.assertEqual(document["providers"], {"custom": "gateway"}, "the interview learned a family from somewhere")
-        self.assertEqual(menus, [])
-
-    def test_retyping_a_ticked_id_at_the_add_prompt_is_refused(self) -> None:
-        document, menus, out = self._drive(ticked=["custom"], typed=["custom"])
-        self.assertIn("already recorded", out)
-        self.assertEqual(document["providers"], {"custom": "gateway"})
-        self.assertEqual(menus, [])
-
-    def test_unticking_and_re_entering_does_work_and_is_not_what_the_hint_names(self) -> None:
-        # The one path that records a family. It is not named in the hint
-        # because "clear the row you have, then type its name back in" is a
-        # workaround, not an instruction, and a reader who followed it
-        # wrongly would end up with the provider excluded instead.
-        document, menus, _out = self._drive(ticked=[], typed=["custom"])
-        self.assertEqual(document["providers"], {"custom": "deepseek"})
-        self.assertEqual(menus, ["What kind of provider is `custom`?"])
-        self.assertNotIn("excluded_providers", document)
-
-
 class OneWriterTests(unittest.TestCase):
-    """The interview and the command are not two writers."""
+    """Every command that records something writes through the one producer."""
 
-    def test_the_interview_writes_through_the_same_producer(self) -> None:
-        with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
-            root = Path(tmp)
-            args = argparse.Namespace(omh_home=str(root / ".omh"), hermes_home=str(root / ".hermes"), scope=None)
-            paths = setup_cmd._paths(args)
-            _write(paths.hermes_config_path, "providers:\n  og:\n    base_url: https://relay.mycorp.example/v1\n")
-            with patch.object(
-                setup_cmd,
-                "_detect_external_cli_profiles",
-                return_value={"claude-code": {"binary_present": False}, "codex": {"binary_present": False}},
-            ), patch.object(setup_cmd, "_ask_multi_choice", return_value=["og"]), patch.object(
-                setup_cmd, "_ask", return_value=""
-            ), patch.object(setup_cmd, "_use_color", return_value=False), patch.object(
+    def test_every_command_writes_through_the_same_producer(self) -> None:
+        for argv in (["set", "og", "gateway"], ["exclude", "og"], ["subscription", "claude-code"]):
+            with self.subTest(argv=argv), TemporaryDirectory() as tmp, patch.object(
                 writer_module, "write_provider_entitlements", wraps=writer_module.write_provider_entitlements
-            ) as producer, redirect_stdout(io.StringIO()):
-                setup_cmd._ask_provider_entitlements(argparse.Namespace(), paths, "en")
-            producer.assert_called_once()
-            document = json.loads(provider_entitlements_path(paths.omh_home).read_text(encoding="utf-8"))
-        self.assertEqual(document["providers"], {"og": "gateway"})
+            ) as producer:
+                status, _out, stderr = run_cli([*_homes(Path(tmp)), "model-chains", "provider", *argv])
+                self.assertEqual(status, 0, stderr)
+                producer.assert_called_once()
 
     def test_the_producer_refuses_what_the_reader_would_drop(self) -> None:
         with TemporaryDirectory() as tmp:

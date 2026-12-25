@@ -369,21 +369,8 @@ service, retries an uncertain submission or sends it to chat on failure.
 
 ### Onboarding and image previews
 
-The onboarding prompt is also sent automatically.
-It goes only when `omh` was launched with `--onboard model-setup`. The accepted
-"Set up your models now?" question at the end of an interactive `omh setup` is
-its only automatic caller (setup opens the TUI as a child process and waits for
-it); a person may also run `omh --onboard model-setup` themselves, which sends
-the same fixed prompt.
-The flag is for a bare launch in a new session: it is refused beside `--resume`
-or `--continue` or with a subcommand, and it skips the last-session question and
-the what's-new notice. The text is the fixed, packaged one in
-`src/tui/onboarding.py` (English, Korean, Japanese or Chinese by the `OMH_LANG`
-setup passed on), sent once through the same submit path a typed prompt takes,
-so it is echoed, queued and checked against the default model like any other.
-It is never sent on a resume, a reconnect, a gateway restart or a session
-switch, and `/new` starts a session without it. `OMH_TUI_ONBOARD` and
-`OMH_TUI_ONBOARD_LANG` are `OMH_TUI_` names, so they never reach the gateway.
+OMH sends no onboarding prompt. A person who wants help types "set up my
+models", and the `model-setup` skill answers in that session.
 Hermes asks the setup questions. Only the person answers them, including
 every approval and secret request.
 
@@ -1392,16 +1379,14 @@ another home. It runs at once, in the home it was
 recorded in, as `omh --resume <id>` would, and says so in one stderr line naming the session
 and `omh --new`. A session nothing was said in is skipped (Hermes keeps no
 such session). It applies only on a terminal and only when the launch names no
-session of its own (`--resume`, `--continue`, `--onboard`). Off switches:
+session of its own (`--resume`, `--continue`). Off switches:
 `omh --new` for one launch, `OMH_AUTO_RESUME=0` for one shell, and `omh
 auto-resume set --mode off` (`auto_resume.mode` in `setup-profile.json`;
 absent is on). `omh auto-resume status` shows the mode, the shell hooks and the
 dropped sessions waiting, naming each terminal variable without its value.
 
 A new terminal reopens it too only after an explicit opt-in: `omh auto-resume
-shell install [--shell zsh|bash|powershell] [--dry-run]`, or a Yes to `omh
-setup`'s question (default No, asked on a terminal while the shell's rc exists
-without the block). It appends one block between `# >>> omh auto-resume >>>`
+shell install [--shell zsh|bash|powershell] [--dry-run]`. It appends one block between `# >>> omh auto-resume >>>`
 and `# <<< omh auto-resume <<<` at the end of `${ZDOTDIR:-$HOME}/.zshrc`,
 `~/.bashrc`, or PowerShell's current-user profile (`src/tui/shell_hook.py`),
 written through a temporary file and a rename with the file's mode kept; a

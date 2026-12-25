@@ -13,6 +13,21 @@ All notable changes will be documented here.
   installed 7.0.0 runs `omh handover off` and then `omh handover on` once after the
   update.
 
+- **`omh setup` asks nothing and ends by telling you whether your agent answers.**
+  It asked up to seven questions. Now it uses safe defaults and sends your agent
+  one message (one model call; `--skip-test` leaves it out), also with `--yes`,
+  `--json` and in scripts.
+  - It says "complete" only when an answer came. Otherwise everything stays
+    installed, setup says why in one sentence, and exits with the new code 4,
+    which the installers treat as installed. Without Hermes or a connected
+    model there is nothing to test: setup says what to run and exits with 0.
+  - What the questions could set has a command: `omh model-chains interview`,
+    `omh update-check set`, `omh auto-resume shell install`, `omh setup --scope
+    project`, and the new `omh model-chains provider exclude <id>` and
+    `provider subscription claude-code`.
+  - A second `omh setup` keeps what you changed in `setup-profile.json`.
+  - `omh --onboard` is gone: open `omh` and say "set up my models".
+
 ## 7.0.0 - 2026-12-25
 
 - **OMH adds less text and lists two skills instead of 154.** The first message of a session carries 18% less OMH text than in 6.0.1 (2,470 instead of 3,003 characters on average over 3,167 test messages), and Hermes' skill index shows the router and the doctor. All skills stay installed and still work by name (#4127).

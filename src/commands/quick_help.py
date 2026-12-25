@@ -36,7 +36,7 @@ Global & bare-launch options:
   --scope SCOPE     Default path scope (user | project)
   --pretty          Pretty-print JSON output
   Bare TUI only:    -r/--resume, -c/--continue, -p/--profile,
-                    -w/--worktree, --onboard NAME, --new
+                    -w/--worktree, --new
 
 Run `omh --help-all` or `omh help --all` for every command and alias.
 Run `omh <command> --help` or `omh help <command>` for command options."""

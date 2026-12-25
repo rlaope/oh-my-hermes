@@ -163,10 +163,10 @@
     zh: "接入 Hermes"
   },
   "guide.install.s2.d": {
-    en: "Installs the skills and registers OMH with Hermes.",
-    ko: "스킬을 설치하고 OMH를 Hermes에 등록합니다.",
-    ja: "スキルを入れて、OMH を Hermes に登録します。",
-    zh: "安装技能，并把 OMH 注册到 Hermes。"
+    en: "Installs the skills and registers OMH with Hermes. Then it sends one test message and tells you whether your agent answers.",
+    ko: "스킬을 설치하고 OMH를 Hermes에 등록합니다. 그다음 테스트 메시지를 한 번 보내 에이전트가 응답하는지 알려 줍니다.",
+    ja: "スキルを入れて、OMH を Hermes に登録します。続けてテストメッセージを 1 通送り、エージェントが応答するかを知らせます。",
+    zh: "安装技能，并把 OMH 注册到 Hermes。随后发送一条测试消息，告诉你代理是否会回答。"
   },
   "guide.install.s3.t": {
     en: "Pick your models",
