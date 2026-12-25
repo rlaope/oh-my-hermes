@@ -228,7 +228,7 @@ def matches_expect(expect, output):
 
 def verdict(before, after, expect):
     code, output, reason, infra = before
-    if after[0] and not after[2]:  # from Python 3.12 on, a run without tests ends with 5
+    if after[0] and after[2] != "no_tests_ran":  # from Python 3.12 on, such a run ends with 5
         return "fix_still_red", 3
     if reason or after[2]:
         return "not_a_witness", 2
