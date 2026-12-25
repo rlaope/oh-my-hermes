@@ -433,6 +433,8 @@ def cmd_memory_list(args: argparse.Namespace) -> int:
         print(f"{identifier}\t{item['state']}\t{item['record_type']}\t{summary}")
     if payload["truncated"]:
         print("(truncated; raise --limit)")
+    if payload["skipped"]:
+        print(f"{payload['skipped']} entries cannot be read and are not in this list", file=sys.stderr)
     return 0
 
 
