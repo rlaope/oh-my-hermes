@@ -4,9 +4,10 @@ Parallel dag-ulw nodes share one checkout, including its git index and stash.
 `dag_scope_guard` blocks structured `write_file`/`patch` calls outside a node's
 declared scope; this module adds the matching `terminal` guard for git commands
 that can discard (`git stash`, `git reset --hard`, `git clean -f`, broad
-`git checkout`/`restore`/`switch`) or commit (`git add -A`/`.`, `git commit -a`,
-or a plain `git commit` while out-of-scope paths are staged) a sibling writing
-node's work (#4097).
+`git checkout`/`restore`/`switch`), rewrite (`git merge`, `rebase`, `pull`,
+`cherry-pick`, `revert`, `am`, `apply`, `read-tree`, `checkout-index`) or commit
+(`git add -A`/`.`, `git commit -a`, or a plain `git commit` while out-of-scope
+paths are staged) a sibling writing node's work (#4097).
 
 The guard is active only for a bound child session while at least one other
 non-`read_only`, non-`fanout` node in the same DAG run has an open attempt.
@@ -14,11 +15,13 @@ With no other writing node out, or for the parent's own session or an unbound
 session, nothing is blocked here, except for a `read_only` node: it stays held
 when it is the only one out, because uncommitted work of finished nodes is still
 there to lose. Read-only git commands (`status`, `diff`,
-`log`, `stash list`, `stash show`) and path-limited staging/commits within the
-node's own write scope continue to pass, as do `add -A`/`-u`, `clean -f` and
-`reset` when every path they name is inside that scope. In a linked worktree of
-the repository every node's scope also counts from that worktree's root, as it
-does for a file write (#4120).
+`log`, `stash list`, `stash show`, `apply --check`, `fetch`) and path-limited
+staging/commits within the node's own write scope continue to pass, as do
+`add -A`/`-u`, `clean -f` and `reset` when every path they name is inside that
+scope. A node without a write scope may name any path that neither lies in a
+sibling's scope nor contains one. In a linked worktree of the repository every
+node's scope also counts from that worktree's root, as it does for a file write
+(#4120).
 
 A heredoc body is data, not commands, unless the command also runs a shell,
 `eval`, `source` or an expansion that could execute it. A script, an alias,
@@ -41,10 +44,19 @@ _MAX_SHELL_DEPTH: Final = 3
 _SEPARATORS: Final = frozenset({"&&", "||", "|", "|&", ";", ";;", ";&", ";;&", "&", "(", ")", "\n"})
 _REDIRECT: Final = re.compile(r"^&?[<>]+[&|]?$")
 _OPERATOR_RUN: Final = re.compile(r"^[();<>|&\n]+$")
+_OPERATOR: Final = re.compile(r"&?[<>]+[&|]?|&&|\|\||\|&|;;&|;;|;&|[;&|()\n]")
 _ASSIGNMENT: Final = re.compile(r"^([A-Za-z_][A-Za-z_0-9]*)\+?=(.*)$")
 _WINDOWS_EXE: Final = re.compile(r"\.(?:exe|cmd|bat|com)$", re.IGNORECASE)
 _SHELLS: Final = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
 _KEYWORDS: Final = frozenset({"if", "then", "elif", "else", "while", "until", "do", "!", "{"})
+# The words that open a group of commands, and the one that closes each.
+_GROUPS: Final[Mapping[str, str]] = {
+    "{": "}", "if": "fi", "while": "done", "until": "done", "for": "done", "select": "done", "case": "esac",
+}
+# A shell's long options whose value is the next word; bash also takes its own with one dash.
+_SHELL_LONG_VALUE_OPTION: Final = re.compile(r"--?(?:rcfile|init-file)|--emulate")
+# What may follow a bundled `o`/`O` as its value: one word, never an option or the command string.
+_SHELL_OPTION_NAME: Final = re.compile(r"[^-+\s]\S*")
 # Any of these in a command may run a heredoc's body, also behind a wrapper this module does not know.
 _BODY_RUNNERS: Final = _SHELLS | {"ash", "csh", "fish", "su", "sudo", "tcsh"}
 # The next piece of shell text outside and inside double quotes, as far as finding a heredoc needs it.
@@ -107,6 +119,30 @@ _RESTORE_VALUE_FLAGS: Final = frozenset({
 })
 _RESET_VALUE_FLAGS: Final = frozenset({"--pathspec-from-file"})
 _RM_VALUE_FLAGS: Final = frozenset({"--pathspec-from-file"})
+_HELP_FLAGS: Final = frozenset({"-h", "--help"})
+# These follow a commit, tree, mailbox or patch, not the paths a node may touch, so nothing confines them to a scope.
+# Each maps to the options that make it only report, the options that change nothing about that, and those of the latter
+# that take a value. Any other option may write or take the next word: `--apply`, `--build-fake-ancestor`, a negation
+# (`--no-check`), an abbreviation (`--app`), `--index` and `-3` (beside `--check` they put a deleted file back).
+_GIT_WHOLE_TREE: Final[Mapping[str, tuple[tuple[str, ...], frozenset[str], frozenset[str]]]] = {
+    "am": (("--show-current-patch",), frozenset(), frozenset()),
+    "apply": (
+        ("--check", "--stat", "--numstat", "--summary"),
+        frozenset({
+            "-N", "--intent-to-add", "-R", "--reverse", "--reject", "--recount", "--unidiff-zero", "--allow-empty",
+            "--ignore-whitespace", "--ignore-space-change", "-z", "-q", "--quiet", "-v", "--verbose",
+        }),
+        frozenset({"-p", "-C", "--directory", "--exclude", "--include", "--whitespace"}),
+    ),
+    "checkout-index": ((), frozenset(), frozenset()),
+    "cherry-pick": ((), frozenset(), frozenset()),
+    "merge": ((), frozenset(), frozenset()),
+    # Not even `--dry-run`: where `pull.rebase` is set it refreshes the shared index. `git fetch` passes.
+    "pull": ((), frozenset(), frozenset()),
+    "read-tree": (("--dry-run", "-n"), frozenset({"-m", "-u", "-i", "-v", "--reset"}), frozenset()),
+    "rebase": ((), frozenset(), frozenset()),
+    "revert": ((), frozenset(), frozenset()),
+}
 
 _DYNAMIC_OR_BROAD: Final = ("$", "`")
 _GLOB_CHARS: Final = frozenset("*?[")
@@ -307,7 +343,7 @@ def _may_run_heredoc(tokens: list[str]) -> bool:
 
 
 def _split_segments(tokens: list[str]) -> list[tuple[str, list[str]]]:
-    """Return ``(control_op, words)`` items with redirections stripped, keeping ``(`` / ``)`` boundaries."""
+    """Return the commands as ``("", words)`` and the operators between them as ``(operator, [])``, without redirections."""
     items: list[tuple[str, list[str]]] = []
     current: list[str] = []
     index = 0
@@ -318,9 +354,11 @@ def _split_segments(tokens: list[str]) -> list[tuple[str, list[str]]]:
             if current:
                 items.append(("", current))
                 current = []
-            for ch in token:
-                if ch in ("(", ")"):
-                    items.append((ch, []))
+            for operator in _OPERATOR.findall(token):
+                # A pipeline or list goes on over the line breaks after its operator.
+                goes_on = operator == "\n" and items and items[-1][0] in ("|", "|&", "&&", "||")
+                if not goes_on and not _REDIRECT.match(operator):
+                    items.append((operator, []))
             continue
         if _REDIRECT.match(token):
             if current and current[-1].isdigit():
@@ -382,8 +420,9 @@ def _unwrap_segment(words: list[str]) -> tuple[dict[str, str], list[str]]:
     return env_vars, []
 
 
-def _apply_cd(current_cwd: str, args: list[str]) -> str:
-    target = ""
+def _apply_cd(current_cwd: str, args: list[str], previous_cwd: str | None = None) -> str:
+    """The folder after ``cd <args>``; ``current_cwd`` when the target cannot be told."""
+    target = "~"  # A bare `cd` goes home.
     index = 0
     while index < len(args):
         token = args[index]
@@ -397,25 +436,102 @@ def _apply_cd(current_cwd: str, args: list[str]) -> str:
             continue
         target = token
         break
-    if not target or target == "-" or any(ch in target for ch in _DYNAMIC_OR_BROAD):
+    if target == "-":
+        return previous_cwd or current_cwd
+    if not target or any(ch in target for ch in _DYNAMIC_OR_BROAD):
         return current_cwd
     return os.path.normpath(os.path.join(current_cwd, os.path.expanduser(target)))
 
 
-def _nested_shell_command(args: list[str]) -> str | None:
+class _Folders:
+    """The folder each command of one shell line runs in, and the one before it (for ``cd -``).
+
+    A subshell keeps its ``cd`` to itself: ``( )``, and every part of a pipeline,
+    also when that part is a whole ``{ }``, ``if``, loop or ``case``. Only zsh and
+    ksh run the last part in the shell itself.
+    """
+
+    def __init__(self, cwd: str, previous: str | None, shell: str) -> None:
+        self.now = (cwd, previous)
+        self._runs_last_part = shell in ("zsh", "ksh")
+        self._part = self.now  # where the current part of a pipeline started
+        self._piped = False
+        # The closing word of each open group, and what was so when it opened.
+        self._open: list[tuple[str, tuple[str, str | None], tuple[str, str | None], bool]] = []
+
+    def cd(self, args: list[str]) -> None:
+        cwd, previous = self.now
+        self.now = (_apply_cd(cwd, args, previous), cwd)
+
+    def operator(self, operator: str) -> None:
+        if operator == "(":
+            self._enter(")")
+        elif operator == ")":
+            closer = self._open[-1][0] if self._open else ""
+            if closer == ")":
+                self.now = self._open[-1][1]
+                self._leave(")")
+            elif closer == "esac":  # It ends a pattern, and the `|` in `a|b)` made no pipeline.
+                self._part, self._piped = self.now, False
+        else:
+            piped = operator in ("|", "|&")
+            if piped or (self._piped and not self._runs_last_part):
+                self.now = self._part
+            self._part, self._piped = self.now, piped
+
+    def keywords(self, words: list[str]) -> None:
+        """Follow the words before a command that open or close a group."""
+        for word in words:
+            if word in _GROUPS:
+                self._enter(_GROUPS[word])
+            elif word in _GROUPS.values():
+                self._leave(word)
+            elif word not in _KEYWORDS and word != "time":
+                return
+
+    def _enter(self, closer: str) -> None:
+        self._open.append((closer, self.now, self._part, self._piped))
+        self._part, self._piped = self.now, False
+
+    def _leave(self, closer: str) -> None:
+        for depth in reversed(range(len(self._open))):
+            if self._open[depth][0] == closer:
+                _closer, _now, self._part, self._piped = self._open[depth]
+                del self._open[depth:]
+                return
+
+
+def _nested_shell_command(args: list[str], shell: str = "sh") -> str | None:
+    """The command string of ``<shell> -c '<string>'``, or None when it takes no ``-c``.
+
+    It is the first word after all options, not the one after ``-c``
+    (``bash -c -e '<string>'``). In zsh and ksh the rest of a bundle after ``o``
+    is an option name, and only a last ``o`` takes the next word. Elsewhere each
+    ``o``/``O`` takes one (``-euo pipefail``); `sh` may be any of them, so a
+    word that cannot be an option name is not skipped there.
+    """
+    has_command = False
     index = 0
-    while index < len(args):
+    while index < len(args) and args[index][:1] in ("-", "+"):
         token = args[index]
-        if token == "--":
-            return None
-        if token.startswith("-") and not token.startswith("--") and "c" in token[1:]:
-            return args[index + 1] if index + 1 < len(args) else None
-        if token in ("--command", "-c"):
-            return args[index + 1] if index + 1 < len(args) else None
-        if not token.startswith("-"):
-            return None
         index += 1
-    return None
+        if token in ("-", "--"):
+            break
+        if _SHELL_LONG_VALUE_OPTION.fullmatch(token):
+            index += 1
+            continue
+        if token.startswith("--"):
+            has_command = has_command or token == "--command"
+            continue
+        values = token.count("o") + token.count("O")
+        if shell in ("zsh", "ksh"):
+            token, takes_name, name = token.partition("o")
+            values = 1 if takes_name and not name else 0
+        has_command = has_command or "c" in token
+        for _ in range(values):
+            if index < len(args) and _SHELL_OPTION_NAME.fullmatch(args[index]):
+                index += 1
+    return args[index] if has_command and index < len(args) else None
 
 
 def _inspect_command(
@@ -428,6 +544,8 @@ def _inspect_command(
     remote_backend: bool,
     run_command: Callable[..., Mapping[str, object]] | None,
     depth: int,
+    previous_cwd: str | None = None,
+    shell: str = "bash",
 ) -> str | None:
     if depth > _MAX_SHELL_DEPTH or "git" not in command.lower():
         return None
@@ -438,25 +556,22 @@ def _inspect_command(
             return "cannot confine a shell-executed heredoc with ambiguous quoting to your scope"
     if not tokens:
         return None
-    segment_cwd = start_cwd
-    cwd_stack: list[str] = []
+    folders = _Folders(start_cwd, previous_cwd, shell)
     for control, words in _split_segments(tokens):
-        if control == "(":
-            cwd_stack.append(segment_cwd)
+        if control:
+            folders.operator(control)
             continue
-        if control == ")":
-            if cwd_stack:
-                segment_cwd = cwd_stack.pop()
-            continue
+        folders.keywords(words)
+        segment_cwd, previous_cwd = folders.now
         env_vars, cmd_words = _unwrap_segment(words)
         if not cmd_words:
             continue
         exe = _basename(cmd_words[0])
         if exe == "cd":
-            segment_cwd = _apply_cd(segment_cwd, cmd_words[1:])
+            folders.cd(cmd_words[1:])
             continue
         if exe in _SHELLS or exe == "eval":
-            nested = " ".join(cmd_words[1:]) if exe == "eval" else _nested_shell_command(cmd_words[1:])
+            nested = " ".join(cmd_words[1:]) if exe == "eval" else _nested_shell_command(cmd_words[1:], exe)
             if nested:
                 reason = _inspect_command(
                     nested,
@@ -467,6 +582,8 @@ def _inspect_command(
                     remote_backend=remote_backend,
                     run_command=run_command,
                     depth=depth + 1,
+                    previous_cwd=previous_cwd,
+                    shell=shell if exe == "eval" else exe,
                 )
                 if reason is not None:
                     return reason
@@ -586,6 +703,26 @@ def _parse_subcmd_args(
     return flags, before_dd, after_dd, saw_dd
 
 
+def _meets_scope(spec: str, *, effective_cwd: str, scopes: list[str], base: str) -> bool:
+    """True when ``spec`` and an entry of ``scopes`` share a file: either one may lie inside the other."""
+    path = os.path.join(effective_cwd, os.path.expanduser(spec))
+    target = _comparable(path)
+    if _covered(target, scopes, base):
+        return True
+    may_be_folder = os.path.isdir(path)
+    if not os.path.lexists(path):
+        # A deleted folder is still in the index. On a remote backend this disk knows no path at all;
+        # there a suffix tells a file, as in `dag_core`'s overlap check.
+        may_be_folder = os.path.isdir(effective_cwd) or not os.path.splitext(path)[1]
+    for entry in scopes:
+        literal, *wildcard = re.split(r"[*?]", entry, maxsplit=1)
+        root = _comparable(os.path.join(base, os.path.expanduser(os.path.dirname(literal) if wildcard else entry)))
+        # A glob entry's `*` crosses `/`, so it may match below any folder under its literal part.
+        if _inside(root, target) or (wildcard and _inside(target, root) and may_be_folder):
+            return True
+    return False
+
+
 def _pathspec_allowed(
     spec: str,
     *,
@@ -595,7 +732,7 @@ def _pathspec_allowed(
     sibling_scopes: list[str],
     read_only: bool,
 ) -> bool:
-    """True when ``spec`` stays strictly inside the node's own write scope."""
+    """True when ``spec`` stays inside the node's own write scope or, without one, clear of every sibling's."""
     if read_only or not spec:
         return False
     stripped = spec.strip()
@@ -613,7 +750,7 @@ def _pathspec_allowed(
             return False
         if own_scope:
             return _covered(prefix_target, own_scope, base)
-        return not _covered(prefix_target, sibling_scopes, base)
+        return not _meets_scope(static_prefix, effective_cwd=effective_cwd, scopes=sibling_scopes, base=base)
     target = _comparable(os.path.join(effective_cwd, os.path.expanduser(stripped)))
     if not _inside(target, base):
         # Relative `..` escaping above workspace root is unsafe in git commands on this repo.
@@ -622,7 +759,7 @@ def _pathspec_allowed(
         return False
     if own_scope:
         return _covered(target, own_scope, base)
-    return not _covered(target, sibling_scopes, base)
+    return not _meets_scope(stripped, effective_cwd=effective_cwd, scopes=sibling_scopes, base=base)
 
 
 def _implicit_pathspecs(operands: list[str], effective_cwd: str) -> list[str]:
@@ -690,6 +827,15 @@ def _inspect_git(
     if not _touches_workspace(effective_cwd, extra_targets, base):
         return None
     own_scope, sibling_scopes = scopes_at(effective_cwd)
+
+    if subcmd in _GIT_WHOLE_TREE:
+        reports, harmless, valued = _GIT_WHOLE_TREE[subcmd]
+        flags, _before_dd, _after_dd, _saw_dd = _parse_subcmd_args(sub_args, valued=valued)
+        reporting = _HELP_FLAGS.union(reports)
+        if flags & reporting and flags <= reporting | harmless | valued:
+            return None
+        hint = f" (`git {subcmd} {reports[0]}` alone only reports)" if reports else ""
+        return f"`git {subcmd}` rewrites the shared checkout, index or branch and cannot be confined to your scope{hint}"
 
     if subcmd == "stash":
         flags, _before_dd, _after_dd, _saw_dd = _parse_subcmd_args(sub_args, valued=_STASH_VALUE_FLAGS)
