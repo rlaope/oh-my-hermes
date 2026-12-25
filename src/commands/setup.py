@@ -26,15 +26,9 @@ except ImportError:  # pragma: no cover - Windows compatibility guard.
 from ..coding.executors import canonical_executor_profile
 from ..version import __version__
 from ..command_path import COMMAND_PATH_MISSING_NEXT_ACTION, inspect_omh_command_path
-from ..capabilities.registry import capability_summary
-from ..capabilities.skills import skill_capabilities
 from ..coding.executor_auth_signals import auth_signal_for_profile
 from ..coding.executors import EXTERNAL_CLI_PROFILES
 from ..coding.pi_family_interop import RUNTIME_SHORT_NAME
-from ..coding.fanout_dispatch import (
-    DISPATCH_MODEL_PREFERENCE_SCHEMA_VERSION,
-    dispatch_model_preferences_path,
-)
 from ..coding.hermes_model_config import (
     apply_hermes_model_config,
     inspect_hermes_model_config,
@@ -127,8 +121,7 @@ from ..manifest import read_manifest
 from .update_change_note import record_update_change_note, update_change_note_lines
 from .update_file_changes import update_file_changes, update_file_changes_lines
 from ..menubar_app import is_managed_menubar_install, setup_menubar_app, uninstall_menubar_app
-from ..mcp.host_config import install_mcp_host_config
-from ..mcp_bridge import MCP_HOST_CONFIG_RECIPE_HOSTS
+from ..mcp.host_config import MCP_HOST_CONFIG_RECIPE_HOSTS
 from ..paths import (
     OmhPaths,
     managed_current_workflow_pack_dir,
@@ -149,8 +142,7 @@ from ..plugin_pack import PLUGIN_NAME, PluginPackError, install_plugin_bundle
 from ..install.plugin_pack import HERMES_PLUGIN_UPDATE_COMMAND, PluginContentProtectedError
 from ..install.self_update import PROFILE_REPAIR_EXIT_CODE, names_flag, set_update_channel
 from ..install.self_update_state import load_state as load_self_update_state
-from ..probe import probe_capabilities
-from ..release import (
+from ..maintenance.release_selection import (
     COMMIT_SHA_RE,
     RELEASE_ASSET_ROOT,
     RELEASE_CHANNELS,
@@ -172,10 +164,7 @@ from ..skin_pack import (
     write_theme_choice,
 )
 from ..tui_widget_pack import TuiWidgetInstallError, uninstall_tui_widget
-from ..routing.chat import recommend_route_summary
-from ..routing.recommend import recommend_skills
-from ..routing.route_plan import build_workflow_route_plan, compact_workflow_route_plan
-from ..runtime.artifacts import read_state_result, update_state
+from ..runtime.state_store import read_state_result, update_state
 from ..setup_profiles import (
     PROJECT_MEMORY_MODES,
     build_setup_profile,
@@ -399,6 +388,38 @@ def _installer_self_update_release(on_stable: bool) -> ReleaseSelection | str:
             f"pass --channel stable --version {latest} to install it"
         )
     return package_url_for("stable", latest)
+
+
+def _installer_main_self_update_release(legacy: Path, *, on_preview: bool, force: bool) -> ReleaseSelection | str:
+    """Check the rolling `main-latest` wheel manifest before staging a `main` (`preview`) update.
+
+    Returns a skip reason string when the active generation already runs the
+    newest `main` commit, a prebuilt wheel `ReleaseSelection` when a newer
+    rolling wheel is available, or the branch archive fallback when the
+    manifest cannot be reached or validated.
+    """
+    from ..install.self_update import generation_identity
+    from ..tui.update_notice import fetch_main_release
+
+    try:
+        latest = fetch_main_release()
+    except (OSError, ValueError):
+        return package_url_for("preview")
+    remote_sha = latest["commit_sha"]
+    if on_preview and not force:
+        state = load_self_update_state(legacy.parent, legacy)
+        active = state.get("active")
+        active_path = Path(str(active.get("path") or "")) if isinstance(active, dict) and active.get("path") else legacy
+        current_sha = generation_identity(active_path).get("commit_sha") or ""
+        if current_sha == remote_sha:
+            return f"already on the newest main commit {remote_sha[:8]}"
+    return ReleaseSelection(
+        "preview",
+        latest.get("version") or "",
+        latest["wheel_url"],
+        f"main@{remote_sha[:8]}",
+        "release-wheel",
+    )
 
 
 def _homebrew_prefix_root() -> Path | None:
@@ -921,11 +942,43 @@ def _sync_hermes_profiles(
     tell. `omh apply --profile <name>` turns one on.
     """
     primary = _paths(args)
+    profile_dirs = _hermes_profile_dirs(primary)
+    if not profile_dirs:
+        return []
     cache = {} if smoke_cache is None else smoke_cache
-    return [
-        _sync_hermes_profile(args, primary, name, profile_dir, smoke_cache=cache)
-        for name, profile_dir in _hermes_profile_dirs(primary)
-    ]
+    if len(profile_dirs) == 1:
+        name, profile_dir = profile_dirs[0]
+        return [_sync_hermes_profile(args, primary, name, profile_dir, smoke_cache=cache)]
+    # Pre-warm the shared bundle inventory and run independent bot profiles in parallel.
+    from concurrent.futures import ThreadPoolExecutor
+
+    from ..install.plugin_pack import bundled_plugin_records
+
+    bundled_plugin_records()
+    cache_lock = threading.Lock()
+
+    class _LockedSmokeCache(dict):
+        def __contains__(self, key: object) -> bool:
+            with cache_lock:
+                return super().__contains__(key)
+
+        def __getitem__(self, key: object):
+            with cache_lock:
+                return super().__getitem__(key)
+
+        def __setitem__(self, key: object, value: object) -> None:
+            with cache_lock:
+                super().__setitem__(key, value)
+
+    shared_cache = _LockedSmokeCache(cache)
+    with ThreadPoolExecutor(max_workers=min(6, len(profile_dirs))) as pool:
+        futures = [
+            pool.submit(_sync_hermes_profile, args, primary, name, profile_dir, smoke_cache=shared_cache)
+            for name, profile_dir in profile_dirs
+        ]
+        results = [future.result() for future in futures]
+    cache.update(shared_cache)
+    return results
 
 
 def _plugin_files_there(paths: OmhPaths) -> bool:
@@ -1979,7 +2032,14 @@ def _command_package_self_update_plan(args: argparse.Namespace) -> dict[str, obj
             return {"should_update": False, "reason": target}
         plan["release"] = target
     else:
-        plan["release"] = package_url_for("preview")
+        target = _installer_main_self_update_release(
+            legacy,
+            on_preview=not on_stable,
+            force=bool(getattr(args, "force", False)),
+        )
+        if isinstance(target, str):
+            return {"should_update": False, "reason": target}
+        plan["release"] = target
     return plan
 
 
@@ -3742,6 +3802,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 
 def _catalog_aware_list_payload(manifest: dict[str, object] | None) -> dict[str, object]:
+    from ..capabilities.skills import skill_capabilities
+
     payload = dict(manifest or {"schema_version": 1, "skills": [], "message": "not installed"})
     raw_skills = payload.get("skills", [])
     if not isinstance(raw_skills, list):
@@ -3792,6 +3854,8 @@ def _list_skill_catalog_fields(capability: dict[str, object]) -> dict[str, objec
 
 
 def _list_catalog_context(skills: list[dict[str, object]]) -> dict[str, object]:
+    from ..capabilities.registry import capability_summary
+
     names = {str(skill.get("name") or "") for skill in skills}
     described_count = sum(1 for skill in skills if skill.get("description"))
     summary = capability_summary()
@@ -5017,6 +5081,10 @@ def _seed_claude_code_dispatch_head(paths: OmhPaths) -> dict[str, object]:
     sees the CLI's rejection and edits the entry (to `opus`, the chain's
     always-resolving tail).
     """
+    from ..coding.fanout_dispatch import (
+        DISPATCH_MODEL_PREFERENCE_SCHEMA_VERSION,
+        dispatch_model_preferences_path,
+    )
     from ..coding.model_routing import CLAUDE_FRONTIER_CHAIN_MODELS
 
     path = dispatch_model_preferences_path(paths.omh_home)
@@ -5059,6 +5127,11 @@ def _seed_dispatch_model_preferences_result(paths: OmhPaths, *, dry_run: bool) -
     question is the only caller, and only when the file does not already
     exist; an existing file, however it got there, is never overwritten.
     """
+    from ..coding.fanout_dispatch import (
+        DISPATCH_MODEL_PREFERENCE_SCHEMA_VERSION,
+        dispatch_model_preferences_path,
+    )
+
     path = dispatch_model_preferences_path(paths.omh_home)
     payload: dict[str, object] = {
         "schema_version": "dispatch_model_preference_seed/v1",
@@ -7663,6 +7736,8 @@ def _mcp_setup_result(args: argparse.Namespace, paths) -> dict[str, object]:
         "path": str(config_path or ""),
     }
     if requested:
+        from ..mcp.host_config import install_mcp_host_config
+
         try:
             host_config = install_mcp_host_config(
                 paths,
@@ -7804,6 +7879,10 @@ def cmd_recommend(args: argparse.Namespace) -> int:
     query = " ".join(args.task).strip()
     if not query:
         raise OmhError("recommend requires a task description")
+    from ..routing.chat import recommend_route_summary
+    from ..routing.recommend import recommend_skills
+    from ..routing.route_plan import build_workflow_route_plan, compact_workflow_route_plan
+
     full_recommendations = recommend_skills(query, limit=max(args.limit, 8))
     payload = {"query": query, "recommendations": full_recommendations[: args.limit]}
     selected_skill = str(full_recommendations[0].get("skill", "oh-my-hermes")) if full_recommendations else "oh-my-hermes"
@@ -7842,6 +7921,8 @@ def cmd_snippet(args: argparse.Namespace) -> int:
 
 
 def cmd_probe(args: argparse.Namespace) -> int:
+    from ..probe import probe_capabilities
+
     payload = probe_capabilities(
         _paths(args),
         include_parity=bool(getattr(args, "parity", False)),

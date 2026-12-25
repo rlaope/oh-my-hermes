@@ -593,7 +593,7 @@ install_into_venv() {
   run_step "$(step_label 2)" "$(msg step_install_package)" sh -c '
     # Intentional shell splitting: OMH_PIP_ARGS is an advanced operator escape hatch.
     # shellcheck disable=SC2086
-    PIP_DISABLE_PIP_VERSION_CHECK=1 "$1" -I -m pip install --disable-pip-version-check -q --no-cache-dir --force-reinstall $2 --upgrade "$3"
+    PIP_DISABLE_PIP_VERSION_CHECK=1 "$1" -I -m pip install --disable-pip-version-check -q --no-cache-dir --no-deps --no-compile --force-reinstall $2 --upgrade "$3"
   ' sh "$OMH_RUNTIME_PYTHON" "$OMH_PIP_ARGS" "$OMH_PACKAGE_URL"
   OMH_COMMAND_HINT="$OMH_VENV_DIR/bin/omh"
   link_omh_command
@@ -608,7 +608,7 @@ install_into_python() {
     # -I disables the user site and breaks pip --user; -P -E excludes cwd/PYTHONPATH.
     # Intentional shell splitting: OMH_DIRECT_PIP_ARGS is an advanced operator escape hatch.
     # shellcheck disable=SC2086
-    PIP_DISABLE_PIP_VERSION_CHECK=1 "$1" -P -E -m pip install --disable-pip-version-check -q --no-cache-dir --force-reinstall $2 --upgrade "$3"
+    PIP_DISABLE_PIP_VERSION_CHECK=1 "$1" -P -E -m pip install --disable-pip-version-check -q --no-cache-dir --no-deps --no-compile --force-reinstall $2 --upgrade "$3"
   ' sh "$OMH_PYTHON" "$OMH_DIRECT_PIP_ARGS" "$OMH_PACKAGE_URL"
   OMH_RUNTIME_PYTHON="$OMH_PYTHON"
 }

@@ -43,14 +43,22 @@ from ..system.local_store import atomic_write_json, read_json_object_result
 
 LATEST_URL = "https://registry.npmjs.org/oh-my-hermes/latest"
 REGISTRY_HOST = "registry.npmjs.org"
+MAIN_MANIFEST_URL = "https://github.com/rlaope/oh-my-hermes/releases/download/main-latest/main-latest.json"
+MAIN_WHEEL_URL_PREFIX = "https://github.com/rlaope/oh-my-hermes/releases/download/main-latest/oh_my_hermes-"
+MAIN_RELEASE_HOSTS = frozenset({"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"})
 TIMEOUT_SECONDS = 3.0
 INTERVAL_SECONDS = 24 * 60 * 60
 MAX_RESPONSE_BYTES = 1024 * 1024
+MAX_MAIN_MANIFEST_BYTES = 64 * 1024
 CACHE_SCHEMA = "omh_tui_update_check/v1"
 NOT_A_RELEASE = "not_a_release_version"  # the `problem` of an answer whose version is not plain numbers
 # A release version is dotted numbers and nothing else: a pre-release or build tag (`4.1.0-rc.1`, `4.0.5.dev1`) is no
 # release to announce, and is ignored rather than ordered.
 _RELEASE_VERSION = re.compile(r"[0-9]{1,9}(?:\.[0-9]{1,9}){0,5}")
+_COMMIT_SHA = re.compile(r"^[0-9a-f]{40}$")
+_MAIN_WHEEL_URL = re.compile(
+    r"^https://github\.com/rlaope/oh-my-hermes/releases/download/main-latest/oh_my_hermes-[0-9A-Za-z._+-]+-py3-none-any\.whl$"
+)
 
 
 def cache_path(omh_home: Path) -> Path:
@@ -122,6 +130,50 @@ def fetch_latest(timeout: float = TIMEOUT_SECONDS) -> str:
     if not isinstance(version, str):
         raise ValueError("the registry's reply names no version")
     return version
+
+
+def fetch_main_release(timeout: float = TIMEOUT_SECONDS) -> dict[str, str]:
+    """Read the rolling `main-latest` prebuilt wheel metadata; raises on any failure.
+
+    Fixed HTTPS URL on GitHub Releases, redirects confined to GitHub's release
+    asset hosts, bounded reply, and zero user identity sent. Called only from
+    an explicit installer-managed `omh update` targeting `main` (`preview`).
+    """
+    from urllib.error import HTTPError
+    from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
+
+    class MainReleaseRedirects(HTTPRedirectHandler):
+        """Follow a redirect only to an HTTPS URL on GitHub's release asset hosts."""
+
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            target = urlsplit(newurl)
+            if target.scheme != "https" or target.hostname not in MAIN_RELEASE_HOSTS:
+                return None
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    request = Request(MAIN_MANIFEST_URL, headers={"Accept": "application/json", "User-Agent": "oh-my-hermes-update"})
+    opener = build_opener(MainReleaseRedirects(), HTTPSHandler())
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            body = response.read(MAX_MAIN_MANIFEST_BYTES + 1)
+    except HTTPError as exc:
+        exc.close()
+        raise
+    if len(body) > MAX_MAIN_MANIFEST_BYTES:
+        raise ValueError("the main-latest manifest is over the size bound")
+    document = json.loads(body.decode("utf-8"))
+    if not isinstance(document, dict):
+        raise ValueError("the main-latest manifest is not a JSON object")
+    commit_sha = str(document.get("commit_sha") or "").strip().lower()
+    wheel_url = str(document.get("wheel_url") or "").strip()
+    version = str(document.get("version") or "").strip()
+    if not _COMMIT_SHA.fullmatch(commit_sha):
+        raise ValueError("the main-latest manifest carries no valid commit_sha")
+    if not _MAIN_WHEEL_URL.fullmatch(wheel_url) or ".." in wheel_url:
+        raise ValueError("the main-latest manifest carries no trusted wheel_url")
+    if version and release_version(version) is None:
+        version = ""
+    return {"commit_sha": commit_sha, "wheel_url": wheel_url, "version": version}
 
 
 class UpdateCheck:

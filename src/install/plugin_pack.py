@@ -585,24 +585,25 @@ def _plugin_unmanaged_entries(manifest: dict[str, Any], plugin_dir: Path) -> lis
     manifest_temp_prefix = f".{PLUGIN_MANAGED_MANIFEST}."
     unknown: list[str] = []
 
-    def visit(directory: Path) -> None:
-        entries = list(directory.iterdir())
-        relative = directory.relative_to(plugin_dir).as_posix()
-        if not entries and relative not in managed_dirs:
-            unknown.append(relative)
+    def visit(directory: Path, rel_prefix: str) -> None:
+        with os.scandir(directory) as scanned:
+            entries = list(scanned)
+        if not entries and rel_prefix and rel_prefix not in managed_dirs:
+            unknown.append(rel_prefix)
         for entry in entries:
-            rel = entry.relative_to(plugin_dir).as_posix()
-            if is_directory_link(entry):
+            name = entry.name
+            rel = f"{rel_prefix}/{name}" if rel_prefix else name
+            if entry.is_symlink() or (os.name == "nt" and is_directory_link(Path(entry.path))):
                 unknown.append(rel)
-            elif entry.is_dir():
-                visit(entry)
-            elif rel.startswith(manifest_temp_prefix) and rel.endswith(".tmp") and "/" not in rel:
+            elif entry.is_dir(follow_symlinks=False):
+                visit(Path(entry.path), rel)
+            elif not rel_prefix and name.startswith(manifest_temp_prefix) and name.endswith(".tmp"):
                 continue
-            elif rel not in managed and not _generated_plugin_bytecode(entry, plugin_dir, managed):
+            elif rel not in managed and not _generated_plugin_bytecode(Path(entry.path), plugin_dir, managed):
                 unknown.append(rel)
 
     try:
-        visit(plugin_dir)
+        visit(plugin_dir, "")
     except OSError as exc:
         raise PluginPackError(f"could not inspect plugin additions; plugin directory left unchanged: {exc}") from exc
     return sorted(unknown)

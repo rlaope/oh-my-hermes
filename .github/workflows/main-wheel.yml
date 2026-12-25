@@ -1,0 +1,96 @@
+name: Main Rolling Wheel
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "pyproject.toml"
+      - "src/**"
+      - "skills/**"
+      - "agent-skills/**"
+  workflow_dispatch:
+
+concurrency:
+  group: main-rolling-wheel
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  publish-main-wheel:
+    if: github.repository == 'rlaope/oh-my-hermes'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Stamp commit and build wheel
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$GITHUB_SHA" > src/omh/_archive_commit.txt
+          uv build --wheel --out-dir dist-main
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+
+          dist = Path("dist-main")
+          wheels = sorted(dist.glob("oh_my_hermes-*-py3-none-any.whl"))
+          assert len(wheels) == 1, f"expected 1 wheel, got {wheels}"
+          wheel = wheels[0]
+          version = wheel.name.removeprefix("oh_my_hermes-").removesuffix("-py3-none-any.whl")
+          sha256 = hashlib.sha256(wheel.read_bytes()).hexdigest()
+          commit_sha = os.environ["GITHUB_SHA"].strip().lower()
+          manifest = {
+              "schema_version": "omh_main_wheel/v1",
+              "commit_sha": commit_sha,
+              "version": version,
+              "wheel_name": wheel.name,
+              "wheel_url": f"https://github.com/rlaope/oh-my-hermes/releases/download/main-latest/{wheel.name}",
+              "sha256": sha256,
+          }
+          (dist / "main-latest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+          print(json.dumps(manifest))
+          PY
+
+      - name: Publish rolling main-latest prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          wheel="$(ls dist-main/oh_my_hermes-*-py3-none-any.whl)"
+          wheel_name="$(basename "$wheel")"
+          if gh release view main-latest >/dev/null 2>&1; then
+            # Remove stale older-version wheels so only the current wheel and manifest remain.
+            for old in $(gh release view main-latest --json assets --jq '.assets[].name'); do
+              if [ "$old" != "$wheel_name" ] && [ "$old" != "main-latest.json" ]; then
+                gh release delete-asset main-latest "$old" --yes || true
+              fi
+            done
+            gh release upload main-latest "$wheel" dist-main/main-latest.json --clobber
+            gh release edit main-latest \
+              --target "$GITHUB_SHA" \
+              --title "Main rolling wheel (${GITHUB_SHA:0:8})" \
+              --notes "Automated prebuilt wheel for \`main\` commit \`$GITHUB_SHA\` used by \`omh update\` on the \`main\` (\`preview\`) channel." \
+              --prerelease \
+              --latest=false
+          else
+            gh release create main-latest "$wheel" dist-main/main-latest.json \
+              --target "$GITHUB_SHA" \
+              --title "Main rolling wheel (${GITHUB_SHA:0:8})" \
+              --notes "Automated prebuilt wheel for \`main\` commit \`$GITHUB_SHA\` used by \`omh update\` on the \`main\` (\`preview\`) channel." \
+              --prerelease \
+              --latest=false
+          fi
