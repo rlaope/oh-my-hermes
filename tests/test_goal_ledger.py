@@ -45,7 +45,7 @@ class GoalLedgerTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
             create_goal_ledger(paths, "A goal", ["Done"], goal_id="good")
-            damaged = {"empty": {}, "half": {"status": "complete"}, "hollow": {"acceptance_criteria": [{}]}}
+            damaged = {"empty": {}, "half": {"status": "complete"}, "hollow": {"acceptance_criteria": [{}]}, "odd": {"status": []}}
             for name, data in damaged.items():
                 goal_ledger_path(paths, name).parent.mkdir()
                 goal_ledger_path(paths, name).write_text(json.dumps(data), encoding="utf-8")

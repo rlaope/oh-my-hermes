@@ -134,7 +134,8 @@ class EvidenceProbeBoundsTests(unittest.TestCase):
         for field in ("project_root", "workdir"):
             for path in ("\ud83d", "~/\ud83d", str(self.host_cwd / "\ud83d")):
                 with self.subTest(field=field, path=ascii(path)):
-                    self.assertIn("must", self.gather(["python -m unittest"], **{field: path})["error"])
+                    answer = evidence_tool.omh_evidence_handler({"commands": ["python -m unittest"], field: path})
+                    self.assertIn("must", json.loads(answer.encode("utf-8"))["error"])
         self.child.assert_not_called()
 
     def test_a_symlink_inside_the_working_directory_cannot_leave_it(self) -> None:

@@ -855,7 +855,7 @@ def _rejected_result(command: str, reason: str) -> dict[str, object]:
 
 
 def _json(payload: dict[str, object]) -> str:
-    return json.dumps(payload, ensure_ascii=False, sort_keys=True)
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8", "replace").decode("utf-8")
 
 
 # Bound at module scope, after this module's own definitions: `kanban_dag_evidence`
