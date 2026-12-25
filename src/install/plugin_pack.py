@@ -586,20 +586,19 @@ def _plugin_unmanaged_entries(manifest: dict[str, Any], plugin_dir: Path) -> lis
     unknown: list[str] = []
 
     def visit(directory: Path, rel_prefix: str) -> None:
-        with os.scandir(directory) as scanned:
-            entries = list(scanned)
+        entries = list(directory.iterdir())
         if not entries and rel_prefix and rel_prefix not in managed_dirs:
             unknown.append(rel_prefix)
         for entry in entries:
             name = entry.name
             rel = f"{rel_prefix}/{name}" if rel_prefix else name
-            if entry.is_symlink() or (os.name == "nt" and is_directory_link(Path(entry.path))):
+            if entry.is_symlink() or (os.name == "nt" and is_directory_link(entry)):
                 unknown.append(rel)
-            elif entry.is_dir(follow_symlinks=False):
-                visit(Path(entry.path), rel)
+            elif entry.is_dir():
+                visit(entry, rel)
             elif not rel_prefix and name.startswith(manifest_temp_prefix) and name.endswith(".tmp"):
                 continue
-            elif rel not in managed and not _generated_plugin_bytecode(Path(entry.path), plugin_dir, managed):
+            elif rel not in managed and not _generated_plugin_bytecode(entry, plugin_dir, managed):
                 unknown.append(rel)
 
     try:

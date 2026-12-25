@@ -949,36 +949,135 @@ def _sync_hermes_profiles(
     if len(profile_dirs) == 1:
         name, profile_dir = profile_dirs[0]
         return [_sync_hermes_profile(args, primary, name, profile_dir, smoke_cache=cache)]
-    # Pre-warm the shared bundle inventory and run independent bot profiles in parallel.
+
+    # Phase 1 (main thread, deterministic sorted order): check each profile's
+    # switch & preflight registration so shared-store reads stay ordered.
+    results: list[dict[str, object] | None] = [None] * len(profile_dirs)
+    staged: list[tuple[int, str, argparse.Namespace, OmhPaths, bool, dict[str, Any], dict[str, object]]] = []
+    for idx, (name, profile_dir) in enumerate(profile_dirs):
+        try:
+            clone = _profile_clone(args, primary, profile_dir)
+            profile_paths = _paths(clone)
+            switch = _omh_switch(profile_paths) if _plugin_files_there(profile_paths) else "off"
+            if switch != "on":
+                results[idx] = {"profile": name, "status": switch}
+                continue
+            entry: dict[str, object] = {
+                "profile": name,
+                "status": "refreshed",
+                "registration": "unchanged",
+                "retired_external_dirs": [],
+            }
+            bundle_was_there = profile_paths.hermes_plugin_dir.is_dir()
+            how: dict[str, Any] = {
+                "turn_on": False,
+                "bind_omh_home": not _profile_env_names_omh_home(profile_dir),
+                "theme_home": _profile_theme_home(profile_paths, profile_dir),
+            }
+            if not bool(args.dry_run):
+                _apply_result(argparse.Namespace(**{**vars(clone), "dry_run": True}), **how)
+            staged.append((idx, name, clone, profile_paths, bundle_was_there, how, entry))
+        except (OSError, UnicodeError, ValueError, PluginPackError, OmhError) as exc:
+            results[idx] = {
+                "profile": name,
+                "status": "failed",
+                "error": f"{type(exc).__name__}: {_bounded_command_error(str(exc))}",
+            }
+
+    if not staged:
+        return [row for row in results if row is not None]
+
+    # Phase 2: run the heavy per-profile `install_plugin_bundle` file hashing &
+    # copying concurrently. If `cache` started cold, warm it once on the main
+    # thread first so `_register_smoke` never races on `sys.modules`.
     from concurrent.futures import ThreadPoolExecutor
 
     from ..install.plugin_pack import bundled_plugin_records
 
     bundled_plugin_records()
-    cache_lock = threading.Lock()
+    force = bool(getattr(args, "force", False))
+    dry_run = bool(args.dry_run)
 
-    class _LockedSmokeCache(dict):
-        def __contains__(self, key: object) -> bool:
-            with cache_lock:
-                return super().__contains__(key)
+    def _install_one(
+        item: tuple[int, str, argparse.Namespace, OmhPaths, bool, dict[str, Any], dict[str, object]],
+        use_cache: dict[tuple[object, ...], dict[str, object]],
+    ) -> tuple[dict[str, object] | None, Exception | None]:
+        _idx, _name, _clone, profile_paths, _bundle_was_there, _how, _entry = item
+        try:
+            return (
+                install_plugin_bundle(profile_paths, force=force, dry_run=dry_run, smoke_cache=use_cache),
+                None,
+            )
+        except (OSError, UnicodeError, ValueError, PluginPackError, OmhError) as exc:
+            return None, exc
 
-        def __getitem__(self, key: object):
-            with cache_lock:
-                return super().__getitem__(key)
+    plugin_outcomes: dict[int, tuple[dict[str, object] | None, Exception | None]] = {}
+    parallel_items = staged
+    if not cache and len(staged) > 1:
+        plugin_outcomes[staged[0][0]] = _install_one(staged[0], cache)
+        parallel_items = staged[1:]
 
-        def __setitem__(self, key: object, value: object) -> None:
-            with cache_lock:
-                super().__setitem__(key, value)
+    if len(parallel_items) == 1:
+        plugin_outcomes[parallel_items[0][0]] = _install_one(parallel_items[0], cache)
+    elif parallel_items:
+        cache_lock = threading.Lock()
 
-    shared_cache = _LockedSmokeCache(cache)
-    with ThreadPoolExecutor(max_workers=min(6, len(profile_dirs))) as pool:
-        futures = [
-            pool.submit(_sync_hermes_profile, args, primary, name, profile_dir, smoke_cache=shared_cache)
-            for name, profile_dir in profile_dirs
-        ]
-        results = [future.result() for future in futures]
-    cache.update(shared_cache)
-    return results
+        class _LockedSmokeCache(dict):
+            def __contains__(self, key: object) -> bool:
+                with cache_lock:
+                    return super().__contains__(key)
+
+            def __getitem__(self, key: object):
+                with cache_lock:
+                    return super().__getitem__(key)
+
+            def __setitem__(self, key: object, value: object) -> None:
+                with cache_lock:
+                    super().__setitem__(key, value)
+
+        shared_cache = _LockedSmokeCache(cache)
+        with ThreadPoolExecutor(max_workers=min(6, len(parallel_items))) as pool:
+            futures = [(item[0], pool.submit(_install_one, item, shared_cache)) for item in parallel_items]
+            for idx, future in futures:
+                plugin_outcomes[idx] = future.result()
+        cache.update(shared_cache)
+
+    # Phase 3 (main thread, deterministic sorted order): apply config updates
+    # and shared `state.json` / `theme.json` records with zero concurrent writes.
+    for idx, _name, clone, profile_paths, bundle_was_there, how, entry in staged:
+        plugin, plugin_exc = plugin_outcomes[idx]
+        try:
+            if plugin_exc is not None:
+                raise plugin_exc
+            assert plugin is not None
+            if plugin.get("status") == "host_managed":
+                entry["status"] = "host_managed"
+                entry["plugin_update_command"] = HERMES_PLUGIN_UPDATE_COMMAND
+            dangling_link = plugin.get("replaced_dangling_link")
+            if isinstance(dangling_link, str) and dangling_link:
+                entry["replaced_dangling_link"] = dangling_link
+            applied = _apply_result(clone, **how)
+            entry["registration"] = applied["registration"]
+            entry["retired_external_dirs"] = applied["retired_external_dirs"]
+            entry["registered_dir"] = applied["registered_dir"]
+            entry["display_release"] = applied["display_release"]
+            reclaimed = applied["plugin_omh_home"]["reclaimed"]  # type: ignore[index]
+            if reclaimed:
+                entry["omh_home_reclaimed"] = reclaimed
+        except (OSError, UnicodeError, ValueError, PluginPackError, OmhError) as exc:
+            entry["status"] = "failed"
+            entry["error"] = f"{type(exc).__name__}: {_bounded_command_error(str(exc))}"
+            if not bundle_was_there and not dry_run and profile_paths.hermes_plugin_dir.is_dir():
+                try:
+                    removed = uninstall_profile_plugin(profile_paths)
+                    entry["plugin_bundle_rolled_back"] = not profile_paths.hermes_plugin_dir.is_dir()
+                    if removed.get("kept_paths"):
+                        entry["kept_paths"] = removed["kept_paths"]
+                except (OSError, PluginPackError, OmhError) as rollback:
+                    entry["plugin_bundle_rolled_back"] = False
+                    entry["rollback_error"] = f"{type(rollback).__name__}: {_bounded_command_error(str(rollback))}"
+        results[idx] = entry
+    return [row for row in results if row is not None]
 
 
 def _plugin_files_there(paths: OmhPaths) -> bool:

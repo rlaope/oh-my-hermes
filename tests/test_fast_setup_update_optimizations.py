@@ -88,6 +88,45 @@ class ParallelProfileSyncTests(unittest.TestCase):
             self.assertEqual([row["profile"] for row in rows], sorted(names))
             self.assertTrue(all(row["status"] == "off" for row in rows))
 
+    def test_sync_hermes_profiles_serializes_shared_state_writes_and_cold_smoke(self) -> None:
+        import json
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            omh_home = root / "omh"
+            hermes_home = root / "hermes"
+            hermes_home.mkdir(parents=True)
+            names = ["gamma", "alpha", "beta"]
+            for name in names:
+                pdir = hermes_home / "profiles" / name
+                pdir.mkdir(parents=True)
+                profile_paths = OmhPaths(omh_home=omh_home, hermes_home=pdir)
+                plugin_pack.install_plugin_bundle(profile_paths)
+                (pdir / "config.yaml").write_text(
+                    f"plugins:\n  enabled:\n    - omh\nskills:\n  external_dirs:\n    - {(omh_home / 'skills').as_posix()}\n",
+                    encoding="utf-8",
+                )
+            args = Namespace(
+                omh_home=str(omh_home),
+                hermes_home=str(hermes_home),
+                scope="user",
+                dry_run=False,
+                force=False,
+            )
+            with patch.object(
+                plugin_pack, "inspect_plugin_bundle", wraps=plugin_pack.inspect_plugin_bundle
+            ) as inspect_spy:
+                rows = setup_commands._sync_hermes_profiles(args)
+            self.assertEqual([row["profile"] for row in rows], sorted(names))
+            self.assertTrue(all(row["status"] == "refreshed" for row in rows))
+            self.assertEqual(inspect_spy.call_count, 1)
+            state = json.loads((omh_home / "runtime" / "state.json").read_text(encoding="utf-8"))
+            writes = state.get(setup_commands.MANAGED_CONFIG_WRITES_STATE_KEY) or {}
+            for name in names:
+                cfg = str((hermes_home / "profiles" / name / "config.yaml").resolve())
+                self.assertIn(cfg, writes)
+                self.assertIn("display_released_at", writes[cfg])
+
 
 class HostPipDiscoveryTests(unittest.TestCase):
     def test_finds_bootstrap_pip_when_running_interpreter_lacks_pip(self) -> None:
