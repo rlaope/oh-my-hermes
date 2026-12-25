@@ -76,7 +76,6 @@ class State:
     answered: bool = False  # they said yes, and nothing followed: Hermes ended in between
     given_up: str = ""  # Hermes gave up on its worker, and none has worked since: "new" until OMH looks, then "seen"
     done: str = ""  # which Done when OMH has last looked at, or was there when the card was filed
-    holds: bool = False  # that one passed before the proposal, so it runs after every run, and one that breaks it did not help
     last: tuple[float, float] | None = None  # the last number that came, and how much its own readings differed
     before: tuple[float, float] | None = None  # the same for the one that the next runs have to improve
     helped: int = 0  # the last run that improved it, or after which all was as it should be, or the last one before their yes
@@ -110,7 +109,7 @@ class State:
         if value is None:
             return
         self.last = value, differ
-        if self.before is None or self.asked.keep and self.asked.met(value) and undone is False or not (later or undone and self.holds) and (
+        if self.before is None or self.asked.keep and self.asked.met(value) and undone is False or not later and (
                 self.asked.closer(value, self.before[0]) and abs(value - self.before[0]) > max(differ, self.before[1])):
             self.helped, self.before = run, self.last
         elif later and self.asked.closer(self.before[0], value):  # it went worse by itself, and the next run starts from there
@@ -225,7 +224,6 @@ def state(conn: sqlite3.Connection, task: str) -> State:
                 now.tokens[int(run)] = max(tokens, now.tokens.get(int(run), 0))
             if "session" in said:
                 now.sessions[said["session"]], now.given_up = (said["run"], said["home"]), ""
-            now.holds = said.get("holds", now.holds)
             if "value" in said:
                 now.saw(said["run"], said["value"], said.get("undone", False), said["differ"])
                 now.ended, now.done = now.ended or said.get("ended", ""), said.get("done", now.done)
@@ -259,7 +257,7 @@ def _amount(value: float | None) -> str:
 
 def story(now: State) -> str:
     """`cmd` 1,480 → 1,320 → ? → 940 (≤ 1,000) · 1,204,331 / 2,000,000 tokens"""
-    values = [_amount(value) for run in sorted(now.tokens) for value in now.values.get(run, [None] if run != max(now.tokens) else [])]
+    values = [_amount(value) for run in sorted(now.tokens) for value in now.values.get(run, [])]
     values = values if len(values) < 9 else [values[0], "…", *values[-6:]]
     return (f"`{now.asked.command}` {' → '.join(values)} ({'keep ' * now.asked.keep}{'≤' if now.asked.most else '≥'} {_amount(now.asked.target)}) · "
             f"{now.used:,} / {now.asked.budget:,} tokens")
@@ -317,8 +315,8 @@ def _doubts(card: Mapping[str, Any], now: State) -> tuple[str, str, str]:
     idle, swings = sum(now.helped < run != card["current_run_id"] for run in now.tokens) > 1, max(now.before[1], now.last[1])
     return ("what you agreed to was changed after your yes. " if _today(card, now.asked) != now.asked else "",
             "Hermes recorded no tokens for one of its runs, so the budget cannot hold. " if uncounted else "",
-            "" if not idle else "two runs in a row did not help. Shall the next one start? " if now.undone else
-            f"two runs in a row brought it no closer{f', beyond the {_amount(swings)} it swings by itself' if swings else ''}. Shall the next one start? ")
+            f"two runs in a row brought it no closer{f', beyond the {_amount(swings)} it swings by itself' if swings else ''}. Shall the next one start? "
+            if idle else "")
 
 
 def _put(conn: sqlite3.Connection, task: str, status: str, seen: str = "", **said: Any) -> int:
@@ -347,16 +345,13 @@ def propose(conn: sqlite3.Connection, task: str, home: Path) -> tuple[int, str]:
     """The question about a card just filed. An older proposal nobody agreed to is gone with it."""
     from hermes_cli import kanban_db, kanban_db_connect
 
-    filed = conn.execute("SELECT * FROM tasks WHERE id = ?", (task,)).fetchone()
-    if kanban_lifecycle.passes_now(Path(filed["workspace_path"]), card_contract.read(filed["body"])[1], FIRST_SECONDS):
-        _note(conn, task, holds=True)
     with _one_at_a_time():
         for board, card, now in _cards(home):
             if now.asked and not now.open and not now.ended:
                 with kanban_db_connect.connect_closing(board=board) as other:
                     kanban_db.archive_task(other, card["id"])
         now = state(conn, task)
-        now.asked = _today(filed, now.asked)
+        now.asked = _today(conn.execute("SELECT * FROM tasks WHERE id = ?", (task,)).fetchone(), now.asked)
         event = _ask(conn, task, now)
     with kanban_db.write_txn(conn):  # the chat that filed it shows it, so Hermes does not
         conn.execute("UPDATE kanban_notify_subs SET last_event_id = ? WHERE task_id = ?", (event, task))
@@ -394,7 +389,8 @@ def hold(conn: sqlite3.Connection, card: Mapping[str, Any], session: str = "", h
         kanban_db.archive_task(conn, task)
         return "This Outcome has ended, and an ended one never starts again. End here, without another tool."
     seen = usage(now)
-    if not now.yes or not tool and (now.rests or now.given_up == "new" or any(_doubts(card, now))):
+    unmeasured = now.tokens.keys() - now.values - {run}  # Hermes starts the next run right after a crash, before OMH has looked
+    if not now.yes or not tool and (now.rests or now.given_up == "new" or unmeasured or any(_doubts(card, now))):
         if card["status"] in ("ready", "running"):  # the loop asks, under a number it has measured then
             kanban_db.schedule_task(conn, task, reason=f"OMH looks at it first.{open_goals.next_look()}")
         return "The person has not said yes to this Outcome as it stands, or it needs no worker now. End here, without another tool."
@@ -475,23 +471,19 @@ def settle(conn: sqlite3.Connection, card: sqlite3.Row, home: Path, board: str, 
             value = now.value  # it swings by itself
         stands, ended, done, problem = asked.met(value), "", now.done, "" if value is not None else problem
         undone = None if fresh or asks and now.undone else now.undone
-        now.holds = now.holds and wish == done
-        if fresh and now.holds or stands and asked.met(middle) and not asks and (
+        if stands and asked.met(middle) and not asks and (
                 undone is None or (due or stood is None) and undone or sure and not asked.keep or wish not in ("", done)):
             if not fresh:  # what the card says today counts; a run is held against what it said when that run began
                 kanban_lifecycle.unpin_card(omh_home=runtime_paths.plugin_home(), hermes_home=home, board=board, task_id=task)
                 done = wish or done
-            open_for, fails = _not_done(home, board, task)
-            undone = fails or bool(open_for) and (stands or None)  # short of the target, a folder nobody has committed says nothing about the checks
-            ended = "target" if stands and sure and not (undone or asks or asked.keep) else ""
-            if undone:
-                problem = (f"{problem and f'{problem}. '}"
-                           f"{'The number is where it should be, but the card stays open' if stands else 'Done when does not hold after that run'}: {open_for}")
+            undone = bool(problem := _not_done(home, board, task))
+            ended = "" if undone or asked.keep or not sure else "target"
+            problem = problem and f"The number is where it should be, but the card stays open: {problem}"
         if fresh or ended or (undone, done) != (now.undone, now.done) or (value != now.value if asks or due else stands != stood):
             now.saw(run, value, undone, _differ(seen))
             now.ended = ended
             with kanban_db.write_txn(conn):  # all of it or nothing: what follows is read from the card
-                _note(conn, task, run=run, value=value, differ=_differ(seen), ended=ended, undone=undone, done=done, holds=now.holds, tokens=now.tokens)
+                _note(conn, task, run=run, value=value, differ=_differ(seen), ended=ended, undone=undone, done=done, tokens=now.tokens)
                 kanban_db.add_comment(conn, task, "omh", f"{story(now)}\n{problem}".strip())
                 if (asked.keep or now.stuck) and not new and value is not None:  # a worker is due now, not when the last one said
                     _put(conn, task, "scheduled", card["status"], reason=f"The number is {_amount(value)} now.{open_goals.next_look()}")
@@ -519,14 +511,14 @@ def done_when(body: object) -> str:
     return kanban_lifecycle.compute_checks_digest(checks) if checks else ""
 
 
-def _not_done(home: Path, board: str, task: str) -> tuple[str, bool]:
-    """(Why the card's own Done when does not hold on the commit, or ""; whether one of its checks ran and failed.)"""
+def _not_done(home: Path, board: str, task: str) -> str:
+    """Why the card's own Done when does not hold on the commit, or ""."""
     try:
         seen = kanban_lifecycle.verify_kanban_task(omh_home=runtime_paths.plugin_home(), hermes_home=home, board=board, task_id=task)
     except (ValueError, OSError) as error:
-        return str(error), False
+        return str(error)
     failed = [check["check_id"] for check in seen["checks"] if check["status"] != "passed"]
-    return "" if seen["ok"] else f"`{failed[0]}` fails" if failed else str(seen.get("refusal_reason")), bool(failed)
+    return "" if seen["ok"] else f"`{failed[0]}` fails" if failed else str(seen.get("refusal_reason"))
 
 
 def _end(conn: sqlite3.Connection, task: str, now: State, board: str) -> None:
@@ -538,7 +530,7 @@ def _end(conn: sqlite3.Connection, task: str, now: State, board: str) -> None:
     last = kanban_db.latest_run(conn, task)
     said = open_goals._NEXT.sub("", last.summary or "").strip() if last else ""
     report = f"◎ OMH: {story(now)}\n{how}\nThe last run said: {said or '(nothing)'}"
-    if not (now.ended or now.asked.keep):  # Hermes shows what it completes as done, and starts what waits for it
+    if not now.ended:  # Hermes shows what it completes as done, and starts what waits for it
         _put(conn, task, "blocked", reason=report, kind="needs_input", over=True)
         return
     with kanban_db.write_txn(conn):  # Hermes completes no parked card; one that a worker has just taken waits for the next look

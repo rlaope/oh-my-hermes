@@ -84,7 +84,7 @@ class ReadingTests(unittest.TestCase):
         self.assertRaisesRegex(ValueError, "workspace_path", outcome_card.measure, outcome_card.terms(LINES))
 
     def test_which_run_gets_credit(self) -> None:
-        for what, credit, *seen in (  # keep at most 1,800, Done when passed before; each is (run, number, Done when fails, how much the readings differ)
+        for what, credit, *seen in (  # keep at most 1,800; each is (run, number, Done when fails, how much the readings differ)
                 ("one less", 1, (0, 1810, False, 0), (1, 1809, None, 0)), ("one more", 0, (0, 1810, False, 0), (1, 1811, None, 0)),
                 ("within what it swings now", 0, (0, 2200, False, 0), (1, 2000, None, 300)),
                 ("within what it swung before", 0, (0, 2200, False, 300), (1, 2000, None, 0)),
@@ -96,9 +96,7 @@ class ReadingTests(unittest.TestCase):
                 ("in range again after it broke and left", 3,
                  (0, 1700, False, 200), (0, 2500, False, 200), (1, 1650, True, 200), (2, 1850, None, 200), (3, 1650, False, 200)),
                 ("two steps that together are more than it swings", 2, (0, 3000, False, 200), (1, 2850, None, 200), (1, 2780, None, 90), (2, 2700, None, 200)),
-                ("better, and Done when is broken", 0, (0, 2200, False, 0), (1, 2000, True, 0)),
-                ("in range, and Done when is broken", 0, (0, 2200, False, 0), (1, 1700, True, 0)),
-                ("broken by one and repaired by the next", 2, (0, 2200, False, 0), (1, 2000, True, 0), (2, 2000, False, 0)),
+                ("in range by what it swings, and Done when is broken", 0, (0, 1850, False, 300), (1, 1750, True, 300)),
                 ("brought back after one odd reading", 2, (0, 2200, False, 0), (1, 2200, None, 700), (2, 1500, False, 0)),
                 ("the check repaired", 2, (0, 1900, False, 0), (1, 1700, True, 0), (2, 1700, False, 0)),
                 ("brought back in range", 3, (0, 1900, False, 0), (1, 1700, True, 0), (2, 1900, None, 0), (3, 1700, False, 0)),
@@ -108,14 +106,9 @@ class ReadingTests(unittest.TestCase):
                 ("went down by itself before, which counts once", 1, (0, 2200, False, 0), (0, 2000, False, 0), (1, 2000, None, 0))):
             with self.subTest(what=what):
                 now = outcome_card.State(outcome_card.terms(KEEP.replace("most 5", "most 1800")))
-                now.holds = True
                 for run in seen:
                     now.saw(*run)
                 self.assertEqual(now.helped, credit)
-        now = outcome_card.State(outcome_card.terms(KEEP), holds=False)
-        for run in ((0, 9, False, 0), (1, 8, True, 0)):
-            now.saw(*run)
-        self.assertEqual(now.helped, 1, "what failed before the proposal was not broken by the run")
 
 
 @unittest.skipIf(kb is None, "needs Hermes")
@@ -529,8 +522,8 @@ class RunTests(OutcomeCase):
         self.assertIn("budget is used up", self.wake(tid, platform="discord")["context"])
         self.never_again(tid)
 
-    def test_one_that_ends_short_of_its_target_is_not_done_on_the_board(self) -> None:
-        for body, start, left, status in ((CARD, 5, 4, "blocked"), (CARD, 5, 1, "done"), (KEEP, 8, 7, "done")):
+    def test_only_one_that_reached_its_target_is_done_on_the_board(self) -> None:
+        for body, start, left, status in ((CARD, 5, 4, "blocked"), (CARD, 5, 1, "done"), (KEEP, 8, 7, "blocked")):
             with self.subTest(body=body[-40:], left=left):
                 self.clock.now += DAY
                 self.left(start)
@@ -590,6 +583,7 @@ class RunTests(OutcomeCase):
         self.assertIsNone(self.asked(tid, "write_file", session="helper"))
         self.store.usage.record_auxiliary_usage("run-1", "compression", model="m", tokens=TokenCounts(input_tokens=300))
         self.dies(tid)
+        self.look()
         self.begins(tid)
         self.uses("run-2", 200)
         self.assertIn("used up", self.asked(tid, "write_file", session="run-2")["message"])
@@ -631,13 +625,26 @@ class RunTests(OutcomeCase):
         self.run_once(tid, 3)
         self.assertIn(f"{STORY.format('5 → 4 → 3', '100')}; nothing to do before", self.look())
 
-    def test_a_run_nobody_measured_stays_in_the_history(self) -> None:
-        tid = self.agreed()
+    def crashes(self, tid: str, left: int, tokens: int = 100, last: bool = False) -> None:
         self.begins(tid)
-        self.uses("run-1", 100)
-        self.dies(tid)
-        self.run_once(tid, 3)
-        self.assertIn(f"{STORY.format('5 → ? → 3', '200')}; nothing to do before", self.look())
+        self.left(left)
+        self.uses(f"run-{self.number}", tokens)
+        self.dies(tid, last)
+
+    def test_a_run_that_crashed_is_measured_before_the_next_one_starts(self) -> None:
+        for body, story in ((CARD, STORY), (KEEP, KEPT)):
+            with self.subTest(body=body[-40:]):
+                self.left(9)
+                tid = self.agreed(body=body)
+                self.crashes(tid, 8)
+                self.assertEqual(self.begins(tid)["action"], "block")
+                self.assertIn(f"{story.format('9 → 8', '100')}; woken", self.look())
+                self.crashes(tid, 1)
+                self.assertEqual(self.begins(tid)["action"], "block")
+                said = self.look()
+                self.assertIn(story.format("9 → 8 → 1", "200"), said)
+                self.assertNotIn("woken", said, "the crashed one did it")
+                self.stops(tid)
 
     def test_a_card_that_a_worker_has_just_taken_stays_with_it(self) -> None:
         tid = self.agreed()
@@ -693,27 +700,19 @@ class RunTests(OutcomeCase):
         self.look()
         self.assertEqual(self.status(tid), "blocked")
 
-    def test_a_run_that_starts_while_the_one_before_is_measured_keeps_its_entry(self) -> None:
+    def test_a_run_that_is_due_while_the_crashed_one_is_measured_waits_for_it(self) -> None:
         tid = self.agreed()
-        self.begins(tid)
-        self.uses("run-1", 100)
-        self.left(4)
-        self.dies(tid)
+        self.crashes(tid, 4)
         measure = outcome_card.measure
 
         def meanwhile(*args):
             if self.number == 1:
-                self.begins(tid)
-                self.uses("run-2", 70)
-                self.assertIsNone(self.asked(tid, "write_file"))
+                self.assertEqual(self.begins(tid)["action"], "block")
             return measure(*args)
 
         with mock.patch.object(outcome_card, "measure", meanwhile):
-            self.look()
-        self.uses("run-2", 30)
-        self.assertIsNone(self.asked(tid, "write_file"))
-        self.left(3)
-        self.assertTrue(self.worker(tid, "kanban_schedule", reason="cut to 3").get("ok"))
+            self.assertIn(f"{STORY.format('5 → 4', '100')}; woken", self.look())
+        self.run_once(tid, 3)
         self.assertIn(STORY.format("5 → 4 → 3", "200"), self.look())
 
     def test_a_restart_between_any_two_writes_of_a_look_loses_nothing(self) -> None:
@@ -862,97 +861,56 @@ class RunTests(OutcomeCase):
             with swings(between, 90):
                 self.assertIn("woken, a worker goes on", self.look(DAY))
 
-    def breaks(self, tid: str, left: int, value: int = 0) -> str:
-        """A run that leaves so many todos and that value in `app.py`, whose test wants 1, and what the look after it says."""
-        self.look(DAY)
-        self.begins(tid)
-        _commit_file(self.repo, "app.py", f"VALUE = {value}  # {left}\n", "changes the app")
-        self.left(left)
-        self.uses(f"run-{self.number}", 100)
-        self.assertTrue(self.worker(tid, "kanban_schedule", reason=f"cut to {left}").get("ok"))
-        return self.look()
+    def test_done_when_is_judged_at_the_target_only(self) -> None:
+        self.left(9)
+        tid = self.agreed()
+        _commit_file(self.repo, "app.py", "VALUE = 0\n", "breaks a test")
+        for left in (8, 7, 1):
+            self.assertIn("nothing to do before", self.works(tid, left))
+            self.assertEqual("stays open: `python3 -m unittest test_app` fails" in self.comments(tid)[-1], left == 1)
 
-    def test_a_run_that_breaks_done_when_gets_no_credit_and_the_next_one_reads_what_fails(self) -> None:
-        for body, story in ((CARD, STORY), (KEEP.replace("at most 5", "at most 2"), KEPT.replace("5", "2"))):
+    def test_a_file_that_nobody_has_committed_takes_no_credit_from_a_run(self) -> None:
+        (self.repo / "mine.txt").write_text("a draft", encoding="utf-8")
+        for body in (CARD, KEEP):
             with self.subTest(body=body[-40:]):
                 self.left(9)
                 tid = self.agreed(body=body)
-                self.assertIn("nothing to do before", self.breaks(tid, 8))
-                with kbc.connect_closing() as conn:
-                    self.assertIn("Done when does not hold after that run: `python3 -m unittest test_app` fails", kb.build_worker_context(conn, tid))
-                self.assertIn("nothing to do before", self.breaks(tid, 7, 1), "repaired")
-                self.assertNotIn("Done when", self.comments(tid)[-1])
-                self.breaks(tid, 6)
-                self.assertIn("paused: it waits for the person", self.breaks(tid, 5))
-                self.told()
-                self.assertIn("two runs in a row did not help. Shall the next one start? Done when does not hold after that run: "
-                              f"`python3 -m unittest test_app` fails. {story.format('9 → 8 → 7 → 6 → 5', '400')}", self.person("hm"))
+                self.assertIn("nothing to do before", self.works(tid, 9, 1))
+                self.assertIn("the card stays open", self.comments(tid)[-1])
                 self.stops(tid)
-                _commit_file(self.repo, "app.py", "VALUE = 1  # as before\n", "as before")
-
-    def test_done_when_that_fails_before_the_proposal_is_judged_at_the_target_only(self) -> None:
-        for why in ("it fails", "it takes too long", "the person changed it"):
-            with self.subTest(why=why):
-                self.left(9)
-                _commit_file(self.repo, "app.py", f"VALUE = {int(why != 'it fails')}  # before, {why}\n", "before")
-                with mock.patch.object(outcome_card, "FIRST_SECONDS", 0.001) if why == "it takes too long" else contextlib.nullcontext(), self.reads(9):
-                    tid, _ = self.files()
-                if why == "the person changed it":
-                    self.on_the_board(tid, "body = replace(body, 'test_app', 'test_notes')")
-                self.assertEqual(self.says(tid)["action"], "modify")
-                for left in (8, 7, 6):
-                    self.assertIn("nothing to do before", self.breaks(tid, left))
-                    self.assertNotIn("fails", self.comments(tid)[-1])
-                self.assertIn("nothing to do before", self.breaks(tid, 1))
-                self.assertIn("stays open: `python3 -m unittest test_", self.comments(tid)[-1])
-                self.stops(tid)
-
-    def test_a_file_of_the_person_that_is_not_committed_takes_no_credit_from_a_run(self) -> None:
-        (self.repo / "mine.txt").write_text("a draft", encoding="utf-8")
-        self.left(9)
-        tid = self.agreed()
-        for left in (8, 7, 6):
-            self.assertIn("nothing to do before", self.works(tid, left))
-            self.assertNotIn("Done when", self.comments(tid)[-1])
 
     def test_one_that_ends_as_done_says_who_wrote_and_who_reviewed(self) -> None:
-        for body, start, left, status, on in ((CARD, 5, 1, "done", True), (KEEP, 8, 7, "done", True), (CARD, 5, 4, "blocked", True), (CARD, 5, 1, "done", False)):
+        for body, start, left, status, on in ((CARD, 5, 1, "done", True), (KEEP, 8, 7, "blocked", True), (CARD, 5, 4, "blocked", True), (CARD, 5, 1, "done", False)):
             with self.subTest(body=body[-40:], left=left, on=on):
                 self.choose(f"free\n        card_review: {'on' if on else 'off'}")
                 self.left(start)
                 tid = self.agreed(body=body)
-                self.dies_first(tid)
+                self.crashes(tid, start, 10)
+                self.look()
                 self.run_once(tid, left, 1000)
                 self.look()
                 self.assertEqual(self.status(tid), status)
                 self.assertEqual([said for said in self.comments(tid) if said.startswith("Written by")],
                                  ["Written by m · no clean review · not independent"] * (on and status == "done"))
 
-    def test_a_check_that_failed_while_no_number_came_is_looked_at_again_with_the_number(self) -> None:
+    def test_a_check_that_failed_is_run_again_when_the_number_is_back(self) -> None:
         tid = self.agreed()
-        _commit_file(self.repo, "app.py", "VALUE = 0\n", "breaks the app")
-        self.begins(tid)
-        self.uses(f"run-{self.number}", 100)
+        _commit_file(self.repo, "app.py", "VALUE = 0\n", "breaks a test")
+        self.crashes(tid, 1, last=True)
+        self.look()
         with self.reads(None):
-            self.dies(tid, last=True)
             self.look(DAY)
-        _commit_file(self.repo, "app.py", "VALUE = 1  # repaired\n", "repairs the app")
+        _commit_file(self.repo, "app.py", "VALUE = 1  # repaired\n", "repairs it")
         with self.reads(8, 1):  # one reading is off, so it cannot end yet
             self.look(DAY)
         self.assertNotEqual(self.status(tid), "ready", "a worker for a number that is where it should be")
 
-    def dies_first(self, tid: str) -> None:
-        self.begins(tid)
-        self.uses(f"run-{self.number}", 10)
-        self.dies(tid)
-
     def test_two_runs_that_died_ask_too_and_two_that_do_not_repair_the_check(self) -> None:
         tid = self.agreed()
         for last in (False, True):
-            self.begins(tid)
-            self.uses(f"run-{self.number}", 100)
-            self.dies(tid, last)
-        self.assertIn(f"{STORY.format('5 → ? → 5', '200')}; paused: it waits for the person", self.look())
+            self.crashes(tid, 5, last=last)
+            said = self.look()
+        self.assertIn(f"{STORY.format('5 → 5 → 5', '200')}; paused: it waits for the person", said)
         self.stops(tid)
         self.told()
         tid = self.agreed()
@@ -962,9 +920,9 @@ class RunTests(OutcomeCase):
         self.uses(f"run-{self.number}", 100)
         self.worker(tid, "kanban_schedule", reason="cut")
         self.assertIn("nothing to do before", self.look())
-        self.assertIn("paused", self.works(tid, 1))
+        self.assertIn("paused", self.works(tid, 1, 1))
         self.told()
-        self.assertIn("two runs in a row did not help. Shall the next one start? The number is where it should be, but the card stays open: "
+        self.assertIn("two runs in a row brought it no closer. Shall the next one start? The number is where it should be, but the card stays open: "
                       "`python3 -m unittest test_app` fails. ", self.person("hm"))
 
     def test_one_reading_that_is_off_ends_nothing(self) -> None:
@@ -1411,7 +1369,7 @@ class KeepTests(OutcomeCase):
         self.assertEqual(self.status(tid), "ready")
 
     def test_a_check_that_failed_is_not_forgotten_when_the_terms_change(self) -> None:
-        with mock.patch.object(outcome_card, "_not_done", return_value=("the check fails", True)):
+        with mock.patch.object(outcome_card, "_not_done", return_value="the check fails"):
             tid = self.kept()
             self.left(8)
             self.look()
@@ -1475,7 +1433,7 @@ class SearchTests(OutcomeCase):
         self.db.execute("PRAGMA synchronous = OFF")
         for patch in (mock.patch.object(kbc, "connect_closing", lambda *_, **__: contextlib.nullcontext(self.db)),
                       mock.patch.object(outcome_card, "measure", lambda *_: self.measured()),
-                      mock.patch.object(outcome_card, "_not_done", lambda *_: ("the check fails", True) if self.now["fails"] else ("", False)),
+                      mock.patch.object(outcome_card, "_not_done", lambda *_: "the check fails" if self.now["fails"] else ""),
                       mock.patch.object(outcome_card, "usage", self.counted), mock.patch.object(open_goals, "_no_question", return_value=""),
                       mock.patch.object(open_goals, "_before", return_value=()), mock.patch.object(self.sessions, "create_session"),
                       mock.patch.object(outcome_card.runtime_paths, "default_omh_home", lambda place=outcome_card.runtime_paths.default_omh_home(): place)):
@@ -1553,7 +1511,7 @@ class SearchTests(OutcomeCase):
             self.off = False
             if self.over(tid) and not now["ended"]:
                 self.assertTrue(self.spent() or not now["keeps"] and now["number"] == "in" and not now["fails"], "it ended without a reason")
-                self.assertTrue(self.status(tid) != "done" or now["keeps"] or now["number"] == "in" and not now["fails"], "short of its target and called done")
+                self.assertTrue(self.status(tid) != "done" or not now["keeps"] and now["number"] == "in" and not now["fails"], "it is called done and is not")
                 now.update(ended=True, question=False)
         elif event == "writes a day later":
             self.clock.now += DAY + HOUR
@@ -1567,8 +1525,9 @@ class SearchTests(OutcomeCase):
                             "a worker runs without a yes, past the budget or after the end")
             self.assertFalse(now["running"] and now["idle"], f"a worker runs{tried} for a number that is where it should be, or that nobody knows")
             self.assertFalse(now["running"] and now["still"] > 1, "a third worker runs after two that brought it no closer")
-            if now["running"]:
-                now.update(was=max(0, now["still"]), start=now["number"] if now["credits"] and not now["fresh"] else "")
+            self.assertFalse(now["running"] and now["fresh"], "a worker runs before OMH has measured what the last run left")
+            if now["running"] and now["credits"]:
+                now["start"] = now["number"]
         elif event == "is freed on the board":  # no yes, and nobody has looked at the number
             self.assertTrue(kb.unblock_task(self.db, tid))
             now["idle"] = True
@@ -1600,9 +1559,9 @@ class SearchTests(OutcomeCase):
         return True
 
     def over(self, tid: str) -> bool:
-        """Closed for Hermes, or with OMH's word on it that it ended short of its target."""
+        """Closed for Hermes, or with OMH's word on it that it ended on its budget."""
         return self.status(tid) in ("done", "archived") or bool(self.db.execute(
-            "SELECT 1 FROM task_events WHERE task_id = ? AND kind = 'blocked' AND payload LIKE '%target is not reached%'", (tid,)).fetchone())
+            "SELECT 1 FROM task_events WHERE task_id = ? AND kind = 'blocked' AND payload LIKE '%token budget is used up%'", (tid,)).fetchone())
 
     def given_up(self, tid: str) -> bool:
         last = self.db.execute("SELECT kind FROM task_events WHERE task_id = ? AND kind IN ('gave_up', 'claimed') ORDER BY id DESC", (tid,)).fetchone()
@@ -1642,12 +1601,11 @@ class SearchTests(OutcomeCase):
             return
         self.assertFalse(now["yes"] and self.spent(), "the budget is used up and it goes on")
         number, fresh = now["number"], now["fresh"]
-        broke = now["passed"] and now["fails"]  # `passed`: the check did before the proposal, so it is looked at after every run
         if fresh:
-            self.assertEqual("the check fails" in self.comments(tid)[-1], now["fails"] and (now["passed"] or number == "in" and "off" not in event),
-                             "the next worker does not read that the check fails, or reads it too early")
+            self.assertTrue(not now["yes"] or ("the check fails" in self.comments(tid)[-1]) == (now["fails"] and number == "in"),
+                            "the next worker does not read that the check fails, or reads it too early")
             earlier, now["step"] = now["step"], (now["start"], number) if now["start"] else ()
-            now.update(fresh=False, still=min(2, now["was"] + 1) if broke else max(0, now["still"]), was=0, start="")
+            now.update(fresh=False, still=max(0, now["still"]), start="")
         if fresh and number == "in" and not now["fails"] and (now["keeps"] or "off" not in event):
             now["tried"] = 0  # runs since the yes, or since one that surely left all as it should be
         if not now["yes"] or now["question"]:
@@ -1656,7 +1614,7 @@ class SearchTests(OutcomeCase):
         needed, asked = number not in ("in", "gone") or number == "in" and now["broken"], status == "blocked" and "two runs in a row" in said[0]
         if asked:
             self.assertGreater(now["tried"], 1, "it asks before two runs in a row brought it no closer")
-            if fresh and not broke and earlier and now["step"]:
+            if fresh and earlier and now["step"]:
                 (a, b), (c, d) = ([self.BESIDE[at] for at in step] for step in (earlier, now["step"]))
                 self.assertFalse(b <= a and d <= c and a - d > now["swings"], "it asks after two runs that brought it closer")
             now.update(yes=False, step=())
@@ -1668,12 +1626,10 @@ class SearchTests(OutcomeCase):
         now["idle"] = (fresh or event != "looks an hour later" or now["keeps"] and not self.given_up(tid)) and (
             number == "in" and (now["clean"] if now["keeps"] else not now["fails"]) or number == "gone" and (now["keeps"] or self.given_up(tid)))
 
-    def filed(self, keeps: bool, number: str, credits: int = 0, swings: int = 0, passed: bool = True) -> str:
+    def filed(self, keeps: bool, number: str, credits: int = 0, swings: int = 0) -> str:
         self.now = {**dict.fromkeys(("broken", "ran", "fresh", "yes", "agreed", "question", "running", "idle", "ended"), False), "clean": True, "still": 0,
-                    "tried": 0, "was": 0, "start": "", "step": (), "keeps": keeps, "number": number, "fails": not passed, "passed": passed,
-                    "credits": credits, "swings": swings}
-        with mock.patch.object(outcome_card.kanban_lifecycle, "passes_now", return_value=passed):
-            return self.files(KEEP if keeps else CARD)[0]
+                    "tried": 0, "start": "", "step": (), "keeps": keeps, "number": number, "fails": False, "credits": credits, "swings": swings}
+        return self.files(KEEP if keeps else CARD)[0]
 
     def credits(self, depth: int) -> tuple[dict[str, list[str]], set]:
         """The same for the credit of a run, which takes more events than `search` can go deep: here a step is a whole run, or a move by itself, with
@@ -1685,11 +1641,11 @@ class SearchTests(OutcomeCase):
         self.now, self.used = {}, {}
         main_session._mark({open_goals._SAID: 0})
         empty = self.keep()
-        for keeps, (swings, passed) in itertools.product((True, False), ((self.SWING, True), (0, False))):
+        for keeps, swings in itertools.product((True, False), (self.SWING, 0)):
             self.back(empty)
-            tid = self.filed(keeps, "farther", 5 if keeps else 30, swings, passed)  # near a target that may swing too, and far from the other one
+            tid = self.filed(keeps, "farther", 5 if keeps else 30, swings)  # near a target that may swing too, and far from the other one
             self.happens("answers", tid)
-            ahead.append((self.keep(), tid, (f"{'keep' if keeps else 'reach'}, swings by {swings}, check {'passes' if passed else 'fails'} before",)))
+            ahead.append((self.keep(), tid, (f"{'keep' if keeps else 'reach'}, swings by {swings}",)))
         for _ in range(depth):
             level, ahead = ahead, []
             for (kept, tid, way), (name, step) in itertools.product(level, steps.items()):
