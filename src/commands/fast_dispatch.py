@@ -600,6 +600,11 @@ def run_command(args: argparse.Namespace, raw_argv: list[str]) -> int:
     except RuntimeBindingError as exc:
         print(f"omh: {exc}; config.yaml in the Hermes home has to be plain YAML in UTF-8", file=sys.stderr)
         return 2
+    except (ValueError, RecursionError) as exc:
+        if not hasattr(exc, "broken_file"):
+            raise
+        print(f"omh: {exc.broken_file} is broken ({exc}). Move it away and run the command again; only what this file held is lost.", file=sys.stderr)
+        return 2
 
 
 def fast_main(raw_argv: list[str]) -> int | None:

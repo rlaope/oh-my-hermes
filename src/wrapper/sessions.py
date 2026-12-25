@@ -35,6 +35,7 @@ from ..runtime.records import (
     validate_wrapper_session_record,
 )
 from ..runtime.artifacts import (
+    list_wrapper_session_records,
     read_runtime_observations_result,
     runtime_observations_for_target,
     runtime_observation_not_applicable,
@@ -1154,15 +1155,7 @@ def build_wrapper_session_status(paths: OmhPaths, session_id: str) -> dict[str, 
     }
 
 
-def list_wrapper_sessions(paths: OmhPaths) -> list[dict[str, Any]]:
-    if not paths.runtime_wrapper_sessions_dir.exists():
-        return []
-    sessions: list[dict[str, Any]] = []
-    for session_json in sorted(paths.runtime_wrapper_sessions_dir.glob("*/session.json")):
-        session = read_runtime_record(session_json)
-        if session:
-            sessions.append(session)
-    return sessions
+list_wrapper_sessions = list_wrapper_session_records
 
 
 def show_wrapper_session(paths: OmhPaths, session_id: str) -> dict[str, Any]:

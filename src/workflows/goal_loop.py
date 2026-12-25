@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import re
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Final, Iterable, Mapping
 
@@ -26,6 +26,7 @@ from ..system.record_revision import DuplicateMutationReplay, guarded_record_upd
 from ..loopability import LOOPABILITY_ASSESSMENT_SCHEMA, assess_loopability, validate_loopability_assessment
 from ..paths import OmhPaths
 from ..system.security_posture import resolve_security_posture, strict_override
+from .goal_ledger import STORAGE_ID_RE, _mutation_digest, _new_item_id, _stamp, _storage_id
 from .goal_quality_coaching import UPSTREAM_GOAL_DEFAULT_MAX_TURNS
 from .loop_command import LOOP_COMMAND_RE, OMH_LOOP_COMMAND_RE, explicit_loop_invocation_signal
 from ..coding.executor_capability_snapshots import JsonValue
@@ -465,7 +466,6 @@ LOOP_EXECUTOR_OPTIONS = (
     {"id": "hermes", "label": "Hermes", "dispatchable_by_default": False},
 )
 LOOP_EXECUTOR_OPTION_IDS = tuple(str(option["id"]) for option in LOOP_EXECUTOR_OPTIONS)
-STORAGE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 LOOP_CORE_ROLES = (
     {
@@ -2685,11 +2685,6 @@ def _raise_loop_validation_errors(cycle: dict[str, Any]) -> None:
         raise ValueError("; ".join(validation["errors"]))
 
 
-def _mutation_digest(*parts: object) -> str:
-    """Digest of one operation's own arguments, for replay-conflict detection."""
-    return sha256_text(json.dumps(list(parts), sort_keys=True, separators=(",", ":"), default=str))
-
-
 def _guarded_cycle_update(
     paths: OmhPaths,
     loop_id: str,
@@ -2742,29 +2737,9 @@ def _loop_dir(paths: OmhPaths, loop_id: str) -> Path:
     return path
 
 
-def _storage_id(value: str, kind: str) -> str:
-    item = str(value).strip()
-    if not STORAGE_ID_RE.fullmatch(item):
-        raise ValueError(f"{kind} must match {STORAGE_ID_RE.pattern}")
-    if item in {".", ".."} or ".." in item or "/" in item or "\\" in item:
-        raise ValueError(f"{kind} must be a storage id, not a path")
-    return item
-
-
 def _slugify(value: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
     return (slug or "loop")[:48].strip("-") or "loop"
-
-
-def _stamp(value: datetime | None = None) -> str:
-    value = value or datetime.now(timezone.utc)
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-
-
-def _new_item_id(prefix: str) -> str:
-    return f"{prefix}-{_stamp().lower()}-{secrets.token_hex(3)}"
 
 
 def _safe_summary(value: str, *, limit: int = 240) -> str:

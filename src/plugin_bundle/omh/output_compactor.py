@@ -58,6 +58,8 @@ _BUILD_LOG_MARKER_RE: Final = re.compile(
     r"^added \d+ packages|^Resolved \d+ packages|^Prepared \d+ packages|^#\d+\s+\[)",
     re.MULTILINE,
 )
+# `main.c:42:7: error:`, `app.ts(3,5): error TS2304:`, `error[E0425]:`: a compiler ran, whatever the lines around it look like.
+_COMPILER_ERROR_RE: Final = re.compile(r"^(?:(?:[A-Za-z]:)?\S[^\n:(]{0,240}\.\w{1,10}(?::\d+(?::\d+)?:|\(\d+(?:,\d+)?\):) (?:fatal )?error\b|error\[\w+\]: )", re.MULTILINE)
 _BUILD_FAILURE_RE: Final = re.compile(r"(?:^error(?:\[[^\]]+\])?:|^\s*ERR!|\bERROR\b|\bFAILED\b)", re.IGNORECASE)
 _BUILD_SIGNAL_RE: Final = re.compile(
     r"(?:\bwarning(?:\[[^\]]+\])?:|"
@@ -502,7 +504,7 @@ def compact_text(
     elif _GIT_DIFF_MARKER_RE.search(cleaned_body) or _GIT_STATUS_MARKER_RE.search(cleaned_body):
         body, kept = _compact_git_output(lines, body_budget)
         kind = "git"
-    elif _BUILD_LOG_MARKER_RE.search(cleaned_body):
+    elif _BUILD_LOG_MARKER_RE.search(cleaned_body) or _COMPILER_ERROR_RE.search(cleaned_body):
         body, kept = _compact_build_output(lines, body_budget)
         kind = "build"
     else:

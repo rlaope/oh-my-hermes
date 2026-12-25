@@ -3274,7 +3274,7 @@ def _read_valid_learning_records(
                 continue
             validator(record)
             records.append(record)
-        except (OSError, json.JSONDecodeError, ValueError, WorkflowLearningError):
+        except (OSError, ValueError, TypeError, RecursionError):
             continue
     return records
 
@@ -3905,7 +3905,10 @@ def _records_from_index(
             continue
         payload = read_json_object(path_for_id(paths, identifier))
         if payload:
-            validator(payload)
+            try:
+                validator(payload)
+            except TypeError as problem:  # a list or an object where a word belongs
+                raise WorkflowLearningError(f"{kind} {identifier} has a field of the wrong kind") from problem
             records.append(payload)
     return records
 
@@ -3974,7 +3977,7 @@ def _scan_learning_records(paths: OmhPaths) -> dict[str, Any]:
                     raise WorkflowLearningError(f"{kind} record is missing its identifier")
                 entries.append(_index_entry(record, kind, path=path))
                 counts[kind] += 1
-            except (OSError, json.JSONDecodeError, ValueError, WorkflowLearningError) as exc:
+            except (OSError, ValueError, TypeError, RecursionError) as exc:
                 invalid.append({"kind": kind, "path": str(path), "error": str(exc)})
     return {
         "entries": entries,

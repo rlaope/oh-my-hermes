@@ -1930,7 +1930,10 @@ def _strict_json_loads(text: str) -> object:
             result[key] = value
         return result
 
-    return json.loads(text, object_pairs_hook=unique_object)
+    try:
+        return json.loads(text, object_pairs_hook=unique_object)
+    except RecursionError as problem:
+        raise ValueError("nested too deep") from problem
 
 # Rough USD-per-million-token list prices used ONLY when the host recorded no
 # cost (subscription billing bills nothing per call; the owner asked for an

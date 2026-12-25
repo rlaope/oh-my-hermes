@@ -307,9 +307,13 @@ def atomic_write_json(path: Path, data: dict[str, Any], *, private: bool = False
 def read_json_object(path: Path, *, encoding: str = "utf-8") -> dict[str, Any] | None:
     if not path.exists():
         return None
-    data = json.loads(path.read_text(encoding=encoding))
-    if not isinstance(data, dict):
-        raise ValueError("expected JSON object")
+    try:
+        data = json.loads(path.read_text(encoding=encoding))
+        if not isinstance(data, dict):
+            raise ValueError("expected JSON object")
+    except (ValueError, RecursionError) as exc:
+        exc.broken_file = path  # `run_command` names it to the person
+        raise
     return data
 
 
@@ -348,7 +352,7 @@ def read_jsonl_objects(path: Path) -> tuple[list[dict[str, Any]], list[str]]:
     if not path.exists():
         return [], []
     try:
-        lines = path.read_text(encoding="utf-8").split("\n")
+        lines = path.read_text(encoding="utf-8", errors="surrogateescape").split("\n")
     except OSError as exc:
         return [], [f"{path}: {exc}"]
     records: list[dict[str, Any]] = []
@@ -357,6 +361,7 @@ def read_jsonl_objects(path: Path) -> tuple[list[dict[str, Any]], list[str]]:
         if not line.strip():
             continue
         try:
+            line.encode("utf-8")  # a broken byte spoils its own line, not the file
             record = json.loads(line)
         except (ValueError, RecursionError) as exc:
             errors.append(f"{path}:{index}: {exc}")

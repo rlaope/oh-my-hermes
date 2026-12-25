@@ -38,10 +38,11 @@ def omh_status_handler(args: dict, *, group_activity_enabled: bool = False,
     if error := runtime_paths.tool_home_error(args):
         return json.dumps(error, ensure_ascii=False, sort_keys=True)
     observation = observe_plugin_tool_call("omh_status", args, kwargs)
-    payload = read_omh_status(
-        omh_home=runtime_paths.plugin_home(args.get("omh_home")),
-        limit=int(args.get("limit") or 5),
-    )
+    try:
+        limit = int(args.get("limit") or 5)
+    except (TypeError, ValueError, OverflowError):
+        limit = 5
+    payload = read_omh_status(omh_home=runtime_paths.plugin_home(args.get("omh_home")), limit=limit)
     local = local_session_status.snapshot(**kwargs)
     if local is not None:
         payload["local_session"] = local

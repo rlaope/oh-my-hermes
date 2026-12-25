@@ -456,9 +456,8 @@ def list_goal_ledgers(paths: OmhPaths) -> list[dict[str, Any]]:
         return []
     ledgers: list[dict[str, Any]] = []
     for goal_json in sorted(paths.goals_dir.glob("*/goal.json")):
-        data = read_json_object(goal_json)
-        if isinstance(data, dict):
-            ledgers.append(data)
+        if data := read_json_object(goal_json):
+            ledgers.append({**data, "goal_id": goal_json.parent.name})
     return ledgers
 
 

@@ -696,9 +696,8 @@ def list_runs(paths: OmhPaths, *, limit: int | None = None) -> list[dict[str, An
         return []
     runs: list[dict[str, Any]] = []
     for run_json in sorted(paths.runtime_runs_dir.glob("*/run.json")):
-        run = read_runtime_record(run_json)
-        if run:
-            runs.append(run)
+        if run := read_runtime_record(run_json):
+            runs.append({**run, "run_id": run_json.parent.name})  # the id that opens it, also when the record lost its own
     return _apply_limit(runs, limit)
 
 
@@ -823,9 +822,8 @@ def list_wrapper_session_records(paths: OmhPaths, *, limit: int | None = None) -
         return []
     sessions: list[dict[str, Any]] = []
     for session_json in sorted(paths.runtime_wrapper_sessions_dir.glob("*/session.json")):
-        session = read_runtime_record(session_json)
-        if session:
-            sessions.append(session)
+        if session := read_runtime_record(session_json):
+            sessions.append({**session, "session_id": session_json.parent.name})
     return _apply_limit(sessions, limit)
 
 
