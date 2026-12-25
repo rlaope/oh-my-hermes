@@ -57,6 +57,8 @@ from .kanban_receipt_store import (
     KANBAN_LIFECYCLE_STORE_DIR,
     RECEIPT_SCHEMA_VERSION,
     lifecycle_board_ref,
+    lifecycle_command_digest,
+    lifecycle_workdir_ref,
     load_lifecycle_receipt,
     load_lifecycle_recorded_head_sha,
 )
@@ -159,11 +161,21 @@ def _read_json(path: Path) -> dict[str, Any] | None:
     return parsed if isinstance(parsed, dict) else None
 
 
+def _render_json(payload: Mapping[str, Any]) -> str:
+    return json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=True) + "\n"
+
+
+def _is_too_large(payload: Mapping[str, Any]) -> bool:
+    """Whether every reader would drop the stored file whole. Windows stores a line end as two bytes."""
+    rendered = _render_json(payload)
+    return len(rendered) + rendered.count("\n") > _MAX_RECORD_BYTES
+
+
 def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.is_symlink() or path.parent.is_symlink():
         raise ValueError("refusing to write kanban lifecycle store through a symlink")
-    rendered = json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=True) + "\n"
+    rendered = _render_json(payload)
     fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
     tmp_path = Path(tmp_name)
     try:
@@ -896,6 +908,7 @@ def verify_kanban_task(
         if not task_root or ws.is_symlink() or not ws.samefile(Path(task_root).expanduser()):
             raise ValueError(f"deliverable_workspace_mismatch:{clean_tid}")
         ws = ws.resolve(strict=True)
+    workdir_ref = lifecycle_workdir_ref(ws)
     as_it_is = _as_it_is(ws, contract)
     head_before, clean_before, clean_err = _commit_state(ws, as_it_is)
     if not head_before and not as_it_is:
@@ -907,6 +920,7 @@ def verify_kanban_task(
             board=board_name,
             task_id=clean_tid,
             run_id=target_run_id,
+            workdir_ref=workdir_ref,
             commit_sha=head_before,
             checks_digest=checks_digest,
             dirty=True,
@@ -931,6 +945,7 @@ def verify_kanban_task(
             board=board_name,
             task_id=clean_tid,
             run_id=target_run_id,
+            workdir_ref=workdir_ref,
             commit_sha=head_before,
             checks_digest=checks_digest,
             dirty=False,
@@ -954,6 +969,7 @@ def verify_kanban_task(
             check_results.append(
                 {
                     "check_id": cmd["check_id"],
+                    "command_digest": lifecycle_command_digest(shlex.join(argv)),
                     "tier": cmd["tier"],
                     "status": "failed",
                     "exit_code": -1,
@@ -977,6 +993,7 @@ def verify_kanban_task(
             all_passed = False
         entry: dict[str, Any] = {
             "check_id": cmd["check_id"],
+            "command_digest": lifecycle_command_digest(shlex.join(argv)),
             "tier": cmd["tier"],
             "status": "passed" if passed else "failed",
             "exit_code": 0 if passed else (exit_code if exit_code != 0 else 5),
@@ -1018,6 +1035,7 @@ def verify_kanban_task(
         board=board_name,
         task_id=clean_tid,
         run_id=target_run_id,
+        workdir_ref=workdir_ref,
         commit_sha=head_before,
         checks_digest=checks_digest,
         dirty=dirty_final,
@@ -1042,6 +1060,7 @@ def _persist_and_return_receipt(
     checks: list[dict[str, Any]],
     lineage_parents: dict[str, str],
     refusal_reason: str = "",
+    workdir_ref: str = "",
 ) -> dict[str, Any]:
     verified_at = _utc_now()
     receipt: dict[str, Any] = {
@@ -1050,6 +1069,7 @@ def _persist_and_return_receipt(
         "run_id": run_id,
         "commit_sha": commit_sha,
         "snapshot_mode": "clean_worktree" if commit_sha else "folder",
+        "workdir_ref": workdir_ref,
         "checks_digest": checks_digest,
         "verified_at": verified_at,
         "dirty": bool(dirty),
@@ -1066,6 +1086,12 @@ def _persist_and_return_receipt(
         "recorded_at": verified_at,
         "receipt": receipt,
     }
+    # These two only serve DAG reuse, so they give way before the verdict is lost.
+    if _is_too_large(envelope):
+        for check in checks:
+            check.pop("command_digest", None)
+        if _is_too_large(envelope):
+            del receipt["workdir_ref"]
     _atomic_write_json(_receipt_path(omh_home, board, task_id, hermes_home), envelope)
 
     # Record run head SHA on binding so downstream children and read-only views can bind strictly.

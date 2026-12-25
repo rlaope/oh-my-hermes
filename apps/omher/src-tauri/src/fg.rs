@@ -915,6 +915,20 @@ pub fn walked_tree(root: u32) -> Vec<(u32, Option<u64>)> {
     tree(root).into_iter().map(|p| (p, None)).collect()
 }
 
+/// The fields after the name in a `/proc/<pid>/stat` line (`pid (name) state ppid …`). The name is raw bytes, cut by
+/// the kernel in the middle of a character too, and may hold `)`: only what follows its last `)` is read as text.
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
+pub(crate) fn proc_stat_fields(stat: &[u8]) -> Option<&str> {
+    let close = stat.iter().rposition(|b| *b == b')')?;
+    std::str::from_utf8(&stat[close + 1..]).ok()
+}
+
+/// The parent pid in a `/proc/<pid>/stat` line.
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
+fn parse_proc_stat_ppid(stat: &[u8]) -> Option<u32> {
+    proc_stat_fields(stat)?.split_whitespace().nth(1)?.parse::<u32>().ok()
+}
+
 #[cfg(target_os = "linux")]
 pub(crate) fn descendants(roots: &[u32]) -> Vec<u32> {
     use std::collections::{HashMap, HashSet};
@@ -922,8 +936,8 @@ pub(crate) fn descendants(roots: &[u32]) -> Vec<u32> {
     if let Ok(dir) = std::fs::read_dir("/proc") {
         for entry in dir.flatten() {
             let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
-            let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { continue };
-            let Some(parent) = stat.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().nth(1)).and_then(|s| s.parse::<u32>().ok()) else { continue };
+            let Ok(stat) = std::fs::read(format!("/proc/{pid}/stat")) else { continue };
+            let Some(parent) = parse_proc_stat_ppid(&stat) else { continue };
             children.entry(parent).or_default().push(pid);
         }
     }
@@ -945,8 +959,8 @@ pub fn walked_tree(root: u32) -> Vec<(u32, Option<u64>)> {
         .map(|dir| {
             dir.filter_map(|e| e.ok()?.file_name().to_str()?.parse::<u32>().ok())
                 .filter_map(|c| {
-                    let stat = std::fs::read_to_string(format!("/proc/{c}/stat")).ok()?;
-                    Some((c, stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse::<u32>().ok()?))
+                    let stat = std::fs::read(format!("/proc/{c}/stat")).ok()?;
+                    Some((c, parse_proc_stat_ppid(&stat)?))
                 })
                 .collect()
         })
@@ -1056,8 +1070,8 @@ fn parent_of(pid: u32) -> Option<u32> {
 
 #[cfg(all(unix, not(target_os = "macos")))]
 fn parent_of(pid: u32) -> Option<u32> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse::<u32>().ok().filter(|p| *p > 0)
+    let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+    parse_proc_stat_ppid(&stat).filter(|p| *p > 0)
 }
 
 #[cfg(windows)]
@@ -1260,8 +1274,8 @@ fn start_secs(pid: u32) -> Option<i64> {
 /// Linux: the start tick in `/proc/<pid>/stat` after the boot time in `/proc/stat`.
 #[cfg(all(unix, not(target_os = "macos")))]
 fn start_secs(pid: u32) -> Option<i64> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let ticks: i64 = stat.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse().ok()?;
+    let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+    let ticks: i64 = proc_stat_fields(&stat)?.split_whitespace().nth(19)?.parse().ok()?;
     let boot: i64 = std::fs::read_to_string("/proc/stat").ok()?.lines().find_map(|l| l.strip_prefix("btime "))?.trim().parse().ok()?;
     let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
     (hz > 0).then(|| boot + ticks / hz as i64)
@@ -1282,10 +1296,7 @@ fn children(pid: u32) -> Vec<u32> {
 #[cfg(all(unix, not(target_os = "macos")))]
 fn children(pid: u32) -> Vec<u32> {
     let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
-    let parent = |c: u32| {
-        let stat = std::fs::read_to_string(format!("/proc/{c}/stat")).ok()?;
-        stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse::<u32>().ok()
-    };
+    let parent = |c: u32| parse_proc_stat_ppid(&std::fs::read(format!("/proc/{c}/stat")).ok()?);
     dir.filter_map(|e| e.ok()?.file_name().to_str()?.parse::<u32>().ok()).filter(|c| parent(*c) == Some(pid)).collect()
 }
 
@@ -1369,6 +1380,20 @@ mod tests {
         assert!(!held(10));
         // a parent that cannot be read is no agent
         assert!(!held_by_agent(12, &is_agent, &exe, &|_| None));
+    }
+
+    /// The parent in a `/proc/<pid>/stat` line, whatever the process calls itself: Linux cuts a name to 15 bytes, in
+    /// the middle of a character too, and a name may hold spaces and `)`.
+    #[test]
+    fn a_proc_stat_line_gives_its_parent_whatever_the_name_holds() {
+        assert_eq!(parse_proc_stat_ppid(b"42 (bash) S 10 42 42 34816 42 4194304 100 0\n"), Some(10));
+        assert_eq!(parse_proc_stat_ppid(b"42 (my (odd) prog) 7) R 17 42 42 0 -1\n"), Some(17));
+        assert_eq!(parse_proc_stat_ppid(b"42 (bad\xff) S 10 42 42 0 -1\n"), Some(10));
+        // five Hangul syllables fill the 15 bytes; one Latin letter before them leaves the last one cut
+        assert_eq!(parse_proc_stat_ppid(b"42 (a\xec\x9e\x91\xec\x97\x85\xec\x9e\x90\xeb\x8f\x99\xed\x99) S 10 42\n"), Some(10));
+        for cut in [&b""[..], b"42 (bash", b"42 bash S 10 42\n", b"42 (bash)", b"42 (bash) S", b"42 (bash) S \n", b"42 (bash) S x 42\n", b"42 (bash) S -1 42\n", b"42 (bash) S \xff 42\n"] {
+            assert_eq!(parse_proc_stat_ppid(cut), None, "{:?}", String::from_utf8_lossy(cut));
+        }
     }
 
     /// A terminal's whole tree (rule 61): its program and everything under it, nearest first, capped, and on Windows

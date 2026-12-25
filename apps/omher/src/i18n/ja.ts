@@ -4892,6 +4892,7 @@ export const ja: Record<Key, string> = {
   "space.moveFailed": "スレッドを移動できませんでした: {error}",
   "space.movedTo": "{name} に移動しました",
   "space.pickBot": "新規スレッドのボット",
+  "space.folderAway": "このフォルダーは別のコンピューターにあるため、ここからその中でスレッドを始めることはできません。",
   "wt.errInvalidFolder": "スラッシュや '..' を含まない単一のフォルダー名を入力してください。",
   "wt.errRoot": "メインのリポジトリルートは削除できません。",
   "wt.errUnchecked": "Git が一部のファイルを確認できません。削除前にホストで worktree を確認してください。",

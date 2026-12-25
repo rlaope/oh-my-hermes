@@ -16,6 +16,14 @@ All notable changes will be documented here.
 - **Breaking: `/persistent outcome` of 7.0.0 is gone,** with its `approve`, `reject`
   and `unwatch`. The entry above takes its place. What it still watches in a home ends
   with the first check after the update, and its chat hears once how to go on.
+- **Discord, Telegram and Slack hand project work over too.** After `omh setup`
+  only the terminal chat and the app could file a card; in a messenger the chat did
+  the work itself and nothing said so. Now ten chats can, connected before or after.
+  Every other place, such as a webhook, email or a plugin's platform, keeps the tools
+  it had. What you switched off in `hermes tools` stays off, and `omh doctor` names a
+  chat that cannot hand over and the command that changes it. Whoever
+  installed 7.0.0 runs `omh handover off` and then `omh handover on` once after the
+  update.
 
 ## 7.0.0 - 2026-12-25
 

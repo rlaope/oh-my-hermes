@@ -287,8 +287,9 @@ fn read_procs() -> Option<Vec<Proc>> {
         if e.metadata().map(|m| m.uid() != uid).unwrap_or(true) {
             continue;
         }
-        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { continue };
-        let Some(p) = parse_stat(pid, &stat, tick) else { continue };
+        // the name may hold bytes that are no text (cut in the middle of a character)
+        let Ok(stat) = std::fs::read(format!("/proc/{pid}/stat")) else { continue };
+        let Some(p) = parse_stat(pid, &String::from_utf8_lossy(&stat), tick) else { continue };
         out.push(p);
     }
     Some(out)

@@ -27,6 +27,7 @@ import { PluginsPage } from "../pages/Plugins";
 import { RoomsPage } from "../pages/Rooms";
 import { AppsPage } from "../apps/AppsPage";
 import { TasksPage } from "../tasks/TasksPage";
+import { threadFolderHere } from "../threads/folder";
 import { ThreadsOverview } from "../threads/ThreadsOverview";
 import { SpacePage } from "../spaces/SpacePage";
 import { useLookAttributes, useThemeAttribute } from "./theme";
@@ -140,8 +141,8 @@ export function App() {
   const bot = s.bots.find((b) => b.name === s.selectedBot) ?? null;
   // a new question of this bot turns an open panel to Needs you (a closed one stays closed)
   useNeedsAutoOpen(bot?.name ?? "");
-  // the terminal panel's next tab starts in the open thread's folder (the bot's main chat: home)
-  const threadCwd = s.ui.view === "chat" && bot && s.ui.thread ? ((s.threads[bot.name] ?? []).find((r) => r.thread === s.ui.thread)?.cwd ?? null) : null;
+  // the terminal panel's next tab starts in the open thread's folder (the bot's main chat, a folder on another computer: home)
+  const threadCwd = s.ui.view === "chat" && bot ? threadFolderHere(s, bot.name, s.ui.thread) : null;
   useEffect(() => setTerminalCwd(threadCwd), [threadCwd]);
   // `@name` in any chat text opens that bot's chat; the open chat's own bot is not a link
   const current = s.ui.view === "chat" ? s.selectedBot : null;

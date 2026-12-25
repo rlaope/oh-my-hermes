@@ -41,6 +41,7 @@ import { programReadsKeys } from "../sessions/term/engine-input";
 import { listenMenuClose } from "./menuClose";
 import { latestMru, recentMru, recordMru } from "./mru";
 import { resetUserZoom, stepUserZoom } from "./zoom";
+import { threadFolderHere } from "../threads/folder";
 import { threadKey } from "../threads/types";
 
 export const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -238,7 +239,7 @@ function toggleSidebar() {
 
 /** ⌘T / Ctrl+Shift+T: immediately spawn a Shell in the current folder, on Settings › Terminal › Default shell; when
  *  autoTileSplit is on and a TERMINALS session is open with room for another pane, smart auto-splits along its wider
- *  axis. A row on another computer and a folder found gone give no folder: the last one used opens instead. */
+ *  axis. A row or thread on another computer and a folder found gone give no folder: the last one used opens instead. */
 export function spawnNewShell(): void {
   closeNewSessionMenu();
   const s = getStore().getState();
@@ -260,9 +261,7 @@ export function spawnNewShell(): void {
       return;
     }
   }
-  const bot = s.selectedBot;
-  const thread = s.ui.view === "chat" && bot && s.ui.thread ? (s.threads[bot] ?? []).find((r) => r.thread === s.ui.thread) : undefined;
-  ss.startTerminal(SHELL, here(thread?.cwd));
+  ss.startTerminal(SHELL, here(s.ui.view === "chat" ? threadFolderHere(s, s.selectedBot, s.ui.thread) : null));
 }
 
 /** ⌘` / Ctrl+Shift+`: toggle to the previous live MRU target (index 1, skipping any closed session/bot),

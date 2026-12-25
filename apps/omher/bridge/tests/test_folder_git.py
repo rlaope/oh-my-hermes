@@ -354,6 +354,137 @@ class Read(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("git"), "git not installed")
+class WorktreeRepoRoot(unittest.TestCase):
+    """`repoRoot` of each Worktrees row (rule 116): the folder the window passes to the shell's worktree create and
+    remove, which src-tauri/src/worktrees.rs takes only when git finds a work tree in it."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name).resolve()
+        quiet = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        quiet.start()
+        self.addCleanup(quiet.stop)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def link(self, repo: Path, name: str) -> Path:
+        tree = self.root / name
+        git(repo, "worktree", "add", "-q", "-b", name.replace("/", "-"), str(tree))
+        return tree
+
+    def bot(self, *cwds: Path) -> dict[Path, dict]:
+        """The bot's rows by folder, its runs newest first in `cwds`."""
+        runs = [{"cwd": str(c), "ts": 1000.0 - n} for n, c in enumerate(cwds)]
+        rows = ob.read_worktrees(self.root / "prof", runs)
+        self.assertEqual([Path(w["path"]).resolve() for w in rows], [c.resolve() for c in cwds])
+        return {Path(w["path"]).resolve(): w for w in rows}
+
+    def session(self, cwd: Path) -> dict[Path, dict]:
+        rows = ob.read_folder_worktrees(str(cwd))
+        self.assertEqual(Path(rows[0]["path"]).resolve(), cwd)  # the terminal's own tree is listed first
+        return {Path(w["path"]).resolve(): w for w in rows}
+
+    def assertRemovable(self, row: dict) -> None:
+        """What worktrees.rs `remove` asks of `repoRoot` for a linked tree: a real folder with a work tree, of the same
+        repository, that is not the tree itself."""
+        root = Path(row["repoRoot"])
+        self.assertEqual(root, root.resolve())
+        self.assertNotEqual(root, Path(row["path"]).resolve())
+        git(root, "rev-parse", "--show-toplevel")  # worktrees.rs refuses a folder where this fails (a bare one)
+        listed = [Path(x[9:]).resolve() for x in git(root, "worktree", "list", "--porcelain").splitlines()
+                  if x.startswith("worktree ")]
+        self.assertIn(Path(row["path"]).resolve(), listed)
+
+    def test_each_row_names_its_own_repositorys_main_tree_whatever_was_used_last(self):
+        one, two = make_repo(self.root, "one"), make_repo(self.root, "two")
+        one_wt, two_wt = self.link(one, "one-wt"), self.link(two, "two-wt")
+        rows = self.bot(one_wt, two_wt, one)  # the newest is a linked tree; repository two's main tree is not listed
+        self.assertEqual({p: Path(w["repoRoot"]) for p, w in rows.items()}, {one_wt: one, two_wt: two, one: one})
+        # the window tells the main tree by comparing the two strings
+        self.assertEqual(rows[one]["repoRoot"], rows[one]["path"])
+        self.assertRemovable(rows[one_wt])
+        self.assertRemovable(rows[two_wt])
+
+    def test_a_terminal_in_a_linked_tree_names_the_main_tree(self):
+        repo = make_repo(self.root)
+        linked = self.link(repo, "linked")
+        rows = self.session(linked)
+        self.assertEqual({p: Path(w["repoRoot"]) for p, w in rows.items()}, {linked: repo, repo: repo})
+        self.assertRemovable(rows[linked])
+
+    @unittest.skipUnless(CAN_SYMLINK, NO_SYMLINK)
+    def test_the_root_is_the_real_folder_not_the_link_the_bot_went_through(self):
+        repo = make_repo(self.root)
+        os.symlink(repo, self.root / "alias", target_is_directory=True)
+        rows = ob.read_worktrees(self.root / "prof", [{"cwd": str(self.root / "alias"), "ts": 1.0}])
+        self.assertEqual([Path(w["repoRoot"]) for w in rows], [repo])
+
+    def test_a_bare_repository_names_another_linked_tree_never_the_bare_folder(self):
+        """The bare folder heads `worktree list` but the shell refuses it, so a sibling stands in for the main tree."""
+        source = make_repo(self.root)
+        for bare in ("proj.git", "hidden/.git", "dotbare/.bare"):
+            with self.subTest(bare=bare):
+                store = self.root / bare
+                store.parent.mkdir(exist_ok=True)
+                git(self.root, "clone", "-q", "--bare", str(source), str(store))
+                tag = bare.split("/")[0].split(".")[0]
+                a = self.link(store, f"{tag}-a")
+                # alone, there is no folder the shell could take for a removal: the row says nothing
+                self.assertNotIn("repoRoot", self.bot(a)[a])
+                b = self.link(store, f"{tag}-b")
+                for rows in (self.bot(a, b), self.session(a)):
+                    self.assertEqual(Path(rows[a]["repoRoot"]), b)
+                    self.assertEqual(Path(rows[b]["repoRoot"]), a)
+                    self.assertRemovable(rows[a])
+                    self.assertRemovable(rows[b])
+                # the bot used only one of them: the other is still found
+                self.assertEqual(Path(self.bot(a)[a]["repoRoot"]), b)
+                # a direct call with an empty listing or a bare head row leaves the head without repoRoot
+                self.assertEqual(ob._with_repo_root([{"path": str(store)}], ""), [{"path": str(store)}])
+                bare_rows = [{"path": str(store)}, {"path": str(a)}, {"path": str(b)}]
+                ob._with_repo_root(bare_rows, f"worktree {store}\nbare\n\nworktree {a}\n\nworktree {b}\n")
+                self.assertNotIn("repoRoot", bare_rows[0])
+                self.assertEqual(Path(bare_rows[1]["repoRoot"]), b)
+
+    def test_a_submodule_names_the_git_folder_the_shell_finds_its_checkout_from(self):
+        source, top = make_repo(self.root), make_repo(self.root, "top")
+        git(top, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", str(source), "sub")
+        linked = self.link(top / "sub", "top/sub-wt")
+        for rows in (self.bot(linked), self.session(linked)):
+            self.assertRemovable(rows[linked])
+            self.assertEqual(Path(git(Path(rows[linked]["repoRoot"]), "rev-parse", "--show-toplevel").strip()), top / "sub")
+
+    def test_a_git_folder_kept_elsewhere_is_no_tree_so_another_linked_one_stands_in(self):
+        main = self.root / "main"
+        git(self.root, "init", "-q", "-b", "main", f"--separate-git-dir={self.root / 'store'}", str(main))
+        git(main, "commit", "-q", "--allow-empty", "-m", "first")
+        a = self.link(main, "a")
+        self.assertNotIn("repoRoot", self.bot(a)[a])
+        b = self.link(main, "b")
+        for rows in (self.bot(a), self.session(a)):
+            self.assertEqual(Path(rows[a]["repoRoot"]), b)
+            self.assertRemovable(rows[a])
+
+    def test_git_runs_only_in_the_folders_the_bot_used(self):
+        """Rule 10: finding the root never takes git into the repository's own git folder or a main tree nobody asked
+        about."""
+        repo, top = make_repo(self.root), make_repo(self.root, "top")
+        git(top, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", str(repo), "sub")
+        git(self.root, "clone", "-q", "--bare", str(repo), str(self.root / "proj.git"))
+        used = [self.link(repo, "plain"), self.link(top / "sub", "top/sub-wt"), self.link(self.root / "proj.git", "bare")]
+        ran = []
+        real = ob._git
+        with mock.patch.object(ob, "_git", lambda args, cwd, *a, **k: (ran.append((args[0], Path(cwd))), real(args, cwd, *a, **k))[1]):
+            self.bot(*used)
+            self.assertEqual({c for _, c in ran}, set(used))
+            for folder in used:
+                ran.clear()
+                ob.read_folder_worktrees(str(folder))
+                self.assertEqual({c for op, c in ran if op in ("rev-parse", "worktree")}, {folder})
+
+
+@unittest.skipUnless(shutil.which("git"), "git not installed")
 class BridgeHoldsTheFloorAndThePool(unittest.TestCase):
     """The bridge itself, not only the page, keeps rule 62's bounds: no second read of a folder within
     TERM_GIT_FLOOR seconds of its last one, and at most TERM_GIT_POOL reads at once; either answers "not now"

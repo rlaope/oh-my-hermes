@@ -6598,6 +6598,27 @@ class Peers(BridgeCase):
             self.assertEqual((await s.req("chat.open", bot="nope:mini"))["error"]["code"], "unknown_bot")
             self.assertEqual((await s.req("chat.open", bot="mac:a:b"))["error"]["code"], "unknown_bot")
 
+    async def test_a_peers_worktrees_come_without_the_repository_folder_beside_them(self):
+        """`repoRoot` may name a tree that bot never worked in, and only this computer's shell takes it (rule 116)."""
+        from contextlib import AsyncExitStack
+        tree = {"path": "/w/app-fix", "branch": "fix", "head": "3f2c1a9e0", "repo": "app", "dirty": 0, "last": 1.0}
+        async with AsyncExitStack() as stack:
+            local, remote, url = await self._two(stack)
+            s = await self.open(local)
+            await self._attach(s, url)
+            with mock.patch.object(ob, "read_worktrees", lambda *a, **k: [{**tree, "repoRoot": "/w/app"}, dict(tree)]):
+                here = (await s.req("panel.worktrees", bot="kami"))["result"]
+                there = (await s.req("panel.worktrees", bot="mac:mini"))["result"]
+            self.assertEqual(here, {"worktrees": [{**tree, "repoRoot": "/w/app"}, tree]})
+            self.assertEqual(there, {"worktrees": [tree, tree]})
+            # what a peer answers is another program's word: a shape this bridge does not know shows as no tree
+            link = local.bridge.peers["mac"]
+            for odd in ({"worktrees": ["/w/app", {**tree, "repoRoot": "/w/app"}]}, {"worktrees": {"repoRoot": "/w/app"}}, {}):
+                with mock.patch.object(link, "call", mock.AsyncMock(return_value=odd)):
+                    got = (await s.req("panel.worktrees", bot="mac:mini"))["result"]
+                self.assertNotIn("repoRoot", json.dumps(got))
+                self.assertIsInstance(got["worktrees"], list)
+
     async def test_ops_that_need_this_computer_are_refused_with_a_reason(self):
         from contextlib import AsyncExitStack
         async with AsyncExitStack() as stack:
