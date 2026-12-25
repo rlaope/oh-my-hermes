@@ -25,6 +25,7 @@ from omh.install.self_update_platform import SelfUpdatePlatform, remove_director
 from omh.install.self_update_state import GarbageCollectionResult, STATE_SCHEMA_VERSION, collect_garbage, pointer_target, record_pointer, switch_current
 from omh.system.local_store import atomic_write_json, file_lock
 from omh.system.paths import OmhPaths
+from omh.tui import update_notice
 
 
 MAIN_ARCHIVE_URL = "https://github.com/rlaope/oh-my-hermes/archive/refs/heads/main.zip"
@@ -1718,6 +1719,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
                 patch.object(setup_commands, "_managed_command_runtime", return_value={**plan, "managed": True}),
                 patch.object(setup_commands, "_installed_direct_url", return_value={"url": wheel, "archive_info": {}}),
                 patch.object(sys, "argv", ["omh", "update", "--channel=main"]),
+                patch.object(update_notice, "fetch_main_release", side_effect=OSError("offline")),  # not the build that is on GitHub today
             ):
                 override = setup_commands._command_package_self_update_plan(args)
                 result = run_installer_self_update(args, override, runner=self._runner(), platform=self._platform())
