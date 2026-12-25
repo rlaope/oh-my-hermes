@@ -13,6 +13,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 try:
@@ -34,6 +35,51 @@ def _git(cwd: Path, *args: str) -> None:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+
+
+def _other_ctime(lstat):
+    """`lstat` as Windows with Python 3.12+ can answer it: not the ctime fstat gives for the same, unchanged file."""
+    def wrapped(*a, **k):
+        st = lstat(*a, **k)
+        fields = {n: getattr(st, n) for n in dir(st) if n.startswith("st_")}
+        return SimpleNamespace(**{**fields, "st_ctime_ns": st.st_ctime_ns - 1_000_000})
+    return wrapped
+
+
+class StableReadTests(unittest.TestCase):
+    """An unchanged file is read although lstat and fstat disagree on its ctime; one that changes meanwhile is not."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.file = self.root / "a.txt"
+        self.file.write_bytes(b"one\n")
+        for owner in (os, Path):
+            p = mock.patch.object(owner, "lstat", _other_ctime(owner.lstat))
+            p.start()
+            self.addCleanup(p.stop)
+
+    def _write_during_read(self):
+        real = os.read
+
+        def read(fd, n):
+            data = real(fd, n)
+            with open(self.file, "ab") as f:
+                f.write(b"two\n")
+            return data
+        return mock.patch.object(os, "read", read)
+
+    def test_files_read_on_windows(self) -> None:
+        self.assertEqual(ob._files_snapshot_windows(self.root, "a.txt")[1], b"one\n")
+        with self._write_during_read(), self.assertRaises(ob.BridgeError) as e:
+            ob._files_snapshot_windows(self.root, "a.txt")
+        self.assertEqual(e.exception.code, "changed")
+
+    def test_untracked_file_preview(self) -> None:
+        self.assertIn("+one", ob._read_untracked_preview(self.root, "a.txt")[0])
+        with self._write_during_read():
+            self.assertEqual(ob._read_untracked_preview(self.root, "a.txt"), ("", False, 0, ""))
 
 
 class ReadOnlyFilesAndPrTests(unittest.TestCase):
