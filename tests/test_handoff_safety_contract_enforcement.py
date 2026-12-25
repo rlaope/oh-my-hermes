@@ -2479,8 +2479,8 @@ GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
         "header metadata in the confirmed worktree, under a sanitized `GIT_*` env. Read-only local ref lookup, "
         "names no remote, writes nothing"
     ),
-    ("src/tui/diff_pager.py", ("core.fsmonitor=false", "diff")): (
-        "`git -c core.fsmonitor=false diff [--cached] --no-color --no-ext-diff --no-textconv --no-renames "
+    ("src/tui/diff_pager.py", ("core.fsmonitor=false", "core.quotePath=false", "diff")): (
+        "`git -c core.fsmonitor=false -c core.quotePath=false diff [--cached] --no-color --no-ext-diff --no-textconv --no-renames "
         "--ignore-submodules=all --` reads bounded unstaged or staged unified diffs for `/diff` with `GIT_PAGER=cat`, "
         "`GIT_OPTIONAL_LOCKS=0`, `GIT_NO_LAZY_FETCH=1`, and clean/process filter refusal. Read-only local diff, "
         "names no remote, writes nothing"
@@ -3283,6 +3283,8 @@ class ReleaseSourceIdentityGitBoundary(unittest.TestCase):
             allowed = {"core.fsmonitor=false"}
             if relative_path == "src/quality/working_tree_fingerprint.py":
                 allowed.add("core.filemode=true")
+            if relative_path == "src/tui/diff_pager.py":
+                allowed.add("core.quotePath=false")  # how git writes a file name; it starts nothing
             offending = sorted(set(overrides) - allowed)
             self.assertEqual(
                 offending,
