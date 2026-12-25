@@ -6169,7 +6169,7 @@ def _awareness_route_hint_cached(
     payload: dict[str, object] = {
         "schema_version": OMH_ROUTE_HINT_SCHEMA_VERSION,
         "status": "hinted" if hints else "no_hint",
-        "message_sha256": hashlib.sha256(message.encode("utf-8")).hexdigest() if message else "",
+        "message_sha256": hashlib.sha256(message.encode("utf-8", "surrogatepass")).hexdigest() if message else "",
         "message_length": len(message),
         "intent_class": intent.intent_class,
         "selected_workflow": primary_workflow,

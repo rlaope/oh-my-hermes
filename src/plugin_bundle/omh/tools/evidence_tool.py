@@ -270,21 +270,25 @@ def _project_root(args: dict, kwargs: dict) -> Path | dict[str, str]:
     value = args.get("project_root") or kwargs.get("project_root") or host_cwd
     if value is None or host_cwd is None:
         raise runtime_paths.RuntimeBindingError("OMH evidence requires a logical project root")
-    project_root = runtime_paths.expand_input_path(value).resolve()
     bound = Path(host_cwd).resolve()
-    if not project_root.is_relative_to(bound):
-        return {"error": "project_root must be the host working directory or inside it",
-                "project_root": str(project_root), "host_cwd": str(bound)}
-    return project_root
+    return _inside(value, bound) or {"error": "project_root must be the host working directory or inside it",
+                                     "project_root": str(value), "host_cwd": str(bound)}
+
+
+def _inside(value: Any, root: Path) -> Path | None:
+    """The path it names when that is in `root`. A text with a lone surrogate names none."""
+    try:
+        path = runtime_paths.expand_input_path(value).resolve()
+    except UnicodeError:
+        return None
+    return path if path.is_relative_to(root) else None
 
 
 def _workdir(args: dict, project_root: Path) -> Path | dict[str, str]:
     value = str(args.get("workdir") or project_root)
-    workdir = runtime_paths.expand_input_path(value).resolve()
-    try:
-        workdir.relative_to(project_root)
-    except ValueError:
-        return {"error": "workdir must stay within project_root", "workdir": str(workdir), "project_root": str(project_root)}
+    workdir = _inside(value, project_root)
+    if workdir is None:
+        return {"error": "workdir must stay within project_root", "workdir": value, "project_root": str(project_root)}
     if not workdir.is_dir():
         return {"error": "workdir must be an existing directory", "workdir": str(workdir)}
     return workdir
@@ -293,7 +297,7 @@ def _workdir(args: dict, project_root: Path) -> Path | dict[str, str]:
 def _positive_int(value: Any, default: int) -> int:
     try:
         parsed = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
     return parsed if parsed > 0 else default
 
@@ -753,6 +757,9 @@ def unittest_none_executed(output: str) -> bool:
     skips = 0
     lines = reversed(progress.splitlines())
     for line in lines:
+        if line.startswith(("skipped '", 'skipped "')):  # before Python 3.11 a skipped setUpClass is named without its class
+            skips += 1
+            continue
         result = re.fullmatch(r"(.+) \.\.\. (ok|skipped .*|expected failure)", line)
         if not result:
             break
@@ -848,7 +855,7 @@ def _rejected_result(command: str, reason: str) -> dict[str, object]:
 
 
 def _json(payload: dict[str, object]) -> str:
-    return json.dumps(payload, ensure_ascii=False, sort_keys=True)
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8", "replace").decode("utf-8")
 
 
 # Bound at module scope, after this module's own definitions: `kanban_dag_evidence`

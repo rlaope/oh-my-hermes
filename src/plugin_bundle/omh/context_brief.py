@@ -45,7 +45,7 @@ def build_context_brief(
             "Give Hermes a compact OMH mental model before generic chat, image, file, search, or coding tools."
         ),
         "message": {
-            "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest() if text else "",
+            "sha256": hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest() if text else "",
             "length": len(text),
             "raw_prompt_stored": False,
             "raw_prompt_echoed": False,

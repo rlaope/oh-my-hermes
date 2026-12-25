@@ -160,6 +160,24 @@ class WitnessTests(unittest.TestCase):
         self.assertEqual(receipt["fix_exit"], 0)
         self.assertEqual(receipt["fix_reason"], "all_tests_skipped")
 
+    def test_a_skipped_class_does_not_hide_that_every_test_was_skipped(self):
+        # A skipped `setUpClass` adds a skip and no test: "Ran 1 test", "skipped=2".
+        self.commit({"value.py": "value = 2\n", "test_value.py": (
+            'import unittest\nfrom value import value\n'
+            'class Whole(unittest.TestCase):\n'
+            '    @classmethod\n'
+            '    def setUpClass(cls):\n'
+            '        if value == 2: raise unittest.SkipTest("not here")\n'
+            '    def test_other(self): pass\n'
+            'class Value(unittest.TestCase):\n'
+            '    def test_value(self):\n'
+            '        if value == 2: self.skipTest("not here")\n'
+            '        self.fail("wrong value")\n'
+            'unittest.main()\n'
+        )})
+        receipt = self.invoke(2, "--expect", "wrong value")
+        self.assertEqual(receipt["fix_reason"], "all_tests_skipped")
+
     def test_mixed_skips_and_an_earlier_quoted_summary_still_run_the_regression(self):
         self.commit({"value.py": "value = 2\n", "test_value.py": (
             'from value import value\nimport unittest\n'

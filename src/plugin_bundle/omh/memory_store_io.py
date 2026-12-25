@@ -294,7 +294,10 @@ def atomic_write_json(path: Path, data: dict[str, Any]) -> None:
 def read_json_object(path: Path) -> dict[str, Any] | None:
     if not path.exists():
         return None
-    data = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except RecursionError as problem:
+        raise ValueError("nested too deep") from problem
     if not isinstance(data, dict):
         raise ValueError("expected JSON object")
     return data

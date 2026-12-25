@@ -204,7 +204,7 @@ def assembled_surfaces_for_measurement() -> list[Surface]:
     surfaces come first because they load before a skill is ever selected;
     skill bodies then references, both sorted by name for determinism.
     """
-    from ..omh.snippet import WORKSPACE_SNIPPET
+    from ..snippet import WORKSPACE_SNIPPET
     from ..plugin_bundle.omh.awareness import awareness_primer_context, awareness_primer_markdown
 
     surfaces = [

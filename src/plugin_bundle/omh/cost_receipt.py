@@ -91,7 +91,7 @@ COST_RECEIPT_CLAIM_BOUNDARY = (
 # Stated on every receipt so "not listed" is never read as "cost nothing".
 NOT_COVERED = (
     "fanout units dispatched outside a Hermes session or before OMH recorded the originating session",
-    "standalone `omh hermes-child dispatch` runs, which record no originating session",
+    "standalone `omh coding hermes-child dispatch` runs, which record no originating session",
     "Hermes kanban tasks created outside a Hermes session (CLI or dashboard), which record no originating session",
     "earlier attempts of a fanout unit that was dispatched again (the summary keeps the latest)",
 )

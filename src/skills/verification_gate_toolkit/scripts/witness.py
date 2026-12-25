@@ -184,7 +184,7 @@ def empty_run_reason(output):
         total, skipped = summary.groups()
         if total == "0":
             return "no_tests_ran"
-        if total == skipped:
+        if int(skipped or 0) >= int(total):  # more when a whole class was skipped: that adds a skip and no test
             return "all_tests_skipped"
     # pytest's terse summary and its default banner carry the same counts.
     last = tail.rsplit("\n", 1)[-1].strip("= ")
@@ -228,7 +228,7 @@ def matches_expect(expect, output):
 
 def verdict(before, after, expect):
     code, output, reason, infra = before
-    if after[0]:
+    if after[0] and after[2] != "no_tests_ran":  # from Python 3.12 on, such a run ends with 5
         return "fix_still_red", 3
     if reason or after[2]:
         return "not_a_witness", 2

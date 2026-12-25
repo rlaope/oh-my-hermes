@@ -32,7 +32,7 @@ GOAL_COMPLETION_GATE_SCHEMA = "goal_completion_gate/v1"
 GOAL_CONTINUATION_SCHEMA = "goal_continuation/v1"
 GOAL_STATUS_CARD_SCHEMA = "goal_status_card/v1"
 
-GOAL_STATUSES = {"active", "blocked", "failed", "complete", "cancelled"}
+GOAL_STATUSES = ("active", "blocked", "failed", "complete", "cancelled")
 # `failed` is terminal alongside `complete` and `cancelled`: it is a negative
 # but CONCLUSIVE verdict on the objective itself (the target does not exist,
 # the request is refused by policy, the acceptance criteria are infeasible as
@@ -51,10 +51,10 @@ GOAL_FAILURE_REASON_CODES = (
     "superseded_by_existing_work",
     "other_declared",
 )
-CRITERION_STATUSES = {"pending", "satisfied"}
-CHECKPOINT_STATUSES = {"pending", "in_progress", "done", "blocked", "failed"}
-BLOCKER_STATUSES = {"active", "resolved"}
-QUALITY_GATE_STATUSES = {"pending", "passed", "failed", "blocked"}
+CRITERION_STATUSES = ("pending", "satisfied")
+CHECKPOINT_STATUSES = ("pending", "in_progress", "done", "blocked", "failed")
+BLOCKER_STATUSES = ("active", "resolved")
+QUALITY_GATE_STATUSES = ("pending", "passed", "failed", "blocked")
 STORAGE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 RUNTIME_COMPLETION_ACTIONS = {"report_completion_with_evidence", "report_merge_ready", "report_merged"}
 
@@ -457,8 +457,10 @@ def list_goal_ledgers(paths: OmhPaths) -> list[dict[str, Any]]:
     ledgers: list[dict[str, Any]] = []
     for goal_json in sorted(paths.goals_dir.glob("*/goal.json")):
         data = read_json_object(goal_json)
-        if isinstance(data, dict):
-            ledgers.append(data)
+        if data is not None:
+            goal = {**data, "goal_id": goal_json.parent.name}
+            ledgers.append(goal if validate_goal_ledger(goal)["ok"] else
+                           {"goal_id": goal["goal_id"], "status": "unreadable", "objective_summary": "", "acceptance_criteria": []})
     return ledgers
 
 

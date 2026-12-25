@@ -615,11 +615,22 @@ def run_command(args: argparse.Namespace, raw_argv: list[str]) -> int:
                 )
         return int(args.func(args))
     except OmhError as exc:
-        print(f"omh: {exc}", file=sys.stderr)
+        print("\n".join(filter(None, (f"omh: {exc}", _broken(exc.__cause__)))), file=sys.stderr)
         return 2
     except RuntimeBindingError as exc:
         print(f"omh: {exc}; config.yaml in the Hermes home has to be plain YAML in UTF-8", file=sys.stderr)
         return 2
+    except (ValueError, RecursionError) as exc:
+        if not (said := _broken(exc)):
+            raise
+        print(said, file=sys.stderr)
+        return 2
+
+
+def _broken(exc: BaseException | None) -> str:
+    """What to do about the damaged file `read_json_object` stopped at, or "" when that is not what went wrong."""
+    path = getattr(exc, "broken_file", None)
+    return path and f"omh: {path} is broken ({exc}). Move it away and run the command again; only what this file held is lost." or ""
 
 
 def fast_main(raw_argv: list[str]) -> int | None:

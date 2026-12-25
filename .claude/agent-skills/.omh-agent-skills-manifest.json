@@ -1,5 +1,5 @@
 {
-  "catalog_revision": "ba64af1bd5cf83109906d9962ee95d64fcf5070dc2c81cff765bedf37231295f",
+  "catalog_revision": "81a53d785de8ac2c6d65bf433dbaa44ede67b2e902e0181c6dd13a5ff1a33a84",
   "files": {
     "omh-accessibility-audit/SKILL.md": "d5dfe3c5d4907485a754905ea9b576e21215be08e0425db08e678bdc474d94f4",
     "omh-accessibility-audit/references/a11y-rules.md": "615cc9eaa24ee36089d395b215cc25b2d9b0d2549f228a5f81df0553f45d2f75",
@@ -364,7 +364,7 @@
     "omh-verification-gate/references/requirement-coverage-map.md": "91b86c41bdee5e4336c92a15875f8691fb929e75377b3c18187d6bc8eb184a19",
     "omh-verification-gate/references/test-authoring.md": "84f74c11afaa954ea4ba3237781561f5bcd56b32151dcd4a19180bfedf297aad",
     "omh-verification-gate/toolkit/README.md": "47109310a3431ca3aa9707898f7e9161c8915f9349f2efb3a3d558e1dbb92e87",
-    "omh-verification-gate/toolkit/scripts/witness.py": "81c1873e84855bc8b22e07bb85297ed3327a0d1f56d1e04001747580b111bb34",
+    "omh-verification-gate/toolkit/scripts/witness.py": "8d769a92b5352ae9d8032dfd6f04895799583bddd2161edb3682cfbe413869ec",
     "omh-visual-qa/SKILL.md": "df115f1ec81ad03412260b27f51e67cf8f4ad2c93b6c0f716b6e5a59c8130221",
     "omh-visual-qa/references/award-judging-model.md": "9fb526ced5706d412c60c95dc9da664f453ceb6342f2cd691bcce51a23489564",
     "omh-visual-qa/references/design-critique-rubric.md": "3e503b53dd57af1f8388240334ed765c8d5ca54df3d1195d341f152649b18029",

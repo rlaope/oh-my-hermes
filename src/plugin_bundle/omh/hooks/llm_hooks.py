@@ -1109,7 +1109,7 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
         # whether this turn asks for OMH at all: the same route already
         # claimed in this session is a repeat, and a repeat carries no primer.
         if route_hint_context:
-            route_fingerprint = hashlib.sha256(route_hint_context.encode("utf-8")).hexdigest()
+            route_fingerprint = hashlib.sha256(route_hint_context.encode("utf-8", "surrogatepass")).hexdigest()
             if not claim_route_guidance_delivery(
                 session_id=session_id,
                 route_fingerprint=route_fingerprint,

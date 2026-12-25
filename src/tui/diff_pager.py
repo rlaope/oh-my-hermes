@@ -539,32 +539,21 @@ def read_git_diff(
                 branch=branch,
                 error=filter_reason,
             )
-        diff_argv = [
-            "git",
-            "-c",
-            "core.fsmonitor=false",
-            "diff",
-            "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-renames",
-            "--ignore-submodules=all",
-            "--",
-        ]
-    else:
-        diff_argv = [
-            "git",
-            "-c",
-            "core.fsmonitor=false",
-            "diff",
-            "--cached",
-            "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-renames",
-            "--ignore-submodules=all",
-            "--",
-        ]
+    diff_argv = [
+        "git",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.quotePath=false",  # a name outside ASCII is shown as it is written, not as octal codes
+        "diff",
+        *(["--cached"] if context.mode != "unstaged" else []),
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-renames",
+        "--ignore-submodules=all",
+        "--",
+    ]
 
     diff_res = _run_git_bounded(
         diff_argv,
