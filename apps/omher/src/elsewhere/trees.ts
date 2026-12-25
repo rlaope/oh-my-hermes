@@ -6,6 +6,15 @@ import { getStore } from "../state/store";
 const TREES_TTL = 10_000;
 const trees = new Map<string, { at: number; p: Promise<{ worktrees: Worktree[] }> }>();
 
+/** The folder the shell's worktree remove takes as the repository of `w`: the one the bridge names (`repoRoot`), unless
+ *  this tab removed it since. Without it (an older bridge), another tree in `list` of a repository of that name: the
+ *  shell finds the main tree from any of its trees, and refuses a tree another repository does not list. With no other
+ *  tree, `w` itself, which is never removed: it may be the main one. */
+export function removalRoot(w: Worktree, list: readonly Worktree[], removed: readonly string[] = []): string {
+  if (w.repoRoot && !removed.includes(w.repoRoot)) return w.repoRoot;
+  return list.find((x) => x.repo === w.repo && x.path !== w.path && !removed.includes(x.path))?.path ?? w.path;
+}
+
 export function loadTrees(bot: string, fresh = false): Promise<{ worktrees: Worktree[] }> {
   const hit = trees.get(bot);
   if (hit && !fresh && Date.now() - hit.at < TREES_TTL) return hit.p;
