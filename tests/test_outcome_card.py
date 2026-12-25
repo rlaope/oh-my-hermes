@@ -1600,7 +1600,7 @@ class KeepTests(OutcomeCase):
         self.assertEqual(self.status(tid), "ready")
 
     def test_a_check_that_failed_is_not_forgotten_when_the_terms_change(self) -> None:
-        with mock.patch.object(outcome_card, "_not_done", return_value="the check fails"):
+        with mock.patch.object(outcome_card, "_not_done", return_value=("the check fails", "")):
             tid = self.kept()
             self.left(8)
             self.look()
@@ -1664,7 +1664,7 @@ class SearchTests(OutcomeCase):
         self.db.execute("PRAGMA synchronous = OFF")
         for patch in (mock.patch.object(kbc, "connect_closing", lambda *_, **__: contextlib.nullcontext(self.db)),
                       mock.patch.object(outcome_card, "measure", lambda *_: self.measured()),
-                      mock.patch.object(outcome_card, "_not_done", lambda *_: "the check fails" if self.now["fails"] else ""),
+                      mock.patch.object(outcome_card, "_not_done", lambda *_: ("the check fails" if self.now["fails"] else "", "")),
                       mock.patch.object(outcome_card, "usage", self.counted), mock.patch.object(open_goals, "_no_question", return_value=""),
                       mock.patch.object(open_goals, "_before", return_value=()), mock.patch.object(self.sessions, "create_session"),
                       mock.patch.object(outcome_card.runtime_paths, "default_omh_home", lambda place=outcome_card.runtime_paths.default_omh_home(): place)):
