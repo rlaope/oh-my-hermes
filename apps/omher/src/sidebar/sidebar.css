@@ -760,6 +760,30 @@ button.upd:hover {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
+/* What's new dialog (WhatsNewDialog.tsx): slightly wider matte card for single-line release highlights. */
+.wn-dlg {
+  width: min(440px, calc(100vw - 48px));
+}
+.wn-list {
+  margin: 8px 0 0;
+  padding-left: 16px;
+  display: grid;
+  gap: 8px;
+  color: var(--body);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.wn-list li::marker {
+  color: var(--muted);
+}
+.wn-empty {
+  color: var(--muted);
+}
+.wn-f {
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 16px;
+}
 @keyframes upd-fade {
   from {
     opacity: 0;

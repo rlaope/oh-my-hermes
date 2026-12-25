@@ -45,6 +45,7 @@ import { SHORTCUTS } from "./shortcuts";
 import { updates, useUpdates } from "../sidebar/updateApp";
 import { updateHost } from "../sidebar/updater";
 import { busy, releaseUrl } from "../sidebar/updateFlow";
+import { BUNDLED_VERSION, openWhatsNew } from "../sidebar/whatsNew";
 import { checkComponent, setBackground, useComponentUpdates, type ComponentId, type ComponentRow } from "../sidebar/componentUpdates";
 import { ComponentDetails, ComponentLinks, lastCheck } from "../sidebar/ComponentDetails";
 import { searchSettings, settingsEntries, type SearchEntry } from "./search";
@@ -889,6 +890,7 @@ function GeneralPage() {
       </div>
       <div className="st-gh">omher</div>
       <div className="st-grp">
+        <WhatsNewRow />
         <ReportRow />
         <FeedbackRow />
         <TraceRow />
@@ -1007,6 +1009,19 @@ function ComponentUpdateRow({ id, title, row }: { id: ComponentId; title: string
         <ComponentLinks id={id} row={row} />
       </div>
     </div>
+  );
+}
+
+/** Settings › General: re-open the bundled What's new dialog for this version of omher. */
+function WhatsNewRow() {
+  const u = useUpdates();
+  const version = u.current ?? BUNDLED_VERSION;
+  return (
+    <Row title={t("wn.row")} hint={t("wn.rowHint", { version })}>
+      <button type="button" className="st-btn" data-testid="whats-new-open" onClick={() => openWhatsNew(version)}>
+        {t("wn.open")}
+      </button>
+    </Row>
   );
 }
 

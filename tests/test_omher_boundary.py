@@ -777,6 +777,9 @@ RULES = (
     " that downloads or installs);",
     "Skip this version is kept only on this computer, in the page's own storage, and hides that version and older ones"
     " until a newer one is published; a manual check shows it anyway.",
+    "After an update launches into a new version, omher shows a bundled What's new dialog once (also re-openable from"
+    " Settings › General) with no network call and records only that version string in the page's own storage"
+    " (`omher.whatsNew.shown`).",
     "For the Plans graph the bridge asks the person's own GitHub CLI for the state and check result of a pull request a"
     " plan node names",
     "with one fixed read: `gh pr view <number> -R <owner>/<repo> --json state,isDraft,mergedAt,url,statusCheckRollup,headRefOid`.",
@@ -4123,6 +4126,13 @@ class TerminalAgentsLoginCpuResumePins(unittest.TestCase):
         flow = self._read("src", "sidebar", "updateFlow.ts")
         self.assertIn('if (m.k === "waiting" || m.k === "installed") {\n        set({ t: "restart" });\n'
                       "        stopWait = relaunchOrWait(host, deps.save, stuck);\n        return;", flow)
+
+    def test_whats_new_uses_local_storage_only_with_no_network_calls(self) -> None:
+        # rule 20: bundled What's new dialog stores only a single version string locally and makes no network calls
+        wn = self._read("src", "sidebar", "whatsNew.ts")
+        self.assertIn('export const WHATS_NEW_SHOWN_KEY = "omher.whatsNew.shown";', wn)
+        for forbidden in ("fetch(", "XMLHttpRequest", "WebSocket", "invoke("):
+            self.assertNotIn(forbidden, wn, forbidden)
 
     def test_cpu_watch_reads_cpu_time_and_runs_nothing(self) -> None:
         cpu = self._read("src-tauri", "src", "cpu.rs")

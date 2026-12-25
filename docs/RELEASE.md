@@ -119,7 +119,11 @@ diagnostics lie.
 In the release prep PR, also add the target version's entry to `WHATS_NEW` in
 `src/tui/whats_new.py`: three to five one-line items from its `CHANGELOG.md`
 section, the changes a person sees; `tests/test_tui_whats_new.py` fails a
-version that has none.
+version that has none. For `omher` releases, add the matching three to five
+one-line items to `WHATS_NEW` in `apps/omher/src/sidebar/whatsNew.ts`;
+`apps/omher/src/sidebar/whatsNew.test.ts` fails when `apps/omher/package.json`,
+`apps/omher/src-tauri/tauri.conf.json`, and `apps/omher/src-tauri/Cargo.toml`
+carry a version with no entry.
 
 ### Bundled plugin runtime compatibility (maintainer contract)
 

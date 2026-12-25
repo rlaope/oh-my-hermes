@@ -3140,6 +3140,15 @@ export const en = {
   "upd.rowRestarting": "Restarting to install omher {version}…",
   "upd.rowWaiting": "omher {version} is installed and waits for a restart: the sidebar offers Restart again.",
   "upd.rowInstalled": "omher {version} is installed: restart omher to use it.",
+  // What's new dialog (sidebar/whatsNew.ts)
+  "wn.title": "What's new in {version}",
+  "wn.gotIt": "Got it",
+  "wn.releaseNotes": "Full release notes",
+  "wn.empty": "No bundled release notes are listed for omher {version}.",
+  "wn.row": "What's new",
+  "wn.rowAlias": "whats new changelog release notes updates changes version",
+  "wn.rowHint": "See the notable changes in omher {version}.",
+  "wn.open": "View",
   // Report a problem and the input trace (BOUNDARY rule 65)
   "report.row": "Report a problem",
   "report.rowAlias": "report problem bug issue github feedback",

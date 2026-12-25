@@ -97,6 +97,7 @@ export const SETTING_ROWS: Record<"accounts" | "bot" | "general" | "usage" | "me
     { title: "upd.row", alias: "upd.rowAlias" },
     { title: "upd.omh", alias: "upd.omhAlias", when: "local" },
     { title: "upd.hermes", alias: "upd.hermesAlias", when: "local" },
+    { title: "wn.row", alias: "wn.rowAlias" },
     { title: "report.row", alias: "report.rowAlias" },
     { title: "feedback.row", alias: "feedback.rowAlias" },
     { title: "trace.row", alias: "trace.rowAlias" },
