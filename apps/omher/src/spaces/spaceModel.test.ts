@@ -8,9 +8,11 @@ import type { HermesProject, ThreadRow } from "../threads/types";
 import {
   NO_PROJECT_SPACE_ID,
   buildSpaces,
+  defaultSpaceBot,
   formatSpaceSummary,
   matchFolderToProject,
   moveTargetsForBot,
+  newThreadBots,
   type SpaceSummaryLabels,
 } from "./spaceModel";
 
@@ -273,6 +275,61 @@ describe("spaceModel — project grouping, sorting, and summaries (#4112)", () =
       "/work/alpha",
       "/work/beta",
     ]);
+  });
+});
+
+describe("the bot New thread in a Space starts on", () => {
+  const mini: Bot = { ...bot("mac:mini", "Mini"), host: { kind: "ssh", peer: "mac", label: "Mac mini", host: "demo@host.example" } };
+  const online = [mini, bot("kami", "Kami"), bot("friren", "Friren")];
+
+  /** The name the `+` of the Space at `cwd` (null: No project) starts on, with `mac:mini` listed first in it. */
+  function target(cwd: string | null, opts: { added?: string[]; terms?: SessionRec[]; server?: boolean } = {}) {
+    let s = reduce(initialState(), { type: "bots", bots: online });
+    s = { ...s, ui: { ...s.ui, roster: online.map((b) => b.name) } };
+    const projects = { "mac:mini": [proj("r-shared", "Shared", "/work/shared"), proj("r-away", "Away", "/home/demo/away")], friren: [proj("f-shared", "Shared", "/work/shared")] };
+    for (const [name, list] of Object.entries(projects)) {
+      s = reduce(s, { type: "projects", bot: name, data: { supported: true, projects: list, session_projects: {} } });
+    }
+    s = reduce(s, { type: "threads", bot: "mac:mini", threads: [row("r1", "Loose")] });
+    s = reduce(s, { type: "threads", bot: "kami", threads: [row("k1", "In a folder", { cwd: "/work/solo" })] });
+    const space = buildSpaces(s, opts.terms ?? [], opts.added ?? [], [], { noProjectLabel: "No project" }).find((sp) => sp.cwd === cwd)!;
+    return defaultSpaceBot(space, newThreadBots(space, online, !!opts.server), "mac:mini");
+  }
+
+  it("is one of this computer for a folder, and none for a folder only another computer's bots name", () => {
+    expect(target("/work/shared")).toBe("friren"); // the Space's own bot here, before the first one online
+    expect(target("/work/solo")).toBe("kami");
+    expect(target("/home/demo/away")).toBeNull(); // never a bot here with a path from over there
+    // the same path is a folder here too once a terminal or an added folder names it
+    expect(target("/home/demo/away", { terms: [term("s1", "/home/demo/away")] })).toBe("kami");
+    expect(target("/home/demo/away", { added: ["/home/demo/away"] })).toBe("kami");
+    // a folder inside it says nothing about the path itself
+    expect(target("/home/demo/away", { terms: [term("s1", "/home/demo/away/sub")] })).toBeNull();
+    expect(target("/home/demo/away", { added: ["/home/demo/away/sub"] })).toBeNull();
+  });
+
+  it("is given this computer's own folder of a project both computers name by one id, never the path over there", () => {
+    let s = reduce(initialState(), { type: "bots", bots: online });
+    s = { ...s, ui: { ...s.ui, roster: online.map((b) => b.name) } };
+    const list = (name: string, projects: HermesProject[]) => {
+      s = reduce(s, { type: "projects", bot: name, data: { supported: true, projects, session_projects: {} } });
+    };
+    const only = () => buildSpaces(s, [], [], [], { noProjectLabel: "No project" }).find((sp) => sp.name === "App")!;
+    list("mac:mini", [proj("app", "App", "/home/demo/app", { folders: ["/home/demo/app", "/home/demo/lib"] })]);
+    expect(only()).toMatchObject({ cwd: "/home/demo/app", cwdHere: false });
+    // a thread here in another folder of the project over there does not make that project's path one of ours
+    s = reduce(s, { type: "threads", bot: "friren", threads: [row("f1", "Lib", { cwd: "/home/demo/lib" })] });
+    expect(only().threads.map((x) => x.row.thread)).toEqual(["f1"]);
+    expect(only()).toMatchObject({ cwd: "/home/demo/app", cwdHere: false });
+    list("kami", [proj("app", "App", "/work/app")]);
+    expect(only()).toMatchObject({ cwd: "/work/app", cwdHere: true });
+    expect(defaultSpaceBot(only(), newThreadBots(only(), online, false), "mac:mini")).toBe("kami");
+  });
+
+  it("is none for a folder on a server, and any bot, a remote one too, without a folder", () => {
+    expect(target("/work/shared", { server: true })).toBeNull();
+    expect(target(null)).toBe("mac:mini");
+    expect(target(null, { server: true })).toBe("mac:mini");
   });
 });
 

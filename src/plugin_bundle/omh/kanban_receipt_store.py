@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from collections.abc import Mapping
 from pathlib import Path
@@ -49,6 +50,22 @@ def lifecycle_board_ref(board: object) -> str:
     """Stable filesystem-safe identifier for one board slug."""
     slug = normalize_board_slug(board)
     return _sha256_text(f"kanban-lifecycle-board/v1:{slug}")[:24]
+
+
+def normalize_check_id(value: object) -> str:
+    """Keep the declared spelling for receipts, including spaces inside arguments."""
+    return value.strip() if isinstance(value, str) else ""
+
+
+def lifecycle_command_digest(command: object) -> str:
+    """What a receipt records of a check's command line, whose words may be a secret or a local path."""
+    return hashlib.sha256(normalize_check_id(command).encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def lifecycle_workdir_ref(workdir: str | Path) -> str:
+    """Stable identifier for the folder a check ran in. A receipt is shown to people, so it never holds the path."""
+    resolved = os.path.realpath(Path(workdir).expanduser())
+    return hashlib.sha256(b"kanban-lifecycle-workdir/v1:" + os.fsencode(resolved)).hexdigest()
 
 
 def _store_root(omh_home: str | Path, board: object) -> Path:

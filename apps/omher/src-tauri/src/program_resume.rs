@@ -415,8 +415,8 @@ pub fn proc_info(pid: u32) -> Option<Proc> {
 #[cfg(all(unix, not(target_os = "macos")))]
 pub fn proc_info(pid: u32) -> Option<Proc> {
     use std::os::unix::fs::MetadataExt;
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let rest: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+    let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+    let rest: Vec<&str> = crate::fg::proc_stat_fields(&stat)?.split_whitespace().collect();
     // a zombie is gone
     if rest.first() == Some(&"Z") {
         return None;

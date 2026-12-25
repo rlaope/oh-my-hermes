@@ -4892,6 +4892,7 @@ export const zh: Record<Key, string> = {
   "space.moveFailed": "无法移动线程：{error}",
   "space.movedTo": "已移动到 {name}",
   "space.pickBot": "新建线程所用机器人",
+  "space.folderAway": "这个文件夹在另一台电脑上，无法从这里在其中新建线程。",
   "wt.errInvalidFolder": "请输入不含斜杠或 '..' 的单个文件夹名。",
   "wt.errRoot": "无法删除主仓库根目录。",
   "wt.errUnchecked": "Git 无法检查全部文件。请先在主机上检查 worktree。",

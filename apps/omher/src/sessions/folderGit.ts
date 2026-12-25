@@ -109,8 +109,10 @@ export function createFolderGit(deps: FolderGitDeps) {
     for (const key of [...mem.keys()]) forget(key);
   };
   return {
-    /** A header of folder `cwd` is on screen; the returned function says it no longer is. */
+    /** A header of folder `cwd` is on screen; the returned function says it no longer is. "" is no folder of this
+     *  computer (a Space of another one's): nothing is asked about it. */
     show(cwd: string): () => void {
+      if (!cwd) return () => {};
       const key = pathKey(cwd);
       const s = shown.get(key);
       shown.set(key, { path: s?.path ?? cwd, n: (s?.n ?? 0) + 1 });
@@ -233,6 +235,7 @@ export const agentWorking = (states: readonly (Pick<AgentState, "state"> | null 
 export function useFolderGit(cwd: string, el: RefObject<HTMLElement | null>, working: boolean, store: FolderGitStore = folderGit): FolderGitState | null {
   const key = pathKey(cwd);
   useEffect(() => {
+    if (!cwd) return;
     const stop = store === folderGit ? started() : () => {};
     const node = el.current;
     let off: (() => void) | null = null;

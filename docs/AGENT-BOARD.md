@@ -409,7 +409,8 @@ An `omh_dag` goal criterion is `{id, text}` with an optional `check`:
 metacharacters (`; & | $ < > ( ) { }`, backticks or line breaks); any
 other key is refused with `invalid_criteria`. `omh_gather_evidence` compares
 parsed arguments, preserving spaces inside quoted values. Kanban receipt
-reuse compares command strings after trimming leading and trailing whitespace.
+reuse compares SHA-256 digests of the command strings after trimming leading
+and trailing whitespace.
 The tool schema still lists only
 `id` and `text`; the handler accepts `check`.
 
@@ -429,9 +430,14 @@ continues to require that evidence on bound runs.
   must pass that tool's allowlist (by default prefixes such as
   `python3 -m unittest`, `python3 -m compileall`, `git diff --check` and
   some `omh` commands), so a `check` outside it never gets a receipt.
-- On Kanban-bound runs only, an existing `kanban_verification_receipt/v1` for the same task and native
-  run that is `verified` and passed the same command, reused only while the
-  worktree is clean at that receipt's `head_sha`.
+- On Kanban-bound runs only, an existing `kanban_verification_receipt/v1` that `omh coding verify-task`
+  wrote with `ok: true` and `dirty: false`. Every check in it passed, and the `command_digest` of one
+  of them is the digest of this `check`. The task's registered contract must still exist and carry
+  the receipt's `checks_digest`: if it is missing, unreadable or its checks change, run `verify-task` again.
+  The run must have been defined under the current Kanban dispatch (board, task and native run), and
+  the receipt must name that task and run. Its checks must have run in the DAG's own workspace folder
+  (`workdir_ref`, a digest that does not reveal the path; another `--workdir` does not count), and that
+  worktree must still be clean at the receipt's `commit_sha`.
 
 Receipts are kept under `<omh-home>/runtime/kanban_dag_evidence/`, where
 the model's `write_file` and `patch` are blocked; shell writes are not.
