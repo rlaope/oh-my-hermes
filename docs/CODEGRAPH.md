@@ -149,7 +149,12 @@ module the task's files depend on therefore outranks a file that only shares a
 word with the task. With no match and no changed path the restart is uniform,
 which ranks the repository's most-imported modules first. The order is
 deterministic: fixed damping (0.85), iteration cap, and tolerance, with equal
-ranks broken by path.
+ranks broken by path. In that unseeded case, paths under `tests/`, `test/` or
+`e2e/` (and `test_*.py` modules) are ordered after production paths, while a
+task that names a test module still ranks it first. `omh codegraph summary`
+applies the same order to its entrypoint list, listing production entrypoints
+before test entrypoints under the 20-entry cap (`entrypoint_file_count` still
+counts both). `omh codegraph tests --changed` is unaffected.
 
 A coding handoff built with a project root (`omh coding delegate --project-root`)
 reads `.omh/codegraph/codegraph.json` when it exists and attaches the ranked
