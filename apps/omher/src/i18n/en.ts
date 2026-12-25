@@ -4897,6 +4897,7 @@ export const en = {
   "space.moveFailed": "Could not move thread: {error}",
   "space.movedTo": "Moved to {name}",
   "space.pickBot": "Bot for new thread",
+  "space.folderAway": "This folder is on another computer, so a thread can’t start in it from here.",
   "wt.errInvalidFolder": "Enter a single folder name without slashes or '..'.",
   "wt.errRoot": "Cannot remove the main repository root.",
   "wt.errUnchecked": "Git can’t verify every file. Check the worktree on the host before removing it.",

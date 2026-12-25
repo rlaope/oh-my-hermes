@@ -470,6 +470,147 @@ class Effects(BridgeCase):
             self.assertEqual(c.find("prompt.submit"), [])
 
 
+def admitting():
+    """Hermes naming each send's admission in its submit answer: adm-1, adm-2, ..."""
+    seen: list[dict] = []
+
+    def submit(params):
+        seen.append(params)
+        return {"status": "started" if len(seen) == 1 else "queued", "admission_id": f"adm-{len(seen)}",
+                "execution_generation": 4}
+    return submit
+
+
+class RouteNamesItsMessage(BridgeCase):
+    """`thread.route` names the message its turn answered (`input_id` and `admission_key`, as `chat.send` answered
+    them), so the card never quotes one that only waits behind that turn."""
+
+    async def opened(self, env):
+        s = await self.open(env)
+        ok(await s.req("chat.open", bot="kami"))
+        return s, ok(await s.req("thread.create", bot="kami", title="Nightly 빌드"))["thread"], env.clients["kami"]
+
+    async def test_a_bare_route_names_its_own_message_not_the_one_queued_behind_it(self):
+        async with ThreadEnv(HermesStore(), answers={"prompt.submit": admitting()}) as env:
+            s, tid, c = await self.opened(env)
+            a = ok(await s.req("chat.send", bot="kami", text="이 그림 A 봐"))
+            c.push("message.start", {}, admission_id="adm-1")
+            await s.until(lambda ev: any(e["event"] == "turn.start" for e in ev))
+            b = ok(await s.req("chat.send", bot="kami", text="그림 B도", queued=True))
+            # B's turn starts in the same breath: the card is still about A
+            c.push("message.complete", {"text": block({"thread": tid}, "omher-thread-route"), "status": "complete"},
+                   admission_id="adm-1")
+            c.push("message.start", {}, admission_id="adm-2")
+            await s.until(lambda ev: any(e["event"] == "thread.route" for e in ev)
+                          and sum(e["event"] == "turn.start" for e in ev) == 2)
+            ask, = [e for e in s.events if e["event"] == "thread.route"]
+            self.assertNotIn("message", s.kinds())  # the answer was the block alone
+            self.assertNotEqual(a["input_id"], b["input_id"])
+            self.assertEqual((ask["input_id"], ask["admission_key"]), (a["input_id"], a["admission_key"]))
+            c.push("message.complete", {"text": block({"thread": tid}, "omher-thread-route"), "status": "complete"},
+                   admission_id="adm-2")
+            await s.until(lambda ev: sum(e["event"] == "thread.route" for e in ev) == 2)
+            later = [e for e in s.events if e["event"] == "thread.route"][-1]
+            self.assertEqual((later["input_id"], later["admission_key"]), (b["input_id"], b["admission_key"]))
+
+    async def test_a_gateway_that_names_no_admission_still_names_the_input(self):
+        async with ThreadEnv(HermesStore()) as env:
+            s, tid, c = await self.opened(env)
+            a = ok(await s.req("chat.send", bot="kami", text="이어서"))
+            c.push("message.start")
+            c.push("message.complete", {"text": block({"thread": tid}, "omher-thread-route"), "status": "complete"})
+            await s.until(lambda ev: any(e["event"] == "thread.route" for e in ev))
+            ask = next(e for e in s.events if e["event"] == "thread.route")
+            self.assertEqual(ask["input_id"], a["input_id"])
+            self.assertNotIn("admission_key", ask)
+
+    async def steer(self, s, c, text):
+        """A steer the turn reads with its next tool result."""
+        ok(await s.req("chat.steer", bot="kami", text=text))
+        c.push("tool.start", {"tool_id": f"t-{text}", "name": "terminal", "context": "ls"})
+        c.push("tool.complete", {"tool_id": f"t-{text}", "name": "terminal", "result": "{}"})
+        await s.until(lambda ev: any(e["event"] == "tool.end" and e["tool_id"] == f"t-{text}" for e in ev))
+
+    async def test_a_route_names_the_steer_it_answers_not_one_that_came_after_the_block(self):
+        async with ThreadEnv(HermesStore(), answers={"prompt.submit": admitting()}) as env:
+            s, tid, c = await self.opened(env)
+            c.answers["session.steer"] = {"status": "queued", "execution_generation": 4}
+            a = ok(await s.req("chat.send", bot="kami", text="시작해"))
+            c.push("message.start", {}, admission_id="adm-1")
+            await s.until(lambda ev: any(e["event"] == "turn.start" for e in ev))
+            await self.steer(s, c, "그 스레드로")
+            c.push("message.interim", {"text": block({"thread": tid}, "omher-thread-route")})
+            await s.until(lambda ev: any(e["event"] == "progress" for e in ev))
+            await self.steer(s, c, "그리고 빨리")
+            c.push("message.complete", {"text": "네.", "status": "complete"})
+            await s.until(lambda ev: any(e["event"] == "thread.route" for e in ev))
+            ask = next(e for e in s.events if e["event"] == "thread.route")
+            self.assertEqual((ask["steer"], ask["admission_key"]), ("그 스레드로", a["admission_key"]))
+            self.assertNotIn("input_id", ask)  # that would be the send which started the turn, another message
+
+    async def test_two_steers_read_at_once_name_the_last_certain_one(self):
+        for answers, want in ((["queued", "queued"], 1), (["queued", "odd"], 0)):
+            with self.subTest(answers=answers):
+                async with ThreadEnv(HermesStore(), answers={"prompt.submit": admitting()}) as env:
+                    s, tid, c = await self.opened(env)
+                    ok(await s.req("chat.send", bot="kami", text="시작해"))
+                    c.push("message.start", {}, admission_id="adm-1")
+                    await s.until(lambda ev: any(e["event"] == "turn.start" for e in ev))
+                    for n, status in enumerate(answers):
+                        c.answers["session.steer"] = {"status": status, "execution_generation": 4}
+                        ok(await s.req("chat.steer", bot="kami", text=f"steer {n}"))
+                    c.push("tool.start", {"tool_id": "t1", "name": "terminal", "context": "ls"})
+                    c.push("tool.complete", {"tool_id": "t1", "name": "terminal", "result": "{}"})
+                    c.push("message.complete", {"text": block({"thread": tid}, "omher-thread-route"), "status": "complete"})
+                    await s.until(lambda ev: any(e["event"] == "thread.route" for e in ev))
+                    ask = next(e for e in s.events if e["event"] == "thread.route")
+                    self.assertEqual((ask["steer"], ask.get("input_id")), (f"steer {want}", None))
+
+    async def test_a_steer_after_the_block_and_a_start_not_seen_keep_the_right_message(self):
+        async with ThreadEnv(HermesStore(), answers={"prompt.submit": admitting()}) as env:
+            s, tid, c = await self.opened(env)
+            c.answers["session.steer"] = {"status": "queued", "execution_generation": 4}
+            a = ok(await s.req("chat.send", bot="kami", text="이어서"))
+            c.push("message.start", {}, admission_id="adm-1")
+            c.push("message.interim", {"text": block({"thread": tid}, "omher-thread-route")})
+            await s.until(lambda ev: any(e["event"] == "progress" for e in ev))
+            await self.steer(s, c, "그리고 빨리")
+            c.push("message.complete", {"text": "네.", "status": "complete"})
+            await s.until(lambda ev: any(e["event"] == "thread.route" for e in ev))
+            ask = next(e for e in s.events if e["event"] == "thread.route")
+            self.assertEqual((ask["input_id"], ask["admission_key"]), (a["input_id"], a["admission_key"]))
+            self.assertNotIn("steer", ask)
+            s.events.clear()
+            # the bridge joined a running turn: only its end names the admission
+            c.push("message.complete", {"text": block({"thread": tid}, "omher-thread-route"), "status": "complete",
+                                        "admission_id": "adm-9"})
+            await s.until(lambda ev: any(e["event"] == "thread.route" for e in ev))
+            ask = next(e for e in s.events if e["event"] == "thread.route")
+            self.assertNotIn("input_id", ask)
+            self.assertEqual(ask["admission_key"], ob._admission_key("adm-9")["admission_key"])
+
+    async def test_a_background_turn_named_only_in_the_payload_never_takes_the_waiting_message(self):
+        """`turn.start` reads the admission from the envelope, else from the payload. Whose turn it is reads the same
+        one: a background turn that named itself in the payload took the person's queued send as its own."""
+        async with ThreadEnv(HermesStore(), answers={"prompt.submit": admitting()}) as env:
+            s, tid, c = await self.opened(env)
+            a = ok(await s.req("chat.send", bot="kami", text="그림 A 봐"))
+            route = {"text": block({"thread": tid}, "omher-thread-route"), "status": "complete"}
+            for aid, want in (("cron-1", None), ("adm-1", a["input_id"])):
+                s.events.clear()
+                c.push("message.start", {"admission_id": aid})
+                if want:
+                    c.push("message.start", {"admission_id": aid})  # sent again on a reconnect: still one start
+                c.push("message.complete", route)
+                await s.until(lambda ev: any(e["event"] == "thread.route" for e in ev)
+                              and any(e["event"] == "turn.end" for e in ev))
+                start, = [e for e in s.events if e["event"] == "turn.start"]
+                ask, = [e for e in s.events if e["event"] == "thread.route"]
+                self.assertEqual(ask.get("input_id"), want)
+                self.assertEqual(ask["admission_key"], start["admission_key"])
+                self.assertEqual(start["admission_key"], ob._admission_key(aid)["admission_key"])
+
+
 class NotAsked(BridgeCase):
     """A block opens threads only in a turn the person started (their chat.send) or steered. In any other main-chat
     turn (a background completion, an automation's delivery, a turn this bridge did not see start) it opens nothing,

@@ -3,6 +3,7 @@
 // update the thread, Needs you, and the sidebar), Running, Finished, and secondary Tasks & changed files.
 import { useEffect, useMemo, useRef, useState } from "react";
 import Cards from "../chat/cards/Cards.slot";
+import { useServerMode } from "../app/remote";
 import { t } from "../i18n";
 import { shortTime } from "../app/time";
 import { isTerminalRec, tildePath } from "../sessions/agents";
@@ -18,7 +19,7 @@ import { selectSidebarBots, useStore } from "../state/store";
 import { StatusGlyph } from "../threads/StatusGlyph";
 import { Avatar, PlusIcon } from "../ui";
 import { MoveToProjectButton } from "./MoveToProjectMenu";
-import { buildSpaces, type SpaceThreadEntry } from "./spaceModel";
+import { buildSpaces, canMoveThread, defaultSpaceBot, newThreadBots, type SpaceThreadEntry } from "./spaceModel";
 import "../pages/pages.css";
 import "./spaces.css";
 
@@ -28,6 +29,7 @@ export function SpacePage({ spaceId }: { spaceId: string }) {
   const folders = useFolderPrefs();
   const pendingReqs = usePendingRequests();
   const termAsks = useTermAsks();
+  const server = useServerMode().mode === "remote";
   const headRef = useRef<HTMLElement>(null);
 
   const localTerms = useMemo(
@@ -57,19 +59,13 @@ export function SpacePage({ spaceId }: { spaceId: string }) {
   const space = useMemo(() => spaces.find((sp) => sp.id === spaceId) ?? null, [spaces, spaceId]);
 
   const onlineBots = useMemo(() => selectSidebarBots(s).filter((b) => b.status !== "offline"), [s]);
-  const defaultBot = useMemo(() => {
-    if (space) {
-      for (const b of space.bots) {
-        if (onlineBots.some((x) => x.name === b)) return b;
-      }
-    }
-    if (s.selectedBot && onlineBots.some((x) => x.name === s.selectedBot)) return s.selectedBot;
-    return onlineBots[0]?.name ?? "";
-  }, [space, onlineBots, s.selectedBot]);
+  const startBots = useMemo(() => (space ? newThreadBots(space, onlineBots, server) : []), [space, onlineBots, server]);
+  const defaultBot = useMemo(() => (space && defaultSpaceBot(space, startBots, s.selectedBot)) ?? "", [space, startBots, s.selectedBot]);
   const [pickedBot, setPickedBot] = useState<string>(defaultBot);
+  const picked = startBots.some((b) => b.name === pickedBot);
   useEffect(() => {
-    if (!pickedBot || !onlineBots.some((b) => b.name === pickedBot)) setPickedBot(defaultBot);
-  }, [defaultBot, onlineBots, pickedBot]);
+    if (!picked) setPickedBot(defaultBot);
+  }, [defaultBot, picked]);
 
   // Ensure any waiting thread in this Space has its messages/ask cards loaded so the user can answer inline.
   useEffect(() => {
@@ -89,7 +85,9 @@ export function SpacePage({ spaceId }: { spaceId: string }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [s]);
 
-  const git = useFolderGit(space?.cwd ?? "", headRef, false);
+  // a path on another computer means nothing to this one's git, or names some other folder here
+  const folderAway = !!space?.cwd && (server || !space.cwdHere);
+  const git = useFolderGit((!folderAway && space?.cwd) || "", headRef, false);
   const gitSummary = git ? gitFace(git) : null;
 
   if (!space) {
@@ -124,7 +122,8 @@ export function SpacePage({ spaceId }: { spaceId: string }) {
     })),
   );
   const hasSecondary = openPlans.length > 0 || (git && git.changed > 0);
-  const activeBot = pickedBot || defaultBot;
+  // a bot picked in another Space may not work in this one's folder
+  const activeBot = picked ? pickedBot : defaultBot;
 
   const renderThreadRow = (entry: SpaceThreadEntry) => {
     const title = entry.row.title || t("thread.untitled");
@@ -147,7 +146,7 @@ export function SpacePage({ spaceId }: { spaceId: string }) {
           {detail && <span className="sp-card-detail">{detail}</span>}
           {entry.previewTs > 0 && <span className="sp-card-time">{shortTime(entry.previewTs)}</span>}
         </button>
-        {entry.bot.status !== "offline" && !entry.bot.host && (
+        {canMoveThread(entry.bot, server) && (
           <MoveToProjectButton
             bot={entry.bot.name}
             thread={entry.row.thread}
@@ -174,7 +173,7 @@ export function SpacePage({ spaceId }: { spaceId: string }) {
           )}
         </div>
         <div className="sp-page-actions">
-          {onlineBots.length > 1 && (
+          {startBots.length > 1 && (
             <select
               className="sp-bot-select"
               aria-label={t("space.pickBot")}
@@ -182,7 +181,7 @@ export function SpacePage({ spaceId }: { spaceId: string }) {
               onChange={(e) => setPickedBot(e.target.value)}
               data-testid="space-page-bot-select"
             >
-              {onlineBots.map((b) => (
+              {startBots.map((b) => (
                 <option key={b.name} value={b.name}>
                   {b.display_name || b.name}
                 </option>
@@ -193,6 +192,7 @@ export function SpacePage({ spaceId }: { spaceId: string }) {
             type="button"
             className="sp-new-btn"
             disabled={!activeBot}
+            title={folderAway ? t("space.folderAway") : undefined}
             data-testid="space-page-new-thread"
             onClick={() => {
               if (!activeBot) return;

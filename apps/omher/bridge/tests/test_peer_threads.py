@@ -17,7 +17,7 @@ sys.path.insert(0, str(HERE.parent))
 
 import omher_bridge as ob  # noqa: E402
 from test_bridge import BridgeCase  # noqa: E402
-from test_thread_split import block  # noqa: E402
+from test_thread_split import admitting, block  # noqa: E402
 from test_threads import HermesStore, ThreadEnv, ok  # noqa: E402
 
 PEER_TOKEN = "cd" * 16
@@ -119,6 +119,58 @@ class PeerThreads(BridgeCase):
                     self.assertEqual((answer["role"], answer["text"]), ("assistant", reply))
                     listed, = ok(await s.req("thread.list", bot=bot))["threads"]
                     self.assertEqual((listed["thread"], listed["title"], listed["split"]), (tid, task["title"], True))
+
+    async def test_a_thread_the_other_computers_bot_opens_in_a_project_brings_no_folder_here(self):
+        """Rule 31: `thread.split` (and `thread.added`) of a peer's bot name a folder on that computer. The announcement
+        crosses, the path does not; a bot of this computer keeps its own."""
+        async with AsyncExitStack() as stack:
+            local, remote, s = await self._two(stack)
+            ok(await s.req("chat.open", bot="kami"))
+            for env, bot, name in ((local, "kami", "kami"), (remote, "mac:mini", "mini")):
+                with self.subTest(bot=bot):
+                    folder = env.home / "fitness-app"
+                    folder.mkdir()
+                    client = env.clients[name]
+                    client.answers["projects.tree"] = {"projects": [
+                        {"id": "prj-fit", "label": "Fitness App", "path": str(folder), "folders": [str(folder)]}]}
+                    ok(await s.req("chat.send", bot=bot, text="Split out this task"))
+                    client.push("message.start")
+                    client.push("message.complete", {"status": "complete", "text": block(
+                        {"title": "Goal picker", "task": "Build it", "project": "Fitness App"})})
+                    await s.until(lambda ev: any(e["event"] == "thread.split" and e["bot"] == bot for e in ev))
+                    # the thread itself did start in the project's folder, on its own computer
+                    self.assertEqual(client.find("session.create")[-1]["cwd"], str(folder))
+                    row = next(e for e in s.events if e["event"] == "thread.split" and e["bot"] == bot)
+                    if bot == "kami":
+                        self.assertEqual(row["cwd"], str(folder))
+                    else:
+                        self.assertNotIn("cwd", row)
+                        self.assertNotIn(str(folder), str([e for e in s.events if e["bot"] == bot]))
+                    self.assertEqual((row["title"], row["task"]), ("Goal picker", "Build it"))
+                    ok(await s.req("thread.open", bot=bot, thread=row["thread"]))  # its id was still learned
+            link = local.bridge.peers["mac"]
+            for event in ("thread.added", "thread.moved"):
+                await local.bridge._peer_event(link, {"event": event, "bot": "mini", "thread": "stored-th-7", "title": "",
+                                                      "cwd": "/home/demo/app"})
+                await s.until(lambda ev: any(e["event"] == event and e.get("thread") == "stored-th-7" for e in ev))
+                self.assertFalse(next(e for e in s.events if e["event"] == event and e.get("thread") == "stored-th-7").get("cwd"))
+
+    async def test_a_route_card_of_the_other_computers_bot_names_its_own_message(self):
+        async with AsyncExitStack() as stack:
+            local, remote, s = await self._two(stack)
+            tid = ok(await s.req("thread.create", bot="mac:mini", title="Nightly"))["thread"]
+            c = remote.clients["mini"]
+            c.answers["prompt.submit"] = admitting()
+            a = ok(await s.req("chat.send", bot="mac:mini", text="look at picture A"))
+            c.push("message.start", {}, admission_id="adm-1")
+            await s.until(lambda ev: any(e["event"] == "turn.start" and e["bot"] == "mac:mini" for e in ev))
+            b = ok(await s.req("chat.send", bot="mac:mini", text="and picture B", queued=True))
+            c.push("message.complete", {"text": block({"thread": tid}, "omher-thread-route"), "status": "complete"})
+            await s.until(lambda ev: any(e["event"] == "thread.route" for e in ev))
+            ask = next(e for e in s.events if e["event"] == "thread.route")
+            self.assertEqual((ask["bot"], ask["thread"]), ("mac:mini", tid))
+            self.assertEqual((ask["input_id"], ask["admission_key"]), (a["input_id"], a["admission_key"]))
+            self.assertNotEqual(ask["input_id"], b["input_id"])
 
     async def test_a_listed_thread_crosses_after_a_restart_of_this_bridge(self):
         async with AsyncExitStack() as stack:

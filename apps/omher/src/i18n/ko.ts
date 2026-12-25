@@ -4892,6 +4892,7 @@ export const ko: Record<Key, string> = {
   "space.moveFailed": "스레드를 이동하지 못했어요: {error}",
   "space.movedTo": "{name} 프로젝트로 이동했어요",
   "space.pickBot": "새 스레드 봇",
+  "space.folderAway": "이 폴더는 다른 컴퓨터에 있어서 여기서는 그 안에 스레드를 시작할 수 없어요.",
   "wt.errInvalidFolder": "슬래시나 '..' 없는 단일 폴더 이름을 입력해 주세요.",
   "wt.errRoot": "기본 저장소 루트는 삭제할 수 없어요.",
   "wt.errUnchecked": "Git이 모든 파일의 변경 여부를 확인하지 못했어요. 삭제 전에 호스트에서 worktree를 확인하세요.",

@@ -4,6 +4,15 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Discord, Telegram and Slack hand project work over too.** After `omh setup`
+  only the terminal chat and the app could file a card; in a messenger the chat did
+  the work itself and nothing said so. Now ten chats can, connected before or after.
+  Every other place, such as a webhook, email or a plugin's platform, keeps the tools
+  it had. What you switched off in `hermes tools` stays off, and `omh doctor` names a
+  chat that cannot hand over and the command that changes it. Whoever
+  installed 7.0.0 runs `omh handover off` and then `omh handover on` once after the
+  update.
+
 - **`omh setup` asks nothing and ends by telling you whether your agent answers.**
   It asked up to seven questions. Now it uses safe defaults and sends your agent
   one message (one model call; `--skip-test` leaves it out), also with `--yes`,

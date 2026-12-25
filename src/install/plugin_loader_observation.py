@@ -41,6 +41,16 @@ payload = {
 }
 print("OMH_PLUGIN_LOADER_OBSERVATION=" + json.dumps(payload, sort_keys=True))
 """
+_BOARD_SCRIPT = r"""
+import json
+import sys
+
+from hermes_cli.config import load_config
+from hermes_cli.tools_config import _get_platform_tools
+
+config = load_config()
+print("OMH_PLUGIN_LOADER_OBSERVATION=" + json.dumps({"board": [place for place in sys.argv[1:] if "kanban" in _get_platform_tools(config, place)]}))
+"""
 
 
 def observe_real_loader_registration(
@@ -136,6 +146,20 @@ def observe_real_loader_registration(
     }
 
 
+def places_with_board(config_text: str, places: list[str], hermes_home: Path) -> list[str] | None:
+    """Those of `places` (`cli`, `discord`) whose sessions get Hermes' `kanban` tools under this config, asked of Hermes; None without an answer."""
+    root = resolve_hermes_code_root(hermes_home)
+    with TemporaryDirectory(prefix="omh-hermes-tools-") as tmp:
+        (Path(tmp) / "config.yaml").write_text(config_text, encoding="utf-8")
+        env = _probe_env(Path(tmp), root)
+        try:
+            command = _loader_command(None, root, subprocess_runner_exact_env, env, 60, _BOARD_SCRIPT)
+            payload = _parse_observation(subprocess_runner_exact_env([*command, *places], 60, env))
+        except (_RuntimeUnavailable, OSError, subprocess.TimeoutExpired):
+            return None
+    return payload["board"] if payload else None
+
+
 def resolve_hermes_code_root(hermes_home: Path) -> Path:
     """The Hermes checkout a home runs from: its own, else the Hermes root's.
 
@@ -191,17 +215,17 @@ class _RuntimeUnavailable(ValueError):
     """A present runtime is distinct from an absent installation."""
 
 
-def _loader_command(python, root, execute, env, timeout):
+def _loader_command(python, root, execute, env, timeout, script=_PROBE_SCRIPT):
     override = python or _hermes_python_override()
     if override is not None:
         if not override.is_file():
             raise _RuntimeUnavailable("hermes_python_override_missing")
-        return [str(override), "-c", _PROBE_SCRIPT]
+        return [str(override), "-c", script]
     launcher = shutil.which("hermes")
     if launcher:
         direct = _python_shebang(Path(launcher))
         if direct is not None:
-            return [str(direct), "-c", _PROBE_SCRIPT]
+            return [str(direct), "-c", script]
         try:
             result = execute([launcher, "--print-runtime-command"], min(timeout, 15), env)
             argv = json.loads(result.stdout) if result.returncode == 0 else None
@@ -232,10 +256,10 @@ def _loader_command(python, root, execute, env, timeout):
                  "assert selected.is_dir(), 'pm_dependency_site_absent'; "
                  "site.addsitedir(str(selected)); "
                  f"sys.path.insert(0, {str(root)!r}); ")
-        return [argv[0], "-I", "-c", setup + _PROBE_SCRIPT]
+        return [argv[0], "-I", "-c", setup + script]
     legacy = Path.home() / ".hermes" / "hermes-agent" / "venv" / "bin" / "python"
     if legacy.is_file():
-        return [str(legacy), "-c", _PROBE_SCRIPT]
+        return [str(legacy), "-c", script]
     raise _RuntimeUnavailable("hermes_not_installed")
 
 
@@ -349,4 +373,4 @@ def _not_observed(reason: str, *, detail: str = "") -> dict[str, Any]:
     }
 
 
-__all__ = ["observe_real_loader_registration", "resolve_hermes_code_root"]
+__all__ = ["observe_real_loader_registration", "places_with_board", "resolve_hermes_code_root"]
