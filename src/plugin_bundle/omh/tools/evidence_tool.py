@@ -277,11 +277,11 @@ def _project_root(args: dict, kwargs: dict) -> Path | dict[str, str]:
 
 def _inside(value: Any, root: Path) -> Path | None:
     """The path it names when that is in `root`. A text with a lone surrogate names none."""
-    path = runtime_paths.expand_input_path(value)
     try:
-        return root / path.resolve().relative_to(root)
-    except ValueError:
+        path = runtime_paths.expand_input_path(value).resolve()
+    except UnicodeError:
         return None
+    return path if path.is_relative_to(root) else None
 
 
 def _workdir(args: dict, project_root: Path) -> Path | dict[str, str]:

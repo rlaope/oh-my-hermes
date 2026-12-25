@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from _cli_harness import run_cli
 from _local_package import load_local_package
 
 load_local_package()
@@ -40,6 +41,25 @@ from omh.record_revision import (
 
 
 class GoalLedgerTests(unittest.TestCase):
+    def test_goal_status_lists_a_damaged_goal_as_unreadable_and_names_a_cut_off_file(self) -> None:
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            create_goal_ledger(paths, "A goal", ["Done"], goal_id="good")
+            damaged = {"empty": {}, "half": {"status": "complete"}, "hollow": {"acceptance_criteria": [{}]}}
+            for name, data in damaged.items():
+                goal_ledger_path(paths, name).parent.mkdir()
+                goal_ledger_path(paths, name).write_text(json.dumps(data), encoding="utf-8")
+            command = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home), "goal", "status"]
+            status, stdout, stderr = run_cli(command)
+            self.assertEqual(status, 0, stderr)
+            self.assertEqual({goal["goal_id"]: goal["status"] for goal in json.loads(stdout)["goals"]},
+                             {"good": "active", **dict.fromkeys(damaged, "unreadable")})
+
+            goal_ledger_path(paths, "half").write_text('{"status": ', encoding="utf-8")
+            status, _, stderr = run_cli(command)
+            self.assertEqual(status, 2)
+            self.assertIn(str(goal_ledger_path(paths, "half")), stderr)
+
     def test_create_goal_ledger_is_metadata_only_and_private(self) -> None:
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")

@@ -130,6 +130,13 @@ class EvidenceProbeBoundsTests(unittest.TestCase):
                 self.assertEqual(result["error"], "project_root must be the host working directory or inside it")
         self.child.assert_not_called()
 
+    def test_half_an_emoji_in_a_path_is_refused_and_not_a_crash(self) -> None:
+        for field in ("project_root", "workdir"):
+            for path in ("\ud83d", "~/\ud83d", str(self.host_cwd / "\ud83d")):
+                with self.subTest(field=field, path=ascii(path)):
+                    self.assertIn("must", self.gather(["python -m unittest"], **{field: path})["error"])
+        self.child.assert_not_called()
+
     def test_a_symlink_inside_the_working_directory_cannot_leave_it(self) -> None:
         link = self.host_cwd / "escape"
         try:

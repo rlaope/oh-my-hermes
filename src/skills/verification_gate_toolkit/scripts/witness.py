@@ -184,7 +184,7 @@ def empty_run_reason(output):
         total, skipped = summary.groups()
         if total == "0":
             return "no_tests_ran"
-        if total == skipped:
+        if int(skipped or 0) >= int(total):  # more when a whole class was skipped: that adds a skip and no test
             return "all_tests_skipped"
     # pytest's terse summary and its default banner carry the same counts.
     last = tail.rsplit("\n", 1)[-1].strip("= ")

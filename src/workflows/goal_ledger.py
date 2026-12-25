@@ -456,8 +456,11 @@ def list_goal_ledgers(paths: OmhPaths) -> list[dict[str, Any]]:
         return []
     ledgers: list[dict[str, Any]] = []
     for goal_json in sorted(paths.goals_dir.glob("*/goal.json")):
-        if data := read_json_object(goal_json):
-            ledgers.append({**data, "goal_id": goal_json.parent.name})
+        data = read_json_object(goal_json)
+        if data is not None:
+            goal = {**data, "goal_id": goal_json.parent.name}
+            ledgers.append(goal if validate_goal_ledger(goal)["ok"] else
+                           {"goal_id": goal["goal_id"], "status": "unreadable", "objective_summary": "", "acceptance_criteria": []})
     return ledgers
 
 

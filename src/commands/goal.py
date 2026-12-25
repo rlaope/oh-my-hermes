@@ -213,10 +213,10 @@ def cmd_goal_status(args: argparse.Namespace) -> int:
             "goals": [
                 {
                     "goal_id": goal["goal_id"],
-                    "status": goal.get("status", "unreadable"),
-                    "objective_summary": goal.get("objective_summary", ""),
-                    "criteria_total": len(goal.get("acceptance_criteria", [])),
-                    "criteria_satisfied": len([item for item in goal.get("acceptance_criteria", []) if item["status"] == "satisfied"]),
+                    "status": goal["status"],
+                    "objective_summary": goal["objective_summary"],
+                    "criteria_total": len(goal["acceptance_criteria"]),
+                    "criteria_satisfied": len([item for item in goal["acceptance_criteria"] if item["status"] == "satisfied"]),
                 }
                 for goal in goals
             ]
