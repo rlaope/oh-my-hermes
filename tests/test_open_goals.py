@@ -105,6 +105,8 @@ class GoalCase(chats.BoardCase):
             self.assertIsNotNone(run, "no worker could start")
         self.runs[tid] = str(run.current_run_id)
         ecosystem_hooks.kanban_task_claimed(task_id=tid, board="default", assignee="default", run_id=run.current_run_id)
+        with kbc.connect_closing() as conn, kb.write_txn(conn):  # last of all, also when OMH has parked the card at that claim
+            kb._append_event(conn, tid, "spawned", {"pid": 1}, run_id=run.current_run_id)
 
     def worker(self, tid: str, tool: str, hooked: bool = True, **args) -> dict:
         """One tool call of the card's worker, through OMH's hooks and Hermes' own handler; not `hooked`: it dies before the second hook."""

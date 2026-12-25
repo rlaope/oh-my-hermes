@@ -315,9 +315,11 @@ def look(home: Path) -> str:
         if (path := kanban_board_reader.kanban_db_path(home, board)) is None or not path.is_file():
             continue
         with kanban_db_connect.connect_closing(board=board) as conn:
-            for card in conn.execute("SELECT t.*, e.payload AS made FROM tasks t JOIN task_events e ON e.task_id = t.id AND e.kind = ? "
-                                     "WHERE t.status != 'archived' ORDER BY t.created_at, t.rowid", (card_contract.GOAL,)).fetchall():
-                if json.loads(card["made"])["home"] == str(home) and card_contract.goal(conn, card["id"], card["body"]):
+            for task, made in conn.execute("SELECT t.id, e.payload FROM tasks t JOIN task_events e ON e.task_id = t.id AND e.kind = ? "
+                                           "WHERE t.status != 'archived' ORDER BY t.created_at, t.rowid", (card_contract.GOAL,)).fetchall():
+                # as it is now: the cards before it may have taken an hour
+                card = conn.execute("SELECT * FROM tasks WHERE id = ? AND status != 'archived'", (task,)).fetchone()
+                if card and json.loads(made)["home"] == str(home) and card_contract.goal(conn, task, card["body"]):
                     line = main_session._safe(_moved, conn, card, now, home, board, failed="failed: OMH could not read or move this card")
                     lines += [f"- {card['title']} ({card['id']}): {line}"] if line else []
     return "\n".join([*(main_session._safe(_before) or ()), *(lines or ["Nothing to do: no goal is open."])])
@@ -343,9 +345,10 @@ def _moved(conn: sqlite3.Connection, card: sqlite3.Row, now: float, home: Path, 
 
 
 def _stands(conn: sqlite3.Connection, task: str, now: float) -> tuple[sqlite3.Row | None, dict[str, Any], float]:
-    """(The last event that says how the card stands, its payload, when the next run is due.)"""
+    """(The last event that says how the card stands, its payload, when the next run is due.) Hermes writes `spawned` for a run that OMH has parked, too."""
     event = conn.execute("SELECT id, kind, payload, created_at FROM task_events WHERE task_id = ? AND kind IN "
-                         "('spawned', 'spawn_failed', 'scheduled', 'completed', 'gave_up', 'blocked', 'block_loop_detected') ORDER BY id DESC LIMIT 1",
+                         "('spawned', 'spawn_failed', 'scheduled', 'completed', 'gave_up', 'blocked', 'block_loop_detected') AND NOT (kind = 'spawned' AND "
+                         "EXISTS (SELECT 1 FROM task_events e WHERE e.run_id = task_events.run_id AND e.kind = 'scheduled')) ORDER BY id DESC LIMIT 1",
                          (task,)).fetchone()
     payload = event and json.loads(event["payload"] or "{}") or {}
     return event, payload, _due(_said(payload)) or (event["created_at"] if event else now) + _DAY
@@ -385,7 +388,8 @@ def _step(conn: sqlite3.Connection, card: sqlite3.Row, now: float) -> str:
     last = f"{' '.join(_NEXT.sub('', _said(payload)).split())[:300] or 'no word from the last run'}{news and '; '}{news}"
     if now < due:
         return f"nothing to do before {_at(due)}. Last: {last}"
-    runs = [row[0] for row in conn.execute("SELECT started_at FROM task_runs WHERE task_id = ? AND started_at > ? ORDER BY id DESC", (task, now - _DAY))]
+    runs = [row[0] for row in conn.execute("SELECT started_at FROM task_runs WHERE task_id = ? AND started_at > ? AND COALESCE(summary, '') NOT LIKE "
+                                           "'OMH looks at it first.%' ORDER BY id DESC", (task, now - _DAY))]  # in such a one no model was called
     if len(runs) >= _RUNS_A_DAY:
         return f"over the limit of {_RUNS_A_DAY} runs in 24 hours, next after {_at(runs[_RUNS_A_DAY - 1] + _DAY)}. Last: {last}"
     if not kanban_db.unblock_task(conn, task):

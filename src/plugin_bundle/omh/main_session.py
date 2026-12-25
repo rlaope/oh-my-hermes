@@ -132,7 +132,7 @@ class _Turn:
     marks: dict[str, int] = field(default_factory=dict)  # what counts as told once that answer is out
     looks: int = 0
     replies: dict[str, str] = field(default_factory=dict)  # tool call that wrote a card -> what the chat wrote above it for the person
-    baselines: dict[str, tuple[float, float]] = field(default_factory=dict)  # tool call -> what the metric of its Outcome gave
+    baselines: dict[str, dict[str, Any]] = field(default_factory=dict)  # tool call -> what the metric of its Outcome gave
     words: str = ""  # what the person just wrote
     waiting: dict[str, tuple[str, int]] = field(default_factory=dict)  # task -> board and event of a question shown before
     restarted: set[str] = field(default_factory=set)  # tasks this turn put back to work
@@ -673,7 +673,7 @@ def _card(turn: _Turn, name: str, args: Mapping[str, Any], call: str, reply: str
     return {"action": "modify", "args": changed} if changed else None
 
 
-def _baseline(turn: _Turn, card: str, folder: Any) -> tuple[float, float] | str:
+def _baseline(turn: _Turn, card: str, folder: Any) -> dict[str, Any] | str:
     try:
         return outcome_card.baseline(card, str(folder or ""), turn.home)
     except ValueError as problem:
@@ -806,7 +806,7 @@ def after_tool(kwargs: Mapping[str, Any], args: object) -> None:
             _safe(_stopped, turn, str(args.get("task_id")))
 
 
-def _filed(turn: _Turn, args: Mapping[str, Any], result: str, value: tuple[float, float] | None) -> None:
+def _filed(turn: _Turn, args: Mapping[str, Any], result: str, value: dict[str, Any] | None) -> None:
     from hermes_cli import kanban_db_connect, kanban_db_notify
 
     created = json.loads(result)

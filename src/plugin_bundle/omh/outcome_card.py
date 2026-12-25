@@ -31,7 +31,9 @@ _LINE: Final = re.compile(r"^[ \t#*]*(metric|target|budget)[ \t*]*:[ \t*]*(.*?)[
 _N: Final = r"(?:\d{1,3}(?:[,_]\d{3}){1,99}|\d{1,300})(?:\.\d+)?(?![,_.]?\d|e[-+]?\d)"  # read whole or not at all, and never too long for a float
 _TARGET: Final = re.compile(rf"(keep[\s*]+)?(at most|at least|<=|>=|≤|≥)\s*([-+]?{_N})", re.IGNORECASE)
 _BUDGET: Final = re.compile(rf"(?<![-−+.,\w])({_N})\s*(k|m|thousand|million)?\s*tokens?\b", re.IGNORECASE)
-_NUMBER: Final = re.compile(rf"(?<!\S)([-+]?{_N})(?:%|[a-z]{{1,3}})?(?!\S)", re.IGNORECASE)
+_NUMBER: Final = re.compile(rf"(?<!\S)([-+]?{_N})(%|[a-z]{{1,3}})?(?!\S)(?:\s+(%|[^\W\d_]+)(?!\w|[\w/.-]*\.\w))?", re.IGNORECASE)  # with its unit, not a file's name
+_PARTS: Final = {"folder": "folder", "command": "command", "most": "target", "target": "target", "keep": "target", "budget": "budget",
+                 "held": "measuring script"}  # of `Terms`, as the person reads them
 HOW: Final = (  # the chat reads it when it files such a card, not in every turn
     "an Outcome has three lines of its own, also for a number that is only to be watched: a worker starts when it leaves its range and does then what "
     "Constraints allow, even if that is only to tell the person. `Metric:` is in code marks the one command that prints the number alone on its last "
@@ -76,6 +78,7 @@ class State:
     answered: bool = False  # they said yes, and nothing followed: Hermes ended in between
     given_up: str = ""  # Hermes gave up on its worker, and none has worked since: "new" until OMH looks, then "seen"
     done: str = ""  # which Done when OMH has last looked at, or was there when the card was filed
+    unit: str | None = None  # of the first number, which nothing else on the card says; one in another unit is none
     last: tuple[float, float] | None = None  # the last number that came, and how much its own readings differed
     before: tuple[float, float] | None = None  # the same for the one that the next runs have to improve
     helped: int = 0  # the last run that improved it, or after which all was as it should be, or the last one before their yes
@@ -150,8 +153,8 @@ def _held(argv: list[str], folder: str) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest() if script and path.is_file() else ""
 
 
-def measure(asked: Terms, seconds: float = _SECONDS) -> float:
-    """The one number on the last line the command prints; `ValueError` when there is none."""
+def measure(asked: Terms, seconds: float = _SECONDS) -> tuple[float, str]:
+    """The one number on the last line the command prints, and its unit; `ValueError` when there is none."""
     if not asked.folder or not Path(asked.folder).is_dir():
         raise ValueError(f"`{asked.command}` needs the project's folder in workspace_path")
     run = kanban_lifecycle.run_check(asked.argv, workdir=Path(asked.folder), timeout=seconds)
@@ -162,23 +165,28 @@ def measure(asked: Terms, seconds: float = _SECONDS) -> float:
     last = next((line for line in reversed(str(run.get("stdout") or "").splitlines()) if line.strip()), "")
     if len(found := _NUMBER.findall(last)) != 1:
         raise ValueError(f"`{asked.command}` has to print one number on its last line, and that reads: {last.strip()[:200] or '(nothing)'}")
-    return _float(found[0])
+    number, *unit = found[0]
+    return _float(number), "".join(unit)
 
 
-def _readings(asked: Terms, enough: Callable[[list[float | None]], bool] | None = None) -> tuple[list[float | None], str]:
-    """(Up to five readings, None for one that gave no number; why it gave none.) Before the proposal as many as the tool hook has time for,
-    in the loop at least two unless one is `enough`, and no third past ten minutes."""
+def _readings(asked: Terms, unit: str | None = None, enough: Callable[[list[float | None]], bool] | None = None) -> tuple[list[float | None], str, str | None]:
+    """(Up to five readings, None for one that gave no number or one in another unit; why it gave none; the unit.) Before the proposal as many as
+    the tool hook has time for, in the loop at least two unless one is `enough`, and no third past ten minutes."""
     seen, why, began, limit = [], "", time.monotonic(), _SECONDS if enough else FIRST_SECONDS
     while len(seen) < _READINGS and not (enough and seen and enough(seen)):
         spent = time.monotonic() - began
         if len(seen) > bool(enough) and spent * (len(seen) + 1) / len(seen) > limit:
             break
         try:
-            seen.append(measure(asked, _SECONDS if enough else FIRST_SECONDS - spent))
+            value, its = measure(asked, _SECONDS if enough else FIRST_SECONDS - spent)
+            unit = its if unit is None else unit
+            if its[:3] != unit[:3]:  # `1 match` and `2 matches` are the same
+                raise ValueError(f"`{asked.command}` gives a number in {its or 'no unit'} now, and the first one was in {unit or 'no unit'}")
+            seen.append(value)
         except ValueError as error:
             seen.append(None)
             why = " ".join(str(error).split())
-    return seen, why
+    return seen, why, unit
 
 
 def _middle(asked: Terms, seen: list[float | None]) -> float | None:
@@ -226,7 +234,7 @@ def state(conn: sqlite3.Connection, task: str) -> State:
                 now.sessions[said["session"]], now.given_up = (said["run"], said["home"]), ""
             if "value" in said:
                 now.saw(said["run"], said["value"], said.get("undone", False), said["differ"])
-                now.ended, now.done = now.ended or said.get("ended", ""), said.get("done", now.done)
+                now.ended, now.done, now.unit = now.ended or said.get("ended", ""), said.get("done", now.done), said.get("unit", now.unit)
     return now
 
 
@@ -286,17 +294,20 @@ def _cards(home: Path) -> list[tuple[str, sqlite3.Row, State]]:
     return found
 
 
-def baseline(body: str, folder: str, home: Path) -> tuple[float, float]:
-    """Where the number stands before any work, and how much its readings differ; `ValueError` says why this Outcome cannot be proposed."""
+def baseline(body: str, folder: str, home: Path) -> dict[str, Any]:
+    """Where the number stands before any work, for the card's first event; `ValueError` says why this Outcome cannot be proposed."""
     asked = terms(body, folder)
     if other := open_one(home):
         raise ValueError(f"one Outcome at a time, and {other} is open. Tell the person: that one has to end or be stopped first")
-    seen, why = _readings(asked)
+    seen, why, unit = _readings(asked)
     if (value := _middle(asked, seen)) is None:
         raise ValueError(why)
+    said = re.search(r"\d\s*(%|[^\W\d_]{1,3})(?!\w)", lines(body)["target"])
+    if said and unit and said[1] != unit[:3]:
+        raise ValueError(f"`{asked.command}` gives a number in {unit}, and the target is in {said[1]}: write it in {unit}")
     if asked.met(value) and not asked.keep:
         raise ValueError(f"`{asked.command}` gives {_amount(value)} today, so that target is reached already")
-    return value, _differ(seen)
+    return {"value": value, "differ": _differ(seen), "unit": unit}
 
 
 def _today(card: Mapping[str, Any], agreed: Terms) -> Terms:
@@ -312,8 +323,10 @@ def _doubts(card: Mapping[str, Any], now: State) -> tuple[str, str, str]:
     """Why the last yes does not cover what comes next: other terms, a run that nobody could count, or two in a row that did not help. A run
     that nobody has measured did not."""
     uncounted = any(not tokens and run > now.agreed_at and run != card["current_run_id"] for run, tokens in now.tokens.items())
+    today = _today(card, now.asked)
+    changed = ", ".join(dict.fromkeys(name for part, name in _PARTS.items() if getattr(today, part) != getattr(now.asked, part)))
     idle, swings = sum(now.helped < run != card["current_run_id"] for run in now.tokens) > 1, max(now.before[1], now.last[1])
-    return ("what you agreed to was changed after your yes. " if _today(card, now.asked) != now.asked else "",
+    return (f"what you agreed to was changed after your yes: {changed}. " if changed else "",
             "Hermes recorded no tokens for one of its runs, so the budget cannot hold. " if uncounted else "",
             f"two runs in a row brought it no closer{f', beyond the {_amount(swings)} it swings by itself' if swings else ''}. Shall the next one start? "
             if idle else "")
@@ -447,7 +460,7 @@ def settle(conn: sqlite3.Connection, card: sqlite3.Row, home: Path, board: str, 
     noted, run = now.used, max(now.tokens)
     usage(now)
     changed, uncounted, _ = _doubts(card, now) if now.yes else ("", "", "")
-    why, fresh, problem, sure = changed + uncounted, run not in now.values, "", True
+    why, fresh, problem, fails, sure = changed + uncounted, run not in now.values, "", "", True
     # The only cards OMH moves: one that waits for its turn, and one that nothing but the missing number holds. Any other waits for somebody:
     # a worker's question (Hermes puts the second one into `triage`), a review, a worker Hermes gave up on, until its day is over.
     parked = card["status"] in ("todo", "ready", "scheduled") or card["status"] == "blocked" and now.stuck
@@ -463,7 +476,7 @@ def settle(conn: sqlite3.Connection, card: sqlite3.Row, home: Path, board: str, 
             """What changes nothing is read once, and a number that says both changes nothing."""
             return not (decides or unseen) and (asked.met(seen[0]) is stood or now.value is not None and len(set(map(asked.met, seen))) > 1)
 
-        seen, problem = _readings(asked, enough)
+        seen, problem, _ = _readings(asked, now.unit, enough)
         value = middle = _middle(asked, seen)
         sure = _agree(asked, seen)
         if now.value is not None and (not decides or due and not new and asked.met(value) is stood) and (
@@ -476,9 +489,9 @@ def settle(conn: sqlite3.Connection, card: sqlite3.Row, home: Path, board: str, 
             if not fresh:  # what the card says today counts; a run is held against what it said when that run began
                 kanban_lifecycle.unpin_card(omh_home=runtime_paths.plugin_home(), hermes_home=home, board=board, task_id=task)
                 done = wish or done
-            undone = bool(problem := _not_done(home, board, task))
+            undone = bool(fails := _not_done(home, board, task))
             ended = "" if undone or asked.keep or not sure else "target"
-            problem = problem and f"The number is where it should be, but the card stays open: {problem}"
+            problem = fails and f"The number is where it should be, but the card stays open: {fails}"
         if fresh or ended or (undone, done) != (now.undone, now.done) or (value != now.value if asks or due else stands != stood):
             now.saw(run, value, undone, _differ(seen))
             now.ended = ended
@@ -491,7 +504,7 @@ def settle(conn: sqlite3.Connection, card: sqlite3.Row, home: Path, board: str, 
         _note(conn, task, tokens=now.tokens)
     idle = _doubts(card, now)[2] if now.agreed_at is not None and not now.rests else ""
     if now.ended or now.yes and not changed and now.used >= now.asked.budget:
-        _end(conn, task, now, board)
+        _end(conn, task, now, board, now.undone and (fails or _not_done(home, board, task)) or "")
     elif asks or idle and (parked or gave_up):
         open_goals.quiet(conn, task)
         _ask(conn, task, now, f"{why}{idle}{problem and f'{problem}. '}")
@@ -521,12 +534,13 @@ def _not_done(home: Path, board: str, task: str) -> str:
     return "" if seen["ok"] else f"`{failed[0]}` fails" if failed else str(seen.get("refusal_reason"))
 
 
-def _end(conn: sqlite3.Connection, task: str, now: State, board: str) -> None:
+def _end(conn: sqlite3.Connection, task: str, now: State, board: str, fails: str) -> None:
     from hermes_cli import kanban_db
 
     open_goals.quiet(conn, task)
-    how = "The target is reached." if now.ended else "The token budget is used up. Nothing more is done, and OMH looks at the number no more." if (
-        now.asked.keep) else "The token budget is used up and the target is not reached. Nothing more is done."
+    how = "The target is reached." if now.ended else (
+        f"The token budget is used up{'' if now.asked.keep or now.asked.met(now.value) else ' and the target is not reached'}. "
+        f"{fails and f'Done when does not hold: {fails}. '}Nothing more is done{', and OMH looks at the number no more' * now.asked.keep}.")
     last = kanban_db.latest_run(conn, task)
     said = open_goals._NEXT.sub("", last.summary or "").strip() if last else ""
     report = f"◎ OMH: {story(now)}\n{how}\nThe last run said: {said or '(nothing)'}"

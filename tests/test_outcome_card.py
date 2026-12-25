@@ -69,9 +69,11 @@ class ReadingTests(unittest.TestCase):
         (folder / "a.txt").write_text("x\ny\n", encoding="utf-8")
         (folder / "say.py").write_text("import sys; print(open('out').read(), end=''); sys.exit(int(open('code').read()))", encoding="utf-8")
         asked = outcome_card.terms(LINES.replace("count.py", "say.py"), str(folder))
-        for out, code, value in (("ran 3 of 4\n1,480 ms\n\n", 0, 1480), ("-0.5", 0, -0.5), ("75%\n", 0, 75), ("12", 1, None), ("", 0, None),
+        for out, code, value in (("ran 3 of 4\n1,480 ms\n\n", 0, (1480, "ms")), ("-0.5", 0, (-0.5, "")), ("75%\n", 0, (75, "%")), ("12", 1, None), ("", 0, None),
+                                 ("1.2s", 0, (1.2, "s")), ("up in 950 ms.", 0, (950, "ms")), ("3 ms/call", 0, (3, "ms")), ("12 src/a.py", 0, (12, "")),
+                                 ("950 µs", 0, (950, "µs")), ("3 open todos", 0, (3, "open")),
                                  ("5 passed in 0.12s", 0, None), ("TOTAL 120 30 75%", 0, None), ("v2", 0, None), ("nan", 0, None),
-                                 ("1,2", 0, None), ("9" * 350, 0, None), ("12,345,678.5", 0, 12345678.5)):
+                                 ("1,2", 0, None), ("9" * 350, 0, None), ("12,345,678.5", 0, (12345678.5, ""))):
             (folder / "out").write_text(out, encoding="utf-8")
             (folder / "code").write_text(str(code), encoding="utf-8")
             with self.subTest(out=out, code=code):
@@ -79,7 +81,7 @@ class ReadingTests(unittest.TestCase):
                     self.assertRaises(ValueError, outcome_card.measure, asked)
                 else:
                     self.assertEqual(outcome_card.measure(asked), value)
-        for command, value in (("wc -l a.txt", 2), ("grep -c z a.txt", 0)):  # grep ends with 1 when it counts none
+        for command, value in (("wc -l a.txt", (2, "")), ("grep -c z a.txt", (0, ""))):  # grep ends with 1 when it counts none
             self.assertEqual(outcome_card.measure(outcome_card.terms(LINES.replace("python3 count.py", command), str(folder))), value)
         self.assertRaisesRegex(ValueError, "workspace_path", outcome_card.measure, outcome_card.terms(LINES))
 
@@ -220,11 +222,11 @@ class OutcomeCase(GoalCase):
         """The metric gives these numbers, the last one from then on; None is none. What was read stands in the list."""
         read = []
 
-        def measure(*_) -> float:
+        def measure(*_) -> tuple[float, str]:
             read.append(numbers[min(len(read), len(numbers) - 1)])
             if read[-1] is None:
                 raise ValueError("no such file")
-            return read[-1]
+            return read[-1], ""
 
         with mock.patch.object(outcome_card, "measure", measure):
             yield read
@@ -378,7 +380,7 @@ class YesTests(OutcomeCase):
         self.assertIn("used up", self.asked(tid, "write_file")["message"])
         self.assertIn("paused: it waits for the person", self.look())
         self.told()
-        self.assertRegex(self.person("hm"), "was changed after your yes.* 1,000 / 9,000 tokens")
+        self.assertRegex(self.person("hm"), r"was changed after your yes: budget\. .* 1,000 / 9,000 tokens")
         self.assertEqual(self.says(tid)["action"], "modify")
         self.assertIn("context", self.begins(tid))
         self.assertIsNone(self.asked(tid, "write_file"))
@@ -390,6 +392,15 @@ class YesTests(OutcomeCase):
         self.assertEqual(self.begins(tid)["action"], "block")
         self.assertIn("paused: it waits for the person", self.look())
         self.assertEqual(self.status(tid), "blocked")
+        self.told()
+        self.assertIn("was changed after your yes: folder. `python3 count.py`", self.person("hm"))
+        self.stops(tid)
+        tid = self.agreed()
+        _commit_file(other, "count.py", "print(4)\n", "counts otherwise")
+        self.on_the_board(tid, "workspace_path = ?, body = replace(replace(body, 'at most 2', 'at least 9'), 'count.py', './count.py')", str(other))
+        self.look()
+        self.told()
+        self.assertIn("was changed after your yes: folder, command, target, measuring script. ", self.person("hm"))
 
     def test_the_question_about_another_folder_carries_the_number_there(self) -> None:
         for there, said, action, line in ((8, "5 → 8", "modify", "busy"), (1, "5 → 1", "block", "ended")):
@@ -646,6 +657,37 @@ class RunTests(OutcomeCase):
                 self.assertNotIn("woken", said, "the crashed one did it")
                 self.stops(tid)
 
+    def test_a_crash_costs_half_an_hour_and_no_day(self) -> None:
+        self.left(9)
+        tid = self.agreed()
+        for left in (8, 7, 6, 5):
+            self.crashes(tid, left, 10)
+            self.assertEqual(self.begins(tid)["action"], "block")
+            self.assertIn("woken, a worker goes on", self.look(HOUR / 2), "the first look that has measured it")
+
+    def test_the_loop_goes_by_what_a_card_is_when_its_turn_comes(self) -> None:
+        self.goal("Site")
+        moved = open_goals._moved
+        for meanwhile, says in ((self.begins, "busy: a worker is on it"), (self.stops, None)):
+            tid = self.agreed()
+
+            def turn(conn, card, *rest):
+                if card["id"] != tid:
+                    meanwhile(tid)
+                return moved(conn, card, *rest)
+
+            with mock.patch.object(open_goals, "_moved", turn):
+                said = self.look()
+            self.assertEqual((says or "Todos") in said, says is not None, said)
+            if says:
+                self.left(1)
+                self.uses(f"run-{self.number}", 100)
+                self.dies(tid)
+                self.assertEqual(self.begins(tid)["action"], "block", "nobody has measured what it left")
+                self.assertIn("5 → 1 ", self.look())
+                self.stops(tid)
+                self.left(5)
+
     def test_a_card_that_a_worker_has_just_taken_stays_with_it(self) -> None:
         tid = self.agreed()
         self.begins(tid)
@@ -774,6 +816,50 @@ class RunTests(OutcomeCase):
         self.worker(tid, "kanban_schedule", reason="repaired")
         self.assertIn("; ended", self.look())
 
+    def test_the_end_on_the_budget_says_which_check_fails(self) -> None:
+        for body, start, left in ((CARD, 5, 1), (KEEP, 8, 4), (CARD, 5, 4)):
+            with self.subTest(body=body[-40:], left=left):
+                self.clock.now += DAY
+                self.left(start)
+                tid = self.agreed(body=body)
+                self.begins(tid)
+                _commit_file(self.repo, "app.py", f"VALUE = 0  # {left}, {start}\n", "breaks a test")
+                self.left(left)
+                self.uses(f"run-{self.number}", 1000)
+                self.worker(tid, "kanban_schedule", reason="cut")
+                self.assertIn("; ended", self.look())
+                self.assertEqual((self.status(tid), self.fetched()), ("blocked", [tid]))
+                said = self.wake(tid, platform="discord")["context"]
+                main_session.answered(turn_id=f"turn-{self.turns}")
+                self.assertEqual("Done when does not hold: `python3 -m unittest test_app` fails. Nothing more is done" in said, left != 4 or body == KEEP)
+                self.assertEqual("the target is not reached" in said, left == 4 and body == CARD)
+                _commit_file(self.repo, "app.py", f"VALUE = 1  # {left}, {start}\n", "repairs it")
+
+    def test_a_number_in_another_unit_is_no_number(self) -> None:
+        _commit_file(self.repo, "count.py", "print(open('says.txt').read())\n", "says what it reads")
+        fast = CARD.replace("at most 2", "at most 800 ms")
+        for body, first, then, history in ((fast, "950 ms", "1.2s", "950 → ?"), (fast.replace("at most", "keep at most"), "950ms", "1.2 seconds", "950 → ?"),
+                                           (fast, "950 ms", "1.2", "950 → ?"), (fast, "950", "1.2s", "950 → ?"), (fast, "950 ms", "790ms", "950 → 790"),
+                                           (CARD, "5 matches", "1 match", "5 → 1")):
+            with self.subTest(first=first, then=then):
+                self.clock.now += DAY
+                _commit_file(self.repo, "says.txt", first, f"{first}, before {then}")
+                tid = self.agreed(body=body)
+                self.begins(tid)
+                _commit_file(self.repo, "says.txt", then, f"{then}, after {first}")
+                self.uses(f"run-{self.number}", 100)
+                self.worker(tid, "kanban_schedule", reason="faster")
+                self.assertIn(history, said := self.look())
+                self.assertEqual("; ended" in said, "?" not in history)
+                if "?" in history:
+                    self.assertRegex(self.comments(tid)[-1], r"gives a number in (?:s|seconds|no unit) now, and the first one was in ")
+                    self.stops(tid)
+                self.told()
+        _commit_file(self.repo, "says.txt", "1.2s", "slow")
+        self.assertIn("gives a number in s, and the target is in ms", self.files(fast)[0], "1.2 is not below 800")
+        _commit_file(self.repo, "says.txt", "3 days", "counts days")
+        self.assertRegex(self.files(CARD.replace("at most 2", "at most 1 day"))[0], "^t_")
+
     def test_a_changed_ruler_asks_the_person(self) -> None:
         tid = self.agreed()
         self.begins(tid)
@@ -783,7 +869,7 @@ class RunTests(OutcomeCase):
         self.assertIn("paused: it waits for the person; on its way", self.look())
         self.assertEqual((self.status(tid), self.told()), ("blocked", [tid]))
         self.assertIn("one Outcome at a time", self.files()[0], "it is still open")
-        self.assertRegex(self.person("hm"), "was changed after your yes.* 5 → 0 ")
+        self.assertRegex(self.person("hm"), r"was changed after your yes: measuring script\. .* 5 → 0 ")
         self.assertIn("no worker starts", self.says(tid)["message"], "the new ruler says that it is done")
         self.assertIn("; ended", self.look())
 
@@ -826,7 +912,7 @@ class RunTests(OutcomeCase):
         for target, seed in itertools.product((1000, 1630), range(4)):  # below the swing, and inside it
             with self.subTest(target=target, seed=seed):
                 swings = random.Random(seed)
-                with mock.patch.object(outcome_card, "measure", lambda *_: float(swings.randint(1591, 1986))):  # one start-up time, nothing changed
+                with mock.patch.object(outcome_card, "measure", lambda *_: (float(swings.randint(1591, 1986)), "ms")):  # one start-up time, nothing changed
                     tid = self.agreed(body=CARD.replace("at most 2", f"at most {target}"))
                     ran = self.number
                     while self.status(tid) != "blocked":
@@ -1313,15 +1399,15 @@ class KeepTests(OutcomeCase):
 
     def test_a_number_that_swings_by_itself_starts_nothing_and_a_real_change_does(self) -> None:
         swings = random.Random(6)
-        with self.reads(1790):
+        with mock.patch.object(outcome_card, "measure", lambda *_: (1790.0, "ms")):
             tid, _ = self.files(KEEP.replace("at most 5", "at most 1800"))
             self.says(tid)
-        with mock.patch.object(outcome_card, "measure", lambda *_: float(swings.randint(1591, 1986))):  # one start-up time, nothing changed
+        with mock.patch.object(outcome_card, "measure", lambda *_: (float(swings.randint(1591, 1986)), "ms")):  # one start-up time, nothing changed
             before = self.events(tid)
             for _ in range(48):
                 self.look(HOUR / 2)
             self.assertEqual((self.events(tid), self.status(tid)), (before, "scheduled"))
-        with mock.patch.object(outcome_card, "measure", lambda *_: float(swings.randint(2591, 2986))):
+        with mock.patch.object(outcome_card, "measure", lambda *_: (float(swings.randint(2591, 2986)), "ms")):
             self.assertIn("woken", self.look(HOUR / 2))
 
     def test_a_changed_done_when_is_checked_at_the_next_look(self) -> None:
@@ -1406,7 +1492,7 @@ class KeepTests(OutcomeCase):
         self.on_the_board(tid, "body = replace(body, 'keep at most 5', 'keep at most 1')")
         self.assertIn("paused: it waits for the person", self.look())
         self.told()
-        self.assertRegex(self.person("hm"), r"was changed after your yes.* 5 \(keep ≤ 1\)")
+        self.assertRegex(self.person("hm"), r"was changed after your yes: target\. .* 5 \(keep ≤ 1\)")
         self.assertEqual(self.says(tid)["action"], "modify")
 
 
@@ -1420,7 +1506,7 @@ class SearchTests(OutcomeCase):
     NUMBERS = {"in": 1.0, "near": 6.0, "out": 8.0, "gone": None}  # to reach 2, or to keep at 5
     BESIDE, SWING = {"in": -2, "near": 0.5, "out": 3, "far": 5.5, "farther": 8}, 3  # `credits`: one step is less than it swings, two are more
     WORLD = {**{name: ("number", name) for name in (*NUMBERS, "far", "farther")}, "check passes": ("fails", False), "check fails": ("fails", True)}
-    LOOKS = {"looks": DAY + HOUR, "looks an hour later": HOUR, "looks, one reading is off": DAY + HOUR}
+    LOOKS = {"looks": DAY + HOUR, "looks an hour later": HOUR, "looks, one reading is off": DAY + HOUR, "looks, and a worker starts first": DAY + HOUR}
     EVENTS = (*WORLD, "starts", "ends", "dies", "dies at once", "dies for good", "asks", "answers", "is freed on the board", *LOOKS, "writes a day later", "stops")
     READS = ("ends", "dies", "dies at once", "dies for good", "asks", *LOOKS)
     BUDGET, USES = 1000, {"ends": 500, "dies": 500, "dies for good": 400, "asks": 400, "dies at once": 0}
@@ -1432,12 +1518,13 @@ class SearchTests(OutcomeCase):
         self.addCleanup(self.db.close)
         self.db.execute("PRAGMA synchronous = OFF")
         for patch in (mock.patch.object(kbc, "connect_closing", lambda *_, **__: contextlib.nullcontext(self.db)),
-                      mock.patch.object(outcome_card, "measure", lambda *_: self.measured()),
+                      mock.patch.object(outcome_card, "measure", lambda *_: (self.measured(), "")),
                       mock.patch.object(outcome_card, "_not_done", lambda *_: "the check fails" if self.now["fails"] else ""),
                       mock.patch.object(outcome_card, "usage", self.counted), mock.patch.object(open_goals, "_no_question", return_value=""),
                       mock.patch.object(open_goals, "_before", return_value=()), mock.patch.object(self.sessions, "create_session"),
                       mock.patch.object(outcome_card.runtime_paths, "default_omh_home", lambda place=outcome_card.runtime_paths.default_omh_home(): place)):
             self.enterContext(patch)
+        self.goal("Site")  # so that something comes before it at every look
         self.tables = [name for (name,) in self.db.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
         self.off, self.nth = False, 0
 
@@ -1500,15 +1587,28 @@ class SearchTests(OutcomeCase):
     def can(self, event: str, now: dict, status: str) -> bool:
         return {"looks": True, "starts": not now["running"], "answers": status in ("blocked", "triage"), "writes a day later": status == "blocked",
                 "is freed on the board": status == "blocked" and not now["question"],
-                **dict.fromkeys(list(self.LOOKS)[1:], not (now["running"] or now["ended"])), "stops": not now["ended"]}.get(event, now["running"])
+                **dict.fromkeys(list(self.LOOKS)[1:], not (now["running"] or now["ended"])), "looks, and a worker starts first": status == "ready",
+                "stops": not now["ended"]}.get(event, now["running"])
 
     def happens(self, event: str, tid: str) -> bool:
         """Let it happen; False when Hermes has nothing to start."""
         now, self.nth = self.now, 0
         if event in self.LOOKS:
-            self.off = "off" in event
-            self.look(self.LOOKS[event])
+            self.off, moved, wrong = "off" in event, open_goals._moved, []
+
+            def turn(conn, card, *rest):  # the goal before this one takes its time
+                if "starts" in event and card["id"] != tid:
+                    try:
+                        self.happens("starts", tid)
+                    except self.failureException as error:  # the loop would only log it
+                        wrong.append(error)
+                return moved(conn, card, *rest)
+
+            with mock.patch.object(open_goals, "_moved", turn):
+                self.look(self.LOOKS[event])
             self.off = False
+            if wrong:
+                raise wrong[0]
             if self.over(tid) and not now["ended"]:
                 self.assertTrue(self.spent() or not now["keeps"] and now["number"] == "in" and not now["fails"], "it ended without a reason")
                 self.assertTrue(self.status(tid) != "done" or not now["keeps"] and now["number"] == "in" and not now["fails"], "it is called done and is not")
@@ -1546,7 +1646,7 @@ class SearchTests(OutcomeCase):
             now["question"] = False
         else:
             self.used[int(self.runs[tid])] = 1 if now["credits"] else self.USES[event]  # no yes covers a run without tokens, which nobody can count
-            now.update(running=False, ran=True, fresh=True, broken=now["fails"], clean=not now["fails"], yes=now["yes"] and event != "dies at once",
+            now.update(running=False, ran=True, fresh=True, crashed=event == "dies", broken=now["fails"], clean=not now["fails"], yes=now["yes"] and event != "dies at once",
                        still=min(2, now["still"] + 1), tried=min(2, now["tried"] + 1))
             if event.startswith("dies"):
                 once = {"failure_limit": 1} if event == "dies for good" else {}  # so Hermes counts a login that was revoked
@@ -1605,6 +1705,7 @@ class SearchTests(OutcomeCase):
             self.assertTrue(not now["yes"] or ("the check fails" in self.comments(tid)[-1]) == (now["fails"] and number == "in"),
                             "the next worker does not read that the check fails, or reads it too early")
             earlier, now["step"] = now["step"], (now["start"], number) if now["start"] else ()
+            crashed, now["crashed"] = now["crashed"], False
             now.update(fresh=False, still=max(0, now["still"]), start="")
         if fresh and number == "in" and not now["fails"] and (now["keeps"] or "off" not in event):
             now["tried"] = 0  # runs since the yes, or since one that surely left all as it should be
@@ -1620,14 +1721,14 @@ class SearchTests(OutcomeCase):
             now.update(yes=False, step=())
         elif needed and now["still"] > 1 and event == "looks":
             self.fail("two runs in a row brought it no closer, and nobody is asked")
-        elif needed and event == "looks" and not (now["swings"] and now["keeps"] and number != "farther"):  # near its target it may be a swing
+        elif needed and (event == "looks" or fresh and crashed) and not (now["swings"] and now["keeps"] and number != "farther"):  # near its target it may be a swing
             self.assertEqual(status, "ready", "a needed repair is lost" if now["broken"] else "a needed worker is lost")
         # Whatever one reading says. An hour after the last run OMH may not have looked.
         now["idle"] = (fresh or event != "looks an hour later" or now["keeps"] and not self.given_up(tid)) and (
             number == "in" and (now["clean"] if now["keeps"] else not now["fails"]) or number == "gone" and (now["keeps"] or self.given_up(tid)))
 
     def filed(self, keeps: bool, number: str, credits: int = 0, swings: int = 0) -> str:
-        self.now = {**dict.fromkeys(("broken", "ran", "fresh", "yes", "agreed", "question", "running", "idle", "ended"), False), "clean": True, "still": 0,
+        self.now = {**dict.fromkeys(("broken", "ran", "fresh", "crashed", "yes", "agreed", "question", "running", "idle", "ended"), False), "clean": True, "still": 0,
                     "tried": 0, "start": "", "step": (), "keeps": keeps, "number": number, "fails": False, "credits": credits, "swings": swings}
         return self.files(KEEP if keeps else CARD)[0]
 
