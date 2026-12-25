@@ -27,7 +27,7 @@ $curl -fsSL https://omher.app/omher | sh
 
 omher をダウンロード
 
-Hermes Agent のための · v6.0.1
+Hermes Agent のための · v7.0.0
 
 # 一つの目標に向かって、エージェントがチームで協力します。
 

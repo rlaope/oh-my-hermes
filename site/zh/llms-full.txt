@@ -27,7 +27,7 @@ $curl -fsSL https://omher.app/omher | sh
 
 下载 omher
 
-为 Hermes Agent 打造 · v6.0.1
+为 Hermes Agent 打造 · v7.0.0
 
 # 一个目标，多个智能体携手完成。
 
