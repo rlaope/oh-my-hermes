@@ -6,8 +6,8 @@ All notable changes will be documented here.
 
 ## 7.0.0 - 2026-12-25
 
-- **OMH adds less text and lists two skills instead of 151.** The first message of a session carries 2,593 instead of 3,937 characters of OMH text on average, and Hermes' skill index shows the router and the doctor. All skills stay installed and still work by name (#4127).
-- **Breaking: twelve plugin tools are gone.** They are `omh_capabilities`, `omh_context`, `omh_document_plan`, `omh_hud`, `omh_interact`, `omh_probe`, `omh_recommend`, `omh_resume`, `omh_route_answer`, `omh_search`, `omh_source_trust` and `omh_team`. #4127 lists what to use instead of each.
+- **OMH adds less text and lists two skills instead of 154.** The first message of a session carries 18% less OMH text than in 6.0.1 (2,470 instead of 3,003 characters on average over 3,167 test messages), and Hermes' skill index shows the router and the doctor. All skills stay installed and still work by name (#4127).
+- **Breaking: twelve plugin tools are gone.** They are `omh_capabilities`, `omh_context`, `omh_document_plan`, `omh_hud`, `omh_interact`, `omh_probe`, `omh_recommend`, `omh_resume`, `omh_route_answer`, `omh_search`, `omh_source_trust` and `omh_team`. Most have a command, such as `omh recommend`, `omh probe` and `omh chat interact`; `omh_status` covers `omh_hud`. `omh_dag` takes over from `omh_team`, but does not promise that OMH ran a check before a part counts as done. `omh mcp serve` still offers `omh_recommend` and `omh_probe`. #4127 lists what to use instead of each.
 - **OMH TUI: Ctrl+S opens Places.** One full-screen hub holds your Inbox of scheduled runs, Signals that need
   you, Artifacts, the Board and your Bots; `/places`, `/inbox`, `/signals` and `/artifacts` open it too. Ctrl+S used
   to open the bot board, which is still at `/bots` and `/watches`. Your draft stays while you look around, and every
@@ -16,12 +16,12 @@ All notable changes will be documented here.
   launch ends with the role, identity or category OMH gave that agent's work,
   `├─ Audit the site (visual-engineering)`. Where OMH has no such name for it, or
   the terminal is too narrow, the row keeps its title alone.
-- **omher 1.3.10.** Approval cards show everything a command runs before you can allow it, several scheduled jobs can be allowed again, unread answers show on a bot's face, and rooms and the sidebar fit a phone and a short window.
-  - An approval card in a chat, in a room and on its board shows the description, the reason and the command. A long one says that only its start is shown, and Allow waits until you open the rest. Hidden characters are written out. With no command, only Deny is offered (#4174).
+- **omher 1.3.10.** Before you can allow a command, its approval card makes you open all of it and warns when a part is hidden. Several scheduled jobs can be allowed again, unread answers show on a bot's face, and rooms and the sidebar fit a phone and a short window.
+  - An approval card in a chat, in a room and on its board shows the description, the reason and the command. A long one says that only its start is shown, and Allow waits until you open the rest. Hidden characters are written out. A room used to offer Allow once without showing the command; there, a request with no command can now only be denied. Deny comes first for a risky command. A phone notification offers no answer for a command with a character that draws nothing (#4174).
   - When Hermes or omher hides what looks like a secret, the card says that the hidden part could run something not shown, and Allow waits until you tick that you know what it is. A phone notification for such a command only opens the chat (#4174).
   - When a card appears, moves or takes the place of another, its answers count only after half a second, so a double click answers one approval (#4174).
   - A terminal agent's long command shows up under Needs you, and Yes waits until all of it is shown. When the card cannot show all of it, as with Codex's input, edit and network requests, it says so and Yes stays in the terminal. A prompt that no longer fits after the window gets narrower must be read to its end again (#4174, #4179).
-  - Several scheduled jobs on one card can be allowed again with Hermes v1.1.0. Each job has a checkbox, and only the ticked ones are saved. A phone notification and a room offer Deny only for such a card (#4172).
+  - Several scheduled jobs on one card can be allowed again with Hermes v1.1.0. Each job has a checkbox, and only the ticked ones are saved. Jobs you unticked stay unticked after a reload, and the card says when Hermes refuses an answer. A phone notification and a room offer Deny only for such a card (#4172).
   - A round mark on a bot's picture counts the answers you have not read, `1` to `9` and then `9+`, and three moving dots show while it writes (#4164).
   - A message you send goes to the bottom of the chat, and an approval it raises shows with it. Messages that arrive never move you while you read further up. Opening the bottom terminal keeps the last message in view (#4168).
   - The model picker stays inside its box on a phone and in a short window. The "hide snow" button over the message box is gone; the switch is in **Settings › General › Appearance**, Composer aura (#4168).
@@ -162,7 +162,7 @@ All notable changes will be documented here.
   work, and `omh update` removes the old folders. `omh-frontend` now shows open
   design options as rendered images, and `omh-visual-qa` keeps the critique
   rubric and the published award weights as references.
-- **The palette-limited design direction commands are gone.** `omh ops
+- **Breaking: the palette-limited design direction commands are gone.** `omh ops
   design-orchestration`, `omh ops design-directions` and `omh ops
   design-direction-iterations` offered directions from a closed list of three
   palettes, and no chat turn ever reached them. Chat sessions saved with a
@@ -261,10 +261,10 @@ All notable changes will be documented here.
 - **Sprite sheets are judged on the body.** A raised weapon no longer fails the
   scale check, a sliding body does, and sheets that do not divide evenly are
   accepted.
-- **A stopped Outcome stays stopped.** `/persistent unwatch <id>` also wins over a check that is already running. One plain message says when the goal is met, a limit is used up, an attempt did not help or the measurement keeps failing (#4126).
+- **Persistent can watch a measured result.** `/persistent outcome keep the counter at least 10` shows an approval card. After `/persistent approve <id>`, a scheduled check without a model opens a task only when the value drifts. `/persistent unwatch <id>` stops it for good, also while a check is running. One plain message says when the goal is met, a limit is used up, an attempt did not help or the measurement keeps failing (#4043, #4126).
 - **The push guard and the limit of one pull request per unattended session also cover background shells and wrapped tool calls** (#4125; #4136, by @brixtonpham). A `curl` Accept header is no longer taken for a pattern over the grant store (#4156, by @probepark).
 - **A managed Kanban worker is told when a delegation route cannot apply** instead of seeing it reported as set (#4132, by @chaneegyu1892).
-- **OMH TUI: your unsent draft is kept,** and so are approval tabs, the delete confirmation and the text of a Vim undo (#4154, #4157, by @DanRioDev).
+- **OMH TUI: an approval shows tab characters in a command as space,** so `rm -rf build<TAB>/data` no longer looks like `rm -rf build/data`. Sending a recalled prompt keeps your unsent draft, a narrow session list shows the delete confirmation, and Vim undo brings deleted text back (#4154, #4157, by @DanRioDev).
 - **The push guard no longer refuses `sh x.sh a -s b`.** A `-s` after a script
   file belongs to the script. The guard now also refuses other spellings of a
   shell that reads its commands from stdin, such as `bash -xs a` and
