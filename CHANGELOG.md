@@ -4,6 +4,15 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Discord, Telegram and Slack hand project work over too.** After `omh setup`
+  only the terminal chat and the app could file a card; in a messenger the chat did
+  the work itself and nothing said so. Now ten chats can, connected before or after.
+  Every other place, such as a webhook, email or a plugin's platform, keeps the tools
+  it had. What you switched off in `hermes tools` stays off, and `omh doctor` names a
+  chat that cannot hand over and the command that changes it. Whoever
+  installed 7.0.0 runs `omh handover off` and then `omh handover on` once after the
+  update.
+
 ## 7.0.0 - 2026-12-25
 
 - **OMH adds less text and lists two skills instead of 154.** The first message of a session carries 18% less OMH text than in 6.0.1 (2,470 instead of 3,003 characters on average over 3,167 test messages), and Hermes' skill index shows the router and the doctor. All skills stay installed and still work by name (#4127).
