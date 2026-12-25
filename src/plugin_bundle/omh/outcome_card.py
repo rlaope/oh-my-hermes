@@ -113,8 +113,8 @@ class State:
             return abs(value - since[0]) > max(differ, since[1])
 
         self.last = value, differ
-        if self.before is None or not later and (moved(self.before) and self.asked.closer(value, self.before[0]) or undone is False and (
-                self.asked.met(value) and (broken or moved(known)))):
+        if self.before is None or not later and (all(moved(since) and self.asked.closer(value, since[0]) for since in (self.before, known)) or (
+                undone is False and self.asked.met(value) and (broken or moved(known)))):
             self.helped, self.before = run, self.last
         elif later and moved(known):
             self.before = self.last

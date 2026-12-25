@@ -95,6 +95,7 @@ class ReadingTests(unittest.TestCase):
                 ("brought back in range", 3, (0, 1900, False, 0), (1, 1700, True, 0), (2, 1900, None, 0), (3, 1700, False, 0)),
                 ("swung up by itself before", 0, (0, 2200, False, 300), (0, 2400, False, 300), (1, 2050, None, 300)),
                 ("went up by itself before", 1, (0, 2200, False, 0), (0, 2400, False, 0), (1, 2300, None, 0)),
+                ("went down by itself while it swung", 0, (0, 2200, False, 0), (0, 1500, False, 700), (0, 2000, False, 0), (1, 2000, None, 0)),
                 ("went down by itself before", 0, (0, 2200, False, 0), (0, 2000, False, 0), (1, 2000, None, 0))):
             with self.subTest(what=what):
                 now = outcome_card.State(outcome_card.terms(KEEP.replace("most 5", "most 1800")))
