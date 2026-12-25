@@ -4,63 +4,38 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+## 7.0.0 - 2026-12-25
+
+- **OMH adds less text and lists two skills instead of 151.** The first message of a session carries 2,593 instead of 3,937 characters of OMH text on average, and Hermes' skill index shows the router and the doctor. All skills stay installed and still work by name (#4127).
+- **Breaking: twelve plugin tools are gone.** They are `omh_capabilities`, `omh_context`, `omh_document_plan`, `omh_hud`, `omh_interact`, `omh_probe`, `omh_recommend`, `omh_resume`, `omh_route_answer`, `omh_search`, `omh_source_trust` and `omh_team`. #4127 lists what to use instead of each.
 - **OMH TUI: Ctrl+S opens Places.** One full-screen hub holds your Inbox of scheduled runs, Signals that need
   you, Artifacts, the Board and your Bots; `/places`, `/inbox`, `/signals` and `/artifacts` open it too. Ctrl+S used
   to open the bot board, which is still at `/bots` and `/watches`. Your draft stays while you look around, and every
   action asks first. Dismissing a signal hides it until it happens again, and a muted one can be unmuted from its row (#4175, by @DanRioDev).
-- **omher: a room approval shows what it asks.** A room said "Paused, action required"
-  with Allow once and no command, because omher looked for it in the wrong place. The
-  room's chat and board now show the description, the reason and the whole command, and
-  Deny comes first for a risky one. A long command says that only its start is shown, and
-  Allow waits until you open the rest. With no command, only Deny is offered. A room whose bots could not be woken no
-  longer offers a Discard that Hermes refuses. On the room's board, Needs you is the first
-  column while something waits there, and its buttons are a finger tall on a phone.
-- **omher: an approval card shows the whole command.** A long one scrolled in a small box,
-  so its end could be missed with Allow in reach. The card now shows its start, and Allow
-  waits until you open the rest, as in a room. Hidden characters are written out. A phone
-  notification offers no answer for a command with a character that draws nothing.
-- **omher: a hidden part of a command takes a second step.** Hermes and omher hide what
-  looks like a secret, and `API_TOKEN=***` can have been `API_TOKEN=x;` with another command
-  behind it. In the chat, in a room and on its board the card now says that the hidden part
-  could run something not shown, and Allow waits until you tick that you know what it is.
-  Deny stays one press. A phone notification for such a command only opens the chat.
-- **omher: a double click answers one approval.** When a card appears, moves or takes the
-  place of another, its answers count only after half a second. After a press that came
-  too early the buttons look inactive for a moment.
-- **omher: a terminal agent's long command shows up under Needs you.** In a narrow
-  terminal Claude Code or Codex could ask with a choice over more than four rows, and
-  omher missed it. Its card also cut a longer command without saying so. Now "Yes" waits until
-  all of it is shown. When the card cannot show all of it, as with Codex's input, edit and
-  network requests, it says so and "Yes" stays in the terminal.
-- **omher: a bot's prompt for a terminal must be read to its end again** when the window
-  gets narrower and the prompt no longer fits its card.
-- **omher: several scheduled jobs on one card can be allowed again.** Hermes v1.1.0
-  asks once for all the jobs it proposes, and Allow failed there. The card now has a
-  checkbox per job, and only the ticked ones are saved. A phone notification for such a
-  card offers Deny only, and so does a room. When Hermes refuses an answer, the card says so.
-  What you unticked stays unticked after a page reload.
 - **An agents launch says what each agent runs as.** In the OMH TUI a row of a
   launch ends with the role, identity or category OMH gave that agent's work,
   `├─ Audit the site (visual-engineering)`. Where OMH has no such name for it, or
   the terminal is too narrow, the row keeps its title alone.
+- **omher 1.3.10.** Approval cards show everything a command runs before you can allow it, several scheduled jobs can be allowed again, unread answers show on a bot's face, and rooms and the sidebar fit a phone and a short window.
+  - An approval card in a chat, in a room and on its board shows the description, the reason and the command. A long one says that only its start is shown, and Allow waits until you open the rest. Hidden characters are written out. With no command, only Deny is offered (#4174).
+  - When Hermes or omher hides what looks like a secret, the card says that the hidden part could run something not shown, and Allow waits until you tick that you know what it is. A phone notification for such a command only opens the chat (#4174).
+  - When a card appears, moves or takes the place of another, its answers count only after half a second, so a double click answers one approval (#4174).
+  - A terminal agent's long command shows up under Needs you, and Yes waits until all of it is shown. When the card cannot show all of it, as with Codex's input, edit and network requests, it says so and Yes stays in the terminal. A prompt that no longer fits after the window gets narrower must be read to its end again (#4174, #4179).
+  - Several scheduled jobs on one card can be allowed again with Hermes v1.1.0. Each job has a checkbox, and only the ticked ones are saved. A phone notification and a room offer Deny only for such a card (#4172).
+  - A round mark on a bot's picture counts the answers you have not read, `1` to `9` and then `9+`, and three moving dots show while it writes (#4164).
+  - A message you send goes to the bottom of the chat, and an approval it raises shows with it. Messages that arrive never move you while you read further up. Opening the bottom terminal keeps the last message in view (#4168).
+  - The model picker stays inside its box on a phone and in a short window. The "hide snow" button over the message box is gone; the switch is in **Settings › General › Appearance**, Composer aura (#4168).
+  - On a phone, the Room header, Room settings and New bot fit the screen, and Create room can be reached (#4169).
+  - Every part of the sidebar can be reached in a short window, and the phone's sidebar scrolls as one list (#4171).
+  - Escape in New bot, Delete bot and Connect over SSH returns the keyboard to the button that opened it, and small layout faults in Settings and on a bot's page are fixed (#4169).
+  - Pictures and files follow a message into its thread. When one cannot be sent, nothing is, and the card says which (#4092). A picture sent while the bot works stays in the chat after a reload (#4089).
+  - A plan's part no longer reads "Running" for days after its helper ended (#4094).
 - **omher 1.3.9.** The Agents tab in the sidebar has its layout back, chats come back after a reconnect, and the usage card follows a `/login`.
   - Agents tab: in 1.3.8 its headings, counts, names and details ran together as plain text. Each agent is a row again, with a status dot, its name and a detail line under a heading for its state (#4160).
   - After a reconnect, a chat attaches again even when a read from the old connection never finished, and Elsewhere asks once for a fresh list instead of showing old rows (#4134, by @vivekmyers).
   - After a `/login` to an account whose window resets earlier than the last one's, the usage card shows the new account's numbers at once. An idle terminal still showing the last account does not bring the old ones back (#4144).
   - Dictation in a terminal works again on the phone page (#4124).
-- **omher: what you send is always in view, and the phone's model picker fits.**
-  - A message you send goes to the bottom of the chat, also right after you opened a
-    work log or while the bot works, and an approval it raises shows with it.
-    Messages that arrive, and queued ones that go out later, never move you while
-    you read further up.
-  - Opening the bottom terminal keeps the last message of the chat in view.
-  - The model picker stays inside its box on a phone and in a short window: the
-    list scrolls, and the reasoning levels and footer stay in place.
-  - The "hide snow" button over the message box is gone. The switch is in
-    **Settings › General › Appearance**, Composer aura, and your choice is kept.
-  - Smaller fixes: no "/" after a bot's name when it has no other places, side panel
-    headings as written ("Kami's plans") and on the left, and no slice of an unread
-    mark where the bot list is cut.
+  - In a room with several bots, a turn follows your new messages (#4145, by @sugisakiyome), and the chat beside the board has a readable fixed width (#4153, by @sugisakiyome).
 - **The website works better on phones and with a keyboard.**
   - On phones, the purple glow on the home page sits behind the app picture again
     instead of covering it and the download buttons.
@@ -68,22 +43,6 @@ All notable changes will be documented here.
     instead of being cut off.
   - The Copy, Pause and workflow buttons show a focus ring, and the ring on
     "Download omher" stands out from the pink picture.
-- **omher: unread answers and typing show on the bot's face.** In the sidebar, a
-  round mark on the picture counts the answers you have not read, `1` to `9` and
-  then `9+`. While the bot writes, three moving dots show there. Both were small
-  marks at the end of the row's second line.
-- **omher on a phone: the Room header and New bot fit the screen.** In a room, Back,
-  Stop, settings and a "…" menu with Refresh and Create room share the first row, and
-  Chat | Board has its own. Before, they lay over one another and Create room was off
-  the screen. Room settings scrolls on a short phone, so Save can be reached. New bot is
-  one column, with its whole footer in view.
-- **omher: small faults on the pages.** Escape in New bot, Delete bot and Connect over
-  SSH returns the keyboard to the button that opened it, and deleting a bot moves it to
-  the next row or to All bots. Quota sources in Settings › Usage no longer
-  run together, and Unblock on a room's board is as tall as the other buttons. In
-  Settings, the Memory icon is centred, the line of an empty GitHub list stays inside its
-  card, and the cards on a bot's page no longer touch. On a provider's row, Add key shows
-  in the model count's place while the pointer is on it.
 - **What you leave open goes on by itself, and nobody nags.** With the same choice
   as the next entry, "keep the open issues below 10" or "get the site ready by
   Friday" becomes one task that workers come back to, also after a restart. One
@@ -92,13 +51,6 @@ All notable changes will be documented here.
   other news of goals and Outcomes is one message in 24 hours at most, and none for
   7 days after one you did not answer. "Stop that" is final.
   See [A main chat that stays free](docs/INSTALLATION.md#a-main-chat-that-stays-free).
-- **omher: every part of the sidebar can be reached in a short window.** With long
-  lists, Rooms shrank in a desktop window under about 820px tall, and at 640px and on a
-  short phone its heading lay over Terminals and its rows could not be pressed. The
-  phone's sidebar now scrolls as one list, also with the phone held sideways. On the
-  desktop Rooms keeps at least one row, and under 600px the tiles of bots scrolled out
-  of view give their place to the lists. Room settings scrolls in a short
-  window, so Save can be reached.
 - **A new install hands project work to a worker without a step by hand.** After
   the first `omh setup`, "add this feature to my repo" in the chat becomes a card,
   the main profile works it in a session of its own, and one checked result comes
@@ -309,26 +261,15 @@ All notable changes will be documented here.
 - **Sprite sheets are judged on the body.** A raised weapon no longer fails the
   scale check, a sliding body does, and sheets that do not divide evenly are
   accepted.
+- **A stopped Outcome stays stopped.** `/persistent unwatch <id>` also wins over a check that is already running. One plain message says when the goal is met, a limit is used up, an attempt did not help or the measurement keeps failing (#4126).
+- **The push guard and the limit of one pull request per unattended session also cover background shells and wrapped tool calls** (#4125; #4136, by @brixtonpham). A `curl` Accept header is no longer taken for a pattern over the grant store (#4156, by @probepark).
+- **A managed Kanban worker is told when a delegation route cannot apply** instead of seeing it reported as set (#4132, by @chaneegyu1892).
+- **OMH TUI: your unsent draft is kept,** and so are approval tabs, the delete confirmation and the text of a Vim undo (#4154, #4157, by @DanRioDev).
 - **The push guard no longer refuses `sh x.sh a -s b`.** A `-s` after a script
   file belongs to the script. The guard now also refuses other spellings of a
   shell that reads its commands from stdin, such as `bash -xs a` and
   `sh /dev/stdin`. When it refuses Python code that names git or gh, it says in
   one sentence what to use instead.
-- **omher: a plan's part no longer reads "Running" after its helper ended.** When
-  a helper finished or failed and the bot had not settled that part, the Plans tab
-  kept its clock going for days. The part now says "Stopped early" or "Finished,
-  not checked", and an hour later the plan stops counting as live. A helper Hermes
-  is continuing still reads as running.
-- **Pictures follow a message into its thread in omher.** Send there moved only
-  the words of a message, so the thread was asked about a picture it never got.
-  Its pictures and files now go too, and the card shows them first. When one
-  cannot be sent, nothing is, and the card says which. Threads a bot opens from
-  your message get its pictures with their task.
-- **omher: a picture sent while the bot works stays in the chat after a
-  reload.** Until the bot's turn took the message, a reload showed its words
-  without the picture, or only `[User attached image: …]` when the picture was
-  sent alone. The picture now comes back in the main chat, threads and folder
-  chats.
 - **OMH installs on Debian and Ubuntu images that lack `python3-venv`.** Their
   `python3` has no `ensurepip`, so `install.sh` stopped at step 1 of 3 and asked
   for an `apt install`. It now creates the environment without pip and adds pip
@@ -338,7 +279,6 @@ All notable changes will be documented here.
   (0.10/0.40 per MTok, cached input 0.01). A run that names the id now gets an approximate cost at that list price,
   not at the promotional rate Upstage shows through 2027-01-06 UTC; it joins no chain and carries no provider row.
   (`src/plugin_bundle/omh/hermes_delegation.py`)
-
 - **No more blank gap over the composer while the model thinks, one image once, and mode colours as you type.**
   Three fixes in the OMH TUI (#4166):
   - Two calls of one tool sent together used to open the first one's output and then fold into one run, and the rows

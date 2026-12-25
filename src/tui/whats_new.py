@@ -36,6 +36,13 @@ WRAP_BELOW = 60
 EARLIER_TUI_STATE = ("tui/launch-skills.json",)
 
 WHATS_NEW: dict[str, tuple[str, ...]] = {
+    "7.0.0": (
+        "Ctrl+S opens Places: Inbox, Signals, Artifacts, Board and Bots",
+        "A new install hands project work to a worker; the chat stays free",
+        "OMH adds a third less text to the first message of a session",
+        "Hermes lists two OMH skills; all others still work by name",
+        "Twelve rarely used tools are gone; the release note has the list",
+    ),
     "6.0.1": (
         "Follow Agents, DAG and Persistent in Slack, Discord and Telegram",
         "Large memory collections skip unrelated records at the start of a turn",
