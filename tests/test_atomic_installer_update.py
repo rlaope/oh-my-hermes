@@ -108,9 +108,16 @@ class AtomicInstallerUpdateContractTests(unittest.TestCase):
         # The exit code alone reported `1 != 0` and nothing else; the phase and
         # its recorded reason are the only things that say which step stopped.
         self.assertEqual(exit_code, 0, f"update stopped in phase {payload.get('phase')!r}: {payload}")
-        pip_command = next(command for command in captured if command[1:4] == ["-m", "pip", "install"])
+        pip_command = next(
+            command for command in captured if command[1:3] == ["-m", "pip"] and "install" in command
+        )
+        pip_target = (
+            pip_command[pip_command.index("--python") + 1]
+            if "--python" in pip_command
+            else pip_command[0]
+        )
         with self.subTest("active interpreter is never the pip target"):
-            self.assertNotEqual(pip_command[0], sys.executable)
+            self.assertNotEqual(pip_target, sys.executable)
         with self.subTest("machine output records activation or rollback"):
             self.assertTrue(payload.get("activation") or payload.get("rollback"))
 

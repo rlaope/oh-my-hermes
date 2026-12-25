@@ -70,6 +70,9 @@ class FastDispatchTableTests(unittest.TestCase):
         cases = [
             ["hud", "--limit", "5", "--preset", "full"],
             ["--pretty", "hud", "--json"],
+            ["--omh-home", "/tmp/omh", "setup", "--dry-run"],
+            ["--omh-home=/tmp/omh", "--hermes-home", "/tmp/hermes", "update", "--dry-run"],
+            ["--scope", "project", "--pretty", "doctor", "--json"],
             ["--pretty", "chat", "route-hint", "review this PR", "--json"],
             ["runtime", "status"],
             ["memory", "status"],
@@ -87,11 +90,17 @@ class FastDispatchTableTests(unittest.TestCase):
 
     def test_only_an_exact_subcommand_with_an_unambiguous_prefix_takes_the_fast_path(self) -> None:
         for argv in ([], ["--help"], ["--version"], ["--pretty"], ["--pre", "hud"], ["--pretty", "--help"],
-                     ["--pretty", "hu"], ["--omh-home", "hud"], ["hu"], ["status"], ["nope"]):
+                     ["--pretty", "hu"], ["--omh-home", "hud"], ["--omh-home"], ["--omh-home=/tmp/omh"],
+                     ["--scope", "project"], ["hu"], ["status"], ["nope"]):
             with self.subTest(argv=argv):
                 self.assertIsNone(registrar_for(argv))
         self.assertIsNotNone(registrar_for(["hud"]))
         self.assertIs(registrar_for(["--pretty", "hud"]), registrar_for(["hud"]))
+        self.assertIs(registrar_for(["--omh-home", "/tmp/omh", "setup"]), registrar_for(["setup"]))
+        self.assertIs(
+            registrar_for(["--omh-home=/tmp/omh", "--hermes-home", "/tmp/h", "--scope=project", "update"]),
+            registrar_for(["update"]),
+        )
 
 
 class FastDispatchImportTests(unittest.TestCase):

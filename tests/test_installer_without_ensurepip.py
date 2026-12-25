@@ -132,14 +132,26 @@ class InstallerWithoutEnsurepipTests(unittest.TestCase):
 
 
 class UpdateWithoutEnsurepipTests(unittest.TestCase):
-    def _stage(self, *, ensurepip: bool) -> list[list[str]]:
+    def _stage(
+        self,
+        *,
+        ensurepip: bool,
+        host_pip: str | None = None,
+        fail_python_flag: bool = False,
+    ) -> list[list[str]]:
         calls: list[list[str]] = []
 
         def runner(command, **_kwargs):
             calls.append(list(command))
+            if fail_python_flag and "--python" in command:
+                return subprocess.CompletedProcess(command, 2, "", "no such option: --python")
             return subprocess.CompletedProcess(command, 0, "", "")
 
-        with TemporaryDirectory() as tmp, patch.object(self_update, "_has_ensurepip", return_value=ensurepip):
+        with (
+            TemporaryDirectory() as tmp,
+            patch.object(self_update, "_has_ensurepip", return_value=ensurepip),
+            patch.object(self_update, "_host_pip_python", return_value=host_pip),
+        ):
             self.candidate = Path(tmp) / "generations" / "next"
             staged = self_update._stage(
                 self.candidate, "omh.whl", "base-python", runner=runner, json_mode=True, platform=SelfUpdatePlatform.host()
@@ -148,20 +160,47 @@ class UpdateWithoutEnsurepipTests(unittest.TestCase):
         return calls
 
     def test_the_running_pip_fills_the_candidate_and_gives_it_pip(self) -> None:
-        create, install = self._stage(ensurepip=False)
+        create, install = self._stage(ensurepip=False, host_pip=sys.executable)
 
         python = self_update._python(self.candidate, SelfUpdatePlatform.host())
         self.assertEqual(create, ["base-python", "-m", "venv", "--without-pip", str(self.candidate / "venv")])
         self.assertEqual(install[:6], [sys.executable, "-m", "pip", "--python", python, "install"])
+        self.assertIn("--no-deps", install)
+        self.assertIn("--no-compile", install)
         self.assertEqual(install[-2:], ["pip", "omh.whl"])
 
-    def test_a_python_with_ensurepip_stages_as_before(self) -> None:
-        create, install = self._stage(ensurepip=True)
+    def test_a_python_with_ensurepip_reuses_host_pip_to_skip_ensurepip(self) -> None:
+        create, install = self._stage(ensurepip=True, host_pip=sys.executable)
+
+        python = self_update._python(self.candidate, SelfUpdatePlatform.host())
+        self.assertEqual(create, ["base-python", "-m", "venv", "--without-pip", str(self.candidate / "venv")])
+        self.assertEqual(install[:6], [sys.executable, "-m", "pip", "--python", python, "install"])
+        self.assertIn("--no-deps", install)
+        self.assertIn("--no-compile", install)
+        self.assertEqual(install[-2:], ["--upgrade", "omh.whl"])
+
+    def test_a_python_with_ensurepip_without_host_pip_stages_full_venv(self) -> None:
+        create, install = self._stage(ensurepip=True, host_pip=None)
 
         python = self_update._python(self.candidate, SelfUpdatePlatform.host())
         self.assertEqual(create, ["base-python", "-m", "venv", str(self.candidate / "venv")])
         self.assertEqual(install[:4], [python, "-m", "pip", "install"])
+        self.assertIn("--no-deps", install)
+        self.assertIn("--no-compile", install)
         self.assertEqual(install[-2:], ["--upgrade", "omh.whl"])
+
+    def test_older_pip_without_python_flag_falls_back_to_ensurepip_venv(self) -> None:
+        calls = self._stage(ensurepip=True, host_pip=sys.executable, fail_python_flag=True)
+
+        python = self_update._python(self.candidate, SelfUpdatePlatform.host())
+        self.assertEqual(len(calls), 4)
+        self.assertEqual(calls[0], ["base-python", "-m", "venv", "--without-pip", str(self.candidate / "venv")])
+        self.assertEqual(calls[1][:6], [sys.executable, "-m", "pip", "--python", python, "install"])
+        self.assertEqual(calls[2], ["base-python", "-m", "venv", str(self.candidate / "venv")])
+        self.assertEqual(calls[3][:4], [python, "-m", "pip", "install"])
+        self.assertIn("--no-deps", calls[3])
+        self.assertIn("--no-compile", calls[3])
+        self.assertEqual(calls[3][-2:], ["--upgrade", "omh.whl"])
 
 
 if __name__ == "__main__":

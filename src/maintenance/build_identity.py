@@ -316,6 +316,12 @@ def _archive_ref(package_root: Path, version: str) -> str | None:
     url = str(data.get("url", "") or "") if isinstance(data, dict) else ""
     if url == f"{_REPOSITORY_ARCHIVE_ROOT}/heads/main.zip":
         return "main"
+    if (
+        url.startswith("https://github.com/rlaope/oh-my-hermes/releases/download/main-latest/oh_my_hermes-")
+        and url.endswith("-py3-none-any.whl")
+        and "/" not in url.removeprefix("https://github.com/rlaope/oh-my-hermes/releases/download/main-latest/")
+    ):
+        return "main"
     tag = url.removeprefix(f"{_REPOSITORY_ARCHIVE_ROOT}/tags/").removesuffix(".zip")
     if url == f"{_REPOSITORY_ARCHIVE_ROOT}/tags/{tag}.zip" and _RELEASE_TAG_RE.match(tag):
         return tag

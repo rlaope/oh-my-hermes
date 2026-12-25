@@ -142,8 +142,14 @@ check-then-use window remains under the per-user temp root.
   is another in-process network client in `src/`. Only `tui/app.py` and
   `commands/setup.py` may import it; the latter calls `fetch_latest` once in
   an explicit installer-managed `omh update` targeting the latest stable release
-  (including a switch from main or a dry run), to pick the release wheel.
-  It never moves on a failed read. `--set-channel` alone makes no request.
+  (including a switch from main or a dry run), to pick the release wheel, and
+  calls `fetch_main_release` once in an explicit installer-managed `omh update`
+  targeting `main` (`preview`) to check the rolling `main-latest.json` manifest
+  on GitHub Releases (HTTPS only, redirects confined to GitHub's release asset
+  hosts, 64 KB cap, 3 s timeout, zero user identity sent) so an already-current
+  `main` install skips staging and an older install fetches the prebuilt rolling
+  wheel (falling back to the branch archive on any read error).
+  It never moves on a failed stable read. `--set-channel` alone makes no request.
 - **`omh local-setup`'s runtime probe**. Default discovery stays on loopback.
   When the person runs `omh local-setup`, it GETs (and for
   Ollama POSTs `/api/show`) the well-known ports of Ollama, llama.cpp, LM Studio
@@ -475,7 +481,9 @@ The one-line form of the same exceptions, formerly under What This Repo Is in
   default). `src/tui/update_notice.py` is another client in
   `NETWORK_CLIENT_BRIDGES`. Only `src/tui/app.py` and `src/commands/setup.py`
   may import it; the latter reads `latest` once in an explicit installer-managed
-  `omh update` targeting the latest stable release, never to save the preference.
+  `omh update` targeting the latest stable release, or reads the rolling
+  `main-latest.json` manifest on GitHub Releases once when targeting `main`
+  (`preview`), never to save the preference.
 - `omh local-setup` discovers on 127.0.0.1, localhost or ::1 only.
   The explicit `--check-tailnet-option NAME` mode instead reads one
   profile-declared Tailscale model list over HTTP(S). Both refuse redirects

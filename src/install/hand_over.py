@@ -18,7 +18,7 @@ from ..paths import OmhPaths
 from ..plugin_bundle.omh import card_contract
 from ..plugin_bundle.omh.kanban_board_reader import hermes_root
 from ..plugin_bundle.omh.runtime_paths import config_scalar_text, plugin_setting_text
-from ..runtime.artifacts import read_state_result, update_state
+from ..runtime.state_store import read_state_result, update_state
 from . import config_adapter as adapter
 from .config_adapter import ConfigChange
 from .plugin_loader_observation import places_with_board
