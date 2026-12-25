@@ -133,6 +133,7 @@ class Case(unittest.TestCase):
         self.home.mkdir()
         self.choose("free")
         for patcher in (mock.patch.dict(os.environ, {"OMH_HOME": str(self.home / "omh")}),
+                        mock.patch.object(tempfile, "tempdir", tempfile.tempdir),  # Hermes points it into this home when no TMPDIR is set
                         mock.patch.object(main_session, "_nobody", return_value="")):  # a worker takes the cards
             patcher.start()
             self.addCleanup(patcher.stop)
