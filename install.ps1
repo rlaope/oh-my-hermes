@@ -695,7 +695,7 @@ function Get-OmhPipArguments {
     # The default does not apply when $null is passed explicitly, and
     # <array> + $null appends a null element that reaches pip as ''.
     if ($null -eq $Extra) { $Extra = @() }
-    return ,(@('install', '--disable-pip-version-check', '-q', '--no-cache-dir', '--force-reinstall') +
+    return ,(@('install', '--disable-pip-version-check', '-q', '--no-cache-dir', '--no-deps', '--no-compile', '--force-reinstall') +
         $Extra + @('--upgrade', $OmhPackageUrl))
 }
 

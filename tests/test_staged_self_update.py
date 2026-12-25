@@ -302,7 +302,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
                 (candidate / "venv" / "bin").mkdir(parents=True, exist_ok=True)
                 (candidate / "venv" / "bin" / "python").touch()
                 return subprocess.CompletedProcess(command, 0, "", "")
-            if command[1:4] == ["-m", "pip", "install"]:
+            if command[1:3] == ["-m", "pip"] and "install" in command:
                 return subprocess.CompletedProcess(command, failure == "pip", "", "pip failed")
             if command[1:4] == ["-P", "-c", "import omh.cli"]:
                 return subprocess.CompletedProcess(command, failure == "import", "", "import failed")
@@ -1657,8 +1657,11 @@ class StagedSelfUpdateTests(unittest.TestCase):
             env: dict[str, str] | None,
             timeout: float | None,
         ) -> subprocess.CompletedProcess[str]:
-            if command[1:4] == ["-m", "pip", "install"]:
-                self._install_package(Path(command[0]).parents[1], version=version, commit=commit)
+            if command[1:3] == ["-m", "pip"] and "install" in command:
+                target_python = (
+                    command[command.index("--python") + 1] if "--python" in command else command[0]
+                )
+                self._install_package(Path(target_python).parents[1], version=version, commit=commit)
             return base(command, text=True, stdout=stdout, stderr=stderr, env=env, timeout=timeout)
 
         return run

@@ -3,6 +3,7 @@ from __future__ import annotations
 from ..skill_pack import builtin_skill_templates
 from ..skills.catalog import omh_skill_display_name, omh_skill_install_path
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 import os
 from pathlib import Path
@@ -55,16 +56,49 @@ def write_manifest(path: Path, manifest: dict[str, Any]) -> None:
 IMPORTED_SKILLS_DIR_NAME = "imported"
 
 
-def skill_records(skills_dir: Path, source: str) -> list[SkillRecord]:
+def _scan_skill_files(skills_dir: Path) -> list[tuple[Path, str]]:
+    """Fast `os.scandir` walk for `SKILL.md` files, skipping the top-level `imported` directory."""
+    found: list[tuple[Path, str]] = []
+
+    def walk(directory: Path, rel_prefix: str, *, is_root: bool) -> None:
+        try:
+            with os.scandir(directory) as entries:
+                items = list(entries)
+        except OSError:
+            return
+        for entry in items:
+            name = entry.name
+            if is_root and name == IMPORTED_SKILLS_DIR_NAME:
+                continue
+            rel = f"{rel_prefix}/{name}" if rel_prefix else name
+            if entry.is_dir(follow_symlinks=True):
+                walk(Path(entry.path), rel, is_root=False)
+            elif name == "SKILL.md" and entry.is_file(follow_symlinks=True):
+                found.append((Path(entry.path), rel))
+
+    walk(skills_dir, "", is_root=True)
+    found.sort(key=lambda item: item[1])
+    return found
+
+
+def skill_records(
+    skills_dir: Path,
+    source: str,
+    *,
+    templates: Iterable[Any] | None = None,
+    known_hashes: Mapping[str, str] | None = None,
+    digest_cache: dict[Path, str] | None = None,
+) -> list[SkillRecord]:
     records: list[SkillRecord] = []
     if not skills_dir.exists():
         return records
+    catalog_templates = list(builtin_skill_templates() if templates is None else templates)
     # `name` stays canonical and `path` carries the real directory. The two
     # diverged when installs moved to display-labelled directories, and callers
     # compare `name` against the catalog (CORE_PROFILE_SKILLS, capability ids),
     # so recording the label there made every lookup miss.
     canonical_by_directory = {
-        omh_skill_display_name(template.name): template.name for template in builtin_skill_templates()
+        omh_skill_display_name(template.name): template.name for template in catalog_templates
     }
     # A directory that is spelled in another letter case than the one an
     # install renders, yet IS that directory (a case-insensitive filesystem,
@@ -74,22 +108,30 @@ def skill_records(skills_dir: Path, source: str) -> list[SkillRecord]:
     # directory the same install had just rendered into.
     render_by_folded_path = {
         omh_skill_install_path(template.name).casefold(): (template.name, omh_skill_install_path(template.name))
-        for template in builtin_skill_templates()
+        for template in catalog_templates
     }
-    for skill_file in sorted(skills_dir.rglob("SKILL.md")):
-        rel = skill_file.relative_to(skills_dir)
-        if rel.parts and rel.parts[0] == IMPORTED_SKILLS_DIR_NAME:
-            continue
+    hashes = known_hashes or {}
+    for skill_file, rel_posix in _scan_skill_files(skills_dir):
         directory = skill_file.parent.name
-        name, path = canonical_by_directory.get(directory, directory), rel.as_posix()
-        rendered = render_by_folded_path.get(rel.parent.as_posix().casefold())
+        parent_posix = rel_posix.rsplit("/", 1)[0] if "/" in rel_posix else ""
+        name, path = canonical_by_directory.get(directory, directory), rel_posix
+        rendered = render_by_folded_path.get(parent_posix.casefold())
         if (
             rendered is not None
-            and rel.parent.as_posix() != rendered[1]
+            and parent_posix != rendered[1]
             and same_directory(skills_dir / rendered[1], skill_file.parent)
         ):
             name, path = rendered[0], f"{rendered[1]}/SKILL.md"
-        records.append(SkillRecord(name=name, path=path, sha256=sha256_file(skill_file), source=source))
+        digest = hashes.get(path)
+        if digest is None:
+            if digest_cache is not None:
+                digest = digest_cache.get(skill_file)
+                if digest is None:
+                    digest = sha256_file(skill_file)
+                    digest_cache[skill_file] = digest
+            else:
+                digest = sha256_file(skill_file)
+        records.append(SkillRecord(name=name, path=path, sha256=digest, source=source))
     return records
 
 
@@ -106,6 +148,7 @@ def local_modifications(
     skills_dir: Path,
     *,
     incoming: dict[str, str] | None = None,
+    digest_cache: dict[Path, str] | None = None,
 ) -> list[str]:
     """Managed files whose bytes differ from what the manifest recorded.
 
@@ -128,7 +171,12 @@ def local_modifications(
         if not path.exists():
             modified.append(str(rel))
             continue
-        observed = sha256_file(path)
+        if digest_cache is not None and path in digest_cache:
+            observed = digest_cache[path]
+        else:
+            observed = sha256_file(path)
+            if digest_cache is not None:
+                digest_cache[path] = observed
         if observed != expected and observed != incoming.get(str(rel)):
             modified.append(str(rel))
     from .support_materialization import support_records, support_path
@@ -136,6 +184,13 @@ def local_modifications(
     for relative, expected in support_records(manifest).items():
         path = support_path(skills_dir, relative)
         # Missing support is safe repair, not user-authored modification.
-        if path.is_file() and sha256_file(path) != expected:
-            modified.append(relative)
+        if path.is_file():
+            if digest_cache is not None and path in digest_cache:
+                observed = digest_cache[path]
+            else:
+                observed = sha256_file(path)
+                if digest_cache is not None:
+                    digest_cache[path] = observed
+            if observed != expected:
+                modified.append(relative)
     return modified

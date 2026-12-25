@@ -121,12 +121,29 @@ def skill_install_relative_dir(canonical: str) -> Path:
     return Path(omh_skill_install_path(canonical))
 
 
-def _write_skill(skills_dir: Path, template: SkillTemplate, force: bool = False, managed: bool = False) -> None:
+def _write_skill(
+    skills_dir: Path,
+    template: SkillTemplate,
+    force: bool = False,
+    managed: bool = False,
+    *,
+    incoming_sha256: str | None = None,
+    digest_cache: dict[Path, str] | None = None,
+) -> None:
     target_dir = skills_dir / skill_install_relative_dir(template.name)
     target_file = target_dir / "SKILL.md"
+    if (
+        incoming_sha256 is not None
+        and digest_cache is not None
+        and digest_cache.get(target_file) == incoming_sha256
+        and not target_file.is_symlink()
+    ):
+        return
     encoded = template.content.encode("utf-8")
     if target_file.is_file() and not target_file.is_symlink():
         if target_file.read_bytes() == encoded:
+            if incoming_sha256 is not None and digest_cache is not None:
+                digest_cache[target_file] = incoming_sha256
             return
         if not managed and not _overwrite_allowed(force):
             raise OmhError(f"local skill differs, refusing to overwrite without --force: {target_file}")
@@ -135,6 +152,8 @@ def _write_skill(skills_dir: Path, template: SkillTemplate, force: bool = False,
         if existing != template.content and not _overwrite_allowed(force):
             raise OmhError(f"local skill differs, refusing to overwrite without --force: {target_file}")
     atomic_write_text(target_file, template.content)
+    if incoming_sha256 is not None and digest_cache is not None:
+        digest_cache[target_file] = incoming_sha256
 
 
 def _write_skill_reference(
@@ -213,6 +232,7 @@ def hermes_edited_skills(
     stored_writes: list[LedgerWrite] | None = None,
     reference_templates: list[SkillReferenceTemplate] | None = None,
     catalog_names: set[str] | None = None,
+    digest_cache: dict[Path, str] | None = None,
 ) -> list[dict]:
     """Managed skills whose files on disk are what a Hermes skill edit left there.
 
@@ -292,7 +312,13 @@ def hermes_edited_skills(
         skill_file = pack / rel
         if not skill_file.is_file():
             continue
-        skill_file_changed = sha256_file(skill_file) != record.get("sha256")
+        if digest_cache is not None and skill_file in digest_cache:
+            observed_digest = digest_cache[skill_file]
+        else:
+            observed_digest = sha256_file(skill_file)
+            if digest_cache is not None:
+                digest_cache[skill_file] = observed_digest
+        skill_file_changed = observed_digest != record.get("sha256")
         evidence = record.get(HERMES_EDIT_RECORD_KEY)
         if not (isinstance(evidence, dict) and not skill_file_changed):
             if skill_file_changed:
@@ -689,6 +715,7 @@ def install_skill_pack(
         if manifest
         else ([], [])
     )
+    digest_cache: dict[Path, str] = {}
     hermes_edited = hermes_edited_skills(
         manifest,
         paths,
@@ -697,6 +724,7 @@ def install_skill_pack(
         stored_writes=stored_writes,
         reference_templates=all_reference_templates,
         catalog_names={template.name for template in all_templates},
+        digest_cache=digest_cache,
     )
     same_pack = _manifest_describes(manifest, paths.skills_dir)
     if not same_pack:
@@ -735,7 +763,7 @@ def install_skill_pack(
     }
     modified = [
         rel
-        for rel in local_modifications(manifest, paths.skills_dir, incoming=incoming)
+        for rel in local_modifications(manifest, paths.skills_dir, incoming=incoming, digest_cache=digest_cache)
         if rel not in kept and rel not in missing_paths and rel not in left_behind
         and not any(rel.startswith(directory) for directory in kept_directories)
     ]
@@ -751,11 +779,13 @@ def install_skill_pack(
         _mark_partial_loss_lists(hermes_edited)
     kept_names = {str(item["name"]) for item in kept.values()}
     support_templates = [t for t in support_templates if t.skill_name in install_names - kept_names]
-    support_current = preflight_support(paths.skills_dir, support_templates, manifest, overwrite=overwrite_allowed)
+    support_current = preflight_support(
+        paths.skills_dir, support_templates, manifest, overwrite=overwrite_allowed, digest_cache=digest_cache
+    )
     templates = [template for template in templates if template.name not in kept_names]
     reference_templates = [template for template in reference_templates if template.skill_name not in kept_names]
     context_cost_warning = (
-        _context_cost_warning(core_count=len(CORE_PROFILE_SKILLS), full_count=len(builtin_skill_templates()))
+        _context_cost_warning(core_count=len(CORE_PROFILE_SKILLS), full_count=len(all_templates))
         if profile == "full"
         else None
     )
@@ -795,12 +825,27 @@ def install_skill_pack(
                     discard_path(entry)
         else:
             discard_path(target)
+    if force_targets:
+        digest_cache.clear()
     managed = manifest is not None
+    written_hashes: dict[str, str] = {}
     for template in templates:
-        _write_skill(paths.skills_dir, template, force=force, managed=managed)
+        rel_path = f"{skill_install_relative_dir(template.name).as_posix()}/SKILL.md"
+        expected_sha = incoming[rel_path]
+        _write_skill(
+            paths.skills_dir,
+            template,
+            force=force,
+            managed=managed,
+            incoming_sha256=expected_sha,
+            digest_cache=digest_cache,
+        )
+        written_hashes[rel_path] = expected_sha
     for template in reference_templates:
         _write_skill_reference(paths.skills_dir, template, force=force, managed=managed)
-    support_hashes = write_support(paths.skills_dir, support_current, manifest, rendered_names={t.name for t in templates})
+    support_hashes = write_support(
+        paths.skills_dir, support_current, manifest, rendered_names={t.name for t in templates}, digest_cache=digest_cache
+    )
     _carry_kept_skills(paths.skills_dir, kept.values())
     if kept_names:
         from .support_materialization import support_records
@@ -834,6 +879,7 @@ def install_skill_pack(
         stored_writes=stored_writes,
         writes=ledger_writes,
         ledger_unreadable=bool(unreadable_ledgers),
+        digest_cache=digest_cache,
     )
     flat_layout = _prune_flat_layout_skill_directories(
         paths.skills_dir,
@@ -843,6 +889,7 @@ def install_skill_pack(
         stored_writes=stored_writes,
         writes=ledger_writes,
         ledger_unreadable=bool(unreadable_ledgers),
+        digest_cache=digest_cache,
     )
     removed_directories = orphans_removed + flat_layout["removed"]
     prune_skipped = prune_skipped + flat_layout["skipped"]
@@ -850,7 +897,13 @@ def install_skill_pack(
     if unreadable_ledgers:
         _mark_partial_loss_lists(force_pruned)
     _remove_empty_category_directories(paths.skills_dir)
-    records = skill_records(paths.skills_dir, source)
+    records = skill_records(
+        paths.skills_dir,
+        source,
+        templates=all_templates,
+        known_hashes=written_hashes,
+        digest_cache=digest_cache,
+    )
     manifest_data = new_manifest(source, paths.skills_dir, records)
     manifest_data["support_files"] = support_hashes
     for record in manifest_data["skills"]:
@@ -871,6 +924,7 @@ def install_skill_pack(
         withheld=set(kept) | left_behind,
         writes=ledger_writes,
         ledger_unreadable=bool(unreadable_ledgers),
+        digest_cache=digest_cache,
     )
     previously_listed = {
         str(item.get("path", ""))
@@ -897,7 +951,8 @@ def install_skill_pack(
     manifest_data["flat_layout_skills_retained"] = flat_layout["retained"]
     manifest_data["skill_profile_state"] = skill_profile_state(paths.skills_dir, manifest_data)
     manifest_data = _carry_installed_at_when_nothing_moved(manifest, manifest_data)
-    write_manifest(paths.manifest_path, manifest_data)
+    if manifest_data != recorded_manifest or not paths.manifest_path.is_file():
+        write_manifest(paths.manifest_path, manifest_data)
     reported = _reported_prune_skips(prune_skipped, standing, previously_listed)
     result = {key: value for key, value in manifest_data.items() if key != "prune_skipped_skills"}
     if reported:
@@ -923,14 +978,29 @@ def _standing_prune_skips(
     withheld: set[str],
     writes: list[LedgerWrite],
     ledger_unreadable: bool,
+    digest_cache: dict[Path, str] | None = None,
 ) -> list[dict]:
     """What a plain install over `manifest` would leave in place, by both pruners, without deleting anything."""
     candidate = {**manifest, "skills": [record for record in manifest["skills"] if record.get("path") not in withheld]}
     _removed, orphan_skips, _forced = _prune_orphaned_skills(
-        skills_dir, candidate, catalog_names, force=False, writes=writes, ledger_unreadable=ledger_unreadable, remove=False
+        skills_dir,
+        candidate,
+        catalog_names,
+        force=False,
+        writes=writes,
+        ledger_unreadable=ledger_unreadable,
+        remove=False,
+        digest_cache=digest_cache,
     )
     flat = _prune_flat_layout_skill_directories(
-        skills_dir, candidate, catalog_names, force=False, writes=writes, ledger_unreadable=ledger_unreadable, remove=False
+        skills_dir,
+        candidate,
+        catalog_names,
+        force=False,
+        writes=writes,
+        ledger_unreadable=ledger_unreadable,
+        remove=False,
+        digest_cache=digest_cache,
     )
     return sorted(orphan_skips + flat["skipped"], key=lambda item: (item["path"], item["reason"]))
 
@@ -1158,6 +1228,7 @@ def _prune_flat_layout_skill_directories(
     writes: list[LedgerWrite] | None = None,
     ledger_unreadable: bool = False,
     remove: bool = True,
+    digest_cache: dict[Path, str] | None = None,
 ) -> dict[str, list]:
     """Drop a flat top-level skill directory once its categorized copy is in place.
 
@@ -1196,7 +1267,7 @@ def _prune_flat_layout_skill_directories(
     """
     if not manifest:
         return {"removed": [], "retained": [], "skipped": [], "forced": []}
-    modified = set(local_modifications(manifest, skills_dir))
+    modified: set[str] | None = None
     marked = bool(manifest.get(RENDER_MARKS_FLAG))
     pack_writes = writes_under(writes or [], skills_dir)
     records_by_path = {
@@ -1239,9 +1310,12 @@ def _prune_flat_layout_skill_directories(
                 continue
             if reason and remove:
                 forced.append(_force_pruned_item(canonical, rel, entry, stored_writes or [], reason))
-        elif rel in modified and not force:
-            retained.append(canonical)
-            continue
+        elif not force:
+            if modified is None:
+                modified = set(local_modifications(manifest, skills_dir, digest_cache=digest_cache))
+            if rel in modified:
+                retained.append(canonical)
+                continue
         if not remove:
             continue
         in_category = entry.name in categories
@@ -1355,6 +1429,7 @@ def _prune_orphaned_skills(
     writes: list[LedgerWrite] | None = None,
     ledger_unreadable: bool = False,
     remove: bool = True,
+    digest_cache: dict[Path, str] | None = None,
 ) -> tuple[list[dict], list[dict], list[dict]]:
     """Remove managed skill dirs recorded in the prior manifest that the full catalog no longer ships.
 
@@ -1399,7 +1474,7 @@ def _prune_orphaned_skills(
     """
     if not manifest:
         return [], [], []
-    modified = set(local_modifications(manifest, skills_dir))
+    modified: set[str] | None = None
     marked = bool(manifest.get(RENDER_MARKS_FLAG))
     pack_writes = writes_under(writes or [], skills_dir)
     categories = render_categories(catalog_names)
@@ -1417,8 +1492,11 @@ def _prune_orphaned_skills(
         if marked and not isinstance(record.get(RENDER_MARK_KEY), str):
             skipped.append(_skip_item(name, rel, "not_rendered_by_omh"))
             continue
-        if not marked and str(rel) in modified and not force:
-            continue
+        if not marked and not force:
+            if modified is None:
+                modified = set(local_modifications(manifest, skills_dir, digest_cache=digest_cache))
+            if str(rel) in modified:
+                continue
         # The manifest-recorded path, not the catalog name: the two differ under
         # both the display-label and the category layout, and only the recorded
         # path names the directory that actually exists.

@@ -469,14 +469,14 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
     "src/install/self_update.py": (
         "the installer branch of an explicit `omh update` (reached only from "
         "`commands/setup.py:_run_command_package_self_update` when the operator runs it, never a "
-        "hidden or default execution): runs local, staged commands only -- `python -m venv` to "
-        "build the candidate generation's venv, that candidate's `python -m pip install "
-        "--disable-pip-version-check --no-cache-dir --upgrade <package_url>` into it, the "
+        "hidden or default execution): runs local, staged commands only -- `python -m venv` (with "
+        "`--without-pip` when an existing pip interpreter can populate it via `pip --python`) to "
+        "build the candidate generation's venv, `pip install --disable-pip-version-check "
+        "--no-cache-dir --no-deps --no-compile --upgrade <package_url>` into it, the "
         "candidate smokes (`python -c 'import omh.cli'`, `python -m omh.cli --version`, and the "
         "workflow-pack smoke), and the bounded post-activation re-entry `python -m omh.cli ... "
-        "--command-package-updated` through the generation pointer. Every command runs the staged "
-        "candidate interpreter locally; rollback, never the operator's environment, absorbs any "
-        "failure."
+        "--command-package-updated` through the generation pointer. Every command runs locally; "
+        "rollback, never the operator's environment, absorbs any failure."
     ),
     "src/install/self_update_platform.py": (
         "the Windows platform seam of the staged `omh update` transaction above: it creates the "
@@ -1188,9 +1188,12 @@ NETWORK_CLIENT_BRIDGES: dict[str, str] = {
         "registry.npmjs.org, on a background thread, at most once a day per OMH home (cached under "
         "`<omh_home>/tui/update-check.json`); HTTPS only, a 3 s socket timeout, redirects off that host refused, the "
         "reply bounded and only its version kept; sends nothing about the person; off with "
-        "OMH_TUI_UPDATE_CHECK=0, `omh theme update-check off`, or `omh update-check` stored as off. Its one other "
-        "caller is the explicit installer-managed `omh update` targeting latest stable, which calls `fetch_latest` "
-        "once to pick the release wheel it is about to download (`commands/setup.py:_installer_self_update_release`); "
+        "OMH_TUI_UPDATE_CHECK=0, `omh theme update-check off`, or `omh update-check` stored as off. Its other "
+        "caller is the explicit installer-managed `omh update`, which calls `fetch_latest` once on latest stable "
+        "(`commands/setup.py:_installer_self_update_release`) and `fetch_main_release` once on preview (`main`) "
+        "against the fixed GitHub Releases manifest `main-latest/main-latest.json` (pinned redirect hosts, 64 KB "
+        "cap, validated 40-hex commit SHA and wheel URL) to skip no-op reinstalls or pick the rolling prebuilt "
+        "wheel (`commands/setup.py:_installer_main_self_update_release`); "
         "documented as a scoped exception in CLAUDE.md and AGENTS.md."
     ),
     "src/commands/local_runtime_probe.py": (

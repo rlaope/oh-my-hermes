@@ -92,10 +92,30 @@ SUBCOMMAND_REGISTRARS: dict[str, tuple[str, str]] = {
 }
 
 
+_TOP_LEVEL_VALUE_OPTIONS = frozenset({"--omh-home", "--hermes-home", "--scope"})
+_TOP_LEVEL_BOOL_OPTIONS = frozenset({"--pretty"})
+
+
 def registrar_for(argv: list[str]):
-    """Look up an exact leading subcommand, optionally after a single literal --pretty."""
-    index = 1 if argv and argv[0] == "--pretty" else 0
-    if len(argv) <= index:
+    """Look up an exact subcommand after zero or more unambiguous top-level options."""
+    index = 0
+    total = len(argv)
+    while index < total:
+        token = argv[index]
+        if token in _TOP_LEVEL_BOOL_OPTIONS:
+            index += 1
+            continue
+        if token in _TOP_LEVEL_VALUE_OPTIONS:
+            if index + 1 >= total:
+                return None
+            index += 2
+            continue
+        flag, eq, _val = token.partition("=")
+        if eq and flag in _TOP_LEVEL_VALUE_OPTIONS:
+            index += 1
+            continue
+        break
+    if index >= total:
         return None
     entry = SUBCOMMAND_REGISTRARS.get(argv[index])
     if entry is None:
