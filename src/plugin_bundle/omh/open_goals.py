@@ -304,8 +304,7 @@ def _free(told: Mapping[str, int]) -> int:
 
 def look(home: Path) -> str:
     """One wake of the loop, and what Hermes files as its record: a line for every open goal."""
-    from hermes_cli import kanban_db, kanban_db_connect
-    from hermes_cli.profiles import current_profile_name
+    from hermes_cli import kanban_db_connect
 
     if not _on(home):
         _cron(action="remove", job_id=_loop())
@@ -316,11 +315,6 @@ def look(home: Path) -> str:
         if (path := kanban_board_reader.kanban_db_path(home, board)) is None or not path.is_file():
             continue
         with kanban_db_connect.connect_closing(board=board) as conn:
-            for task, body in conn.execute("SELECT id, body FROM tasks t WHERE status = 'blocked' AND created_by = ? AND created_at < ? AND NOT EXISTS (SELECT 1 "
-                                           "FROM task_events WHERE task_id = t.id AND (kind = ? OR kind = 'blocked' AND payload NOT LIKE '%initial_status%'))",
-                                           (current_profile_name("worker"), now - 60, card_contract.GOAL)).fetchall():
-                if "metric" in outcome_card.lines(body):  # Hermes ended right after the chat had filed it, so nobody was asked
-                    kanban_db.archive_task(conn, task)
             for task, made in conn.execute("SELECT t.id, e.payload FROM tasks t JOIN task_events e ON e.task_id = t.id AND e.kind = ? "
                                            "WHERE t.status != 'archived' ORDER BY t.created_at, t.rowid", (card_contract.GOAL,)).fetchall():
                 # as it is now: the cards before it may have taken an hour

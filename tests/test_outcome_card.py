@@ -905,10 +905,105 @@ class RunTests(OutcomeCase):
             self.files()
         with kbc.connect_closing() as conn:
             [(tid,)] = conn.execute("SELECT id FROM tasks WHERE status = 'blocked'").fetchall()
-        self.look()
-        self.assertEqual(self.status(tid), "blocked", "the chat may be at it")
+        self.look(2 * DAY)
+        self.assertEqual(self.status(tid), "blocked", "OMH moves no card that it has not taken in")
+
+    def test_a_card_that_is_no_outcome_is_never_put_away(self) -> None:
+        with kbc.connect_closing() as conn:
+            tid = kb.create_task(conn, title="Speed", body="Metric: p95 latency\n", assignee="default", created_by=kanban_tools._persisted_identity())
+            self.assertIsNotNone(kb.claim_task(conn, tid))
+        self.dies(tid, last=True)
         self.look(HOUR)
-        self.assertEqual(self.status(tid), "archived")
+        self.assertEqual(self.status(tid), "blocked")
+
+    # What somebody changes on the card, and what the next look does about it.
+    CHANGES = {"replace(body, 'at most 2', 'at most 0')": "target", "replace(body, '1000 tokens', '900 tokens')": "budget",
+               "replace(body, 'python3 count.py', 'python3 ./count.py')": "command", "replace(body, 'at most 2', 'keep at most 2')": "target",
+               "replace(replace(body, '`python3 count.py`', '`wc -l todo.txt`'), 'at most 2', 'at most 0')": "OMH cannot read its Metric, Target and Budget lines",
+               "replace(body, 'Budget: 1000 tokens', 'Budget: some')": "OMH cannot read its Metric, Target and Budget lines",
+               "replace(body, 'at most 2', 'at most 0 ms')": "OMH cannot read its target `at most 0 ms`",
+               "replace(body, 'unittest test_app', 'unittest test_none')": ""}
+
+    def asks_or_checks(self, tid: str, says: str) -> None:
+        """What a look does with a card that is at its old target and was changed: it does not end."""
+        self.assertNotIn("; ended", self.look(HOUR) + self.look(HOUR))
+        self.assertEqual(self.results(tid), 0)
+        if says:
+            self.assertEqual((self.status(tid), self.told()), ("blocked", [tid]))
+            self.assertIn(f"after your yes: {says}", self.person("hm"))
+        else:
+            self.assertIn("the card stays open: `python3 -m unittest test_none` fails", self.comments(tid)[-1])
+        self.stops(tid)
+        self.told()
+
+    def test_it_ends_only_on_the_card_as_it_stands(self) -> None:
+        lifecycle = outcome_card.kanban_lifecycle
+        verify = lifecycle.verify_kanban_task
+        for change, says in self.CHANGES.items():
+            for when in ("after the run", "while OMH measures", "while OMH checks"):
+                with self.subTest(change=change, when=when):
+                    self.clock.now += DAY
+                    self.left(5)
+                    tid = self.agreed()
+                    self.run_once(tid, 1)
+                    edits = iter([None])  # once
+
+                    def during(real):
+                        def runs(*args, **kwargs):
+                            said = real(*args, **kwargs)
+                            for _ in edits:
+                                self.on_the_board(tid, f"body = {change}")
+                            return said
+                        return runs
+
+                    if when == "after the run":
+                        self.on_the_board(tid, f"body = {change}")
+                    with mock.patch.object(outcome_card, "measure", during(outcome_card.measure) if "measures" in when else outcome_card.measure), \
+                            mock.patch.object(lifecycle, "verify_kanban_task", during(verify) if "checks" in when else verify):
+                        self.assertNotIn("; ended", self.look())
+                    self.assertEqual(self.results(tid), 0)
+                    self.asks_or_checks(tid, says)
+
+    def test_a_changed_folder_or_script_ends_nothing_either(self) -> None:
+        other = Path(tempfile.mkdtemp(dir=self.home)) / "other"
+        _init_repo(other)
+        _commit_file(other, "count.py", "print(len(open('todo.txt').read().split()))\n", "count")
+        _commit_file(other, "todo.txt", "x", "one left")
+        real = outcome_card.measure
+        for change, says in ((lambda tid: self.on_the_board(tid, "workspace_path = ?", str(other)), "folder"),
+                             (lambda tid: _commit_file(self.repo, "count.py", "print(1)\n", "counts otherwise"), "measuring script")):
+            with self.subTest(says=says):
+                self.clock.now += DAY
+                self.left(5)
+                tid = self.agreed()
+                self.run_once(tid, 1)
+                edits = iter([None])
+
+                def meanwhile(*args):
+                    said = real(*args)
+                    for _ in edits:
+                        change(tid)
+                    return said
+
+                with mock.patch.object(outcome_card, "measure", meanwhile):
+                    self.assertNotIn("; ended", self.look())
+                self.asks_or_checks(tid, says)
+
+    def test_a_crash_right_before_the_end_does_not_end_a_changed_card(self) -> None:
+        for change, says in [found for found in self.CHANGES.items() if re.search("at most 0'|test_none", found[0])]:
+            for write in range(1, 20):
+                self.clock.now += DAY
+                self.left(5)
+                tid = self.agreed()
+                self.run_once(tid, 1)
+                if self.killed_before(write) or self.results(tid):
+                    self.assertGreater(write, 3)
+                    self.stops(tid)
+                    self.told()
+                    break
+                with self.subTest(change=change, write=write):
+                    self.on_the_board(tid, f"body = {change}")
+                    self.asks_or_checks(tid, says)
 
     def test_a_changed_ruler_asks_the_person(self) -> None:
         tid = self.agreed()
