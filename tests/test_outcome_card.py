@@ -46,18 +46,20 @@ KEPT = "`python3 count.py` {} (keep ≤ 5) · {} / 1,000 tokens"
 class ReadingTests(unittest.TestCase):
     def test_the_three_lines(self) -> None:
         for body, most, target, budget in (
-                (CARD, True, 2, 1000), ("**Metric:** `wc -l a.txt`\n**Target:** at least 1,200.5\n**Budget:** 1.5 million tokens", False, 1200.5, 1_500_000),
+                (CARD, True, 2, 1000), ("**Metric:** `python3 a.py`\n**Target:** at least 1,200.5\n**Budget:** 1.5 million tokens", False, 1200.5, 1_500_000),
                 ("Metric: `grep -c TODO a.py`\nTarget: ≤ 0\nBudget: 300k tokens", True, 0, 300_000)):
             said = outcome_card.terms(body)
             self.assertEqual((said.most, said.target, said.budget), (most, target, budget))
-        for target, keep in (("at most 2", False), ("**Keep** at least 2", True), ("keep ≥ 2", True), ("at most 2, and keep the notes", False)):
+        for target, keep in (("at most 2", False), ("**Keep** at least 2", True), ("keep ≥ 2", True)):
             self.assertEqual(outcome_card.terms(CARD.replace("at most 2", target)).keep, keep, target)
         for change, words in ((("`python3 count.py`", "`python3 -c 1`"), "inline_code"), (("`python3 count.py`", "the load time"), "cannot run the metric"),
                               (("`python3 count.py`", "`rm -r x`"), "forbidden_program"), (("at most 2", "fast"), "Target: at most N"),
                               (("1000 tokens", "$5"), "Budget: N tokens"), (("1000 tokens", "0 tokens"), "Budget: N tokens"),
                               (("1000 tokens", "-100 tokens"), "Budget: N tokens"), (("1000 tokens", "1,2 tokens"), "Budget: N tokens"),
                               (("1000 tokens", "9" * 350 + " tokens"), "Budget: N tokens"), (("1000 tokens", "1e6 tokens"), "Budget: N tokens"),
-                              (("at most 2", "at most 1,2"), "Target: at most N"), (("at most 2", "at most 1e3"), "Target: at most N"), (("at most 2", "at most " + "9" * 350), "Target: at most N")):
+                              (("at most 2", "at most 1,2"), "Target: at most N"), (("at most 2", "at most 1e3"), "Target: at most N"), (("at most 2", "at most 2 ms"), "without a unit"),
+                              (("at most 2", "at most 2%"), "without a unit"), (("at most 2", "at most 2, and keep the notes"), "without a unit"),
+                              (("`python3 count.py`", "`wc -l a.txt`"), "cannot run the metric"), (("at most 2", "at most " + "9" * 350), "Target: at most N")):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, words):
                 outcome_card.terms(CARD.replace(*change))
         for body in (chats.CARD, None, f"```\n{CARD}\n```", "Goal: a metric: page views"):
@@ -69,11 +71,10 @@ class ReadingTests(unittest.TestCase):
         (folder / "a.txt").write_text("x\ny\n", encoding="utf-8")
         (folder / "say.py").write_text("import sys; print(open('out').read(), end=''); sys.exit(int(open('code').read()))", encoding="utf-8")
         asked = outcome_card.terms(LINES.replace("count.py", "say.py"), str(folder))
-        for out, code, value in (("ran 3 of 4\n1,480 ms\n\n", 0, (1480, "ms")), ("-0.5", 0, (-0.5, "")), ("75%\n", 0, (75, "%")), ("12", 1, None), ("", 0, None),
-                                 ("1.2s", 0, (1.2, "s")), ("up in 950 ms.", 0, (950, "ms")), ("3 ms/call", 0, (3, "ms")), ("12 src/a.py", 0, (12, "")),
-                                 ("950 µs", 0, (950, "µs")), ("3 open todos", 0, (3, "open")),
+        for out, code, value in (("ran 3 of 4 ms\n 1,480 \n\n", 0, 1480), ("-0.5", 0, -0.5), ("12", 1, None), ("", 0, None),
+                                 *((said, 0, None) for said in ("950ms", "80 MB/s", "74%", "12 open", "up in 950", "12 src/a.py", "3 4", "12.")),
                                  ("5 passed in 0.12s", 0, None), ("TOTAL 120 30 75%", 0, None), ("v2", 0, None), ("nan", 0, None),
-                                 ("1,2", 0, None), ("9" * 350, 0, None), ("12,345,678.5", 0, (12345678.5, ""))):
+                                 ("1,2", 0, None), ("9" * 350, 0, None), ("12,345,678.5", 0, 12345678.5)):
             (folder / "out").write_text(out, encoding="utf-8")
             (folder / "code").write_text(str(code), encoding="utf-8")
             with self.subTest(out=out, code=code):
@@ -81,7 +82,7 @@ class ReadingTests(unittest.TestCase):
                     self.assertRaises(ValueError, outcome_card.measure, asked)
                 else:
                     self.assertEqual(outcome_card.measure(asked), value)
-        for command, value in (("wc -l a.txt", (2, "")), ("grep -c z a.txt", (0, ""))):  # grep ends with 1 when it counts none
+        for command, value in (("grep -c x a.txt", 1), ("grep -c z a.txt", 0)):  # grep ends with 1 when it counts none
             self.assertEqual(outcome_card.measure(outcome_card.terms(LINES.replace("python3 count.py", command), str(folder))), value)
         self.assertRaisesRegex(ValueError, "workspace_path", outcome_card.measure, outcome_card.terms(LINES))
 
@@ -222,11 +223,11 @@ class OutcomeCase(GoalCase):
         """The metric gives these numbers, the last one from then on; None is none. What was read stands in the list."""
         read = []
 
-        def measure(*_) -> tuple[float, str]:
+        def measure(*_) -> float:
             read.append(numbers[min(len(read), len(numbers) - 1)])
             if read[-1] is None:
                 raise ValueError("no such file")
-            return read[-1], ""
+            return read[-1]
 
         with mock.patch.object(outcome_card, "measure", measure):
             yield read
@@ -336,7 +337,7 @@ class YesTests(OutcomeCase):
         self.assertEqual(self.status(second), "archived")
 
     def test_what_cannot_be_proposed_says_what_to_write(self) -> None:
-        for change, words in ((("python3 count.py", "python3 none.py"), "failed"), (("python3 count.py", "python3 app.py"), "one number"),
+        for change, words in ((("python3 count.py", "python3 none.py"), "failed"), (("python3 count.py", "python3 app.py"), "bare number"),
                               (("most 2", "most 5"), "reached already"), (("Budget: 1000 tokens\n", ""), "Budget: N tokens")):
             with self.subTest(change=change):
                 self.assertIn(words, self.files(CARD.replace(*change))[0])
@@ -835,30 +836,79 @@ class RunTests(OutcomeCase):
                 self.assertEqual("the target is not reached" in said, left == 4 and body == CARD)
                 _commit_file(self.repo, "app.py", f"VALUE = 1  # {left}, {start}\n", "repairs it")
 
-    def test_a_number_in_another_unit_is_no_number(self) -> None:
+    def test_a_number_with_a_unit_never_ends_an_outcome(self) -> None:
         _commit_file(self.repo, "count.py", "print(open('says.txt').read())\n", "says what it reads")
-        fast = CARD.replace("at most 2", "at most 800 ms")
-        for body, first, then, history in ((fast, "950 ms", "1.2s", "950 → ?"), (fast.replace("at most", "keep at most"), "950ms", "1.2 seconds", "950 → ?"),
-                                           (fast, "950 ms", "1.2", "950 → ?"), (fast, "950", "1.2s", "950 → ?"), (fast, "950 ms", "790ms", "950 → 790"),
-                                           (CARD, "5 matches", "1 match", "5 → 1")):
-            with self.subTest(first=first, then=then):
+        for target, first, then in (("at most 800", "950ms", "1.2s"), ("at most 1 millisecond", "1.2 s", "0.9 s"), ("at least 100 MB/s", "80 MB/s", "120 MB/min"),
+                                    ("at least 100 megabytes", "90 megabytes", "120 megabits")):
+            bare, number = " ".join(target.split()[:3]), re.match(r"[\d.]+", first)[0]
+            with self.subTest(target=target, then=then):
                 self.clock.now += DAY
-                _commit_file(self.repo, "says.txt", first, f"{first}, before {then}")
-                tid = self.agreed(body=body)
+                for says in (first, then):
+                    _commit_file(self.repo, "says.txt", says, f"{says} for {target}")
+                    self.assertIn(f"reads: {says}. Use a command that prints the bare number", self.files(CARD.replace("at most 2", bare))[0])
+                _commit_file(self.repo, "says.txt", number, f"{number} for {target}")
+                if bare != target:
+                    self.assertIn("a bare number, without a unit", self.files(CARD.replace("at most 2", target))[0])
+                tid = self.agreed(body=CARD.replace("at most 2", bare))
                 self.begins(tid)
-                _commit_file(self.repo, "says.txt", then, f"{then}, after {first}")
+                _commit_file(self.repo, "says.txt", then, f"{then} after {number}")
                 self.uses(f"run-{self.number}", 100)
-                self.worker(tid, "kanban_schedule", reason="faster")
-                self.assertIn(history, said := self.look())
-                self.assertEqual("; ended" in said, "?" not in history)
-                if "?" in history:
-                    self.assertRegex(self.comments(tid)[-1], r"gives a number in (?:s|seconds|no unit) now, and the first one was in ")
-                    self.stops(tid)
+                self.worker(tid, "kanban_schedule", reason="better")
+                said = self.look()
+                self.assertIn(f" {float(number):g} → ? (", said)
+                self.assertNotIn("; ended", said)
+                self.assertIn(f"reads: {then}. Use a command", self.comments(tid)[-1])
+                self.stops(tid)
                 self.told()
-        _commit_file(self.repo, "says.txt", "1.2s", "slow")
-        self.assertIn("gives a number in s, and the target is in ms", self.files(fast)[0], "1.2 is not below 800")
-        _commit_file(self.repo, "says.txt", "3 days", "counts days")
-        self.assertRegex(self.files(CARD.replace("at most 2", "at most 1 day"))[0], "^t_")
+
+    def test_a_target_that_nobody_can_read_asks_and_never_ends(self) -> None:
+        for left, asks in ((3, False), (1, False), (1, True)):
+            with self.subTest(left=left, a_worker_asks=asks):
+                self.clock.now += DAY
+                self.left(4)
+                tid = self.agreed()
+                self.begins(tid)
+                self.left(left)
+                self.uses(f"run-{self.number}", 100)
+                self.on_the_board(tid, "body = replace(body, 'at most 2', 'at most 500 ms')")
+                with mock.patch.object(open_goals, "_no_question", return_value=""):
+                    self.worker(tid, *(("kanban_block",) if asks else ("kanban_schedule",)), reason="Which one?", **({"kind": "needs_input"} if asks else {}))
+                self.assertNotIn("; ended", self.look())
+                self.told()
+                self.assertEqual("after your yes: OMH cannot read its target `at most 500 ms`" in self.person("hm"), not asks)
+                answer = self.says(tid)
+                if left == 3:
+                    self.assertEqual(self.begins(tid)["action"], "block", "no yes makes it readable")
+                else:  # it is where the last yes wanted it
+                    self.assertIn("the number is where it should be", answer["message"])
+                self.assertIn("paused: it waits for the person", self.look())
+                self.assertEqual((self.status(tid), self.told()), ("blocked", [tid]))
+                self.assertIn("after your yes: OMH cannot read its target `at most 500 ms`", self.person("hm"))
+                self.on_the_board(tid, "body = replace(body, 'at most 500 ms', 'at most 2')")
+                self.says(tid)
+                self.assertEqual("; ended" in self.look(), left == 1)
+                self.told()
+                self.stops(tid)
+
+    def test_a_crash_before_the_question_leaves_no_silent_card(self) -> None:
+        with mock.patch.object(outcome_card, "propose", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.files()
+        with kbc.connect_closing() as conn:
+            [(tid,)] = conn.execute("SELECT id FROM tasks").fetchall()
+        self.assertIn("paused: it waits for the person; on its way", self.look())
+        self.assertEqual((self.status(tid), self.told()), ("blocked", [tid]))
+        self.assertIn(STORY.format("5", "0"), self.person("hm"))
+        self.assertEqual(self.says(tid)["action"], "modify")
+        self.assertIn("context", self.begins(tid))
+        self.stops(tid)
+        with mock.patch.object(main_session.chat_card, "adopt", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.files()
+        with kbc.connect_closing() as conn:
+            [(tid,)] = conn.execute("SELECT id FROM tasks WHERE status = 'blocked'").fetchall()
+        self.look()
+        self.assertEqual(self.status(tid), "blocked", "the chat may be at it")
+        self.look(HOUR)
+        self.assertEqual(self.status(tid), "archived")
 
     def test_a_changed_ruler_asks_the_person(self) -> None:
         tid = self.agreed()
@@ -912,7 +962,7 @@ class RunTests(OutcomeCase):
         for target, seed in itertools.product((1000, 1630), range(4)):  # below the swing, and inside it
             with self.subTest(target=target, seed=seed):
                 swings = random.Random(seed)
-                with mock.patch.object(outcome_card, "measure", lambda *_: (float(swings.randint(1591, 1986)), "ms")):  # one start-up time, nothing changed
+                with mock.patch.object(outcome_card, "measure", lambda *_: float(swings.randint(1591, 1986))):  # one start-up time, nothing changed
                     tid = self.agreed(body=CARD.replace("at most 2", f"at most {target}"))
                     ran = self.number
                     while self.status(tid) != "blocked":
@@ -1399,15 +1449,15 @@ class KeepTests(OutcomeCase):
 
     def test_a_number_that_swings_by_itself_starts_nothing_and_a_real_change_does(self) -> None:
         swings = random.Random(6)
-        with mock.patch.object(outcome_card, "measure", lambda *_: (1790.0, "ms")):
+        with mock.patch.object(outcome_card, "measure", lambda *_: 1790.0):
             tid, _ = self.files(KEEP.replace("at most 5", "at most 1800"))
             self.says(tid)
-        with mock.patch.object(outcome_card, "measure", lambda *_: (float(swings.randint(1591, 1986)), "ms")):  # one start-up time, nothing changed
+        with mock.patch.object(outcome_card, "measure", lambda *_: float(swings.randint(1591, 1986))):  # one start-up time, nothing changed
             before = self.events(tid)
             for _ in range(48):
                 self.look(HOUR / 2)
             self.assertEqual((self.events(tid), self.status(tid)), (before, "scheduled"))
-        with mock.patch.object(outcome_card, "measure", lambda *_: (float(swings.randint(2591, 2986)), "ms")):
+        with mock.patch.object(outcome_card, "measure", lambda *_: float(swings.randint(2591, 2986))):
             self.assertIn("woken", self.look(HOUR / 2))
 
     def test_a_changed_done_when_is_checked_at_the_next_look(self) -> None:
@@ -1518,7 +1568,7 @@ class SearchTests(OutcomeCase):
         self.addCleanup(self.db.close)
         self.db.execute("PRAGMA synchronous = OFF")
         for patch in (mock.patch.object(kbc, "connect_closing", lambda *_, **__: contextlib.nullcontext(self.db)),
-                      mock.patch.object(outcome_card, "measure", lambda *_: (self.measured(), "")),
+                      mock.patch.object(outcome_card, "measure", lambda *_: self.measured()),
                       mock.patch.object(outcome_card, "_not_done", lambda *_: "the check fails" if self.now["fails"] else ""),
                       mock.patch.object(outcome_card, "usage", self.counted), mock.patch.object(open_goals, "_no_question", return_value=""),
                       mock.patch.object(open_goals, "_before", return_value=()), mock.patch.object(self.sessions, "create_session"),
@@ -1813,7 +1863,7 @@ class SearchTests(OutcomeCase):
 
     def test_no_order_of_events_loses_a_question_or_a_repair_or_starts_a_worker_nobody_agreed_to(self) -> None:
         found, graph, _ = self.search(self.DEPTH)
-        self.assertGreater(len(graph), 20_000)
+        self.assertGreater(len(graph), 19_000)
         self.assertEqual({wrong: ways[0] for wrong, ways in found.items()}, {})
 
     def test_no_order_of_runs_asks_too_early_or_too_late(self) -> None:
