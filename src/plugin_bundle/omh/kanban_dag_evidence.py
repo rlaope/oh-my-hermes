@@ -29,10 +29,11 @@ import secrets
 import stat
 from typing import Any, Final
 
-from . import dag_run, dag_scope_guard
+from . import dag_run, dag_scope_guard, runtime_paths
 from .delegation_ledger import root_session
 from .kanban_board_reader import conversation_session_ids
-from .kanban_receipt_store import load_lifecycle_receipt
+from .kanban_readback import receipt_verifies
+from .kanban_receipt_store import lifecycle_command_digest, lifecycle_workdir_ref, load_lifecycle_receipt, normalize_check_id
 from .runtime_reader import reading_session_id
 
 EVIDENCE_RECEIPT_SCHEMA: Final = "omh_kanban_dag_evidence/v1"
@@ -48,11 +49,6 @@ _GIT_TIMEOUT_SECONDS: Final = 15
 _MAX_WALK_FILES: Final = 4_000
 _MAX_TREE_BYTES: Final = 64 * 1024 * 1024
 _IGNORED_WALK_DIRS: Final = frozenset({".git", "__pycache__", ".venv", "node_modules", ".pytest_cache", ".mypy_cache"})
-
-
-def normalize_check_id(value: object) -> str:
-    """Keep the declared spelling for receipts, including spaces inside arguments."""
-    return value.strip() if isinstance(value, str) else ""
 
 
 def _hash_file_bytes(path: Path, digest: hashlib._Hash, remaining: int) -> int:
@@ -436,43 +432,55 @@ def _receipt_absent(path: Path | None) -> bool:
     return False
 
 
+def _is_current_dispatch(dispatch: str, *, board: str, task_id: str, kanban_run_id: str) -> bool:
+    """Whether this process works the dispatch the run was defined under, and the named task and run are that one's."""
+    named = _kanban_dag_guard.dispatch_binding(
+        board=board, db=os.environ.get("HERMES_KANBAN_DB", "").strip(), task_id=task_id, kanban_run_id=kanban_run_id)
+    return dispatch == named == _kanban_dag_guard.worker_binding()
+
+
+def _is_current_contract(omh_home: str | Path, *, board: str, task_id: str, checks_digest: str) -> bool:
+    """Whether the contract registered for the card still exists and asks for the checks the receipt ran."""
+    try:
+        contract = _kanban_lifecycle.load_task_contract(
+            omh_home=omh_home, board=board, task_id=task_id, hermes_home=runtime_paths.default_hermes_home())
+    except (OSError, ValueError):  # no profile owns this session, so its board cannot be asked
+        return False
+    # `verify-task` requires a registered contract; a missing or unreadable binding must fail closed.
+    return isinstance(contract, Mapping) and contract.get("checks_digest") == checks_digest
+
+
 def _matching_lifecycle_receipt(
     omh_home: str | Path,
     *,
+    dispatch: str,
     board: str,
     task_id: str,
     kanban_run_id: str,
     check: str,
     workspace: str | Path | None,
 ) -> dict[str, Any] | None:
-    """Reuse an existing OMH `kanban_verification_receipt/v1` when the worktree is clean at its exact commit."""
-    if not board or not task_id or not kanban_run_id:
+    """Reuse an OMH `kanban_verification_receipt/v1` that passed ``check`` for this dispatch, in this folder, at this commit."""
+    wanted = normalize_check_id(check)
+    if not board or not task_id or not kanban_run_id or not wanted or not workspace:
+        return None
+    if not _is_current_dispatch(dispatch, board=board, task_id=task_id, kanban_run_id=kanban_run_id):
         return None
     clean_head = _git_clean_head(workspace)
     if not clean_head:
         return None
     receipt = load_lifecycle_receipt(omh_home, board=board, task_id=task_id)
-    if not isinstance(receipt, dict) or receipt.get("task_id") != task_id:
+    if receipt is None or str(receipt.get("run_id")) != str(kanban_run_id):
         return None
-    if str(receipt.get("run_id") or "") != str(kanban_run_id):
+    if not receipt_verifies(receipt, {"id": task_id}, run_id=receipt.get("run_id"), head_sha=clean_head):
         return None
-    if str(receipt.get("head_sha") or "").strip().lower() != clean_head:
+    # The same command line in a subfolder, or in another checkout of this commit, can run other tests.
+    if receipt["snapshot_mode"] != "clean_worktree" or receipt.get("workdir_ref") != lifecycle_workdir_ref(workspace):
         return None
-    if str(receipt.get("overall_status") or "") != "verified":
+    if not _is_current_contract(omh_home, board=board, task_id=task_id, checks_digest=receipt["checks_digest"]):
         return None
-    wanted = normalize_check_id(check)
-    checks = receipt.get("checks")
-    if not isinstance(checks, list):
-        return None
-    for entry in checks:
-        if not isinstance(entry, Mapping):
-            continue
-        exit_code = entry.get("exit_code", 0)
-        if type(exit_code) is not int or exit_code != 0:
-            continue
-        if normalize_check_id(entry.get("command")) == wanted and entry.get("status") == "passed":
-            return receipt
-    return None
+    digest = lifecycle_command_digest(wanted)
+    return receipt if any(entry.get("command_digest") == digest for entry in receipt["checks"]) else None
 
 
 def verify_observed_criteria(
@@ -521,6 +529,7 @@ def verify_observed_criteria(
             path = receipt_path(omh_home, dispatch, run_id, cid)
             reused = record.get("kanban_dispatch") and _receipt_absent(path) and _matching_lifecycle_receipt(
                 omh_home,
+                dispatch=dispatch,
                 board=board,
                 task_id=task_id,
                 kanban_run_id=kanban_run_id,
@@ -581,4 +590,6 @@ def verify_observed_criteria(
 # Bound at module scope, after this module's own definitions: `tools.evidence_tool`
 # binds this module (and `kanban_dag_guard`, which imports from it) at its own end,
 # so the cycle finds every name it needs. Read at call time (#1979).
+from . import kanban_dag_guard as _kanban_dag_guard  # noqa: E402
+from . import kanban_lifecycle as _kanban_lifecycle  # noqa: E402
 from .tools import evidence_tool as _evidence_tool  # noqa: E402
