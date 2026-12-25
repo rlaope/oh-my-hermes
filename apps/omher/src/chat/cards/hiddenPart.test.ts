@@ -21,6 +21,7 @@ describe("the marks of a hidden part", () => {
     ["a value with a character that draws nothing", "x --token ab\\u3164;x...step"],
     ["the same many times", "x --token a⟨\\u2800 ×4⟩;...step"],
     ["a value that began with padding", "x --token ⟨+26 whitespace chars⟩ x...step"],
+    ["a value with a carriage return", "gh-tool --token \\rbuild$...done"],
     ["a value with an emoji", "x --token ab🔑;xy...step"],
     ["a JWT, which Hermes finds inside a word too", "mysql -peyJwOA...6Nhv db"],
     ["a key after a dash or an underscore", "echo x_ghp_pL...j37H_y"],

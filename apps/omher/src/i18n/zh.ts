@@ -1670,6 +1670,7 @@ export const zh: Record<Key, string> = {
   "needs.termDismiss": "关闭",
   "needs.termInTerminal": "这个选项会改变代理自己的规则或需要输入，请在终端里回答",
   "needs.termNotSent": "未发送：按回车前菜单变了。请查看终端后重新回答。",
+  "needs.termPartial": "此卡片无法显示完整的请求。请在终端里读完后再允许。",
   "needs.checks": "检查",
   "needs.prFailing": "#{n} 检查失败",
   "needs.overlap": "同一文件",

@@ -4392,7 +4392,7 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         self.assertEqual(answer.count('omherTypes(id, t.io, pty, d, "answer")'), 1)
         for needle in ("if (!now.ask || !now.menu || now.menu.key !== menuKey) return reread(false);",
                        "if (at - (answeredAt.get(id) ?? -Infinity) < ANSWER_GAP_MS) return false;",
-                       "!onceOnly(now.ask.kind, m.options[pick]!, m.options, [m.title, ...m.context])",
+                       "!cardAnswers(now.ask.kind, m, m.options[pick]!)) return false;",
                        'await send("\\x1b");', 'await send("\\r");',
                        "const arrows = send(menuKeys(m.cursor, pick, app));\n        typed = t.rev;\n        await arrows;",
                        "if (!(await cursorOn(pick))) return same() ? reread(true) : false;",
@@ -4402,14 +4402,17 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         # (N2) the menu is compared by what it is about too: its context goes into its shape, and so into its key
         menu = (UI_SRC / "sessions" / "term" / "screenAsk.ts").read_text(encoding="utf-8")
         self.assertIn("const shape = [...context, title, ...options.map(", menu)
-        self.assertIn("key: `${shape}\\n@${cursor}`, shape", menu)
+        self.assertIn('key: `${shape}\\n@${cursor}${whole ? "" : " cut"}`, shape', menu)
         # (S3) a plan-mode exit has no option answered from the card
         self.assertIn("if ([o, ...all].some((x) => PLAN.test(x.label) || PLAN.test(x.note))) return false;", menu)
         # (A5) a question whose title or context mentions a plan has no option answered from the card; the card's
         # options are judged by the same title and context
         self.assertIn("const PLAN_ABOUT = /\\bplan\\b|\\bready to code\\b/i;", menu)
         self.assertIn("if (!approve && about.some((l) => PLAN_ABOUT.test(l))) return false;", menu)
-        self.assertIn("once: onceOnly(kind, o, m.options, [m.title, ...m.context])", self.ui)
+        self.assertIn("once: cardAnswers(kind, m, o)", self.ui)
+        # the card and the click share one rule: a once-only option, and nothing allowed that the screen does not show whole
+        self.assertIn("onceOnly(kind, o, m.options, [m.title, ...m.context]) && !unseen(kind, m, o);", menu)
+        self.assertIn("): boolean => !m.whole && allows(kind, o.label);", menu)
         self.assertEqual(answer.count("send("), 3)  # Esc, the arrow keys, Enter
         # Enter only after the last arrow key was seen to move the cursor, on the same menu with its cursor on the pick
         self.assertLess(answer.index("const arrows = send(menuKeys("), answer.index('await send("\\r");'))

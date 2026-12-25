@@ -1364,8 +1364,11 @@ button.upd:hover {
   color: var(--muted);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  max-height: 45px;
+  max-height: 120px;
   overflow: hidden;
+}
+.needs-ctx.all {
+  max-height: none;
 }
 .needs-opt {
   display: inline-flex;

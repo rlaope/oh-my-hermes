@@ -10,7 +10,9 @@ from unittest.mock import Mock, patch
 from _test_temp_root import make_test_tempdir
 from test_tui_modes import make_app
 from test_tui_muscle_memory import answer_call, send, sent
-from omh.tui.gateway import Event
+from test_tui_late_answers import RESUMED_B, run
+from omh.tui.app import DRAFT_KEPT_NOTICE, DRAFT_WITH_IMAGES_KEPT_NOTICE, Attachment
+from omh.tui.gateway import Event, Response, ServerRequest
 from omh.tui.keys import CHAR, ENTER, ESCAPE, Key
 from omh.tui.places_hub import PlacesHub
 from omh.tui.places_initiatives import InitiativeCard, InitiativePreferenceStore, preferences_path
@@ -203,6 +205,74 @@ class PlacesAppTests(unittest.TestCase):
         self.assertIsNone(self.app.pager)
         self.assertEqual([method for method, _ in self.client.calls], ["inbox.list", "session.create"])
         self.assertNotIn("run-1", str(sent(self.client, "session.create")[0]))
+
+    def test_new_chat_is_refused_while_a_reply_runs(self):
+        send(self.app, "a question")
+        self.assertTrue(self.app._busy())
+        send(self.app, "/inbox")
+        self.inbox()
+        self.key("n")
+        self.app._render()
+        self.assertIn("A new chat opens from an Inbox run, once Chat is idle.",
+                      "\n".join(self.app.terminal.screen.lines()))
+        self.key("y")
+        self.assertIsInstance(self.app.pager, PlacesHub)
+        self.assertFalse(sent(self.client, "session.create"))
+
+    def test_an_approval_closes_places_and_no_key_typed_there_answers_it(self):
+        send(self.app, "/inbox")
+        self.inbox()
+        self.key("m")
+        self.app._on_server_request(ServerRequest("srq-1", "approval", {
+            "session_id": self.app.sid, "command": "rm -rf ./build", "description": "recursive delete"}))
+        self.assertIsNone(self.app.pager)
+        self.assertIsNone(self.app._places_reader)
+        self.key("y")
+        self.assertIsNotNone(self.app.slot)
+        self.assertFalse(sent(self.client, "inbox.read"))
+        self.app._render()
+        self.assertIn("rm -rf ./build", "\n".join(self.app.terminal.screen.lines()))
+
+    def test_a_session_switch_closes_places(self):
+        rid = run(self.app, "/sessions s-b")
+        send(self.app, "/signals")
+        self.app.set_places_counts(inbox=1, signals=1)
+        self.assertIsInstance(self.app.pager, PlacesHub)
+        self.app._on_response(Response(rid, dict(RESUMED_B), None))
+        self.assertEqual(self.app.sid, "live-b")
+        self.assertIsNone(self.app.pager)
+        self.assertIsNone(self.app._places_reader)
+        self.assertEqual((self.app._places_inbox, self.app._places_signals), (0, 0))
+
+    def test_staging_keeps_the_draft_and_says_what_brings_it_back(self):
+        composer = self.app.composer
+        for with_image in (False, True):
+            with self.subTest(with_image=with_image):
+                composer.replace(0, len(composer.text), "my draft ")
+                if with_image:
+                    composer.insert_image("[Image #1]", Attachment("/tmp/shot.png", "shot.png", "", label="[Image #1]"))
+                draft = composer.text, dict(composer.images)
+                send_count = len(sent(self.client, "inbox.list"))
+                self.app._open_places("inbox")
+                self.inbox(count=send_count + 1)
+                self.key("s")
+                self.key("y")
+                self.assertIn("Reference preview", composer.text)
+                self.assertEqual(composer.history[-1], "my draft [Image #1]" if with_image else "my draft")
+                notices = [block.text for block in self.app.transcript.blocks if hasattr(block, "text")]
+                self.assertEqual(notices[-1], DRAFT_WITH_IMAGES_KEPT_NOTICE if with_image else DRAFT_KEPT_NOTICE)
+                self.key("_", ctrl=True)
+                self.assertEqual((composer.text, composer.images), draft)
+
+    def test_a_failing_watch_is_on_the_chip_once(self):
+        send(self.app, "/signals")
+        self.until(lambda: self.app._places_reader.take() is not None)
+        snap = self.app._places_reader.take()
+        watch = InitiativeCard("w", "watch:job", "watch", "signals", 1, "Watch needs action", "", "watch/default/job")
+        incident = InitiativeCard("i", "incident:job", "cron_incident", "signals", 1, "Cron incident", "", "cron")
+        for cards, signals in (((watch,), 0), ((watch, incident), 1)):
+            self.app._count_places(replace(snap, initiatives=cards), None)
+            self.assertEqual(self.app._places_signals, signals)
 
     def test_promotion_invokes_guarded_client_only_after_confirmation(self):
         client = Mock(fenced=False)

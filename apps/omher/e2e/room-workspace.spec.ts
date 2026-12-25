@@ -475,7 +475,7 @@ for (const { on, phone, width, height } of [
         }
 
         // a masked part, omher's or Hermes': what is left is shown, and Allow takes a second step
-        for (const [ask, rest] of [["masked_command", "|sh"], ["hermes_masked", "API_TOKEN=***"]]) {
+        for (const [ask, rest] of [["masked_command", "|sh"], ["hermes_masked", "API_TOKEN=***"], ["hermes_masked_carriage_return", "\\rbuild$...done"]]) {
           await open(ask);
           await expect(command).toContainText(rest);
           await expect(at.getByTestId("ask-hidden")).toContainText("could run something that is not shown");

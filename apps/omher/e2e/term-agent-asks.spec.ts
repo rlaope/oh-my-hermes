@@ -185,6 +185,62 @@ test("the card answers a recorded dialog: its options, the arrow keys to the one
   await expect(term(page, a.id).locator(".xterm-rows")).toContainText("❯ 4. No");
 });
 
+test("a long command in a narrow terminal is an ask, and nothing allows it before all of it was shown", async ({ page }, info) => {
+  await page.setViewportSize({ width: 770, height: 640 });
+  await openApp(page);
+  const a = await claudeRow(page);
+  // recorded from Claude Code 2.1.358 at 60 columns, where one option takes six rows (its paths changed)
+  const long = recorded("claude-long-dialog-60.bin");
+  // another dialog closes the list: open it again
+  const show = async (d: string) => {
+    await out(page, a.pty, `\x1b[2J\x1b[H${d}`);
+    await page.waitForTimeout(700);
+    if (!(await page.getByTestId("needs-term-acts").count())) await page.getByTestId("needs-strip").click();
+  };
+  await show(long);
+  const acts = page.getByTestId("needs-term-acts");
+  const yes = acts.getByTestId("needs-term-opt").first();
+  const text = acts.getByTestId("needs-term-context");
+  await expect(text).toContainText("mkdir -p build/output/reports && touch");
+  // it fits: shown whole, nothing to open
+  await expect(acts.getByTestId("needs-term-all")).toHaveCount(0);
+  expect(await text.evaluate((e) => e.scrollHeight <= e.clientHeight + 1)).toBe(true);
+  await expect(yes).toBeEnabled();
+
+  // the same dialog about a longer command: more than the card shows
+  const rows = ["─".repeat(60), " Bash command", " Tidy up", "╌".repeat(60), ...Array.from({ length: 10 }, (_, i) => ` │ echo step ${i + 1} of the long command`), " │ rm -rf ~/work", "╌".repeat(60), " Do you want to proceed?", " ❯ 1. Yes", "   2. Yes, and don't ask again for echo", "   3. No", "", " esc to cancel"];
+  await show(rows.join("\r\n"));
+  await expect(text).toContainText("echo step 10");
+  await expect(yes).toBeDisabled();
+  await expect(yes).toHaveAttribute("title", "Read the whole prompt to allow it");
+  await expect(acts.getByTestId("needs-term-opt").nth(2)).toBeEnabled();
+  await page.screenshot({ path: info.outputPath("long.png") });
+  const before = (await writes(page, a.pty)).length;
+  await page.getByTestId("needs-item").focus();
+  await page.keyboard.press("1");
+  await acts.getByTestId("needs-term-all").focus();
+  await page.keyboard.press("1");
+  await page.waitForTimeout(400);
+  expect((await writes(page, a.pty)).slice(before)).toEqual([]);
+  await acts.getByTestId("needs-term-all").click();
+  expect(await text.evaluate((e) => e.scrollHeight <= e.clientHeight + 1)).toBe(true);
+  await expect(text).toContainText("rm -rf ~/work");
+  await expect(yes).toBeEnabled();
+  await page.screenshot({ path: info.outputPath("long-open.png") });
+  // the key counts now too
+  await page.getByTestId("needs-item").focus();
+  await page.keyboard.press("1");
+  await expect.poll(async () => (await writes(page, a.pty)).slice(before)).toEqual(["\r"]);
+
+  // its top out of sight: only the terminal can allow it
+  await show(rows.slice(5).join("\r\n"));
+  await expect(yes).toBeDisabled();
+  await expect(acts.getByTestId("needs-term-partial")).toHaveText("This card can't show all of this request. Read it in the terminal to allow it.");
+  await expect(yes).toHaveAttribute("title", /Read it in the terminal/);
+  await page.screenshot({ path: info.outputPath("partial.png") });
+  await expect(acts.getByTestId("needs-term-opt").nth(2)).toBeEnabled();
+});
+
 test("arrow keys the program did not take (dropped, merged, or another cursor mode): no Enter, and the card says the answer was not sent", async ({ page }) => {
   await openApp(page);
   const a = await claudeRow(page);
