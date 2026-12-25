@@ -226,7 +226,8 @@ export default function DetailsPanel({ bot, open, onClose }: SlotProps["detailsP
         <div className="pn-scroll">
           {shown && tab === "terminal" && <TerminalTab bot={bot} />}
           {shown && tab === "schedule" && <ScheduleTab bot={bot} />}
-          {shown && tab === "worktrees" && <WorktreesTab bot={bot} onOpenDiff={openDiff} />}
+          {/* keyed: what was created or removed here, and a create still running, belong to that bot's list alone */}
+          {shown && tab === "worktrees" && <WorktreesTab key={bot.name} bot={bot} onOpenDiff={openDiff} />}
           {shown && tab === "diff" && <DiffTab bot={bot} path={diffPath} onPick={setDiffPath} />}
           {shown && narrow && tab === "pr" && <PullRequestTab bot={bot} path={diffPath} />}
           {shown && narrow && tab === "files" && <FilesTab bot={bot} />}

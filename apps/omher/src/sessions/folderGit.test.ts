@@ -119,6 +119,15 @@ describe("createFolderGit: what a look asks", () => {
     expect(h.calls).toEqual([]);
   });
 
+  it("asks nothing for a header with no folder of this computer", async () => {
+    const { h, store } = harness({});
+    const off = store.show("");
+    await store.look();
+    expect(h.calls).toEqual([]);
+    expect(store.shownCount()).toBe(0);
+    off();
+  });
+
   it("asks nothing while the session ends (omher quitting, a logoff), and keeps what it showed", async () => {
     const { h, store } = harness({ stamps: { "/a": "s1" }, states: { "/a": S } });
     store.show("/a");

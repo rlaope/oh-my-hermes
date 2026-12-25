@@ -8,7 +8,7 @@ import { t, tx, type Key } from "../i18n";
 import { SourceIcon, Spinner } from "../ui";
 import { cadence, isFailure, nextRun, sourceName, statusText } from "./format";
 import { rowMoving } from "./rowMotion";
-import { loadTrees } from "./trees";
+import { loadTrees, removalRoot } from "./trees";
 import { loadSessionTrees } from "../sessions/sessionTrees";
 import { HandoverCard, handBots, type HandoverFrom } from "../handover/HandoverCard";
 import { SessionMenu, MENU_W_PX, menuHeight } from "../sessions/SessionsSection";
@@ -612,9 +612,11 @@ export function WorktreesTab(props: PanelTarget & { onOpenDiff: (path: string) =
   const baseList: Worktree[] = data.worktrees;
   const seenPaths = new Set(baseList.map((w) => w.path));
   const list: Worktree[] = [...addedTrees.filter((w) => !seenPaths.has(w.path)), ...baseList].filter((w) => !removedPaths.includes(w.path));
-  const repoRoot = baseList[0]?.path ?? "";
-  const canManage = narrow && isLocalTarget && Boolean(repoRoot);
-  const identity = (w: Worktree) => JSON.stringify([loadKey, repoRoot, w.path, w.branch, w.head]);
+  // A new worktree starts from the tree used last: the shell goes from there to the repository's main tree by itself,
+  // and where it finds none (a bare repository) branches from that tree. Its `repoRoot` could be another tree there.
+  const createFrom = baseList.find((w) => !removedPaths.includes(w.path)) ?? list[0];
+  const canManage = narrow && isLocalTarget;
+  const identity = (w: Worktree) => JSON.stringify([loadKey, removalRoot(w, list, removedPaths), w.path, w.branch, w.head]);
   const pickAgentForWorktree = () => {
     const found = sessState.agents?.find((a) => Boolean(a.path) && a.id !== "omh");
     return found?.id ?? "shell";
@@ -632,14 +634,15 @@ export function WorktreesTab(props: PanelTarget & { onOpenDiff: (path: string) =
       return;
     }
     const host = getHost();
-    if (!host.worktreeCreate || !canManage || wtBusy) return;
+    if (!host.worktreeCreate || !canManage || !createFrom || wtBusy) return;
     setWtBusy(true);
     try {
-      const created = await host.worktreeCreate(repoRoot, cleanBranch, cleanFolder);
+      const created = await host.worktreeCreate(createFrom.path, cleanBranch, cleanFolder);
       setAddedTrees((prev) => [
         {
           path: created.path,
-          repo: baseList[0]?.repo || leaf(repoRoot),
+          repo: createFrom.repo || leaf(createFrom.path),
+          repoRoot: createFrom.repoRoot ?? createFrom.path,
           branch: created.branch,
           head: created.head,
           dirty: 0,
@@ -667,6 +670,7 @@ export function WorktreesTab(props: PanelTarget & { onOpenDiff: (path: string) =
   };
   const onConfirmRemove = async (w: Worktree) => {
     setWtMsg(null);
+    const repoRoot = removalRoot(w, list, removedPaths);
     if (w.path === repoRoot) {
       setConfirmation(null);
       setWtMsg({ kind: "err", text: t("wt.errRoot") });
@@ -708,7 +712,7 @@ export function WorktreesTab(props: PanelTarget & { onOpenDiff: (path: string) =
       <div className="pn-sec">
         {t("pn.worked", { bot: label })}
         <span>{list.length}</span>
-        {canManage && (
+        {canManage && createFrom && (
           <button
             type="button"
             className="wt-new-btn"
@@ -733,7 +737,7 @@ export function WorktreesTab(props: PanelTarget & { onOpenDiff: (path: string) =
           {wtMsg.text}
         </div>
       )}
-      {canManage && createOpen && (
+      {canManage && createFrom && createOpen && (
         <form
           className="wt-form"
           data-testid="worktree-create-form"
