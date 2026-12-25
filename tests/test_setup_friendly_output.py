@@ -33,7 +33,7 @@ class FriendlySetupOutputTests(unittest.TestCase):
                 output = self.render(self.payload(), language)
                 self.assertIn("`omh`", output)
                 self.assertLessEqual(len(output.splitlines()), 12)
-                self.assertNotIn("omh model-chains interview", output)
+                self.assertIn("omh model-chains interview", output)
                 self.assertNotIn("--default-executor", output)
 
     def test_preview_and_skipped_connection_do_not_offer_a_ready_launch(self):
@@ -59,13 +59,18 @@ class FriendlySetupOutputTests(unittest.TestCase):
         self.assertIn("config write refused", output)
         self.assertIn("work", output)
 
-    def test_optional_question_copy_is_short_and_does_not_claim_execution(self):
+    def test_the_title_follows_the_answer_and_the_menu_bar_line_does_not_change_it(self):
         for language in LANGUAGE_CODES:
-            for key in ("maestro_delegation_note", "provider_entitlements_note", "model_chains_interview_note"):
-                with self.subTest(language=language, key=key):
-                    self.assertLessEqual(len(tr(language, key)), 270)
-        self.assertIn("No CLI", tr("en", "maestro_delegation_note"))
-        self.assertIn("not checked", tr("en", "provider_entitlements_note"))
+            for status, message in (("answered", True), ("no_answer", True), ("late", True), ("stopped", True), ("not_tested", True), ("not_tested", False)):
+                with self.subTest(language=language, status=status, message=message):
+                    payload = self.payload()
+                    payload["steps"]["menubar"] = {"status": "installed"}
+                    payload["agent_answer"] = {"status": status, **({"message": "the plain reason"} if message else {})}
+                    output = self.render(payload, language)
+                    self.assertIn(tr(language, f"setup_{status}"), output)
+                    self.assertEqual("the plain reason" in output, message and status != "answered")
+                    self.assertEqual(tr(language, "agent_fix") in output, status == "no_answer")
+                    self.assertEqual(tr(language, "agent_try_later") in output, status in ("late", "stopped"))
 
 
 if __name__ == "__main__":

@@ -539,9 +539,7 @@ PROVIDER_KIND_UNKNOWN = "unknown"
 # Pro). The entitlement parser is strict and atomic, so dropping a kind would
 # invalidate as a whole every providers.json that recorded it, and
 # recognition-only qwen3-coder and kimi-k3 still name them; the parity gate
-# lists the exceptions by name. A side effect: the setup interview offers
-# every vocabulary family, so both stay selectable there although no
-# shipped chain uses them.
+# lists the exceptions by name.
 PROVIDER_FAMILY_VOCABULARY: tuple[str, ...] = (
     "anthropic",
     "apitopia",

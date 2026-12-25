@@ -52,15 +52,6 @@ from omh.wrapper_sessions import (
 from omh.coding.pi_family_interop import RUNTIME_CONFIG_FILES, RUNTIME_HOME
 
 
-# Fake `_detect_external_cli_profiles` result for setup-wizard tests that
-# exercise an unrelated interactive question: neither external CLI detected,
-# so `_ask_maestro_delegation_choice` asks nothing and mutates nothing.
-_NO_EXTERNAL_CLI_DETECTED = {
-    "claude-code": {"binary_present": False, "login_marker": "absent"},
-    "codex": {"binary_present": False, "login_marker": "absent"},
-}
-
-
 @lru_cache(maxsize=None)
 def _release_quality(*, release_version: str, omh_command: str):
     return _build_release_quality_evidence(release_version=release_version, omh_command=omh_command)
@@ -1465,7 +1456,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(stderr, "")
             self.assertIn("[1/", stdout)
             self.assertIn("Installing OMH workflows", stdout)
-            self.assertIn("OMH setup complete.", stdout)
+            self.assertIn("OMH is installed. Whether your agent answers was not tested.", stdout)
             self.assertIn("workflow(s) ready", stdout)
             self.assertNotIn("Install location:", stdout)
             self.assertNotIn("Terminal command: omh found", stdout)
@@ -1477,7 +1468,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("Restart or reload Hermes Agent", stdout)
             self.assertIn("If Hermes cannot see OMH yet", stdout)
             self.assertIn("Run `omh` to open", stdout)
-            self.assertNotIn("omh model-chains interview", stdout)
+            self.assertIn("omh model-chains interview", stdout)
             # No verdict on whether bare `hermes` shows OMH: it does not.
             self.assertNotIn("OMH TUI:", stdout)
             self.assertNotIn("For machine-readable output", stdout)
@@ -1566,7 +1557,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
             self.assertEqual(status, 0, stderr)
             self.assertEqual(stderr, "")
-            self.assertIn("OMH setup complete.", stdout)
+            self.assertIn("OMH is installed. Whether your agent answers was not tested.", stdout)
 
             with patch("omh.command_path.shutil.which", return_value="/usr/local/bin/omh"):
                 status, stdout, stderr = run_cli(base + ["quickstart"], output_json=False)
@@ -1751,7 +1742,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
             self.assertEqual(status, 0, stderr)
             self.assertEqual(stderr, "")
-            self.assertIn("OMH setup complete.", stdout)
+            self.assertIn("OMH is installed. Whether your agent answers was not tested.", stdout)
             config_text = config_path.read_text(encoding="utf-8")
             self.assertEqual(external_dirs(config_text), [(omh_home / "skills").resolve().as_posix()])
             self.assertIn("  external_dirs:\n    - ", config_text)
@@ -2567,7 +2558,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertNotIn("Show advanced tool bridge options", stdout)
             self.assertNotIn("GitHub star", stdout)
             self.assertNotIn("Add an optional visible team role preset", stdout)
-            self.assertIn("OMH setup complete.", stdout)
+            self.assertIn("OMH is installed. Whether your agent answers was not tested.", stdout)
             self.assertIn("OMH status helper:", stdout)
             self.assertIn("coding preference saved: Ask every time", stdout)
             self.assertNotIn("omh setup --default-executor", stdout)
@@ -2597,15 +2588,8 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 return_value={"ok": True, "reason": "starred_or_already_starred"},
             ) as star, patch(
                 "omh.commands.setup._ask_single_choice",
-                # A stand-in for a real menu still has to answer in the
-                # vocabulary of the question it stands in for: the one single
-                # choice reached here is the update-check mode, and setup
-                # writes whatever it returns.
                 return_value=DEFAULT_UPDATE_CHECK_MODE,
             ) as single_choice, patch(
-                "omh.commands.setup._detect_external_cli_profiles",
-                return_value=_NO_EXTERNAL_CLI_DETECTED,
-            ), patch(
                 "omh.commands.setup._ask_yes_no",
                 return_value=True,
             ) as yes_no:
@@ -2615,13 +2599,9 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(status, 0, stderr)
             self.assertEqual(stderr, "")
             self.assertIn("OMH setup", stdout)
-            self.assertIn("OMH setup complete.", stdout)
-            # Explicit --omh-home/--hermes-home skips the scope question. One
-            # recommended choice remains: the update-check mode, whose
-            # pre-selected answer is the shipped `off`. Nothing here asks a
-            # yes/no (no coding CLI is detected), and star remains opt-in.
-            self.assertEqual(single_choice.call_count, 1)
-            self.assertIn("update", single_choice.call_args.args[0].lower())
+            self.assertIn("OMH is installed. Whether your agent answers was not tested.", stdout)
+            # Clean home with no second provider or scheduled jobs asks 0 questions.
+            single_choice.assert_not_called()
             yes_no.assert_not_called()
             star.assert_not_called()
             profile = json.loads((omh_home / "setup-profile.json").read_text(encoding="utf-8"))
@@ -2630,44 +2610,20 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertTrue((hermes_home / "plugins" / "omh" / "plugin.yaml").exists())
 
     @small_release()
-    def test_setup_interactive_asks_exactly_one_scope_question(self) -> None:
+    def test_setup_interactive_defaults_to_user_scope_without_asking(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            # The wizard answers "project", so the fixture is its own project:
-            # without this barrier an ancestor checkout (a home directory kept
-            # in git) became the project and setup wrote into its live `.omh`.
-            (root / ".git").write_bytes(b"gitdir: .nonexistent-project-fixture-barrier\n")
-
-            titles: list[str] = []
-
-            def single_choice_answer(title, *_args, **_kwargs):
-                # One fake standing in for two unrelated questions has to
-                # answer each in its own vocabulary: a setup scope, then an
-                # update-check mode that setup validates before writing.
-                titles.append(title)
-                return "project" if "scope" in title.lower() else DEFAULT_UPDATE_CHECK_MODE
-
-            with patch("omh.paths.Path.cwd", return_value=root), patch(
-                "omh.commands.setup._ask_single_choice", side_effect=single_choice_answer
-            ) as single_choice, patch(
-                "omh.commands.setup._detect_external_cli_profiles",
-                return_value=_NO_EXTERNAL_CLI_DETECTED,
-            ), patch(
-                "omh.commands.setup._ask_yes_no",
-                return_value=True,
-            ) as yes_no, patch(
-                "omh.commands.setup._try_star_github_repo"
-            ) as star:
-                with patch("omh.commands.setup._wizard_has_terminal", return_value=True):
-                    status, stdout, stderr = run_cli(["setup", "--interactive"], output_json=False)
+            with (
+                patch.dict(os.environ, {"HOME": str(root), "OMH_HOME": str(root / ".omh"), "HERMES_HOME": str(root / ".hermes"), "OMH_MENUBAR": "0"}),
+                patch("omh.commands.setup._ask_single_choice") as single_choice,
+                patch("omh.commands.setup._ask_yes_no") as yes_no,
+                patch("omh.commands.setup._try_star_github_repo") as star,
+                patch("omh.commands.setup._wizard_has_terminal", return_value=True),
+            ):
+                status, _stdout, stderr = run_cli(["setup", "--interactive", "--no-menubar"], output_json=False)
 
             self.assertEqual(status, 0, stderr)
-            # Exactly one of the single choices is about scope, and it is the
-            # first thing asked; the wizard's update-check question is the
-            # other one.
-            self.assertEqual(single_choice.call_count, 2)
-            self.assertEqual([title for title in titles if "scope" in title.lower()], titles[:1])
-            self.assertIn("update", titles[1].lower())
+            single_choice.assert_not_called()
             yes_no.assert_not_called()
             star.assert_not_called()
 
@@ -2704,128 +2660,6 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             config_text = config.read_text(encoding="utf-8")
             self.assertIn("  interface: cli\n", config_text)
             self.assertIn("  skin: default\n", config_text)
-
-    @small_release()
-    def test_setup_interactive_maestro_delegation_yes_seeds_scaffold_and_prints_pointers(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
-            base = ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home)]
-
-            with patch(
-                "omh.commands.setup._detect_external_cli_profiles",
-                return_value={
-                    "claude-code": {"binary_present": True, "login_marker": "present"},
-                    "codex": {"binary_present": False, "login_marker": "absent"},
-                },
-            ), patch(
-                # Maestro delegation yes, category walk no — declining the
-                # interview keeps this test's surface to the seeding +
-                # pointers the name promises — Claude Code subscription no.
-                "omh.commands.setup._ask_yes_no",
-                side_effect=[True, False, False],
-            ) as yes_no:
-                with patch("omh.commands.setup._wizard_has_terminal", return_value=True):
-                    status, stdout, stderr = run_cli(base + ["setup", "--interactive"], output_json=False)
-
-            self.assertEqual(status, 0, stderr)
-            # The maestro-delegation question, the category-maestro interview
-            # offer, then the Claude Code subscription question. The provider
-            # entitlements themselves are a ticked list, not a yes/no, so they
-            # no longer add a yes/no call; tests/test_provider_entitlements.py
-            # covers the list.
-            self.assertEqual(yes_no.call_count, 3)
-            first_prompt = yes_no.call_args_list[0].args[0]
-            self.assertIn("claude-code", first_prompt)
-            second_prompt = yes_no.call_args_list[1].args[0]
-            self.assertIn("category", second_prompt)
-            third_prompt = yes_no.call_args_list[2].args[0]
-            self.assertIn("subscription", third_prompt)
-            dispatch_models_path = omh_home / "routing" / "dispatch-models.json"
-            self.assertTrue(dispatch_models_path.exists())
-            seeded = json.loads(dispatch_models_path.read_text(encoding="utf-8"))
-            self.assertEqual(seeded, {"schema_version": "omh_dispatch_model_preferences/v1", "profiles": {}})
-            self.assertIn("dispatch-models.json", stdout)
-            self.assertIn("omh coding category-maestro interview", stdout)
-            self.assertNotIn("executor-skills", stdout)
-
-    @small_release()
-    def test_setup_interactive_maestro_delegation_no_changes_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
-            base = ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home)]
-
-            with patch(
-                "omh.commands.setup._detect_external_cli_profiles",
-                return_value={
-                    "claude-code": {"binary_present": False, "login_marker": "absent"},
-                    "codex": {"binary_present": True, "login_marker": "absent"},
-                },
-            ), patch("omh.commands.setup._env_key_names", return_value=set()), patch(
-                "omh.commands.setup._ask_yes_no", side_effect=[False]
-            ) as yes_no:
-                with patch("omh.commands.setup._wizard_has_terminal", return_value=True):
-                    status, stdout, stderr = run_cli(base + ["setup", "--interactive"], output_json=False)
-
-            self.assertEqual(status, 0, stderr)
-            # Maestro delegation (no). The provider-entitlement question has
-            # nothing to ask here: a fresh config names no provider, no env
-            # key hints one, and Codex is not a Maestro-only subscription
-            # (Hermes' openai-codex provider spends it).
-            self.assertEqual(yes_no.call_count, 1)
-            self.assertFalse((omh_home / "routing" / "dispatch-models.json").exists())
-            self.assertFalse((omh_home / "routing" / "providers.json").exists())
-            self.assertNotIn("dispatch-models.json", stdout)
-
-    @small_release()
-    def test_setup_interactive_maestro_delegation_never_clobbers_existing_preferences(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
-            base = ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home)]
-            dispatch_models_path = omh_home / "routing" / "dispatch-models.json"
-            dispatch_models_path.parent.mkdir(parents=True)
-            existing = '{"schema_version": "omh_dispatch_model_preferences/v1", "profiles": {"claude-code": "opus"}}'
-            dispatch_models_path.write_text(existing, encoding="utf-8")
-
-            with patch(
-                "omh.commands.setup._detect_external_cli_profiles",
-                return_value={
-                    "claude-code": {"binary_present": True, "login_marker": "present"},
-                    "codex": {"binary_present": False, "login_marker": "absent"},
-                },
-            ), patch("omh.commands.setup._ask_yes_no", return_value=True):
-                with patch("omh.commands.setup._wizard_has_terminal", return_value=True):
-                    status, _, stderr = run_cli(base + ["setup", "--interactive"], output_json=False)
-
-            self.assertEqual(status, 0, stderr)
-            self.assertEqual(dispatch_models_path.read_text(encoding="utf-8"), existing)
-
-    @small_release()
-    def test_setup_non_interactive_yes_flag_never_asks_or_mutates_maestro_delegation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
-            base = ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home)]
-
-            with patch(
-                "omh.commands.setup._detect_external_cli_profiles",
-                return_value={
-                    "claude-code": {"binary_present": True, "login_marker": "present"},
-                    "codex": {"binary_present": True, "login_marker": "present"},
-                },
-            ) as detect, patch("omh.commands.setup._ask_yes_no") as yes_no:
-                status, stdout, stderr = run_cli(base + ["setup", "--yes"], output_json=False)
-
-            self.assertEqual(status, 0, stderr)
-            yes_no.assert_not_called()
-            detect.assert_not_called()
-            self.assertFalse((omh_home / "routing" / "dispatch-models.json").exists())
 
     @small_release()
     def test_setup_star_flag_records_star_headless(self) -> None:
@@ -3127,7 +2961,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(stderr, "")
             self.assertIn("OMH 설정", stdout)
             self.assertIn("OMH 워크플로 설치", stdout)
-            self.assertIn("OMH 설정이 완료되었습니다.", stdout)
+            self.assertIn("OMH를 설치했습니다. 에이전트가 답하는지는 확인하지 않았습니다.", stdout)
             self.assertIn("`omh`를 실행해", stdout)
             self.assertIn("코딩 요청: 매번 물어보기", stdout)
             self.assertNotIn("skills.external_dirs", stdout)

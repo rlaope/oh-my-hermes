@@ -18,8 +18,9 @@ on record.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from contextlib import closing
+from dataclasses import replace
 import json
 import logging
 from pathlib import Path
@@ -145,8 +146,10 @@ def review_line(runs: Iterable[Any], review_runs: set[int | None], hermes_home: 
     return f"Written by {', '.join(sorted(wrote))} · {reviewed} · {'independent' if independent else 'not independent'}"
 
 
-def note_finished_card(task_id: str, board: str) -> None:
-    """Put the line on a card that just closed (`hooks.ecosystem_hooks`). A failure is logged, never raised."""
+def note_finished_card(task_id: str, board: str, sessions: Mapping[str, int] | None = None) -> None:
+    """Put the line on a card that just closed (`hooks.ecosystem_hooks`). A failure is logged, never raised.
+
+    ``sessions`` names the run of each session of an Outcome (`outcome_card`): Hermes keeps none for a run that ends parked."""
     try:
         hermes_home = runtime_paths.plugin_home(hermes=True)
         config = (hermes_home / "config.yaml").read_text(encoding="utf-8")
@@ -160,8 +163,10 @@ def note_finished_card(task_id: str, board: str) -> None:
                 return
             review_runs = {event.run_id for event in kanban_db.list_events(connection, task_id)
                            if event.kind == "claimed" and (event.payload or {}).get("source_status") == "review"}
-            line = review_line(kanban_db.list_runs(connection, task_id), review_runs, hermes_home,
-                               runtime_paths.plugin_home())
+            runs = kanban_db.list_runs(connection, task_id)
+            if sessions is not None:
+                runs = [replace(run, metadata={"worker_session_id": name}) for name, number in sessions.items() for run in runs if run.id == number]
+            line = review_line(runs, review_runs, hermes_home, runtime_paths.plugin_home())
             kanban_db.add_comment(connection, task_id, "omh", line)
     except (AttributeError, ImportError, OSError, ValueError, TypeError, KeyError, RuntimeError, sqlite3.Error) as error:
         _LOG.warning("no review line for card %s: %s", task_id, type(error).__name__)

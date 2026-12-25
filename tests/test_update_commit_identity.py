@@ -288,6 +288,7 @@ class ChannelAliasTests(unittest.TestCase):
             patch.dict(os.environ, {setup_commands.COMMAND_PACKAGE_MANAGER_ENV: "", setup_commands.SELF_UPDATE_SKIP_ENV: ""}),
             patch.object(setup_commands, "_command_package_update_guidance", return_value=("installer", "curl")),
             patch.object(setup_commands, "_managed_command_runtime", return_value={"managed": True, "python": "python", "venv_dir": "venv"}),
+            patch("omh.tui.update_notice.fetch_main_release", side_effect=OSError("offline")),
         ):
             plan = setup_commands._command_package_self_update_plan(args)
         self.assertEqual(plan["method"], "installer")
@@ -316,12 +317,14 @@ class InstalledChannelSelfUpdateTests(unittest.TestCase):
             source_ref="",
         )
         fetch = patch("omh.tui.update_notice.fetch_latest", side_effect=latest if isinstance(latest, Exception) else None, return_value=latest)
+        fetch_main = patch("omh.tui.update_notice.fetch_main_release", side_effect=OSError("offline"))
         with (
             patch.dict(os.environ, {setup_commands.COMMAND_PACKAGE_MANAGER_ENV: "", setup_commands.SELF_UPDATE_SKIP_ENV: ""}),
             patch.object(setup_commands, "_command_package_update_guidance", return_value=("installer", "curl")),
             patch.object(setup_commands, "_managed_command_runtime", return_value={"managed": True, "python": "python", "venv_dir": "venv"}),
             patch.object(setup_commands, "_installed_direct_url", return_value=record),
             fetch as fetched,
+            fetch_main,
         ):
             plan = setup_commands._command_package_self_update_plan(args)
         plan["fetched"] = fetched.called
@@ -415,6 +418,7 @@ class UpdateChannelTests(unittest.TestCase):
             setup_commands, "_installed_direct_url", return_value=InstalledChannelSelfUpdateTests.STABLE_WHEEL,
         ))
         self.latest = self.enterContext(patch("omh.tui.update_notice.fetch_latest", return_value="9.9.9"))
+        self.main_latest = self.enterContext(patch("omh.tui.update_notice.fetch_main_release", side_effect=OSError("offline")))
         self.parser = build_parser()
 
     def _args(self, *flags: str) -> Namespace:
@@ -599,6 +603,107 @@ class PackageManagerMainRefusalTests(unittest.TestCase):
                     else:
                         plan = setup_commands._command_package_self_update_plan(args)
                         self.assertEqual(plan["method"], "package_manager")
+
+
+class MainLatestRollingWheelTests(unittest.TestCase):
+    """Preview (`main`) updates check `main-latest.json` to skip no-ops and prefer the rolling wheel."""
+
+    WHEEL_URL = "https://github.com/rlaope/oh-my-hermes/releases/download/main-latest/oh_my_hermes-7.0.0-py3-none-any.whl"
+    MAIN_WHEEL_RECORD = {"url": WHEEL_URL, "archive_info": {}}
+
+    def _plan(
+        self,
+        record: dict[str, object] | None,
+        *,
+        manifest: dict[str, str] | Exception,
+        current_sha: str,
+        force: bool = False,
+        channel: str | None = None,
+    ) -> dict[str, object]:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            legacy = root / "venv"
+            legacy.mkdir()
+            args = Namespace(
+                command_package_updated=False,
+                dry_run=False,
+                force=force,
+                from_skills_dir=None,
+                source=None,
+                channel=channel,
+                version="",
+                package_url="",
+                source_ref="",
+            )
+            fetch = patch(
+                "omh.tui.update_notice.fetch_main_release",
+                side_effect=manifest if isinstance(manifest, Exception) else None,
+                return_value=manifest,
+            )
+            with (
+                patch.dict(os.environ, {setup_commands.COMMAND_PACKAGE_MANAGER_ENV: "", setup_commands.SELF_UPDATE_SKIP_ENV: ""}),
+                patch.object(setup_commands, "_command_package_update_guidance", return_value=("installer", "curl")),
+                patch.object(setup_commands, "_managed_command_runtime", return_value={"managed": True, "python": "python", "venv_dir": str(legacy)}),
+                patch.object(setup_commands, "_installed_direct_url", return_value=record),
+                patch("omh.install.self_update.generation_identity", return_value={"version": "7.0.0", "ref": "main", "commit_sha": current_sha}),
+                fetch,
+            ):
+                return setup_commands._command_package_self_update_plan(args)
+
+    def test_already_on_newest_main_commit_skips_command_staging(self) -> None:
+        manifest = {"commit_sha": NEW, "wheel_url": self.WHEEL_URL, "version": "7.0.0"}
+        plan = self._plan(self.MAIN_WHEEL_RECORD, manifest=manifest, current_sha=NEW)
+        self.assertFalse(plan["should_update"])
+        self.assertIn(f"already on the newest main commit {NEW[:8]}", str(plan["reason"]))
+
+    def test_force_bypasses_main_commit_noop_and_uses_rolling_wheel(self) -> None:
+        manifest = {"commit_sha": NEW, "wheel_url": self.WHEEL_URL, "version": "7.0.0"}
+        plan = self._plan(self.MAIN_WHEEL_RECORD, manifest=manifest, current_sha=NEW, force=True)
+        self.assertTrue(plan["should_update"])
+        release = plan["release"]
+        assert isinstance(release, ReleaseSelection)
+        self.assertEqual(release.package_url, self.WHEEL_URL)
+        self.assertEqual(release.artifact_kind, "release-wheel")
+
+    def test_behind_main_latest_picks_rolling_wheel(self) -> None:
+        manifest = {"commit_sha": NEW, "wheel_url": self.WHEEL_URL, "version": "7.0.0"}
+        plan = self._plan(InstalledChannelSelfUpdateTests.MAIN_ARCHIVE, manifest=manifest, current_sha=OLD)
+        self.assertTrue(plan["should_update"])
+        release = plan["release"]
+        assert isinstance(release, ReleaseSelection)
+        self.assertEqual((release.channel, release.version, release.package_url, release.source_label, release.artifact_kind),
+                         ("preview", "7.0.0", self.WHEEL_URL, f"main@{NEW[:8]}", "release-wheel"))
+
+    def test_switching_from_stable_to_main_picks_rolling_wheel(self) -> None:
+        manifest = {"commit_sha": NEW, "wheel_url": self.WHEEL_URL, "version": "7.0.0"}
+        plan = self._plan(InstalledChannelSelfUpdateTests.STABLE_WHEEL, manifest=manifest, current_sha=NEW, channel="preview")
+        self.assertTrue(plan["should_update"])
+        release = plan["release"]
+        assert isinstance(release, ReleaseSelection)
+        self.assertEqual(release.package_url, self.WHEEL_URL)
+
+    def test_manifest_errors_fall_back_to_main_archive(self) -> None:
+        for err in (OSError("offline"), ValueError("bad json")):
+            with self.subTest(error=type(err).__name__):
+                plan = self._plan(InstalledChannelSelfUpdateTests.MAIN_ARCHIVE, manifest=err, current_sha=OLD)
+                self.assertTrue(plan["should_update"])
+                self.assertEqual(plan["release"], package_url_for("preview"))
+
+    def test_direct_url_and_build_identity_recognize_main_latest_wheel(self) -> None:
+        from omh.maintenance.build_identity import read_archive_commit
+        from omh.release import release_from_direct_url
+
+        parsed = release_from_direct_url(self.MAIN_WHEEL_RECORD)
+        self.assertEqual(parsed, ReleaseSelection("preview", "7.0.0", self.WHEEL_URL, "main", "release-wheel"))
+        with TemporaryDirectory() as tmp:
+            site = Path(tmp)
+            pkg = site / "omh"
+            dist_info = site / "oh_my_hermes-7.0.0.dist-info"
+            pkg.mkdir()
+            dist_info.mkdir()
+            (pkg / "_archive_commit.txt").write_text(f"{NEW}\n", encoding="utf-8")
+            (dist_info / "direct_url.json").write_text(json.dumps(self.MAIN_WHEEL_RECORD), encoding="utf-8")
+            self.assertEqual(read_archive_commit(pkg, version="7.0.0"), {"commit_sha": NEW, "ref": "main"})
 
 
 if __name__ == "__main__":

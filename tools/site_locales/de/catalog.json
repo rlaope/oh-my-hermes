@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "de",
-  "source_commit": "089d59ee14181274c62cee5de3d2e89fd34ef154",
+  "source_commit": "11d13936cd381444adec616c266d693b21494fc8",
   "common": {
     "home_label": "Startseite",
     "docs_label": "Dokumentation",
@@ -35,7 +35,7 @@
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "85d742d2222db64ea091bdc1b2abdbd42d7018435028239a67f11e8973394ce6"
+        "site/faq/index.html": "e6cf89d91a0356212592dafee36886fefcef9eec8f171ac4fdd73b2949c19f16"
       },
       "metadata": {
         "title": "Oh My Hermes FAQ | Installation, Updates und Hilfe",
@@ -109,7 +109,7 @@
         {
           "id": "models",
           "question": "Wie wählt OMH für eine Aufgabe ein Modell aus?",
-          "answer_html": "<p>OMH verwendet die Modelle, die du bei der Einrichtung bestätigst. Für jede Aufgabenart gibt es eine Rangfolge der Modelle und eine Einstellung für den Denkaufwand. So kann Hermes für eine kurze Recherche ein anderes Modell nutzen als für eine aufwendige Prüfung. Hermes verwaltet den Zugang zu den Anbietern. Mehr zur <a href=\"/docs/model-routing/\">Modellauswahl</a>.</p>"
+          "answer_html": "<p>OMH folgt einer empfohlenen Reihenfolge und beginnt mit den Modellen, die deine mit Hermes verbundenen Anbieter bereitstellen. Für jede Aufgabenart gibt es eine Rangfolge der Modelle und eine Einstellung für den Denkaufwand. So kann Hermes für eine kurze Recherche ein anderes Modell nutzen als für eine aufwendige Prüfung. Hermes verwaltet den Zugang zu den Anbietern. Mehr zur <a href=\"/docs/model-routing/\">Modellauswahl</a>.</p>"
         },
         {
           "id": "local-models",

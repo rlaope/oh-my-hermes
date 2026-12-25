@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "it",
-  "source_commit": "089d59ee14181274c62cee5de3d2e89fd34ef154",
+  "source_commit": "11d13936cd381444adec616c266d693b21494fc8",
   "common": {
     "home_label": "Home",
     "docs_label": "Documentazione",
@@ -35,7 +35,7 @@
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "85d742d2222db64ea091bdc1b2abdbd42d7018435028239a67f11e8973394ce6"
+        "site/faq/index.html": "e6cf89d91a0356212592dafee36886fefcef9eec8f171ac4fdd73b2949c19f16"
       },
       "metadata": {
         "title": "Domande frequenti su Oh My Hermes | Guida e assistenza",
@@ -109,7 +109,7 @@
         {
           "id": "models",
           "question": "Come sceglie OMH il modello da usare per un’attività?",
-          "answer_html": "<p>OMH usa i modelli che confermi durante la configurazione. Per ogni tipo di attività puoi definire un ordine di preferenza tra i modelli e impostare il livello di ragionamento. Una ricerca veloce e una revisione complessa possono quindi usare modelli diversi. Hermes gestisce l’accesso ai fornitori. Scopri <a href=\"/docs/model-routing/\">come funziona la scelta del modello</a>.</p>"
+          "answer_html": "<p>OMH segue un ordine consigliato e parte dai modelli offerti dai fornitori collegati a Hermes. Per ogni tipo di attività puoi definire un ordine di preferenza tra i modelli e impostare il livello di ragionamento. Una ricerca veloce e una revisione complessa possono quindi usare modelli diversi. Hermes gestisce l’accesso ai fornitori. Scopri <a href=\"/docs/model-routing/\">come funziona la scelta del modello</a>.</p>"
         },
         {
           "id": "local-models",

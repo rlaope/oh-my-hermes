@@ -87,7 +87,7 @@ def support_path(skills_dir: Path, relative: str):
         raise OmhError(str(exc)) from exc
 
 
-def preflight_support(skills_dir, templates, manifest, *, overwrite=False):
+def preflight_support(skills_dir, templates, manifest, *, overwrite=False, digest_cache=None):
     validate_support_templates(templates)
     previous = support_records(manifest)
     current = {f"{omh_skill_install_path(t.skill_name)}/{t.relative_path}": t for t in templates}
@@ -96,7 +96,11 @@ def preflight_support(skills_dir, templates, manifest, *, overwrite=False):
         template = current.get(relative)
         if template is None or not target.exists():
             continue
-        observed = sha256_file(target)
+        observed = digest_cache.get(target) if digest_cache is not None else None
+        if observed is None:
+            observed = sha256_file(target)
+            if digest_cache is not None:
+                digest_cache[target] = observed
         desired = sha256_text(template.content)
         if relative not in previous and observed != desired:
             raise OmhError(f"unowned support collision preserved: {relative}")
@@ -105,18 +109,32 @@ def preflight_support(skills_dir, templates, manifest, *, overwrite=False):
     return current
 
 
-def write_support(skills_dir, current, manifest, *, rendered_names):
+def write_support(skills_dir, current, manifest, *, rendered_names, digest_cache=None):
     previous = support_records(manifest)
     result = dict(previous)
     for relative, template in current.items():
-        atomic_write_text(support_path(skills_dir, relative), template.content)
-        result[relative] = sha256_text(template.content)
+        target = support_path(skills_dir, relative)
+        desired = sha256_text(template.content)
+        observed = None
+        if target.is_file():
+            observed = digest_cache.get(target) if digest_cache is not None else None
+            if observed is None:
+                observed = sha256_file(target)
+                if digest_cache is not None:
+                    digest_cache[target] = observed
+        if observed != desired:
+            atomic_write_text(target, template.content)
+            if digest_cache is not None:
+                digest_cache[target] = desired
+        result[relative] = desired
     for relative in previous.keys() - current.keys():
         if support_owner(relative) in rendered_names:
             target = support_path(skills_dir, relative)
             # Only the previous unchanged owned FILE, never a directory/foreign toolkit tree.
             if target.is_file() and sha256_file(target) == previous[relative]:
                 target.unlink()
+                if digest_cache is not None:
+                    digest_cache.pop(target, None)
                 result.pop(relative, None)
             elif not target.exists():
                 result.pop(relative, None)

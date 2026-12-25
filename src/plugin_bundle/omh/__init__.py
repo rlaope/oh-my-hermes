@@ -13,6 +13,7 @@ from __future__ import annotations
 from functools import partial
 from importlib import import_module
 from pathlib import Path
+import sys
 from typing import Protocol
 
 from .host_compat import admission_error
@@ -703,3 +704,9 @@ def register(ctx: _PluginContext) -> None:
     # Last, after every registration: the first turns' package imports move onto a daemon thread,
     # so register() itself takes no longer and a failed import there cannot unregister anything.
     start_import_warmup()
+
+
+if __name__ == "_omh_outcome_bundle":  # the name under which a script of the removed `/persistent outcome` loads this file
+    from .open_goals import end_old_watch
+
+    end_old_watch(Path(sys.argv[0]))

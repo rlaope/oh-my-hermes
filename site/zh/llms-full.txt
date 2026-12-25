@@ -408,7 +408,7 @@ $curl -fsSL https://omher.app/install | sh
 2
 ### 接入 Hermes
 
-安装技能，并把 OMH 注册到 Hermes。
+安装技能，并把 OMH 注册到 Hermes。随后发送一条测试消息，告诉你代理是否会回答。
 
 $omh setup
 
@@ -839,7 +839,7 @@ OMH 支持 macOS、Linux 和原生 Windows。在 Windows 上，请用 Windows Po
 <https://omher.app/zh/faq/#models>
 ## OMH 如何为任务选择模型？
 
-OMH 使用你在设置时确认的模型。每种任务都可以指定尝试模型的先后顺序和推理强度。例如，快速查询和复杂审查可以使用不同模型。Hermes 负责管理对模型服务商的访问。详见模型选择机制 (英文参考文档)。
+OMH 按推荐顺序选择，并优先使用 Hermes 已连接的服务商提供的模型。每种任务都可以指定尝试模型的先后顺序和推理强度。例如，快速查询和复杂审查可以使用不同模型。Hermes 负责管理对模型服务商的访问。详见模型选择机制 (英文参考文档)。
 
 <https://omher.app/zh/faq/#local-models>
 ## 可以使用自己电脑上运行的模型吗？

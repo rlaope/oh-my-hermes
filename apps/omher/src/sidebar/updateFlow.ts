@@ -231,6 +231,8 @@ export type UpdateDeps = {
   storage: () => Storage | null;
   /** Called once when the controller starts with a host: hears the app menu's Check for Updates…. */
   listenMenu?: (check: () => void) => void;
+  /** Called at boot once this copy's version is known, with whether a pending restart/quit update completed. */
+  onLaunchVersion?: (version: string, info: { updated: boolean }) => void;
 };
 
 export type Updates = ReturnType<typeof createUpdates>;
@@ -308,11 +310,17 @@ export function createUpdates(deps: UpdateDeps) {
     set({ t: "mode", mode: await ask<UpdateMode>(() => host.mode(), "restart") });
     const failed = await ask(() => host.failed(), null);
     const p = readPending(store());
+    let justUpdated = false;
     if (p) {
       write(store(), PENDING_KEY, null);
-      if (current !== null && compareVersions(current, p.to) >= 0) set({ t: "updated", version: current });
-      else if (p.how === "quit" && !failed) again = p.to;
+      if (current !== null && compareVersions(current, p.to) >= 0) {
+        justUpdated = true;
+        set({ t: "updated", version: current });
+      } else if (p.how === "quit" && !failed) {
+        again = p.to;
+      }
     }
+    if (current !== null) deps.onLaunchVersion?.(current, { updated: justUpdated });
     if (failed && (current === null || compareVersions(current, failed.version) < 0)) {
       lost = { version: failed.version, error: t("upd.installFailed", { version: failed.version, reason: failed.message || failed.code }) };
     }

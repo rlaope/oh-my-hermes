@@ -338,6 +338,73 @@ class FetchTests(unittest.TestCase):
                 self.assertEqual(answer is not None, followed)
 
 
+class FetchMainReleaseTests(unittest.TestCase):
+    """`fetch_main_release` against a stand-in opener: fixed URL, host-pinned redirects, strict schema."""
+
+    VALID_SHA = "a" * 40
+    VALID_WHEEL = "https://github.com/rlaope/oh-my-hermes/releases/download/main-latest/oh_my_hermes-7.0.0-py3-none-any.whl"
+
+    def opened(self, body: bytes) -> tuple[dict[str, str], list]:
+        handlers: list = []
+        requests: list[tuple[Request, float]] = []
+
+        class Opener:
+            def open(self, request, timeout):
+                requests.append((request, timeout))
+                return io.BytesIO(body)
+
+        def build_opener(*given):
+            handlers.extend(given)
+            return Opener()
+
+        with mock.patch("urllib.request.build_opener", build_opener):
+            result = update_notice.fetch_main_release()
+        self.assertEqual(len(requests), 1)
+        request, timeout = requests[0]
+        self.assertEqual((request.full_url, request.get_method(), timeout), (update_notice.MAIN_MANIFEST_URL, "GET", 3.0))
+        self.assertIsNone(request.data)
+        return result, handlers
+
+    def test_valid_manifest_returns_commit_wheel_and_version(self) -> None:
+        payload = {"commit_sha": self.VALID_SHA, "wheel_url": self.VALID_WHEEL, "version": "7.0.0", "extra": "ignored"}
+        result, _handlers = self.opened(json.dumps(payload).encode())
+        self.assertEqual(result, {"commit_sha": self.VALID_SHA, "wheel_url": self.VALID_WHEEL, "version": "7.0.0"})
+
+    def test_invalid_or_oversized_manifest_raises(self) -> None:
+        bad_bodies = (
+            b"{}",
+            b"[]",
+            b"not json",
+            json.dumps({"commit_sha": "short", "wheel_url": self.VALID_WHEEL}).encode(),
+            json.dumps({"commit_sha": "z" * 40, "wheel_url": self.VALID_WHEEL}).encode(),
+            json.dumps({"commit_sha": self.VALID_SHA, "wheel_url": "https://evil.example/oh_my_hermes-7.0.0-py3-none-any.whl"}).encode(),
+            json.dumps({"commit_sha": self.VALID_SHA, "wheel_url": "https://github.com/rlaope/oh-my-hermes/releases/download/main-latest/oh_my_hermes-7.0.0-py3-none-any.whl/../evil.whl"}).encode(),
+            json.dumps({"commit_sha": self.VALID_SHA, "wheel_url": "http://github.com/rlaope/oh-my-hermes/releases/download/main-latest/oh_my_hermes-7.0.0-py3-none-any.whl"}).encode(),
+            b"{" + b" " * update_notice.MAX_MAIN_MANIFEST_BYTES + b"}",
+        )
+        for body in bad_bodies:
+            with self.subTest(body=body[:60]), self.assertRaises(ValueError):
+                self.opened(body)
+
+    def test_redirects_are_pinned_to_github_release_hosts_over_https(self) -> None:
+        payload = {"commit_sha": self.VALID_SHA, "wheel_url": self.VALID_WHEEL, "version": "7.0.0"}
+        _result, handlers = self.opened(json.dumps(payload).encode())
+        redirects = [handler for handler in handlers if hasattr(handler, "redirect_request")]
+        self.assertEqual(len(redirects), 1)
+        request = Request(update_notice.MAIN_MANIFEST_URL)
+        for target, followed in (
+            ("https://github.com/rlaope/oh-my-hermes/releases/download/main-latest/main-latest.json", True),
+            ("https://objects.githubusercontent.com/github-production-release-asset/1234", True),
+            ("https://release-assets.githubusercontent.com/github-production-release-asset/1234", True),
+            ("https://github.com.example.com/main-latest.json", False),
+            ("https://example.com/main-latest.json", False),
+            ("http://objects.githubusercontent.com/1234", False),
+        ):
+            with self.subTest(target=target):
+                answer = redirects[0].redirect_request(request, None, 302, "Found", {}, target)
+                self.assertEqual(answer is not None, followed)
+
+
 class InfoLineTests(Home):
     """The notice goes beside the badge's version and narrows away with it, before the branch name is cut."""
 

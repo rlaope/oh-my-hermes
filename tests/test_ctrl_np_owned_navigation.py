@@ -195,15 +195,13 @@ class PickerNavigationTests(unittest.TestCase):
         for key in ("n", "p", "\x1b\x0e", "\x1b\x10", "\x1b[110;6u", "\x1b[112;6u"):
             self.assertEqual(theme_picker.plain_key(key), theme_picker.KEY_NONE)
 
-    def test_setup_single_and_multi_controls_and_modified_sequences(self):
+    def test_setup_single_controls_and_modified_sequences(self):
         options = [{"choice": str(i), "value": str(i), "label": str(i), "description": ""} for i in range(1, 4)]
         for keys, expected in ((["\x0e"], "2"), (["\x10"], "3"), (["\x0e", "\x10"], "1"),
                                (["\x1b\x0e", "\x1b\x10", "\x1b[110;6u", "\x1b[112;6u"], "1")):
             with self.subTest(keys=keys), patch.object(setup.sys, "stdout", io.StringIO()):
                 with patch.object(setup, "_read_tui_key", side_effect=[*keys, "\r"]):
                     self.assertEqual(setup._keyboard_single_choice("pick", [], options, default_choice="1", use_color=False), expected)
-                with patch.object(setup, "_read_tui_key", side_effect=[*keys, " ", "\r"]):
-                    self.assertEqual(setup._keyboard_multi_choice("pick", [], options, set(), use_color=False), [expected])
 
 
 if __name__ == "__main__":

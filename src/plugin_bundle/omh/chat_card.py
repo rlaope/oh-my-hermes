@@ -10,7 +10,7 @@ import tempfile
 import time
 from typing import Any, Final
 
-from . import card_contract, check_command, kanban_lifecycle, runtime_paths
+from . import card_contract, check_command, kanban_lifecycle, outcome_card, runtime_paths
 from .tools import evidence_tool
 
 # Hermes ends a tool hook after 30 seconds: 12 to try a check, 5 to wait for a dispatcher tick, and a worker may take 6 to stop.
@@ -119,6 +119,10 @@ def change(home: Path, board: Any, task: str, title: str, body: str) -> str:
             return gone
         if card.idempotency_key:
             return "This card did not change: another part of OMH wrote it and closes it by its own check. Tell the person."
+        if (card_contract.is_outcome(conn, task) or "metric" in outcome_card.lines(body)) and (
+                outcome_card.state(conn, task).ended or outcome_card.lines(card.body) != outcome_card.lines(body)):
+            return ("This card did not change: the person said yes to the metric, target and budget of an Outcome, and one that ended stays "
+                    "ended. Stop an open one with kanban_block; propose the new one with kanban_create.")
         if (until := card_contract.goal(conn, task, card.body)) and not card_contract.stays_open(body):
             body = f"Stays open: {until}\n{body}"  # only a stop ends a goal
         elif not until and card_contract.stays_open(body) and card.created_by != current_profile_name() and profile_exists(card.created_by or ""):
@@ -152,14 +156,16 @@ def change(home: Path, board: Any, task: str, title: str, body: str) -> str:
     return ""
 
 
-def adopt(conn: Any, task: str, home: Path) -> None:
-    """A card this chat wrote is a goal from now on, when it says `Stays open:`."""
+def adopt(conn: Any, task: str, home: Path, first: dict[str, Any] | None = None) -> None:
+    """A card this chat wrote is a goal from now on, when it says `Stays open:`, and an Outcome with its first number."""
     from hermes_cli import kanban_db
 
     body = kanban_db.get_task(conn, task).body
     if card_contract.stays_open(body) and not card_contract.goal(conn, task, body):
         with kanban_db.write_txn(conn):
             kanban_db._append_event(conn, task, card_contract.GOAL, {"home": str(home)})
+            if first is not None:
+                kanban_db._append_event(conn, task, card_contract.OUTCOME, {"run": 0, **first, "ended": "", "tokens": {0: 0}, "done": outcome_card.done_when(body)})
 
 
 def _reopen(conn: Any, task: str) -> None:

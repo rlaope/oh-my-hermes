@@ -3135,6 +3135,15 @@ export const ja: Record<Key, string> = {
   "upd.rowRestarting": "omher {version} をインストールするため再起動しています…",
   "upd.rowWaiting": "omher {version} はインストール済みで、再起動を待っています。サイドバーからもう一度再起動できます。",
   "upd.rowInstalled": "omher {version} はインストール済みです。使うには omher を再起動してください。",
+  // What's new dialog (sidebar/whatsNew.ts)
+  "wn.title": "omher {version} の新機能",
+  "wn.gotIt": "了解",
+  "wn.releaseNotes": "リリースノート全文",
+  "wn.empty": "omher {version} の同梱リリースノートはありません。",
+  "wn.row": "新機能",
+  "wn.rowAlias": "whats new changelog release notes updates changes version 新機能 リリースノート 更新 バージョン",
+  "wn.rowHint": "omher {version} の主な変更点を確認します。",
+  "wn.open": "表示",
   // Report a problem and the input trace (BOUNDARY rule 65)
   "report.row": "問題を報告",
   "report.rowAlias": "report problem bug issue github feedback 問題 報告 バグ フィードバック",

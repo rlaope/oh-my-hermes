@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from contextlib import contextmanager, nullcontext, redirect_stderr, redirect_stdout
 from io import StringIO
 import os
 from pathlib import Path
 import sys
+from unittest.mock import patch
 
 from _local_package import load_local_package
 
@@ -22,7 +23,10 @@ def _redirect_stdin(stream):
         sys.stdin = previous
 
 
-def run_cli(args: list[str], *, output_json: bool = True, stdin_text: str = "") -> tuple[int, str, str]:
+def run_cli(args: list[str], *, output_json: bool = True, stdin_text: str = "", agent="answered") -> tuple[int, str, str]:
+    """One command in this process. `omh setup` never reaches the developer's own Hermes: `agent` is what its test message came to, or a stand-in for the call."""
+    ask = agent if callable(agent) else lambda *_: {"status": agent, "message": "a scripted answer"}
+    asked = patch("omh.commands.setup._ask_agent", ask) if "setup" in args else nullcontext()
     stdout = StringIO()
     stderr = StringIO()
     stdin = StringIO(stdin_text)
@@ -31,7 +35,7 @@ def run_cli(args: list[str], *, output_json: bool = True, stdin_text: str = "") 
         os.environ["OMH_OUTPUT"] = "json"
     else:
         os.environ.pop("OMH_OUTPUT", None)
-    with _redirect_stdin(stdin), redirect_stdout(stdout), redirect_stderr(stderr):
+    with asked, _redirect_stdin(stdin), redirect_stdout(stdout), redirect_stderr(stderr):
         try:
             status = main(args)
         finally:

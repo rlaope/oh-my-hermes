@@ -452,10 +452,9 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
         "in the process the person started, only on their yes at a terminal or an explicit "
         "`--restart-gateway`: the person's `hermes -p <profile> gateway restart --yes --detach` for each "
         "running gateway still on the old OMH plugin code (`commands/update_gateway.py` builds the argv), "
-        "in a session of its own with no stdin; and after an interactive setup, only on the person's yes to "
-        "the wizard's model-setup question, `hermes config get model --json`, the person's own `hermes model` "
-        "in the foreground when no main model is set, then the OMH TUI as a foreground "
-        "`python -P -m omh.cli ... --onboard model-setup` child."
+        "in a session of its own with no stdin; and as the last step of an `omh setup` the person ran, unless "
+        "`--skip-test`: one fixed message to their own agent, `hermes chat --format stream-json -q`, no stdin, "
+        "three minutes at most, only to report whether an answer came."
     ),
     "src/quality/cross_harness_adapter_sandbox.py": (
         "sandboxed child process for the cross-harness benchmark lane."
@@ -469,14 +468,14 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
     "src/install/self_update.py": (
         "the installer branch of an explicit `omh update` (reached only from "
         "`commands/setup.py:_run_command_package_self_update` when the operator runs it, never a "
-        "hidden or default execution): runs local, staged commands only -- `python -m venv` to "
-        "build the candidate generation's venv, that candidate's `python -m pip install "
-        "--disable-pip-version-check --no-cache-dir --upgrade <package_url>` into it, the "
+        "hidden or default execution): runs local, staged commands only -- `python -m venv` (with "
+        "`--without-pip` when an existing pip interpreter can populate it via `pip --python`) to "
+        "build the candidate generation's venv, `pip install --disable-pip-version-check "
+        "--no-cache-dir --no-deps --no-compile --upgrade <package_url>` into it, the "
         "candidate smokes (`python -c 'import omh.cli'`, `python -m omh.cli --version`, and the "
         "workflow-pack smoke), and the bounded post-activation re-entry `python -m omh.cli ... "
-        "--command-package-updated` through the generation pointer. Every command runs the staged "
-        "candidate interpreter locally; rollback, never the operator's environment, absorbs any "
-        "failure."
+        "--command-package-updated` through the generation pointer. Every command runs locally; "
+        "rollback, never the operator's environment, absorbs any failure."
     ),
     "src/install/self_update_platform.py": (
         "the Windows platform seam of the staged `omh update` transaction above: it creates the "
@@ -1188,9 +1187,12 @@ NETWORK_CLIENT_BRIDGES: dict[str, str] = {
         "registry.npmjs.org, on a background thread, at most once a day per OMH home (cached under "
         "`<omh_home>/tui/update-check.json`); HTTPS only, a 3 s socket timeout, redirects off that host refused, the "
         "reply bounded and only its version kept; sends nothing about the person; off with "
-        "OMH_TUI_UPDATE_CHECK=0, `omh theme update-check off`, or `omh update-check` stored as off. Its one other "
-        "caller is the explicit installer-managed `omh update` targeting latest stable, which calls `fetch_latest` "
-        "once to pick the release wheel it is about to download (`commands/setup.py:_installer_self_update_release`); "
+        "OMH_TUI_UPDATE_CHECK=0, `omh theme update-check off`, or `omh update-check` stored as off. Its other "
+        "caller is the explicit installer-managed `omh update`, which calls `fetch_latest` once on latest stable "
+        "(`commands/setup.py:_installer_self_update_release`) and `fetch_main_release` once on preview (`main`) "
+        "against the fixed GitHub Releases manifest `main-latest/main-latest.json` (pinned redirect hosts, 64 KB "
+        "cap, validated 40-hex commit SHA and wheel URL) to skip no-op reinstalls or pick the rolling prebuilt "
+        "wheel (`commands/setup.py:_installer_main_self_update_release`); "
         "documented as a scoped exception in CLAUDE.md and AGENTS.md."
     ),
     "src/commands/local_runtime_probe.py": (

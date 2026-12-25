@@ -212,23 +212,98 @@ def _has_ensurepip() -> bool:
     return importlib.util.find_spec("ensurepip") is not None
 
 
-def _stage(candidate: Path, package_url: str, base_python: str, *, runner: Runner, json_mode: bool, platform: SelfUpdatePlatform) -> tuple[bool, str]:
+def _prefix_has_pip(prefix: Path) -> bool:
+    for site in (*sorted(prefix.glob("lib/python*/site-packages")), prefix / "Lib" / "site-packages"):
+        if (site / "pip" / "__init__.py").is_file():
+            return True
+    return False
+
+
+def _host_pip_python(
+    candidate: Path,
+    base_python: str,
+    legacy: Path | None,
+    platform: SelfUpdatePlatform,
+) -> str | None:
+    """An existing interpreter with pip that can populate a `--without-pip` candidate via `pip --python`."""
+    if importlib.util.find_spec("pip") is not None:
+        return sys.executable
+    executable = "python.exe" if platform.is_windows else "python"
+    generations = candidate.parent
+    venv_candidates: list[Path] = [generations / "bootstrap" / "venv"]
+    if legacy is not None:
+        venv_candidates.append(legacy)
+    if generations.is_dir():
+        for entry in sorted(generations.iterdir(), reverse=True):
+            if entry != candidate and entry.name != "bootstrap":
+                venv_candidates.append(entry / "venv")
+    seen: set[Path] = set()
+    for venv_dir in venv_candidates:
+        if venv_dir in seen:
+            continue
+        seen.add(venv_dir)
+        py = platform.scripts_dir(venv_dir) / executable
+        if py.is_file() and _prefix_has_pip(venv_dir):
+            return str(py)
+    base_path = Path(base_python)
+    if base_path.is_file():
+        prefixes = [base_path.parent.parent]
+        try:
+            resolved_prefix = base_path.resolve().parent.parent
+            if resolved_prefix not in prefixes:
+                prefixes.append(resolved_prefix)
+        except OSError:
+            pass
+        for prefix in prefixes:
+            if _prefix_has_pip(prefix):
+                return base_python
+    return None
+
+
+def _stage(
+    candidate: Path,
+    package_url: str,
+    base_python: str,
+    *,
+    runner: Runner,
+    json_mode: bool,
+    platform: SelfUpdatePlatform,
+    legacy: Path | None = None,
+) -> tuple[bool, str]:
     candidate.parent.mkdir(parents=True, exist_ok=True)
     try:
         venv, python = str(candidate / "venv"), _python(candidate, platform)
-        if _has_ensurepip():
-            create, pip, packages = [base_python, "-m", "venv", venv], [python, "-m", "pip"], [package_url]
-        else:
+        has_ensurepip = _has_ensurepip()
+        host_pip = _host_pip_python(candidate, base_python, legacy, platform)
+        used_without_pip = False
+        if not has_ensurepip:
             # The running generation's pip fills the candidate, pip included: the next update runs from it.
             create = [base_python, "-m", "venv", "--without-pip", venv]
-            pip, packages = [sys.executable, "-m", "pip", "--python", python], ["pip", package_url]
+            pip, packages = [host_pip or sys.executable, "-m", "pip", "--python", python], ["pip", package_url]
+        elif host_pip is not None:
+            # Skip ensurepip (~1.4s) by reusing host/bootstrap pip (`--python`) into a lightweight `--without-pip` venv.
+            create = [base_python, "-m", "venv", "--without-pip", venv]
+            pip, packages = [host_pip, "-m", "pip", "--python", python], [package_url]
+            used_without_pip = True
+        else:
+            create, pip, packages = [base_python, "-m", "venv", venv], [python, "-m", "pip"], [package_url]
         built = _run(runner, create, capture=json_mode)
         if built.returncode:
             return False, _detail(built, "candidate venv creation failed")
-        command = [*pip, "install", "--disable-pip-version-check", "--no-cache-dir", "--upgrade", *packages]
+        command = [*pip, "install", "--disable-pip-version-check", "--no-cache-dir", "--no-deps", "--no-compile", "--upgrade", *packages]
         if json_mode:
             command.insert(command.index("install") + 1, "-q")
         installed = _run(runner, command, capture=json_mode)
+        if installed.returncode and used_without_pip and "no such option: --python" in _detail(installed, "").lower():
+            # Older pip (<22.3) lacks `--python`; fall back transparently to a full ensurepip venv.
+            shutil.rmtree(candidate / "venv", ignore_errors=True)
+            built = _run(runner, [base_python, "-m", "venv", venv], capture=json_mode)
+            if built.returncode:
+                return False, _detail(built, "candidate venv creation failed")
+            fallback = [python, "-m", "pip", "install", "--disable-pip-version-check", "--no-cache-dir", "--no-deps", "--no-compile", "--upgrade", package_url]
+            if json_mode:
+                fallback.insert(fallback.index("install") + 1, "-q")
+            installed = _run(runner, fallback, capture=json_mode)
     except OSError as exc:
         return False, f"candidate staging failed: {exc}"
     return (True, "") if installed.returncode == 0 else (False, _detail(installed, "candidate pip install failed"))
@@ -470,7 +545,15 @@ def run_installer_self_update(args: Any, plan: Mapping[str, object], *, runner: 
                 raise OmhError("cannot update command package because no package URL is available")
             bootstrap = str(selected.scripts_dir(legacy) / ("python.exe" if selected.is_windows else "python"))
             base_python = stable_base_python(str(plan.get("python") or sys.executable), runner=runner, platform=selected, anchors=(bootstrap,))
-            staged, reason = _stage(candidate, package_url, base_python, runner=runner, json_mode=bool(getattr(args, "json", False)), platform=selected)
+            staged, reason = _stage(
+                candidate,
+                package_url,
+                base_python,
+                runner=runner,
+                json_mode=bool(getattr(args, "json", False)),
+                platform=selected,
+                legacy=legacy,
+            )
             result.update(phase="staging", staging={"status": "ok" if staged else "failed", "reason": reason})
             if not staged:
                 _cleanup_candidate(root, candidate)

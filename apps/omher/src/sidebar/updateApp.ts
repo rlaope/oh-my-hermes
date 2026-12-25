@@ -5,6 +5,15 @@ import { useSyncExternalStore } from "react";
 import { saveResumeNow } from "../app/resumeBoot";
 import { createUpdates, type Updates, type UpdState } from "./updateFlow";
 import { updateHost } from "./updater";
+import { noteLaunchVersion } from "./whatsNew";
+
+function readStorage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
 
 function listenMenu(check: () => void): void {
   if (!("__TAURI_INTERNALS__" in window)) {
@@ -20,14 +29,9 @@ export function updates(): Updates {
   one ??= createUpdates({
     host: updateHost,
     save: saveResumeNow,
-    storage: () => {
-      try {
-        return window.localStorage;
-      } catch {
-        return null;
-      }
-    },
+    storage: readStorage,
     listenMenu,
+    onLaunchVersion: (version, { updated }) => noteLaunchVersion(version, { updated, storage: readStorage() }),
   });
   return one;
 }

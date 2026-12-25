@@ -3135,6 +3135,15 @@ export const zh: Record<Key, string> = {
   "upd.rowRestarting": "正在重启以安装 omher {version}…",
   "upd.rowWaiting": "omher {version} 已安装，正在等待重启：可在侧边栏再次重启。",
   "upd.rowInstalled": "omher {version} 已安装：重启 omher 即可使用。",
+  // What's new dialog (sidebar/whatsNew.ts)
+  "wn.title": "omher {version} 新功能",
+  "wn.gotIt": "知道了",
+  "wn.releaseNotes": "完整发行说明",
+  "wn.empty": "omher {version} 没有内置发行说明。",
+  "wn.row": "新功能",
+  "wn.rowAlias": "whats new changelog release notes updates changes version 新功能 发行说明 更新日志 版本",
+  "wn.rowHint": "查看 omher {version} 的主要更新。",
+  "wn.open": "查看",
   // Report a problem and the input trace (BOUNDARY rule 65)
   "report.row": "报告问题",
   "report.rowAlias": "report problem bug issue github feedback 报告 问题 错误 反馈",

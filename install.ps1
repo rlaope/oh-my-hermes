@@ -695,7 +695,7 @@ function Get-OmhPipArguments {
     # The default does not apply when $null is passed explicitly, and
     # <array> + $null appends a null element that reaches pip as ''.
     if ($null -eq $Extra) { $Extra = @() }
-    return ,(@('install', '--disable-pip-version-check', '-q', '--no-cache-dir', '--force-reinstall') +
+    return ,(@('install', '--disable-pip-version-check', '-q', '--no-cache-dir', '--no-deps', '--no-compile', '--force-reinstall') +
         $Extra + @('--upgrade', $OmhPackageUrl))
 }
 
@@ -1397,7 +1397,14 @@ try {
         $OmhSetupArgv += (Split-OmhArgString $OmhSetupArgs)
 
         Write-OmhStep (Get-OmhStepLabel $OmhSetupStep) (Get-OmhMessage 'step_setup')
-        Invoke-OmhCli $OmhSetupArgv
+        # 4: everything is installed, but the agent did not answer the test message.
+        # Setup said so; that is no reason to stop here.
+        try {
+            Invoke-OmhCli $OmhSetupArgv
+        } catch {
+            if ($script:OmhExitCode -ne 4) { throw }
+            $script:OmhExitCode = 1  # the starting value: a later failure is still a failure
+        }
 
         if ($OmhRunDoctor -eq '0') {
             Write-OmhNote 'Skipped doctor check because OMH_RUN_DOCTOR=0.'

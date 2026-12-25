@@ -4,6 +4,18 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **An objective with a number, a target and a budget.** With `omh handover on`,
+  "get the start time below a second" becomes a proposal: the number a command of
+  your project prints today, the target, and the most tokens it may use. Nothing
+  starts before you say yes. OMH measures after every run and keeps the numbers on
+  the card, and ends it at the target or when the tokens are used up. One is open
+  at a time, and one that ended never starts again. "Keep the open todos below 5"
+  works the same way: OMH looks at the number without a model, and a worker starts
+  only when it is out of its range.
+  See [A main chat that stays free](docs/INSTALLATION.md#a-main-chat-that-stays-free).
+- **Breaking: `/persistent outcome` of 7.0.0 is gone,** with its `approve`, `reject`
+  and `unwatch`. The entry above takes its place. What it still watches in a home ends
+  with the first check after the update, and its chat hears once how to go on.
 - **Discord, Telegram and Slack hand project work over too.** After `omh setup`
   only the terminal chat and the app could file a card; in a messenger the chat did
   the work itself and nothing said so. Now ten chats can, connected before or after.
@@ -12,6 +24,21 @@ All notable changes will be documented here.
   chat that cannot hand over and the command that changes it. Whoever
   installed 7.0.0 runs `omh handover off` and then `omh handover on` once after the
   update.
+
+- **`omh setup` asks nothing and ends by telling you whether your agent answers.**
+  It asked up to seven questions. Now it uses safe defaults and sends your agent
+  one message (one model call; `--skip-test` leaves it out), also with `--yes`,
+  `--json` and in scripts.
+  - It says "complete" only when an answer came. Otherwise everything stays
+    installed, setup says why in one sentence, and exits with the new code 4,
+    which the installers treat as installed. Without Hermes or a connected
+    model there is nothing to test: setup says what to run and exits with 0.
+  - What the questions could set has a command: `omh model-chains interview`,
+    `omh update-check set`, `omh auto-resume shell install`, `omh setup --scope
+    project`, and the new `omh model-chains provider exclude <id>` and
+    `provider subscription claude-code`.
+  - A second `omh setup` keeps what you changed in `setup-profile.json`.
+  - `omh --onboard` is gone: open `omh` and say "set up my models".
 
 ## 7.0.0 - 2026-12-25
 

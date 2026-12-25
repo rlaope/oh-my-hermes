@@ -3135,6 +3135,15 @@ export const ko: Record<Key, string> = {
   "upd.rowRestarting": "omher {version} 버전을 설치하려고 다시 시작하는 중…",
   "upd.rowWaiting": "omher {version} 버전을 설치했고 다시 시작을 기다리고 있어요. 사이드바에서 다시 시작할 수 있어요.",
   "upd.rowInstalled": "omher {version} 버전을 설치했어요. 쓰려면 omher를 다시 시작하세요.",
+  // What's new dialog (sidebar/whatsNew.ts)
+  "wn.title": "omher {version} 버전의 새 기능",
+  "wn.gotIt": "확인",
+  "wn.releaseNotes": "전체 릴리스 노트",
+  "wn.empty": "omher {version} 버전의 내장 릴리스 노트가 없어요.",
+  "wn.row": "새로운 기능",
+  "wn.rowAlias": "whats new changelog release notes updates changes version 새로운 기능 새 기능 달라진 점 릴리스 노트 업데이트 버전",
+  "wn.rowHint": "omher {version} 버전에서 달라진 주요 내용을 확인해요.",
+  "wn.open": "보기",
   // Report a problem and the input trace (BOUNDARY rule 65)
   "report.row": "문제 신고",
   "report.rowAlias": "report problem bug issue github feedback 문제 신고 버그 이슈 깃허브 피드백",

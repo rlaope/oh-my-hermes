@@ -142,8 +142,14 @@ check-then-use window remains under the per-user temp root.
   is another in-process network client in `src/`. Only `tui/app.py` and
   `commands/setup.py` may import it; the latter calls `fetch_latest` once in
   an explicit installer-managed `omh update` targeting the latest stable release
-  (including a switch from main or a dry run), to pick the release wheel.
-  It never moves on a failed read. `--set-channel` alone makes no request.
+  (including a switch from main or a dry run), to pick the release wheel, and
+  calls `fetch_main_release` once in an explicit installer-managed `omh update`
+  targeting `main` (`preview`) to check the rolling `main-latest.json` manifest
+  on GitHub Releases (HTTPS only, redirects confined to GitHub's release asset
+  hosts, 64 KB cap, 3 s timeout, zero user identity sent) so an already-current
+  `main` install skips staging and an older install fetches the prebuilt rolling
+  wheel (falling back to the branch archive on any read error).
+  It never moves on a failed stable read. `--set-channel` alone makes no request.
 - **`omh local-setup`'s runtime probe**. Default discovery stays on loopback.
   When the person runs `omh local-setup`, it GETs (and for
   Ollama POSTs `/api/show`) the well-known ports of Ollama, llama.cpp, LM Studio
@@ -352,12 +358,7 @@ check-then-use window remains under the per-user temp root.
   gateway, not an execution surface: it relays only what the person types,
   answers no request on their behalf, and makes no model call; the one switch
   it makes on its own is the session's model, at a turn boundary, when Hermes'
-  configured default model moved (owner, 2026-10-25). The one prompt it sends
-  that the person did not type is OMH's fixed onboarding prompt
-  (`src/tui/onboarding.py`), once, in a new session, only under `omh --onboard
-  model-setup`; the accepted last question of an interactive `omh setup` is
-  its only automatic caller, and a person may run it themselves (owner,
-  2026-11-18). Its gateway
+  configured default model moved (owner, 2026-10-25). Its gateway
   child, `src/tui/attach/gateway_attach.py`, runs on Hermes' interpreter under
   INVARIANT 2's `HERMES_INTERPRETER_SCRIPTS` allow list. Inside a herdr pane
   only, gated on the same pane environment (`HERDR_ENV=1`, `HERDR_PANE_ID`)
@@ -408,9 +409,7 @@ check-then-use window remains under the per-user temp root.
 - **Auto-resume shell hook** (scoped opt-in exception, one of the two places
   OMH writes outside its own and Hermes' homes; the other is `omh mobile pair`,
   under omh-mobile below): `omh auto-resume shell install
-  [--shell zsh|bash|powershell]`, or a Yes to `omh setup`'s question (default
-  No, asked only on a terminal while the shell's rc exists without the block),
-  appends one block between `# >>> omh auto-resume >>>` and `# <<< omh
+  [--shell zsh|bash|powershell]` appends one block between `# >>> omh auto-resume >>>` and `# <<< omh
   auto-resume <<<` to the end of `${ZDOTDIR:-$HOME}/.zshrc`, `~/.bashrc` or
   PowerShell's current-user profile. `src/tui/shell_hook.py` is its only
   writer, and nothing in OMH runs a shell.
@@ -482,7 +481,9 @@ The one-line form of the same exceptions, formerly under What This Repo Is in
   default). `src/tui/update_notice.py` is another client in
   `NETWORK_CLIENT_BRIDGES`. Only `src/tui/app.py` and `src/commands/setup.py`
   may import it; the latter reads `latest` once in an explicit installer-managed
-  `omh update` targeting the latest stable release, never to save the preference.
+  `omh update` targeting the latest stable release, or reads the rolling
+  `main-latest.json` manifest on GitHub Releases once when targeting `main`
+  (`preview`), never to save the preference.
 - `omh local-setup` discovers on 127.0.0.1, localhost or ::1 only.
   The explicit `--check-tailnet-option NAME` mode instead reads one
   profile-declared Tailscale model list over HTTP(S). Both refuse redirects
