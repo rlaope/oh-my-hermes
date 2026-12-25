@@ -80,6 +80,11 @@ describe("a thread of a bot on another computer", () => {
       expect(asked.slice(before)).toContainEqual({ op: "projects.list", bot });
       emit!({ event: "thread.moved", bot, thread: "t1", cwd: "/home/demo/app" } as unknown as BridgeEvent);
       expect(cwds(bot)).toEqual([want]);
+      if (bot === "mac:mini") {
+        // `_peer_event` strips `cwd` on the wire, so `thread.moved` arrives with `cwd` omitted.
+        emit!({ event: "thread.moved", bot, thread: "t1" } as unknown as BridgeEvent);
+        expect(cwds(bot)).toEqual([""]);
+      }
       st.dispatch({ type: "threads", bot, threads: [thread] });
       expect(cwds(bot)).toEqual([want]);
       await st.actions.openThread(bot, "t1");

@@ -354,11 +354,14 @@ def _split_segments(tokens: list[str]) -> list[tuple[str, list[str]]]:
             if current:
                 items.append(("", current))
                 current = []
-            for operator in _OPERATOR.findall(token):
+            ops = _OPERATOR.findall(token)
+            for operator in ops:
                 # A pipeline or list goes on over the line breaks after its operator.
                 goes_on = operator == "\n" and items and items[-1][0] in ("|", "|&", "&&", "||")
                 if not goes_on and not _REDIRECT.match(operator):
                     items.append((operator, []))
+            if ops and _REDIRECT.match(ops[-1]):
+                index += 1
             continue
         if _REDIRECT.match(token):
             if current and current[-1].isdigit():
@@ -420,8 +423,8 @@ def _unwrap_segment(words: list[str]) -> tuple[dict[str, str], list[str]]:
     return env_vars, []
 
 
-def _apply_cd(current_cwd: str, args: list[str], previous_cwd: str | None = None) -> str:
-    """The folder after ``cd <args>``; ``current_cwd`` when the target cannot be told."""
+def _cd_step(current_cwd: str, args: list[str], previous_cwd: str | None = None) -> tuple[str, str | None]:
+    """The ``(cwd, previous_cwd)`` after ``cd <args>``; keeps ``previous_cwd`` when the target is empty or dynamic."""
     target = "~"  # A bare `cd` goes home.
     index = 0
     while index < len(args):
@@ -437,10 +440,15 @@ def _apply_cd(current_cwd: str, args: list[str], previous_cwd: str | None = None
         target = token
         break
     if target == "-":
-        return previous_cwd or current_cwd
+        return (previous_cwd, current_cwd) if previous_cwd else (current_cwd, None)
     if not target or any(ch in target for ch in _DYNAMIC_OR_BROAD):
-        return current_cwd
-    return os.path.normpath(os.path.join(current_cwd, os.path.expanduser(target)))
+        return current_cwd, previous_cwd
+    return os.path.normpath(os.path.join(current_cwd, os.path.expanduser(target))), current_cwd
+
+
+def _apply_cd(current_cwd: str, args: list[str], previous_cwd: str | None = None) -> str:
+    """The folder after ``cd <args>``; ``current_cwd`` when the target cannot be told."""
+    return _cd_step(current_cwd, args, previous_cwd)[0]
 
 
 class _Folders:
@@ -461,7 +469,7 @@ class _Folders:
 
     def cd(self, args: list[str]) -> None:
         cwd, previous = self.now
-        self.now = (_apply_cd(cwd, args, previous), cwd)
+        self.now = _cd_step(cwd, args, previous)
 
     def operator(self, operator: str) -> None:
         if operator == "(":
@@ -746,7 +754,7 @@ def _pathspec_allowed(
         if not static_prefix:
             return False
         prefix_target = _comparable(os.path.join(effective_cwd, os.path.expanduser(static_prefix)))
-        if not _inside(prefix_target, base):
+        if not _inside(prefix_target, base) or prefix_target == base:
             return False
         if own_scope:
             return _covered(prefix_target, own_scope, base)

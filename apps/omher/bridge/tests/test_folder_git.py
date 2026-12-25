@@ -440,6 +440,12 @@ class WorktreeRepoRoot(unittest.TestCase):
                     self.assertRemovable(rows[b])
                 # the bot used only one of them: the other is still found
                 self.assertEqual(Path(self.bot(a)[a]["repoRoot"]), b)
+                # a direct call with an empty listing or a bare head row leaves the head without repoRoot
+                self.assertEqual(ob._with_repo_root([{"path": str(store)}], ""), [{"path": str(store)}])
+                bare_rows = [{"path": str(store)}, {"path": str(a)}, {"path": str(b)}]
+                ob._with_repo_root(bare_rows, f"worktree {store}\nbare\n\nworktree {a}\n\nworktree {b}\n")
+                self.assertNotIn("repoRoot", bare_rows[0])
+                self.assertEqual(Path(bare_rows[1]["repoRoot"]), b)
 
     def test_a_submodule_names_the_git_folder_the_shell_finds_its_checkout_from(self):
         source, top = make_repo(self.root), make_repo(self.root, "top")

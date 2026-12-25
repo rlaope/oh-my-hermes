@@ -1027,6 +1027,8 @@ def _with_repo_root(wts: list[dict], listing: str) -> list[dict]:
     if not wts:
         return wts
     first = listing.partition("\n\n")[0].splitlines()
+    if not first:
+        return wts
     main = head = first[0].removeprefix("worktree ")
     if "bare" in first or not (
         os.path.lexists(os.path.join(head, ".git"))
@@ -1041,6 +1043,8 @@ def _with_repo_root(wts: list[dict], listing: str) -> list[dict]:
     linked = [] if main else [(w["path"], os.path.dirname(_norm(w["path"])).rstrip(os.sep) + os.sep)
                               for w in wts if w["path"] != head]
     for w in wts:
+        if not main and w["path"] == head:
+            continue
         root = main or next((p for p, near in linked if p != w["path"] and _norm(w["path"]).startswith(near)), "")
         if root:
             w["repoRoot"] = root

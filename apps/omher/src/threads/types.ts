@@ -85,7 +85,7 @@ export interface ThreadOps {
 export type ThreadEvent =
   | { event: "thread.added"; bot: string; thread: string; title: string; cwd?: string }
   | { event: "thread.removed"; bot: string; thread: string }
-  | { event: "thread.moved"; bot: string; thread: string; cwd: string }
+  | { event: "thread.moved"; bot: string; thread: string; cwd?: string }
   /** The bot's main-chat answer (`message`) held an ```omher-thread``` block: the bridge opened `thread` for it and
    *  sent the block's task there. The main chat shows one link line under that answer. */
   | { event: "thread.split"; bot: string; thread: string; title: string; message: string; cwd?: string; task?: string; asked?: string }

@@ -5776,7 +5776,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           } else if (tev.event === "thread.moved") {
             const known = (state.threads[tev.bot] ?? []).find((r) => r.thread === tev.thread);
             if (known) {
-              dispatch({ type: "thread.upsert", bot: tev.bot, row: { ...known, cwd: tev.cwd } });
+              dispatch({ type: "thread.upsert", bot: tev.bot, row: { ...known, cwd: tev.cwd ?? "" } });
             }
             void loadProjects(tev.bot);
           } else if (tev.event === "thread.split") {

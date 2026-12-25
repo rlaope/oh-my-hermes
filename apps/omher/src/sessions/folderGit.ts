@@ -235,6 +235,7 @@ export const agentWorking = (states: readonly (Pick<AgentState, "state"> | null 
 export function useFolderGit(cwd: string, el: RefObject<HTMLElement | null>, working: boolean, store: FolderGitStore = folderGit): FolderGitState | null {
   const key = pathKey(cwd);
   useEffect(() => {
+    if (!cwd) return;
     const stop = store === folderGit ? started() : () => {};
     const node = el.current;
     let off: (() => void) | null = null;

@@ -540,6 +540,12 @@ class SharedGitGuardTests(_SharedGitFixture):
                     f"cd {other}; eval 'cd - && git stash'",
                     "cd - && git stash",  # no folder before this one: judged where it stands
                     "cd '' && git stash",
+                    # Empty or dynamic `cd` leaves OLDPWD pointing back at the repo in bash/ksh.
+                    f"cd {other}; cd ''; cd - && git stash",
+                    f'cd {other}; cd "$UNSET"; cd - && git stash',
+                    # Adjacent operator+redirect keeps its target filename out of the next command.
+                    "true &&>out git stash",
+                    "echo ok;>out git stash",
                     "cd; cd - && git stash",
                     "cd src; cd; cd - && git add -- ui.py",
                     "(cd && echo ok) && git stash",
@@ -921,6 +927,8 @@ class UnscopedChildSharedGitTests(_SharedGitFixture):
         for command in WHOLE_TREE_REFUSED:
             with self.subTest(refused=command):
                 self.assertBlocked(self.run_terminal("child-free", command), "free")
+        # Root wildcard (`./*`) is refused even for an unscoped child.
+        self.assertBlocked(self.run_terminal("child-free", "git add -- './*'"), "free")
         for command in WHOLE_TREE_PASSES:
             with self.subTest(allowed=command):
                 self.assertIsNone(self.run_terminal("child-free", command))
