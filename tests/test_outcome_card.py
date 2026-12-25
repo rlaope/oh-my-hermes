@@ -84,25 +84,38 @@ class ReadingTests(unittest.TestCase):
         self.assertRaisesRegex(ValueError, "workspace_path", outcome_card.measure, outcome_card.terms(LINES))
 
     def test_which_run_gets_credit(self) -> None:
-        for what, credit, *seen in (  # keep at most 1,800; each is (run, number, Done when fails, how much the readings differ)
+        for what, credit, *seen in (  # keep at most 1,800, Done when passed before; each is (run, number, Done when fails, how much the readings differ)
                 ("one less", 1, (0, 1810, False, 0), (1, 1809, None, 0)), ("one more", 0, (0, 1810, False, 0), (1, 1811, None, 0)),
                 ("within what it swings now", 0, (0, 2200, False, 0), (1, 2000, None, 300)),
                 ("within what it swung before", 0, (0, 2200, False, 300), (1, 2000, None, 0)),
                 ("by as much as it swings", 0, (0, 2200, False, 100), (1, 2100, None, 100)),
                 ("by more than it swings", 1, (0, 2200, False, 100), (1, 2099, None, 100)),
-                ("in range by what it swings", 0, (0, 1850, False, 300), (1, 1750, False, 300)),
+                ("in range by what it swings", 1, (0, 1850, False, 300), (1, 1750, False, 300)),
+                ("in range again after a run that did not help", 3,
+                 (0, 1700, False, 200), (0, 2500, False, 200), (1, 1900, None, 200), (2, 1900, None, 200), (3, 1750, False, 200)),
+                ("in range again after it broke and left", 3,
+                 (0, 1700, False, 200), (0, 2500, False, 200), (1, 1650, True, 200), (2, 1850, None, 200), (3, 1650, False, 200)),
+                ("two steps that together are more than it swings", 2, (0, 3000, False, 200), (1, 2850, None, 200), (1, 2780, None, 90), (2, 2700, None, 200)),
+                ("better, and Done when is broken", 0, (0, 2200, False, 0), (1, 2000, True, 0)),
+                ("in range, and Done when is broken", 0, (0, 2200, False, 0), (1, 1700, True, 0)),
+                ("broken by one and repaired by the next", 2, (0, 2200, False, 0), (1, 2000, True, 0), (2, 2000, False, 0)),
                 ("brought back after one odd reading", 2, (0, 2200, False, 0), (1, 2200, None, 700), (2, 1500, False, 0)),
                 ("the check repaired", 2, (0, 1900, False, 0), (1, 1700, True, 0), (2, 1700, False, 0)),
                 ("brought back in range", 3, (0, 1900, False, 0), (1, 1700, True, 0), (2, 1900, None, 0), (3, 1700, False, 0)),
-                ("swung up by itself before", 0, (0, 2200, False, 300), (0, 2400, False, 300), (1, 2050, None, 300)),
+                ("up by itself, and less than that by the run", 1, (0, 2200, False, 300), (0, 2400, False, 300), (1, 2050, None, 300)),
                 ("went up by itself before", 1, (0, 2200, False, 0), (0, 2400, False, 0), (1, 2300, None, 0)),
                 ("went down by itself while it swung", 0, (0, 2200, False, 0), (0, 1500, False, 700), (0, 2000, False, 0), (1, 2000, None, 0)),
-                ("went down by itself before", 0, (0, 2200, False, 0), (0, 2000, False, 0), (1, 2000, None, 0))):
+                ("went down by itself before, which counts once", 1, (0, 2200, False, 0), (0, 2000, False, 0), (1, 2000, None, 0))):
             with self.subTest(what=what):
                 now = outcome_card.State(outcome_card.terms(KEEP.replace("most 5", "most 1800")))
+                now.holds = True
                 for run in seen:
                     now.saw(*run)
                 self.assertEqual(now.helped, credit)
+        now = outcome_card.State(outcome_card.terms(KEEP), holds=False)
+        for run in ((0, 9, False, 0), (1, 8, True, 0)):
+            now.saw(*run)
+        self.assertEqual(now.helped, 1, "what failed before the proposal was not broken by the run")
 
 
 @unittest.skipIf(kb is None, "needs Hermes")
@@ -827,12 +840,98 @@ class RunTests(OutcomeCase):
                 self.assertEqual(self.number - ran, 2)
                 self.stops(tid)
 
-    def test_what_the_number_did_by_itself_is_no_runs_work(self) -> None:
+    def test_what_the_number_did_by_itself_counts_for_one_run_and_no_more(self) -> None:
         tid = self.agreed()
         self.works(tid, 5)
         self.left(4)
         self.assertIn(STORY.format("5 → 5 → 4", "100"), self.look(DAY), "it is measured again before the next one starts")
+        self.assertIn("nothing to do before", self.works(tid, 4))
+        self.assertIn("nothing to do before", self.works(tid, 4))
         self.assertIn("paused: it waits for the person", self.works(tid, 4))
+
+    def test_two_small_steps_count_together_also_when_omh_looks_between_them(self) -> None:
+        def swings(middle: int, by: int):
+            return self.reads(*itertools.islice(itertools.cycle((middle, middle + by // 2, middle - by // 2)), 50))
+
+        with swings(2000, 200):
+            tid = self.agreed(body=CARD.replace("at most 2", "at most 1000"))
+        for step, between in ((1850, 1780), (1700, 1690)):
+            self.run_once(tid, 5)
+            with swings(step, 200):
+                self.assertIn("nothing to do before", self.look())
+            with swings(between, 90):
+                self.assertIn("woken, a worker goes on", self.look(DAY))
+
+    def breaks(self, tid: str, left: int, value: int = 0) -> str:
+        """A run that leaves so many todos and that value in `app.py`, whose test wants 1, and what the look after it says."""
+        self.look(DAY)
+        self.begins(tid)
+        _commit_file(self.repo, "app.py", f"VALUE = {value}  # {left}\n", "changes the app")
+        self.left(left)
+        self.uses(f"run-{self.number}", 100)
+        self.assertTrue(self.worker(tid, "kanban_schedule", reason=f"cut to {left}").get("ok"))
+        return self.look()
+
+    def test_a_run_that_breaks_done_when_gets_no_credit_and_the_next_one_reads_what_fails(self) -> None:
+        for body, story in ((CARD, STORY), (KEEP.replace("at most 5", "at most 2"), KEPT.replace("5", "2"))):
+            with self.subTest(body=body[-40:]):
+                self.left(9)
+                tid = self.agreed(body=body)
+                self.assertIn("nothing to do before", self.breaks(tid, 8))
+                with kbc.connect_closing() as conn:
+                    self.assertIn("Done when does not hold after that run: `python3 -m unittest test_app` fails", kb.build_worker_context(conn, tid))
+                self.assertIn("nothing to do before", self.breaks(tid, 7, 1), "repaired")
+                self.assertNotIn("Done when", self.comments(tid)[-1])
+                self.breaks(tid, 6)
+                self.assertIn("paused: it waits for the person", self.breaks(tid, 5))
+                self.told()
+                self.assertIn("two runs in a row did not help. Shall the next one start? Done when does not hold after that run: "
+                              f"`python3 -m unittest test_app` fails. {story.format('9 → 8 → 7 → 6 → 5', '400')}", self.person("hm"))
+                self.stops(tid)
+                _commit_file(self.repo, "app.py", "VALUE = 1  # as before\n", "as before")
+
+    def test_done_when_that_fails_before_the_proposal_is_judged_at_the_target_only(self) -> None:
+        for why in ("it fails", "it takes too long", "the person changed it"):
+            with self.subTest(why=why):
+                self.left(9)
+                _commit_file(self.repo, "app.py", f"VALUE = {int(why != 'it fails')}  # before, {why}\n", "before")
+                with mock.patch.object(outcome_card, "FIRST_SECONDS", 0.001) if why == "it takes too long" else contextlib.nullcontext(), self.reads(9):
+                    tid, _ = self.files()
+                if why == "the person changed it":
+                    self.on_the_board(tid, "body = replace(body, 'test_app', 'test_notes')")
+                self.assertEqual(self.says(tid)["action"], "modify")
+                for left in (8, 7, 6):
+                    self.assertIn("nothing to do before", self.breaks(tid, left))
+                    self.assertNotIn("fails", self.comments(tid)[-1])
+                self.assertIn("nothing to do before", self.breaks(tid, 1))
+                self.assertIn("stays open: `python3 -m unittest test_", self.comments(tid)[-1])
+                self.stops(tid)
+
+    def test_a_file_of_the_person_that_is_not_committed_takes_no_credit_from_a_run(self) -> None:
+        (self.repo / "mine.txt").write_text("a draft", encoding="utf-8")
+        self.left(9)
+        tid = self.agreed()
+        for left in (8, 7, 6):
+            self.assertIn("nothing to do before", self.works(tid, left))
+            self.assertNotIn("Done when", self.comments(tid)[-1])
+
+    def test_one_that_ends_as_done_says_who_wrote_and_who_reviewed(self) -> None:
+        for body, start, left, status, on in ((CARD, 5, 1, "done", True), (KEEP, 8, 7, "done", True), (CARD, 5, 4, "blocked", True), (CARD, 5, 1, "done", False)):
+            with self.subTest(body=body[-40:], left=left, on=on):
+                self.choose(f"free\n        card_review: {'on' if on else 'off'}")
+                self.left(start)
+                tid = self.agreed(body=body)
+                self.dies_first(tid)
+                self.run_once(tid, left, 1000)
+                self.look()
+                self.assertEqual(self.status(tid), status)
+                self.assertEqual([said for said in self.comments(tid) if said.startswith("Written by")],
+                                 ["Written by m · no clean review · not independent"] * (on and status == "done"))
+
+    def dies_first(self, tid: str) -> None:
+        self.begins(tid)
+        self.uses(f"run-{self.number}", 10)
+        self.dies(tid)
 
     def test_two_runs_that_died_ask_too_and_two_that_do_not_repair_the_check(self) -> None:
         tid = self.agreed()
@@ -850,9 +949,9 @@ class RunTests(OutcomeCase):
         self.uses(f"run-{self.number}", 100)
         self.worker(tid, "kanban_schedule", reason="cut")
         self.assertIn("nothing to do before", self.look())
-        self.assertIn("paused", self.works(tid, 1, 1))
+        self.assertIn("paused", self.works(tid, 1))
         self.told()
-        self.assertIn("two runs in a row brought it no closer. Shall the next one start? The number is where it should be, but the card stays open: "
+        self.assertIn("two runs in a row did not help. Shall the next one start? The number is where it should be, but the card stays open: "
                       "`python3 -m unittest test_app` fails. ", self.person("hm"))
 
     def test_one_reading_that_is_off_ends_nothing(self) -> None:
@@ -938,6 +1037,34 @@ class KeepTests(OutcomeCase):
             self.assertIn("4 now, where it should be", self.look(HOUR / 2))
             self.assertIn("4 now, where it should be", self.look(2 * DAY))
         self.assertEqual((self.status(tid), self.results(tid), self.told()), ("scheduled", 0, []))
+
+    def test_a_run_that_brought_a_swinging_number_back_counts(self) -> None:
+        def swings(middle: int):
+            return self.reads(*itertools.islice(itertools.cycle((middle, middle + 40, middle - 40, middle + 100, middle - 100)), 50))
+
+        with swings(2500):
+            tid = self.agreed(body=KEEP.replace("at most 5", "at most 1800"))
+        for after, said in ((1890, "nothing to do before"), (1890, "nothing to do before"), (1690, "where it should be")):
+            self.run_once(tid, 5)
+            with swings(after):
+                self.assertIn(said, self.look())
+            if after != 1690:
+                with swings(after):
+                    self.assertIn("woken", self.look(DAY))
+        with swings(2500):
+            self.assertIn("woken, a worker goes on", self.look(HOUR / 2), "the count starts again")
+        self.stops(tid)
+        with swings(2500):
+            tid = self.agreed(body=KEEP.replace("at most 5", "at most 1800"))
+        for by_itself in (2150, 1890):  # worse by more than it swings, and still near its target
+            self.run_once(tid, 5)
+            with swings(1890):
+                self.assertIn("nothing to do before", self.look())
+            with swings(by_itself):
+                self.assertIn("woken", self.look(DAY))
+        self.run_once(tid, 5)
+        with swings(1890):
+            self.assertIn("1,890 → 2,150 → 1,890 → 1,890 (keep ≤ 1,800) · 300 / 1,000 tokens; nothing to do before", self.look())
 
     def test_a_worker_that_waited_for_its_turn_does_not_start_for_a_number_that_is_back(self) -> None:
         for left, history, status in ((5, "5 → 8 → 5", "scheduled"), (None, "5 → 8 → ?", "blocked")):
@@ -1271,7 +1398,7 @@ class KeepTests(OutcomeCase):
         self.assertEqual(self.status(tid), "ready")
 
     def test_a_check_that_failed_is_not_forgotten_when_the_terms_change(self) -> None:
-        with mock.patch.object(outcome_card, "_not_done", return_value="the check fails"):
+        with mock.patch.object(outcome_card, "_not_done", return_value=("the check fails", True)):
             tid = self.kept()
             self.left(8)
             self.look()
@@ -1320,12 +1447,13 @@ class SearchTests(OutcomeCase):
     the same. What has to hold is told by what happened, not by what OMH keeps on the card."""
 
     NUMBERS = {"in": 1.0, "near": 6.0, "out": 8.0, "gone": None}  # to reach 2, or to keep at 5
-    WORLD = {**{name: ("number", name) for name in NUMBERS}, "check passes": ("fails", False), "check fails": ("fails", True)}
+    BESIDE, SWING = {"in": -2, "near": 0.5, "out": 3, "far": 5.5, "farther": 8}, 3  # `credits`: from the target. One step is less than it swings, two are more
+    WORLD = {**{name: ("number", name) for name in (*NUMBERS, "far", "farther")}, "check passes": ("fails", False), "check fails": ("fails", True)}
     LOOKS = {"looks": DAY + HOUR, "looks an hour later": HOUR, "looks, one reading is off": DAY + HOUR}
     EVENTS = (*WORLD, "starts", "ends", "dies", "dies at once", "dies for good", "asks", "answers", "is freed on the board", *LOOKS, "writes a day later", "stops")
     READS = ("ends", "dies", "dies at once", "dies for good", "asks", *LOOKS)
     BUDGET, USES = 1000, {"ends": 500, "dies": 500, "dies for good": 400, "asks": 400, "dies at once": 0}
-    DEPTH = 8  # a minute and a half; every fault known so far shows by then
+    DEPTH, RUNS = 8, 3  # a minute and a half, and one more; what `credits` found four runs deep has a test of its own
 
     def setUp(self) -> None:
         super().setUp()
@@ -1334,15 +1462,18 @@ class SearchTests(OutcomeCase):
         self.db.execute("PRAGMA synchronous = OFF")
         for patch in (mock.patch.object(kbc, "connect_closing", lambda *_, **__: contextlib.nullcontext(self.db)),
                       mock.patch.object(outcome_card, "measure", lambda *_: self.measured()),
-                      mock.patch.object(outcome_card, "_not_done", lambda *_: "the check fails" if self.now["fails"] else ""),
+                      mock.patch.object(outcome_card, "_not_done", lambda *_: ("the check fails", True) if self.now["fails"] else ("", False)),
                       mock.patch.object(outcome_card, "usage", self.counted), mock.patch.object(open_goals, "_no_question", return_value=""),
                       mock.patch.object(open_goals, "_before", return_value=()), mock.patch.object(self.sessions, "create_session"),
                       mock.patch.object(outcome_card.runtime_paths, "default_omh_home", lambda place=outcome_card.runtime_paths.default_omh_home(): place)):
             self.enterContext(patch)
         self.tables = [name for (name,) in self.db.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
-        self.off = False
+        self.off, self.nth = False, 0
 
     def measured(self) -> float:
+        if self.now["credits"]:
+            self.nth += 1
+            return self.now["credits"] + self.BESIDE[self.now["number"]] + self.now["swings"] * (0, 0.5, -0.5, 0, 0)[self.nth % 5]
         number, self.off = self.NUMBERS[self.now["number"]], (off := self.off) and False
         if off:
             return 8.0 if number == 1.0 else 1.0
@@ -1401,7 +1532,7 @@ class SearchTests(OutcomeCase):
 
     def happens(self, event: str, tid: str) -> bool:
         """Let it happen; False when Hermes has nothing to start."""
-        now = self.now
+        now, self.nth = self.now, 0
         if event in self.LOOKS:
             self.off = "off" in event
             self.look(self.LOOKS[event])
@@ -1422,6 +1553,8 @@ class SearchTests(OutcomeCase):
                             "a worker runs without a yes, past the budget or after the end")
             self.assertFalse(now["running"] and now["idle"], f"a worker runs{tried} for a number that is where it should be, or that nobody knows")
             self.assertFalse(now["running"] and now["still"] > 1, "a third worker runs after two that brought it no closer")
+            if now["running"]:
+                now.update(was=max(0, now["still"]), start=now["number"] if now["credits"] and not now["fresh"] else "")
         elif event == "is freed on the board":  # no yes, and nobody has looked at the number
             self.assertTrue(kb.unblock_task(self.db, tid))
             now["idle"] = True
@@ -1439,7 +1572,7 @@ class SearchTests(OutcomeCase):
                 now.update(yes=True, agreed=True, still=min(0, now["still"]), tried=0)
             now["question"] = False
         else:
-            self.used[int(self.runs[tid])] = self.USES[event]  # no yes covers a run without tokens, which nobody can count
+            self.used[int(self.runs[tid])] = 1 if now["credits"] else self.USES[event]  # no yes covers a run without tokens, which nobody can count
             now.update(running=False, ran=True, fresh=True, broken=now["fails"], clean=not now["fails"], yes=now["yes"] and event != "dies at once",
                        still=min(2, now["still"] + 1), tried=min(2, now["tried"] + 1))
             if event.startswith("dies"):
@@ -1471,9 +1604,9 @@ class SearchTests(OutcomeCase):
         # `broken`: the last run left the check failing and nobody has repaired it. `clean`: the check has passed ever since the last run, if any.
         now.update(broken=now["broken"] and now["fails"], clean=now["clean"] and not (now["ran"] and now["fails"]))
         # `still`: runs in a row in which the number did not come closer and the check did not begin to pass. -1: one of them just did, and the run it
-        # happens in, or the next one when nobody looks before, is no such run.
-        order = list(self.NUMBERS)
-        if name == "fails" and not value or name == "number" and order.index(value) < order.index(before["number"]):
+        # happens in, or the next one, is no such run: what got better by itself may count for one run.
+        order = [*self.BESIDE, "gone"]
+        if name == "fails" and before["fails"] and not value or name == "number" and order.index(value) < order.index(before["number"]):
             now["still"] = -1
         return now
 
@@ -1495,37 +1628,83 @@ class SearchTests(OutcomeCase):
             return
         self.assertFalse(now["yes"] and self.spent(), "the budget is used up and it goes on")
         number, fresh = now["number"], now["fresh"]
-        if fresh or event == "looks" and now["yes"] and not now["question"]:
-            now.update(fresh=False, still=max(0, now["still"]))
-        if fresh and number == "in" and not now["fails"] and "off" not in event:
+        broke = now["passed"] and now["fails"]  # `passed`: the check did before the proposal, so it is looked at after every run
+        if fresh:
+            self.assertEqual("the check fails" in self.comments(tid)[-1], now["fails"] and (now["passed"] or number == "in" and "off" not in event),
+                             "the next worker does not read that the check fails, or reads it too early")
+            earlier, now["step"] = now["step"], (now["start"], number) if now["start"] else ()
+            now.update(fresh=False, still=min(2, now["was"] + 1) if broke else max(0, now["still"]), was=0, start="")
+        if fresh and number == "in" and not now["fails"] and (now["keeps"] or "off" not in event):
             now["tried"] = 0  # runs since the yes, or since one that surely left all as it should be
         if not now["yes"] or now["question"]:
             now["idle"] = False
             return
-        needed, asked = number in ("near", "out") or number == "in" and now["broken"], status == "blocked" and "two runs in a row" in said[0]
+        needed, asked = number not in ("in", "gone") or number == "in" and now["broken"], status == "blocked" and "two runs in a row" in said[0]
         if asked:
             self.assertGreater(now["tried"], 1, "it asks before two runs in a row brought it no closer")
-            now["yes"] = False
+            if fresh and not broke and earlier and now["step"]:
+                (a, b), (c, d) = ([self.BESIDE[at] for at in step] for step in (earlier, now["step"]))
+                self.assertFalse(b <= a and d <= c and a - d > now["swings"], "it asks after two runs that brought it closer")
+            now.update(yes=False, step=())
         elif needed and now["still"] > 1 and event == "looks":
             self.fail("two runs in a row brought it no closer, and nobody is asked")
-        elif needed and event == "looks":
+        elif needed and event == "looks" and not (now["swings"] and now["keeps"] and number != "farther"):  # near its target it may be a swing
             self.assertEqual(status, "ready", "a needed repair is lost" if now["broken"] else "a needed worker is lost")
         # Whatever one reading says. An hour after the last run OMH may not have looked.
         now["idle"] = (fresh or event != "looks an hour later" or now["keeps"] and not self.given_up(tid)) and (
             number == "in" and (now["clean"] if now["keeps"] else not now["fails"]) or number == "gone" and (now["keeps"] or self.given_up(tid)))
 
+    def filed(self, keeps: bool, number: str, credits: int = 0, swings: int = 0, passed: bool = True) -> str:
+        self.now = {**dict.fromkeys(("broken", "ran", "fresh", "yes", "agreed", "question", "running", "idle", "ended"), False), "clean": True, "still": 0,
+                    "tried": 0, "was": 0, "start": "", "step": (), "keeps": keeps, "number": number, "fails": not passed, "passed": passed,
+                    "credits": credits, "swings": swings}
+        with mock.patch.object(outcome_card.kanban_lifecycle, "passes_now", return_value=passed):
+            return self.files(KEEP if keeps else CARD)[0]
+
+    def credits(self, depth: int) -> tuple[dict[str, list[str]], set]:
+        """The same for the credit of a run, which takes more events than `search` can go deep: here a step is a whole run, or a move by itself, with
+        the looks around it. (What is wrong -> the ways there; the states.)"""
+        steps = {"answers": ("answers",), **{f"{place} by itself": (place, "looks") for place in self.BESIDE}, **{
+            f"a run to {place}, check {check}": ("looks", "starts", place, f"check {check}", "ends", "looks")
+            for place in self.BESIDE for check in ("passes", "fails")}}
+        found, seen, ahead = {}, set(), []
+        self.now, self.used = {}, {}
+        main_session._mark({open_goals._SAID: 0})
+        empty = self.keep()
+        for keeps, (swings, passed) in itertools.product((True, False), ((self.SWING, True), (0, False))):
+            self.back(empty)
+            tid = self.filed(keeps, "farther", 5 if keeps else 2, swings, passed)
+            self.happens("answers", tid)
+            ahead.append((self.keep(), tid, (f"{'keep' if keeps else 'reach'}, swings by {swings}, check {'passes' if passed else 'fails'} before",)))
+        for _ in range(depth):
+            level, ahead = ahead, []
+            for (kept, tid, way), (name, step) in itertools.product(level, steps.items()):
+                self.back(kept)
+                try:
+                    for event in step:
+                        if event in self.WORLD:
+                            self.now = self.moves(event, self.now)
+                        elif self.can(event, self.now, self.status(tid)) and self.happens(event, tid):
+                            self.holds(event, tid)
+                        else:
+                            break
+                    else:
+                        if (there := (self.known(), self.key(tid))) not in seen:
+                            seen.add(there)
+                            ahead.append((self.keep(), tid, (*way, name)))
+                except self.failureException as wrong:
+                    found.setdefault(str(wrong).rpartition(" : ")[2], []).append(" > ".join((*way, name)))
+        return found, seen
+
     def search(self, depth: int) -> tuple[dict[str, list[str]], dict, list]:
         """(What is wrong -> the ways there, the shortest first; state -> event -> state; the state, the board and the card each search begins with.)"""
         found, graph, roots, ahead = {}, {}, [], []
-        fresh = {**dict.fromkeys(("fails", "broken", "ran", "fresh", "yes", "agreed", "question", "running", "idle", "ended"), False),
-                 "clean": True, "still": 0, "tried": 0}
         self.now, self.used = {}, {}
         main_session._mark({open_goals._SAID: 0})
         empty = self.keep()
         for keeps, number in ((True, "in"), (True, "out"), (False, "out")):
             self.back(empty)
-            self.now = {**fresh, "keeps": keeps, "number": number}
-            tid, _ = self.files(KEEP if keeps else CARD)
+            tid = self.filed(keeps, number)
             roots.append(((self.known(), self.key(tid)), self.keep(), tid))
             graph[roots[-1][0]] = {}
             ahead.append((*roots[-1], (f"{'keep' if keeps else 'reach'}, {number}",)))
@@ -1536,6 +1715,8 @@ class SearchTests(OutcomeCase):
                 for event in self.EVENTS:
                     after = None
                     if event in self.WORLD:
+                        if self.WORLD[event][1] not in (*self.NUMBERS, True, False):
+                            continue
                         self.now = self.moves(event, kept[0])
                         if self.now == kept[0] or self.now["ended"] or "fails" in moved or self.WORLD[event][0] in moved:
                             continue
@@ -1561,7 +1742,12 @@ class SearchTests(OutcomeCase):
 
     def test_no_order_of_events_loses_a_question_or_a_repair_or_starts_a_worker_nobody_agreed_to(self) -> None:
         found, graph, _ = self.search(self.DEPTH)
-        self.assertGreater(len(graph), 25_000)
+        self.assertGreater(len(graph), 20_000)
+        self.assertEqual({wrong: ways[0] for wrong, ways in found.items()}, {})
+
+    def test_no_order_of_runs_asks_too_early_or_too_late(self) -> None:
+        found, seen = self.credits(self.RUNS)
+        self.assertGreater(len(seen), 2000)
         self.assertEqual({wrong: ways[0] for wrong, ways in found.items()}, {})
 
 

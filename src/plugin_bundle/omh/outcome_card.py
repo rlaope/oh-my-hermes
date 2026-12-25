@@ -76,9 +76,10 @@ class State:
     answered: bool = False  # they said yes, and nothing followed: Hermes ended in between
     given_up: str = ""  # Hermes gave up on its worker, and none has worked since: "new" until OMH looks, then "seen"
     done: str = ""  # which Done when OMH has last looked at, or was there when the card was filed
+    holds: bool = False  # that one passed before the proposal, so it runs after every run, and one that breaks it did not help
     last: tuple[float, float] | None = None  # the last number that came, and how much its own readings differed
     before: tuple[float, float] | None = None  # the same for the one that the next runs have to improve
-    helped: int = 0  # the last run that improved it or left all as it should be, or the last one before their yes
+    helped: int = 0  # the last run that improved it, or after which all was as it should be, or the last one before their yes
     values: dict[int, list[float | None]] = field(default_factory=dict)  # run -> its number, None when none came, and what it was later; 0 is before any
     tokens: dict[int, int] = field(default_factory=dict)  # run -> what Hermes recorded for it
     sessions: dict[str, tuple[int, str]] = field(default_factory=dict)  # -> its run, and the home that holds its records
@@ -102,21 +103,17 @@ class State:
         return bool(stands and not self.undone or self.asked and stands is None and (self.asked.keep or self.given_up))
 
     def saw(self, run: int, value: float | None, undone: bool | None, differ: float) -> None:
-        """The number after that run, or one that it had later by itself. It moved only when it did so by more than its readings `differ`."""
-        later, known, broken = run in self.values, self.last, self.undone
+        """The number after that run, or one that it had later by itself, and how much its readings `differ`."""
+        later = run in self.values
         self.values.setdefault(run, []).append(value)
         self.undone = undone
         if value is None:
             return
-
-        def moved(since: tuple[float, float]) -> bool:
-            return abs(value - since[0]) > max(differ, since[1])
-
         self.last = value, differ
-        closer = self.before is None or moved(self.before) and self.asked.closer(value, self.before[0])
-        if not later and (closer or undone is False and self.asked.met(value) and (broken or moved(known))):
+        if self.before is None or self.asked.keep and self.asked.met(value) and undone is False or not (later or undone and self.holds) and (
+                self.asked.closer(value, self.before[0]) and abs(value - self.before[0]) > max(differ, self.before[1])):
             self.helped, self.before = run, self.last
-        elif later and (closer or moved(known)):  # by itself, so no run gets credit for it
+        elif later and self.asked.closer(self.before[0], value):  # it went worse by itself, and the next run starts from there
             self.before = self.last
 
 
@@ -228,6 +225,7 @@ def state(conn: sqlite3.Connection, task: str) -> State:
                 now.tokens[int(run)] = max(tokens, now.tokens.get(int(run), 0))
             if "session" in said:
                 now.sessions[said["session"]], now.given_up = (said["run"], said["home"]), ""
+            now.holds = said.get("holds", now.holds)
             if "value" in said:
                 now.saw(said["run"], said["value"], said.get("undone", False), said["differ"])
                 now.ended, now.done = now.ended or said.get("ended", ""), said.get("done", now.done)
@@ -319,8 +317,8 @@ def _doubts(card: Mapping[str, Any], now: State) -> tuple[str, str, str]:
     idle, swings = sum(now.helped < run != card["current_run_id"] for run in now.tokens) > 1, max(now.before[1], now.last[1])
     return ("what you agreed to was changed after your yes. " if _today(card, now.asked) != now.asked else "",
             "Hermes recorded no tokens for one of its runs, so the budget cannot hold. " if uncounted else "",
-            f"two runs in a row brought it no closer{f', beyond the {_amount(swings)} it swings by itself' if swings else ''}. Shall the next one start? "
-            if idle else "")
+            "" if not idle else "two runs in a row did not help. Shall the next one start? " if now.undone else
+            f"two runs in a row brought it no closer{f', beyond the {_amount(swings)} it swings by itself' if swings else ''}. Shall the next one start? ")
 
 
 def _put(conn: sqlite3.Connection, task: str, status: str, seen: str = "", **said: Any) -> int:
@@ -349,13 +347,16 @@ def propose(conn: sqlite3.Connection, task: str, home: Path) -> tuple[int, str]:
     """The question about a card just filed. An older proposal nobody agreed to is gone with it."""
     from hermes_cli import kanban_db, kanban_db_connect
 
+    filed = conn.execute("SELECT * FROM tasks WHERE id = ?", (task,)).fetchone()
+    if kanban_lifecycle.passes_now(Path(filed["workspace_path"]), card_contract.read(filed["body"])[1], FIRST_SECONDS):
+        _note(conn, task, holds=True)
     with _one_at_a_time():
         for board, card, now in _cards(home):
             if now.asked and not now.open and not now.ended:
                 with kanban_db_connect.connect_closing(board=board) as other:
                     kanban_db.archive_task(other, card["id"])
         now = state(conn, task)
-        now.asked = _today(conn.execute("SELECT * FROM tasks WHERE id = ?", (task,)).fetchone(), now.asked)
+        now.asked = _today(filed, now.asked)
         event = _ask(conn, task, now)
     with kanban_db.write_txn(conn):  # the chat that filed it shows it, so Hermes does not
         conn.execute("UPDATE kanban_notify_subs SET last_event_id = ? WHERE task_id = ?", (event, task))
@@ -470,22 +471,27 @@ def settle(conn: sqlite3.Connection, card: sqlite3.Row, home: Path, board: str, 
         value = middle = _middle(asked, seen)
         sure = _agree(asked, seen)
         if now.value is not None and (not decides or due and not new and asked.met(value) is stood) and (
-                not sure or value is not None and min(seen) <= now.value <= max(seen)):
+                not sure and (not decides or None in seen) or value is not None and min(seen) <= now.value <= max(seen)):
             value = now.value  # it swings by itself
         stands, ended, done, problem = asked.met(value), "", now.done, "" if value is not None else problem
         undone = None if fresh or asks and now.undone else now.undone
-        if stands and asked.met(middle) and not asks and (undone is None or due and undone or sure and not asked.keep or wish not in ("", done)):
+        now.holds = now.holds and wish == done
+        if fresh and now.holds or stands and asked.met(middle) and not asks and (
+                undone is None or due and undone or sure and not asked.keep or wish not in ("", done)):
             if not fresh:  # what the card says today counts; a run is held against what it said when that run began
                 kanban_lifecycle.unpin_card(omh_home=runtime_paths.plugin_home(), hermes_home=home, board=board, task_id=task)
                 done = wish or done
-            undone = bool(problem := _not_done(home, board, task))
-            ended = "" if undone or asked.keep or not sure else "target"
-            problem = problem and f"The number is where it should be, but the card stays open: {problem}"
+            open_for, fails = _not_done(home, board, task)
+            undone = fails or bool(open_for) and (stands or None)  # short of the target, a folder nobody has committed says nothing about the checks
+            ended = "target" if stands and sure and not (undone or asks or asked.keep) else ""
+            if undone:
+                problem = (f"{problem and f'{problem}. '}"
+                           f"{'The number is where it should be, but the card stays open' if stands else 'Done when does not hold after that run'}: {open_for}")
         if fresh or ended or (undone, done) != (now.undone, now.done) or (value != now.value if asks or due else stands != stood):
             now.saw(run, value, undone, _differ(seen))
             now.ended = ended
             with kanban_db.write_txn(conn):  # all of it or nothing: what follows is read from the card
-                _note(conn, task, run=run, value=value, differ=_differ(seen), ended=ended, undone=undone, done=done, tokens=now.tokens)
+                _note(conn, task, run=run, value=value, differ=_differ(seen), ended=ended, undone=undone, done=done, holds=now.holds, tokens=now.tokens)
                 kanban_db.add_comment(conn, task, "omh", f"{story(now)}\n{problem}".strip())
                 if (asked.keep or now.stuck) and not new and value is not None:  # a worker is due now, not when the last one said
                     _put(conn, task, "scheduled", card["status"], reason=f"The number is {_amount(value)} now.{open_goals.next_look()}")
@@ -493,7 +499,7 @@ def settle(conn: sqlite3.Connection, card: sqlite3.Row, home: Path, board: str, 
         _note(conn, task, tokens=now.tokens)
     idle = _doubts(card, now)[2] if now.agreed_at is not None and not now.rests else ""
     if now.ended or now.yes and not changed and now.used >= now.asked.budget:
-        _end(conn, task, now)
+        _end(conn, task, now, board)
     elif asks or idle and (parked or gave_up):
         open_goals.quiet(conn, task)
         _ask(conn, task, now, f"{why}{idle}{problem and f'{problem}. '}")
@@ -513,17 +519,17 @@ def done_when(body: object) -> str:
     return kanban_lifecycle.compute_checks_digest(checks) if checks else ""
 
 
-def _not_done(home: Path, board: str, task: str) -> str:
-    """Why the card's own Done when does not hold on the commit, or ""."""
+def _not_done(home: Path, board: str, task: str) -> tuple[str, bool]:
+    """(Why the card's own Done when does not hold on the commit, or ""; whether one of its checks ran and failed.)"""
     try:
         seen = kanban_lifecycle.verify_kanban_task(omh_home=runtime_paths.plugin_home(), hermes_home=home, board=board, task_id=task)
     except (ValueError, OSError) as error:
-        return str(error)
+        return str(error), False
     failed = [check["check_id"] for check in seen["checks"] if check["status"] != "passed"]
-    return "" if seen["ok"] else f"`{failed[0]}` fails" if failed else str(seen.get("refusal_reason"))
+    return "" if seen["ok"] else f"`{failed[0]}` fails" if failed else str(seen.get("refusal_reason")), bool(failed)
 
 
-def _end(conn: sqlite3.Connection, task: str, now: State) -> None:
+def _end(conn: sqlite3.Connection, task: str, now: State, board: str) -> None:
     from hermes_cli import kanban_db
 
     open_goals.quiet(conn, task)
@@ -538,4 +544,5 @@ def _end(conn: sqlite3.Connection, task: str, now: State) -> None:
     with kanban_db.write_txn(conn):  # Hermes completes no parked card; one that a worker has just taken waits for the next look
         if not conn.execute("UPDATE tasks SET status = 'blocked' WHERE id = ? AND status NOT IN ('running', 'done', 'archived')", (task,)).rowcount:
             return
-    kanban_db.complete_task(conn, task, summary=report, fire_lifecycle_hook=False)
+    kanban_db.complete_task(conn, task, summary=report, fire_lifecycle_hook=False)  # that hook would hold the card against its contract
+    card_review.note_finished_card(task, board, {session: run for session, (run, _) in now.sessions.items()})
