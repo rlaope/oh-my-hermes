@@ -1460,7 +1460,7 @@ class SearchTests(OutcomeCase):
     the same. What has to hold is told by what happened, not by what OMH keeps on the card."""
 
     NUMBERS = {"in": 1.0, "near": 6.0, "out": 8.0, "gone": None}  # to reach 2, or to keep at 5
-    BESIDE, SWING = {"in": -2, "near": 0.5, "out": 3, "far": 5.5, "farther": 8}, 3  # `credits`: from the target. One step is less than it swings, two are more
+    BESIDE, SWING = {"in": -2, "near": 0.5, "out": 3, "far": 5.5, "farther": 8}, 3  # `credits`: one step is less than it swings, two are more
     WORLD = {**{name: ("number", name) for name in (*NUMBERS, "far", "farther")}, "check passes": ("fails", False), "check fails": ("fails", True)}
     LOOKS = {"looks": DAY + HOUR, "looks an hour later": HOUR, "looks, one reading is off": DAY + HOUR}
     EVENTS = (*WORLD, "starts", "ends", "dies", "dies at once", "dies for good", "asks", "answers", "is freed on the board", *LOOKS, "writes a day later", "stops")
@@ -1486,7 +1486,8 @@ class SearchTests(OutcomeCase):
     def measured(self) -> float:
         if self.now["credits"]:
             self.nth += 1
-            return self.now["credits"] + self.BESIDE[self.now["number"]] + self.now["swings"] * (0, 0.5, -0.5, 0, 0)[self.nth % 5]
+            number = 0 if self.now["number"] == "in" and not self.now["keeps"] else self.now["credits"] + self.BESIDE[self.now["number"]]
+            return number + self.now["swings"] * (0, 0.5, -0.5, 0, 0)[self.nth % 5]
         number, self.off = self.NUMBERS[self.now["number"]], (off := self.off) and False
         if off:
             return 8.0 if number == 1.0 else 1.0
@@ -1686,7 +1687,7 @@ class SearchTests(OutcomeCase):
         empty = self.keep()
         for keeps, (swings, passed) in itertools.product((True, False), ((self.SWING, True), (0, False))):
             self.back(empty)
-            tid = self.filed(keeps, "farther", 5 if keeps else 2, swings, passed)
+            tid = self.filed(keeps, "farther", 5 if keeps else 30, swings, passed)  # near a target that may swing too, and far from the other one
             self.happens("answers", tid)
             ahead.append((self.keep(), tid, (f"{'keep' if keeps else 'reach'}, swings by {swings}, check {'passes' if passed else 'fails'} before",)))
         for _ in range(depth):
