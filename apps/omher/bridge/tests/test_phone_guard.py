@@ -78,7 +78,7 @@ class PhoneBridgeGuardTests(unittest.TestCase):
         for named in ("term.git_status", "term_queue.add", "accounts.add", "panel.terminal", "files.read", "bots.delete",
                       "computer.grant", "device.declare", "runs.node_session_sub", "automations.add", "automations.resume", "rooms.create", "folder.open",
                       "apps.list", "apps.login", "apps.remove", "mcp.reload", "accounts.set_active", "machines.set", "cloud.connect",
-                      "peers.attach", "peers.detach", "fallback.set", "secure.ready", "secure.respond"):
+                      "peers.attach", "peers.detach", "fallback.set", "secure.ready", "secure.respond", "connections.status"):
             self.assertIn(named, others)
         for op in [*others, "an.op_added_tomorrow", ""]:
             ws.sent.clear()

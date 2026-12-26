@@ -13,6 +13,11 @@ All notable changes will be documented here.
   - Notifications no longer tell of account quotas or of a terminal that waits.
   - The page can use only what one list in omher names. "Always allow", `/yolo`,
     `/persistent` and a shell check in `/goal` are refused from there.
+- **omher shows every connection on one page.** Settings › Connections lists the
+  messengers, apps, model providers, GitHub and GitLab accounts, password managers and
+  plugin keys your bots use, with what needs you first. It only reads: it starts no bot
+  and unlocks nothing, and what it cannot tell it calls "Not checked". The page is not
+  on a phone yet. Accounts now also marks a sign-in that Hermes 1.0.6 calls "signed out".
 - **omher no longer says "Not sent" about a message Hermes has.** When the link dropped
   after a message went out, omher showed it twice, once as not sent, and "Send again"
   gave Hermes the same task a second time. Now it says that the delivery is unconfirmed,
@@ -99,6 +104,13 @@ All notable changes will be documented here.
   a second or two. A file with a mistake keeps the last look that worked, and
   Settings › Terminal says which field is wrong and what it accepts. Your own terminal
   settings and themes stay as they are.
+- **omher: ask an agent for a terminal theme.** `omher theme` checks a theme it wrote
+  (text, colours, selection and cursor: what is hard to read, and a value that is not),
+  draws it as a picture to look at, and shows it in the look omher is in, dark or light.
+  A theme that is hard to read, or whose picture could not be measured, is refused unless
+  `--allow-findings` says you want it so. Settings › Terminal says when a
+  theme was not picked there, with Undo; `omher theme undo` does the same. The new skill `omh-terminal-theme` tells
+  the agent how: "make my terminal feel like rainy Tokyo at night" is enough to ask.
 
 - **OMH finds the language server Hermes installed itself.** With a local model,
   go to definition, find references and rename turn on by themselves when a Python

@@ -222,6 +222,8 @@ _PORTABILITY: dict[str, str] = {
     'omh-doctor': PORTABILITY_HERMES_ONLY,
     # expected_outputs remove/retain managed Hermes skills and reverse capability policy.
     'omh-capability-toggle': PORTABILITY_HERMES_ONLY,
+    # required_inputs: a wish and a shell where omher runs; expected_outputs come from the omher app's own `omher theme`, not the omh CLI or a Hermes runtime.
+    'omh-terminal-theme': PORTABILITY_PORTABLE,
     # required_inputs: the pasted app key; expected_outputs come from `omh mobile pair --allow-interactive --json` (omh_mobile_pair/v1), a local CLI any coding agent on the computer can run.
     'omh-mobile-pair': PORTABILITY_REQUIRES_OMH_CLI,
     # required_inputs are local coding artifacts; expected_outputs read per-unit runtime/model and observed accounting.
@@ -443,6 +445,7 @@ PORTABLE_REFERENCE_PATHS = frozenset({
     'product-discovery-validation/references/procedure.md',
     'sales-pipeline-review/references/procedure.md',
     'show-reel/references/procedure.md',
+    'terminal-theme/references/theme-file.md',
     'geospatial-analysis/references/full-contract.md',
     'geospatial-analysis/references/procedure.md',
     'geospatial-analysis/references/execution-and-qa.md',

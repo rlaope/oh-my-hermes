@@ -229,7 +229,7 @@ const borders = new WeakMap<ITheme, string>();
 export const themeBorder = (theme: ITheme): string | undefined => borders.get(theme);
 
 /** What the settings hold for a theme kept as a file (theme-files.ts): this and its folder's name. */
-const FILE_PREFIX = "file:";
+export const FILE_PREFIX = "file:";
 export const fileThemeId = (folder: string): string => FILE_PREFIX + folder;
 
 const drawn = new Map<string, { key: string; made: TermTheme }>();

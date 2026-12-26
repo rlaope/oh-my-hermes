@@ -28,6 +28,7 @@ When connected to Hermes Agent `v1.0.0` or newer (with automatic fallback on old
 
 - **Hermes Cloud machines** (Settings › General, TERMINALS 3-tier tree, and `⌘N` device rail): auto-discovers logged-in Cloud machines over your local gateway loopback API, with one-click Wake and Connect ([rule 88](../../docs/OMHER-BOUNDARY.md)).
 - **Live Multi-Bot Rooms member editing**: add or remove bots in an existing room without losing history, guarded by revision fencing ([rule 89](../../docs/OMHER-BOUNDARY.md)).
+- **Connections** (Settings › Connections): one read-only list of what the bots and this computer are signed in to, with what needs you first, one detail per service and Check again; it starts no bot, unlocks nothing and is not on a phone ([rule 122](../../docs/OMHER-BOUNDARY.md)).
 - **Unified live MCP management** (Apps page): live per-server runtime badges, non-catalog configured servers, safe tool-probe `Test`, and `Reload MCP` ([rule 90](../../docs/OMHER-BOUNDARY.md)).
 - **Launch at login & subagent delegation controls**: cross-platform background tray startup (Settings › General › System) and profile-wide active subagent roster with Pause/Resume spawns ([rule 91](../../docs/OMHER-BOUNDARY.md)).
 - **Your computer (remote agents)** (opt-in, default **Off**): lets connected remote or Hermes Cloud agents ask to run tools on this computer through omher's Rust execution authority with per-action consent cards, single-use/chat-scoped grants, stripped secret env vars, and an instant **Revoke all & Stop** kill-switch ([rule 92](../../docs/OMHER-BOUNDARY.md)).
@@ -157,17 +158,19 @@ Cloudflare Tunnel or Tailscale, or on a trusted loopback/LAN bind).
 
 The omher binary answers a few read-only commands, so an agent or a script can ask what runs without opening the
 window. They never start the app, the bridge or anything on the network, and write nothing
+but what `omher theme` is asked for: a drawing of a theme, and which theme is in use
 ([boundary rule 80](../../docs/OMHER-BOUNDARY.md)).
 
 ```sh
 omher ls [--json]        # TERMINALS sessions: link id, state, CLI, title, folder (--json adds wait_kind, written_at, stale)
 omher status [--json]    # counts by state, SSH peers, custom agents, whether the app runs
 omher open <link id>     # or omher://terminal/<id>: asks the OS to open that terminal in omher
+omher theme help         # terminal themes: list, check, preview, apply, undo
 omher --skill            # the full manual for agents: every command, its JSON fields and exit codes
 omher help               # short usage
 ```
 
-Exit codes: 0 ok, 1 read error, 2 usage error. `ls` and `status` read only omher's own owner-only files under
+Exit codes: 0 ok, 1 read error, 2 usage error (`omher theme help` lists its three more). `ls` and `status` read only omher's own owner-only files under
 `~/.omher` (the TERMINALS status files, `peers.json`, `custom-agents.json`), and of a terminal only what its status
 file already holds for bots; never its output, a command or a dialog's text. Status files are kept on macOS and Linux
 only, so `ls` is empty on Windows. Typing into a terminal is not a command here: a bot asks through its

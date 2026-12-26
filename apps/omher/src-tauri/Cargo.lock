@@ -2560,6 +2560,7 @@ dependencies = [
  "libc",
  "open",
  "plist",
+ "png",
  "portable-pty",
  "regex",
  "ring",
@@ -2578,6 +2579,8 @@ dependencies = [
  "tokio",
  "webkit2gtk",
  "zeroize",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -5727,6 +5730,21 @@ dependencies = [
  "rustix",
  "socket2",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "zune-core"
+version = "0.5.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a0c9618cb48dd637f299644aee840956c4e0a4c758e53740bed4f0a780c595a"
+
+[[package]]
+name = "zune-jpeg"
+version = "0.5.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e39092388c778273591853da532df6a144145767ed5e4f7ab7c909e1bd59ca15"
+dependencies = [
+ "zune-core",
 ]
 
 [[package]]

@@ -93,11 +93,15 @@ export interface GhAccount {
   active: boolean;
   /** `success`, else it must sign in again */
   state: string;
+  /** Why it is not `success`: GitHub refused it, answered something else, or gave no usable answer. */
+  why?: "" | "refused" | "other" | "unreachable";
   scopes: string[];
 }
 
 export interface GhAccounts {
   installed: boolean;
+  /** False when gh did not answer: an empty list then says nothing. */
+  read?: boolean;
   accounts: GhAccount[];
 }
 
