@@ -153,10 +153,11 @@ pub fn lock_path(home: &Path) -> PathBuf {
 pub fn take_lock(home: &Path) -> Option<std::fs::File> {
     let path = lock_path(home);
     std::fs::create_dir_all(path.parent()?).ok()?;
-    lock(&path)
+    lock(&path).ok()?
 }
-/// The same with the file at `path`, whose folder is there.
-pub fn lock(path: &Path) -> Option<std::fs::File> {
+/// The same with the file at `path`, whose folder is there. `None`: another process holds it; an error: it cannot be
+/// opened or locked at all, and waiting changes nothing.
+pub fn lock(path: &Path) -> std::io::Result<Option<std::fs::File>> {
     let mut open = std::fs::OpenOptions::new();
     open.read(true).write(true).create(true);
     #[cfg(unix)]
@@ -170,16 +171,22 @@ pub fn lock(path: &Path) -> Option<std::fs::File> {
         use std::os::windows::fs::OpenOptionsExt;
         open.share_mode(0);
     }
-    let f = open.open(path).ok()?;
+    let f = match open.open(path) {
+        Ok(f) => f,
+        // ERROR_SHARING_VIOLATION
+        Err(e) if cfg!(windows) && e.raw_os_error() == Some(32) => return Ok(None),
+        Err(e) => return Err(e),
+    };
     #[cfg(unix)]
     {
         use std::os::unix::io::AsRawFd;
         // SAFETY: flock on the descriptor of a file this function opened and keeps open
         if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-            return None;
+            let e = std::io::Error::last_os_error();
+            return if e.kind() == std::io::ErrorKind::WouldBlock { Ok(None) } else { Err(e) };
         }
     }
-    Some(f)
+    Ok(Some(f))
 }
 
 /// Whether an omher runs in this `home`: the one that does holds the run lock for its whole life. `None` when that cannot

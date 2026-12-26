@@ -22,6 +22,7 @@ const UNAVAILABLE: &str = "~/.omher/term-theme-choice.json cannot be written";
 /// How long a change waits for another one, which takes a few milliseconds.
 const TURN: Duration = Duration::from_secs(3);
 const BUSY: &str = "another omher is changing the terminal theme, and does not finish; try again";
+const NO_LOCK: &str = "~/.omher/term-theme-choice.lock cannot be opened or locked, so nothing was changed; see who may read and write it";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -107,7 +108,7 @@ fn turn(home: &Path) -> Result<impl Sized, String> {
     let until = Instant::now() + TURN;
     layout::ensure_dir_owner_only(home).and_then(|_| layout::ensure_safe_target(home, &at)).map_err(|_| UNAVAILABLE)?;
     loop {
-        if let Some(held) = run_mark::lock(&at) {
+        if let Some(held) = run_mark::lock(&at).map_err(|_| NO_LOCK)? {
             return Ok(held);
         }
         if Instant::now() >= until {
@@ -231,6 +232,22 @@ mod tests {
     }
     fn picks(c: &Choice) -> (Option<&str>, Option<&str>) {
         (c.dark.as_deref(), c.light.as_deref())
+    }
+
+    #[test]
+    fn a_lock_that_cannot_be_opened_is_said_at_once() {
+        let h = home("nolock");
+        let at = layout::config_dir(&h).join(LOCK);
+        fs::create_dir_all(at.parent().unwrap()).unwrap();
+        fs::write(&at, "").unwrap();
+        let mut closed = fs::metadata(&at).unwrap().permissions();
+        closed.set_readonly(true);
+        fs::set_permissions(&at, closed).unwrap();
+        let start = Instant::now();
+        let pick = Act::Pick { slot: Slot::Dark, id: "dracula".into(), mode: Slot::Dark };
+        assert_eq!(act(&h, pick).unwrap_err(), NO_LOCK);
+        assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
+        let _ = fs::remove_dir_all(&h);
     }
 
     #[test]
