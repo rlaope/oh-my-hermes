@@ -1530,9 +1530,9 @@ function touchChat(state: AppState, bot: string, fn: (c: Chat) => Chat): AppStat
   return { ...state, chats: { ...state.chats, [bot]: fn(chat) } };
 }
 
-/** The selected bot's chat the person has open: its open thread's (`fold:<bot>:<thread>`), else its main chat. */
+/** The selected bot's chat the person has open on screen: its open thread's (`fold:<bot>:<thread>`), else its main chat; null when another view or the Kanban board covers it. */
 function openChatKey(state: AppState): string | null {
-  if (state.ui.kanbanBoard) return null;
+  if (state.ui.view !== "chat" || state.ui.kanbanBoard) return null;
   const bot = state.selectedBot;
   return bot && state.ui.thread ? threadKey(bot, state.ui.thread) : bot;
 }
@@ -2840,12 +2840,19 @@ const LIVE_EVENTS = new Set<string>([
   "progress", "message", "approval.request", "clarify.request", "secure.request", "prompt.expired", "plan", "command.output", "steer.leftover",
 ]);
 
-/** The chat on screen has seen its last end: no done mark on its row (opening a chat clears its mark). */
+/** The chat on screen has seen its last end and unread count: no done mark or unread badge on its row. */
 function seeOpen(state: AppState): AppState {
-  const key = state.ui.view === "chat" ? openChatKey(state) : sessionChatShown(state);
-  const c = key ? state.chats[key] : undefined;
-  if (!key || !c?.lastDone || c.lastDone.seen) return state;
-  return { ...state, chats: { ...state.chats, [key]: { ...c, lastDone: { ...c.lastDone, seen: true } } } };
+  const key = openChatKey(state) ?? sessionChatShown(state);
+  if (!key) return state;
+  const c = state.chats[key];
+  const clearDone = !!(c?.lastDone && !c.lastDone.seen);
+  const clearUnread = !!state.unread[key];
+  if (!clearDone && !clearUnread) return state;
+  return {
+    ...state,
+    ...(clearDone && c ? { chats: { ...state.chats, [key]: { ...c, lastDone: { ...c.lastDone!, seen: true } } } } : {}),
+    ...(clearUnread ? { unread: { ...state.unread, [key]: 0 } } : {}),
+  };
 }
 
 export function reduce(state: AppState, a: Action): AppState {
@@ -2934,9 +2941,13 @@ function reduceAction(state: AppState, a: Action): AppState {
       return state.ui.kanbanBoard === a.show ? state : { ...state, ui: { ...state.ui, kanbanBoard: a.show } };
     case "select": {
       const kanbanBoard = state.ui.kanbanBoard && !!(a.keepView || a.restoring);
+      const view = a.keepView ? state.ui.view : "chat";
+      const shown = view === "chat" && !kanbanBoard;
       return {
-        ...state, selectedBot: a.bot, unread: kanbanBoard ? state.unread : { ...state.unread, [a.bot]: 0 },
-        ui: { ...state.ui, view: a.keepView ? state.ui.view : "chat", thread: null, kanbanBoard },
+        ...state,
+        selectedBot: a.bot,
+        unread: shown ? { ...state.unread, [a.bot]: 0 } : state.unread,
+        ui: { ...state.ui, view, thread: null, kanbanBoard },
       };
     }
     case "her.session":
@@ -3038,7 +3049,7 @@ function reduceAction(state: AppState, a: Action): AppState {
       };
     }
     case "watch.missed":
-      return a.count > 0 && a.bot !== state.selectedBot
+      return a.count > 0 && a.bot !== openChatKey(state)
         ? { ...state, unread: { ...state.unread, [a.bot]: (state.unread[a.bot] ?? 0) + a.count } }
         : state;
     case "chat.opened":
@@ -7078,7 +7089,7 @@ function watchingChat(state: AppState, key: string): boolean {
     if (sid && folderKey(state.selectedBot, sid) === key) return true;
   }
   if (state.ui.view === "session") return sessionChatShown(state) === key;
-  return state.ui.view === "chat" && openChatKey(state) === key;
+  return openChatKey(state) === key;
 }
 
 /** Sounds: your own send (any chat), and a bot's or SESSIONS chat's events. A chat's (re)load and a dropped
