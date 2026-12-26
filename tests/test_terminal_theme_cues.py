@@ -46,6 +46,9 @@ class TerminalThemeCues(unittest.TestCase):
             "터미널 글자색 초록으로", "터미널 반투명하게 해봐", "터미널 색깔 바꾸고 싶은데", "터미널 그라데이션 배경 가능?",
             "터미널 배경사진 빼줘", "터미널 바다 사진으로 해줘", "터미널 레트로 감성 ㄱㄱ", "터미널 꾸며줘",
             "터미널 겨울 분위기 나게 해줘 크리스마스도 지났으니까", "터미널 테마 추천해서 적용해봐", "터미널 원래대로 돌려줘",
+            "터미널 뒤에 벚꽃 사진 넣어주세요", "터미널 레트로 감성으로 가자", "터미널 네온 느낌 원해", "터미널 화면이 너무 눈부셔요",
+            "터미널 글자가 잘 안 보여서 대비 좀 높여줘", "터미널 노을 색 그라데이션 어때",
+            "omher용 터미널 테마 만들어줘", "오므허 앱 터미널 배경 어둡게 해줘", "make a terminal theme for the omher app",
         ):
             self.assertIn("terminal-theme", awareness_route_hint_context(message), message)
 
@@ -57,8 +60,16 @@ class TerminalThemeCues(unittest.TestCase):
             "터미널 업데이트 공지에 어두운 전망은 빼고 써줘", "터미널 핸들러에 테마라는 변수명 헷갈리니까 바꿔줘",
             "터미널 명령어 발표 자료 배경은 흰색으로 만들어줘", "고속버스터미널 배경으로 소설 써줘", "공항 터미널 사진 찾아줘",
             "run this in the terminal background and make a report at night", "turn my terminal background job off",
+            "고속버스 터미널 예매 페이지에 다크 테마 넣어줘", "터미널 장애에 대비해줘",
+            "Zed용 터미널 테마 만들어줘", "우리 앱의 터미널 배경 컴포넌트 검정으로 바꿔줘", "아이폰용 터미널 배경화면 만들어줘",
+            "윈도우 터미널 배경 투명하게 해줘", "터미널 배경 작업 일정을 바꿔줘", "터미널을 자연스러운 느낌으로 번역해줘",
+            "iTerm 터미널 배경을 검은색으로 하는 법 알려줘", "터미널 테마 설정 화면을 앱에 만들어줘", "터미널 테마 발표 자료 만들어줘",
+            "make the omher theme command faster", "change the terminal theme in our web app to dark",
         ):
             self.assertNotIn("terminal-theme", awareness_route_hint_context(message), message)
+
+    def test_the_skill_promises_no_see_through_window(self) -> None:
+        self.assertIn("window is never see-through, so say that plainly", REFERENCE)
 
     def test_the_skill_converts_a_picture_before_it_drops_its_profile(self) -> None:
         self.assertRegex(REFERENCE, r'`magick in -auto-orient -profile "SRGB" -strip scene\.jpg`')

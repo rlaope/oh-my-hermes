@@ -67,8 +67,10 @@ exits 5 on either and changes nothing.
 - **Gradient:** two neighbouring darks. Opposite hues, such as green to orange, turn to mud where they meet. A veil of 0.4 to 0.7 is usual. Prefer 160 to 200 degrees, with the lighter end at
   the bottom: most text starts at the top left.
 - **Light themes** need darker, stronger colours: yellow and cyan fail first.
-- **"Transparent"** means more of the background: a lower `veil`. omher's window lets nothing behind it through, so when
-  they want to see the desktop, say that it cannot, and offer their desktop picture as the background.
+- **"Transparent"** ("투명하게", "투명도"): omher's window is never see-through, so say that plainly and do not report that it
+  became transparent. What there is: a picture or a gradient behind the text, how much of it shows (`veil`; in Settings >
+  Terminal, "Picture visibility" or "Gradient visibility") and a blur (`soften`; "Soften"). With a background set,
+  "투명도 조정해줘" most likely means how much of it shows. Without one, offer a picture, their desktop picture for example.
 
 ## Pictures
 
