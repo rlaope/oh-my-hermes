@@ -87,7 +87,7 @@ export function TermColors({ mode, picked, settings }: { mode: Mode; picked: Ter
   const value = (k: TermEditKey) => (k === "border" ? themeBorder(th) ?? pageLine() : asHex(th[k]));
   const file = pickedFile(mode, settings);
   const set = (k: TermEditKey, hex: string) =>
-    void (file ? editThemeFile(file.id, { colors: { ...file.theme.colors, [k]: hex } }) : writeTermSettings(editPatch(mode, picked, settings, k, hex)));
+    void (file ? editThemeFile(file.id, { colors: { [k]: hex } }) : writeTermSettings(editPatch(mode, picked, settings, k, hex)));
   const row = (keys: readonly TermEditKey[], labels: (i: number) => string) =>
     keys.map((k, i) => <Swatch key={k} id={k} label={labels(i)} value={value(k)} onPick={(hex) => set(k, hex)} />);
 

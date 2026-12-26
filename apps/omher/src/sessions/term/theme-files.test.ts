@@ -142,6 +142,64 @@ describe("a theme kept as a file", () => {
     expect(termLook("dark", readTermSettings())).toMatchObject({ fontSize: 15, fontFamily: "Menlo", padding: 4 });
   });
 
+  it("writes only the colour and the part of the background that changed, on what another writer left there", async () => {
+    const s = shell();
+    const image = { type: "image", file: "p.jpg", fit: "cover", soften: "none", veil: 0.8 } as const;
+    s.put("a", base("a", { colors: { red: "#ff0000", blue: "#0000ff" }, background: image }));
+    await loaded("a");
+    // an agent changes other parts of the same two objects, and the watcher has not said so yet
+    s.put("a", base("a", { colors: { red: "#ff0000", blue: "#00aaff", green: "#00ff00" }, background: { ...image, fit: "tile" } }));
+    const colour = editThemeFile("a", { colors: { red: "#aa0000" } });
+    const veil = editThemeFile("a", { background: { type: "image", veil: 0.7 } });
+    expect(themeFile("a")!.theme).toMatchObject({ colors: { red: "#aa0000", blue: "#0000ff" }, background: { ...image, veil: 0.7 } });
+    expect([await colour, await veil]).toEqual([true, true]);
+    expect(s.disk.get("a")!.theme).toEqual(base("a", { colors: { red: "#aa0000", blue: "#00aaff", green: "#00ff00" }, background: { ...image, fit: "tile", veil: 0.7 } }));
+    // it is a gradient by now: how much of the picture shows means nothing there
+    const gradient = { type: "gradient", from: "#000000", to: "#ffffff", angle: 0, veil: 0.9 } as const;
+    s.put("a", base("a", { background: gradient }));
+    expect(await editThemeFile("a", { background: { type: "image", veil: 0.1 } })).toBe(true);
+    expect(s.disk.get("a")!.theme!.background).toEqual(gradient);
+    // a picture chosen meanwhile is used all the same
+    expect(await editThemeFile("a", { background: { type: "image", file: "new.jpg" } })).toBe(true);
+    expect(s.disk.get("a")!.theme!.background).toEqual({ ...image, file: "new.jpg" });
+  });
+
+  it("joins changes that wait, colour by colour", async () => {
+    const s = shell();
+    s.put("a", base("a"));
+    await loaded("a");
+    const all = (["red", "green", "blue"] as const).map((k) => editThemeFile("a", { colors: { [k]: "#123456" } }));
+    expect(await Promise.all(all)).toEqual([true, true, true]);
+    expect(s.host.save).toHaveBeenCalledTimes(2);
+    expect(s.disk.get("a")!.theme!.colors).toEqual({ red: "#123456", green: "#123456", blue: "#123456" });
+  });
+
+  it("is not set back by a reading of the folders that began before a change was written", async () => {
+    const s = shell();
+    s.put("a", base("a", { fontSize: 14 }));
+    await loaded("a");
+    const old = structuredClone([...s.disk.values()]);
+    let answer = (_: ThemeEntry[]) => {};
+    s.host.read.mockImplementationOnce(() => new Promise((res) => (answer = res)));
+    const slow = s.outside("a", base("a", { fontSize: 14 }));
+    s.disk.set("a", old[0]);
+    expect(await editThemeFile("a", { fontSize: 18 })).toBe(true);
+    answer(old);
+    await slow;
+    expect(themeFile("a")!.theme!.fontSize).toBe(18);
+  });
+
+  it("keeps a size zoomed past the limits at the limit, as the person's own setting does", async () => {
+    const s = shell();
+    s.put("a", base("a", { fontSize: 24, lineHeight: 1.2, padding: 4 }));
+    writeTermSettings({ themeDark: "file:a" });
+    await loaded("a");
+    writeTermLook({ fontSize: 25, lineHeight: 9, padding: -3 }, "dark");
+    await vi.waitFor(() => expect(s.disk.get("a")!.theme).toEqual(base("a", { fontSize: 24, lineHeight: 2, padding: 0 })));
+    writeTermLook({ fontSize: 8 }, "dark");
+    await vi.waitFor(() => expect(s.disk.get("a")!.theme!.fontSize).toBe(9));
+  });
+
   it("is made from any theme as it is, under a name that is free", async () => {
     const s = shell();
     await vi.waitFor(() => expect(themeFiles()).toEqual([]));

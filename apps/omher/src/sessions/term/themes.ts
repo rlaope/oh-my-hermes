@@ -2,7 +2,7 @@
 // the person's pick for the app theme in force (Settings), else omher's own. omher's two come first; the rest are
 // Orca's palettes, carried over by scripts/import-orca-themes.mjs into themes-orca.ts.
 import type { ITheme } from "@xterm/xterm";
-import { readTermSettings, writeTermSettings, type TermCustomTheme, type TermSettings } from "./settings";
+import { readTermSettings, TERM_FONT_SIZE, TERM_LINE_HEIGHT, TERM_PADDING, writeTermSettings, type TermCustomTheme, type TermSettings } from "./settings";
 import { editThemeFile, themeFile, type FileBackground, type FileLook, type FileTheme, type ThemeFile } from "./theme-files";
 import { ORCA_TERM_THEMES } from "./themes-orca";
 import { pagePalette } from "../../theme/pagePalette";
@@ -323,13 +323,18 @@ export function termLook(mode: "dark" | "light", s: TermSettings): TermLook {
 const pageMode = (): "dark" | "light" => (typeof document !== "undefined" && document.documentElement?.dataset?.theme === "light" ? "light" : "dark");
 export const termLookNow = (): TermLook => termLook(pageMode(), readTermSettings());
 
+const LIMITS = { fontSize: TERM_FONT_SIZE, lineHeight: TERM_LINE_HEIGHT, padding: TERM_PADDING };
 /** Change the look: what the picked theme's file sets is changed there, the rest in the person's settings. A font
  *  emptied in a theme leaves the theme, and the person's own holds again. */
 export function writeTermLook(patch: FileLook, mode: "dark" | "light" = pageMode()): void {
   const f = pickedFile(mode, readTermSettings());
   const theirs = (k: string) => f?.theme[k as keyof FileLook] !== undefined;
   const part = (inFile: boolean) => Object.entries(patch).filter(([k]) => theirs(k) === inFile);
-  const file = part(true).map(([k, v]) => [k, v === "" ? undefined : v]);
+  // a size past the limits stops at them, as writeTermSettings has it for the person's own: the shell refuses the file
+  const file = part(true).map(([k, v]) => {
+    const limit = LIMITS[k as keyof typeof LIMITS];
+    return [k, v === "" ? undefined : limit && typeof v === "number" ? Math.min(limit.max, Math.max(limit.min, v)) : v];
+  });
   if (f && file.length) void editThemeFile(f.id, Object.fromEntries(file));
   const own = part(false);
   if (own.length) writeTermSettings(Object.fromEntries(own));

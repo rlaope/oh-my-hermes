@@ -9,7 +9,7 @@ import { t, type Key } from "../../i18n";
 import { themeHost } from "../../sessions/theme-host";
 import { backdropFor, backdropVersion, onBackdrop, pictureFailed } from "../../sessions/term/backdrop";
 import { MAX_SIDE, redraw } from "../../sessions/term/picture";
-import { addThemeFile, editThemeFile, TERM_FITS, TERM_SOFTENS, TERM_VEIL, themeFile, type FileBackground, type FileProblem, type TermFit, type TermSoften, type ThemeFile } from "../../sessions/term/theme-files";
+import { addThemeFile, editThemeFile, TERM_FITS, TERM_SOFTENS, TERM_VEIL, themeFile, type FileBackground, type FileProblem, type TermFit, type TermSoften, type ThemeFile, type ThemePatch } from "../../sessions/term/theme-files";
 import { writeTermSettings, type TermSettings } from "../../sessions/term/settings";
 import { CUSTOM_THEME_ID, fileThemeId, pickedFile, termLook, themeForFile, type TermTheme } from "../../sessions/term/themes";
 import { Row, Stepper } from "./rows";
@@ -90,8 +90,8 @@ export function TermBackgroundRows({ mode, picked, settings }: { mode: Mode; pic
     writeTermSettings(mode === "light" ? { themeLight: fileThemeId(id) } : { themeDark: fileThemeId(id) });
     return id;
   };
-  const set = async (background: FileBackground, drop?: string) => editThemeFile(await own(), { background }, drop);
-  const change = (patch: Partial<Gradient> | Partial<Image>) => void set({ ...b, ...patch } as FileBackground);
+  const set = async (background: ThemePatch["background"], drop?: string) => editThemeFile(await own(), { background }, drop);
+  const change = (patch: Partial<Gradient> | Partial<Image>) => void set({ ...patch, type: b.type } as ThemePatch["background"]);
 
   const pickKind = (to: Kind) => {
     setFailed(false);
@@ -112,7 +112,7 @@ export function TermBackgroundRows({ mode, picked, settings }: { mode: Mode; pic
       const name = await host.putPicture(id, copy);
       // the file as it is by now: the dialog may have been open for long
       const was = themeFile(id)?.theme?.background;
-      const ok = await editThemeFile(id, { background: { ...IMAGE, ...(was?.type === "image" ? was : before.current.image), file: name } }, was?.type === "image" ? was.file : null);
+      const ok = await editThemeFile(id, { background: { ...(was?.type === "image" ? { type: "image" } : { ...IMAGE, ...before.current.image }), file: name } }, was?.type === "image" ? was.file : null);
       if (ok) setWanted(false);
       return ok;
     });

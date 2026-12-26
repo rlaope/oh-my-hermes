@@ -70,9 +70,43 @@ export interface ThemeFile {
   unsaved: boolean;
 }
 
-type Patch = Partial<Omit<FileTheme, "version" | "id">>;
+type Gradient = Extract<FileBackground, { type: "gradient" }>;
+type Picture = Extract<FileBackground, { type: "image" }>;
+/** A background to have, or parts of the one there is (its `type` says which it is meant for). */
+type BackgroundPatch = FileBackground | (Partial<Gradient> & { type: "gradient" }) | (Partial<Picture> & { type: "image" });
+/** What to change: of `colors` only the ones named, and of `background` only the parts named. */
+export type ThemePatch = Partial<Omit<FileTheme, "version" | "id" | "background">> & { background?: BackgroundPatch };
+
+/** What a background's file may leave out (term_themes.rs fills in the same). */
+const REST = {
+  none: {},
+  gradient: { angle: 135, veil: TERM_VEIL.start },
+  image: { fit: "cover", soften: "none", veil: TERM_VEIL.start },
+} as const;
+
+function withBackground(was: FileBackground, b: BackgroundPatch): FileBackground {
+  if (was.type === b.type) return { ...was, ...b } as FileBackground;
+  // meant for a background another writer has taken away since: a part of it has nothing to go on
+  const whole = b.type === "none" || (b.type === "image" ? b.file !== undefined : b.from !== undefined && b.to !== undefined);
+  return whole ? ({ ...REST[b.type], ...b } as FileBackground) : was;
+}
+/** `theme` with a change made on it: every colour and part it does not name stays as `theme` has it. */
+function withPatch(theme: FileTheme, { colors, background, ...rest }: ThemePatch): FileTheme {
+  return {
+    ...theme,
+    ...rest,
+    ...(colors ? { colors: { ...theme.colors, ...colors } } : {}),
+    ...(background ? { background: withBackground(theme.background, background) } : {}),
+  };
+}
+/** Two changes that wait, as one. */
+function joined(a: ThemePatch, b: ThemePatch): ThemePatch {
+  const background = a.background && b.background && a.background.type === b.background.type ? ({ ...a.background, ...b.background } as BackgroundPatch) : (b.background ?? a.background);
+  return { ...a, ...b, ...(a.colors || b.colors ? { colors: { ...a.colors, ...b.colors } } : {}), ...(background ? { background } : {}) };
+}
+
 interface Job {
-  patch: Patch;
+  patch: ThemePatch;
   drop: string | null;
   /** shown before it is written; a new picture is not (which one it is comes back with the save) */
   early: boolean;
@@ -111,7 +145,7 @@ export const themeFile = (id: string): ThemeFile | undefined => themeFiles().fin
 function show(): void {
   const next = [...kept].map(([id, { entry, good }]): ThemeFile => {
     const early = (jobs.get(id) ?? []).filter((j) => j.early).map((j) => j.patch);
-    const f = { id, theme: good && Object.assign({}, good.theme, ...early), picture: good?.picture ?? "", spare: entry.spare, problems: entry.problems, unsaved: failed.has(id) };
+    const f = { id, theme: good && early.reduce(withPatch, good.theme), picture: good?.picture ?? "", spare: entry.spare, problems: entry.problems, unsaved: failed.has(id) };
     const was = shown.find((x) => x.id === id);
     return was && JSON.stringify(was) === JSON.stringify(f) ? was : f;
   });
@@ -122,10 +156,24 @@ function show(): void {
 
 const hold = (entry: ThemeEntry) => ({ entry, good: entry.theme ? { theme: entry.theme, picture: entry.picture } : (kept.get(entry.id)?.good ?? null) });
 
+/** Counts readings of the folders and writes to them, and when each theme was last written: a reading does not hold up a
+ *  write, so what it says of a theme written since it began is old. */
+let clock = 0;
+let readAt = 0;
+const wroteAt = new Map<string, number>();
+function keep(entry: ThemeEntry): void {
+  kept.set(entry.id, hold(entry));
+  wroteAt.set(entry.id, ++clock);
+}
+
 async function reload(): Promise<void> {
+  const began = ++clock;
   try {
     const entries = await themeHost()!.read();
-    kept = new Map(entries.map((e) => [e.id, hold(e)]));
+    if (began < readAt) return; // a later reading was quicker
+    readAt = began;
+    const newer = [...kept].filter(([id]) => (wroteAt.get(id) ?? 0) > began);
+    kept = new Map([...entries.map((e) => [e.id, hold(e)] as const), ...newer].sort(([a], [b]) => (a < b ? -1 : 1)));
     show();
   } catch {
     /* what is shown stays */
@@ -143,8 +191,8 @@ async function put(id: string, job: Job): Promise<boolean> {
     const entry = kept.get(id)?.entry;
     if (!entry?.theme) break;
     try {
-      const saved = await host.save({ ...entry.theme, ...job.patch }, entry.stamp, job.drop);
-      kept.set(id, hold(saved));
+      const saved = await host.save(withPatch(entry.theme, job.patch), entry.stamp, job.drop);
+      keep(saved);
       ok = true;
       break;
     } catch (e) {
@@ -165,17 +213,17 @@ let last: Promise<unknown> = Promise.resolve();
 
 /** Change a theme: shown at once, written after the changes before it. A run of changes (a colour being dragged) that
  *  waits for its turn is written as one. False: it could not be written, and what is shown is the file again. */
-export function editThemeFile(id: string, patch: Patch, drop: string | null = null): Promise<boolean> {
+export function editThemeFile(id: string, patch: ThemePatch, drop: string | null = null): Promise<boolean> {
   const f = themeFile(id);
   if (!f?.theme || f.problems.length) return Promise.resolve(false);
   const was = f.theme.background;
   const b = patch.background;
-  const early = b?.type !== "image" || (was.type === "image" && was.file === b.file);
+  const early = b?.type !== "image" || (was.type === "image" && (b.file === undefined || b.file === was.file));
   const list = jobs.get(id) ?? [];
   // the first may be on its way already
   const waiting = list.length > 1 ? list[list.length - 1] : undefined;
   if (waiting && waiting.early === early && !waiting.drop && !drop) {
-    Object.assign(waiting.patch, patch);
+    waiting.patch = joined(waiting.patch, patch);
     show();
     return waiting.done;
   }
@@ -194,7 +242,7 @@ export async function addThemeFile(id: string, theme: Omit<FileTheme, "version" 
     if (kept.has(free)) continue;
     try {
       const entry = await host.save({ ...theme, version: 1, id: free, name: n === 1 ? theme.name : `${theme.name} ${n}` }, null, null);
-      kept.set(free, hold(entry));
+      keep(entry);
       show();
       return free;
     } catch (e) {
@@ -209,6 +257,7 @@ export function resetThemeFiles(): void {
   kept = new Map();
   jobs.clear();
   failed.clear();
+  wroteAt.clear();
   shown = [];
   started = false;
   last = Promise.resolve();
