@@ -84,7 +84,7 @@ test("Connect then Sign in run the bot's own install and login with the catalog 
   await expect(page.getByTestId("app-login-notion")).toHaveText("Sign in again");
   // an app with no sign-in: Connect alone, and the line says when the bot gets its tools
   await page.getByTestId("app-install-deepwiki").click();
-  await expect(page.getByTestId("apps-result")).toContainText("DeepWiki is connected to Kami. New chats get its tools within about a minute");
+  await expect(page.getByTestId("apps-result")).toContainText("DeepWiki is added to Kami. New chats get its tools within about a minute");
   const sent = (await calls("apps.")).filter((c) => c.op !== "apps.list").map((c) => [c.op, c.params]);
   expect(sent).toEqual([
     ["apps.install", { bot: "kami", name: "notion" }],
@@ -197,16 +197,91 @@ test("a Hermes without a catalog: the bot's own servers with their state, Sign i
   await expect(page.getByTestId("apps")).not.toContainText("Update Hermes");
   await expect(page.getByTestId("app-install-notion")).toHaveCount(0);
   await page.getByTestId("app-login-figma").click();
-  await expect(page.getByTestId("apps-result")).toContainText("Kami is signed in to Figma");
+  await expect(page.getByTestId("apps-result")).toContainText("Kami is signed in to figma");
   await page.getByTestId("app-remove-team-wiki").click();
   await page.getByTestId("app-confirm-remove").click();
-  await expect(page.getByTestId("apps-result")).toHaveText("Team wiki is removed from Kami.");
+  await expect(page.getByTestId("apps-result")).toHaveText("team-wiki is removed from Kami.");
   await expect(page.getByTestId("app-card-team-wiki")).toHaveCount(0);
   // a bot with none: said plainly, with the same way to add one
   await page.getByTestId("apps-scope").click();
   await page.getByTestId("apps-scope-friren").click();
   await expect(page.getByTestId("apps-none")).toHaveText("Friren has no apps yet.");
   await expect(page.getByTestId("apps-add-cmd")).toContainText("hermes -p friren mcp add");
+});
+
+test("two servers whose names read alike: Remove names the config entry and what it cannot undo; the keyboard keeps its place", async ({ page }) => {
+  await mock("mock.appsNoCatalog");
+  await mock("mock.apps", { bot: "kami", name: "team-wiki", state: "installed" });
+  await mock("mock.apps", { bot: "kami", name: "team_wiki", state: "installed" });
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await page.getByTestId("nav-apps").click();
+  await expect(page.getByTestId("app-name-team-wiki")).toHaveText("team-wiki");
+  await expect(page.getByTestId("app-name-team_wiki")).toHaveText("team_wiki");
+  const remove = page.getByRole("button", { name: "Remove · team_wiki", exact: true });
+  const ask = page.getByRole("alertdialog");
+  await remove.focus();
+  await page.keyboard.press("Enter");
+  await expect(ask).toContainText("Remove team_wiki from Kami?");
+  await expect(ask).toContainText("omher cannot bring the entry back");
+  await expect(ask).toContainText("stays in the bot's .env");
+  await page.screenshot({ path: test.info().outputPath("remove-own.png") });
+  // Cancel has the focus, so Enter never removes; closing gives the focus back to Remove
+  await expect(ask.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(ask).toHaveCount(0);
+  await expect(remove).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(ask).toHaveCount(0);
+  await expect(remove).toBeFocused();
+  expect((await calls("apps.remove")).length).toBe(0);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("app-card-team_wiki")).toBeFocused();
+  await expect(page.getByTestId("app-card-team_wiki")).toHaveCount(0);
+  await expect(page.getByTestId("apps-result")).toHaveText("team_wiki is removed from Kami.");
+  await expect(page.getByTestId("apps-result")).toBeFocused(); // its card is gone
+  await expect(page.getByTestId("app-card-team-wiki")).toBeVisible();
+  expect((await calls("apps.remove")).map((c) => c.params)).toEqual([{ bot: "kami", name: "team_wiki" }]);
+});
+
+test("after a sign-in the gateway's old refusal is set aside only until the next Reload or Test, and Test stays", async ({ page }) => {
+  const rejected = { transport: "http", tools: 0, connected: false, disabled: false, needs_auth: true, status: "failed", source: "config", plugin: null, description: "", auth: "oauth", oauth_tokens_present: true, env_keys: [] };
+  await mock("mock.mcp", { supported: true, servers: { kami: [{ ...rejected, name: "figma" }, { ...rejected, name: "linear" }] }, probes: {} });
+  await openApps(page);
+  const state = page.getByTestId("app-state-figma");
+  await expect(state).toHaveText("Needs sign-in");
+  for (const again of ["apps-mcp-reload", "mcp-test-figma"]) {
+    await page.getByTestId("app-login-figma").click();
+    await expect(page.getByTestId("apps-result")).toContainText("Kami is signed in to Figma");
+    await expect(state).toHaveText("Added, not checked");
+    await expect(page.getByTestId("mcp-test-figma")).toBeVisible();
+    // another server's test asks the gateway nothing about this one
+    await page.getByTestId("mcp-test-linear").click();
+    await expect(page.getByTestId("mcp-probe-linear")).toBeVisible();
+    await expect(state).toHaveText("Added, not checked");
+    await page.getByTestId(again).click();
+    await expect(state).toHaveText("Needs sign-in");
+  }
+});
+
+test("servers omher cannot name are counted, never called no apps; one with only an address shows its sign-in command", async ({ page }) => {
+  await mock("mock.appsNoCatalog");
+  await mock("mock.appsHidden", { n: 1 });
+  await mock("mock.apps", { bot: "kami", name: "wiki", state: "installed", row: { auth: "none", login_cmd: true } });
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await page.getByTestId("nav-apps").click();
+  await expect(page.getByTestId("app-cmd-wiki")).toHaveText(/hermes -p kami mcp login wiki/);
+  await expect(page.getByTestId("app-login-wiki")).toHaveCount(0);
+  await expect(page.getByTestId("apps-hidden")).toHaveText("Kami's config has servers omher does not show, because it cannot use their names: 1.");
+  await page.screenshot({ path: test.info().outputPath("hidden-and-command.png") });
+  await page.getByTestId("apps-scope").click();
+  await page.getByTestId("apps-scope-friren").click();
+  await expect(page.getByTestId("apps-hidden")).toContainText("Friren's config");
+  await expect(page.getByTestId("apps-none")).toHaveCount(0);
 });
 
 test("a plugin's server says the plugin manages it and opens Plugins for that bot", async ({ page }) => {

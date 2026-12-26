@@ -5587,7 +5587,9 @@ class TasksReadOnly(unittest.TestCase):
         # under `oauth` only its `flow` is kept, and only as one of Hermes' two words or "?"
         self.assertIn('top[1] = "oauth.flow" if ev.value == "flow" else None', names)
         self.assertIn('out[stack[1][1]]["oauth.flow"] = flow if flow in ("browser", "device") else "?"', names)
-        self.assertIn('MCP_KEYS = ("enabled", "disabled", "auth", "oauth.flow")', src)
+        self.assertIn('MCP_KEYS = ("enabled", "disabled", "auth", "oauth.flow", "url", "headers")', src)
+        # `url` and `headers` (the Apps page only): that a server has one, never what it says
+        self.assertIn('elif top[1] != "auth":\n                            got = True', names)
         self.assertIn('mcp_server_names(profile_dir / "config.yaml", MCP_KEYS)', src)
         body = src.split("def linear_server(", 1)[1].split("\ndef ", 1)[0].split('"""', 2)[2]
         # the keys, then of the Linear-named server only its `enabled`: no url, no values(), no items()

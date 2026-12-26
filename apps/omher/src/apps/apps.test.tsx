@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { AppRow, AppSkill, AppState, Bot, McpRuntimeServer } from "../lib/protocol";
-import { addCmd, AppCard, doneWords, LiveMcpCard } from "./AppsPage";
+import { setLang, type Lang } from "../i18n";
+import { addCmd, AppCard, doneWords, LiveMcpCard, removeText } from "./AppsPage";
 import { actionsOf, liveState, markOf, sections, tierOf, titleOf, type Card } from "./tiers";
 
 const app = (name: string, state: AppState, auth: AppRow["auth"] = "oauth", asks: string[] = [], terminal = false, device = false): AppRow => ({
@@ -150,6 +151,54 @@ describe("a state nobody read is never shown as connected", () => {
   });
 });
 
+describe("a server of the bot's own", () => {
+  const own = (name: string, over: Partial<AppRow> = {}) => ({ ...app(name, "installed"), description: "", custom: true, ...over });
+  const row = (over: Partial<McpRuntimeServer>) => ({ name: "wiki", connected: false, disabled: false, needs_auth: false, status: "configured", tools: 0, description: "", ...over }) as McpRuntimeServer;
+
+  it("shows the name it has in the config, on the card and in each button's name", () => {
+    for (const name of ["team-wiki", "team_wiki"]) {
+      const html = card(mcp(own(name)));
+      expect(html).toContain(`data-testid="app-name-${name}">${name}</span>`);
+      expect(html).toContain(`aria-label="Remove · ${name}"`);
+      expect(html).toContain(`aria-label="Sign in again · ${name}"`);
+      expect(removeText({ name, custom: true }, "Demo")).toContain(`Remove ${name} from Demo?`);
+      expect(doneWords("remove", "available", { name, custom: true }, "Demo")).toBe(`${name} is removed from Demo.`);
+    }
+    // a catalog entry keeps its product name
+    expect(card(mcp(app("notion", "installed")))).not.toContain("app-name-");
+    expect(removeText({ name: "notion" }, "Demo")).toBe("Remove Notion from Demo? Hermes deletes its settings and sign-in for this bot.");
+  });
+
+  it("the Remove question says the entry cannot be restored from omher and a saved key stays, in each language", () => {
+    const says: Record<Lang, RegExp> = { en: /cannot bring .*back.*stays in the bot's \.env/, ko: /되돌릴 수 없어요.*\.env/, ja: /元に戻せません.*\.env/, zh: /无法.*恢复.*\.env/ };
+    try {
+      for (const lang of Object.keys(says) as Lang[]) {
+        setLang(lang);
+        expect(removeText({ name: "team-wiki", custom: true }, "Demo")).toMatch(says[lang]);
+        expect(removeText({ name: "team-wiki", custom: true }, "Demo")).toContain("team-wiki");
+      }
+    } finally {
+      setLang("en");
+    }
+  });
+
+  it("one with an address and no auth or headers shows the command that signs in, only where it can help", () => {
+    const html = (a: AppRow, live: McpRuntimeServer | null = null) => renderToStaticMarkup(<AppCard card={mcp(a)} bot={BOT} busy={null} live={live} onRun={() => {}} />);
+    const wiki = own("wiki", { auth: "none", login_cmd: true });
+    expect(html(wiki)).toContain("hermes -p demo-bot mcp login wiki");
+    expect(html(wiki, row({ status: "failed" }))).toContain("mcp login wiki");
+    expect(buttons(html(wiki))).toEqual(["remove"]);
+    expect(html({ ...wiki, login_cmd: false })).not.toContain("mcp login");
+    expect(html({ ...wiki, state: "disabled" })).not.toContain("mcp login");
+    expect(html(wiki, row({ connected: true, status: "connected" }))).not.toContain("mcp login");
+    expect(html({ ...wiki, name: "x; rm -rf ~" })).not.toContain("mcp login");
+  });
+
+  it("Test stays while the gateway's old answer about the sign-in is set aside", () => {
+    expect(renderToStaticMarkup(<AppCard card={mcp(own("wiki"))} bot={BOT} busy={null} live={null} onTest={() => {}} onRun={() => {}} />)).toContain('data-testid="mcp-test-wiki"');
+  });
+});
+
 describe("tiers, names and order", () => {
   it("puts the platform list's tiers first and everything else under More", () => {
     expect(["notion", "linear", "atlassian", "google-workspace", "obsidian"].map(tierOf)).toEqual(["work", "work", "work", "work", "work"]);
@@ -182,10 +231,11 @@ describe("tiers, names and order", () => {
 
 describe("the line after a run that worked", () => {
   it("says what changed and how the bot gets the tools", () => {
-    expect(doneWords("install", "installed", "deepwiki", "Demo")).toContain("DeepWiki is connected to Demo");
-    expect(doneWords("install", "installed", "deepwiki", "Demo")).toContain("/reload-mcp");
-    expect(doneWords("install", "needs_signin", "notion", "Demo")).toBe("Notion is added to Demo. Sign in to finish.");
-    expect(doneWords("login", "installed", "notion", "Demo")).toContain("Demo is signed in to Notion");
-    expect(doneWords("remove", "available", "notion", "Demo")).toBe("Notion is removed from Demo.");
+    expect(doneWords("install", "installed", { name: "deepwiki" }, "Demo")).toMatch(/^DeepWiki is added to Demo\. /);
+    expect(doneWords("install", "installed", { name: "deepwiki" }, "Demo")).not.toContain("connected");
+    expect(doneWords("install", "installed", { name: "deepwiki" }, "Demo")).toContain("/reload-mcp");
+    expect(doneWords("install", "needs_signin", { name: "notion" }, "Demo")).toBe("Notion is added to Demo. Sign in to finish.");
+    expect(doneWords("login", "installed", { name: "notion" }, "Demo")).toContain("Demo is signed in to Notion");
+    expect(doneWords("remove", "available", { name: "notion" }, "Demo")).toBe("Notion is removed from Demo.");
   });
 });

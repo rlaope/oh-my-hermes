@@ -1966,7 +1966,7 @@
           "type": "string"
         }
       },
-      "result": "{ catalog: boolean; read: boolean; apps: AppRow[]; skills: AppSkill[] }"
+      "result": "{ catalog: boolean; read: boolean; hidden: number; apps: AppRow[]; skills: AppSkill[] }"
     },
     "apps.login": {
       "params": {

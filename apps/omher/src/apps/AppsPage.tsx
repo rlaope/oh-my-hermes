@@ -13,11 +13,11 @@ import { AskBox, BotChip, errorLine, PageHead } from "../pages/kit";
 import { CopyButton } from "../chat/parts/Copy";
 import { openShellAt } from "../tasks/TasksPage";
 import { matchesSearch, searchKey } from "../lib/textMatch";
-import { actionsOf, inCommand, liveState, markOf, sections, titleOf, type Card } from "./tiers";
+import { actionsOf, calledOf, inCommand, liveState, markOf, sections, titleOf, type Card } from "./tiers";
 import "../pages/pages.css";
 
 type Verb = "install" | "login" | "remove";
-type Data = { bot: string; catalog: boolean; read: boolean; apps: AppRow[]; skills: AppSkill[] };
+type Data = { bot: string; catalog: boolean; read: boolean; hidden: number; apps: AppRow[]; skills: AppSkill[] };
 type Result = { name: string; verb: Verb; ok: boolean; text: string; asks: string[] };
 type Busy = { name: string; verb: Verb };
 
@@ -31,11 +31,16 @@ export const addCmd = (bot: string) => `hermes -p ${bot} mcp add NAME --url ADDR
 
 /** The line after a run that worked: what changed, and when the bot has the app's tools (Hermes' gateway connects a new
  *  server on its own about once a minute; a chat already open gets its tools after `/reload-mcp`). */
-export function doneWords(verb: Verb, state: string, name: string, bot: string): string {
-  const v = { name: titleOf(name), bot };
+export function doneWords(verb: Verb, state: string, app: Pick<AppRow, "name" | "custom">, bot: string): string {
+  const v = { name: calledOf(app), bot };
   if (verb === "remove") return t("apps.removed", v);
   if (verb === "login") return t("apps.signedIn", v);
   return state === "needs_signin" ? t("apps.addedSignin", v) : t("apps.connected", v);
+}
+
+/** What Remove asks. Nothing in omher can write a server of the bot's own back, and Hermes leaves its key in `.env`. */
+export function removeText(app: Pick<AppRow, "name" | "custom">, bot: string): string {
+  return t(app.custom ? "apps.confirmRemoveOwn" : "apps.confirmRemove", { name: calledOf(app), bot });
 }
 
 export function AppsPage() {
@@ -59,6 +64,10 @@ export function AppsPage() {
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState<Record<string, Busy>>({});
   const [results, setResults] = useState<Record<string, Result>>({});
+  // `<bot>:<name>` just signed in to: the gateway holds the rejected sign-in until it tries again, so its word about it
+  // is set aside until a Reload or a Test of that server has made it try
+  const [fresh, setFresh] = useState<Record<string, boolean>>({});
+  const saidRef = useRef<HTMLDivElement>(null);
   const [askBot, setAskBot] = useState<string | null>(null);
   const [text, setText] = useState("");
   const askTo = local.find((b) => b.name === askBot) ?? scope;
@@ -75,7 +84,7 @@ export function AppsPage() {
       setErr(null);
     } catch (e) {
       if (!current()) return;
-      setData({ bot, catalog: true, read: true, apps: [], skills: [] });
+      setData({ bot, catalog: true, read: true, hidden: 0, apps: [], skills: [] });
       setLiveMcp({ bot, status: { supported: false, servers: [], checked_at: null } });
       setErr({ bot, text: errorLine(e, local.find((b) => b.name === bot)?.display_name ?? bot) });
     }
@@ -104,6 +113,7 @@ export function AppsPage() {
         });
       }
       await load(bot);
+      if (out.supported) setFresh((m) => Object.fromEntries(Object.entries(m).filter(([k]) => !k.startsWith(`${bot}:`))));
     } catch (e) {
       if (shownRef.current === bot) {
         setMcpNote({ bot, ok: false, text: errorLine(e, scope.display_name) });
@@ -124,6 +134,7 @@ export function AppsPage() {
       setProbeResults((prev) => ({ ...prev, [key]: out }));
       const nextStatus = await s.mcpStatus(bot).catch(() => null);
       if (nextStatus && shownRef.current === bot) setLiveMcp({ bot, status: nextStatus });
+      if (out.supported) setFresh(({ [key]: _tried, ...rest }) => rest);
     } catch (e) {
       if (shownRef.current === bot) {
         setProbeResults((prev) => ({
@@ -155,12 +166,14 @@ export function AppsPage() {
     const shownName = scope.display_name;
     setBusy((b) => ({ ...b, [bot]: { name: app.name, verb } }));
     setResults(({ [bot]: _gone, ...rest }) => rest);
+    setFresh(({ [`${bot}:${app.name}`]: _old, ...rest }) => rest);
     let r: Result;
     try {
       const out = await s.appsRun(verb, bot, app.name);
       const ok = out.outcome === "ok";
       r = { name: app.name, verb, ok, asks: app.asks,
-            text: ok ? doneWords(verb, out.state, app.name, shownName) : (out.line ?? t("apps.failed", { name: titleOf(app.name) })) };
+            text: ok ? doneWords(verb, out.state, app, shownName) : (out.line ?? t("apps.failed", { name: calledOf(app) })) };
+      if (ok && verb === "login") setFresh((m) => ({ ...m, [`${bot}:${app.name}`]: true }));
     } catch (e) {
       r = { name: app.name, verb, ok: false, asks: app.asks, text: errorLine(e, shownName) };
     }
@@ -176,6 +189,13 @@ export function AppsPage() {
     void s.sendTo(askTo.name, msg);
   };
 
+  // a removed server's card is gone, and the focus with it: the line that says so takes it
+  useEffect(() => {
+    const r = data && results[data.bot];
+    if (r && r.ok && r.verb === "remove" && document.activeElement === document.body) saidRef.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data]);
+
   const shownData = data && data.bot === scopeName ? data : null;
   const shownLive = liveMcp && liveMcp.bot === scopeName && liveMcp.status.supported ? liveMcp.status : null;
   const liveByName = new Map<string, McpRuntimeServer>(
@@ -190,6 +210,11 @@ export function AppsPage() {
   const customLiveServers = (shownLive?.servers ?? []).filter(
     (srv) => !listed.has(srv.name) && (!qKey || matchesSearch(qKey, srv.name, titleOf(srv.name), srv.description, srv.plugin ?? "")),
   );
+  // the servers with a name omher cannot use, less those the gateway's own list shows
+  const unlisted = Math.max(
+    0,
+    (shownData?.hidden ?? 0) - (shownLive?.servers ?? []).filter((srv) => !srv.plugin && !listed.has(srv.name) && !inCommand(srv.name)).length,
+  );
   const groups = shownData ? sections(shownData.apps.filter((a) => !a.custom), shownData.skills, query) : [];
   const mine = scopeName ? (busy[scopeName] ?? null) : null;
   const botReloading = scopeName ? !!reloadingMcp[scopeName] : false;
@@ -202,8 +227,7 @@ export function AppsPage() {
   const cardOf = (c: Card, bot: Bot) => {
     const cname = nameOf(c);
     const row = c.kind === "mcp" ? (liveByName.get(cname) ?? null) : null;
-    // right after a sign-in the gateway still holds the rejected one until its next try: that is not this sign-in's state
-    const live = row?.needs_auth && shown?.ok && shown.verb === "login" && shown.name === cname ? null : row;
+    const live = row?.needs_auth && fresh[`${bot.name}:${cname}`] ? null : row;
     return (
       <AppCard
         key={`${c.kind}:${cname}`}
@@ -265,7 +289,7 @@ export function AppsPage() {
           )}
           {mine?.verb === "login" && (
             <p className="pg-note" role="status" data-testid="apps-signing">
-              {t("apps.signingIn", { name: titleOf(mine.name) })}
+              {t("apps.signingIn", { name: calledOf(shownData?.apps.find((a) => a.name === mine.name) ?? mine) })}
             </p>
           )}
           {shownMcpNote && (
@@ -274,7 +298,7 @@ export function AppsPage() {
             </div>
           )}
           {shown && (
-            <div className={shown.ok ? "pg-note ap-said" : "pg-err ap-said"} role={shown.ok ? "status" : "alert"} data-testid="apps-result">
+            <div className={shown.ok ? "pg-note ap-said" : "pg-err ap-said"} role={shown.ok ? "status" : "alert"} ref={saidRef} tabIndex={-1} data-testid="apps-result">
               <span>{shown.text}</span>
               {!shown.ok && shown.verb === "install" && shown.asks.length > 0 && (
                 <div className="ap-term">
@@ -303,7 +327,7 @@ export function AppsPage() {
                   {t("apps.unread", { bot: scope.display_name })}
                 </p>
               )}
-              {!shownData.catalog && shownData.read && listed.size === 0 && (shownLive?.servers.length ?? 0) === 0 && (
+              {!shownData.catalog && shownData.read && shownData.hidden === 0 && listed.size === 0 && (shownLive?.servers.length ?? 0) === 0 && (
                 <div className="pg-empty" data-testid="apps-none">
                   <b>{t("apps.none", { bot: scope.display_name })}</b>
                 </div>
@@ -330,6 +354,11 @@ export function AppsPage() {
                     })}
                   </div>
                 </section>
+              )}
+              {unlisted > 0 && (
+                <p className="pg-note" data-testid="apps-hidden">
+                  {t("apps.hidden", { n: unlisted, bot: scope.display_name })}
+                </p>
               )}
               {!shownData.catalog && (
                 <section className="ap-sec" data-testid="apps-add">
@@ -523,8 +552,23 @@ export function AppCard({
 }) {
   // Remove always asks first; Sign in again too, since Hermes drops the current sign-in before the new one
   const [confirm, setConfirm] = useState<Verb | null>(null);
+  // the question takes the focus on Cancel, and closing it gives the focus back to the button that asked; when a run
+  // began that button waits, so the card takes it
+  const cardRef = useRef<HTMLDivElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const asked = useRef<Verb | null>(null);
+  useEffect(() => {
+    if (confirm) cancelRef.current?.focus();
+    else if (asked.current) {
+      const opener = cardRef.current?.querySelector<HTMLButtonElement>(`[data-verb="${asked.current}"]:enabled`);
+      (opener ?? cardRef.current)?.focus();
+    }
+    asked.current = confirm;
+  }, [confirm]);
   const name = nameOf(card);
   const label = titleOf(name);
+  const custom = card.kind === "mcp" && !!card.app.custom;
+  const called = calledOf({ name, custom });
   const state = card.kind === "mcp" ? liveState(card.app.state, live) : card.skill.state;
   const stateWord = card.kind === "mcp" ? t(STATE_KEY[state] ?? "apps.state.unknown") : t(SKILL_KEY[state] ?? "apps.state.unknown");
   const warn = state === "needs_signin" || state === "unknown";
@@ -536,12 +580,14 @@ export function AppCard({
   const terminal = card.kind === "mcp" && card.app.state === "available" && card.app.terminal;
   // a sign-in with a device code (the bot's own `oauth.flow: device`): its command, since the code shows only there
   const device = card.kind === "mcp" && card.app.auth === "oauth" && card.app.device && (state === "needs_signin" || state === "installed");
-  const cmd = device ? loginCmd(bot.name, name) : installCmd(bot.name, name);
+  // Hermes can set a sign-in up for it, and only the server knows whether it wants one
+  const maybe = card.kind === "mcp" && !!card.app.login_cmd && !device && state === "installed" && !live?.connected && inCommand(name);
+  const cmd = device || maybe ? loginCmd(bot.name, name) : installCmd(bot.name, name);
   const asks = (verb: Verb) => verb === "remove" || (verb === "login" && state !== "needs_signin");
   const confirmText = (verb: Verb) =>
     verb === "remove"
-      ? t("apps.confirmRemove", { name: label, bot: bot.display_name })
-      : t("apps.confirmSignin", { name: label, bot: bot.display_name });
+      ? removeText({ name, custom }, bot.display_name)
+      : t("apps.confirmSignin", { name: called, bot: bot.display_name });
   const running = (verb: Verb) => busy?.name === name && busy.verb === verb;
   const pressLabel = (verb: Verb) =>
     verb === "install"
@@ -550,7 +596,7 @@ export function AppCard({
         ? running(verb) ? t("apps.waiting") : state === "needs_signin" ? t("apps.signin") : t("apps.signinAgain")
         : running(verb) ? t("apps.removing") : t("apps.remove");
   return (
-    <div className="pl-card" data-testid={`app-card-${name}`}>
+    <div className="pl-card" ref={cardRef} tabIndex={-1} data-testid={`app-card-${name}`}>
       <span className="pl-pic" aria-hidden="true">
         <BrandIcon service={markOf(name)} size={18} />
       </span>
@@ -570,14 +616,15 @@ export function AppCard({
               {stateWord}
             </span>
           )}
+          {custom && <span className="ap-meta-chip" data-testid={`app-name-${name}`}>{name}</span>}
           {card.kind === "mcp" && card.app.asks.length > 0 && state === "available" && (
             <span className="need">{t("apps.asks", { env: card.app.asks.join(", ") })}</span>
           )}
         </div>
         {probe && <McpProbeList probe={probe} />}
-        {(terminal || device) && (
+        {(terminal || device || maybe) && (
           <div className="ap-term ap-card-term" data-testid={`app-terminal-${name}`}>
-            <span>{device ? t("apps.deviceOnly", { name: label }) : t("apps.terminalOnly", { env: card.kind === "mcp" ? card.app.asks.join(", ") : "" })}</span>
+            <span>{device ? t("apps.deviceOnly", { name: called }) : maybe ? t("apps.maybeSignin", { name: called }) : t("apps.terminalOnly", { env: card.kind === "mcp" ? card.app.asks.join(", ") : "" })}</span>
             <code className="ap-cmd" data-testid={`app-cmd-${name}`}>
               {cmd}
               <CopyButton text={() => cmd} />
@@ -592,10 +639,20 @@ export function AppCard({
           </button>
         </div>
       )}
-      {card.kind === "mcp" && (acts.length > 0 || (live && onTest)) && (
+      {card.kind === "mcp" && (acts.length > 0 || onTest) && (
         <div className="pl-ctl">
           {confirm ? (
-            <div className="ap-confirm" role="alertdialog" aria-label={confirmText(confirm)}>
+            <div
+              className="ap-confirm"
+              role="alertdialog"
+              aria-label={confirmText(confirm)}
+              onKeyDown={(e) => {
+                if (e.key !== "Escape") return;
+                e.preventDefault();
+                e.stopPropagation();
+                setConfirm(null);
+              }}
+            >
               <span>{confirmText(confirm)}</span>
               <button
                 type="button"
@@ -609,13 +666,13 @@ export function AppCard({
               >
                 {confirm === "remove" ? t("apps.remove") : t("apps.signinAgain")}
               </button>
-              <button type="button" className="pg-btn" onClick={() => setConfirm(null)}>
+              <button type="button" className="pg-btn" ref={cancelRef} onClick={() => setConfirm(null)}>
                 {t("page.cancel")}
               </button>
             </div>
           ) : (
             <>
-              {live && onTest && (
+              {onTest && (
                 <button
                   type="button"
                   className="pg-btn"
@@ -630,9 +687,10 @@ export function AppCard({
                 <button
                   key={verb}
                   type="button"
+                  data-verb={verb}
                   className={`pg-btn${verb === "remove" ? " danger" : verb === "install" || state === "needs_signin" ? " pri" : ""}`}
                   disabled={!!busy}
-                  aria-label={`${pressLabel(verb)} · ${label}`}
+                  aria-label={`${pressLabel(verb)} · ${called}`}
                   onClick={() => (asks(verb) ? setConfirm(verb) : onRun(verb, card.app))}
                   data-testid={`app-${verb}-${name}`}
                 >

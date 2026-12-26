@@ -45,7 +45,8 @@ All notable changes will be documented here.
 - **omher: the Apps page works with current Hermes again.** Hermes dropped its list of
   apps, so the page was empty and told you to update. It now lists the MCP servers your
   bot has, with Sign in and Remove, and shows the command that adds a new one. An
-  older Hermes with the list works as before.
+  older Hermes with the list works as before. Remove names the exact entry, and says
+  that omher cannot bring it back and that a saved key stays in the bot's `.env`.
 - **omher hides keys in the addresses Hermes prints.** When a sign-in fails, omher shows
   what Hermes said. A web address in it no longer shows a login or key it carries.
 - **omher no longer shows a sign-in it did not check.** An app says Connected only when

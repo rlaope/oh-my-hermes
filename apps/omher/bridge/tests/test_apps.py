@@ -183,6 +183,31 @@ class States(Base):
         got = ob.read_apps(self.profile)
         self.assertEqual((got["read"], got["apps"]), (False, []))
 
+    def test_the_servers_omher_cannot_name_are_counted(self):
+        os.environ["HERMES_OPTIONAL_MCPS"] = str(self.root / "missing")
+        self.config("  my server: {command: x}\n  'a/b': {command: x}\n  fine: {command: x}\n")
+        got = ob.read_apps(self.profile)
+        self.assertEqual(([a["name"] for a in got["apps"]], got["hidden"]), (["fine"], 2))
+        self.assertNotIn("my server", repr(got))
+        self.config("  fine: {command: x}\n")
+        self.assertEqual(ob.read_apps(self.profile)["hidden"], 0)
+        write(self.profile / "config.yaml", "mcp_servers: {notion: {enabled: false}\n")
+        self.assertEqual(ob.read_apps(self.profile)["hidden"], 0)
+
+    def test_a_url_server_with_no_auth_and_no_headers_gets_the_login_command(self):
+        # the servers Hermes' `mcp login` sets OAuth up for (`hermes_cli/mcp_config.py` `_reauth_oauth_server`)
+        os.environ["HERMES_OPTIONAL_MCPS"] = str(self.root / "missing")
+        fake = "glpat-" + "Q" * 24
+        self.config(f"  plain: {{url: 'https://x/mcp?k={fake}'}}\n  nulls: {{url: https://x, auth: null, headers: }}\n"
+                    f"  headed: {{url: https://x, headers: {{Authorization: {fake}}}}}\n  keyed: {{url: https://x, auth: {fake}}}\n"
+                    f"  signs: {{url: https://x, auth: oauth}}\n  local: {{command: x}}\n  nowhere: {{url: ''}}\n")
+        got = ob.read_apps(self.profile)
+        self.assertEqual([a["name"] for a in got["apps"] if a["login_cmd"]], ["plain", "nulls"])
+        self.assertEqual({a["name"]: a["auth"] for a in got["apps"]}["nulls"], "none")
+        servers = ob.mcp_server_names(self.profile / "config.yaml", ob.MCP_KEYS)
+        self.assertEqual((servers["plain"], servers["headed"]), ({"url": True}, {"url": True, "headers": True}))
+        self.assertNotIn(fake, repr(got) + repr(servers))
+
     def test_with_a_catalog_a_server_of_the_bots_own_comes_after_it(self):
         self.config("  notion: {url: https://x, auth: oauth}\n  mine: {command: x}\n")
         got = ob.read_apps(self.profile)["apps"]
@@ -195,8 +220,8 @@ class States(Base):
                     f"      flow: device\n  linear:\n    url: https://x\n    oauth: {{flow: browser}}\n"
                     f"  figma:\n    url: https://x\n    oauth: {{flow: magic}}\n  sentry:\n    url: https://x\n    flow: device\n")
         servers = ob.mcp_server_names(self.profile / "config.yaml", ob.MCP_KEYS)
-        self.assertEqual(servers, {"notion": {"auth": "oauth", "oauth.flow": "device"}, "linear": {"oauth.flow": "browser"},
-                                   "figma": {"oauth.flow": "?"}, "sentry": {}})
+        self.assertEqual(servers, {"notion": {"url": True, "auth": "oauth", "oauth.flow": "device"}, "linear": {"url": True, "oauth.flow": "browser"},
+                                   "figma": {"url": True, "oauth.flow": "?"}, "sentry": {"url": True}})
         self.assertNotIn(fake, repr(servers))
         got = {a["name"]: a["device"] for a in ob.read_apps(self.profile)["apps"]}
         self.assertEqual(got["notion"], True)

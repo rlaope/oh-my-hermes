@@ -485,7 +485,8 @@ Rules the code keeps:
   its MCP catalog in December 2026: without one the page shows the `hermes mcp add` command for a new server, and an
   older Hermes that has it also lists its entries with Connect (`mcp install`). A plugin's server is managed on the
   Plugins page; the sign-in is Hermes' own browser page,
-  a value an install asks for is typed in a terminal, and omher never sees a key or a token. Skills only show their
+  a value an install asks for is typed in a terminal, and omher never sees a key or a token. A server that has only an
+  address may need a sign-in Hermes can set up: its card shows the `hermes mcp login` command. Skills only show their
   state.
 - **Computer use through Hermes' own commands.** Settings › Computer (`src/settings/computer/`) says whether a bot may
   click and type in this computer's apps with Hermes' `computer_use` toolset. This computer shows the system, Hermes'

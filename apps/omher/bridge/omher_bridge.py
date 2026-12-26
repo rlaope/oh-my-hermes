@@ -4109,9 +4109,9 @@ def mcp_server_names(path: Path, keys: tuple[str, ...] = ("enabled",)) -> dict |
     the value of one of *keys* in one (`enabled`, and for the Apps page also the legacy `disabled`, each read by
     `mcp_switch` as Hermes reads it: True, False, or "?" for a value Hermes would not take; an empty one is left out),
     and, when *keys* names `oauth.flow`, the `flow` under a server's `oauth` as `browser`, `device` or "?", and, when it
-    names `auth`, that value as `oauth` or "?" (anything else, never the value itself); every other
-    scalar (a url, headers, env: a credential
-    may sit there) is dropped as it passes, so no other value of the file is kept, returned or cached."""
+    names `auth`, that value as `oauth` or "?" (anything else, never the value itself), and, when it names `url` or
+    `headers`, only that the server has one (True; an empty one is left out); every other scalar (env, args: a
+    credential may sit there) is dropped as it passes, so no other value of the file is kept, returned or cached."""
     try:
         out: dict[str, dict] = {}
         stack: list[list] = []  # one per open collection: [is_map, kept key or None, awaiting a key, was a key]
@@ -4150,6 +4150,11 @@ def mcp_server_names(path: Path, keys: tuple[str, ...] = ("enabled",)) -> dict |
                     got = mcp_switch(ev.value, ev.implicit[0], ruamel) if isinstance(ev, yaml.ScalarEvent) else "?"
                     if top[1] == "auth":  # one word is kept, any other value may be a credential
                         got = "oauth" if isinstance(ev, yaml.ScalarEvent) and ev.value == "oauth" else "?"
+                    if top[1] in ("auth", "url", "headers"):
+                        if isinstance(ev, yaml.ScalarEvent) and (not ev.value or (ev.implicit[0] and ev.value in _YAML_NULL)):
+                            got = None  # empty: Hermes reads the server as having none
+                        elif top[1] != "auth":
+                            got = True  # that it is there, never what it says
                     if got is not None:
                         out[stack[1][1]][top[1]] = got
                 elif (depth == 4 and servers and top[0] and top[1] == "oauth.flow" and stack[2][1] == "oauth"
@@ -7278,15 +7283,21 @@ def _token_stamp(profile_dir: Path, name: str) -> tuple[int, int] | None:
     return st.st_mtime_ns, st.st_size
 
 
-# What the Apps page reads of each server: its switches, whether its sign-in is OAuth, and the `oauth.flow` it follows
-MCP_KEYS = ("enabled", "disabled", "auth", "oauth.flow")
+# What the Apps page reads of each server: its switches, whether its sign-in is OAuth, the `oauth.flow` it follows, and
+# whether it has an address and headers (that they are there, never what they say)
+MCP_KEYS = ("enabled", "disabled", "auth", "oauth.flow", "url", "headers")
 
 
 def configured_app(name: str, servers: dict) -> dict:
     """The row of a server that is in the bot's config and in no catalog: added by hand, by `hermes mcp add`, or from a
-    catalog this Hermes no longer has. `custom` tells the page so; it has no description of its own."""
-    auth = {None: "none", "oauth": "oauth"}.get(servers[name].get("auth"), "api_key")
-    return {"name": name, "description": "", "auth": auth, "asks": [], "terminal": False, "custom": True}
+    catalog this Hermes no longer has. `custom` tells the page so; it has no description of its own. `login_cmd`: it has
+    an address and neither `auth` nor `headers`, the one kind without `auth: oauth` that Hermes' `mcp login` signs in to
+    (it sets OAuth up and saves `auth: oauth`). Nobody knows whether such a server wants a sign-in, so the page shows the
+    command and offers no Sign in."""
+    server = servers[name]
+    auth = {None: "none", "oauth": "oauth"}.get(server.get("auth"), "api_key")
+    return {"name": name, "description": "", "auth": auth, "asks": [], "terminal": False, "custom": True,
+            "login_cmd": auth == "none" and "url" in server and "headers" not in server}
 
 
 def _device_signin(servers: dict | None, name: str) -> bool:
@@ -7362,15 +7373,16 @@ def read_app_skills(profile_dir: Path, root: Path | None = None, environ=None) -
 def read_apps(profile_dir: Path, root: Path | None = None, environ=None) -> dict:
     """`apps.list`: Hermes' MCP catalog with each entry's state for this bot, the bot's servers that are in no catalog, and
     its integration skills. `catalog` is False when this Hermes has no catalog folder (1.0.6 has none), `read` is False
-    when the bot's config could not be read."""
+    when the bot's config could not be read, `hidden` counts the servers left out for a name omher cannot use."""
     catalog = read_mcp_catalog(_hermes_dir("HERMES_OPTIONAL_MCPS", "optional-mcps", root, environ))
     servers = mcp_server_names(profile_dir / "config.yaml", MCP_KEYS)
     known = {e["name"] for e in catalog or []}
-    entries = (catalog or []) + [configured_app(n, servers) for n in servers or {}
-                                 if n not in known and MCP_SERVER_NAME.fullmatch(n)]
+    own = [n for n in servers or {} if n not in known]
+    entries = (catalog or []) + [configured_app(n, servers) for n in own if MCP_SERVER_NAME.fullmatch(n)]
     apps = [{**e, "state": app_state(e, servers, _token_stamp(profile_dir, e["name"]) is not None),
              "device": _device_signin(servers, e["name"])} for e in entries]
-    return {"catalog": catalog is not None, "read": servers is not None, "apps": apps, "skills": read_app_skills(profile_dir, root, environ)}
+    return {"catalog": catalog is not None, "read": servers is not None, "hidden": len(catalog or []) + len(own) - len(entries),
+            "apps": apps, "skills": read_app_skills(profile_dir, root, environ)}
 
 
 def mcp_argv(hermes: str, bot: str, verb: str, name: str) -> list[str]:

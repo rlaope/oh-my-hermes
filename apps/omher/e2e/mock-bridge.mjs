@@ -914,14 +914,16 @@ let linearMcp;
 // holds that bot's next apps.list answer until mock.appsRelease {bot}, so a test decides when a reload lands.
 // A state for a name APP_CATALOG does not have is a server only the bot's config has (the bridge's configured_app), and
 // mock.appsNoCatalog {} is a Hermes without a catalog (1.0.6): then every server of the bot is one of those.
-let appState, appsNext, appsDelay, appsHold, appCatalog;
+// mock.apps {bot, name, state, row} also sets fields of such a server's row; mock.appsHidden {n}: servers with a name
+// omher cannot use, which the bridge only counts.
+let appState, appRows, appsHidden, appsNext, appsDelay, appsHold, appCatalog;
 const catalogApps = () => (appCatalog ? APP_CATALOG : []);
 const ownApps = (bot) =>
   [...appState.keys()]
     .filter((k) => k.startsWith(`${bot}:`))
     .map((k) => k.slice(bot.length + 1))
     .filter((n) => !catalogApps().some((e) => e.name === n))
-    .map((name) => ({ name, description: "", auth: "oauth", asks: [], terminal: false, device: false, custom: true }));
+    .map((name) => ({ name, description: "", auth: "oauth", asks: [], terminal: false, device: false, custom: true, ...appRows.get(`${bot}:${name}`) }));
 let pluginsListMode; // mock.pluginsList: { ms, code, line }
 let catalogFail; // mock.catalogFail: how many plugins.catalog reads fail next (unavailable)
 let mediaFail; // mock.mediaFail: how many media.read reads fail next (unavailable)
@@ -1443,6 +1445,8 @@ function reset() {
   peerPlatformsRead = null; // null: every peer bot with no platform, its logs read
   linearMcp = new Map();
   appState = new Map([["kami:linear", "installed"], ["kami:figma", "needs_signin"], ["kami:datadog", "disabled"]]);
+  appRows = new Map();
+  appsHidden = 0;
   appCatalog = true;
   appsNext = {};
   appsDelay = {};
@@ -2515,6 +2519,7 @@ const OPS = {
     return {
       catalog: appCatalog,
       read: true,
+      hidden: appsHidden,
       apps: [...catalogApps(), ...ownApps(b.name)].map((e) => ({ ...e, asks: [...e.asks], state: appState.get(`${b.name}:${e.name}`) ?? "available" })),
       skills: structuredClone(APP_SKILL_SEED[b.name] ?? []),
     };
@@ -3939,8 +3944,13 @@ const OPS = {
     appCatalog = false;
     return {};
   },
+  "mock.appsHidden": (p) => {
+    appsHidden = Number(p.n) || 0;
+    return {};
+  },
   "mock.apps": (p) => {
     const b = needBotAny(p);
+    if (p.row) appRows.set(`${b.name}:${p.name}`, p.row);
     if (p.state) appState.set(`${b.name}:${p.name}`, String(p.state));
     else appState.delete(`${b.name}:${p.name}`);
     return {};

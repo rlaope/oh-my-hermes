@@ -560,6 +560,9 @@ export interface AppRow {
   device: boolean;
   /** In the bot's config and in no catalog of this Hermes: signed in to and removed like the rest, never installed. */
   custom?: boolean;
+  /** A `custom` server with an address and no auth or headers: Hermes' `mcp login` can set a sign-in up for it, so the
+   *  page shows that command (whether the server wants one is not known). */
+  login_cmd?: boolean;
   /** Read from files: `installed` says it is in the bot's config, not that it is connected (`mcp.status` tells that). */
   state: AppState;
 }
@@ -1581,7 +1584,7 @@ export interface OpMap {
   "peers.detach": { params: { peer: string }; result: Record<string, never> };
   "plugins.remove": { params: { bot: string; name: string }; result: { name: string } };
   /** Hermes' MCP catalog with each entry's state for `bot`, and its integration skills (files only). */
-  "apps.list": { params: { bot: string }; result: { catalog: boolean; read: boolean; apps: AppRow[]; skills: AppSkill[] } };
+  "apps.list": { params: { bot: string }; result: { catalog: boolean; read: boolean; hidden: number; apps: AppRow[]; skills: AppSkill[] } };
   /** `hermes -p <bot> mcp install <name>`, `mcp login <name>` (Hermes' own browser sign-in) and `mcp remove <name>`:
    *  a name from the catalog (install) or the bot's config (login, remove) just read, one run at a time per bot. */
   "apps.install": { params: { bot: string; name: string }; result: AppRun };

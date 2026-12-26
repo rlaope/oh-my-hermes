@@ -64,6 +64,10 @@ export function titleOf(name: string): string {
   return words ? words[0].toUpperCase() + words.slice(1) : name;
 }
 
+/** What a sentence or a button calls an app: a server of the bot's own by its name in the config, since two of them can
+ *  share a title (`team-wiki`, `team_wiki`) and Remove deletes the one it names; a catalog entry by its title. */
+export const calledOf = (app: Pick<AppRow, "name" | "custom">): string => (app.custom ? app.name : titleOf(app.name));
+
 /** The service mark a card draws (brandIcons.tsx); anything else draws the globe. */
 const MARKS: Record<string, string> = {
   notion: "notion",
