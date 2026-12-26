@@ -27233,7 +27233,7 @@ class Bridge:
             "name": clean_name,
             "ok": bool(res.get("ok")),
             "tools": tools_out,
-            "error": _platform_text(mask_secrets(str(err)), 300) if isinstance(err, str) and err.strip() else None,
+            "error": _platform_text(mask_secrets(mask_urls(str(err))), 300) if isinstance(err, str) and err.strip() else None,
             "prompts": int(prompts) if isinstance(prompts, int) and not isinstance(prompts, bool) else None,
             "resources": int(resources) if isinstance(resources, int) and not isinstance(resources, bool) else None,
             "oauth_needed": bool(res.get("oauth_needed")),
@@ -27256,7 +27256,7 @@ class Bridge:
         return {
             "supported": True,
             "status": _platform_text(str(res.get("status") or "reloaded"), 40),
-            "message": _platform_text(mask_secrets(str(msg)), 240) if isinstance(msg, str) and msg.strip() else None,
+            "message": _platform_text(mask_secrets(mask_urls(str(msg))), 240) if isinstance(msg, str) and msg.strip() else None,
             "unavailable": [_platform_text(str(x), 128) for x in raw_unavail[:64] if isinstance(x, str) and x.strip()],
             "session_servers": [_platform_text(str(x), 128) for x in raw_servers[:64] if isinstance(x, str) and x.strip()],
         }

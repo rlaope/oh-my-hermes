@@ -304,6 +304,23 @@ class HermesV1CloudRoomsMcpTests(unittest.TestCase):
         # the config's own are counted by apps.list; only the plugin's, which no config has, is counted here
         self.assertEqual(st["hidden"], 1)
 
+    def test_test_and_reload_text_carries_no_credential_of_an_address(self) -> None:
+        key = "MADEUPKEY1234567890abcdef"
+        # Hermes sends the exception's own words (`tui_gateway/mcp_rpc_helpers.py`: `"error": str(exc)`)
+        for address, shown in ((f"https://x.example.org/mcp?key={key}", f"https://x.example.org/mcp?key={ob.SECRET_MASK}"),
+                               (f"https://someone:{key}@x.example.org/mcp", f"https://{ob.SECRET_MASK}@x.example.org/mcp")):
+            said = f"Client error '401 Unauthorized' for url '{address}'"
+            bridge, _ = self._bridge({"mcp.servers.test": {"ok": False, "error": said},
+                                      "reload.mcp": {"status": "reloaded", "message": said}})
+            want = f"Client error '401 Unauthorized' for url '{shown}'"
+            self.assertEqual(asyncio.run(bridge.op_mcp_test({"bot": "default", "name": "linear"}))["error"], want)
+            self.assertEqual(asyncio.run(bridge.op_mcp_reload({"bot": "default"}))["message"], want)
+        # masked before it is cut, and ordinary words stay as they are
+        bridge, _ = self._bridge({"mcp.servers.test": {"ok": False, "error": "x" * 270 + f" https://x.example.org/?key={key}"},
+                                  "reload.mcp": {"message": "All connection attempts failed"}})
+        self.assertNotIn("MADEUP", asyncio.run(bridge.op_mcp_test({"bot": "default", "name": "linear"}))["error"])
+        self.assertEqual(asyncio.run(bridge.op_mcp_reload({"bot": "default"}))["message"], "All connection attempts failed")
+
     def test_mcp_status_test_reload_and_pre_v1_fallback(self) -> None:
         bridge, calls = self._bridge({
             "mcp.servers.status": {

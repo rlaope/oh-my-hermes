@@ -71,8 +71,9 @@ All notable changes will be documented here.
   bot has, with Sign in and Remove, and shows the command that adds a new one. An
   older Hermes with the list works as before. Remove names the exact entry, and says
   that omher cannot bring it back and that a saved key stays in the bot's `.env`.
-- **omher hides keys in the addresses Hermes prints.** When a sign-in fails, omher shows
-  what Hermes said. A web address in it no longer shows a login or key it carries.
+- **omher hides keys in the addresses Hermes prints.** When a sign-in, a test or a
+  reload fails, the Apps page shows what Hermes said. A web address in it no longer
+  shows a login or key it carries.
 - **omher no longer shows a sign-in it did not check.** An app says Connected only when
   the bot is connected to it, and a coding login known only from a file says "sign-in
   not checked". Linear and GitLab in Tasks say what was not confirmed instead of
