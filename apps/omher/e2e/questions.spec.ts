@@ -101,7 +101,10 @@ test("after the time ran out the answers can still go, as a message and only on 
   const form = timeline.getByTestId("card-late-form");
   await expect(form).toBeFocused();
   await expect(form).toContainText("The bot no longer waits.");
-  await expect(form.getByRole("radio", { name: "Developers" })).toBeChecked(); // what was picked is still there
+  const row = form.getByRole("radio", { name: "Developers" });
+  await expect(row).toBeChecked(); // what was picked is still there
+  const drawn = (name: string) => form.getByRole("radio", { name }).locator(".iv-box").evaluate((e) => getComputedStyle(e).backgroundImage);
+  expect([await drawn("Developers"), await drawn("Users")]).toEqual([expect.stringContaining("radial-gradient"), "none"]);
   await form.locator("input:not([type=radio]):not([type=checkbox])").last().fill("the beta notes");
   await late.click(); // closed and opened again: nothing went
   await late.click();
@@ -133,10 +136,12 @@ for (const theme of ["light", "dark"] as const)
       await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 90_000 });
       const card = page.getByTestId("card-interview").first();
       await expect(card).toBeVisible();
+      const box = page.getByTestId("composer");
+      await expect.poll(() => box.evaluate((e) => e.scrollHeight - e.clientHeight)).toBeLessThanOrEqual(0); // its hint is not cut off
       for (const step of ["open", "picked"]) {
         if (step === "picked") await card.getByText("Developers", { exact: true }).click();
         for (const part of width === 320 ? ["top", "end"] : ["top"]) {
-          await card.getByTestId(part === "top" ? "ask-end" : "iv-count").evaluate((e, p) => e.scrollIntoView({ block: p === "top" ? "center" : "nearest" }), part);
+          await card.getByTestId(part === "top" ? "ask-end" : "iv-count").evaluate((e) => e.scrollIntoView({ block: "center" }));
           await page.screenshot({ path: `${dir}/${theme}-${lang}-${width}-${step}-${part}.png` });
         }
         expect(await card.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
@@ -154,8 +159,13 @@ for (const theme of ["light", "dark"] as const)
       const form = page.getByTestId("card-late-form").first();
       await form.getByText("Developers", { exact: true }).click();
       for (const part of ["top", "end"]) {
-        await form.evaluate((e, p) => e.scrollIntoView({ block: p === "top" ? "start" : "end" }), part);
+        await form.locator(part === "top" ? ".ask-end" : "button[type=submit]").evaluate((e) => e.scrollIntoView({ block: "center" }));
         await page.screenshot({ path: `${dir}/${theme}-${lang}-${width}-late-${part}.png` });
       }
       expect(await form.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+      const off = await form.locator(".iv-chip").evaluateAll((rows) => rows.map((r) => {
+        const [a, b] = [r.getBoundingClientRect(), r.querySelector(".iv-body")!.getBoundingClientRect()];
+        return Math.abs(a.top + a.height / 2 - (b.top + b.height / 2));
+      }));
+      expect(Math.max(...off)).toBeLessThanOrEqual(1);
     });

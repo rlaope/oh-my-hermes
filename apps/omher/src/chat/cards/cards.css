@@ -507,7 +507,9 @@
   background: transparent;
   box-shadow: inset 0 0 0 1px var(--line-strong);
   display: flex;
+  flex-wrap: wrap; /* never wraps (.iv-body); it lets a row taller than its text, as on a phone, centre it */
   align-items: flex-start;
+  align-content: center;
   gap: 7px;
   width: 100%;
   min-width: 0;
@@ -521,6 +523,7 @@
   text-align: center;
 }
 .iv-body {
+  flex: 1 1 0;
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -555,12 +558,12 @@
 }
 .iv-chip.on {
   background: var(--seg-on);
+  box-shadow: inset 0 0 0 1px var(--muted);
   color: var(--ink);
   font-weight: 600;
 }
 [data-theme="light"] .iv-chip.on {
   background: var(--raise2);
-  box-shadow: inset 0 0 0 1px var(--muted);
 }
 .iv-chip:disabled {
   opacity: 0.55;
@@ -576,6 +579,16 @@
   place-items: center;
   font-size: 9px;
   line-height: 1;
+}
+/* the pick of a one-choice question: a filled radio */
+.iv-box.one {
+  border-radius: 50%;
+}
+.iv-chip.on .iv-box {
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+.iv-chip.on .iv-box.one {
+  background: radial-gradient(circle, var(--ink) 0 2.5px, transparent 3px);
 }
 /* "Other…" is a chip like the rest (selected like the rest once it has text); its field takes the row under
    the chips. Fields in the card rest on a firm edge, so a filled one and an empty one look the same. */

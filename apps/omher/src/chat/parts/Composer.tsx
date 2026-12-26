@@ -434,7 +434,7 @@ export function Composer({
       placeCaret.current = null;
     }
     syncMirror();
-  }, [text, tokens, syncMirror]);
+  }, [text, tokens, syncMirror, asking]); // the hint of an open question can take two lines on a phone
 
   useEffect(() => {
     const el = ref.current;

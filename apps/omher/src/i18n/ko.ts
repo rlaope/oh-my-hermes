@@ -1849,7 +1849,7 @@ export const ko: Record<Key, string> = {
   "cmp.offline": "{bot} 오프라인",
   "cmp.replyThere": "{bot}에게 거기에 올릴 내용을 말하세요",
   "cmp.asking": "위에서 답하거나 입력해서 답하세요",
-  "cmp.askingKept": "위에서 답하세요. 여기에 쓴 메시지는 질문이 끝난 뒤 읽어요.",
+  "cmp.askingKept": "위에서 답해 주세요. 여기에 쓴 메시지는 질문이 끝난 뒤 봇이 읽어요.",
   "cmp.askingSecure": "비밀번호나 코드는 여기 말고 위 카드에 입력하세요",
   "cmp.message": "{bot}에게 메시지",
   "cmp.suggestKey": "Tab 또는 →로 채우기",

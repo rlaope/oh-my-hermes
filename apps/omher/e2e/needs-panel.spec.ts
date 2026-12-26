@@ -164,8 +164,12 @@ test("three questions step one line at a time; Change reopens one; the last answ
   // the panel and the chat card count alike: a reopened line keeps its pick
   await expect(card.getByTestId("needs-count")).toHaveText("2 of 3 answered · 1 will be skipped");
   await expect(iv.getByTestId("iv-count")).toHaveText("2 of 3 answered · 1 will be skipped");
+  await expect(card.locator('.iv-chip[aria-pressed="true"]')).toHaveText(/Both/);
+  await expect(card.locator(".iv-box.one")).toHaveCount(1); // only the pick is marked: a press on a row answers at once
   await card.getByTestId("needs-question").click();
   await page.screenshot({ path: join(SHOTS, "needs-panel-steps-dark.png"), animations: "disabled" });
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.screenshot({ path: join(SHOTS, "needs-panel-change-light.png"), animations: "disabled" });
   await card.getByRole("button", { name: /Users/ }).click();
   await expect(card.getByTestId("needs-done").first()).toContainText("→ Users");
   // q3 is free text: Enter sends every answer in one call

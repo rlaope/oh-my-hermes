@@ -351,6 +351,9 @@ export function QuestionInput({
     );
   }
   const showOther = otherOpen || !!pick.other;
+  // a row that sends on a press gets its mark only once picked: an empty radio would say that Submit is still to come
+  const mark = (on: boolean) =>
+    multi ? <span className="iv-box" aria-hidden="true">{on ? "✓" : ""}</span> : !onPickOne || on ? <span className="iv-box one" aria-hidden="true" /> : null;
   return (
     <div className={`iv-chips${flat ? " flat" : ""}`} role={multi || onPickOne ? "group" : "radiogroup"} aria-label={q.question} onKeyDown={flat ? undefined : onKey}>
       {/* the Other row stays in the list (pressed while its field is open); the field takes the next line */}
@@ -366,6 +369,7 @@ export function QuestionInput({
             className={`iv-chip${on ? " on" : ""}`}
             role={onPickOne && !multi ? undefined : multi ? "checkbox" : "radio"}
             aria-checked={onPickOne && !multi ? undefined : on}
+            aria-pressed={onPickOne && !multi && on ? true : undefined}
             aria-keyshortcuts={i < 9 ? String(i + 1) : undefined}
             disabled={disabled}
             onClick={(e) => {
@@ -374,7 +378,7 @@ export function QuestionInput({
             }}
           >
             <span className="iv-num" aria-hidden="true">{i + 1}</span>
-            {multi && <span className="iv-box" aria-hidden="true">{on ? "✓" : ""}</span>}
+            {mark(on)}
             <span className="iv-body">
               <span className="iv-title">
                 {title}
@@ -398,7 +402,7 @@ export function QuestionInput({
         }}
       >
         <span className="iv-num" aria-hidden="true">{choices.length + 1}</span>
-        {multi && <span className="iv-box" aria-hidden="true">{pick.other.trim() ? "✓" : ""}</span>}
+        {mark(!!pick.other.trim())}
         <span className="iv-body">
           <span className="iv-title">{t("card.other")}</span>
         </span>
