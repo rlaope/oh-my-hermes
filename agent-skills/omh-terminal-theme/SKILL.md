@@ -59,8 +59,8 @@ Bad example:
 
 ## Recovery Notes
 
-- `apply` exits 3: the file is not valid; run `check`.
-- `undo` exits 1 with nothing to undo: the person picked or kept a theme since, and that choice stays.
+- `apply` exits 3: the file is not valid; run `check`. Exit 5: valid, but `check` does not pass it, and nothing changed. Fix what it lists.
+- `undo` exits 1 with nothing to undo: the person picked or kept a theme since, and that choice stays. Say what its `shows` names: a theme whose folder is gone cannot come back.
 - A finding without `try`: no value of that field passes alone; `need` says what else to change.
 - The person dislikes it: run `omher theme undo`, then make a new id instead of patching the old one unseen.
 
@@ -106,6 +106,7 @@ Safety rules:
 - Write only inside `~/.omher/term-themes/<id>/`, a folder you made or were asked to change. Never edit another theme, omher's settings or `term-theme-choice.json`: `apply` and `undo` are the only way to change what is in use.
 - A picture is the person's own, one you generated for this theme, or one whose license allows it. Record it in `author` and `license`. Without a known license, do not use it.
 - Copy a person's file into the folder; never move, change or delete the original.
+- `apply` refuses a theme that `check` does not pass. `--allow-findings` is the person's to give: use it only after you told them what is hard to read, or that the picture was not measured, and they asked to keep it.
 - When a sandbox refuses the write to `~/.omher`, ask for that approval; do not look for another way in.
 
 ## Runtime Evidence
