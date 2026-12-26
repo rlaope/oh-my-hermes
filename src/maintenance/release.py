@@ -214,7 +214,9 @@ CONCEPTUAL_AWARENESS_SURFACES = ("request-to-handoff", "executor selection", "co
 # 13367 -> 13110: three index lines leave with `design-orchestration` (92),
 # `design-quality-gate` (84) and `award-bar-score` (81), newlines included;
 # measured from the producer; no headroom.
-SKILL_INDEX_CHAR_LIMIT = 13110
+# 13110 -> 13190: one `terminal-theme` index line plus newline (+80), measured
+# from the producer; no headroom.
+SKILL_INDEX_CHAR_LIMIT = 13190
 # The longest single skill line in that index. Every description is already cut
 # to 60 characters, so what moves this is a longer skill name.
 # 100 -> 99: same word-boundary cut as above, measured from the producer.
@@ -1198,7 +1200,9 @@ PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 41876
 # `award-bar-score` (4098) leave with their separators; apple-design's row names fewer owners and a
 # shorter action (-42), and frontend and visual-qa move +1 each. Measured from the producer. No headroom.
 # Merged: both moves together, 564614 - 10 - 11458 = 553146. Re-derived from the merged producer.
-FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 553146
+# 553146 -> 556366: one `terminal-theme` capability row plus its separator (+3220), measured from the
+# producer. No headroom.
+FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 556366
 FULL_CAPABILITY_SKILL_ITEM_CHAR_LIMIT = 9000
 # 100000 -> 102070: the same three domain workflows each add one standalone
 # capability row, again measured on the merged tree; warranted growth for three
@@ -1322,7 +1326,9 @@ FULL_CAPABILITY_SKILL_ITEM_CHAR_LIMIT = 9000
 # separator (+940), measured from the producer.
 # 151107 -> 148173: the standalone rows of `design-orchestration` (982), `design-quality-gate` (979) and
 # `award-bar-score` (967) leave with their separators; no other row moved. Measured from the producer.
-STANDALONE_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 148173
+# 148173 -> 149139: one 964-character standalone `terminal-theme` row plus separator (+966), measured from
+# the producer; the file format stays in its on-demand reference.
+STANDALONE_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 149139
 STANDALONE_CAPABILITY_SKILL_ITEM_CHAR_LIMIT = 2200
 # ULW fold context ceiling (issue #954, PR D). The limit is the pre-D measured
 # value of the full profile's `skill_body` chars on `main` @ acb9a060, in the

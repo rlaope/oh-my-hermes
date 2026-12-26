@@ -1833,6 +1833,22 @@
 }
 },
 {
+"anchors":"atmospher autumn behind boring cozy deep hard mood ocean omher photo put shell window",
+"hangul":"미널 바꿔 배경 분위 위기 터미 테마",
+"hangul_anchors":"미널 바꿔 배경 분위 위기 터미 테마",
+"label":"omh-terminal-theme",
+"name":"terminal-theme",
+"situation":"Terminal theme or mood on request, for omher",
+"terms":{
+"1":"another appli check easier easy gradient look person plac request season text their undo want way well word",
+"2":"atmospher autumn background boring code color cozy deep feel hard ocean photo pictur put schem shell wallpaper window",
+"3":"behind",
+"4":"mood read",
+"6":"colour omher them",
+"9":"terminal"
+}
+},
+{
 "anchors":"abliteration agree benchmark decensor everyth heretic instead pros purpl refus reply sorry uncensor weight",
 "hangul":"거절 검열 꾸기 동작 말투 모델 바꾸 수정 없이 이기 제거 줄이 학습",
 "hangul_anchors":"거절 검열 꾸기 동작 말투 모델 바꾸 수정 없이 이기 제거 줄이 학습",

@@ -90,9 +90,11 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # dropping only that line reproduces a7f19d84...057cba / 13217.
         # 13291 -> 13034 and the digest re-derived: the index lines of the three design skills folded into
         # frontend and visual-qa leave (-257 with their newlines).
-        self.assertEqual(_digest(legacy), 'c9abe874bce58f9cfc6bbeacad14a06b4d78595b8424fe691d8f15ff6fc8ee14')
-        self.assertEqual(len('\n'.join(legacy)), 13034)
-        delta = len('\n'.join(lines)) - 13034
+        # 13034 -> 13114 and the digest re-derived: terminal-theme adds one index line (+80 with its newline);
+        # dropping only that line reproduces c9abe874...ee14 / 13034.
+        self.assertEqual(_digest(legacy), 'd77261e0972e066db9fc1263aa4e21ce329ac31f5c1330142e2bf64cc0f68bcc')
+        self.assertEqual(len('\n'.join(legacy)), 13114)
+        delta = len('\n'.join(lines)) - 13114
         self.assertGreater(delta, 0)
         self.assertLessEqual(delta, INDEX_DELTA_CAP)
         # A catalog ratchet is exact; do not carry the old row's unused slack.
@@ -251,11 +253,14 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
             # 561542 -> 550084 and 150172 -> 147238, digests re-derived: the three design skills folded into
             # frontend and visual-qa leave both producers (itemized at the two release limits).
             # Merged: both moves together, 561542 - 10 - 11458 = 550074. Digest re-derived from the merged producer.
-            (skill_capabilities, 550074, FULL_ROW_DELTA_CAP,
-             '74441646458a69e94ed1218fa007118a92fb0d77d598570fead293bc9ec10b51',
+            # 550074 -> 553294 and 147238 -> 148204, digests re-derived: terminal-theme adds one row to each producer
+            # (+3220 and +966 with separators); dropping only that row reproduces 74441646...0b51 at 550074 and
+            # f20107ab...c211 at 147238.
+            (skill_capabilities, 553294, FULL_ROW_DELTA_CAP,
+             '2275b0a6e496d0065092291dea77a6f90f389df7714e548df3090483a781ceab',
              release.FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT),
-            (standalone_skill_capability_items, 147238, STANDALONE_ROW_DELTA_CAP,
-             'f20107abab6a2cec9912d046a21b8a75d3ef5d36f442e745b843a51413d7c211',
+            (standalone_skill_capability_items, 148204, STANDALONE_ROW_DELTA_CAP,
+             'b81eff87325bf0f09d68ee39ef930efe0d18c510f91de7da509e65d7e438239b',
              release.STANDALONE_CAPABILITY_SKILL_SECTION_CHAR_LIMIT),
         ):
             with self.subTest(producer=producer.__name__):
@@ -311,9 +316,11 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # role token (+221); dropping both reproduces f87480a4...4c2d611 / 34530.
         # 34751 -> 34011 and the digest re-derived: the trigger rows and role tokens of the three design
         # skills folded into frontend and visual-qa leave (-740).
-        self.assertEqual(_digest(legacy), '274d12cd5226c77c76db7b726553019afab4ecd6c533b6bb14b2d5d6cc3bfd86')
+        # 34011 -> 34255 and the digest re-derived: terminal-theme adds its trigger row and a role token (+244);
+        # dropping both reproduces 274d12cd...fd86 / 34011.
+        self.assertEqual(_digest(legacy), 'c03ee471b0c6b859c7ab5eaebb618c23379e4805229be4858027dc97d45e532f')
         baseline = len(''.join(legacy).encode())
-        self.assertEqual(baseline, 34011)
+        self.assertEqual(baseline, 34255)
         # 33_100 -> 33_318: main's ru pack and repro-audit (+222 over 32874) used
         # the gate's room and sprite-forge adds its 221-byte row and token; each
         # side alone fit, the merged tree measures 33317. The gate stays exact.
@@ -324,7 +331,8 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # 34_216 -> 34_365: bot-template's 149 bytes; the gate stays exact.
         # 34_365 -> 34_531: heretic's 166 bytes; the gate stays exact.
         # 34_531 -> 34_752: mobile-pair's 221 bytes; the gate stays exact.
-        self.assertLess(baseline, 34_012)  # The existing content keeps its old gate.
+        # 34_012 -> 34_256: terminal-theme's 244 bytes; the gate stays exact.
+        self.assertLess(baseline, 34_256)  # The existing content keeps its old gate.
         self.assertLessEqual(len(registry.encode()) - baseline, REGISTRY_DELTA_CAP)
 
     def test_repeated_growth_is_only_mandatory_rails_and_existing_bodies_survive(self) -> None:
@@ -730,7 +738,9 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # `fallback_for_tools` line leaves only F7's fourteen edited bodies different from main's.
         # Re-derived from the merged producer.
         # `omh setup` asks nothing now: only model-setup's onboarding line moves. The pin before it was 06c3815a...42ab.
-        self.assertEqual(_digest(legacy_hashes), 'bb9a0a5030428b54fffb24e131b3d0d63569bca9353b3c1aaa89f83d89ab6a21')
+        # terminal-theme's body joins the legacy set; no existing body moves, and dropping only that body
+        # reproduces bb9a0a50...6a21. Re-derived from the producer.
+        self.assertEqual(_digest(legacy_hashes), '3d7f5a768751efcb4f616b2919b54a284107af8f77b6ae0a2ae473f886ee6b63')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.
@@ -772,7 +782,9 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # offering it, 8 repeated bytes shorter; measured.
         # 88737 -> 86498: the shared rails of the three design skills folded into frontend and visual-qa.
         # Merged: both moves together, 88737 - 8 - 2239 = 86490; measured.
-        self.assertEqual(legacy['repeated']['bytes'], 86490)
+        # 86490 -> 88009: terminal-theme's Workflow Lane (360) and Runtime Evidence (1159) rails; dropping only
+        # that body reproduces 86490.
+        self.assertEqual(legacy['repeated']['bytes'], 88009)
         delta = current['repeated']['bytes'] - legacy['repeated']['bytes']
         self.assertEqual(delta, len(sections['Workflow Lane']) + len(sections['Runtime Evidence']))
         self.assertLessEqual(delta, REPEATED_DELTA_CAP)

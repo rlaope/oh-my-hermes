@@ -120,7 +120,8 @@ class SkillContextCostTests(unittest.TestCase):
         # heretic then adds its line + newline (+77).
         # mobile-pair then adds its line + newline (+74).
         # 13,367 -> 13,110: the index lines of the three design skills folded into frontend and visual-qa leave.
-        self.assertEqual(skill_index_chars(), 13_110)
+        # terminal-theme then adds its line + newline (+80).
+        self.assertEqual(skill_index_chars(), 13_190)
         # research and web-research add the shipped `ru` trigger pack's routing
         # signals (+446 and +316 bytes, after its review dropped the everyday
         # and nested phrases) to their pre-feature bodies; the search guidance

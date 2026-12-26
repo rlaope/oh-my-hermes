@@ -2272,6 +2272,18 @@ EVERYDAY_SENSE_PHRASES: dict[str, tuple[tuple[str, ...], frozenset[str]]] = {
             }
         ),
     ),
+    # "rename the terminal theme prop in our React component" and "kill the
+    # terminal background process" are not a look for omher; each phrase keeps
+    # this route alone or beside a word that makes, shows or takes back a look.
+    "terminal-theme": (
+        ("terminal theme", "terminal background", "terminal wallpaper", "terminal colour scheme", "terminal color scheme"),
+        frozenset(
+            {
+                "calm", "cosy", "cozy", "create", "dark", "design", "generate", "gradient", "image", "light", "make",
+                "mood", "night", "omher", "photo", "picture", "readable", "undo", "want",
+            }
+        ),
+    ),
     # "pair my phone with the car over bluetooth" is not the omh-mobile app;
     # each phrase keeps this route alone or beside a word of the computer, SSH
     # or OMH.
