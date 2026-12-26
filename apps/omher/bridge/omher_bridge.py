@@ -20479,6 +20479,7 @@ class Bridge:
         self._connections_slots = asyncio.Semaphore(CONNECTIONS_SLOTS)
         self._login_ids: dict[str, set[str]] = {}  # bot -> the logins it listed: the only ids an edit may name
         self._logins_busy: dict[tuple[str, str], asyncio.Task] = {}  # one list per bot, one unlock per bot and manager
+        self._logins_locking: list[tuple[str, str]] = []  # the Locks on their way, so an unlock knows one overtook it
         self._auto_switched: dict[str, float] = {}  # CLI -> when a page last switched its account by itself
         self._fallback_busy: set[str] = set()   # bots whose `hermes config set fallback_providers` (rule 71) runs now
         self._provider_ids: dict[tuple[str, int, str], str] = {}  # models.options: (bot, config_mtime_ns, slug) -> fallback_provider_id, clipped
@@ -23987,7 +23988,19 @@ class Bridge:
                     client = None
                 if not client:
                     raise BridgeError("bot_offline", "the bot is off")
-                await self._login_rpc(conn, "vault.unlock", MANAGER_UNLOCK_TIMEOUT, client=client, name=row["name"], password=word)
+                refusal = None
+                try:
+                    await self._login_rpc(conn, "vault.unlock", MANAGER_UNLOCK_TIMEOUT, client=client, name=row["name"], password=word)
+                except BridgeError as e:
+                    if e.code != "refused":
+                        raise
+                    refusal = e
+                # Hermes turns down an unlock that a Lock overtook with the words of a wrong password, and one that still
+                # got through is locked again by that Lock: neither says anything about the password
+                if key in self._logins_locking:
+                    raise BridgeError("locked", "Lock was pressed meanwhile.")
+                if refusal:
+                    raise refusal
         await asyncio.shield(self._login_once(key, unlock()))
         return {}
 
@@ -23995,11 +24008,16 @@ class Bridge:
         conn = self._login_conn(p, ws, secret=False)
         if p.get("name") not in LOGIN_MANAGERS:  # never without a name: Hermes would lock them all
             raise BridgeError("bad_request", "unknown password manager")
-        await self._login_rpc(conn, "vault.lock", LOGIN_WRITE_TIMEOUT, name=p["name"])
-        # an unlock on its way may not have reached Hermes yet, and would open what was just locked: lock after it too
-        if pending := self._logins_busy.get((conn.name, p["name"])):
-            await asyncio.wait([pending])
+        key = (conn.name, p["name"])
+        self._logins_locking.append(key)
+        try:
             await self._login_rpc(conn, "vault.lock", LOGIN_WRITE_TIMEOUT, name=p["name"])
+            # an unlock on its way may not have reached Hermes yet, and would open what was just locked: lock after it too
+            if pending := self._logins_busy.get(key):
+                await asyncio.wait([pending])
+                await self._login_rpc(conn, "vault.lock", LOGIN_WRITE_TIMEOUT, name=p["name"])
+        finally:
+            self._logins_locking.remove(key)
         return {}
 
     # ------------------------------------------------------------ reverse user_device bridge (rule 92)

@@ -155,6 +155,23 @@ test("no answer: it says that nobody knows, what the fresh list shows, and never
   await expect(page.getByTestId("vl-said")).toContainText("Kami is off, so nothing was changed.");
 });
 
+test("a Lock from another page during an unlock is not told as a wrong password", async ({ page }) => {
+  const bot = await open(page, { wait: 700 });
+  const one = page.locator('[data-manager="onepassword"]');
+  await one.getByTestId("vl-unlock").click();
+  await page.getByTestId("vl-master").fill("made-up-master");
+  await page.getByTestId("vl-unlock-go").click();
+  await expect(page.getByTestId("vl-unlock-go")).toHaveText("Unlocking…");
+  await expect.poll(async () => (await asked("managers.unlock")).length).toBe(1);
+  await mock("managers.lock", { bot, name: "onepassword" });
+  await expect(page.getByTestId("vl-said")).toContainText("Lock was pressed while this was being unlocked");
+  await expect(page.getByTestId("vl-said")).not.toContainText("Check the master password");
+  await expect(page.getByTestId("vl-master")).toBeFocused();
+  await page.keyboard.type("made-up-master");
+  await page.keyboard.press("Enter");
+  await expect(one).toContainText("Unlocked. Kami can now use");
+});
+
 test("with 10 logins every result is said where the person is", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 820 });
   const rows = Array.from({ length: 10 }, (_, i) => ({ ...ROW, id: `vault_many${i}`, origin: `https://s${i}.example.com`, host: `s${i}.example.com`, label: `s${i}.example.com` }));

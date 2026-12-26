@@ -256,17 +256,19 @@ class Logins(unittest.IsolatedAsyncioTestCase):
         async def unlock(method, *, _timeout=None, **params):  # it reaches Hermes only after the first Lock
             await gate.wait()
             order.append(method)
+            if refused:
+                raise GatewayRPCError("nope", 5095)
             return {}
 
         async def rpc(method, *, _timeout=None, **params):
             order.append(method)
             return self.client.answers[method]
-        for fails in (False, True):
+        for n, (fails, refused) in enumerate(((False, False), (False, True), (True, False)), 1):
             order.clear()
             gate.clear()
             self.own.rpc, self.client.rpc = unlock, rpc
             first = asyncio.ensure_future(self.ask("managers.unlock", name="onepassword", password=MASTER))
-            while self.bridge.gateway_factory.await_count < 1 + fails:
+            while self.bridge.gateway_factory.await_count < n:
                 await asyncio.sleep(0)
             lock = asyncio.ensure_future(self.ask("managers.lock", name="onepassword"))
             while "vault.lock" not in order:
@@ -279,10 +281,14 @@ class Logins(unittest.IsolatedAsyncioTestCase):
                     await first
             else:
                 gate.set()
-                self.assertEqual(await first, {})
+                self.assertEqual(await first, "locked")  # accepted or not: no word about the password
             self.assertEqual(await lock, {})
             self.assertEqual(order[-1], "vault.lock")
             self.assertEqual(order.count("vault.lock"), 2)
+        # the next one without a Lock in its way is told the truth again
+        gate.set()
+        for refused, said in ((True, "refused"), (False, {})):
+            self.assertEqual(await self.ask("managers.unlock", name="onepassword", password=MASTER), said)
 
 
 if __name__ == "__main__":

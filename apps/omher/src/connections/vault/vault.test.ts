@@ -50,6 +50,7 @@ it("a manager's line, and a failure's words, for every state and code", () => {
   expect([m({ installed: false }), m({ enabled: false }), m({ unlocked: false }), m({ items: null }), m({})].map(managerText)).toEqual(["vl.m.missing", "vl.m.off", "vl.m.locked", "vl.m.open", "vl.m.openN"]);
   expect(["not_sent", "refused", "bad_otp", "bot_offline", "busy"].map((c) => failed(c).kind)).toEqual(Array(5).fill("nothing"));
   expect(["changed", "not_found", "off", "not_installed"].map((c) => failed(c).kind)).toEqual(Array(4).fill("changed"));
+  expect(failed("locked")).toEqual({ kind: "changed", text: "vl.e.locked" });
   // a word nobody planned for never says that nothing was saved
   for (const code of ["unknown", "timeout", "gateway_error", "toString", ""]) expect(failed(code)).toEqual({ kind: "unknown", text: "vl.e.unknown" });
   for (const code of ["bot_offline", "timeout", "something new"]) expect(en[unread(code)]).toContain("logins");

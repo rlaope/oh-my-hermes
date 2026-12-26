@@ -55,7 +55,7 @@ const CHANGED = ["changed", "not_found", "off", "not_installed"];
 
 /** What a failed change means: nothing was done; it met another one; or, for every other word, nobody knows. */
 export const failed = (code: string): { kind: "nothing" | "changed" | "unknown"; text: Key } =>
-  Object.hasOwn(NOTHING, code) ? { kind: "nothing", text: NOTHING[code] } : CHANGED.includes(code) ? { kind: "changed", text: "vl.e.changed" } : { kind: "unknown", text: "vl.e.unknown" };
+  Object.hasOwn(NOTHING, code) ? { kind: "nothing", text: NOTHING[code] } : code === "locked" ? { kind: "changed", text: "vl.e.locked" } : CHANGED.includes(code) ? { kind: "changed", text: "vl.e.changed" } : { kind: "unknown", text: "vl.e.unknown" };
 
 /** Why the list could not be read. */
 export const unread = (code: string): Key =>

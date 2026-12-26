@@ -2627,7 +2627,9 @@ const OPS = {
   "managers.unlock": async (p) => {
     const v = vault(p, "managers.unlock");
     const m = v.managers.find((x) => x.id === p.name);
+    const locks = m.locks;
     if (v.wait) await new Promise((r) => setTimeout(r, v.wait));
+    if (m.locks !== locks) throw new OpError("locked", "Lock was pressed meanwhile.");
     if (p.password !== m.word) throw new OpError("refused", "Hermes did not accept it.");
     m.unlocked = true;
     return {};
@@ -2635,6 +2637,7 @@ const OPS = {
   "managers.lock": (p) => {
     const m = vault(p, "managers.lock").managers.find((x) => x.id === p.name);
     m.unlocked = !!m.token;
+    m.locks = (m.locks ?? 0) + 1;
     return {};
   },
   "connections.status": (p) => {

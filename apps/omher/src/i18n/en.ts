@@ -522,6 +522,7 @@ export const en = {
   "vl.e.cleared": "The password and 2FA key fields were emptied, so type them again.",
   "vl.e.clearedOne": "The field was emptied.",
   "vl.e.failed": "The saved logins could not be read. Check again.",
+  "vl.e.locked": "Lock was pressed while this was being unlocked, maybe on another page, so it was not unlocked. That says nothing about the password you typed.",
   "vl.e.unlock": "It did not unlock. Check the master password, and that the {name} command line tool is signed in on this computer.",
   "vl.logins": "Site logins",
   "vl.title": "Site logins of {bot}",
