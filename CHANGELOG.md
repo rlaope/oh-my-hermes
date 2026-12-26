@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher no longer says "Not sent" about a message Hermes has.** When the link dropped
+  after a message went out, omher showed it twice, once as not sent, and "Send again"
+  gave Hermes the same task a second time. Now it says that the delivery is unconfirmed,
+  reads the chat when the link is back and shows the message once if Hermes has it.
+  "Send again" on such a message reads the chat first.
 - `omh codegraph tests --changed` now finds tests that depend on a changed
   module through a package's `__init__.py`, even when they import a different
   submodule of that package.

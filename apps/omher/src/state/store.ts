@@ -3,7 +3,7 @@ import type { ChatPreview } from "../preview/chatPreview";
 // its actions; they never edit this file.
 import { SESSIONS_ENTRY } from "../sessions/entry";
 import { useSyncExternalStore } from "react";
-import { BridgeClient, type BridgeStatus, type OwnerScopeAttestation } from "../lib/bridge";
+import { BridgeClient, replyUnconfirmed, type BridgeStatus, type OwnerScopeAttestation } from "../lib/bridge";
 import { createNoteGate, jobNames, noteFor, sessionNote, sessionRings, showNote, watchMissedNote, windowWatched, type SessionNote } from "../lib/notify";
 import { appSounds, soundFor, type SoundBoard } from "../lib/sounds";
 import { stripAnsi } from "../lib/ansi";
@@ -27,6 +27,8 @@ import { createViewUpdates } from "./viewUpdates";
 import { setPagePalette } from "../theme/pagePalette";
 import { lang, LANG_KEY, readLang, setLang, t as tr, type Key, type Lang } from "../i18n";
 import type {
+  BridgeError,
+  OpParams,
   PlatformsRead,
   Away,
   LinkPlaces,
@@ -260,6 +262,9 @@ export type MessageItem = {
   command?: string;
   /** user rows only: the send failed (text of the bridge error). */
   error?: string;
+  /** user rows only, with `error`: the request went out and its answer never came (the link dropped, a timeout), so
+   *  Hermes may have the message. A read of the chat that finds it settles the row. */
+  unsure?: boolean;
   /** user rows only: sent while a turn ran, and the agent has not taken it yet (`queued`), or Stop threw it away
    *  before the agent read it (`dropped`). */
   wait?: "queued" | "dropped";
@@ -1604,7 +1609,7 @@ function matchSends(items: ChatItem[], server: MessageItem[], byId: Map<string, 
     if (!matched.has(i) && i.id.startsWith("q-")) claim(i, byId.get("s-" + i.id.slice(2)));
   }
   for (const i of sent) {
-    if (matched.has(i) || i.error || !(i.id.startsWith("local-") || i.waiting || i.id.startsWith("q-") || i.id.startsWith("s-"))) continue;
+    if (matched.has(i) || (i.error && !i.unsure) || !(i.id.startsWith("local-") || i.waiting || i.id.startsWith("q-") || i.id.startsWith("s-"))) continue;
     const wire = i.sent ?? i.text;
     const typed = i.files?.length ? typedOf(wire) : undefined;
     let closest: MessageItem | undefined;
@@ -1982,7 +1987,7 @@ export type Action =
   | { type: "reply.set"; bot: string; chip: ReplyChip | null }
   | { type: "suggestion.drop"; bot: string }
   | QueueAction
-  | { type: "send.failed"; bot: string; id: string; error: string }
+  | { type: "send.failed"; bot: string; id: string; error: string; unsure?: boolean }
   | { type: "send.retry"; bot: string; id: string }
   /** chat.send went through: the bot has the message (its "Read" mark). */
   | { type: "send.ok"; bot: string; id: string; now: number; paused?: boolean; inputId?: string; admissionKey?: string }
@@ -3073,7 +3078,7 @@ function reduceAction(state: AppState, a: Action): AppState {
     case "send.retry":
       return touchChat(state, a.bot, (c) => ({
         ...withItems(c, c.items.map((i) => i.kind === "user" && i.id === a.id ?
-          (({ error: _e, steerUnknown: _u, steerUnused: _s, steerPending: _p, readAt: _r, ...m }) => ({ ...m, held: true }))(i) : i)),
+          (({ error: _e, unsure: _n, steerUnknown: _u, steerUnused: _s, steerPending: _p, readAt: _r, ...m }) => ({ ...m, held: true }))(i) : i)),
         queue: [...(c.queue ?? []).filter((id) => id !== a.id), a.id],
         sends: (c.sends ?? 0) + 1,
       }));
@@ -3081,7 +3086,7 @@ function reduceAction(state: AppState, a: Action): AppState {
       return touchChat(state, a.bot, (c) => ({
         ...withItems(
           c,
-          c.items.map((i) => (i.kind === "user" && i.id === a.id ? (({ readAt: _r, waiting: _w, ...m }) => ({ ...m, error: a.error }))(i) : i)),
+          c.items.map((i) => (i.kind === "user" && i.id === a.id ? (({ readAt: _r, waiting: _w, ...m }) => ({ ...m, error: a.error, ...(a.unsure ? { unsure: true } : {}) }))(i) : i)),
         ),
         ...(c.pendingTurn === a.id ? { pendingTurn: null } : {}),
       }));
@@ -4377,6 +4382,11 @@ function lastUserReplied(state: AppState, bot: string): boolean {
 const errText = (e: unknown) =>
   typeof e === "object" && e && "message" in e ? String((e as { message: unknown }).message) : String(e);
 
+/** The row of a message whose send ended in `e`; `unsure` when `sendChat` marked it so. */
+export const sendFailed = (bot: string, id: string, e: unknown): Extract<Action, { type: "send.failed" }> => ({
+  type: "send.failed", bot, id, error: errText(e), ...((e as { unsure?: boolean } | null)?.unsure ? { unsure: true } : {}),
+});
+
 export interface StoreOptions {
   now?: () => number;
   startAtHome?: boolean;
@@ -4535,6 +4545,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       views.notify(continuing ? "append" : "first");
     } else views.notify("now");
     opts.onAction?.(a, state);
+    if (a.type === "chat.opened") chatReads.set(a.bot, (chatReads.get(a.bot) ?? 0) + 1);
+    // no answer, but the link is up: the chat says whether Hermes took it
+    if (a.type === "send.failed" && a.unsure) reread(a.bot);
     if (a.type === "send.ok" || a.type === "send.failed") {
       const asks = routesLater.get(a.bot) ?? [];
       routesLater.delete(a.bot);
@@ -4760,7 +4773,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // through a compression), this waits behind it in Hermes' FIFO instead of steering or interrupting it
         const pick = modelWrites.get(bot)?.tail;
         if (pick) await pick;
-        const r = await bridge.request("chat.send", {
+        const r = await sendChat({
           ...to,
           text: wire,
           ...(p.reply_to ? { reply_to: p.reply_to } : {}),
@@ -4772,13 +4785,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         if (r?.reset || r?.rewound) held.delete(id);
         else idleLater(bot, id);
       } catch (e) {
-        dispatch({ type: "send.failed", bot, id, error: errText(e) });
+        dispatch(sendFailed(bot, id, e));
       }
     } finally {
       flushing.delete(bot);
       flushQueues();
     }
   };
+  /** Per chat: how many reads of it landed (`chat.opened`). */
+  const chatReads = new Map<string, number>();
+  /** `chat.send`. A failure after the request went out does not say whether Hermes took the message: `unsure`. */
+  const sendChat = (params: OpParams<"chat.send">) =>
+    bridge.request("chat.send", params).catch((e: unknown) =>
+      Promise.reject(replyUnconfirmed(e) ? { ...(e as BridgeError), unsure: true } : e));
   /** Files and text to one chat: `key` is the chat on the page (its rows, steer queue and Reply there chip), `to`
    *  where the bridge sends it (the main chat, or a thread's session). Each file is attached in that same chat
    *  (`chat.attach`), then the text goes; if any attach fails, nothing is sent. */
@@ -4827,7 +4846,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     try {
       const pick = modelWrites.get(key)?.tail;
       if (pick) await pick;
-      const r = await bridge.request("chat.send", {
+      const r = await sendChat({
         ...to,
         text: sent,
         ...(chip ? { reply_to: chip.session_id } : {}),
@@ -4838,7 +4857,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // queued behind the running turn: it waits in Hermes' queue (not read yet) until its own turn starts
       dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused || queueNow, inputId: r?.input_id, admissionKey: r?.admission_key });
     } catch (e) {
-      dispatch({ type: "send.failed", bot: key, id, error: errText(e) });
+      dispatch(sendFailed(key, id, e));
     }
   };
   /** A send Hermes ran no turn for (a command it answered at once) must not hold the queue forever. */
@@ -5639,7 +5658,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     try {
       const pick = modelWrites.get(bot)?.tail;
       if (pick) await pick;
-      const r = await bridge.request("chat.send", {
+      const r = await sendChat({
         bot,
         text: wire,
         ...(chip ? { reply_to: chip.session_id } : {}),
@@ -5649,7 +5668,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "send.ok", bot, id, now: now(), paused: r?.paused, inputId: r?.input_id, admissionKey: r?.admission_key });
       if (r?.reset || r?.rewound) held.delete(id);
     } catch (e) {
-      dispatch({ type: "send.failed", bot, id, error: errText(e) });
+      dispatch(sendFailed(bot, id, e));
     }
   };
 
@@ -6181,7 +6200,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     openPlugins: (bot) => dispatch({ type: "ui.plugins", bot: bot ?? state.ui.pluginsBot ?? state.selectedBot ?? state.bots[0]?.name ?? null }),
     openApps: (bot) => dispatch({ type: "ui.apps", bot: bot ?? state.ui.appsBot ?? state.selectedBot ?? state.bots[0]?.name ?? null }),
     async retryMessage(key, id) {
-      const row = state.chats[key]?.items.find((i): i is MessageItem => i.kind === "user" && i.id === id);
+      const find = () => state.chats[key]?.items.find((i): i is MessageItem => i.kind === "user" && i.id === id);
+      if (find()?.unsure) {
+        // Hermes may have it: the chat is read first, and only a read that landed without it sends it again
+        if (state.conn !== "open") return;
+        const reads = chatReads.get(key);
+        await readChat(key).catch(() => {});
+        if (chatReads.get(key) === reads) return;
+      }
+      const row = find();
       if (!row || (!row.error && !row.steerUnknown) || row.files?.length) return;
       const p = held.get(id) ?? { bot: key, text: row.text, wire: row.sent ?? row.text };
       held.set(id, p);
@@ -6400,7 +6427,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     folderSetModel: (bot, session, change) => bridge.request("chat.set_model", { bot, session, ...change }),
     async folderSend(bot, session, text) {
-      const r = await bridge.request("chat.send", { bot, session, text });
+      const r = await sendChat({ bot, session, text });
       return { ...(r?.paused ? { paused: true } : {}) };
     },
     async folderInterrupt(bot, session) {
@@ -6615,12 +6642,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       try {
         const pick = modelWrites.get(key)?.tail;
         if (pick) await pick;
-        const r = await bridge.request("chat.send", { bot, session: thread, text: wire, ...(voice ?? {}) });
+        const r = await sendChat({ bot, session: thread, text: wire, ...(voice ?? {}) });
         dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused, inputId: r?.input_id, admissionKey: r?.admission_key });
         return { status: "sent" };
       } catch (e) {
         const error = errText(e);
-        dispatch({ type: "send.failed", bot: key, id, error });
+        dispatch(sendFailed(key, id, e));
         return { status: "failed", error };
       }
     },
@@ -6662,7 +6689,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (holdIfBusy(key, id, { text: t, wire: t }, { type: "local.user", bot: key, id, text: t, now: now(), sent: t })) return true;
       dispatch({ type: "local.user", bot: key, id, text: t, now: now(), sent: t });
       try {
-        const r = await bridge.request("chat.send", { bot, session, text: t });
+        const r = await sendChat({ bot, session, text: t });
         dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused, inputId: r?.input_id, admissionKey: r?.admission_key });
         return true;
       } catch (e) {
@@ -6674,16 +6701,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
                 key = herRoute(bot, fresh);
                 dispatch({ type: "local.user", bot: key, id, text: t, now: now(), sent: t });
               }
-              const r = await bridge.request("chat.send", { bot, session: fresh, text: t });
+              const r = await sendChat({ bot, session: fresh, text: t });
               dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused, inputId: r?.input_id, admissionKey: r?.admission_key });
               return true;
             } catch (retryErr) {
-              dispatch({ type: "send.failed", bot: key, id, error: errText(retryErr) });
+              dispatch(sendFailed(key, id, retryErr));
               return true;
             }
           }
         }
-        dispatch({ type: "send.failed", bot: key, id, error: errText(e) });
+        dispatch(sendFailed(key, id, e));
         return true;
       }
     },

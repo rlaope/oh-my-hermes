@@ -494,10 +494,12 @@ function MiniChat({ bot, open }: { bot: Bot; open: boolean }) {
               {pending && <span className="her-meta">{t("row.waiting")}</span>}
               {failed && chatKey && (
                 <span className="her-meta">
-                  {m.error || t("her.failedTurn")}{" "}
-                  <button type="button" className="her-retry" onClick={() => void s.retryMessage(chatKey, m.id)}>
-                    {t("bub.retry")}
-                  </button>
+                  {(m.kind === "user" && m.unsure && t("bub.unsure")) || m.error || t("her.failedTurn")}{" "}
+                  {!(m.kind === "user" && m.unsure && chat?.stale) && (
+                    <button type="button" className="her-retry" onClick={() => void s.retryMessage(chatKey, m.id)}>
+                      {t("bub.retry")}
+                    </button>
+                  )}
                 </span>
               )}
             </div>
