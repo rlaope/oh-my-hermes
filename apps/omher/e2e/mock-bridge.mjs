@@ -1294,6 +1294,7 @@ let mockMemoryLineage = {};
 let mockNamedBoards = {};
 let mockDisplays = {};
 let cloudState = null;
+let connections = null; // connections.status: bot -> source -> {why, rows, ago, hang}
 let mcpLiveState = null;
 let mockRooms = new Map();
 let mockRoomsCanEdit = true;
@@ -1327,6 +1328,7 @@ function v1AdoptionReset() {
     accounts: [],
   };
   mcpLiveState = { supported: false, servers: {}, probes: {} };
+  connections = null;
   mockRooms = new Map();
   mockRoomsCanEdit = true;
   mockRoomsMade = null;
@@ -2564,6 +2566,12 @@ const OPS = {
   "apps.install": (p) => appRun(p, "install"),
   "apps.login": (p) => appRun(p, "login"),
   "apps.remove": (p) => appRun(p, "remove"),
+  "connections.status": (p) => {
+    const b = needBotAny(p);
+    const seed = connections?.[b.name]?.[p.source] ?? { why: "", rows: [] };
+    const answer = { bot: b.name, source: p.source, why: seed.why ?? "", checked_at: Math.floor(Date.now() / 1000) - (seed.ago ?? 0), rows: structuredClone(seed.rows ?? []) };
+    return seed.hang ? new Promise(() => {}) : answer;
+  },
   "mcp.status": (p) => {
     const b = needBotAny(p);
     if (!mcpLiveState?.supported) return { supported: false, servers: [], hidden: 0, checked_at: null };
@@ -4069,6 +4077,10 @@ const OPS = {
       self_machine_id: typeof p.self_machine_id === "string" ? p.self_machine_id : null,
       accounts: Array.isArray(p.accounts) ? structuredClone(p.accounts) : [],
     };
+    return {};
+  },
+  "mock.connections": (p) => {
+    connections = structuredClone(p.bots ?? null);
     return {};
   },
   "mock.mcp": (p) => {

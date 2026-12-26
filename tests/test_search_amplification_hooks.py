@@ -36,9 +36,10 @@ class SearchHookTests(unittest.TestCase):
         # 1297 -> 1300: mobile-pair's route hint phrases `모바일 페어링` and
         # `omh 모바일 연결`, and `모바일 페어링` again as a mid-session awareness
         # marker; no other literal moved.
-        self.assertEqual(len(rows), 1300)
+        # 1300 -> 1302: terminal-theme's phrase `터미널 테마 만들어`, as a route hint and as a mid-session marker.
+        self.assertEqual(len(rows), 1302)
         digest = hashlib.sha256(json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
-        self.assertEqual(digest, "1eb31430a6da471d92ce9fe0bca4b4863fcc58433aa618b17d845a2e3eb592e2")
+        self.assertEqual(digest, "0e2a5b51cf3b426ee062feac8448b5ef388779a59d270615c1188bf74ab5b6d0")
 
     def test_disabled_awareness_uninstalled_research_and_ambiguous_requests_add_nothing(self):
         from omh.plugin_bundle.omh.hooks import llm_hooks

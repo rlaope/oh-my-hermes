@@ -11,7 +11,8 @@ import { backdropFor, backdropVersion, onBackdrop, pictureFailed } from "../../s
 import { MAX_SIDE, redraw } from "../../sessions/term/picture";
 import { addThemeFile, editThemeFile, TERM_FITS, TERM_SOFTENS, TERM_VEIL, themeFile, type FileBackground, type FileProblem, type TermFit, type TermSoften, type ThemeFile, type ThemePatch } from "../../sessions/term/theme-files";
 import { writeTermSettings, type TermSettings } from "../../sessions/term/settings";
-import { CUSTOM_THEME_ID, fileThemeId, pickedFile, termLook, themeForFile, type TermTheme } from "../../sessions/term/themes";
+import { keepTheme, onThemeChoice, themeChoice, undoTheme } from "../../sessions/term/theme-choice";
+import { CUSTOM_THEME_ID, FILE_PREFIX, fileThemeId, pickedFile, termLook, themeForFile, type TermTheme } from "../../sessions/term/themes";
 import { Row, Stepper } from "./rows";
 
 type Mode = "dark" | "light";
@@ -42,6 +43,26 @@ export function ThemeFileProblems({ file }: { file: ThemeFile }) {
       {file.problems.slice(0, 5).map((p) => (
         <span key={p.field}>{t(WRONG[p.wrong], { field: p.field, accepted: p.accepted })}</span>
       ))}
+    </div>
+  );
+}
+
+/** A theme applied from outside (`omher theme apply`) that the person has not answered yet. */
+export function TermAppliedOutside() {
+  const step = useSyncExternalStore(onThemeChoice, themeChoice, themeChoice)?.undo.at(-1);
+  if (!step) return null;
+  const id = step.id.slice(FILE_PREFIX.length);
+  return (
+    <div className="tm-outside" role="status" data-testid="term-outside">
+      <span>{t("term.outside", { name: themeFile(id)?.theme?.name ?? id })}</span>
+      <span className="st-pair">
+        <button type="button" className="st-btn" onClick={undoTheme} data-testid="term-outside-undo">
+          {t("term.outsideUndo")}
+        </button>
+        <button type="button" className="st-btn" onClick={keepTheme} data-testid="term-outside-keep">
+          {t("term.outsideKeep")}
+        </button>
+      </span>
     </div>
   );
 }
@@ -99,7 +120,12 @@ export function TermBackgroundRows({ mode, picked, settings }: { mode: Mode; pic
     else if (to === "none") {
       setWanted(false);
       if (b.type !== "none") void run(() => set({ type: "none" }));
-    } else if (file?.spare) void run(() => set({ ...IMAGE, ...before.current.image, file: file.spare! }));
+    } else if (file?.spare)
+      void run(async () => {
+        const ok = await set({ ...IMAGE, ...before.current.image, file: file.spare! });
+        if (!ok) setWanted(true); // it broke since it was offered: another one can be chosen
+        return ok;
+      });
     else setWanted(true);
   };
   const choose = () =>

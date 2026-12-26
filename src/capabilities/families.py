@@ -75,6 +75,7 @@ _FAMILY_DEFINITIONS = (
             "frontend",
             "accessibility-audit",
             "visual-qa",
+            "terminal-theme",
             "materials-package",
             "report-package",
             "deliverable-package",

@@ -58,7 +58,14 @@ mod term_history;
 mod term_import;
 mod term_link;
 mod term_share;
+mod srgb_profile;
+mod term_choice;
 mod term_themes;
+mod theme_check;
+mod theme_cli;
+mod theme_picture;
+mod theme_preview;
+mod veil;
 mod this_host;
 mod tray;
 mod updates;
@@ -225,62 +232,32 @@ fn refuse_local_hermes_in_remote(remote: &remote::Remote) -> Result<(), String> 
 /// by [`refuse_local_hermes_in_remote`] before anything else (`session_start` for an oh-my-hermes agent only).
 const LOCAL_HERMES_COMMANDS: [&str; 5] = ["install_engine", "open_hermes_auth", "open_hermes_sign_in", "open_hermes_gateway_setup", "session_start"];
 
-/// App commands a phone never runs on the server (remote web mode): every app command in `remote/phone-local.json`
-/// except `bridge_url` (which the web server itself calls as phone 0) and `plugin:*` commands (handled by plugins),
-/// plus `daemon_ensure` and `set_agent_cli_enabled`. Enforced in Rust on phone-originated webview calls
-/// (`remote_web::is_phone_webview`), independent of phone.js, relay.mjs, and host.js.
-const PHONE_REFUSED_COMMANDS: [&str; 46] = [
-    "open_external",
-    "window_close",
-    "window_prefs",
-    "asks_badge",
-    "power_busy",
-    "autostart_set",
-    "web_preview",
-    "session_close_all",
-    "chat_close_all",
-    "term_share_prune",
-    "term_history_prune",
-    "session_files_prune",
-    "update_mode",
-    "update_download",
-    "update_cancel",
-    "update_held",
-    "update_failed",
-    "session_end_saved",
-    "update_install",
-    "update_at_quit",
-    "open_media",
-    "term_path_open",
-    "session_reveal",
-    "session_open_terminal",
-    "open_hermes_auth",
-    "open_hermes_sign_in",
-    "open_hermes_gateway_setup",
-    "hermes_pool_add",
-    "hermes_pool_reset",
-    "hermes_pool_remove",
-    "forward_open",
-    "preview_proxy_start",
-    "preview_proxy_stop",
-    "user_device_set_mode",
-    "user_device_mint_grant",
-    "user_device_exec",
-    "user_device_cancel",
-    "user_device_release",
-    "user_device_revoke_all",
-    "term_themes_read",
-    "term_theme_save",
-    "term_theme_picture",
-    "term_theme_pick_picture",
-    "term_theme_put_picture",
-    "daemon_ensure",
-    "set_agent_cli_enabled",
-];
+/// What a phone may do in remote web mode (rule 113): the one list the web server, the relay and this gate read.
+const PHONE_ALLOW: &str = include_str!("../../remote/phone-allow.json");
+
+#[derive(serde::Deserialize)]
+struct PhoneAllow {
+    server: Vec<PhoneAllowGroup>,
+    commands: Vec<PhoneAllowGroup>,
+}
+
+#[derive(serde::Deserialize)]
+struct PhoneAllowGroup {
+    names: Vec<String>,
+}
+
+/// The app commands the remote web server's webview runs: those a phone may send and the server's own `bridge_url`.
+/// It answers for nothing else, so every other command, a new one too, is refused there, whatever phone.js, relay.mjs
+/// and host.js let through. A list that does not parse allows nothing.
+static PHONE_COMMANDS: std::sync::LazyLock<std::collections::HashSet<String>> = std::sync::LazyLock::new(|| {
+    serde_json::from_str::<PhoneAllow>(PHONE_ALLOW)
+        .map(|a| a.server.into_iter().chain(a.commands).flat_map(|g| g.names).collect())
+        .unwrap_or_default()
+});
 
 /// Whether command `cmd` is refused when invoked from a phone-originated webview.
 fn refused_from_phone(cmd: &str, phone_webview: bool) -> bool {
-    phone_webview && PHONE_REFUSED_COMMANDS.contains(&cmd)
+    phone_webview && !PHONE_COMMANDS.contains(cmd)
 }
 
 /// The app's invoke handler behind the phone refusal gate: a refused command is rejected before reaching any handler.
@@ -1795,7 +1772,7 @@ pub fn claude_hook_relay(args: &[std::ffi::OsString]) -> Option<i32> {
     Some(claude_hooks::relay_main())
 }
 
-/// `omher ls | status | open <link> | --skill | help | --help` (cli.rs, rule 80): the read-only command line for
+/// `omher ls | status | open <link> | theme … | --skill | help | --help` (cli.rs, rule 80): the read-only command line for
 /// agents and scripts. Any other first argument is None and the app starts as before. No app start-up happens.
 /// Cache `OMHER_REMOTE_RELAY` and `OMHER_REMOTE_COEXIST` before `main()` removes them from the process environment.
 pub fn cache_remote_web_mode() {
@@ -1999,12 +1976,18 @@ pub fn run() {
             term_themes::term_theme_save,
             term_themes::term_theme_picture,
             term_themes::term_theme_pick_picture,
-            term_themes::term_theme_put_picture
+            term_themes::term_theme_put_picture,
+            term_choice::term_theme_choice
         ])))
         .on_page_load(|view, payload| {
             // A reload can discard the old document before its unmount handler has run.
             if view.label() == "main" && matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
                 web_preview::close_guests(view);
+            }
+            if view.label() == "main" && matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                if let Some(shell) = view.try_state::<Shell>() {
+                    remote_web::tell_links(view.app_handle(), &shell.peers);
+                }
             }
         })
         .setup(|app| {
@@ -2050,6 +2033,7 @@ pub fn run() {
                 }
                 None => {
                     bridge.start(resource_dir.clone());
+                    remote_web::feed_links(app.handle(), &peers);
                     peers.start_all();
                 }
             }
@@ -2370,24 +2354,35 @@ mod tests {
     }
 
     #[test]
-    fn phone_refused_commands_cover_phone_local_json_and_gate_only_phone_webviews() {
-        let json_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../remote/phone-local.json");
-        let raw = std::fs::read_to_string(&json_path).expect("read remote/phone-local.json");
-        let list: Vec<String> = serde_json::from_str(&raw).expect("parse phone-local.json");
-        for cmd in &list {
-            if cmd == "bridge_url" || cmd.starts_with("plugin:") {
-                continue;
-            }
-            assert!(
-                super::PHONE_REFUSED_COMMANDS.contains(&cmd.as_str()),
-                "command {cmd} from remote/phone-local.json missing from PHONE_REFUSED_COMMANDS"
-            );
-            assert!(super::refused_from_phone(cmd, true), "phone webview must refuse {cmd}");
-            assert!(!super::refused_from_phone(cmd, false), "desktop webview must allow {cmd}");
+    fn a_phone_webview_runs_only_what_phone_allow_json_names() {
+        let mut allowed: Vec<&str> = super::PHONE_COMMANDS.iter().map(String::as_str).collect();
+        allowed.sort_unstable();
+        assert_eq!(
+            allowed,
+            ["bridge_status", "bridge_url", "reading_positions_load", "reading_positions_save"]
+        );
+        for cmd in &allowed {
+            assert!(!super::refused_from_phone(cmd, true), "{cmd}");
         }
-        assert!(super::refused_from_phone("daemon_ensure", true));
-        assert!(super::refused_from_phone("set_agent_cli_enabled", true));
-        assert!(!super::refused_from_phone("term_path_read", true));
-        assert!(!super::refused_from_phone("session_list", true));
+        // Every other command the app registers, read from this file, so a new one is refused with no edit here.
+        let source = include_str!("lib.rs");
+        let from = source.find("tauri::generate_handler![").expect("the command list") + "tauri::generate_handler![".len();
+        let list = &source[from..from + source[from..].find("])").expect("its end")];
+        let registered: Vec<&str> = list
+            .lines()
+            .map(|l| l.split("//").next().unwrap_or_default())
+            .flat_map(|l| l.split(','))
+            .map(|c| c.trim().rsplit("::").next().unwrap_or_default())
+            .filter(|c| !c.is_empty() && c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+            .collect();
+        assert!(registered.len() > 100, "{}", registered.len());
+        for cmd in ["shell_start", "session_start", "session_write", "rterm_start", "kept_attach", "chat_start", "chat_input", "account_login_start", "worktree_create", "term_path_read", "custom_agent_confirm", "set_agent_cli_enabled", "peers_list", "peers_watch", "peers_add"] {
+            assert!(registered.contains(&cmd), "{cmd} is not in the list read above");
+        }
+        for cmd in registered.iter().filter(|c| !allowed.contains(c)) {
+            assert!(super::refused_from_phone(cmd, true), "a phone may not run {cmd}");
+            assert!(!super::refused_from_phone(cmd, false), "the desktop runs {cmd}");
+        }
+        assert!(super::refused_from_phone("a_command_added_tomorrow", true));
     }
 }

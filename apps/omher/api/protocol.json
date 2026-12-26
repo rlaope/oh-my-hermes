@@ -2805,6 +2805,23 @@
       },
       "result": "ComputerToggle"
     },
+    "connections.status": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "fresh": {
+          "optional": true,
+          "type": "boolean"
+        },
+        "source": {
+          "optional": false,
+          "type": "ConnectionSource"
+        }
+      },
+      "result": "ConnectionsAnswer"
+    },
     "delegation.pause": {
       "params": {
         "bot": {

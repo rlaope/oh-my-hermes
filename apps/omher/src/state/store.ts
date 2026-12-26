@@ -23,7 +23,6 @@ import { answerOf, pickOf } from "../chat/cards/answers";
 import { asksSecret } from "../chat/cards/asksSecret";
 import { plainChoice } from "../chat/cards/choices";
 import { modeIsKnown, modeKnown, phonePage, remoteOnly, serverMode } from "../app/remote";
-import { NARROW_QUERY } from "../app/narrow";
 import { openModelPicker } from "../lib/modelPickerEvent";
 import { moveInSidebar } from "./order";
 import { createViewUpdates } from "./viewUpdates";
@@ -1549,9 +1548,10 @@ function touchChat(state: AppState, bot: string, fn: (c: Chat) => Chat): AppStat
   return { ...state, chats: { ...state.chats, [bot]: fn(chat) } };
 }
 
-/** The selected bot's chat the person has open: its open thread's (`fold:<bot>:<thread>`), else its main chat. */
+/** The selected bot's chat the person has open: its open thread's (`fold:<bot>:<thread>`), else its main chat. Home and
+ *  Rooms keep the bot selected but show no chat of it. */
 function openChatKey(state: AppState): string | null {
-  if (state.ui.kanbanBoard) return null;
+  if (state.ui.kanbanBoard || state.ui.view === "home" || state.ui.view === "rooms") return null;
   const bot = state.selectedBot;
   return bot && state.ui.thread ? threadKey(bot, state.ui.thread) : bot;
 }
@@ -1563,6 +1563,12 @@ function bumpUnread(state: AppState, bot: string): AppState {
   // the chat on screen counts nothing: with a thread open that is the thread, so its bot's main chat counts again
   if (bot === openChatKey(state) || bot === sessionChatShown(state)) return state;
   return { ...state, unread: { ...state.unread, [bot]: (state.unread[bot] ?? 0) + 1 } };
+}
+
+/** The selected bot's chat is on the screen again as it was left: what came meanwhile is read. */
+function backInChat(state: AppState): AppState {
+  const key = state.ui.view === "chat" ? openChatKey(state) : null;
+  return key && state.unread[key] ? { ...state, unread: { ...state.unread, [key]: 0 } } : state;
 }
 
 /** Where the running turn's answer goes: right before the message the person sent while that answer was already
@@ -3496,21 +3502,21 @@ function reduceAction(state: AppState, a: Action): AppState {
     case "ui.look":
       return { ...state, ui: { ...state.ui, look: { ...state.ui.look, ...a.look } } };
     case "ui.workspace":
-      return { ...state, ui: { ...state.ui, view: "chat" } };
+      return backInChat({ ...state, ui: { ...state.ui, view: "chat" } });
     case "ui.home":
       return { ...state, ui: { ...state.ui, view: "home", panelOpen: false, panelMax: false } };
     case "ui.settings":
       return { ...state, ui: { ...state.ui, view: "settings", back: backOf(state.ui), settingsPage: a.page ?? state.ui.settingsPage } };
     case "ui.closeSettings":
       // back to the session or home the page was opened from; otherwise the chat
-      return {
+      return backInChat({
         ...state,
         ui: {
           ...state.ui,
           view: state.ui.back === "session" && state.ui.session ? "session" : state.ui.back === "home" ? "home" : "chat",
           back: "chat",
         },
-      };
+      });
     case "system.note":
       return touchChat(state, a.bot, (c) =>
         withItems(c, [...c.items, { kind: "system", id: `system-${a.now}-${c.items.length}`, ts: a.now / 1000, text: a.text }]),
@@ -4137,6 +4143,8 @@ export function selectSidebarBots(state: AppState): Bot[] {
   const { pinned, roster } = state.ui;
   if (sideCache && sideCache.bots === bots && sideCache.pinned === pinned && sideCache.roster === roster) return sideCache.out;
   const listed = (roster ?? []).map((n) => bots.find((b) => b.name === n)).filter((b): b is Bot => !!b);
+  // a phone has no "Add bot", so its list is every bot the computer has, those joined over SSH too
+  if (phonePage()) listed.push(...bots.filter((b) => !listed.includes(b)));
   const pins = pinned.map((n) => listed.find((b) => b.name === n)).filter((b): b is Bot => !!b);
   const out = [...pins, ...listed.filter((b) => !pinned.includes(b.name))];
   sideCache = { bots, pinned, roster, out };
@@ -5521,7 +5529,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // a computer attached since, or whose link just went down (rule 45): its bots' platforms now, not at the next
       // minute's poll
       if (state.bots.some((b) => b.host && (!before.has(b.name) || (b.status === "offline" && was.get(b.name) !== "offline"))))
-        void loadPlatforms();
+        if (!phonePage()) void loadPlatforms();
       const stale = Object.entries(state.chats).filter(([n, c]) => c.stale && c.loaded && names.has(n)).map(([n]) => n);
       // and the bots whose threads or oh-my-her chat it left unread (stale)
       const staleThreads = new Set<string>();
@@ -5974,8 +5982,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         });
         if (status === "open") {
           // rule 121: before any chat is opened, so a prompt Hermes still waits on finds a page that can take it. A
-          // bridge that does not know it goes on declining those prompts.
-          if (globalThis.isSecureContext) void bridge.request("secure.ready", {}).catch(() => {});
+          // bridge that does not know it goes on declining those prompts. A phone takes none yet (rule 113).
+          if (globalThis.isSecureContext && !phonePage()) void bridge.request("secure.ready", {}).catch(() => {});
           if (opened) void resync().then(() => opts.onSettled?.());
           opened = true;
         }
@@ -6045,7 +6053,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         if (ev.event === "routine.ran" || ev.event === "routines.update" || ev.event === "routine.added" || ev.event === "brief.ready")
           void loadAutomations();
         if (ev.event === "bots.update") void reloadBots();
-        if (ev.event === "platforms.update") void loadPlatforms();
+        if (ev.event === "platforms.update" && !phonePage()) void loadPlatforms();
         if (ev.event === "rooms.changed" && (!ev.room_ids || ev.room_ids.length === 0)) void actions.loadRooms(ev.bot, { quiet: true });
         const tev = threadEvent(ev);
         if (tev) {
@@ -6191,12 +6199,17 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         const first =
           state.selectedBot && bots.some((b) => b.name === state.selectedBot)
             ? state.selectedBot
+            : opts.startAtHome
+            ? undefined // a list is on the screen: no chat is open, so none is read
             : back?.bot && listed.includes(back.bot)
               ? back.bot
               : listed[0];
         void loadAutomations();
-        void loadPlatforms();
-        void actions.loadCloud({ quiet: true });
+        // a phone's page (src/phone) shows neither, and its bridge socket may not ask for them
+        if (!phonePage()) {
+          void loadPlatforms();
+          void actions.loadCloud({ quiet: true });
+        }
         // the panel and view come back as the bot is selected, before its chat and lists load: put back only once
         // those reads ended, a click on the panel in the meantime (the places chip, ⌘.) was undone by it
         const loading = first ? selectBot(first, false, true) : Promise.resolve();
@@ -7270,7 +7283,7 @@ export function getStore(): Store {
     hiddenBots: () => readList("omher.hidden"),
     threadCache: typeof localStorage !== "undefined" ? localThreadCache() : undefined,
     heldQueue: sessionHeldQueueStorage,
-    startAtHome: phonePage() && typeof window !== "undefined" && Boolean(window.matchMedia?.(NARROW_QUERY).matches),
+    startAtHome: phonePage(),
   }));
 }
 
