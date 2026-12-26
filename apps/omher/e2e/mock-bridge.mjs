@@ -792,6 +792,8 @@ const gatewayBots = (gw) => Object.values(bots).filter((x) => gatewayOf(x.name) 
 const restartTimers = new Set();
 // Every ask event sent, by request id: chat.open sends the ones still pending again, as the bridge does.
 let asked;
+/** The next secure answers fail with this code, as the bridge says it. */
+let secureFail = null;
 let threadHistory = new Map(); // thread id -> its messages (as thread.open returns them)
 let herHistory = new Map(); // oh-my-her separate companion session id -> its KakaoTalk messages
 let prStates = new Map(); // "<owner>/<repo>#<n>" -> {state, checks, head?} (what `gh` would say; mock.prs)
@@ -1422,6 +1424,7 @@ function reset() {
   pluginLoadNext = null;
   pending = new Map();
   asked = new Map();
+  secureFail = null;
   noBotChat = new Set();
   manual = new Set();
   steerMode = new Map();
@@ -2290,6 +2293,24 @@ const OPS = {
       return {};
     }
     if (turns[b.name]) endTurn(b.name, "interrupted", { drop: true });
+    return {};
+  },
+  "secure.ready": () => ({}),
+  "secure.respond": (p) => {
+    const b = needBot(p);
+    const id = needStr(p, "request_id");
+    const wait = pending.get(id);
+    if (!wait || wait.bot !== b.name || wait.secure !== p.kind) throw new OpError("not_open", "This request is no longer open in this chat.");
+    if (secureFail) throw new OpError(secureFail, "The answer did not reach Hermes.");
+    pending.delete(id);
+    clearTimeout(wait.timer);
+    ev(b.name, "prompt.expired", { request_id: id, reason: "resolved" });
+    say(b.name, p.decline ? "Okay, I will leave it." : "Thanks, I have what I need.");
+    endTurn(b.name, "done");
+    return { status: p.decline ? "declined" : "taken" };
+  },
+  "mock.secure_fail": (p) => {
+    secureFail = p.code ?? null;
     return {};
   },
   "approval.respond": (p) => {
@@ -4376,7 +4397,7 @@ const OPS = {
   "mock.ask": (p) => {
     const b = needBot(p);
     const kind = p.kind ?? "approval";
-    if (!["approval", "schedule", "clarify", "interview"].includes(kind)) throw new OpError("bad_request", "kind is approval, schedule, clarify or interview");
+    if (!["approval", "schedule", "clarify", "interview", "secure"].includes(kind)) throw new OpError("bad_request", "kind is approval, schedule, clarify, interview or secure");
     // a manual turn already running (one the person started) asks inside that turn; any other running turn is busy
     if (turns[b.name] && !manual.has(b.name)) throw new OpError("bad_request", `${b.name} is busy`);
     if (!turns[b.name]) {
@@ -4386,12 +4407,13 @@ const OPS = {
       ev(b.name, "turn.start");
     }
     const timeout = Number.isInteger(p.timeout_ms) && p.timeout_ms > 0 ? p.timeout_ms : 0;
+    if (kind === "secure") return { request_id: raiseSecure(b.name, p.card ?? {}, timeout) };
     if (kind === "schedule") return { request_id: raiseSchedule(b.name) };
     if (kind !== "approval" && typeof p.context === "string" && p.context) {
       ev(b.name, "delta", { text: p.context });
       ev(b.name, "tool.start", { tool_id: nextId("tool"), name: "clarify", detail: "" });
     }
-    const request_id = kind === "approval" ? raiseApproval(b.name, timeout) : kind === "clarify" ? raiseClarify(b.name, timeout) : raiseInterview(b.name, timeout);
+    const request_id = kind === "approval" ? raiseApproval(b.name, timeout) : kind === "clarify" ? raiseClarify(b.name, timeout, p.question) : raiseInterview(b.name, timeout);
     return { request_id };
   },
 };
@@ -4435,7 +4457,7 @@ const ev = (bot, event, fields = {}) => {
   const [b, session] = bot.split("\u0000");
   if (session !== undefined && event === "bot.status") return; // a folder chat never moves the bot's status
   const out = session !== undefined ? { event, bot: b, session, ...fields } : { event, bot, ...fields };
-  if (event === "approval.request" || event === "clarify.request") asked.set(fields.request_id, out);
+  if (event === "approval.request" || event === "clarify.request" || event === "secure.request") asked.set(fields.request_id, out);
   broadcast(out);
 };
 const hangul = /[\u3131-\u318e\uac00-\ud7a3]/;
@@ -4966,12 +4988,28 @@ function raiseSchedule(bot) {
   return request_id;
 }
 
-function raiseClarify(bot, timeout) {
+// rule 121: Hermes' secure prompts. `card` overrides the fields a real one would carry.
+const SECURE = {
+  "vault.save_login": { origin: "https://login.example.test", host: "login.example.test", left_s: 180 },
+  "vault.code": { host: "login.example.test", left_s: 180 },
+  "vault.unlock_prompt": { name: "Bitwarden", left_s: 120, computer_only: true },
+  secret: { env_var: "DEMO_API_KEY", skill: "demo-search", words: "Paste the key from the site's API page.", left_s: 120, computer_only: true },
+  sudo: { command: "sudo systemctl restart demo.service", left_s: 120, computer_only: true },
+};
+function raiseSecure(bot, card, timeout) {
+  const request_id = nextId("secure");
+  const kind = card.kind ?? "vault.save_login";
+  pending.set(request_id, { bot, kind: "secure", secure: kind, timer: expireLater(bot, request_id, timeout) });
+  ev(bot, "secure.request", { request_id, kind, ...SECURE[kind], ...card });
+  return request_id;
+}
+
+function raiseClarify(bot, timeout, question = "Which environment should I deploy to?") {
   const request_id = nextId("clarify");
   pending.set(request_id, { bot, kind: "clarify", timer: expireLater(bot, request_id, timeout) });
   ev(bot, "clarify.request", {
     request_id,
-    question: "Which environment should I deploy to?",
+    question,
     choices: ["staging", "production"],
     ...(timeout ? { timeout_s: timeout / 1000 } : {}),
   });

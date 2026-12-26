@@ -10,11 +10,13 @@ import { useEffect, useId, useImperativeHandle, useRef, useState, type KeyboardE
 import type { SlotProps } from "../../features";
 import type { ApprovalChoice, ApprovalJob, AskSubagent, ClarifyAnswers, ClarifyQuestion } from "../../lib/protocol";
 import { jobNames } from "../../lib/notify";
-import { approvalTitle, approvalTool, askOpen, keptJobs, terminalPreview, useStore, type ApprovalItem, type AskExpiry, type ClarifyItem } from "../../state/store";
+import { approvalTitle, approvalTool, askOpen, keptJobs, terminalPreview, useStore, type ApprovalItem, type ClarifyItem } from "../../state/store";
 import { answerOf, EMPTY, pickOf, pickText, type Pick } from "./answers";
 import { useAskGate } from "./askGate";
+import { EXPIRED_LABEL, Line, useFocusRequest } from "./cardParts";
 import { written } from "./written";
 import { respond } from "./respond";
+import { SecureCard } from "./SecureCard";
 import { choiceIndexForKey, parseChoice } from "./choices";
 import { riskOf } from "./risk";
 import { t, type Key } from "../../i18n";
@@ -32,46 +34,12 @@ const ALLOW_LABEL: Record<ApprovalChoice, Key> = {
   deny: "card.denied",
 };
 
-const EXPIRED_LABEL: Record<AskExpiry, Key> = {
-  timeout: "card.timedOut",
-  resolved: "card.answeredElsewhere",
-  cancelled: "card.notAnswered",
-};
-
 /** Shortcuts are stable across layouts. A request can offer fewer choices. Never add a persistent grant. */
 const BUTTONS: { choice: ApprovalChoice; label: Key; key: string }[] = [
   { choice: "deny", label: "card.deny", key: "1" },
   { choice: "once", label: "card.allowOnce", key: "2" },
   { choice: "session", label: "card.allowSession", key: "3" },
 ];
-
-/** Cards already scrolled to for a given focus request, so a re-mount does not steal focus again. */
-const handled = new Set<number>();
-
-/** Scrolls the card into view and focuses it when the Needs-you strip or ⌘J asked for it. */
-function useFocusRequest(bot: string, id: string, ref: RefObject<HTMLElement | null>, open: boolean) {
-  const req = useStore().ui.focusAsk;
-  useEffect(() => {
-    if (!open || !req || req.bot !== bot || req.id !== id || handled.has(req.seq)) return;
-    const el = ref.current;
-    if (!el) return;
-    handled.add(req.seq);
-    el.scrollIntoView({ block: "center" });
-    el.focus({ preventScroll: true });
-  }, [req, bot, id, open, ref]);
-}
-
-function Line({ icon, text, detail, testid }: { icon: string; text: string; detail?: string; testid: string }) {
-  return (
-    <div className="line card-line" data-testid={testid}>
-      <span className="line-ic">{icon}</span>
-      <span className="line-t">
-        {text}
-        {detail && <span className="card-line-d"> · {detail}</span>}
-      </span>
-    </div>
-  );
-}
 
 function useOpen(bot: string, item: ApprovalItem | ClarifyItem): boolean {
   const items = useStore().chats[bot]?.items ?? [];
@@ -504,6 +472,7 @@ function Interview({ bot, item, cardRef }: { bot: string; item: ClarifyItem; car
     >
       <AskedBy who={item.subagent} />
       <div className="card-title">{t("card.questions", { n: qs.length })}</div>
+      {qs.some((q) => asksSecret(q.question)) && <NotHere />}
       <ol className="iv-list">
         {qs.map((q, i) => (
           <li key={q.qid} className="iv-q" data-testid="iv-question">
@@ -597,6 +566,7 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
       <div className="card-title" lang={koText(item.question)}>
         {item.question}
       </div>
+      {asksSecret(item.question) && <NotHere />}
       {choices.length > 0 && (
         <QuestionInput
           q={q}
@@ -725,10 +695,24 @@ function Answered({ item }: { item: ClarifyItem }) {
   );
 }
 
+/** Words that ask for something no chat message should carry: the question gets a line that says where it belongs. */
+const SECRET = new RegExp([
+  String.raw`\b(?:passwords?|passcodes?|passphrases?|(?:one[- ]time|verification|security|recovery|backup) codes?|2fa|otps?)\b`,
+  String.raw`\b(?:api|access|secret|private)[- _]?keys?\b|\b(?:api|access|auth|bearer|refresh)[- _]?tokens?\b|\bpin (?:codes?|numbers?)\b`,
+  "비밀 ?번호|비번|패스워드|암호(?!화)|인증 ?(?:번호|코드)|보안 ?코드|일회용 ?(?:번호|코드)|핀 ?번호|(?:API|액세스|접근|비밀|시크릿) ?(?:키|토큰)",
+  "パスワード|パスコード|パスフレーズ|(?:認証|確認|セキュリティ|ワンタイム) ?コード|暗証番号|(?:API|アクセス|シークレット|秘密) ?(?:キー|鍵|トークン)",
+  "密码|密碼|口令|验证码|驗證碼|[密金][钥鑰]|私[钥鑰]|(?:访问|訪問|存取) ?(?:令牌|权杖|權杖)|API ?令牌",
+].join("|"), "i");
+/** "PIN" only in capitals: "pin this" is about something else. */
+export const asksSecret = (question: string) => SECRET.test(question) || /\bPINs?\b/.test(question);
+
+export const NotHere = () => <div className="secure-note" data-testid="ask-secret">{t("secure.notHere")}</div>;
+
 export default function Cards({ bot, item }: SlotProps["cards"]) {
   if (item.kind === "receipt") {
     const tool = approvalTool(item);
     return <Receipt choice={item.resolved} detail={tool ?? terminalPreview(item.command, 160)} />;
   }
+  if (item.kind === "secure") return <SecureCard bot={bot} item={item} />;
   return item.kind === "approval" ? <Approval bot={bot} item={item} /> : <Clarify bot={bot} item={item} />;
 }

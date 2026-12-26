@@ -4,7 +4,7 @@ import type { ActivitySlotProps, CardsSlotProps, RoutineLineSlotProps } from "..
 import { SourceIcon, Spinner } from "../../ui";
 import { elapsed, hhmm } from "../../app/time";
 import { t as tr } from "../../i18n";
-import { WORKING } from "../../state/store";
+import { secureTitle, WORKING } from "../../state/store";
 
 export function ActivityFallback({ item, live }: ActivitySlotProps) {
   const t = item.turn;
@@ -32,6 +32,7 @@ export function ActivityFallback({ item, live }: ActivitySlotProps) {
 
 export function CardFallback({ item }: CardsSlotProps) {
   const text =
+    item.kind === "secure" ? secureTitle(item.ask) :
     item.kind === "receipt" ? tr(item.resolved === "deny" ? "fb.denied" : "fb.allowed") :
     item.kind === "approval"
       ? item.resolved

@@ -121,6 +121,19 @@ test("answering in the chat card folds the panel copy; clicks in both places sen
   expect(await responds()).toHaveLength(1);
 });
 
+test("a question that asks for a secret says in the panel too that this is not the place for it", async ({ page }) => {
+  const said = page.getByTestId("needs-card").getByTestId("ask-secret");
+  for (const [question, times] of [["Which environment should I deploy to?", 0], ["What is the API key?", 1]] as const) {
+    await mock("mock.reset");
+    await open(page);
+    await openPanel(page);
+    await mock("mock.ask", { bot: "kami", kind: "clarify", question });
+    await expect(page.getByTestId("needs-question")).toHaveText(question);
+    await expect(said).toHaveCount(times);
+  }
+  await expect(said).toHaveText("Do not type a password or code here: the answer goes into the chat. Ask the bot to use a secure card.");
+});
+
 test("three questions step one line at a time; Change reopens one; the last answer sends all at once", async ({ page }) => {
   await open(page);
   await openPanel(page);

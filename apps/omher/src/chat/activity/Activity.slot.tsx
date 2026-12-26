@@ -3,7 +3,7 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import type { SlotProps } from "../../features";
 import { isStalled, liveWorkStatus, openAskKind } from "../../state/workStatus";
-import { ERRORS_KEPT, getStore, liveLabel, subagentEnded, THINKING, WORKING, type Step } from "../../state/store";
+import { ERRORS_KEPT, getStore, liveLabel, subagentEnded, THINKING, WAIT_LABEL, WORKING, type Step } from "../../state/store";
 import { maskSecrets } from "../../lib/secrets";
 import { ChevronRight, OmhBookIcon, SearchIcon, TerminalIcon } from "../../ui";
 import { elapsed } from "../../app/time";
@@ -533,7 +533,7 @@ export default function Activity({ bot, item, live, botChat, approvalAdjacent, r
   const tipId = useId();
   const action = live ? liveWorkStatus(t) : WORKING;
   const word = waiting
-    ? tr(waiting === "approval" ? "live.waitApproval" : "live.waitAnswer")
+    ? tr(WAIT_LABEL[waiting])
     : action === WORKING ? tr("ui.working") : action === THINKING ? tr("row.thinking") : action;
   const recent = botChat && live && !waiting ? recentActions(t.steps, word, showAgents ? 1 : 2) : [];
   const scan = botChat && live && !waiting && !isStalled(chat, now) && !parseOmhRecallStatus(word);

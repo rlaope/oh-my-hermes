@@ -1,7 +1,7 @@
 // A bot's work state at a glance: finished (the done mark), stuck (stall detection) and how many bots work (the
 // overview line and the tray). Pure selectors over the store; the store records `lastDone` at a turn's end and
 // `lastEventAt` on each bridge event for a chat with a running turn.
-import { askOpen, THINKING, WORKING, type AppState, type Chat, type Step, type Turn } from "./store";
+import { askOpen, THINKING, WORKING, type AppState, type AskKind, type Chat, type Step, type Turn } from "./store";
 import { failedSteps, headline, liveAction } from "../chat/activity/groups";
 import { maskSecrets } from "../lib/secrets";
 import { threadKey } from "../threads/types";
@@ -57,10 +57,10 @@ export function liveWorkStatus(turn: Turn): string {
   return liveAction(turn.steps) ?? status ?? WORKING;
 }
 
-/** The first approval or question of this chat still waiting on the person. */
-export function openAskKind(chat: Chat): "approval" | "clarify" | null {
+/** The first approval, question or secure prompt of this chat still waiting on the person. */
+export function openAskKind(chat: Chat): AskKind | null {
   for (const item of chat.items) {
-    if ((item.kind === "approval" || item.kind === "clarify") && askOpen(chat.items, item)) return item.kind;
+    if ((item.kind === "approval" || item.kind === "clarify" || item.kind === "secure") && askOpen(chat.items, item)) return item.kind;
   }
   return null;
 }

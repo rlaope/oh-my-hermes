@@ -1130,6 +1130,32 @@ export interface HerOpenResult extends ChatOpenResult {
   session: string;
 }
 
+/** Rule 121: Hermes' secure prompts, by the name of its server->client request. */
+export type SecureKind = "vault.save_login" | "vault.code" | "vault.unlock_prompt" | "secret" | "sudo";
+
+/** What a secure card may say. The site is Hermes' own reading of the page's address; no value is ever here. */
+export interface SecureAskFields {
+  kind: SecureKind;
+  /** The site's address and its host, in ASCII (an international name as punycode). */
+  origin?: string;
+  host?: string;
+  /** Only for an international name: the letters it is read as. */
+  reads_as?: string;
+  /** Words the bot or a skill wrote. Shown as theirs. */
+  words?: string;
+  /** The password manager to unlock. */
+  name?: string;
+  /** The key a skill needs, and that skill. */
+  env_var?: string;
+  skill?: string;
+  /** The command sudo would run. */
+  command?: string;
+  /** Seconds Hermes still waits; absent when this bridge does not know when the prompt was raised. */
+  left_s?: number;
+  /** A phone page may not answer it. */
+  computer_only?: true;
+}
+
 /** op name -> { params, result }. `bot` is always the profile name. `session` (optional) names a folder chat
  *  the bridge created with `folder.open`; without it an op acts on the bot's main chat. `id` is the frame's
  *  own request id, so no op takes a param named `id` (accounts use `account`). */
@@ -1319,6 +1345,24 @@ export interface OpMap {
   "device.declare": {
     params: { bot?: string; device: DeviceDeclaration | null };
     result: DeviceDeclareResult;
+  };
+  /** Rule 121: this page is a secure context and draws the secure cards. Sent on every new socket, before a chat is opened. */
+  "secure.ready": { params: Record<string, never>; result: Record<string, never> };
+  /** Rule 121: the one op that carries a login (`identifier` and `password`), or a code, key or password (`value`). It
+   *  goes into Hermes' response and nowhere else, and it is never sent again. `decline` alone answers "no". */
+  "secure.respond": {
+    params: {
+      bot: string;
+      request_id: string;
+      kind: SecureKind;
+      session?: string;
+      decline?: true;
+      value?: string;
+      identifier?: string;
+      password?: string;
+    };
+    /** `unconfirmed`: written to Hermes, which did not say it took it (the link dropped). */
+    result: { status: "taken" | "declined" | "unconfirmed" };
   };
   /** Rule 92: answer one pending server->client `device.*` ask from the local Rust authority / user. */
   "device.respond": {
@@ -2289,6 +2333,8 @@ export type BridgeEvent =
       questions?: ClarifyQuestion[];
       timeout_s?: number;
     })
+  /** Rule 121: Hermes asks the person for a login, a code, a manager's password, a skill's key or the sudo password. */
+  | (EventBase & SecureAskFields & { event: "secure.request"; request_id: string })
   /** An approval or question is no longer waiting (timed out, withdrawn, or answered somewhere else). */
   | (EventBase & { event: "prompt.expired"; request_id: string; reason: "timeout" | "cancelled" | "resolved" })
   /** `ended`: a SESSIONS agent exited cleanly (code 0) in the middle of a turn. */

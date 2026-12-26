@@ -137,7 +137,7 @@ const Transcript = memo(function Transcript({
   // the one row of the live run that carries the bot's ringed face
   const faceRow = liveFaceRow(items, chat?.turn, typing, writing);
   // an approval or a question waits on the person: the turn is blocked, not busy, so the face's ring stops
-  const asking = chat?.turn && chat.items.find((i) => (i.kind === "approval" || i.kind === "clarify") && askOpen(chat.items, i));
+  const asking = chat?.turn && chat.items.find((i) => (i.kind === "approval" || i.kind === "clarify" || i.kind === "secure") && askOpen(chat.items, i));
   // an answer landed mid-turn and the bot works on: that bubble keeps the live face (no live row holds it then); a
   // turn waiting on the person shows no live face, as its live line does
   // when the turn ends that face settles in place (SETTLE_MS) before the still face takes over, as in the sidebar
@@ -398,6 +398,7 @@ const Transcript = memo(function Transcript({
       }
       case "receipt":
       case "approval":
+      case "secure":
       case "clarify": {
         const C = slots.cards ?? CardFallback;
         return <C bot={bot.name} item={it} />;
