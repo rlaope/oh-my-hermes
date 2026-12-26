@@ -143,14 +143,24 @@ def installed_distribution_version(directory: str) -> str:
     can hold an `oh_my_hermes.egg-info` beside an `omh/` shim, and an editable
     install's metadata names a package that lives elsewhere; neither is the
     package in that directory, so neither counts.
+
+    Homebrew deletes RECORD from everything it installs and writes `brew` into
+    INSTALLER (its `cleaner.rb`), so there the package itself, beside that
+    metadata, is the evidence. A missing RECORD of any other installer is not.
     """
     import importlib.metadata
 
     for found in importlib.metadata.distributions(name=DISTRIBUTION_NAME, path=[directory]):
         if not str(getattr(found, "_path", "")).endswith(".dist-info"):
             continue
-        record = found.read_text("RECORD") or ""
-        if any(line.split(",", 1)[0] == "omh/__init__.py" for line in record.splitlines()):
+        record = found.read_text("RECORD")
+        if record is None:
+            held = (found.read_text("INSTALLER") or "").strip() == "brew" and os.path.isfile(
+                os.path.join(directory, "omh", "__init__.py")
+            )
+        else:
+            held = any(line.split(",", 1)[0] == "omh/__init__.py" for line in record.splitlines())
+        if held:
             return str(found.version or "")
     return ""
 

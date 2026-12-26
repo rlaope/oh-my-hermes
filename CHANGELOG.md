@@ -32,6 +32,12 @@ All notable changes will be documented here.
 - **Breaking: `/persistent outcome` of 7.0.0 is gone,** with its `approve`, `reject`
   and `unwatch`. The entry above takes its place. What it still watches in a home ends
   with the first check after the update, and its chat hears once how to go on.
+- **OMH from Homebrew runs `omh_loop` and `omh_decision_gate` inside Hermes.** Homebrew
+  deletes the file OMH knew its own package by, so the plugin never learned where the
+  package is, the tools answered `service_unavailable`, and `omh doctor` said nothing.
+  Run `omh update` and restart the gateway once; until then `omh doctor` calls the
+  plugin stale.
+
 - **Discord, Telegram and Slack hand project work over too.** After `omh setup`
   only the terminal chat and the app could file a card; in a messenger the chat did
   the work itself and nothing said so. Now ten chats can, connected before or after.
