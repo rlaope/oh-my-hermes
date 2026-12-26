@@ -1774,6 +1774,7 @@ export const zh: Record<Key, string> = {
   "card.recommended": "推荐",
   "card.pickOne": "单选",
   "card.submit": "提交",
+  "card.atEnd": "时间到时，目前的回答会发送给机器人。",
   "card.answered": "已回答 {given}/{n}",
   "card.givenOfTotal": "{n} 项中的 {given} 项",
   "card.skipped": " · {n} 个将跳过",

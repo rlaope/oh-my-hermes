@@ -2336,6 +2336,8 @@ export type BridgeEvent =
       multi_select?: boolean;
       /** Set when the bot asks several questions at once (an interview); `question` is then the first. */
       questions?: ClarifyQuestion[];
+      /** The id of the one question, for `clarify.save`; an interview's are in `questions`. */
+      qid?: string;
       timeout_s?: number;
       /** Seconds until Hermes stops waiting; absent when that is not known or there is no limit. */
       left_s?: number;

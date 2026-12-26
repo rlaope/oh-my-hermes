@@ -1971,7 +1971,8 @@ const OPS = {
     if (p.existing_only === true && noBotChat.has(b.name)) throw new OpError("not_found", "this bot has no Bot Chat yet");
     const m = models[b.name];
     // asks still waiting on the person go out again after the reply (the bridge's replay)
-    const waiting = [...pending.keys()].map((id) => asked.get(id)).filter((e) => e && e.bot === b.name && !e.session);
+    const waiting = [...pending].map(([id, w]) => { const e = asked.get(id); return e && w.until ? { ...e, left_s: Math.max(0, (w.until - Date.now()) / 1000) } : e; })
+      .filter((e) => e && e.bot === b.name && !e.session);
     if (waiting.length) setTimeout(() => waiting.forEach(broadcast), 0);
     return {
       session_id: `main-${b.name}`,
@@ -2347,6 +2348,16 @@ const OPS = {
       const given = wait.qids.filter((q) => answers?.[q] != null).length;
       resumeClarify(b.name, `${given} of ${wait.qids.length} answers`);
     } else resumeClarify(b.name, p.answer ?? Object.values(answers).find((v) => v !== null) ?? "");
+    return {};
+  },
+  "clarify.save": (p) => {
+    const b = needBot(p);
+    const wait = pending.get(needStr(p, "request_id"));
+    if (!wait || wait.bot !== b.name || wait.kind !== "clarify") throw new OpError("already_resolved", "This request is no longer pending.");
+    const card = asked.get(p.request_id);
+    if (!(wait.qids ?? ["q0"]).includes(p.question_id)) throw new OpError("bad_request", "no such question");
+    card.answers = { ...card.answers, [p.question_id]: p.answer };
+    if (p.answer === null) delete card.answers[p.question_id];
     return {};
   },
   "device.declare": (p) => {
@@ -5004,11 +5015,16 @@ function raiseSecure(bot, card, timeout) {
   return request_id;
 }
 
+/** As the bridge: with a known end the bot gets the picks when time runs out, without one only on Submit. */
+const savesFor = (timeout) => (timeout ? { saves: "timeout", left_s: timeout / 1000 } : { saves: "submit" });
+
 function raiseClarify(bot, timeout, question = "Which environment should I deploy to?") {
   const request_id = nextId("clarify");
-  pending.set(request_id, { bot, kind: "clarify", timer: expireLater(bot, request_id, timeout) });
+  pending.set(request_id, { bot, kind: "clarify", timer: expireLater(bot, request_id, timeout), ...(timeout ? { until: Date.now() + timeout } : {}) });
   ev(bot, "clarify.request", {
     request_id,
+    qid: "q0",
+    ...savesFor(timeout),
     question,
     choices: ["staging", "production"],
     ...(timeout ? { timeout_s: timeout / 1000 } : {}),
@@ -5024,10 +5040,11 @@ const INTERVIEW = [
 ];
 function raiseInterview(bot, timeout) {
   const request_id = nextId("interview");
-  pending.set(request_id, { bot, kind: "clarify", qids: INTERVIEW.map((q) => q.qid), timer: expireLater(bot, request_id, timeout) });
+  pending.set(request_id, { bot, kind: "clarify", qids: INTERVIEW.map((q) => q.qid), timer: expireLater(bot, request_id, timeout), ...(timeout ? { until: Date.now() + timeout } : {}) });
   ev(bot, "status", { text: "Planning the release note…" });
   ev(bot, "clarify.request", {
     request_id,
+    ...savesFor(timeout),
     question: INTERVIEW[0].question,
     questions: INTERVIEW,
     ...(timeout ? { timeout_s: timeout / 1000 } : {}),

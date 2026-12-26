@@ -21826,7 +21826,7 @@ class Bridge:
         first = questions[0]
         fields = {"request_id": rid, "question": first["question"]}
         if len(questions) == 1:
-            fields.update({k: first[k] for k in ("choices", "multi_select") if k in first})
+            fields.update({k: first[k] for k in ("qid", "choices", "multi_select") if k in first})
         else:
             fields["questions"] = questions
         key, now = (conn.name, rid), self.clock()

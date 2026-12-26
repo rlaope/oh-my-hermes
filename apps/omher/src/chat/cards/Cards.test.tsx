@@ -2,7 +2,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { setLang } from "../../i18n";
-import Cards, { asksSecret, foldedRows } from "./Cards.slot";
+import { asksSecret } from "./asksSecret";
+import Cards, { foldedRows } from "./Cards.slot";
 import { loopback } from "./SecureCard";
 import type { ApprovalItem, ClarifyItem, SecureItem } from "../../state/store";
 
@@ -215,7 +216,7 @@ describe("a question that asks for a secret", () => {
   it("is told apart from one that only talks near it", () => {
     for (const q of [
       "What is your password?", "Send me the one-time code", "Passwords for both sites?", "Paste the API key", "What is the access token?",
-      "Paste the token", "Please send me your GitHub token.", "What is the CVV?", "CVC on the back?", "What is OPENAI_API_KEY?", "Set AWS_SECRET_ACCESS_KEY to what?",
+      "Paste the token", "What is your GitHub token?", "What’s the bot token", "Please send me your GitHub token.", "What is the CVV?", "CVC on the back?", "What is OPENAI_API_KEY?", "Set AWS_SECRET_ACCESS_KEY to what?",
       "GITHUB_TOKEN?", "What should DB_PASSWORD be?", "토큰을 붙여 주세요", "トークンを貼ってください", "请粘贴令牌",
       "What is the sudo PIN?", "Which PIN code opens it?", "Enter the security code",
       "비밀번호를 알려 주세요", "인증번호가 뭐예요?", "API 키를 붙여 주세요", "액세스 토큰이 필요해요", "PIN을 알려 주세요", "암호를 알려 주세요", "API key를 주세요",
@@ -224,7 +225,7 @@ describe("a question that asks for a secret", () => {
     ])
       expect(asksSecret(q), q).toBe(true);
     for (const q of [
-      "Which environment should I deploy to?", "Which token budget?", "Pass or fail?", "Should I pin this message?", "Which key should open the menu?",
+      "Which environment should I deploy to?", "Which token budget?", "What is the token budget?", "What is your daily token limit?", "Pass or fail?", "Should I pin this message?", "Which key should open the menu?",
       "Enter the token budget", "Should I send a token count?", "Should MAX_TOKENS be 4096?", "Which SORT_KEY?", "Give the token limit a name?", "토큰 한도를 입력할까요?",
       "어느 코드를 고칠까요?", "암호화폐 시세를 볼까요?", "어느 토큰 한도로 할까요?", "どのコードを直しますか？", "要修改哪段代码？",
     ])

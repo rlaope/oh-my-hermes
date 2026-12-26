@@ -316,7 +316,7 @@ Every event also carries `bot` and, for a folder chat, `session`.
 | `chat.bg` | `peer_host?`, `bg_waiting` |
 | `chat.lost` | `peer_host?`, `lost` |
 | `chat.reset` | `peer_host?`, `session_id?`, `target_session_id?`, `previous_target_session_id?` |
-| `clarify.request` | `peer_host?`, `request_id`, `question`, `subagent?`, `choices?`, `multi_select?`, `questions?`, `timeout_s?`, `left_s?`, `saves?`, `answers?` |
+| `clarify.request` | `peer_host?`, `request_id`, `question`, `subagent?`, `choices?`, `multi_select?`, `questions?`, `qid?`, `timeout_s?`, `left_s?`, `saves?`, `answers?` |
 | `command.output` | `peer_host?`, `id`, `text`, `command?` |
 | `delta` | `peer_host?`, `text`, `segment_id?` |
 | `device.authorize` | `peer_host?`, `request_id`, `device_id`, `session_key?`, `tool`, `summary`, `detail?`, `tool_call_id?` |

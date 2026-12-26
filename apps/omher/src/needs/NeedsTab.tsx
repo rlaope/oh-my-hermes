@@ -25,7 +25,8 @@ import { koText } from "../chat/parts/textLang";
 import { composing } from "../lib/ime";
 import { answerOf, EMPTY, pickText } from "../chat/cards/answers";
 import { respond } from "../chat/cards/respond";
-import { asksSecret, foldedRows, NotHere, QuestionInput, type QuestionKeys } from "../chat/cards/Cards.slot";
+import { asksSecret } from "../chat/cards/asksSecret";
+import { AtEnd, foldedRows, NotHere, QuestionInput, type QuestionKeys } from "../chat/cards/Cards.slot";
 import { answerLine, changeLine, EMPTY_DRAFT, multiOf, openLine, questionsOf, recommendedAt, selectAnswered, selectNeeds, stepAnswers, type NeedAsk } from "./asks";
 import { blockedKey, useBlockedAsks, useBoardNow, type BlockedAsk } from "../items/blocked";
 import { age } from "../sidebar/Needs";
@@ -223,6 +224,7 @@ function NeedCard({ ask, bot, now, onError }: { ask: NeedAsk; bot: Bot; now: num
           {context}
         </div>
       )}
+      <AtEnd item={item} />
       {several ? (
         <ol className="nd-steps">
           {qs.map((q, i) => {

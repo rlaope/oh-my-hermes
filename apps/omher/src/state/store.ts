@@ -19,6 +19,8 @@ import { findTokens, toWire } from "../chat/parts/skillTokens";
 import { isRemote } from "../peers/peerKey";
 import { forBots, parseResume, RESUME_KEY, type ResumeSnap } from "../app/resume";
 import { getDraft, roomDraftKey, setDraft, takeRoomDraft } from "../app/drafts";
+import { answerOf, pickOf } from "../chat/cards/answers";
+import { asksSecret } from "../chat/cards/asksSecret";
 import { modeIsKnown, modeKnown, phonePage, remoteOnly, serverMode } from "../app/remote";
 import { NARROW_QUERY } from "../app/narrow";
 import { openModelPicker } from "../lib/modelPickerEvent";
@@ -388,6 +390,10 @@ export type ClarifyItem = {
   /** An interview's answers so far, the same in the chat card and the Needs-you panel: each question's pick, and the
    *  questions the panel's steps closed (folded to "question → answer"). */
   draft?: ClarifyDraft;
+  /** The one question's id, when the bridge keeps its answer. */
+  qid?: string;
+  /** The bridge keeps the picks (`clarify.save`): the bot also gets them when time runs out, or only on Submit. */
+  saves?: "timeout" | "submit";
 };
 /** Rule 121: Hermes asks for a login, a code, a key or a password. What the person types is never here: it goes from
  *  the card's input to the bridge (`respondSecure`). */
@@ -2209,6 +2215,25 @@ function reasked(c: Chat, kind: "approval" | "clarify", requestId: string): Chat
   return withItems(c, c.items.filter((i) => i !== old && !(kind === "clarify" && i.kind === "assistant" && i.id === note)));
 }
 
+/** Every question of an ask with the key its pick has in the draft ("q" for a single one) and its id at the bridge. */
+const askQuestions = (it: Pick<ClarifyItem, "question" | "choices" | "multi" | "questions" | "qid">) =>
+  (it.questions ?? [{ qid: "q", question: it.question, choices: it.choices, multi_select: it.multi }]).map((q) => {
+    const choices = q.choices?.filter((c) => c.trim()) ?? [];
+    return { key: q.qid, id: it.questions ? q.qid : it.qid, question: q.question, choices, multi: !!q.multi_select && choices.length > 0 };
+  });
+
+/** The picks the bridge kept, under the ones this page already has (which may be newer, or never saved). */
+function savedDraft(ev: Extract<BridgeEvent, { event: "clarify.request" }>, mine?: ClarifyDraft): ClarifyDraft | undefined {
+  const picks: Record<string, ClarifyPick> = {};
+  const qs = (ev.questions?.length ?? 0) > 1 ? ev.questions : undefined;
+  for (const q of askQuestions({ question: ev.question, choices: ev.choices, multi: ev.multi_select, questions: qs, qid: ev.qid })) {
+    const a = q.id === undefined ? undefined : ev.answers?.[q.id];
+    if (typeof a === "string") picks[q.key] = pickOf(a, q.choices, q.multi);
+  }
+  if (!Object.keys(picks).length) return mine;
+  return { picks: { ...picks, ...mine?.picks }, done: mine?.done ?? Object.keys(picks) };
+}
+
 /** Hermes compares delivered interim text without regard to whitespace. */
 const sameProgressText = (a: string, b: string) => a.trim().replace(/\s+/g, " ") === b.trim().replace(/\s+/g, " ");
 
@@ -2615,7 +2640,11 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
     case "clarify.request":
       return touchChat(state, bot, (c0) => {
         const c = reasked(c0, "clarify", ev.request_id);
-        if (c.items.some((i) => i.kind === "clarify" && i.request_id === ev.request_id)) return c;
+        const kept = c0.items.find((i): i is ClarifyItem => i.kind === "clarify" && i.request_id === ev.request_id);
+        const saved = savedDraft(ev, kept?.draft);
+        const saves = { ...(ev.qid ? { qid: ev.qid } : {}), ...(ev.saves ? { saves: ev.saves } : {}), ...(saved ? { draft: saved } : {}) };
+        if (c.items.some((i) => i.kind === "clarify" && i.request_id === ev.request_id))
+          return kept && ev.saves && kept.answer === undefined ? withItems(c, c.items.map((i) => (i === kept ? { ...i, ...saves } : i))) : c;
         // The words written right before the question are its context. Hermes asks through a tool call, and the
         // commentary beside a tool call is dropped (`cut`, see tool.start), so the card used to arrive alone with
         // the explanation the person was supposed to read gone. Keep that commentary as a row above the card.
@@ -2635,6 +2664,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
           ...(qs.length > 1 ? { questions: qs } : {}),
           ...(ev.subagent?.id ? { subagent: ev.subagent } : {}),
           ...(c.turn || !bot.startsWith("agent:") ? {} : { outside: true }),
+          ...saves,
         };
         const noted: MessageItem = { kind: "assistant", id: `clarify-note-${ev.request_id}`, ts: now / 1000, text: note };
         const withNote = note ? withItems(asked, [...asked.items, noted]) : asked;
@@ -4538,6 +4568,8 @@ export function onBridgeEvent(fn: (ev: BridgeEvent) => void): () => void {
   return () => bridgeListeners.delete(fn);
 }
 
+const SAVE_PICK_MS = 300;
+
 export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store {
   const now = opts.now ?? Date.now;
   let state = initialState();
@@ -5136,6 +5168,31 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // Hermes had stopped waiting (the bridge closes the card): said in the person's language
       if ((e as { code?: unknown } | null)?.code === "already_resolved") dispatch({ type: "error", message: tr("ask.noLongerOpen") });
       else fail(e);
+    }
+  };
+
+  /** Hands a changed pick to the bridge a moment later, so it outlives a reload. Never one for a question that seems to
+   *  ask for a secret. A save that fails is not said: the pick is still here, and the bridge raises the ask again when
+   *  the link is back. */
+  const saveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const openAsk = (b: string, requestId: string) =>
+    state.chats[b]?.items.find((i): i is ClarifyItem => i.kind === "clarify" && i.request_id === requestId);
+  const savePicks = (b: string, requestId: string, before: ClarifyDraft | undefined) => {
+    const it = openAsk(b, requestId);
+    if (!it?.saves || it.answer !== undefined) return;
+    for (const q of askQuestions(it)) {
+      const { id } = q;
+      const now = (d?: ClarifyDraft) => answerOf(d?.picks[q.key] ?? { chosen: [], other: "" }, q.multi);
+      if (id === undefined || asksSecret(q.question) || now(it.draft) === now(before)) continue;
+      const key = `${b}\u0000${requestId}\u0000${id}`;
+      clearTimeout(saveTimers.get(key));
+      saveTimers.set(key, setTimeout(() => {
+        saveTimers.delete(key);
+        const at = openAsk(b, requestId);
+        if (!at || at.sending || at.answer !== undefined || at.expired) return;
+        void bridge.request("clarify.save", { ...chatTarget(b, botNames(state)), request_id: requestId, question_id: id, answer: now(at.draft) },
+          { immediate: true, timeoutMs: 15_000 }).catch(() => {});
+      }, SAVE_PICK_MS));
     }
   };
 
@@ -5856,6 +5913,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         }
         // a thread's turn started: a message held for it while it was on its way (a split thread) is steered in now
         if (ev.event === "turn.start" && ev.session) steerNext(folderKey(ev.bot, ev.session));
+        // asked again (the link is back): picks made here meanwhile are saved now
+        if (ev.event === "clarify.request" && ev.saves) savePicks(ev.session ? folderKey(ev.bot, ev.session) : ev.bot, ev.request_id, savedDraft(ev));
         // a removed thread's late events (its turn's end) leave no blank chat behind
         if (ev.session && goneThreads.has(folderKey(ev.bot, ev.session))) dispatch({ type: "chat.forget", bot: folderKey(ev.bot, ev.session) });
         for (const l of [...bridgeListeners]) l(ev);
@@ -6262,7 +6321,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         return code === "not_open" || code === "expired" ? "late" : "lost";
       }
     },
-    draftClarify: (requestId, draft, bot) => dispatch({ type: "clarify.draft", bot, request_id: requestId, draft }),
+    draftClarify(requestId, draft, bot) {
+      const before = openAsk(bot, requestId)?.draft;
+      dispatch({ type: "clarify.draft", bot, request_id: requestId, draft });
+      savePicks(bot, requestId, before);
+    },
     loadElsewhere,    loadRoutines,
     loadAutomations,
     loadAutomationsProof,

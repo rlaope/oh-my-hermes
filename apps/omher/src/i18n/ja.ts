@@ -1774,6 +1774,7 @@ export const ja: Record<Key, string> = {
   "card.recommended": "おすすめ",
   "card.pickOne": "1 つ選択",
   "card.submit": "送信",
+  "card.atEnd": "時間切れになると、ここまでの回答がボットに送られます。",
   "card.answered": "{n} 件中 {given} 件回答済み",
   "card.givenOfTotal": "{n} 件中 {given} 件",
   "card.skipped": " · {n} 件はスキップ",

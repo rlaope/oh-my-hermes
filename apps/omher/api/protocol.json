@@ -399,6 +399,10 @@
           "optional": true,
           "type": "string"
         },
+        "qid": {
+          "optional": true,
+          "type": "string"
+        },
         "question": {
           "optional": false,
           "type": "string"

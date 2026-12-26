@@ -1,5 +1,5 @@
 // A bot's question cards in the store: what is sent, and what the card says when Hermes no longer waits.
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStore, selectAsks, type BridgeLike, type ClarifyItem } from "./store";
 import type { BridgeEvent } from "../lib/protocol";
 import type { BridgeStatus } from "../lib/bridge";
@@ -52,5 +52,68 @@ describe("a question Hermes no longer waits for", () => {
     expect(card().answer).toBeUndefined();
     expect(selectAsks(store.getState())).toEqual([]);
     expect(store.getState().lastError).toBe("this question is no longer open");
+  });
+});
+
+describe("picks of an open question", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+  const saves = { saves: "timeout" as const, left_s: 90 };
+  const pick = (chosen: string[], other = "") => ({ chosen, other });
+
+  it("are handed to the bridge a moment after a change, only what changed, and not once Submit is out", async () => {
+    const { store, emit, calls } = await open();
+    emit({ ...ASK, ...saves } as BridgeEvent);
+    const draft = (picks: Record<string, { chosen: string[]; other: string }>) => store.actions.draftClarify("srq-1", { picks, done: [] }, "kami");
+    draft({ q0: pick(["Users"]) });
+    for (const other of ["t", "th", "the beta"]) draft({ q0: pick(["Users"]), q1: pick([], other) });
+    expect(calls).toEqual([]);
+    vi.advanceTimersByTime(500);
+    const to = { bot: "kami", request_id: "srq-1" };
+    expect(calls).toEqual([
+      { op: "clarify.save", params: { ...to, question_id: "q0", answer: "Users" } },
+      { op: "clarify.save", params: { ...to, question_id: "q1", answer: "the beta" } },
+    ]);
+    draft({ q0: pick([]), q1: pick([], "the beta") });
+    vi.advanceTimersByTime(500);
+    expect(calls.slice(2)).toEqual([{ op: "clarify.save", params: { ...to, question_id: "q0", answer: null } }]);
+    draft({ q0: pick(["Team"]), q1: pick([], "the beta") });
+    await store.actions.respondClarify("srq-1", { q0: "Team", q1: "the beta" }, "kami");
+    vi.advanceTimersByTime(500);
+    expect(calls.slice(3).map((c) => c.op)).toEqual(["clarify.respond"]);
+  });
+
+  it("stay in the page for a question that seems to ask for a secret, and where the bridge keeps none", async () => {
+    for (const ask of [
+      { ...ASK, ...saves, questions: [{ qid: "q0", question: "What is your GitHub token?" }, { qid: "q1", question: "Which repo?" }] },
+      ASK,
+    ]) {
+      const { store, emit, calls } = await open();
+      emit(ask as BridgeEvent);
+      store.actions.draftClarify("srq-1", { picks: { q0: pick([], "made-up-value") }, done: [] }, "kami");
+      vi.advanceTimersByTime(500);
+      expect(calls).toEqual([]);
+    }
+  });
+
+  it("come back when the chat is read again, under what the page already has, which is then saved", async () => {
+    const { store, emit, calls, card } = await open();
+    const again = { ...ASK, ...saves, answers: { q0: "Users", q1: "the beta" } } as BridgeEvent;
+    emit(again); // a fresh page
+    expect(card().draft).toEqual({ picks: { q0: pick(["Users"]), q1: pick([], "the beta") }, done: ["q0", "q1"] });
+    store.actions.draftClarify("srq-1", { picks: { ...card().draft!.picks, q0: pick(["Team"]) }, done: [] }, "kami");
+    emit(again); // the link was gone before that change was saved
+    expect(card().draft!.picks).toEqual({ q0: pick(["Team"]), q1: pick([], "the beta") });
+    vi.advanceTimersByTime(500);
+    expect(calls).toEqual([{ op: "clarify.save", params: { bot: "kami", request_id: "srq-1", question_id: "q0", answer: "Team" } }]);
+  });
+
+  it("of a single question use its own id at the bridge", async () => {
+    const { store, emit, calls, card } = await open();
+    emit({ event: "clarify.request", bot: "kami", request_id: "srq-1", question: "Sections?", choices: ["Fixes", "Thanks"], multi_select: true, qid: "q0", saves: "timeout", answers: { q0: '["Fixes"]' } });
+    expect(card().draft!.picks).toEqual({ q: pick(["Fixes"]) });
+    store.actions.draftClarify("srq-1", { picks: { q: pick(["Fixes", "Thanks"]) }, done: [] }, "kami");
+    vi.advanceTimersByTime(500);
+    expect(calls[0].params).toMatchObject({ question_id: "q0", answer: '["Fixes","Thanks"]' });
   });
 });
