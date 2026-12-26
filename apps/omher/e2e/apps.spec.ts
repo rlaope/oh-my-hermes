@@ -208,3 +208,17 @@ test("a Hermes without a catalog: the bot's own servers with their state, Sign i
   await expect(page.getByTestId("apps-none")).toHaveText("Friren has no apps yet.");
   await expect(page.getByTestId("apps-add-cmd")).toContainText("hermes -p friren mcp add");
 });
+
+test("a plugin's server says the plugin manages it and opens Plugins for that bot", async ({ page }) => {
+  await mock("mock.mcp", {
+    supported: true,
+    servers: { kami: [{ name: "wiki", transport: "http", tools: 0, connected: false, disabled: false, needs_auth: true, status: "failed", source: "plugin", plugin: "team-wiki", description: "", auth: "oauth", oauth_tokens_present: true, env_keys: [] }] },
+    probes: {},
+  });
+  await openApps(page);
+  await expect(page.getByTestId("mcp-plugin-note-wiki")).toHaveText("The team-wiki plugin manages this server. Turn it off or remove it in Plugins.");
+  await expect(page.getByTestId("app-cmd-wiki")).toHaveText(/hermes -p kami mcp login wiki/);
+  await page.screenshot({ path: test.info().outputPath("plugin-server.png") });
+  await page.getByTestId("mcp-plugins-wiki").click();
+  await expect(page.getByTestId("plugins")).toBeVisible();
+});

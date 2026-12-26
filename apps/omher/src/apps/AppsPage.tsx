@@ -13,7 +13,7 @@ import { AskBox, BotChip, errorLine, PageHead } from "../pages/kit";
 import { CopyButton } from "../chat/parts/Copy";
 import { openShellAt } from "../tasks/TasksPage";
 import { matchesSearch, searchKey } from "../lib/textMatch";
-import { actionsOf, liveState, markOf, sections, titleOf, type Card } from "./tiers";
+import { actionsOf, inCommand, liveState, markOf, sections, titleOf, type Card } from "./tiers";
 import "../pages/pages.css";
 
 type Verb = "install" | "login" | "remove";
@@ -323,6 +323,8 @@ export function AppsPage() {
                           probeDisabled={!!botProbing}
                           probe={probeResults[pKey] ?? null}
                           onTest={() => void testMcp(srv.name)}
+                          bot={scope.name}
+                          onPlugins={() => s.openPlugins(scope.name)}
                         />
                       );
                     })}
@@ -423,19 +425,26 @@ function McpProbeList({ probe }: { probe: McpTestResult }) {
   );
 }
 
-function LiveMcpCard({
+/** A server only the bot's gateway knows. One a plugin brought has no Sign in or Remove here (`hermes mcp remove` takes
+ *  only the config's own servers): the card says whose it is and opens Plugins. */
+export function LiveMcpCard({
   server,
+  bot,
   probing,
   probeDisabled,
   probe,
   onTest,
+  onPlugins,
 }: {
   server: McpRuntimeServer;
+  bot: string;
   probing: boolean;
   probeDisabled: boolean;
   probe: McpTestResult | null;
   onTest: () => void;
+  onPlugins: () => void;
 }) {
+  const cmd = server.plugin && server.needs_auth && inCommand(server.name) ? loginCmd(bot, server.name) : "";
   const badge = liveStatusLabel(server);
   const label = titleOf(server.name);
   return (
@@ -455,9 +464,28 @@ function LiveMcpCard({
           </span>
           {server.transport && <span className="ap-meta-chip">{server.transport}</span>}
         </div>
+        {server.plugin && (
+          <p className="pg-foot" data-testid={`mcp-plugin-note-${server.name}`}>
+            {t("apps.pluginServer", { plugin: server.plugin })}
+          </p>
+        )}
+        {cmd && (
+          <div className="ap-term ap-card-term">
+            <span>{t("apps.pluginSignin")}</span>
+            <code className="ap-cmd" data-testid={`app-cmd-${server.name}`}>
+              {cmd}
+              <CopyButton text={() => cmd} />
+            </code>
+          </div>
+        )}
         {probe && <McpProbeList probe={probe} />}
       </div>
       <div className="pl-ctl">
+        {server.plugin && (
+          <button type="button" className="pg-btn" onClick={onPlugins} data-testid={`mcp-plugins-${server.name}`}>
+            {t("apps.openPlugins")}
+          </button>
+        )}
         <button
           type="button"
           className="pg-btn"

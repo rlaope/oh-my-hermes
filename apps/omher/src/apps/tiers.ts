@@ -77,6 +77,9 @@ export const markOf = (name: string): string => MARKS[name] ?? name;
 /** What `hermes mcp` takes from omher (the bridge's MCP_NAME); a server named otherwise in the config only shows its state. */
 const RUNS = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
+/** A name that can stand in a command the person copies into a shell: a plugin chose it, so nothing a shell reads. */
+export const inCommand = (name: string) => /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(name);
+
 /** The files' state with what the bot's gateway saw: a sign-in it had rejected needs a new one, whatever token file is
  *  there, and a server it is connected to needs none. Not added, turned off and unreadable stay what the files say. */
 export function liveState(state: AppState, live?: McpRuntimeServer | null): AppState {

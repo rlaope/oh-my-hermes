@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { AppRow, AppSkill, AppState, Bot, McpRuntimeServer } from "../lib/protocol";
-import { addCmd, AppCard, doneWords } from "./AppsPage";
+import { addCmd, AppCard, doneWords, LiveMcpCard } from "./AppsPage";
 import { actionsOf, liveState, markOf, sections, tierOf, titleOf, type Card } from "./tiers";
 
 const app = (name: string, state: AppState, auth: AppRow["auth"] = "oauth", asks: string[] = [], terminal = false, device = false): AppRow => ({
@@ -129,6 +129,20 @@ describe("a state nobody read is never shown as connected", () => {
   it("a name `hermes mcp` cannot take from omher shows its state and no button", () => {
     expect(actionsOf(app("my.server", "installed"))).toEqual([]);
     expect(actionsOf(app("-x", "installed"))).toEqual([]);
+  });
+
+  it("a plugin's server says who manages it, opens Plugins, and gives the sign-in command only when it needs one", () => {
+    const plug = (over: Partial<McpRuntimeServer>) =>
+      renderToStaticMarkup(<LiveMcpCard server={row(over)} bot="demo-bot" probing={false} probeDisabled={false} probe={null} onTest={() => {}} onPlugins={() => {}} />);
+    const ok = plug({ source: "plugin", plugin: "demo-plugin", connected: true, status: "connected" });
+    expect(ok).toContain("The demo-plugin plugin manages this server.");
+    expect(ok).toContain('data-testid="mcp-plugins-notion"');
+    expect(ok).not.toContain("mcp login");
+    const out = { source: "plugin", plugin: "demo-plugin", needs_auth: true, status: "failed" };
+    expect(plug(out)).toContain("hermes -p demo-bot mcp login notion");
+    // a name with anything a shell reads is never put in a command to copy
+    expect(plug({ ...out, name: "x; rm -rf ~" })).not.toContain("mcp login");
+    expect(plug({ plugin: null })).not.toContain("mcp-plugins-");
   });
 
   it("the command that adds an app is one this Hermes has", () => {

@@ -477,11 +477,14 @@ Rules the code keeps:
   `cron/jobs.json` and changes a job only with that bot's `cron.manage` (add, pause, resume, remove); Run now and
   Edit are chat messages. The Plugins page reads the catalog cache and the profile's plugin folder names and changes
   a plugin only with the bot's `plugins.manage`; installs are catalog-only, inspected first and confirmed.
-- **Apps through the bot's own Hermes.** The Apps page (`src/apps/`, the plug in the sidebar's foot) lists Hermes' MCP
-  catalog and its integration skills (Google Workspace, Obsidian, Apple Notes and the rest) for one bot, grouped work
-  apps, ops and data, then the rest, each with its state: not connected, connected, turned off, needs sign-in, or state
-  unknown when the bot's config cannot be read. Connect, Sign in and Remove run that bot's own
-  `hermes -p <bot> mcp install|login|remove <name>` (`BOUNDARY.md` rule 41); the sign-in is Hermes' own browser page,
+- **Apps through the bot's own Hermes.** The Apps page (`src/apps/`, the plug in the sidebar's foot) lists the MCP
+  servers of one bot and Hermes' integration skills (Google Workspace, Obsidian, Apple Notes and the rest), each with its
+  state. A server in the bot's config shows as "Added, not checked"; it shows as connected only when the bot's gateway
+  says so (rule 90). The other states are needs sign-in, turned off, and state unknown when its switch cannot be read.
+  Sign in and Remove run that bot's own `hermes -p <bot> mcp login|remove <name>` (`BOUNDARY.md` rule 41). Hermes dropped
+  its MCP catalog in December 2026: without one the page shows the `hermes mcp add` command for a new server, and an
+  older Hermes that has it also lists its entries with Connect (`mcp install`). A plugin's server is managed on the
+  Plugins page; the sign-in is Hermes' own browser page,
   a value an install asks for is typed in a terminal, and omher never sees a key or a token. Skills only show their
   state.
 - **Computer use through Hermes' own commands.** Settings › Computer (`src/settings/computer/`) says whether a bot may
