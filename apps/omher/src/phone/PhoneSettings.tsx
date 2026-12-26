@@ -4,13 +4,18 @@ import { LABEL, PhoneInstallHelp } from "../home/PhoneStart";
 import { setSoundsEnabled, soundsEnabled } from "../lib/sounds";
 import { LANG_NAMES, LANGS, t, type Lang } from "../i18n";
 import { PushSettingsRows } from "../settings/PushSettings";
-import { useStore, type Theme } from "../state/store";
+import { notifyEnabled, setNotifyEnabled, useStore, type TextSize, type Theme } from "../state/store";
 import { useConnection } from "./Connection";
 
 const THEMES: readonly { v: Theme; label: "look.system" | "look.light" | "look.dark" }[] = [
   { v: "system", label: "look.system" },
   { v: "light", label: "look.light" },
   { v: "dark", label: "look.dark" },
+];
+const SIZES: readonly { v: TextSize; label: "look.small" | "look.medium" | "look.large" }[] = [
+  { v: "small", label: "look.small" },
+  { v: "medium", label: "look.medium" },
+  { v: "large", label: "look.large" },
 ];
 
 function Choice<T extends string>({ id, label, value, options, onPick }: { id: string; label: string; value: T; options: { v: T; label: string }[]; onPick: (v: T) => void }) {
@@ -33,17 +38,29 @@ function Choice<T extends string>({ id, label, value, options, onPick }: { id: s
 export function PhoneSettings() {
   const s = useStore();
   const { state, help } = useConnection();
+  const [notices, setNotices] = useState(notifyEnabled);
   const [sounds, setSounds] = useState(soundsEnabled);
   return (
     <div className="ph-set" data-testid="phone-settings">
       <Choice<Lang> id="lang" label={t("lang.title")} value={s.ui.lang} options={LANGS.map((v) => ({ v, label: LANG_NAMES[v] }))} onPick={s.setLanguage} />
       <Choice<Theme> id="theme" label={t("look.theme")} value={s.ui.theme} options={THEMES.map((o) => ({ v: o.v, label: t(o.label) }))} onPick={s.setTheme} />
+      <Choice<TextSize> id="text" label={t("look.size")} value={s.ui.look.text} options={SIZES.map((o) => ({ v: o.v, label: t(o.label) }))} onPick={(text) => s.setLook({ text })} />
       <section aria-labelledby="ph-push">
         <h2 className="ph-h" id="ph-push">{t("set.notifications")}</h2>
         <div className="ph-push">
           <PushSettingsRows />
         </div>
       </section>
+      <Choice
+        id="notify"
+        label={t("set.notify")}
+        value={notices ? "on" : "off"}
+        options={[{ v: "on", label: t("set.on") }, { v: "off", label: t("set.off") }]}
+        onPick={(v) => {
+          setNotifyEnabled(v === "on");
+          setNotices(v === "on");
+        }}
+      />
       <Choice
         id="sounds"
         label={t("sounds.title")}

@@ -666,18 +666,24 @@ test("the phone's Back leaves a thread, then the chat, then stays in omher's lis
   await page.context().close();
 });
 
-test("sounds can be turned off on the phone, and stay off", async ({ browser }) => {
-  const page = await open(browser, {});
-  const heard = () => page.evaluate(() => localStorage.getItem("omher.sounds"));
+test("text size, notices and sounds chosen on an older omher can be changed on the phone, and stay", async ({ browser }) => {
+  const page = await open(browser, { storage: { "omher.look": JSON.stringify({ text: "large" }), "omher.notify": "off" } });
+  const row = (id: string, name: string) => page.getByTestId(`phone-${id}`).getByRole("radio", { name, exact: true });
+  const kept = () => page.evaluate(() => [JSON.parse(localStorage.getItem("omher.look") ?? "{}").text, localStorage.getItem("omher.notify"), localStorage.getItem("omher.sounds")]);
   await page.getByTestId("phone-tab-settings").tap();
-  const sounds = page.getByTestId("phone-sounds");
-  await expect(sounds.getByRole("radio", { name: "On" })).toBeChecked();
-  await sounds.getByRole("radio", { name: "Off" }).tap();
-  await expect(sounds.getByRole("radio", { name: "Off" })).toBeChecked();
-  expect(await heard()).toBe("off");
+  await expect(row("text", "Large")).toBeChecked();
+  await expect(row("notify", "Off")).toBeChecked();
+  await expect(row("sounds", "On")).toBeChecked();
+  await row("text", "Medium").tap();
+  await row("notify", "On").tap();
+  await row("sounds", "Off").tap();
+  await expect(page.locator("html")).toHaveAttribute("data-text", "medium");
+  expect(await kept()).toEqual(["medium", "on", "off"]);
   await page.getByTestId("phone-tab-bots").tap();
   await page.getByTestId("phone-tab-settings").tap();
-  await expect(sounds.getByRole("radio", { name: "Off" })).toBeChecked();
+  await expect(row("text", "Medium")).toBeChecked();
+  await expect(row("notify", "On")).toBeChecked();
+  await expect(row("sounds", "Off")).toBeChecked();
   await page.context().close();
 });
 
