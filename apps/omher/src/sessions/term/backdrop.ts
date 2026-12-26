@@ -127,7 +127,7 @@ const PLACE: Record<TermFit, (width: number) => string> = {
 
 /** Enough steps to find the darkest point between two colours, which need not be either of them. */
 const STEPS = 32;
-function gradientTones(from: string, to: string): Tones | null {
+export function gradientTones(from: string, to: string): Tones | null {
   const [a, b] = [rgbOf(from), rgbOf(to)];
   if (!a || !b) return null;
   const px: number[] = [];

@@ -60,6 +60,9 @@ mod term_link;
 mod term_share;
 mod term_choice;
 mod term_themes;
+mod theme_check;
+mod theme_picture;
+mod veil;
 mod this_host;
 mod tray;
 mod updates;
@@ -1797,7 +1800,7 @@ pub fn claude_hook_relay(args: &[std::ffi::OsString]) -> Option<i32> {
     Some(claude_hooks::relay_main())
 }
 
-/// `omher ls | status | open <link> | --skill | help | --help` (cli.rs, rule 80): the read-only command line for
+/// `omher ls | status | open <link> | theme … | --skill | help | --help` (cli.rs, rule 80): the read-only command line for
 /// agents and scripts. Any other first argument is None and the app starts as before. No app start-up happens.
 /// Cache `OMHER_REMOTE_RELAY` and `OMHER_REMOTE_COEXIST` before `main()` removes them from the process environment.
 pub fn cache_remote_web_mode() {
