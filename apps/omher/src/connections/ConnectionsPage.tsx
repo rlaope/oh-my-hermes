@@ -8,7 +8,7 @@ import { useStore } from "../state/store";
 import { ago } from "../tasks/TasksPage";
 import { markOf } from "../apps/tiers";
 import { BrandIcon } from "../ui/brandIcons";
-import { ModelIcon, SourceIcon, MARKED } from "../ui";
+import { ModelIcon, PlugIcon, SourceIcon, MARKED } from "../ui";
 import { isOauthProvider } from "../settings/accounts/pool";
 import { useAccounts } from "../settings/accounts/useAccounts";
 import { found, groups, services, SOURCES, STATE, readKey, type Reads, type Service } from "./list";
@@ -30,13 +30,21 @@ export function limitText(v: Verdict): string {
 function Mark({ s }: { s: Service }) {
   if (s.group === "messengers" && (MARKED as readonly string[]).includes(s.id)) return <SourceIcon source={s.id} size={16} />;
   if (s.group === "models" && s.id) return <ModelIcon provider={s.id} size={16} />;
+  if (s.group === "plugins") return <PlugIcon />;
+  if (s.group === "managers")
+    return (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+        <rect x="5" y="11" width="14" height="9" rx="2" />
+        <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+      </svg>
+    );
   const service = s.group === "code" ? s.id.split(":")[0] : s.group === "apps" ? markOf(s.id) : "";
   return <BrandIcon service={service || "web"} size={16} />;
 }
 
 function State({ v }: { v: Verdict }) {
   return (
-    <span className="cn-state" data-state={v.state}>
+    <span className="svc-state" data-state={v.state}>
       <i aria-hidden="true" />
       {t(STATE[v.state])}
     </span>
@@ -47,17 +55,17 @@ function State({ v }: { v: Verdict }) {
 function ServiceRow({ s, users, onOpen }: { s: Service; users: string; onOpen: () => void }) {
   const same = s.entries.filter((e) => e.verdict.state === s.verdict.state).length;
   return (
-    <button type="button" className="cn-row" onClick={onOpen} data-service={s.key} data-testid="cn-row">
-      <span className="cn-ic" aria-hidden="true">
+    <button type="button" className="svc-row" onClick={onOpen} data-service={s.key} data-testid="cn-row">
+      <span className="svc-ic" aria-hidden="true">
         <Mark s={s} />
       </span>
-      <span className="cn-name">
+      <span className="svc-name">
         <b>{s.name}</b>
         <span>{users}</span>
       </span>
-      <span className="cn-right">
+      <span className="svc-right">
         <State v={s.verdict} />
-        <span className="cn-at">
+        <span className="svc-at">
           {[same < s.entries.length ? t("cn.some", { n: same, total: s.entries.length }) : "", s.verdict.limit ? t("cn.limitShort") : "", ago(s.at)]
             .filter(Boolean)
             .join(" · ")}
@@ -92,21 +100,21 @@ export function ServiceList({
     return busy ? (
       <div className="st-grp" role="status" aria-label={t("cn.checking")} data-testid="cn-loading">
         {[0, 1, 2, 3].map((i) => (
-          <div key={i} className="cn-ghost" aria-hidden="true">
+          <div key={i} className="svc-ghost" aria-hidden="true">
             <i />
             <i />
           </div>
         ))}
       </div>
     ) : (
-      <p className="st-grp cn-none" data-testid="cn-empty">
+      <p className="st-grp svc-none" data-testid="cn-empty">
         {t("cn.empty")}
       </p>
     );
   }
   if (!shown.length) {
     return (
-      <p className="st-grp cn-none" data-testid="cn-no-match">
+      <p className="st-grp svc-none" data-testid="cn-no-match">
         {t("cn.noMatch", { q: q.trim() })}
       </p>
     );
@@ -123,7 +131,7 @@ export function ServiceList({
         );
         // what is turned off asks for nothing: folded, unless a search is looking for it
         return g.id === "off" && !q.trim() ? (
-          <details key={g.id} className="cn-off" data-testid="cn-g-off">
+          <details key={g.id} className="svc-off" data-testid="cn-g-off">
             <summary className="st-gh">{`${t(g.title)} ${g.rows.length}`}</summary>
             {rows}
           </details>
@@ -149,7 +157,7 @@ export function ServiceView({ s, botName, link, busy, onAgain, onBack }: {
 }) {
   return (
     <div data-testid="cn-detail">
-      <div className="cn-dhead">
+      <div className="svc-dhead">
         <button type="button" className="st-btn" onClick={onBack} autoFocus data-testid="cn-back">
           {t("cn.back")}
         </button>
@@ -157,8 +165,8 @@ export function ServiceView({ s, botName, link, busy, onAgain, onBack }: {
           {busy ? t("cn.checking") : t("cn.again")}
         </button>
       </div>
-      <div className="cn-title">
-        <span className="cn-ic" aria-hidden="true">
+      <div className="svc-title">
+        <span className="svc-ic" aria-hidden="true">
           <Mark s={s} />
         </span>
         <h2>{s.name}</h2>
@@ -166,14 +174,14 @@ export function ServiceView({ s, botName, link, busy, onAgain, onBack }: {
       </div>
       <div className="st-grp">
         {s.entries.map((e) => (
-          <div key={e.bot} className="cn-entry" data-testid="cn-entry">
-            <div className="cn-entry-h">
+          <div key={e.bot} className="svc-entry" data-testid="cn-entry">
+            <div className="svc-entry-h">
               <b>{e.bot ? botName(e.bot) : t("cn.thisComputer")}</b>
               <State v={e.verdict} />
             </div>
             <p>{whyText(e.verdict)}</p>
             {e.verdict.limit && <p>{limitText(e.verdict)}</p>}
-            <p className="cn-when">
+            <p className="svc-when">
               {t("cn.checkedAt", {
                 at: new Date(e.at * 1000).toLocaleString(locale(), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }),
               })}
@@ -181,7 +189,7 @@ export function ServiceView({ s, botName, link, busy, onAgain, onBack }: {
           </div>
         ))}
       </div>
-      {link && <div className="cn-link">{link}</div>}
+      {link && <div className="svc-link">{link}</div>}
     </div>
   );
 }
@@ -243,7 +251,7 @@ export function ConnectionsPage() {
       e.stopPropagation();
       setQ("");
     } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !(at instanceof HTMLSelectElement)) {
-      const rows = [...(root.current?.querySelectorAll<HTMLElement>(".cn-row, .cn-off > summary") ?? [])].filter((r) => r.offsetParent);
+      const rows = [...(root.current?.querySelectorAll<HTMLElement>(".svc-row, .svc-off > summary") ?? [])].filter((r) => r.offsetParent);
       if (!rows.length) return;
       e.preventDefault();
       const i = rows.indexOf(at as HTMLElement);
@@ -269,7 +277,7 @@ export function ConnectionsPage() {
   };
 
   return (
-    <div className="st-page cn" ref={root} onKeyDown={onKey} data-testid="connections-page">
+    <div className="st-page svc" ref={root} onKeyDown={onKey} data-testid="connections-page">
       {one ? (
         <ServiceView
           s={one}
@@ -283,18 +291,18 @@ export function ConnectionsPage() {
         <>
           <div className="st-gh st-gh0">{t("set.connections")}</div>
           <p className="st-note">{t("cn.sub")}</p>
-          <div className="cn-tools">
+          <div className="svc-tools">
             <input
               ref={field}
               type="search"
-              className="bots-q cn-q"
+              className="bots-q svc-q"
               placeholder={t("cn.search")}
               aria-label={t("cn.search")}
               value={q}
               onChange={(e) => setQ(e.target.value)}
               data-testid="cn-search"
             />
-            <select className="cn-bot" aria-label={t("cn.bot")} value={bot} onChange={(e) => setBot(e.target.value)} data-testid="cn-bot">
+            <select className="svc-bot" aria-label={t("cn.bot")} value={bot} onChange={(e) => setBot(e.target.value)} data-testid="cn-bot">
               <option value={ALL}>{t("set.allBots")}</option>
               {local.map((b) => (
                 <option key={b.name} value={b.name}>
@@ -317,7 +325,7 @@ export function ConnectionsPage() {
             }}
           />
           <div className="st-gh">{t("cn.agents")}</div>
-          <div className="st-grp cn-agents">
+          <div className="st-grp svc-agents">
             <span>
               {(["claude", "codex"] as const)
                 .map((cli) => `${cli === "claude" ? "Claude Code" : "Codex"} · ${t(STATE[decide({ kind: "agent", login: accounts.status[cli] }).state])}`)
@@ -327,7 +335,7 @@ export function ConnectionsPage() {
               {t("cn.go.accounts")}
             </button>
           </div>
-          {local.length < s.bots.length && <p className="st-note cn-peers">{t("cn.peers")}</p>}
+          {local.length < s.bots.length && <p className="st-note svc-peers">{t("cn.peers")}</p>}
         </>
       )}
     </div>

@@ -55,7 +55,7 @@ test.beforeEach(async () => {
 test("what needs you comes first, no service twice, and each has its own view", async ({ page }) => {
   await open(page, SEED);
   const needs = page.getByTestId("cn-g-needs");
-  await expect(needs.getByTestId("cn-row")).toHaveCount(4);
+  await expect(needs.getByTestId("cn-row")).toHaveCount(5); // with GitHub: the mock's gh has no account
   await expect(needs).toContainText("Discord");
   await expect(page.getByTestId("cn-g-apps")).not.toContainText("Linear");
   const keys = await page.locator("[data-service]").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.service));
@@ -116,7 +116,7 @@ for (const lang of ["en", "ko", "ja", "zh"]) {
     await open(page, SEED);
     await expect(page.locator('[data-service="apps:linear"]')).toBeVisible();
     // the page itself at 320 px: the desktop window never gets this narrow, its columns can
-    await page.addStyleTag({ content: ".cn{width:320px!important}" });
+    await page.addStyleTag({ content: ".svc{width:320px!important}" });
     const fits = () => page_(page).evaluate((el) => [el, ...el.querySelectorAll("*")].every((n) => n.getBoundingClientRect().right <= el.getBoundingClientRect().right + 0.5));
     expect(await fits()).toBe(true);
     await page.locator('[data-service="plugins:weather"]').click();
