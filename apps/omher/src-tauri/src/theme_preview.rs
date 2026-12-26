@@ -140,7 +140,7 @@ pub fn draw(theme: &Theme, under: Option<&Under>) -> Result<Vec<u8>, String> {
     let letters: Vec<char> = LETTERS.chars().collect();
     let given = |key: &str| theme.colors.get(key).map(|c| rgb(c));
     // as xterm: a selection a theme gives is opaque, omher's own lets the background through
-    let selection = given("selectionBackground").map_or(if theme.kind == "light" { (rgb("#c0c5d0"), 0.53) } else { (rgb("#3e424e"), 0.4) }, |c| (c, 1.0));
+    let selection = crate::theme_check::selection(theme);
     let spot = |col: usize, row: usize| (PAD + col * CELL.0, PAD + row * CELL.1);
     let (cells, cursor) = cells();
     let last = SAMPLE_ROWS;

@@ -28,7 +28,7 @@ describe("the numbers shared with the command line", () => {
     expect(vectors.veil).toEqual(TERM_VEIL);
     for (const kind of ["dark", "light"] as const) {
       const t = termThemeById(`omher-${kind}`)!.theme;
-      expect(vectors.own[kind]).toEqual(Object.fromEntries((["foreground", "background", "cursor", ...ANSI_NORMAL, ...ANSI_BRIGHT] as const).map((k) => [k, t[k]])));
+      expect(vectors.own[kind]).toEqual(Object.fromEntries((["foreground", "background", "cursor", "cursorAccent", "selectionBackground", ...ANSI_NORMAL, ...ANSI_BRIGHT] as const).map((k) => [k, t[k]])));
     }
   });
 });

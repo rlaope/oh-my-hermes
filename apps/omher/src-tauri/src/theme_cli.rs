@@ -138,6 +138,7 @@ fn told(id: &str, theme: &Theme, r: &Report, measured: bool) -> String {
     text += &format!("  text {:.2}:1 on {on} (needs {}), dim text {:.2}:1 (needs {})\n", r.text.contrast, r.text.need, r.dim.contrast, r.dim.need);
     let colours: Vec<String> = r.ansi.iter().map(|(k, c)| format!("{k} {:.2}", c.contrast)).collect();
     text += &format!("  colours: {}\n", colours.join(", "));
+    text += &format!("  selected text {:.2}:1 (needs {}), cursor {:.2}:1 (needs {}), the letter under it {:.2}:1 (needs {})\n", r.selection.contrast, r.selection.need, r.cursor.contrast, r.cursor.need, r.cursor_letter.contrast, r.cursor_letter.need);
     if let Some(v) = &r.visible {
         text += &format!("  background shows {}% (the file says {}%, at most {}%{})\n", v.shown, v.asked, v.most, v.every_colour.map_or(String::new(), |n| format!("; every colour reads up to {n}%")));
     }
@@ -392,6 +393,34 @@ mod tests {
         picture(&h, "cut", "a.jpg", &whole[..whole.len() / 2]);
         let (code, v) = json_of(&h, &["check", "cut"]);
         assert_eq!((code, &v["findings"][0]["field"]), (FINDINGS, &json!("background.file")), "{v}");
+        let _ = fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn a_selection_or_a_cursor_nobody_can_see_is_no_pass() {
+        let h = home("marks");
+        let mut v = night("blind");
+        v["background"] = json!({"type": "none"});
+        v["colors"] = json!({"background": "#000000", "foreground": "#ffffff", "cursor": "#000000", "cursorAccent": "#000000", "selectionBackground": "#ffffff", "selectionForeground": "#ffffff"});
+        for turn in 0..5 {
+            put(&h, "blind", &v);
+            let (code, said) = json_of(&h, &["check", "blind"]);
+            let list = said["findings"].as_array().unwrap();
+            if turn == 0 {
+                let fields: Vec<_> = list.iter().map(|f| f["field"].as_str().unwrap()).collect();
+                assert_eq!((code, fields), (FINDINGS, vec!["colors.selectionForeground", "colors.cursor", "colors.cursorAccent"]));
+                assert_eq!((&said["selection"]["contrast"], &said["cursor"]["contrast"]), (&json!(1.0), &json!(1.0)));
+            }
+            let Some(f) = list.first() else {
+                assert!(code == OK && turn > 0);
+                break;
+            };
+            v["colors"][f["field"].as_str().unwrap().trim_start_matches("colors.")] = f["try"].clone();
+            assert!(turn < 4, "never done: {said}");
+        }
+        // left out: text keeps its colour in omher's own selection, which lets the background through
+        put(&h, "own", &night("own"));
+        assert!(json_of(&h, &["check", "own"]).1["selection"]["contrast"].as_f64().unwrap() >= 4.5);
         let _ = fs::remove_dir_all(&h);
     }
 

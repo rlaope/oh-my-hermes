@@ -3,7 +3,7 @@
 //! change the field, what it is now and a value that passes. The numbers are the page's own (veil.rs).
 use crate::term_themes::{Background, Theme};
 use crate::veil::{self, blend, contrast, luminance, rgb, to_hex, worst, Rgb, Tones};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 const BLACK: Rgb = [0.0; 3];
@@ -15,9 +15,11 @@ pub const ANSI: [&str; 16] = [
     "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite",
 ];
 /// omher's own colours, which a theme that leaves one out is drawn with (themes.ts; veil-vectors.test.ts holds them equal).
-const OWN: [(&str, &str, &str); 18] = [
+const OWN: [(&str, &str, &str); 20] = [
     ("foreground", "#d6d9e0", "#272b35"),
     ("background", "#0d0e11", "#ffffff"),
+    ("cursor", "#f3f4f6", "#111318"),
+    ("cursorAccent", "#0d0e11", "#ffffff"),
     ("black", "#191b20", "#111318"),
     ("red", "#f28286", "#b52b22"),
     ("green", "#5ed49b", "#126d3e"),
@@ -35,6 +37,9 @@ const OWN: [(&str, &str, &str); 18] = [
     ("brightCyan", "#8ce2e8", "#15828e"),
     ("brightWhite", "#f3f4f6", "#ffffff"),
 ];
+
+/// omher's own selection, with how much of it covers what is behind; one a theme gives covers it whole.
+const OWN_SELECTION: [(&str, &str); 2] = [("dark", "#3e424e66"), ("light", "#c0c5d088")];
 
 /// What a program's coloured text needs on the worst spot, WCAG's for large text and signs. Over the background's mean
 /// colour omher lifts it further by itself (Settings › Terminal › Contrast).
@@ -61,7 +66,7 @@ pub struct Visible {
     /// the most at which every colour reads as it is; None: at no value
     pub every_colour: Option<u32>,
 }
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Finding {
     pub field: String,
     pub found: Value,
@@ -75,6 +80,11 @@ pub struct Report {
     pub text: Reading,
     pub dim: Reading,
     pub ansi: Vec<(String, Reading)>,
+    /// selected text on the selection
+    pub selection: Reading,
+    pub cursor: Reading,
+    /// the letter under a block cursor
+    pub cursor_letter: Reading,
     pub visible: Option<Visible>,
     pub findings: Vec<Finding>,
     /// colours the theme leaves out: omher's own, which follow the person's colour set
@@ -85,6 +95,15 @@ pub struct Report {
 pub fn colour(theme: &Theme, key: &str) -> Rgb {
     let own = OWN.iter().find(|(k, ..)| *k == key).map(|(_, dark, light)| if theme.kind == "light" { *light } else { *dark });
     rgb(theme.colors.get(key).map(String::as_str).or(own).unwrap_or("#000000"))
+}
+
+/// The selection's colour, and how much of it covers what is behind.
+pub fn selection(theme: &Theme) -> (Rgb, f64) {
+    if let Some(given) = theme.colors.get("selectionBackground") {
+        return (rgb(given), 1.0);
+    }
+    let own = OWN_SELECTION.iter().find(|(kind, _)| *kind == theme.kind).map_or("#00000000", |(_, c)| c);
+    (rgb(&own[..7]), f64::from(u8::from_str_radix(&own[7..], 16).unwrap_or(0)) / 255.0)
 }
 
 /// Dim text on the worst spot: the text at half strength over what is under it.
@@ -160,14 +179,35 @@ pub fn measure(theme: &Theme, tones: Option<&Tones>) -> Report {
             say(&format!("colors.{key}"), json!(to_hex(c)), format!("reads at {:.2}:1 on the worst spot, needs {COLOUR_CONTRAST}:1", reading(reads, 0.0).contrast), lifted(c, &|c| worst(under, bg, c, veil) >= COLOUR_CONTRAST));
         }
     }
-    let every = |v: f64| worst_dim(under, bg, fg, v) >= DIM_CONTRAST && ANSI.iter().filter(|k| held(k)).all(|k| worst(under, bg, colour(theme, k), v) >= COLOUR_CONTRAST);
+    // what marks a place: selected text, the cursor, and the letter under it
+    let (mark, covers) = selection(theme);
+    let selected = |c: Rgb, veil: f64| [under.bright, under.dark].concat().iter().map(|p| contrast(c, blend(blend(*p, bg, veil), mark, covers))).fold(f64::INFINITY, f64::min);
+    // toward white or black, whichever passes with less
+    let either = |c: Rgb, passes: &dyn Fn(Rgb) -> bool| (0..=100).flat_map(|i| [WHITE, BLACK].map(|to| to_hex(blend(c, to, f64::from(i) / 100.0)))).find(|hex| passes(rgb(hex))).map(Value::from);
+    let letters = theme.colors.get("selectionForeground").map_or(fg, |c| rgb(c));
+    let reads = selected(letters, veil);
+    if reads < veil::BODY_CONTRAST {
+        say("colors.selectionForeground", json!(to_hex(letters)), format!("selected text reads at {:.2}:1 on the selection, needs 4.5:1", reading(reads, 0.0).contrast), either(letters, &|c| selected(c, veil) >= veil::BODY_CONTRAST));
+    }
+    let selection = reading(reads, veil::BODY_CONTRAST);
+    let (block, letter) = (colour(theme, "cursor"), colour(theme, "cursorAccent"));
+    let seen = worst(under, bg, block, veil);
+    let shows = |c: Rgb| worst(under, bg, c, veil) >= COLOUR_CONTRAST;
+    if seen < COLOUR_CONTRAST {
+        say("colors.cursor", json!(to_hex(block)), format!("shows at {:.2}:1 on the worst spot, needs {COLOUR_CONTRAST}:1", reading(seen, 0.0).contrast), lifted(block, &shows));
+    }
+    if contrast(letter, block) < COLOUR_CONTRAST {
+        say("colors.cursorAccent", json!(to_hex(letter)), format!("the letter under the cursor reads at {:.2}:1, needs {COLOUR_CONTRAST}:1", reading(contrast(letter, block), 0.0).contrast), either(letter, &|c| contrast(c, block) >= COLOUR_CONTRAST));
+    }
+    let every = |v: f64| worst(under, bg, block, v) >= COLOUR_CONTRAST && worst_dim(under, bg, fg, v) >= DIM_CONTRAST && ANSI.iter().filter(|k| held(k)).all(|k| worst(under, bg, colour(theme, k), v) >= COLOUR_CONTRAST);
     let visible = tones.zip(asked).map(|(t, asked)| {
         let floor = veil::floor(t, bg, fg);
         let clear = (0..=MAX_VEIL).map(|i| f64::from(i) / 100.0).find(|v| *v >= floor && every(*v));
         Visible { asked: percent(asked), shown: percent(veil), most: percent(floor), every_colour: clear.map(percent) }
     });
     let assumed = OWN.iter().map(|(k, ..)| *k).filter(|k| !theme.colors.contains_key(*k)).map(str::to_string).collect();
-    Report { text: reading(text, veil::BODY_CONTRAST), dim: reading(dim, DIM_CONTRAST), ansi, visible, findings, assumed }
+    let (cursor, cursor_letter) = (reading(seen, COLOUR_CONTRAST), reading(contrast(letter, block), COLOUR_CONTRAST));
+    Report { text: reading(text, veil::BODY_CONTRAST), dim: reading(dim, DIM_CONTRAST), ansi, selection, cursor, cursor_letter, visible, findings, assumed }
 }
 
 fn percent(veil: f64) -> u32 {
@@ -182,7 +222,7 @@ mod tests {
     /// Every colour set, none of them near the background.
     fn full(background: Value) -> Value {
         let mut v = json!({"version": 1, "id": "t", "name": "T", "kind": "dark", "background": background, "colors": {
-            "foreground": "#e6edf7", "background": "#0b1020", "cursor": "#ffffff", "black": "#1a2238", "white": "#d5deea", "brightWhite": "#ffffff"}});
+            "foreground": "#e6edf7", "background": "#0b1020", "cursor": "#ffffff", "cursorAccent": "#0b1020", "selectionBackground": "#2a3a66", "black": "#1a2238", "white": "#d5deea", "brightWhite": "#ffffff"}});
         for (i, k) in ANSI.iter().enumerate().filter(|(i, _)| ![0, 7, 15].contains(i)) {
             v["colors"][k] = json!(["#ffb3b3", "#b3ffcc", "#ffe9a8", "#b8d0ff", "#f0c0ff", "#b0f4ff"][i % 6]);
         }
@@ -203,7 +243,9 @@ mod tests {
         r.findings.iter().map(|f| f.field.as_str()).collect()
     }
     fn set(v: &mut Value, field: &str, to: Value) {
-        *v.pointer_mut(&format!("/{}", field.replace('.', "/"))).unwrap() = to;
+        let (at, key) = field.rsplit_once('.').unwrap_or(("", field));
+        let of = if at.is_empty() { v } else { &mut v[at] };
+        of[key] = to;
     }
 
     #[test]
@@ -272,6 +314,9 @@ mod tests {
         let v: Value = serde_json::from_str(include_str!("../../src/sessions/term/veil.vectors.json")).unwrap();
         for (key, dark, light) in OWN {
             assert_eq!((&v["own"]["dark"][key], &v["own"]["light"][key]), (&json!(dark), &json!(light)), "{key}");
+        }
+        for (kind, c) in OWN_SELECTION {
+            assert_eq!(v["own"][kind]["selectionBackground"], json!(c));
         }
     }
 
