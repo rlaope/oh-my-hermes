@@ -171,10 +171,12 @@ class PlanStageEscalationTest(_PlanStageHomeTest):
         half_written = plan.with_name(f".{plan.name}.1-ab.tmp")
         half_written.write_bytes(plan.read_bytes())
         self.rewrite(build_todo_record("", PLANNING_ITEMS, source="omh_todo", session_ref="20260921_303030_aaa789"))
-        for path in (plan, plain, half_written):
+        unreadable = todo_path(self.home, "20260921_404040_bbb789")
+        unreadable.write_bytes(b"\xff")  # nobody can say that it is no waiting plan
+        for path in (plan, plain, half_written, unreadable):
             os.utime(path, (time.time() - 25 * 3600,) * 2)
         _ = self.write_plan(session_ref=OTHER_SESSION)
-        self.assertEqual((plan.exists(), plain.exists(), half_written.exists()), (True, False, False))
+        self.assertEqual((plan.exists(), unreadable.exists(), plain.exists(), half_written.exists()), (True, True, False, False))
         self.assertIsNotNone(self.directive(), "another session wrote a list")
         self.assertTrue(clear_todo(self.home, SESSION))
         self.assertIsNone(self.directive())

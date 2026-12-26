@@ -124,6 +124,6 @@ def assess(hermes: Path, home: Path, session: str, runs: list[str], now: float,
                           "Continue the next safe step without duplicating a dispatch.")
         if action:
             return "continue", action, review
-        return "verified", "Verification and independent review passed", review
+        return "verified", "An independent review passed", review
     except (OSError, ValueError, TypeError, KeyError, IndexError, RuntimeError, sqlite3.Error, dag_run.DagRefusal):
         return "hold", "Could not verify the current run", "pending"

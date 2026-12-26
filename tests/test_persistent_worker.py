@@ -272,7 +272,7 @@ class ObjectiveWorker(unittest.TestCase):
         self.change("UPDATE tasks SET status='done', current_run_id=NULL, claim_lock=NULL")
         self.after({"ok": True})
         self.assertEqual(self.checkpoint()["state"], "completed")
-        self.assertIn("verification and independent review passed", self.messenger_status())
+        self.assertIn("an independent review passed", self.messenger_status())
         self.assertEqual(len(self.checkpoint()["runs"]), 2)
 
     def test_missing_metadata_or_edited_task_does_not_start_a_worker(self):

@@ -635,7 +635,8 @@ class ToolTests(HostCase):
             return main_session.written({"turn_id": f"turn-{self.turns}", "response_text": text})
 
         self.open("is the login fixed?")
-        for line in ("✓ OMH: `pytest` (abc1234567)", "**✓ OMH:** all tests pass", "✓ **OMH: all tests pass**", "**✓** OMH: all tests pass", "✓OMH: all tests pass"):
+        for line in ("✓ OMH: `pytest` (abc1234567)", "**✓ OMH:** all tests pass", "✓ **OMH: all tests pass**", "**✓** OMH: all tests pass", "✓OMH: all tests pass",
+                     "✗ OMH: `pytest` failed (abc1234567)", "⚠️ OMH: no passing result for `pytest`"):
             self.assertEqual(sent(f"Yes.\n\n{line}\n\nAnything else?").split(), ["Yes.", "Anything", "else?"])
             self.assertEqual(sent(f"Yes.\n\n{line}"), "Yes.")
         self.assertEqual((sent("✓ OMH: verified"), sent("**✓ OMH:** verified")), ("verified", "verified"))
@@ -911,6 +912,18 @@ class NewsTests(BoardCase):
             self.assertTrue(kb.request_review(conn, tid, summary="Fixed."))
             self.assertIsNotNone(kb.claim_review_task(conn, tid))
             self.receipt(tid, run=1)
+            self.assertTrue(kb.complete_task(conn, tid, summary="Fixed."))
+        self.wake(tid)
+        self.assertEqual(self.reply("Done."), f"Done.\n\n✓ OMH: `python3 -m unittest test_auth` ({'a' * 10})")
+
+    def test_the_line_is_about_the_check_the_worker_started_with(self) -> None:
+        tid = self.task("Fix the login")
+        with kbc.connect_closing() as conn:
+            run = kb.claim_task(conn, tid).current_run_id
+            self.assertEqual(kanban_lifecycle.start_card(omh_home=self.home / "omh", hermes_home=self.home, board="default", task_id=tid, run_id=run), "")
+            with kb.write_txn(conn):  # an edit on the board while the work runs
+                conn.execute("UPDATE tasks SET body = 'Fix the login' WHERE id = ?", (tid,))
+            self.receipt(tid, run=run)
             self.assertTrue(kb.complete_task(conn, tid, summary="Fixed."))
         self.wake(tid)
         self.assertEqual(self.reply("Done."), f"Done.\n\n✓ OMH: `python3 -m unittest test_auth` ({'a' * 10})")

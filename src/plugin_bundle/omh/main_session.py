@@ -77,7 +77,7 @@ _BEGUN = 0.5
 _QUESTIONS = ("blocked", "block_loop_detected")
 _NEWS = ("completed", *_QUESTIONS, "gave_up", "crashed", "timed_out", "review_requested", "changes_requested")
 # Only code that saw the check may say so. What stands in a code block is matched first and stays.
-_OURS = re.compile(r"^ {0,3}(`{3,}|~{3,}).*?(?:^ {0,3}\1|\Z)|^ {0,3}[*_]*[✓◎]\ufe0f?[*_ ]*OMH[*_]*:[*_ ]*([^\n]*\n?)", re.MULTILINE | re.DOTALL)
+_OURS = re.compile(r"^ {0,3}(`{3,}|~{3,}).*?(?:^ {0,3}\1|\Z)|^ {0,3}[*_]*[✓✗⚠◎]\ufe0f?[*_ ]*OMH[*_]*:[*_ ]*([^\n]*\n?)", re.MULTILINE | re.DOTALL)
 _TASK = re.compile(r"^(?:\[[^\]\n]*\] )?\[kanban\].*?\b(t_[0-9a-f]{4,64})\b", re.MULTILINE)
 _REPORT = ("[OMH main session] A chat reads your kanban_complete summary and holds it against the card's Done when. Start it with "
            "the result itself, then say what you saw for each point and what you did not check or decided yourself. A "
@@ -502,6 +502,9 @@ def _finished(turn: _Turn, board: str, row: sqlite3.Row, name: str) -> str:
         turn.below.append(line)
         return f"Card \"{row['title']}\":\n{(row['body'] or '')[:3500]}\n\nOMH's line: {line}\n\nHow it ended:\n{report[:4500]}"
     (problem, asked), seen = card_contract.read(row["body"]), "OMH has no check of this result."
+    pinned = kanban_lifecycle._registered_contract(
+        omh_home=runtime_paths.plugin_home(), board=board, task_id=row["task"], hermes_home=turn.home) or {}
+    asked = pinned["verify_commands"] if pinned.get("card") and pinned.get("verify_commands") else asked  # the body may have changed since the start
     if asked or "OMH cannot run" in problem:
         receipt = kanban_lifecycle.load_task_receipt(
             omh_home=runtime_paths.plugin_home(), board=board, task_id=row["task"], hermes_home=turn.home) or {}

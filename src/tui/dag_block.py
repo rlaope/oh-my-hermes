@@ -207,7 +207,8 @@ def _goal_words(result: Mapping[str, Any]) -> list[str]:
     from ..plugin_bundle.omh.dag_run import VERDICTS, criteria_count, shown_verdict
 
     view, verdict = result.get("criteria"), result.get("verdict")
-    if not (isinstance(view, Mapping) and type(view.get("met")) is type(view.get("total")) is int and isinstance(view.get("items"), list)):
+    if not (isinstance(view, Mapping) and type(view.get("met")) is type(view.get("total")) is int and isinstance(view.get("items"), list)
+            and all(isinstance(item, Mapping) for item in view["items"])):
         view = None
     return [*([shown_verdict(verdict, view)] if verdict in VERDICTS else []), *([criteria_count(view)] if view else [])]
 

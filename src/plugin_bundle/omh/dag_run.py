@@ -2146,7 +2146,7 @@ def criteria_view(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, 
 def criteria_count(view: Mapping[str, Any]) -> str:
     """``2/3 criteria met (1 observed, 1 reported)``: what the status line, the done say and the run's end views add
     for a run with criteria. A met that names no evidence, as in an older result, counts as reported."""
-    observed = sum(item["status"] == "met" and item.get("evidence") == "observed" for item in view["items"])
+    observed = sum(item.get("status") == "met" and item.get("evidence") == "observed" for item in view["items"])
     return f"{view['met']}/{view['total']} criteria met ({observed} observed, {view['met'] - observed} reported)"
 
 

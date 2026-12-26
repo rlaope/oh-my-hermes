@@ -1400,7 +1400,7 @@ def _prune_session_records(omh_home: Path, *, keep: Path) -> None:
         lock_name=_LOCK_NAME,
         record_name=_SESSION_RECORD_NAME,
         temporary_name=_TEMPORARY_NAME,
-        waits=lambda path: (_read_todo_record(path) or {}).get("plan_stage") == PLAN_STAGE_AWAITING_ACCEPTANCE,
+        waits=lambda path: (record := _read_todo_record(path)) is None or record.get("plan_stage") == PLAN_STAGE_AWAITING_ACCEPTANCE,  # unreadable: it may be one
     )
 
 

@@ -106,6 +106,11 @@ class MomentTests(unittest.TestCase):
         # A word the payload does not know is not printed.
         self.assertEqual(dag_block.moment({"name": "omh_dag", "result": json.dumps({**end, "verdict": "goal met"})},
                                           set()), ("end · done", "export", []))
+        # Criteria it cannot read cost their count, not the turn; one without a status is not met.
+        for items, count in ([None], ""), ([{}], " · 0/1 criteria met (0 observed, 0 reported)"):
+            broken = {**end, "criteria": {"met": 0, "total": 1, "items": items}}
+            self.assertEqual(dag_block.moment({"name": "omh_dag", "result": json.dumps(broken)}, set()),
+                             (f"end · done · unverified{count}", "export", []))
 
 
 class BlockTests(unittest.TestCase):

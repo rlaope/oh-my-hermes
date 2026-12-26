@@ -39,10 +39,11 @@ All notable changes will be documented here.
   - The result of a task that named a check ends with OMH's own line: `✓ OMH` when the
     check passed, `✗ OMH` when OMH saw it fail, and `⚠ OMH: no passing result` otherwise,
     also when the worker ran without OMH. A result that a second run reviewed keeps its
-    `✓ OMH`.
+    `✓ OMH`. The model cannot write such a line itself.
   - A graph run reads `verified` only when OMH saw every criterion pass itself. With a
     criterion that a helper only reported it reads `reported`, and both counts always
-    show: `4/4 criteria met (0 observed, 4 reported)`.
+    show: `4/4 criteria met (0 observed, 4 reported)`. `/persistent` no longer says
+    "verification passed" on a helper's word.
 - **OMH from Homebrew runs `omh_loop` and `omh_decision_gate` inside Hermes.** Homebrew
   deletes the file OMH knew its own package by, so the plugin never learned where the
   package is, the tools answered `service_unavailable`, and `omh doctor` said nothing.
