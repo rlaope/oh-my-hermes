@@ -136,7 +136,7 @@ READ_RPC_TIMEOUT = 30.0
 READ_POST_TIMEOUT = 5.0
 OFFLINE_COOLDOWN = 10.0
 # chat.attach: one 100 MB file arrives base64'd in one frame; Hermes' own attach calls cap images (25 MB) and
-# PDFs (50 MB) lower and say so. pdf.attach renders pages, so it gets more than the default RPC deadline.
+# PDFs (50 MB) lower and say so. A file this big gets more than the default RPC deadline.
 ATTACH_B64_MAX = (100 * 1024 * 1024 + 2) // 3 * 4
 UI_FRAME_MAX = ATTACH_B64_MAX + 64 * 1024
 ATTACH_TIMEOUT = 180.0
@@ -22807,9 +22807,7 @@ class Bridge:
             conn.persistent.hold("Staging an attachment")
         if kind == "image":
             method, source = "image.attach_bytes", {"content_base64": data, "filename": _image_attach_filename(name, data)}
-        elif kind == "pdf":
-            method, source = "pdf.attach", {"content_base64": data, "filename": name}
-        else:
+        else:  # a PDF too: Hermes' `pdf.attach` does not know its gateway's sessions, its own apps send one as a file
             method, source = "file.attach", {"data_url": f"data:application/octet-stream;base64,{data}", "name": name}
         res = await self._call(conn, method, session_id=main, _timeout=ATTACH_TIMEOUT, **source)
         res = res if isinstance(res, dict) else {}
@@ -22840,11 +22838,12 @@ class Bridge:
         # The single place a turn is sent. It takes the main chat's id or a folder chat's that this bridge
         # created (both from _target), and nothing else. ``queued`` (a message the app held, steer queue): when the
         # session is still busy, Hermes runs it after that work in its own FIFO, never as a steer or interrupt.
+        # ``attachments`` always goes, None for none (Hermes refuses an empty list): without it Hermes adds every picture
+        # staged in this chat and not sent yet, such as one of a message whose other file could not be attached.
         batch: dict = {"clarify_batch": True} if conn.clarify_batch else {}
+        batch["attachments"] = attachments or None
         if queued:
             batch["queued"] = True
-        if attachments:
-            batch["attachments"] = attachments
         if voice:
             if voice.get("voice_turn") is True:
                 batch["voice_turn"] = True
@@ -24404,31 +24403,37 @@ class Bridge:
         return {"supported": supported, "projects": projects, "session_projects": session_projects}
 
     async def op_thread_move(self, p) -> dict:
-        """Move one recorded thread to another workspace folder through Hermes' own `session.workspace.move`."""
+        """Move one recorded thread to another workspace folder through Hermes' own ``session.mutate`` ``workspace``
+        operation, as Hermes' own app does (its gateway refuses ``session.workspace.move``). Hermes moves no thread
+        while its turn runs."""
         conn = await self._conn(p.get("bot"))
         tid = self._thread_known(conn, p.get("thread"))
         cwd = p.get("cwd")
         if not isinstance(cwd, str) or not os.path.isabs(cwd) or not os.path.isdir(cwd):
             raise BridgeError("bad_request", "cwd must be an existing folder")
+        if tid not in conn.folders:  # listed, not opened in this run: the open gives its runtime id and revision
+            await self.op_thread_open(p)
+        chat = conn.folders.get(tid)
+        if chat is None:
+            raise BridgeError("not_found", "no such thread")
         try:
-            res = await self._call(conn, "session.workspace.move", session_key=tid, cwd=cwd)
+            res = await self._mutate_session(conn, chat.runtime_id, chat, "workspace", {"cwd": cwd})
         except Exception as e:
             if _named(e, "GatewayRPCError"):
-                raise BridgeError("unsupported", mask_secrets(_one_line(str(e) or "session.workspace.move failed", 200)))
+                if str(e) == "session_busy":
+                    raise BridgeError("busy", "this thread is working; move it when its turn ends") from None
+                raise BridgeError("unsupported", mask_secrets(_one_line(str(e) or "Hermes did not move the thread", 200)))
             raise
-        new_cwd = str((res.get("cwd") if isinstance(res, dict) else None) or cwd)
+        new_cwd = str(res.get("cwd") or cwd)
         if tid in conn.threads:
             conn.threads[tid] = {**conn.threads[tid], "cwd": new_cwd}
-        chat = conn.folders.get(tid)
-        if chat is not None:
-            chat.cwd = new_cwd
+        chat.cwd = new_cwd
         await self.emit("thread.moved", conn.name, thread=tid, cwd=new_cwd)
         out = {"thread": tid, "cwd": new_cwd}
-        if isinstance(res, dict):
-            if isinstance(res.get("branch"), str):
-                out["branch"] = res["branch"]
-            if isinstance(res.get("git_repo_root"), str):
-                out["git_repo_root"] = res["git_repo_root"]
+        if isinstance(res.get("branch"), str):
+            out["branch"] = res["branch"]
+        if isinstance(res.get("git_repo_root"), str):
+            out["git_repo_root"] = res["git_repo_root"]
         return out
 
     async def op_thread_remove(self, p) -> dict:

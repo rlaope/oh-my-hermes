@@ -21,6 +21,14 @@ All notable changes will be documented here.
   works the same way: OMH looks at the number without a model, and a worker starts
   only when it is out of its range.
   See [A main chat that stays free](docs/INSTALLATION.md#a-main-chat-that-stays-free).
+- **omher and current Hermes agree on files and folders again.**
+  - A PDF can be attached. Hermes' own PDF call no longer knows the chats of its
+    gateway, so omher sends a PDF like any other file.
+  - A picture whose message was never sent, for example because another file could not be
+    attached, no longer goes to the bot with your next message.
+  - "Move to project…" moves a thread. While the thread is working omher says so, and
+    you move it when its turn ends.
+
 - **Breaking: `/persistent outcome` of 7.0.0 is gone,** with its `approve`, `reject`
   and `unwatch`. The entry above takes its place. What it still watches in a home ends
   with the first check after the update, and its chat hears once how to go on.
