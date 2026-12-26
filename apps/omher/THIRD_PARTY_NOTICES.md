@@ -324,7 +324,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 The terminal's default font, as Otty draws its terminal: JetBrains Mono for text and Symbols Nerd Font Mono for the
 icon glyphs prompts draw. Both are bundled unmodified in `src/assets/fonts/` (the font files with their licence
-files beside them), taken from the projects' own releases, not from another app.
+files beside them), taken from the projects' own releases, not from another app. `omher theme preview` draws with a
+picture of JetBrains Mono's Regular and Bold letters, `src-tauri/theme-preview/letters.png`, made from those files by
+`scripts/theme-preview-letters.mjs`; the font's notice below covers it too.
 
 ### JetBrains Mono 2.304
 

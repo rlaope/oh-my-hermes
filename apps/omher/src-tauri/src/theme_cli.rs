@@ -1,0 +1,401 @@
+//! `omher theme` (rules 80 and 120): what an agent that makes a terminal theme asks of omher. It lists and checks the
+//! theme folders, draws one as a picture, and chooses a valid theme by its id or takes that back. The folders and what
+//! is in them are the caller's own work: nothing here writes a `theme.json` or a theme's picture, only the drawing
+//! [`PREVIEW`] beside them. `check` measures as the app draws (theme_check.rs).
+use crate::cli::{OK, READ_ERROR, USAGE};
+use crate::term_choice::{self, Slot, Step};
+use crate::term_share::one_line;
+use crate::layout;
+use crate::term_themes::{self, Entry, Theme, Wrong};
+use crate::theme_check::{self, Finding, Report};
+use crate::theme_picture::{under, Unread};
+use crate::theme_preview;
+use serde_json::{json, Value};
+use std::io::Write;
+use std::path::Path;
+
+/// The theme is not valid, or `check` found something to change.
+pub const FINDINGS: i32 = 3;
+/// The theme is valid, but its picture was not measured: this is not a pass.
+pub const NOT_MEASURED: i32 = 4;
+
+/// The drawing of `preview` in the theme's folder. A dot-file is no theme picture, and no change omher looks for.
+const PREVIEW: &str = ".preview.png";
+
+pub const HELP: &str = "\
+usage: omher theme list [--json] | omher theme check <id> [--json]
+       omher theme preview <id> [--json]
+       omher theme apply <id> [--json] | omher theme undo [--json]
+A theme is the folder ~/.omher/term-themes/<id>/ with its theme.json.
+Exit codes: 0 ok, 1 cannot read or write, or nothing to undo, 2 usage error,
+3 the theme has something to change, 4 its picture was not measured (a WebP,
+or colours other than sRGB: convert it to PNG or JPEG).
+";
+
+fn slot_name(slot: Slot) -> &'static str {
+    match slot {
+        Slot::Dark => "dark",
+        Slot::Light => "light",
+    }
+}
+
+/// `args`: what follows `theme`.
+pub fn run(args: &[&str], home: Option<&Path>, running: fn() -> Option<bool>, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    let as_json = args.last() == Some(&"--json");
+    let words = if as_json { &args[..args.len() - 1] } else { args };
+    let Some(home) = home else {
+        let _ = writeln!(err, "omher: no home folder");
+        return READ_ERROR;
+    };
+    let (code, said, text) = match words {
+        ["list"] => list(home),
+        ["check", id] => check(home, id),
+        ["preview", id] => preview(home, id),
+        ["apply", id] => apply(home, id, running()),
+        ["undo"] => undo(home, running()),
+        ["help"] | ["--help"] => {
+            let _ = out.write_all(HELP.as_bytes());
+            return OK;
+        }
+        _ => {
+            let _ = err.write_all(HELP.as_bytes());
+            return USAGE;
+        }
+    };
+    if as_json {
+        let _ = writeln!(out, "{said}");
+    } else {
+        let _ = if code == READ_ERROR { write!(err, "{text}") } else { write!(out, "{text}") };
+    }
+    code
+}
+
+/// An exit code, the answer as JSON, and as text.
+type Answer = (i32, Value, String);
+
+fn failed(why: &str) -> Answer {
+    (READ_ERROR, json!({"ok": false, "error": why}), format!("omher: {why}\n"))
+}
+
+fn list(home: &Path) -> Answer {
+    let choice = term_choice::read(home);
+    let used = |id: &str| -> Vec<&str> {
+        let file = Some(format!("file:{id}"));
+        [(&choice.dark, "dark"), (&choice.light, "light")].into_iter().filter(|(c, _)| **c == file).map(|(_, slot)| slot).collect()
+    };
+    let mut text = String::new();
+    let items: Vec<Value> = term_themes::read_all(home)
+        .iter()
+        .map(|e| {
+            let used = used(&e.id);
+            let (name, kind) = e.theme.as_ref().map_or((None, None), |t| (Some(&t.name), Some(&t.kind)));
+            let state = if e.theme.is_some() { "valid" } else { "not valid" };
+            let in_use = if used.is_empty() { String::new() } else { format!("in use ({})", used.join(", ")) };
+            text += &format!("{}\t{state}\t{}\t{}\t{in_use}\n", one_line(&e.id, 80), kind.map_or("", |k| k), one_line(name.map_or("", |n| n), 80));
+            json!({"id": e.id, "valid": e.theme.is_some(), "name": name, "kind": kind, "in_use": used})
+        })
+        .collect();
+    (OK, Value::Array(items), text)
+}
+
+/// What the file says now at a field of a problem (`background.veil`).
+fn found(home: &Path, id: &str, field: &str) -> Value {
+    let file = term_themes::root(home).join(id).join("theme.json");
+    let whole: Option<Value> = term_themes::read_plain(&file, term_themes::MAX_FILE).and_then(|b| serde_json::from_slice(&b).ok());
+    whole.and_then(|v| v.pointer(&format!("/{}", field.replace('.', "/"))).cloned()).unwrap_or(Value::Null)
+}
+
+/// Why the format refuses it, as `check` says everything: the field, what is there and what passes.
+fn problems(home: &Path, e: &Entry) -> Vec<Finding> {
+    e.problems
+        .iter()
+        .map(|p| {
+            let need = match p.wrong {
+                Wrong::Missing => format!("add {}", p.accepted),
+                Wrong::Unknown => format!("not a field here; use {}", p.accepted),
+                Wrong::Refused => format!("use {}", p.accepted),
+            };
+            Finding { field: p.field.clone(), found: found(home, &e.id, &p.field), need, try_: None }
+        })
+        .collect()
+}
+
+fn to_change(findings: &[Finding]) -> String {
+    let mut text = String::new();
+    for f in findings {
+        let is = if f.found.is_null() { String::new() } else { format!(" is {}:", one_line(&f.found.to_string(), 80)) };
+        text += &format!("  {}{is} {}{}\n", one_line(&f.field, 80), f.need, f.try_.as_ref().map_or(String::new(), |v| format!("; try {v}")));
+    }
+    text
+}
+
+fn told(id: &str, theme: &Theme, r: &Report, measured: bool) -> String {
+    let mut text = format!("{id}: {} ({})\n", one_line(&theme.name, 80), theme.kind);
+    let on = if measured { "the background's worst spot" } else { "colors.background alone, WITHOUT the picture" };
+    text += &format!("  text {:.2}:1 on {on} (needs {}), dim text {:.2}:1 (needs {})\n", r.text.contrast, r.text.need, r.dim.contrast, r.dim.need);
+    let colours: Vec<String> = r.ansi.iter().map(|(k, c)| format!("{k} {:.2}", c.contrast)).collect();
+    text += &format!("  colours: {}\n", colours.join(", "));
+    if let Some(v) = &r.visible {
+        text += &format!("  background shows {}% (the file says {}%, at most {}%{})\n", v.shown, v.asked, v.most, v.every_colour.map_or(String::new(), |n| format!("; every colour reads up to {n}%")));
+    }
+    if !r.assumed.is_empty() {
+        text += &format!("  left out, measured as omher's own: {}\n", r.assumed.join(", "));
+    }
+    text
+}
+
+fn check(home: &Path, id: &str) -> Answer {
+    let e = term_themes::check(home, id);
+    let id = one_line(id, 80);
+    let Some(theme) = &e.theme else { return not_valid(home, &e, "") };
+    let (under, unread) = match under(home, theme) {
+        Ok(under) => (under, None),
+        Err(Unread::Broken(why)) => return broken(&id, why),
+        Err(Unread::NotMeasured(why)) => (None, Some(why)),
+    };
+    let r = theme_check::measure(theme, under.as_ref().map(|u| &u.tones));
+    let ok = r.findings.is_empty() && unread.is_none();
+    let mut text = told(&id, theme, &r, unread.is_none());
+    if !r.findings.is_empty() {
+        text += &format!("to change:\n{}", to_change(&r.findings));
+    }
+    text += &match &unread {
+        Some(why) => format!("NOT MEASURED: {why}, then check again\n"),
+        None if ok => "ok: nothing to change\n".to_string(),
+        None => String::new(),
+    };
+    let mut said = serde_json::to_value(&r).unwrap_or_default();
+    said["ansi"] = r.ansi.iter().map(|(k, c)| (k.clone(), json!(c))).collect::<serde_json::Map<_, _>>().into();
+    for (k, v) in [("ok", json!(ok)), ("id", json!(id)), ("valid", json!(true)), ("name", json!(theme.name)), ("kind", json!(theme.kind)), ("measured", json!(unread.is_none())), ("not_measured", json!(unread))] {
+        said[k] = v;
+    }
+    let code = match unread {
+        Some(_) => NOT_MEASURED,
+        None if ok => OK,
+        None => FINDINGS,
+    };
+    (code, said, text)
+}
+
+/// The format is right, but the picture is damaged.
+fn broken(id: &str, need: String) -> Answer {
+    let findings = [Finding { field: "background.file".into(), found: Value::Null, need, try_: None }];
+    (FINDINGS, json!({"ok": false, "id": id, "valid": true, "measured": false, "findings": findings}), format!("{id}: its picture is damaged\nto change:\n{}", to_change(&findings)))
+}
+
+fn not_valid(home: &Path, e: &Entry, so: &str) -> Answer {
+    let (id, findings) = (one_line(&e.id, 80), problems(home, e));
+    (FINDINGS, json!({"ok": false, "id": id, "valid": false, "findings": findings}), format!("{id}: not a valid theme{so}\nto change:\n{}", to_change(&findings)))
+}
+
+fn preview(home: &Path, id: &str) -> Answer {
+    let e = term_themes::check(home, id);
+    let Some(theme) = &e.theme else { return not_valid(home, &e, ", nothing was drawn") };
+    let under = match under(home, theme) {
+        Ok(under) => under,
+        Err(Unread::Broken(why)) => return broken(id, why),
+        Err(Unread::NotMeasured(why)) => return (NOT_MEASURED, json!({"ok": false, "id": id, "measured": false, "not_measured": why}), format!("{id}: nothing was drawn: {why}\n")),
+    };
+    let path = term_themes::root(home).join(id).join(PREVIEW);
+    if let Err(why) = theme_preview::draw(theme, under.as_ref()).and_then(|png| layout::atomic_write_owner_only(home, &path, &png)) {
+        return failed(&why);
+    }
+    let note = "the letters are JetBrains Mono, not the theme's own font or size; omher also lifts colours that are hard to read";
+    let (w, h) = theme_preview::SIZE;
+    (OK, json!({"ok": true, "id": id, "path": path, "width": w, "height": h, "note": note}), format!("{}\n{w} x {h}; {note}.\n", path.display()))
+}
+
+/// When a change is seen, in the words of `apply` and `undo`.
+fn when(running: Option<bool>) -> &'static str {
+    match running {
+        Some(true) => "omher shows it in about a second",
+        Some(false) => "omher is not running and shows it at its next start",
+        None => "omher shows it in about a second, or at its next start",
+    }
+}
+
+fn apply(home: &Path, id: &str, running: Option<bool>) -> Answer {
+    let e = term_themes::check(home, id);
+    let Some(theme) = &e.theme else { return not_valid(home, &e, ", nothing was changed") };
+    match term_choice::apply(home, theme) {
+        Ok((slot, on)) => {
+            let (slot, on) = (slot_name(slot), on.map(slot_name));
+            // the theme waits while omher is in its other look: the person sees nothing yet, and is not told otherwise
+            let seen = match on {
+                Some(on) if on != slot => format!("omher is in its {on} look, so it is NOT visible until omher is switched to {slot}"),
+                Some(_) => when(running).to_string(),
+                None => format!("{}, while it is in its {slot} look", when(running)),
+            };
+            let text = format!("{id} is the terminal theme for omher's {slot} look now; {seen}.\nTo go back: omher theme undo, or Undo in omher's Settings > Terminal.\n");
+            (OK, json!({"ok": true, "id": id, "slot": slot, "omher_look": on, "visible": on.map(|on| on == slot && running == Some(true)), "running": running, "undo": "omher theme undo"}), text)
+        }
+        Err(why) => failed(&why),
+    }
+}
+
+fn undo(home: &Path, running: Option<bool>) -> Answer {
+    match term_choice::undo(home) {
+        Ok(Some(Step { slot, id, was })) => {
+            let slot = slot_name(slot);
+            let back = was.as_deref().map_or("the theme before it".to_string(), |w| one_line(w.trim_start_matches("file:"), 80));
+            let gone = one_line(id.trim_start_matches("file:"), 80);
+            (OK, json!({"ok": true, "undone": gone, "slot": slot, "now": was, "running": running}), format!("{gone} is taken back; the {slot} look uses {back} again; {}.\n", when(running)))
+        }
+        Ok(None) => failed("nothing to undo: no theme was applied from outside, or the person picked or kept one since"),
+        Err(why) => failed(&why),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+
+    fn home(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("omher-theme-cli-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+    fn put(home: &Path, id: &str, theme: &Value) {
+        let dir = term_themes::root(home).join(id);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("theme.json"), theme.to_string()).unwrap();
+    }
+    fn night(id: &str) -> Value {
+        json!({"version": 1, "id": id, "name": "Night", "kind": "dark", "background": {"type": "gradient", "from": "#101a3a", "to": "#2a1840", "veil": 0.6}})
+    }
+    fn call(home: &Path, args: &[&str]) -> (i32, String, String) {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = run(args, Some(home), || Some(false), &mut out, &mut err);
+        (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
+    }
+    fn json_of(home: &Path, args: &[&str]) -> (i32, Value) {
+        let (code, out, _) = call(home, &[args, &["--json"]].concat());
+        assert_eq!(out.lines().count(), 1, "one line: {out}");
+        (code, serde_json::from_str(&out).unwrap())
+    }
+
+    #[test]
+    fn a_theme_is_listed_checked_applied_and_undone() {
+        let h = home("whole");
+        put(&h, "night", &night("night"));
+        assert_eq!(json_of(&h, &["list"]).1, json!([{"id": "night", "valid": true, "name": "Night", "kind": "dark", "in_use": []}]));
+        let (code, v) = json_of(&h, &["check", "night"]);
+        assert_eq!((code, &v["ok"], &v["valid"]), (OK, &json!(true), &json!(true)), "{v}");
+        assert!(v["text"]["contrast"].as_f64().unwrap() >= 4.5 && v["ansi"]["red"]["need"] == 3.0 && v["visible"]["shown"] == 40);
+        let theme = fs::read(term_themes::root(&h).join("night/theme.json")).unwrap();
+        let (code, v) = json_of(&h, &["apply", "night"]);
+        assert_eq!((code, &v["slot"], &v["running"]), (OK, &json!("dark"), &json!(false)));
+        assert_eq!(json_of(&h, &["list"]).1[0]["in_use"], json!(["dark"]));
+        assert_eq!(json_of(&h, &["undo"]).0, OK);
+        assert_eq!(json_of(&h, &["list"]).1[0]["in_use"], json!([]));
+        let (code, v) = json_of(&h, &["undo"]);
+        assert_eq!((code, &v["ok"]), (READ_ERROR, &json!(false)));
+        // the person's files are as they were
+        assert_eq!(fs::read(term_themes::root(&h).join("night/theme.json")).unwrap(), theme);
+        assert_eq!(fs::read_dir(term_themes::root(&h).join("night")).unwrap().count(), 1);
+        let _ = fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn what_is_wrong_names_the_field_what_is_there_and_what_passes() {
+        let h = home("wrong");
+        let mut bad = night("bad");
+        bad["background"]["veil"] = json!(3);
+        bad["colour"] = json!("#000000");
+        put(&h, "bad", &bad);
+        let (code, v) = json_of(&h, &["check", "bad"]);
+        assert_eq!((code, &v["valid"]), (FINDINGS, &json!(false)));
+        let of = |field: &str| v["findings"].as_array().unwrap().iter().find(|f| f["field"] == field).unwrap_or_else(|| panic!("{field}: {v}")).clone();
+        assert_eq!(of("background.veil")["found"], json!(3));
+        assert!(of("background.veil")["need"].as_str().unwrap().contains("0.95"));
+        assert_eq!(of("colour")["found"], json!("#000000"));
+        // valid, but hard to read
+        let mut dull = night("dull");
+        dull["colors"] = json!({"blue": "#1a2a6a"});
+        put(&h, "dull", &dull);
+        let (code, out, _) = call(&h, &["check", "dull"]);
+        assert_eq!(code, FINDINGS);
+        assert!(out.contains("colors.blue is \"#1a2a6a\": reads at 1.") && out.contains("needs 3:1; try \"#"), "{out}");
+        let _ = fs::remove_dir_all(&h);
+    }
+
+    fn fixture(name: &str) -> Vec<u8> {
+        fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../e2e/fixtures/term-pictures").join(name)).unwrap()
+    }
+    fn picture(h: &Path, id: &str, file: &str, bytes: &[u8]) {
+        let mut v = night(id);
+        v["background"] = json!({"type": "image", "file": file, "soften": "strong", "veil": 0.5});
+        put(h, id, &v);
+        fs::write(term_themes::root(h).join(id).join(file), bytes).unwrap();
+    }
+
+    #[test]
+    fn a_picture_that_is_not_measured_is_never_a_pass() {
+        let h = home("pictures");
+        picture(&h, "jpeg", "a.jpg", &fixture("night.jpg"));
+        let (code, v) = json_of(&h, &["check", "jpeg"]);
+        assert_eq!((code, &v["ok"], &v["measured"], &v["visible"]["shown"]), (OK, &json!(true), &json!(true), &json!(50)), "{v}");
+        for (id, file, bytes) in [("webp", "a.webp", fixture("night.webp")), ("wide", "a.jpg", fixture("night-wide.jpg"))] {
+            picture(&h, id, file, &bytes);
+            let (code, v) = json_of(&h, &["check", id]);
+            assert_eq!((code, &v["ok"], &v["valid"], &v["measured"], &v["visible"]), (NOT_MEASURED, &json!(false), &json!(true), &json!(false), &Value::Null));
+            assert!(v["not_measured"].as_str().unwrap().contains("PNG or JPEG") && v["text"]["contrast"].is_number());
+            assert_eq!(v["findings"], json!([]), "no field is wrong");
+            let (_, out, _) = call(&h, &["check", id]);
+            assert!(out.contains("NOT MEASURED") && out.contains("WITHOUT the picture") && !out.contains("ok:"), "{out}");
+            assert_eq!(call(&h, &["preview", id]).0, NOT_MEASURED);
+        }
+        let whole = fixture("night.jpg");
+        picture(&h, "cut", "a.jpg", &whole[..whole.len() / 2]);
+        let (code, v) = json_of(&h, &["check", "cut"]);
+        assert_eq!((code, &v["findings"][0]["field"]), (FINDINGS, &json!("background.file")), "{v}");
+        let _ = fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn a_preview_is_one_file_the_theme_does_not_see() {
+        let h = home("preview");
+        picture(&h, "night", "a.jpg", &fixture("night.jpg"));
+        let before = term_themes::check(&h, "night");
+        let (code, v) = json_of(&h, &["preview", "night"]);
+        let dir = term_themes::root(&h).join("night");
+        assert_eq!((code, &v["path"]), (OK, &json!(dir.join(PREVIEW))));
+        assert!(v["note"].as_str().unwrap().contains("not the theme's own font"));
+        let (kind, w, height) = term_themes::probe(&fs::read(dir.join(PREVIEW)).unwrap()).unwrap();
+        assert!(kind == term_themes::Kind::Png && (w as usize, height as usize) == theme_preview::SIZE);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
+        let after = term_themes::check(&h, "night");
+        assert_eq!((before.stamp, before.picture), (after.stamp, after.picture));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(dir.join(PREVIEW)).unwrap().permissions().mode() & 0o777, 0o600);
+            // a link by that name is replaced, what it led to stays
+            fs::write(h.join("mine"), "mine").unwrap();
+            fs::remove_file(dir.join(PREVIEW)).unwrap();
+            std::os::unix::fs::symlink(h.join("mine"), dir.join(PREVIEW)).unwrap();
+            let _ = call(&h, &["preview", "night"]);
+            assert_eq!(fs::read(h.join("mine")).unwrap(), b"mine");
+        }
+        let _ = fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn only_a_valid_theme_of_the_folder_is_applied() {
+        let h = home("only");
+        put(&h, "bad", &json!({"version": 1}));
+        for id in ["bad", "gone", "dracula", "../night", "/etc", "", "file:night", "a\x1b[31mb"] {
+            let (code, out, err) = call(&h, &["apply", id]);
+            assert_eq!(code, FINDINGS, "{id}");
+            assert!(!out.contains('\x1b') && !err.contains('\x1b'));
+        }
+        assert!(!term_choice::path(&h).exists());
+        for args in [&["apply"][..], &["apply", "a", "b"], &["check"], &["undo", "x"], &["remove", "a"], &[]] {
+            assert_eq!(call(&h, args).0, USAGE, "{args:?}");
+        }
+        let _ = fs::remove_dir_all(&h);
+    }
+}

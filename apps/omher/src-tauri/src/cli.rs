@@ -1,6 +1,7 @@
 //! The read-only `omher` command line (BOUNDARY rule 80): what an agent or a script may ask omher from a shell.
+//! `omher theme` is the one part that writes, and has its own file (theme_cli.rs).
 //!
-//! `omher ls`, `omher status`, `omher open <link>`, `omher --skill` and `omher help` / `--help` are handled before
+//! `omher ls`, `omher status`, `omher open <link>`, `omher theme`, `omher --skill` and `omher help` / `--help` are handled before
 //! anything of the app starts ([`cli_main`]); any other first argument (none, an `omher://` link, a relay flag) is
 //! left to the app as before. The commands read only omher's own owner-only files: the TERMINALS status files of
 //! rule 34 (`~/.omher/terminals/<link id>.json`), `~/.omher/peers.json` and `~/.omher/custom-agents.json`. They write
@@ -18,8 +19,9 @@ use serde_json::json;
 use crate::term_share::{self, StatusFile};
 
 /// The first arguments this module takes; every other one goes to the app.
-pub const COMMANDS: [&str; 10] = [
+pub const COMMANDS: [&str; 11] = [
     "ls", "status", "open", "help", "--help", "--skill", "--layout-skill",
+    "theme",
     "daemon", "attach", "kill",
 ];
 
@@ -44,19 +46,28 @@ omher status [--json]   counts by state (working, waiting, done, other),
 omher open <id|omher://terminal/<id>>
                         asks the OS to open that terminal in omher.
                         An id is 10 characters of a-z and 2-7.
+omher theme list | check <id> | preview <id> | apply <id> | undo  [--json]
+                        terminal themes in ~/.omher/term-themes/<id>/:
+                        check says for each problem the field, its value and
+                        one that passes; preview draws <id>/.preview.png;
+                        apply shows a valid theme in omher, undo takes the
+                        last apply back. Neither changes a theme's files.
 omher --skill           this text.
 omher --layout-skill    schema manual for customizing ~/.omher/layout.json.
 omher help | --help     short usage.
 
 Exit codes: 0 ok, 1 read error, 2 usage error (unknown option, bad link id).
+theme also: 1 cannot write, or nothing to undo; 3 the theme has something to
+change; 4 its picture was not measured (convert it to PNG or JPEG).
 
 state: working, news (rang or done, not yet seen), waiting, done, ended.
 wait_kind: permission or question when a waiting CLI says, else null.
 written_at: seconds since the epoch when omher last wrote the status.
 stale: true when no omher app runs, so the file was left by a crash.
 
-Read-only: it reads omher's own owner-only files under ~/.omher, writes
-nothing, uses no network and starts no app process. Status files are
+Read-only but for theme preview, apply and undo, which write the drawing
+and the choice of theme: it reads omher's own owner-only files under
+~/.omher, uses no network and starts no app process. Status files are
 kept on macOS and Linux only, so ls is empty on Windows.
 Multi-agent dispatch belongs to OMH Maestro, and typing into a terminal is
 not here: a bot asks through its omh_omher_terminal tool, and only the
@@ -81,7 +92,7 @@ OSC 7501 status reporting: any program may emit
 ";
 
 const HELP: &str = "\
-usage: omher ls [--json] | omher status [--json] | omher open <link id> | omher --skill | omher --layout-skill | omher help
+usage: omher ls [--json] | omher status [--json] | omher open <link id> | omher theme help | omher --skill | omher --layout-skill | omher help
        omher daemon [stop] [--socket PATH] | omher attach <id|name> [--socket PATH] | omher kill <id|name> [--socket PATH]
 Read-only by default; local PTY daemon is opt-in. `omher --skill` prints the full manual for agents; `omher --layout-skill` prints the layout schema.
 ";
@@ -127,6 +138,7 @@ pub fn run(args: &[OsString], home: Option<&Path>, running: fn() -> Option<bool>
         ["ls"] | ["ls", "--json"] => ls(home, running, words.len() == 2, out, err),
         ["status"] | ["status", "--json"] => status(home, running, words.len() == 2, out, err),
         ["open", link] => open(link, opener, err),
+        ["theme", rest @ ..] => crate::theme_cli::run(rest, home, running, out, err),
         ["daemon", rest @ ..] => cmd_daemon(rest, home, out, err),
         ["attach", rest @ ..] => cmd_attach(rest, home, err),
         ["kill", rest @ ..] => cmd_kill(rest, home, out, err),

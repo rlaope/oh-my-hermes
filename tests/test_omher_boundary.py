@@ -9526,14 +9526,14 @@ class ReadOnlyCommandLine(unittest.TestCase):
     def test_the_rule_names_the_command_line(self) -> None:
         doc = DOC.read_text(encoding="utf-8")
         rule = doc.split("The omher binary has a read-only command line for agents and scripts (`cli.rs`, `cli_main`)", 1)[1].split("\n", 1)[0]
-        for part in ("`ls`, `status`, `open`, `help`, `--help`, `--skill` or `--layout-skill`", "`layout::LAYOUT_GUIDE`", "never its last printed line, `last_request`", "never a shell string",
-                     "writes nothing, uses no network, starts no app process, bridge, daemon or socket",
+        for part in ("`ls`, `status`, `open`, `theme`, `help`, `--help`, `--skill` or `--layout-skill`", "`layout::LAYOUT_GUIDE`", "never its last printed line, `last_request`", "never a shell string",
+                     "writes nothing, and all of it uses no network, starts no app process, bridge, daemon or socket", "`theme_cli.rs`", "change only the choice file of rule 120",
                      "`omher daemon`, `attach` and `kill`", 'Settings › Terminal "Local PTY daemon"'):
             self.assertIn(part, rule, part)
 
     def test_only_its_own_words_and_only_before_the_app(self) -> None:
         self.assertIn(
-            'pub const COMMANDS: [&str; 10] = [\n    "ls", "status", "open", "help", "--help", "--skill", "--layout-skill",\n    "daemon", "attach", "kill",\n];',
+            'pub const COMMANDS: [&str; 11] = [\n    "ls", "status", "open", "help", "--help", "--skill", "--layout-skill",\n    "theme",\n    "daemon", "attach", "kill",\n];',
             self.code,
         )
         for removed in ("fn cmd_run(", "fn cmd_wait(", "fn cmd_read(", "fn cmd_send("):
@@ -9564,6 +9564,16 @@ class ReadOnlyCommandLine(unittest.TestCase):
         self.assertIn('json!({"id": r.id, "state": r.state, "cli": r.cli, "title": r.title, "folder": r.folder, "wait_kind": r.wait_kind, "written_at": r.written_at, "stale": r.stale})', self.code)
         self.assertNotIn("last_line", self.code)
         self.assertNotIn("last_request", self.code)
+
+    def test_theme_writes_only_its_drawing_and_the_choice(self) -> None:
+        for name in ("theme_cli.rs", "theme_check.rs", "theme_picture.rs", "theme_preview.rs", "veil.rs"):
+            code = (SHELL / name).read_text(encoding="utf-8").split("#[cfg(test)]\nmod tests", 1)[0]
+            for banned in ("fs::", "OpenOptions", "Command", "TcpStream", "UdpSocket", "reqwest", "tauri::", "term_themes::save", "put_picture"):
+                self.assertNotIn(banned, code, f"{name}: {banned}")
+            self.assertEqual(code.count("atomic_write_owner_only"), 1 if name == "theme_cli.rs" else 0, name)
+        cli = (SHELL / "theme_cli.rs").read_text(encoding="utf-8")
+        self.assertIn("term_themes::root(home).join(id).join(PREVIEW)", cli)
+        self.assertIn("term_choice::apply(home, theme)", cli)
 
     def test_open_is_one_checked_url_and_no_shell(self) -> None:
         self.assertEqual(self.code.count("Command::new("), 1)
