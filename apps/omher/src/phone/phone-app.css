@@ -361,6 +361,11 @@
   width: calc(100% - 32px);
   margin: 12px 16px 0;
 }
+/* a side panel, Finder and a path to copy are the computer's */
+.window.phone .media-acts,
+.window.phone .media-box-video .media-view > svg {
+  display: none;
+}
 .ph-conn,
 .ph-notice {
   display: flex;
@@ -385,6 +390,9 @@
   align-self: start;
   z-index: 40;
   flex-wrap: nowrap;
+  margin: 56px 12px 0; /* under the header: Back stays free */
+  border: 1px solid var(--line);
+  border-radius: var(--r);
 }
 .ph-notice span {
   flex: 1;

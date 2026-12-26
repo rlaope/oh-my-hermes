@@ -267,7 +267,7 @@ export function Composer({
   const fileBot = fileTarget ? fileTarget.bot : /^(s|fold):/.test(bot.name) ? undefined : bot.name;
   const fileCwd = fileTarget?.cwd;
   const mentionQuery = useMemo(() => {
-    if (!narrow || !focused || caret === null || (!fileBot && !fileCwd)) return null;
+    if (!narrow || phonePage() || !focused || caret === null || (!fileBot && !fileCwd)) return null;
     const match = /(?:^|\s)@([^\s@]{0,80})$/.exec(text.slice(0, caret));
     if (!match) return null;
     return { start: caret - match[1].length - 1, end: caret, params: { bot: fileBot, cwd: fileCwd, query: match[1], limit: 8 } };

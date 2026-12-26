@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getStore, pickRoomHost, useStore } from "../state/store";
 import { affectsRoom, createRoomRefresh, emptyRoomTimeline, isUserEvent, mergeRoomTimeline, readRoomDetail } from "../pages/roomLog";
 import { resolveRoomBot } from "../sidebar/RoomsSection";
@@ -6,6 +6,7 @@ import { Markdown } from "../chat/parts/Markdown";
 import { Avatar } from "../ui";
 import { getDraft, roomDraftKey, setDraft } from "../app/drafts";
 import { t } from "../i18n";
+import { ConnectionLine } from "./Connection";
 
 /** A room on a phone: read it and reply. Who sits in it, how it answers and making one are set on the computer. */
 export function PhoneRoom({ id }: { id: string }) {
@@ -17,7 +18,8 @@ export function PhoneRoom({ id }: { id: string }) {
   const key = roomDraftKey(id);
   const [text, setText] = useState(() => getDraft(key));
   const cursor = useRef(0);
-  const end = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(true); // the newest message is on the screen, or the person has just sent one
   const refresh = useMemo(
     () =>
       createRoomRefresh(async (_, current) => {
@@ -43,8 +45,8 @@ export function PhoneRoom({ id }: { id: string }) {
       if (ev.event === "rooms.changed" && affectsRoom(ev, id, getStore().getState().bots)) load();
     });
   }, [s.conn, id, load]);
-  useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" });
+  useLayoutEffect(() => {
+    if (atEnd.current && list.current) list.current.scrollTop = list.current.scrollHeight;
   }, [log]);
   const change = (v: string) => {
     setText(v);
@@ -54,12 +56,15 @@ export function PhoneRoom({ id }: { id: string }) {
     const words = text.trim();
     if (!host || !words || sending) return;
     setSending(true);
+    change("");
     try {
       await s.roomsSend(host, id, words);
-      change("");
+      atEnd.current = true;
       setError(null);
       load();
     } catch (e) {
+      const since = getDraft(key); // typed while it went out
+      change(since ? `${words}\n${since}` : words);
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setSending(false);
@@ -71,7 +76,17 @@ export function PhoneRoom({ id }: { id: string }) {
       <header className="ph-top back">
         <h1>{room?.name ?? t("nav.rooms")}</h1>
       </header>
-      <div className="ph-scroll ph-room" data-testid="phone-room" role="log" aria-label={room?.name}>
+      <ConnectionLine />
+      <div
+        className="ph-scroll ph-room"
+        data-testid="phone-room"
+        role="log"
+        aria-label={room?.name}
+        ref={list}
+        onScroll={({ currentTarget: e }) => {
+          atEnd.current = e.scrollHeight - e.scrollTop - e.clientHeight < 80;
+        }}
+      >
         {log.items.map((ev) => {
           const mine = isUserEvent(ev);
           return (
@@ -86,7 +101,6 @@ export function PhoneRoom({ id }: { id: string }) {
             </article>
           );
         })}
-        <div ref={end} />
       </div>
       {error && <p className="ph-err" role="alert">{t("page.failed", { error })}</p>}
       <form

@@ -4,6 +4,15 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher's remote address shows bots only.** Every browser there, on a phone or on a
+  computer, now gets a small page for bots and not the desktop page: chats and threads,
+  what needs your answer, Rooms to read and reply in, and settings.
+  - Terminals, coding agents, files, diffs, accounts and bot setup are in omher on the
+    computer. So are files a bot sent that are not a picture, video or sound, the `@`
+    file menu, making a room or changing its settings, and moving a thread to a project.
+  - Notifications no longer tell of account quotas or of a terminal that waits.
+  - The page can use only what one list in omher names. "Always allow", `/yolo`,
+    `/persistent` and a shell check in `/goal` are refused from there.
 - **omher no longer says "Not sent" about a message Hermes has.** When the link dropped
   after a message went out, omher showed it twice, once as not sent, and "Send again"
   gave Hermes the same task a second time. Now it says that the delivery is unconfirmed,

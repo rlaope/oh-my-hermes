@@ -4546,6 +4546,7 @@ export const ja: Record<Key, string> = {
   "phone.webLinksOnly": "スマートフォンの omher で開けるのは通常のウェブリンクだけです。",
   "phone.linkOnComputer": "このアドレスはコンピューターでのみ開けます。",
   "phone.fileOnComputer": "このファイルはコンピューターの omher で開いてください。",
+  "phone.persistentOnComputer": "Persistent モードの開始と再開はコンピューターの omher で行います。",
   "phone.updateReady": "更新の準備ができました。作業を保存してから再読み込みしてください。",
   "pn.footShort": "読み取り専用 · {bot} が編集します",
   "pn.notePhone": "ここで {bot} と話してください。{places}でしたことを把握しています。行をタップすると、そこに返信するか、そのアプリで開けます。",

@@ -4546,6 +4546,7 @@ export const zh: Record<Key, string> = {
   "phone.webLinksOnly": "手机上的 omher 只能打开普通网页链接。",
   "phone.linkOnComputer": "此地址只能在电脑上打开。",
   "phone.fileOnComputer": "请在电脑上的 omher 中打开此文件。",
+  "phone.persistentOnComputer": "Persistent 模式需在电脑上的 omher 中启动和恢复。",
   "phone.updateReady": "更新已就绪。重新加载前请保存工作。",
   "pn.footShort": "只读 · 由 {bot} 修改",
   "pn.notePhone": "在这里和 {bot} 对话，它知道自己在 {places} 做过什么。点一下某行，即可在那边回复或在对应应用中打开。",

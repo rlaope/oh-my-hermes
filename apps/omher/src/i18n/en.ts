@@ -4551,6 +4551,7 @@ export const en = {
   "phone.webLinksOnly": "Only plain web links open from omher on a phone.",
   "phone.linkOnComputer": "This address only works on the computer.",
   "phone.fileOnComputer": "Open this file in omher on the computer.",
+  "phone.persistentOnComputer": "Persistent Mode is started and resumed in omher on the computer.",
   "phone.updateReady": "An update is ready. Save your work before reloading.",
   "pn.footShort": "Read only · {bot} makes changes",
   "pn.notePhone": "Talk to {bot} here — it knows what it did in {places}. Tap a row to reply there or open it in its app.",

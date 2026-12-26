@@ -133,11 +133,13 @@ Cloudflare Tunnel or Tailscale, or on a trusted loopback/LAN bind).
   the desktop window open alongside a hidden `"remote-host"` webview). Phone clients authenticate via a bearer token or
   Cloudflare Access JWT; per-request CSP nonces guard the injected bootstrap, and `window.__OMHER_PHONE_TOKEN__` is
   deleted immediately after capture ([rule 113](../../docs/OMHER-BOUNDARY.md)).
-- **A page for bots only**: the phone gets its own page (`src/phone`, built by `vite.phone.config.ts`) with four things:
+- **A page for bots only**: every browser at the remote address, on a computer too, gets the phone's own page
+  (`src/phone`, built by `vite.phone.config.ts`) and not the desktop page. It has four things:
   the bots and their chats and threads, what needs your answer, Rooms to read and reply in, and settings. Terminals,
   coding agents, files, diffs, previews, accounts and bot setup stay on the computer. Opening the page starts, stops or
-  resizes no terminal there. Bots of a computer you connected over SSH show in the list too; omher on the computer
-  makes that connection.
+  resizes no terminal there. A web link opens in the browser and pictures, video and sound show in the chat; any other
+  file a bot sent opens on the computer. Bots of a computer you connected over SSH show in the
+  list too; omher on the computer makes that connection.
 - **An allow list**: a phone may use only the commands and bridge ops that `remote/phone-allow.json` names, each group
   with its reason. Everything else is refused by the web server, by the app and by the bridge, a new op too. A phone
   cannot allow a command for good, turn approvals off (`/yolo`, `/approvals`), give a goal a shell check

@@ -5,12 +5,14 @@ import { t, type Key } from "../i18n";
 import { CloseIcon } from "../ui";
 
 const SAY = "omher-phone-say";
-/** Why what the person just tapped does nothing on a phone. */
+const SAY_MS = 5000;
+/** Why what the person just tapped does nothing on a phone. Goes away by itself. */
 export const say = (key: Key): void => void window.dispatchEvent(new CustomEvent(SAY, { detail: key }));
 
 /** One line over the page: a notification that could not be answered, a new version, storage the browser refused. */
 export function PhoneNotice() {
   const [shown, setShown] = useState<Key[]>([]);
+  const [said, setSaid] = useState<{ key: Key } | null>(null); // a new object for each tap: its time starts again
   useEffect(() => {
     const show = (key: Key) => setShown((prev) => (prev.includes(key) ? prev : [...prev, key]));
     const offs = [
@@ -22,17 +24,21 @@ export function PhoneNotice() {
       e.preventDefault();
       show("phone.updateReady");
     };
-    // the answer to the last tap comes first
-    const said = (e: Event) => setShown((prev) => [(e as CustomEvent<Key>).detail, ...prev.filter((k) => k !== (e as CustomEvent<Key>).detail)]);
+    const saying = (e: Event) => setSaid({ key: (e as CustomEvent<Key>).detail });
     window.addEventListener("omher-before-update", update);
-    window.addEventListener(SAY, said);
+    window.addEventListener(SAY, saying);
     return () => {
       window.removeEventListener("omher-before-update", update);
-      window.removeEventListener(SAY, said);
+      window.removeEventListener(SAY, saying);
       offs.forEach((off) => off());
     };
   }, []);
-  const key = shown[0];
+  useEffect(() => {
+    if (!said) return;
+    const timer = setTimeout(() => setSaid(null), SAY_MS);
+    return () => clearTimeout(timer);
+  }, [said]);
+  const key = said?.key ?? shown[0]; // the answer to the last tap comes first
   if (!key) return null;
   return (
     <div className="ph-notice" role="alert" data-testid="phone-notice">
@@ -42,7 +48,7 @@ export function PhoneNotice() {
           {t("wr.reload")}
         </button>
       )}
-      <button type="button" className="ph-b" aria-label={t("page.close")} onClick={() => setShown((prev) => prev.slice(1))}>
+      <button type="button" className="ph-b" aria-label={t("page.close")} onClick={() => (said ? setSaid(null) : setShown((prev) => prev.slice(1)))}>
         <CloseIcon />
       </button>
     </div>

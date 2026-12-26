@@ -30,7 +30,7 @@ async function mock(op: string, params: Record<string, unknown> = {}): Promise<a
   return reply.result;
 }
 
-type Look = { width?: number; height?: number; lang?: string; theme?: string; storage?: Record<string, string>; path?: string; slow?: string[] };
+type Look = { width?: number; height?: number; lang?: string; theme?: string; storage?: Record<string, string>; path?: string; slow?: string[]; refuse?: string[] };
 async function open(browser: Browser, o: Look = {}): Promise<Page & { ops: Set<string>; urls: string[]; late: Awaited<ReturnType<typeof slow>> }> {
   const context = await browser.newContext({
     baseURL: ORIGIN,
@@ -46,7 +46,7 @@ async function open(browser: Browser, o: Look = {}): Promise<Page & { ops: Set<s
     },
   });
   const page = (await context.newPage()) as Page & { ops: Set<string>; urls: string[]; late: Awaited<ReturnType<typeof slow>> };
-  if (o.slow) page.late = await slow(page, ...o.slow);
+  if (o.slow) page.late = await slow(page, o.slow, o.refuse);
   page.ops = new Set();
   page.urls = [];
   page.on("request", (r) => page.urls.push(r.url()));
@@ -221,15 +221,20 @@ test("a folder chat's ask is answered in Needs you, and nothing there or in its 
   await page.context().close();
 });
 
-/** A slow link: the bridge's answers to these ops wait until let go. */
-async function slow(page: Page, ...ops: string[]) {
+/** A slow link: the bridge's answers to these ops wait until let go, those to `refuse` as a refusal. `cut` drops it for
+ *  good. */
+async function slow(page: Page, ops: string[], refuse: string[] = []) {
   const kept: (() => void)[] = [];
-  let open = false;
+  const links = new Set<() => Promise<void>>();
+  let open = false, down = false;
   await page.routeWebSocket((url) => url.port === String(MOCK), (ws) => {
+    if (down) return void ws.close();
     const server = ws.connectToServer();
     const waiting = new Set<string>();
+    links.add(async () => { await ws.close(); await server.close(); });
     ws.onMessage((m) => {
       const f = JSON.parse(String(m));
+      if (refuse.includes(f.op)) return void kept.push(() => ws.send(JSON.stringify({ id: f.id, ok: false, error: { code: "bad_request", message: "refused" } })));
       if (ops.includes(f.op)) waiting.add(f.id);
       server.send(m);
     });
@@ -239,7 +244,11 @@ async function slow(page: Page, ...ops: string[]) {
       else ws.send(m);
     });
   });
-  return { kept, letGo: () => { open = true; kept.splice(0).forEach((f) => f()); } };
+  return {
+    kept,
+    letGo: () => { open = true; kept.splice(0).forEach((f) => f()); },
+    cut: async () => { down = true; for (const f of links) await f(); },
+  };
 }
 const SIDE = ["elsewhere.list", "routines.list", "models.options", "projects.list", "chat.open"];
 const sentTo = async (text: string) => (await mock("mock.calls")).calls.filter((c: any) => c.op === "chat.send" && c.params.text === text).map((c: any) => [c.params.bot, c.params.session ?? "main"]);
@@ -367,6 +376,113 @@ test("a picture opens on a phone, and another file says it is on the computer", 
   await expect(page.getByTestId("phone-notice")).toContainText("Open this file in omher on the computer");
   await shot(page, "file-notice");
   expect(await page.evaluate(() => (window as any).__refused)).toEqual([]);
+  await page.context().close();
+});
+
+test("the line that says why a tap did nothing leaves Back free and goes away by itself", async ({ browser }) => {
+  const page = await open(browser);
+  await page.getByTestId("phone-bot-default").tap();
+  const row = page.getByTestId("media-file").first();
+  await expect(row.getByTestId("media-file-name")).toBeVisible();
+  await expect(row.getByRole("button")).toHaveCount(1); // its name: no side panel, Finder or path to copy here
+  await row.getByRole("button").tap();
+  const notice = page.getByTestId("phone-notice");
+  await expect(notice).toBeVisible();
+  const [line, head] = [(await notice.boundingBox())!, (await page.getByTestId("header").boundingBox())!];
+  expect(line.y).toBeGreaterThanOrEqual(head.y + head.height);
+  await expect(notice).toHaveCount(0, { timeout: 7000 });
+  await row.getByRole("button").tap();
+  await expect(notice).toBeVisible();
+  await page.getByTestId("phone-back").tap(); // not under the line
+  await expect(page.getByTestId("phone-bot-kami")).toBeVisible();
+  await page.context().close();
+});
+
+const roomOf = async (lines = 0) => {
+  const { room_id } = await mock("rooms.create", { name: "Launch", members: ["kami", "friren"] });
+  for (let i = 1; i <= lines; i++) await mock("rooms.send", { room_id, text: `line ${i}` });
+  return room_id as string;
+};
+
+test("words typed in a room while a message goes out stay, and a refused message comes back before them", async ({ browser }) => {
+  const id = await roomOf();
+  const page = await open(browser, { slow: ["rooms.send"] });
+  await page.getByTestId(`phone-room-${id}`).tap();
+  const box = page.getByTestId("phone-room-input");
+  await box.fill("first");
+  await page.getByTestId("phone-room-send").tap();
+  await expect(box).toHaveValue("");
+  await box.fill("second");
+  await expect.poll(() => page.late.kept.length).toBe(1);
+  page.late.letGo();
+  await expect(page.getByTestId("phone-room")).toContainText("first");
+  await expect(box).toHaveValue("second");
+  await page.context().close();
+
+  const refused = await open(browser, { slow: ["rooms.send"], refuse: ["rooms.send"] });
+  await refused.getByTestId(`phone-room-${id}`).tap();
+  const again = refused.getByTestId("phone-room-input");
+  await again.fill("third");
+  await refused.getByTestId("phone-room-send").tap();
+  await expect(again).toHaveValue("");
+  await again.fill("typed since");
+  await expect.poll(() => refused.late.kept.length).toBe(1);
+  refused.late.letGo();
+  await expect(again).toHaveValue("third\ntyped since");
+  await expect(refused.locator(".ph-err")).toBeVisible();
+  await refused.context().close();
+});
+
+test("a new room message leaves a person who reads further up where they are", async ({ browser }) => {
+  const id = await roomOf(40);
+  const page = await open(browser);
+  await page.getByTestId(`phone-room-${id}`).tap();
+  const log = page.getByTestId("phone-room");
+  const left = () => log.evaluate((e) => Math.round(e.scrollHeight - e.scrollTop - e.clientHeight));
+  const arrives = async (text: string) => {
+    await mock("rooms.send", { room_id: id, text });
+    await mock("mock.emit", { events: [{ event: "rooms.changed", bot: "kami", room_ids: [id] }] });
+    await expect(log).toContainText(text);
+    await page.waitForTimeout(150);
+  };
+  await expect(log).toContainText("line 40");
+  await expect.poll(left).toBeLessThan(5);
+  await arrives("at the bottom");
+  expect(await left()).toBeLessThan(5);
+  await log.evaluate((e) => { e.scrollTop = 100; });
+  await page.waitForTimeout(100);
+  await arrives("while reading");
+  expect(await log.evaluate((e) => e.scrollTop)).toBe(100);
+  await page.getByTestId("phone-room-input").fill("my own");
+  await page.getByTestId("phone-room-send").tap();
+  await expect(log).toContainText("my own");
+  await expect.poll(left).toBeLessThan(5);
+  await page.context().close();
+});
+
+test("a room says when the link to the computer is down", async ({ browser }) => {
+  const id = await roomOf(1);
+  const page = await open(browser, { slow: [] });
+  await page.getByTestId(`phone-room-${id}`).tap();
+  await expect(page.getByTestId("phone-room")).toContainText("line 1");
+  await expect(page.getByTestId("phone-connection")).toHaveCount(0);
+  await page.late.cut();
+  await expect(page.getByTestId("phone-connection")).toBeVisible();
+  await page.context().close();
+});
+
+test("a phone starts no Persistent Mode and looks for no files", async ({ browser }) => {
+  const page = await open(browser);
+  await page.getByTestId("phone-bot-kami").tap();
+  const box = page.getByTestId("composer");
+  await box.fill("/persistent start fix the build");
+  await page.getByRole("button", { name: /^Send/ }).tap();
+  await expect(page.getByText("Persistent Mode is started and resumed in omher on the computer.")).toBeVisible();
+  await expect(box).toHaveValue("/persistent start fix the build");
+  expect(page.ops.has("chat.persistent")).toBe(false);
+  await box.fill("look at @src");
+  await page.waitForTimeout(500);
+  expect([...page.ops].filter((op) => !OPS.includes(op))).toEqual([]);
   await page.context().close();
 });
 

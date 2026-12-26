@@ -4546,6 +4546,7 @@ export const ko: Record<Key, string> = {
   "phone.webLinksOnly": "휴대폰의 omher에서는 일반 웹 링크만 열려요.",
   "phone.linkOnComputer": "이 주소는 컴퓨터에서만 열려요.",
   "phone.fileOnComputer": "이 파일은 컴퓨터의 omher에서 열어 주세요.",
+  "phone.persistentOnComputer": "Persistent 모드는 컴퓨터의 omher에서 시작하고 재개해요.",
   "phone.updateReady": "업데이트가 준비됐어요. 새로고침하기 전에 작업을 저장하세요.",
   "pn.footShort": "읽기 전용 · {bot} 봇이 수정해요",
   "pn.notePhone": "여기서 {bot}에게 말하세요. {places}에서 한 일을 알고 있어요. 행을 누르면 그 스레드에 답하거나 그 앱에서 열 수 있어요.",
