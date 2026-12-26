@@ -127,12 +127,12 @@ test("coming back from Accounts shows what changed there, Claude Code and Codex 
   await expect(page.getByTestId("cn-g-needs")).not.toContainText("GitHub");
   await expect(page.locator('[data-service="models:openrouter"]')).toHaveCount(0);
 
-  await page.getByTestId("cn-accounts").click();
   await page.evaluate(() => {
     const w = window as any;
     w.__logins["codex:default"] = { logged_in: true, email: null, plan: null, method: null };
     w.__omherTasks.gh.accounts[0] = { ...w.__omherTasks.gh.accounts[0], state: "success", why: "" };
   });
+  await page.getByTestId("cn-accounts").click();
   await page.getByTestId("settings-page-accounts").waitFor();
   await mock("mock.connections", { bots: { [names[0]]: SEED } });
   await page.getByTestId("settings-nav-connections").click();
