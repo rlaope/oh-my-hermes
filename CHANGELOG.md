@@ -4,6 +4,12 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher no longer says "Not sent" about a message Hermes has.** When the link dropped
+  after a message went out, omher showed it twice, once as not sent, and "Send again"
+  gave Hermes the same task a second time. Now it says that the delivery is unconfirmed,
+  reads the chat when the link is back and shows the message once if Hermes has it.
+  "Send again" on such a message reads the chat first.
+
 - **An objective with a number, a target and a budget.** With `omh handover on`,
   "get the start time below a second" becomes a proposal: the number a command of
   your project prints today, the target, and the most tokens it may use. Nothing
