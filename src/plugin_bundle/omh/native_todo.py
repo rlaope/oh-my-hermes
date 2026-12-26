@@ -105,7 +105,6 @@ from .todo_store import (
     TODO_STALE_SECONDS,
     PLAN_STAGE_ACCEPTED,
     PLAN_STAGE_AWAITING_ACCEPTANCE,
-    TODO_PLAN_STAGES,
     build_todo_record,
     clear_session_todo,
     paired_with_prior,
@@ -391,13 +390,11 @@ def _held_by_omh_todo(prior: dict[str, Any]) -> bool:
     stage = prior.get("plan_stage")
     if stage == PLAN_STAGE_AWAITING_ACCEPTANCE:
         return True
-    if stage not in TODO_PLAN_STAGES and not prior.get("template"):
-        return False
     items = prior.get("items")
     is_open = isinstance(items, list) and any(
         isinstance(item, dict) and item.get("state") != "done" for item in items
     )
-    if stage != PLAN_STAGE_ACCEPTED and not is_open:
+    if stage != PLAN_STAGE_ACCEPTED and not (prior.get("template") and is_open):
         return False
     try:
         written = datetime.fromisoformat(str(prior.get("updated_at", "")).replace("Z", "+00:00"))

@@ -91,7 +91,6 @@ class MomentTests(unittest.TestCase):
         from omh.plugin_bundle.omh.delegation_snapshot import end_block, lanes_of
         from omh.tui.panels import dag_run_summary
 
-        self.assertEqual(dag_block.VERDICTS, dag_run.VERDICTS)
         with homes() as home:
             slots_table(home)
             call(action="define", run="export", name="export feature", nodes=NODES[:2])

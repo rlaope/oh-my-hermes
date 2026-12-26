@@ -48,8 +48,6 @@ DAG_TOOL = "omh_dag"
 END = "end"  # the title an end moment opens with
 END_STATES = ("done", "stopped", "cancelled")
 SAVED_PREFIX = "Saved DAG snapshot"
-# The goal verdicts an end title adds (`dag_run.VERDICTS`, held equal by tests/test_dag_transcript.py).
-VERDICTS = ("verified", "unverified", "inconclusive", "verify_failed")
 INDENT = "  "
 
 
@@ -206,7 +204,7 @@ def moment(payload: Mapping[str, Any], ended: set[tuple[str, int]]) -> tuple[str
 def _goal_words(result: Mapping[str, Any]) -> list[str]:
     """The goal verdict a result carries, as a person reads it, and for a run with criteria their count: ``unverified``,
     or ``reported`` and ``3/3 criteria met (1 observed, 2 reported)``."""
-    from ..plugin_bundle.omh.dag_run import criteria_count, shown_verdict
+    from ..plugin_bundle.omh.dag_run import VERDICTS, criteria_count, shown_verdict
 
     view, verdict = result.get("criteria"), result.get("verdict")
     if not (isinstance(view, Mapping) and type(view.get("met")) is type(view.get("total")) is int and isinstance(view.get("items"), list)):
