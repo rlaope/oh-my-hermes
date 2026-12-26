@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { setLang } from "../../i18n";
-import Cards, { foldedRows } from "./Cards.slot";
+import Cards, { ASKS_SECRET, foldedRows } from "./Cards.slot";
 import type { ApprovalItem, ClarifyItem } from "../../state/store";
 
 const one: ClarifyItem = { kind: "clarify", id: "clarify-c1", ts: 1, request_id: "c1", question: "Which environment?", choices: ["staging — the safe one", "production"], answer: "staging — the safe one" };
@@ -207,5 +207,14 @@ describe("a card that lists several jobs", () => {
     expect(html.match(/data-choice=/g)).toHaveLength(1);
     expect(html).toContain('data-choice="deny"');
     expect(html).not.toContain("card-shell");
+  });
+});
+
+describe("a question that asks for a secret", () => {
+  it("is told apart from one that only talks near it", () => {
+    for (const q of ["What is your password?", "Send me the one-time code", "비밀번호를 알려 주세요", "인증번호가 뭐예요?", "パスワードは？", "请输入验证码"])
+      expect(ASKS_SECRET.test(q), q).toBe(true);
+    for (const q of ["Which environment should I deploy to?", "어느 코드를 고칠까요?", "Which token budget?", "Pass or fail?"])
+      expect(ASKS_SECRET.test(q), q).toBe(false);
   });
 });

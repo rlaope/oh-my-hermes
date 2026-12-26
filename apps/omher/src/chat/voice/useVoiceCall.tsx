@@ -883,7 +883,7 @@ export function useVoiceCall({
       const chat = state.chats[chatKey];
       return !!lv.delegationId || mustHold(state, chatKey) || !chat || (chat.bgWaiting ?? 0) > 0 ||
         hasLiveChildren(chat) || awaitingTurn(chat) || chat.items.some(row =>
-          (row.kind === "approval" || row.kind === "clarify") && askOpen(chat.items, row));
+          (row.kind === "approval" || row.kind === "clarify" || row.kind === "secure") && askOpen(chat.items, row));
     };
     let chatWork = false;
     const refreshStatus = () => {
@@ -1041,7 +1041,7 @@ export function useVoiceCall({
         const quiet = !blocked.current && !speaking && !lv.delegationId && !utterances.pending &&
           chat?.loaded && !mustHold(state, chatKey) && !chat.bgWaiting && !chat.lastTurn?.goalPending &&
           !hasLiveChildren(chat) && !awaitingTurn(chat) && !chat.items.some(row =>
-            (row.kind === "approval" || row.kind === "clarify") && askOpen(chat.items, row)) &&
+            (row.kind === "approval" || row.kind === "clarify" || row.kind === "secure") && askOpen(chat.items, row)) &&
           session.isQuietForStandby();
         if (lv.standby.poll(performance.now(), !!quiet)) {
           teardown();

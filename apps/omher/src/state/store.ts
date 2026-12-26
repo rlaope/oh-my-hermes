@@ -104,6 +104,7 @@ import type {
   PrCheckLogResult,
   PrThreadsResult,
   PrViewResult,
+  SecureAskFields,
   SystemTelemetry,
   TermQueueItem,
 } from "../lib/protocol";
@@ -175,7 +176,7 @@ export interface Turn {
   /** The status came from a tool. Its text can outlive that step or a change of language. */
   toolStatus?: boolean;
   /** Only a prompt-owned status may be cleared when the person answers it. */
-  waitingFor?: "approval" | "clarify";
+  waitingFor?: AskKind;
   steps: Step[];
   skills: string[];
   /** Answer text streamed so far (cleared when the final `message` lands). */
@@ -383,6 +384,21 @@ export type ClarifyItem = {
    *  questions the panel's steps closed (folded to "question → answer"). */
   draft?: ClarifyDraft;
 };
+/** Rule 121: Hermes asks for a login, a code, a key or a password. What the person types is never here: it goes from
+ *  the card's input to the bridge (`respondSecure`). */
+export type SecureItem = {
+  kind: "secure";
+  id: string;
+  ts: number;
+  request_id: string;
+  ask: SecureAskFields;
+  /** When Hermes stops waiting (ms since epoch); absent when the bridge does not know. */
+  until?: number;
+  sending?: boolean;
+  outcome?: "taken" | "declined" | "unconfirmed";
+  expired?: AskExpiry;
+};
+export type AskKind = "approval" | "clarify" | "secure";
 /** One question's pick: chosen labels plus an optional typed "Other" (chat/cards/answers.ts reads it back). */
 export interface ClarifyPick {
   chosen: string[];
@@ -508,6 +524,7 @@ export type ChatItem =
   | ActivityItem
   | ApprovalItem
   | ClarifyItem
+  | SecureItem
   | RoutineItem
   | RoutineAddedItem
   | PluginAddedItem
@@ -1310,8 +1327,10 @@ export const fallbackNotice = (text: string, now: number, n: number): SystemItem
   notice: "fallback",
 });
 
-function waitingStatus(waitingFor: NonNullable<Turn["waitingFor"]>, language = lang()) {
-  return { waitingFor, status: tr(waitingFor === "approval" ? "live.waitApproval" : "live.waitAnswer", undefined, language), toolStatus: false };
+export const WAIT_LABEL: Record<AskKind, Key> = { approval: "live.waitApproval", clarify: "live.waitAnswer", secure: "live.waitSecure" };
+
+function waitingStatus(waitingFor: AskKind, language = lang()) {
+  return { waitingFor, status: tr(WAIT_LABEL[waitingFor], undefined, language), toolStatus: false };
 }
 
 /** The person answered a card: the running turn's "Waiting for approval / your answer" goes back to what the turn
@@ -1991,6 +2010,8 @@ export type Action =
   | { type: "event"; ev: BridgeEvent; now: number }
   | { type: "approval.resolved"; bot: string; request_id: string; choice: ApprovalChoice; include?: number[] }
   | { type: "approval.job"; bot: string; request_id: string; index: number; on: boolean }
+  | { type: "secure.sending"; bot: string; request_id: string; on: boolean }
+  | { type: "secure.settled"; bot: string; request_id: string; outcome: NonNullable<SecureItem["outcome"]> }
   | { type: "clarify.resolved"; bot: string; request_id: string; answer: string; answers?: ClarifyAnswers }
   | { type: "clarify.sending"; bot: string; request_id: string; on: boolean }
   | { type: "clarify.draft"; bot: string; request_id: string; draft: ClarifyDraft }
@@ -2596,6 +2617,19 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         // the note now lives in its own row: it is not the answer still being written
         return c.turn?.askNote ? patchTurn(base, (t) => ({ ...t, streaming: "", cut: undefined, askNote: undefined })) : base;
       });
+    case "secure.request": {
+      const { event: _e, bot: _b, session: _s, request_id, left_s, ...ask } = ev;
+      return touchChat(state, bot, (c) => {
+        const old = c.items.find((i): i is SecureItem => i.kind === "secure" && i.request_id === request_id);
+        const item: SecureItem = {
+          kind: "secure", id: `secure-${request_id}`, ts: old?.ts ?? now / 1000, request_id, ask,
+          ...(left_s === undefined ? {} : { until: now + left_s * 1000 }),
+        };
+        // the bridge raises it again only while Hermes still waits (a reload, a reconnect): a closed card reopens
+        const items = old ? c.items.map((i) => (i === old ? item : i)) : [...c.items, item];
+        return withItems(patchTurn(c, (t) => ({ ...t, ...waitingStatus("secure") })), items);
+      });
+    }
     case "prompt.expired":
       return touchChat(state, bot, (c) =>
         doneWaiting(withItems(
@@ -2603,6 +2637,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
           c.items.map((i) => {
             if (i.kind === "approval" && i.request_id === ev.request_id && !i.resolved) return { ...i, expired: ev.reason };
             if (i.kind === "clarify" && i.request_id === ev.request_id && i.answer === undefined) return { ...i, expired: ev.reason };
+            if (i.kind === "secure" && i.request_id === ev.request_id && !i.outcome) return { ...i, expired: ev.reason };
             return i;
           }),
         )),
@@ -2797,7 +2832,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
 /** Bridge events that reset the stall clock here. Text and thinking chunks do it in their own update. */
 const LIVE_EVENTS = new Set<string>([
   "turn.start", "status", "tool.start", "tool.end", "tool.diff", "tool.shot", "subagent", "skill",
-  "progress", "message", "approval.request", "clarify.request", "prompt.expired", "plan", "command.output", "steer.leftover",
+  "progress", "message", "approval.request", "clarify.request", "secure.request", "prompt.expired", "plan", "command.output", "steer.leftover",
 ]);
 
 /** The chat on screen has seen its last end: no done mark on its row (opening a chat clears its mark). */
@@ -2861,7 +2896,11 @@ function reduceAction(state: AppState, a: Action): AppState {
       const chats: AppState["chats"] = {};
       // agent:<id> chats run in the desktop shell, not through Hermes: a bridge outage does not touch them
       for (const [b, c] of Object.entries(state.chats)) {
-        const observed = b.startsWith("agent:") ? c : settleSteers(c.modelDecision ? { ...c, modelDecision: undefined } : c, { unknown: true });
+        const steered = b.startsWith("agent:") ? c : settleSteers(c.modelDecision ? { ...c, modelDecision: undefined } : c, { unknown: true });
+        // rule 121: a secure card is answerable only over the socket it came on; the bridge raises it again if it still waits
+        const observed = steered.items.some((i) => i.kind === "secure" && askOpen(steered.items, i))
+          ? withItems(steered, steered.items.map((i) => (i.kind === "secure" && askOpen(steered.items, i) ? { ...i, expired: "cancelled" as const } : i)))
+          : steered;
         const ended =
           observed.turn && !b.startsWith("agent:") ? endTurn(patchTurn(observed, (x) => ({ ...x, connLost: true })), t, "interrupted", tr("live.lost"), false) : observed;
         // what Hermes runs is not known until the chat is read again: the steer queue waits for that. A bot's thread
@@ -3118,6 +3157,15 @@ function reduceAction(state: AppState, a: Action): AppState {
               : i,
           ),
         ),
+      );
+    case "secure.sending":
+    case "secure.settled":
+      return touchChat(state, a.bot, (c) =>
+        doneWaiting(withItems(c, c.items.map((i) => {
+          if (i.kind !== "secure" || i.request_id !== a.request_id) return i;
+          if (a.type === "secure.sending") return { ...i, sending: a.on || undefined };
+          return { ...i, sending: undefined, expired: undefined, outcome: a.outcome };
+        }))),
       );
     case "clarify.resolved":
       return touchChat(state, a.bot, (c) =>
@@ -3822,7 +3870,7 @@ export function timelineRevision(chat: Chat | undefined) {
 /** One approval or question still waiting on the person, in any bot's chat. */
 export interface Ask {
   bot: string;
-  item: ApprovalItem | ClarifyItem;
+  item: ApprovalItem | ClarifyItem | SecureItem;
   /** seconds since epoch */
   ts: number;
 }
@@ -3832,8 +3880,9 @@ export interface Ask {
  *  background one runs on after the turn and still waits for the answer (Claude Code asks after its `result`, and
  *  keeps waiting on an ask its turn left open). An ask raised while no turn ran stays open until answered, expired
  *  (the agent withdrew it, or its session ended) or its subagent ends. */
-export function askOpen(items: ChatItem[], it: ApprovalItem | ClarifyItem): boolean {
+export function askOpen(items: ChatItem[], it: ApprovalItem | ClarifyItem | SecureItem): boolean {
   if (it.expired) return false;
+  if (it.kind === "secure") return !it.outcome; // the bridge closes it itself (rule 121)
   if (it.kind === "approval" ? !!it.resolved : it.answer !== undefined) return false;
   let sub: SubagentRow | undefined;
   let owner: number | undefined;
@@ -3850,7 +3899,7 @@ const asksByChats = new WeakMap<AppState["chats"], Ask[]>();
 
 // A delta in one chat replaces state.chats. Only that chat's rows can change its waiting cards: askOpen reads
 // the same immutable array, including the owning turn and its subagents. Let old snapshots be collected.
-const asksByItems = new WeakMap<ChatItem[], (ApprovalItem | ClarifyItem)[]>();
+const asksByItems = new WeakMap<ChatItem[], Ask["item"][]>();
 
 /** Every open ask across bots, oldest first. Memoised on `state.chats`, so safe to call from render. */
 export function selectAsks(state: AppState): Ask[] {
@@ -3862,7 +3911,7 @@ export function selectAsks(state: AppState): Ask[] {
     if (!waiting) {
       waiting = [];
       for (const it of chat.items) {
-        if ((it.kind === "approval" || it.kind === "clarify") && askOpen(chat.items, it)) waiting.push(it);
+        if ((it.kind === "approval" || it.kind === "clarify" || it.kind === "secure") && askOpen(chat.items, it)) waiting.push(it);
       }
       asksByItems.set(chat.items, waiting);
     }
@@ -3897,8 +3946,20 @@ export function approvalTool(it: Pick<ApprovalItem, "command" | "plan">): string
 /** The jobs of a card an allow would keep, in the card's order. */
 export const keptJobs = (it: ApprovalItem): ApprovalJob[] => (it.jobs ?? []).filter((j) => !it.off?.includes(j.index));
 
+/** What a secure card asks for, in omher's own words. */
+export function secureTitle(a: SecureAskFields): string {
+  switch (a.kind) {
+    case "vault.save_login": return tr("secure.login", { site: a.host ?? "" });
+    case "vault.code": return tr("secure.code", { site: a.host ?? "" });
+    case "vault.unlock_prompt": return tr("secure.unlock", { name: a.name ?? "" });
+    case "secret": return tr("secure.secret", { name: a.env_var ?? "" });
+    case "sudo": return tr("secure.sudo");
+  }
+}
+
 /** One plain line for an ask: the requested tool, command or first question. */
-export function askText(it: ApprovalItem | ClarifyItem): string {
+export function askText(it: Ask["item"]): string {
+  if (it.kind === "secure") return secureTitle(it.ask);
   if (it.kind === "approval") {
     if (it.jobs) return tr("ask.scheduleJobs", { n: it.jobs.length, names: jobNames(it.jobs) });
     const tool = approvalTool(it);
@@ -3987,6 +4048,9 @@ export interface Actions {
   tickJob(requestId: string, index: number, on: boolean, bot: string): void;
   /** A text answer for one question, or every answer of an interview at once (one `clarify.respond`). */
   respondClarify(requestId: string, answer: string | ClarifyAnswers, bot?: string): Promise<void>;
+  /** Rule 121: hands what the person typed to the bridge once. It resolves to null when Hermes has it (or the card is
+   *  closed), else to why the person has to type it again. Never in the store, an action, an error or a queue. */
+  respondSecure(requestId: string, answer: SecureAnswer, bot?: string): Promise<SecureFail | null>;
   /** An interview's picks so far (shared by the chat card and the Needs-you panel). */
   draftClarify(requestId: string, draft: ClarifyDraft, bot: string): void;
   loadElsewhere(bot?: string): Promise<void>;
@@ -4342,6 +4406,9 @@ export interface Actions {
   pluginsAudit(bot: string, name: string): Promise<OpMap["plugins.audit"]["result"]>;
   skillsDetail(bot: string): Promise<OpMap["skills.detail"]["result"]>;
 }
+
+export type SecureAnswer = { decline: true } | { value: string } | { identifier: string; password: string };
+export type SecureFail = "notSent" | "refused" | "late" | "lost";
 
 export type BridgeLike = Pick<BridgeClient, "connect" | "request" | "onAny" | "onStatus"> & {
   ownerScope?: () => OwnerScopeAttestation;
@@ -5694,6 +5761,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           ...(att ? { ownerScope: att.scope, ownerScopeSettled: att.settled } : {}),
         });
         if (status === "open") {
+          // rule 121: before any chat is opened, so a prompt Hermes still waits on finds a page that can take it. A
+          // bridge that does not know it goes on declining those prompts.
+          if (globalThis.isSecureContext) void bridge.request("secure.ready", {}).catch(() => {});
           if (opened) void resync().then(() => opts.onSettled?.());
           opened = true;
         }
@@ -6128,6 +6198,26 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       clarifyOut.set(key, sent);
       dispatch({ type: "clarify.sending", bot: b, request_id: requestId, on: true });
       return sent;
+    },
+    async respondSecure(requestId, answer, bot) {
+      const b = botArg(bot);
+      const it = b ? state.chats[b]?.items.find((i): i is SecureItem => i.kind === "secure" && i.request_id === requestId) : undefined;
+      if (!b || !it || it.sending || !askOpen([], it)) return null;
+      dispatch({ type: "secure.sending", bot: b, request_id: requestId, on: true });
+      try {
+        // immediate: a socket that is down refuses now instead of keeping the value until it is back
+        const { status } = await bridge.request("secure.respond",
+          { ...chatTarget(b, botNames(state)), request_id: requestId, kind: it.ask.kind, ...answer }, { immediate: true, timeoutMs: 15_000 });
+        dispatch({ type: "secure.settled", bot: b, request_id: requestId, outcome: status });
+        return null;
+      } catch (e) {
+        dispatch({ type: "secure.sending", bot: b, request_id: requestId, on: false });
+        // only the code is read: whatever the error says is not shown
+        const code = (e as { code?: unknown } | null)?.code;
+        if (code === "not_sent") return "notSent";
+        if (code === "bad_value" || code === "forbidden") return "refused";
+        return code === "not_open" || code === "expired" ? "late" : "lost";
+      }
     },
     draftClarify: (requestId, draft, bot) => dispatch({ type: "clarify.draft", bot, request_id: requestId, draft }),
     loadElsewhere,    loadRoutines,
@@ -6990,7 +7080,7 @@ export function notifySessionEvent(ev: BridgeEvent, state: AppState): void {
   const name = (bot: string) => chatRoute(bot)?.label ?? state.bots.find((b) => b.name === bot)?.display_name ?? bot;
   const note = noteFor(ev, { name, watching, errors: notifyErrorsEnabled() });
   if (!note) return;
-  const asks = ev.event === "approval.request" || ev.event === "clarify.request";
+  const asks = ev.event === "approval.request" || ev.event === "clarify.request" || ev.event === "secure.request";
   const empty = ev.event === "clarify.request" && !ev.question.trim();
   noteGate.offer(note.bot, empty ? "empty" : asks ? "ask" : "plain", () =>
     void showNote(note, () => {

@@ -15,6 +15,7 @@ import { answerOf, EMPTY, pickOf, pickText, type Pick } from "./answers";
 import { useAskGate } from "./askGate";
 import { written } from "./written";
 import { respond } from "./respond";
+import { SecureCard } from "./SecureCard";
 import { choiceIndexForKey, parseChoice } from "./choices";
 import { riskOf } from "./risk";
 import { t, type Key } from "../../i18n";
@@ -32,7 +33,7 @@ const ALLOW_LABEL: Record<ApprovalChoice, Key> = {
   deny: "card.denied",
 };
 
-const EXPIRED_LABEL: Record<AskExpiry, Key> = {
+export const EXPIRED_LABEL: Record<AskExpiry, Key> = {
   timeout: "card.timedOut",
   resolved: "card.answeredElsewhere",
   cancelled: "card.notAnswered",
@@ -49,7 +50,7 @@ const BUTTONS: { choice: ApprovalChoice; label: Key; key: string }[] = [
 const handled = new Set<number>();
 
 /** Scrolls the card into view and focuses it when the Needs-you strip or ⌘J asked for it. */
-function useFocusRequest(bot: string, id: string, ref: RefObject<HTMLElement | null>, open: boolean) {
+export function useFocusRequest(bot: string, id: string, ref: RefObject<HTMLElement | null>, open: boolean) {
   const req = useStore().ui.focusAsk;
   useEffect(() => {
     if (!open || !req || req.bot !== bot || req.id !== id || handled.has(req.seq)) return;
@@ -61,7 +62,7 @@ function useFocusRequest(bot: string, id: string, ref: RefObject<HTMLElement | n
   }, [req, bot, id, open, ref]);
 }
 
-function Line({ icon, text, detail, testid }: { icon: string; text: string; detail?: string; testid: string }) {
+export function Line({ icon, text, detail, testid }: { icon: string; text: string; detail?: string; testid: string }) {
   return (
     <div className="line card-line" data-testid={testid}>
       <span className="line-ic">{icon}</span>
@@ -597,6 +598,7 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
       <div className="card-title" lang={koText(item.question)}>
         {item.question}
       </div>
+      {ASKS_SECRET.test(item.question) && <div className="secure-note" data-testid="ask-secret">{t("secure.notHere")}</div>}
       {choices.length > 0 && (
         <QuestionInput
           q={q}
@@ -725,10 +727,14 @@ function Answered({ item }: { item: ClarifyItem }) {
   );
 }
 
+/** Words that ask for something no chat message should carry: the question gets a line that says where it belongs. */
+export const ASKS_SECRET = /\b(?:password|passcode|passphrase|one[- ]time code|verification code|2fa|otp)\b|비밀번호|인증 ?번호|パスワード|認証コード|密码|密碼|验证码|驗證碼/i;
+
 export default function Cards({ bot, item }: SlotProps["cards"]) {
   if (item.kind === "receipt") {
     const tool = approvalTool(item);
     return <Receipt choice={item.resolved} detail={tool ?? terminalPreview(item.command, 160)} />;
   }
+  if (item.kind === "secure") return <SecureCard bot={bot} item={item} />;
   return item.kind === "approval" ? <Approval bot={bot} item={item} /> : <Clarify bot={bot} item={item} />;
 }

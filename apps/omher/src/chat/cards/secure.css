@@ -1,0 +1,96 @@
+/* A secure prompt's card: the site first, then the fields. Same surface and neutral actions as the other cards. */
+.card-secure {
+  width: 100%;
+  max-width: min(100%, 460px);
+}
+.secure-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.secure-head .card-title {
+  flex: 1;
+  min-width: 0;
+}
+.secure-left {
+  flex: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.secure-site {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.secure-addr {
+  font: 12px/1.45 var(--mono);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.secure-warn {
+  color: var(--warn-text);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.secure-words {
+  margin: 0;
+  padding-left: 9px;
+  border-left: 2px solid var(--line-strong);
+}
+.secure-words figcaption {
+  font-size: 11px;
+  color: var(--muted);
+}
+.secure-words blockquote {
+  margin: 1px 0 0;
+  color: var(--body);
+  line-height: 1.5;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.secure-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.secure-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.secure-field > span {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.secure-field .card-in {
+  flex: none;
+  width: 100%;
+  height: 28px;
+  border-color: var(--line-strong);
+}
+.secure-field .card-in:focus-visible {
+  border-color: var(--quiet);
+  box-shadow: 0 0 0 1px var(--focus-ring);
+}
+.secure-field .card-in:read-only {
+  opacity: 0.6;
+}
+.secure-note {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.secure-note.strong {
+  color: var(--ink);
+  font-weight: 500;
+}
+.card-secure .card-err:empty {
+  display: none;
+}
+.secure-done {
+  outline: 0;
+}

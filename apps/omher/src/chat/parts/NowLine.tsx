@@ -4,7 +4,7 @@
 // A click calls `onJump`, which scrolls to the live activity. It sits in a 0-high sticky anchor,
 // so showing or hiding it never moves the messages. Exported only: the Timeline mounts it (node `wire`).
 import { useEffect, useState, type RefObject } from "react";
-import { THINKING, useStore, WORKING, type Chat, type TimelineItem } from "../../state/store";
+import { THINKING, useStore, WAIT_LABEL, WORKING, type Chat, type TimelineItem } from "../../state/store";
 import { doneNow, isStalled, liveWorkStatus, openAskKind, quietMinutes, runningStep } from "../../state/workStatus";
 import { useClock } from "../../app/clock";
 import { elapsed } from "../../app/time";
@@ -52,7 +52,7 @@ export function nowView(chat: Chat | undefined, now: number, liveInView: boolean
     const step = runningStep(chat);
     const ms = now - (step?.startedAt ?? turn.startedAt);
     const ask = openAskKind(chat!);
-    if (ask) return { kind: "live", waiting: true, verb: t(ask === "approval" ? "live.waitApproval" : "live.waitAnswer"), ms };
+    if (ask) return { kind: "live", waiting: true, verb: t(WAIT_LABEL[ask]), ms };
     const status = liveWorkStatus(turn);
     const generic = status === WORKING || status === THINKING;
     const noteLine = generic ? latestProgressLine(chat) : null;

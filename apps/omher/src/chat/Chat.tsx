@@ -164,7 +164,7 @@ export function Chat() {
           voiceFallback={narrow}
           voiceDefaultTidy={narrow}
           running={!!chat?.turn}
-          asking={asking}
+          asking={asking && selectAsks(s).some((a) => a.bot === bot.name && a.item.kind === "secure") ? "secure" : asking}
           offline={bot.status === "offline" || away}
           offlineText={away ? t("chat.connecting") : undefined}
           skills
