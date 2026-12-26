@@ -394,6 +394,8 @@ export type ClarifyItem = {
   qid?: string;
   /** The bridge keeps the picks (`clarify.save`): the bot also gets them when time runs out, or only on Submit. */
   saves?: "timeout" | "submit";
+  /** When Hermes stops waiting (ms since epoch); absent when the bridge does not know, or there is no limit. */
+  until?: number;
 };
 /** Rule 121: Hermes asks for a login, a code, a key or a password. What the person types is never here: it goes from
  *  the card's input to the bridge (`respondSecure`). */
@@ -2642,7 +2644,8 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         const c = reasked(c0, "clarify", ev.request_id);
         const kept = c0.items.find((i): i is ClarifyItem => i.kind === "clarify" && i.request_id === ev.request_id);
         const saved = savedDraft(ev, kept?.draft);
-        const saves = { ...(ev.qid ? { qid: ev.qid } : {}), ...(ev.saves ? { saves: ev.saves } : {}), ...(saved ? { draft: saved } : {}) };
+        const saves = { ...(ev.qid ? { qid: ev.qid } : {}), ...(ev.saves ? { saves: ev.saves } : {}), ...(saved ? { draft: saved } : {}),
+          ...(ev.left_s === undefined ? {} : { until: now + ev.left_s * 1000 }) };
         if (c.items.some((i) => i.kind === "clarify" && i.request_id === ev.request_id))
           return kept && ev.saves && kept.answer === undefined ? withItems(c, c.items.map((i) => (i === kept ? { ...i, ...saves } : i))) : c;
         // The words written right before the question are its context. Hermes asks through a tool call, and the

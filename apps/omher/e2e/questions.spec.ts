@@ -35,7 +35,8 @@ test("picks are saved as they are made and are back after a reload", async ({ pa
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
   await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 90_000 });
   const card = page.getByTestId("timeline").getByTestId("card-interview");
-  await expect(card.getByTestId("ask-end")).toHaveText("Your answers so far go to the bot when time runs out.");
+  await expect(card.getByTestId("ask-left")).toHaveText(/^1:[23]\d left$/);
+  await expect(card.getByTestId("ask-end")).toContainText("Your answers so far go to the bot when time runs out.");
   await card.getByText("Developers", { exact: true }).click();
   await card.getByText("Fixes", { exact: true }).click();
   await card.locator("input:not([type=radio]):not([type=checkbox])").last().fill("the beta notes");
@@ -44,6 +45,8 @@ test("picks are saved as they are made and are back after a reload", async ({ pa
   ]);
   await page.reload();
   await expect(card.getByTestId("iv-count")).toHaveText("3 of 3 answered");
+  const [m, s] = (await card.getByTestId("ask-left").innerText()).split(" ")[0].split(":").map(Number);
+  expect(m * 60 + s).toBeLessThan(90); // what is really left, not a new wait
   await expect(card.locator("input:not([type=radio]):not([type=checkbox])").last()).toHaveValue("the beta notes");
   await card.getByText("Submit", { exact: true }).click();
   await expect.poll(() => sent.at(-1)).toMatchObject({ op: "clarify.respond", answers: { q1: "Developers", q2: '["Fixes"]', q3: "the beta notes" } });

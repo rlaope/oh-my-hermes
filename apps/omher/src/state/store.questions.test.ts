@@ -100,6 +100,7 @@ describe("picks of an open question", () => {
     const { store, emit, calls, card } = await open();
     const again = { ...ASK, ...saves, answers: { q0: "Users", q1: "the beta" } } as BridgeEvent;
     emit(again); // a fresh page
+    expect(card().until).toBe(T0 + 90_000);
     expect(card().draft).toEqual({ picks: { q0: pick(["Users"]), q1: pick([], "the beta") }, done: ["q0", "q1"] });
     store.actions.draftClarify("srq-1", { picks: { ...card().draft!.picks, q0: pick(["Team"]) }, done: [] }, "kami");
     emit(again); // the link was gone before that change was saved

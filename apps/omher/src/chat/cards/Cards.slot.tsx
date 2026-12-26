@@ -13,7 +13,7 @@ import { jobNames } from "../../lib/notify";
 import { approvalTitle, approvalTool, askOpen, keptJobs, terminalPreview, useStore, type ApprovalItem, type ClarifyItem } from "../../state/store";
 import { answerOf, EMPTY, pickOf, pickText, type Pick } from "./answers";
 import { useAskGate } from "./askGate";
-import { EXPIRED_LABEL, Line, useFocusRequest } from "./cardParts";
+import { clock, EXPIRED_LABEL, Line, useFocusRequest, useLeft } from "./cardParts";
 import { written } from "./written";
 import { respond } from "./respond";
 import { SecureCard } from "./SecureCard";
@@ -697,10 +697,23 @@ function Answered({ item }: { item: ClarifyItem }) {
   );
 }
 
-/** Said before the first pick: what is picked reaches the bot even when the person never presses Submit. */
+/** How long Hermes still waits, and, before the first pick, what happens then: the picks reach the bot even when the
+ *  person never presses Submit. Nothing when neither is known. */
 export function AtEnd({ item }: { item: ClarifyItem }) {
+  const left = useLeft(item.until, true);
   const kept = item.saves === "timeout" && (item.questions ?? [item]).some((q) => !asksSecret(q.question));
-  return kept ? <div className="ask-end" data-testid="ask-end">{t("card.atEnd")}</div> : null;
+  if (left === undefined && !kept) return null;
+  return (
+    <div className="ask-end" data-testid="ask-end">
+      {left !== undefined && (
+        <span className="ask-left" role="timer" data-testid="ask-left">
+          {t("secure.left", { time: clock(left) })}
+        </span>
+      )}
+      {left !== undefined && kept && " · "}
+      {kept && t("card.atEnd")}
+    </div>
+  );
 }
 
 export const NotHere = () => <div className="secure-note" data-testid="ask-secret">{t("secure.notHere")}</div>;
