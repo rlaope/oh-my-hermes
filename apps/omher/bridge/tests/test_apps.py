@@ -200,10 +200,10 @@ class States(Base):
         os.environ["HERMES_OPTIONAL_MCPS"] = str(self.root / "missing")
         fake = "glpat-" + "Q" * 24
         self.config(f"  plain: {{url: 'https://x/mcp?k={fake}'}}\n  nulls: {{url: https://x, auth: null, headers: }}\n"
-                    f"  headed: {{url: https://x, headers: {{Authorization: {fake}}}}}\n  keyed: {{url: https://x, auth: {fake}}}\n"
+                    f"  headed: {{url: https://x, headers: {{Authorization: {fake}}}}}\n  empty: {{url: https://x, headers: {{}}}}\n  none: {{url: https://x, headers: []}}\n  keyed: {{url: https://x, auth: {fake}}}\n"
                     f"  signs: {{url: https://x, auth: oauth}}\n  local: {{command: x}}\n  nowhere: {{url: ''}}\n")
         got = ob.read_apps(self.profile)
-        self.assertEqual([a["name"] for a in got["apps"] if a["login_cmd"]], ["plain", "nulls"])
+        self.assertEqual([a["name"] for a in got["apps"] if a["login_cmd"]], ["plain", "nulls", "empty", "none"])
         self.assertEqual({a["name"]: a["auth"] for a in got["apps"]}["nulls"], "none")
         servers = ob.mcp_server_names(self.profile / "config.yaml", ob.MCP_KEYS)
         self.assertEqual((servers["plain"], servers["headed"]), ({"url": True}, {"url": True, "headers": True}))
@@ -400,6 +400,52 @@ class Argv(unittest.TestCase):
                       "Error: see https://nousresearch.github.io/hermes-agent/docs/oauth/client-metadata.json#top; set ``cimd: false``",
                       "Error: is https://x.example.org/mcp up? a=b & c=d, me@example.org"):
             self.assertEqual(ob.hermes_said(plain), plain)
+
+
+    def test_a_key_in_an_address_path_is_masked_and_ordinary_words_stay(self):
+        key, m = "MADEUPKEY1234567890abcdef", ob.SECRET_MASK
+        for part in (f"{key}==", f"{key}%3D%3D", f"mcp.{key}", f"key={key}", "MadeUpKeyWithNoDigitAtAll", "madeupkeywithnodigitatall",
+                     "MADEUPKEY", "a1b2c3d4", "made-1up2-key3", "xkqzvbnwrt", f"{key}~x", f"id:{key}", f"%4D{key}", f"{key}%253D", "0123456789"):
+            self.assertEqual(ob.hermes_said(f"Error: 500 for url 'https://x.example.org/500/s/{part}/mcp'"),
+                             f"Error: 500 for url 'https://x.example.org/500/s/{m}/mcp'", part)
+        for path in ("mcp", "authorize", "v1/sse", "v1.0/mcp", "api/mcp/", ".well-known/oauth-protected-resource/mcp", "oauth2/token",
+                     ".well-known/oauth-authorization-server", "docs/oauth/client-metadata.json#top", "common/v2.0", "mcp/2025-06-18"):
+            for line in (f"✗ 500 from https://x.example.org:8080/{path}, try again", f"✗ 500 from http://[::1]:8080/{path}"):
+                self.assertEqual(ob.hermes_said(line), line)
+
+    def test_a_key_in_other_spellings_of_an_address_is_masked(self):
+        key, m = "MADEUPKEY1234567890abcdef", ob.SECRET_MASK
+        for said, want in (
+                (f"x.example.org/mcp?key={key} refused", f"x.example.org/mcp?key={m} refused"),
+                (f"(127.0.0.1:5449/s/{key}/mcp)", f"(127.0.0.1:5449/s/{m}/mcp)"),
+                (f"url=localhost:80/{key}", f"url=localhost:80/{m}"),
+                (f"GET /mcp?key={key} 401", f"GET /mcp?key={m} 401"),
+                (f"someone:{key}@x.example.org/mcp", f"{m}@x.example.org/mcp"),
+                (f"https://x.example.org/cb#{key}", f"https://x.example.org/cb#{m}"),
+                (f"https://x.example.org/mcp?{key}=1", f"https://x.example.org/mcp?{m}={m}"),
+                (f"https://someone:made/{key}@x.example.org/mcp", f"https://{m}@x.example.org/mcp"),
+                (f"https://someone:made?{key}@x.example.org/mcp", f"https://{m}@x.example.org/mcp"),
+                (f"https://someone:{key}", f"https://{m}"),
+                (f"x.example.org/s/{key},https://x.example.org/s/{key}", f"x.example.org/s/{m},https://x.example.org/s/{m}")):
+            self.assertEqual(ob.hermes_said(f"Error: {said}"), f"Error: {want}")
+        for plain in ("Error: read and/or write failed for 1.0.6/1.0.5 at 50%/s", "Error: mail me@example.org, or git@example.org:team/repo",
+                      "Error: /home/demo/.hermes/profiles/demo-bot/config.yaml has no mcp_servers", "Error: what? a=b & c:d @ e"):
+            self.assertEqual(ob.hermes_said(plain), plain)
+
+    def test_a_long_text_is_cut_before_masking_and_never_inside_an_address(self):
+        key = "MADEUPKEY1234567890abcdef"
+        seen = []
+        real = ob.mask_urls
+        with mock.patch.object(ob, "mask_urls", lambda text: seen.append(len(text)) or real(text)):
+            for start in range(ob.SAID_MAX - 80, ob.SAID_MAX + 2):
+                for address in (f"https://someone:{key}@x.example.org/mcp", f"https://{key}@x.example.org/", f"https://x.example.org/{key}/mcp?k={key}"):
+                    got = ob.said_text("y " * (start // 2) + address + " z" * 9000)
+                    self.assertNotIn("MADE", got)
+                    self.assertTrue(got.endswith("…"))
+            self.assertEqual(ob.said_text("https://x.example.org/" + "a1" * 50000).strip(), "…")
+            ob.hermes_said("✗ " + "://?" * 50000)
+        self.assertLessEqual(max(seen), ob.SAID_MAX + 2)
+        self.assertEqual(ob.said_text("short https://x.example.org/mcp"), "short https://x.example.org/mcp")
 
 
 class Ops(Base):

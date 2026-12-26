@@ -319,6 +319,15 @@ class HermesV1CloudRoomsMcpTests(unittest.TestCase):
         bridge, _ = self._bridge({"mcp.servers.test": {"ok": False, "error": "x" * 270 + f" https://x.example.org/?key={key}"},
                                   "reload.mcp": {"message": "All connection attempts failed"}})
         self.assertNotIn("MADEUP", asyncio.run(bridge.op_mcp_test({"bot": "default", "name": "linear"}))["error"])
+        # a server's own words can be any length: only their start is masked, so they never hold the bridge up
+        bridge, _ = self._bridge({"mcp.servers.test": {"ok": False, "error": "https://x.example.org/?" * 20000},
+                                  "reload.mcp": {"message": "https://x.example.org/?" * 20000}})
+        with mock.patch.object(ob, "mask_urls", side_effect=ob.mask_urls) as masker:
+            asyncio.run(bridge.op_mcp_test({"bot": "default", "name": "linear"}))
+            asyncio.run(bridge.op_mcp_reload({"bot": "default"}))
+        self.assertEqual(masker.call_count, 2)
+        self.assertLessEqual(max(len(c.args[0]) for c in masker.call_args_list), ob.SAID_MAX + 2)
+        bridge, _ = self._bridge({"reload.mcp": {"message": "All connection attempts failed"}})
         self.assertEqual(asyncio.run(bridge.op_mcp_reload({"bot": "default"}))["message"], "All connection attempts failed")
 
     def test_mcp_status_test_reload_and_pre_v1_fallback(self) -> None:

@@ -5578,7 +5578,7 @@ class TasksReadOnly(unittest.TestCase):
         # the keys it keeps: `mcp_servers`, then of each server only the *keys* asked for (`enabled`; the Apps page of
         # rule 41 also the legacy `disabled`), each turned into True, False or "?" by mcp_switch as Hermes reads it
         # (`oauth` and its `flow` only when the caller asks for `oauth.flow`: the Apps page, never the Linear source)
-        self.assertEqual(sorted(set(re.findall(r'== "([a-z_]+)"', names))), ["auth", "flow", "mcp_servers", "oauth"])
+        self.assertEqual(sorted(set(re.findall(r'== "([a-z_]+)"', names))), ["auth", "flow", "headers", "mcp_servers", "oauth"])
         # `auth` (the Apps page only): the word `oauth` or "?", never the value itself
         self.assertIn('got = "oauth" if isinstance(ev, yaml.ScalarEvent) and ev.value == "oauth" else "?"', names)
         self.assertIn('got = mcp_switch(ev.value, ev.implicit[0], ruamel) if isinstance(ev, yaml.ScalarEvent) else "?"', names)

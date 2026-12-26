@@ -62,7 +62,7 @@ from http import HTTPStatus
 from itertools import chain
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 try:  # the folder chat record's lock (`folder-chats.lock`): fcntl on POSIX, msvcrt on Windows
     import fcntl
@@ -4153,6 +4153,8 @@ def mcp_server_names(path: Path, keys: tuple[str, ...] = ("enabled",)) -> dict |
                 as_key = bool(top and top[0] and top[2])
                 depth = len(stack)
                 servers = depth >= 2 and stack[0][1] == "mcp_servers" and stack[1][0]
+                if depth == 4 and servers and stack[1][1] is not None and stack[2][1] == "headers":
+                    out[stack[1][1]]["headers"] = True  # it holds something: an empty one is none, as in Hermes
                 if as_key and isinstance(ev, yaml.ScalarEvent):
                     if depth == 1:
                         top[1] = "mcp_servers" if ev.value == "mcp_servers" else None
@@ -4176,6 +4178,8 @@ def mcp_server_names(path: Path, keys: tuple[str, ...] = ("enabled",)) -> dict |
                     if top[1] in ("auth", "url", "headers"):
                         if isinstance(ev, yaml.ScalarEvent) and (not ev.value or (ev.implicit[0] and ev.value in _YAML_NULL)):
                             got = None  # empty: Hermes reads the server as having none
+                        elif top[1] == "headers" and isinstance(ev, (yaml.MappingStartEvent, yaml.SequenceStartEvent)):
+                            got = None  # set above by the first thing in it
                         elif top[1] != "auth":
                             got = True  # that it is there, never what it says
                     if got is not None:
@@ -7420,27 +7424,85 @@ def mcp_argv(hermes: str, bot: str, verb: str, name: str) -> list[str]:
     return [hermes, "-p", bot, "mcp", verb, name]
 
 
-_SAID_URL_USER = re.compile(r"(://)[^\s/?#]*@")
-_SAID_URL_KEY_PART = re.compile(r"(?<=/)(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{20,}(?=[/?#\s\"'<>),.:;]|$)")
-_SAID_URL_TAIL = re.compile(r"(://[^\s?#]*)([?#]\S*?)(?=[\"'`<>)\],.:]*(?:\s|$))")
-_SAID_URL_PAIR = re.compile(r"([?&;#])([^&;#=]*)(=?)([^&;#]*)")
+SAID_MAX = 4000                 # characters of Hermes' or a server's own words that are masked and may be shown
+_ADDRESS_END = "\"'`<>()[]{},.:;!"  # what may follow or surround an address without being part of it
+_ADDRESS_HOST = re.compile(r"(?:\[[0-9A-Fa-f:.]*\]?|[\w.-]*)(?::[0-9]{0,5})?")
+_BARE_HOST = re.compile(r"(?:localhost|(?:[0-9]{1,3}\.){3}[0-9]{1,3}|(?:[\w-]+\.)+[A-Za-z]{2,})(?::[0-9]{1,5})?")
+_ADDRESS_WORD = re.compile(r"[a-z]{1,10}|[A-Z][a-z]{1,9}|[A-Z]{1,4}|v?[0-9]{1,4}")
+_ADDRESS_LONG_WORDS = frozenset({"authorization", "authenticate", "organizations", "registration", "documentation", "oauth2"})
+_NO_WORD = re.compile(r"[^aeiouy]{5}|^[^aeiouy]+$", re.IGNORECASE)
+_ADDRESS_PAIR = re.compile(r"([?&;#])([^&;#=]*)(=?)([^&;#]*)")
+
+
+def _ordinary(part: str) -> bool:
+    """Whether one path part, value name or `#` part of an address reads as ordinary words (`mcp`, `v1`, `client_id`,
+    `oauth-protected-resource`) and not as a possible key: at most three short words or numbers. When in doubt, no."""
+    text = unquote(part)
+    words = [w for w in re.split(r"[-_.]", text) if w]
+    return len(text) <= 26 and len(words) <= 3 and sum(c.isdigit() for c in text) <= 8 and all(
+        w in _ADDRESS_LONG_WORDS or (_ADDRESS_WORD.fullmatch(w) and (len(w) <= 4 or not _NO_WORD.search(w))) for w in words)
+
+
+def _mask_pair(m: re.Match) -> str:
+    sep, name, eq, value = m.groups()
+    if not eq and sep != "#":
+        return sep + (SECRET_MASK if name else "")
+    return sep + (name if _ordinary(name) else SECRET_MASK) + eq + (SECRET_MASK if value else "")
+
+
+def _mask_rest(rest: str) -> str:
+    """An address after its `://`: `<user info>@<host>/<path>?<values>#<values>`."""
+    first = re.split(r"[/?#]", rest, maxsplit=1)[0]
+    path = re.split(r"[?#]", rest, maxsplit=1)[0]
+    user = ""
+    if "@" in first or (":" in first and "@" in (path if _ADDRESS_HOST.fullmatch(first) else rest)):
+        # up to the last `@`: a password may hold a `/`, a `?` or an `@` of its own
+        rest = rest[(path if "@" in path else rest).rindex("@") + 1:]
+        user = SECRET_MASK + "@"
+        path = re.split(r"[?#]", rest, maxsplit=1)[0]
+    host, *parts = path.split("/")
+    host = host if _ADDRESS_HOST.fullmatch(host) else SECRET_MASK
+    shown = "/".join([host, *(part if _ordinary(part) else SECRET_MASK for part in parts)])
+    return user + shown + _ADDRESS_PAIR.sub(_mask_pair, rest[len(path):])
+
+
+def _mask_address(word: str) -> str:
+    """One run of characters without a space, its address masked when it holds one, with or without its scheme."""
+    body = word.rstrip(_ADDRESS_END)
+    end = word[len(body):]
+    at = body.find("://")
+    if at >= 0:
+        scheme = len(body[:at].rstrip("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+.-"))
+        return _mask_address(body[:scheme]) + body[scheme:at + 3] + _mask_rest(body[at + 3:]) + end
+    user, _, host = body.rpartition("@")
+    if ":" in user and _BARE_HOST.fullmatch(re.split(r"[/?#]", host, maxsplit=1)[0]):
+        return _mask_rest(body) + end
+    first = re.split(r"[/?#]", body, maxsplit=1)[0]
+    start = max(first.rfind(c) for c in "\"'`<([{=,;") + 1
+    if len(first) < len(body) and _BARE_HOST.fullmatch(first[start:]):
+        return body[:start] + _mask_rest(body[start:]) + end
+    query = body.find("?")
+    if query >= 0 and "=" in body[query:]:
+        return body[:query] + _ADDRESS_PAIR.sub(_mask_pair, body[query:]) + end
+    return word
 
 
 def mask_urls(text: str) -> str:
-    """Each address in *text* without what may be a credential: the user info, every query or fragment value (a sign-in
-    address carries the server's own address, key and all, as its `resource`), and a path part that looks like a key.
-    The host, the path and the names of the values stay, so an error still says what it is about."""
-    def pair(m: re.Match) -> str:
-        sep, name, eq, value = m.groups()
-        if value:
-            return f"{sep}{name}={SECRET_MASK}"
-        return sep + SECRET_MASK if name and (eq or sep != "#") else m.group(0)
+    """Each address in *text* without what may be a credential: the user info, every query and fragment value (a sign-in
+    address carries the server's own address, key and all, as its `resource`), and every path part and value name that
+    does not read as ordinary words. The host and the ordinary words stay, so an error still says what it is about. An
+    address broken over two lines is masked only up to the break."""
+    return re.sub(r"\S+", lambda m: _mask_address(m.group(0)), text)
 
-    def tail(m: re.Match) -> str:
-        return m.group(1) + _SAID_URL_PAIR.sub(pair, m.group(2))
 
-    text = _SAID_URL_TAIL.sub(tail, _SAID_URL_USER.sub(rf"\1{SECRET_MASK}@", text))
-    return re.sub(r"://\S+", lambda m: _SAID_URL_KEY_PART.sub(SECRET_MASK, m.group(0)), text)
+def said_text(text: str) -> str:
+    """Hermes' or a server's own words as the page may show them, addresses and secrets masked. Cut to SAID_MAX first,
+    since a server chooses how long its error is; the word at the cut is dropped whole, as half an address no longer
+    shows which part of it is a key."""
+    if len(text) > SAID_MAX:
+        words = text[:SAID_MAX].rsplit(None, 1)
+        text = (words[0] if len(words) == 2 else "") + " …"
+    return mask_secrets(mask_urls(text))
 
 
 def hermes_said(output: str) -> str:
@@ -7448,7 +7510,7 @@ def hermes_said(output: str) -> str:
     it printed any; else its warning lines (`⚠`) and its last line, so an unmarked failure (a traceback's last line, a
     sign-in address it printed) is never hidden. Hermes' start-up notes about its own update (a `⚠` line naming an
     update) say nothing about this run and are left out. Hermes can print an address that carries a key, so the text goes
-    through `mask_urls` and `mask_secrets` before it is cut."""
+    through `said_text`."""
     lines = [ln.strip() for ln in _ANSI.sub("", output or "").splitlines() if ln.strip()]
     lines = [ln for ln in lines if not (ln.startswith("⚠") and re.search(r"\bupdate\b", ln, re.IGNORECASE))]
     pick = [ln for ln in lines if ln.startswith(("✗", "Error:"))]
@@ -7456,7 +7518,7 @@ def hermes_said(output: str) -> str:
         pick = [ln for ln in lines if ln.startswith("⚠")]
         if lines and (not pick or pick[-1] != lines[-1]):
             pick.append(lines[-1])
-    return _clip(mask_secrets(mask_urls("\n".join(pick[-MCP_SAID_LINES:]))), 800)
+    return _clip(said_text("\n".join(pick[-MCP_SAID_LINES:])), 800)
 
 
 MCP_OUTPUT_MAX = 256 * 1024     # bytes of a run's output read back
@@ -27233,7 +27295,7 @@ class Bridge:
             "name": clean_name,
             "ok": bool(res.get("ok")),
             "tools": tools_out,
-            "error": _platform_text(mask_secrets(mask_urls(str(err))), 300) if isinstance(err, str) and err.strip() else None,
+            "error": _platform_text(said_text(err), 300) if isinstance(err, str) and err.strip() else None,
             "prompts": int(prompts) if isinstance(prompts, int) and not isinstance(prompts, bool) else None,
             "resources": int(resources) if isinstance(resources, int) and not isinstance(resources, bool) else None,
             "oauth_needed": bool(res.get("oauth_needed")),
@@ -27256,7 +27318,7 @@ class Bridge:
         return {
             "supported": True,
             "status": _platform_text(str(res.get("status") or "reloaded"), 40),
-            "message": _platform_text(mask_secrets(mask_urls(str(msg))), 240) if isinstance(msg, str) and msg.strip() else None,
+            "message": _platform_text(said_text(msg), 240) if isinstance(msg, str) and msg.strip() else None,
             "unavailable": [_platform_text(str(x), 128) for x in raw_unavail[:64] if isinstance(x, str) and x.strip()],
             "session_servers": [_platform_text(str(x), 128) for x in raw_servers[:64] if isinstance(x, str) and x.strip()],
         }
