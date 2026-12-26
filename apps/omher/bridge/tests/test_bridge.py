@@ -3577,7 +3577,8 @@ class SidePanel(unittest.TestCase):
         repo.mkdir()
         env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
                "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-        for args in (["init", "-q", "-b", "main"], ["commit", "-q", "--allow-empty", "-m", "first"]):
+        # no maintenance in the background: it writes into .git while a test checks that nothing did
+        for args in (["init", "-q", "-b", "main"], ["config", "maintenance.auto", "false"], ["config", "gc.auto", "0"], ["commit", "-q", "--allow-empty", "-m", "first"]):
             subprocess.run(["git", *args], cwd=repo, check=True, env=env)
         (repo / "a.txt").write_text("one\n", encoding="utf-8")
         subprocess.run(["git", "add", "a.txt"], cwd=repo, check=True, env=env)
