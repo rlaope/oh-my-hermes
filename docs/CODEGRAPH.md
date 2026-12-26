@@ -174,9 +174,13 @@ module is a scanned file under a `tests/` (or `test/`) directory whose basename
 matches unittest's default `test*.py` pattern; a source module that merely
 starts with `test` is reached, never selected. Run a selected path by file:
 the rule does not check whether the suite's discovery enters that directory.
-A changed package `__init__.py` is credited with the importers of every
-scanned file under its own directory, because importing any of them executes
-the `__init__`; it is never given the "nothing imports this module" verdict.
+
+Importing a submodule runs its package's `__init__.py`. The selector credits
+each package initializer with the importers of the scanned files under its
+directory at every step of the walk. For example, if `shop/__init__.py`
+imports `shop.rates`, a test that imports `shop.api` is at distance 2 from
+`shop/rates.py` and distance 1 from `shop/__init__.py`. A changed initializer
+never gets the "nothing imports this module" verdict.
 
 Each `changed_paths` entry keeps the caller's spelling in `path` and puts the
 repo-relative `resolved_path` beside it; a symlink or a case-variant spelling
