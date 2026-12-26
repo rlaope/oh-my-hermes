@@ -3631,13 +3631,13 @@ class SidePanel(unittest.TestCase):
                 {"path": "a.txt", "add": 1, "del": 0},
                 {"path": "새파일.txt", "add": 1, "del": 0},
                 {"path": "new.txt", "add": 0, "del": 0, "untracked": True},
-                {"path": "새 폴더/", "add": 0, "del": 0, "untracked": True},
+                {"path": "새 폴더/메모.md", "add": 0, "del": 0, "untracked": True},
             ])
             # only new files: still "uncommitted", not the last commit
             subprocess.run(["git", "checkout", "-q", "--", "."], cwd=repo, check=True, env=env)
             diff = ob.read_diff(prof, trees[0]["path"])
             self.assertEqual(diff["scope"], "uncommitted")
-            self.assertEqual([f["path"] for f in diff["files"]], ["new.txt", "새 폴더/"])
+            self.assertEqual([f["path"] for f in diff["files"]], ["new.txt", "새 폴더/메모.md"])
 
     def test_quoted_diff_paths_are_unquoted(self):
         self.assertEqual(ob._unquote(r"\355\225\234.txt"), "한.txt")

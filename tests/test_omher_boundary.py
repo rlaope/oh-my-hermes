@@ -9686,8 +9686,18 @@ class DiffShipRowIsRule93(unittest.TestCase):
         self.assertEqual(self.callers("_git_ship"), ["_ship_remote_url", "ship_commit", "ship_push"])
         self.assertEqual(self.body("_ship_remote_url"), "return _git_ship(['remote', 'get-url', remote], cwd, timeout=GIT_TIMEOUT)")
         commit = self.body("ship_commit")
-        self.assertIn("_git_ship(['add', '-A', '--', *add_spec], w['path'])", commit)
-        self.assertIn("argv = ['commit', '--cleanup=whitespace', '-F', '-', *([] if files is None else ['--only', '--', *spec])]", commit)
+        self.assertIn("_git_ship(['add', '-A', *(['--', '.'] if files is None else added)], w['path'])", commit)
+        self.assertIn("argv = ['commit', '--cleanup=whitespace', '-F', '-', *([] if files is None else ['--only', *named])]", commit)
+        self.assertIn("with _ship_names(add_spec) as added, _ship_names(spec) as named:", commit)
+        self.assertIn("status = _git(SHIP_STATUS, w['path'])", commit)
+        names = self.body("_ship_names")
+        self.assertIn("yield [f'--pathspec-from-file={tmp}', '--pathspec-file-nul']", names)
+        self.assertIn("os.unlink(tmp)", names)
+        self.assertEqual(self.callers("_ship_names"), ["ship_commit"])
+        # the Diff tab lists what a commit may take: each new file by name, never a folder that stands for later files
+        self.assertEqual(self.const("SHIP_STATUS"),
+                         ["status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=all"])
+        self.assertIn("status = _git(SHIP_STATUS, w['path'], GIT_TIMEOUT, hard)", self.body("read_diff"))
         self.assertIn("_git_ship(argv, w['path'], stdin_text=msg + '\\n')", commit)
         self.assertIn("if not isinstance(f, str) or f not in changed:", commit)
         push = self.body("ship_push")
@@ -9729,6 +9739,7 @@ class DiffShipRowIsRule93(unittest.TestCase):
         text = (ui / "elsewhere" / "DiffShip.tsx").read_text(encoding="utf-8")
         ship = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("//"))  # code, not comments
         self.assertEqual(sorted(set(re.findall(r"act\(\)\.(\w+)\(", ship))), ["shipCommit", "shipPr", "shipPush"])
+        self.assertIn("act().shipCommit(bot.name, path, message, files.filter((f) => picked.has(f)))", ship)
         for bad in ("invoke(", "bridge.request", "argv", "--force"):
             self.assertNotIn(bad, ship, bad)
         tab = (ui / "elsewhere" / "PanelTabs.tsx").read_text(encoding="utf-8")

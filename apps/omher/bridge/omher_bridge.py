@@ -1142,6 +1142,9 @@ def read_worktrees(profile_dir: Path, runs: list[dict] | None = None, max_repos:
 
 _DIFF_FILE = re.compile(r'^diff --git (?:"a/.*"|a/.+?) (?:"b/(?P<q>.*)"|b/(?P<p>.+))$')
 _DIFF_FLAGS = ["--no-color", "--ignore-submodules=all"]
+# What the Diff tab lists and rule 93's commit may take: every new file by its own name. git's default names a new folder
+# once, and committing that name would take whatever the bot has put in it since.
+SHIP_STATUS = ["status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=all"]
 _C_ESC = {"a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v", '"': '"', "\\": "\\"}
 
 
@@ -1263,7 +1266,9 @@ def read_diff(profile_dir: Path, path: str, runs: list[dict] | None = None, scop
         return _read_branch_diff(w, hard)
     with ThreadPoolExecutor(max_workers=2) as pool:
         patch_f = pool.submit(_git, ["diff", "HEAD", *_DIFF_FLAGS], w["path"], 8.0, hard)
-        status = _git(["status", "--porcelain", "-z", "--ignore-submodules=all"], w["path"], GIT_TIMEOUT, hard) or ""
+        status = _git(SHIP_STATUS, w["path"], GIT_TIMEOUT, hard)
+        if status is None:  # too many new files to walk in time: name their folders, which ship_commit then refuses
+            status = _git(["status", "--porcelain", "-z", "--ignore-submodules=all"], w["path"], GIT_TIMEOUT, hard) or ""
         patch = patch_f.result()
     untracked = [p for xy, p in _status_entries(status) if xy == "??"]
     resolved_scope = "uncommitted"
@@ -1478,7 +1483,7 @@ SHIP_PROTECTED = frozenset({"main", "master"})
 SHIP_MESSAGE_MAX = 5000            # characters of a commit message
 SHIP_TITLE_MAX = 256               # characters of a pull request title
 SHIP_BODY_MAX = 8000               # characters of a pull request body
-SHIP_FILES_MAX = UNTRACKED_MAX     # file names one commit may name
+SHIP_FILES_MAX = 5000              # file names one commit may name (sent to git in a file, not as arguments)
 SHIP_OUT = 2000                    # characters of git's or gh's own output sent back (head and tail)
 SHIP_TIMEOUT = 60.0                # add, commit (the repository's hooks run) and gh
 SHIP_PUSH_TIMEOUT = 120.0
@@ -1644,17 +1649,34 @@ def _ship_changed(status: str) -> dict[str, tuple[list[str], bool]]:
     return out
 
 
+@contextlib.contextmanager
+def _ship_names(names: list[str]):
+    """The git arguments that take `names` as the file names of an add or a commit: a private file in the system's
+    temporary folder, NUL between the names, gone when the block ends."""
+    fd, tmp = tempfile.mkstemp(prefix="omher-ship-")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write("\0".join(names).encode("utf-8"))
+        yield [f"--pathspec-from-file={tmp}", "--pathspec-file-nul"]
+    finally:
+        os.unlink(tmp)
+
+
 def ship_commit(profile_dir: Path, path, message, files) -> dict:
-    """`panel.commit`: `git add -A -- .` (or `-- <files>`, each one git lists as changed there), then `git commit
-    --cleanup=whitespace -F -` with the message on stdin (`--only -- <files>` when files are named). Hooks run."""
+    """`panel.commit`: the named files (each one git lists as changed there; the page always names what its diff shows),
+    `git add -A` then `git commit --only`, both reading the names from a file (_ship_names) so that no number of them
+    outgrows a command line. No files named: `git add -A -- .` and a commit of it all. The message goes in on stdin
+    (`--cleanup=whitespace -F -`). Hooks run."""
     msg = _ship_text(message, SHIP_MESSAGE_MAX, "message")
     w = _ship_tree(profile_dir, path, fresh=True)
-    add_spec, spec = ["."], ["."]
+    add_spec, spec = [], []
     if files is not None:
         if not isinstance(files, list) or not files or len(files) > SHIP_FILES_MAX:
             raise BridgeError("bad_request", f"files must name 1 to {SHIP_FILES_MAX} changed files")
-        changed = _ship_changed(_git(["status", "--porcelain", "-z", "--ignore-submodules=all"], w["path"]) or "")
-        add_spec, spec = [], []
+        status = _git(SHIP_STATUS, w["path"])
+        if status is None:
+            raise BridgeError("unavailable", "git could not read this worktree")
+        changed = _ship_changed(status)
         for f in files:
             if not isinstance(f, str) or f not in changed:
                 raise BridgeError("bad_request", "not a changed file in this worktree")
@@ -1665,12 +1687,13 @@ def ship_commit(profile_dir: Path, path, message, files) -> dict:
     if not _SHIP_LOCK.acquire(blocking=False):
         raise BridgeError("busy", "another commit or push is running")
     try:
-        if add_spec:
-            code, out = _git_ship(["add", "-A", "--", *add_spec], w["path"])
-            if code != 0:
-                raise BridgeError("git_failed", out or f"git add exited {code}")
-        argv = ["commit", "--cleanup=whitespace", "-F", "-", *([] if files is None else ["--only", "--", *spec])]
-        code, out = _git_ship(argv, w["path"], stdin_text=msg + "\n")
+        with _ship_names(add_spec) as added, _ship_names(spec) as named:
+            if files is None or add_spec:
+                code, out = _git_ship(["add", "-A", *(["--", "."] if files is None else added)], w["path"])
+                if code != 0:
+                    raise BridgeError("git_failed", out or f"git add exited {code}")
+            argv = ["commit", "--cleanup=whitespace", "-F", "-", *([] if files is None else ["--only", *named])]
+            code, out = _git_ship(argv, w["path"], stdin_text=msg + "\n")
         if code != 0:
             raise BridgeError("git_failed", out or f"git commit exited {code}")
     finally:
