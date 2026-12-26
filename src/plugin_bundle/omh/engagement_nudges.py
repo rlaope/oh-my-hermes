@@ -75,7 +75,7 @@ from .tool_bursts import tool_args_digest
 from .native_tools import NATIVE_TODO_TOOL, native_tool_presence_clause
 
 ENGAGEMENT_NUDGE_SCHEMA_VERSION: Final = "omh_engagement_nudge/v1"
-# Its own JSON key: a tool result that
+# Its own JSON key, the way `code_mode_guidance` adds one: a tool result that
 # parses as a JSON object must keep parsing after this module has touched it,
 # so the text is a new field there and only appended when the result is plain.
 ENGAGEMENT_NUDGE_KEY: Final = "omh_engagement"
@@ -475,7 +475,7 @@ def _plan_declared(*, session: str, omh_home: str, hermes_home: str) -> bool:
 def _carry(result: object, text: str) -> str | None:
     """Put *text* on *result* without breaking a host result that is JSON.
 
-    A JSON object gains its own key, because
+    A JSON object gains its own key, the way `code_mode_guidance` does, because
     appending to a serialized object makes it unparseable. Anything else is
     plain text and the nudge is appended. A JSON value that is not an object
     (a bare list, a number) is declined rather than guessed at.

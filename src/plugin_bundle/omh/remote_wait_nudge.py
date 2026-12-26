@@ -135,7 +135,7 @@ from .hooks.nudge_budget import (
 )
 
 REMOTE_WAIT_NUDGE_SCHEMA_VERSION: Final = "omh_remote_wait/v1"
-# Its own JSON key, the way `engagement_nudges` adds
+# Its own JSON key, the way `code_mode_guidance` and `engagement_nudges` add
 # one: a tool result that parses as a JSON object must keep parsing after this
 # module has touched it, so the text is a new field there and is appended only
 # when the result is plain text.

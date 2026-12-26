@@ -329,7 +329,8 @@ HOOK_REVIEWS: dict[str, dict[str, Any]] = {
         "event_scope": ("transform_tool_result",),
         "reviewed_timeout_ms": 1000,
         "capability": (
-            "bounded self-latching plan and delegation nudges on "
+            "once-per-session code-mode discipline annotation of execute_code "
+            "results, bounded self-latching plan and delegation nudges on "
             "file-mutating and search/read results, plus full-width diff band "
             "padding of tool-result diffs (non-matching results pass through "
             "untouched)"
