@@ -639,6 +639,10 @@ class ToolTests(HostCase):
                      "✗ OMH: `pytest` failed (abc1234567)", "⚠️ OMH: no passing result for `pytest`"):
             self.assertEqual(sent(f"Yes.\n\n{line}\n\nAnything else?").split(), ["Yes.", "Anything", "else?"])
             self.assertEqual(sent(f"Yes.\n\n{line}"), "Yes.")
+        for code in ("- ```sh\n  make\n  ```", "1. ~~~\n   make\n   ~~~", "```make``` it", "```\nmake\n````"):
+            self.assertEqual(sent(f"{code}\n✗ OMH: `pytest` failed\nBye."), f"{code}\nBye.")
+            self.assertIsNone(sent(code))
+        self.assertIsNone(sent("- ```\n  ✓ OMH: `pytest`\n  ```"), "a quoted line stays")
         self.assertEqual((sent("✓ OMH: verified"), sent("**✓ OMH:** verified")), ("verified", "verified"))
         for text in ("Yes.", " Yes.\n", "A line that starts with ✓ OMH: is OMH's own.", "✓ Login\n✓ Refunds", "- ✅ OMH setup\n- ✓ OMH: installed\n✅ OMH: set up",
                      "It looks like this:\n```\n✓ OMH: `pytest` (abc1234567)\n```", "~~~\n✓ OMH: open to the end", "> ✓ OMH: `pytest`"):
@@ -927,6 +931,19 @@ class NewsTests(BoardCase):
             self.assertTrue(kb.complete_task(conn, tid, summary="Fixed."))
         self.wake(tid)
         self.assertEqual(self.reply("Done."), f"Done.\n\n✓ OMH: `python3 -m unittest test_auth` ({'a' * 10})")
+
+    def test_a_later_run_without_omh_is_held_against_the_card_as_it_reads_now(self) -> None:
+        tid = self.task("Fix the login")
+        with kbc.connect_closing() as conn:
+            run = kb.claim_task(conn, tid).current_run_id
+            self.assertEqual(kanban_lifecycle.start_card(omh_home=self.home / "omh", hermes_home=self.home, board="default", task_id=tid, run_id=run), "")
+            self.assertTrue(kb.block_task(conn, tid, reason="Which one?", kind="needs_input"))
+            with kb.write_txn(conn):
+                conn.execute("UPDATE tasks SET body = ? WHERE id = ?", (NEW, tid))
+            self.assertTrue(kb.unblock_task(conn, tid))
+        self.work(tid, done="Fixed.")
+        self.wake(tid)
+        self.assertEqual(self.reply("Done."), "Done.\n\n⚠ OMH: no passing result for `python3 -m unittest test_json`")
 
     def test_only_a_card_that_named_a_check_gets_the_line(self) -> None:
         cannot = "`npm test && npm run lint`"
