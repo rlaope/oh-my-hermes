@@ -216,6 +216,21 @@ class PersistentReplan(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertFalse(dag_run.record_path(self.home.omh, "later", "next").exists())
 
+    def test_replan_and_define_share_the_last_slot_without_pruning_the_predecessor(self):
+        def compete(task):
+            with patch.object(dag_tool, "_workspace_root", return_value=os.getcwd()), patch.object(
+                    dag_run, "LOCK_SECONDS", 0):
+                self.refused("dag_store_unavailable", self.create)
+            return os.getcwd()
+
+        with patch.object(dag_run, "MAX_RUNS_PER_SESSION", 2):
+            with patch.object(dag_tool, "_workspace_root", compete):
+                first = call(action="define", run="other", nodes=[node("api")])
+            self.assertEqual(first["status"], "ok", first)
+            self.refused("too_many_runs", self.create)
+            self.assertEqual(record_of(self.home), self.original)
+            self.assertFalse(dag_run.record_path(self.home.omh, PARENT, "next").exists())
+
     def test_concurrent_recoveries_join_one_successor_and_cannot_replace_a_foreign_run(self):
         with ThreadPoolExecutor(max_workers=2) as pool:
             records = list(pool.map(lambda _: self.create(), range(2)))

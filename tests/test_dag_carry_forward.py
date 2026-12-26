@@ -60,6 +60,15 @@ class CarryForwardTests(unittest.TestCase):
         cwd.start()
         self.addCleanup(cwd.stop)
 
+    def test_a_new_run_does_not_carry_from_the_run_it_replaces(self) -> None:
+        with homes() as home, mock.patch.object(dag_run, "MAX_RUNS_PER_SESSION", 1):
+            slots_table(home)
+            self.assertEqual(finish(home, "feat1", FEATURE)["state"], "done")
+            again = call(action="define", run="feat2", goal=GOAL, nodes=FEATURE, carry_forward=BASE)
+            self.assertEqual(again["carry_forward"]["carried"], [])
+            self.assertEqual(offered(again), ["api", "ui"])
+            self.assertFalse(dag_run.record_path(home.omh, PARENT, "feat1").exists())
+
     def test_exact_match_carries_every_non_verify_node_and_hands_out_only_verify(self) -> None:
         with homes() as home:
             slots_table(home)
