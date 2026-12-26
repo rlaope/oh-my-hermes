@@ -242,7 +242,7 @@ test("typed text that went with the card is said to be cleared", async ({ page }
   await page.getByTestId("bot-friren").click();
   await expect(page.getByTestId("card-secure")).toHaveCount(0);
   await page.getByTestId("bot-kami").click();
-  const said = page.getByRole("alert").filter({ hasText: "was cleared when this card left the screen" });
+  const said = page.getByRole("alert").filter({ hasText: "What you typed was cleared. Type it again." });
   await expect(said).toBeVisible();
   await expect(page.getByLabel("Password", { exact: true })).toHaveValue("");
   expect(await kept(page)).not.toContain("c4nary");
@@ -253,6 +253,42 @@ test("typed text that went with the card is said to be cleared", async ({ page }
   await page.getByTestId("bot-kami").click();
   await expect(page.getByTestId("card-secure")).toBeVisible();
   await expect(said).toHaveCount(0); // nothing was in it
+});
+
+test("a link that drops on typed text says that it was cleared when the card is back", async ({ page }) => {
+  const links: (() => void)[] = [];
+  await page.routeWebSocket(new RegExp(`127\\.0\\.0\\.1:${MOCK}`), (ws) => {
+    const server = ws.connectToServer();
+    links.push(() => {
+      void ws.close();
+      void server.close();
+    });
+  });
+  await start(page);
+  await ask(page);
+  const field = page.getByLabel("Password", { exact: true });
+  await field.fill(CANARY);
+  for (const cut of links) cut();
+  await expect(page.getByRole("alert").filter({ hasText: "What you typed was cleared. Type it again." })).toBeVisible({ timeout: 15_000 });
+  await expect(field).toBeEditable();
+  await expect(field).toHaveValue("");
+  expect(await kept(page)).not.toContain("c4nary");
+  expect(await answers(page)).toEqual([]);
+});
+
+test("time that runs out while Show has the focus leaves it on the card", async ({ page }) => {
+  await start(page);
+  await ask(page, { left_s: 3 }, { timeout_ms: 3000 });
+  const eye = page.getByTestId("secure-eye");
+  await page.addStyleTag({ content: ".secure-field .card-in { height: 44px !important }" }); // as tall as a phone's
+  const [button, field] = [await eye.boundingBox(), await page.getByLabel("Password", { exact: true }).boundingBox()];
+  expect(Math.abs(button!.y + button!.height / 2 - field!.y - field!.height / 2)).toBeLessThan(1);
+  await eye.focus();
+  await expect(eye).toBeFocused();
+  await expect(page.getByRole("alert").filter({ hasText: "ask the bot again" })).toBeVisible({ timeout: 6000 });
+  await expect(page.getByTestId("card-secure")).toBeFocused();
+  await page.keyboard.type("rest-of-it");
+  await expect(page.getByTestId("composer")).toHaveValue("");
 });
 
 test("a failure empties the field and says so in fixed words", async ({ page }) => {

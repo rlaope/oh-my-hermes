@@ -57,7 +57,6 @@
   gap: 7px;
 }
 .secure-field {
-  position: relative;
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -66,6 +65,10 @@
   font-size: 11.5px;
   font-weight: 500;
   color: var(--muted);
+}
+.secure-in {
+  position: relative;
+  display: flex;
 }
 .secure-field .card-in {
   flex: none;
@@ -85,9 +88,7 @@
 }
 .secure-eye {
   position: absolute;
-  right: 3px;
-  bottom: 3px;
-  height: 22px;
+  inset: 3px 3px 3px auto;
   padding: 0 8px;
   border-radius: 5px;
   font-size: 11.5px;

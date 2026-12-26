@@ -2445,7 +2445,7 @@ export const en = {
   "secure.hide": "Hide",
   "secure.showPw": "Show password",
   "secure.hidePw": "Hide password",
-  "secure.cleared": "What you typed was cleared when this card left the screen. Type it again.",
+  "secure.cleared": "What you typed was cleared. Type it again.",
   "card.notTaken": "the bridge did not take it",
   "att.readFailed": "could not read the file",
   // session transcript: copy, diff, todo list, thinking, edit and resend

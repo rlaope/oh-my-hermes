@@ -2442,7 +2442,7 @@ export const ja: Record<Key, string> = {
   "secure.hide": "隠す",
   "secure.showPw": "パスワードを表示",
   "secure.hidePw": "パスワードを隠す",
-  "secure.cleared": "カードが画面から消えたときに入力内容を消しました。もう一度入力してください。",
+  "secure.cleared": "入力内容を消しました。もう一度入力してください。",
   "card.notTaken": "ブリッジが受け付けませんでした",
   "att.readFailed": "ファイルを読み込めませんでした",
   // session transcript: copy, diff, todo list, thinking, edit and resend

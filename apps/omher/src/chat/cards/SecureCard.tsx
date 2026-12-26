@@ -98,7 +98,11 @@ export function SecureCard({ bot, item }: { bot: string; item: SecureItem }) {
   const ended = !open && !busy;
   const locked = !open || busy;
   useEffect(() => {
-    if (ended) empty();
+    if (!ended) return;
+    if (typed.current) setErr("secure.cleared"); // read when the bridge raises it again, after a dropped link
+    empty();
+    // a button that had the focus is disabled now, which would drop it to the page
+    if (inside && !(document.activeElement instanceof HTMLInputElement)) card.current?.focus({ preventScroll: true });
   }, [ended]);
   const folded = ended && (!inside || !!item.outcome);
   useEffect(() => {
@@ -200,41 +204,43 @@ export function SecureCard({ bot, item }: { bot: string; item: SecureItem }) {
                 onBlur={eye ? (e) => !e.currentTarget.contains(e.relatedTarget) && setShown(false) : undefined}
               >
                 <label htmlFor={`${id}-${i}`}>{t(label, { name: ask.name ?? "" })}</label>
-                <input
-                  ref={i === 0 ? first : second}
-                  id={`${id}-${i}`}
-                  className="card-in"
-                  type={plain || (eye && shown) ? "text" : "password"}
-                  autoComplete={label === "secure.user" ? "off" : "one-time-code"}
-                  inputMode={label === "secure.codeField" ? "numeric" : undefined}
-                  maxLength={4096}
-                  readOnly={locked}
-                  aria-invalid={err === "secure.errRefused" || undefined}
-                  onInput={() => {
-                    const [a, b] = [first.current?.value ?? "", second.current?.value ?? ""];
-                    typed.current = !!(a || b);
-                    setFilled(!!a.trim() && (text.fields.length < 2 || !!b.trim()));
-                    if (err === "secure.cleared") setErr(null);
-                  }}
-                  onKeyDown={key}
-                  {...KEEP_OUT}
-                />
-                {eye && (
-                  <button
-                    type="button"
-                    className="secure-eye"
-                    disabled={locked}
-                    aria-label={t(shown ? "secure.hidePw" : "secure.showPw")}
-                    onMouseDown={(e) => e.preventDefault()} // the field keeps the focus: leaving it hides the password
-                    onClick={(e) => {
-                      setShown(!shown);
-                      if (!e.currentTarget.parentElement!.contains(document.activeElement)) second.current?.focus();
+                <span className="secure-in">
+                  <input
+                    ref={i === 0 ? first : second}
+                    id={`${id}-${i}`}
+                    className="card-in"
+                    type={plain || (eye && shown) ? "text" : "password"}
+                    autoComplete={label === "secure.user" ? "off" : "one-time-code"}
+                    inputMode={label === "secure.codeField" ? "numeric" : undefined}
+                    maxLength={4096}
+                    readOnly={locked}
+                    aria-invalid={err === "secure.errRefused" || undefined}
+                    onInput={() => {
+                      const [a, b] = [first.current?.value ?? "", second.current?.value ?? ""];
+                      typed.current = !!(a || b);
+                      setFilled(!!a.trim() && (text.fields.length < 2 || !!b.trim()));
+                      if (err === "secure.cleared") setErr(null);
                     }}
-                    data-testid="secure-eye"
-                  >
-                    {t(shown ? "secure.hide" : "secure.show")}
-                  </button>
-                )}
+                    onKeyDown={key}
+                    {...KEEP_OUT}
+                  />
+                  {eye && (
+                    <button
+                      type="button"
+                      className="secure-eye"
+                      disabled={locked}
+                      aria-label={t(shown ? "secure.hidePw" : "secure.showPw")}
+                      onMouseDown={(e) => e.preventDefault()} // the field keeps the focus: leaving it hides the password
+                      onClick={(e) => {
+                        setShown(!shown);
+                        if (!e.currentTarget.parentElement!.contains(document.activeElement)) second.current?.focus();
+                      }}
+                      data-testid="secure-eye"
+                    >
+                      {t(shown ? "secure.hide" : "secure.show")}
+                    </button>
+                  )}
+                </span>
               </div>
             );
           })}

@@ -2442,7 +2442,7 @@ export const ko: Record<Key, string> = {
   "secure.hide": "숨기기",
   "secure.showPw": "비밀번호 표시",
   "secure.hidePw": "비밀번호 숨기기",
-  "secure.cleared": "카드가 화면에서 사라질 때 입력한 내용을 지웠어요. 다시 입력하세요.",
+  "secure.cleared": "입력한 내용을 지웠어요. 다시 입력하세요.",
   "card.notTaken": "브리지가 받지 않았어요",
   "att.readFailed": "파일을 읽지 못했어요",
   // session transcript: copy, diff, todo list, thinking, edit and resend

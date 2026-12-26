@@ -2442,7 +2442,7 @@ export const zh: Record<Key, string> = {
   "secure.hide": "隐藏",
   "secure.showPw": "显示密码",
   "secure.hidePw": "隐藏密码",
-  "secure.cleared": "卡片离开屏幕时，已清空你输入的内容。请重新输入。",
+  "secure.cleared": "已清空你输入的内容。请重新输入。",
   "card.notTaken": "桥接没有接收",
   "att.readFailed": "无法读取文件",
   // session transcript: copy, diff, todo list, thinking, edit and resend
