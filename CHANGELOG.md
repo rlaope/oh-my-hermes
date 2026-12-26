@@ -40,9 +40,9 @@ All notable changes will be documented here.
   - A second `omh setup` keeps what you changed in `setup-profile.json`.
   - `omh --onboard` is gone: open `omh` and say "set up my models".
 - **omher: a gradient or your own picture behind the terminals.** Settings › Terminal ›
-  Background; it is off until you turn it on. Strength sets how much of the theme covers
-  it and never goes below what the text needs to be read. One picture runs across all
-  the panes of a split. omher keeps its own copy without details such as where a photo
+  Background; it is off until you turn it on. A slider sets how much of it shows and
+  stops where the text would get hard to read. One picture runs across all the panes of
+  a split. omher keeps its own copy without details such as where a photo
   was taken, and Remove deletes it. A phone's page has no backgrounds.
 - **omher: terminal themes you and an agent can edit as files.** A theme is a folder in
   `~/.omher/term-themes`: `theme.json` with colours, background, font, cursor and

@@ -1,5 +1,5 @@
-// Settings > Terminal > Background: nothing, a gradient or a picture behind the terminals, how much of the theme's
-// background covers it (never less than the text needs to be read, backdrop.ts) and, for a picture, its fit and blur.
+// Settings > Terminal > Background: nothing, a gradient or a picture behind the terminals, how much of it
+// shows (never more than the text can be read on, backdrop.ts) and, for a picture, its fit and blur.
 // It is part of a theme kept as a file (theme-files.ts), so this writes that file; under a theme that is not one yet, the
 // first choice makes the person's own copy of it and picks that. Every change shows at once in the preview above and in
 // the open terminals. Where there are no theme folders (a phone's page, a plain browser) there is no Background.
@@ -22,6 +22,7 @@ type Image = Extract<FileBackground, { type: "image" }>;
 const KIND: Record<Kind, Key> = { none: "term.bgNone", gradient: "term.bgGradient", image: "term.bgPicture" };
 const FIT: Record<TermFit, Key> = { cover: "term.bgCover", contain: "term.bgContain", tile: "term.bgTile" };
 const SOFTEN: Record<TermSoften, Key> = { none: "set.off", light: "term.bgLight", strong: "term.bgStrong" };
+const VISIBLE: Record<"gradient" | "image", Key> = { gradient: "term.bgGradientVisible", image: "term.bgPictureVisible" };
 const WRONG: Record<FileProblem["wrong"], Key> = { missing: "term.fileMissing", unknown: "term.fileUnknown", refused: "term.fileRefused" };
 const GRADIENT: Gradient = { type: "gradient", from: "#6c48b5", to: "#a84e73", angle: 135, veil: TERM_VEIL.start };
 const IMAGE: Omit<Image, "file"> = { type: "image", fit: "cover", soften: "none", veil: TERM_VEIL.start };
@@ -64,6 +65,11 @@ export function TermBackgroundRows({ mode, picked, settings }: { mode: Mode; pic
   const b: FileBackground = file?.theme.background ?? { type: "none" };
   const look = termLook(mode, settings);
   const drawn = backdropFor(picked.theme, look);
+  // the file says how much covers it (`veil`); a person reads how much shows, up to what keeps the text readable
+  const percent = (veil: number) => Math.round((1 - veil) * 100);
+  const shows = percent(drawn?.veil ?? 1);
+  const most = percent(drawn?.floor ?? 1);
+  const least = Math.min(most, percent(TERM_VEIL.max));
   const kind: Kind = wanted ? "image" : b.type;
   if (b.type === "gradient") before.current.gradient = b;
   if (b.type === "image") before.current.image = b;
@@ -173,16 +179,25 @@ export function TermBackgroundRows({ mode, picked, settings }: { mode: Mode; pic
         </>
       )}
       {drawn && kind === b.type && (
-        <Row title={t("term.bgStrength")} hints={[t("term.bgStrengthHint", { n: drawn.floor })]} testId="term-bg-strength-row">
-          <Stepper
-            value={drawn.veil}
-            min={drawn.floor}
-            max={Math.max(drawn.floor, TERM_VEIL.max)}
-            step={0.05}
-            label={t("term.bgStrength")}
-            onChange={(veil) => change({ veil: Math.min(TERM_VEIL.max, veil) })}
-            testId="term-bg-strength"
-          />
+        <Row title={t(VISIBLE[b.type === "image" ? "image" : "gradient"])} hints={[t("term.bgVisibleHint", { n: most })]} testId="term-bg-visible-row">
+          <span className="st-pair">
+            <input
+              type="range"
+              className="st-range"
+              min={least}
+              max={most}
+              step={1}
+              value={shows}
+              disabled={least === most}
+              aria-label={t(VISIBLE[b.type === "image" ? "image" : "gradient"])}
+              aria-valuetext={`${shows}%`}
+              onChange={(e) => change({ veil: Math.min(TERM_VEIL.max, (100 - Number(e.currentTarget.value)) / 100) })}
+              data-testid="term-bg-visible"
+            />
+            <span className="st-range-n" aria-hidden="true" data-testid="term-bg-visible-n">
+              {shows}%
+            </span>
+          </span>
         </Row>
       )}
     </div>

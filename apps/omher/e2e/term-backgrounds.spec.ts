@@ -246,7 +246,7 @@ test("Settings: a gradient, then a picture, live in the preview and in the termi
   const preview = page.getByTestId("term-preview");
   const ID = "my-omher-dark";
   await expect(seg(page, "term-bg", "None")).toHaveAttribute("aria-checked", "true");
-  await expect(page.getByTestId("term-bg-strength")).toHaveCount(0);
+  await expect(page.getByTestId("term-bg-visible")).toHaveCount(0);
   expect(await disk(page)).toEqual({});
   await seg(page, "term-bg", "Gradient").click();
   await expect(preview).toHaveCSS("background-image", /linear-gradient\(135deg, rgb\(108, 72, 181\), rgb\(168, 78, 115\)\)/);
@@ -254,6 +254,7 @@ test("Settings: a gradient, then a picture, live in the preview and in the termi
   await expect(page.getByTestId(`term-theme-file:${ID}`)).toHaveAttribute("aria-checked", "true");
   expect(await theme(page, ID)).toEqual({ version: 1, id: ID, name: "My omher Dark", kind: "dark", colors: {}, background: GRADIENT });
   expect(await stored(page)).toMatchObject({ themeDark: `file:${ID}`, themeLight: "omher-light" });
+  await expect(page.getByRole("slider", { name: "Gradient visibility" })).toHaveValue("20");
   await page.getByTestId("term-bg-to").fill("#00aa88");
   await expect(preview).toHaveCSS("background-image", /rgb\(0, 170, 136\)/);
   await expect.poll(async () => (await theme(page, ID)).background.to).toBe("#00aa88");
@@ -285,6 +286,21 @@ test("Settings: a gradient, then a picture, live in the preview and in the termi
   expect(copy).toEqual({ start: [0xff, 0xd8, 0xff], w: 2560, h: 1440, exif: false });
   expect((await theme(page, ID)).background).toEqual({ type: "image", file: first, fit: "cover", soften: "none", veil: 0.8 });
   expect(await page.evaluate(() => localStorage.getItem("omher.term"))).not.toMatch(/blob:|data:|\.png|\.jpg/);
+
+  // the file's veil of 0.8 is 20% to a person; the slider ends where the text would get hard to read
+  const visible = page.getByRole("slider", { name: "Picture visibility" });
+  await expect(visible).toHaveValue("20");
+  await expect(visible).toHaveAttribute("min", "5");
+  await expect(visible).toHaveAttribute("max", "33");
+  await expect(page.getByTestId("term-bg-visible-row")).toContainText("At more than 33% the text would be hard to read here.");
+  await visible.fill("30");
+  await expect(preview).toHaveCSS("background-image", /rgba\(13, 14, 17, 0\.7\)/);
+  await expect.poll(async () => (await theme(page, ID)).background.veil).toBe(0.7);
+  await visible.focus();
+  await page.keyboard.press("End");
+  await expect(page.getByTestId("term-bg-visible-n")).toHaveText("33%");
+  await expect.poll(async () => (await theme(page, ID)).background.veil).toBe(0.67);
+  await visible.fill("20");
 
   await seg(page, "term-bg-fit", "Repeat").click();
   await expect(preview).toHaveCSS("background-repeat", /repeat/);
