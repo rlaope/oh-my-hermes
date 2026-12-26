@@ -2529,9 +2529,9 @@ const OPS = {
   "apps.remove": (p) => appRun(p, "remove"),
   "mcp.status": (p) => {
     const b = needBotAny(p);
-    if (!mcpLiveState?.supported) return { supported: false, servers: [], checked_at: null };
+    if (!mcpLiveState?.supported) return { supported: false, servers: [], hidden: 0, checked_at: null };
     const list = mcpLiveState.servers[b.name] ?? mcpLiveState.servers["*"] ?? [];
-    return { supported: true, servers: structuredClone(list), checked_at: Math.floor(Date.now() / 1000) };
+    return { supported: true, servers: structuredClone(list), hidden: mcpLiveState.hidden, checked_at: Math.floor(Date.now() / 1000) };
   },
   "mcp.test": (p) => {
     const b = needBotAny(p);
@@ -4039,6 +4039,7 @@ const OPS = {
       supported: p.supported !== false,
       servers: p.servers && typeof p.servers === "object" ? structuredClone(p.servers) : {},
       probes: p.probes && typeof p.probes === "object" ? structuredClone(p.probes) : {},
+      hidden: Number(p.hidden) || 0, // a plugin's servers with a name omher cannot use
     };
     return {};
   },

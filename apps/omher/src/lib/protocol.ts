@@ -595,6 +595,8 @@ export interface McpRuntimeServer {
 export interface McpStatusResult {
   supported: boolean;
   servers: McpRuntimeServer[];
+  /** A plugin's servers left out for a name omher cannot use; `apps.list` counts those in the bot's config. */
+  hidden: number;
   checked_at: number | null;
 }
 

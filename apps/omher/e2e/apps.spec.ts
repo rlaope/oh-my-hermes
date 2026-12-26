@@ -284,6 +284,20 @@ test("servers omher cannot name are counted, never called no apps; one with only
   await expect(page.getByTestId("apps-none")).toHaveCount(0);
 });
 
+test("a failed server keeps its own state beside one whose name only reads like it, which is counted", async ({ page }) => {
+  // what the bridge sends for `linear` (failed), `linear ` in the config and `linear ` from a plugin (both connected)
+  await mock("mock.appsNoCatalog");
+  await mock("mock.appsHidden", { n: 1 });
+  const failed = { name: "linear", transport: "http", tools: 0, connected: false, disabled: false, needs_auth: false, status: "failed", source: "config", plugin: null, description: "", auth: "oauth", oauth_tokens_present: true, env_keys: [] };
+  await mock("mock.mcp", { supported: true, servers: { kami: [failed] }, probes: {}, hidden: 1 });
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await page.getByTestId("nav-apps").click();
+  await expect(page.getByTestId("mcp-live-status-linear")).toHaveText("Failed");
+  await expect(page.getByTestId("app-card-linear")).not.toContainText("Connected");
+  await expect(page.getByTestId("apps-hidden")).toContainText("cannot use their names: 2.");
+});
+
 test("a plugin's server says the plugin manages it and opens Plugins for that bot", async ({ page }) => {
   await mock("mock.mcp", {
     supported: true,

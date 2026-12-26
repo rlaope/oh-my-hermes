@@ -75,7 +75,7 @@ export function AppsPage() {
   const load = async (bot: string) => {
     const n = (loadSeq.current[bot] = (loadSeq.current[bot] ?? 0) + 1);
     const current = () => shownRef.current === bot && loadSeq.current[bot] === n;
-    const livePromise = s.mcpStatus(bot).catch(() => ({ supported: false, servers: [], checked_at: null }) as McpStatusResult);
+    const livePromise = s.mcpStatus(bot).catch(() => ({ supported: false, servers: [], hidden: 0, checked_at: null }) as McpStatusResult);
     try {
       const [got, mcp] = await Promise.all([s.appsList(bot), livePromise]);
       if (!current()) return;
@@ -85,7 +85,7 @@ export function AppsPage() {
     } catch (e) {
       if (!current()) return;
       setData({ bot, catalog: true, read: true, hidden: 0, apps: [], skills: [] });
-      setLiveMcp({ bot, status: { supported: false, servers: [], checked_at: null } });
+      setLiveMcp({ bot, status: { supported: false, servers: [], hidden: 0, checked_at: null } });
       setErr({ bot, text: errorLine(e, local.find((b) => b.name === bot)?.display_name ?? bot) });
     }
   };
@@ -210,8 +210,8 @@ export function AppsPage() {
   const customLiveServers = (shownLive?.servers ?? []).filter(
     (srv) => !listed.has(srv.name) && (!qKey || matchesSearch(qKey, srv.name, titleOf(srv.name), srv.description, srv.plugin ?? "")),
   );
-  // the servers with a name omher cannot use, less those the gateway's own list shows
-  const unlisted = Math.max(
+  // the servers with a name omher cannot use: the config's, less those the gateway's own list shows, and a plugin's
+  const unlisted = (shownLive?.hidden ?? 0) + Math.max(
     0,
     (shownData?.hidden ?? 0) - (shownLive?.servers ?? []).filter((srv) => !srv.plugin && !listed.has(srv.name) && !inCommand(srv.name)).length,
   );
@@ -327,7 +327,7 @@ export function AppsPage() {
                   {t("apps.unread", { bot: scope.display_name })}
                 </p>
               )}
-              {!shownData.catalog && shownData.read && shownData.hidden === 0 && listed.size === 0 && (shownLive?.servers.length ?? 0) === 0 && (
+              {!shownData.catalog && shownData.read && unlisted === 0 && listed.size === 0 && (shownLive?.servers.length ?? 0) === 0 && (
                 <div className="pg-empty" data-testid="apps-none">
                   <b>{t("apps.none", { bot: scope.display_name })}</b>
                 </div>

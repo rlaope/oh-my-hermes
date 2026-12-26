@@ -185,9 +185,10 @@ class States(Base):
 
     def test_the_servers_omher_cannot_name_are_counted(self):
         os.environ["HERMES_OPTIONAL_MCPS"] = str(self.root / "missing")
-        self.config("  my server: {command: x}\n  'a/b': {command: x}\n  fine: {command: x}\n")
+        self.config("  my server: {command: x}\n  'a/b': {command: x}\n  fine: {command: x}\n"
+                    "  'fine ': {command: x}\n  \"fi\\u200bne\": {command: x}\n")
         got = ob.read_apps(self.profile)
-        self.assertEqual(([a["name"] for a in got["apps"]], got["hidden"]), (["fine"], 2))
+        self.assertEqual(([a["name"] for a in got["apps"]], got["hidden"]), (["fine"], 4))
         self.assertNotIn("my server", repr(got))
         self.config("  fine: {command: x}\n")
         self.assertEqual(ob.read_apps(self.profile)["hidden"], 0)

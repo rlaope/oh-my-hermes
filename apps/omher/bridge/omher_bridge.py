@@ -27118,28 +27118,34 @@ class Bridge:
     # `reload.mcp`. Explicitly NEVER exposes credential-write RPCs or any secret value (rule 41).
 
     async def op_mcp_status(self, p) -> dict:
-        """Live MCP runtime status + redacted server metadata via Hermes `mcp.servers.status` (rule 90)."""
+        """Live MCP runtime status + redacted server metadata via Hermes `mcp.servers.status` (rule 90). A server whose
+        name does not survive the cleaning (a space at its end, a character that draws nothing) is left out: cleaned, it
+        would read as another server and lend it its state. `apps.list` counts those in the config, `hidden` here those a
+        plugin brought."""
         bot = self._bot(p.get("bot"))
         conn = await self._conn(bot["name"])
         try:
             st = await self._call_optional_rpc(conn, "mcp.servers.status", profile=bot["name"])
         except BridgeError as e:
             if e.code == "unsupported":
-                return {"supported": False, "servers": [], "checked_at": None}
+                return {"supported": False, "servers": [], "hidden": 0, "checked_at": None}
             raise
         meta_by_name: dict[str, dict[str, Any]] = {}
         with contextlib.suppress(Exception):
             listed = await self._call_optional_rpc(conn, "mcp.servers.list", profile=bot["name"])
             for row in listed.get("servers") if isinstance(listed.get("servers"), list) else []:
-                if isinstance(row, dict) and isinstance(row.get("name"), str) and row["name"].strip():
-                    meta_by_name[row["name"].strip()] = row
+                if isinstance(row, dict) and isinstance(row.get("name"), str):
+                    meta_by_name[row["name"]] = row
         servers_out: list[dict[str, Any]] = []
+        hidden = 0
         raw_servers = st.get("servers") if isinstance(st.get("servers"), list) else []
         for row in raw_servers[:128]:
             if not isinstance(row, dict):
                 continue
-            sname = _platform_text(str(row.get("name") or ""), 128)
-            if not sname:
+            raw_name = str(row.get("name") or "")
+            sname = _platform_text(raw_name, 128)
+            if not sname or sname != raw_name:
+                hidden += bool(raw_name) and row.get("source") == "plugin"
                 continue
             meta = meta_by_name.get(sname) or {}
             raw_env = meta.get("env") if isinstance(meta.get("env"), list) else []
@@ -27174,6 +27180,7 @@ class Bridge:
         return {
             "supported": True,
             "servers": servers_out,
+            "hidden": hidden,
             "checked_at": int(checked) if isinstance(checked, int) and not isinstance(checked, bool) else None,
         }
 

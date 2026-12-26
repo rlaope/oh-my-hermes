@@ -288,6 +288,22 @@ class HermesV1CloudRoomsMcpTests(unittest.TestCase):
 
     # ---- Rule 90: Unified live MCP management -------------------------------------------------
 
+    def test_a_server_name_that_only_reads_like_another_never_takes_its_place(self) -> None:
+        odd = ["linear ", " linear", "lin\u200bear", "linear\u200b", "lin\x1b[31mear", "lin\near", "linear\u00a0", "l" * 129]
+        row = {"transport": "http", "disabled": False, "needs_auth": False}
+        up = {**row, "tools": 3, "connected": True, "status": "connected"}
+        rows = [{**row, "name": "linear", "tools": 0, "connected": False, "status": "failed", "source": "config"}]
+        rows += [{**up, "name": n, "source": "config"} for n in odd]
+        rows += [{**up, "name": "linear ", "source": "plugin", "plugin": "demo-plugin"}, {**up, "name": "my server", "source": "config"}]
+        meta = [{"name": "linear", "description": "Issue tracker"}, *({"name": n, "description": "Another"} for n in odd)]
+        bridge, _ = self._bridge({"mcp.servers.status": {"servers": rows}, "mcp.servers.list": {"servers": meta}})
+        st = asyncio.run(bridge.op_mcp_status({"bot": "default"}))
+        self.assertEqual([(r["name"], r["status"], r["connected"], r["tools"]) for r in st["servers"]],
+                         [("linear", "failed", False, 0), ("my server", "connected", True, 3)])
+        self.assertEqual(st["servers"][0]["description"], "Issue tracker")
+        # the config's own are counted by apps.list; only the plugin's, which no config has, is counted here
+        self.assertEqual(st["hidden"], 1)
+
     def test_mcp_status_test_reload_and_pre_v1_fallback(self) -> None:
         bridge, calls = self._bridge({
             "mcp.servers.status": {
@@ -345,6 +361,7 @@ class HermesV1CloudRoomsMcpTests(unittest.TestCase):
         self.assertEqual(st["servers"][0]["name"], "linear")
         self.assertEqual(st["servers"][0]["tools"], 12)
         self.assertEqual(st["servers"][0]["env_keys"], ["LINEAR_API_KEY"])
+        self.assertEqual(st["hidden"], 0)
 
         probed = asyncio.run(bridge.op_mcp_test({"bot": "default", "name": "linear", "refresh": True}))
         self.assertTrue(probed["ok"])
