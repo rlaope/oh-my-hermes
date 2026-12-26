@@ -57,6 +57,29 @@ describe("a question Hermes no longer waits for", () => {
   });
 });
 
+describe("kept picks the bridge handed over when time ran out", () => {
+  it("are the answer, a question left out too, and cannot be sent a second time", async () => {
+    const { store, emit, sent, calls, card } = await open();
+    emit(ASK);
+    store.actions.draftClarify("srq-1", { picks: { q0: { chosen: ["Users"], other: "" } }, done: [] }, "kami");
+    emit({ event: "prompt.expired", bot: "kami", request_id: "srq-1", reason: "resolved", answers: { q0: "Users", q1: null } });
+    expect(card()).toMatchObject({ answer: "1 of 2", answers: { q0: "Users", q1: null } });
+    expect(card().expired).toBeUndefined();
+    expect(selectAsks(store.getState())).toEqual([]);
+    await store.actions.answerLate("srq-1", "kami");
+    await store.actions.respondClarify("srq-1", { q0: "Users", q1: "x" }, "kami");
+    expect([sent, calls]).toEqual([[], []]);
+  });
+
+  it("of a single question are its answer", async () => {
+    const { emit, card } = await open();
+    emit({ event: "clarify.request", bot: "kami", request_id: "srq-1", question: "Which?", choices: ["a", "b"], qid: "q0" } as BridgeEvent);
+    emit({ event: "prompt.expired", bot: "kami", request_id: "srq-1", reason: "resolved", answers: { q0: "b" } });
+    expect(card()).toMatchObject({ answer: "b" });
+    expect(card().answers).toBeUndefined();
+  });
+});
+
 describe("an answer after the time ran out", () => {
   const ask = {
     event: "clarify.request", bot: "kami", request_id: "srq-1", question: "Who reads it?",

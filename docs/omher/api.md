@@ -337,7 +337,7 @@ Every event also carries `bot` and, for a folder chat, `session`.
 | `plugins.update` | `peer_host?` |
 | `process.done` | `peer_host?`, `id?`, `state`, `quiet?`, `exit?`, `subagent?`, `count?`, `failed?` |
 | `progress` | `peer_host?`, `id`, `text`, `already_streamed` |
-| `prompt.expired` | `peer_host?`, `request_id`, `reason` |
+| `prompt.expired` | `peer_host?`, `request_id`, `reason`, `answers?` |
 | `rewound` | `peer_host?`, `text?`, `turns?` |
 | `rooms.changed` | `peer_host?`, `room_ids`, `broadcast_id?` |
 | `routine.added` | `peer_host?`, `routine_id`, `name`, `schedule`, `next_run_at`, `deliver`, `origin`, `ts` |

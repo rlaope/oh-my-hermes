@@ -2348,8 +2348,9 @@ export type BridgeEvent =
     })
   /** Rule 121: Hermes asks the person for a login, a code, a manager's password, a skill's key or the sudo password. */
   | (EventBase & SecureAskFields & { event: "secure.request"; request_id: string })
-  /** An approval or question is no longer waiting (timed out, withdrawn, or answered somewhere else). */
-  | (EventBase & { event: "prompt.expired"; request_id: string; reason: "timeout" | "cancelled" | "resolved" })
+  /** An approval or question is no longer waiting (timed out, withdrawn, or answered somewhere else). `answers`: the
+   *  bridge handed over the kept picks and Hermes took them as the answer; null for a question left out. */
+  | (EventBase & { event: "prompt.expired"; request_id: string; reason: "timeout" | "cancelled" | "resolved"; answers?: ClarifyAnswers })
   /** `ended`: a SESSIONS agent exited cleanly (code 0) in the middle of a turn. */
   | (EventBase & { event: "steer.leftover"; text?: string; unknown?: boolean })
   | (EventBase & {

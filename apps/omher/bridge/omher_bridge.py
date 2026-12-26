@@ -19598,6 +19598,28 @@ class SecureAsk:
             self.settled.set_result(reason)
 
 
+# Words that ask for something no chat message should carry (rule 122). The page has the same list, in
+# src/chat/cards/secretWords.json; a test keeps the two equal.
+SECRET_WORDS = (
+    r"\b(?:passwords?|passcodes?|passphrases?|(?:one[- ]time|verification|security|recovery|backup) codes?|2fa|otps?)\b",
+    r"(?:\b|_)(?:api|access|secret|private)[- _]?keys?\b|\bcv[vc]2?\b|\b(?:api|access|auth|bearer|refresh)[- _]?tokens?\b|\bpin (?:codes?|numbers?)\b",
+    r"\bwhat(?:['’]s| is) (?:your|the)(?: [\w-]+){0,2} token\b(?! (?:budgets?|limits?|counts?|usage|sizes?))",
+    r"비밀 ?번호|비번|패스워드|암호(?!화)|인증 ?(?:번호|코드)|보안 ?코드|일회용 ?(?:번호|코드)|핀 ?번호|(?:API|액세스|접근|비밀|시크릿) ?(?:키|토큰)",
+    r"パスワード|パスコード|パスフレーズ|(?:認証|確認|セキュリティ|ワンタイム) ?コード|暗証番号|(?:API|アクセス|シークレット|秘密) ?(?:キー|鍵|トークン)",
+    r"密码|密碼|口令|验证码|驗證碼|[密金][钥鑰]|私[钥鑰]|(?:访问|訪問|存取) ?(?:令牌|权杖|權杖)|API ?令牌",
+    r"\b(?:paste|enter|send|give|provide|type|share)(?: me| us| in)?(?: the| your| a| this)?(?: [\w-]+)? tokens?\b(?! (?:budgets?|limits?|counts?|usage|costs?|sizes?|prices?)\b)",
+    r"토큰(?:을|를)? ?(?:붙여|입력|보내|알려)|トークンを(?:貼|入力|送|教え)|(?:粘贴|貼上|输入|輸入|发送|發送|提供) ?(?:你的|您的)? ?(?:令牌|token)",
+)
+SECRET_NAMES = (r"\bPINs?\b", r"\b[A-Z][A-Z0-9_]*_(?:TOKEN|SECRET|PASSWORD|PASSWD)\b")  # as written: "pin this" is about something else
+
+
+def asks_secret(question: str) -> bool:
+    """Whether a question seems to ask for a password, a code or a key. ASCII classes, as in the page's JavaScript: a
+    Korean particle right after "password" ends the word."""
+    return bool(re.search("|".join(SECRET_WORDS), question, re.ASCII | re.IGNORECASE)
+                or re.search("|".join(SECRET_NAMES), question, re.ASCII))
+
+
 def clarify_limit(profile_dir: Path) -> float | None:
     """Seconds Hermes waits for an answer in this bot (its ``resolve_clarify_timeout``: a set ``clarify.timeout`` wins
     over ``agent.clarify_timeout``, 90 by default). None: no limit, or a config that does not parse."""
@@ -19609,10 +19631,10 @@ def clarify_limit(profile_dir: Path) -> float | None:
     if raw is None:
         raw = agent.get("clarify_timeout", 90) if isinstance(agent, dict) else 90
     try:
-        limit = int(raw)
-    except (TypeError, ValueError):
-        limit = 90
-    return float(limit) if limit > 0 else None
+        limit = float(int(raw))
+    except (TypeError, ValueError, OverflowError):
+        limit = 90.0
+    return limit if limit > 0 else None
 
 
 class Interview:
@@ -19620,8 +19642,10 @@ class Interview:
     (``clarify.lock``), which hands them to the bot when time runs out. ``held`` stay in this bridge's memory: Hermes
     takes the lock of the last open question as Submit, and an ask with no known end sends nothing before Submit."""
 
-    def __init__(self, qids: list[str], until: float | None):
+    def __init__(self, qids: list[str], until: float | None, secret: frozenset[str] = frozenset()):
         self.qids, self.until = qids, until  # until: this bridge's clock when Hermes stops waiting, if known
+        self.secret = secret  # questions that seem to ask for a secret: nothing is kept for them
+        self.handing: dict[str, str | None] = {}  # the pick on its way to Hermes that is not a Submit of the person
         self.locked: dict[str, str | None] = {}
         self.held: dict[str, str] = {}
         self.lock = asyncio.Lock()  # one change at a time: two at once could each take the other's question for open
@@ -20792,8 +20816,9 @@ class Bridge:
         conn.folders.clear()
         for f in folders:
             f.replying.clear()
+            self._clear_batches(conn, f)
         conn.asked.clear()
-        conn.batches.clear()
+        self._clear_batches(conn, conn)
         conn.clarify_batch = None
         conn.device_bridge = None
         dropped_device = list(conn.device_requests.items())
@@ -21241,7 +21266,7 @@ class Bridge:
         t.approval_targets.clear()
         t.approval_jobs.clear()
         t.asked.clear()
-        t.batches.clear()
+        self._clear_batches(conn, t)
         sid = chat.runtime_id if chat else conn.main_id
         # Leave the turn open through the probe so _drop can end it on a lost connection.
         client = conn.client
@@ -21615,9 +21640,13 @@ class Bridge:
             t.prompt_replay.pop(("batch", rid), None)
             if rid in t.batches:
                 t.batches.pop(rid, None)
-                self._interviews.pop((conn.name, rid), None)
                 reason = str(p.get("reason") or "")
-                await self._emit_expired(conn, rid, {"timeout": "timeout", "resolved": "resolved"}.get(reason, "cancelled"), chat)
+                iv = self._interviews.get((conn.name, rid))
+                # resolved while this bridge's own last pick was on its way: that pick did it
+                went = {**iv.locked, **iv.handing} if reason == "resolved" and iv is not None and iv.handing else {}
+                more = {"answers": went} if went and iv is not None and all(q in went for q in iv.qids) else {}
+                self._forget_picks(conn.name, rid)
+                await self._emit_expired(conn, rid, {"timeout": "timeout", "resolved": "resolved"}.get(reason, "cancelled"), chat, **more)
         elif typ == "btw.complete":
             await out(
                 "btw.answer",
@@ -21835,11 +21864,15 @@ class Bridge:
             limit = None if replay else await asyncio.to_thread(clarify_limit, Path(conn.bot["path"]))
             if rid not in (chat or conn).batches:
                 return  # it ended while the config was read
-            iv = self._interviews[key] = Interview([q["qid"] for q in questions], None if limit is None else now + limit)
-            while len(self._interviews) > INTERVIEWS_MAX:
-                self._interviews.pop(next(iter(self._interviews)))
-            if iv.until is not None:
-                self._spawn(self._interview_last(key, iv, chat.id if chat else None))
+            iv = Interview([q["qid"] for q in questions], None if limit is None else now + limit,
+                           frozenset(q["qid"] for q in questions if asks_secret(q["question"])))
+            if len(self._interviews) >= INTERVIEWS_MAX:
+                for old in [k for k in self._interviews if not self._ask_open(*k)]:
+                    self._forget_picks(*old)
+            if len(self._interviews) < INTERVIEWS_MAX:  # else this card keeps no picks, and does not say that it does
+                self._interviews[key] = iv
+                if iv.until is not None:
+                    self._spawn(self._interview_last(key, iv, chat.id if chat else None))
         got = params.get("answers")
         if isinstance(got, dict):
             iv.locked = {q: v for q, v in got.items() if q in iv.qids and (v is None or isinstance(v, str))}
@@ -21848,8 +21881,25 @@ class Bridge:
             fields["answers"] = answers
         if iv.until is not None:
             fields["left_s"] = round(max(0.0, iv.until - self.clock()), 1)
-        fields["saves"] = "submit" if iv.until is None and not iv.locked else "timeout"
+        if self._interviews.get(key) is iv:
+            fields["saves"] = "submit" if iv.until is None else "timeout"
         await self._chat_emit(conn, chat, "clarify.request", **fields, **self._timeout(conn, rid, params, chat))
+
+    def _ask_open(self, name: str, rid: str) -> bool:
+        conn = self.conns.get(name)
+        return conn is not None and any(rid in t.batches for t in (conn, *conn.folders.values()))
+
+    def _forget_picks(self, name: str, rid: str) -> None:
+        """The ask is over: its picks leave this bridge's memory, also where a waiting _interview_last still has them."""
+        iv = self._interviews.pop((name, rid), None)
+        if iv is not None:
+            iv.held.clear()
+            iv.locked.clear()
+
+    def _clear_batches(self, conn: Conn, t: Conn | FolderChat) -> None:
+        for rid in t.batches:
+            self._forget_picks(conn.name, rid)
+        t.batches.clear()
 
     async def _interview_last(self, key: tuple[str, str], iv: Interview, session: str | None) -> None:
         """Just before Hermes stops waiting: hand over the pick this bridge still holds, as the card said it would."""
@@ -21862,29 +21912,37 @@ class Bridge:
             if t is None or (session and chat is None) or not iv.held or self._interviews.get(key) is not iv or rid not in t.batches:
                 return
             try:
-                for qid in list(iv.held):
-                    await self._lock_answer(conn, chat, rid, iv, qid, iv.held[qid])
+                for qid, answer in list(iv.held.items()):
+                    await self._lock_answer(conn, chat, rid, iv, qid, answer)
             except Exception as e:  # noqa: BLE001 - the ask ends by itself in a moment; the card then says so
                 log.info("last picks not handed over: %s", type(e).__name__)
 
     async def _lock_answer(self, conn: Conn, chat: FolderChat | None, rid: str, iv: Interview, qid: str,
                            answer: str | None, *, submit: bool = False) -> bool:
         """One ``clarify.lock``. True when it ended the ask (no question is left open). Refused, with the card closed,
-        when Hermes had already stopped waiting: it says that as a result, not as an error."""
+        when Hermes had already stopped waiting: it says that as a result, not as an error. A lock that ends the ask
+        without the person's Submit tells the page what went, so that nothing is offered to be sent again."""
         t = chat or conn
-        got = await self._call(conn, "clarify.lock", request_id=rid, question_id=qid, answer=answer)
+        iv.handing = {} if submit else {qid: answer}
+        try:
+            got = await self._call(conn, "clarify.lock", request_id=rid, question_id=qid, answer=answer)
+        finally:
+            iv.handing = {}
         status = got.get("status") if isinstance(got, dict) else None
         if status != "expired":
             iv.locked[qid] = answer
             iv.held.pop(qid, None)
             if any(q not in iv.locked for q in iv.qids):
                 return False
-        self._interviews.pop((conn.name, rid), None)
+        went = dict(iv.locked)
+        self._forget_picks(conn.name, rid)
         if t.batches.pop(rid, None) is not None:  # else its request.cancel closed the card meanwhile
             t.prompt_replay.pop(("batch", rid), None)
-            if status == "expired" or not submit:
+            if status == "expired":
                 await self._emit_expired(conn, rid, "timeout" if iv.until is not None
                                          and self.clock() >= iv.until - INTERVIEW_LEAD else "cancelled", chat)
+            elif not submit:
+                await self._emit_expired(conn, rid, "resolved", chat, answers=went)
         t.asked.pop(rid, None)
         if status == "expired":
             raise BridgeError("already_resolved", "This request is no longer pending.")
@@ -21901,9 +21959,9 @@ class Bridge:
             reason = "timeout" if settled_at - asked_at >= timeout - 1.0 else "resolved"
         await self._emit_expired(conn, pid, reason, chat)
 
-    async def _emit_expired(self, conn: Conn, pid: str, reason: str, chat: FolderChat | None = None) -> None:
+    async def _emit_expired(self, conn: Conn, pid: str, reason: str, chat: FolderChat | None = None, **more: Any) -> None:
         (chat or conn).asked.pop(pid, None)
-        await self._chat_emit(conn, chat, "prompt.expired", request_id=pid, reason=reason)
+        await self._chat_emit(conn, chat, "prompt.expired", request_id=pid, reason=reason, **more)
 
     async def _watch_tag(self, conn: Conn, turn: dict) -> dict | None:
         """``{name, ts}`` when the main-chat turn that just ended answered an automation's delivered result: its user
@@ -22673,7 +22731,7 @@ class Bridge:
         t.approval_targets.clear()
         t.approval_jobs.clear()
         t.asked.clear()
-        t.batches.clear()
+        self._clear_batches(conn, t)
         t.lost_turns.clear()
         t.queued_seen.clear()
         t.pending_inputs.clear()
@@ -23482,6 +23540,8 @@ class Bridge:
             raise BridgeError("already_resolved", "This request is no longer pending.")
         if qid not in iv.qids:
             raise BridgeError("bad_request", "no such question")
+        if qid in iv.secret:
+            raise BridgeError("bad_request", "this question seems to ask for a secret: its answer goes only with Submit")
         async with iv.lock:
             if rid not in t.batches:
                 raise BridgeError("already_resolved", "This request is no longer pending.")
@@ -23490,7 +23550,7 @@ class Bridge:
                 if answer is None:
                     iv.held.pop(qid, None)
                     return {}
-                if (last or not iv.locked) if iv.until is None else (last and self.clock() < iv.until - INTERVIEW_LEAD):
+                if iv.until is None or (last and self.clock() < iv.until - INTERVIEW_LEAD):
                     iv.held[qid] = answer
                     return {}
             await self._lock_answer(conn, chat, rid, iv, qid, answer)
@@ -23999,6 +24059,7 @@ class Bridge:
         chat = conn.folders.pop(fid, None) if isinstance(fid, str) else None
         if chat is None:
             raise BridgeError("not_found", "no such folder chat")
+        self._clear_batches(conn, chat)
         if chat.subscription_id:
             try:
                 await self._call(conn, "session.detach", session_id=chat.runtime_id, subscription_id=chat.subscription_id,
@@ -24988,7 +25049,7 @@ class Bridge:
                 chat.replying.clear()
                 chat.prompt_replay.clear()
                 chat.resume_admission = None
-                chat.batches.clear()
+                self._clear_batches(conn, chat)
                 chat.asked.clear()
             await self._set_meta(conn, chat.stored_id if chat else tid, "archive", chat, archived=True)
             await asyncio.to_thread(_update_approvals, self.omher_home, conn.name, chat.stored_id if chat else tid)

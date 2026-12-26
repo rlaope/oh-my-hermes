@@ -2693,6 +2693,11 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
       });
     }
     case "prompt.expired":
+      if (ev.answers) {
+        const went = Object.values(ev.answers);
+        const answer = went.length > 1 ? givenOfTotal(ev.answers) : (went[0] ?? "");
+        return reduce(state, { type: "clarify.resolved", bot, request_id: ev.request_id, answer, ...(went.length > 1 ? { answers: ev.answers } : {}) });
+      }
       return touchChat(state, bot, (c) =>
         doneWaiting(withItems(
           c,
@@ -3995,6 +4000,11 @@ export function askingIn(state: AppState, key: string): boolean | "secure" | "ke
   return open.some((i) => i.kind === "clarify" && i.saves) ? "kept" : open.length > 0;
 }
 
+const givenOfTotal = (answers: ClarifyAnswers) => {
+  const all = Object.values(answers);
+  return tr("card.givenOfTotal", { given: String(all.filter((v) => v !== null).length), n: String(all.length) });
+};
+
 /** The message a late answer goes as: each question that has one, with the answer. "" when there is none. What was typed
  *  for a question that seems to ask for a secret never goes into a message. */
 export function lateMessage(it: ClarifyItem): string {
@@ -5191,10 +5201,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         dispatch({ type: "clarify.resolved", bot: b, request_id: requestId, answer });
         return;
       }
-      const given = Object.values(answer).filter((v) => v !== null).length;
-      const total = Object.keys(answer).length;
-      const summary = tr("card.givenOfTotal", { given: String(given), n: String(total) });
-      dispatch({ type: "clarify.resolved", bot: b, request_id: requestId, answer: summary, answers: answer });
+      dispatch({ type: "clarify.resolved", bot: b, request_id: requestId, answer: givenOfTotal(answer), answers: answer });
     } catch (e) {
       // Hermes had stopped waiting (the bridge closes the card): said in the person's language
       if ((e as { code?: unknown } | null)?.code === "already_resolved") dispatch({ type: "error", message: tr("ask.noLongerOpen") });

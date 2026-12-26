@@ -1015,6 +1015,10 @@
     },
     "prompt.expired": {
       "fields": {
+        "answers": {
+          "optional": true,
+          "type": "ClarifyAnswers"
+        },
         "bot": {
           "optional": false,
           "type": "string"

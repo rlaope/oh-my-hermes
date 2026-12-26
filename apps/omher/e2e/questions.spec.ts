@@ -80,6 +80,20 @@ test("nothing answered is sent only as Skip all", async ({ page }) => {
   expect(sent.filter((m) => m.op === "clarify.respond")).toHaveLength(1);
 });
 
+test("with every answer picked the time ending is a Submit: answered, and nothing left to send again", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 5_000 });
+  const timeline = page.getByTestId("timeline");
+  const card = timeline.getByTestId("card-interview");
+  await card.getByText("Developers", { exact: true }).click();
+  await card.getByText("Fixes", { exact: true }).click();
+  await card.locator("input:not([type=radio]):not([type=checkbox])").last().fill("the beta notes");
+  await expect(card).toHaveCount(0, { timeout: 10_000 });
+  await expect(timeline.getByTestId("card-line")).toContainText("the beta notes");
+  await expect(timeline.getByTestId("card-late")).toHaveCount(0);
+});
+
 test("after the time ran out the answers can still go, as a message and only on a press", async ({ page }) => {
   const sent: any[] = [];
   page.on("websocket", (ws) => ws.on("framesent", (f) => {

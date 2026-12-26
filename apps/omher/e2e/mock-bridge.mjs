@@ -4957,9 +4957,13 @@ function expireLater(bot, request_id, timeout) {
   const t = turns[bot];
   const h = setTimeout(() => {
     if (!pending.has(request_id) || turns[bot] !== t) return;
+    const { qids } = pending.get(request_id);
+    const answers = asked.get(request_id)?.answers ?? {};
     pending.delete(request_id);
-    ev(bot, "prompt.expired", { request_id, reason: "timeout" });
-    say(bot, "No answer, so I left it as it was.");
+    // every question has a kept pick: the bridge hands the last one over, which Hermes takes as Submit
+    const went = !!qids && qids.every((q) => q in answers);
+    ev(bot, "prompt.expired", { request_id, ...(went ? { reason: "resolved", answers } : { reason: "timeout" }) });
+    say(bot, went ? "Thanks, that is all I need." : "No answer, so I left it as it was.");
     endTurn(bot, "done");
   }, timeout);
   t.timers.push(h);
