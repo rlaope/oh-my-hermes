@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Terminal } from "@xterm/xterm";
-import { applyLook, DARK_BG_MIN_CONTRAST, GPU_OPTIONS, LIGHT_BG_MIN_CONTRAST, snapBlockGlyphs, termContrast, termFont, termOptions } from "./look";
+import { applyLook, DARK_BG_MIN_CONTRAST, GPU_OPTIONS, LIGHT_BG_MIN_CONTRAST, seeThroughCells, snapBlockGlyphs, termContrast, termFont, termOptions } from "./look";
 import { SAMPLE_COLS, SAMPLE_ROWS, SAMPLE_SELECT, SAMPLE_WIDE_COLS, termSample } from "./look-sample";
 import { TERM_DEFAULTS, type TermSettings } from "./settings";
 import { TERM_THEMES, termThemeById } from "./themes";
@@ -57,6 +57,44 @@ describe("a terminal's look", () => {
     // once per canvas; another xterm (no such fields) is left alone
     expect(snapBlockGlyphs(addon)).toBe(false);
     expect(snapBlockGlyphs({})).toBe(false);
+  });
+
+  it("the GPU renderer fills no box behind a dim, italic or underlined cell while the terminal's background is clear", () => {
+    const [INVERSE, DIM, RGB] = [0x4000000, 0x8000000, 0x3000000];
+    const rects = {
+      _bgFloat: new Float32Array([0.1, 0.1, 0.1, 0]),
+      // as the add-on writes a rectangle: its eighth number is the opacity, always 1
+      _updateRectangle: (v: { attributes: Float32Array }, offset: number, ..._: number[]) => void v.attributes.fill(1, offset, offset + 8),
+    };
+    const own = rects._updateRectangle;
+    const addon = { _renderer: { _rectangleRenderer: { value: rects } } };
+    seeThroughCells(addon);
+    const hooked = rects._updateRectangle;
+    expect(hooked).not.toBe(own);
+    seeThroughCells(addon);
+    expect(rects._updateRectangle).toBe(hooked); // once
+    const opacity = (fg: number, bg: number) => {
+      const v = { attributes: new Float32Array(24) };
+      rects._updateRectangle(v, 8, fg, bg, 0, 4, 0);
+      expect([...v.attributes.slice(8, 15)]).toEqual([1, 1, 1, 1, 1, 1, 1]);
+      return v.attributes[15];
+    };
+    expect(opacity(0, DIM)).toBe(0);
+    expect(opacity(RGB | 0xff0000, DIM)).toBe(0);
+    // a background of the cell's own (a program's, the selection's) and an inverse cell stay filled
+    expect([opacity(0, DIM | RGB | 0x203040), opacity(0, DIM | 0x1000004), opacity(INVERSE, DIM)]).toEqual([1, 1, 1]);
+    // no gradient or picture: the terminal's background is opaque, and so is everything on it
+    rects._bgFloat = new Float32Array([0.1, 0.1, 0.1, 1]);
+    expect(opacity(0, DIM)).toBe(1);
+    // another xterm, without these fields, is left alone
+    for (const other of [{}, { _renderer: { _rectangleRenderer: {} } }, { _renderer: { _rectangleRenderer: { value: { _updateRectangle: 1 } } } }]) {
+      const was = JSON.stringify(other);
+      seeThroughCells(other);
+      expect(JSON.stringify(other)).toBe(was);
+    }
+    const noColour = { _updateRectangle: own };
+    seeThroughCells({ _renderer: { _rectangleRenderer: { value: noColour } } });
+    expect(noColour._updateRectangle).toBe(own);
   });
 
   it("the Kitty keyboard protocol follows its setting, on a new terminal and on an open one", () => {

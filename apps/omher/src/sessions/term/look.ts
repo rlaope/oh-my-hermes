@@ -103,6 +103,31 @@ export function snapBlockGlyphs(addon: object): boolean {
   return true;
 }
 
+type Rects = { _bgFloat?: ArrayLike<number>; _updateRectangle?: (v: { attributes: Float32Array }, offset: number, fg: number, bg: number, ...at: number[]) => void; [SEEN]?: true };
+type GpuRects = { _renderer?: { _rectangleRenderer?: { value?: Rects } } };
+const SEEN = Symbol("omher.seeThroughCells");
+/** xterm's cell words: the inverse bit of the foreground, and the bits that say where a colour comes from (0: default). */
+const INVERSE = 0x4000000;
+const COLOUR_KIND = 0x3000000;
+
+/** The GPU renderer keeps a cell's dim, italic and underline marks in the same number as its background, and fills a
+ *  rectangle behind every cell where that number is not 0. With no background of its own such a cell gets the
+ *  terminal's, always opaque: over a gradient or a picture (backdrop.ts) dim text sits in a box, where a plain cell
+ *  shows the picture. Those rectangles take the opacity of the terminal's own background instead: clear over a
+ *  gradient or a picture, and 1 without one, which is what the add-on writes. A cell with a colour of its own, a
+ *  selected one and an inverse one stay filled. As with `snapBlockGlyphs` the add-on's own fields are read, and when
+ *  they are not there nothing changes. */
+export function seeThroughCells(addon: object): void {
+  const rects = (addon as GpuRects)._renderer?._rectangleRenderer?.value;
+  const fill = rects?._updateRectangle;
+  if (!rects || typeof fill !== "function" || typeof rects._bgFloat?.[3] !== "number" || rects[SEEN]) return;
+  rects._updateRectangle = function (v, offset, fg, bg, ...at) {
+    fill.call(this, v, offset, fg, bg, ...at);
+    if (!(fg & INVERSE) && !(bg & COLOUR_KIND)) v.attributes[offset + 7] = this._bgFloat?.[3] ?? 1;
+  };
+  rects[SEEN] = true;
+}
+
 /** The space around a terminal for a padding setting: the setting is the left side; the top, the bottom and the
  *  right (where the scrollbar already stands off the text) keep the proportions omher's terminal always had. */
 const TERM_PAD_VAR = "--term-pad";
