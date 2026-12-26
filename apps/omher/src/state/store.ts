@@ -4234,7 +4234,7 @@ export interface Actions {
   /** A new, empty thread under `bot`, opened in the main column (the composer takes focus). Optional `cwd` starts
    *  the thread in that Space's folder. */
   newThread(bot: string, opts?: { cwd?: string; title?: string }): Promise<string | null>;
-  /** Re-home an existing recorded thread to `cwd` through Hermes' own `session.workspace.move`. */
+  /** Re-home an existing recorded thread to `cwd` through Hermes' own `session.mutate` (`workspace`). */
   moveThread(bot: string, thread: string, cwd: string): Promise<void>;
   /** `./thread <text>`: a new thread under `bot`, opened, with `first` sent as its first message (it names the
    *  thread); an empty `first` is the same as newThread. Nothing goes to the bot's main chat. */
