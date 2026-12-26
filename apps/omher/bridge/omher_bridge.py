@@ -19345,6 +19345,9 @@ SECURE_GRACE = 10.0    # how long an open card waits for a page that can answer 
 SECURE_POLL = 1.0      # how often an open card looks for such a page and at its deadline
 SECURE_CONFIRM = 5.0   # how long an answer waits for Hermes to say it took it
 SECURE_SEEN_MAX = 256
+# Open prompts per bot; one more is declined. Each holds an agent thread of Hermes for up to three minutes, and a person
+# types into one card at a time: 8 leaves room for a turn with its subagents and stops a loop from filling the chat.
+SECURE_MAX = 8
 _SECURE_HOST = re.compile(r"(?:[a-z0-9_-]{1,63}\.)*[a-z0-9_-]{1,63}\.?|\[[0-9a-f:.]{2,45}\]")
 _SECURE_ENV = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
 _SECURE_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -19993,6 +19996,7 @@ class Bridge:
         self.unproved: dict[str, tuple[str, str, dict]] = {}
         self.clients: set = set()
         self.secure_pages: dict[object, bool] = {}  # rule 121: pages that said they can take a value -> is it a phone
+        self._secure_gone: dict[bool, float] = {}  # is it a phone -> when the last page of that kind left
         self._secure_seen: dict[tuple[str, str], float] = {}  # (bot, request id) -> when its frame first came
         self._send_locks: dict[object, asyncio.Lock] = {}
         self._broadcasts = 0
@@ -20267,7 +20271,9 @@ class Bridge:
             pass
         finally:
             self.clients.discard(ws)
-            self.secure_pages.pop(ws, None)
+            phone = self.secure_pages.pop(ws, None)
+            if phone is not None:
+                self._secure_gone[phone] = self.clock()
             for key in [k for k in self._node_subs if k[0] is ws]:
                 self._cancel_node_sub(key)
             for conn in self.conns.values():
@@ -20334,7 +20340,7 @@ class Bridge:
                 out = await self.op_chat_persistent(frame, ws)
             elif frame["op"] == "runs.node_session_sub":
                 out = await self.op_runs_node_session_sub(frame, ws)
-            elif frame["op"] == "secure.ready" or (frame["op"] == "secure.respond" and fn != self._peer_op):
+            elif frame["op"] in ("secure.ready", "secure.respond") and fn != self._peer_op:
                 out = await fn(frame, ws)
             else:
                 out = await fn(frame)
@@ -23233,9 +23239,13 @@ class Bridge:
             self.secure_pages[ws] = self._is_phone_ws(ws)
         return {}
 
-    def _secure_page(self, kind: str) -> bool:
-        """Whether a connected page can answer this kind of prompt."""
-        return not self.read_only and any(not phone or kind in SECURE_PHONE_KINDS for phone in self.secure_pages.values())
+    def _secure_page(self, kind: str, *, recent: bool = False) -> bool:
+        """Whether a connected page can answer this kind of prompt; ``recent``: or one left within SECURE_GRACE, as a
+        page that reloads does."""
+        phones = set(self.secure_pages.values())
+        if recent:
+            phones |= {phone for phone, at in self._secure_gone.items() if self.clock() - at < SECURE_GRACE}
+        return not self.read_only and any(not phone or kind in SECURE_PHONE_KINDS for phone in phones)
 
     async def _secure_decline(self, conn: Conn, rid: str) -> None:
         # Hermes counts -32601 as this viewer declining, so another viewer can still answer.
@@ -23254,8 +23264,10 @@ class Bridge:
             if chat is None:
                 return None if replay else await self._secure_decline(conn, rid)
         card = secure_card(kind, params)
-        if card is None or (not replay and not self._secure_page(kind)):
-            log.info("secure prompt %s declined: %s", kind, "unreadable" if card is None else "no page can take it")
+        why = ("unreadable" if card is None else "too many are open" if rid not in conn.secure and len(conn.secure) >= SECURE_MAX
+               else "no page can take it" if not replay and not self._secure_page(kind, recent=True) else "")
+        if why:
+            log.info("secure prompt %s declined: %s", kind, why)
             return await self._secure_decline(conn, rid)
         if not replay:
             self._secure_seen.setdefault((conn.name, rid), self.clock())
@@ -23306,7 +23318,8 @@ class Bridge:
         """The person's answer to one secure prompt, written into Hermes' response frame and kept nowhere. It is taken
         once, from a page that may answer that kind, for the bot and chat the prompt was raised in. It is never sent
         again: when it did not get through, the person types it again. ``status``: ``taken`` or ``declined`` (Hermes
-        closed the prompt as answered), ``unconfirmed`` (written, but Hermes did not say so)."""
+        closed the prompt as answered; it does not say by whom, so another viewer may have been first),
+        ``unconfirmed`` (written, but Hermes did not say so)."""
         rid, bot, session = p.get("request_id"), p.get("bot"), p.get("session")
         conn = self.conns.get(bot) if isinstance(bot, str) else None
         ask = conn.secure.get(rid) if conn is not None and isinstance(rid, str) else None
@@ -23695,6 +23708,7 @@ class Bridge:
         if type(snap.get("revision")) is int:
             chat.revision = snap["revision"]
         chat.in_turn = running
+        replay = self._resume_prompts(conn, snap, chat)
         chat.lost_turns, lost, waiting = pending_turns(snap, seen=chat.queued_seen)
         waiting = await self._waiting_pictures(conn, snap, waiting, seen=chat.queued_seen)
         result = {"session": chat.id, "stored": stored, "cwd": str(info.get("cwd") or cwd),
@@ -23703,17 +23717,7 @@ class Bridge:
                   "reasoning": str(info.get("reasoning_effort") or conn.bot["reasoning"]),
                   "messages": chat_messages(snap.get("messages"), running=running) + waiting, "running": running,
                   "lost": lost}
-        prompts = [x for x in (snap.get("prompts") or []) if isinstance(x, dict) and x.get("prompt_id")]
-        asks = self._open_asks(snap)
-
-        async def replay():
-            for x in prompts:
-                pid = str(x["prompt_id"])
-                self._track_prompt(chat, pid, x.get("execution_generation"))
-                await (self._emit_clarify if x.get("kind") == "clarify" else self._emit_approval)(conn, pid, x, chat)
-            for x in asks:
-                await self._replay_ask(conn, x)
-        return Reply(result, replay if prompts or asks else None)
+        return Reply(result, replay)
 
     async def op_folder_close(self, p) -> dict:
         """Close a folder chat this bridge created: Hermes stops its agent; the conversation stays saved.
@@ -24261,6 +24265,7 @@ class Bridge:
                 chat.revision = snap["revision"]
                 chat.revision_known = True
             chat.in_turn = running
+            replay = self._resume_prompts(conn, snap, chat)
             chat.lost_turns, lost, waiting = pending_turns(snap, seen=chat.queued_seen)
             waiting = await self._waiting_pictures(conn, snap, waiting, seen=chat.queued_seen)
             raw_msgs = chat_messages(snap.get("messages"), running=running) + waiting
@@ -24274,17 +24279,7 @@ class Bridge:
                 "running": running,
                 "lost": lost,
             }
-            prompts = [x for x in (snap.get("prompts") or []) if isinstance(x, dict) and x.get("prompt_id")]
-            asks = self._open_asks(snap)
-
-            async def replay():
-                for x in prompts:
-                    pid = str(x["prompt_id"])
-                    self._track_prompt(chat, pid, x.get("execution_generation"))
-                    await (self._emit_clarify if x.get("kind") == "clarify" else self._emit_approval)(conn, pid, x, chat)
-                for x in asks:
-                    await self._replay_ask(conn, x)
-            return Reply(result, replay if prompts or asks else None)
+            return Reply(result, replay)
 
         return await self._coalesce_open(("her", bot_name), run,
                                          budget=self.read_budget("her.open", bot=bot_name))

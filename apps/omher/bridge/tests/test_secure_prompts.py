@@ -2,11 +2,15 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import io
 import json
 import logging
+import os
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
@@ -15,6 +19,8 @@ sys.path.insert(0, str(HERE.parent))
 
 import omher_bridge as ob  # noqa: E402
 from test_bridge import BridgeCase, Env, MAIN_RUNTIME, MAIN_STORED, Session  # noqa: E402
+from test_folder_resume import ResumeEnv  # noqa: E402
+from test_threads import ThreadEnv  # noqa: E402
 from websockets.asyncio.client import connect  # noqa: E402
 
 CANARY = "c4nary-Pa55 w0rd-\ube44\ubc00"
@@ -61,8 +67,9 @@ class SecureCase(BridgeCase):
             self.assertTrue((await s.req("secure.ready"))["ok"])
         return s
 
-    def gateway(self, env, *, settle: str | None = "resolved", fail=False) -> list[dict]:
-        """The bot's fake gateway takes response frames and, as Hermes does, says how the request ended."""
+    def gateway(self, env, *, settle: str | None = "resolved", fail=False, socket=False) -> list[dict]:
+        """The bot's fake gateway takes response frames and, as Hermes does, says how the request ended. ``socket``: it
+        has only ``.websocket.send``, as Hermes' own ``GatewayClient`` does."""
         client, sent = env.clients["kami"], []
 
         async def send_response(frame):
@@ -72,7 +79,15 @@ class SecureCase(BridgeCase):
             if settle and "result" in frame:
                 self.cancel(env, frame["id"], settle)
 
-        client.send_response = send_response
+        async def send(text):
+            await send_response(json.loads(text))
+
+        client.websocket = SimpleNamespace(send=send)
+        if socket:
+            client.__dict__.pop("send_response", None)
+            self.assertFalse(hasattr(client, "send_response"))
+        else:
+            client.send_response = send_response
         return sent
 
     @staticmethod
@@ -243,6 +258,23 @@ class Ending(SecureCase):
             self.assertEqual(self.expired(s, "srq-2"), ["timeout"])
             self.assertEqual(sent, [])
 
+    async def test_an_answer_on_its_way_at_the_deadline_is_left_to_hermes(self):
+        async with Env() as env:
+            clock = env.bridge.clock = Clock()
+            s = await self.page(env)
+            await s.req("chat.open", bot="kami")
+            sent = self.gateway(env, settle=None)
+            await self.raised(env, s, "srq-1", "vault.code")
+            with mock.patch.object(ob, "SECURE_CONFIRM", 30):
+                answer = asyncio.create_task(s.req("secure.respond", bot="kami", request_id="srq-1", kind="vault.code", value="1"))
+                while not sent:
+                    await asyncio.sleep(0.01)
+                clock.now += 180
+                await asyncio.sleep(0.1)  # ten rounds of the guard
+                self.assertEqual((self.expired(s, "srq-1"), answer.done()), ([], False))
+                self.cancel(env, "srq-1", "resolved")
+                self.assertEqual((await answer)["result"], {"status": "taken"})
+
     async def test_an_answer_that_crosses_the_end_is_said_to_be_late(self):
         async with Env() as env:
             s = await self.page(env)
@@ -275,6 +307,21 @@ class Ending(SecureCase):
             await env.bridge._drop(conn)
             await s.until(lambda ev: self.expired(s, "srq-1"))
             self.assertEqual((self.expired(s, "srq-1"), conn.secure), (["cancelled"], {}))
+
+
+    async def test_a_prompt_in_the_main_chat_holds_persistent_mode(self):
+        with tempfile.TemporaryDirectory() as folder:
+            async with Env() as env:
+                s = await self.page(env)
+                await s.req("chat.open", bot="kami")
+                await s.req("folder.open", bot="kami", cwd=folder)
+                self.gateway(env)
+                mode = env.bridge.conns["kami"].persistent = mock.Mock()
+                await self.raised(env, s, "srq-1", "vault.code", sid="rt-folder-0")
+                mode.hold.assert_not_called()  # another chat's prompt does not wait on this one
+                await self.raised(env, s, "srq-2", "vault.code")
+                mode.hold.assert_called_once_with("A decision needs your attention")
+                env.bridge.conns["kami"].persistent = None
 
 
 class WhoCanAnswer(SecureCase):
@@ -347,6 +394,41 @@ class WhoCanAnswer(SecureCase):
             await self.declined(sent, "srq-1")
             self.assertEqual(env.bridge.conns["kami"].secure, {})
 
+    async def test_a_new_prompt_during_a_reload_waits_for_the_page(self):
+        async with Env() as env:
+            clock = env.bridge.clock = Clock()
+            s, phone = await self.page(env), await self.page(env, phone=True)
+            await s.req("chat.open", bot="kami")
+            sent = self.gateway(env)
+            await phone.ws.close()
+            await s.ws.close()
+            await asyncio.sleep(0.05)
+            env.clients["kami"].events.put_nowait(ask("srq-1", "sudo"))
+            await asyncio.sleep(0.05)
+            self.assertEqual((sent, set(env.bridge.conns["kami"].secure)), ([], {"srq-1"}))
+            clock.now += ob.SECURE_GRACE
+            await self.declined(sent, "srq-1")
+            env.clients["kami"].events.put_nowait(ask("srq-2", "sudo"))  # the page is gone, not reloading
+            await self.declined(sent, "srq-2")
+            phone = await self.page(env, phone=True)
+            await phone.ws.close()
+            await asyncio.sleep(0.05)
+            env.clients["kami"].events.put_nowait(ask("srq-3", "sudo"))  # a phone that reloads could not answer it
+            await self.declined(sent, "srq-3")
+
+    async def test_a_bot_has_only_so_many_open_at_once(self):
+        async with Env() as env:
+            s = await self.page(env)
+            await s.req("chat.open", bot="kami")
+            sent = self.gateway(env)
+            for n in range(ob.SECURE_MAX):
+                await self.raised(env, s, f"srq-{n}", "vault.code")
+            env.clients["kami"].events.put_nowait(ask("srq-over", "vault.code"))
+            await self.declined(sent, "srq-over")
+            self.assertEqual(len(env.bridge.conns["kami"].secure), ob.SECURE_MAX)
+            await s.req("secure.respond", bot="kami", request_id="srq-0", kind="vault.code", value="1")
+            await self.raised(env, s, "srq-next", "vault.code")
+
     async def test_a_prompt_of_no_chat_of_ours_is_declined(self):
         async with Env() as env:
             s = await self.page(env)
@@ -373,6 +455,17 @@ class WhoCanAnswer(SecureCase):
         with mock.patch.object(bridge, "emit", mock.AsyncMock()) as emit:
             await bridge._peer_event(link, {"event": "secure.request", "bot": "kami", "request_id": "srq-1", "kind": "sudo"})
             emit.assert_not_awaited()
+
+    async def test_neither_op_reaches_another_computer(self):
+        async with Env() as env:
+            s = await self.page(env)
+            link = ob.PeerLink("mac", "Mac mini", "demo@host.example", "ws://127.0.0.1:1/?token=" + "0" * 32)
+            with mock.patch.dict(env.bridge.peers, {"mac": link}), mock.patch.object(link, "call", mock.AsyncMock()) as call:
+                for op in ("secure.ready", "secure.respond"):
+                    r = await s.req(op, bot="mac:kami", request_id="srq-1", kind="sudo", value=CANARY)
+                    self.assertEqual(r["error"]["code"], "remote_bot")
+                    self.assertNotIn(CANARY, json.dumps(r))
+                call.assert_not_awaited()
 
 
 class Replay(SecureCase):
@@ -419,6 +512,46 @@ class Replay(SecureCase):
                 drawn = [c.kwargs["request_id"] for c in emit.await_args_list if c.args[0] == "secure.request"]
             self.assertEqual((drawn, set(conn.secure)), (["srq-2"], {"srq-2"}))
 
+    async def chat_replay(self, env, op, **params):
+        """Opens a chat beside the main one whose session holds two prompts. One ends while the chat is being read:
+        only the other is drawn, in that chat."""
+        bridge = env.bridge
+        conn = await bridge._conn("kami")
+        client, read = env.clients["kami"], env.clients["kami"].rpc
+
+        async def rpc(method, **kw):
+            out = await read(method, **kw)
+            if method == "session.resume" and kw["session_id"] != MAIN_STORED:
+                asks = [ask(rid, "vault.code", sid=out["session_id"]) for rid in ("srq-1", "srq-2")]
+                out = {**out, "open_requests": [{k: a[k] for k in ("id", "method", "params")} for a in asks]}
+            return out
+
+        with mock.patch.object(client, "rpc", rpc), mock.patch.object(bridge, "emit", mock.AsyncMock()) as emit:
+            reply = await op({"bot": "kami", **params})
+            chat = next(iter(conn.folders.values()))
+            await bridge._on_frame(conn, {"jsonrpc": "2.0", "method": "event", "params": {
+                "type": "request.cancel", "session_id": chat.runtime_id, "payload": {"id": "srq-1", "reason": "timeout"}}})
+            await reply.after()
+            drawn = [(c.kwargs["request_id"], c.kwargs["session"]) for c in emit.await_args_list if c.args[0] == "secure.request"]
+        self.assertEqual((drawn, set(conn.secure)), ([("srq-2", chat.id)], {"srq-2"}))
+
+    async def test_a_folder_chat_hands_over_what_is_still_open(self):
+        with tempfile.TemporaryDirectory() as folder:
+            async with ResumeEnv() as env:
+                env.saved([("stored-folder-0", "tui", ob.FOLDER_CHAT_PREFIX + Path(folder).name, folder)])
+                env.recorded((folder, "stored-folder-0"))
+                await self.chat_replay(env, env.bridge.op_folder_resume, cwd=folder, stored="stored-folder-0")
+
+    async def test_the_companion_chat_hands_over_what_is_still_open(self):
+        async with ResumeEnv(sessions=[{"id": "stored-her", "title": ob.HER_TITLE, "source": "tui"}]) as env:
+            await self.chat_replay(env, env.bridge.op_her_open)
+
+    async def test_a_thread_hands_over_what_is_still_open(self):
+        async with ThreadEnv() as env:
+            s = await self.page(env)
+            made = (await s.req("thread.create", bot="kami", key="press1"))["result"]
+            await self.chat_replay(env, env.bridge.op_thread_open, thread=made["thread"])
+
 
 class SiteLine(SecureCase):
     def test_the_site_comes_from_the_origin_and_shows_its_ascii_name(self):
@@ -457,45 +590,72 @@ class SiteLine(SecureCase):
 
 
 class NoCopies(SecureCase):
-    async def test_the_value_is_in_no_event_reply_log_or_file(self):
-        """The canary goes through every path: taken, refused, a write that fails, a late answer, a lost link."""
+    async def test_the_value_is_in_no_event_reply_log_output_file_or_object(self):
+        """The canary goes through every path: taken, refused, a write that fails, a late answer, a lost link; with a
+        client that has ``send_response`` and with one that has only the socket, as Hermes' own does."""
+        for socket in (False, True):
+            with self.subTest(socket=socket), tempfile.TemporaryDirectory() as place:
+                await self.walk(Path(place), socket)
+
+    async def walk(self, place: Path, socket: bool):
         records: list[str] = []
 
         class Keep(logging.Handler):
             def emit(self, record):
                 records.append(self.format(record))
 
-        keep, root = Keep(logging.DEBUG), logging.getLogger()
-        self.addCleanup(root.setLevel, root.level)
-        self.addCleanup(root.removeHandler, keep)
-        root.setLevel(logging.INFO)  # as the bridge runs
+        keep, root, wire = Keep(logging.DEBUG), logging.getLogger(), logging.getLogger("websockets")
+        levels = root.level, wire.level
+        out, asks, replies = io.StringIO(), [], []
+        for name in ("home", "tmp"):
+            (place / name).mkdir()
+        env_vars = {"HOME": str(place / "home"), "USERPROFILE": str(place / "home"),
+                    **dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(place / "tmp"))}
+        root.setLevel(logging.DEBUG)
+        wire.setLevel(logging.INFO)  # at DEBUG the library writes every frame of both ends; the bridge runs it at INFO
         root.addHandler(keep)
-        async with Env() as env:
-            s, watcher = await self.page(env), await self.page(env, phone=True)
-            await s.req("chat.open", bot="kami")
-            replies = []
-            for kind in PROMPTS:
-                for name, gateway, params in (
-                    ("taken", {}, typed(kind)),
-                    ("failed", {"fail": True}, typed(kind)),
-                    ("late", {"settle": "timeout"}, typed(kind)),
-                    ("quiet", {"settle": None}, typed(kind)),
-                    ("refused", {}, typed(kind, CANARY + "\n")),
-                    ("surrogate", {}, typed(kind, CANARY + "\ud800")),
-                    ("closed", {}, {**typed(kind), "session": "nope"}),
-                ):
-                    self.gateway(env, **gateway)
-                    rid = f"srq-{name}-{kind}"
-                    await self.raised(env, s, rid, kind)
-                    replies.append(await s.req("secure.respond", bot="kami", request_id=rid, kind=kind, **params))
-            replies.append(await s.req("secure.nope", **typed("sudo")))
-            replies.append(await s.req("secure.respond", **typed("sudo")))
-            await env.bridge._drop(env.bridge.conns["kami"])
-            await asyncio.sleep(0.05)
-            files = "".join(f.read_text(errors="replace") for f in env.home.rglob("*") if f.is_file())
-            kept = repr([vars(c) for c in env.bridge.conns.values()]) + repr(vars(env.bridge))
-            seen = json.dumps([s.events, watcher.events, replies], ensure_ascii=False) + "\n".join(records) + files + kept
+        try:
+            with (mock.patch.dict(os.environ, env_vars), mock.patch.object(tempfile, "tempdir", str(place / "tmp")),
+                  contextlib.redirect_stdout(out), contextlib.redirect_stderr(out)):
+                async with Env() as env:
+                    self.assertTrue(env.home.is_relative_to(place))
+                    s, watcher = await self.page(env), await self.page(env, phone=True)
+                    await s.req("chat.open", bot="kami")
+                    conn = env.bridge.conns["kami"]
+                    for kind in PROMPTS:
+                        for name, gateway, params in (
+                            ("taken", {}, typed(kind)),
+                            ("failed", {"fail": True}, typed(kind)),
+                            ("late", {"settle": "timeout"}, typed(kind)),
+                            ("quiet", {"settle": None}, typed(kind)),
+                            ("refused", {}, typed(kind, CANARY + "\n")),
+                            ("surrogate", {}, typed(kind, CANARY + "\ud800")),
+                            ("closed", {}, {**typed(kind), "session": "nope"}),
+                        ):
+                            sent = self.gateway(env, **gateway, socket=socket)
+                            rid = f"srq-{name}-{kind}"
+                            await self.raised(env, s, rid, kind)
+                            asks.append(conn.secure[rid])
+                            replies.append(await s.req("secure.respond", bot="kami", request_id=rid, kind=kind, **params))
+                            self.assertEqual(len(sent), name in ("taken", "late", "quiet"))
+                            self.cancel(env, rid, "interrupted")  # the bot may have only so many open
+                            await s.until(lambda ev: self.expired(s, rid))
+                    replies.append(await s.req("secure.nope", **typed("sudo")))
+                    replies.append(await s.req("secure.respond", **typed("sudo")))
+                    await env.bridge._drop(conn)
+                    await asyncio.sleep(0.05)
+                    files = "".join(f"{f}\n{f.read_text(errors='replace')}" for f in place.rglob("*") if f.is_file())
+                    kept = repr([vars(x) for x in (*asks, conn, env.bridge)]) + repr(
+                        [v for v in vars(ob).values() if isinstance(v, (str, bytes, dict, list, set, tuple))])
+        finally:
+            root.removeHandler(keep)
+            root.setLevel(levels[0])
+            wire.setLevel(levels[1])
         self.assertEqual(sum(r["ok"] for r in replies), 2 * len(PROMPTS))
-        self.assertIn("secure.request", seen)
-        for piece in (CANARY, CANARY.encode("unicode_escape").decode(), "c4nary", "person@example.test"):
-            self.assertNotIn(piece, seen)
+        self.assertEqual(len(asks), 7 * len(PROMPTS))
+        places = {"events": json.dumps([s.events, watcher.events], ensure_ascii=False),
+                  "replies": json.dumps(replies, ensure_ascii=False), "log": "\n".join(records),
+                  "output": out.getvalue(), "files": files, "objects": kept}
+        for where, seen in places.items():
+            for piece in (CANARY, CANARY.encode("unicode_escape").decode(), "c4nary", "person@example.test"):
+                self.assertFalse(piece in seen, f"a typed value is in the {where}")
