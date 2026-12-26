@@ -1838,7 +1838,8 @@ class DocPins(unittest.TestCase):
         # 117: strictly read-only Workspace Files (flock-leased active-roots + secret block) and Extended Diff/PR.
         # 118: TermChat, ordered term_queue, agents.catalog, VAD/tidy/browser-speech voice, stdlib telemetry, local cache.
         # 119: Spaces shows Hermes project threads alongside terminals, starts threads in project folder, moves via session.workspace.move.
-        self.assertTrue(6 <= len(rules) <= 119, len(rules))
+        # 120: a terminal background picture, picked in the shell's dialog, kept as omher's own copy by id, never a path.
+        self.assertTrue(6 <= len(rules) <= 120, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -10600,7 +10601,7 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         "113. Remote Web Mode is opt-in",
         "enforces per-request CSP `'nonce-'`",
         "delete window.__OMHER_PHONE_TOKEN__",
-        "refusing all 41 `PHONE_REFUSED_COMMANDS`",
+        "refusing all 45 `PHONE_REFUSED_COMMANDS`",
         "dual enforcement of 8 `PHONE_REFUSED_OPS`",
         "114. Self-hosted RFC 8030/8291/8292 Web Push notifications",
         "No third-party webhook integrations (Slack, Discord, Telegram, ntfy, or generic webhooks) are present.",
@@ -10654,8 +10655,8 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         m_rust = re.search(r"const PHONE_REFUSED_COMMANDS:\s*\[&str;\s*(\d+)\]\s*=\s*\[(.*?)\];", lib_rs, re.S)
         self.assertIsNotNone(m_rust, "PHONE_REFUSED_COMMANDS missing from src-tauri/src/lib.rs")
         rust_cmds = re.findall(r'"([^"]+)"', m_rust.group(2))
-        self.assertEqual(int(m_rust.group(1)), 41)
-        self.assertEqual(len(rust_cmds), 41)
+        self.assertEqual(int(m_rust.group(1)), 45)
+        self.assertEqual(len(rust_cmds), 45)
         self.assertEqual(len(rust_cmds), len(set(rust_cmds)))
         for cmd in phone_local:
             if cmd == "bridge_url" or cmd.startswith("plugin:"):
@@ -10749,6 +10750,23 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         self.assertIn('("worktrees.rs", "run_git", Site::Gated)', se_src)
         sessions_sec = (self.omher / "src" / "sessions" / "SessionsSection.tsx").read_text(encoding="utf-8")
         self.assertNotIn("session_close_all", sessions_sec)
+
+    def test_rule_120_terminal_background_picture_boundary(self) -> None:
+        text = _flat(DOC.read_text(encoding="utf-8"))
+        for snippet in (
+            "120. A picture behind the terminals (Settings › Terminal › Background, off by default) is picked in the system's own file dialog, which the desktop shell opens: the page never names or hears a path.",
+            "The settings hold the id only.",
+            "Replacing or removing the picture deletes the stored copy; a missing or damaged copy draws no background and opens no dialog.",
+            "The four `term_background_*` commands are refused to a phone, whose page offers no picture.",
+        ):
+            self.assertIn(_flat(snippet), text)
+        shell = (self.omher / "src-tauri" / "src" / "term_background.rs").read_text(encoding="utf-8")
+        self.assertIn("pub const MAX_PICK_BYTES: u64 = 40 * 1024 * 1024;", shell)
+        self.assertIn("pub const MAX_PICK_PIXELS: u64 = 80_000_000;", shell)
+        self.assertIn("layout::atomic_write_owner_only(home, &path, bytes)", shell)
+        self.assertIn("layout::open_regular_no_follow(&path)", shell)
+        host = (self.omher / "src" / "sessions" / "picture-host.ts").read_text(encoding="utf-8")
+        self.assertIn('typeof window === "undefined" || phonePage()) return null', host)
 
     def test_rule_119_spaces_projects_and_thread_move_boundary(self) -> None:
         text = _flat(DOC.read_text(encoding="utf-8"))

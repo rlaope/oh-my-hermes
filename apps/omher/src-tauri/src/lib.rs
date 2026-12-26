@@ -54,6 +54,7 @@ mod shell_init;
 mod ssh_bench;
 mod tailscale;
 mod tasks;
+mod term_background;
 mod term_history;
 mod term_import;
 mod term_link;
@@ -228,7 +229,7 @@ const LOCAL_HERMES_COMMANDS: [&str; 5] = ["install_engine", "open_hermes_auth", 
 /// except `bridge_url` (which the web server itself calls as phone 0) and `plugin:*` commands (handled by plugins),
 /// plus `daemon_ensure` and `set_agent_cli_enabled`. Enforced in Rust on phone-originated webview calls
 /// (`remote_web::is_phone_webview`), independent of phone.js, relay.mjs, and host.js.
-const PHONE_REFUSED_COMMANDS: [&str; 41] = [
+const PHONE_REFUSED_COMMANDS: [&str; 45] = [
     "open_external",
     "window_close",
     "window_prefs",
@@ -268,6 +269,10 @@ const PHONE_REFUSED_COMMANDS: [&str; 41] = [
     "user_device_cancel",
     "user_device_release",
     "user_device_revoke_all",
+    "term_background_pick",
+    "term_background_save",
+    "term_background_read",
+    "term_background_remove",
     "daemon_ensure",
     "set_agent_cli_enabled",
 ];
@@ -1988,7 +1993,11 @@ pub fn run() {
             user_device::user_device_exec,
             user_device::user_device_cancel,
             user_device::user_device_release,
-            user_device::user_device_revoke_all
+            user_device::user_device_revoke_all,
+            term_background::term_background_pick,
+            term_background::term_background_save,
+            term_background::term_background_read,
+            term_background::term_background_remove
         ])))
         .on_page_load(|view, payload| {
             // A reload can discard the old document before its unmount handler has run.

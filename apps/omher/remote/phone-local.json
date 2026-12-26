@@ -45,5 +45,9 @@
   "user_device_exec",
   "user_device_cancel",
   "user_device_release",
-  "user_device_revoke_all"
+  "user_device_revoke_all",
+  "term_background_pick",
+  "term_background_save",
+  "term_background_read",
+  "term_background_remove"
 ]
