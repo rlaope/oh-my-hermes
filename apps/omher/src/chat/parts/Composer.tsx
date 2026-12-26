@@ -237,6 +237,11 @@ export function Composer({
   // where an ArrowUp/ArrowDown walk through `history` stands (promptHistory.ts)
   const recall = useRef<Recall>(null);
   // leaving this chat mid-walk keeps the text typed before the walk as the draft, not the prompt on show
+  // Chrome ignores typing after an arrow key was pressed in the read-only box, until the selection is set again
+  useEffect(() => {
+    const el = ref.current;
+    if (!offline && el && document.activeElement === el) el.setSelectionRange(el.selectionStart, el.selectionEnd);
+  }, [offline]);
   useEffect(() => () => void (recall.current && setDraft(bot.name, recall.current.draft)), [bot.name]);
   /** Every text change but a recall (typing, a pick, a plugin, Edit / Ask in chat, a send) goes through here: the
    *  text is the person's own again, so the walk ends and a later ArrowUp keeps this text as the draft. */
@@ -564,7 +569,7 @@ export function Composer({
     const end = el ? el.selectionEnd : cur.length;
     const put = insertTranscript(cur, start, end, words);
     prefilledText.current = put.text;
-    if (el && !el.disabled) {
+    if (el && !el.readOnly) {
       el.focus();
       el.setSelectionRange(start, end);
       if (document.execCommand?.("insertText", false, put.insert) && el.value === put.text) return;
@@ -877,7 +882,9 @@ export function Composer({
               ref={ref}
               rows={1}
               value={text}
-              disabled={offline}
+              // not `disabled`: that drops the focus, and what is typed after the link is back would go nowhere
+              readOnly={offline}
+              aria-disabled={offline || undefined}
               autoCapitalize="off"
               autoCorrect="off"
               placeholder={
@@ -906,6 +913,7 @@ export function Composer({
               onFocus={() => setFocused(true)}
               onBlur={() => setFocused(false)}
               onPaste={(e) => {
+                if (offline) return;
                 const files = filesFromTransfer(e.clipboardData);
                 if (files.length && onSendFiles) {
                   e.preventDefault();
@@ -921,6 +929,7 @@ export function Composer({
                 }
               }}
               onKeyDown={(e) => {
+                if (offline) return;
                 const composing = imeComposing(e);
                 if (mentionQuery && mentionHits.length > 0 && !composing) {
                   if (e.key === "ArrowDown" || e.key === "ArrowUp") {

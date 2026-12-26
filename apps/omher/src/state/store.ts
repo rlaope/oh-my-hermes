@@ -1607,12 +1607,15 @@ function routeLevels(chat: Chat, said: { model: string; provider: string; reason
 const typedOf = (sent: string) =>
   sent.split("\n").filter((l) => !/^\[User attached image: [^\n\]]*\]$/.test(l.trim())).join("\n").trim();
 
+const STEER_CLOCKS_S = 5;
+
 /** Resolve each saved row at most once. Reserve stable identities before matching older bridges' text,
  *  or a new send with the same caption can take an older row's picture and read receipt. */
 function matchSends(items: ChatItem[], server: MessageItem[], byId: Map<string, MessageItem>): Map<MessageItem, MessageItem> {
   const matched = new Map<MessageItem, MessageItem>();
   const sent = items.filter((i): i is MessageItem => i.kind === "user" && !i.held);
-  if (!sent.length) return matched;
+  const lost = items.filter((i): i is MessageItem => i.kind === "user" && !!i.held && !!i.steerUnknown);
+  if (!sent.length && !lost.length) return matched;
   const available = new Set(server.filter((s) => s.kind === "user"));
   const admissions = new Map<string, MessageItem>();
   for (const row of available) if (row.admissionKey) admissions.set(row.admissionKey, row);
@@ -1637,6 +1640,22 @@ function matchSends(items: ChatItem[], server: MessageItem[], byId: Map<string, 
       if (!closest || Math.abs(row.ts - i.ts) < Math.abs(closest.ts - i.ts)) closest = row;
     }
     claim(i, closest);
+  }
+  // A steer whose answer was lost: Hermes may have saved it, as a steer or (unread at the turn's end) as the next prompt,
+  // and several waiting ones as one row joined by line breaks. Only a saved row that no other row here accounts for counts,
+  // and none saved before the steer was typed (but for the clocks of a phone and a computer): somebody else's same words
+  // must not make an undelivered message read as sent. Where that is in doubt it stays unknown, with its draft.
+  for (const row of lost.length ? available : []) {
+    const text = row.text.trim();
+    const wire = (i: MessageItem) => (i.sent ?? i.text).trim();
+    for (let a = 0; a < lost.length; a++) {
+      let b = a;
+      let joined = wire(lost[a]);
+      while (joined !== text && text.startsWith(`${joined}\n`) && b + 1 < lost.length) joined += `\n${wire(lost[++b])}`;
+      if (joined !== text || lost.slice(a, b + 1).some((i) => row.ts < i.ts - STEER_CLOCKS_S)) continue;
+      for (const i of lost.splice(a, b - a + 1)) matched.set(i, row);
+      break;
+    }
   }
   return matched;
 }
@@ -1802,8 +1821,8 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
       return !server.some((s) => s.kind === "assistant" && s.ts >= started && sameProgressText(s.text, i.text));
     }
     if (i.kind !== "user" && i.kind !== "assistant") return true;
-    if (i.kind === "user" && i.held) return true; // never sent: no server row can be its twin
     const twin = i.kind === "user" ? sends.get(i) : byId.get(i.id);
+    if (i.kind === "user" && i.held && !twin) return true; // not sent, or a steer nobody knows about: the person decides
     if (twin) {
       if (i.kind === "user" && i.readAt !== undefined && twin.readAt === undefined && !twin.waiting) twin.readAt = i.readAt;
       // a row the last read already matched to the person's send keeps what only this app has: its pictures, and the
@@ -1812,7 +1831,8 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
       if (i.kind === "user" && i.steerPending) twin.steerPending = true;
       if (i.kind === "user" && i.inputId) twin.inputId = i.inputId;
       if (i.kind === "user" && i.admissionKey) twin.admissionKey = i.admissionKey;
-      if (i.kind === "user" && (i.files || i.sent || i.skills))
+      // one of several steers saved as one row does not stand for the whole row
+      if (i.kind === "user" && (i.files || i.sent || i.skills) && (!i.held || (i.sent ?? i.text).trim() === twin.text.trim()))
         Object.assign(twin, { text: i.text, ...(i.sent ? { sent: i.sent } : {}), ...(i.files ? { files: i.files } : {}), ...(i.skills ? { skills: i.skills } : {}) });
       return false;
     }

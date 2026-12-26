@@ -441,29 +441,39 @@ class SwitchNotice(unittest.TestCase):
         self.assertEqual(sent, [("status", {"text": line, "fallback": True}), ("status", {"text": "Retrying (2/3)"})])
 
 
-@unittest.skipUnless(ob.hermes_path(), "no hermes on this computer")
+VENV_HERMES = next((str(p) for v in ("venv", ".venv") for n in ("bin/hermes", "Scripts/hermes.exe")
+                    if (p := ob._default_hermes_root() / v / n).is_file()), None)
+
+
+@unittest.skipUnless(VENV_HERMES, "no hermes on this computer")
 class RealHermes(unittest.TestCase):
-    """The exact argv against the installed Hermes, in a temp Hermes home with a scratch profile: never a real one."""
+    """The exact argv against the installed Hermes, in a temp Hermes home with a scratch profile: never a real one.
+
+    It runs the command of Hermes' own venv, told to use that venv and to install nothing. The launcher on PATH builds a
+    Python environment and default plugins (1.2 GB) for every new home, and goes on after the command ended, in a folder
+    it makes again once the test has removed it."""
 
     def test_hermes_stores_the_list_omher_sends(self):
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
             profile = home / "profiles" / "scratch"
             profile.mkdir(parents=True)
             (home / "config.yaml").write_text("model:\n  default: claude-opus\n  provider: anthropic\n", encoding="utf-8")
             (profile / "config.yaml").write_text(PRIMARY + "# kept\nagent:\n  reasoning_effort: high\n", encoding="utf-8")
             chain = [{"provider": "openrouter", "model": "anthropic/claude-sonnet-4.5"}, {"provider": "ollama", "model": "qwen3:8b"}]
-            with mock.patch.dict(os.environ, {"HERMES_HOME": str(home)}):
-                code, out = ob.run_hermes_fallback(ob.hermes_path(), "scratch", chain, home, 300.0)
+            with mock.patch.dict(os.environ, {"HERMES_HOME": str(home), "HERMES_DISABLE_LAZY_INSTALLS": "1",
+                                              "HERMES_INSTALL_STATE_DIR": str(home / "state")}):
+                code, out = ob.run_hermes_fallback(VENV_HERMES, "scratch", chain, home, 300.0)
                 self.assertEqual(code, 0, out)
                 self.assertEqual(ob.fallback_chain(profile), {"chain": chain, "editable": True})
                 stored = ob._yaml_safe_load((profile / "config.yaml").read_text(encoding="utf-8"))
                 self.assertEqual(stored["fallback_providers"], chain)
                 self.assertEqual(stored["model"], {"default": "gpt-6.1-sol", "provider": "openai"})
                 self.assertEqual(stored["agent"], {"reasoning_effort": "high"})
-                code, out = ob.run_hermes_fallback(ob.hermes_path(), "scratch", [], home, 300.0)
+                code, out = ob.run_hermes_fallback(VENV_HERMES, "scratch", [], home, 300.0)
                 self.assertEqual(code, 0, out)
                 self.assertEqual(ob.fallback_chain(profile), {"chain": [], "editable": True})
+            self.assertFalse((home / "installs").exists())
             # the root profile was not touched
             self.assertNotIn("fallback", (home / "config.yaml").read_text(encoding="utf-8"))
 

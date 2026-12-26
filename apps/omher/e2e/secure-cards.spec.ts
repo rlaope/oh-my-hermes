@@ -235,7 +235,7 @@ test("the password shows only while asked to, and Save leaves the focus on the r
   await expect(page.locator(".secure-done")).toBeFocused();
 });
 
-test("a shown password is hidden when the window loses the focus", async ({ page }) => {
+test("a shown password is hidden when the window loses the focus or the page goes to the background", async ({ page }) => {
   await start(page);
   await ask(page);
   const field = page.getByLabel("Password", { exact: true });
@@ -244,6 +244,18 @@ test("a shown password is hidden when the window loses the focus", async ({ page
   await expect(field).toHaveAttribute("type", "text");
   // what WebKit sends when another app comes to the front: no focusout (seen in the macOS app)
   await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await expect(field).toHaveAttribute("type", "password");
+  await expect(field).toHaveValue(CANARY);
+  // a phone's page sent to the background: hidden, with no blur
+  await page.getByTestId("secure-eye").click();
+  await expect(field).toHaveAttribute("type", "text");
+  const visible = (hidden: boolean) => page.evaluate((hidden) => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+  await visible(false);
+  await expect(field).toHaveAttribute("type", "text");
+  await visible(true);
   await expect(field).toHaveAttribute("type", "password");
   await expect(field).toHaveValue(CANARY);
 });

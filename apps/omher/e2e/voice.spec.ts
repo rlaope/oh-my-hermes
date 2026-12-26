@@ -239,6 +239,40 @@ test("a recording's transcript lands in the draft at the caret and nothing is se
   expect((await voice(page)).opened).toBe(2);
 });
 
+test("words that arrive while Hermes is away go into the draft and leave the keyboard where it is", async ({ page }) => {
+  let away = () => {};
+  let arrive: (() => void) | undefined;
+  await page.routeWebSocket(`ws://127.0.0.1:${MOCK}/**`, (socket) => {
+    const server = socket.connectToServer();
+    away = () => socket.send(JSON.stringify({ event: "bot.status", bot: "kami", status: "offline" }));
+    const asked = new Set<unknown>();
+    socket.onMessage((data) => {
+      const req = JSON.parse(String(data));
+      if (req.op === "voice.transcribe") asked.add(req.id);
+      server.send(data);
+    });
+    server.onMessage((data) => {
+      if (asked.has(JSON.parse(String(data)).id)) arrive = () => socket.send(data);
+      else socket.send(data);
+    });
+  });
+  await open(page);
+  const box = page.getByTestId("composer");
+  await box.fill("Please ");
+  await page.getByTestId("mic").click();
+  await page.getByTestId("mic-notice-continue").click();
+  await expect(page.getByTestId("mic-recording")).toBeVisible();
+  await page.getByTestId("mic").click();
+  await expect.poll(() => !!arrive).toBe(true);
+  away();
+  await expect(box).toHaveAttribute("readonly", "");
+  const search = page.getByTestId("bot-search");
+  await search.click();
+  arrive!();
+  await expect(box).toHaveValue("Please check the deploy logs");
+  await expect(search).toBeFocused();
+});
+
 test("Cancel and Escape discard a recording: nothing is transcribed and the microphone closes", async ({ page }) => {
   await open(page);
   await page.evaluate(() => localStorage.setItem("omher.voice.ok", JSON.stringify({ mic: ["kami"], read: [] })));
