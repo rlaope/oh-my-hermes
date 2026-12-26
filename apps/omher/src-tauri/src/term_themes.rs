@@ -1154,8 +1154,6 @@ mod tests {
         fs::remove_dir_all(home).unwrap();
     }
 
-    /// macOS and Windows find a file whatever the case of its name.
-    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn a_note_of_the_last_picture_that_cannot_be_written_holds_up_no_save() {
         let home = home("note");
@@ -1204,6 +1202,8 @@ mod tests {
         fs::remove_dir_all(home).unwrap();
     }
 
+    /// macOS and Windows find a file whatever the case of its name.
+    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn the_picture_in_use_stays_whatever_the_case_of_its_name() {
         let home = home("case");
