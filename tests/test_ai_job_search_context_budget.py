@@ -251,8 +251,11 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
             # 561542 -> 550084 and 150172 -> 147238, digests re-derived: the three design skills folded into
             # frontend and visual-qa leave both producers (itemized at the two release limits).
             # Merged: both moves together, 561542 - 10 - 11458 = 550074. Digest re-derived from the merged producer.
-            (skill_capabilities, 550074, FULL_ROW_DELTA_CAP,
-             '74441646458a69e94ed1218fa007118a92fb0d77d598570fead293bc9ec10b51',
+            # Re-derived for heretic's uncensor runbook and config-generator lines: its capability row
+            # grew by 245, so the base moves 550074 -> 550319; dropping only the ai-job-search row
+            # reproduces 56d13b5c...08ab at 550319.
+            (skill_capabilities, 550319, FULL_ROW_DELTA_CAP,
+             '56d13b5c481d2616eb9e50e84b8479ec77a401c920acb328f4b01241c12508ab',
              release.FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT),
             (standalone_skill_capability_items, 147238, STANDALONE_ROW_DELTA_CAP,
              'f20107abab6a2cec9912d046a21b8a75d3ef5d36f442e745b843a51413d7c211',
@@ -730,7 +733,10 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # `fallback_for_tools` line leaves only F7's fourteen edited bodies different from main's.
         # Re-derived from the merged producer.
         # `omh setup` asks nothing now: only model-setup's onboarding line moves. The pin before it was 06c3815a...42ab.
-        self.assertEqual(_digest(legacy_hashes), 'bb9a0a5030428b54fffb24e131b3d0d63569bca9353b3c1aaa89f83d89ab6a21')
+        # Only heretic's legacy body moved (the uncensor runbook and config-generator guidance);
+        # Rebased on main: restoring heretic's body reproduces main's bb9a0a50...6a21.
+        # repeated bytes stay at main's 86490.
+        self.assertEqual(_digest(legacy_hashes), 'ea859a68aea7215e3a7457189335239e5b6539c11f67ce7404a60faa4eb58354')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.
