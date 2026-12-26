@@ -56,7 +56,7 @@ describe.each([
   });
 
   it("stops at a terminal module, imported or loaded", async () => {
-    for (const file of ["terminal/Panel.tsx", "sessions/SessionView.tsx", "sessions/term/engine.ts", "settings/agents/List.tsx", "peers/AttachCard.tsx"]) {
+    for (const file of ["terminal/Panel.tsx", "sessions/SessionView.tsx", "sessions/term/engine.ts", "settings/agents/List.tsx", "peers/AttachCard.tsx", "Terminal/panel.tsx"]) {
       await expect(resolve(file), file).rejects.toThrow("must not load");
       expect(() => guard.load(id(file)), file).toThrow("must not load");
       expect(() => guard.load(`${id(file)}?v=1`), file).toThrow("must not load");

@@ -16,6 +16,7 @@ const set = (next: Partial<Nav>) => {
   for (const f of subs) f();
 };
 
+export const navNow = (): Nav => now;
 export const showTab = (tab: Tab) => set({ tab, threads: false });
 export const openThreads = () => set({ threads: true });
 export const closeThreads = () => set({ threads: false });

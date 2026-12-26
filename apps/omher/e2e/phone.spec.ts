@@ -30,8 +30,8 @@ async function mock(op: string, params: Record<string, unknown> = {}): Promise<a
   return reply.result;
 }
 
-type Look = { width?: number; height?: number; lang?: string; theme?: string; storage?: Record<string, string>; path?: string };
-async function open(browser: Browser, o: Look = {}): Promise<Page & { ops: Set<string>; urls: string[] }> {
+type Look = { width?: number; height?: number; lang?: string; theme?: string; storage?: Record<string, string>; path?: string; slow?: string[] };
+async function open(browser: Browser, o: Look = {}): Promise<Page & { ops: Set<string>; urls: string[]; late: Awaited<ReturnType<typeof slow>> }> {
   const context = await browser.newContext({
     baseURL: ORIGIN,
     viewport: { width: o.width ?? 390, height: o.height ?? 844 },
@@ -45,7 +45,8 @@ async function open(browser: Browser, o: Look = {}): Promise<Page & { ops: Set<s
       }).map(([name, value]) => ({ name, value })) }],
     },
   });
-  const page = (await context.newPage()) as Page & { ops: Set<string>; urls: string[] };
+  const page = (await context.newPage()) as Page & { ops: Set<string>; urls: string[]; late: Awaited<ReturnType<typeof slow>> };
+  if (o.slow) page.late = await slow(page, ...o.slow);
   page.ops = new Set();
   page.urls = [];
   page.on("request", (r) => page.urls.push(r.url()));
@@ -217,6 +218,155 @@ test("a folder chat's ask is answered in Needs you, and nothing there or in its 
   await expect(card.getByRole("button", { name: "Allow once" })).toBeEnabled();
   expect([...page.ops].filter((op) => op === "thread.open")).toEqual([]);
   await shot(page, "folder-ask-mock");
+  await page.context().close();
+});
+
+/** A slow link: the bridge's answers to these ops wait until let go. */
+async function slow(page: Page, ...ops: string[]) {
+  const kept: (() => void)[] = [];
+  let open = false;
+  await page.routeWebSocket((url) => url.port === String(MOCK), (ws) => {
+    const server = ws.connectToServer();
+    const waiting = new Set<string>();
+    ws.onMessage((m) => {
+      const f = JSON.parse(String(m));
+      if (ops.includes(f.op)) waiting.add(f.id);
+      server.send(m);
+    });
+    server.onMessage((m) => {
+      const id = JSON.parse(String(m)).id;
+      if (!open && id && waiting.delete(id)) kept.push(() => ws.send(m));
+      else ws.send(m);
+    });
+  });
+  return { kept, letGo: () => { open = true; kept.splice(0).forEach((f) => f()); } };
+}
+const SIDE = ["elsewhere.list", "routines.list", "models.options", "projects.list", "chat.open"];
+const sentTo = async (text: string) => (await mock("mock.calls")).calls.filter((c: any) => c.op === "chat.send" && c.params.text === text).map((c: any) => [c.params.bot, c.params.session ?? "main"]);
+
+test("a thread opens at the tap on a slow link, and what is typed right after goes to it", async ({ browser }) => {
+  await mock("thread.create", { bot: "kami", title: "Release notes" });
+  const { thread } = (await mock("thread.list", { bot: "kami" })).threads[0];
+  const page = await open(browser, { slow: SIDE });
+  await page.getByTestId("phone-bot-kami").tap();
+  await page.getByTestId("phone-threads").tap();
+  await page.getByTestId(`phone-thread-${thread}`).tap();
+  await expect(page.getByTestId("thread-chat")).toBeVisible({ timeout: 1500 });
+  await page.getByTestId("composer").fill("only for the thread");
+  await page.getByRole("button", { name: /^Send/ }).tap();
+  await expect.poll(() => sentTo("only for the thread")).toEqual([["kami", thread]]);
+  page.late.letGo();
+  await page.waitForTimeout(300);
+  await expect(page.getByTestId("thread-chat")).toContainText("only for the thread");
+  expect(await sentTo("only for the thread")).toEqual([["kami", thread]]);
+  await page.context().close();
+});
+
+test("a late answer does not bring back the chat the person left", async ({ browser }) => {
+  await mock("thread.create", { bot: "kami", title: "Release notes" });
+  const { thread } = (await mock("thread.list", { bot: "kami" })).threads[0];
+  const page = await open(browser, { slow: [...SIDE, "thread.open"] });
+  await page.getByTestId("phone-bot-kami").tap();
+  await page.getByTestId("phone-threads").tap();
+  await page.getByTestId(`phone-thread-${thread}`).tap();
+  while (await page.getByTestId("phone-back").isVisible()) await page.getByTestId("phone-back").tap();
+  await page.getByTestId("phone-bot-friren").tap();
+  await expect(page.getByTestId("header")).toContainText(/friren/i);
+  await page.getByTestId("composer").fill("for the second bot");
+  page.late.letGo();
+  await page.waitForTimeout(500);
+  await expect(page.getByTestId("header")).toContainText(/friren/i);
+  await expect(page.getByTestId("thread-chat")).toHaveCount(0);
+  await expect(page.getByTestId("composer")).toHaveValue("for the second bot");
+  await page.getByRole("button", { name: /^Send/ }).tap();
+  await expect.poll(() => sentTo("for the second bot")).toEqual([["friren", "main"]]);
+  await page.context().close();
+});
+
+test("a notification waits for the thread list with no message box open, and its late answer leaves a person who moved on alone", async ({ browser }) => {
+  await mock("thread.create", { bot: "friren", title: "Deploy" });
+  const { thread } = (await mock("thread.list", { bot: "friren" })).threads[0];
+  const page = await open(browser, { path: `/?omherBot=friren&omherFolder=${encodeURIComponent(thread)}`, slow: [...SIDE, "thread.list"] });
+  await expect(page.getByTestId("phone-bot-friren")).toBeVisible();
+  await expect.poll(() => page.late.kept.length).toBeGreaterThan(0);
+  await expect(page.getByTestId("composer")).toHaveCount(0); // which chat it is is not known yet: nothing to type in
+  page.late.letGo();
+  await expect(page.getByTestId("thread-chat")).toBeVisible();
+  await page.getByTestId("composer").fill("from the notification");
+  await page.getByRole("button", { name: /^Send/ }).tap();
+  await expect.poll(() => sentTo("from the notification")).toEqual([["friren", thread]]);
+  await expect(page.getByTestId("thread-chat")).toContainText("from the notification");
+  await page.context().close();
+
+  const left = await open(browser, { path: "/?omherBot=kami&omherFolder=f1", slow: [...SIDE, "thread.list"] });
+  while (await left.getByTestId("phone-back").isVisible()) await left.getByTestId("phone-back").tap();
+  await left.getByTestId("phone-bot-friren").tap();
+  await expect(left.getByTestId("header")).toContainText(/friren/i);
+  left.late.letGo();
+  await left.waitForTimeout(500);
+  await expect(left.getByTestId("header")).toContainText(/friren/i);
+  await left.context().close();
+});
+
+test("a card in Needs you opens its thread at the tap on a slow link", async ({ browser }) => {
+  await mock("thread.create", { bot: "friren", title: "Deploy" });
+  const { thread } = (await mock("thread.list", { bot: "friren" })).threads[0];
+  const page = await open(browser, { slow: SIDE });
+  await mock("mock.emit", { held: true, events: [{ event: "approval.request", bot: "friren", session: thread, request_id: "a8", title: "Run shell command", command: "ls", choices: ["once", "deny"] }] });
+  await page.getByTestId("phone-tab-needs").tap();
+  await page.locator("button.ph-need-who").tap();
+  await expect(page.getByTestId("thread-chat")).toBeVisible({ timeout: 1500 });
+  await page.context().close();
+});
+
+test("a web link opens in the phone's browser, and any other link says why it does not", async ({ browser }) => {
+  const page = await open(browser);
+  await page.context().route(/example\.(?:com|org)|github\.com/, (r) => r.fulfill({ contentType: "text/html", body: "<title>web</title>" }));
+  await page.getByTestId("phone-bot-friren").tap();
+  await expect(page.getByTestId("composer")).toBeVisible();
+  const id = "abcdef2345";
+  await mock("mock.emit", { events: [{ event: "turn.start", bot: "friren" }, { event: "message", bot: "friren", id: "links", role: "assistant", ts: Date.now() / 1000, text: [
+    "[the guide](https://example.com/guide)", "https://example.org/plain", "https://github.com/acme/site/pull/7", "[mail](mailto:someone@example.com)",
+    "[on the computer](http://localhost:3000/app)", "[loop](http://127.0.0.1:8080/)", "[with a name](https://user:pw@example.com/)", "[inside](/settings)", `omher://terminal/${id}`,
+  ].join("\n\n") }, { event: "turn.end", bot: "friren", outcome: "done" }] });
+  const links = page.locator(".thread a");
+  await expect(links).toHaveCount(9);
+  for (const [i, url] of [[0, "https://example.com/guide"], [1, "https://example.org/plain"], [2, "https://github.com/acme/site/pull/7"]] as const) {
+    const [tab] = await Promise.all([page.context().waitForEvent("page"), links.nth(i).tap()]);
+    await tab.waitForLoadState();
+    expect(tab.url()).toBe(url);
+    expect(await tab.evaluate(() => [window.opener === null, document.referrer])).toEqual([true, ""]);
+    await tab.close();
+    await expect(page.getByTestId("phone-notice")).toHaveCount(0);
+  }
+  const before = page.url();
+  for (const [i, why] of [[3, /Only plain web links/], [4, /only works on the computer/i], [5, /only works on the computer/i], [6, /Only plain web links/], [7, /Only plain web links/]] as const) {
+    await links.nth(i).tap();
+    await expect(page.getByTestId("phone-notice")).toContainText(why);
+    await page.getByTestId("phone-notice").getByRole("button").tap();
+    await expect(page.getByTestId("phone-notice")).toHaveCount(0);
+  }
+  await page.getByTestId("term-link").tap();
+  await expect(page.getByTestId("phone-notice")).toContainText("Terminals");
+  expect(page.context().pages()).toHaveLength(1);
+  expect(page.url()).toBe(before);
+  expect(await page.evaluate(() => (window as any).__refused)).toEqual([]);
+  await page.context().close();
+});
+
+test("a picture opens on a phone, and another file says it is on the computer", async ({ browser }) => {
+  const page = await open(browser);
+  await page.getByTestId("phone-bot-default").tap();
+  const media = page.getByTestId("media").first();
+  await media.getByTestId("media-image").tap();
+  await expect(page.getByTestId("lightbox")).toBeVisible();
+  await page.getByTestId("lightbox").tap();
+  await expect(page.getByTestId("lightbox")).toHaveCount(0);
+  await expect(page.getByTestId("media-reveal")).toHaveCount(0); // no Finder here
+  await page.getByTestId("media-file").first().getByRole("button").first().tap();
+  await expect(page.getByTestId("phone-notice")).toContainText("Open this file in omher on the computer");
+  await shot(page, "file-notice");
+  expect(await page.evaluate(() => (window as any).__refused)).toEqual([]);
   await page.context().close();
 });
 

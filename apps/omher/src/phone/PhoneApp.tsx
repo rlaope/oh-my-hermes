@@ -16,10 +16,11 @@ import { onNotificationBot, onNotificationSession } from "../lib/notifyClick";
 import { getStore, selectAsks, selectSidebarBots, useStore } from "../state/store";
 import { Region } from "../ui/Region";
 import { t } from "../i18n";
-import { closeThreads, phoneScreens, showTab, useNav, type Tab } from "./nav";
+import { closeThreads, navNow, phoneScreens, showTab, useNav, type Tab } from "./nav";
 import { BotList } from "./BotList";
 import { NeedsList } from "./NeedsList";
-import { ON_COMPUTER, PhoneNotice } from "./PhoneNotice";
+import { openLinks } from "./links";
+import { PhoneNotice, say } from "./PhoneNotice";
 import { PhoneRoom } from "./PhoneRoom";
 import { PhoneSettings } from "./PhoneSettings";
 import { ThreadSheet } from "./ThreadSheet";
@@ -30,17 +31,25 @@ const TABS: readonly { tab: Tab; label: "nav.bots" | "nd.tab" | "set.title"; pat
   { tab: "settings", label: "set.title", path: "M4 7h9m4 0h3M4 17h3m4 0h9M13 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M7 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0" },
 ];
 
-/** Opens a bot's chat, or one thread of it, from a notification, a row or a card. */
+let opens = 0;
+
+/** Opens a bot's chat, or one thread of it, from a notification, a row or a card: at once, so the message box is that
+ *  chat's before anything can be typed. An id the thread list does not have yet may be a chat in a folder on the computer
+ *  (rule 113), which a phone does not open: no chat is open until the list answers, and an answer that comes after the
+ *  person went somewhere else moves nothing. */
 export function openChat(bot: string, thread?: string | null): void {
-  const { actions } = getStore();
+  const { getState, actions } = getStore();
+  const turn = ++opens;
   closeThreads();
-  void actions.selectBot(bot).then(async () => {
-    if (!thread) return;
-    const listed = () => (getStore().getState().threads[bot] ?? []).some((r) => r.thread === thread);
-    if (!listed()) await actions.loadThreads(bot).catch(() => {});
+  const listed = () => (getState().threads[bot] ?? []).some((r) => r.thread === thread);
+  if (!thread) return void actions.selectBot(bot);
+  if (listed()) return void actions.openThread(bot, thread);
+  actions.showHome();
+  const { tab } = navNow();
+  void actions.loadThreads(bot).catch(() => {}).then(() => {
+    if (turn !== opens || getState().ui.view !== "home" || navNow().tab !== tab) return;
     if (listed()) return actions.openThread(bot, thread);
-    actions.showHome();
-    showTab("needs"); // a chat in a folder on the computer (rule 113): what it asks is answered here
+    showTab("needs"); // what a folder chat asks is answered here
   });
 }
 
@@ -50,6 +59,7 @@ export function PhoneApp() {
   useViewportPin(true);
   useThemeAttribute(s.ui.theme);
   useLookAttributes(s.ui.look);
+  useEffect(openLinks, []);
   useEffect(() => {
     void s.init();
     onNotificationBot(openChat);
@@ -87,7 +97,7 @@ export function PhoneApp() {
     const { getState, actions } = getStore();
     if (getState().ui.panelOpen) actions.togglePanel(false);
     if (!["home", "chat", "rooms"].includes(getState().ui.view)) actions.closeSettings();
-    window.dispatchEvent(new Event(ON_COMPUTER));
+    say("phone.onComputer");
   }, [away]);
 
   const asks = selectAsks(s).length;

@@ -36,6 +36,8 @@ const INSTEAD: Record<string, string> = {
   "chat/parts/TermLinkChip.tsx": "TermLinkChip.tsx",
   "spaces/MoveToProjectMenu.tsx": "MoveToProjectMenu.tsx",
   "elsewhere/TurnFilesSummary.tsx": "TurnFilesSummary.tsx",
+  "preview/chatPreview.ts": "chatPreview.ts",
+  "lib/openMedia.ts": "openMedia.ts",
 };
 const instead = new Map(Object.entries(INSTEAD));
 /** The file the phone page loads for a desktop module, spelled as Vite spelled that one, or null. */
@@ -45,14 +47,15 @@ const swapped = (file: string, app: string): string | null => {
   return other ? `${slashed(file).slice(0, src.length)}phone/without/${other}` : null;
 };
 
-/** Terminals and the screens that show them. Reaching one of these from the phone page is a build error. */
+/** Terminals and the screens that show them. Reaching one of these from the phone page is a build error,
+ *  however its name is spelled: macOS and Windows find a file in any case. */
 const FORBIDDEN = [
-  /\/node_modules\/(?:\.pnpm\/)?@xterm[+/]/,
-  /\/src\/sessions\/(?:sessions|SessionView|SessionPlans|SessionsSection|NewTerminal|TermMediaViewer|TermShareCard|termShare)\.tsx?$/,
-  /\/src\/sessions\/term\/(?:engine|engine-input|TermView|TermMenu)\.tsx?$/,
-  /\/src\/terminal\/(?:Panel|terms|host)\.tsx?$/,
-  /\/src\/settings\/(?:agents|providers)\//,
-  /\/src\/peers\/(?:AttachCard|ForwardAsk|RemoteMachines|UserDeviceSection|links)\.tsx?$/,
+  /\/node_modules\/(?:\.pnpm\/)?@xterm[+/]/i,
+  /\/src\/sessions\/(?:sessions|SessionView|SessionPlans|SessionsSection|NewTerminal|TermMediaViewer|TermShareCard|termShare)\.tsx?$/i,
+  /\/src\/sessions\/term\/(?:engine|engine-input|TermView|TermMenu)\.tsx?$/i,
+  /\/src\/terminal\/(?:Panel|terms|host)\.tsx?$/i,
+  /\/src\/settings\/(?:agents|providers)\//i,
+  /\/src\/peers\/(?:AttachCard|ForwardAsk|RemoteMachines|UserDeviceSection|links)\.tsx?$/i,
 ];
 
 const forbidden = (file: string) => FORBIDDEN.some((re) => re.test(slashed(file)));

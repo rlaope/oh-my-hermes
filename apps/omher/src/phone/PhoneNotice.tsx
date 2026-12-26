@@ -4,8 +4,9 @@ import { onStorageFailure } from "../lib/storage";
 import { t, type Key } from "../i18n";
 import { CloseIcon } from "../ui";
 
-/** The person pressed something that is only on the computer. */
-export const ON_COMPUTER = "omher-phone-on-computer";
+const SAY = "omher-phone-say";
+/** Why what the person just tapped does nothing on a phone. */
+export const say = (key: Key): void => void window.dispatchEvent(new CustomEvent(SAY, { detail: key }));
 
 /** One line over the page: a notification that could not be answered, a new version, storage the browser refused. */
 export function PhoneNotice() {
@@ -21,12 +22,13 @@ export function PhoneNotice() {
       e.preventDefault();
       show("phone.updateReady");
     };
-    const elsewhere = () => show("phone.onComputer");
+    // the answer to the last tap comes first
+    const said = (e: Event) => setShown((prev) => [(e as CustomEvent<Key>).detail, ...prev.filter((k) => k !== (e as CustomEvent<Key>).detail)]);
     window.addEventListener("omher-before-update", update);
-    window.addEventListener(ON_COMPUTER, elsewhere);
+    window.addEventListener(SAY, said);
     return () => {
       window.removeEventListener("omher-before-update", update);
-      window.removeEventListener(ON_COMPUTER, elsewhere);
+      window.removeEventListener(SAY, said);
       offs.forEach((off) => off());
     };
   }, []);
