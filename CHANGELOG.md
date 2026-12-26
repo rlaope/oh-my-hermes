@@ -63,6 +63,13 @@ All notable changes will be documented here.
   installed 7.0.0 runs `omh handover off` and then `omh handover on` once after the
   update.
 
+- **The PR delivery gate holds `hermes chat -q` and Kanban workers on current Hermes
+  too.** Hermes runs both through its gateway now and no longer sets the variable OMH
+  looked for, so OMH took them for a chat with a person in it. A command such as
+  `gh repo delete` ran there although the gate promises to refuse it. A Kanban worker
+  now needs `omh capability-policy pr-delivery on` to push its branch or open a pull
+  request, as every other run without a person does. A chat you are in is unchanged,
+  also when you resume such a run.
 - **Commit in omher's Diff tab takes only the files the diff shows.** With every file
   ticked it committed the whole folder as it was at that moment, so a file the bot
   wrote after you opened the diff, such as a `.env`, went in unseen. The tab now also
