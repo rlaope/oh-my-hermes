@@ -1,5 +1,5 @@
-//! Terminal themes as files (rule 120): a folder `~/.omher/term-themes/<id>/` holding `theme.json` and at most one
-//! picture, which a person (Settings › Terminal) and an agent edit alike. This module is the one check such a file goes
+//! Terminal themes as files (rule 120): a folder `~/.omher/term-themes/<id>/` holding `theme.json` and the
+//! picture it names, which a person (Settings › Terminal) and an agent edit alike. This module is the one check such a file goes
 //! through: the page hears only what passed, and the reason for what did not ([`Problem`]: the field, what is wrong,
 //! what is accepted). A theme is data: no code, no address, no path, and nothing outside its own folder is ever read.
 //!
@@ -343,6 +343,22 @@ pub fn probe(b: &[u8]) -> Option<(Kind, u32, u32)> {
     None
 }
 
+/// Whether a picture has more than one frame: a PNG with an animation chunk, or a WebP whose header says so (a decoder
+/// goes by the same bit). A JPEG has one.
+fn moves(b: &[u8]) -> bool {
+    if b.starts_with(b"RIFF") {
+        return b.get(12..16) == Some(b"VP8X") && b.get(20).is_some_and(|flags| flags & 0x02 != 0);
+    }
+    let mut at = 8;
+    while let (true, Some(head)) = (b.starts_with(b"\x89PNG"), b.get(at..at + 8)) {
+        if &head[4..] == b"acTL" {
+            return true;
+        }
+        at += 12 + u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
+    }
+    false
+}
+
 /// The bytes of the file the person picked, when it is a plain file within the limits and a picture.
 pub fn read_picked(path: &Path) -> Result<Vec<u8>, String> {
     let file = fs::File::open(path).map_err(|_| UNUSABLE)?;
@@ -403,8 +419,13 @@ fn stamp_of(bytes: Option<&[u8]>) -> String {
     bytes.map(|b| Sha256::digest(b).iter().map(|b| format!("{b:02x}")).collect()).unwrap_or_default()
 }
 
+#[cfg(test)]
+thread_local!(static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
 /// The picture `file` in `dir`, or what is wrong with it.
 fn read_picture(dir: &Path, file: &str) -> Result<Vec<u8>, Problem> {
+    #[cfg(test)]
+    READS.set(READS.get() + 1);
     let refuse = |wrong, accepted: String| Err(Problem { field: "background.file".into(), wrong, accepted });
     let path = dir.join(file);
     match fs::symlink_metadata(&path) {
@@ -415,10 +436,56 @@ fn read_picture(dir: &Path, file: &str) -> Result<Vec<u8>, Problem> {
     }
     let Some(bytes) = read_plain(&path, MAX_PICTURE_BYTES) else { return refuse(Wrong::Refused, "a file that can be read".into()) };
     match probe(&bytes) {
+        Some(_) if moves(&bytes) => refuse(Wrong::Refused, "a still picture, not an animated one".into()),
         Some((_, w, h)) if u64::from(w) * u64::from(h) <= MAX_PICTURE_PIXELS => Ok(bytes),
         Some(_) => refuse(Wrong::Refused, "a picture of at most 40 megapixels".into()),
         None => refuse(Wrong::Refused, "a whole PNG, JPEG or WebP picture".into()),
     }
+}
+
+/// What tells one state of a file from another without reading it: its size, its times and which file it is.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Mark {
+    len: u64,
+    modified: Option<SystemTime>,
+    /// Unix: the inode and when it last changed. Windows: when the file was made, which a file put in its place does not share.
+    which: (u64, i64, i64),
+}
+
+fn mark(m: &fs::Metadata) -> Mark {
+    #[cfg(unix)]
+    let which = {
+        use std::os::unix::fs::MetadataExt;
+        (m.ino(), m.ctime(), m.ctime_nsec())
+    };
+    #[cfg(windows)]
+    let which = {
+        use std::os::windows::fs::MetadataExt;
+        (m.creation_time(), 0, 0)
+    };
+    Mark { len: m.len(), modified: m.modified().ok(), which }
+}
+
+/// A picture as it was looked at: which one it is, or what is wrong with it.
+type Looked = (Mark, Result<String, Problem>);
+/// The pictures looked at so far: a folder that changed says nothing of the other folders' pictures, which are large.
+static PICTURES: Mutex<BTreeMap<PathBuf, Looked>> = Mutex::new(BTreeMap::new());
+/// A file written a moment ago may change once more within the grain of its times: it is not remembered yet.
+const AT_REST: Duration = Duration::from_secs(2);
+
+/// Which picture `file` in `dir` is, or what is wrong with it. Read only when it is not the one looked at last time.
+fn picture_stamp(dir: &Path, file: &str) -> Result<String, Problem> {
+    let path = dir.join(file);
+    let now = || fs::symlink_metadata(&path).ok().map(|m| mark(&m));
+    let before = now();
+    if let Some((_, known)) = PICTURES.lock().unwrap().get(&path).filter(|(m, _)| Some(m) == before.as_ref()) {
+        return known.clone();
+    }
+    let found = read_picture(dir, file).map(|bytes| stamp_of(Some(&bytes)));
+    if let Some(m) = before.filter(|m| Some(m) == now().as_ref() && m.modified.and_then(|t| t.elapsed().ok()).is_some_and(|d| d > AT_REST)) {
+        PICTURES.lock().unwrap().insert(path, (m, found.clone()));
+    }
+    found
 }
 
 /// The picture files in `dir`, by name.
@@ -435,8 +502,21 @@ fn pictures_in(dir: &Path) -> Vec<String> {
     names
 }
 
-/// The theme in folder `id`, checked, its picture too.
+/// The theme in folder `id`, checked, its picture too. Nothing holds up a change meanwhile: one that came between the
+/// file and its picture is looked at again.
 pub fn check(home: &Path, id: &str) -> Entry {
+    let mut entry = look_at(home, id);
+    for _ in 0..3 {
+        let now = || folder(home, id).map(|dir| stamp_of(read_plain(&dir.join("theme.json"), MAX_FILE).as_deref()));
+        if entry.problems.is_empty() || now().is_none_or(|stamp| stamp == entry.stamp) {
+            break;
+        }
+        entry = look_at(home, id);
+    }
+    entry
+}
+
+fn look_at(home: &Path, id: &str) -> Entry {
     let mut entry = Entry { id: id.into(), theme: None, problems: Vec::new(), stamp: String::new(), picture: String::new(), spare: None };
     let mut refuse = |field: &str, wrong, accepted: &str| entry.problems.push(Problem { field: field.into(), wrong, accepted: accepted.into() });
     if !valid_id(id) {
@@ -472,9 +552,9 @@ pub fn check(home: &Path, id: &str) -> Entry {
         }
     };
     let used = match &theme.background {
-        Background::Image { file, .. } => match read_picture(&dir, file) {
-            Ok(bytes) => {
-                entry.picture = stamp_of(Some(&bytes));
+        Background::Image { file, .. } => match picture_stamp(&dir, file) {
+            Ok(stamp) => {
+                entry.picture = stamp;
                 Some(file.clone())
             }
             Err(problem) => {
@@ -508,7 +588,9 @@ fn ids(home: &Path) -> Vec<String> {
 
 /// Every theme folder, by name.
 pub fn read_all(home: &Path) -> Vec<Entry> {
-    ids(home).iter().map(|id| check(home, id)).collect()
+    let all: Vec<Entry> = ids(home).iter().map(|id| check(home, id)).collect();
+    PICTURES.lock().unwrap().retain(|path, _| !path.starts_with(root(home)) || path.exists());
+    all
 }
 
 /// The bytes of theme `id`'s picture.
@@ -519,9 +601,17 @@ pub fn picture(home: &Path, id: &str) -> Result<Vec<u8>, String> {
     }
 }
 
-/// A picture omher put there: no other file in a theme's folder is ever removed unless the page names it.
-fn is_ours(name: &str) -> bool {
-    name.strip_prefix("background-").and_then(|n| n.strip_suffix(".jpg")).is_some_and(|n| n.len() == 8 && n.bytes().all(|b| b.is_ascii_hexdigit()))
+/// The name of a picture omher puts there: the start of its content's hash, so a file by that name with other content is
+/// not omher's.
+fn our_name(stamp: &str, digits: usize) -> String {
+    format!("background-{}.jpg", &stamp[..digits])
+}
+const DIGITS: [usize; 3] = [16, 32, 64];
+
+/// A picture omher put there, as it left it. No other file in a theme's folder is ever removed.
+fn is_ours(dir: &Path, name: &str) -> bool {
+    DIGITS.iter().any(|n| name.len() == our_name(&"0".repeat(64), *n).len())
+        && read_plain(&dir.join(name), MAX_PICTURE_BYTES).is_some_and(|b| DIGITS.iter().any(|n| our_name(&stamp_of(Some(&b)), *n) == name))
 }
 
 /// Put the page's JPEG in theme `id`'s folder and return its file name. The theme uses it once it is saved with it.
@@ -530,11 +620,19 @@ pub fn put_picture(home: &Path, id: &str, bytes: &[u8]) -> Result<String, String
         return Err(UNUSABLE.into());
     }
     let dir = folder(home, id).ok_or(UNAVAILABLE)?;
-    let mut raw = [0u8; 4];
-    getrandom::fill(&mut raw).map_err(|_| UNAVAILABLE)?;
-    let name = format!("background-{}.jpg", raw.iter().map(|b| format!("{b:02x}")).collect::<String>());
-    layout::atomic_write_owner_only(home, &dir.join(&name), bytes).map_err(|_| UNAVAILABLE)?;
-    Ok(name)
+    let stamp = stamp_of(Some(bytes));
+    for name in DIGITS.map(|n| our_name(&stamp, n)) {
+        let path = dir.join(&name);
+        if fs::symlink_metadata(&path).is_err() {
+            layout::atomic_write_owner_only(home, &path, bytes).map_err(|_| UNAVAILABLE)?;
+            return Ok(name);
+        }
+        if read_plain(&path, MAX_PICTURE_BYTES).as_deref() == Some(bytes) {
+            return Ok(name);
+        }
+        // someone else's by now: it is not written over
+    }
+    Err(UNAVAILABLE.into())
 }
 
 fn make_dir(path: &Path) -> Result<(), String> {
@@ -549,7 +647,7 @@ fn make_dir(path: &Path) -> Result<(), String> {
 
 /// Write a theme. `base` is the stamp of the file the change was made from: when the file is another one by now, an
 /// edit from outside is not written over ([`CHANGED`]). None makes a new theme ([`EXISTS`] when its folder is there).
-/// `drop` is a picture the person removed or replaced; one of omher's own that nothing names goes with it.
+/// `drop` is a picture the person removed or replaced: it is deleted when omher put it there, and any other file stays.
 pub fn save(home: &Path, theme: &Value, base: Option<&str>, drop: Option<&str>) -> Result<Entry, String> {
     let id = theme.get("id").and_then(Value::as_str).filter(|id| valid_id(id)).ok_or(UNAVAILABLE)?;
     let theme = validate(theme, id).map_err(|p| p.first().map(Problem::to_string).unwrap_or_default())?;
@@ -578,41 +676,41 @@ pub fn save(home: &Path, theme: &Value, base: Option<&str>, drop: Option<&str>) 
     }
     let used = match &theme.background {
         Background::Image { file, .. } => {
-            read_picture(&dir, file).map_err(|p| p.to_string())?;
+            picture_stamp(&dir, file).map_err(|p| p.to_string())?;
             Some(file.as_str())
         }
         _ => None,
     };
     let body = serde_json::to_string_pretty(&theme).map_err(|e| e.to_string())? + "\n";
     layout::atomic_write_owner_only(home, &dir.join("theme.json"), body.as_bytes()).map_err(|_| UNAVAILABLE)?;
-    for name in pictures_in(&dir) {
-        if Some(name.as_str()) != used && (Some(name.as_str()) == drop || (used.is_some() && is_ours(&name))) {
-            let _ = fs::remove_file(dir.join(name));
-        }
+    // the same file under another case, where the disk takes one for the other
+    let in_use = |name: &str| used.is_some_and(|u| u.eq_ignore_ascii_case(name));
+    if let Some(name) = drop.filter(|n| valid_picture_name(n) && !in_use(n) && is_ours(&dir, n)) {
+        let _ = fs::remove_file(dir.join(name));
     }
     Ok(check(home, id))
 }
 
 // ---- the watcher -------------------------------------------------------------------------------
 
-/// Every file in the theme folders with its size and times: another value when any of them was touched.
-type Seen = Vec<(String, u64, Option<SystemTime>, (u64, i64, i64))>;
+/// Every `theme.json` and picture in the theme folders: another value when any of them was touched.
+type Seen = Vec<(String, Option<Mark>)>;
 
 fn look(home: &Path) -> Seen {
     let mut seen = Seen::new();
     for id in ids(home) {
-        seen.push((id.clone(), 0, None, (0, 0, 0)));
-        for e in fs::read_dir(root(home).join(&id)).into_iter().flatten().flatten().take(32) {
-            let Ok(m) = e.metadata() else { continue };
-            #[cfg(unix)]
-            let unix = {
-                use std::os::unix::fs::MetadataExt;
-                (m.ino(), m.ctime(), m.ctime_nsec())
-            };
-            #[cfg(not(unix))]
-            let unix = (0, 0, 0);
-            seen.push((format!("{id}/{}", e.file_name().to_string_lossy()), m.len(), m.modified().ok(), unix));
+        let dir = root(home).join(&id);
+        if !is_plain_dir(&dir) {
+            seen.push((id, None)); // refused: what is behind a link is not looked at
+            continue;
         }
+        for e in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let Ok(name) = e.file_name().into_string() else { continue };
+            if name.eq_ignore_ascii_case("theme.json") || valid_picture_name(&name) {
+                seen.push((format!("{id}/{name}"), e.metadata().ok().map(|m| mark(&m))));
+            }
+        }
+        seen.push((format!("{id}/"), None));
     }
     seen.sort();
     seen
@@ -648,7 +746,7 @@ impl Watcher {
 
 // ---- commands ----------------------------------------------------------------------------------
 
-/// One change to the folders at a time.
+/// One change to the folders at a time. Reading them waits for nobody ([`check`]).
 static IO: Mutex<()> = Mutex::new(());
 
 async fn off_main<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
@@ -657,18 +755,19 @@ async fn off_main<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Sen
 
 #[tauri::command]
 pub async fn term_themes_read() -> Result<Vec<Entry>, String> {
-    off_main(|| {
-        let _io = IO.lock().unwrap();
-        Ok(read_all(&crate::user_home()?))
-    })
-    .await
+    off_main(|| Ok(read_all(&crate::user_home()?))).await
 }
 
 #[tauri::command]
 pub async fn term_theme_save(theme: Value, base: Option<String>, drop: Option<String>) -> Result<Entry, String> {
     off_main(move || {
+        let home = crate::user_home()?;
+        // a large picture is read before the others have to wait
+        if let (Some(id), Some(file)) = (theme["id"].as_str(), theme["background"]["file"].as_str().filter(|f| valid_picture_name(f))) {
+            let _ = folder(&home, id).map(|dir| picture_stamp(&dir, file));
+        }
         let _io = IO.lock().unwrap();
-        save(&crate::user_home()?, &theme, base.as_deref(), drop.as_deref())
+        save(&home, &theme, base.as_deref(), drop.as_deref())
     })
     .await
 }
@@ -924,8 +1023,8 @@ mod tests {
         let a = put_picture(&home, "mine", &jpeg(2560, 100)).unwrap();
         let e = save(&home, &image(&a), Some(&e.stamp), None).unwrap();
         assert!(e.picture.len() == 64 && e.spare.is_none());
-        // a replacement, and one put there by a run that stopped before it saved: both of omher's own go
-        put_picture(&home, "mine", &jpeg(7, 7)).unwrap();
+        // the same picture again is the same file
+        assert_eq!(put_picture(&home, "mine", &jpeg(2560, 100)).unwrap(), a);
         let b = put_picture(&home, "mine", &jpeg(10, 10)).unwrap();
         let next = save(&home, &image(&b), Some(&e.stamp), Some(&a)).unwrap();
         assert_ne!(next.picture, e.picture);
@@ -940,6 +1039,138 @@ mod tests {
             assert!(put_picture(&home, "mine", bad).is_err());
         }
         assert!(put_picture(&home, "other", &jpeg(5, 5)).is_err());
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    /// `chunk` with its length before it, as PNG has them (the checksum is not read).
+    fn chunk(name: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        [&(body.len() as u32).to_be_bytes()[..], name, body, &[0; 4]].concat()
+    }
+
+    #[test]
+    fn a_picture_that_moves_is_refused_and_says_so() {
+        let home = home("moves");
+        write(&home, "a", "theme.json", with(minimal("a"), "background", json!({ "type": "image", "file": "p.png" })).to_string().as_bytes());
+        let still = [png(64, 64), vec![8, 6, 0, 0, 0, 0, 0, 0, 0], chunk(b"IDAT", b"acTL"), chunk(b"IEND", b"")].concat();
+        let apng = [png(64, 64), vec![8, 6, 0, 0, 0, 0, 0, 0, 0], chunk(b"gAMA", &[0; 4]), chunk(b"acTL", &[0; 8]), chunk(b"IDAT", b"x")].concat();
+        let vp8x = |flags: u8| webp(b"VP8X", &[flags, 0, 0, 0, 0x7f, 0x02, 0, 0xdf, 0x01, 0]);
+        let mut say = |bytes: &[u8]| {
+            write(&home, "a", "p.png", bytes);
+            check(&home, "a").problems.iter().map(Problem::to_string).collect::<Vec<_>>().join("|")
+        };
+        assert_eq!([say(&still), say(&vp8x(0x10))], ["", ""]);
+        let refused = "background.file: not accepted; use a still picture, not an animated one";
+        assert_eq!([say(&apng), say(&vp8x(0x12))], [refused, refused]);
+        assert!(super::picture(&home, "a").is_err());
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_save_deletes_only_the_picture_it_drops_and_only_one_omher_wrote() {
+        let home = home("drops");
+        let dir = root(&home).join("mine");
+        let image = |file: &str| with(minimal("mine"), "background", json!({ "type": "image", "file": file }));
+        save(&home, &minimal("mine"), None, None).unwrap();
+        let go = |theme: &Value, drop: Option<&str>| save(&home, theme, Some(&check(&home, "mine").stamp), drop).unwrap();
+        // two placed by hand, one of them under a name like omher's own
+        let by_hand = ["harbour.jpg", "background-0123456789abcdef.jpg"];
+        for name in by_hand {
+            write(&home, "mine", name, &jpeg(5, 5));
+            go(&image(name), None);
+            let e = go(&minimal("mine"), Some(name)); // Remove
+            assert!(e.problems.is_empty() && dir.join(name).exists(), "{name}");
+        }
+        go(&image("harbour.jpg"), None);
+        let a = put_picture(&home, "mine", &jpeg(6, 6)).unwrap();
+        let e = go(&image(&a), Some("harbour.jpg")); // Replace
+        assert!(e.problems.is_empty() && e.theme.is_some());
+        // a change that was waiting when the next picture was put there is written first: that picture stays
+        let b = put_picture(&home, "mine", &jpeg(7, 7)).unwrap();
+        go(&image(&a), None);
+        assert!(dir.join(&b).exists());
+        go(&image(&b), Some(&a));
+        assert!(!dir.join(&a).exists() && dir.join(&b).exists());
+        // omher's own, changed by someone since: theirs now
+        fs::write(dir.join(&b), jpeg(8, 8)).unwrap();
+        go(&minimal("mine"), Some(&b));
+        assert!(dir.join(&b).exists());
+        assert_eq!(pictures_in(&dir).len(), 3);
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    /// macOS and Windows find a file whatever the case of its name.
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn the_picture_in_use_stays_whatever_the_case_of_its_name() {
+        let home = home("case");
+        let e = save(&home, &minimal("mine"), None, None).unwrap();
+        let name = put_picture(&home, "mine", &jpeg(5, 5)).unwrap();
+        let image = with(minimal("mine"), "background", json!({ "type": "image", "file": name.to_uppercase() }));
+        let e = save(&home, &image, Some(&e.stamp), None).unwrap();
+        assert!(e.problems.is_empty(), "{:?}", e.problems);
+        let e = save(&home, &image, Some(&e.stamp), Some(&name)).unwrap();
+        assert!(e.problems.is_empty() && root(&home).join("mine").join(&name).exists());
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn the_folders_are_read_while_a_change_is_being_written() {
+        let _io = IO.lock().unwrap_or_else(|e| e.into_inner());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(tauri::async_runtime::block_on(term_themes_read()).is_ok()));
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(true));
+    }
+
+    #[test]
+    fn the_watcher_sees_the_theme_among_many_files_and_nothing_behind_a_link() {
+        let home = home("watch-many");
+        for i in 0..100 {
+            write(&home, "a", &format!("note-{i}.txt"), b"x");
+            write(&home, "a", &format!("p-{i}.jpg"), b"x");
+        }
+        write(&home, "a", "theme.json", b"{}");
+        let names = |home: &Path| look(home).into_iter().map(|s| s.0).collect::<Vec<_>>();
+        let seen = names(&home);
+        assert!(seen.contains(&"a/theme.json".to_string()) && (0..100).all(|i| seen.contains(&format!("a/p-{i}.jpg"))), "{seen:?}");
+        #[cfg(unix)]
+        {
+            let other = home.join("private");
+            fs::create_dir(&other).unwrap();
+            fs::write(other.join("theme.json"), "{}").unwrap();
+            std::os::unix::fs::symlink(&other, root(&home).join("b")).unwrap();
+            let seen = names(&home);
+            assert!(seen.contains(&"b".to_string()) && !seen.iter().any(|n| n.starts_with("b/")), "{seen:?}");
+        }
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_picture_is_read_again_only_when_it_is_another_one() {
+        let home = home("cache");
+        let old = SystemTime::now() - Duration::from_secs(60);
+        let put = |id: &str, bytes: &[u8], at: SystemTime| {
+            let path = write(&home, id, "p.jpg", bytes);
+            fs::File::options().write(true).open(path).unwrap().set_modified(at).unwrap();
+        };
+        for id in ["a", "b"] {
+            write(&home, id, "theme.json", with(minimal(id), "background", json!({ "type": "image", "file": "p.jpg" })).to_string().as_bytes());
+            put(id, &jpeg(5, 5), old);
+        }
+        let read = |home: &Path| {
+            READS.set(0);
+            let all = read_all(home);
+            (READS.get(), all.into_iter().map(|e| e.picture).collect::<Vec<_>>())
+        };
+        let (n, first) = read(&home);
+        assert_eq!((n, read(&home)), (2, (0, first.clone())));
+        // another one of the same size and age, in its place
+        fs::remove_file(root(&home).join("a/p.jpg")).unwrap();
+        put("a", &jpeg(6, 6), old);
+        let (n, next) = read(&home);
+        assert!(n == 1 && next[0] != first[0] && next[1] == first[1]);
+        // one that was just written is not trusted to be done
+        put("b", &jpeg(7, 7), SystemTime::now());
+        assert_eq!((read(&home).0, read(&home).0), (1, 1));
         fs::remove_dir_all(home).unwrap();
     }
 

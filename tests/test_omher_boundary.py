@@ -10754,11 +10754,12 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
     def test_rule_120_terminal_theme_files_boundary(self) -> None:
         text = _flat(DOC.read_text(encoding="utf-8"))
         for snippet in (
-            "120. A terminal theme may be kept as files (Settings › Terminal): a folder `~/.omher/term-themes/<id>/` with `theme.json` and at most one picture, which a person in Settings and an agent outside omher edit alike.",
+            "120. A terminal theme may be kept as files (Settings › Terminal): a folder `~/.omher/term-themes/<id>/` with `theme.json` and the picture it names, which a person in Settings and an agent outside omher edit alike.",
             "The settings hold only the picked id.",
             "a file that is not valid keeps the last look that was, is never written over from Settings, and Settings says why.",
             "Whatever a file says, the page raises the veil over a background until body text reads at 4.5:1.",
             "is picked in the system's own file dialog, which the desktop shell opens: the page never names or hears a path.",
+            "deletes it only when omher put it there and it is unchanged since; any other file in the folder stays.",
             "The five `term_theme*` commands are refused to a phone, whose page has no theme files and no background.",
         ):
             self.assertIn(_flat(snippet), text)
