@@ -27486,7 +27486,8 @@ class Bridge:
         starts a gateway: what only a running one can tell comes from one omher is already attached to, else `why` is
         `offline`. Asks that overlap share one read, but a `fresh` one gets a read that starts after it was asked. An
         answer of CONNECTIONS_KEPT is kept with its time for CONNECTIONS_TTL, unless it could not say or the bot changed
-        since (`_connections_stamp`), so a sign-in or a new key shows at once, wherever it was made."""
+        since (`_connections_stamp`), so a sign-in or a new key shows at once, wherever it was made; what the stamp
+        misses shows with `fresh` or when that time is over."""
         bot = self._profile_bot(p)
         source = p.get("source")
         if source not in CONNECTION_SOURCES:
@@ -27518,7 +27519,8 @@ class Bridge:
 
     def _connections_stamp(self, bot: dict) -> tuple:
         """What changes when a sign-in, a key, a plugin or an app of the bot does, or its gateway attaches: the times and
-        sizes of its settings files (never opened here) and which attachment of the gateway it is."""
+        sizes of its settings files (never opened here) and which attachment of the gateway it is. On Windows ctime
+        is when the file was made, so a rewrite that keeps both its write time and its size is not seen there."""
         conn = self.conns.get(bot["name"])
         stamp: list = [conn.attach_n if conn is not None and conn.connected else None]
         for path in (home / name for home in (self.home, Path(bot["path"])) for name in ("config.yaml", "auth.json", ".env")):

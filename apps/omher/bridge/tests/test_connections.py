@@ -195,7 +195,7 @@ class Connections(unittest.TestCase):
         self.run_hermes_pool_list.return_value = (0, AUTH_LIST)
         self.assertEqual(self.read("models")["why"], "")
 
-    def test_a_file_written_with_its_old_time_and_size_is_a_change(self):
+    def test_a_file_written_with_its_old_time_and_size(self):
         env = self.bridge.home / "profiles" / BOT / ".env"
         env.write_text("A=1", encoding="utf-8")
         was = env.stat()
@@ -204,7 +204,26 @@ class Connections(unittest.TestCase):
         time.sleep(0.02)
         env.write_text("A=2", encoding="utf-8")
         os.utime(env, ns=(was.st_atime_ns, was.st_mtime_ns))
-        self.assertNotEqual(self.bridge._connections_stamp(self.bridge._bot(BOT)), before)
+        after = self.bridge._connections_stamp(self.bridge._bot(BOT))
+        if os.name == "nt":  # its ctime is when the file was made: the next test is what still ends the kept answer
+            self.assertEqual(after, before)
+        else:
+            self.assertNotEqual(after, before)
+
+    def test_a_change_the_stamp_misses_shows_with_fresh_or_when_the_minute_is_over(self):
+        clock = [1000.0]
+        with mock.patch.object(self.bridge, "_connections_stamp", return_value=("the same",)), \
+                mock.patch.object(ob.time, "monotonic", side_effect=lambda: clock[0]):
+            self.assertEqual(len(self.read("models")["rows"]), 2)
+            self.run_hermes_pool_list.return_value = (0, "")
+            clock[0] += 3
+            self.assertEqual(len(self.read("models")["rows"]), 2)  # not seen
+            self.assertEqual(self.read("models", fresh=True)["rows"], [])  # Check again
+            self.run_hermes_pool_list.return_value = (0, AUTH_LIST)
+            clock[0] += 59
+            self.assertEqual(self.read("models")["rows"], [])
+            clock[0] += 2
+            self.assertEqual(len(self.read("models")["rows"]), 2)
 
     def test_every_attachment_is_a_change_even_with_the_same_client_and_a_new_conn(self):
         async def go():
