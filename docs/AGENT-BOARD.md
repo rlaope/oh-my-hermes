@@ -287,12 +287,14 @@ and Outcomes keep their own rules.
 
 The chat that files cards can be a plain Hermes without OMH. Set OMH up in the
 worker's profile alone, here one named `builder`; later runs of `omh update`
-leave the main chat plain:
+leave the main chat plain. Hermes gives a chat its board tools only when you
+turn them on, so the last command names the place you chat in:
 
 ```bash
 hermes profile create builder
 omh --hermes-home ~/.hermes/profiles/builder setup
 hermes -p builder config set plugins.entries.omh.settings.card_contract on
+hermes tools enable kanban --platform discord
 ```
 
 That chat may write in any language: only the five labels are English, and the
@@ -300,8 +302,8 @@ refusal on the card names them. A close from a profile without OMH stays, since
 OMH does not run there. What tells the two apart is a comment from `omh`,
 "✓ OMH checked the close of 2026-12-27 05:18:22: ... passed on commit ...". It
 belongs to that close alone, the "completed" time of the card: a card that was
-reopened and closed again needs a new line. An
-Outcome has OMH's own report ("◎ OMH: ...") instead.
+reopened and closed again needs a new line. An Outcome has OMH's own report
+("◎ OMH: ...") instead.
 
 A goal, which is a card a person's chat filed with a line `Stays open:`, may wait
 for something from outside, which no commit holds. When its checks only look at
