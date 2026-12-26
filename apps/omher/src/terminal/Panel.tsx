@@ -20,6 +20,7 @@ import { attachTerm, disposeTerm, dropOnPane, focusTerm, relookTerms, showTerm, 
 import { beginResizeDrag } from "./resizeHold";
 import { autoSplitDir, clampRatio, isPane, MAX_PANES, paneKey, panesOf, PANE_MIN_ROWS, PANE_MIN_W, type Layout } from "./layout";
 import { onTermSettings, readTermSettings } from "../sessions/term/settings";
+import { termLookNow } from "../sessions/term/themes";
 import { useDimStyle } from "../sessions/SplitView";
 import { isMac } from "../app/shortcuts";
 import { composing } from "../lib/ime";
@@ -61,7 +62,7 @@ function saveH(h: number): void {
 
 /** The least height a pane keeps under a divider: four rows of the terminal's font and its padding. */
 const paneMinH = () => {
-  const t = readTermSettings();
+  const t = termLookNow();
   return Math.ceil(t.fontSize * t.lineHeight) * PANE_MIN_ROWS + 12;
 };
 

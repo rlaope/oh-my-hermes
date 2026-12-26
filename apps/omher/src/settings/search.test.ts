@@ -9,6 +9,7 @@ const ctx = (over: Partial<SearchCtx> = {}): SearchCtx => ({
   mac: true,
   remote: false,
   shells: true,
+  themes: true,
   bots: [{ name: "kami", display_name: "Kami" }],
   ...over,
 });
@@ -221,6 +222,7 @@ function guard(f: Found): When | undefined {
   if (/\{!remote && \s*$/.test(before)) return "local";
   if (/isMac(Platform)?\(\) && \(\s*$/.test(before)) return "mac";
   if (/shells && shells\.length > 0 && \(\s*$/.test(before)) return "shells";
+  if (/\{themeHost\(\) && \(\s*<>\s*<div $/.test(before)) return "themes";
   // the else side of a `{remote ? (…) : (` in the lines just before
   const tern = f.text.lastIndexOf("{remote ? (", f.at);
   if (tern >= 0 && f.at - tern < 600 && f.text.slice(tern, f.at).includes(") : (")) return "local";

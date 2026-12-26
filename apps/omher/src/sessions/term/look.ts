@@ -1,10 +1,11 @@
 // How a SESSIONS terminal looks: the xterm options a terminal is made with, and the same look applied again to
 // a terminal that is already open (a theme switch, a changed setting).
 import type { ITerminalOptions, ITheme, Terminal } from "@xterm/xterm";
-import type { TermContrast, TermSettings } from "./settings";
-import { brightIsBrighter, isLightBackground, themeBorder } from "./themes";
+import type { TermContrast } from "./settings";
+import { brightIsBrighter, isLightBackground, themeBorder, type TermLook } from "./themes";
 import { finderOf } from "./engine-find";
 import { BUNDLED_FAMILIES } from "./fonts";
+import { backdropFor } from "./backdrop";
 
 const appMono = () => (typeof document === "undefined" ? "" : getComputedStyle(document.documentElement).getPropertyValue("--mono").trim()) || "monospace";
 
@@ -36,8 +37,12 @@ export function termFont(family: string, mono: string = appMono()): string {
 }
 
 /** The options a new terminal starts with. */
-export function termOptions(theme: ITheme, s: TermSettings): ITerminalOptions {
+export function termOptions(own: ITheme, s: TermLook): ITerminalOptions {
+  const backdrop = backdropFor(own, s);
+  const theme = backdrop?.theme ?? own;
   return {
+    // with a gradient or a picture behind the terminals xterm draws no background of its own (backdrop.ts)
+    ...(backdrop ? { allowTransparency: true } : {}),
     fontFamily: termFont(s.fontFamily),
     fontSize: s.fontSize,
     lineHeight: s.lineHeight,
@@ -98,11 +103,50 @@ export function snapBlockGlyphs(addon: object): boolean {
   return true;
 }
 
+type Rects = { _bgFloat?: ArrayLike<number>; _updateRectangle?: (v: { attributes: Float32Array }, offset: number, fg: number, bg: number, ...at: number[]) => void; [SEEN]?: true };
+type GpuRects = { _renderer?: { _rectangleRenderer?: { value?: Rects } } };
+const SEEN = Symbol("omher.seeThroughCells");
+/** xterm's cell words: the inverse bit of the foreground, and the bits that say where a colour comes from (0: default). */
+const INVERSE = 0x4000000;
+const COLOUR_KIND = 0x3000000;
+
+/** The GPU renderer keeps a cell's dim, italic and underline marks in the same number as its background, and fills a
+ *  rectangle behind every cell where that number is not 0. With no background of its own such a cell gets the
+ *  terminal's, always opaque: over a gradient or a picture (backdrop.ts) dim text sits in a box, where a plain cell
+ *  shows the picture. Those rectangles take the opacity of the terminal's own background instead: clear over a
+ *  gradient or a picture, and 1 without one, which is what the add-on writes. A cell with a colour of its own, a
+ *  selected one and an inverse one stay filled. As with `snapBlockGlyphs` the add-on's own fields are read, and when
+ *  they are not there nothing changes. */
+export function seeThroughCells(addon: object): void {
+  const rects = (addon as GpuRects)._renderer?._rectangleRenderer?.value;
+  const fill = rects?._updateRectangle;
+  if (!rects || typeof fill !== "function" || typeof rects._bgFloat?.[3] !== "number" || rects[SEEN]) return;
+  rects._updateRectangle = function (v, offset, fg, bg, ...at) {
+    fill.call(this, v, offset, fg, bg, ...at);
+    if (!(fg & INVERSE) && !(bg & COLOUR_KIND)) v.attributes[offset + 7] = this._bgFloat?.[3] ?? 1;
+  };
+  rects[SEEN] = true;
+}
+
 /** The space around a terminal for a padding setting: the setting is the left side; the top, the bottom and the
  *  right (where the scrollbar already stands off the text) keep the proportions omher's terminal always had. */
 const TERM_PAD_VAR = "--term-pad";
 /** The picked theme's background, so the space around the terminal is the terminal's colour, not the page's. */
 const TERM_BG_VAR = "--term-bg";
+/** The gradient or picture behind the terminals (Settings › Terminal › Background), as a CSS `background`; the
+ *  attribute is on the box that draws it (the preview) or on the page (sessions.css). Neither is there without one. */
+const BACKDROP_VAR = "--term-backdrop";
+const BACKDROP_ATTR = "data-term-backdrop";
+function drawBackdrop(el: HTMLElement, css: string | undefined): void {
+  if (css === undefined) {
+    if (!el.hasAttribute?.(BACKDROP_ATTR)) return;
+    el.removeAttribute(BACKDROP_ATTR);
+    el.style.removeProperty(BACKDROP_VAR);
+  } else if (el.style.getPropertyValue(BACKDROP_VAR) !== css) {
+    el.style.setProperty(BACKDROP_VAR, css);
+    el.setAttribute(BACKDROP_ATTR, "");
+  }
+}
 /** The pane border an edited theme sets (split dividers; the Settings preview's frame); unset: the page's line. */
 export const TERM_BORDER_VAR = "--term-border";
 
@@ -118,12 +162,15 @@ function expose(term: Terminal): void {
 
 /** The look again, on an open terminal. Scrollback too: xterm resizes the buffer when the option is set, keeping
  *  the rows it has when the limit grows and the newest ones when it shrinks (the older ones are gone for good). */
-export function applyLook(term: Terminal, theme: ITheme, s: TermSettings): void {
+export function applyLook(term: Terminal, theme: ITheme, s: TermLook): void {
   const next = termOptions(theme, s);
+  const backdrop = backdropFor(theme, s);
   const o = term.options;
+  // before the theme too: the glyphs are drawn for one or the other
+  if (!!o.allowTransparency !== !!next.allowTransparency) o.allowTransparency = !!next.allowTransparency;
   // before the theme: setting the theme is what redraws the rows
   o.drawBoldTextInBrightColors = next.drawBoldTextInBrightColors;
-  o.theme = theme;
+  o.theme = next.theme;
   o.fontFamily = next.fontFamily;
   o.fontSize = next.fontSize;
   o.lineHeight = next.lineHeight;
@@ -139,7 +186,8 @@ export function applyLook(term: Terminal, theme: ITheme, s: TermSettings): void 
   const wrap = term.element?.closest<HTMLElement>(".term-wrap, .term-pv");
   if (wrap) {
     wrap.style.setProperty(TERM_PAD_VAR, `${s.padding}px`);
-    if (theme.background) wrap.style.setProperty(TERM_BG_VAR, theme.background);
+    const surface = backdrop?.solid ?? theme.background;
+    if (surface) wrap.style.setProperty(TERM_BG_VAR, surface);
     else wrap.style.removeProperty(TERM_BG_VAR);
     const border = themeBorder(theme);
     // a session's terminal sets it for the whole page: the dividers between panes are outside any one terminal
@@ -148,6 +196,8 @@ export function applyLook(term: Terminal, theme: ITheme, s: TermSettings): void 
       if (border) el.style.setProperty(TERM_BORDER_VAR, border);
       else el.style.removeProperty(TERM_BORDER_VAR);
     }
+    // one picture behind every pane of a split: the page holds it for the sessions, the preview its own
+    drawBackdrop(at[at.length - 1], backdrop?.css);
   }
   // find's highlights are the theme's colours
   finderOf(term)?.restyle();

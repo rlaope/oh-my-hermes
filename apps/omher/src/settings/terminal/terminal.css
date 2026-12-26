@@ -18,6 +18,10 @@
   background: var(--term-bg, var(--bg));
   pointer-events: none;
 }
+/* a gradient or a picture behind the sample (term/look.ts), as behind the sessions' terminals */
+.term-pv[data-term-backdrop] {
+  background: var(--term-backdrop);
+}
 .term-pv-host {
   min-height: 150px;
 }
@@ -404,4 +408,24 @@
 }
 .tc-hex[aria-invalid="true"] {
   border-color: var(--danger, #d24);
+}
+/* Background › Picture: what went wrong, beside the button that puts it right */
+.tm-bg-bad {
+  max-width: 260px;
+  font-size: 12px;
+  color: var(--danger);
+}
+/* a theme folder whose file has a problem: which one, then what is wrong */
+.tm-bad {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 8px 0;
+  font-size: 12px;
+  color: var(--body);
+  overflow-wrap: anywhere;
+}
+.tm-bad b {
+  font-weight: 500;
+  color: var(--danger);
 }

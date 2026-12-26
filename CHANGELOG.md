@@ -39,6 +39,18 @@ All notable changes will be documented here.
     `provider subscription claude-code`.
   - A second `omh setup` keeps what you changed in `setup-profile.json`.
   - `omh --onboard` is gone: open `omh` and say "set up my models".
+- **omher: a gradient or your own picture behind the terminals.** Settings › Terminal ›
+  Background; it is off until you turn it on. A slider sets how much of it shows and
+  stops where the text would get hard to read. One picture runs across all the panes of
+  a split. omher keeps its own copy without details such as where a photo
+  was taken, and Remove deletes that copy, never a file you put there. A phone's page
+  has no backgrounds.
+- **omher: terminal themes you and an agent can edit as files.** A theme is a folder in
+  `~/.omher/term-themes`: `theme.json` with colours, background, font, cursor and
+  padding, and a still picture beside it. A saved change shows in the open terminals within
+  a second or two. A file with a mistake keeps the last look that worked, and
+  Settings › Terminal says which field is wrong and what it accepts. Your own terminal
+  settings and themes stay as they are.
 
 ## 7.0.0 - 2026-12-25
 

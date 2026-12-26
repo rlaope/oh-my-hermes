@@ -1838,7 +1838,8 @@ class DocPins(unittest.TestCase):
         # 117: strictly read-only Workspace Files (flock-leased active-roots + secret block) and Extended Diff/PR.
         # 118: TermChat, ordered term_queue, agents.catalog, VAD/tidy/browser-speech voice, stdlib telemetry, local cache.
         # 119: Spaces shows Hermes project threads alongside terminals, starts threads in project folder, moves via session.workspace.move.
-        self.assertTrue(6 <= len(rules) <= 119, len(rules))
+        # 120: terminal themes as checked data files a person and an agent edit; pictures from the shell's dialog, never a path.
+        self.assertTrue(6 <= len(rules) <= 120, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -10600,7 +10601,7 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         "113. Remote Web Mode is opt-in",
         "enforces per-request CSP `'nonce-'`",
         "delete window.__OMHER_PHONE_TOKEN__",
-        "refusing all 41 `PHONE_REFUSED_COMMANDS`",
+        "refusing all 46 `PHONE_REFUSED_COMMANDS`",
         "dual enforcement of 8 `PHONE_REFUSED_OPS`",
         "114. Self-hosted RFC 8030/8291/8292 Web Push notifications",
         "No third-party webhook integrations (Slack, Discord, Telegram, ntfy, or generic webhooks) are present.",
@@ -10654,8 +10655,8 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         m_rust = re.search(r"const PHONE_REFUSED_COMMANDS:\s*\[&str;\s*(\d+)\]\s*=\s*\[(.*?)\];", lib_rs, re.S)
         self.assertIsNotNone(m_rust, "PHONE_REFUSED_COMMANDS missing from src-tauri/src/lib.rs")
         rust_cmds = re.findall(r'"([^"]+)"', m_rust.group(2))
-        self.assertEqual(int(m_rust.group(1)), 41)
-        self.assertEqual(len(rust_cmds), 41)
+        self.assertEqual(int(m_rust.group(1)), 46)
+        self.assertEqual(len(rust_cmds), 46)
         self.assertEqual(len(rust_cmds), len(set(rust_cmds)))
         for cmd in phone_local:
             if cmd == "bridge_url" or cmd.startswith("plugin:"):
@@ -10749,6 +10750,32 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         self.assertIn('("worktrees.rs", "run_git", Site::Gated)', se_src)
         sessions_sec = (self.omher / "src" / "sessions" / "SessionsSection.tsx").read_text(encoding="utf-8")
         self.assertNotIn("session_close_all", sessions_sec)
+
+    def test_rule_120_terminal_theme_files_boundary(self) -> None:
+        text = _flat(DOC.read_text(encoding="utf-8"))
+        for snippet in (
+            "120. A terminal theme may be kept as files (Settings › Terminal): a folder `~/.omher/term-themes/<id>/` with `theme.json` and the picture it names, which a person in Settings and an agent outside omher edit alike.",
+            "The settings hold only the picked id.",
+            "a file that is not valid keeps the last look that was, is never written over from Settings, and Settings says why.",
+            "Whatever a file says, the page raises the veil over a background until body text reads at 4.5:1.",
+            "is picked in the system's own file dialog, which the desktop shell opens: the page never names or hears a path.",
+            "deletes it only when omher put it there and it is unchanged since; any other file in the folder stays.",
+            "The five `term_theme*` commands are refused to a phone, whose page has no theme files and no background.",
+        ):
+            self.assertIn(_flat(snippet), text)
+        shell = (self.omher / "src-tauri" / "src" / "term_themes.rs").read_text(encoding="utf-8")
+        for limit in (
+            "pub const MAX_FILE: u64 = 16 * 1024;",
+            "pub const MAX_PICK_BYTES: u64 = 40 * 1024 * 1024;",
+            "pub const MAX_PICK_PIXELS: u64 = 80_000_000;",
+            "pub const MAX_PICTURE_BYTES: u64 = 12 * 1024 * 1024;",
+            "pub const MAX_PICTURE_PIXELS: u64 = 40_000_000;",
+        ):
+            self.assertIn(limit, shell)
+        self.assertIn("layout::atomic_write_owner_only(home, &dir.join(\"theme.json\")", shell)
+        self.assertIn("layout::open_regular_no_follow(path)", shell)
+        host = (self.omher / "src" / "sessions" / "theme-host.ts").read_text(encoding="utf-8")
+        self.assertIn('typeof window === "undefined" || phonePage()) return null', host)
 
     def test_rule_119_spaces_projects_and_thread_move_boundary(self) -> None:
         text = _flat(DOC.read_text(encoding="utf-8"))

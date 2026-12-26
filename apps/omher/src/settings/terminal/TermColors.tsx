@@ -1,11 +1,12 @@
 // Settings > Terminal > Customize colours: each colour of the theme picked for one app theme (screen, the sixteen ANSI
 // colours, the pane border) as a swatch with a colour picker and a hex field. A change is saved at once as that app
 // theme's edited set (settings `edits`), so the preview and every open terminal take it; Reset goes back to the theme
-// the edits started from. Editing under the light app theme edits the light set, never the dark one.
+// the edits started from. A theme kept as a file is edited in its file, where there is nothing to reset to. Editing under the light app theme edits the light set, never the dark one.
 import { useEffect, useState } from "react";
 import { t, type Key } from "../../i18n";
 import { cleanHex, writeTermSettings, type TermEditKey, type TermSettings } from "../../sessions/term/settings";
-import { ANSI_BRIGHT, ANSI_NORMAL, EDITED_THEME_ID, themeBorder, type TermTheme } from "../../sessions/term/themes";
+import { editThemeFile } from "../../sessions/term/theme-files";
+import { ANSI_BRIGHT, ANSI_NORMAL, EDITED_THEME_ID, pickedFile, themeBorder, type TermTheme } from "../../sessions/term/themes";
 
 type Mode = "dark" | "light";
 
@@ -84,7 +85,9 @@ export function TermColors({ mode, picked, settings }: { mode: Mode; picked: Ter
   const edited = picked.id === EDITED_THEME_ID;
   const baseName = picked.base?.name ?? picked.name;
   const value = (k: TermEditKey) => (k === "border" ? themeBorder(th) ?? pageLine() : asHex(th[k]));
-  const set = (k: TermEditKey, hex: string) => void writeTermSettings(editPatch(mode, picked, settings, k, hex));
+  const file = pickedFile(mode, settings);
+  const set = (k: TermEditKey, hex: string) =>
+    void (file ? editThemeFile(file.id, { colors: { [k]: hex } }) : writeTermSettings(editPatch(mode, picked, settings, k, hex)));
   const row = (keys: readonly TermEditKey[], labels: (i: number) => string) =>
     keys.map((k, i) => <Swatch key={k} id={k} label={labels(i)} value={value(k)} onPick={(hex) => set(k, hex)} />);
 
@@ -92,9 +95,11 @@ export function TermColors({ mode, picked, settings }: { mode: Mode; picked: Ter
     <div className="tc" data-testid="term-colors" data-mode={mode}>
       <div className="tc-head">
         <span className="tc-for">{t(mode === "light" ? "term.cForLight" : "term.cForDark", { name: baseName })}</span>
-        <button type="button" className="st-btn tc-reset" disabled={!edited} onClick={() => writeTermSettings(resetPatch(mode, settings))} data-testid="term-colors-reset">
-          {t("term.cReset", { name: baseName })}
-        </button>
+        {!file && (
+          <button type="button" className="st-btn tc-reset" disabled={!edited} onClick={() => writeTermSettings(resetPatch(mode, settings))} data-testid="term-colors-reset">
+            {t("term.cReset", { name: baseName })}
+          </button>
+        )}
       </div>
       <div className="tc-gh">{t("term.cScreen")}</div>
       <div className="tc-grid">{row(SCREEN.map((x) => x.key), (i) => t(SCREEN[i].label))}</div>

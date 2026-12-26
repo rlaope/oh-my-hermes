@@ -41,7 +41,8 @@ import { filePathAt, getTermPlace, probeTermFile } from "./engine-file-links";
 import { phoneNotice } from "../../lib/notifyClick";
 import { phonePage } from "../../app/remote";
 import { isTouchPhone } from "../../app/narrow";
-import { readTermSettings, TERM_DEFAULTS, writeTermSettings } from "./settings";
+import { readTermSettings, TERM_DEFAULTS } from "./settings";
+import { termLookNow, writeTermLook } from "./themes";
 import { kittyKeysOn } from "./park";
 import { TERM_MENU_EVENT, type TermMenuRequest } from "./menu-event";
 import { historyChanged } from "./history";
@@ -261,7 +262,7 @@ export function attachInput(term: Terminal, host: HTMLElement, onFind: () => voi
     if (font) {
       if (e.type === "keydown") {
         e.preventDefault();
-        writeTermSettings({ fontSize: nextFontSize(readTermSettings().fontSize, font) });
+        writeTermLook({ fontSize: nextFontSize(termLookNow().fontSize, font) });
       }
       return false;
     }

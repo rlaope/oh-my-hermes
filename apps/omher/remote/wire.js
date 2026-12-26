@@ -145,6 +145,11 @@ const OmherWire = (() => {
     "user_device_cancel",
     "user_device_release",
     "user_device_revoke_all",
+    "term_themes_read",
+    "term_theme_save",
+    "term_theme_picture",
+    "term_theme_pick_picture",
+    "term_theme_put_picture",
   ]);
   // Whether a phone's request for `cmd` may reach Rust. Anything but a plain string is refused too: Tauri
   // builds the command's address from `${cmd}`, so ["bridge_url"] would run bridge_url.

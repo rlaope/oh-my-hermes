@@ -1,7 +1,7 @@
 // Settings > Terminal: how the SESSIONS terminals look. A theme for each app theme (dark, light) picked from the
 // catalog with a live preview, then text, cursor and the rest. Every change is saved on this computer and reaches
 // the open terminals at once (term/settings.ts hands it to them).
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import "./terminal.css";
 import { useStore } from "../../state/store";
 import { useResolvedTheme } from "../../app/theme";
@@ -29,7 +29,11 @@ import {
   type TermSettings,
 } from "../../sessions/term/settings";
 import { useShells } from "../../sessions/newMenu";
-import { ANSI_NORMAL, CUSTOM_THEME_ID, customTermTheme, EDITED_THEME_ID, editedTermTheme, TERM_THEMES, termThemeAsDrawn, termThemePick, type TermTheme } from "../../sessions/term/themes";
+import { onThemeFiles, themeFiles, type FileLook } from "../../sessions/term/theme-files";
+import { ANSI_NORMAL, CUSTOM_THEME_ID, customTermTheme, EDITED_THEME_ID, editedTermTheme, fileTermTheme, pickedFile, TERM_THEMES, termLook, termThemeAsDrawn, termThemePick, writeTermLook, type TermTheme } from "../../sessions/term/themes";
+import { themeHost } from "../../sessions/theme-host";
+import { Row, Stepper } from "./rows";
+import { TermBackgroundRows, ThemeFileProblems } from "./TermBackground";
 import { TermColors } from "./TermColors";
 import { TermPreview } from "./TermPreview";
 import { TermImport, type ImportCandidate } from "./TermImport";
@@ -51,58 +55,9 @@ const ON_OFF = (): { value: string; label: string }[] => [
 const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 /** "tokyonight" finds "Tokyo Night": letters and digits only, lower case. */
 const compact = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-const round = (n: number) => Math.round(n * 100) / 100;
 
 export function useTermSettings(): TermSettings {
   return useSyncExternalStore(onTermSettings, readTermSettings, readTermSettings);
-}
-
-function Row({ title, hints, children, testId }: { title: string; hints?: (string | null)[]; children: React.ReactNode; testId?: string }) {
-  return (
-    <div className="st-row" data-testid={testId}>
-      <div className="st-k">
-        <b>{title}</b>
-        {hints?.map((h) => h && <span key={h}>{h}</span>)}
-      </div>
-      <div className="st-v">{children}</div>
-    </div>
-  );
-}
-
-/** A number with a step either side. Typing a value in range applies it as it is typed; anything else waits and
- *  goes back to the value in force when the field is left. */
-function Stepper({ value, min, max, step, label, onChange, testId }: { value: number; min: number; max: number; step: number; label: string; onChange: (n: number) => void; testId: string }) {
-  const [text, setText] = useState(String(value));
-  useEffect(() => setText(String(value)), [value]);
-  const inRange = (raw: string) => {
-    const n = Number(raw);
-    return raw.trim() !== "" && Number.isFinite(n) && n >= min && n <= max ? round(n) : null;
-  };
-  const bump = (by: number) => onChange(Math.min(max, Math.max(min, round(value + by))));
-  return (
-    <div className="tm-step" role="group" aria-label={label} data-testid={testId}>
-      <button type="button" aria-label={t("term.dec", { what: label })} disabled={value <= min} onClick={() => bump(-step)}>
-        −
-      </button>
-      <input
-        inputMode="decimal"
-        aria-label={label}
-        value={text}
-        onChange={(e) => {
-          setText(e.target.value);
-          const n = inRange(e.target.value);
-          if (n !== null && n !== value) onChange(n);
-        }}
-        onBlur={() => setText(String(value))}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") e.currentTarget.blur();
-        }}
-      />
-      <button type="button" aria-label={t("term.inc", { what: label })} disabled={value >= max} onClick={() => bump(step)}>
-        +
-      </button>
-    </div>
-  );
 }
 
 function ThemeRow({ theme, on, onPick, name }: { theme: TermTheme; on: boolean; onPick: () => void; name?: string }) {
@@ -128,8 +83,6 @@ export function TerminalPage() {
   const [slot, setSlot] = useState<Mode>(appMode);
   useEffect(() => setSlot(appMode), [appMode]);
   const [q, setQ] = useState("");
-  const [font, setFont] = useState(term.fontFamily);
-  useEffect(() => setFont(term.fontFamily), [term.fontFamily]);
   // a profile being looked at in Import from…: the preview shows it until Use or Cancel
   const [candidate, setCandidate] = useState<ImportCandidate>(null);
   const mine = term.custom ? customTermTheme(term.custom) : null;
@@ -137,16 +90,29 @@ export function TerminalPage() {
   // Customize colours: the editor under the theme picker, for the slot being picked for
   const [editing, setEditing] = useState(false);
 
+  // the themes kept as files, and the look the picked one gives the terminals
+  const files = useSyncExternalStore(onThemeFiles, themeFiles, themeFiles);
   const picked = termThemePick(slot, term);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const look = useMemo(() => termLook(slot, term), [slot, term, files]);
+  const [font, setFont] = useState(look.fontFamily);
+  useEffect(() => setFont(look.fontFamily), [look.fontFamily]);
+  const file = pickedFile(slot, term);
+  /** Said beside a look setting that the picked theme's file decides; changing it here changes the file. */
+  const fromTheme = (k: keyof FileLook) => (file?.theme[k] !== undefined ? t("term.fromTheme", { name: file.theme.name }) : null);
   // the colours edited by hand for this slot, if any: picked again from Yours after another theme was picked
   const edited = editedTermTheme(slot, term);
   const editedName = edited ? t("term.cEdited", { name: edited.name }) : "";
   const needle = compact(q);
+  const fits = (name: string) => !needle || compact(name).includes(needle);
+  const mineFiles = files.map(fileTermTheme).filter((th): th is TermTheme => !!th && fits(th.name));
+  const broken = files.filter((f) => f.problems.length > 0 && fits(f.theme?.name ?? f.id));
   const shown = needle ? TERM_THEMES.filter((th) => compact(th.name).includes(needle)) : TERM_THEMES;
   // the kind that suits the app theme being picked for comes first
   const kinds: Mode[] = slot === "light" ? ["light", "dark"] : ["dark", "light"];
   const pick = (id: string) => writeTermSettings(slot === "light" ? { themeLight: id } : { themeDark: id });
   const set = (patch: Partial<TermSettings>) => void writeTermSettings(patch);
+  const setLook = (patch: FileLook) => writeTermLook(patch, slot);
   const setAgentCli = (enabled: boolean) => {
     const prev = readTermSettings().agentCli;
     set({ agentCli: enabled });
@@ -188,7 +154,7 @@ export function TerminalPage() {
   return (
     <div className="st-page st-wide tm" data-testid="term-settings">
       <div className="st-gh st-gh0">{t("term.theme")}</div>
-      <TermPreview theme={candidate?.theme ?? picked} settings={candidate?.settings ?? term} />
+      <TermPreview theme={candidate?.theme ?? picked} settings={candidate?.settings ?? look} />
       <div className="tm-bar">
         <div className="tm-slot">
           <Seg
@@ -207,15 +173,21 @@ export function TerminalPage() {
       </div>
       <div ref={setImportAt} />
       <div className="tm-list" role="radiogroup" aria-label={t(SLOT[slot])} data-testid="term-themes">
-        {((mine && (!needle || compact(mine.name).includes(needle))) || (edited && (!needle || compact(editedName).includes(needle)))) && (
+        {((mine && fits(mine.name)) || (edited && fits(editedName)) || mineFiles.length > 0 || broken.length > 0) && (
           <div data-testid="term-themes-custom">
             <div className="tm-gh">{t("term.yours")}</div>
             <div className="tm-grid">
-              {edited && (!needle || compact(editedName).includes(needle)) && (
+              {mineFiles.map((th) => (
+                <ThemeRow key={th.id} theme={th} on={th.id === picked.id} onPick={() => pick(th.id)} />
+              ))}
+              {edited && fits(editedName) && (
                 <ThemeRow theme={edited} name={editedName} on={picked.id === EDITED_THEME_ID} onPick={() => pick(EDITED_THEME_ID)} />
               )}
-              {mine && (!needle || compact(mine.name).includes(needle)) && <ThemeRow theme={mine} on={picked.id === CUSTOM_THEME_ID} onPick={() => pick(CUSTOM_THEME_ID)} />}
+              {mine && fits(mine.name) && <ThemeRow theme={mine} on={picked.id === CUSTOM_THEME_ID} onPick={() => pick(CUSTOM_THEME_ID)} />}
             </div>
+            {broken.map((f) => (
+              <ThemeFileProblems key={f.id} file={f} />
+            ))}
           </div>
         )}
         {kinds.map((kind) => {
@@ -232,7 +204,7 @@ export function TerminalPage() {
             </div>
           );
         })}
-        {shown.length === 0 && !(mine && compact(mine.name).includes(needle)) && !(edited && compact(editedName).includes(needle)) && (
+        {shown.length === 0 && !(mine && fits(mine.name)) && !(edited && fits(editedName)) && mineFiles.length === 0 && broken.length === 0 && (
           <div className="tm-none" data-testid="term-themes-none">
             {t("term.noMatch", { q: q.trim() })}
           </div>
@@ -245,9 +217,16 @@ export function TerminalPage() {
       </div>
       {editing && <TermColors mode={slot} picked={picked} settings={term} />}
 
+      {themeHost() && (
+        <>
+          <div className="st-gh">{t("term.bg")}</div>
+          <TermBackgroundRows mode={slot} picked={picked} settings={term} />
+        </>
+      )}
+
       <div className="st-gh">{t("term.text")}</div>
       <div className="st-grp">
-        <Row title={t("term.font")} hints={[t("term.fontHint")]}>
+        <Row title={t("term.font")} hints={[t("term.fontHint"), fromTheme("fontFamily")]}>
           <input
             type="text"
             className="tm-font"
@@ -260,16 +239,16 @@ export function TerminalPage() {
             onChange={(e) => {
               const v = cleanTermFont(e.target.value);
               setFont(v);
-              set({ fontFamily: v });
+              setLook({ fontFamily: v });
             }}
             data-testid="term-font"
           />
         </Row>
-        <Row title={t("term.fontSize")}>
-          <Stepper value={term.fontSize} min={TERM_FONT_SIZE.min} max={TERM_FONT_SIZE.max} step={0.5} label={t("term.fontSize")} onChange={(n) => set({ fontSize: n })} testId="term-font-size" />
+        <Row title={t("term.fontSize")} hints={[fromTheme("fontSize")]} testId="term-font-size-row">
+          <Stepper value={look.fontSize} min={TERM_FONT_SIZE.min} max={TERM_FONT_SIZE.max} step={0.5} label={t("term.fontSize")} onChange={(n) => setLook({ fontSize: n })} testId="term-font-size" />
         </Row>
-        <Row title={t("term.lineHeight")}>
-          <Stepper value={term.lineHeight} min={TERM_LINE_HEIGHT.min} max={TERM_LINE_HEIGHT.max} step={0.1} label={t("term.lineHeight")} onChange={(n) => set({ lineHeight: n })} testId="term-line-height" />
+        <Row title={t("term.lineHeight")} hints={[fromTheme("lineHeight")]}>
+          <Stepper value={look.lineHeight} min={TERM_LINE_HEIGHT.min} max={TERM_LINE_HEIGHT.max} step={0.1} label={t("term.lineHeight")} onChange={(n) => setLook({ lineHeight: n })} testId="term-line-height" />
         </Row>
         <Row title={t("term.contrast")} hints={[t(CONTRAST_HINT[term.contrast])]} testId="term-contrast-row">
           <Seg
@@ -281,8 +260,8 @@ export function TerminalPage() {
             testId="term-contrast"
           />
         </Row>
-        <Row title={t("term.padding")} hints={[t("term.paddingHint")]}>
-          <Stepper value={term.padding} min={TERM_PADDING.min} max={TERM_PADDING.max} step={2} label={t("term.padding")} onChange={(n) => set({ padding: Math.round(n) })} testId="term-padding" />
+        <Row title={t("term.padding")} hints={[t("term.paddingHint"), fromTheme("padding")]}>
+          <Stepper value={look.padding} min={TERM_PADDING.min} max={TERM_PADDING.max} step={2} label={t("term.padding")} onChange={(n) => setLook({ padding: Math.round(n) })} testId="term-padding" />
         </Row>
         <Row title={t("term.dim")} hints={[t("term.dimHint")]} testId="term-dim-row">
           <Stepper value={term.dimUnfocused} min={TERM_DIM.min} max={TERM_DIM.max} step={0.04} label={t("term.dim")} onChange={(n) => set({ dimUnfocused: n })} testId="term-dim" />
@@ -291,18 +270,18 @@ export function TerminalPage() {
 
       <div className="st-gh">{t("term.cursor")}</div>
       <div className="st-grp">
-        <Row title={t("term.cursorStyle")}>
+        <Row title={t("term.cursorStyle")} hints={[fromTheme("cursorStyle")]}>
           <Seg
             small
             label={t("term.cursorStyle")}
-            value={term.cursorStyle}
+            value={look.cursorStyle}
             options={TERM_CURSORS.map((c) => ({ value: c, label: t(CURSOR[c]) }))}
-            onChange={(v) => set({ cursorStyle: v as TermCursor })}
+            onChange={(v) => setLook({ cursorStyle: v as TermCursor })}
             testId="term-cursor"
           />
         </Row>
-        <Row title={t("term.blink")}>
-          <Seg small label={t("term.blink")} value={term.cursorBlink ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ cursorBlink: v === "on" })} testId="term-blink" />
+        <Row title={t("term.blink")} hints={[fromTheme("cursorBlink")]}>
+          <Seg small label={t("term.blink")} value={look.cursorBlink ? "on" : "off"} options={ON_OFF()} onChange={(v) => setLook({ cursorBlink: v === "on" })} testId="term-blink" />
         </Row>
       </div>
 

@@ -693,6 +693,18 @@ body.side-resizing * {
   padding: calc(var(--term-pad) * 0.875) calc(var(--term-pad) * 0.375) calc(var(--term-pad) * 0.5) var(--term-pad);
   background: var(--term-bg, var(--bg));
 }
+/* Settings › Terminal › Background (term/look.ts sets the attribute and --term-backdrop on the page): a terminal on its
+   own draws it in its box; a split, and the bottom panel, draw it once behind all their panes, whose boxes are then
+   clear. What sits in a pane and is not its terminal keeps the page's own opaque surface. */
+:root[data-term-backdrop] :is(.term-wrap, .ss-split, .termpanel-bodies) {
+  background: var(--term-backdrop);
+}
+:root[data-term-backdrop] :is(.ss-split, .termpanel-bodies) .term-wrap {
+  background: transparent;
+}
+:root[data-term-backdrop] .ss-split :is(.ss-ended, .ss-paused, .ss-termchat-host) {
+  background: var(--bg);
+}
 .term-box {
   flex: 1;
   min-width: 0;
@@ -706,6 +718,7 @@ body.side-resizing * {
 .term-host .xterm {
   height: 100%;
 }
+.term-host .xterm.allow-transparency .xterm-viewport,
 .term-host .xterm:not(.allow-transparency) .xterm-viewport {
   /* xterm.css paints it #000 with `.xterm:not(.allow-transparency) .xterm-viewport`, as specific as a plain
      `.term-host .xterm .xterm-viewport` and loaded later, so the :not() is repeated here: else the few pixels under the

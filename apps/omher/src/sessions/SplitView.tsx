@@ -31,6 +31,7 @@ import { pickTitle } from "./titles";
 import { termActs } from "./termActivity";
 import { autoSplitDir, clampRatio, isPane, MAX_PANES, paneKey, panesOf, paneRects, PANE_MIN_ROWS, PANE_MIN_W, type Layout, type PaneKey } from "../terminal/layout";
 import { onTermSettings, readTermSettings } from "./term/settings";
+import { termLookNow } from "./term/themes";
 import { beginResizeDrag, beginTransitionHold, resizeHold } from "../terminal/resizeHold";
 import { isMac } from "../app/shortcuts";
 import { composing } from "../lib/ime";
@@ -210,7 +211,7 @@ export function useDimStyle(): CSSProperties {
 
 /** The least height a pane keeps under a divider: four rows of the terminal's font and its padding. */
 const paneMinH = () => {
-  const s = readTermSettings();
+  const s = termLookNow();
   return Math.ceil(s.fontSize * s.lineHeight) * PANE_MIN_ROWS + 12;
 };
 
