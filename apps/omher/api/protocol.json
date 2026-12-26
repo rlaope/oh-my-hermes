@@ -3,6 +3,10 @@
   "events": {
     "accounts.update": {
       "fields": {
+        "auto": {
+          "optional": true,
+          "type": "boolean"
+        },
         "bot": {
           "optional": false,
           "type": "string"
@@ -1950,6 +1954,10 @@
         "account": {
           "optional": false,
           "type": "string"
+        },
+        "auto": {
+          "optional": true,
+          "type": "boolean"
         },
         "cli": {
           "optional": false,

@@ -1199,7 +1199,7 @@ function accountsList() {
     }),
   };
 }
-const acctUpdate = () => setTimeout(() => broadcast({ event: "accounts.update", bot: "" }), 0);
+const acctUpdate = (auto) => setTimeout(() => broadcast({ event: "accounts.update", bot: "", ...(auto ? { auto: true } : {}) }), 0);
 // A bot's Hermes credential pool (accounts.pool, BOUNDARY rule 73), shaped as the real bridge parses
 // `hermes -p <bot> auth list`: Kami and Friren reach Claude through a local CLIProxyAPI (claude-proxy), so their pool
 // is codex + openrouter (one env row, one manual in use); the default bot ("Hermes") runs on anthropic with one
@@ -3596,7 +3596,7 @@ const OPS = {
   "accounts.set_active": (p) => {
     acctFind(p);
     acctActive[p.cli] = p.account;
-    acctUpdate();
+    acctUpdate(p.auto === true);
     return {};
   },
   "accounts.label": (p) => {

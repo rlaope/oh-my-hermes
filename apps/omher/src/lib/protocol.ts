@@ -1928,7 +1928,7 @@ export interface OpMap {
   /** A new empty folder ~/.omher/accounts/<cli>/<id>/; the app then runs the CLI's own sign-in with it. */
   "accounts.add": { params: { cli: AccountCli; label: string }; result: { id: string; dir: string } };
   /** The account new sessions of the CLI start with (running sessions are untouched). */
-  "accounts.set_active": { params: { cli: AccountCli; account: string }; result: Record<string, never> };
+  "accounts.set_active": { params: { cli: AccountCli; account: string; auto?: boolean }; result: Record<string, never> };
   /** Deletes ~/.omher/accounts/<cli>/<id>/ and nothing else. */
   "accounts.remove": { params: { cli: AccountCli; account: string }; result: Record<string, never> };
   /** The person's own name for a row ("" clears it); `default` = the CLI's own login. */
@@ -2418,8 +2418,9 @@ export type BridgeEvent =
   /** After `bots.restart` said ok: the bot is attached again (`ok`), or did not come back in time. Also `ok` when a
    *  bot whose gateway went away without omher restarting it (an update, a relaunch) is attached again. */
   | (EventBase & { event: "bot.restarted"; ok: boolean })
-  /** omher accounts changed (added, removed, made active); the Accounts views re-read accounts.list. */
-  | (EventBase & { event: "accounts.update" })
+  /** omher accounts changed (added, removed, made active); the Accounts views re-read accounts.list. `auto`: a page's
+   *  auto-switch did it, so no page switches again because of it. */
+  | (EventBase & { event: "accounts.update"; auto?: boolean })
   | (EventBase & { event: "folder.closed"; reason?: string })
   | (EventBase & {
       event: "routine.ran";

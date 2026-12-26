@@ -122,7 +122,7 @@ Protocol version 1: 180 ops, 61 events. `?` marks an optional param. Types are T
 | `accounts.list` | none | `{ groups: AccountGroup[] }` |
 | `accounts.pool` | `bot` | `import("../settings/accounts/pool").PoolRead` |
 | `accounts.remove` | `cli`, `account` | `Record<string, never>` |
-| `accounts.set_active` | `cli`, `account` | `Record<string, never>` |
+| `accounts.set_active` | `cli`, `account`, `auto?` | `Record<string, never>` |
 | `acp.icon` | `agent` | `AcpRegistryIcon` |
 | `acp.registry` | `refresh?` | `AcpRegistryResult` |
 | `agents.catalog` | `refresh?` | `AgentsCatalogResult` |
@@ -303,7 +303,7 @@ Every event also carries `bot` and, for a folder chat, `session`.
 
 | event | fields |
 |---|---|
-| `accounts.update` | `peer_host?` |
+| `accounts.update` | `peer_host?`, `auto?` |
 | `approval.request` | `peer_host?`, `request_id`, `receipt_key?`, `title`, `command`, `choices`, `jobs?`, `deny_only?`, `subagent?`, `cwd?`, `timeout_s?`, `plan?` |
 | `bot.incoming` | `peer_host?`, `delivery_id`, `from_name`, `from_handle`, `from_bot?`, `text`, `expects_reply`, `expecting?`, `retry?` |
 | `bot.reply` | `peer_host?`, `delivery_id`, `status`, `reply?`, `reason?` |

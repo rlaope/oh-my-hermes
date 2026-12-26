@@ -4279,7 +4279,8 @@ export interface Actions {
   /** Settings › Accounts (the page keeps its own copy). */
   accounts(): Promise<{ groups: AccountGroup[] }>;
   addAccount(cli: AccountCli, label: string): Promise<{ id: string; dir: string }>;
-  setActiveAccount(cli: AccountCli, id: string): Promise<void>;
+  /** `auto`: the auto-switch asks, not the person. */
+  setActiveAccount(cli: AccountCli, id: string, auto?: boolean): Promise<void>;
   removeAccount(cli: AccountCli, id: string): Promise<void>;
   labelAccount(cli: AccountCli, id: string, label: string): Promise<void>;
   /** A cancelled sign-in: the new, still empty folder goes. */
@@ -6638,8 +6639,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     gitStatus: (folder) => bridge.request("term.git_status", { folder }),
     accounts: () => bridge.request("accounts.list", {}),
     addAccount: (cli, label) => bridge.request("accounts.add", { cli, label }),
-    async setActiveAccount(cli, id) {
-      await bridge.request("accounts.set_active", { cli, account: id });
+    async setActiveAccount(cli, id, auto) {
+      await bridge.request("accounts.set_active", { cli, account: id, ...(auto ? { auto: true } : {}) });
     },
     async removeAccount(cli, id) {
       await bridge.request("accounts.remove", { cli, account: id });

@@ -15615,8 +15615,12 @@ def _write_json(root: Path, name: str, data: dict) -> None:
         raise
 
 
-def set_active_account(cli, account_id, user_home: Path | None = None) -> None:
-    """The account new sessions of `cli` start with. Running sessions are never touched."""
+AUTO_SWITCH_GAP = 10.0  # seconds after one automatic switch of a CLI in which another is refused
+
+
+def set_active_account(cli, account_id, user_home: Path | None = None, *, auto: bool = False) -> None:
+    """The account new sessions of `cli` start with. Running sessions are never touched. ``auto``: an automatic switch to
+    the account in use already is refused, as another page made it and said so."""
     with _ACCOUNTS_LOCK:
         if account_id != "default":
             if not _account_folder(cli, account_id, user_home).is_dir():
@@ -15625,6 +15629,8 @@ def set_active_account(cli, account_id, user_home: Path | None = None) -> None:
             raise BridgeError("bad_request", "unknown cli")
         root = omher_accounts_root(user_home)
         active = _read_active(root)
+        if auto and active.get(cli) == account_id:
+            raise BridgeError("switched", "another page switched to it already")
         active[cli] = account_id
         _write_json(root, "active.json", active)
 
@@ -20295,6 +20301,7 @@ class Bridge:
         self._connections_busy: dict[tuple[str, str], asyncio.Task] = {}
         self._connections_next: dict[tuple[str, str], asyncio.Task] = {}  # the read a `fresh` ask waits for meanwhile
         self._connections_slots = asyncio.Semaphore(CONNECTIONS_SLOTS)
+        self._auto_switched: dict[str, float] = {}  # CLI -> when a page last switched its account by itself
         self._fallback_busy: set[str] = set()   # bots whose `hermes config set fallback_providers` (rule 71) runs now
         self._provider_ids: dict[tuple[str, int, str], str] = {}  # models.options: (bot, config_mtime_ns, slug) -> fallback_provider_id, clipped
         self._models_inflight: dict[str, asyncio.Future] = {}  # bot -> in-flight models.options future (coalesces concurrent picker opens)
@@ -25775,8 +25782,22 @@ class Bridge:
         return Reply({}, lambda: self.emit("accounts.update", ""))
 
     async def op_accounts_set_active(self, p) -> Reply:
-        await asyncio.to_thread(set_active_account, p.get("cli"), p.get("account"))
-        return Reply({}, lambda: self.emit("accounts.update", ""))
+        """``auto``: a page's auto-switch. Every open page runs its own, so one that comes within AUTO_SWITCH_GAP of
+        another's is refused, and the event says ``auto`` so that they all only read."""
+        cli, auto = p.get("cli"), p.get("auto") is True
+        if not auto or cli not in ACCOUNT_CLIS:
+            await asyncio.to_thread(set_active_account, cli, p.get("account"))
+            return Reply({}, lambda: self.emit("accounts.update", ""))
+        last = self._auto_switched.get(cli)
+        if last is not None and self.clock() - last < AUTO_SWITCH_GAP:
+            raise BridgeError("switched", "another page switched just now")
+        self._auto_switched[cli] = self.clock()  # before the wait: two pages may ask at the same moment
+        try:
+            await asyncio.to_thread(set_active_account, cli, p.get("account"), auto=True)
+        except BaseException:
+            self._auto_switched.pop(cli, None)
+            raise
+        return Reply({}, lambda: self.emit("accounts.update", "", auto=True))
 
     async def op_accounts_label(self, p) -> Reply:
         await asyncio.to_thread(label_account, p.get("cli"), p.get("account"), p.get("label"))
