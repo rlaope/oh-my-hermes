@@ -40,8 +40,8 @@ type Snap = {
   error: string | null;
   /** cli -> on this computer (desktop app), null when unknown. */
   onComputer: Partial<Record<AccountCli, boolean>> | null;
-  /** `${cli}:${account}` -> the CLI's own status. */
-  status: Record<string, LoginStatus>;
+  /** `${cli}:${account}` -> the CLI's own status, null when it gave none or is not asked; absent while it is asked. */
+  status: Record<string, LoginStatus | null>;
   /** cli -> the CLI's version token, for the CLIs that have a fixed `--version` and printed one. */
   versions: Partial<Record<AccountCli, string>>;
   note: { cli: string; text: string; at: number } | null;
@@ -56,14 +56,14 @@ let inflight: Promise<void> | null = null;
 
 const errText = (e: unknown) => (typeof e === "object" && e && "message" in e ? String((e as { message: unknown }).message) : String(e));
 
-async function readStatuses(groups: AccountGroup[]): Promise<Record<string, LoginStatus>> {
+async function readStatuses(groups: AccountGroup[], here: AccountGroup[]): Promise<Snap["status"]> {
   const host = accountHost();
-  const out: Record<string, LoginStatus> = {};
+  const out: Snap["status"] = {};
   const asks: Promise<void>[] = [];
   for (const g of groups) {
-    if (!ASKS_STATUS.includes(g.cli)) continue;
     for (const a of g.accounts) {
-      if (isCpa(a)) continue; // CLIProxyAPI's: no folder, no CLI to ask
+      out[`${g.cli}:${a.id}`] = null;
+      if (!here.includes(g) || !ASKS_STATUS.includes(g.cli) || isCpa(a)) continue; // CLIProxyAPI's: no folder, no CLI to ask
       asks.push(
         host.status(g.cli, a.id).then(
           (st) => {
@@ -135,7 +135,7 @@ export function reloadAccounts(): Promise<void> {
       const [r, onComputer] = await Promise.all([getStore().actions.accounts(), accountHost().clis().catch(() => null)]);
       set({ groups: r.groups, error: null, onComputer });
       const here = r.groups.filter((g) => onComputer?.[g.cli] ?? g.installed);
-      set({ status: await readStatuses(here) });
+      set({ status: await readStatuses(r.groups, here) });
       set({ versions: await readVersions(here) });
       await autoSwitch(r.groups);
       await lapseNotice(r.groups);
@@ -240,6 +240,7 @@ async function lapseNotice(groups: AccountGroup[]): Promise<void> {
 }
 
 /** The accounts as last read (null before the first read); SESSIONS notes which one a new session runs as. */
+export const accountStatuses = (): Snap["status"] => snap.status;
 export const accountGroups = (): AccountGroup[] | null => snap.groups;
 
 export function useAccounts(): Snap {

@@ -147,7 +147,7 @@ function RowMenu({ items, label }: { items: { label: string; on: () => void; dis
 
 type SignIn = { id: string; login: number | null; lines: string[]; ending: boolean };
 
-function CliGroup({ g, status, version, note }: { g: AccountGroup; status: Record<string, LoginStatus>; version?: string; note: string | null }) {
+function CliGroup({ g, status, version, note }: { g: AccountGroup; status: Record<string, LoginStatus | null>; version?: string; note: string | null }) {
   const s = getStore().actions;
   const host = accountHost();
   const [auto, setAuto] = useState(() => autoSwitchOn(g.cli));

@@ -259,7 +259,7 @@ test("gh not signed in: one sentence naming gh auth login, and a button that ope
   await setup(page, { gh: { installed: true, signed_in: false } });
   await openOn(page, "github");
   const box = page.getByTestId("tasks-signin");
-  await expect(box.locator("p")).toHaveText("Run `gh auth login` in a terminal.");
+  await expect(box.locator("p")).toHaveText("The sign-in could not be confirmed. Check your network and try again, or run `gh auth login` in a terminal if you are signed out.");
   await box.getByTestId("tasks-signin-terminal").click();
   await expect(page.getByTestId("termpanel")).toBeVisible();
   // the panel starts its shell after it shows: wait for the one start
@@ -295,7 +295,7 @@ test("Linear: the connect screen opens the Apps page for the picked bot; a confi
   await expect(page.getByTestId("tasks-linear-connect")).toContainText("Connect Linear to Friren");
   await page.getByTestId("tasks-linear-bot").click();
   await page.getByTestId("tasks-linear-bot-kami").click();
-  await expect(page.getByTestId("tasks-linear-on")).toContainText("Kami has Linear (linear)");
+  await expect(page.getByTestId("tasks-linear-on")).toContainText("Linear (linear) is in Kami's settings. Whether it is connected was not checked here");
   expect((await calls("tasks.linear")).map((c) => c.params.bot)).toEqual(["kami", "friren", "kami"]);
   // the button opens Apps on that bot, where Connect is
   await page.getByTestId("tasks-linear-bot").click();

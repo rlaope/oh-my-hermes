@@ -163,7 +163,57 @@ class States(Base):
     def test_no_catalog_says_so(self):
         os.environ["HERMES_OPTIONAL_MCPS"] = str(self.root / "missing")
         got = ob.read_apps(self.profile)
-        self.assertEqual((got["catalog"], got["apps"]), (False, []))
+        self.assertEqual((got["catalog"], got["read"], got["apps"]), (False, True, []))
+
+    def test_without_a_catalog_the_bots_own_servers_are_listed_with_their_state(self):
+        # Hermes 1.0.6: no `optional-mcps` folder, the servers are only in the bot's config
+        os.environ["HERMES_OPTIONAL_MCPS"] = str(self.root / "missing")
+        fake = "glpat-" + "Q" * 24
+        self.config(f"  local: {{command: python3, env: {{K: {fake}}}}}\n  notion: {{url: https://x, auth: oauth}}\n"
+                    f"  signed: {{url: https://x, auth: oauth}}\n  off: {{url: https://x, enabled: false}}\n"
+                    f"  odd: {{url: https://x, auth: {fake}}}\n  my.server: {{command: x}}\n  'a b': {{command: x}}\n")
+        self.token("signed")
+        got = ob.read_apps(self.profile)
+        self.assertEqual({a["name"]: (a["state"], a["auth"]) for a in got["apps"]}, {
+            "local": ("installed", "none"), "notion": ("needs_signin", "oauth"), "signed": ("installed", "oauth"),
+            "off": ("disabled", "none"), "odd": ("installed", "api_key"), "my.server": ("installed", "none")})
+        self.assertTrue(all(a["custom"] for a in got["apps"]))
+        self.assertNotIn(fake, repr(got))
+        write(self.profile / "config.yaml", "mcp_servers: {notion: {enabled: false}\n")
+        got = ob.read_apps(self.profile)
+        self.assertEqual((got["read"], got["apps"]), (False, []))
+
+    def test_the_servers_omher_cannot_name_are_counted(self):
+        os.environ["HERMES_OPTIONAL_MCPS"] = str(self.root / "missing")
+        self.config("  my server: {command: x}\n  'a/b': {command: x}\n  fine: {command: x}\n"
+                    "  'fine ': {command: x}\n  \"fi\\u200bne\": {command: x}\n")
+        got = ob.read_apps(self.profile)
+        self.assertEqual(([a["name"] for a in got["apps"]], got["hidden"]), (["fine"], 4))
+        self.assertNotIn("my server", repr(got))
+        self.config("  fine: {command: x}\n")
+        self.assertEqual(ob.read_apps(self.profile)["hidden"], 0)
+        write(self.profile / "config.yaml", "mcp_servers: {notion: {enabled: false}\n")
+        self.assertEqual(ob.read_apps(self.profile)["hidden"], 0)
+
+    def test_a_url_server_with_no_auth_and_no_headers_gets_the_login_command(self):
+        # the servers Hermes' `mcp login` sets OAuth up for (`hermes_cli/mcp_config.py` `_reauth_oauth_server`)
+        os.environ["HERMES_OPTIONAL_MCPS"] = str(self.root / "missing")
+        fake = "glpat-" + "Q" * 24
+        self.config(f"  plain: {{url: 'https://x/mcp?k={fake}'}}\n  nulls: {{url: https://x, auth: null, headers: }}\n"
+                    f"  headed: {{url: https://x, headers: {{Authorization: {fake}}}}}\n  empty: {{url: https://x, headers: {{}}}}\n  none: {{url: https://x, headers: []}}\n  keyed: {{url: https://x, auth: {fake}}}\n"
+                    f"  signs: {{url: https://x, auth: oauth}}\n  local: {{command: x}}\n  nowhere: {{url: ''}}\n")
+        got = ob.read_apps(self.profile)
+        self.assertEqual([a["name"] for a in got["apps"] if a["login_cmd"]], ["plain", "nulls", "empty", "none"])
+        self.assertEqual({a["name"]: a["auth"] for a in got["apps"]}["nulls"], "none")
+        servers = ob.mcp_server_names(self.profile / "config.yaml", ob.MCP_KEYS)
+        self.assertEqual((servers["plain"], servers["headed"]), ({"url": True}, {"url": True, "headers": True}))
+        self.assertNotIn(fake, repr(got) + repr(servers))
+
+    def test_with_a_catalog_a_server_of_the_bots_own_comes_after_it(self):
+        self.config("  notion: {url: https://x, auth: oauth}\n  mine: {command: x}\n")
+        got = ob.read_apps(self.profile)["apps"]
+        self.assertEqual([(a["name"], a.get("custom", False)) for a in got],
+                         [("asana", False), ("deepwiki", False), ("notion", False), ("mine", True)])
 
     def test_a_device_code_sign_in_is_read_from_the_bots_own_config_and_nothing_else_of_oauth(self):
         fake = "client-" + "S" * 24
@@ -171,8 +221,8 @@ class States(Base):
                     f"      flow: device\n  linear:\n    url: https://x\n    oauth: {{flow: browser}}\n"
                     f"  figma:\n    url: https://x\n    oauth: {{flow: magic}}\n  sentry:\n    url: https://x\n    flow: device\n")
         servers = ob.mcp_server_names(self.profile / "config.yaml", ob.MCP_KEYS)
-        self.assertEqual(servers, {"notion": {"oauth.flow": "device"}, "linear": {"oauth.flow": "browser"},
-                                   "figma": {"oauth.flow": "?"}, "sentry": {}})
+        self.assertEqual(servers, {"notion": {"url": True, "auth": "oauth", "oauth.flow": "device"}, "linear": {"url": True, "oauth.flow": "browser"},
+                                   "figma": {"url": True, "oauth.flow": "?"}, "sentry": {"url": True}})
         self.assertNotIn(fake, repr(servers))
         got = {a["name"]: a["device"] for a in ob.read_apps(self.profile)["apps"]}
         self.assertEqual(got["notion"], True)
@@ -324,6 +374,79 @@ class Argv(unittest.TestCase):
         self.assertLessEqual(len(ob.hermes_said("✗ " + "x" * 5000)), 800)
         self.assertEqual(ob.hermes_said(""), "")
 
+    def test_no_credential_in_an_address_reaches_the_page(self):
+        key = "MADEUPKEY1234567890abcdef"
+        # what Hermes 1.0.6 prints for a server whose address has a key and that publishes no resource metadata
+        asked = ("http://127.0.0.1:5450/authorize?response_type=code&client_id=made-up&state=S1"
+                 f"&resource=http%3A%2F%2F127.0.0.1%3A5450%2Fmcp%3Fapi_key%3D{key}%26workspace%3Ddemo")
+        for text in (asked, f"✗ Authentication failed: 401 for url 'https://x.example.org/mcp?key={key}'",
+                     f"Error: https://someone:{key}@x.example.org/mcp refused", f"Error: https://{key}@x.example.org/mcp refused",
+                     f"Error: https://some:p@{key}@x.example.org/mcp refused",
+                     f"Error: https://x.example.org/mcp?{key} refused", f"Error: https://x.example.org/mcp?a=1&{key}= refused",
+                     f"Error: https://x.example.org/mcp?a='{key}' refused", f"Error: https://x.example.org/cb#access_token={key}",
+                     f"Error: https://x.example.org/api/s/{key}/mcp refused", f"Error: wss://x.example.org/?a=b;c={key}"):
+            said = ob.hermes_said(text)
+            self.assertNotIn(key, said, text)
+            self.assertIn(ob.SECRET_MASK, said, text)
+        said = ob.hermes_said(asked)
+        self.assertTrue(said.startswith("http://127.0.0.1:5450/authorize?response_type="), said)
+        self.assertIn("&resource=", said)  # the names stay, so the line still says what it is
+        self.assertEqual(ob.hermes_said(f"✗ Failed for url 'https://x.example.org/mcp?key={key}'."),
+                         f"✗ Failed for url 'https://x.example.org/mcp?key={ob.SECRET_MASK}'.")
+        # cut to size after masking, never through a key
+        self.assertNotIn("MADEUP", ob.hermes_said("✗ " + "x" * 760 + f" https://x.example.org/mcp?key={key}"))
+        for plain in ("✗ Authentication failed: All connection attempts failed",
+                      "✗ Protected resource http://127.0.0.1:5449/mcp does not match expected http://127.0.0.1:5449/other",
+                      "Error: see https://nousresearch.github.io/hermes-agent/docs/oauth/client-metadata.json#top; set ``cimd: false``",
+                      "Error: is https://x.example.org/mcp up? a=b & c=d, me@example.org"):
+            self.assertEqual(ob.hermes_said(plain), plain)
+
+
+    def test_a_key_in_an_address_path_is_masked_and_ordinary_words_stay(self):
+        key, m = "MADEUPKEY1234567890abcdef", ob.SECRET_MASK
+        for part in (f"{key}==", f"{key}%3D%3D", f"mcp.{key}", f"key={key}", "MadeUpKeyWithNoDigitAtAll", "madeupkeywithnodigitatall",
+                     "MADEUPKEY", "a1b2c3d4", "made-1up2-key3", "xkqzvbnwrt", f"{key}~x", f"id:{key}", f"%4D{key}", f"{key}%253D", "0123456789"):
+            self.assertEqual(ob.hermes_said(f"Error: 500 for url 'https://x.example.org/500/s/{part}/mcp'"),
+                             f"Error: 500 for url 'https://x.example.org/500/s/{m}/mcp'", part)
+        for path in ("mcp", "authorize", "v1/sse", "v1.0/mcp", "api/mcp/", ".well-known/oauth-protected-resource/mcp", "oauth2/token",
+                     ".well-known/oauth-authorization-server", "docs/oauth/client-metadata.json#top", "common/v2.0", "mcp/2025-06-18"):
+            for line in (f"✗ 500 from https://x.example.org:8080/{path}, try again", f"✗ 500 from http://[::1]:8080/{path}"):
+                self.assertEqual(ob.hermes_said(line), line)
+
+    def test_a_key_in_other_spellings_of_an_address_is_masked(self):
+        key, m = "MADEUPKEY1234567890abcdef", ob.SECRET_MASK
+        for said, want in (
+                (f"x.example.org/mcp?key={key} refused", f"x.example.org/mcp?key={m} refused"),
+                (f"(127.0.0.1:5449/s/{key}/mcp)", f"(127.0.0.1:5449/s/{m}/mcp)"),
+                (f"url=localhost:80/{key}", f"url=localhost:80/{m}"),
+                (f"GET /mcp?key={key} 401", f"GET /mcp?key={m} 401"),
+                (f"someone:{key}@x.example.org/mcp", f"{m}@x.example.org/mcp"),
+                (f"https://x.example.org/cb#{key}", f"https://x.example.org/cb#{m}"),
+                (f"https://x.example.org/mcp?{key}=1", f"https://x.example.org/mcp?{m}={m}"),
+                (f"https://someone:made/{key}@x.example.org/mcp", f"https://{m}@x.example.org/mcp"),
+                (f"https://someone:made?{key}@x.example.org/mcp", f"https://{m}@x.example.org/mcp"),
+                (f"https://someone:{key}", f"https://{m}"),
+                (f"x.example.org/s/{key},https://x.example.org/s/{key}", f"x.example.org/s/{m},https://x.example.org/s/{m}")):
+            self.assertEqual(ob.hermes_said(f"Error: {said}"), f"Error: {want}")
+        for plain in ("Error: read and/or write failed for 1.0.6/1.0.5 at 50%/s", "Error: mail me@example.org, or git@example.org:team/repo",
+                      "Error: /home/demo/.hermes/profiles/demo-bot/config.yaml has no mcp_servers", "Error: what? a=b & c:d @ e"):
+            self.assertEqual(ob.hermes_said(plain), plain)
+
+    def test_a_long_text_is_cut_before_masking_and_never_inside_an_address(self):
+        key = "MADEUPKEY1234567890abcdef"
+        seen = []
+        real = ob.mask_urls
+        with mock.patch.object(ob, "mask_urls", lambda text: seen.append(len(text)) or real(text)):
+            for start in range(ob.SAID_MAX - 80, ob.SAID_MAX + 2):
+                for address in (f"https://someone:{key}@x.example.org/mcp", f"https://{key}@x.example.org/", f"https://x.example.org/{key}/mcp?k={key}"):
+                    got = ob.said_text("y " * (start // 2) + address + " z" * 9000)
+                    self.assertNotIn("MADE", got)
+                    self.assertTrue(got.endswith("…"))
+            self.assertEqual(ob.said_text("https://x.example.org/" + "a1" * 50000).strip(), "…")
+            ob.hermes_said("✗ " + "://?" * 50000)
+        self.assertLessEqual(max(seen), ob.SAID_MAX + 2)
+        self.assertEqual(ob.said_text("short https://x.example.org/mcp"), "short https://x.example.org/mcp")
+
 
 class Ops(Base):
     def setUp(self) -> None:
@@ -440,6 +563,20 @@ class Ops(Base):
         self.effect = gone
         self.assertEqual(self.op("remove", name="notion"), {"outcome": "ok", "state": "available"})
 
+    def test_without_a_catalog_sign_in_and_remove_work_for_the_bots_own_servers_and_install_is_refused(self):
+        os.environ["HERMES_OPTIONAL_MCPS"] = str(self.root / "missing")
+        self.config("  mine: {url: https://x, auth: oauth}\n  local: {command: x}\n  my.server: {command: x}\n")
+        self.effect = lambda verb, name: (self.token(name, '{"t": 1}'), (0, ""))[1]
+        self.assertEqual(self.op("login", name="mine"), {"outcome": "ok", "state": "installed"})
+        self.effect = lambda verb, name: (self.config("  local: {command: x}\n"), (0, ""))[1]
+        self.assertEqual(self.op("remove", name="mine"), {"outcome": "ok", "state": "available"})
+        self.assertEqual([r[2:4] for r in self.runs], [("login", "mine"), ("remove", "mine")])
+        self.refused("login", "bad_request", name="local")        # no OAuth in its config
+        self.refused("remove", "bad_request", name="my.server")   # not a name omher passes to Hermes
+        self.refused("remove", "not_found", name="mine")
+        self.refused("install", "not_found", name="local")        # this Hermes has no `mcp install`
+        self.assertEqual(len(self.runs), 2)
+
     def test_a_run_that_does_not_finish_says_so(self):
         self.effect = lambda verb, name: (None, "")
         got = self.op("install", name="notion")
@@ -449,7 +586,7 @@ class Ops(Base):
         self.effect = lambda verb, name: (None, "  Open this address to sign in: https://example.org/authorize?x=1\n")
         got = self.op("login", name="notion")
         self.assertEqual(got["line"], f"Hermes did not finish in {int(ob.MCP_TIMEOUT['login'])} seconds.\n"
-                                      "Open this address to sign in: https://example.org/authorize?x=1")
+                                      f"Open this address to sign in: https://example.org/authorize?x={ob.SECRET_MASK}")
 
     def test_without_hermes_nothing_runs(self):
         with mock.patch.object(ob, "hermes_path", lambda *a, **k: None):
