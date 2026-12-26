@@ -619,7 +619,7 @@ def _local_llm_posture_check(paths: OmhPaths) -> Check:
     profile = local_model_profile(model)
     recipes = engine_launch_recipes(model)
     lsp_available = _local_lsp_binary_available(paths.hermes_home)
-    lsp_auto_active = bool(posture["active"] and lsp_available and _lsp_tools_enabled())
+    lsp_auto_active = bool(posture["active"] and lsp_available and _lsp_tools_enabled(paths.hermes_home))
     flush_deferred = local_flush_deferred(paths.hermes_home)
 
     if provider_key in {"llamacpp", "llama.cpp", "llama-cpp"}:

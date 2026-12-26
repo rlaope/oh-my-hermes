@@ -90,7 +90,12 @@ def build_codegraph(
             stat_result is not None
             and cached is not None
             and not force
-            and cache_entry_matches(cached, size=stat_result.st_size, mtime_ns=stat_result.st_mtime_ns)
+            and cache_entry_matches(
+                cached,
+                size=stat_result.st_size,
+                mtime_ns=stat_result.st_mtime_ns,
+                primary_module=primary_module,
+            )
         ):
             imports = cached["imports"]
             file_symbols = cached["symbols"]
@@ -119,6 +124,7 @@ def build_codegraph(
             fresh_entries[rel_path] = {
                 "size": stat_result.st_size,
                 "mtime_ns": stat_result.st_mtime_ns,
+                "primary_module": primary_module,
                 "imports": imports,
                 "defines": record["defines"],
                 "symbols": file_symbols,

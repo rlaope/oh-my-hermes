@@ -473,6 +473,37 @@ class ManagedLspBinaryTests(unittest.TestCase):
         self._install(self.home / "lsp" / "bin")
         self.assertTrue(_lsp_tools_enabled())
 
+    def test_doctor_evaluates_lsp_auto_active_against_explicit_hermes_home(self):
+        from omh.maintenance.doctor import _local_llm_posture_check
+        from omh.paths import OmhPaths
+
+        # Env HERMES_HOME is a cloud profile with no server; explicit target home is local with Hermes' server.
+        self.home.mkdir()
+        (self.home / "config.yaml").write_text("model:\n  provider: openai\n  default: gpt-5\n", encoding="utf-8")
+        other = self.home.with_name("other-local")
+        other.mkdir()
+        (other / "config.yaml").write_text("model:\n  provider: ollama\n  default: qwen4:35b-a3b\n", encoding="utf-8")
+        self._install(other / "lsp" / "bin")
+
+        paths = OmhPaths(omh_home=self.home.with_name("omh"), hermes_home=other)
+        check = _local_llm_posture_check(paths)
+        self.assertTrue(check.detail["lsp_binary_available"])
+        self.assertTrue(check.detail["lsp_auto_active"])
+
+        # Negative case: env HERMES_HOME explicitly enables lsp_tools while target home disables it.
+        (self.home / "config.yaml").write_text(
+            "plugins:\n  entries:\n    omh:\n      settings:\n        lsp_tools: true\n",
+            encoding="utf-8",
+        )
+        (other / "config.yaml").write_text(
+            "model:\n  provider: ollama\n  default: qwen4:35b-a3b\n"
+            "plugins:\n  entries:\n    omh:\n      settings:\n        lsp_tools: false\n",
+            encoding="utf-8",
+        )
+        check_off = _local_llm_posture_check(paths)
+        self.assertTrue(check_off.detail["lsp_binary_available"])
+        self.assertFalse(check_off.detail["lsp_auto_active"])
+
 
 class _FakeBridge:
     """Stands in for lsp_bridge: records requests and answers from a table."""

@@ -88,7 +88,7 @@ _OFF = ("0", "false", "off", "no")
 _LSP_BINARIES = ("pyright-langserver", "basedpyright-langserver", "pyright")
 
 
-def _local_lsp_binary_available(home: Path | None = None) -> bool:
+def _local_lsp_binary_available(home: str | Path | None = None) -> bool:
     """Whether a supported language server is on PATH or where Hermes installs its own (`agent.lsp.install`).
 
     Hermes' copy is in `<hermes_home>/lsp/bin`, which is on no PATH. On Windows npm's wrappers only work
@@ -98,16 +98,16 @@ def _local_lsp_binary_available(home: Path | None = None) -> bool:
     if any(shutil.which(binary) is not None for binary in _LSP_BINARIES):
         return True
     try:
-        managed = (home or runtime_paths.default_hermes_home()) / "lsp"
+        managed = (Path(home) if home is not None else runtime_paths.default_hermes_home()) / "lsp"
     except runtime_paths.RuntimeBindingError:
         return False
     folders = [managed / "bin"]
     if os.name == "nt":
         folders.append(managed / "node_modules" / ".bin")
-    return any(shutil.which(binary, path=str(folder)) is not None for folder in folders for binary in _LSP_BINARIES)
+    return any(shutil.which(str(folder / binary)) is not None for folder in folders for binary in _LSP_BINARIES)
 
 
-def _lsp_tools_enabled() -> bool:
+def _lsp_tools_enabled(home: str | Path | None = None) -> bool:
     """`check_fn`: True when env `OMH_LSP_TOOLS` or the active profile's
     `plugins.entries.omh.settings.lsp_tools` setting is on, or automatically on
     local LLM profiles when a supported language server is installed, on PATH or
@@ -121,8 +121,8 @@ def _lsp_tools_enabled() -> bool:
     if env_val in _ON:
         return True
     try:
-        home = runtime_paths.default_hermes_home()
-        config_path = home / "config.yaml"
+        resolved_home = Path(home) if home is not None else runtime_paths.default_hermes_home()
+        config_path = resolved_home / "config.yaml"
         if config_path.is_file():
             text = config_path.read_text(encoding="utf-8")
             value = runtime_paths.plugin_setting_text(text, "lsp_tools")
@@ -138,7 +138,7 @@ def _lsp_tools_enabled() -> bool:
             return False
     if env_val in _OFF:
         return False
-    return is_local_profile_active(home) and _local_lsp_binary_available(home)
+    return is_local_profile_active(resolved_home) and _local_lsp_binary_available(resolved_home)
 
 
 def _workspace_root(task_id: object) -> str | None:

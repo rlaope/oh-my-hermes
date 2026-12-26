@@ -54,7 +54,7 @@ def load_codegraph_cache(
     path = cache_dir / CACHE_FILE_NAME
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     if not isinstance(payload, dict) or payload.get("schema_version") != CODEGRAPH_CACHE_SCHEMA_VERSION:
         return {}
@@ -83,13 +83,27 @@ def save_codegraph_cache(
     return path
 
 
-def cache_entry_matches(entry: dict[str, Any], *, size: int, mtime_ns: int) -> bool:
+def cache_entry_matches(
+    entry: dict[str, Any],
+    *,
+    size: int,
+    mtime_ns: int,
+    primary_module: str | None = None,
+) -> bool:
+    if entry.get("size") != size or entry.get("mtime_ns") != mtime_ns:
+        return False
+    if primary_module is not None and entry.get("primary_module") != primary_module:
+        return False
+    imports = entry.get("imports")
+    defines = entry.get("defines")
+    symbols = entry.get("symbols")
     return (
-        entry.get("size") == size
-        and entry.get("mtime_ns") == mtime_ns
-        and isinstance(entry.get("imports"), list)
-        and isinstance(entry.get("defines"), list)
-        and isinstance(entry.get("symbols"), list)
+        isinstance(imports, list)
+        and isinstance(defines, list)
+        and isinstance(symbols, list)
+        and all(isinstance(item, dict) and isinstance(item.get("module"), str) for item in imports)
+        and all(isinstance(name, str) for name in defines)
+        and all(isinstance(sym, dict) and isinstance(sym.get("qualified_name"), str) for sym in symbols)
     )
 
 

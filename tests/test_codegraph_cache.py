@@ -26,6 +26,14 @@ def _sample_repo(root: Path) -> None:
 
 
 class CodegraphCacheTests(unittest.TestCase):
+    def setUp(self) -> None:
+        omh_tmp = TemporaryDirectory()
+        self.addCleanup(omh_tmp.cleanup)
+        self.omh_home = Path(omh_tmp.name).resolve()
+        env_patch = patch.dict(os.environ, {"OMH_HOME": str(self.omh_home)})
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+
     def test_second_build_reuses_the_cache_and_only_the_changed_file_is_reparsed(self) -> None:
         with TemporaryDirectory() as tmp:
             repo = Path(tmp)
@@ -91,6 +99,27 @@ class CodegraphCacheTests(unittest.TestCase):
         self.assertEqual(rebuilt, expected)
         self.assertEqual(rebuilt["warnings"], [])
 
+    def test_deeply_nested_or_malformed_cache_entries_fall_back_to_reparse(self) -> None:
+        with TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve()
+            _sample_repo(repo)
+            expected = build_codegraph(repo, generated_at="2026-01-01T00:00:00Z")
+            cache_file = codegraph_cache_dir(repo) / CACHE_FILE_NAME
+
+            # Deep JSON nesting triggers RecursionError on json.loads and must degrade cleanly to a miss.
+            cache_file.write_text("[" * 2000 + "]" * 2000, encoding="utf-8")
+            rebuilt_deep = build_codegraph(repo, generated_at="2026-01-01T00:00:00Z")
+            self.assertEqual(rebuilt_deep, expected)
+
+            # Corrupt element shapes inside a cached entry must be treated as a miss, never KeyError/TypeError.
+            payload = json.loads(cache_file.read_text(encoding="utf-8"))
+            payload["entries"]["pkg/core.py"]["symbols"] = ["not-a-dict"]
+            payload["entries"]["pkg/util.py"]["primary_module"] = "stale.module"
+            cache_file.write_text(json.dumps(payload), encoding="utf-8")
+            rebuilt_bad = build_codegraph(repo, generated_at="2026-01-01T00:00:00Z")
+            self.assertEqual(rebuilt_bad, expected)
+            self.assertEqual(rebuilt_bad["warnings"], [])
+
     def test_a_truncated_scan_keeps_the_previous_cache_unless_forced(self) -> None:
         with TemporaryDirectory() as tmp:
             repo = Path(tmp).resolve()
@@ -132,6 +161,20 @@ class CodegraphCacheTests(unittest.TestCase):
         payload = json.loads(stdout)
         self.assertEqual(payload["stats"]["file_count"], 1)
         self.assertFalse(any(warning.startswith("cache_guard:") for warning in payload["warnings"]))
+
+    def test_cli_build_help_renders_percent_threshold(self) -> None:
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        from omh.cli import main
+
+        buf = StringIO()
+        with redirect_stdout(buf), self.assertRaises(SystemExit) as cm:
+            main(["codegraph", "build", "--help"])
+        self.assertEqual(cm.exception.code, 0)
+        help_text = buf.getvalue()
+        self.assertIn("--force", help_text)
+        self.assertIn("20%", help_text)
 
 
 if __name__ == "__main__":

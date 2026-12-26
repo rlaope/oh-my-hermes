@@ -142,7 +142,7 @@ def _add_codegraph_commands(sub) -> None:
         action="store_true",
         help=(
             "Re-parse every file and replace the machine-local per-file cache even when the scan "
-            "looks truncated (fewer than 20% of the cached files)."
+            "looks truncated (fewer than 20%% of the cached files)."
         ),
     )
     build.add_argument("--json", action="store_true", help="Print the full codegraph artifact as JSON.")
