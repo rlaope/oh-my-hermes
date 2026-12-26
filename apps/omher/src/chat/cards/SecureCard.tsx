@@ -95,6 +95,13 @@ export function SecureCard({ bot, item }: { bot: string; item: SecureItem }) {
       if (typed.current) cleared.add(item.id);
     };
   }, [item.id]);
+  useEffect(() => {
+    if (!shown) return;
+    // another app in front: WebKit then sends the field `blur` but no `focusout`, which React's onBlur needs
+    const hide = () => setShown(false);
+    window.addEventListener("blur", hide);
+    return () => window.removeEventListener("blur", hide);
+  }, [shown]);
   const ended = !open && !busy;
   const locked = !open || busy;
   useEffect(() => {
