@@ -1,5 +1,5 @@
 """Phone remote-web guard: connections tagged `X-Omher-Client: phone` (added by `remote/server.mjs`)
-are refused destructive or host-privilege bridge ops (`PHONE_REFUSED_OPS`), while desktop connections
+may ask only for the ops `remote/phone-allow.json` names (`PHONE_OPS`), while desktop connections
 remain unchanged."""
 from __future__ import annotations
 
@@ -52,17 +52,32 @@ class PhoneBridgeGuardTests(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def test_phone_ws_refuses_all_phone_refused_ops(self) -> None:
+    def test_phone_ops_are_the_allow_list_and_real_ops(self) -> None:
+        allow = json.loads((HERE.parent.parent / "remote" / "phone-allow.json").read_text(encoding="utf-8"))
+        self.assertEqual(self.bridge.PHONE_OPS, frozenset(n for g in allow["ops"] for n in g["names"]))
+        self.assertEqual(self.bridge.PHONE_OPS - set(self.bridge.ops), frozenset())
+
+    def test_phone_ws_refuses_every_other_op_and_runs_none(self) -> None:
         ws = _FakeWs([("X-Omher-Client", "phone")])
-        self.assertTrue(self.bridge._is_phone_ws(ws))
-        for op in sorted(self.bridge.PHONE_REFUSED_OPS):
+        ran: list[str] = []
+
+        def spy(op):
+            async def fn(_frame):
+                ran.append(op)
+                return {}
+            return fn
+
+        self.bridge.ops = {op: spy(op) for op in self.bridge.ops}
+        others = sorted(set(self.bridge.ops) - self.bridge.PHONE_OPS)
+        for named in ("term.git_status", "term_queue.add", "accounts.add", "panel.terminal", "files.read", "bots.delete",
+                      "computer.grant", "device.declare", "runs.node_session_sub", "rooms.create", "folder.open"):
+            self.assertIn(named, others)
+        for op in [*others, "an.op_added_tomorrow", ""]:
             ws.sent.clear()
-            asyncio.run(self.bridge._handle_frame(ws, json.dumps({"id": f"req-{op}", "op": op})))
-            self.assertEqual(len(ws.sent), 1, op)
-            reply = ws.sent[0]
-            self.assertEqual(reply["id"], f"req-{op}")
-            self.assertFalse(reply["ok"])
-            self.assertEqual(reply["error"]["code"], "forbidden")
+            asyncio.run(self.bridge._handle_frame(ws, json.dumps({"id": f"req-{op}", "op": op, "bot": "peer:kami"})))
+            self.assertEqual(ws.sent, [{"id": f"req-{op}", "ok": False,
+                                        "error": {"code": "forbidden", "message": f"{op} is not available from a phone"}}])
+        self.assertEqual(ran, [])
 
     def test_malformed_header_container_fails_closed_as_phone(self) -> None:
         ws = SimpleNamespace(request=SimpleNamespace(headers=_BrokenHeaders()), sent=[])

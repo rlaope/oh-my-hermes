@@ -6,7 +6,7 @@
 //! - Headless mode (default): the main window loads `remote-host.html` and runs `remote/host.js`.
 //! - Coexist mode (`OMHER_REMOTE_COEXIST=1`): the main desktop window stays untouched while a
 //!   hidden `"remote-host"` webview window runs `remote-host.html` + `remote/host.js`, and
-//!   `phone_gate` enforces `PHONE_REFUSED_COMMANDS` strictly on calls from `"remote-host"`.
+//!   `phone_gate` holds calls from `"remote-host"` to `remote/phone-allow.json`.
 
 use tauri::utils::config::{WebviewUrl, WindowConfig};
 use tauri::{AppHandle, Runtime, WebviewWindowBuilder};
@@ -90,7 +90,7 @@ pub fn is_headless() -> bool {
 }
 
 /// Whether an invoke coming from webview `label` is a phone-originated relay call that must be
-/// filtered by `PHONE_REFUSED_COMMANDS`.
+/// held to `remote/phone-allow.json` (`phone_gate`).
 pub fn is_phone_webview(label: &str) -> bool {
     (is_headless() && label == "main") || (is_coexist() && label == HOST_WINDOW_LABEL)
 }

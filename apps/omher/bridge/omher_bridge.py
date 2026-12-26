@@ -20003,18 +20003,21 @@ class Bridge:
 
     # ------------------------------------------------------------ websocket side
 
-    # Bridge ops refused when the connection comes from a phone through the remote web server
-    # (`X-Omher-Client: phone` added by `remote/server.mjs`): destructive or host-privilege mutations.
-    # Desktop connections never carry this header and stay unchanged.
-    PHONE_REFUSED_OPS = frozenset({
-        "bots.routes_set",
-        "bots.delete",
-        "computer.toggle",
-        "computer.install",
-        "computer.grant",
-        "machines.set",
-        "device.authorize",
-        "device.exec",
+    # The only bridge ops a connection from a phone through the remote web server may ask for
+    # (`X-Omher-Client: phone`, added by `remote/server.mjs`); every other op, a new one too, is refused.
+    # A copy of `apps/omher/remote/phone-allow.json`, which says why each is here and has the one place for
+    # login and code answers; `bridge/tests/test_phone_guard.py` holds the two equal. Desktop connections
+    # never carry the header and stay unchanged.
+    PHONE_OPS = frozenset({
+        "hello", "bots.list", "bots.avatar", "bots.ready",
+        "chat.open", "chat.send", "chat.attach", "chat.interrupt", "chat.steer", "chat.command", "chat.persistent", "chat.discard", "chat.set_model", "models.options", "media.read",
+        "approval.respond", "clarify.respond",
+        "thread.create", "thread.list", "thread.open", "thread.prs", "projects.list",
+        "voice.info", "voice.lease", "voice.set_mode", "voice.live_status", "voice.live_session", "voice.transcribe", "voice.speak", "voice.stt.start", "voice.stt.chunk", "voice.stt.stop", "voice.stt.cancel", "voice.tts.start", "voice.tts.feed", "voice.tts.finish", "voice.tts.stop",
+        "rooms.list", "rooms.state", "rooms.log", "rooms.send",
+        "skills.list", "commands.list", "plugins.list", "links.places",
+        "elsewhere.list", "routines.list", "automations.list", "automations.add", "automations.pause", "automations.resume", "automations.remove", "runs.node_session",
+        "peers.attach", "peers.detach",
     })
 
     def _is_phone_ws(self, ws) -> bool:
@@ -20117,7 +20120,7 @@ class Bridge:
                 rid = frame["id"]
             if not isinstance(frame, dict) or rid is None or not isinstance(frame.get("op"), str):
                 raise BridgeError("bad_request", "need string id and op")
-            if self._is_phone_ws(ws) and frame["op"] in self.PHONE_REFUSED_OPS:
+            if frame["op"] not in self.PHONE_OPS and self._is_phone_ws(ws):
                 raise BridgeError("forbidden", f"{frame['op']} is not available from a phone")
             fn = self.ops.get(frame["op"])
             if fn is None:
