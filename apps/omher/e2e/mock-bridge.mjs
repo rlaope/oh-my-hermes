@@ -4387,7 +4387,7 @@ const OPS = {
       ev(b.name, "delta", { text: p.context });
       ev(b.name, "tool.start", { tool_id: nextId("tool"), name: "clarify", detail: "" });
     }
-    const request_id = kind === "approval" ? raiseApproval(b.name, timeout) : kind === "clarify" ? raiseClarify(b.name, timeout) : raiseInterview(b.name, timeout);
+    const request_id = kind === "approval" ? raiseApproval(b.name, timeout) : kind === "clarify" ? raiseClarify(b.name, timeout, p.question) : raiseInterview(b.name, timeout);
     return { request_id };
   },
 };
@@ -4978,12 +4978,12 @@ function raiseSecure(bot, card, timeout) {
   return request_id;
 }
 
-function raiseClarify(bot, timeout) {
+function raiseClarify(bot, timeout, question = "Which environment should I deploy to?") {
   const request_id = nextId("clarify");
   pending.set(request_id, { bot, kind: "clarify", timer: expireLater(bot, request_id, timeout) });
   ev(bot, "clarify.request", {
     request_id,
-    question: "Which environment should I deploy to?",
+    question,
     choices: ["staging", "production"],
     ...(timeout ? { timeout_s: timeout / 1000 } : {}),
   });

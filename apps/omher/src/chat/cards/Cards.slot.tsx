@@ -706,7 +706,7 @@ const SECRET = new RegExp([
 /** "PIN" only in capitals: "pin this" is about something else. */
 export const asksSecret = (question: string) => SECRET.test(question) || /\bPINs?\b/.test(question);
 
-const NotHere = () => <div className="secure-note" data-testid="ask-secret">{t("secure.notHere")}</div>;
+export const NotHere = () => <div className="secure-note" data-testid="ask-secret">{t("secure.notHere")}</div>;
 
 export default function Cards({ bot, item }: SlotProps["cards"]) {
   if (item.kind === "receipt") {
