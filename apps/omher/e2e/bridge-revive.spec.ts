@@ -63,19 +63,27 @@ test("an open chat works again after the bridge comes back on a new port", async
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
   const composer = page.getByTestId("composer");
   await expect(composer).toBeEnabled();
+  await composer.click();
+  await page.keyboard.type("still there ");
 
   // the bridge dies: the old port takes no connection, the chat says it is reconnecting
   const { port } = await mock("mock.move", { on: true });
   live = port;
   await expect(composer).toBeDisabled();
   await expect(composer).toHaveAttribute("placeholder", "Connecting to Hermes…");
+  await expect(composer).toBeFocused();
+  await page.keyboard.type("lost");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowUp"); // else an earlier prompt would take the draft's place
+  await expect(composer).toHaveValue("still there "); // takes nothing and sends nothing meanwhile
 
   // the shell started it again elsewhere: the next dial asks for the URL and finds it
   await page.evaluate((next) => {
     (window as unknown as Record<string, unknown>).__omherBridgeUrl = next;
   }, url(port));
   await expect(composer).toBeEnabled({ timeout: 10_000 });
-  await composer.fill("still there after the bridge came back?");
+  await expect(composer).toBeFocused();
+  await page.keyboard.type("after the bridge came back?");
   await page.keyboard.press("Enter");
   await expect
     .poll(async () => (await mock("mock.submits")).submits.map((s: { text: string }) => s.text))

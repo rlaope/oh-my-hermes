@@ -875,7 +875,9 @@ export function Composer({
               ref={ref}
               rows={1}
               value={text}
-              disabled={offline}
+              // not `disabled`: that drops the focus, and what is typed after the link is back would go nowhere
+              readOnly={offline}
+              aria-disabled={offline || undefined}
               autoCapitalize="off"
               autoCorrect="off"
               placeholder={
@@ -904,6 +906,7 @@ export function Composer({
               onFocus={() => setFocused(true)}
               onBlur={() => setFocused(false)}
               onPaste={(e) => {
+                if (offline) return;
                 const files = filesFromTransfer(e.clipboardData);
                 if (files.length && onSendFiles) {
                   e.preventDefault();
@@ -919,6 +922,7 @@ export function Composer({
                 }
               }}
               onKeyDown={(e) => {
+                if (offline) return;
                 const composing = imeComposing(e);
                 if (mentionQuery && mentionHits.length > 0 && !composing) {
                   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
