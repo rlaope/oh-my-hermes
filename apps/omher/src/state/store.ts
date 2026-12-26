@@ -2745,6 +2745,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
     case "elsewhere.update":
     case "bots.update":
     case "accounts.update":
+    case "chat.resync":
       return state; // the store refetches; nothing to change here
     case "routine.added": {
       const id = `routine-added-${ev.routine_id}`;
@@ -5792,6 +5793,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         if (!ev.session && (ev.event === "bot.restarted" || (ev.event === "bot.status" && ev.status === "offline"))) {
           elsewhereReads.delete(ev.bot);
           interrupted = invalidateChat(ev.bot, ev.event !== "bot.restarted" || !ev.ok);
+        }
+        if (ev.event === "chat.resync") {
+          if (!ev.session) {
+            if (state.chats[ev.bot]?.loaded) void readChat(ev.bot).catch(() => {});
+          } else if (state.herSession[ev.bot] === ev.session) {
+            if (state.chats[folderKey(ev.bot, ev.session)]?.loaded) void actions.openHer(ev.bot).catch(() => {});
+          } else if (state.threads[ev.bot]?.some((r) => r.thread === ev.session)) {
+            if (state.chats[threadKey(ev.bot, ev.session)]?.loaded) void openOnce(ev.bot, ev.session).catch(() => {});
+          }
         }
         if (ev.event === "chat.reset") {
           const key = ev.session ? threadKey(ev.bot, ev.session) : ev.bot;
