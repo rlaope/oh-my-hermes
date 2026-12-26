@@ -43,9 +43,6 @@ TEST_MODULE_RULE = (
     "does not check whether the suite's discovery enters its directory"
 )
 
-# Importing any module under a package executes the package's __init__.py, and
-# the scanner records no edge for that, so a changed __init__.py is credited
-# with the importers of every scanned file under its own directory.
 PACKAGE_INIT_NAME = "__init__.py"
 
 # Fixed by design: the same block ships with every payload, so a reader who
@@ -90,7 +87,7 @@ def select_tests_for_changes(graph: dict[str, Any], changed: list[str]) -> dict[
     repo_root = Path(str(graph["repo_root"]))
     scanned_paths = {str(record["path"]) for record in graph.get("files", []) if isinstance(record, dict)}
     folded_index = {path.lower(): path for path in sorted(scanned_paths)}
-    reverse = _reverse_import_index(graph)
+    reverse = _reverse_import_index(graph, scanned_paths)
 
     reached: dict[str, dict[str, Any]] = {}
     entries: dict[str, dict[str, Any]] = {}
@@ -124,17 +121,17 @@ def select_tests_for_changes(graph: dict[str, Any], changed: list[str]) -> dict[
             continue
         is_test = _is_test_module(canonical)
         is_package_init = Path(canonical).name == PACKAGE_INIT_NAME
+        seeds = set(reverse.get(canonical, ()))
         if is_package_init:
-            seeds, member_count = _package_init_seeds(reverse, scanned_paths, canonical)
-            package_dir = canonical[: -len(PACKAGE_INIT_NAME)] or "./"
+            seeds.discard(canonical)
+            package_dir = canonical.removesuffix(PACKAGE_INIT_NAME)
+            member_count = sum(1 for path in scanned_paths if path != canonical and path.startswith(package_dir))
             notes.append(
                 f"a package {PACKAGE_INIT_NAME}, credited with the importers of the {member_count} "
-                f"scanned files under {package_dir}"
+                f"scanned files under {package_dir or './'}"
             )
             if not seeds:
                 notes.append("none has a recorded importer")
-        else:
-            seeds = set(reverse.get(canonical, ()))
         distances = _reverse_closure(reverse, canonical, seeds)
         entry["is_test_module"] = is_test
         entry["direct_importer_count"] = len(seeds)
@@ -252,25 +249,22 @@ def _changed_entry_summary(entry: dict[str, Any]) -> str:
     return counts
 
 
-def _reverse_import_index(graph: dict[str, Any]) -> dict[str, set[str]]:
+def _reverse_import_index(graph: dict[str, Any], scanned_paths: set[str]) -> dict[str, set[str]]:
     reverse: dict[str, set[str]] = {}
     for edge in graph.get("edges", []):
         if not isinstance(edge, dict) or edge.get("kind") != "imports_internal":
             continue
         reverse.setdefault(str(edge["to"]), set()).add(str(edge["from"]))
+    # Importing a module also runs each enclosing package's __init__.py.
+    # Index those implicit imports once so they apply at every depth of the walk.
+    for path in scanned_paths.intersection(reverse):
+        parent = path
+        while parent:
+            parent, separator, _ = parent.rpartition("/")
+            init_path = parent + separator + PACKAGE_INIT_NAME
+            if init_path != path and init_path in scanned_paths:
+                reverse.setdefault(init_path, set()).update(reverse[path])
     return reverse
-
-
-def _package_init_seeds(
-    reverse: dict[str, set[str]], scanned_paths: set[str], init_path: str
-) -> tuple[set[str], int]:
-    package_dir = init_path[: -len(PACKAGE_INIT_NAME)]
-    members = sorted(path for path in scanned_paths if path != init_path and path.startswith(package_dir))
-    seeds = set(reverse.get(init_path, ()))
-    for member in members:
-        seeds.update(reverse.get(member, ()))
-    seeds.discard(init_path)
-    return seeds, len(members)
 
 
 def _reverse_closure(reverse: dict[str, set[str]], start: str, seeds: set[str]) -> dict[str, int]:

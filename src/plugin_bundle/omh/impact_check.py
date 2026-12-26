@@ -94,7 +94,7 @@ def enabled() -> bool:
             return False
     if env_val in _OFF:
         return False
-    return is_local_profile_active(home) and _local_lsp_binary_available()
+    return is_local_profile_active(home) and _local_lsp_binary_available(home)
 
 
 def host_hook_timeout() -> float:

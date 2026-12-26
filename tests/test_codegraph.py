@@ -359,5 +359,76 @@ omh = "src"
         self.assertIn("Build static local codegraph artifacts", help_text)
 
 
+class TestPathNoiseTests(unittest.TestCase):
+    """#4185: test paths stay behind production paths in compact summaries."""
+
+    def test_summary_lists_production_entrypoints_before_test_entrypoints_under_the_cap(self) -> None:
+        from omh.codegraph import summarize_codegraph
+
+        with TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _write(repo / "src" / "commands" / "demo.py", "def cmd_demo(args):\n    return 0\n")
+            # Sorted by path these test files come first and fill the 20-entry
+            # cap, pushing the only production entrypoint out of the summary.
+            _write(repo / "aaa" / "test_case.py", "def test_case():\n    assert True\n")
+            for index in range(23):
+                _write(repo / "aaa" / f"test_more_{index:02d}.py", "def test_more():\n    assert True\n")
+
+            graph = build_codegraph(repo, generated_at="2026-01-01T00:00:00Z")
+            summary = summarize_codegraph(graph)
+
+        paths = [record["path"] for record in summary["entrypoint_files"]]
+        self.assertEqual(paths[0], "src/commands/demo.py", paths)
+        self.assertEqual(paths[1], "aaa/test_case.py", paths)
+        self.assertEqual(summary["entrypoint_file_count"], 25)
+        self.assertEqual(len(paths), 20)
+        self.assertIn("test", summary["entrypoint_files"][1]["entrypoint_tags"])
+
+    def test_uniform_handoff_ranks_production_ahead_of_a_test_module(self) -> None:
+        from omh.codegraph import build_handoff_context
+
+        with TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _write(repo / "pkg" / "core.py", "def persist(value):\n    return value\n")
+            _write(repo / "pkg" / "app.py", "import pkg.core\n\ndef run():\n    return pkg.core.persist(1)\n")
+            _write(repo / "tests" / "test_fixtures.py", "def build():\n    return 1\n")
+            _write(
+                repo / "tests" / "test_one.py",
+                "import tests.test_fixtures\n\ndef test_one():\n    return tests.test_fixtures.build()\n",
+            )
+            _write(
+                repo / "tests" / "test_two.py",
+                "import tests.test_fixtures\n\ndef test_two():\n    return tests.test_fixtures.build()\n",
+            )
+
+            graph = build_codegraph(repo, generated_at="2026-01-01T00:00:00Z")
+            # No term matches and no changed path: the restart is uniform, and
+            # the test module two files import outranks production on rank.
+            unseeded = build_handoff_context(graph, task="zzz qqq")
+            seeded = build_handoff_context(graph, task="test_fixtures build")
+
+        unseeded_paths = [record["path"] for record in unseeded["focus_files"]]
+        self.assertEqual(unseeded_paths[:2], ["pkg/core.py", "pkg/app.py"], unseeded_paths)
+        # A task that names the test module still ranks it first.
+        self.assertEqual(seeded["focus_files"][0]["path"], "tests/test_fixtures.py")
+
+    def test_e2e_directory_counts_as_a_test_path_in_the_uniform_ranking(self) -> None:
+        from omh.codegraph import build_handoff_context
+
+        with TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _write(repo / "src" / "cli" / "__init__.py", "def main():\n    return 0\n")
+            _write(repo / "e2e" / "helpers.py", "def drive():\n    return 1\n")
+            _write(repo / "e2e" / "flow_a.py", "import e2e.helpers\n\ndef flow():\n    return e2e.helpers.drive()\n")
+            _write(repo / "e2e" / "flow_b.py", "import e2e.helpers\n\ndef flow():\n    return e2e.helpers.drive()\n")
+
+            graph = build_codegraph(repo, generated_at="2026-01-01T00:00:00Z")
+            context = build_handoff_context(graph, task="zzz qqq")
+
+        paths = [record["path"] for record in context["focus_files"]]
+        self.assertEqual(paths[0], "src/cli/__init__.py", paths)
+        self.assertLess(paths.index("src/cli/__init__.py"), paths.index("e2e/helpers.py"), paths)
+
+
 if __name__ == "__main__":
     unittest.main()

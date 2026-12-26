@@ -60,6 +60,25 @@ class ShipFlow(unittest.TestCase):
         self.assertEqual(cm.exception.code, code, cm.exception.message)
         return cm.exception.message
 
+    def test_folder_and_extended_diffs_count_header_like_hunk_lines(self):
+        counter = self.work / "counter.cpp"
+        counter.write_bytes(b"--count;\n")
+        git(self.work, "add", "counter.cpp")
+        git(self.work, "commit", "-qm", "decrement")
+        counter.write_bytes(b"++count;\n")
+        # The next file's --- and +++ lines are headers again.
+        (self.work / "new.txt").write_bytes(b"new\n")
+        git(self.work, "add", "new.txt")
+
+        expected = [("counter.cpp", 1, 1), ("new.txt", 1, 0)]
+        with self.subTest(view="folder"):
+            folder = ob.read_folder_diff(str(self.work), str(self.work))
+            self.assertEqual([(f["path"], f["add"], f["del"]) for f in folder["files"]], expected)
+        with self.subTest(view="extended"):
+            diff = ob.read_diff_ext(self.trees[0])
+            self.assertEqual([(f["path"], f["adds"], f["dels"]) for f in diff["files"]], expected)
+            self.assertEqual((diff["total_adds"], diff["total_dels"]), (2, 1))
+
     def test_commit_takes_the_message_on_stdin_verbatim(self):
         (self.work / "a.txt").write_text("two\n", encoding="utf-8")
         (self.work / "새 파일.md").write_text("new\n", encoding="utf-8")
