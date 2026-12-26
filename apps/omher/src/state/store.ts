@@ -5680,6 +5680,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const key = `t${Date.now().toString(36)}${(threadSeq += 1)}`;
     const temp = `pending-${key}`;
     const from = { bot: state.selectedBot, view: state.ui.view, thread: state.ui.thread };
+    // what the person typed on the pending chat goes on in `to`, after anything already typed there
+    const moveTyped = (to: string) => {
+      const typed = getDraft(threadKey(bot, temp));
+      if (!typed) return;
+      setDraft(to, [getDraft(to), typed].filter(Boolean).join("\n"));
+      setDraft(threadKey(bot, temp), "");
+    };
     if (pending) {
       const at = now() / 1000;
       const row: ThreadRow = { thread: temp, title: title ?? "", cwd: cwd ?? "", started_at: at, running: false, needs: false, message_count: 0, pending: true, last: at };
@@ -5697,8 +5704,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const r = await threadReq("thread.create", reqParams);
       const { model, provider, reasoning, reasoning_wire, reasoning_levels, ...row } = r;
       const real = { ...row, cwd: row.cwd || cwd || "", ...(title === undefined ? {} : { title: row.title || title }), last: now() / 1000 };
-      if (pending) dispatch({ type: "thread.swap", bot, from: temp, row: real });
-      else dispatch({ type: "thread.upsert", bot, row: real });
+      if (pending) {
+        moveTyped(threadKey(bot, row.thread)); // before the swap: the chat's box starts with its draft
+        dispatch({ type: "thread.swap", bot, from: temp, row: real });
+      } else dispatch({ type: "thread.upsert", bot, row: real });
       if (cwd) void loadProjects(bot);
       const ck = threadRoute(bot, row.thread);
       dispatch({ type: "chat.opened", bot: ck, res: { session_id: row.thread, messages: [], running: false, model, provider, reasoning, reasoning_wire, reasoning_levels }, now: now() });
@@ -5708,8 +5717,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       fail(e);
       if (pending) {
         // back where the press came from (the chat the note lands in), then the pending row goes
-        if (state.selectedBot === bot && state.ui.thread === temp)
-          dispatch({ type: "ui.thread", bot, thread: from.bot === bot && from.view === "chat" ? from.thread : null });
+        const back = from.bot === bot && from.view === "chat" ? from.thread : null;
+        moveTyped(back ? threadKey(bot, back) : bot);
+        if (state.selectedBot === bot && state.ui.thread === temp) dispatch({ type: "ui.thread", bot, thread: back });
         dispatch({ type: "thread.gone", bot, thread: temp });
       }
       threadNote(bot, tr("thread.newFailed", { error: errText(e) }), intent === navigation);

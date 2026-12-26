@@ -341,14 +341,24 @@ test("a slow thread.create: the row and its chat show at the press, starting, th
   await expect(chat).toHaveAttribute("data-thread", /^pending-/, { timeout: 800 });
   console.log(`time-to-row ${Date.now() - pressed} ms (create answers at 1500 ms)`);
   const box = chat.getByTestId("composer");
-  await expect(box).toBeDisabled();
   await expect(box).toHaveAttribute("placeholder", "Starting the thread…");
+  // what is typed meanwhile stays, and goes nowhere yet: not with Enter, not with the button
+  await page.keyboard.type("write the changelog");
+  await page.keyboard.press("Enter");
+  await expect(box).toHaveValue("write the changelog");
+  await expect(chat.getByTestId("send")).toBeDisabled();
+  await expect(chat).toHaveAttribute("data-thread", /^pending-/);
   // the reply: the same single row, now the real thread, its chat open and taking messages
   await expect(chat).not.toHaveAttribute("data-thread", /^pending-/, { timeout: 4000 });
   const id = (await chat.getAttribute("data-thread"))!;
   await expect(rows).toHaveCount(1);
   await expect(rows.nth(0)).toHaveAttribute("data-thread", id);
-  await expect(box).toBeEnabled();
+  await expect(box).toBeFocused();
+  await page.keyboard.type(" today");
+  await expect(box).toHaveValue("write the changelog today");
+  expect(await calls("chat.send")).toHaveLength(0);
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await calls("chat.send")).map((c) => c.params)).toEqual([{ bot: "kami", session: id, text: "write the changelog today" }]);
   expect(await calls("thread.create")).toHaveLength(1);
 });
 
@@ -359,7 +369,9 @@ test("a slow thread.create that is refused: the pending row goes and the failure
   await page.getByTestId("bot-new-kami").click();
   const rows = page.getByTestId("threads-kami").locator("[data-thread]");
   await expect(rows).toHaveCount(1, { timeout: 500 });
+  await page.keyboard.type("write the changelog");
   await expect(page.getByText("Too many threads are open (48)")).toBeVisible({ timeout: 4000 });
+  await expect(page.getByTestId("composer")).toHaveValue("write the changelog"); // in the chat the line is in
   await expect(page.getByTestId("threads-kami").locator("[data-thread]")).toHaveCount(0);
   await expect(page.getByTestId("thread-chat")).toHaveCount(0);
 });

@@ -369,7 +369,7 @@ test("a remote bot has threads (#3172): the row's + opens one, a send goes into 
   const create = (await calls()).find((c) => c.op === "thread.create" && c.params.bot === key)!;
   expect(create.params.cwd).toBeUndefined(); // no folder from this computer
   const chat = page.getByTestId("thread-chat");
-  await expect(chat).toBeVisible();
+  await expect(chat).toHaveAttribute("data-thread", /^(?!pending-)/);
   const id = (await chat.getAttribute("data-thread"))!;
   await expect(page.getByTestId("composer")).toBeFocused();
   await page.getByTestId("composer").fill("tail the nightly build log");

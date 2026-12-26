@@ -95,6 +95,7 @@ export function Composer({
   reply,
   onClearReply,
   offlineText,
+  mayType = false,
   skills: skillsOn = false,
   skillsOf,
   plugins: pluginsOn = false,
@@ -136,6 +137,8 @@ export function Composer({
   onStop: () => void;
   reply?: ReplyChip | null;
   onClearReply?: () => void;
+  /** While `offline`: the box takes text all the same, and only the sending waits (a thread still being created). */
+  mayType?: boolean;
   /** Placeholder while `offline` (default: "<bot> is offline"). */
   offlineText?: string;
   /** Offer the bot's skills on `$` and Hermes' commands on `/` (a bot's main chat or one of its threads). */
@@ -311,7 +314,7 @@ export function Composer({
   };
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [active, setActive] = useState<number | null>(null);
-  const placeCaret = useRef<number | null>(null);
+  const placeCaret = useRef<number | null>(phonePage() ? null : text.length || null); // a kept draft goes on at its end
   const skillBot = skillsOf ?? bot.name;
   const wantSkills = skillsOn && (/(^|\s)\$/.test(text) || /^\/[\w-]*$/.test(text));
   const loadSkills = store.skills;
@@ -883,8 +886,8 @@ export function Composer({
               rows={1}
               value={text}
               // not `disabled`: that drops the focus, and what is typed after the link is back would go nowhere
-              readOnly={offline}
-              aria-disabled={offline || undefined}
+              readOnly={offline && !mayType}
+              aria-disabled={(offline && !mayType) || undefined}
               autoCapitalize="off"
               autoCorrect="off"
               placeholder={
@@ -929,8 +932,12 @@ export function Composer({
                 }
               }}
               onKeyDown={(e) => {
-                if (offline) return;
                 const composing = imeComposing(e);
+                if (offline) {
+                  // nothing to send to yet: Enter does nothing, not even a line break
+                  if (mayType && e.key === "Enter" && !e.shiftKey && !composing && !phone) e.preventDefault();
+                  return;
+                }
                 if (mentionQuery && mentionHits.length > 0 && !composing) {
                   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                     e.preventDefault();

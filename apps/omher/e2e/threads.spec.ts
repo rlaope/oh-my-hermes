@@ -138,6 +138,8 @@ test("New thread · Kami opens an empty thread under Kami; a send lands on that 
   const tree = page.getByTestId("threads-kami");
   const row = tree.getByRole("treeitem");
   await expect(row).toHaveCount(1);
+  // the row shows at the press under an id of its own; the created thread's takes its place
+  await expect(row).not.toHaveAttribute("data-thread", /^pending-/);
   const id = await row.getAttribute("data-thread");
   expect(id).toBeTruthy();
   await expect(page.getByTestId("thread-chat")).toHaveAttribute("data-thread", id!);
