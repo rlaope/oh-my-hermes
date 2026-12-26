@@ -42,9 +42,14 @@ file.
 
 ## What `check` holds you to
 
-On the background's worst spot: text 4.5:1, dim text 2.25:1, each of the sixteen colours 3:1. On a dark theme `black` is
-free, on a light one `white` and `brightWhite` are. Selected text 4.5:1 on `selectionBackground`, the cursor 3:1, and the
-letter under it (`cursorAccent`) 3:1 on the cursor. Exit 0 passes, 3 has findings, 4 did not measure the picture. `apply`
+What a person sees, on the background's worst spot: text 4.5:1, dim text 1.8:1, each of the sixteen colours 3:1. On a dark
+theme `black` is free, on a light one `white` and `brightWhite` are. The cursor needs 3:1, and the letter under it
+(`cursorAccent`) 3:1 on the cursor.
+
+omher moves text that reads below 4.5:1 toward white or black until it does, selected text too, and `check` counts that.
+It has two limits. It knows only the mean colour of a picture or gradient, and it never moves the cursor. It is on while
+Settings › Terminal › Minimum contrast is High, the default. `check` cannot see that setting, so tell a person who
+changed it. A moved colour is a paler one than you chose: give colours that need no lift. Exit 0 passes, 3 has findings, 4 did not measure the picture. `apply`
 exits 5 on either and changes nothing.
 
 ## What makes it good
@@ -76,5 +81,8 @@ exits 5 on either and changes nothing.
   show more, as single bright points no longer decide.
 - When single bright spots hold `visible` down, calm or darken the picture itself; a heavier veil greys all of it.
 - Start at `veil` 0.6 to 0.75 and lower it only while `check` passes and the preview stays calm.
-- PNG or JPEG in sRGB. Exit 4 on macOS: `sips -s format jpeg -m "/System/Library/ColorSync/Profiles/sRGB Profile.icc" in --out scene.jpg`;
-  elsewhere: `magick in -colorspace sRGB -strip scene.jpg`.
+- PNG or JPEG in sRGB. Exit 4 on macOS: `sips -s format jpeg -m "/System/Library/ColorSync/Profiles/sRGB Profile.icc" in --out scene.jpg`.
+- Exit 4 elsewhere: `magick in -auto-orient -profile "SRGB" -strip scene.jpg`, where SRGB is the system's own sRGB file.
+  Windows: `C:\Windows\System32\spool\drivers\color\sRGB Color Space Profile.icm`. Linux: look for `sRGB.icc` or `srgb.icc`
+  under `/usr/share/color/icc`. `-profile` has to come before `-strip`: stripped first, the colours stay wrong and
+  nothing says so.
