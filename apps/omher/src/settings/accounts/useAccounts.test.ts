@@ -9,13 +9,17 @@ let groups: AccountGroup[] = [];
 const disk = new Map<string, string>();
 const switched: string[] = [];
 const notes: string[] = [];
+let onSwitch = (_cli: string, _id: string) => {};
 let sessions: { agent: string; status: string; account?: string; model?: string }[] = [];
 
 vi.mock("../../state/store", () => ({
   getStore: () => ({
     actions: {
       accounts: async () => ({ groups }),
-      setActiveAccount: async (cli: string, id: string) => void switched.push(`${cli}:${id}`),
+      setActiveAccount: async (cli: string, id: string) => {
+        switched.push(`${cli}:${id}`);
+        onSwitch(cli, id);
+      },
       systemNote: (text: string) => void notes.push(text),
     },
   }),
@@ -45,6 +49,7 @@ beforeEach(() => {
   sessions = [];
   notify = true;
   askStatus = async () => null;
+  onSwitch = () => {};
   disk.clear();
   // The notification assertions below check English text, including after module reloads.
   disk.set("omher.lang", "en");
@@ -102,14 +107,32 @@ describe("the CLI's word about a login", () => {
     groups[0].accounts[0].usage!.windows[0].used_percent = 99;
     const answers: ((s: LoginStatus) => void)[] = [];
     askStatus = () => new Promise((r) => answers.push(r));
-    const asks = [reloadLogins(), reloadLogins()];
+    const all = reloadAccounts(true);
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    const alone = reloadLogins();
     expect(answers).toHaveLength(4);
     answers.slice(2).forEach((a) => a(login(true)));
-    await asks[1];
+    await alone;
     answers.slice(0, 2).forEach((a) => a(login(false)));
-    await asks[0];
+    await all;
     expect(accountStatuses()["codex:id0"]?.logged_in).toBe(true);
     expect(switched).toEqual([]);
+  });
+
+  it("asked ten times at once, runs once and then once more", async () => {
+    vi.resetModules();
+    const { reloadAccounts, reloadLogins } = await import("./useAccounts");
+    setAccounts(3);
+    await reloadAccounts();
+    const answers: ((s: LoginStatus) => void)[] = [];
+    askStatus = () => new Promise((r) => answers.push(r));
+    const asks = Array.from({ length: 10 }, () => reloadLogins());
+    expect(answers).toHaveLength(3); // one run asks each of the three accounts
+    answers.splice(0).forEach((a) => a(login(false)));
+    await vi.waitFor(() => expect(answers).toHaveLength(3));
+    answers.splice(0).forEach((a) => a(login(true)));
+    await Promise.all(asks);
+    expect(answers).toHaveLength(0);
   });
 });
 
@@ -165,6 +188,59 @@ describe("auto-switch at the threshold", () => {
     vi.setSystemTime((NOW + 300) * 1000);
     await reloadAccounts();
     expect(switched).toEqual(["codex:b", "codex:a"]);
+  });
+
+  // the account in use is at its limit; b resets first but is itself nearly full, so the next check would go on to c
+  const limitedFirst = (active: string) => {
+    const at = (id: string, pct: number, hours: number): Account => {
+      const a = used(id, pct);
+      a.usage!.windows[0].resets_at = NOW + hours * 3600;
+      return a;
+    };
+    setGroup("claude", active, [at("a", 100, 3), at("b", 95, 1), at("c", 10, 4)]);
+    groups[0].accounts[0].state = "limited"; // the bridge's word, in use or not
+  };
+
+  it.each(["while the read still runs", "after it"])("Claude Code: a limited account moves once, though the switch itself has the accounts read again (%s)", async (when) => {
+    vi.resetModules();
+    const { accountGroups, accountsChanged, reloadAccounts } = await import("./useAccounts");
+    disk.set("omher.resetfirst", JSON.stringify({ claude: true }));
+    limitedFirst("a");
+    let again: Promise<void> | undefined;
+    onSwitch = (_, id) => {
+      limitedFirst(id);
+      if (when !== "after it") again = accountsChanged();
+    };
+    await reloadAccounts();
+    if (when === "after it") again = accountsChanged();
+    await again;
+    expect(switched).toEqual(["claude:b"]);
+    expect(notes).toHaveLength(1);
+    expect(accountGroups()?.[0].active).toBe("b"); // and it was read
+    // the next check of its own is free to move on, as before
+    await reloadAccounts();
+    expect(switched).toEqual(["claude:b", "claude:c"]);
+  });
+
+  it("Claude Code: another ask that waits behind a switch does not switch again either, and a refused switch leaves no trace", async () => {
+    vi.resetModules();
+    const { accountsChanged, reloadAccounts } = await import("./useAccounts");
+    disk.set("omher.resetfirst", JSON.stringify({ claude: true }));
+    limitedFirst("a");
+    onSwitch = () => {
+      throw new Error("refused");
+    };
+    await reloadAccounts();
+    expect(notes).toHaveLength(0);
+    let again: Promise<void> | undefined;
+    onSwitch = (_, id) => {
+      limitedFirst(id);
+      again = reloadAccounts(); // a sign-in that ends just now
+    };
+    await accountsChanged(); // someone else's change: checked in full
+    await again;
+    expect(switched).toEqual(["claude:b", "claude:b"]);
+    expect(notes).toHaveLength(1);
   });
 
   it("no account with room: said once per episode, not on every poll nor when the fullest window changes, and again for the next episode", async () => {

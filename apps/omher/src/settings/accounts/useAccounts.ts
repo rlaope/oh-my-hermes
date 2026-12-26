@@ -54,6 +54,14 @@ const set = (next: Partial<Snap>) => {
 };
 let inflight: Promise<void> | null = null;
 let next: Promise<void> | null = null;
+/** The waiting read was asked for only by the auto-switch's own events. */
+let nextReadsOnly = false;
+/** The read that runs has switched an account by itself. */
+let moved = false;
+/** The `accounts.update` events still to come from the auto-switch's own switches. */
+let echoes = 0;
+let logins: Promise<void> | null = null;
+let loginsNext: Promise<void> | null = null;
 
 const errText = (e: unknown) => (typeof e === "object" && e && "message" in e ? String((e as { message: unknown }).message) : String(e));
 
@@ -88,10 +96,20 @@ async function loadStatuses(groups: AccountGroup[], here: AccountGroup[]): Promi
   if (n === statusAsk) set({ status });
 }
 
-/** The logins alone, for a page that shows them: omher cannot see a sign-in made in a terminal. No auto-switch. */
-export async function reloadLogins(): Promise<void> {
+/** The logins alone, for a page that shows them: omher cannot see a sign-in made in a terminal. No auto-switch. One read
+ *  runs and at most one waits, however often it is asked. */
+export function reloadLogins(): Promise<void> {
+  if (logins)
+    return (loginsNext ??= logins.then(() => {
+      loginsNext = null;
+      return reloadLogins();
+    }));
   const { groups, onComputer } = snap;
-  if (groups) await loadStatuses(groups, groups.filter((g) => onComputer?.[g.cli] ?? g.installed));
+  if (!groups) return Promise.resolve();
+  logins = loadStatuses(groups, groups.filter((g) => onComputer?.[g.cli] ?? g.installed)).finally(() => {
+    logins = null;
+  });
+  return logins;
 }
 
 async function readVersions(groups: AccountGroup[]): Promise<Partial<Record<AccountCli, string>>> {
@@ -145,13 +163,17 @@ export async function chooseForNewSessions(group: AccountGroup, id: string): Pro
   }
 }
 
-/** Asked while a read runs, it reads once more after it: that one may have asked the CLIs before a sign-in ended. */
-export function reloadAccounts(): Promise<void> {
-  if (inflight)
+/** Asked while a read runs, it reads once more after it: that one may have asked the CLIs before a sign-in ended.
+ *  `readsOnly`: no auto-switch. The read after one that switched never switches, or one limit could move twice at once. */
+export function reloadAccounts(readsOnly = false): Promise<void> {
+  if (inflight) {
+    nextReadsOnly = next ? nextReadsOnly && readsOnly : readsOnly;
     return (next ??= inflight.then(() => {
       next = null;
-      return reloadAccounts();
+      return reloadAccounts(nextReadsOnly || moved);
     }));
+  }
+  moved = false;
   inflight = (async () => {
     try {
       const [r, onComputer] = await Promise.all([getStore().actions.accounts(), accountHost().clis().catch(() => null)]);
@@ -159,7 +181,7 @@ export function reloadAccounts(): Promise<void> {
       const here = r.groups.filter((g) => onComputer?.[g.cli] ?? g.installed);
       await loadStatuses(r.groups, here);
       set({ versions: await readVersions(here) });
-      await autoSwitch(r.groups);
+      if (!readsOnly) await autoSwitch(r.groups);
       await lapseNotice(r.groups);
     } catch (e) {
       set({ error: errText(e) });
@@ -198,11 +220,14 @@ async function autoSwitch(groups: AccountGroup[]): Promise<void> {
       continue;
     }
     const text = switchNote(g, move.from, move.to, now, move.soonest, move.at);
+    echoes++;
     try {
       await getStore().actions.setActiveAccount(g.cli, g.accounts[move.to].id);
     } catch {
+      echoes--;
       continue;
     }
+    moved = true;
     setLastSwitch(g.cli, now);
     tell(g.cli, text);
   }
@@ -276,15 +301,23 @@ export function useAccounts(): Snap {
   );
 }
 
+/** The bridge says the accounts changed. What the auto-switch itself changed is read, and switches nothing more. */
+export function accountsChanged(): Promise<void> {
+  const own = echoes > 0;
+  if (own) echoes--;
+  return reloadAccounts(own);
+}
+
 /** Mounted once in the sidebar: keeps the copy fresh and runs the auto-switch. Renders nothing. */
 export function AccountsWatcher() {
   const conn = useStore().conn;
   useEffect(() => {
     if (conn !== "open") return;
+    echoes = 0; // an event the last link lost does not come any more
     void reloadAccounts();
     const h = setInterval(() => void reloadAccounts(), REFRESH_MS);
     const off = getStore().actions.onBridgeEvent((ev) => {
-      if (ev.event === "accounts.update") void reloadAccounts();
+      if (ev.event === "accounts.update") void accountsChanged();
     });
     return () => {
       clearInterval(h);
