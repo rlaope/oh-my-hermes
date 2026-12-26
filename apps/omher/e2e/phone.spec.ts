@@ -30,7 +30,7 @@ async function mock(op: string, params: Record<string, unknown> = {}): Promise<a
   return reply.result;
 }
 
-type Look = { width?: number; height?: number; lang?: string; theme?: string; storage?: Record<string, string>; path?: string; slow?: string[]; refuse?: Record<string, object> };
+type Look = { width?: number; height?: number; lang?: string; theme?: string; storage?: Record<string, string>; path?: string; slow?: string[]; refuse?: Record<string, object>; init?: () => void };
 async function open(browser: Browser, o: Look = {}): Promise<Page & { ops: Set<string>; urls: string[]; late: Awaited<ReturnType<typeof slow>> }> {
   const context = await browser.newContext({
     baseURL: ORIGIN,
@@ -72,6 +72,7 @@ async function open(browser: Browser, o: Look = {}): Promise<Page & { ops: Set<s
       },
     };
   }, { url: `ws://127.0.0.1:${MOCK}/?token=e2e`, allowed: COMMANDS });
+  if (o.init) await page.addInitScript(o.init);
   await page.goto(o.path ?? "/");
   await expect(page.getByTestId("phone-bot-kami").or(page.getByTestId("header"))).toBeVisible();
   return page;
@@ -363,6 +364,45 @@ test("a notification whose thread list fails says that the chat did not open", a
   await page.getByTestId("phone-bot-friren").tap(); // it works now: the line is about an open that is past
   await expect(page.getByTestId("header")).toBeVisible();
   await expect(page.getByTestId("phone-notice")).toHaveCount(0);
+  await page.context().close();
+});
+
+/** The page behind another app, or in front again. */
+const front = (page: Page, on: boolean) => page.evaluate((v) => {
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (v ? "visible" : "hidden") });
+  document.dispatchEvent(new Event("visibilitychange"));
+}, on);
+
+test("the app's icon counts what waits, and is cleared when nothing does", async ({ browser }) => {
+  const page = await open(browser, { slow: [], init: () => {
+    const w = window as any;
+    w.__icon = null; // what a push left there is not known to the page
+    Object.assign(navigator, { setAppBadge: async (n: number) => { w.__icon = n; }, clearAppBadge: async () => { w.__icon = 0; } });
+  } });
+  const icon = () => page.evaluate(() => (window as any).__icon);
+  await expect.poll(icon).toBe(0); // a number that an answered push left goes
+  await mock("mock.emit", { held: true, events: [
+    { event: "approval.request", bot: "friren", request_id: "i1", title: "Run shell command", command: "ls", choices: ["once", "deny"] },
+    { event: "turn.start", bot: "kami" }, { event: "message", bot: "kami", id: "i2", role: "assistant", ts: Date.now() / 1000, text: "Done." }, { event: "turn.end", bot: "kami", outcome: "done" },
+  ] });
+  await expect.poll(icon).toBe(2);
+  await expect(page).toHaveTitle("(2) omher");
+  await front(page, false);
+  await page.evaluate(() => { (window as any).__icon = 7; }); // a push came while the page was behind
+  await front(page, true);
+  await expect.poll(icon).toBe(2);
+  await page.getByTestId("phone-bot-kami").tap();
+  await expect.poll(icon).toBe(1);
+  await page.getByTestId("phone-back").tap();
+  await page.getByTestId("phone-tab-needs").tap();
+  await page.locator(".ph-needs").getByRole("button", { name: "Allow once" }).tap();
+  await expect.poll(icon).toBe(0);
+  await expect(page).toHaveTitle("omher");
+  await page.late.cut(); // what waits is not known without the link: the number stays as it is
+  await page.evaluate(() => { (window as any).__icon = 3; });
+  await front(page, true);
+  await page.waitForTimeout(200);
+  expect(await icon()).toBe(3);
   await page.context().close();
 });
 
