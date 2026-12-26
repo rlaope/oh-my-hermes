@@ -861,6 +861,18 @@ def _check_parent_lineage(
     return True, "", resolved
 
 
+def _verification_workspace(snapshot: Mapping[str, Any], contract: Mapping[str, Any],
+                            override: str | Path | None = None) -> Path | None:
+    # A card follows Hermes' assignment, never the caller's current directory.
+    raw = str(snapshot.get("workspace_path") or "").strip()
+    if override is not None and not contract.get("card"):
+        raw = str(override)
+    ws = Path(raw).expanduser() if raw else None
+    if ws is None or (contract.get("card") and not ws.is_absolute()) or not ws.is_dir():
+        return None
+    return ws
+
+
 def verify_kanban_task(
     *,
     omh_home: str | Path,
@@ -897,10 +909,14 @@ def verify_kanban_task(
     if target_run_id is None:
         raise ValueError(f"missing_active_run:{clean_tid}")
 
-    ws_raw = str(workdir_override) if workdir_override is not None else str(snapshot.get("workspace_path") or "")
-    ws = Path(ws_raw).expanduser() if ws_raw else None
-    if ws is None or not ws.is_dir():
+    ws = _verification_workspace(snapshot, contract, workdir_override)
+    if ws is None:
         raise ValueError(f"workspace_unavailable:{clean_tid}")
+    if workdir_override is not None and contract.get("card"):
+        requested = Path(workdir_override).expanduser()
+        if not requested.is_dir() or not ws.samefile(requested):
+            raise ValueError(f"workspace_mismatch:{clean_tid}; work and verify in the card workspace; "
+                             "for isolated development use workspace_kind worktree at creation")
 
     outputs = {cmd["deliverable"] for cmd in commands if "deliverable" in cmd}
     if outputs:
@@ -1253,9 +1269,8 @@ def evaluate_completion_gate(
     if contract.get("card_problem"):
         return False, "no_card_contract", str(contract["card_problem"])
 
-    ws_raw = str(snapshot.get("workspace_path") or "").strip()
-    ws = Path(ws_raw).expanduser() if ws_raw else None
-    if ws is None or not ws.is_dir():
+    ws = _verification_workspace(snapshot, contract)
+    if ws is None:
         return False, "workspace_unavailable", f"task {clean_tid} has no readable git workspace"
     as_it_is = _as_it_is(ws, contract)
     current_head, clean_now, clean_err = _commit_state(ws, as_it_is)
@@ -1618,6 +1633,7 @@ def worker_lineage_context_line(*, omh_home: str | Path, hermes_home: str | Path
     return (
         f"[OMH kanban lifecycle] Task {task_id} on board {board_name} requires {needs} "
         f"`omh coding verify-task --board {board_name} --task-id {task_id}` before completion/review.{lineage_note}"
+        + (" Work, commit and verify in HERMES_KANBAN_WORKSPACE, not a second checkout." if contract.get("card") else "")
     )
 
 
