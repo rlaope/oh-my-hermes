@@ -1040,6 +1040,7 @@
     term_theme_picture: notHere("Terminal themes kept as files", "파일로 저장한 터미널 테마", "ファイルに保存したターミナルのテーマ", "以文件保存的终端主题"),
     term_theme_pick_picture: notHere("Terminal themes kept as files", "파일로 저장한 터미널 테마", "ファイルに保存したターミナルのテーマ", "以文件保存的终端主题"),
     term_theme_put_picture: notHere("Terminal themes kept as files", "파일로 저장한 터미널 테마", "ファイルに保存したターミナルのテーマ", "以文件保存的终端主题"),
+    term_theme_choice: notHere("Terminal themes kept as files", "파일로 저장한 터미널 테마", "ファイルに保存したターミナルのテーマ", "以文件保存的终端主题"),
     // Mobile remote web preview: authenticates against this server's loopback-only /api/preview/session reverse proxy.
     preview_proxy_start: async (args) => {
       const port = Number(args?.port);

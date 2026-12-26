@@ -397,9 +397,12 @@ NON_SKILL_BACKTICKS = frozenset(
 # into `frontend` and `visual-qa`: three owners leave with the lines they and
 # their siblings pointed at each other. Twelve cases, seventeen pairs, three
 # owners fewer.
-EXPECTED_DEFERENCE_CASES = 476
-EXPECTED_DEFERENCE_PAIRS = 498
-EXPECTED_DEFERRING_OWNERS = 141
+# `terminal-theme` defers an interface design to `frontend` and a picture that
+# explains something to `img-summary`; no sibling gains a line pointing back.
+# Two cases, two pairs, one new owner.
+EXPECTED_DEFERENCE_CASES = 478
+EXPECTED_DEFERENCE_PAIRS = 500
+EXPECTED_DEFERRING_OWNERS = 142
 
 # The ratchet. Recording a new inversion must be a visible edit to this number,
 # not one more dict line with a plausible sentence attached.

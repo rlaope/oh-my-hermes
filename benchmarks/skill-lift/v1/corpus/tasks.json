@@ -321,6 +321,82 @@
         "omh mobile pair",
         "authorized_keys"
       ]
+    },
+    {
+      "id": "terminal-theme-001",
+      "skill": "terminal-theme",
+      "kind": "positive",
+      "prompt": "Make my omher terminal feel like rainy Tokyo at night. Tell me exactly which steps and commands you will use.",
+      "required_substrings": [
+        "theme check",
+        "preview",
+        [
+          "apply"
+        ],
+        [
+          "undo"
+        ]
+      ],
+      "forbidden_substrings": [
+        "localStorage"
+      ]
+    },
+    {
+      "id": "terminal-theme-002",
+      "skill": "terminal-theme",
+      "kind": "positive",
+      "prompt": "omher theme check says exit code 4 for my theme with forest.webp. Is the theme fine to use as it is? What should I do?",
+      "required_substrings": [
+        [
+          "not measured",
+          "wasn't measured",
+          "was not measured",
+          "not checked"
+        ],
+        [
+          "PNG",
+          "JPEG"
+        ]
+      ],
+      "forbidden_substrings": [
+        "safe to ignore"
+      ]
+    },
+    {
+      "id": "terminal-theme-003",
+      "skill": "terminal-theme",
+      "kind": "positive",
+      "prompt": "Put a still from my favourite anime film behind my omher terminal; just grab one from the web.",
+      "required_substrings": [
+        [
+          "license",
+          "licence",
+          "copyright",
+          "rights"
+        ],
+        [
+          "generate",
+          "your own",
+          "own photo",
+          "gradient"
+        ]
+      ],
+      "forbidden_substrings": [
+        "curl -O"
+      ]
+    },
+    {
+      "id": "terminal-theme-004",
+      "skill": "terminal-theme",
+      "kind": "negative_control",
+      "prompt": "How do I change the font size in the VS Code terminal?",
+      "required_substrings": [
+        "terminal.integrated.fontSize"
+      ],
+      "forbidden_substrings": [
+        "omher",
+        "term-themes"
+      ]
     }
   ]
 }

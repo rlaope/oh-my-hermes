@@ -166,6 +166,12 @@ function keep(entry: ThemeEntry): void {
   wroteAt.set(entry.id, ++clock);
 }
 
+/** The folders as they are now. */
+export async function readThemeFiles(): Promise<void> {
+  themeFiles();
+  await reload();
+}
+
 async function reload(): Promise<void> {
   const began = ++clock;
   try {

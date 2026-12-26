@@ -4811,12 +4811,19 @@ class AnUncleanEndAsksWhatComesBack(unittest.TestCase):
 
     def test_only_the_lock_holder_reads_writes_or_removes_the_mark(self) -> None:
         self.assertIn('home.join(".omher").join("running.lock")', self.mark)
-        lock = self.mark.split("pub fn take_lock(home: &Path)", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("    lock(&path)", self.mark.split("pub fn take_lock(home: &Path)", 1)[1].split("\n}\n", 1)[0])
+        lock = self.mark.split("pub fn lock(path: &Path)", 1)[1].split("\n}\n", 1)[0]
         self.assertIn("libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB)", lock)
         self.assertIn("open.share_mode(0);", lock)
         launched = self.mark.split("pub fn launched(home: Option<PathBuf>)", 1)[1].split("\n}\n", 1)[0]
         # without the lock: a clean end, and no Run, so nothing is written, cleared or written again later
-        self.assertLess(launched.index("take_lock(&h)"), launched.index("launch_in(&home"))
+        self.assertLess(launched.index("take_lock_at_start(&h)"), launched.index("launch_in(&home"))
+        self.assertIn("        take_lock(home)\n", self.mark.split("fn take_lock_at_start(home: &Path)", 1)[1].split("\n}\n", 1)[0])
+        # who only asks (rule 120) takes no exclusive lock and makes no file
+        held = self.mark.split("pub fn held(home: &Path)", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("libc::LOCK_SH | libc::LOCK_NB", held)
+        for never in ("LOCK_EX", ".create(", ".write("):
+            self.assertNotIn(never, held)
         self.assertIn("*LOCK.lock().unwrap_or_else(|e| e.into_inner()) = Some(lock);", launched)
         for f in ("pub fn ended_cleanly()", "pub fn running_again()"):
             self.assertIn("let Some(run) = run.as_mut()", self.mark.split(f, 1)[1].split("\n}\n", 1)[0], f)
@@ -9541,14 +9548,15 @@ class ReadOnlyCommandLine(unittest.TestCase):
     def test_the_rule_names_the_command_line(self) -> None:
         doc = DOC.read_text(encoding="utf-8")
         rule = doc.split("The omher binary has a read-only command line for agents and scripts (`cli.rs`, `cli_main`)", 1)[1].split("\n", 1)[0]
-        for part in ("`ls`, `status`, `open`, `help`, `--help`, `--skill` or `--layout-skill`", "`layout::LAYOUT_GUIDE`", "never its last printed line, `last_request`", "never a shell string",
-                     "writes nothing, uses no network, starts no app process, bridge, daemon or socket",
+        for part in ("`ls`, `status`, `open`, `theme`, `help`, `--help`, `--skill` or `--layout-skill`", "`layout::LAYOUT_GUIDE`", "never its last printed line, `last_request`", "never a shell string",
+                     "writes nothing, and all of it uses no network, starts no app process, bridge, daemon or socket", "`theme_cli.rs`", "change only the choice file of rule 120",
+                     "unless `--allow-findings` is given", "a name that is no id reads nothing",
                      "`omher daemon`, `attach` and `kill`", 'Settings › Terminal "Local PTY daemon"'):
             self.assertIn(part, rule, part)
 
     def test_only_its_own_words_and_only_before_the_app(self) -> None:
         self.assertIn(
-            'pub const COMMANDS: [&str; 10] = [\n    "ls", "status", "open", "help", "--help", "--skill", "--layout-skill",\n    "daemon", "attach", "kill",\n];',
+            'pub const COMMANDS: [&str; 11] = [\n    "ls", "status", "open", "help", "--help", "--skill", "--layout-skill",\n    "theme",\n    "daemon", "attach", "kill",\n];',
             self.code,
         )
         for removed in ("fn cmd_run(", "fn cmd_wait(", "fn cmd_read(", "fn cmd_send("):
@@ -9579,6 +9587,16 @@ class ReadOnlyCommandLine(unittest.TestCase):
         self.assertIn('json!({"id": r.id, "state": r.state, "cli": r.cli, "title": r.title, "folder": r.folder, "wait_kind": r.wait_kind, "written_at": r.written_at, "stale": r.stale})', self.code)
         self.assertNotIn("last_line", self.code)
         self.assertNotIn("last_request", self.code)
+
+    def test_theme_writes_only_its_drawing_and_the_choice(self) -> None:
+        for name in ("theme_cli.rs", "theme_check.rs", "theme_picture.rs", "srgb_profile.rs", "theme_preview.rs", "veil.rs"):
+            code = (SHELL / name).read_text(encoding="utf-8").split("#[cfg(test)]\nmod tests", 1)[0]
+            for banned in ("fs::", "OpenOptions", "Command", "TcpStream", "UdpSocket", "reqwest", "tauri::", "term_themes::save", "put_picture"):
+                self.assertNotIn(banned, code, f"{name}: {banned}")
+            self.assertEqual(code.count("atomic_write_owner_only"), 1 if name == "theme_cli.rs" else 0, name)
+        cli = (SHELL / "theme_cli.rs").read_text(encoding="utf-8")
+        self.assertIn("term_themes::root(home).join(id).join(PREVIEW)", cli)
+        self.assertIn("term_choice::apply(home, theme)", cli)
 
     def test_open_is_one_checked_url_and_no_shell(self) -> None:
         self.assertEqual(self.code.count("Command::new("), 1)
@@ -10627,7 +10645,7 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         "113. Remote Web Mode is opt-in",
         "enforces per-request CSP `'nonce-'`",
         "delete window.__OMHER_PHONE_TOKEN__",
-        "refusing all 46 `PHONE_REFUSED_COMMANDS`",
+        "refusing all 47 `PHONE_REFUSED_COMMANDS`",
         "dual enforcement of 9 `PHONE_REFUSED_OPS`",
         "114. Self-hosted RFC 8030/8291/8292 Web Push notifications",
         "No third-party webhook integrations (Slack, Discord, Telegram, ntfy, or generic webhooks) are present.",
@@ -10685,8 +10703,8 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         m_rust = re.search(r"const PHONE_REFUSED_COMMANDS:\s*\[&str;\s*(\d+)\]\s*=\s*\[(.*?)\];", lib_rs, re.S)
         self.assertIsNotNone(m_rust, "PHONE_REFUSED_COMMANDS missing from src-tauri/src/lib.rs")
         rust_cmds = re.findall(r'"([^"]+)"', m_rust.group(2))
-        self.assertEqual(int(m_rust.group(1)), 46)
-        self.assertEqual(len(rust_cmds), 46)
+        self.assertEqual(int(m_rust.group(1)), 47)
+        self.assertEqual(len(rust_cmds), 47)
         self.assertEqual(len(rust_cmds), len(set(rust_cmds)))
         for cmd in phone_local:
             if cmd == "bridge_url" or cmd.startswith("plugin:"):
@@ -10814,7 +10832,12 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
             "Whatever a file says, the page raises the veil over a background until body text reads at 4.5:1.",
             "is picked in the system's own file dialog, which the desktop shell opens: the page never names or hears a path.",
             "deletes it only when omher put it there and it is unchanged since; any other file in the folder stays.",
-            "The five `term_theme*` commands are refused to a phone, whose page has no theme files and no background.",
+            "The six `term_theme*` commands are refused to a phone, whose page has no theme files and no background.",
+            "On the desktop that file counts and the page's record follows it, at once or at omher's next start.",
+            "while it is missing or not valid nothing changes and nothing is written until a pick.",
+            "An apply from outside changes the look omher is in, whatever the theme's kind: the one it said last when it is closed, and the one it says next when it never said one.",
+            "Settings then says that the theme was not picked there, with Undo and Keep it, and a pick by the person ends the undo. No theme file is written by any of it.",
+            "Whether an omher runs to show it is asked of the run lock of rule 36 in the same home, never of the names of processes, and nothing is held or made by asking.",
         ):
             self.assertIn(_flat(snippet), text)
         shell = (self.omher / "src-tauri" / "src" / "term_themes.rs").read_text(encoding="utf-8")
@@ -10828,6 +10851,13 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
             self.assertIn(limit, shell)
         self.assertIn("layout::atomic_write_owner_only(home, &dir.join(\"theme.json\")", shell)
         self.assertIn("layout::open_regular_no_follow(path)", shell)
+        choice = (self.omher / "src-tauri" / "src" / "term_choice.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        self.assertIn("layout::atomic_write_owner_only(home, &path(home), body.as_bytes())", choice)
+        self.assertIn("term_themes::is_plain_dir(&layout::config_dir(home)).then(|| term_themes::read_plain(&path(home), MAX_FILE))", choice)
+        self.assertNotIn("fs::", choice)
+        # one change at a time in every process, and no lock taken through a link
+        self.assertIn("layout::ensure_safe_target(home, &at)", choice)
+        self.assertIn("let _turn = turn(home)?;\n    let was = read(home);", choice)
         host = (self.omher / "src" / "sessions" / "theme-host.ts").read_text(encoding="utf-8")
         self.assertIn('typeof window === "undefined" || phonePage()) return null', host)
 

@@ -6,6 +6,22 @@
 import { phonePage } from "../app/remote";
 import type { FileTheme, ThemeEntry } from "./term/theme-files";
 
+/** Which theme is in use under omher's dark and light look, as the shell keeps it in a file `omher theme apply` and
+ *  `undo` change too (term_choice.rs), and each apply from outside that can still be undone. null: it does not say, and
+ *  the page's own record holds. */
+export interface ThemeChoice {
+  version: 1;
+  dark: string | null;
+  light: string | null;
+  mode: "dark" | "light" | null;
+  undo: { slot: "dark" | "light"; id: string; was: string | null }[];
+}
+export type ThemeAct =
+  | { act: "read"; dark: string; light: string; mode: "dark" | "light" }
+  | { act: "pick"; slot: "dark" | "light"; id: string; mode: "dark" | "light" }
+  | { act: "keep" }
+  | { act: "undo" };
+
 export interface ThemeHost {
   read(): Promise<ThemeEntry[]>;
   /** Hear that something in the folders changed. */
@@ -18,6 +34,8 @@ export interface ThemeHost {
   pickPicture(title: string): Promise<ArrayBuffer | null>;
   /** Put a JPEG in a theme's folder and hear its file name. */
   putPicture(id: string, jpeg: Uint8Array): Promise<string>;
+  /** Tell or change which theme is in use; what holds then. */
+  choice(act: ThemeAct): Promise<ThemeChoice>;
 }
 
 declare global {
@@ -39,6 +57,7 @@ const tauriHost: ThemeHost = {
     return bytes.byteLength ? bytes : null;
   },
   putPicture: async (id, jpeg) => (await core()).invoke<string>("term_theme_put_picture", jpeg, { headers: { theme: id } }),
+  choice: async (act) => (await core()).invoke<ThemeChoice>("term_theme_choice", { act }),
 };
 
 export function themeHost(): ThemeHost | null {
