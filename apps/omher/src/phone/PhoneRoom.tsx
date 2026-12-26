@@ -57,14 +57,20 @@ export function PhoneRoom({ id }: { id: string }) {
     if (!host || !words || sending) return;
     setSending(true);
     change("");
+    let restored = false; // the store puts a refused message back itself when nothing was typed since
+    const onRestore = () => {
+      restored = true;
+      setText(getDraft(key));
+    };
     try {
-      await s.roomsSend(host, id, words);
+      const res = await s.roomsSend(host, id, words, { onRestore });
+      if (!res.accepted) throw new Error(t("botmsg.notSent"));
       atEnd.current = true;
       setError(null);
       load();
     } catch (e) {
       const since = getDraft(key); // typed while it went out
-      change(since ? `${words}\n${since}` : words);
+      if (!restored) change(since ? `${words}\n${since}` : words);
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setSending(false);

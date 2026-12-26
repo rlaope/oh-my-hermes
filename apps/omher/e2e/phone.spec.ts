@@ -30,7 +30,7 @@ async function mock(op: string, params: Record<string, unknown> = {}): Promise<a
   return reply.result;
 }
 
-type Look = { width?: number; height?: number; lang?: string; theme?: string; storage?: Record<string, string>; path?: string; slow?: string[]; refuse?: string[] };
+type Look = { width?: number; height?: number; lang?: string; theme?: string; storage?: Record<string, string>; path?: string; slow?: string[]; refuse?: Record<string, object> };
 async function open(browser: Browser, o: Look = {}): Promise<Page & { ops: Set<string>; urls: string[]; late: Awaited<ReturnType<typeof slow>> }> {
   const context = await browser.newContext({
     baseURL: ORIGIN,
@@ -221,9 +221,9 @@ test("a folder chat's ask is answered in Needs you, and nothing there or in its 
   await page.context().close();
 });
 
-/** A slow link: the bridge's answers to these ops wait until let go, those to `refuse` as a refusal. `cut` drops it for
+/** A slow link: the bridge's answers to these ops wait until let go, and `refuse` gives an op an answer of its own. `cut` drops it for
  *  good. */
-async function slow(page: Page, ops: string[], refuse: string[] = []) {
+async function slow(page: Page, ops: string[], refuse: Record<string, object> = {}) {
   const kept: (() => void)[] = [];
   const links = new Set<() => Promise<void>>();
   let open = false, down = false;
@@ -234,7 +234,7 @@ async function slow(page: Page, ops: string[], refuse: string[] = []) {
     links.add(async () => { await ws.close(); await server.close(); });
     ws.onMessage((m) => {
       const f = JSON.parse(String(m));
-      if (refuse.includes(f.op)) return void kept.push(() => ws.send(JSON.stringify({ id: f.id, ok: false, error: { code: "bad_request", message: "refused" } })));
+      if (refuse[f.op]) return void kept.push(() => ws.send(JSON.stringify({ id: f.id, ...refuse[f.op] })));
       if (ops.includes(f.op)) waiting.add(f.id);
       server.send(m);
     });
@@ -419,18 +419,22 @@ test("words typed in a room while a message goes out stay, and a refused message
   await expect(box).toHaveValue("second");
   await page.context().close();
 
-  const refused = await open(browser, { slow: ["rooms.send"], refuse: ["rooms.send"] });
-  await refused.getByTestId(`phone-room-${id}`).tap();
-  const again = refused.getByTestId("phone-room-input");
-  await again.fill("third");
-  await refused.getByTestId("phone-room-send").tap();
-  await expect(again).toHaveValue("");
-  await again.fill("typed since");
-  await expect.poll(() => refused.late.kept.length).toBe(1);
-  refused.late.letGo();
-  await expect(again).toHaveValue("third\ntyped since");
-  await expect(refused.locator(".ph-err")).toBeVisible();
-  await refused.context().close();
+  const no = [{ ok: false, error: { code: "bad_request", message: "refused" } }, { ok: true, result: { accepted: false, driver_started: false } }];
+  for (const answer of no)
+    for (const since of ["", "typed since"]) {
+      const refused = await open(browser, { slow: ["rooms.send"], refuse: { "rooms.send": answer } });
+      await refused.getByTestId(`phone-room-${id}`).tap();
+      const again = refused.getByTestId("phone-room-input");
+      await again.fill("third");
+      await refused.getByTestId("phone-room-send").tap();
+      await expect(again).toHaveValue("");
+      if (since) await again.fill(since);
+      await expect.poll(() => refused.late.kept.length).toBe(1);
+      refused.late.letGo();
+      await expect(refused.locator(".ph-err")).toBeVisible();
+      await expect(again).toHaveValue(since ? `third\n${since}` : "third");
+      await refused.context().close();
+    }
 });
 
 test("a new room message leaves a person who reads further up where they are", async ({ browser }) => {
