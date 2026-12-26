@@ -569,7 +569,7 @@ class SiteLine(SecureCase):
                 self.assertTrue(site["origin"].isascii())
 
     def test_an_unreadable_site_has_no_card(self):
-        for origin in (None, 5, "", "example.com", "file:///etc", "javascript:alert(1)", "https://", "https://a@b.com",
+        for origin in (None, 5, "", "example.com", "file:///etc", "javascript:alert(1)", "https://", "https://a@b.test",
                        "https://a.com/login", "https://a.com?x", "https://a.com#x", "https://a b.com", "https://a.com\n",
                        "https://a.com:99999", "https://a\u202eb.com", "https://" + "a" * 600):
             with self.subTest(origin=origin):
