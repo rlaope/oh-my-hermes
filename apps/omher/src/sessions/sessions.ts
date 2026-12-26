@@ -41,7 +41,8 @@ import { onTermSettings, readTermSettings } from "./term/settings";
 import { forgetHistory, pruneHistory, restoredText, trackHistory, watchHistorySetting } from "./term/history";
 import { markRestored } from "./term/engine-restored";
 import { savedPanelKeys } from "../terminal/state";
-import { termTheme } from "./term/themes";
+import { onThemeFiles } from "./term/theme-files";
+import { termLook, termTheme } from "./term/themes";
 import { pagePalette } from "../theme/pagePalette";
 import { getShellHost, learnThisHost } from "../terminal/host";
 import { onSessionFg } from "./fg";
@@ -2247,7 +2248,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   };
 
   const mount = ([{ Terminal }, { FitAddon }]: Xterm, id: string, container: HTMLElement, quiet = false): (() => void) => {
-    const settings = readTermSettings();
+    const settings = termLook(look, readTermSettings());
     const theme = termTheme(look, settings);
     let t = terms.get(id);
     const fresh = !t;
@@ -2309,7 +2310,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       });
       // a parked terminal made again: the same options and handlers, at the size it had, where it was
       tt.remake = ({ cols, rows }) => {
-        const s = readTermSettings();
+        const s = termLook(look, readTermSettings());
         const th = termTheme(look, s);
         const next = make({ ...termOptions(th, s), cols, rows });
         tt.raw = next.term;
@@ -2467,7 +2468,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     void Promise.all([loadXterm(), restoredText(host, id)]).then(([[{ Terminal: Term }, { FitAddon }], text]) => {
       if (gone) return;
       if (!text) return shown(false);
-      const s = readTermSettings();
+      const s = termLook(mode, readTermSettings());
       const theme = termTheme(mode, s);
       const t = (term = new Term({ ...termOptions(theme, s), disableStdin: true, cursorBlink: false }));
       const fit = new FitAddon();
@@ -3502,7 +3503,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
 
   /** Every open terminal takes the look again: the app theme changed, or a terminal setting did. */
   const relook = () => {
-    const settings = readTermSettings();
+    const settings = termLook(look, readTermSettings());
     const theme = termTheme(look, settings);
     for (const t of terms.values()) {
       if (isParked(t.raw)) continue; // takes the look when it is made again
@@ -3529,6 +3530,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     relook();
   };
   onTermSettings(relook);
+  onThemeFiles(relook); // the picked theme's file changed
   onBackdrop(relook); // its picture came
 
   return {

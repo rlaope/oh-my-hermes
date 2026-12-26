@@ -18,22 +18,25 @@ import { t, type Key } from "../i18n";
 import { searchKey } from "../lib/textMatch";
 import { SHORTCUTS } from "./shortcuts";
 
-/** What the conditions read: the platform, the server mode, whether this computer listed its shells, the bots. */
+/** What the conditions read: the platform, the server mode, whether this computer listed its shells, whether it keeps terminal themes as files, the bots. */
 export type SearchCtx = {
   mac: boolean;
   remote: boolean;
   shells: boolean;
+  themes: boolean;
   bots: readonly { name: string; display_name: string }[];
 };
 
-/** A row shown only on macOS, only in remote-only mode, only off it, or only once this computer's shells are known. */
-export type When = "mac" | "remote" | "local" | "shells";
+/** A row shown only on macOS, only in remote-only mode, only off it, only once this computer's shells are known, or
+ *  only where terminal themes can be files. */
+export type When = "mac" | "remote" | "local" | "shells" | "themes";
 
 const HOLDS: Record<When, (c: SearchCtx) => boolean> = {
   mac: (c) => c.mac,
   remote: (c) => c.remote,
   local: (c) => !c.remote,
   shells: (c) => c.shells,
+  themes: (c) => c.themes,
 };
 
 export type RowDef = { title: Key; alias: Key; when?: When };
@@ -127,7 +130,7 @@ export const SETTING_ROWS: Record<"accounts" | "bot" | "general" | "usage" | "me
   ],
   terminal: [
     { title: "term.theme", alias: "term.themeAlias" },
-    { title: "term.bg", alias: "term.bgAlias" },
+    { title: "term.bg", alias: "term.bgAlias", when: "themes" },
     { title: "term.text", alias: "term.textAlias" },
     { title: "term.font", alias: "term.fontAlias" },
     { title: "term.fontSize", alias: "term.fontSizeAlias" },

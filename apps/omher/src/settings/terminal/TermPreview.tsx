@@ -8,8 +8,7 @@ import { backdropVersion, onBackdrop } from "../../sessions/term/backdrop";
 import { applyLook, termOptions } from "../../sessions/term/look";
 import { termFontsReady } from "../../sessions/term/fonts";
 import { SAMPLE_COLS, SAMPLE_ROWS, SAMPLE_SELECT, SAMPLE_WIDE_COLS, termSample } from "../../sessions/term/look-sample";
-import type { TermSettings } from "../../sessions/term/settings";
-import type { TermTheme } from "../../sessions/term/themes";
+import type { TermLook, TermTheme } from "../../sessions/term/themes";
 import { t } from "../../i18n";
 
 // xterm draws no cursor until its terminal has had the keyboard once, and the preview never has it. Leaving the
@@ -17,7 +16,7 @@ import { t } from "../../i18n";
 // in use, so the picked cursor shape shows.
 const SHOW_CURSOR = "\x1b[?47l";
 
-export function TermPreview({ theme, settings }: { theme: TermTheme; settings: TermSettings }) {
+export function TermPreview({ theme, settings }: { theme: TermTheme; settings: TermLook }) {
   const host = useRef<HTMLDivElement>(null);
   const live = useRef<{ term: Terminal; fit: FitAddon } | null>(null);
   // the background's picture came (it is loaded the first time a terminal asks for it)

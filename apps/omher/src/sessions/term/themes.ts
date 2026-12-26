@@ -2,7 +2,8 @@
 // the person's pick for the app theme in force (Settings), else omher's own. omher's two come first; the rest are
 // Orca's palettes, carried over by scripts/import-orca-themes.mjs into themes-orca.ts.
 import type { ITheme } from "@xterm/xterm";
-import type { TermCustomTheme, TermSettings } from "./settings";
+import { readTermSettings, writeTermSettings, type TermCustomTheme, type TermSettings } from "./settings";
+import { editThemeFile, themeFile, type FileBackground, type FileLook, type FileTheme, type ThemeFile } from "./theme-files";
 import { ORCA_TERM_THEMES } from "./themes-orca";
 import { pagePalette } from "../../theme/pagePalette";
 
@@ -209,12 +210,15 @@ export const CUSTOM_THEME_ID = "custom";
  *  light, read from its background); the cursor's text is the background. */
 export function customTermTheme(c: TermCustomTheme): TermTheme {
   const kind = isLightBackground(c.colors.background ?? "#000000") ? "light" : "dark";
-  const base = kind === "light" ? OMHER_LIGHT : OMHER_DARK;
-  const theme: ITheme = { ...base, ...c.colors };
-  if (!c.colors.cursorAccent) theme.cursorAccent = theme.background;
-  // an imported selection is opaque; the inactive one is it, fainter
-  if (c.colors.selectionBackground) theme.selectionInactiveBackground = `${c.colors.selectionBackground}99`;
-  return { id: CUSTOM_THEME_ID, name: c.name, kind, theme };
+  return { id: CUSTOM_THEME_ID, name: c.name, kind, theme: colorsOver(kind === "light" ? OMHER_LIGHT : OMHER_DARK, c.colors) };
+}
+
+function colorsOver(base: ITheme, colors: ITheme): ITheme {
+  const theme: ITheme = { ...base, ...colors };
+  if (!colors.cursorAccent) theme.cursorAccent = theme.background;
+  // a selection given as #rrggbb is opaque; the inactive one is it, fainter
+  if (colors.selectionBackground) theme.selectionInactiveBackground = `${colors.selectionBackground}99`;
+  return theme;
 }
 
 /** The id the colours edited by hand (Customize colours) are picked by, one set per app theme. */
@@ -224,8 +228,44 @@ const borders = new WeakMap<ITheme, string>();
 /** The pane border (split dividers) an edited theme sets; undefined: the page's own line colour. */
 export const themeBorder = (theme: ITheme): string | undefined => borders.get(theme);
 
-/** A catalog or imported theme by id; omher's own for `mode` when it is not there. */
+/** What the settings hold for a theme kept as a file (theme-files.ts): this and its folder's name. */
+const FILE_PREFIX = "file:";
+export const fileThemeId = (folder: string): string => FILE_PREFIX + folder;
+
+const drawn = new Map<string, { key: string; made: TermTheme }>();
+/** A theme kept as a file, as a catalog entry: a colour it leaves out is omher's own of its kind, as drawn now. The same
+ *  object while its colours are the same: a terminal handed a new one draws all its glyphs again. */
+export function fileTermTheme(f: ThemeFile): TermTheme | null {
+  const t = f.theme;
+  if (!t) return null;
+  const key = JSON.stringify([t.name, t.kind, t.colors, pagePalette()]);
+  const had = drawn.get(f.id);
+  if (had?.key === key) return had.made;
+  const { border, ...colors } = t.colors ?? {};
+  const theme = colorsOver(termThemeAsDrawn(termThemeById(`omher-${t.kind}`)!).theme, colors);
+  if (border) borders.set(theme, border);
+  const made: TermTheme = { id: fileThemeId(f.id), name: t.name, kind: t.kind, theme };
+  drawn.set(f.id, { key, made });
+  return made;
+}
+
+/** The name, kind and colours a theme has when it is written to a file. omher's own colours are left out, so a theme
+ *  made from them goes on following the colour set. */
+export function themeForFile(mode: "dark" | "light", t: TermTheme, s: TermSettings): Pick<FileTheme, "name" | "kind"> & { colors: NonNullable<FileTheme["colors"]> } {
+  if (t.base) {
+    const base = themeForFile(mode, t.base, s);
+    return { ...base, colors: { ...base.colors, ...s.edits[mode]?.colors } };
+  }
+  if (t.id === CUSTOM_THEME_ID) return { name: t.name, kind: t.kind, colors: { ...s.custom?.colors } };
+  if (t.id === "omher-dark" || t.id === "omher-light") return { name: t.name, kind: t.kind, colors: {} };
+  return { name: t.name, kind: t.kind, colors: { ...(t.theme as NonNullable<FileTheme["colors"]>) } };
+}
+
+/** A catalog or imported theme, or one kept as a file, by id; omher's own for `mode` when it is not there. */
 function basePick(mode: "dark" | "light", id: string, s: TermSettings): TermTheme {
+  const file = id.startsWith(FILE_PREFIX) ? themeFile(id.slice(FILE_PREFIX.length)) : undefined;
+  const kept = file && fileTermTheme(file);
+  if (kept) return kept;
   if (id === CUSTOM_THEME_ID && s.custom) return customTermTheme(s.custom);
   return termThemeById(id) ?? termThemeById(mode === "light" ? "omher-light" : "omher-dark")!;
 }
@@ -255,6 +295,44 @@ export function termThemePick(mode: "dark" | "light", s: TermSettings): TermThem
 /** The theme a terminal uses under app theme `mode`. */
 export function termTheme(mode: "dark" | "light", s: TermSettings): ITheme {
   return termThemePick(mode, s).theme;
+}
+
+/** What is behind the terminals (backdrop.ts): the picked file's background, a picture with whose it is and which. */
+export type TermBackground = Exclude<FileBackground, { type: "image" }> | (Extract<FileBackground, { type: "image" }> & { id: string; picture: string });
+/** The settings a terminal is drawn with: the person's, with what the picked theme's file sets over them. */
+export type TermLook = TermSettings & { background?: TermBackground };
+
+const LOOK_KEYS = ["fontFamily", "fontSize", "lineHeight", "cursorStyle", "cursorBlink", "padding"] as const satisfies readonly (keyof FileLook)[];
+
+/** The file of the theme picked for app theme `mode`; undefined when that is not a file, or it cannot be drawn. */
+export function pickedFile(mode: "dark" | "light", s: TermSettings): (ThemeFile & { theme: FileTheme }) | undefined {
+  const id = mode === "light" ? s.themeLight : s.themeDark;
+  const f = id.startsWith(FILE_PREFIX) ? themeFile(id.slice(FILE_PREFIX.length)) : undefined;
+  return f?.theme ? (f as ThemeFile & { theme: FileTheme }) : undefined;
+}
+
+export function termLook(mode: "dark" | "light", s: TermSettings): TermLook {
+  const f = pickedFile(mode, s);
+  if (!f) return s;
+  const set = Object.fromEntries(LOOK_KEYS.filter((k) => f.theme[k] !== undefined).map((k) => [k, f.theme[k]])) as FileLook;
+  const b = f.theme.background;
+  return { ...s, ...set, background: b.type === "image" ? { ...b, id: f.id, picture: f.picture } : b };
+}
+
+/** The app theme in force, as the page has it (app/theme.ts). */
+const pageMode = (): "dark" | "light" => (typeof document !== "undefined" && document.documentElement?.dataset?.theme === "light" ? "light" : "dark");
+export const termLookNow = (): TermLook => termLook(pageMode(), readTermSettings());
+
+/** Change the look: what the picked theme's file sets is changed there, the rest in the person's settings. A font
+ *  emptied in a theme leaves the theme, and the person's own holds again. */
+export function writeTermLook(patch: FileLook, mode: "dark" | "light" = pageMode()): void {
+  const f = pickedFile(mode, readTermSettings());
+  const theirs = (k: string) => f?.theme[k as keyof FileLook] !== undefined;
+  const part = (inFile: boolean) => Object.entries(patch).filter(([k]) => theirs(k) === inFile);
+  const file = part(true).map(([k, v]) => [k, v === "" ? undefined : v]);
+  if (f && file.length) void editThemeFile(f.id, Object.fromEntries(file));
+  const own = part(false);
+  if (own.length) writeTermSettings(Object.fromEntries(own));
 }
 
 /** `#rgb`, `#rrggbb` or `#rrggbbaa` as channels 0..255; null for anything else. */

@@ -25,32 +25,6 @@ export const TERM_DIM = { min: 0.5, max: 1 } as const;
 /** The undo window after closing a TERMINALS row, in seconds (0: Off, the row's program ends at once). */
 export const TERM_UNDO_CLOSE: readonly number[] = [0, 5, 10];
 
-/** What is drawn behind the terminals (backdrop.ts). A picture is only ever an id here: the shell keeps the copy
- *  (`~/.omher/term-backgrounds`, rule 120), never a path or the bytes. Each kind keeps its own choices, so going back
- *  to one finds it as it was. */
-export type TermBackgroundKind = "none" | "gradient" | "image";
-export type TermFit = "cover" | "contain" | "tile";
-export type TermSoften = "none" | "light" | "strong";
-export const TERM_BACKGROUND_KINDS: readonly TermBackgroundKind[] = ["none", "gradient", "image"];
-export const TERM_FITS: readonly TermFit[] = ["cover", "contain", "tile"];
-export const TERM_SOFTENS: readonly TermSoften[] = ["none", "light", "strong"];
-/** How much of the theme's background covers what is behind it. The least is raised as the picture needs (veil.ts). */
-export const TERM_VEIL = { min: 0, max: 0.95 } as const;
-export interface TermBackground {
-  kind: TermBackgroundKind;
-  /** the gradient: two `#rrggbb` colours and the CSS angle in degrees */
-  from: string;
-  to: string;
-  angle: number;
-  /** the kept copy that is drawn; "" = none picked */
-  image: string;
-  /** the clear copy a softened `image` was made from, so Soften can change without picking again; "" = `image` is it */
-  source: string;
-  fit: TermFit;
-  soften: TermSoften;
-  veil: number;
-}
-
 export interface TermSettings {
   /** Theme ids from the catalog, one per app theme. */
   themeDark: string;
@@ -160,8 +134,6 @@ export interface TermSettings {
   vimPaneKeys: boolean;
   /** Draws a subtle 1.5px active focus accent border and 140ms pulse on the focused split pane. On by default. */
   focusBorder: boolean;
-  /** What is behind the terminals: nothing (the theme's background, as before), a gradient or a picture. */
-  background: TermBackground;
   /** Serialized mobile terminal key bar config (keyBarConfig.ts); null uses defaults. */
   keyBar: unknown | null;
 }
@@ -232,18 +204,6 @@ export const TERM_KEY = "omher.term";
  *  `Win`) until a run there has shown PowerShell's marks reaching omher through Windows' pseudo-console. */
 export const shellIntegrationDefault = (platform: string): boolean => !/^Win/.test(platform);
 
-export const TERM_BACKGROUND_DEFAULTS: TermBackground = {
-  kind: "none",
-  from: "#6c48b5",
-  to: "#a84e73",
-  angle: 135,
-  image: "",
-  source: "",
-  fit: "cover",
-  soften: "none",
-  veil: 0.8,
-};
-
 export const TERM_DEFAULTS: TermSettings = {
   themeDark: "omher-dark",
   themeLight: "omher-light",
@@ -285,7 +245,6 @@ export const TERM_DEFAULTS: TermSettings = {
   autoTileSplit: false,
   vimPaneKeys: false,
   focusBorder: true,
-  background: TERM_BACKGROUND_DEFAULTS,
   keyBar: null,
 };
 
@@ -322,25 +281,6 @@ export function parseCustomTheme(v: unknown): TermCustomTheme | null {
     if (typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c)) colors[k] = c.toLowerCase();
   }
   return name && Object.keys(colors).length ? { name, colors } : null;
-}
-
-/** An id as the shell makes them (term_background.rs); anything else, a path or an address included, is "". */
-const pictureId = (v: unknown): string => (typeof v === "string" && /^[0-9a-f]{32}$/.test(v) ? v : "");
-function parseTermBackground(v: unknown): TermBackground {
-  const o = (v && typeof v === "object" && !Array.isArray(v) ? v : {}) as Record<string, unknown>;
-  const d = TERM_BACKGROUND_DEFAULTS;
-  const colour = (c: unknown, or: string) => (typeof c === "string" && cleanHex(c)) || or;
-  return {
-    kind: one(o.kind, TERM_BACKGROUND_KINDS, d.kind),
-    from: colour(o.from, d.from),
-    to: colour(o.to, d.to),
-    angle: Math.round(num(o.angle, 0, 360, d.angle)),
-    image: pictureId(o.image),
-    source: pictureId(o.source),
-    fit: one(o.fit, TERM_FITS, d.fit),
-    soften: one(o.soften, TERM_SOFTENS, d.soften),
-    veil: Math.round(num(o.veil, TERM_VEIL.min, TERM_VEIL.max, d.veil) * 100) / 100,
-  };
 }
 
 /** Stored text or object -> settings, every field checked. */
@@ -402,7 +342,6 @@ export function parseTermSettings(raw: unknown): TermSettings {
     autoTileSplit: bool(o.autoTileSplit, d.autoTileSplit),
     vimPaneKeys: bool(o.vimPaneKeys, d.vimPaneKeys),
     focusBorder: bool(o.focusBorder, d.focusBorder),
-    background: parseTermBackground(o.background),
     keyBar: o.keyBar && typeof o.keyBar === "object" && !Array.isArray(o.keyBar) ? o.keyBar : null,
   };
 }

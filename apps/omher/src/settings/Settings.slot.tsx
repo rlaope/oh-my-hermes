@@ -5,6 +5,7 @@
 // The search field at the top of the list finds pages and settings (search.ts); while it holds a query its results
 // replace the list, and picking one opens its page and scrolls to the row, which lights up for a moment.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { themeHost } from "../sessions/theme-host";
 import "./settings.css";
 import type { SlotProps } from "../features";
 import type { Bot, ModelOptions } from "../lib/protocol";
@@ -87,7 +88,7 @@ export default function Settings({ page }: SlotProps["settings"]) {
   const remote = useServerMode().mode === "remote";
   const shells = useShells();
   const results = q.trim()
-    ? searchSettings(settingsEntries({ mac: isMacPlatform(), remote, shells: !!shells?.length, bots: s.bots }), q)
+    ? searchSettings(settingsEntries({ mac: isMacPlatform(), remote, shells: !!shells?.length, themes: !!themeHost(), bots: s.bots }), q)
     : null;
 
   // ⌘F / Ctrl+F while Settings is the surface in use (nothing focused, or focus in it); a terminal or the chat keeps

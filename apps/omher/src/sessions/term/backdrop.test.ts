@@ -1,16 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { backdropFor, onBackdrop, pictureMissing, resetBackdrop } from "./backdrop";
+import { backdropFor, onBackdrop, pictureFailed, resetBackdrop } from "./backdrop";
 import { contrastRatio, findColors } from "./find-colors";
 import { applyLook, termOptions } from "./look";
-import { parseTermSettings, TERM_DEFAULTS, type TermBackground, type TermSettings } from "./settings";
-import { solidBackground, termThemeById } from "./themes";
+import { TERM_DEFAULTS } from "./settings";
+import { solidBackground, termThemeById, type TermBackground, type TermLook } from "./themes";
 import type { Terminal } from "@xterm/xterm";
 
 const dark = termThemeById("omher-dark")!.theme;
 const light = termThemeById("omher-light")!.theme;
-const withBg = (b: Partial<TermBackground>): TermSettings => ({ ...TERM_DEFAULTS, background: { ...TERM_DEFAULTS.background, ...b } });
-const gradient = withBg({ kind: "gradient", from: "#ffffff", to: "#000000", angle: 90 });
-const ID = "0123456789abcdef0123456789abcdef";
+const withBg = (background: TermBackground): TermLook => ({ ...TERM_DEFAULTS, background });
+const bg = { type: "gradient", from: "#ffffff", to: "#000000", angle: 90, veil: 0.8 } as const;
+const gradient = withBg(bg);
 
 afterEach(() => {
   resetBackdrop();
@@ -19,35 +19,30 @@ afterEach(() => {
 
 describe("no background", () => {
   it("changes nothing: the theme object itself, and no option of its own", () => {
-    expect(TERM_DEFAULTS.background.kind).toBe("none");
+    expect(backdropFor(dark, withBg({ type: "none" }))).toBeNull();
     expect(backdropFor(dark, TERM_DEFAULTS)).toBeNull();
     const o = termOptions(dark, TERM_DEFAULTS);
     expect(o.theme).toBe(dark);
     expect("allowTransparency" in o).toBe(false);
   });
 
-  it("is what a picture that cannot be had is: no shell, none picked, a copy that is gone", async () => {
-    expect(backdropFor(dark, withBg({ kind: "image", image: ID }))).toBeNull(); // no shell here
-    const read = vi.fn(async () => Promise.reject(new Error("gone")));
-    vi.stubGlobal("window", { __omherPictureHost: { read } });
-    expect(backdropFor(dark, withBg({ kind: "image" }))).toBeNull();
-    expect(read).not.toHaveBeenCalled();
-    const s = withBg({ kind: "image", image: ID });
+  it("is what a picture that cannot be had is: no shell, or one that cannot be read", async () => {
+    const image: TermBackground = { type: "image", id: "mine", picture: "a1", file: "p.jpg", fit: "cover", soften: "none", veil: 0.8 };
+    expect(backdropFor(dark, withBg(image))).toBeNull(); // no shell here
+    const picture = vi.fn(async () => Promise.reject(new Error("gone")));
+    vi.stubGlobal("window", { __omherThemeHost: { picture } });
     const told = vi.fn();
     const off = onBackdrop(told);
-    expect(backdropFor(dark, s)).toBeNull();
-    expect(pictureMissing(s.background)).toBe(false); // on its way
+    expect(backdropFor(dark, withBg(image))).toBeNull();
+    expect(pictureFailed(image)).toBe(false); // on its way
     await vi.waitFor(() => expect(told).toHaveBeenCalledTimes(1));
     off();
-    expect(backdropFor(dark, s)).toBeNull();
-    expect(pictureMissing(s.background)).toBe(true);
-    expect(read).toHaveBeenCalledTimes(1);
-  });
-
-  it("is what a phone's page draws for a picture, whose copy is the server's", () => {
-    vi.stubGlobal("window", { __OMHER_RELAY__: "ws://x", __TAURI_INTERNALS__: {} });
-    expect(backdropFor(dark, withBg({ kind: "image", image: ID }))).toBeNull();
-    expect(backdropFor(dark, gradient)).not.toBeNull();
+    expect(backdropFor(dark, withBg(image))).toBeNull();
+    expect(pictureFailed(image)).toBe(true);
+    expect(picture).toHaveBeenCalledTimes(1);
+    // another picture in its place is another try
+    backdropFor(dark, withBg({ ...image, picture: "b2" }));
+    expect(picture).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -60,17 +55,17 @@ describe("a gradient behind the terminals", () => {
     expect(termOptions(dark, gradient)).toMatchObject({ allowTransparency: true, theme: b.theme, minimumContrastRatio: 4.5 });
     // the same object while nothing changed: a new one would make every terminal draw its glyphs again
     expect(backdropFor(dark, { ...gradient, fontSize: 20 })!.theme).toBe(b.theme);
-    expect(backdropFor(dark, withBg({ ...gradient.background, veil: 0.9 }))!.theme).not.toBe(b.theme);
+    expect(backdropFor(dark, withBg({ ...bg, veil: 0.9 }))!.theme).not.toBe(b.theme);
   });
 
   it("raises a veil too thin for the text, on a dark and on a light theme", () => {
     for (const th of [dark, light]) {
-      const b = backdropFor(th, withBg({ ...gradient.background, veil: 0 }))!;
+      const b = backdropFor(th, withBg({ ...bg, veil: 0 }))!;
       expect(b.veil).toBe(b.floor);
       expect(b.floor).toBeGreaterThan(0.4);
     }
     // a dark gradient under light text needs no veil at all
-    expect(backdropFor(dark, withBg({ kind: "gradient", from: "#000000", to: "#0a0a20", veil: 0.1 }))).toMatchObject({ veil: 0.1, floor: 0 });
+    expect(backdropFor(dark, withBg({ ...bg, from: "#000000", to: "#0a0a20", veil: 0.1 }))).toMatchObject({ veil: 0.1, floor: 0 });
   });
 
   it("goes on and off on an open terminal, and leaves nothing behind", () => {
@@ -102,16 +97,5 @@ describe("a gradient behind the terminals", () => {
     const c = findColors(b.theme);
     expect(c).toEqual(findColors({ ...dark, background: b.solid }));
     expect(contrastRatio(dark.foreground!, c.matchBackground)).toBeGreaterThanOrEqual(4.4);
-  });
-});
-
-describe("the saved choice", () => {
-  it("holds ids only, and falls back field by field", () => {
-    const b = (background: unknown) => parseTermSettings({ background }).background;
-    const d = TERM_DEFAULTS.background;
-    for (const bad of [undefined, null, 7, "image", [], {}]) expect(b(bad)).toEqual(d);
-    expect(b({ kind: "video", from: "red", to: "#FFFFFF", angle: 999, image: "/etc/passwd", source: "data:image/png;base64,AA", fit: "stretch", soften: true, veil: 7 })).toEqual({ ...d, to: "#ffffff", angle: 360, veil: 0.95 });
-    const good: TermBackground = { kind: "image", from: "#010203", to: "#040506", angle: 45, image: ID, source: ID.replace("0", "f"), fit: "tile", soften: "strong", veil: 0.65 };
-    expect(b(good)).toEqual(good);
   });
 });

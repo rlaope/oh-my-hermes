@@ -415,3 +415,17 @@
   font-size: 12px;
   color: var(--danger);
 }
+/* a theme folder whose file has a problem: which one, then what is wrong */
+.tm-bad {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 8px 0;
+  font-size: 12px;
+  color: var(--body);
+  overflow-wrap: anywhere;
+}
+.tm-bad b {
+  font-weight: 500;
+  color: var(--danger);
+}

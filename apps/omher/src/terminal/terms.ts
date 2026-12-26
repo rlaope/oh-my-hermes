@@ -14,7 +14,8 @@ import { onBackdrop } from "../sessions/term/backdrop";
 import { applyLook, termOptions } from "../sessions/term/look";
 import { termFontsReady } from "../sessions/term/fonts";
 import { onTermSettings, readTermSettings } from "../sessions/term/settings";
-import { termTheme } from "../sessions/term/themes";
+import { onThemeFiles } from "../sessions/term/theme-files";
+import { termLook, termTheme } from "../sessions/term/themes";
 import { t } from "../i18n";
 import { getShellHost } from "./host";
 import { GH_LOGIN_ENDED, closePane, ringPane, setPaneCwd, setPaneFg, setPaneSaid } from "./state";
@@ -97,7 +98,7 @@ function refit(p: PanelTerm): void {
 }
 
 function create([{ Terminal }, { FitAddon }]: Xterm, key: number, want: string | null): PanelTerm {
-  const settings = readTermSettings();
+  const settings = termLook(look, readTermSettings());
   const theme = termTheme(look, settings);
   const el = document.createElement("div");
   el.className = "term-host";
@@ -139,7 +140,7 @@ function create([{ Terminal }, { FitAddon }]: Xterm, key: number, want: string |
     fit: first.fit,
     // a parked terminal made again: the same options and handlers, at the size it had, where it was
     remake: ({ cols, rows }) => {
-      const s = readTermSettings();
+      const s = termLook(look, readTermSettings());
       const th = termTheme(look, s);
       const next = make({ ...termOptions(th, s), cols, rows });
       p.raw = next.term;
@@ -296,7 +297,7 @@ export function attachTerm(key: number, want: string | null, box: HTMLElement, m
       pt.raw.open(pt.el);
       pt.undo = afterOpen(pt.raw, pt.el, readTermSettings(), pt.remake);
     }
-    applyLook(pt.term, termTheme(look, readTermSettings()), readTermSettings());
+    applyLook(pt.term, termTheme(look, readTermSettings()), termLook(look, readTermSettings()));
     const isShown = desiredShown.get(key) ?? true;
     if (isShown) refit(pt);
     if (fresh) void start(key, pt, want, restored, gh);
@@ -369,7 +370,7 @@ export function disposeTerm(key: number): void {
 /** Every panel terminal takes the look again (the app theme or a terminal setting changed). */
 export function relookTerms(mode: "dark" | "light" = look): void {
   look = mode;
-  const settings = readTermSettings();
+  const settings = termLook(look, readTermSettings());
   const theme = termTheme(look, settings);
   for (const p of terms.values()) {
     if (isParked(p.raw)) continue; // takes the look when it is made again
@@ -378,6 +379,7 @@ export function relookTerms(mode: "dark" | "light" = look): void {
   }
 }
 onTermSettings(() => relookTerms());
+onThemeFiles(() => relookTerms()); // the picked theme's file changed
 onBackdrop(() => relookTerms()); // the background's picture came
 
 /** The folder name a panel shell's saved files go under (`~/.omher/session-files/<this>/`): `s0` and the shell's

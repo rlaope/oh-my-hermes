@@ -1,6 +1,6 @@
-// Settings › Terminal › Background: a gradient or a picture behind the terminals. The pictures are drawn here (a
-// bright, a dark and a busy one), picked through a stand-in for the shell's picture host, and what the person sees is
-// read from the screen's own pixels. Screenshots go to e2e/__shots__ (or OMHER_SHOTS=<dir>).
+// Terminal themes kept as files, and Settings › Terminal › Background: a gradient or a picture behind the terminals. The
+// pictures are drawn here (a bright, a dark and a busy one). A stand-in for the shell's theme host keeps the folders, so
+// a test edits a theme as an agent does, from outside the page. What the person sees is read from the screen's pixels. Screenshots go to e2e/__shots__ (or OMHER_SHOTS=<dir>).
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -16,8 +16,10 @@ type Rgb = [number, number, number];
 type Win = {
   __omherTerms?: Set<{ element?: HTMLElement; options: { allowTransparency?: boolean; theme?: { background?: string } } }>;
   __pick: string | null;
-  __copies: Record<string, number[]>;
-  __omherPictureHost?: unknown;
+  __disk: Record<string, Record<string, string | number[]>>;
+  __draw(name: string): Promise<ArrayBuffer>;
+  __keep(): void;
+  __omherThemeHost?: unknown;
 };
 
 test.use({ colorScheme: "dark" });
@@ -26,15 +28,32 @@ test.beforeEach(async () => {
   await mock("mock.reset");
 });
 
-/** The shell's side: `__pick` names the picture the "dialog" gives (null: closed), `__copies` holds what was kept,
- *  over a reload too. */
+/** The shell's side: `__pick` names the picture the "dialog" gives (null: closed), `__disk` holds the theme folders and
+ *  their files, over a reload too, and `__keep` is what the watcher does after a change. */
 async function shell(page: Page) {
   await page.addInitScript(() => {
     const w = window as unknown as Win;
-    w.__copies = JSON.parse(sessionStorage.getItem("__copies") ?? "{}") as Record<string, number[]>;
-    const keep = () => sessionStorage.setItem("__copies", JSON.stringify(w.__copies));
-    let n = Object.keys(w.__copies).length;
-    const draw = async (name: string): Promise<ArrayBuffer> => {
+    w.__disk = JSON.parse(sessionStorage.getItem("__disk") ?? "{}") as Win["__disk"];
+    let changed = () => {};
+    const keep = () => sessionStorage.setItem("__disk", JSON.stringify(w.__disk));
+    w.__keep = () => (keep(), changed());
+    let n = 0;
+    const pictures = (id: string) => Object.keys(w.__disk[id]).filter((f) => f !== "theme.json");
+    const check = (id: string) => {
+      const files = w.__disk[id];
+      const e = { id, theme: null as null | { background: { type: string; file: string } }, problems: [] as unknown[], stamp: String(files["theme.json"]), picture: "", spare: null as string | null };
+      try {
+        const theme = JSON.parse(files["theme.json"] as string);
+        const { type, file } = theme.background;
+        if (type === "image" && !files[file]) e.problems.push({ field: "background.file", wrong: "missing", accepted: `the picture ${file} to the theme's folder` });
+        else if (theme.fontSize > 24) e.problems.push({ field: "fontSize", wrong: "refused", accepted: "a number from 9 to 24" });
+        else [e.theme, e.picture, e.spare] = [theme, type === "image" ? `${file}${files[file].length}` : "", type === "image" ? null : (pictures(id)[0] ?? null)];
+      } catch {
+        e.problems.push({ field: "theme.json", wrong: "refused", accepted: "valid JSON (line 1, column 9)" });
+      }
+      return e;
+    };
+    const draw = (w.__draw = async (name: string): Promise<ArrayBuffer> => {
       if (name === "broken") return new TextEncoder().encode("not a picture").buffer as ArrayBuffer;
       const c = document.createElement("canvas");
       [c.width, c.height] = [3200, 1800];
@@ -50,29 +69,46 @@ async function shell(page: Page) {
       if (name === "dark") for (let i = 0; i < 500; i++) ((x.fillStyle = `rgb(${120 + r(130)} ${120 + r(130)} 255)`), x.fillRect(r(3200), r(1800), 2 + r(4), 2 + r(4)));
       if (name === "busy") for (let i = 0; i < 4200; i++) ((x.fillStyle = `hsl(${r(360)} 90% ${15 + r(80)}%)`), x.fillRect(r(3200), r(1800), 20 + r(110), 20 + r(110)));
       return (await new Promise<Blob>((res) => c.toBlob((b) => res(b!), "image/png"))).arrayBuffer();
-    };
-    w.__omherPictureHost = {
-      pick: async () => (w.__pick ? draw(w.__pick) : null),
-      save: async (jpeg: Uint8Array) => {
-        const id = (++n).toString(16).padStart(32, "0");
-        w.__copies[id] = [...jpeg];
+    });
+    w.__omherThemeHost = {
+      read: async () => Object.keys(w.__disk).sort().map(check),
+      onChange: (fn: () => void) => void (changed = fn),
+      save: async (theme: { id: string; background: { file?: string } }, stamp: string | null, drop: string | null) => {
+        const files = w.__disk[theme.id];
+        if (stamp === null && files) throw "exists";
+        if (stamp !== null && files?.["theme.json"] !== stamp) throw "changed";
+        const next = { ...files, "theme.json": JSON.stringify(theme) };
+        if (drop) delete next[drop];
+        w.__disk[theme.id] = next;
         keep();
-        return id;
+        return check(theme.id);
       },
-      read: async (id: string) => {
-        if (!w.__copies[id]) throw new Error("gone");
-        return new Uint8Array(w.__copies[id]).buffer;
-      },
-      remove: async (id: string) => {
-        delete w.__copies[id];
-        keep();
+      picture: async (id: string) => new Uint8Array(w.__disk[id][check(id).theme!.background.file] as number[]).buffer,
+      pickPicture: async () => (w.__pick ? draw(w.__pick) : null),
+      putPicture: async (id: string, jpeg: Uint8Array) => {
+        const name = `background-${++n}.jpg`;
+        w.__disk[id][name] = [...jpeg];
+        return name;
       },
     };
   });
 }
 
-const saved = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("omher.term") ?? "{}").background as Record<string, unknown> | undefined);
-const copies = (page: Page) => page.evaluate(() => Object.keys((window as unknown as Win).__copies));
+type Theme = { background: Record<string, unknown> } & Record<string, unknown>;
+const disk = (page: Page) => page.evaluate(() => (window as unknown as Win).__disk);
+const theme = async (page: Page, id: string) => JSON.parse((await disk(page))[id]["theme.json"] as string) as Theme;
+const pictures = async (page: Page, id: string) => Object.keys((await disk(page))[id] ?? {}).filter((f) => f !== "theme.json");
+/** A file in a theme's folder written from outside, as an agent or an editor does. */
+const outside = (page: Page, id: string, text: string) =>
+  page.evaluate(
+    ([i, t]) => {
+      const w = window as unknown as Win;
+      w.__disk[i] = { ...w.__disk[i], "theme.json": t };
+      w.__keep();
+    },
+    [id, text] as const,
+  );
+const stored = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("omher.term") ?? "{}") as Record<string, unknown>);
 const seg = (page: Page, id: string, name: string) => page.getByTestId(id).getByRole("radio", { name, exact: true });
 
 async function settings(page: Page) {
@@ -88,14 +124,34 @@ async function pick(page: Page, name: string | null) {
   await expect(page.getByTestId("term-bg-choose")).toBeEnabled();
 }
 
-/** The background from code, as the settings page writes it: for the tests that are about the terminal. */
-async function background(page: Page, b: Record<string, unknown>, more: Record<string, unknown> = {}) {
+/** The theme "t" with this background, written from outside and picked for both app themes: for the tests that are about
+ *  the terminal. What `b` leaves out stays; `none` picks omher's own again. */
+async function background(page: Page, b: Record<string, unknown> | "none", more: Record<string, unknown> = {}) {
   await page.evaluate(
     async ([patch, rest]) => {
-      const { setBackground } = (await import("/src/sessions/term/picture.ts" as string)) as { setBackground: (p: unknown) => void };
+      const w = window as unknown as Win;
       const { writeTermSettings } = (await import("/src/sessions/term/settings.ts" as string)) as { writeTermSettings: (p: unknown) => void };
-      writeTermSettings(rest);
-      setBackground(patch);
+      const { onThemeFiles, themeFile } = (await import("/src/sessions/term/theme-files.ts" as string)) as { onThemeFiles: (fn: () => void) => () => void; themeFile: (id: string) => { theme: { background: unknown } } | undefined };
+      if (patch === "none") writeTermSettings({ ...rest, themeDark: "omher-dark", themeLight: "omher-light" });
+      else {
+        const light = document.documentElement.dataset.theme === "light";
+        const was = w.__disk.t ? (JSON.parse(w.__disk.t["theme.json"] as string).background as object) : {};
+        const next = { ...was, ...patch } as { type: string; name?: string; file?: string };
+        const files = { ...w.__disk.t };
+        if (next.name) {
+          next.file = `${next.name}.png`;
+          files[next.file] = [...new Uint8Array(await w.__draw(next.name))];
+          delete next.name;
+        }
+        files["theme.json"] = JSON.stringify({ version: 1, id: "t", name: "Test", kind: light ? "light" : "dark", background: next });
+        w.__disk.t = files;
+        writeTermSettings({ ...rest, themeDark: "file:t", themeLight: "file:t" });
+        themeFile("t");
+        w.__keep();
+        while (JSON.stringify(themeFile("t")?.theme?.background) !== JSON.stringify(next)) await new Promise<void>((res) => { const off = onThemeFiles(() => (off(), res())); });
+        const image = () => next.type !== "image" || document.documentElement.style.getPropertyValue("--term-backdrop").includes("blob:");
+        for (let i = 0; i < 200 && !image(); i++) await new Promise((res) => setTimeout(res, 25));
+      }
       // the new look has its own frame: xterm's GPU renderer keeps the old cell boxes when a theme change and a cleared
       // screen fall into one (nothing to do with a background)
       await new Promise<void>((res) => requestAnimationFrame(() => requestAnimationFrame(() => res())));
@@ -103,13 +159,8 @@ async function background(page: Page, b: Record<string, unknown>, more: Record<s
     [b, more] as const,
   );
 }
-async function choose(page: Page, name: Picture) {
-  await page.evaluate(async (p) => {
-    (window as unknown as Win).__pick = p;
-    const { choosePicture } = (await import("/src/sessions/term/picture.ts" as string)) as { choosePicture: (t: string, b: string) => Promise<boolean> };
-    if (!(await choosePicture("", "#000000"))) throw new Error("not taken");
-  }, name);
-}
+const GRADIENT = { type: "gradient", from: "#6c48b5", to: "#a84e73", angle: 135, veil: 0.8 };
+const choose = (page: Page, name: Picture, more: Record<string, unknown> = {}) => background(page, { type: "image", name, fit: "cover", soften: "none", veil: 0.8 }, more);
 /** What the shown terminal has in force. */
 const inForce = (page: Page) =>
   page.evaluate(() => {
@@ -176,107 +227,155 @@ test("None is as before: no option, attribute or style of its own, and the same 
   const before = await terminal.screenshot({ animations: "disabled", caret: "initial" });
   const none = { clear: false, theme: "#0d0e11", image: "none", colour: "rgb(13, 14, 17)", attr: false };
   expect(await inForce(page)).toMatchObject(none);
-  await background(page, { kind: "gradient" });
+  await background(page, GRADIENT);
   expect(await inForce(page)).toMatchObject({ clear: true, attr: true });
   await wait();
   expect((await terminal.screenshot({ animations: "disabled", caret: "initial" })).equals(before)).toBe(false);
-  await background(page, { kind: "none" });
+  await background(page, "none");
   await wait();
   expect(await inForce(page)).toMatchObject(none);
   expect(await page.evaluate(() => document.documentElement.style.getPropertyValue("--term-backdrop"))).toBe("");
   expect((await terminal.screenshot({ animations: "disabled", caret: "initial" })).equals(before)).toBe(true);
 });
 
-test("Settings: a gradient, then a picture, live in the preview and in the terminal; only an id is saved; Remove deletes the copy", async ({ page }) => {
+test("Settings: a gradient, then a picture, live in the preview and in the terminal; both go to the theme's file, the settings hold its id", async ({ page }) => {
   await shell(page);
   await openApp(page);
   await newTerminal(page);
   await settings(page);
   const preview = page.getByTestId("term-preview");
+  const ID = "my-omher-dark";
   await expect(seg(page, "term-bg", "None")).toHaveAttribute("aria-checked", "true");
   await expect(page.getByTestId("term-bg-strength")).toHaveCount(0);
+  expect(await disk(page)).toEqual({});
   await seg(page, "term-bg", "Gradient").click();
   await expect(preview).toHaveCSS("background-image", /linear-gradient\(135deg, rgb\(108, 72, 181\), rgb\(168, 78, 115\)\)/);
+  // the person's own copy of the theme was made and picked; it follows omher's colours
+  await expect(page.getByTestId(`term-theme-file:${ID}`)).toHaveAttribute("aria-checked", "true");
+  expect(await theme(page, ID)).toEqual({ version: 1, id: ID, name: "My omher Dark", kind: "dark", colors: {}, background: GRADIENT });
+  expect(await stored(page)).toMatchObject({ themeDark: `file:${ID}`, themeLight: "omher-light" });
   await page.getByTestId("term-bg-to").fill("#00aa88");
   await expect(preview).toHaveCSS("background-image", /rgb\(0, 170, 136\)/);
+  await expect.poll(async () => (await theme(page, ID)).background.to).toBe("#00aa88");
   await page.getByTestId("term-bg-row").scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(SHOTS, "term-bg-settings-gradient.png"), animations: "disabled" });
 
   await seg(page, "term-bg", "Picture").click();
-  await expect(preview).toHaveCSS("background-image", "none");
   await pick(page, null); // the dialog was closed
-  expect(await copies(page)).toEqual([]);
   await pick(page, "broken");
   await expect(page.getByTestId("term-bg-problem")).toHaveText("This picture could not be used. Try another file.");
-  expect(await copies(page)).toEqual([]);
+  expect(await pictures(page, ID)).toEqual([]);
+  expect((await theme(page, ID)).background.type).toBe("gradient");
   await pick(page, "bright");
   await expect(page.getByTestId("term-bg-problem")).toHaveCount(0);
   await expect(preview).toHaveCSS("background-image", /url\("blob:/);
   await expect(preview).toHaveCSS("background-size", /cover/);
 
-  // what is kept: one JPEG of 2560 px, with nothing of the file but its picture; what is saved: its id
-  const [id] = await copies(page);
-  expect(await copies(page)).toHaveLength(1);
-  const copy = await page.evaluate(async (i) => {
-    const bytes = new Uint8Array((window as unknown as Win).__copies[i]);
-    const img = await createImageBitmap(new Blob([bytes]));
-    return { start: [...bytes.slice(0, 3)], w: img.width, h: img.height, exif: new TextDecoder("latin1").decode(bytes).includes("Exif") };
-  }, id);
+  // what is kept: one JPEG of 2560 px, with nothing of the file but its picture
+  const [first] = await pictures(page, ID);
+  expect(await pictures(page, ID)).toHaveLength(1);
+  const copy = await page.evaluate(
+    async ([i, f]) => {
+      const bytes = new Uint8Array((window as unknown as Win).__disk[i][f] as number[]);
+      const img = await createImageBitmap(new Blob([bytes]));
+      return { start: [...bytes.slice(0, 3)], w: img.width, h: img.height, exif: new TextDecoder("latin1").decode(bytes).includes("Exif") };
+    },
+    [ID, first] as const,
+  );
   expect(copy).toEqual({ start: [0xff, 0xd8, 0xff], w: 2560, h: 1440, exif: false });
-  expect(await saved(page)).toMatchObject({ kind: "image", image: id, source: "", veil: 0.8 });
+  expect((await theme(page, ID)).background).toEqual({ type: "image", file: first, fit: "cover", soften: "none", veil: 0.8 });
   expect(await page.evaluate(() => localStorage.getItem("omher.term"))).not.toMatch(/blob:|data:|\.png|\.jpg/);
 
   await seg(page, "term-bg-fit", "Repeat").click();
   await expect(preview).toHaveCSS("background-repeat", /repeat/);
+  await expect(preview).toHaveCSS("background-size", /2560px/);
   await seg(page, "term-bg-fit", "Whole").click();
   await expect(preview).toHaveCSS("background-size", /contain/);
   await seg(page, "term-bg-fit", "Fill").click();
   await page.getByTestId("term-bg-row").scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(SHOTS, "term-bg-settings-picture.png"), animations: "disabled" });
 
-  // Soften makes a blurred copy beside the clear one, and goes back to the clear one without picking again
+  // Soften draws the picture once more, blurred; the file keeps the clear one, and nothing is a live filter
+  const clear = await preview.evaluate((e) => getComputedStyle(e).backgroundImage);
   await seg(page, "term-bg-soften", "A lot").click();
-  await expect.poll(async () => (await saved(page))?.soften).toBe("strong");
-  const soft = (await saved(page))!;
-  expect(soft).toMatchObject({ source: id });
-  await expect.poll(() => copies(page)).toEqual([id, soft.image]);
+  await expect.poll(async () => (await theme(page, ID)).background.soften).toBe("strong");
+  await expect.poll(() => preview.evaluate((e) => getComputedStyle(e).backgroundImage)).not.toBe(clear);
+  expect(await pictures(page, ID)).toEqual([first]);
   expect(await page.evaluate(() => [...document.querySelectorAll("*")].some((e) => getComputedStyle(e).filter.includes("blur") || (getComputedStyle(e).backdropFilter || "none") !== "none"))).toBe(false);
-  await seg(page, "term-bg-soften", "A little").click();
-  await expect.poll(async () => (await saved(page))?.soften).toBe("light");
-  await expect.poll(() => copies(page)).toHaveLength(2);
   await seg(page, "term-bg-soften", "Off").click();
-  await expect.poll(async () => (await saved(page))?.image).toBe(id);
-  await expect.poll(() => copies(page)).toEqual([id]);
 
   // None keeps the picture for later; another one takes its place; Remove leaves nothing
   await seg(page, "term-bg", "None").click();
   await expect(preview).toHaveCSS("background-image", "none");
-  expect(await copies(page)).toEqual([id]);
+  expect(await pictures(page, ID)).toEqual([first]);
   await seg(page, "term-bg", "Picture").click();
   await expect(preview).toHaveCSS("background-image", /url\("blob:/);
   await pick(page, "dark");
-  await expect.poll(() => copies(page)).toHaveLength(1);
-  expect(await copies(page)).not.toContain(id);
+  await expect.poll(() => pictures(page, ID)).toHaveLength(1);
+  expect(await pictures(page, ID)).not.toContain(first);
   await back(page);
   expect(await inForce(page)).toMatchObject({ clear: true, attr: true });
   await settings(page);
   await page.getByTestId("term-bg-remove").click();
   await expect(seg(page, "term-bg", "None")).toHaveAttribute("aria-checked", "true");
-  await expect.poll(() => copies(page)).toEqual([]);
-  expect(await saved(page)).toMatchObject({ kind: "none", image: "", source: "" });
+  await expect.poll(() => pictures(page, ID)).toEqual([]);
+  expect((await theme(page, ID)).background).toEqual({ type: "none" });
 });
 
-test("a picture comes back after a reload; one whose copy is gone looks like None and only Settings says so", async ({ page }) => {
+test("an edit from outside shows in the open terminal; a half-written or refused file keeps the last look and Settings says why", async ({ page }) => {
+  await shell(page);
+  await openApp(page, { term: { themeDark: "file:harbour", fontSize: 13, padding: 6 } });
+  await newTerminal(page);
+  const look = () =>
+    page.evaluate(() => {
+      const host = document.querySelector('[data-testid="terminal"] .xterm');
+      const o = [...((window as unknown as Win).__omherTerms ?? [])].find((x) => x.element === host)!.options as Record<string, unknown> & { theme: Record<string, string> };
+      return { red: o.theme.red, size: o.fontSize, cursor: o.cursorStyle, pad: getComputedStyle(document.querySelector('[data-testid="terminal"]')!).getPropertyValue("--term-pad"), veil: document.documentElement.style.getPropertyValue("--term-backdrop") };
+    });
+  expect(await look()).toMatchObject({ size: 13, pad: "6px", veil: "" });
+  const file = (more: object) => JSON.stringify({ version: 1, id: "harbour", name: "Night harbour", kind: "dark", background: { type: "none" }, ...more });
+  await outside(page, "harbour", file({ colors: { red: "#ff0066" }, fontSize: 16, cursorStyle: "bar" }));
+  await expect.poll(look).toMatchObject({ red: "#ff0066", size: 16, cursor: "bar", pad: "6px" });
+  // a veil of 0 over white: the app keeps the text readable whatever the file says
+  await outside(page, "harbour", file({ fontSize: 16, background: { type: "gradient", from: "#ffffff", to: "#ffffff", angle: 0, veil: 0 } }));
+  await expect.poll(async () => Number(/rgba\(13, 14, 17, (0\.\d+)\)/.exec((await look()).veil)?.[1] ?? 0)).toBeGreaterThan(0.6);
+  const good = await look();
+
+  await outside(page, "harbour", '{"version": 1, "id":');
+  await outside(page, "other", JSON.stringify({ version: 1, id: "other", name: "Other", kind: "dark", fontSize: 99, background: { type: "none" } }));
+  await settings(page);
+  await expect(page.getByTestId("term-file-bad-harbour").first()).toHaveText("harbour: this theme file has a problem. The last version that worked is still in use.theme.json is not accepted. Accepted: valid JSON (line 1, column 9)");
+  await expect(page.getByTestId("term-file-bad-other")).toContainText("fontSize is not accepted. Accepted: a number from 9 to 24");
+  await expect(page.getByTestId("term-bg")).toHaveCount(0); // a file being written is not written over
+  await page.getByTestId("term-file-bad-other").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: join(SHOTS, "term-theme-file-problem.png"), animations: "disabled" });
+  await back(page);
+  expect(await look()).toEqual(good);
+
+  // put right again; then the size the theme decides is changed in Settings and by the zoom key, in the file
+  await outside(page, "harbour", file({ fontSize: 15 }));
+  await expect.poll(look).toMatchObject({ size: 15, veil: "" });
+  await settings(page);
+  await expect(page.getByTestId("term-font-size-row")).toContainText("Set by the theme Night harbour.");
+  await page.getByTestId("term-font-size").getByRole("button").last().click();
+  await expect.poll(async () => (await theme(page, "harbour")).fontSize).toBe(15.5);
+  await back(page);
+  await page.locator(".xterm-helper-textarea").first().focus();
+  await page.keyboard.press((await platformIsMac(page)) ? "Meta+Equal" : "Control+Equal");
+  await expect.poll(async () => Number((await theme(page, "harbour")).fontSize)).toBeGreaterThan(15.5);
+  expect((await stored(page)).fontSize).toBe(13);
+});
+
+test("a theme file comes back after a reload; one that is gone is omher's own theme, with no dialog", async ({ page }) => {
   await shell(page);
   await openApp(page);
   await choose(page, "dark");
-  const picture = (await saved(page))!;
   // openApp stores its own terminal settings on every load; this test's come after them
-  await page.addInitScript((b) => localStorage.setItem("omher.term", JSON.stringify({ background: b })), picture);
+  await page.addInitScript(() => localStorage.setItem("omher.term", JSON.stringify({ themeDark: "file:t" })));
   await page.reload();
   await newTerminal(page);
   await expect.poll(async () => (await inForce(page)).image).toContain("blob:");
-  await page.evaluate(() => sessionStorage.removeItem("__copies"));
+  await page.evaluate(() => sessionStorage.removeItem("__disk"));
   const dialogs: string[] = [];
   page.on("dialog", (d) => (dialogs.push(d.message()), void d.dismiss()));
   await page.reload();
@@ -284,17 +383,15 @@ test("a picture comes back after a reload; one whose copy is gone looks like Non
   await page.waitForTimeout(300);
   expect(await inForce(page)).toMatchObject({ clear: false, theme: "#0d0e11", image: "none", attr: false });
   expect(dialogs).toEqual([]);
-  await settings(page);
-  await expect(page.getByTestId("term-bg-problem")).toHaveText("The picture is no longer there. Choose it again.");
 });
 
-test("without the shell there is no Picture choice, and a saved one is None", async ({ page }) => {
-  await openApp(page, { term: { background: { kind: "image", image: "0".repeat(32) } } });
+test("without the shell there is no Background, and a picked file is omher's own theme", async ({ page }) => {
+  await openApp(page, { term: { themeDark: "file:t" } });
   await newTerminal(page);
-  expect(await inForce(page)).toMatchObject({ clear: false, image: "none", attr: false });
+  expect(await inForce(page)).toMatchObject({ clear: false, theme: "#0d0e11", image: "none", attr: false });
   await settings(page);
-  await expect(page.getByTestId("term-bg").getByRole("radio")).toHaveText(["None", "Gradient"]);
-  await expect(seg(page, "term-bg", "None")).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("term-bg-row")).toHaveCount(0);
+  await expect(page.getByTestId("term-theme-omher-dark")).toHaveAttribute("aria-checked", "true");
 });
 
 test("one picture runs across every pane of a split, and the bottom panel draws its own", async ({ page }) => {
@@ -335,8 +432,7 @@ for (const gpu of ["on", "off"] as Gpu[]) {
         // opened without the GPU: newTerminal reads the rows' text, which the GPU renderer leaves empty
         await openApp(page, { term: { gpu: "off", cursorBlink: false } });
         await newTerminal(page);
-        await background(page, {}, { gpu });
-        await choose(page, name);
+        await choose(page, name, { gpu });
         await expect.poll(async () => (await inForce(page)).gpu).toBe(gpu === "on");
         const g = await grid(page);
         const every = Array.from({ length: g.rows }, (_, r) => Array.from({ length: g.cols }, (_, c) => ({ x: g.x + (c + 0.5) * g.w, y: g.y + (r + 0.5) * g.h }))).flat();
@@ -405,12 +501,10 @@ test("a light theme, softened pictures and a program's own background", async ({
   const cells = Array.from({ length: g.rows * g.cols }, (_, i) => ({ x: g.x + ((i % g.cols) + 0.5) * g.w, y: g.y + (Math.floor(i / g.cols) + 0.5) * g.h }));
   expect(Math.min(...(await pixels(page, cells)).map((c) => contrast([0x27, 0x2b, 0x35], c)))).toBeGreaterThanOrEqual(4.4);
 
-  await choose(page, "busy");
-  await page.evaluate(async () => {
-    const { softenPicture } = (await import("/src/sessions/term/picture.ts" as string)) as { softenPicture: (s: string) => Promise<void> };
-    await softenPicture("strong");
-  });
-  await background(page, { veil: 0.6 });
+  await choose(page, "busy", {});
+  const clear = await page.evaluate(() => document.documentElement.style.getPropertyValue("--term-backdrop"));
+  await background(page, { soften: "strong", veil: 0.6 });
+  await expect.poll(() => page.evaluate(() => /blob:[^"]+/.exec(document.documentElement.style.getPropertyValue("--term-backdrop"))![0])).not.toBe(/blob:[^"]+/.exec(clear)![0]);
   await feed(page, SCREEN);
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(SHOTS, "term-bg-light-softened.png"), animations: "disabled" });

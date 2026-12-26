@@ -1,8 +1,8 @@
 // How a SESSIONS terminal looks: the xterm options a terminal is made with, and the same look applied again to
 // a terminal that is already open (a theme switch, a changed setting).
 import type { ITerminalOptions, ITheme, Terminal } from "@xterm/xterm";
-import type { TermContrast, TermSettings } from "./settings";
-import { brightIsBrighter, isLightBackground, themeBorder } from "./themes";
+import type { TermContrast } from "./settings";
+import { brightIsBrighter, isLightBackground, themeBorder, type TermLook } from "./themes";
 import { finderOf } from "./engine-find";
 import { BUNDLED_FAMILIES } from "./fonts";
 import { backdropFor } from "./backdrop";
@@ -37,7 +37,7 @@ export function termFont(family: string, mono: string = appMono()): string {
 }
 
 /** The options a new terminal starts with. */
-export function termOptions(own: ITheme, s: TermSettings): ITerminalOptions {
+export function termOptions(own: ITheme, s: TermLook): ITerminalOptions {
   const backdrop = backdropFor(own, s);
   const theme = backdrop?.theme ?? own;
   return {
@@ -137,7 +137,7 @@ function expose(term: Terminal): void {
 
 /** The look again, on an open terminal. Scrollback too: xterm resizes the buffer when the option is set, keeping
  *  the rows it has when the limit grows and the newest ones when it shrinks (the older ones are gone for good). */
-export function applyLook(term: Terminal, theme: ITheme, s: TermSettings): void {
+export function applyLook(term: Terminal, theme: ITheme, s: TermLook): void {
   const next = termOptions(theme, s);
   const backdrop = backdropFor(theme, s);
   const o = term.options;

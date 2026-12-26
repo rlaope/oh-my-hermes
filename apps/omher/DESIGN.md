@@ -287,7 +287,7 @@ Default theme is **Dark** (`:root`); **Light** overrides the exact same CSS cust
 - **100% solid opaque matte layering — zero translucency.** Depth comes strictly from three stepped opaque surface values (`--page` < `--bg` < `--side` < `--raise` < `--raise2`) separated by solid 1px `--line` / `--line-strong` hairlines.
 - **Popovers & floating modals (`--pop`):** Solid opaque fill with a crisp 1px `--line-strong` border and `--pop-shadow` drop shadow.
 - **No glassmorphism / blur (2026-12-08):** `backdrop-filter: blur(...)` and `-webkit-backdrop-filter: blur(...)` are forbidden across all `apps/omher/src/**/*.css` files (including `gotoPicker.css`, `nowline.css`, `media.css`, `layout.css`, `sessions.css`, and `term-media.css`). Backdrop dimmers use plain solid or flat opacity scrims without blur.
-- **One exception: a terminal background the user turned on** (Settings › Terminal › Background, off by default). A gradient or the user's own picture is drawn behind the terminals' text, under a veil of the theme's background that keeps body text at 4.5:1. It reaches the terminals and their preview only. The blur ban holds here too: Soften is baked into the stored copy, never a live filter.
+- **One exception: a terminal background the user turned on** (Settings › Terminal › Background, off by default). A gradient or the user's own picture is drawn behind the terminals' text, under a veil of the theme's background that keeps body text at 4.5:1. It reaches the terminals and their preview only. The blur ban holds here too: Soften is drawn into the picture once when it is loaded, never a live filter.
 
 ## Shapes
 

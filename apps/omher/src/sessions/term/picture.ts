@@ -1,21 +1,20 @@
-// Settings › Terminal › Background › Picture: what the person's clicks do. The picked file is drawn again at most
-// 2560 px wide or high and encoded as a JPEG, so the copy carries nothing of the file but its picture (no EXIF, no
-// place, no name); the shell keeps that copy (../picture-host.ts) and the settings keep its id.
-//
-// Soften blurs the copy once, here, and keeps the blurred one: nothing is blurred while a terminal draws. The clear copy
-// stays beside it (`source`) so Soften can be changed or turned off without picking the file again.
-//
-// A new copy is saved and in the settings before the old one is removed, so whatever stops half way leaves a picture
-// that shows.
-import { decodePicture, forgetPicture, loadPicture } from "./backdrop";
-import { pictureHost, type PictureHost } from "../picture-host";
-import { readTermSettings, termSaveStatus, writeTermSettings, type TermBackground, type TermSoften } from "./settings";
+// Settings › Terminal › Background › Picture: the pixels. The picked file is drawn again at most 2560 px wide or high and
+// encoded as a JPEG, so the copy in the theme's folder carries nothing of the file but its picture (no EXIF, no place,
+// no name). Soften blurs a picture once, when it is loaded (backdrop.ts): nothing is blurred while a terminal draws.
+import type { TermSoften } from "./theme-files";
 
-/** The copy's longest side, in px. */
+export async function decodePicture(url: string): Promise<HTMLImageElement> {
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  return img;
+}
+
+/** The longest side of a picture behind the terminals, in px. */
 export const MAX_SIDE = 2560;
-/** A softened copy has no detail to lose, so it is smaller. */
-const SOFT_SIDE = 1280;
-/** How far each blur pass reaches, in the softened copy's own px. */
+/** A softened picture has no detail to lose, so it is smaller. */
+export const SOFT_SIDE = 1280;
+/** How far each blur pass reaches, in the softened picture's own px. */
 const REACH: Record<Exclude<TermSoften, "none">, number> = { light: 5, strong: 18 };
 const QUALITY = 0.9;
 
@@ -48,7 +47,7 @@ export function blur(data: Uint8ClampedArray, w: number, h: number, reach: numbe
 
 /** The picture in `bytes` drawn again within `side` (blurred by `soften`), as a JPEG. What shows through a
  *  transparent one is `behind`, as a JPEG has no transparency. */
-async function redraw(bytes: ArrayBuffer, side: number, soften: TermSoften, behind: string): Promise<Uint8Array> {
+export async function redraw(bytes: ArrayBuffer, side: number, soften: TermSoften, behind: string): Promise<Uint8Array> {
   const url = URL.createObjectURL(new Blob([bytes]));
   try {
     const img = await decodePicture(url);
@@ -72,67 +71,4 @@ async function redraw(bytes: ArrayBuffer, side: number, soften: TermSoften, behi
   } finally {
     URL.revokeObjectURL(url);
   }
-}
-
-const now = () => readTermSettings().background;
-export const setBackground = (patch: Partial<TermBackground>): void => void writeTermSettings({ background: { ...now(), ...patch } });
-
-/** A copy that would not go stays on disk; nothing names it any more. */
-async function drop(host: PictureHost, ids: string[]): Promise<void> {
-  for (const id of ids) {
-    if (!id) continue;
-    forgetPicture(id);
-    await host.remove(id).catch(() => undefined);
-  }
-}
-
-/** Put `next`'s copies in the settings in place of `was`'s, then remove those left over on either side. False: the
- *  settings moved on meanwhile or could not be saved, and `next`'s new copies are gone again. */
-async function swap(host: PictureHost, was: TermBackground, next: Pick<TermBackground, "image" | "source"> & Partial<TermBackground>): Promise<boolean> {
-  // loaded first, so the terminals go from one picture to the next and not through none
-  if (next.image) await loadPicture(next.image);
-  const still = now().image === was.image && now().source === was.source;
-  if (still) setBackground(next);
-  const taken = still && termSaveStatus() !== "failed";
-  const [keep, lose] = taken ? [next, was] : [was, next];
-  await drop(host, [lose.image, lose.source].filter((id) => id !== keep.image && id !== keep.source));
-  return taken;
-}
-
-/** Save the clear copy, and the softened one when Soften is on. */
-async function keep(host: PictureHost, clear: string, bytes: ArrayBuffer, soften: TermSoften, behind: string): Promise<Pick<TermBackground, "image" | "source">> {
-  if (soften === "none") return { image: clear, source: "" };
-  return { image: await host.save(await redraw(bytes, SOFT_SIDE, soften, behind)), source: clear };
-}
-
-/** Choose picture…: false when the person closed the dialog. Throws when the file could not be used. */
-export async function choosePicture(title: string, behind: string): Promise<boolean> {
-  const host = pictureHost();
-  const bytes = await host?.pick(title);
-  if (!host || !bytes) return false;
-  const was = now();
-  const copy = await redraw(bytes, MAX_SIDE, "none", behind);
-  const clear = await host.save(copy);
-  try {
-    return await swap(host, was, { kind: "image", ...(await keep(host, clear, copy.buffer as ArrayBuffer, was.soften, behind)) });
-  } catch (e) {
-    await drop(host, [clear]);
-    throw e;
-  }
-}
-
-/** Soften: the picture in force is made again from its clear copy. Throws when that copy could not be read. */
-export async function softenPicture(soften: TermSoften): Promise<void> {
-  const host = pictureHost();
-  const was = now();
-  const clear = was.source || was.image;
-  if (!host || !clear) return setBackground({ soften });
-  const bytes = soften === "none" ? new ArrayBuffer(0) : await host.read(clear);
-  await swap(host, was, { ...(await keep(host, clear, bytes, soften, "#000000")), soften });
-}
-
-/** Remove picture: back to no background, and its copies are deleted. */
-export async function removePicture(): Promise<void> {
-  const host = pictureHost();
-  if (host) await swap(host, now(), { kind: "none", image: "", source: "" });
 }

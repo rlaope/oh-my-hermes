@@ -1,0 +1,175 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ThemeHost } from "../theme-host";
+import { readTermSettings, resetTermSettings, TERM_DEFAULTS, writeTermSettings } from "./settings";
+import { addThemeFile, editThemeFile, onThemeFiles, resetThemeFiles, themeFile, themeFiles, type FileTheme, type ThemeEntry } from "./theme-files";
+import { termLook, termTheme, termThemeById, termThemePick, themeBorder, themeForFile, writeTermLook } from "./themes";
+
+const base = (id: string, more: Partial<FileTheme> = {}): FileTheme => ({ version: 1, id, name: "Night harbour", kind: "dark", background: { type: "none" }, ...more });
+
+/** The shell's side: what is on disk by folder, and an edit from outside. */
+function shell() {
+  const disk = new Map<string, ThemeEntry>();
+  let n = 0;
+  let tell = () => {};
+  const put = (id: string, theme: FileTheme | null, problem = "theme.json") => {
+    const e: ThemeEntry = { id, theme, problems: theme ? [] : [{ field: problem, wrong: "refused", accepted: "valid JSON" }], stamp: String(++n), picture: theme?.background.type === "image" ? `pic-${theme.background.file}` : "", spare: null };
+    disk.set(id, structuredClone(e));
+    return e;
+  };
+  const host = {
+    read: vi.fn(async () => structuredClone([...disk.values()])),
+    onChange: (fn: () => void) => void (tell = fn),
+    save: vi.fn(async (theme: FileTheme, stamp: string | null) => {
+      const had = disk.get(theme.id);
+      if (stamp === null && had) throw "exists";
+      if (stamp !== null && had?.stamp !== stamp) throw "changed";
+      return structuredClone(put(theme.id, JSON.parse(JSON.stringify(theme)) as FileTheme));
+    }),
+    picture: vi.fn(async () => new ArrayBuffer(0)),
+    pickPicture: async () => null,
+    putPicture: async () => "p.jpg",
+  } satisfies ThemeHost;
+  vi.stubGlobal("window", { __omherThemeHost: host });
+  /** As an agent would: the file, then the watcher. */
+  const outside = async (id: string, theme: FileTheme | null) => {
+    put(id, theme);
+    tell();
+    await vi.waitFor(() => expect(host.read.mock.settledResults.at(-1)?.type).toBe("fulfilled"));
+    await Promise.resolve();
+  };
+  return { disk, put, host, outside };
+}
+
+beforeEach(() => {
+  const kept = new Map<string, string>();
+  vi.stubGlobal("localStorage", { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) });
+  resetTermSettings();
+  resetThemeFiles();
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const loaded = async (id: string) => {
+  themeFiles();
+  await vi.waitFor(() => expect(themeFile(id)).toBeDefined());
+};
+
+describe("a theme kept as a file", () => {
+  it("gives the terminals its colours and its look; what it leaves out stays the person's own", async () => {
+    const s = shell();
+    s.put("a", base("a", { colors: { background: "#101820", red: "#ff0000", border: "#334455" }, fontSize: 16, cursorBlink: false, background: { type: "image", file: "p.jpg", fit: "tile", soften: "light", veil: 0.7 } }));
+    const mine = writeTermSettings({ themeDark: "file:a", padding: 20, fontSize: 11 });
+    expect(termTheme("dark", mine)).toBe(termThemeById("omher-dark")!.theme); // not read yet
+    expect(termLook("dark", mine)).toBe(mine);
+    await loaded("a");
+    const th = termThemePick("dark", mine);
+    expect(th).toMatchObject({ id: "file:a", name: "Night harbour", theme: { background: "#101820", cursorAccent: "#101820", red: "#ff0000", green: termThemeById("omher-dark")!.theme.green } });
+    expect(themeBorder(th.theme)).toBe("#334455");
+    expect(termLook("dark", mine)).toEqual({ ...mine, fontSize: 16, cursorBlink: false, background: { type: "image", id: "a", picture: "pic-p.jpg", file: "p.jpg", fit: "tile", soften: "light", veil: 0.7 } });
+    // the other app theme is not touched, and the settings hold the id only
+    expect(termLook("light", mine)).toBe(mine);
+    expect(localStorage.getItem("omher.term")).toContain('"themeDark":"file:a"');
+    expect(localStorage.getItem("omher.term")).not.toContain("p.jpg");
+  });
+
+  it("is read by nobody who picked no file, and is not there without the shell", () => {
+    const s = shell();
+    expect(termLook("dark", TERM_DEFAULTS)).toBe(TERM_DEFAULTS);
+    expect(termThemePick("dark", TERM_DEFAULTS).id).toBe("omher-dark");
+    expect(s.host.read).not.toHaveBeenCalled();
+    vi.stubGlobal("window", {});
+    expect(termThemePick("dark", { ...TERM_DEFAULTS, themeDark: "file:a" }).id).toBe("omher-dark");
+    vi.stubGlobal("window", { __OMHER_RELAY__: "ws://x", __TAURI_INTERNALS__: {} }); // a phone
+    expect(termThemePick("light", { ...TERM_DEFAULTS, themeLight: "file:a" }).id).toBe("omher-light");
+  });
+
+  it("follows an edit from outside; a broken one keeps the last look and says why", async () => {
+    const s = shell();
+    s.put("a", base("a", { fontSize: 14 }));
+    s.put("never", null);
+    writeTermSettings({ themeDark: "file:a" });
+    await loaded("a");
+    const told = vi.fn();
+    const off = onThemeFiles(told);
+    const before = themeFile("a");
+    const theme = termTheme("dark", readTermSettings());
+    await s.outside("a", base("a", { fontSize: 14 }));
+    expect(themeFile("a")).toBe(before); // the same content: nobody is told
+    expect(told).not.toHaveBeenCalled();
+    await s.outside("a", null);
+    expect(themeFile("a")).toMatchObject({ theme: { fontSize: 14 }, problems: [{ field: "theme.json" }] });
+    expect(termLook("dark", readTermSettings()).fontSize).toBe(14);
+    expect(await editThemeFile("a", { fontSize: 20 })).toBe(false); // what is being written is left alone
+    expect(s.host.save).not.toHaveBeenCalled();
+    await s.outside("a", base("a", { fontSize: 18 }));
+    expect(termLook("dark", readTermSettings()).fontSize).toBe(18);
+    expect(termTheme("dark", readTermSettings())).toBe(theme); // the same colours: the same object
+    expect(themeFile("a")!.problems).toEqual([]);
+    expect(themeFile("never")).toMatchObject({ theme: null, problems: [{ accepted: "valid JSON" }] });
+    off();
+  });
+
+  it("shows a change at once, writes a run of them as few, and keeps what an agent changed meanwhile", async () => {
+    const s = shell();
+    s.put("a", base("a"));
+    await loaded("a");
+    const veil = (v: number) => ({ background: { type: "gradient", from: "#000000", to: "#ffffff", angle: 0, veil: v } }) as const;
+    const all = [0.1, 0.2, 0.3, 0.4, 0.5].map((v) => editThemeFile("a", veil(v)));
+    expect(themeFile("a")!.theme!.background).toEqual(veil(0.5).background);
+    expect(await Promise.all(all)).toEqual([true, true, true, true, true]);
+    expect(s.host.save).toHaveBeenCalledTimes(2);
+    expect(s.disk.get("a")!.theme).toEqual(base("a", veil(0.5)));
+    // an agent wrote the file, and the watcher has not said so yet
+    s.put("a", base("a", { name: "By an agent" }));
+    expect(await editThemeFile("a", { fontSize: 15 })).toBe(true);
+    expect(s.disk.get("a")!.theme).toEqual(base("a", { name: "By an agent", fontSize: 15 }));
+    // a disk that takes nothing: what is shown is the file again
+    s.host.save.mockRejectedValueOnce("theme unavailable");
+    expect(await editThemeFile("a", { fontSize: 22 })).toBe(false);
+    expect(themeFile("a")).toMatchObject({ theme: { fontSize: 15 }, unsaved: true });
+    expect(await editThemeFile("a", { fontSize: 16 })).toBe(true);
+    expect(themeFile("a")!.unsaved).toBe(false);
+  });
+
+  it("takes a look change where the theme decides it, and the person's settings the rest", async () => {
+    const s = shell();
+    s.put("a", base("a", { fontSize: 14, fontFamily: "Fira Code" }));
+    writeTermSettings({ themeDark: "file:a", fontFamily: "Menlo" });
+    await loaded("a");
+    writeTermLook({ fontSize: 15, padding: 4 }, "dark");
+    writeTermLook({ fontFamily: "" }, "dark"); // emptied: the person's own again
+    await vi.waitFor(() => expect(s.disk.get("a")!.theme).toEqual(base("a", { fontSize: 15 })));
+    expect(readTermSettings()).toMatchObject({ padding: 4, fontSize: TERM_DEFAULTS.fontSize });
+    expect(termLook("dark", readTermSettings())).toMatchObject({ fontSize: 15, fontFamily: "Menlo", padding: 4 });
+  });
+
+  it("is made from any theme as it is, under a name that is free", async () => {
+    const s = shell();
+    await vi.waitFor(() => expect(themeFiles()).toEqual([]));
+    const st = writeTermSettings({
+      custom: { name: "Imported", colors: { background: "#ffffff", red: "#aa0000" } },
+      edits: { dark: { base: "omher-dark", colors: { red: "#ff1111", border: "#222222" } }, light: null },
+      themeDark: "edited",
+      themeLight: "custom",
+    });
+    expect(themeForFile("dark", termThemeById("omher-dark")!, st)).toEqual({ name: termThemeById("omher-dark")!.name, kind: "dark", colors: {} });
+    expect(themeForFile("dark", termThemePick("dark", st), st)).toMatchObject({ kind: "dark", colors: { red: "#ff1111", border: "#222222" } });
+    expect(themeForFile("light", termThemePick("light", st), st)).toEqual({ name: "Imported", kind: "light", colors: { background: "#ffffff", red: "#aa0000" } });
+    const add = () => addThemeFile("my-custom", { ...themeForFile("light", termThemePick("light", st), st), background: { type: "none" } });
+    expect([await add(), await add()]).toEqual(["my-custom", "my-custom-2"]);
+    expect(termTheme("light", { ...st, themeLight: "file:my-custom" })).toEqual(termTheme("light", st));
+    expect(s.disk.get("my-custom-2")!.theme!.name).toBe("Imported 2");
+    s.host.save.mockRejectedValueOnce("theme unavailable");
+    await expect(add()).rejects.toBe("theme unavailable");
+  });
+
+  it("every catalog theme makes one that draws the same", async () => {
+    shell();
+    const { TERM_THEMES, fileTermTheme } = await import("./themes");
+    for (const t of TERM_THEMES) {
+      const file = { ...themeForFile(t.kind, t, TERM_DEFAULTS), version: 1 as const, id: t.id, background: { type: "none" as const } };
+      for (const c of Object.values(file.colors)) expect(c, t.id).toMatch(/^#[0-9a-f]{6}$/i);
+      const made = fileTermTheme({ id: t.id, theme: file, picture: "", spare: null, problems: [], unsaved: false })!.theme;
+      expect({ ...made, selectionInactiveBackground: 0, cursorAccent: 0 }, t.id).toMatchObject({ ...t.theme, selectionInactiveBackground: 0, cursorAccent: 0 });
+    }
+  });
+});
