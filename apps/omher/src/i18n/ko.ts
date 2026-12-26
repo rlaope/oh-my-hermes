@@ -3644,7 +3644,7 @@ export const ko: Record<Key, string> = {
   "mem.sectionIconsAlias": "recall icons book emoji discord slack glyph 회상 아이콘 책 이모지",
   "mem.discordTitle": "Discord 책 아이콘",
   "mem.discordTitleAlias": "discord book icon emoji sync glyph 디스코드 책 아이콘 이모지 동기화",
-  "mem.discordHint": "Discord 봇에 Star Codex 이모지를 자동으로 등록해요.",
+  "mem.discordHint": "원할 때 Discord 봇에 Star Codex 이모지를 등록해요.",
   "mem.discordSynced": "동기화됨",
   "mem.discordNotConnected": "Discord 토큰 없음",
   "mem.discordSyncBtn": "지금 동기화",

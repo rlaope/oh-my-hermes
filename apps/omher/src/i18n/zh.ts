@@ -3644,7 +3644,7 @@ export const zh: Record<Key, string> = {
   "mem.sectionIconsAlias": "recall icons book emoji discord slack glyph 召回 图标 书本 表情",
   "mem.discordTitle": "Discord 书本图标",
   "mem.discordTitleAlias": "discord book icon emoji sync glyph 书本 图标 表情 同步",
-  "mem.discordHint": "自动将 Star Codex 表情上传到 Discord 机器人。",
+  "mem.discordHint": "按需将 Star Codex 表情上传到 Discord 机器人。",
   "mem.discordSynced": "已同步",
   "mem.discordNotConnected": "未配置 Discord",
   "mem.discordSyncBtn": "立即同步",

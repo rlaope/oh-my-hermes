@@ -3649,7 +3649,7 @@ export const en = {
   "mem.sectionIconsAlias": "recall icons book emoji discord slack glyph",
   "mem.discordTitle": "Discord book icon",
   "mem.discordTitleAlias": "discord book icon emoji sync glyph",
-  "mem.discordHint": "Upload the Star Codex emoji to your Discord bot automatically.",
+  "mem.discordHint": "Upload the Star Codex emoji to your Discord bot on demand.",
   "mem.discordSynced": "Synced",
   "mem.discordNotConnected": "No Discord token",
   "mem.discordSyncBtn": "Sync now",
