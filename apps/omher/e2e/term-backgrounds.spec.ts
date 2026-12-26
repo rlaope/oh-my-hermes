@@ -95,6 +95,7 @@ async function shell(page: Page) {
         const files = w.__disk[theme.id];
         if (stamp === null && files) throw "exists";
         if (stamp !== null && files?.["theme.json"] !== stamp) throw "changed";
+        if (theme.background.file && !files?.[theme.background.file]) throw "background.file: missing";
         const next = { ...files, "theme.json": JSON.stringify(theme) };
         const was = files && (JSON.parse(files["theme.json"] as string).background as { file?: string }).file;
         if (was && !theme.background.file) next[".last-picture"] = drop === was ? "" : was;
@@ -620,6 +621,24 @@ test("a picture placed by hand stays in the folder when it is replaced or remove
   await seg(page, "term-bg", "Picture").click();
   await expect(page.getByTestId("term-bg-choose")).toHaveText("Choose picture…");
   expect((await theme(page, "t")).background).toEqual({ type: "none" });
+});
+
+test("a last picture that broke since it was offered is said, with Choose beside it", async ({ page }) => {
+  await shell(page);
+  await openApp(page);
+  await newTerminal(page);
+  await choose(page, "dark");
+  await settings(page);
+  await seg(page, "term-bg", "None").click();
+  await expect.poll(async () => (await theme(page, "t")).background.type).toBe("none");
+  // gone, and the watcher has not looked yet
+  await page.evaluate(() => void delete (window as unknown as Win).__disk.t["dark.png"]);
+  await seg(page, "term-bg", "Picture").click();
+  await expect(page.getByTestId("term-bg-problem")).toBeVisible();
+  await expect(page.getByTestId("term-bg-choose")).toHaveText("Choose picture…");
+  await pick(page, "bright");
+  await expect.poll(async () => (await theme(page, "t")).background.type).toBe("image");
+  await expect(page.getByTestId("term-bg-problem")).toHaveCount(0);
 });
 
 test("a light theme, softened pictures and a program's own background", async ({ page }) => {

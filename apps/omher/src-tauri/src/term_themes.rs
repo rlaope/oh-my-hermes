@@ -502,10 +502,10 @@ fn picture_stamp(dir: &Path, file: &str) -> Result<String, Problem> {
 /// Beside `theme.json`, while the theme uses no picture: the name of the one it used last.
 const LAST: &str = ".last-picture";
 
-/// The last picture the theme in `dir` used, when it is still there.
+/// The last picture the theme in `dir` used, when it can still be used.
 fn last_picture(dir: &Path) -> Option<String> {
     let name = String::from_utf8(read_plain(&dir.join(LAST), 100)?).ok()?;
-    (valid_picture_name(&name) && fs::symlink_metadata(dir.join(&name)).is_ok_and(|m| m.is_file())).then_some(name)
+    (valid_picture_name(&name) && picture_stamp(dir, &name).is_ok()).then_some(name)
 }
 
 /// The theme in folder `id`, checked, its picture too. Nothing holds up a change meanwhile: one that came between the
@@ -693,12 +693,14 @@ pub fn save(home: &Path, theme: &Value, base: Option<&str>, drop: Option<&str>) 
         }
         _ => None,
     };
-    // before the theme: it says nothing while the theme uses a picture
+    // before the theme: it says nothing while the theme uses a picture. Something else by that name (a link, a folder)
+    // is left alone, and then no picture is offered to go back to
     if let (Some(was), None) = (&was, used) {
-        if drop == Some(was) {
-            let _ = fs::remove_file(dir.join(LAST));
-        } else {
-            layout::atomic_write_owner_only(home, &dir.join(LAST), was.as_bytes()).map_err(|_| UNAVAILABLE)?;
+        let note = dir.join(LAST);
+        if drop != Some(was) {
+            let _ = layout::atomic_write_owner_only(home, &note, was.as_bytes());
+        } else if fs::symlink_metadata(&note).is_ok_and(|m| m.is_file()) {
+            let _ = fs::remove_file(note);
         }
     }
     let body = serde_json::to_string_pretty(&theme).map_err(|e| e.to_string())? + "\n";
@@ -1151,6 +1153,54 @@ mod tests {
 
     /// macOS and Windows find a file whatever the case of its name.
     #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn a_note_of_the_last_picture_that_cannot_be_written_holds_up_no_save() {
+        let home = home("note");
+        let image = with(minimal("a"), "background", json!({"type": "image", "file": "p.jpg"}));
+        let none = with(minimal("a"), "background", json!({"type": "none"}));
+        write(&home, "a", "theme.json", image.to_string().as_bytes());
+        write(&home, "a", "p.jpg", &jpeg(5, 5));
+        let note = root(&home).join("a").join(LAST);
+        let mine = home.join("mine");
+        fs::write(&mine, "mine").unwrap();
+        for case in if cfg!(unix) { &["folder", "link"][..] } else { &["folder"][..] } {
+            if *case == "folder" {
+                fs::create_dir(&note).unwrap();
+            } else {
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(&mine, &note).unwrap();
+            }
+            let e = save(&home, &image, Some(&check(&home, "a").stamp), None).unwrap();
+            let e = save(&home, &none, Some(&e.stamp), None).unwrap_or_else(|why| panic!("{case}: {why}"));
+            assert_eq!((e.problems.len(), e.spare), (0, None), "{case}");
+            // removed in Settings: the note goes, what is not one stays
+            let e = save(&home, &image, Some(&check(&home, "a").stamp), None).unwrap();
+            save(&home, &none, Some(&e.stamp), Some("p.jpg")).unwrap();
+            assert_eq!(fs::read_to_string(&mine).unwrap(), "mine");
+            if *case == "folder" {
+                fs::remove_dir(&note).unwrap();
+            } else {
+                #[cfg(unix)]
+                assert!(fs::symlink_metadata(&note).unwrap().file_type().is_symlink());
+            }
+        }
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_last_picture_that_cannot_be_used_now_is_not_offered() {
+        let home = home("spare-bad");
+        write(&home, "a", "theme.json", minimal("a").to_string().as_bytes());
+        write(&home, "a", "p.jpg", &jpeg(5, 5));
+        fs::write(root(&home).join("a").join(LAST), "p.jpg").unwrap();
+        assert_eq!(check(&home, "a").spare.as_deref(), Some("p.jpg"));
+        for bad in [&b"not a picture"[..], &jpeg(9000, 9000)] {
+            write(&home, "a", "p.jpg", bad);
+            assert_eq!(check(&home, "a").spare, None);
+        }
+        fs::remove_dir_all(home).unwrap();
+    }
+
     #[test]
     fn the_picture_in_use_stays_whatever_the_case_of_its_name() {
         let home = home("case");

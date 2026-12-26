@@ -99,7 +99,12 @@ export function TermBackgroundRows({ mode, picked, settings }: { mode: Mode; pic
     else if (to === "none") {
       setWanted(false);
       if (b.type !== "none") void run(() => set({ type: "none" }));
-    } else if (file?.spare) void run(() => set({ ...IMAGE, ...before.current.image, file: file.spare! }));
+    } else if (file?.spare)
+      void run(async () => {
+        const ok = await set({ ...IMAGE, ...before.current.image, file: file.spare! });
+        if (!ok) setWanted(true); // it broke since it was offered: another one can be chosen
+        return ok;
+      });
     else setWanted(true);
   };
   const choose = () =>
