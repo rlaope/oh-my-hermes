@@ -192,6 +192,18 @@ test("send words and a picture, answer from Needs you, and use only ops on the a
   await page.context().close();
 });
 
+test("a computer's password has no field on a phone, and the page never says it can take a value", async ({ browser }) => {
+  const page = await open(browser);
+  await page.getByTestId("phone-bot-kami").tap();
+  await expect(page.getByTestId("composer")).toBeVisible();
+  // the bridge sends a phone no such event (rule 113); a page that got one anyway still takes nothing
+  await mock("mock.ask", { bot: "kami", kind: "secure", card: { kind: "sudo" } });
+  await expect(page.getByTestId("secure-elsewhere")).toHaveText("Enter this on your computer. A phone cannot take it, and with only a phone connected the bot is told no at once.");
+  await expect(page.getByTestId("card-secure").locator("input, button")).toHaveCount(0);
+  expect([...page.ops].filter((op) => op.startsWith("secure."))).toEqual([]);
+  await page.context().close();
+});
+
 test("a new phone lists every bot, and those the computer joins over SSH, without asking for any link itself", async ({ browser }) => {
   const page = await open(browser);
   const all = (await mock("bots.list")).bots.map((b: { name: string }) => `phone-bot-${b.name}`).sort();

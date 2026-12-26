@@ -5782,8 +5782,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         });
         if (status === "open") {
           // rule 121: before any chat is opened, so a prompt Hermes still waits on finds a page that can take it. A
-          // bridge that does not know it goes on declining those prompts.
-          if (globalThis.isSecureContext) void bridge.request("secure.ready", {}).catch(() => {});
+          // bridge that does not know it goes on declining those prompts. A phone takes none yet (rule 113).
+          if (globalThis.isSecureContext && !phonePage()) void bridge.request("secure.ready", {}).catch(() => {});
           if (opened) void resync().then(() => opts.onSettled?.());
           opened = true;
         }
