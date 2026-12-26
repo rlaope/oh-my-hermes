@@ -534,13 +534,35 @@ def hermes_root_of(home: Path) -> Path:
     return home
 
 
+HERMES_PAYLOAD_DIR = "agent-payload"  # Hermes' `bundled_app.PAYLOAD_DIR_NAME`
+
+
+def _payload_hermes_root(exe: Path) -> Path | None:
+    """The Hermes tree of the bundled app whose own Python is *exe* (`<payload>/tools/python-…/bin/python3`), as the
+    payload's `manifest.json` names it (`repo`); None for any other Python."""
+    payload = next((p for p in exe.parents if p.name == HERMES_PAYLOAD_DIR), None)
+    if payload is None:
+        return None
+    try:
+        repo = json.loads((payload / "manifest.json").read_text(encoding="utf-8-sig"))["repo"]
+    except (OSError, ValueError, RecursionError, KeyError, TypeError):
+        return None
+    if not isinstance(repo, str) or repo in ("", ".", "..") or Path(repo).name != repo:
+        return None
+    root = payload / repo
+    return root if (root / "hermes_cli").is_dir() else None
+
+
 def _default_hermes_root() -> Path:
     """The Hermes checkout whose venv runs this bridge (`<root>/venv/bin/python`, or `venv\\Scripts\\python.exe`
-    on Windows), else `<Hermes home>/hermes-agent`."""
+    on Windows), the Hermes tree of the app whose Python runs it, else `<Hermes home>/hermes-agent`."""
     exe = Path(sys.executable)
     for venv in (exe.parent.parent,):
         if venv.name in ("venv", ".venv") and (venv.parent / "hermes_cli").is_dir():
             return venv.parent
+    bundled = _payload_hermes_root(exe)
+    if bundled is not None:
+        return bundled
     return default_hermes_home() / "hermes-agent"
 
 
@@ -7017,8 +7039,8 @@ def gh_pr_view(repo: str, number: int, *, gh: str | None = None, timeout: float 
 
 
 def hermes_path(which=None, root: Path | None = None) -> str | None:
-    """Hermes' own command: on PATH, else the launcher or venv script of the Hermes checkout running this bridge
-    (an app opened from the Dock has a short PATH)."""
+    """Hermes' own command: on PATH, else the launcher or venv script of the Hermes checkout running this bridge, or
+    the launcher of the Hermes app running it (an app opened from the Dock has a short PATH)."""
     import shutil
     which = which or shutil.which
     found = which("hermes")
@@ -7029,8 +7051,10 @@ def hermes_path(which=None, root: Path | None = None) -> str | None:
         rel = (("venv", "Scripts", "hermes.exe"), (".venv", "Scripts", "hermes.exe"))
     else:
         rel = ((".hermes", "bin", "hermes"), ("venv", "bin", "hermes"), (".venv", "bin", "hermes"))
-    for parts in rel:
-        p = Path(root, *parts)
+    found_in = [Path(root, *parts) for parts in rel]
+    if root.parent.name == HERMES_PAYLOAD_DIR and os.name != "nt":
+        found_in.insert(0, root.parent / "bin" / "hermes")
+    for p in found_in:
         if p.is_file() and os.access(p, os.X_OK):
             return str(p)
     return None

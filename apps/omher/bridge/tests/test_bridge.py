@@ -2691,6 +2691,39 @@ class HermesPath(unittest.TestCase):
             finally:
                 sys.executable = real
 
+    def test_default_root_comes_from_the_hermes_app_whose_python_runs_the_bridge(self):
+        import omher_bridge
+        with tempfile.TemporaryDirectory() as d:
+            payload = Path(d) / "Hermes Agent.app" / "Contents" / "Resources" / "agent-payload"
+            root = payload / "hermes-agent"
+            (root / "hermes_cli").mkdir(parents=True)
+            exe = payload / "tools" / "python-3.14.9" / "bin" / "python3"
+            manifest = payload / "manifest.json"
+            home = Path(d) / "home"
+            with mock.patch.object(sys, "executable", str(exe)), \
+                    mock.patch.dict(os.environ, {"HERMES_HOME": str(home)}):
+                manifest.write_text(json.dumps({"repo": "hermes-agent"}), encoding="utf-8")
+                self.assertEqual(omher_bridge._default_hermes_root(), root)
+                # a manifest that is damaged or names a folder outside the app is not followed
+                for bad in ("{", "[]", "{}", '{"repo": 3}', '{"repo": ".."}', '{"repo": "/tmp"}', '{"repo": "a/b"}',
+                            '{"repo": "gone"}'):
+                    manifest.write_text(bad, encoding="utf-8")
+                    self.assertEqual(omher_bridge._default_hermes_root(), home / "hermes-agent", bad)
+
+    @unittest.skipIf(os.name == "nt", "the app's launcher is a POSIX script")
+    def test_the_hermes_command_of_the_app_is_found_without_a_path(self):
+        import omher_bridge
+        with tempfile.TemporaryDirectory() as d:
+            for parent, found in (("agent-payload", True), ("elsewhere", False)):
+                root = Path(d) / parent / "hermes-agent"
+                root.mkdir(parents=True)
+                launcher = root.parent / "bin" / "hermes"
+                launcher.parent.mkdir()
+                launcher.write_text("#!/bin/sh\n", encoding="utf-8")
+                launcher.chmod(0o755)
+                got = omher_bridge.hermes_path(which=lambda _: None, root=root)
+                self.assertEqual(got, str(launcher) if found else None)
+
     def test_default_root_comes_from_the_interpreter_venv(self):
         import omher_bridge
         with tempfile.TemporaryDirectory() as d:

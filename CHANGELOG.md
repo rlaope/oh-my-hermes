@@ -14,6 +14,10 @@ All notable changes will be documented here.
   gave Hermes the same task a second time. Now it says that the delivery is unconfirmed,
   reads the chat when the link is back and shows the message once if Hermes has it.
   "Send again" on such a message reads the chat first.
+- **omher runs on the Hermes you use.** With the Hermes desktop app installed, omher
+  still looked only for the older install in `~/.hermes/hermes-agent`: it ran on that old
+  Hermes, or said "Hermes not found" when there was none. It now follows your `hermes`
+  command to the app (macOS and Linux).
 - `omh codegraph tests --changed` now finds tests that depend on a changed
   module through a package's `__init__.py`, even when they import a different
   submodule of that package.
