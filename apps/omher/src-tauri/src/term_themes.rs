@@ -448,7 +448,8 @@ fn read_picture(dir: &Path, file: &str) -> Result<Vec<u8>, Problem> {
 struct Mark {
     len: u64,
     modified: Option<SystemTime>,
-    /// Unix: the inode and when it last changed. Windows: when the file was made, which a file put in its place does not share.
+    /// Unix: the inode and when it last changed, which nobody can set back. Windows: when the file was made; one put in its
+    /// place within 15 s takes that over, so there its size or its age has to differ.
     which: (u64, i64, i64),
 }
 
@@ -468,6 +469,16 @@ fn mark(m: &fs::Metadata) -> Mark {
 
 /// A picture as it was looked at: which one it is, or what is wrong with it.
 type Looked = (Mark, Result<String, Problem>);
+/// Whether the file was last touched long enough ago for its times to tell of the next change.
+fn at_rest(m: &Mark) -> bool {
+    let long_ago = |t: SystemTime| t.elapsed().is_ok_and(|d| d > AT_REST);
+    #[cfg(unix)]
+    let settled = long_ago(SystemTime::UNIX_EPOCH + Duration::new(m.which.1.max(0) as u64, m.which.2 as u32));
+    #[cfg(not(unix))]
+    let settled = true;
+    settled && m.modified.is_some_and(long_ago)
+}
+
 /// The pictures looked at so far: a folder that changed says nothing of the other folders' pictures, which are large.
 static PICTURES: Mutex<BTreeMap<PathBuf, Looked>> = Mutex::new(BTreeMap::new());
 /// A file written a moment ago may change once more within the grain of its times: it is not remembered yet.
@@ -482,7 +493,7 @@ fn picture_stamp(dir: &Path, file: &str) -> Result<String, Problem> {
         return known.clone();
     }
     let found = read_picture(dir, file).map(|bytes| stamp_of(Some(&bytes)));
-    if let Some(m) = before.filter(|m| Some(m) == now().as_ref() && m.modified.and_then(|t| t.elapsed().ok()).is_some_and(|d| d > AT_REST)) {
+    if let Some(m) = before.filter(|m| Some(m) == now().as_ref() && at_rest(m)) {
         PICTURES.lock().unwrap().insert(path, (m, found.clone()));
     }
     found
@@ -1188,30 +1199,34 @@ mod tests {
     fn a_picture_is_read_again_only_when_it_is_another_one() {
         let home = home("cache");
         let old = SystemTime::now() - Duration::from_secs(60);
-        let put = |id: &str, bytes: &[u8], at: SystemTime| {
-            let path = write(&home, id, "p.jpg", bytes);
-            fs::File::options().write(true).open(path).unwrap().set_modified(at).unwrap();
-        };
+        let age = |id: &str, at: SystemTime| fs::File::options().write(true).open(root(&home).join(id).join("p.jpg")).unwrap().set_modified(at).unwrap();
         for id in ["a", "b"] {
             write(&home, id, "theme.json", with(minimal(id), "background", json!({ "type": "image", "file": "p.jpg" })).to_string().as_bytes());
-            put(id, &jpeg(5, 5), old);
+            write(&home, id, "p.jpg", &jpeg(5, 5));
         }
-        let read = |home: &Path| {
+        let read = || {
             READS.set(0);
-            let all = read_all(home);
+            let all = read_all(&home);
             (READS.get(), all.into_iter().map(|e| e.picture).collect::<Vec<_>>())
         };
-        let (n, first) = read(&home);
-        assert_eq!((n, read(&home)), (2, (0, first.clone())));
-        // another one of the same size and age, in its place
+        // one that was just written may change once more under the same times: it is not remembered yet
+        assert_eq!((read().0, read().0), (2, 2));
+        for id in ["a", "b"] {
+            age(id, old);
+        }
+        // nor is one whose age was set back a moment ago (Windows does not tell)
+        #[cfg(unix)]
+        assert_eq!((read().0, read().0), (2, 2));
+        std::thread::sleep(AT_REST + Duration::from_millis(200));
+        let (_, first) = read();
+        assert_eq!(read(), (0, first.clone()));
+        // another one of the same size in its place; on Windows it takes over when the first was made, so its age differs
         fs::remove_file(root(&home).join("a/p.jpg")).unwrap();
-        put("a", &jpeg(6, 6), old);
-        let (n, next) = read(&home);
-        assert!(n == 1 && next[0] != first[0] && next[1] == first[1]);
-        // one that was just written is not trusted to be done
-        put("b", &jpeg(7, 7), SystemTime::now());
-        assert_eq!((read(&home).0, read(&home).0), (1, 1));
-        fs::remove_dir_all(home).unwrap();
+        write(&home, "a", "p.jpg", &jpeg(6, 6));
+        age("a", if cfg!(windows) { old + Duration::from_secs(1) } else { old });
+        let (n, next) = read();
+        assert!(n == 1 && next[0] != first[0] && next[1] == first[1], "{n} {first:?} {next:?}");
+        fs::remove_dir_all(&home).unwrap();
     }
 
     #[cfg(unix)]
