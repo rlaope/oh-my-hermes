@@ -361,8 +361,8 @@ export function App() {
             {s.ui.view === "home" ? (
               <MemoHomePage
                 onBoard={() => {
-                  s.showWorkspace();
                   s.setKanbanBoard(true);
+                  s.showWorkspace();
                 }}
               />
             ) : s.ui.view === "settings" ? <SettingsView /> : s.ui.view === "automations" ? (

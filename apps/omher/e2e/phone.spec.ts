@@ -666,6 +666,34 @@ test("the phone's Back leaves a thread, then the chat, then stays in omher's lis
   await page.context().close();
 });
 
+test("an answer in the chat just left, or in a thread, is marked on the list until it is opened", async ({ browser }) => {
+  await mock("thread.create", { bot: "friren", title: "Deploy" });
+  const { thread } = (await mock("thread.list", { bot: "friren" })).threads[0];
+  const page = await open(browser);
+  const row = page.getByTestId("phone-bot-friren");
+  const tab = page.getByTestId("phone-tab-bots");
+  const says = (bot: string, id: string) => mock("mock.emit", { held: true, events: [{ event: "turn.start", bot }, { event: "message", bot, id, role: "assistant", ts: Date.now() / 1000, text: "Done." }, { event: "turn.end", bot, outcome: "done" }] });
+  await row.tap();
+  await page.getByTestId("phone-back").tap();
+  await says("friren", "l1");
+  await expect(row).toContainText("1 unread");
+  await expect(tab).toContainText("1");
+  await expect(page).toHaveTitle("(1) omher");
+  await row.tap();
+  await expect(page).toHaveTitle("omher");
+  await page.getByTestId("phone-back").tap();
+  await expect(row).not.toContainText("unread");
+  await says(`fold:friren:${thread}`, "l2");
+  await expect(row).toContainText("1 unread");
+  await expect(tab).toContainText("1");
+  await row.tap(); // the thread's answer is in the thread: the chat says where, and the mark stays
+  await expect(page.getByTestId("phone-threads")).toHaveAccessibleName(/1 unread/);
+  await page.getByTestId("phone-threads").tap();
+  await page.getByTestId(`phone-thread-${thread}`).tap();
+  await expect(page).toHaveTitle("omher");
+  await page.context().close();
+});
+
 test("text size, notices and sounds chosen on an older omher can be changed on the phone, and stay", async ({ browser }) => {
   const page = await open(browser, { storage: { "omher.look": JSON.stringify({ text: "large" }), "omher.notify": "off" } });
   const row = (id: string, name: string) => page.getByTestId(`phone-${id}`).getByRole("radio", { name, exact: true });

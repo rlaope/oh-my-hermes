@@ -5,14 +5,17 @@ import { getPushBridge } from "../settings/PushSettings";
 import { selectAsks, selectSidebarBots, type AppState } from "../state/store";
 import { threadKey } from "../threads/types";
 
-/** What waits in this page's own lists: open asks, and unread answers of the listed bots and their threads. An unread
- *  chat the page cannot open (one in a folder on the computer) is not counted: nothing here could clear it. */
-export const waiting = (s: AppState): number =>
-  selectAsks(s).length +
-  selectSidebarBots(s).reduce(
-    (n, b) => n + (s.unread[b.name] ?? 0) + (s.threads[b.name] ?? []).reduce((m, r) => m + (s.unread[threadKey(b.name, r.thread)] ?? 0), 0),
-    0,
-  );
+export const threadsUnread = (s: AppState, bot: string): number =>
+  (s.threads[bot] ?? []).reduce((n, r) => n + (s.unread[threadKey(bot, r.thread)] ?? 0), 0);
+
+/** A bot's unread answers, those in its threads too. An unread chat the page cannot open (one in a folder on the
+ *  computer) is not counted: nothing here could clear it. */
+export const unreadOf = (s: AppState, bot: string): number => (s.unread[bot] ?? 0) + threadsUnread(s, bot);
+
+export const listUnread = (s: AppState): number => selectSidebarBots(s).reduce((n, b) => n + unreadOf(s, b.name), 0);
+
+/** What waits in this page's own lists: open asks, and unread answers of the listed bots. */
+export const waiting = (s: AppState): number => selectAsks(s).length + listUnread(s);
 
 /** The icon and the title carry `waiting`. A push changes the icon too (remote/pwa/sw.js), so it is set again when the page
  *  comes back to the front, and never from lists that are not read or whose link is down. */

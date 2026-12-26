@@ -1529,9 +1529,10 @@ function touchChat(state: AppState, bot: string, fn: (c: Chat) => Chat): AppStat
   return { ...state, chats: { ...state.chats, [bot]: fn(chat) } };
 }
 
-/** The selected bot's chat the person has open: its open thread's (`fold:<bot>:<thread>`), else its main chat. */
+/** The selected bot's chat the person has open: its open thread's (`fold:<bot>:<thread>`), else its main chat. Home and
+ *  Rooms keep the bot selected but show no chat of it. */
 function openChatKey(state: AppState): string | null {
-  if (state.ui.kanbanBoard) return null;
+  if (state.ui.kanbanBoard || state.ui.view === "home" || state.ui.view === "rooms") return null;
   const bot = state.selectedBot;
   return bot && state.ui.thread ? threadKey(bot, state.ui.thread) : bot;
 }
@@ -1543,6 +1544,12 @@ function bumpUnread(state: AppState, bot: string): AppState {
   // the chat on screen counts nothing: with a thread open that is the thread, so its bot's main chat counts again
   if (bot === openChatKey(state) || bot === sessionChatShown(state)) return state;
   return { ...state, unread: { ...state.unread, [bot]: (state.unread[bot] ?? 0) + 1 } };
+}
+
+/** The selected bot's chat is on the screen again as it was left: what came meanwhile is read. */
+function backInChat(state: AppState): AppState {
+  const key = state.ui.view === "chat" ? openChatKey(state) : null;
+  return key && state.unread[key] ? { ...state, unread: { ...state.unread, [key]: 0 } } : state;
 }
 
 /** Where the running turn's answer goes: right before the message the person sent while that answer was already
@@ -3403,21 +3410,21 @@ function reduceAction(state: AppState, a: Action): AppState {
     case "ui.look":
       return { ...state, ui: { ...state.ui, look: { ...state.ui.look, ...a.look } } };
     case "ui.workspace":
-      return { ...state, ui: { ...state.ui, view: "chat" } };
+      return backInChat({ ...state, ui: { ...state.ui, view: "chat" } });
     case "ui.home":
       return { ...state, ui: { ...state.ui, view: "home", panelOpen: false, panelMax: false } };
     case "ui.settings":
       return { ...state, ui: { ...state.ui, view: "settings", back: backOf(state.ui), settingsPage: a.page ?? state.ui.settingsPage } };
     case "ui.closeSettings":
       // back to the session or home the page was opened from; otherwise the chat
-      return {
+      return backInChat({
         ...state,
         ui: {
           ...state.ui,
           view: state.ui.back === "session" && state.ui.session ? "session" : state.ui.back === "home" ? "home" : "chat",
           back: "chat",
         },
-      };
+      });
     case "system.note":
       return touchChat(state, a.bot, (c) =>
         withItems(c, [...c.items, { kind: "system", id: `system-${a.now}-${c.items.length}`, ts: a.now / 1000, text: a.text }]),

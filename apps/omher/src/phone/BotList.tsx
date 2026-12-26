@@ -8,6 +8,7 @@ import { t } from "../i18n";
 import { threadKey } from "../threads/types";
 import { ConnectionLine } from "./Connection";
 import { askLine } from "./NeedsList";
+import { unreadOf } from "./reports";
 import { openChat, openRoom } from "./PhoneApp";
 
 /** Every bot of the computer's list: what it last said, whether it works, waits or has something unread. Rooms under it. */
@@ -34,7 +35,7 @@ export function BotList() {
           // the bridge connects a bot of this computer when its chat opens: it is not out of reach, only not started
           const opens = b.status === "offline" && !b.host;
           const working = !!chat?.turn || threads.some((r) => r.running);
-          const unread = s.unread[b.name] ?? 0;
+          const unread = unreadOf(s, b.name);
           const state = [
             waits ? (waits === 1 ? t("needs.one") : t("needs.many", { n: waits })) : "",
             working ? t("phone.working") : "",

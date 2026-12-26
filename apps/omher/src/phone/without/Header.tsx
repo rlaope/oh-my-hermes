@@ -5,9 +5,12 @@ import { useStore } from "../../state/store";
 import { Avatar } from "../../ui";
 import { t } from "../../i18n";
 import { openThreads } from "../nav";
+import { threadsUnread } from "../reports";
 
 export function Header({ bot }: { bot: Bot }) {
-  const n = useStore().threads[bot.name]?.length ?? 0;
+  const s = useStore();
+  const n = s.threads[bot.name]?.length ?? 0;
+  const unread = threadsUnread(s, bot.name);
   return (
     <header className="head" data-testid="header">
       <div className="who-btn" data-testid="who">
@@ -18,7 +21,12 @@ export function Header({ bot }: { bot: Bot }) {
       <div className="head-right">
         <button type="button" className="ph-b" onClick={openThreads} aria-haspopup="dialog" data-testid="phone-threads">
           {t("phone.threads")}
-          {n > 0 && <span className="ph-n">{n}</span>}
+          {n > 0 && ` ${n}`}
+          {unread > 0 && (
+            <span className="ph-n" role="img" aria-label={t("thread.unread", { n: unread })}>
+              {unread > 9 ? "9+" : unread}
+            </span>
+          )}
         </button>
       </div>
     </header>

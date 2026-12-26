@@ -13,7 +13,7 @@ import { useViewportPin } from "../app/keyboard";
 import { usePhoneBack } from "../app/phoneBack";
 import { useLookAttributes, useThemeAttribute } from "../app/theme";
 import { onNotificationBot, onNotificationSession, phoneNotice } from "../lib/notifyClick";
-import { getStore, selectAsks, selectSidebarBots, useStore } from "../state/store";
+import { getStore, selectAsks, useStore } from "../state/store";
 import { Region } from "../ui/Region";
 import { t } from "../i18n";
 import { closeThreads, lastMove, move, phoneScreens, showTab, useNav, type Tab } from "./nav";
@@ -24,7 +24,7 @@ import { PhoneNotice, say } from "./PhoneNotice";
 import { PhoneRoom } from "./PhoneRoom";
 import { PhoneSettings } from "./PhoneSettings";
 import { ThreadSheet } from "./ThreadSheet";
-import { useIconCount, useSeenChat } from "./reports";
+import { listUnread, useIconCount, useSeenChat } from "./reports";
 
 const TABS: readonly { tab: Tab; label: "nav.bots" | "nd.tab" | "set.title"; path: string }[] = [
   { tab: "bots", label: "nav.bots", path: "M4 5h16v11H9l-5 4z" },
@@ -109,7 +109,7 @@ export function PhoneApp() {
   }, [away]);
 
   const asks = selectAsks(s).length;
-  const unread = selectSidebarBots(s).reduce((n, b) => n + (s.unread[b.name] ?? 0), 0);
+  const unread = listUnread(s);
   const title = TABS.find((x) => x.tab === nav.tab)!.label;
   return (
     <MentionContext.Provider value={mentions}>
