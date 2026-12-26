@@ -215,7 +215,7 @@ Where it is absent, `omh_todo` is the only writer. Every
 reader — the HUD, the OMH TUI, the Desktop pane, the plan-stage gate, the
 stall finding and the continuation drive — reads the record through
 `read_omh_todo` and never asks which tool wrote it. A native write never
-replaces a plan only `omh_todo` can express: one awaiting acceptance or a
+replaces a plan only `omh_todo` can express: one awaiting acceptance, a
 template plan while it is open, or an accepted plan — the one an
 `omh_team/v1` record bound — until it goes stale; `omh_todo action=clear` is how a session leaves
 one, and a recorded `deferred_reason` only pauses it (the hold never reads
@@ -229,9 +229,9 @@ draws the items whichever tool holds them.
 
 One field on this record refuses work rather than describing it, which is why
 it is named here: a planning run stamps `plan_stage: awaiting_acceptance` when
-it declares the checklist, and while that holds, a `write_file` or `patch` in
-the owning session is escalated to the host's human-approval gate so the
-person is asked before the run implements. `accepted` is their recorded
+it declares the checklist, and while that holds, whatever the plan's age and
+ticked items, a `write_file` or `patch` in the owning session is escalated to
+the host's human-approval gate so the person is asked before the run implements. `accepted` is their recorded
 go-ahead and ends it; the field's ABSENCE is unknown rather than "not
 accepted", so every plan that is not a planning run — a delivery checklist, a
 CLI write, a record predating the field — is ungated. Still a declaration and
