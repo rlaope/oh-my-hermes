@@ -5886,6 +5886,14 @@ ROUTING_PRECISION_CASES: tuple[RoutingPrecisionCase, ...] = (
         "terminal-theme",
     ),
     RoutingPrecisionCase(
+        "korean-users-pick-a-colour-is-not-terminal-theme",
+        "That users can pick a colour is a feature to build",
+        "터미널 색상을 사용자가 고르게 해줘",
+        "answer_clarification",
+        "",
+        "terminal-theme",
+    ),
+    RoutingPrecisionCase(
         "background-colour-as-a-setting-is-not-terminal-theme",
         "A setting is built",
         "make the terminal background color a setting",

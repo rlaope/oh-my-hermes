@@ -1047,7 +1047,7 @@ def count_metrics() -> tuple[CountMetric, ...]:
             # A declined start after a slash command or a bare skill name is answered directly.
             # Page, UI and video phrases with extra words around them stay off visual-qa, frontend and show-reel.
             # Bare triggers of the two skills ask, and polite forms with more words stay off them (+17).
-            expected=1748,
+            expected=1749,
             # The one reviewed test pin. Every other test compares its payload
             # against build_routing_precision_demo() rather than a literal.
             sites=("tests/test_routing_precision.py",),

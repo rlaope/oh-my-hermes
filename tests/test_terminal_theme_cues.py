@@ -49,7 +49,8 @@ class TerminalThemeCues(unittest.TestCase):
             "터미널 뒤에 벚꽃 사진 넣어주세요", "터미널 레트로 감성으로 가자", "터미널 네온 느낌 원해", "터미널 화면이 너무 눈부셔요",
             "터미널 글자가 잘 안 보여서 대비 좀 높여줘", "터미널 노을 색 그라데이션 어때",
             "omher용 터미널 테마 만들어줘",
-            "터미널 herdr처럼 꾸며줘", "터미널 글자 잘 보일 수 있게 색 바꿔줘", "터미널 다크모드로 바꿔줘", "터미널 배경에 사진 추가해줘", "make the terminal background less bright",
+            "터미널 herdr처럼 꾸며줘", "터미널 글자 잘 보일 수 있게 색 바꿔줘",
+            "터미널 배경을 볼 수 있게 밝게 해줘", "터미널 다크모드로 바꿔줘", "터미널 배경에 사진 추가해줘", "make the terminal background less bright",
             "make the terminal theme darker", "make my terminal theme feel like autumn",
             "오므허 앱 터미널 배경 어둡게 해줘", "make a terminal theme for the omher app",
         ):
