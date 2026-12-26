@@ -4,6 +4,9 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- `omh codegraph tests --changed` now finds tests that depend on a changed
+  module through a package's `__init__.py`, even when they import a different
+  submodule of that package.
 - **An objective with a number, a target and a budget.** With `omh handover on`,
   "get the start time below a second" becomes a proposal: the number a command of
   your project prints today, the target, and the most tokens it may use. Nothing
