@@ -1843,8 +1843,8 @@ class DocPins(unittest.TestCase):
         # 118: TermChat, ordered term_queue, agents.catalog, VAD/tidy/browser-speech voice, stdlib telemetry, local cache.
         # 119: Spaces shows Hermes project threads alongside terminals, starts threads in project folder, moves via session.mutate workspace.
         # 120: terminal themes as checked data files a person and an agent edit; pictures from the shell's dialog, never a path.
-        # 121: Settings › Connections, one read-only op that starts no gateway and unlocks nothing; refused to a phone.
-        self.assertTrue(6 <= len(rules) <= 121, len(rules))
+        # 122: Settings › Connections, one read-only op that starts no gateway and unlocks nothing; refused to a phone.
+        self.assertTrue(6 <= len(rules) <= 122, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -10776,10 +10776,10 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         sessions_sec = (self.omher / "src" / "sessions" / "SessionsSection.tsx").read_text(encoding="utf-8")
         self.assertNotIn("session_close_all", sessions_sec)
 
-    def test_rule_121_connections_only_read(self) -> None:
+    def test_rule_122_connections_only_read(self) -> None:
         """Settings › Connections: one read-only op that starts no gateway, unlocks nothing and is refused to a phone."""
         doc = (ROOT / "docs" / "OMHER-BOUNDARY.md").read_text(encoding="utf-8")
-        for pin in ("121. Settings › Connections shows what the bots and this computer are signed in to and changes nothing",
+        for pin in ("122. Settings › Connections shows what the bots and this computer are signed in to and changes nothing",
                     "it never calls `_conn`", "never `vault.list` or `vault.unlock`",
                     "A phone gets neither the page nor the op"):
             self.assertIn(pin, doc)

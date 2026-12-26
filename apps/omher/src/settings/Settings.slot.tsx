@@ -74,7 +74,7 @@ export const statusText = (status: string) => (STATUS[status] ? t(STATUS[status]
 
 export default function Settings({ page }: SlotProps["settings"]) {
   const s = useStore();
-  // a phone gets neither the Connections page nor its op (rule 121)
+  // a phone gets neither the Connections page nor its op (rule 122)
   const appPages = phonePage() ? APP_PAGES.filter((p) => p.id !== "connections") : APP_PAGES;
   const botName = page.startsWith("bot:") ? page.slice(4) : null;
   const bot = botName ? s.bots.find((b) => b.name === botName) : undefined;

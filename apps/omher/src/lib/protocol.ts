@@ -1641,7 +1641,7 @@ export interface OpMap {
   "apps.install": { params: { bot: string; name: string }; result: AppRun };
   "apps.login": { params: { bot: string; name: string }; result: AppRun };
   "apps.remove": { params: { bot: string; name: string }; result: AppRun };
-  /** What one source says about one bot's services (Settings › Connections, rule 121). Facts only: the page decides the
+  /** What one source says about one bot's services (Settings › Connections, rule 122). Facts only: the page decides the
    *  state. `fresh` reads again. Refused to a phone. */
   "connections.status": { params: { bot: string; source: ConnectionSource; fresh?: boolean }; result: ConnectionsAnswer };
   /** Live MCP server runtime status, tool probe, and gateway reload via Hermes 1.0.0+ RPCs (rule 90). */

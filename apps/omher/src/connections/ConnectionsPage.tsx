@@ -1,4 +1,4 @@
-// Settings › Connections (BOUNDARY rule 121): every service the bots and this computer are connected to, with one state
+// Settings › Connections (BOUNDARY rule 122): every service the bots and this computer are connected to, with one state
 // each, decided in status.ts. It only reads. A service opens its own view: the state and why, the bots that use it, when
 // it was read, and the way to the page that connects it.
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";

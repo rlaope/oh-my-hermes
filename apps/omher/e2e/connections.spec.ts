@@ -1,4 +1,4 @@
-// Settings › Connections (src/connections, BOUNDARY rule 121), against the mock bridge: each source of each bot is asked
+// Settings › Connections (src/connections, BOUNDARY rule 122), against the mock bridge: each source of each bot is asked
 // by itself, one that hangs holds back its own rows only, nothing that starts a bot is sent, and the page works by
 // keyboard and at 320 px.
 import { expect, test, type Page } from "@playwright/test";

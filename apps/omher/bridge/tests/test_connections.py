@@ -1,4 +1,4 @@
-"""`connections.status` (BOUNDARY rule 121): what each source says about one bot's services, read alone, kept with its time,
+"""`connections.status` (BOUNDARY rule 122): what each source says about one bot's services, read alone, kept with its time,
 with no gateway started and nothing secret, nor any words of Hermes, in the answer."""
 
 from __future__ import annotations

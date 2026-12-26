@@ -1,4 +1,4 @@
-// The one place that decides what Settings › Connections says of a service (BOUNDARY rule 121): a fact as its source
+// The one place that decides what Settings › Connections says of a service (BOUNDARY rule 122): a fact as its source
 // gave it in, one of five states (or locked, or off) and the reason out. What a source cannot tell is `unchecked`, never a guess: a saved
 // key that nothing tried is not `connected`, and a used-up limit is a note beside the state, not a state.
 import type {

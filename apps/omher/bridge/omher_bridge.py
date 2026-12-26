@@ -8817,7 +8817,7 @@ def fallback_chain(profile_dir: Path) -> dict:
 # an interrupted update's recovery lines, blanks) is dropped. Every kept field is cleaned of control characters and of
 # anything token-shaped before it leaves the bridge. Adding, resetting and removing run in the desktop shell
 # (hermes_auth.rs), never here.
-CONNECTION_SOURCES = ("messengers", "apps", "models", "plugins", "managers")  # `connections.status` (rule 121)
+CONNECTION_SOURCES = ("messengers", "apps", "models", "plugins", "managers")  # `connections.status` (rule 122)
 CONNECTIONS_TTL = 60.0      # seconds one read of one source answers for
 CONNECTIONS_FLOOR = 2.0     # ... and with `fresh` (Check again)
 CONNECTIONS_TIMEOUT = 12.0  # seconds one source may take; past it that source alone says it did not answer
@@ -20139,7 +20139,7 @@ class Bridge:
         self._computer_busy = False             # a computer-use command (rule 52) runs now
         self._machines_busy = False             # a `hermes machines` change (rule 105) runs now
         self._machines_ok = False               # `hermes machines --help` worked once (Hermes 1.0.5+)
-        self._connections: dict[tuple[str, str], tuple[float, dict]] = {}  # rule 121: (bot, source) -> (read at, answer)
+        self._connections: dict[tuple[str, str], tuple[float, dict]] = {}  # rule 122: (bot, source) -> (read at, answer)
         self._connections_busy: dict[tuple[str, str], asyncio.Task] = {}
         self._connections_slots = asyncio.Semaphore(CONNECTIONS_SLOTS)
         self._fallback_busy: set[str] = set()   # bots whose `hermes config set fallback_providers` (rule 71) runs now
@@ -27187,7 +27187,7 @@ class Bridge:
     async def op_apps_remove(self, p) -> dict:
         return await self._apps_run(p, "remove")
 
-    # ------------------------------------------------------------ what a bot is connected to (BOUNDARY rule 121)
+    # ------------------------------------------------------------ what a bot is connected to (BOUNDARY rule 122)
 
     async def op_connections_status(self, p) -> dict:
         """What one source says about one bot's services: `{bot, source, why, checked_at, rows}`. The page asks for each
