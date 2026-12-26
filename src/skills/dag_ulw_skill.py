@@ -107,8 +107,7 @@ DEFINITION = SkillDefinition(
         "Completion is a claim: report the goal met only when `omh_dag` says `verdict: verified`, and first check "
         "each node against its SCOPE in both directions, nothing owed missing and nothing beyond it done. The reply "
         "states the result in plain words (the goal is confirmed; part is not, and which; a check could not run "
-        "here, and why; how many criteria were met, and how many of those OMH only has from a helper's report; "
-        "name a criterion by what it says, not its id); verified, "
+        "here, and why; how many criteria were met; name a criterion by what it says, not its id); verified, "
         "unverified, needs_repair, blocked, settle and node ids are record words, not reply wording.",
         "Goal loop: verify, repair, extend, verify. Use the profile repair cap (otherwise two). Set `max_repair_cycles` "
         "(2–10) at define only on explicit request. From cycle two, re-plan and name the changed `strategy` in "
