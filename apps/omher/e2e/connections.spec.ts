@@ -139,6 +139,8 @@ test("coming back from Accounts shows what changed there, Claude Code and Codex 
   await expect(github).toContainText("Connected");
   await expect(page.locator('[data-service="models:openrouter"]')).toBeVisible(); // the read that hung before is asked again
   await expect(agents).toContainText("Codex · Connected");
+  const models = (await asked()).filter((c) => c.params.source === "models" && c.params.bot === names[1]);
+  expect(models.map((c) => !!c.params.fresh)).toEqual([false, true]); // Hermes may have borrowed that sign-in
 });
 
 test("only the open page is selected in the Settings list", async ({ page }) => {

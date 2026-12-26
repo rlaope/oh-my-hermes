@@ -59,7 +59,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import AsyncExitStack
 from datetime import date, datetime, time as datetime_time, timezone
 from http import HTTPStatus
-from itertools import chain
+from itertools import chain, count
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -4017,9 +4017,14 @@ class PlatformStates:
         self.read_at = 0.0  # when `_answer` was read (epoch seconds), 0 before the first
         self._answer: dict = {"available": False, "bots": {}}
 
+    @property
+    def failed(self) -> bool:
+        """The last run gave no answer."""
+        return self.read_at > 0 and not self._answer["available"]
+
     def read(self, fresh: bool = False) -> dict:
+        now = self._clock()  # when it was asked: one that waited here for a run shares that run
         with self._lock:
-            now = self._clock()
             ttl = PLATFORMS_TTL if self._answer["available"] else PLATFORMS_TTL_MISS
             if self._at is not None and now - self._at < ttl and not (fresh and now - self._at >= 2.0):
                 return self._answer
@@ -8819,7 +8824,7 @@ def fallback_chain(profile_dir: Path) -> dict:
 # anything token-shaped before it leaves the bridge. Adding, resetting and removing run in the desktop shell
 # (hermes_auth.rs), never here.
 CONNECTION_SOURCES = ("messengers", "apps", "models", "plugins", "managers")  # `connections.status` (rule 122)
-CONNECTIONS_KEPT = ("messengers", "models")  # the sources that start a process: only their answers are kept
+CONNECTIONS_KEPT = ("models",)  # the source that starts a process for each bot; PlatformStates keeps the messengers
 CONNECTIONS_TTL = 60.0      # ... for this long, while the bot's files and gateway stay as they were
 CONNECTIONS_FLOOR = 2.0     # ... and this long with `fresh` (Check again)
 CONNECTIONS_TIMEOUT = 12.0  # seconds one source may take; past it that source alone says it did not answer
@@ -19849,6 +19854,9 @@ class PersistentChat:
             self.driver.observe(str(payload.get("name") or payload.get("tool_name") or ""), result, args)
 
 
+ATTACHED = count(1)
+
+
 class Conn:
     """State for one bot (= one profile = one gateway connection)."""
 
@@ -19857,6 +19865,7 @@ class Conn:
         self.name = bot["name"]
         self.stack: AsyncExitStack | None = None
         self.client = None
+        self.attach_n = 0  # a number no other attachment of any bot has (ATTACHED), as an id() may come back
         self.pump: asyncio.Task | None = None
         self.connecting = False
         self.lock = asyncio.Lock()
@@ -20632,6 +20641,7 @@ class Bridge:
                 await self.emit("bot.status", name, status="offline", running=False)
                 raise BridgeError("bot_offline", conn.failed_msg)
             conn.stack, conn.client, conn.connecting, conn.failed_msg = stack, client, False, ""
+            conn.attach_n = next(ATTACHED)
             conn.dropped = asyncio.Event()
             conn.pump = self._spawn(self._pump(conn))
             self._spawn(self._monitor_connection(conn, conn.dropped))
@@ -27508,13 +27518,13 @@ class Bridge:
 
     def _connections_stamp(self, bot: dict) -> tuple:
         """What changes when a sign-in, a key, a plugin or an app of the bot does, or its gateway attaches: the times and
-        sizes of its settings files (never opened here) and the gateway's client."""
+        sizes of its settings files (never opened here) and which attachment of the gateway it is."""
         conn = self.conns.get(bot["name"])
-        stamp: list = [id(conn.client) if conn is not None and conn.connected else None]
+        stamp: list = [conn.attach_n if conn is not None and conn.connected else None]
         for path in (home / name for home in (self.home, Path(bot["path"])) for name in ("config.yaml", "auth.json", ".env")):
             try:
                 st = path.stat()
-                stamp.append((st.st_mtime_ns, st.st_size))
+                stamp.append((st.st_mtime_ns, st.st_ctime_ns, st.st_size))
             except OSError:
                 stamp.append(None)
         return tuple(stamp)
@@ -27551,7 +27561,8 @@ class Bridge:
         return conn
 
     async def _connections_messengers(self, bot: dict, fresh: bool) -> tuple[str, list[dict]]:
-        read = await asyncio.to_thread(self.platforms.read, fresh)
+        # a failed run is kept for two minutes there; here it is asked again, so one that works by now shows
+        read = await asyncio.to_thread(self.platforms.read, fresh or self.platforms.failed)
         if not read.get("available"):
             return "failed", []
         rows = (read["bots"].get(bot["name"]) or {}).get("platforms") or []

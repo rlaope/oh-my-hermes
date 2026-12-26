@@ -38,7 +38,10 @@ async function readBot(link: Promise<BridgeClient>, bot: string, source: Connect
 /** All the asks of one check go over one connection (a browser opens sockets one after another), each answered alone. */
 async function readBots(bots: readonly string[], fresh: boolean, again: boolean): Promise<void> {
   const running = (a: { bot: string; source: ConnectionSource }) => !!snap.bots[readKey(a.bot, a.source)]?.busy;
-  const asks = bots.flatMap((bot) => SOURCES.map((source) => ({ bot, source }))).filter((a) => again || !running(a)).map((a) => ({ ...a, fresh: fresh || running(a) }));
+  const read = (a: { bot: string; source: ConnectionSource }) => !!snap.bots[readKey(a.bot, a.source)]?.answer;
+  const asks = bots.flatMap((bot) => SOURCES.map((source) => ({ bot, source }))).filter((a) => again || !running(a))
+    // models: Hermes may borrow a sign-in from the keychain, which leaves no file the bridge could see change
+    .map((a) => ({ ...a, fresh: fresh || running(a) || (again && a.source === "models" && read(a)) }));
   if (!asks.length) return;
   const busy = asks.map(({ bot, source }) => {
     const key = readKey(bot, source);
@@ -60,7 +63,7 @@ async function readCode<K extends "github" | "gitlab">(what: K, read: () => Prom
 }
 
 /** `back`: the page is opened again, perhaps from the page where the person just signed in. A read still running from
- *  before is asked again, and gh and glab are asked anew: omher cannot see a sign-in made in a terminal. */
+ *  before is asked again, and gh, glab and the models are asked anew: omher cannot see every sign-in made in a terminal. */
 export function readConnections(bots: readonly string[], fresh: boolean, back = false): void {
   void readBots(bots, fresh, fresh || back);
   const anew = fresh || (back && snap.github.at > 0);

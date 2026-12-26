@@ -75,8 +75,9 @@ struct StatusRow {
     active: bool,
     #[serde(default)]
     state: String,
+    /// used only when it is a string: gh may print `null`, and that must not lose the list
     #[serde(default)]
-    error: String,
+    error: Option<Value>,
     #[serde(default)]
     scopes: Option<Value>,
 }
@@ -130,7 +131,7 @@ fn why_of(state: &str, error: &str) -> &'static str {
     let code = error.strip_prefix("HTTP ").and_then(|e| e.get(..3)).and_then(|c| c.parse::<u16>().ok());
     match code {
         Some(401) => "refused",
-        Some(429) => "unreachable",
+        Some(407 | 408 | 429) => "unreachable",
         Some(400..=499) if !error.to_ascii_lowercase().contains("rate limit") => "other",
         _ => "unreachable",
     }
@@ -154,7 +155,11 @@ pub fn parse_auth_status(out: &str) -> Result<Vec<GhAccount>, String> {
             };
             let scopes = scopes.into_iter().filter(|s: &String| s.len() <= 40 && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '-'))).take(30).collect();
             let state = if r.state.chars().all(|c| c.is_ascii_lowercase()) && r.state.len() <= 16 { r.state } else { "error".into() };
-            let why = why_of(&state, &Zeroizing::new(r.error));
+            let error = Zeroizing::new(match r.error {
+                Some(Value::String(s)) => s,
+                _ => String::new(),
+            });
+            let why = why_of(&state, &error);
             all.push(GhAccount { host, login: r.login, active: r.active, state, why, scopes });
         }
     }
@@ -790,12 +795,23 @@ mod tests {
             ("error", "", "unreachable"),
             ("error", "HTTP 403: API rate limit exceeded (https://api.github.com/)", "unreachable"),
             ("error", "HTTP 429: slow down", "unreachable"),
+            ("error", "HTTP 407: Proxy Authentication Required", "unreachable"),
+            ("error", "HTTP 408: Request Timeout", "unreachable"),
             ("error", "HTTP 502: Bad Gateway", "unreachable"),
             ("error", "HTTP 403: Resource protected by organization SAML enforcement", "other"),
             ("error", "HTTP \u{d55c}\u{ae00}", "unreachable"),
         ] {
             assert_eq!(why_of(state, error), why, "{state} {error}");
         }
+    }
+
+    #[test]
+    fn an_error_that_is_not_text_does_not_lose_the_accounts() {
+        let doc = r#"{"hosts":{"github.com":[
+            {"login":"octo","host":"github.com","active":true,"state":"success","error":null},
+            {"login":"work","host":"github.com","active":false,"state":"error","error":{"code":401}}]}}"#;
+        let got = parse_auth_status(doc).unwrap();
+        assert_eq!(got.iter().map(|a| (a.login.as_str(), a.why)).collect::<Vec<_>>(), vec![("octo", ""), ("work", "unreachable")]);
     }
 
     #[test]

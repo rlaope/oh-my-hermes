@@ -5,8 +5,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -191,6 +194,66 @@ class Connections(unittest.TestCase):
             self.assertEqual(self.read("models", fresh=True)["why"], "failed")
         self.run_hermes_pool_list.return_value = (0, AUTH_LIST)
         self.assertEqual(self.read("models")["why"], "")
+
+    def test_a_file_written_with_its_old_time_and_size_is_a_change(self):
+        env = self.bridge.home / "profiles" / BOT / ".env"
+        env.write_text("A=1", encoding="utf-8")
+        was = env.stat()
+        before = self.bridge._connections_stamp(self.bridge._bot(BOT))
+        self.assertEqual(self.bridge._connections_stamp(self.bridge._bot(BOT)), before)
+        time.sleep(0.02)
+        env.write_text("A=2", encoding="utf-8")
+        os.utime(env, ns=(was.st_atime_ns, was.st_mtime_ns))
+        self.assertNotEqual(self.bridge._connections_stamp(self.bridge._bot(BOT)), before)
+
+    def test_every_attachment_is_a_change_even_with_the_same_client_and_a_new_conn(self):
+        async def go():
+            self.bridge.gateway_factory = mock.AsyncMock(return_value=Client())
+            self.bridge._pump = self.bridge._monitor_connection = mock.AsyncMock()
+            stamps = []
+            for _ in range(2):
+                await ob.Bridge._conn(self.bridge, BOT)
+                stamps.append(self.bridge._connections_stamp(self.bridge._bot(BOT)))
+                self.bridge.conns.clear()
+            return stamps
+        one, two = asyncio.run(go())
+        self.assertNotEqual(one, two)
+
+    def test_messengers_are_asked_again_after_a_failed_run_and_not_kept_here(self):
+        platforms = {"available": True, "bots": {BOT: {"log": "read", "platforms": [
+            {"platform": "discord", "status": "connected", "reason_kind": ""}]}}}
+        run, clock = mock.Mock(return_value=None), [0.0]
+        self.bridge.platforms = ob.PlatformStates(self.bridge.home, find=lambda: "omh", run=run, clock=lambda: clock[0])
+        with mock.patch.object(ob, "platform_rows", side_effect=lambda got: got and platforms["bots"]):
+            self.assertEqual(self.read("messengers")["why"], "failed")
+            run.return_value = platforms
+            clock[0] = 3.0  # well within the two minutes a failed run is kept for others
+            self.assertEqual(self.read("messengers")["rows"][0]["status"], "connected")
+            self.read("messengers")
+            self.assertEqual(run.call_count, 2)
+            platforms["bots"][BOT]["platforms"][0]["status"] = "failed"
+            clock[0] = 34.0
+            self.assertEqual(self.read("messengers")["rows"][0]["status"], "failed")
+
+    def test_asks_that_wait_for_a_slow_messenger_run_share_it(self):
+        clock, began, gate, runs = [0.0], threading.Event(), threading.Event(), []
+
+        def run(*_):
+            runs.append(1)
+            began.set()
+            gate.wait(5)
+            clock[0] = 10.0  # the run took ten seconds
+        states = ob.PlatformStates(self.bridge.home, find=lambda: "omh", run=run, clock=lambda: clock[0])
+        asks = [threading.Thread(target=states.read, args=(True,)) for _ in range(4)]
+        asks[0].start()
+        began.wait(5)
+        for t in asks[1:]:
+            t.start()
+        time.sleep(0.1)
+        gate.set()
+        for t in asks:
+            t.join(5)
+        self.assertEqual(len(runs), 1)
 
     def test_a_fresh_ask_gets_a_read_that_starts_after_it(self):
         async def go():
