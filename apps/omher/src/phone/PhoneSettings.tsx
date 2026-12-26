@@ -18,7 +18,7 @@ const SIZES: readonly { v: TextSize; label: "look.small" | "look.medium" | "look
   { v: "large", label: "look.large" },
 ];
 
-function Choice<T extends string>({ id, label, value, options, onPick }: { id: string; label: string; value: T; options: { v: T; label: string }[]; onPick: (v: T) => void }) {
+function Choice<T extends string>({ id, label, value, options, onPick, hint }: { id: string; label: string; value: T; options: { v: T; label: string }[]; onPick: (v: T) => void; hint?: string }) {
   return (
     <fieldset className="ph-choice" data-testid={`phone-${id}`}>
       <legend className="ph-h">{label}</legend>
@@ -30,6 +30,7 @@ function Choice<T extends string>({ id, label, value, options, onPick }: { id: s
           </label>
         ))}
       </div>
+      {hint && <p className="ph-note">{hint}</p>}
     </fieldset>
   );
 }
@@ -60,6 +61,7 @@ export function PhoneSettings() {
           setNotifyEnabled(v === "on");
           setNotices(v === "on");
         }}
+        hint={t("set.notifyHint")}
       />
       <Choice
         id="sounds"

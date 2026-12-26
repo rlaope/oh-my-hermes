@@ -701,6 +701,7 @@ test("text size, notices and sounds chosen on an older omher can be changed on t
   await page.getByTestId("phone-tab-settings").tap();
   await expect(row("text", "Large")).toBeChecked();
   await expect(row("notify", "Off")).toBeChecked();
+  await expect(page.getByTestId("phone-notify")).toContainText("while omher is in the background");
   await expect(row("sounds", "On")).toBeChecked();
   await row("text", "Medium").tap();
   await row("notify", "On").tap();
