@@ -40,7 +40,7 @@ CARD = """**Goal:** the value is two
 **Known facts:** app.py holds VALUE
 """
 CHECK = "git grep -q 'VALUE = 2' -- app.py"
-ON = "plugins:\n  enabled: [omh]\n  entries:\n    omh:\n      settings:\n        card_contract: \"on\"\n"
+ON = "plugins:\n  load_timeout_seconds: 120\n  enabled: [omh]\n  entries:\n    omh:\n      settings:\n        card_contract: \"on\"\n"
 
 
 def _read(body: object) -> tuple[str, list[str]]:
