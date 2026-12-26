@@ -122,6 +122,60 @@ def is_slash_confirm_reply(text: str) -> bool:
     return " ".join(text.strip().lstrip("!").lower().split()) in SLASH_CONFIRM_REPLIES
 
 
+# ---------------------------------------------------------------- what a phone may type (rule 113)
+# The slash commands a message from a phone may start with, by Hermes' own names, besides the bot's skills. Any other
+# one, a new one too, is refused: /yolo and /approvals turn approvals off, /approve always and an alias or plugin command
+# can do the same, and the rest change this computer's settings.
+PHONE_SLASH = frozenset({
+    "new", "clear", "retry", "undo", "title", "compress", "stop", "deny", "btw", "goal", "plan", "review", "refine",
+    "learn", "init", "moa", "agents", "status", "context", "usage", "insights", "diff", "help", "whoami", "version",
+    "bundles", "persistent", "dag",
+})
+# As Hermes' `MessageEvent._command_text`: attachment references before the text do not hide a command.
+_LEADING_REFS = re.compile(r"^(?:@(?:image|file|url):[^\n]+\n?)+", re.IGNORECASE)
+# Added to a phone's message that is only a word Hermes takes as "always allow" while a command waits for approval, so
+# it stays the person's words. Comes off again on read (`split_phone_note`).
+PHONE_NOTE = "[omher] Sent from a phone."
+_ALWAYS_WORDS: set[str] = set()
+
+
+def always_words() -> set[str]:
+    """Every word Hermes reads as "always", in each language it ships (the profile's language is the bot's own)."""
+    if not _ALWAYS_WORDS:
+        words = {"always", "always approve", "approve always", "remember", "항상", "항상 승인", "기억", "常に", "常に承認",
+                 "記憶", "始终", "始终批准", "總是", "一律批准", "记住", "記住"}
+        with contextlib.suppress(Exception):  # an older Hermes: the words above
+            from agent.i18n import SUPPORTED_LANGUAGES, t
+            for lang in SUPPORTED_LANGUAGES:
+                for key in ("approval.inputs.always", "approval.inputs.confirm_always"):
+                    words |= {" ".join(w.lower().split()) for w in t(key, lang=lang).split(",")}
+        _ALWAYS_WORDS.update(words - {""})
+    return _ALWAYS_WORDS
+
+
+def split_phone_note(text: str) -> str:
+    """A user row sent with the phone note, back as what the person typed."""
+    return text[: -len(PHONE_NOTE)].rstrip() if isinstance(text, str) and text.endswith(PHONE_NOTE) else text
+
+
+def slash_command(text: str) -> tuple[str, str]:
+    """The command *text* starts with, as Hermes finds it, under its registry name, and its arguments; ("", "") for
+    none (a file path is none)."""
+    text = _LEADING_REFS.sub("", text.lstrip()).lstrip()
+    if not text.startswith("/"):
+        return "", ""
+    head, *rest = text.split(maxsplit=1)
+    name = head[1:].lower().split("@", 1)[0].replace("_", "-")
+    if not name or "/" in name:
+        return "", ""
+    with contextlib.suppress(Exception):
+        from hermes_cli.commands import resolve_command
+        found = resolve_command(name)
+        if found is not None:
+            name = found.name
+    return name, rest[0] if rest else ""
+
+
 # The read commands `chat.command` runs at once during a turn, through the same `slash.exec` (Claude Code runs its
 # `/cost` and `/status` mid-turn); every other command waits for the turn in the app's queue.
 COMMAND_NAME = re.compile(r"/([\w-]+)(?:\s|$)")
@@ -17245,7 +17299,7 @@ def user_row_shown(text: str, display_kind=None, watch_names: set[str] | frozens
     steered = steered or display_kind == "steer"
     if not text:
         return "", None, steered, None, files
-    text, reply = split_reply_block(split_term_links(split_peer_hint(split_thread_hint(text))))
+    text, reply = split_reply_block(split_phone_note(split_term_links(split_peer_hint(split_thread_hint(text)))))
     return text, reply, steered, None, files
 
 
@@ -20012,6 +20066,7 @@ class Bridge:
         }
         self.peers: dict[str, PeerLink] = {}
         self._peers_seen: set[str] = set()  # peer ids attached before: a later attach is the same bots coming back
+        self._phone_refs: set[str] = set()  # helper sessions an answer to a phone named (rule 113)
         self.announce_media = False  # amain: tell the app (stdout) which files it may open
         self._restarting: set[str] = set()      # bots whose restart command runs now
         self._apps_busy: set[str] = set()       # bots whose `hermes mcp` run (rule 41) runs now
@@ -20106,8 +20161,63 @@ class Bridge:
         "voice.info", "voice.lease", "voice.set_mode", "voice.live_status", "voice.live_session", "voice.transcribe", "voice.speak", "voice.stt.start", "voice.stt.chunk", "voice.stt.stop", "voice.stt.cancel", "voice.tts.start", "voice.tts.feed", "voice.tts.finish", "voice.tts.stop",
         "rooms.list", "rooms.state", "rooms.log", "rooms.send",
         "skills.list", "commands.list", "plugins.list", "links.places",
-        "elsewhere.list", "routines.list", "automations.list", "automations.add", "automations.pause", "automations.resume", "automations.remove", "runs.node_session",
+        "elsewhere.list", "routines.list", "automations.list", "automations.pause", "automations.remove", "runs.node_session",
     })
+
+    async def _phone_frame(self, p: dict) -> None:
+        """What an allowed op may not ask for from a phone (rule 113), checked before the frame runs here or goes on to
+        another computer's bridge. Raises, or narrows *p* in place."""
+        op = p["op"]
+        if op not in self.PHONE_OPS:
+            raise BridgeError("forbidden", f"{op} is not available from a phone")
+        if op == "approval.respond" and p.get("choice") == "always":
+            raise BridgeError("forbidden", "Always allow is not available from a phone. Allow it once or for this "
+                                           "session, or answer on the computer.")
+        if op == "thread.create" and p.get("cwd") is not None:
+            raise BridgeError("forbidden", "A folder on the computer cannot be chosen from a phone.")
+        if op == "runs.node_session":
+            # a CLI's own conversation (a TERMINALS row's too) only when a bot's session named it as its helper
+            ref = p.get("ref")
+            if not isinstance(p.get("bot"), str) or (
+                    isinstance(ref, str) and ref.partition(":")[0] in NS_ALL_CLI_KINDS and ref not in self._phone_refs):
+                raise BridgeError("forbidden", "A terminal's conversation is not available from a phone.")
+        text = p.get("text")
+        if op in ("chat.send", "chat.steer", "chat.command", "rooms.send") and isinstance(text, str):
+            await self._phone_slash(p, text)
+        if op == "chat.send":
+            p["term_links"] = False  # a terminal's title, folder and last line stay on the computer
+            if isinstance(text, str) and " ".join(text.strip().lstrip("!").lower().split()) in always_words():
+                p["text"] = f"{text.rstrip()}\n\n{PHONE_NOTE}"
+
+    async def _phone_slash(self, p: dict, text: str) -> None:
+        name, args = slash_command(text)
+        if not name:
+            return
+        if name not in PHONE_SLASH or (name == "usage" and args.strip()):  # `/usage reset` spends a saved limit reset
+            try:
+                from hermes_cli.commands import resolve_command
+                known = resolve_command(name) is not None
+            except Exception:
+                known = False
+            if known or name not in await self._skill_names(p.get("bot")):
+                raise BridgeError("forbidden", f"/{name} is not available from a phone. Run it on the computer.")
+        await self._phone_slash(p, args)  # `/goal /yolo`: a command that sends its text on as the next message
+
+    async def _skill_names(self, bot) -> set[str]:
+        """The bot's skills, as `skills.list` answers them, here or on its own computer."""
+        if isinstance(bot, str) and ":" in bot:
+            rows = (await self._peer_op({"op": "skills.list", "bot": bot}) or {}).get("skills")
+        else:
+            rows = await asyncio.to_thread(read_skills, self._bot(bot)["path"])
+        return {str(r.get("name")) for r in rows or [] if isinstance(r, dict)}
+
+    def _phone_reply(self, op: str, out) -> None:
+        """Narrow *out*, an op's answer to a phone, and remember the helper sessions it names."""
+        if op == "commands.list" and isinstance(out, dict):
+            out["commands"] = [c for c in out.get("commands") or [] if c.get("name") in PHONE_SLASH]
+        if op == "runs.node_session" and isinstance(out, dict) and isinstance(out.get("session"), dict):
+            named = {str(i.get("ref")) for i in out["session"].get("items") or [] if isinstance(i, dict) and i.get("ref")}
+            self._phone_refs |= named | ({out["session"]["ref"]} if out["session"].get("ref") else set())
 
     def _is_phone_ws(self, ws) -> bool:
         req = getattr(ws, "request", None)
@@ -20209,8 +20319,9 @@ class Bridge:
                 rid = frame["id"]
             if not isinstance(frame, dict) or rid is None or not isinstance(frame.get("op"), str):
                 raise BridgeError("bad_request", "need string id and op")
-            if frame["op"] not in self.PHONE_OPS and self._is_phone_ws(ws):
-                raise BridgeError("forbidden", f"{frame['op']} is not available from a phone")
+            phone = self._is_phone_ws(ws)
+            if phone:
+                await self._phone_frame(frame)
             fn = self.ops.get(frame["op"])
             if fn is None:
                 raise BridgeError("unknown_op", f"no such op: {frame['op']}")
@@ -20227,6 +20338,8 @@ class Bridge:
             after = None
             if isinstance(out, Reply):
                 out, after = out.result, out.after
+            if phone:
+                self._phone_reply(frame["op"], out)
             await self._send(ws, {"id": rid, "ok": True, "result": out})
             if after is not None:
                 await after()
@@ -22056,7 +22169,8 @@ class Bridge:
                 raise BridgeError("bad_request", "that session has no thread to reply in")
             text = f"{text.rstrip()}\n\n{reply_block(*ref)}"
         confirm_reply = (not command) and reply_to is None and not attachment_ids and is_slash_confirm_reply(text)
-        if chat is None and not command and not confirm_reply and "omher://terminal/" in text:
+        if (chat is None and not command and not confirm_reply and "omher://terminal/" in text
+                and p.get("term_links") is not False):
             blocks = await asyncio.to_thread(term_link_blocks, text, self.omher_home)
             if blocks:
                 text = f"{text.rstrip()}\n\n{blocks}"
@@ -28420,11 +28534,8 @@ class Bridge:
 
     async def op_peers_attach(self, p) -> Reply:
         """Attach a forwarded peer (the desktop shell's link is up): `hello` and `bots.list` on it, then its bots
-        join this bridge's list. Attaching an id again replaces the old link."""
+        join this bridge's list. Attaching an id again replaces the old link once the new one answers."""
         peer, label, host, url = self._peer_args(p)
-        old = self.peers.pop(peer, None)
-        if old is not None:
-            await old.close()
         link = PeerLink(peer, label, host, url)
         link.on_event, link.on_lost = self._peer_event, self._peer_lost
         await link.open()
@@ -28435,11 +28546,13 @@ class Bridge:
             await link.close()
             raise
         link.running = {r["name"] for r in link.rows if r["running"]}
+        # the new link answers: only now does the old one go, so a failed attach leaves a working link as it was
+        old, self.peers[peer] = self.peers.get(peer), link
         if old is not None:
+            await old.close()
             # the same computer again: its platforms keep their interval across the reconnect (rule 45)
             link.platforms, link.platforms_at = old.platforms, old.platforms_at
             await self._peer_turns_end(old, f"lost the link to {old.label}")
-        self.peers[peer] = link
         back = peer in self._peers_seen
         self._peers_seen.add(peer)
 

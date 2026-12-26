@@ -15,7 +15,7 @@
     { "why": "voice: speech to text, reading aloud, a live call", "names": ["voice.info", "voice.lease", "voice.set_mode", "voice.live_status", "voice.live_session", "voice.transcribe", "voice.speak", "voice.stt.start", "voice.stt.chunk", "voice.stt.stop", "voice.stt.cancel", "voice.tts.start", "voice.tts.feed", "voice.tts.finish", "voice.tts.stop"] },
     { "why": "rooms: read and reply; making and changing one stays on the computer", "names": ["rooms.list", "rooms.state", "rooms.log", "rooms.send"] },
     { "why": "names in the composer's menus and in a message's links", "names": ["skills.list", "commands.list", "plugins.list", "links.places"] },
-    { "why": "lines and cards inside a chat: messages from messengers, routines, automations a bot proposes, a helper's log", "names": ["elsewhere.list", "routines.list", "automations.list", "automations.add", "automations.pause", "automations.resume", "automations.remove", "runs.node_session"] },
+    { "why": "lines and cards inside a chat: messages from messengers, routines, automations a bot made, a helper's log", "names": ["elsewhere.list", "routines.list", "automations.list", "automations.pause", "automations.remove", "runs.node_session"] },
     { "slot": "login_and_code", "why": "the one place for a site login and a one-time code typed on a phone: secure.ready and secure.respond go here once the bridge has them (rule 121 there refuses a vault password, a key and sudo from a phone)", "names": [] }
   ]
 }
