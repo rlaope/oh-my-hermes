@@ -157,6 +157,24 @@ describe("the step rows", () => {
     expect(recovery(steps, 1, true)).toBeNull();
   });
 
+  it("a symbol rename has its own verb, folds as file edits and is never read as a path", () => {
+    const words = { en: ["Renamed", "Renaming"], ko: ["이름 변경", "이름 변경 중"], ja: ["名前を変更", "名前を変更中"], zh: ["重命名", "正在重命名"] } as const;
+    for (const lang of ["en", "ko", "ja", "zh"] as const) {
+      setLang(lang);
+      expect([stepVerb("lsp_rename"), liveVerb("lsp_rename")], lang).toEqual(words[lang]);
+      expect(groupTitle("lsp_rename"), lang).toBe(groupTitle("patch"));
+    }
+    setLang("en");
+    const steps = [st("a", "lsp_rename", { detail: "LIMIT → CAP" }), st("b", "lsp_rename", { detail: "a/b → c/b" })];
+    const rows = groupSteps([...steps, st("c", "patch")]);
+    expect(rows.map((r) => (r.kind === "group" ? r.steps.map((s) => s.id).join("") : r.step.id))).toEqual(["ab", "c"]);
+    expect(fileLabels(steps).size).toBe(0);
+    expect(recentActions(steps, "Working")).toEqual([{ id: "a", name: "lsp_rename", title: "Edit files" }]);
+    const live = st("d", "lsp_rename", { detail: "LIMIT → CAP", endedAt: undefined });
+    expect(liveAction([live])).toBe("Renaming");
+    expect(liveStepLabel([steps[0], live])).toBe("Renaming · #2");
+  });
+
   it("one verb table for the step list and the running line, with an unknown tool's name spaced in both", () => {
     expect([stepVerb("browser_navigate"), liveVerb("browser_navigate")]).toEqual(["Opened", "Opening"]);
     expect([stepVerb("execute_code"), liveVerb("execute_code")]).toEqual(["Ran code", "Running code"]);

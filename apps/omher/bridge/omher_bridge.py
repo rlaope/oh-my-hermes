@@ -2036,16 +2036,7 @@ def _diff_worktree(w: dict) -> dict:
         scope = "last commit"
     if patch is None:
         raise BridgeError("unavailable", "git could not read this worktree")
-    files, cur = [], None
-    for line in patch.splitlines():
-        m = _DIFF_FILE.match(line)
-        if m:
-            cur = {"path": _unquote(m.group("q")) if m.group("q") is not None else m.group("p"), "add": 0, "del": 0}
-            files.append(cur)
-        elif cur is not None and line.startswith("+") and not line.startswith("+++"):
-            cur["add"] += 1
-        elif cur is not None and line.startswith("-") and not line.startswith("---"):
-            cur["del"] += 1
+    files = _parse_diff_files(patch)
     if scope == "uncommitted":
         files += [{"path": u, "add": 0, "del": 0, "untracked": True} for u in untracked[:UNTRACKED_MAX]]
     truncated = len(patch) > DIFF_MAX or len(untracked) > UNTRACKED_MAX
@@ -2217,6 +2208,7 @@ def _split_patch_entries(patch: str) -> list[dict]:
     entries: list[dict] = []
     cur: dict | None = None
     cur_lines: list[str] = []
+    in_hunk = False
 
     def _flush() -> None:
         nonlocal cur, cur_lines
@@ -2246,6 +2238,7 @@ def _split_patch_entries(patch: str) -> list[dict]:
                 "content_digest": "",
             }
             cur_lines = [line]
+            in_hunk = False
             continue
         if cur is None:
             continue
@@ -2258,9 +2251,11 @@ def _split_patch_entries(patch: str) -> list[dict]:
             cur["status"] = "R"
         elif line.startswith("Binary files ") or line == "GIT binary patch":
             cur["binary"] = True
-        elif line.startswith("+") and not line.startswith("+++"):
+        elif line.startswith("@@"):
+            in_hunk = True
+        elif in_hunk and line.startswith("+"):
             cur["adds"] += 1
-        elif line.startswith("-") and not line.startswith("---"):
+        elif in_hunk and line.startswith("-"):
             cur["dels"] += 1
     _flush()
     return entries
@@ -10630,11 +10625,90 @@ def _extract_discord_emoji_id(data: object, name: str) -> str | None:
     return None
 
 
+_CONFIG_EOL_MAX_BYTES = 524_288
+
+
+def _detect_config_line_ending(text: str) -> str:
+    """Return the dominant line ending (`\\r\\n`, `\\n`, or `\\r`), defaulting to `\\n`."""
+    crlf = text.count("\r\n")
+    lf = text.count("\n") - crlf
+    cr = text.count("\r") - crlf
+    best = max(crlf, lf, cr)
+    if best == 0:
+        return "\n"
+    winners = {eol for eol, count in (("\r\n", crlf), ("\n", lf), ("\r", cr)) if count == best}
+    if len(winners) == 1:
+        return next(iter(winners))
+    idx = 0
+    end = len(text)
+    while idx < end:
+        ch = text[idx]
+        if ch == "\r":
+            if idx + 1 < end and text[idx + 1] == "\n":
+                if "\r\n" in winners:
+                    return "\r\n"
+                idx += 2
+                continue
+            if "\r" in winners:
+                return "\r"
+        elif ch == "\n" and "\n" in winners:
+            return "\n"
+        idx += 1
+    return "\n"
+
+
+def _restore_config_line_endings(text: str, eol: str, has_trailing_nl: bool | None) -> str:
+    """Apply `eol` and optional trailing-newline preservation without introducing double `\\r\\r\\n`."""
+    if not text:
+        return text
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    if has_trailing_nl is False and normalized.endswith("\n"):
+        normalized = normalized[:-1]
+    return normalized if eol == "\n" else normalized.replace("\n", eol)
+
+
+def _detect_config_eol_and_trailing(path: Path) -> tuple[str, bool | None]:
+    """Read a regular non-symlink `config.yaml` (bounded) and report `(dominant_eol, has_trailing_nl)`."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return "\n", None
+    if _is_link_info(st) or not stat.S_ISREG(st.st_mode):
+        return "\n", None
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
+    fd = -1
+    try:
+        fd = os.open(str(path), flags)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            return "\n", None
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1
+            raw = handle.read(_CONFIG_EOL_MAX_BYTES)
+    except OSError:
+        return "\n", None
+    finally:
+        if fd >= 0:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+    if not raw:
+        return "\n", None
+    text = raw.decode("utf-8", "replace")
+    truncated = len(raw) == _CONFIG_EOL_MAX_BYTES and info.st_size > _CONFIG_EOL_MAX_BYTES
+    return _detect_config_line_ending(text), None if truncated else text.endswith(("\n", "\r"))
+
+
 def sync_discord_emoji(profile_dir: Path, omh_home: Path, *, bot_name: str = "default",
                        hermes_home: Path | None = None, request_fn=None, assets_fn=None) -> dict:
     """Ensure Discord Application Emoji `omh_book` exists and persist `recall_glyph_discord` in `config.yaml`."""
     _ensure_omh_importable()
     try:
+        from dataclasses import replace
         from omh.install.config_adapter import set_plugin_setting, update_config
         from omh.installer import OmhError
         from omh.plugin_bundle.omh.memory_recall_settings import read_recall_glyph_setting
@@ -10675,10 +10749,20 @@ def sync_discord_emoji(profile_dir: Path, omh_home: Path, *, bot_name: str = "de
         created = True
     glyph = f"<:{DISCORD_EMOJI_NAME}:{emoji_id}>"
     config_path = profile_dir / "config.yaml"
+
+    def _apply(text: str):
+        change = set_plugin_setting(text, "recall_glyph_discord", glyph)
+        if not change.changed:
+            return change
+        # Preserve original line endings even when running against older OMH versions (5.0.4-6.0.1)
+        # whose update_config() writes mutator output directly without restoring CRLF/CR.
+        eol, has_trailing_nl = _detect_config_eol_and_trailing(config_path)
+        return replace(change, text=_restore_config_line_endings(change.text, eol, has_trailing_nl))
+
     try:
         result = update_config(
             config_path,
-            lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph),
+            _apply,
             omh_home=omh_home,
         )
     except (OSError, ValueError, RuntimeError, OmhError) as e:
@@ -10695,35 +10779,6 @@ def sync_discord_emoji(profile_dir: Path, omh_home: Path, *, bot_name: str = "de
         "glyph": glyph,
         "created": created,
     }
-
-
-def _discord_glyph_configured(profile_dir: Path) -> bool | None:
-    """True when `recall_glyph_discord` is set, False when unset, None when `omh` is too old to persist it."""
-    _ensure_omh_importable()
-    try:
-        from omh.plugin_bundle.omh.memory_recall_settings import read_recall_glyph_setting
-    except ImportError:
-        return None
-    setting = read_recall_glyph_setting(profile_dir, "discord")
-    return setting.get("source") in ("recall_glyph_discord", "recall_glyph.discord")
-
-
-def auto_sync_discord_emoji_if_needed(profile_dir: Path, omh_home: Path, *, bot_name: str = "default",
-                                      hermes_home: Path | None = None, request_fn=None, assets_fn=None) -> dict | None:
-    """Best-effort one-shot Discord emoji sync when Discord token is present and `recall_glyph_discord` is unset."""
-    if not _read_discord_bot_token(profile_dir, hermes_home):
-        return None
-    configured = _discord_glyph_configured(profile_dir)
-    if configured is None or configured:
-        return None
-    return sync_discord_emoji(
-        profile_dir,
-        omh_home,
-        bot_name=bot_name,
-        hermes_home=hermes_home,
-        request_fn=request_fn,
-        assets_fn=assets_fn,
-    )
 
 
 def _memory_omh_home_for(profile_dir: Path) -> Path:
@@ -15434,7 +15489,9 @@ _DETAIL_ARG = {
     "web_extract": ("urls", "url"), "delegate_task": ("goal",), "skill_view": ("name",), "skill_use": ("name",),
     "browser_navigate": ("url",),    # an older Hermes' browser tool; current Hermes has the four of BROWSER_TOOLS
     "message_agent": ("target",),    # rule 59: whom it is to; what it says goes in the step's own `bot_ask`
+    "lsp_rename": ("symbol", "new_name"),    # both of them, as `old → new` (rename_detail)
 }
+RENAME_NAME_MAX = 60
 
 
 # computer_use (rule 52): the step names its action and the app, nothing else. What the bot types (`text`, `value`,
@@ -15882,6 +15939,15 @@ def _labelled_command(command: str, label: str, detail: str) -> dict:
     return {"label": label}
 
 
+def rename_detail(args: dict) -> str:
+    """An `lsp_rename` call as `old → new`, each name masked, on one line and clipped, with ` (preview)` for a call that
+    only asks what would change; "" without both names. Never its path: "Renamed a.py" would say the file was renamed."""
+    old, new = (_terminal_preview(args.get(key), RENAME_NAME_MAX) for key in _DETAIL_ARG["lsp_rename"])
+    if not old or not new:
+        return ""
+    return f"{old} → {new}" + (" (preview)" if args.get("apply") is False else "")
+
+
 def tool_detail(tool: str, args: dict, context: str, n: int = TOOL_DETAIL_MAX) -> str:
     """One readable line for a tool call: the masked command preview / path / query when the args carry it.
     For computer_use only the app (computer_step), never what it types nor Hermes' preview; for a browser tool
@@ -15890,6 +15956,8 @@ def tool_detail(tool: str, args: dict, context: str, n: int = TOOL_DETAIL_MAX) -
         return computer_step(args)[1]
     if browser_quiet(tool):
         return browser_step(tool, args)[1]
+    if tool == "lsp_rename":
+        return rename_detail(args)
     value = None
     for key in _DETAIL_ARG.get(tool, ()):
         v = args.get(key)
@@ -19775,7 +19843,6 @@ class Bridge:
         self._discord_emoji_request = discord_emoji_request
         self._acp_registry_request = acp_registry_request
         self._memory_icon_assets = memory_icon_assets
-        self._discord_emoji_sync_attempted: set[str] = set()
         self.eager = eager
         self.clock = clock
         self.poll_s = poll_s
@@ -20275,7 +20342,6 @@ class Bridge:
         await self.emit("bot.status", name, status="online", running=conn.in_turn)
         if attached.is_set() or conn.dropped is not attached or self.conns.get(name) is not conn:
             raise BridgeError("lost", "Connection replaced during attachment")
-        self._maybe_schedule_discord_emoji_sync(conn.bot)
         if conn.lost and name not in self._reattaching:
             conn.lost = False
             await self.emit("bot.restarted", name, ok=True)
@@ -28741,35 +28807,6 @@ class Bridge:
             bot = self._bot(raw_bot)
         profile_dir = Path(bot["path"])
         return str(bot["name"]), profile_dir, _memory_omh_home_for(profile_dir)
-
-    def _maybe_schedule_discord_emoji_sync(self, bot: dict) -> None:
-        name = str(bot.get("name") or "")
-        if self.read_only or not name or name in self._discord_emoji_sync_attempted:
-            return
-        self._discord_emoji_sync_attempted.add(name)
-        self._spawn(self._auto_sync_discord_emoji(dict(bot)))
-
-    async def _auto_sync_discord_emoji(self, bot: dict) -> None:
-        name = str(bot.get("name") or "default")
-        profile_dir = Path(bot["path"])
-        req_fn = self._discord_emoji_request or discord_emoji_request
-        assets_fn = self._memory_icon_assets or _memory_icon_assets
-        try:
-            async with self._memory_lock:
-                omh_home = _memory_omh_home_for(profile_dir)
-                await asyncio.to_thread(
-                    auto_sync_discord_emoji_if_needed,
-                    profile_dir,
-                    omh_home,
-                    bot_name=name,
-                    hermes_home=self.home,
-                    request_fn=req_fn,
-                    assets_fn=assets_fn,
-                )
-        except BridgeError as e:
-            log.debug("background discord emoji sync skipped for %s: %s", name, e.code)
-        except (OSError, ValueError, ImportError) as e:
-            log.debug("background discord emoji sync skipped for %s: %s", name, type(e).__name__)
 
     async def op_memory_summary(self, p) -> dict:
         name, profile_dir, omh_home = self._memory_profile(p)

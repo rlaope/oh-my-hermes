@@ -609,6 +609,147 @@ class UpdateConfigDisciplineTests(unittest.TestCase):
             self.assertIn("  provider: omh", read_config(home.config))
 
 
+class LineEndingPreservationTests(unittest.TestCase):
+    """Preserve original line endings and trailing-newline presence across `update_config` (#4200)."""
+
+    def test_preserves_crlf_lf_cr_and_utf8_content(self) -> None:
+        from omh.install.config_adapter import set_plugin_setting
+
+        glyph = "<:omh_book:987654321098765432>"
+        cases = (
+            ("crlf", "\r\n"),
+            ("lf", "\n"),
+            ("cr", "\r"),
+        )
+        for label, eol in cases:
+            with self.subTest(label=label), TemporaryDirectory() as tmp:
+                home = _Home(Path(tmp))
+                original = (
+                    f"# 한국어 · 日本語 · 📚 설정{eol}"
+                    f"model: test-model{eol}"
+                    f"plugins:{eol}"
+                    f"  entries:{eol}"
+                    f"    omh:{eol}"
+                    f"      enabled: true{eol}"
+                )
+                home.config.write_bytes(original.encode("utf-8"))
+
+                update = update_config(
+                    home.config,
+                    lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph),
+                    omh_home=home.omh,
+                )
+
+                self.assertTrue(update.written)
+                raw = home.config.read_bytes()
+                self.assertIn(f"recall_glyph_discord: '{glyph}'".encode("utf-8"), raw)
+                self.assertIn("# 한국어 · 日本語 · 📚 설정".encode("utf-8"), raw)
+                self.assertTrue(raw.endswith(eol.encode("ascii")))
+                if eol == "\r\n":
+                    self.assertNotIn(b"\r\r\n", raw)
+                    self.assertEqual(raw.replace(b"\r\n", b"").count(b"\n"), 0)
+                    self.assertEqual(raw.replace(b"\r\n", b"").count(b"\r"), 0)
+                elif eol == "\n":
+                    self.assertNotIn(b"\r", raw)
+                else:
+                    self.assertNotIn(b"\n", raw)
+
+    def test_preserves_absent_trailing_newline_and_handles_missing_or_empty_config(self) -> None:
+        from omh.install.config_adapter import set_plugin_setting
+
+        glyph = "<:omh_book:123456789012345678>"
+        with TemporaryDirectory() as tmp:
+            home = _Home(Path(tmp))
+            home.config.write_bytes(b"model: test-model\r\nmemory:\r\n  limit: 5")
+
+            res = update_config(
+                home.config,
+                lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph),
+                omh_home=home.omh,
+            )
+            self.assertTrue(res.written)
+            raw = home.config.read_bytes()
+            self.assertFalse(raw.endswith((b"\n", b"\r")))
+            self.assertEqual(raw.replace(b"\r\n", b"").count(b"\n"), 0)
+
+        with TemporaryDirectory() as tmp:
+            home = _Home(Path(tmp))
+            home.config.unlink()
+            res = update_config(
+                home.config,
+                lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph),
+                omh_home=home.omh,
+            )
+            self.assertTrue(res.written)
+            raw = home.config.read_bytes()
+            self.assertNotIn(b"\r", raw)
+            self.assertTrue(raw.endswith(b"\n"))
+
+        with TemporaryDirectory() as tmp:
+            home = _Home(Path(tmp))
+            home.config.write_bytes(b"")
+            res = update_config(
+                home.config,
+                lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph),
+                omh_home=home.omh,
+            )
+            self.assertTrue(res.written)
+            raw = home.config.read_bytes()
+            self.assertNotIn(b"\r", raw)
+            self.assertTrue(raw.endswith(b"\n"))
+
+    def test_idempotent_dry_run_already_crlf_mutator_and_mixed_tie_break(self) -> None:
+        from omh.install.config_adapter import _detect_line_ending, set_plugin_setting
+
+        glyph = "<:omh_book:555555555555555555>"
+        with TemporaryDirectory() as tmp:
+            home = _Home(Path(tmp))
+            original = b"model: test-model\r\nmemory:\r\n  limit: 5\r\n"
+            home.config.write_bytes(original)
+
+            # Dry run previews CRLF without touching disk bytes
+            preview = update_config(
+                home.config,
+                lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph),
+                omh_home=home.omh,
+                dry_run=True,
+            )
+            self.assertTrue(preview.changed)
+            self.assertFalse(preview.written)
+            self.assertEqual(home.config.read_bytes(), original)
+            self.assertIn("\r\n", preview.text)
+            self.assertNotIn("\r\r\n", preview.text)
+            self.assertEqual(preview.text.replace("\r\n", "").count("\n"), 0)
+
+            # Mutator that already returns CRLF must not produce double \r\r\n
+            def _crlf_mutator(text: str) -> ConfigChange:
+                change = set_plugin_setting(text, "recall_glyph_discord", glyph)
+                return ConfigChange(change.changed, change.message, change.text.replace("\n", "\r\n"))
+
+            first = update_config(home.config, _crlf_mutator, omh_home=home.omh)
+            self.assertTrue(first.written)
+            after_first = home.config.read_bytes()
+            self.assertNotIn(b"\r\r\n", after_first)
+            self.assertEqual(after_first.replace(b"\r\n", b"").count(b"\n"), 0)
+
+            # Repeated call is idempotent and leaves bytes identical
+            second = update_config(
+                home.config,
+                lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph),
+                omh_home=home.omh,
+            )
+            self.assertFalse(second.changed)
+            self.assertFalse(second.written)
+            self.assertEqual(home.config.read_bytes(), after_first)
+
+        # Mixed line endings pick strictly dominant ending; ties pick first winning ending without splitting CRLF
+        self.assertEqual(_detect_line_ending("a\r\nb\r\nc\n"), "\r\n")
+        self.assertEqual(_detect_line_ending("a\r\nb\nc\n"), "\n")
+        self.assertEqual(_detect_line_ending("a\r\nb\rc\nd\ne\rf"), "\r")
+        self.assertEqual(_detect_line_ending("a\r\nb\nc"), "\r\n")
+        self.assertEqual(_detect_line_ending("single line"), "\n")
+
+
 class CallSiteGateTests(unittest.TestCase):
     """Re-derive every `config.yaml` writer in `src/` from source.
 

@@ -34,7 +34,7 @@ from .common import _print_json, _wants_json
 
 def cmd_codegraph_build(args: argparse.Namespace) -> int:
     try:
-        graph = build_codegraph(args.repo)
+        graph = build_codegraph(args.repo, force=args.force)
         if args.write:
             artifact_path = codegraph_artifact_path(Path(graph["repo_root"]))
             graph["artifact_path"] = str(artifact_path)
@@ -137,6 +137,14 @@ def _add_codegraph_commands(sub) -> None:
     build = codegraph_sub.add_parser("build", help="Build a static local Python AST codegraph.")
     build.add_argument("--repo", default=".", help="Repository root to scan.")
     build.add_argument("--write", action="store_true", help="Write .omh/codegraph/codegraph.json.")
+    build.add_argument(
+        "--force",
+        action="store_true",
+        help=(
+            "Re-parse every file and replace the machine-local per-file cache even when the scan "
+            "looks truncated (fewer than 20%% of the cached files)."
+        ),
+    )
     build.add_argument("--json", action="store_true", help="Print the full codegraph artifact as JSON.")
     build.set_defaults(func=cmd_codegraph_build)
 

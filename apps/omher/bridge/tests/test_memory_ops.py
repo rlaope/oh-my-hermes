@@ -281,12 +281,67 @@ class MemoryBridgeOpsTest(unittest.TestCase):
         self.assertEqual(ctx.exception.code, "discord_sync_failed")
         self.assertNotIn(FAKE_TOKEN, ctx.exception.message)
 
-    def test_background_auto_sync_runs_once_per_profile_when_unset(self) -> None:
+    def test_bot_connect_never_auto_syncs_discord_emoji_or_modifies_config(self) -> None:
         (self.hermes_home / ".env").write_text(f"DISCORD_BOT_TOKEN={FAKE_TOKEN}\n", encoding="utf-8")
+        default_cfg = self.hermes_home / "config.yaml"
+        default_bytes = (
+            f"# 한국어 주석\r\n"
+            f"model: test-model\r\n"
+            f"plugins:\r\n"
+            f"  entries:\r\n"
+            f"    omh:\r\n"
+            f"      enabled: true\r\n"
+            f"      settings:\r\n"
+            f"        omh_home: {self.omh_home}\r\n"
+        ).encode("utf-8")
+        default_cfg.write_bytes(default_bytes)
+        kami_dir = self.hermes_home / "profiles" / "kami"
+        kami_dir.mkdir(parents=True)
+        kami_cfg = kami_dir / "config.yaml"
+        kami_bytes = b"model: test-model\r\nplugins:\r\n  entries: {}\r\n"
+        kami_cfg.write_bytes(kami_bytes)
+        before_mtimes = (default_cfg.stat().st_mtime_ns, kami_cfg.stat().st_mtime_ns)
         calls: list[tuple[str, str]] = []
 
         def fake_discord(method: str, path: str, token: str, payload: dict | None = None):
             calls.append((method, path))
+            raise AssertionError(f"Discord API must not be called on connect: {method} {path}")
+
+        class _MinimalClient:
+            def __init__(self) -> None:
+                self.events: asyncio.Queue = asyncio.Queue()
+
+        async def _fake_factory(_stack, _path, endpoint=None):
+            return _MinimalClient()
+
+        bridge = ob.Bridge(
+            token="test-token",
+            hermes_home=self.hermes_home,
+            discord_emoji_request=fake_discord,
+            gateway_factory=_fake_factory,
+        )
+
+        async def _connect_both() -> None:
+            try:
+                await bridge._conn("default")
+                await bridge._conn("kami")
+                await asyncio.sleep(0.05)
+            finally:
+                await bridge.close()
+
+        asyncio.run(_connect_both())
+        self.assertEqual(calls, [])
+        self.assertEqual(default_cfg.read_bytes(), default_bytes)
+        self.assertEqual(kami_cfg.read_bytes(), kami_bytes)
+        self.assertEqual((default_cfg.stat().st_mtime_ns, kami_cfg.stat().st_mtime_ns), before_mtimes)
+        self.assertFalse(hasattr(bridge, "_maybe_schedule_discord_emoji_sync"))
+        self.assertFalse(hasattr(ob, "auto_sync_discord_emoji_if_needed"))
+
+    def test_manual_sync_preserves_line_endings_and_handles_edge_cases(self) -> None:
+        (self.hermes_home / ".env").write_text(f"DISCORD_BOT_TOKEN={FAKE_TOKEN}\n", encoding="utf-8")
+        cfg = self.hermes_home / "config.yaml"
+
+        def fake_discord(method: str, path: str, token: str, payload: dict | None = None):
             if method == "GET" and path == "/api/v10/applications/@me":
                 return 200, {"id": APP_ID}
             if method == "GET" and path == f"/api/v10/applications/{APP_ID}/emojis":
@@ -295,28 +350,79 @@ class MemoryBridgeOpsTest(unittest.TestCase):
 
         bridge = self._make_bridge(discord_req=fake_discord)
 
-        async def _run():
-            bot = {"name": "default", "path": self.hermes_home}
-            bridge._maybe_schedule_discord_emoji_sync(bot)
-            bridge._maybe_schedule_discord_emoji_sync(bot)  # second call must be a no-op
-            if bridge._tasks:
-                await asyncio.gather(*list(bridge._tasks))
+        # 1) CRLF + non-ASCII comment survives manual sync with zero bare LF or double CR
+        crlf_original = (
+            f"# 설정 메모 · 日本語\r\n"
+            f"model: test-model\r\n"
+            f"plugins:\r\n"
+            f"  entries:\r\n"
+            f"    omh:\r\n"
+            f"      enabled: true\r\n"
+            f"      settings:\r\n"
+            f"        omh_home: {self.omh_home}\r\n"
+        ).encode("utf-8")
+        cfg.write_bytes(crlf_original)
+        res = asyncio.run(bridge.op_memory_sync_discord_emoji({}))
+        self.assertTrue(res["ok"])
+        after_crlf = cfg.read_bytes()
+        self.assertIn(f"recall_glyph_discord: '<:omh_book:{EMOJI_ID}>'".encode("utf-8"), after_crlf)
+        self.assertIn("# 설정 메모 · 日本語".encode("utf-8"), after_crlf)
+        self.assertTrue(after_crlf.endswith(b"\r\n"))
+        self.assertNotIn(b"\r\r\n", after_crlf)
+        self.assertEqual(after_crlf.replace(b"\r\n", b"").count(b"\n"), 0)
 
-        asyncio.run(_run())
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(read_recall_glyph_setting(self.hermes_home, "discord")["value"], f"<:omh_book:{EMOJI_ID}>")
+        # 2) Repeated manual sync is idempotent and leaves bytes unchanged
+        res2 = asyncio.run(bridge.op_memory_sync_discord_emoji({}))
+        self.assertTrue(res2["ok"])
+        self.assertFalse(res2["created"])
+        self.assertEqual(cfg.read_bytes(), after_crlf)
 
-        # Fresh bridge with recall_glyph_discord already configured makes zero API calls
-        calls.clear()
-        bridge2 = self._make_bridge(discord_req=fake_discord)
+        # 3) Belt-and-suspenders: simulates older OMH (5.0.4-6.0.1) update_config writing mutator output directly
+        from omh.install import config_adapter
+        from omh.system.local_store import atomic_write_text
 
-        async def _run2():
-            bridge2._maybe_schedule_discord_emoji_sync({"name": "default", "path": self.hermes_home})
-            if bridge2._tasks:
-                await asyncio.gather(*list(bridge2._tasks))
+        cfg.write_bytes(crlf_original)
 
-        asyncio.run(_run2())
-        self.assertEqual(calls, [])
+        def _legacy_update_config(path: Path, mutate, *, omh_home=None):
+            raw = path.read_bytes().decode("utf-8")
+            change = mutate(raw.replace("\r\n", "\n").replace("\r", "\n"))
+            if change.changed:
+                atomic_write_text(path, change.text)
+            return config_adapter.ConfigUpdate(change.changed, change.changed, change.message, change.text, 1, True)
+
+        with mock.patch.object(config_adapter, "update_config", side_effect=_legacy_update_config):
+            res_legacy = asyncio.run(bridge.op_memory_sync_discord_emoji({}))
+        self.assertTrue(res_legacy["ok"])
+        after_legacy = cfg.read_bytes()
+        self.assertTrue(after_legacy.endswith(b"\r\n"))
+        self.assertNotIn(b"\r\r\n", after_legacy)
+        self.assertEqual(after_legacy.replace(b"\r\n", b"").count(b"\n"), 0)
+
+        # 4) LF stays LF and absent trailing newline stays absent
+        lf_original = crlf_original.replace(b"\r\n", b"\n").rstrip(b"\n")
+        cfg.write_bytes(lf_original)
+        asyncio.run(bridge.op_memory_sync_discord_emoji({}))
+        after_lf = cfg.read_bytes()
+        self.assertNotIn(b"\r", after_lf)
+        self.assertFalse(after_lf.endswith(b"\n"))
+
+        # 5) Missing token refuses with no_discord_token and zero HTTP calls
+        (self.hermes_home / ".env").unlink()
+        with self.assertRaises(ob.BridgeError) as no_tok:
+            asyncio.run(bridge.op_memory_sync_discord_emoji({}))
+        self.assertEqual(no_tok.exception.code, "no_discord_token")
+
+        # 6) Symlinked config.yaml is refused without modifying target
+        if CAN_SYMLINK:
+            (self.hermes_home / ".env").write_text(f"DISCORD_BOT_TOKEN={FAKE_TOKEN}\n", encoding="utf-8")
+            target = self.root / "real-config.yaml"
+            target.write_bytes(b"model: keep-me\r\n")
+            cfg.unlink()
+            cfg.symlink_to(target)
+            with self.assertRaises(ob.BridgeError) as sym_err:
+                asyncio.run(bridge.op_memory_sync_discord_emoji({}))
+            self.assertEqual(sym_err.exception.code, "config_write_failed")
+            self.assertEqual(target.read_bytes(), b"model: keep-me\r\n")
 
     def test_sync_discord_emoji_catches_omh_error_and_unpersisted_update(self) -> None:
         (self.hermes_home / ".env").write_text(f"DISCORD_BOT_TOKEN={FAKE_TOKEN}\n", encoding="utf-8")
@@ -348,7 +454,7 @@ class MemoryBridgeOpsTest(unittest.TestCase):
                 asyncio.run(bridge.op_memory_sync_discord_emoji({}))
             self.assertEqual(ctx.exception.code, "config_write_failed")
 
-    def test_auto_sync_serializes_under_memory_lock_and_catches_import_error(self) -> None:
+    def test_manual_sync_serializes_under_memory_lock(self) -> None:
         (self.hermes_home / ".env").write_text(f"DISCORD_BOT_TOKEN={FAKE_TOKEN}\n", encoding="utf-8")
         active = 0
         max_active = 0
@@ -376,21 +482,16 @@ class MemoryBridgeOpsTest(unittest.TestCase):
         bridge = self._make_bridge(discord_req=slow_discord)
 
         async def _run_serialized():
-            bot = {"name": "default", "path": self.hermes_home}
-            t_auto = asyncio.create_task(bridge._auto_sync_discord_emoji(bot))
+            t_first = asyncio.create_task(bridge.op_memory_sync_discord_emoji({}))
             await asyncio.to_thread(entered.wait, 2.0)
-            t_manual = asyncio.create_task(bridge.op_memory_sync_discord_emoji({}))
+            t_second = asyncio.create_task(bridge.op_memory_sync_discord_emoji({}))
             await asyncio.sleep(0.05)
-            self.assertFalse(t_manual.done())
+            self.assertFalse(t_second.done())
             release.set()
-            await asyncio.gather(t_auto, t_manual)
+            await asyncio.gather(t_first, t_second)
 
         asyncio.run(_run_serialized())
         self.assertEqual(max_active, 1)
-
-        # ImportError in background auto-sync must not escape as an unhandled exception
-        with mock.patch.object(ob, "auto_sync_discord_emoji_if_needed", side_effect=ImportError("no omh")):
-            asyncio.run(bridge._auto_sync_discord_emoji({"name": "default", "path": self.hermes_home}))
 
     def test_env_reader_refuses_symlink_and_fifo_and_export_icons_wraps_oserror(self) -> None:
         if CAN_SYMLINK:
@@ -481,11 +582,6 @@ class MemoryBridgeOpsTest(unittest.TestCase):
 
         with mock.patch.object(ob, "_ensure_omh_importable", return_value=None):
             with mock.patch("builtins.__import__", side_effect=fake_import):
-                self.assertIsNone(
-                    ob.auto_sync_discord_emoji_if_needed(
-                        self.hermes_home, self.omh_home, request_fn=spy_req
-                    )
-                )
                 with self.assertRaises(ob.BridgeError) as ctx:
                     ob.sync_discord_emoji(self.hermes_home, self.omh_home, request_fn=spy_req)
                 self.assertEqual(ctx.exception.code, "omh_update_required")

@@ -2730,6 +2730,23 @@ class ToolDetail(unittest.TestCase):
         self.assertEqual(omher_bridge.tool_detail("delegate_task", {"tasks": [{"goal": "Fix A"}, {"goal": "Fix B"}]},
                                                   "2 tasks"), "Fix A (+1 more)")
 
+    def test_rename_shows_both_names_never_the_path(self):
+        args = {"path": "pkg/core.py", "line": 3, "symbol": "LIMIT", "new_name": "CAP"}
+        self.assertEqual(ob.tool_detail("lsp_rename", args, "pkg/core.py"), "LIMIT → CAP")
+        self.assertEqual(ob.tool_detail("lsp_rename", {**args, "apply": True}, ""), "LIMIT → CAP")
+        # nothing is written then, so the line does not claim a rename
+        self.assertEqual(ob.tool_detail("lsp_rename", {**args, "apply": False}, ""), "LIMIT → CAP (preview)")
+        # without both names no line at all: Hermes' own preview is the path, which reads as a renamed file
+        for bad in ({}, {**args, "symbol": " "}, {**args, "new_name": None}, {**args, "new_name": ["CAP"]}):
+            self.assertEqual(ob.tool_detail("lsp_rename", bad, "pkg/core.py"), "")
+
+    def test_rename_masks_cleans_and_bounds_each_name(self):
+        key = "ghp_" + "X" * 36
+        self.assertEqual(ob.tool_detail("lsp_rename", {"symbol": key, "new_name": "a\x1b[31mb\n c"}, ""), "•••• → ab c")
+        longest = ob.tool_detail("lsp_rename", {"symbol": "a" * 500, "new_name": "b" * 500, "apply": False}, "")
+        self.assertEqual(longest, "a" * 59 + "… → " + "b" * 59 + "… (preview)")
+        self.assertLess(len(longest), ob.TOOL_DETAIL_MAX)
+
     def test_unknown_tool_or_missing_arg_keeps_hermes_context_and_clips(self):
         import omher_bridge
         self.assertEqual(omher_bridge.tool_detail("mystery", {}, "ctx"), "ctx")
