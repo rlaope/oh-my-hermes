@@ -13,6 +13,7 @@
 // method does not take go on to xterm as before (the program's own keys, shortcuts, Enter).
 import type { Terminal } from "@xterm/xterm";
 import { saidInto } from "./paste-guard";
+import { solidBackground } from "./themes";
 
 /** Hangul jamo, compatibility jamo, the extended jamo blocks and the syllables. */
 const HANGUL = /[\u1100-\u11ff\u3130-\u318f\ua960-\ua97f\uac00-\ud7a3\ud7b0-\ud7ff]/;
@@ -168,7 +169,7 @@ export function attachIme(term: Terminal, host: HTMLElement): () => void {
     v.style.fontFamily = o.fontFamily ?? "";
     v.style.fontSize = `${o.fontSize}px`;
     v.style.color = o.theme?.foreground ?? "";
-    v.style.background = o.theme?.background ?? "";
+    v.style.background = solidBackground(o.theme) ?? "";
     v.style.textDecoration = "underline";
     v.classList.add("active");
   };

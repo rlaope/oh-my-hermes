@@ -14,6 +14,7 @@
 // While the terminal is off the page (its element detached) nothing is drawn; it is painted once when it is back.
 import type { IBufferCell, IDisposable, Terminal } from "@xterm/xterm";
 import { PLACEHOLDER, PlaceholderStore, autoBox, decodeInPage, idFromColour, resolveRow, slice, type AddonView, type Decode } from "./kitty-placeholders";
+import { solidBackground } from "./themes";
 
 export const LAYER_CLASS = "xterm-kitty-placeholder-layer";
 const MARK = String.fromCodePoint(PLACEHOLDER);
@@ -139,7 +140,7 @@ export function attachPlaceholders(term: Terminal, decode: Decode = decodeInPage
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
-    const bg = term.options.theme?.background ?? "#000000";
+    const bg = solidBackground(term.options.theme) ?? "#000000";
     const buf = term.buffer.active;
     const c = cell();
     for (let y = 0; y < term.rows; y++) {

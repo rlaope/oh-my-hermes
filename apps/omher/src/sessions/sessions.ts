@@ -34,6 +34,7 @@ import { detectSecretPromptLine } from "./term/secretDetect";
 import { collectSelectLines, type SelectSnapshot } from "./term/selectLines";
 import { setTermPlace } from "./term/engine-file-links";
 import { onCwd, onProgress, onPrompt } from "./term/engine-marks";
+import { onBackdrop } from "./term/backdrop";
 import { applyLook, termOptions } from "./term/look";
 import { termFontsReady } from "./term/fonts";
 import { onTermSettings, readTermSettings } from "./term/settings";
@@ -3528,6 +3529,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     relook();
   };
   onTermSettings(relook);
+  onBackdrop(relook); // its picture came
 
   return {
     getState: () => state,

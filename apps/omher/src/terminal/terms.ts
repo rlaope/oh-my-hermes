@@ -10,6 +10,7 @@ import { TERM_INPUT_EVENT } from "../sessions/term/paste-guard";
 import { onCwd, onPrompt } from "../sessions/term/engine-marks";
 import { setTermAgent } from "../sessions/term/engine-input";
 import { setTermPlace } from "../sessions/term/engine-file-links";
+import { onBackdrop } from "../sessions/term/backdrop";
 import { applyLook, termOptions } from "../sessions/term/look";
 import { termFontsReady } from "../sessions/term/fonts";
 import { onTermSettings, readTermSettings } from "../sessions/term/settings";
@@ -377,6 +378,7 @@ export function relookTerms(mode: "dark" | "light" = look): void {
   }
 }
 onTermSettings(() => relookTerms());
+onBackdrop(() => relookTerms()); // the background's picture came
 
 /** The folder name a panel shell's saved files go under (`~/.omher/session-files/<this>/`): `s0` and the shell's
  *  session id. A TERMINALS session's ids are `s1`, `s2`... (never a leading zero), so the two never share a folder. */

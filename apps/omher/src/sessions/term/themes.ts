@@ -265,6 +265,10 @@ function hexRgb(color: string | undefined): [number, number, number] | null {
   return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
 }
 
+/** The theme's background with no alpha: over a gradient or a picture (backdrop.ts) a terminal's background is
+ *  transparent, and what has to cover a cell takes the colour under it. */
+export const solidBackground = (theme: ITheme | undefined): string | undefined => theme?.background?.slice(0, 7);
+
 /** WCAG relative luminance of a hex colour, 0 (black) to 1 (white); null when it is not a hex colour. */
 export function luminance(color: string | undefined): number | null {
   const rgb = hexRgb(color);

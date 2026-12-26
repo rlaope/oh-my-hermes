@@ -5,6 +5,7 @@ import type { TermContrast, TermSettings } from "./settings";
 import { brightIsBrighter, isLightBackground, themeBorder } from "./themes";
 import { finderOf } from "./engine-find";
 import { BUNDLED_FAMILIES } from "./fonts";
+import { backdropFor } from "./backdrop";
 
 const appMono = () => (typeof document === "undefined" ? "" : getComputedStyle(document.documentElement).getPropertyValue("--mono").trim()) || "monospace";
 
@@ -36,8 +37,12 @@ export function termFont(family: string, mono: string = appMono()): string {
 }
 
 /** The options a new terminal starts with. */
-export function termOptions(theme: ITheme, s: TermSettings): ITerminalOptions {
+export function termOptions(own: ITheme, s: TermSettings): ITerminalOptions {
+  const backdrop = backdropFor(own, s);
+  const theme = backdrop?.theme ?? own;
   return {
+    // with a gradient or a picture behind the terminals xterm draws no background of its own (backdrop.ts)
+    ...(backdrop ? { allowTransparency: true } : {}),
     fontFamily: termFont(s.fontFamily),
     fontSize: s.fontSize,
     lineHeight: s.lineHeight,
@@ -103,6 +108,20 @@ export function snapBlockGlyphs(addon: object): boolean {
 const TERM_PAD_VAR = "--term-pad";
 /** The picked theme's background, so the space around the terminal is the terminal's colour, not the page's. */
 const TERM_BG_VAR = "--term-bg";
+/** The gradient or picture behind the terminals (Settings › Terminal › Background), as a CSS `background`; the
+ *  attribute is on the box that draws it (the preview) or on the page (sessions.css). Neither is there without one. */
+const BACKDROP_VAR = "--term-backdrop";
+const BACKDROP_ATTR = "data-term-backdrop";
+function drawBackdrop(el: HTMLElement, css: string | undefined): void {
+  if (css === undefined) {
+    if (!el.hasAttribute?.(BACKDROP_ATTR)) return;
+    el.removeAttribute(BACKDROP_ATTR);
+    el.style.removeProperty(BACKDROP_VAR);
+  } else if (el.style.getPropertyValue(BACKDROP_VAR) !== css) {
+    el.style.setProperty(BACKDROP_VAR, css);
+    el.setAttribute(BACKDROP_ATTR, "");
+  }
+}
 /** The pane border an edited theme sets (split dividers; the Settings preview's frame); unset: the page's line. */
 export const TERM_BORDER_VAR = "--term-border";
 
@@ -120,10 +139,13 @@ function expose(term: Terminal): void {
  *  the rows it has when the limit grows and the newest ones when it shrinks (the older ones are gone for good). */
 export function applyLook(term: Terminal, theme: ITheme, s: TermSettings): void {
   const next = termOptions(theme, s);
+  const backdrop = backdropFor(theme, s);
   const o = term.options;
+  // before the theme too: the glyphs are drawn for one or the other
+  if (!!o.allowTransparency !== !!next.allowTransparency) o.allowTransparency = !!next.allowTransparency;
   // before the theme: setting the theme is what redraws the rows
   o.drawBoldTextInBrightColors = next.drawBoldTextInBrightColors;
-  o.theme = theme;
+  o.theme = next.theme;
   o.fontFamily = next.fontFamily;
   o.fontSize = next.fontSize;
   o.lineHeight = next.lineHeight;
@@ -139,7 +161,8 @@ export function applyLook(term: Terminal, theme: ITheme, s: TermSettings): void 
   const wrap = term.element?.closest<HTMLElement>(".term-wrap, .term-pv");
   if (wrap) {
     wrap.style.setProperty(TERM_PAD_VAR, `${s.padding}px`);
-    if (theme.background) wrap.style.setProperty(TERM_BG_VAR, theme.background);
+    const surface = backdrop?.solid ?? theme.background;
+    if (surface) wrap.style.setProperty(TERM_BG_VAR, surface);
     else wrap.style.removeProperty(TERM_BG_VAR);
     const border = themeBorder(theme);
     // a session's terminal sets it for the whole page: the dividers between panes are outside any one terminal
@@ -148,6 +171,8 @@ export function applyLook(term: Terminal, theme: ITheme, s: TermSettings): void 
       if (border) el.style.setProperty(TERM_BORDER_VAR, border);
       else el.style.removeProperty(TERM_BORDER_VAR);
     }
+    // one picture behind every pane of a split: the page holds it for the sessions, the preview its own
+    drawBackdrop(at[at.length - 1], backdrop?.css);
   }
   // find's highlights are the theme's colours
   finderOf(term)?.restyle();

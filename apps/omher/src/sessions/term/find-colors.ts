@@ -7,7 +7,7 @@
 // that same colour, which stands out from the fill on every theme (the theme's own text colour does not: on a dark
 // theme it is a light grey close to the amber). (xterm wants plain #rrggbb here, no alpha.)
 import type { ITheme } from "@xterm/xterm";
-import { luminance } from "./themes";
+import { luminance, solidBackground } from "./themes";
 
 export interface FindColors {
   matchBackground: string;
@@ -111,7 +111,7 @@ function readableOn(fill: string, fg: [number, number, number], target: number):
 }
 
 export function findColors(theme: ITheme): FindColors {
-  const bg = rgb(theme.background) ?? [0, 0, 0];
+  const bg = rgb(solidBackground(theme)) ?? [0, 0, 0];
   const fgHex = theme.foreground ?? "#ffffff";
   const fg = rgb(fgHex) ?? [255, 255, 255];
   const hue = rgb(theme.yellow) ?? fg;
