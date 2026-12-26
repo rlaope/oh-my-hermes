@@ -10619,6 +10619,8 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         "delete window.__OMHER_PHONE_TOKEN__",
         "every command and bridge op it does not name is refused, a new one too.",
         "Opening the page starts, stops, resizes or closes no terminal on the computer.",
+        "No answer or event gives a phone a link's address or token",
+        "A phone can still have a bot run things on the computer: by asking in a chat, where a bot can also be asked to add an automation, and by allowing a command once or for the session.",
         "Its only `/api/` routes are `/api/push/*`.",
         "114. Self-hosted RFC 8030/8291/8292 Web Push notifications",
         "No third-party webhook integrations (Slack, Discord, Telegram, ntfy, or generic webhooks) are present.",
@@ -10709,8 +10711,26 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         self.assertIn("except Exception:", is_phone_body)
         self.assertIn("return True", is_phone_body)
         handle_body = ast.unparse(self.fns["_handle_frame"])
-        self.assertIn("frame['op'] not in self.PHONE_OPS and self._is_phone_ws(ws)", handle_body)
+        # every phone frame passes the one check before any handler, one that forwards to another computer included
+        self.assertLess(handle_body.index("await self._phone_frame(frame)"), handle_body.index("self.ops.get(frame['op'])"))
+        self.assertLess(handle_body.index("await self._phone_frame(frame)"), handle_body.index("fn = self._peer_op"))
         self.assertNotIn("PHONE_REFUSED", self.src)
+        slash = next(
+            n.value for n in ast.walk(self.tree)
+            if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "PHONE_SLASH" for t in n.targets)
+        )
+        self.assertFalse({"yolo", "approvals", "approve", "skills", "memory", "config", "model", "tools", "mcp", "login",
+                          "cron", "loop", "queue", "steer", "bg", "restart", "update"} & set(ast.literal_eval(slash.args[0])))
+
+    def test_the_computer_attaches_its_ssh_links_and_tells_no_phone(self) -> None:
+        remote_rs = (SHELL / "remote_web.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        self.assertIn("if !is_headless() {\n        return;", remote_rs.split("pub fn feed_links<", 1)[1])
+        host_js = (self.remote / "host.js").read_text(encoding="utf-8")
+        self.assertIn('ask("peers.attach", link)', host_js)
+        for name in ("phone.js", "wire.js", "relay.mjs", "server.mjs", "phone-allow.json"):
+            text = (self.remote / name).read_text(encoding="utf-8")
+            for word in ("peers.attach", "peers_list", "peers_watch", "__OMHER_PEERS__"):
+                self.assertNotIn(word, text, name)
 
     def test_remote_server_security_hardening(self) -> None:
         server_src = (self.remote / "server.mjs").read_text(encoding="utf-8")
