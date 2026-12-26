@@ -99,6 +99,15 @@ it("shows the leaf first and makes the full path available separately from the c
   expect(open).toMatch(/<\/div><code[^>]*>~\/work\/my project\/package.json<\/code>/);
 });
 
+it("draws a symbol rename as its verb, both names as code and the file edits' icon", () => {
+  const html = row(step({ name: "lsp_rename", detail: "LIMIT → CAP", ok: true }));
+  expect(html).toContain('<span class="k">Renamed</span>');
+  expect(html).toContain('title="LIMIT → CAP">LIMIT → CAP</code>');
+  const [renamed, edited] = [html, row(step({ name: "patch", detail: "a.ts", ok: true }))].map((h) => h.match(/<svg.*?<\/svg>/)?.[0]);
+  expect(renamed).toBeTruthy();
+  expect(renamed).toBe(edited);
+});
+
 describe("a failed step's row", () => {
   it("has the red edge and its reason's first line under it, no chip, and opens when it knows why", () => {
     const html = row(step({ ok: false, error: "vite building...\n\x1b[31merror\x1b[39m TS2322: bad type\n  src/calc.ts:12:5" }));

@@ -99,7 +99,7 @@ export function groupTitle(name: string, label?: string): string {
     name === "terminal" ? "act.grp.cmd"
     : name === "read_file" ? "act.grp.file"
     : name === "web_extract" ? "act.grp.web"
-    : name === "write_file" || name === "patch" ? "act.grp.edit"
+    : name === "write_file" || name === "patch" || name === "lsp_rename" ? "act.grp.edit"
     : name === "search_files" || name === "web_search" ? "act.grp.search"
     : name === "skill_view" || name === "skill_use" ? "act.grp.skill"
     : null;
@@ -179,7 +179,7 @@ export function recentActions(steps: Step[], current: string, limit = 2) {
     const step = steps[i];
     if (!quiet(step)) continue;
     const name = step.name;
-    if (!["read_file", "write_file", "patch", "terminal", "web_search", "search_files", "web_extract", "skill_view", "skill_use"].includes(name)) continue;
+    if (!["read_file", "write_file", "patch", "lsp_rename", "terminal", "web_search", "search_files", "web_extract", "skill_view", "skill_use"].includes(name)) continue;
     // Walk back to the label of this run. A command finishing beside another
     // active command should never be mistaken for that active command.
     while (i > 0 && !steps[i].label && steps[i - 1].name === name && quiet(steps[i - 1])) i--;

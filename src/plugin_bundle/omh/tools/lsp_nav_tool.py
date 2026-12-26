@@ -14,7 +14,7 @@ import json
 import os
 import re
 import shutil
-from pathlib import PurePath
+from pathlib import Path, PurePath
 from typing import Any
 
 from .. import lsp_bridge, lsp_nav, runtime_paths
@@ -88,15 +88,30 @@ _OFF = ("0", "false", "off", "no")
 _LSP_BINARIES = ("pyright-langserver", "basedpyright-langserver", "pyright")
 
 
-def _local_lsp_binary_available() -> bool:
-    return any(shutil.which(binary) is not None for binary in _LSP_BINARIES)
+def _local_lsp_binary_available(home: Path | None = None) -> bool:
+    """Whether a supported language server is on PATH or where Hermes installs its own (`agent.lsp.install`).
+
+    Hermes' copy is in `<hermes_home>/lsp/bin`, which is on no PATH. On Windows npm's wrappers only work
+    beside their package, so Hermes leaves them in `<hermes_home>/lsp/node_modules/.bin`. A directory that
+    is missing or not a directory holds no server.
+    """
+    if any(shutil.which(binary) is not None for binary in _LSP_BINARIES):
+        return True
+    try:
+        managed = (home or runtime_paths.default_hermes_home()) / "lsp"
+    except runtime_paths.RuntimeBindingError:
+        return False
+    folders = [managed / "bin"]
+    if os.name == "nt":
+        folders.append(managed / "node_modules" / ".bin")
+    return any(shutil.which(binary, path=str(folder)) is not None for folder in folders for binary in _LSP_BINARIES)
 
 
 def _lsp_tools_enabled() -> bool:
     """`check_fn`: True when env `OMH_LSP_TOOLS` or the active profile's
     `plugins.entries.omh.settings.lsp_tools` setting is on, or automatically on
-    local LLM profiles when a supported language server is on PATH (unless
-    explicitly set off).
+    local LLM profiles when a supported language server is installed, on PATH or
+    by Hermes itself (unless explicitly set off).
 
     The gateway builds tool definitions in its own process, so a client's env never
     reaches this check; the profile setting is read from the profile's `config.yaml`
@@ -123,7 +138,7 @@ def _lsp_tools_enabled() -> bool:
             return False
     if env_val in _OFF:
         return False
-    return is_local_profile_active(home) and _local_lsp_binary_available()
+    return is_local_profile_active(home) and _local_lsp_binary_available(home)
 
 
 def _workspace_root(task_id: object) -> str | None:

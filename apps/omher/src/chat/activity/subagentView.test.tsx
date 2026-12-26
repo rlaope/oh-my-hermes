@@ -80,6 +80,7 @@ describe("doing: a raw step in plain words", () => {
     expect(w("terminal", "pnpm typecheck")).toBe("Building and type-checking");
     expect(w("terminal", "rg -n subagent src")).toBe("Searching the code");
     expect(w("patch", "src/chat/activity/Subagents.tsx")).toBe("Editing Subagents code");
+    expect(w("lsp_rename", "pkg/core.py")).toBe("Editing core code");
     expect(w("web_search", "hermes delegate events")).toBe("Searching the web");
     expect(w(undefined, "git fetch origin")).toBe("Checking git");
   });
