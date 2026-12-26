@@ -222,6 +222,63 @@ test("a folder chat's ask is answered in Needs you, and nothing there or in its 
   await page.context().close();
 });
 
+test("picks on a phone's question card are back after a reload, every row takes a finger, and only new answers go late", async ({ browser }) => {
+  const page = await open(browser);
+  await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 14_000 });
+  await page.getByTestId("phone-tab-needs").tap();
+  const card = page.getByTestId("phone-need").getByTestId("card-interview");
+  await expect(card).toContainText("Answers you picked or finished typing go to the bot when time runs out.");
+  await card.getByRole("radio", { name: "Users" }).tap();
+  await card.getByRole("checkbox", { name: "Fixes" }).tap();
+  const saves = async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "clarify.save").length;
+  await expect.poll(saves).toBe(2);
+  for (const h of await card.locator(".iv-chip").evaluateAll((rows) => rows.map((r) => r.getBoundingClientRect().height))) expect(h).toBeGreaterThanOrEqual(44);
+  await fits(page, "question card in Needs you");
+  await shot(page, "question-needs-mock");
+  await page.reload();
+  await page.getByTestId("phone-bot-kami").tap();
+  const again = page.locator(".thread").getByTestId("card-interview");
+  await expect(again.getByRole("radio", { name: "Users" })).toBeChecked();
+  await expect(again.getByRole("checkbox", { name: "Fixes" })).toBeChecked();
+  for (const h of await again.locator(".iv-chip").evaluateAll((rows) => rows.map((r) => r.getBoundingClientRect().height))) expect(h).toBeGreaterThanOrEqual(44);
+  await shot(page, "question-chat-mock");
+  const late = page.getByRole("button", { name: "Answer anyway" });
+  await expect(late).toBeVisible({ timeout: 20_000 });
+  expect((await late.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await expect(page.getByTestId("card-line")).toContainText("the bot got 2 of 3 answers");
+  expect(await saves()).toBe(2);
+  await late.tap();
+  const form = page.getByTestId("card-late-form");
+  for (const h of await form.locator(".iv-chip, .card-in").evaluateAll((all) => all.map((r) => r.getBoundingClientRect().height))) expect(h).toBeGreaterThanOrEqual(44);
+  // the button is drawn smaller than the area that takes the tap
+  expect(await form.locator(".card-btn").evaluate((el) => {
+    el.scrollIntoView({ block: "center" });
+    const r = el.getBoundingClientRect();
+    return [-21, 0, 21].every((dy) => el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2 + dy)));
+  })).toBe(true);
+  await shot(page, "question-late-mock");
+  await form.locator("input.card-in").last().fill("the beta");
+  await expect(page.getByTestId("stop")).toHaveCount(0);
+  await form.getByRole("button", { name: "Send as a message" }).tap();
+  await expect.poll(async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "chat.send").at(-1)?.params.text).toMatch(/^My answers to your questions:\n- .+\n  → the beta$/);
+  expect([...page.ops].filter((op) => !OPS.includes(op))).toEqual([]);
+  await page.context().close();
+});
+
+test("a pick the bridge refuses from a phone is said to be not saved", async ({ browser }) => {
+  const page = await open(browser, { slow: [], refuse: { "clarify.save": { ok: false, error: { code: "forbidden", message: "clarify.save is not available from a phone" } } } });
+  page.late.letGo();
+  await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 90_000 });
+  await page.getByTestId("phone-tab-needs").tap();
+  const card = page.getByTestId("phone-need").getByTestId("card-interview");
+  await card.getByRole("radio", { name: "Users" }).tap();
+  await expect(card).toContainText("Some answers here are not saved. They go to the bot only when you press Submit.");
+  await expect(card).not.toContainText("go to the bot when time runs out");
+  await fits(page, "a pick that is not saved");
+  await shot(page, "question-not-saved-mock");
+  await page.context().close();
+});
+
 /** A slow link: the bridge's answers to these ops wait until let go, and `refuse` gives an op an answer of its own.
  *  `cut` drops it for good. */
 async function slow(page: Page, ops: string[], refuse: Record<string, object> = {}) {

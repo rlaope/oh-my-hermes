@@ -19574,6 +19574,7 @@ SECURE_GRACE = 10.0    # how long an open card waits for a page that can answer 
 SECURE_POLL = 1.0      # how often an open card looks for such a page and at its deadline
 SECURE_CONFIRM = 5.0   # how long an answer waits for Hermes to say it took it
 INTERVIEWS_MAX = 64         # open question cards whose picks the bridge keeps
+PHONE_PICK_MAX = 16_000  # characters of one pick a phone may have kept before Submit: it waits in memory and goes to every page
 INTERVIEW_LEAD = 1.5        # seconds before Hermes stops waiting when a held last pick goes to it
 SECURE_SEEN_MAX = 256
 # Open prompts per chat; one more is declined. Each holds an agent thread of Hermes for up to three minutes, and a person
@@ -20524,7 +20525,7 @@ class Bridge:
     PHONE_OPS = frozenset({
         "hello", "bots.list", "bots.avatar", "bots.ready",
         "chat.open", "chat.send", "chat.attach", "chat.interrupt", "chat.steer", "chat.command", "chat.persistent", "chat.discard", "chat.set_model", "models.options", "media.read",
-        "approval.respond", "clarify.respond",
+        "approval.respond", "clarify.respond", "clarify.save",
         "thread.create", "thread.list", "thread.open", "thread.prs", "projects.list",
         "voice.info", "voice.lease", "voice.set_mode", "voice.live_status", "voice.live_session", "voice.transcribe", "voice.speak", "voice.stt.start", "voice.stt.chunk", "voice.stt.stop", "voice.stt.cancel", "voice.tts.start", "voice.tts.feed", "voice.tts.finish", "voice.tts.stop",
         "rooms.list", "rooms.state", "rooms.log", "rooms.send",
@@ -20540,7 +20541,9 @@ class Bridge:
             raise BridgeError("forbidden", f"{op} is not available from a phone")
         # `_target` then takes the main chat and threads only. An approval or a question is answered wherever it was
         # asked: the page's Needs you list and the push show a folder chat's too.
-        p["phone"] = op not in ("approval.respond", "clarify.respond")
+        p["phone"] = op not in ("approval.respond", "clarify.respond", "clarify.save")
+        if op == "clarify.save" and isinstance(p.get("answer"), str) and len(p["answer"]) > PHONE_PICK_MAX:
+            raise BridgeError("too_big", "This answer is too long to be kept before Submit.")
         if op == "approval.respond" and p.get("choice") == "always":
             raise BridgeError("forbidden", "Always allow is not available from a phone. Allow it once or for this "
                                            "session, or answer on the computer.")

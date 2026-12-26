@@ -20,7 +20,7 @@ sys.path.insert(0, str(HERE.parent))
 
 import omher_bridge as ob  # noqa: E402
 import test_peer_threads  # noqa: E402
-from test_bridge import BridgeCase, Env, Session, connect  # noqa: E402
+from test_bridge import MAIN_RUNTIME, BridgeCase, Env, Session, connect  # noqa: E402
 
 
 class _FakeHeaders:
@@ -440,12 +440,45 @@ class PhoneChats(PhoneCase):
             r = await s.req("chat.send", bot="kami", session="made-up", text="hi")
             self.assertEqual(r["error"]["code"], "not_found")
             # what a folder chat asks is on the phone's Needs you list, and is answered there
-            for op, more in (("approval.respond", {"choice": "deny"}), ("clarify.respond", {"answer": "x"})):
+            for op, more in (("approval.respond", {"choice": "deny"}), ("clarify.respond", {"answer": "x"}),
+                             ("clarify.save", {"question_id": "q1", "answer": "x", "rev": 0})):
                 r = await s.req(op, bot="kami", session=fid, request_id="a1", **more)
                 self.assertNotEqual((r.get("error") or {}).get("code"), "forbidden", r)
             self.assertTrue((await d.req("chat.send", bot="kami", session=fid, text="hi"))["ok"])
             conn.folders[fid].kind = "thread"
             self.assertTrue((await s.req("chat.send", bot="kami", session=fid, text="hi"))["ok"])
+
+    async def test_a_phone_keeps_picks_as_the_computer_does_up_to_a_length(self):
+        async with Env(("kami",)) as env:
+            (env.home / "profiles" / "kami" / "config.yaml").write_text("clarify:\n  timeout: 300\n", encoding="utf-8")
+            d, s = await self.open(env), await self.phone(env)
+            await d.req("chat.open", bot="kami")
+            await s.req("chat.open", bot="kami")
+            c = env.clients["kami"]
+            c.events.put_nowait({"jsonrpc": "2.0", "id": "srq-1", "method": "clarify", "params": {
+                "session_id": MAIN_RUNTIME, "questions": [{"qid": "q1", "question": "For whom?", "choices": ["Users", "Devs"]},
+                                                          {"qid": "q2", "question": "Leave out?"},
+                                                          {"qid": "q3", "question": "Which API key?"}]}})
+            await s.until(lambda ev: any(e["event"] == "clarify.request" for e in ev))
+            to = {"bot": "kami", "request_id": "srq-1"}
+            r = await s.req("clarify.save", **to, question_id="q1", answer="Users", rev=0)
+            self.assertEqual(r.get("result"), {"saved": True, "rev": 1}, r)
+            await d.until(lambda ev: any(e["event"] == "clarify.saved" for e in ev))  # the computer's page shows it
+            self.assertTrue((await d.req("clarify.save", **to, question_id="q1", answer="Devs", rev=1))["result"]["saved"])
+            r = await s.req("clarify.save", **to, question_id="q1", answer="Users", rev=1)
+            self.assertEqual(r["result"], {"saved": False, "rev": 2, "answer": "Devs"})
+            n = len(c.calls)
+            for qid, answer, code in (("q2", "x" * (ob.PHONE_PICK_MAX + 1), "too_big"), ("q3", "made-up", "bad_request"),
+                                      ("q9", "x", "bad_request")):
+                r = await s.req("clarify.save", **to, question_id=qid, answer=answer, rev=0)
+                self.assertEqual(r["error"]["code"], code, qid)
+                self.assertNotIn("made-up", r["error"]["message"])
+            r = await s.req("clarify.save", bot="kami", request_id="another", question_id="q1", answer="x", rev=0)
+            self.assertEqual(r["error"]["code"], "already_resolved")
+            r = await s.req("clarify.save", **to, session="made-up", question_id="q1", answer="x", rev=2)
+            self.assertEqual(r["error"]["code"], "not_found")
+            self.assertEqual(len(c.calls), n)
+            self.assertTrue((await s.req("clarify.save", **to, question_id="q2", answer="x" * ob.PHONE_PICK_MAX, rev=0))["ok"])
 
     async def test_no_secure_event_goes_to_a_phone(self):
         async with Env(("kami",)) as env:

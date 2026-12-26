@@ -10,7 +10,7 @@
   "ops": [
     { "why": "the bot list: names, pictures, state, unread", "names": ["hello", "bots.list", "bots.avatar", "bots.ready"] },
     { "why": "a chat: read, send, stop, pictures and files, model", "names": ["chat.open", "chat.send", "chat.attach", "chat.interrupt", "chat.steer", "chat.command", "chat.persistent", "chat.discard", "chat.set_model", "models.options", "media.read"] },
-    { "why": "answer what a bot asks: an approval, a question", "names": ["approval.respond", "clarify.respond"] },
+    { "why": "answer what a bot asks: an approval, a question, and keep the picks made so far", "names": ["approval.respond", "clarify.respond", "clarify.save"] },
     { "why": "threads of a chat, and the space a thread belongs to", "names": ["thread.create", "thread.list", "thread.open", "thread.prs", "projects.list"] },
     { "why": "voice: speech to text, reading aloud, a live call", "names": ["voice.info", "voice.lease", "voice.set_mode", "voice.live_status", "voice.live_session", "voice.transcribe", "voice.speak", "voice.stt.start", "voice.stt.chunk", "voice.stt.stop", "voice.stt.cancel", "voice.tts.start", "voice.tts.feed", "voice.tts.finish", "voice.tts.stop"] },
     { "why": "rooms: read and reply; making and changing one stays on the computer", "names": ["rooms.list", "rooms.state", "rooms.log", "rooms.send"] },
