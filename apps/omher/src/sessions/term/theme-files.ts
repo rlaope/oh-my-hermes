@@ -53,6 +53,8 @@ export interface ThemeEntry {
   stamp: string;
   picture: string;
   spare: string | null;
+  /** comes with omher: there is no folder, and it is not written */
+  bundled?: boolean;
 }
 
 /** A theme as the page has it. */
@@ -68,6 +70,8 @@ export interface ThemeFile {
   problems: FileProblem[];
   /** the last change made here did not reach the file */
   unsaved: boolean;
+  /** comes with omher: read only (settings/terminal/own-theme.ts makes a copy to change) */
+  bundled: boolean;
 }
 
 type Gradient = Extract<FileBackground, { type: "gradient" }>;
@@ -128,7 +132,7 @@ export function onThemeFiles(fn: () => void): () => void {
   };
 }
 
-/** Every theme folder, by name; the same array, and the same objects in it, while nothing changed. */
+/** Every theme folder, and every theme that comes with omher, by name; the same array, and the same objects in it, while nothing changed. */
 export function themeFiles(): readonly ThemeFile[] {
   if (!started) {
     const host = themeHost();
@@ -145,7 +149,7 @@ export const themeFile = (id: string): ThemeFile | undefined => themeFiles().fin
 function show(): void {
   const next = [...kept].map(([id, { entry, good }]): ThemeFile => {
     const early = (jobs.get(id) ?? []).filter((j) => j.early).map((j) => j.patch);
-    const f = { id, theme: good && early.reduce(withPatch, good.theme), picture: good?.picture ?? "", spare: entry.spare, problems: entry.problems, unsaved: failed.has(id) };
+    const f = { id, theme: good && early.reduce(withPatch, good.theme), picture: good?.picture ?? "", spare: entry.spare, problems: entry.problems, unsaved: failed.has(id), bundled: !!entry.bundled };
     const was = shown.find((x) => x.id === id);
     return was && JSON.stringify(was) === JSON.stringify(f) ? was : f;
   });
@@ -221,7 +225,7 @@ let last: Promise<unknown> = Promise.resolve();
  *  waits for its turn is written as one. False: it could not be written, and what is shown is the file again. */
 export function editThemeFile(id: string, patch: ThemePatch, drop: string | null = null): Promise<boolean> {
   const f = themeFile(id);
-  if (!f?.theme || f.problems.length) return Promise.resolve(false);
+  if (!f?.theme || f.problems.length || f.bundled) return Promise.resolve(false);
   const was = f.theme.background;
   const b = patch.background;
   const early = b?.type !== "image" || (was.type === "image" && (b.file === undefined || b.file === was.file));

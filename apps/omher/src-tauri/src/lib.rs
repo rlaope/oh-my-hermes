@@ -61,6 +61,7 @@ mod term_share;
 mod srgb_profile;
 mod term_choice;
 mod term_themes;
+mod bundled_themes;
 mod theme_check;
 mod theme_cli;
 mod theme_picture;

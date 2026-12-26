@@ -9596,6 +9596,7 @@ class ReadOnlyCommandLine(unittest.TestCase):
             self.assertEqual(code.count("atomic_write_owner_only"), 1 if name == "theme_cli.rs" else 0, name)
         cli = (SHELL / "theme_cli.rs").read_text(encoding="utf-8")
         self.assertIn("term_themes::root(home).join(id).join(PREVIEW)", cli)
+        self.assertIn('if e.bundled { layout::config_dir(home).join(format!(".theme-preview-{id}.png")) }', cli)
         self.assertIn("term_choice::apply(home, theme)", cli)
 
     def test_open_is_one_checked_url_and_no_shell(self) -> None:
@@ -10828,6 +10829,7 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         for snippet in (
             "120. A terminal theme may be kept as files (Settings › Terminal): a folder `~/.omher/term-themes/<id>/` with `theme.json` and the picture it names, which a person in Settings and an agent outside omher edit alike.",
             "The settings hold only the picked id.",
+            "they have no folder and are never written, a change in Settings makes the person's own copy of one, and a folder with the same id is used instead of it, also while its file is not valid.",
             "a file that is not valid keeps the last look that was, is never written over from Settings, and Settings says why.",
             "Whatever a file says, the page raises the veil over a background until body text reads at 4.5:1.",
             "is picked in the system's own file dialog, which the desktop shell opens: the page never names or hears a path.",
