@@ -141,4 +141,3 @@ export function found(s: Service, q: string, botName: (bot: string) => string): 
   const text = searchKey([s.name, s.id, s.account, t(GROUP[s.group]), t(STATE[s.verdict.state]), ...s.entries.map((e) => botName(e.bot))].join(" "));
   return searchKey(q).split(/\s+/).every((w) => text.includes(w));
 }
-
