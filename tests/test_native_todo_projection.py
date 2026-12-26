@@ -755,9 +755,14 @@ class OmhTodoOnlyFieldsTest(_NativeTodoHomeTest):
         self.age(minutes=25 * 60)
         self.assertEqual(self.project([native("1", "write the code", "in_progress")]), "held_by_omh_todo")
 
-    def test_a_stale_template_plan_holds_nothing(self):
+    def test_a_stale_or_finished_template_plan_holds_nothing(self):
         _ = self.omh_todo({"action": "set", "template": "code-story"})
         self.age(minutes=25 * 60)
+        self.assertEqual(self.project([native("1", "write the code", "in_progress")]), "projected")
+        _ = self.omh_todo({"action": "set", "template": "code-story"})
+        record = self.stored()
+        record["items"] = [{**item, "state": "done"} for item in record["items"]]
+        todo_path(self.home, SESSION).write_text(json.dumps(record), encoding="utf-8")
         self.assertEqual(self.project([native("1", "write the code", "in_progress")]), "projected")
 
 
