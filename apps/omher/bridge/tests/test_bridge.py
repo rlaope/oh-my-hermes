@@ -164,8 +164,8 @@ class FakeClient:
             if params["content_base64"] == "bad":
                 return {"attached": False, "message": "unsupported image"}
             return {"attached": True, "path": "/h/images/upload_1.png", "text": "[User attached image: upload_1.png]"}
-        if method == "pdf.attach":
-            return {"attached": True, "text": f"[User attached PDF: {params['filename']} (2 page(s))]"}
+        if method == "pdf.attach":  # Hermes' own handler looks in its own table, which holds no gateway session
+            raise GatewayRPCError("request_failed")
         if method == "file.attach":
             return {"attached": True, "name": params["name"], "ref_text": f"@file:attachments/{params['name']}"}
         if method == "cron.manage":
@@ -2372,14 +2372,14 @@ class Attach(BridgeCase):
                               session_id="20261108_235229_aaaf70c4", path="/etc/hosts")
             self.assertEqual(img["result"], {"kind": "image", "name": "a.png", "text": "[User attached image: upload_1.png]",
                                              "ref_text": ""})
-            self.assertEqual(pdf["result"]["text"], "[User attached PDF: r.pdf (2 page(s))]")
+            self.assertEqual((pdf["result"]["kind"], pdf["result"]["ref_text"]), ("pdf", "@file:attachments/r.pdf"))
             self.assertEqual(fil["result"]["ref_text"], "@file:attachments/clip.mp4")
             c = env.clients["kami"]
             self.assertEqual(c.find("image.attach_bytes"), [{"session_id": MAIN_RUNTIME, "content_base64": "iVBO", "filename": "a.png"}])
-            self.assertEqual(c.find("pdf.attach"), [{"session_id": MAIN_RUNTIME, "content_base64": "JVBERi0=", "filename": "r.pdf"}])
             # the client's session_id and path are never forwarded: bytes only, main chat only
-            self.assertEqual(c.find("file.attach"), [{"session_id": MAIN_RUNTIME, "name": "clip.mp4",
-                                                      "data_url": "data:application/octet-stream;base64,AAAA"}])
+            self.assertEqual(c.find("file.attach"), [
+                {"session_id": MAIN_RUNTIME, "name": "r.pdf", "data_url": "data:application/octet-stream;base64,JVBERi0="},
+                {"session_id": MAIN_RUNTIME, "name": "clip.mp4", "data_url": "data:application/octet-stream;base64,AAAA"}])
             self.assertEqual(c.find("prompt.submit"), [])  # attaching never sends
 
     async def test_refusals(self):
@@ -2463,10 +2463,11 @@ class Attach(BridgeCase):
                 reused = await s.req("chat.send", bot="kami", text="again", attachment_ids=[ids[0]])
                 self.assertEqual(reused["error"]["code"], "bad_request")
 
-                # plain message afterwards does not pick up abandoned a3/a4
+                # plain message afterwards does not pick up abandoned a3/a4: it says it takes none. A submit without the
+                # field takes every staged picture (session_controls.submission), and an empty list is refused
                 plain = await s.req("chat.send", bot="kami", text="plain text")
                 self.assertTrue(plain["ok"])
-                self.assertNotIn("attachments", c.find("prompt.submit")[-1])
+                self.assertEqual(c.find("prompt.submit")[-1].get("attachments", "missing"), None)
 
                 # >10 image attachments per message is refused without burning the staged tokens
                 many = []
@@ -3631,13 +3632,13 @@ class SidePanel(unittest.TestCase):
                 {"path": "a.txt", "add": 1, "del": 0},
                 {"path": "새파일.txt", "add": 1, "del": 0},
                 {"path": "new.txt", "add": 0, "del": 0, "untracked": True},
-                {"path": "새 폴더/", "add": 0, "del": 0, "untracked": True},
+                {"path": "새 폴더/메모.md", "add": 0, "del": 0, "untracked": True},
             ])
             # only new files: still "uncommitted", not the last commit
             subprocess.run(["git", "checkout", "-q", "--", "."], cwd=repo, check=True, env=env)
             diff = ob.read_diff(prof, trees[0]["path"])
             self.assertEqual(diff["scope"], "uncommitted")
-            self.assertEqual([f["path"] for f in diff["files"]], ["new.txt", "새 폴더/"])
+            self.assertEqual([f["path"] for f in diff["files"]], ["new.txt", "새 폴더/메모.md"])
 
     def test_quoted_diff_paths_are_unquoted(self):
         self.assertEqual(ob._unquote(r"\355\225\234.txt"), "한.txt")
