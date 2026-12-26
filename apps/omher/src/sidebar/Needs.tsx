@@ -411,7 +411,7 @@ export function NeedsStrip({ asks, prs = [] }: { asks: Ask[]; prs?: FailingThrea
                   <span className="needs-r1">
                     <span className="needs-b">{name(a.bot)}</span>
                     <span className="needs-tag" data-testid="needs-tag">
-                      {a.item.kind === "approval" ? t("needs.approve") : t("needs.question")}
+                      {t(a.item.kind === "approval" ? "needs.approve" : a.item.kind === "secure" ? "needs.secure" : "needs.question")}
                     </span>
                     <span className="needs-age">{age(a.ts, now)}</span>
                   </span>

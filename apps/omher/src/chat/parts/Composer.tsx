@@ -122,7 +122,8 @@ export function Composer({
   bot: Bot;
   running: boolean;
   /** An approval or question card of this bot is waiting above: the placeholder points at it. */
-  asking?: boolean;
+  /** An open card waits on the person; `secure`: one that asks for something that must not be typed here. */
+  asking?: boolean | "secure";
   offline: boolean;
   onSend: (text: string) => void | Promise<string | null>;
   /** Only manual, unadorned submissions are eligible for local controls. */
@@ -885,7 +886,7 @@ export function Composer({
                     : reply
                       ? t("cmp.replyThere", { bot: bot.display_name })
                       : asking
-                        ? t("cmp.asking")
+                        ? t(asking === "secure" ? "cmp.askingSecure" : "cmp.asking")
                         : t("cmp.message", { bot: bot.display_name })
               }
               aria-label={t("cmp.message", { bot: bot.display_name })}

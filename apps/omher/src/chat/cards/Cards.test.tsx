@@ -2,8 +2,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { setLang } from "../../i18n";
-import Cards, { foldedRows } from "./Cards.slot";
-import type { ApprovalItem, ClarifyItem } from "../../state/store";
+import Cards, { asksSecret, foldedRows } from "./Cards.slot";
+import { loopback } from "./SecureCard";
+import type { ApprovalItem, ClarifyItem, SecureItem } from "../../state/store";
 
 const one: ClarifyItem = { kind: "clarify", id: "clarify-c1", ts: 1, request_id: "c1", question: "Which environment?", choices: ["staging — the safe one", "production"], answer: "staging — the safe one" };
 const iv: ClarifyItem = {
@@ -207,5 +208,50 @@ describe("a card that lists several jobs", () => {
     expect(html.match(/data-choice=/g)).toHaveLength(1);
     expect(html).toContain('data-choice="deny"');
     expect(html).not.toContain("card-shell");
+  });
+});
+
+describe("a question that asks for a secret", () => {
+  it("is told apart from one that only talks near it", () => {
+    for (const q of [
+      "What is your password?", "Send me the one-time code", "Passwords for both sites?", "Paste the API key", "What is the access token?",
+      "What is the sudo PIN?", "Which PIN code opens it?", "Enter the security code",
+      "비밀번호를 알려 주세요", "인증번호가 뭐예요?", "API 키를 붙여 주세요", "액세스 토큰이 필요해요", "PIN을 알려 주세요", "암호를 알려 주세요", "API key를 주세요",
+      "パスワードは？", "APIキーを貼ってください", "アクセストークンは？", "暗証番号を教えてください", "PINを教えてください",
+      "请输入验证码", "请粘贴 API 密钥", "访问令牌是什么？", "請輸入金鑰", "请告诉我 PIN 码",
+    ])
+      expect(asksSecret(q), q).toBe(true);
+    for (const q of [
+      "Which environment should I deploy to?", "Which token budget?", "Pass or fail?", "Should I pin this message?", "Which key should open the menu?",
+      "어느 코드를 고칠까요?", "암호화폐 시세를 볼까요?", "어느 토큰 한도로 할까요?", "どのコードを直しますか？", "要修改哪段代码？",
+    ])
+      expect(asksSecret(q), q).toBe(false);
+  });
+
+  it("says so once on a card with several questions, and on none that asks for no secret", () => {
+    const ask = (q3: string): ClarifyItem => ({ ...iv, answer: undefined, answers: undefined, questions: [...iv.questions!.slice(0, 2), { qid: "q3", question: q3 }] });
+    const notes = (item: ClarifyItem) => renderToStaticMarkup(<Cards bot="kami" item={item} />).split('data-testid="ask-secret"').length - 1;
+    expect([notes(ask("What is the API key?")), notes(ask("Anything to leave out?"))]).toEqual([1, 0]);
+  });
+});
+
+describe("a secure prompt's card", () => {
+  const card = (ask: Partial<SecureItem["ask"]>) =>
+    renderToStaticMarkup(<Cards bot="kami" item={{ kind: "secure", id: "secure-1", ts: 1, request_id: "1", ask: { kind: "vault.save_login", ...ask } }} />);
+
+  it("warns about http on every host but this computer, look-alike names included", () => {
+    for (const host of ["localhost", "localhost:8123", "127.0.0.1", "127.8.9.1:80", "[::1]:9"]) expect(loopback(host), host).toBe(true);
+    for (const host of ["localhost.evil.test", "127.evil.test", "127.0.0.1.evil.test", "localhost:80.evil.test", "x.localhost"]) {
+      expect(loopback(host), host).toBe(false);
+      expect(card({ origin: `http://${host}`, host }), host).toContain("not encrypted (http)");
+    }
+    expect(card({ origin: "http://127.0.0.1:8123", host: "127.0.0.1:8123" })).not.toContain("not encrypted");
+    expect(card({ origin: "https://localhost.evil.test", host: "localhost.evil.test" })).not.toContain("not encrypted");
+  });
+
+  it("writes out what a sudo command hides, as an approval does", () => {
+    const html = card({ kind: "sudo", command: "sudo cat a\u202e b\u200b" });
+    expect(html).toContain("sudo cat a\\u202e b\\u200b");
+    expect(html).not.toMatch(/[\u202e\u200b]/);
   });
 });
