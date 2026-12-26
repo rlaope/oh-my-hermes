@@ -49,6 +49,10 @@ All notable changes will be documented here.
   package is, the tools answered `service_unavailable`, and `omh doctor` said nothing.
   Run `omh update` and restart the gateway once; until then `omh doctor` calls the
   plugin stale.
+- **`omh doctor` reads the Hermes you run.** After a move to the Hermes desktop app it
+  still compared the gateway with the older checkout in `~/.hermes/hermes-agent` and asked
+  for a restart that changed nothing, and it could not check whether Hermes loads OMH. It
+  now follows your `hermes` command to the app (macOS and Linux).
 
 - **Discord, Telegram and Slack hand project work over too.** After `omh setup`
   only the terminal chat and the app could file a card; in a messenger the chat did
