@@ -107,7 +107,8 @@ def assess(hermes: Path, home: Path, session: str, runs: list[str], now: float,
                             record, node, omh_home=home, workspace=record.get("workspace_root") or os.getcwd(),
                             board=os.environ.get("HERMES_KANBAN_BOARD", ""),
                             task_id=os.environ.get("HERMES_KANBAN_TASK", ""),
-                            kanban_run_id=os.environ.get("HERMES_KANBAN_RUN_ID", ""))
+                            kanban_run_id=os.environ.get("HERMES_KANBAN_RUN_ID", ""),
+                            hermes_home=hermes)
                         if reason:
                             return "hold", "Declared check evidence is no longer current", "pending"
                 checked = _reviewed(record, derived, since)

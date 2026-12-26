@@ -60,6 +60,25 @@ class ShipFlow(unittest.TestCase):
         self.assertEqual(cm.exception.code, code, cm.exception.message)
         return cm.exception.message
 
+    def test_folder_and_extended_diffs_count_header_like_hunk_lines(self):
+        counter = self.work / "counter.cpp"
+        counter.write_bytes(b"--count;\n")
+        git(self.work, "add", "counter.cpp")
+        git(self.work, "commit", "-qm", "decrement")
+        counter.write_bytes(b"++count;\n")
+        # The next file's --- and +++ lines are headers again.
+        (self.work / "new.txt").write_bytes(b"new\n")
+        git(self.work, "add", "new.txt")
+
+        expected = [("counter.cpp", 1, 1), ("new.txt", 1, 0)]
+        with self.subTest(view="folder"):
+            folder = ob.read_folder_diff(str(self.work), str(self.work))
+            self.assertEqual([(f["path"], f["add"], f["del"]) for f in folder["files"]], expected)
+        with self.subTest(view="extended"):
+            diff = ob.read_diff_ext(self.trees[0])
+            self.assertEqual([(f["path"], f["adds"], f["dels"]) for f in diff["files"]], expected)
+            self.assertEqual((diff["total_adds"], diff["total_dels"]), (2, 1))
+
     def test_commit_takes_the_message_on_stdin_verbatim(self):
         (self.work / "a.txt").write_text("two\n", encoding="utf-8")
         (self.work / "새 파일.md").write_text("new\n", encoding="utf-8")
@@ -76,6 +95,44 @@ class ShipFlow(unittest.TestCase):
         ob.ship_commit(self.profile, str(self.work), "only b", ["b.txt"])
         self.assertEqual(git(self.work, "show", "--name-only", "--format=", "HEAD").split(), ["b.txt"])
         self.assertEqual(git(self.work, "status", "--porcelain").strip(), "M a.txt")
+
+    def test_a_file_written_after_the_diff_was_read_stays_out(self):
+        (self.work / "a.txt").write_text("two\n", encoding="utf-8")
+        (self.work / "new" / "deep").mkdir(parents=True)
+        (self.work / "new" / "x.py").write_text("x\n", encoding="utf-8")
+        (self.work / "new" / "deep" / "y.py").write_text("y\n", encoding="utf-8")
+        shown = [f["path"] for f in ob.read_diff(self.profile, str(self.work))["files"]]
+        self.assertEqual(shown, ["a.txt", "new/deep/y.py", "new/x.py"])  # a new folder by its files, never as one name
+        (self.work / "secrets.env").write_text("TOKEN=x\n", encoding="utf-8")
+        (self.work / "new" / "secrets.env").write_text("TOKEN=x\n", encoding="utf-8")
+        ob.ship_commit(self.profile, str(self.work), "what I saw", shown)
+        self.assertEqual(sorted(git(self.work, "show", "--name-only", "--format=", "HEAD").split()), sorted(shown))
+        self.assertEqual(git(self.work, "status", "--porcelain").splitlines(), ["?? new/secrets.env", "?? secrets.env"])
+        self.refused(ob.ship_commit, self.profile, str(self.work), "m", ["new/"], code="bad_request")
+
+    def test_a_commit_may_name_more_files_than_a_command_line_holds(self):
+        folder = self.work / ("long-folder-name-" * 6)
+        folder.mkdir()
+        for n in range(450):
+            (folder / f"{n:03}.txt").write_text("x\n", encoding="utf-8")
+        names = [f"{folder.name}/{n:03}.txt" for n in range(450)]
+        self.assertGreater(sum(map(len, names)), 32767)  # Windows' limit for one command line
+        before = set(Path(tempfile.gettempdir()).glob("omher-ship-*"))
+        ob.ship_commit(self.profile, str(self.work), "many", names)
+        self.assertEqual(git(self.work, "show", "--name-only", "--format=", "HEAD").split(), names)
+        self.assertEqual(set(Path(tempfile.gettempdir()).glob("omher-ship-*")) - before, set())  # the name file is gone
+
+    def test_a_worktree_git_cannot_read_is_said_as_that(self):
+        (self.work / "a.txt").write_text("two\n", encoding="utf-8")
+        with mock.patch.object(ob, "_git", lambda *a, **k: None):
+            self.refused(ob.ship_commit, self.profile, str(self.work), "m", ["a.txt"], code="unavailable")
+
+    def test_the_diff_still_names_new_folders_when_their_files_take_too_long(self):
+        (self.work / "new").mkdir()
+        (self.work / "new" / "x.py").write_text("x\n", encoding="utf-8")
+        real = ob._git
+        with mock.patch.object(ob, "_git", lambda args, *a, **k: None if args == ob.SHIP_STATUS else real(args, *a, **k)):
+            self.assertEqual([f["path"] for f in ob.read_diff(self.profile, str(self.work))["files"]], ["new/"])
 
     def test_commit_refuses_a_file_git_does_not_list_as_changed(self):
         (self.work / "a.txt").write_text("two\n", encoding="utf-8")

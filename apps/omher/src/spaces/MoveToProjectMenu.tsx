@@ -1,4 +1,4 @@
-// "Move to project…" popover control for a bot thread (#4112): calls Hermes' `session.workspace.move` via
+// "Move to project…" popover control for a bot thread (#4112): calls Hermes' `session.mutate` (`workspace`) via
 // `store.moveThread`. Lists only projects Hermes assigned to this bot's profile (falling back to local Space
 // folders when Hermes lacks `projects.*`).
 import { useEffect, useId, useMemo, useRef, useState } from "react";

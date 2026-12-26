@@ -117,7 +117,8 @@ or `plugins.entries.omh.settings.local_profile`):
 4. **Semantic LSP refactoring (`omh-lsp`):** enables Pyright / language-server
    symbol rename and reference lookup, which produced the largest measured lift
    on weaker local coders (`qwen3-coder-30b`: 1/3 -> 3/3) and cut cost/latency
-   by 41% on `gemma-4-26b-a4b-it`.
+   by 41% on `gemma-4-26b-a4b-it`. It turns on when Pyright or basedpyright is on
+   `PATH` or in Hermes' own install (`<hermes_home>/lsp`).
 5. **Long-horizon guards (`local_long_horizon.py`):** a short `[OMH local guard]`
    note is appended at the tail of the next request (the cached prompt prefix
    is left byte-identical, and a healthy session gets nothing) when the model

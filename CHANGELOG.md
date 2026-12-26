@@ -4,6 +4,14 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher no longer says "Not sent" about a message Hermes has.** When the link dropped
+  after a message went out, omher showed it twice, once as not sent, and "Send again"
+  gave Hermes the same task a second time. Now it says that the delivery is unconfirmed,
+  reads the chat when the link is back and shows the message once if Hermes has it.
+  "Send again" on such a message reads the chat first.
+- `omh codegraph tests --changed` now finds tests that depend on a changed
+  module through a package's `__init__.py`, even when they import a different
+  submodule of that package.
 - **An objective with a number, a target and a budget.** With `omh handover on`,
   "get the start time below a second" becomes a proposal: the number a command of
   your project prints today, the target, and the most tokens it may use. Nothing
@@ -13,9 +21,23 @@ All notable changes will be documented here.
   works the same way: OMH looks at the number without a model, and a worker starts
   only when it is out of its range.
   See [A main chat that stays free](docs/INSTALLATION.md#a-main-chat-that-stays-free).
+- **omher and current Hermes agree on files and folders again.**
+  - A PDF can be attached. Hermes' own PDF call no longer knows the chats of its
+    gateway, so omher sends a PDF like any other file.
+  - A picture whose message was never sent, for example because another file could not be
+    attached, no longer goes to the bot with your next message.
+  - "Move to project…" moves a thread. While the thread is working omher says so, and
+    you move it when its turn ends.
+
 - **Breaking: `/persistent outcome` of 7.0.0 is gone,** with its `approve`, `reject`
   and `unwatch`. The entry above takes its place. What it still watches in a home ends
   with the first check after the update, and its chat hears once how to go on.
+- **OMH from Homebrew runs `omh_loop` and `omh_decision_gate` inside Hermes.** Homebrew
+  deletes the file OMH knew its own package by, so the plugin never learned where the
+  package is, the tools answered `service_unavailable`, and `omh doctor` said nothing.
+  Run `omh update` and restart the gateway once; until then `omh doctor` calls the
+  plugin stale.
+
 - **Discord, Telegram and Slack hand project work over too.** After `omh setup`
   only the terminal chat and the app could file a card; in a messenger the chat did
   the work itself and nothing said so. Now ten chats can, connected before or after.
@@ -24,6 +46,11 @@ All notable changes will be documented here.
   chat that cannot hand over and the command that changes it. Whoever
   installed 7.0.0 runs `omh handover off` and then `omh handover on` once after the
   update.
+
+- **Commit in omher's Diff tab takes only the files the diff shows.** With every file
+  ticked it committed the whole folder as it was at that moment, so a file the bot
+  wrote after you opened the diff, such as a `.env`, went in unseen. The tab now also
+  lists the files inside a new folder one by one instead of the folder's name.
 
 - **`omh setup` asks nothing and ends by telling you whether your agent answers.**
   It asked up to seven questions. Now it uses safe defaults and sends your agent
@@ -58,6 +85,18 @@ All notable changes will be documented here.
   `--allow-findings` says you want it so. Settings › Terminal says when a
   theme was not picked there, with Undo; `omher theme undo` does the same. The new skill `omh-terminal-theme` tells
   the agent how: "make my terminal feel like rainy Tokyo at night" is enough to ask.
+
+- **OMH finds the language server Hermes installed itself.** With a local model,
+  go to definition, find references and rename turn on by themselves when a Python
+  language server is there. OMH looked for one only on `PATH`, but Hermes keeps its
+  own copy in `<hermes_home>/lsp`, so the tools stayed off although the server was
+  installed. `omh doctor` and the impact check after an edit look there too.
+  `lsp_tools: false` still keeps the tools off.
+
+- **omher names a symbol rename.** The activity list shows "Renamed
+  `old → new`" in all four languages and groups renames with the other file edits,
+  instead of "lsp rename" and a file path. A rename that only asks what would
+  change ends with "(preview)".
 
 ## 7.0.0 - 2026-12-25
 

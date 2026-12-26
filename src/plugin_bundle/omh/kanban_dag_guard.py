@@ -22,7 +22,7 @@ def dispatch_binding(*, board: str, db: str | Path, task_id: str, kanban_run_id:
     return hashlib.sha256(json.dumps([str(board), canonical_db, str(task_id), str(kanban_run_id)]).encode()).hexdigest()
 
 
-def worker_binding(args: Mapping[str, object] | None = None) -> str:
+def worker_binding(args: Mapping[str, object] | None = None, *, hermes_home: str | Path | None = None) -> str:
     """Fingerprint the native dispatch, never a run id supplied in tool arguments.
 
     Hermes pins worker calls to HERMES_KANBAN_DB even for an explicit board.
@@ -33,7 +33,8 @@ def worker_binding(args: Mapping[str, object] | None = None) -> str:
         if not os.environ.get("HERMES_KANBAN_TASK"):
             return ""
         try:
-            claim = persistent_claim.current(runtime_paths.default_hermes_home())
+            home = Path(hermes_home) if hermes_home else runtime_paths.default_hermes_home()
+            claim = persistent_claim.current(home)
             target = str((args or {}).get("task_id") or "").strip()
             if not claim or (target and target != claim.task):
                 return ""
@@ -67,7 +68,7 @@ def completion_directive(
     """Only the live verify nodes of runs bound at define can hold completion or the final review handoff."""
     if tool_name not in GUARDED_TOOLS:
         return None
-    binding = worker_binding(tool_input if isinstance(tool_input, Mapping) else {})
+    binding = worker_binding(tool_input if isinstance(tool_input, Mapping) else {}, hermes_home=hermes_home)
     if not binding or not session_id:
         return None
 
@@ -122,6 +123,7 @@ def completion_directive(
                         board=board_slug,
                         task_id=task_id,
                         kanban_run_id=kanban_run,
+                        hermes_home=hermes_home,
                     )
                     if ev_reason:
                         return {

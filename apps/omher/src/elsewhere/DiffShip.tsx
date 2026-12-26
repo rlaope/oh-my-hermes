@@ -68,7 +68,6 @@ export function DiffShip({ bot, path, diff, onChanged }: { bot: Bot; path: strin
   const fallback = defaultMessage(threads, path, st?.branch ?? diff.branch ?? null);
   const message = msg !== null && (files.length > 0 || prTitle(msg).length > 0) ? msg : fallback;
   const view = shipView(st, files, picked, message, busy !== null);
-  const all = files.length > 0 && files.every((f) => picked.has(f));
 
   const run = async (step: ShipStep, work: () => Promise<Said>) => {
     if (busyRef.current) return;
@@ -95,8 +94,8 @@ export function DiffShip({ bot, path, diff, onChanged }: { bot: Bot; path: strin
   const commit = () =>
     run("commit", async () => {
       const key = activeKeyRef.current;
-      const sendFiles = all && !diff.truncated ? undefined : files.filter((f) => picked.has(f));
-      const r = await act().shipCommit(bot.name, path, message, sendFiles);
+      // always by name, also when every file is ticked: the bot may have written more since this diff was read
+      const r = await act().shipCommit(bot.name, path, message, files.filter((f) => picked.has(f)));
       if (mountedRef.current && activeKeyRef.current === key) onChanged();
       return { step: "commit", ok: true, text: t("ship.committed", { sha: r.sha, subject: r.subject }) };
     });

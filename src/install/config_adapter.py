@@ -2783,6 +2783,46 @@ class ConfigUpdate:
     lock_enforced: bool
 
 
+def _detect_line_ending(text: str) -> str:
+    """Return the dominant line ending (`\\r\\n`, `\\n`, or `\\r`), defaulting to `\\n`."""
+    crlf = text.count("\r\n")
+    lf = text.count("\n") - crlf
+    cr = text.count("\r") - crlf
+    best = max(crlf, lf, cr)
+    if best == 0:
+        return "\n"
+    winners = {eol for eol, count in (("\r\n", crlf), ("\n", lf), ("\r", cr)) if count == best}
+    if len(winners) == 1:
+        return next(iter(winners))
+    idx = 0
+    end = len(text)
+    while idx < end:
+        ch = text[idx]
+        if ch == "\r":
+            if idx + 1 < end and text[idx + 1] == "\n":
+                if "\r\n" in winners:
+                    return "\r\n"
+                idx += 2
+                continue
+            if "\r" in winners:
+                return "\r"
+        elif ch == "\n" and "\n" in winners:
+            return "\n"
+        idx += 1
+    return "\n"
+
+
+def _restore_line_endings(original: str, updated: str) -> str:
+    """Restore the original file's dominant line ending and trailing-newline presence."""
+    if not updated:
+        return updated
+    normalized = updated.replace("\r\n", "\n").replace("\r", "\n")
+    if original and not original.endswith(("\n", "\r")) and normalized.endswith("\n"):
+        normalized = normalized[:-1]
+    eol = _detect_line_ending(original)
+    return normalized if eol == "\n" else normalized.replace("\n", eol)
+
+
 def update_config(
     path: Path,
     mutate: Callable[[str], ConfigChange],
@@ -2804,9 +2844,12 @@ def update_config(
     person's baseline as a foreign edit (#1742).
 
     `mutate` receives the text with universal newlines, as in `read_config`,
-    and returns the text to write. Each retry derives its change from
-    the other writer's file so neither update is lost. Keep the mutation
-    pure with respect to the config. It may be called more than once.
+    and returns the text to write; `update_config` restores the file's
+    original dominant line endings (`\\r\\n`, `\\n`, or `\\r`) and
+    trailing-newline presence before writing or returning a dry-run preview.
+    Each retry derives its change from the other writer's file so neither
+    update is lost. Keep the mutation pure with respect to the config. It
+    may be called more than once.
 
     Two mechanisms, and they are not redundant:
 
@@ -2878,13 +2921,16 @@ def update_config(
             change = mutate(text.replace("\r\n", "\n").replace("\r", "\n"))
         except TimeoutError as exc:
             raise ConfigMutationFailed(f"the config mutation timed out: {exc}") from exc
-        if not change.changed or dry_run:
-            return ConfigUpdate(change.changed, False, change.message, change.text, 1, False)
+        if not change.changed:
+            return ConfigUpdate(False, False, change.message, change.text, 1, False)
+        written_text = _restore_line_endings(text, change.text)
+        if dry_run:
+            return ConfigUpdate(True, False, change.message, written_text, 1, False)
         if not atomic_replace_text(
-            path, change.text, guard=lambda: config_unchanged_since(path, signature, text)
+            path, written_text, guard=lambda: config_unchanged_since(path, signature, text)
         ):
             return None
-        return ConfigUpdate(True, True, change.message, change.text, 1, False)
+        return ConfigUpdate(True, True, change.message, written_text, 1, False)
 
     rounds = max(attempts, 1)
 

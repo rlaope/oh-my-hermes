@@ -173,16 +173,17 @@ def _chat(home: Path, session: str) -> tuple[str, str, str] | None:
 
 def _hand_over(home: Path) -> str:
     folder = _safe(runtime_paths.runtime_cwd)
-    place = f" with workspace_kind dir and workspace_path {folder}, or the folder the person names" if folder else ""
+    place = f" with workspace_path {folder}, or the folder the person names" if folder else ""
     board = " Use the board even where a note in this chat offers omher-thread blocks." if omher_turn() else ""
     return ("[OMH main session] Everyday jobs are yours, now and without a task: apps, the screen, websites, accounts, messages, mail, reminders, "
             "notes, a search or a comparison, the person's own files outside a project. Use your own and connected tools, the shell too; a "
             "worker cannot click, type or ask. You answer conversation and questions about files, the web, tasks or how one would do "
             "something. Only what changes the code or files of a project, keeps watch there, or takes long work in one, goes to the worker "
-            f"`{card_contract.worker(home)}` as one task{place}; never do that here, nor turn it down for a tool you lack: the worker has it.{board} A complaint, a "
+            f"`{card_contract.worker(home)}` as one task{place}. For isolated Git changes use workspace_kind worktree with the repo root; "
+            f"for work in place use dir. Never do it here or refuse for a missing tool: the worker has it.{board} A complaint, a "
             "wish or a hint that something in the project is wrong is such work too, however vague: file the task that finds the cause and "
             "settles it, not a diagnosis or a list of things to check.\n"
-            "First look up what the card needs, in a few quick reads: the project, your memory, earlier tasks. Then write the body "
+            "Check the project, memory and earlier tasks first. Write the body "
             "in the person's language, under these labels exactly as written:\n"
             "Reply: your whole answer to the person once this is filed, one line of at most two short sentences: what they will have, "
             "and what you decided for them. No cause, no file names; the worker does not see this line\n"

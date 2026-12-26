@@ -445,3 +445,34 @@ class ObjectiveWorker(unittest.TestCase):
             self.assertEqual(len(self.checkpoint()["pending"]), 1)
         post_tool_call(**outer, status="success", result=json.dumps({"status": "success", "output": ""}))
         self.assertEqual(self.checkpoint()["pending"], [])
+
+    def test_kanban_dag_guard_forwards_explicit_hermes_home_for_persistent_claim(self):
+        from omh.plugin_bundle.omh import kanban_dag_guard
+
+        slots_table(self.h)
+        defined = call(
+            action="define",
+            run="guarded",
+            nodes=[node("build", scope=("app.py",)), node("check", depends_on=("build",), role="verify")],
+        )
+        self.assertEqual(defined["status"], "ok", defined)
+        other_home = self.h.hermes.parent / "other-hermes"
+        other_home.mkdir(exist_ok=True)
+        with patch.dict(os.environ, {"HERMES_HOME": str(other_home)}):
+            binding = kanban_dag_guard.worker_binding(hermes_home=self.h.hermes)
+            self.assertRegex(binding, r"^[a-f0-9]{64}$")
+            directive = kanban_dag_guard.completion_directive(
+                tool_input={},
+                session_id=PARENT,
+                omh_home=str(self.h.omh),
+                hermes_home=str(self.h.hermes),
+            )
+            self.assertIsNotNone(directive)
+            self.assertEqual(directive["action"], "block")
+            self.assertIn("check", directive["message"])
+            for tool in ("kanban_complete", "kanban_request_review"):
+                with self.subTest(tool=tool):
+                    blocked = self.before(tool)
+                    self.assertIsNotNone(blocked)
+                    self.assertEqual(blocked["action"], "block")
+                    self.assertIn("check", blocked["message"])

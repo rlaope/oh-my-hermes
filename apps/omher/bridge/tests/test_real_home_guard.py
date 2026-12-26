@@ -136,10 +136,18 @@ class ReadOnlyBridge(unittest.TestCase):
                             "commit", "open_pr", "attach", "set_active", "toggle", "update", "rename", "open"):
                     self.assertNotIn(op, ob.GUARDED_READ_OPS, op)
 
-    def test_no_emoji_sync_is_scheduled_on_a_guarded_bridge(self) -> None:
-        bridge = ob.Bridge(token="t", read_only=True)
-        bridge._maybe_schedule_discord_emoji_sync({"name": "default", "path": "/nowhere"})
-        self.assertEqual(bridge._discord_emoji_sync_attempted, set())
+    def test_manual_emoji_sync_is_refused_on_a_guarded_bridge(self) -> None:
+        self.assertNotIn("memory.sync_discord_emoji", ob.GUARDED_READ_OPS)
+        calls: list[tuple[str, str]] = []
+        bridge = ob.Bridge(
+            token="t",
+            read_only=True,
+            discord_emoji_request=lambda m, p, _t, _b=None: calls.append((m, p)) or (500, {}),
+        )
+        out = _frame(bridge, "memory.sync_discord_emoji", bot="default")
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["error"]["code"], "real_home_guarded")
+        self.assertEqual(calls, [])
 
     def test_a_thread_block_opens_nothing_on_a_guarded_bridge(self) -> None:
         # _split_effects calls op_thread_create / op_chat_send directly, past _handle_frame's guard

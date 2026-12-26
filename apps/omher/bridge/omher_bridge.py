@@ -136,7 +136,7 @@ READ_RPC_TIMEOUT = 30.0
 READ_POST_TIMEOUT = 5.0
 OFFLINE_COOLDOWN = 10.0
 # chat.attach: one 100 MB file arrives base64'd in one frame; Hermes' own attach calls cap images (25 MB) and
-# PDFs (50 MB) lower and say so. pdf.attach renders pages, so it gets more than the default RPC deadline.
+# PDFs (50 MB) lower and say so. A file this big gets more than the default RPC deadline.
 ATTACH_B64_MAX = (100 * 1024 * 1024 + 2) // 3 * 4
 UI_FRAME_MAX = ATTACH_B64_MAX + 64 * 1024
 ATTACH_TIMEOUT = 180.0
@@ -1142,6 +1142,9 @@ def read_worktrees(profile_dir: Path, runs: list[dict] | None = None, max_repos:
 
 _DIFF_FILE = re.compile(r'^diff --git (?:"a/.*"|a/.+?) (?:"b/(?P<q>.*)"|b/(?P<p>.+))$')
 _DIFF_FLAGS = ["--no-color", "--ignore-submodules=all"]
+# What the Diff tab lists and rule 93's commit may take: every new file by its own name. git's default names a new folder
+# once, and committing that name would take whatever the bot has put in it since.
+SHIP_STATUS = ["status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=all"]
 _C_ESC = {"a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v", '"': '"', "\\": "\\"}
 
 
@@ -1263,7 +1266,9 @@ def read_diff(profile_dir: Path, path: str, runs: list[dict] | None = None, scop
         return _read_branch_diff(w, hard)
     with ThreadPoolExecutor(max_workers=2) as pool:
         patch_f = pool.submit(_git, ["diff", "HEAD", *_DIFF_FLAGS], w["path"], 8.0, hard)
-        status = _git(["status", "--porcelain", "-z", "--ignore-submodules=all"], w["path"], GIT_TIMEOUT, hard) or ""
+        status = _git(SHIP_STATUS, w["path"], GIT_TIMEOUT, hard)
+        if status is None:  # too many new files to walk in time: name their folders, which ship_commit then refuses
+            status = _git(["status", "--porcelain", "-z", "--ignore-submodules=all"], w["path"], GIT_TIMEOUT, hard) or ""
         patch = patch_f.result()
     untracked = [p for xy, p in _status_entries(status) if xy == "??"]
     resolved_scope = "uncommitted"
@@ -1478,7 +1483,7 @@ SHIP_PROTECTED = frozenset({"main", "master"})
 SHIP_MESSAGE_MAX = 5000            # characters of a commit message
 SHIP_TITLE_MAX = 256               # characters of a pull request title
 SHIP_BODY_MAX = 8000               # characters of a pull request body
-SHIP_FILES_MAX = UNTRACKED_MAX     # file names one commit may name
+SHIP_FILES_MAX = 5000              # file names one commit may name (sent to git in a file, not as arguments)
 SHIP_OUT = 2000                    # characters of git's or gh's own output sent back (head and tail)
 SHIP_TIMEOUT = 60.0                # add, commit (the repository's hooks run) and gh
 SHIP_PUSH_TIMEOUT = 120.0
@@ -1644,17 +1649,34 @@ def _ship_changed(status: str) -> dict[str, tuple[list[str], bool]]:
     return out
 
 
+@contextlib.contextmanager
+def _ship_names(names: list[str]):
+    """The git arguments that take `names` as the file names of an add or a commit: a private file in the system's
+    temporary folder, NUL between the names, gone when the block ends."""
+    fd, tmp = tempfile.mkstemp(prefix="omher-ship-")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write("\0".join(names).encode("utf-8"))
+        yield [f"--pathspec-from-file={tmp}", "--pathspec-file-nul"]
+    finally:
+        os.unlink(tmp)
+
+
 def ship_commit(profile_dir: Path, path, message, files) -> dict:
-    """`panel.commit`: `git add -A -- .` (or `-- <files>`, each one git lists as changed there), then `git commit
-    --cleanup=whitespace -F -` with the message on stdin (`--only -- <files>` when files are named). Hooks run."""
+    """`panel.commit`: the named files (each one git lists as changed there; the page always names what its diff shows),
+    `git add -A` then `git commit --only`, both reading the names from a file (_ship_names) so that no number of them
+    outgrows a command line. No files named: `git add -A -- .` and a commit of it all. The message goes in on stdin
+    (`--cleanup=whitespace -F -`). Hooks run."""
     msg = _ship_text(message, SHIP_MESSAGE_MAX, "message")
     w = _ship_tree(profile_dir, path, fresh=True)
-    add_spec, spec = ["."], ["."]
+    add_spec, spec = [], []
     if files is not None:
         if not isinstance(files, list) or not files or len(files) > SHIP_FILES_MAX:
             raise BridgeError("bad_request", f"files must name 1 to {SHIP_FILES_MAX} changed files")
-        changed = _ship_changed(_git(["status", "--porcelain", "-z", "--ignore-submodules=all"], w["path"]) or "")
-        add_spec, spec = [], []
+        status = _git(SHIP_STATUS, w["path"])
+        if status is None:
+            raise BridgeError("unavailable", "git could not read this worktree")
+        changed = _ship_changed(status)
         for f in files:
             if not isinstance(f, str) or f not in changed:
                 raise BridgeError("bad_request", "not a changed file in this worktree")
@@ -1665,12 +1687,13 @@ def ship_commit(profile_dir: Path, path, message, files) -> dict:
     if not _SHIP_LOCK.acquire(blocking=False):
         raise BridgeError("busy", "another commit or push is running")
     try:
-        if add_spec:
-            code, out = _git_ship(["add", "-A", "--", *add_spec], w["path"])
-            if code != 0:
-                raise BridgeError("git_failed", out or f"git add exited {code}")
-        argv = ["commit", "--cleanup=whitespace", "-F", "-", *([] if files is None else ["--only", "--", *spec])]
-        code, out = _git_ship(argv, w["path"], stdin_text=msg + "\n")
+        with _ship_names(add_spec) as added, _ship_names(spec) as named:
+            if files is None or add_spec:
+                code, out = _git_ship(["add", "-A", *(["--", "."] if files is None else added)], w["path"])
+                if code != 0:
+                    raise BridgeError("git_failed", out or f"git add exited {code}")
+            argv = ["commit", "--cleanup=whitespace", "-F", "-", *([] if files is None else ["--only", *named])]
+            code, out = _git_ship(argv, w["path"], stdin_text=msg + "\n")
         if code != 0:
             raise BridgeError("git_failed", out or f"git commit exited {code}")
     finally:
@@ -2036,16 +2059,7 @@ def _diff_worktree(w: dict) -> dict:
         scope = "last commit"
     if patch is None:
         raise BridgeError("unavailable", "git could not read this worktree")
-    files, cur = [], None
-    for line in patch.splitlines():
-        m = _DIFF_FILE.match(line)
-        if m:
-            cur = {"path": _unquote(m.group("q")) if m.group("q") is not None else m.group("p"), "add": 0, "del": 0}
-            files.append(cur)
-        elif cur is not None and line.startswith("+") and not line.startswith("+++"):
-            cur["add"] += 1
-        elif cur is not None and line.startswith("-") and not line.startswith("---"):
-            cur["del"] += 1
+    files = _parse_diff_files(patch)
     if scope == "uncommitted":
         files += [{"path": u, "add": 0, "del": 0, "untracked": True} for u in untracked[:UNTRACKED_MAX]]
     truncated = len(patch) > DIFF_MAX or len(untracked) > UNTRACKED_MAX
@@ -2217,6 +2231,7 @@ def _split_patch_entries(patch: str) -> list[dict]:
     entries: list[dict] = []
     cur: dict | None = None
     cur_lines: list[str] = []
+    in_hunk = False
 
     def _flush() -> None:
         nonlocal cur, cur_lines
@@ -2246,6 +2261,7 @@ def _split_patch_entries(patch: str) -> list[dict]:
                 "content_digest": "",
             }
             cur_lines = [line]
+            in_hunk = False
             continue
         if cur is None:
             continue
@@ -2258,9 +2274,11 @@ def _split_patch_entries(patch: str) -> list[dict]:
             cur["status"] = "R"
         elif line.startswith("Binary files ") or line == "GIT binary patch":
             cur["binary"] = True
-        elif line.startswith("+") and not line.startswith("+++"):
+        elif line.startswith("@@"):
+            in_hunk = True
+        elif in_hunk and line.startswith("+"):
             cur["adds"] += 1
-        elif line.startswith("-") and not line.startswith("---"):
+        elif in_hunk and line.startswith("-"):
             cur["dels"] += 1
     _flush()
     return entries
@@ -10630,11 +10648,90 @@ def _extract_discord_emoji_id(data: object, name: str) -> str | None:
     return None
 
 
+_CONFIG_EOL_MAX_BYTES = 524_288
+
+
+def _detect_config_line_ending(text: str) -> str:
+    """Return the dominant line ending (`\\r\\n`, `\\n`, or `\\r`), defaulting to `\\n`."""
+    crlf = text.count("\r\n")
+    lf = text.count("\n") - crlf
+    cr = text.count("\r") - crlf
+    best = max(crlf, lf, cr)
+    if best == 0:
+        return "\n"
+    winners = {eol for eol, count in (("\r\n", crlf), ("\n", lf), ("\r", cr)) if count == best}
+    if len(winners) == 1:
+        return next(iter(winners))
+    idx = 0
+    end = len(text)
+    while idx < end:
+        ch = text[idx]
+        if ch == "\r":
+            if idx + 1 < end and text[idx + 1] == "\n":
+                if "\r\n" in winners:
+                    return "\r\n"
+                idx += 2
+                continue
+            if "\r" in winners:
+                return "\r"
+        elif ch == "\n" and "\n" in winners:
+            return "\n"
+        idx += 1
+    return "\n"
+
+
+def _restore_config_line_endings(text: str, eol: str, has_trailing_nl: bool | None) -> str:
+    """Apply `eol` and optional trailing-newline preservation without introducing double `\\r\\r\\n`."""
+    if not text:
+        return text
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    if has_trailing_nl is False and normalized.endswith("\n"):
+        normalized = normalized[:-1]
+    return normalized if eol == "\n" else normalized.replace("\n", eol)
+
+
+def _detect_config_eol_and_trailing(path: Path) -> tuple[str, bool | None]:
+    """Read a regular non-symlink `config.yaml` (bounded) and report `(dominant_eol, has_trailing_nl)`."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return "\n", None
+    if _is_link_info(st) or not stat.S_ISREG(st.st_mode):
+        return "\n", None
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
+    fd = -1
+    try:
+        fd = os.open(str(path), flags)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            return "\n", None
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1
+            raw = handle.read(_CONFIG_EOL_MAX_BYTES)
+    except OSError:
+        return "\n", None
+    finally:
+        if fd >= 0:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+    if not raw:
+        return "\n", None
+    text = raw.decode("utf-8", "replace")
+    truncated = len(raw) == _CONFIG_EOL_MAX_BYTES and info.st_size > _CONFIG_EOL_MAX_BYTES
+    return _detect_config_line_ending(text), None if truncated else text.endswith(("\n", "\r"))
+
+
 def sync_discord_emoji(profile_dir: Path, omh_home: Path, *, bot_name: str = "default",
                        hermes_home: Path | None = None, request_fn=None, assets_fn=None) -> dict:
     """Ensure Discord Application Emoji `omh_book` exists and persist `recall_glyph_discord` in `config.yaml`."""
     _ensure_omh_importable()
     try:
+        from dataclasses import replace
         from omh.install.config_adapter import set_plugin_setting, update_config
         from omh.installer import OmhError
         from omh.plugin_bundle.omh.memory_recall_settings import read_recall_glyph_setting
@@ -10675,10 +10772,20 @@ def sync_discord_emoji(profile_dir: Path, omh_home: Path, *, bot_name: str = "de
         created = True
     glyph = f"<:{DISCORD_EMOJI_NAME}:{emoji_id}>"
     config_path = profile_dir / "config.yaml"
+
+    def _apply(text: str):
+        change = set_plugin_setting(text, "recall_glyph_discord", glyph)
+        if not change.changed:
+            return change
+        # Preserve original line endings even when running against older OMH versions (5.0.4-6.0.1)
+        # whose update_config() writes mutator output directly without restoring CRLF/CR.
+        eol, has_trailing_nl = _detect_config_eol_and_trailing(config_path)
+        return replace(change, text=_restore_config_line_endings(change.text, eol, has_trailing_nl))
+
     try:
         result = update_config(
             config_path,
-            lambda text: set_plugin_setting(text, "recall_glyph_discord", glyph),
+            _apply,
             omh_home=omh_home,
         )
     except (OSError, ValueError, RuntimeError, OmhError) as e:
@@ -10695,35 +10802,6 @@ def sync_discord_emoji(profile_dir: Path, omh_home: Path, *, bot_name: str = "de
         "glyph": glyph,
         "created": created,
     }
-
-
-def _discord_glyph_configured(profile_dir: Path) -> bool | None:
-    """True when `recall_glyph_discord` is set, False when unset, None when `omh` is too old to persist it."""
-    _ensure_omh_importable()
-    try:
-        from omh.plugin_bundle.omh.memory_recall_settings import read_recall_glyph_setting
-    except ImportError:
-        return None
-    setting = read_recall_glyph_setting(profile_dir, "discord")
-    return setting.get("source") in ("recall_glyph_discord", "recall_glyph.discord")
-
-
-def auto_sync_discord_emoji_if_needed(profile_dir: Path, omh_home: Path, *, bot_name: str = "default",
-                                      hermes_home: Path | None = None, request_fn=None, assets_fn=None) -> dict | None:
-    """Best-effort one-shot Discord emoji sync when Discord token is present and `recall_glyph_discord` is unset."""
-    if not _read_discord_bot_token(profile_dir, hermes_home):
-        return None
-    configured = _discord_glyph_configured(profile_dir)
-    if configured is None or configured:
-        return None
-    return sync_discord_emoji(
-        profile_dir,
-        omh_home,
-        bot_name=bot_name,
-        hermes_home=hermes_home,
-        request_fn=request_fn,
-        assets_fn=assets_fn,
-    )
 
 
 def _memory_omh_home_for(profile_dir: Path) -> Path:
@@ -15434,7 +15512,9 @@ _DETAIL_ARG = {
     "web_extract": ("urls", "url"), "delegate_task": ("goal",), "skill_view": ("name",), "skill_use": ("name",),
     "browser_navigate": ("url",),    # an older Hermes' browser tool; current Hermes has the four of BROWSER_TOOLS
     "message_agent": ("target",),    # rule 59: whom it is to; what it says goes in the step's own `bot_ask`
+    "lsp_rename": ("symbol", "new_name"),    # both of them, as `old → new` (rename_detail)
 }
+RENAME_NAME_MAX = 60
 
 
 # computer_use (rule 52): the step names its action and the app, nothing else. What the bot types (`text`, `value`,
@@ -15882,6 +15962,15 @@ def _labelled_command(command: str, label: str, detail: str) -> dict:
     return {"label": label}
 
 
+def rename_detail(args: dict) -> str:
+    """An `lsp_rename` call as `old → new`, each name masked, on one line and clipped, with ` (preview)` for a call that
+    only asks what would change; "" without both names. Never its path: "Renamed a.py" would say the file was renamed."""
+    old, new = (_terminal_preview(args.get(key), RENAME_NAME_MAX) for key in _DETAIL_ARG["lsp_rename"])
+    if not old or not new:
+        return ""
+    return f"{old} → {new}" + (" (preview)" if args.get("apply") is False else "")
+
+
 def tool_detail(tool: str, args: dict, context: str, n: int = TOOL_DETAIL_MAX) -> str:
     """One readable line for a tool call: the masked command preview / path / query when the args carry it.
     For computer_use only the app (computer_step), never what it types nor Hermes' preview; for a browser tool
@@ -15890,6 +15979,8 @@ def tool_detail(tool: str, args: dict, context: str, n: int = TOOL_DETAIL_MAX) -
         return computer_step(args)[1]
     if browser_quiet(tool):
         return browser_step(tool, args)[1]
+    if tool == "lsp_rename":
+        return rename_detail(args)
     value = None
     for key in _DETAIL_ARG.get(tool, ()):
         v = args.get(key)
@@ -19775,7 +19866,6 @@ class Bridge:
         self._discord_emoji_request = discord_emoji_request
         self._acp_registry_request = acp_registry_request
         self._memory_icon_assets = memory_icon_assets
-        self._discord_emoji_sync_attempted: set[str] = set()
         self.eager = eager
         self.clock = clock
         self.poll_s = poll_s
@@ -20275,7 +20365,6 @@ class Bridge:
         await self.emit("bot.status", name, status="online", running=conn.in_turn)
         if attached.is_set() or conn.dropped is not attached or self.conns.get(name) is not conn:
             raise BridgeError("lost", "Connection replaced during attachment")
-        self._maybe_schedule_discord_emoji_sync(conn.bot)
         if conn.lost and name not in self._reattaching:
             conn.lost = False
             await self.emit("bot.restarted", name, ok=True)
@@ -22718,9 +22807,7 @@ class Bridge:
             conn.persistent.hold("Staging an attachment")
         if kind == "image":
             method, source = "image.attach_bytes", {"content_base64": data, "filename": _image_attach_filename(name, data)}
-        elif kind == "pdf":
-            method, source = "pdf.attach", {"content_base64": data, "filename": name}
-        else:
+        else:  # a PDF too: Hermes' `pdf.attach` does not know its gateway's sessions, its own apps send one as a file
             method, source = "file.attach", {"data_url": f"data:application/octet-stream;base64,{data}", "name": name}
         res = await self._call(conn, method, session_id=main, _timeout=ATTACH_TIMEOUT, **source)
         res = res if isinstance(res, dict) else {}
@@ -22751,11 +22838,12 @@ class Bridge:
         # The single place a turn is sent. It takes the main chat's id or a folder chat's that this bridge
         # created (both from _target), and nothing else. ``queued`` (a message the app held, steer queue): when the
         # session is still busy, Hermes runs it after that work in its own FIFO, never as a steer or interrupt.
+        # ``attachments`` always goes, None for none (Hermes refuses an empty list): without it Hermes adds every picture
+        # staged in this chat and not sent yet, such as one of a message whose other file could not be attached.
         batch: dict = {"clarify_batch": True} if conn.clarify_batch else {}
+        batch["attachments"] = attachments or None
         if queued:
             batch["queued"] = True
-        if attachments:
-            batch["attachments"] = attachments
         if voice:
             if voice.get("voice_turn") is True:
                 batch["voice_turn"] = True
@@ -24315,31 +24403,37 @@ class Bridge:
         return {"supported": supported, "projects": projects, "session_projects": session_projects}
 
     async def op_thread_move(self, p) -> dict:
-        """Move one recorded thread to another workspace folder through Hermes' own `session.workspace.move`."""
+        """Move one recorded thread to another workspace folder through Hermes' own ``session.mutate`` ``workspace``
+        operation, as Hermes' own app does (its gateway refuses ``session.workspace.move``). Hermes moves no thread
+        while its turn runs."""
         conn = await self._conn(p.get("bot"))
         tid = self._thread_known(conn, p.get("thread"))
         cwd = p.get("cwd")
         if not isinstance(cwd, str) or not os.path.isabs(cwd) or not os.path.isdir(cwd):
             raise BridgeError("bad_request", "cwd must be an existing folder")
+        if tid not in conn.folders:  # listed, not opened in this run: the open gives its runtime id and revision
+            await self.op_thread_open(p)
+        chat = conn.folders.get(tid)
+        if chat is None:
+            raise BridgeError("not_found", "no such thread")
         try:
-            res = await self._call(conn, "session.workspace.move", session_key=tid, cwd=cwd)
+            res = await self._mutate_session(conn, chat.runtime_id, chat, "workspace", {"cwd": cwd})
         except Exception as e:
             if _named(e, "GatewayRPCError"):
-                raise BridgeError("unsupported", mask_secrets(_one_line(str(e) or "session.workspace.move failed", 200)))
+                if str(e) == "session_busy":
+                    raise BridgeError("busy", "this thread is working; move it when its turn ends") from None
+                raise BridgeError("unsupported", mask_secrets(_one_line(str(e) or "Hermes did not move the thread", 200)))
             raise
-        new_cwd = str((res.get("cwd") if isinstance(res, dict) else None) or cwd)
+        new_cwd = str(res.get("cwd") or cwd)
         if tid in conn.threads:
             conn.threads[tid] = {**conn.threads[tid], "cwd": new_cwd}
-        chat = conn.folders.get(tid)
-        if chat is not None:
-            chat.cwd = new_cwd
+        chat.cwd = new_cwd
         await self.emit("thread.moved", conn.name, thread=tid, cwd=new_cwd)
         out = {"thread": tid, "cwd": new_cwd}
-        if isinstance(res, dict):
-            if isinstance(res.get("branch"), str):
-                out["branch"] = res["branch"]
-            if isinstance(res.get("git_repo_root"), str):
-                out["git_repo_root"] = res["git_repo_root"]
+        if isinstance(res.get("branch"), str):
+            out["branch"] = res["branch"]
+        if isinstance(res.get("git_repo_root"), str):
+            out["git_repo_root"] = res["git_repo_root"]
         return out
 
     async def op_thread_remove(self, p) -> dict:
@@ -28741,35 +28835,6 @@ class Bridge:
             bot = self._bot(raw_bot)
         profile_dir = Path(bot["path"])
         return str(bot["name"]), profile_dir, _memory_omh_home_for(profile_dir)
-
-    def _maybe_schedule_discord_emoji_sync(self, bot: dict) -> None:
-        name = str(bot.get("name") or "")
-        if self.read_only or not name or name in self._discord_emoji_sync_attempted:
-            return
-        self._discord_emoji_sync_attempted.add(name)
-        self._spawn(self._auto_sync_discord_emoji(dict(bot)))
-
-    async def _auto_sync_discord_emoji(self, bot: dict) -> None:
-        name = str(bot.get("name") or "default")
-        profile_dir = Path(bot["path"])
-        req_fn = self._discord_emoji_request or discord_emoji_request
-        assets_fn = self._memory_icon_assets or _memory_icon_assets
-        try:
-            async with self._memory_lock:
-                omh_home = _memory_omh_home_for(profile_dir)
-                await asyncio.to_thread(
-                    auto_sync_discord_emoji_if_needed,
-                    profile_dir,
-                    omh_home,
-                    bot_name=name,
-                    hermes_home=self.home,
-                    request_fn=req_fn,
-                    assets_fn=assets_fn,
-                )
-        except BridgeError as e:
-            log.debug("background discord emoji sync skipped for %s: %s", name, e.code)
-        except (OSError, ValueError, ImportError) as e:
-            log.debug("background discord emoji sync skipped for %s: %s", name, type(e).__name__)
 
     async def op_memory_summary(self, p) -> dict:
         name, profile_dir, omh_home = self._memory_profile(p)

@@ -291,6 +291,23 @@ check that needs more than 20 seconds rests on the worker's `verify-task`), and 
 file that is untracked or outside the repository counts as it is, without a
 commit. A changed file that git tracks still has to be committed.
 
+#### Where to work on a Handover card
+
+For isolated Git changes, create the card with `workspace_kind: worktree`
+and the absolute repository root as `workspace_path`. Hermes assigns a linked
+checkout at dispatch. Use `workspace_kind: dir` when the work belongs in the
+named directory itself. In either case, work and commit in
+`HERMES_KANBAN_WORKSPACE`, then run `omh coding verify-task --board <board>
+--task-id <id>` without `--workdir`.
+
+For a card’s own checks, `--workdir` may name the same directory (including
+an alias), not another checkout even at the same commit. On `workspace_mismatch`,
+return to the assigned directory and verify the intended changes there. On
+`workspace_unavailable`, ask the operator to restore the assignment before
+retrying. If HEAD changed (`stale_receipt_commit`), verify the new clean commit
+before requesting review or completion. Registered DAG checks keep their own
+workdir rules, including the workspace restriction for deliverables.
+
 #### What a check may run
 
 A check runs what the project holds. OMH's own run of it fetches, installs and

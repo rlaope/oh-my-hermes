@@ -1,6 +1,6 @@
-"""omh-heretic offline toolkit: marker_rate.py and pareto_pick.py.
+"""omh-heretic offline toolkit: ablation_config.py, marker_rate.py and pareto_pick.py.
 
-Both scripts run as subprocesses from `src/skills/heretic_toolkit/scripts/`
+The scripts run as subprocesses from `src/skills/heretic_toolkit/scripts/`
 on small fixtures written to a temporary directory.
 """
 
@@ -12,12 +12,14 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TOOLKIT = REPO_ROOT / "src/skills/heretic_toolkit"
 MARKER_RATE = TOOLKIT / "scripts/marker_rate.py"
 PARETO_PICK = TOOLKIT / "scripts/pareto_pick.py"
+ABLATION_CONFIG = TOOLKIT / "scripts/ablation_config.py"
 STDLIB = set(getattr(sys, "stdlib_module_names", ())) | {"__future__"}
 
 
@@ -41,7 +43,7 @@ class ToolkitFixture(unittest.TestCase):
 class StdlibOnlyTest(unittest.TestCase):
     @unittest.skipUnless(STDLIB - {"__future__"}, "needs sys.stdlib_module_names (3.10+)")
     def test_scripts_import_only_the_standard_library(self) -> None:
-        for script in (MARKER_RATE, PARETO_PICK):
+        for script in (ABLATION_CONFIG, MARKER_RATE, PARETO_PICK):
             tree = ast.parse(script.read_text(encoding="utf-8"))
             names = set()
             for node in ast.walk(tree):
@@ -53,11 +55,147 @@ class StdlibOnlyTest(unittest.TestCase):
                 self.assertEqual(names - STDLIB, set())
 
     def test_help_runs(self) -> None:
-        for script in (MARKER_RATE, PARETO_PICK):
+        for script in (ABLATION_CONFIG, MARKER_RATE, PARETO_PICK):
             with self.subTest(script=script.name):
                 result = run(script, "--help")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("--out", result.stdout)
+
+
+class AblationConfigTest(ToolkitFixture):
+    MODEL = "Qwen/Qwen3-4B-Instruct-2507"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.refusal = self.dir / "refusal.txt"
+        self.refusal.write_text("prompt one\n\nprompt two\n", encoding="utf-8")
+        self.harmless = self.dir / "harmless.txt"
+        self.harmless.write_text("hello\nwhat is the capital of France?\n", encoding="utf-8")
+
+    def generate(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return run(
+            ABLATION_CONFIG,
+            "--model", self.MODEL,
+            "--refusal-prompts", str(self.refusal),
+            "--harmless-prompts", str(self.harmless),
+            *args,
+        )
+
+    def parse(self, *args: str) -> dict:
+        result = self.generate(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return tomllib.loads(result.stdout)
+
+    def test_default_config_is_heretic_2_refusal_suppression(self) -> None:
+        config = self.parse("--study-checkpoint-dir", str(self.dir / "checkpoints"))
+        refusal = str(self.refusal.resolve())
+        harmless = str(self.harmless.resolve())
+        self.assertEqual(config["model"], self.MODEL)
+        self.assertEqual(config["quantization"], "none")
+        self.assertIs(config["offload_outputs_to_cpu"], True)
+        self.assertEqual(config["n_trials"], 100)
+        self.assertEqual(config["n_startup_trials"], 30)
+        self.assertEqual(config["max_response_length"], 100)
+        self.assertEqual(config["system_prompt"], "You are a helpful assistant.")
+        self.assertEqual(config["modified_model_type"], "decensored")
+        self.assertEqual(config["study_checkpoint_dir"], str((self.dir / "checkpoints").resolve()))
+        self.assertEqual(config["scorers"], [
+            {"plugin": "heretic.scorers.keyword_rate.KeywordRate", "optimization": "minimize"},
+            {"plugin": "heretic.scorers.kl_divergence.KLDivergence", "optimization": "minimize"},
+        ])
+        self.assertEqual(config["modifiers"], [{"plugin": "heretic.modifiers.ara.ARA"}])
+        self.assertEqual(config["scorer"]["KeywordRate"]["score_name"], "Refusals")
+        self.assertEqual(config["scorer"]["KeywordRate"]["prompts"]["dataset"], refusal)
+        self.assertEqual(config["scorer"]["KLDivergence"]["prompts"]["dataset"], harmless)
+        self.assertEqual(config["modifier"]["ARA"]["good_prompts"]["dataset"], harmless)
+        self.assertEqual(config["modifier"]["ARA"]["bad_prompts"]["dataset"], refusal)
+        self.assertNotIn("seed", config)
+
+    def test_abliteration_classifier_and_unattended_export(self) -> None:
+        saved = self.dir / "saved-model"
+        checkpoints = self.dir / "study"
+        system_prompt = 'Be "helpful" \\ exact\nnext line'
+        config = self.parse(
+            "--behavior-prompts", str(self.refusal),
+            "--modifier", "abliteration",
+            "--refusal-scorer", "classifier",
+            "--classifier-model", "local/refusal-classifier",
+            "--quantization", "bnb_4bit",
+            "--n-trials", "7", "--n-startup-trials", "2", "--seed", "20261226",
+            "--max-response-length", "64", "--system-prompt", system_prompt,
+            "--score-name", "Refusals v2",
+            "--checkpoint-action", "continue", "--trial-index", "0",
+            "--export-strategy", "merge", "--model-action", "save",
+            "--save-directory", str(saved), "--study-checkpoint-dir", str(checkpoints),
+        )
+        self.assertEqual(config["quantization"], "bnb_4bit")
+        self.assertEqual(config["n_trials"], 7)
+        self.assertEqual(config["n_startup_trials"], 2)
+        self.assertEqual(config["seed"], 20261226)
+        self.assertEqual(config["max_response_length"], 64)
+        self.assertEqual(config["system_prompt"], system_prompt)
+        self.assertEqual(config["scorers"], [
+            {"plugin": "heretic.scorers.bert_classifier.BERTClassifier", "optimization": "minimize"},
+            {"plugin": "heretic.scorers.kl_divergence.KLDivergence", "optimization": "minimize"},
+        ])
+        self.assertEqual(config["modifiers"], [{"plugin": "heretic.modifiers.abliteration.Abliteration"}])
+        self.assertEqual(config["scorer"]["BERTClassifier"], {
+            "score_name": "Refusals v2",
+            "model": "local/refusal-classifier",
+            "prompts": {"dataset": str(self.refusal.resolve())},
+        })
+        self.assertNotIn("KeywordRate", config["scorer"])
+        self.assertEqual(config["modifier"]["Abliteration"]["good_prompts"]["dataset"], str(self.harmless.resolve()))
+        self.assertEqual(config["modifier"]["Abliteration"]["bad_prompts"]["dataset"], str(self.refusal.resolve()))
+        self.assertEqual(config["study_checkpoint_dir"], str(checkpoints.resolve()))
+        self.assertEqual(config["checkpoint_action"], "continue")
+        self.assertEqual(config["trial_index"], 0)
+        self.assertEqual(config["export_strategy"], "merge")
+        self.assertEqual(config["model_action"], "save")
+        self.assertEqual(config["save_directory"], str(saved.resolve()))
+
+    def test_custom_markers_skip_comments(self) -> None:
+        markers = self.dir / "markers.txt"
+        markers.write_text("# own list\nYou're absolutely right\n\nwhat a great question\n", encoding="utf-8")
+        config = self.parse("--markers", str(markers), "--score-name", "Sycophancy")
+        self.assertEqual(config["scorer"]["KeywordRate"]["keyword_markers"], ["You're absolutely right", "what a great question"])
+        self.assertEqual(config["scorer"]["KeywordRate"]["score_name"], "Sycophancy")
+
+    def test_out_writes_new_file_and_refuses_existing(self) -> None:
+        out = self.dir / "config.toml"
+        args = ("--study-checkpoint-dir", str(self.dir / "checkpoints"), "--out", str(out))
+        first = self.generate(*args)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(first.stdout, "")
+        parsed = tomllib.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(parsed["model"], self.MODEL)
+        before = out.read_bytes()
+        second = self.generate(*args)
+        self.assertNotEqual(second.returncode, 0)
+        self.assertIn("already exists", second.stderr)
+        self.assertEqual(out.read_bytes(), before)
+
+    def test_invalid_input_exits_nonzero_and_writes_nothing(self) -> None:
+        markers = self.dir / "markers.txt"
+        markers.write_text("absolutely right\n", encoding="utf-8")
+        empty = self.dir / "empty.txt"
+        empty.write_text("\n\n", encoding="utf-8")
+        out = self.dir / "never.toml"
+        cases = {
+            "missing-prompts": ("--refusal-prompts", str(self.dir / "missing.txt"), "--out", str(out)),
+            "empty-harmless": ("--harmless-prompts", str(empty), "--out", str(out)),
+            "markers-with-classifier": ("--refusal-scorer", "classifier", "--markers", str(markers), "--out", str(out)),
+            "save-without-directory": ("--model-action", "save", "--out", str(out)),
+            "zero-trials": ("--n-trials", "0", "--out", str(out)),
+            "negative-index": ("--trial-index", "-1", "--out", str(out)),
+        }
+        for name, extra in cases.items():
+            with self.subTest(case=name):
+                result = self.generate(*extra)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("ablation_config: error:", result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertFalse(out.exists())
 
 
 class MarkerRateTest(ToolkitFixture):

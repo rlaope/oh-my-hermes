@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import re
+from pathlib import Path
 from typing import Any
 
 from .schema import (
@@ -25,15 +26,39 @@ PAGERANK_DAMPING = 0.85
 PAGERANK_MAX_ITERATIONS = 100
 PAGERANK_TOLERANCE = 1e-12
 
+# Test files outnumber production modules in a large repository and each one
+# imports many of them, so in a compact summary they crowd out the production
+# entrypoints a reader wants first. Both the summary's entrypoint list and the
+# uniform (unseeded) handoff ranking sort production paths ahead of test paths;
+# inside each group the order stays the existing deterministic one. The
+# `omh codegraph tests --changed` selection rule is separate and unchanged.
+TEST_PATH_SEGMENTS = frozenset({"tests", "test", "e2e"})
+
+
+def _is_test_record(record: dict[str, Any]) -> bool:
+    tags = record.get("entrypoint_tags") or []
+    if "test" in tags:
+        return True
+    parts = Path(str(record.get("path", ""))).parts
+    if any(part in TEST_PATH_SEGMENTS for part in parts[:-1]):
+        return True
+    return bool(parts) and parts[-1].startswith("test_") and parts[-1].endswith(".py")
+
 
 def summarize_codegraph(graph: dict[str, Any]) -> dict[str, Any]:
+    entrypoint_records = [
+        record
+        for record in graph.get("files", [])
+        if isinstance(record, dict) and record.get("entrypoint_tags")
+    ]
+    # Files arrive sorted by path; the stable sort only moves test paths down.
+    entrypoint_records.sort(key=_is_test_record)
     entrypoint_files = [
         {
             "path": record["path"],
             "entrypoint_tags": record["entrypoint_tags"],
         }
-        for record in graph.get("files", [])
-        if isinstance(record, dict) and record.get("entrypoint_tags")
+        for record in entrypoint_records
     ]
     return {
         "schema_version": CODEGRAPH_SUMMARY_SCHEMA_VERSION,
@@ -170,8 +195,16 @@ def _ranked_focus_files(graph: dict[str, Any], terms: list[str], changed: list[s
     for path in changed:
         if path in records:
             seeds[path] = seeds.get(path, 0) + changed_weight
+    # With neither a term match nor a changed path the restart is uniform and
+    # the walk ranks whatever is imported most; a test module can ride that to
+    # the top of the list. Production paths stay ahead of test paths in that
+    # unseeded case only, so a task that does ask about tests still ranks them.
+    uniform = not seeds
     ranks = personalized_pagerank(sorted(records), _internal_import_edges(records, graph), seeds)
-    ordered = sorted((path for path, rank in ranks.items() if rank > 0), key=lambda path: (-ranks[path], path))
+    ordered = sorted(
+        (path for path, rank in ranks.items() if rank > 0),
+        key=lambda path: (_is_test_record(records[path]) if uniform else False, -ranks[path], path),
+    )
     return [_compact_file_record(records[path]) for path in ordered[:MAX_HANDOFF_FILES]]
 
 

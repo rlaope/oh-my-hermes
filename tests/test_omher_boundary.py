@@ -1787,8 +1787,9 @@ class DocPins(unittest.TestCase):
         # 84: rule 84 (opt-in built-in localhost preview & Design Mode: off by default, loopback-only authenticated proxy
         # refusing omher's bridge port, strict CSP frame-ancestors + external bridge script, strict postMessage origins).
         # 85: rule 85 (Settings › Memory: 5 memory.* ops, symlink-safe atomic exports refused in remote-only mode,
-        # regular non-symlink .env DISCORD_BOT_TOKEN read with O_NOFOLLOW | O_NONBLOCK, discord_emoji_request pinned
-        # strictly to discord.com:443 application emoji endpoints, config.yaml recall_glyph_discord via update_config).
+        # explicit-only memory.sync_discord_emoji, regular non-symlink .env DISCORD_BOT_TOKEN read with O_NOFOLLOW | O_NONBLOCK,
+        # discord_emoji_request pinned strictly to discord.com:443 application emoji endpoints,
+        # config.yaml recall_glyph_discord via update_config preserving line endings).
         # 88: rule 88 (Hermes Cloud auto-discovery: 4 local-only cloud.* ops over loopback default gateway with single-use
         # native-http ticket, strict path allowlist refusing /token, whitelisted public projection, refused in remote-only mode).
         # 89: rule 89 (Multi-Bot Rooms live member editing: rooms.update_members with expected_revision + 2..6 distinct members
@@ -1837,7 +1838,7 @@ class DocPins(unittest.TestCase):
         # 116: safe Git worktree create/remove with occupancy locks, and narrow sequential close without close_all.
         # 117: strictly read-only Workspace Files (flock-leased active-roots + secret block) and Extended Diff/PR.
         # 118: TermChat, ordered term_queue, agents.catalog, VAD/tidy/browser-speech voice, stdlib telemetry, local cache.
-        # 119: Spaces shows Hermes project threads alongside terminals, starts threads in project folder, moves via session.workspace.move.
+        # 119: Spaces shows Hermes project threads alongside terminals, starts threads in project folder, moves via session.mutate workspace.
         # 120: terminal themes as checked data files a person and an agent edit; pictures from the shell's dialog, never a path.
         self.assertTrue(6 <= len(rules) <= 120, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
@@ -2791,7 +2792,10 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         self.assertNotIn("open(", body)
         for name in ("image.attach_bytes", "pdf.attach", "file.attach", "image.attach"):
             users = [f.name for f in fns.values() if any(isinstance(c, ast.Constant) and c.value == name for c in ast.walk(f))]
-            self.assertEqual(users, [] if name == "image.attach" else ["op_chat_attach"], name)
+            # `pdf.attach` knows no session of Hermes' gateway: a PDF goes as a file
+            self.assertEqual(users, [] if name in ("image.attach", "pdf.attach") else ["op_chat_attach"], name)
+        # every turn says which pictures it takes; without the field Hermes adds each one staged and never sent
+        self.assertIn("batch['attachments'] = attachments or None", ast.unparse(fns["_submit"]))
 
     def test_component_updates_are_fixed_local_metadata_reads(self) -> None:
         feeds = next(n.value for n in self.tree.body if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == "_COMPONENT_FEEDS")
@@ -9697,8 +9701,18 @@ class DiffShipRowIsRule93(unittest.TestCase):
         self.assertEqual(self.callers("_git_ship"), ["_ship_remote_url", "ship_commit", "ship_push"])
         self.assertEqual(self.body("_ship_remote_url"), "return _git_ship(['remote', 'get-url', remote], cwd, timeout=GIT_TIMEOUT)")
         commit = self.body("ship_commit")
-        self.assertIn("_git_ship(['add', '-A', '--', *add_spec], w['path'])", commit)
-        self.assertIn("argv = ['commit', '--cleanup=whitespace', '-F', '-', *([] if files is None else ['--only', '--', *spec])]", commit)
+        self.assertIn("_git_ship(['add', '-A', *(['--', '.'] if files is None else added)], w['path'])", commit)
+        self.assertIn("argv = ['commit', '--cleanup=whitespace', '-F', '-', *([] if files is None else ['--only', *named])]", commit)
+        self.assertIn("with _ship_names(add_spec) as added, _ship_names(spec) as named:", commit)
+        self.assertIn("status = _git(SHIP_STATUS, w['path'])", commit)
+        names = self.body("_ship_names")
+        self.assertIn("yield [f'--pathspec-from-file={tmp}', '--pathspec-file-nul']", names)
+        self.assertIn("os.unlink(tmp)", names)
+        self.assertEqual(self.callers("_ship_names"), ["ship_commit"])
+        # the Diff tab lists what a commit may take: each new file by name, never a folder that stands for later files
+        self.assertEqual(self.const("SHIP_STATUS"),
+                         ["status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=all"])
+        self.assertIn("status = _git(SHIP_STATUS, w['path'], GIT_TIMEOUT, hard)", self.body("read_diff"))
         self.assertIn("_git_ship(argv, w['path'], stdin_text=msg + '\\n')", commit)
         self.assertIn("if not isinstance(f, str) or f not in changed:", commit)
         push = self.body("ship_push")
@@ -9740,6 +9754,7 @@ class DiffShipRowIsRule93(unittest.TestCase):
         text = (ui / "elsewhere" / "DiffShip.tsx").read_text(encoding="utf-8")
         ship = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("//"))  # code, not comments
         self.assertEqual(sorted(set(re.findall(r"act\(\)\.(\w+)\(", ship))), ["shipCommit", "shipPr", "shipPush"])
+        self.assertIn("act().shipCommit(bot.name, path, message, files.filter((f) => picked.has(f)))", ship)
         for bad in ("invoke(", "bridge.request", "argv", "--force"):
             self.assertNotIn(bad, ship, bad)
         tab = (ui / "elsewhere" / "PanelTabs.tsx").read_text(encoding="utf-8")
@@ -10806,14 +10821,60 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
             "119. Spaces reads Hermes projects per bot profile through Hermes' read-only `projects.tree` (`projects.list` in `GUARDED_READ_OPS`)",
             "each bot lists only the projects Hermes assigns to its own profile.",
             "An `omher-thread` block accepts an optional `project` name validated strictly against the projects listed for that bot's profile",
-            "Moving a thread (`thread.move`, triggered only by an explicit person action \"Move to project…\") calls Hermes' own `session.workspace.move` strictly on a recorded thread of that bot",
+            "Moving a thread (`thread.move`, triggered only by an explicit person action \"Move to project…\") calls Hermes' own `session.mutate` with the `workspace` operation strictly on a recorded thread of that bot",
         ):
             self.assertIn(_flat(snippet), text)
         self.assertIn('"projects.list"', self.src)
         self.assertIn('"thread.move"', self.src)
         move_body = ast.unparse(self.fns["op_thread_move"])
         self.assertIn("self._thread_known(conn", move_body)
-        self.assertIn("session.workspace.move", move_body)
+        self.assertIn("self._mutate_session(conn, chat.runtime_id, chat, 'workspace', {'cwd': cwd})", move_body)
+        self.assertNotIn('"session.workspace.move"', self.src)  # Hermes' gateway refuses it
         resolve_body = ast.unparse(self.fns["_resolve_bot_project_cwd"])
         self.assertIn("conn.projects", resolve_body)
         self.assertIn("os.path.isdir", resolve_body)
+
+    def test_rule_85_discord_emoji_sync_is_explicit_only(self) -> None:
+        text = _flat(DOC.read_text(encoding="utf-8"))
+        self.assertIn(
+            _flat(
+                "(For Settings › Memory's Discord Star Codex emoji sync, on the person's press, "
+                "OMH's own `update_config` writes only `plugins.entries.omh.settings.recall_glyph_discord` "
+                "in that profile's `config.yaml`, rule 85.)"
+            ),
+            text,
+        )
+        self.assertIn(
+            _flat(
+                "For `memory.sync_discord_emoji` (run only on the person's explicit action, never automatically "
+                "when a bot connects, serialized under `_memory_lock`)"
+            ),
+            text,
+        )
+        self.assertIn(_flat("preserving the file's original line endings and trailing-newline presence"), text)
+        for removed in (
+            "_maybe_schedule_discord_emoji_sync",
+            "_auto_sync_discord_emoji",
+            "auto_sync_discord_emoji_if_needed",
+            "_discord_emoji_sync_attempted",
+            "_discord_glyph_configured",
+        ):
+            self.assertNotIn(removed, self.src, f"{removed} must stay removed so bot connect never syncs emojis")
+        sync_callers = sorted(
+            name for name, fn in self.fns.items()
+            if name != "sync_discord_emoji"
+            and any(isinstance(node, ast.Name) and node.id == "sync_discord_emoji" for node in ast.walk(fn))
+        )
+        self.assertEqual(sync_callers, ["op_memory_sync_discord_emoji"])
+        req_callers = sorted(
+            name for name, fn in self.fns.items()
+            if name != "discord_emoji_request"
+            and any(isinstance(node, ast.Name) and node.id == "discord_emoji_request" for node in ast.walk(fn))
+        )
+        # `__init__` only stores the injectable `discord_emoji_request` test seam on `self`.
+        self.assertEqual(req_callers, ["__init__", "op_memory_sync_discord_emoji", "sync_discord_emoji"])
+        conn_src = ast.unparse(self.fns["_conn"])
+        self.assertNotIn("sync_discord_emoji", conn_src)
+        self.assertNotIn("discord_emoji_request", conn_src)
+        listed = self.src.split("GUARDED_READ_OPS = frozenset({", 1)[1].split("})", 1)[0]
+        self.assertNotIn('"memory.sync_discord_emoji"', listed)

@@ -58,7 +58,8 @@ test("commit, push and open a PR, each on its own press, with the result line of
   let w = await writes();
   expect(w.map((c) => c.op)).toEqual(["panel.commit"]);
   expect(w[0].params).toMatchObject({ bot: "kami", path: "/w/gateway-keepalive", message: msg });
-  expect(w[0].params.files).toBeUndefined(); // all files: the bridge runs `git add -A -- .`
+  // all three by name: a file the bot writes after this diff was read is not part of the commit
+  expect(w[0].params.files).toEqual(["gateway/upstream.py", "tests/test_upstream.py", "notes/재시도.md"]);
 
   await expect(page.getByTestId("diff-ship-push")).toBeEnabled();
   await expect(page.getByTestId("diff-ship-ab")).toHaveText("not pushed");
