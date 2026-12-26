@@ -221,11 +221,12 @@ test("a folder chat's ask is answered in Needs you, and nothing there or in its 
   await page.context().close();
 });
 
-/** A slow link: the bridge's answers to these ops wait until let go, and `refuse` gives an op an answer of its own. `cut` drops it for
- *  good. */
+/** A slow link: the bridge's answers to these ops wait until let go, and `refuse` gives an op an answer of its own.
+ *  `cut` drops it for good. */
 async function slow(page: Page, ops: string[], refuse: Record<string, object> = {}) {
   const kept: (() => void)[] = [];
   const links = new Set<() => Promise<void>>();
+  const asked: string[] = [];
   let open = false, down = false;
   await page.routeWebSocket((url) => url.port === String(MOCK), (ws) => {
     if (down) return void ws.close();
@@ -234,8 +235,14 @@ async function slow(page: Page, ops: string[], refuse: Record<string, object> = 
     links.add(async () => { await ws.close(); await server.close(); });
     ws.onMessage((m) => {
       const f = JSON.parse(String(m));
-      if (refuse[f.op]) return void kept.push(() => ws.send(JSON.stringify({ id: f.id, ...refuse[f.op] })));
-      if (ops.includes(f.op)) waiting.add(f.id);
+      if (refuse[f.op]) {
+        const answer = () => ws.send(JSON.stringify({ id: f.id, ...refuse[f.op] }));
+        return void (open ? answer() : kept.push(answer));
+      }
+      if (ops.includes(f.op)) {
+        waiting.add(f.id);
+        asked.push(`${f.op} ${f.bot}`);
+      }
       server.send(m);
     });
     server.onMessage((m) => {
@@ -246,6 +253,7 @@ async function slow(page: Page, ops: string[], refuse: Record<string, object> = 
   });
   return {
     kept,
+    asked,
     letGo: () => { open = true; kept.splice(0).forEach((f) => f()); },
     cut: async () => { down = true; for (const f of links) await f(); },
   };
@@ -315,6 +323,47 @@ test("a notification waits for the thread list with no message box open, and its
   await left.waitForTimeout(500);
   await expect(left.getByTestId("header")).toContainText(/friren/i);
   await left.context().close();
+});
+
+for (const [where, away] of [
+  ["a room", async (p: Page, room: string) => { await p.getByTestId(`phone-room-${room}`).tap(); await expect(p.getByTestId("phone-room")).toBeVisible(); await p.getByTestId("phone-back").tap(); }],
+  ["another tab", async (p: Page) => { await p.getByTestId("phone-tab-settings").tap(); await p.getByTestId("phone-tab-bots").tap(); }],
+] as const)
+  test(`a notification's late thread does not open for a person who went to ${where} and came back`, async ({ browser }) => {
+    await mock("thread.create", { bot: "friren", title: "Deploy" });
+    const { thread } = (await mock("thread.list", { bot: "friren" })).threads[0];
+    const room = await roomOf();
+    const page = await open(browser, { path: `/?omherBot=friren&omherFolder=${encodeURIComponent(thread)}`, slow: ["thread.list"] });
+    await expect.poll(() => page.late.asked.includes("thread.list friren")).toBe(true);
+    await away(page, room);
+    await expect(page.getByTestId("phone-bot-friren")).toBeVisible();
+    page.late.letGo();
+    await page.waitForTimeout(500);
+    await expect(page.getByTestId("phone-bot-friren")).toBeVisible();
+    await expect(page.getByTestId("thread-chat")).toHaveCount(0);
+    await page.context().close();
+  });
+
+test("a notification whose thread list fails says that the chat did not open", async ({ browser }) => {
+  const no = { ok: false, error: { code: "gateway", message: "no answer" } };
+  const page = await open(browser, { path: "/?omherBot=friren&omherFolder=t1", slow: [], refuse: { "thread.list": no } });
+  await expect.poll(() => page.late.kept.length).toBeGreaterThan(0);
+  page.late.letGo();
+  await expect(page.getByTestId("phone-notice")).toContainText("Couldn’t load the conversation list", { timeout: 10_000 }); // after the page's own retries
+  await expect(page.getByTestId("phone-bot-friren")).toBeVisible(); // not Needs you, which would say that nothing waits
+  await page.waitForTimeout(5500);
+  await expect(page.getByTestId("phone-notice")).toBeVisible(); // a failure stays until it is closed
+  await page.context().close();
+});
+
+test("a room that cannot be read says why", async ({ browser }) => {
+  const id = await roomOf(1);
+  const page = await open(browser, { slow: [], refuse: { "rooms.log": { ok: false, error: { code: "gateway", message: "no answer" } } } });
+  await page.getByTestId(`phone-room-${id}`).tap();
+  await expect.poll(() => page.late.kept.length).toBeGreaterThan(0);
+  page.late.letGo();
+  await expect(page.locator(".ph-err")).toContainText("no answer");
+  await page.context().close();
 });
 
 test("a card in Needs you opens its thread at the tap on a slow link", async ({ browser }) => {
@@ -431,7 +480,7 @@ test("words typed in a room while a message goes out stay, and a refused message
       if (since) await again.fill(since);
       await expect.poll(() => refused.late.kept.length).toBe(1);
       refused.late.letGo();
-      await expect(refused.locator(".ph-err")).toBeVisible();
+      await expect(refused.locator(".ph-err")).toContainText(/refused|was not sent/);
       await expect(again).toHaveValue(since ? `third\n${since}` : "third");
       await refused.context().close();
     }

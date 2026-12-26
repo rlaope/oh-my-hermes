@@ -6,6 +6,7 @@ import { Markdown } from "../chat/parts/Markdown";
 import { Avatar } from "../ui";
 import { getDraft, roomDraftKey, setDraft } from "../app/drafts";
 import { t } from "../i18n";
+import { bridgeErrorText } from "../lib/bridge";
 import { ConnectionLine } from "./Connection";
 
 /** A room on a phone: read it and reply. Who sits in it, how it answers and making one are set on the computer. */
@@ -31,7 +32,7 @@ export function PhoneRoom({ id }: { id: string }) {
           setLog((prev) => mergeRoomTimeline(prev, read.events));
           setError(null);
         } catch (e) {
-          if (current()) setError(e instanceof Error ? e.message : String(e));
+          if (current()) setError(bridgeErrorText(e));
         }
       }),
     [host, id],
@@ -71,7 +72,7 @@ export function PhoneRoom({ id }: { id: string }) {
     } catch (e) {
       const since = getDraft(key); // typed while it went out
       if (!restored) change(since ? `${words}\n${since}` : words);
-      setError(e instanceof Error ? e.message : String(e));
+      setError(bridgeErrorText(e));
     } finally {
       setSending(false);
     }

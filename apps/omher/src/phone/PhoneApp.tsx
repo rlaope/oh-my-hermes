@@ -12,11 +12,11 @@ import { closeTopOverlay, overlayCount, subscribeOverlays } from "../app/backLay
 import { useViewportPin } from "../app/keyboard";
 import { usePhoneBack } from "../app/phoneBack";
 import { useLookAttributes, useThemeAttribute } from "../app/theme";
-import { onNotificationBot, onNotificationSession } from "../lib/notifyClick";
+import { onNotificationBot, onNotificationSession, phoneNotice } from "../lib/notifyClick";
 import { getStore, selectAsks, selectSidebarBots, useStore } from "../state/store";
 import { Region } from "../ui/Region";
 import { t } from "../i18n";
-import { closeThreads, navNow, phoneScreens, showTab, useNav, type Tab } from "./nav";
+import { closeThreads, lastMove, move, phoneScreens, showTab, useNav, type Tab } from "./nav";
 import { BotList } from "./BotList";
 import { NeedsList } from "./NeedsList";
 import { openLinks } from "./links";
@@ -31,26 +31,31 @@ const TABS: readonly { tab: Tab; label: "nav.bots" | "nd.tab" | "set.title"; pat
   { tab: "settings", label: "set.title", path: "M4 7h9m4 0h3M4 17h3m4 0h9M13 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M7 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0" },
 ];
 
-let opens = 0;
-
 /** Opens a bot's chat, or one thread of it, from a notification, a row or a card: at once, so the message box is that
  *  chat's before anything can be typed. An id the thread list does not have yet may be a chat in a folder on the computer
  *  (rule 113), which a phone does not open: no chat is open until the list answers, and an answer that comes after the
  *  person went somewhere else moves nothing. */
 export function openChat(bot: string, thread?: string | null): void {
   const { getState, actions } = getStore();
-  const turn = ++opens;
+  const turn = move();
   closeThreads();
   const listed = () => (getState().threads[bot] ?? []).some((r) => r.thread === thread);
   if (!thread) return void actions.selectBot(bot);
   if (listed()) return void actions.openThread(bot, thread);
   actions.showHome();
-  const { tab } = navNow();
-  void actions.loadThreads(bot).catch(() => {}).then(() => {
-    if (turn !== opens || getState().ui.view !== "home" || navNow().tab !== tab) return;
+  const before = getState().threads[bot];
+  void actions.loadThreads(bot).then(() => {
+    if (!lastMove(turn) || getState().ui.view !== "home") return;
     if (listed()) return actions.openThread(bot, thread);
+    // a list that was read is a new one, an empty one too; a failed read keeps the old
+    if (getState().threads[bot] === before) return phoneNotice("conversationOffline");
     showTab("needs"); // what a folder chat asks is answered here
   });
+}
+
+export function openRoom(id: string): void {
+  move();
+  getStore().actions.openRooms(id);
 }
 
 export function PhoneApp() {

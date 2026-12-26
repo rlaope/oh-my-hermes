@@ -16,8 +16,14 @@ const set = (next: Partial<Nav>) => {
   for (const f of subs) f();
 };
 
-export const navNow = (): Nav => now;
-export const showTab = (tab: Tab) => set({ tab, threads: false });
+let moves = 0;
+/** The person went somewhere. A chat that is still on its way opens only while its own move is the last one. */
+export const move = (): number => ++moves;
+export const lastMove = (n: number): boolean => n === moves;
+export const showTab = (tab: Tab) => {
+  move();
+  set({ tab, threads: false });
+};
 export const openThreads = () => set({ threads: true });
 export const closeThreads = () => set({ threads: false });
 export const useNav = (): Nav =>

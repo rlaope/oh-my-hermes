@@ -8,7 +8,7 @@ import { t } from "../i18n";
 import { threadKey } from "../threads/types";
 import { ConnectionLine } from "./Connection";
 import { askLine } from "./NeedsList";
-import { openChat } from "./PhoneApp";
+import { openChat, openRoom } from "./PhoneApp";
 
 /** Every bot of the computer's list: what it last said, whether it works, waits or has something unread. Rooms under it. */
 export function BotList() {
@@ -68,7 +68,7 @@ export function BotList() {
           <ul className="ph-list" data-testid="phone-rooms">
             {rooms.map((r) => (
               <li key={r.room_id}>
-                <button type="button" className="ph-row" onClick={() => s.openRooms(r.room_id)} data-testid={`phone-room-${r.room_id}`}>
+                <button type="button" className="ph-row" onClick={() => openRoom(r.room_id)} data-testid={`phone-room-${r.room_id}`}>
                   <span className="ph-main">
                     <span className="ph-name">{r.name}</span>
                     <span className="ph-l2">{r.members.join(", ")}</span>
