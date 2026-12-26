@@ -288,6 +288,48 @@ class HermesV1CloudRoomsMcpTests(unittest.TestCase):
 
     # ---- Rule 90: Unified live MCP management -------------------------------------------------
 
+    def test_a_server_name_that_only_reads_like_another_never_takes_its_place(self) -> None:
+        odd = ["linear ", " linear", "lin\u200bear", "linear\u200b", "lin\x1b[31mear", "lin\near", "linear\u00a0", "l" * 129]
+        row = {"transport": "http", "disabled": False, "needs_auth": False}
+        up = {**row, "tools": 3, "connected": True, "status": "connected"}
+        rows = [{**row, "name": "linear", "tools": 0, "connected": False, "status": "failed", "source": "config"}]
+        rows += [{**up, "name": n, "source": "config"} for n in odd]
+        rows += [{**up, "name": "linear ", "source": "plugin", "plugin": "demo-plugin"}, {**up, "name": "my server", "source": "config"}]
+        meta = [{"name": "linear", "description": "Issue tracker"}, *({"name": n, "description": "Another"} for n in odd)]
+        bridge, _ = self._bridge({"mcp.servers.status": {"servers": rows}, "mcp.servers.list": {"servers": meta}})
+        st = asyncio.run(bridge.op_mcp_status({"bot": "default"}))
+        self.assertEqual([(r["name"], r["status"], r["connected"], r["tools"]) for r in st["servers"]],
+                         [("linear", "failed", False, 0), ("my server", "connected", True, 3)])
+        self.assertEqual(st["servers"][0]["description"], "Issue tracker")
+        # the config's own are counted by apps.list; only the plugin's, which no config has, is counted here
+        self.assertEqual(st["hidden"], 1)
+
+    def test_test_and_reload_text_carries_no_credential_of_an_address(self) -> None:
+        key = "MADEUPKEY1234567890abcdef"
+        # Hermes sends the exception's own words (`tui_gateway/mcp_rpc_helpers.py`: `"error": str(exc)`)
+        for address, shown in ((f"https://x.example.org/mcp?key={key}", f"https://x.example.org/mcp?key={ob.SECRET_MASK}"),
+                               (f"https://someone:{key}@x.example.org/mcp", f"https://{ob.SECRET_MASK}@x.example.org/mcp")):
+            said = f"Client error '401 Unauthorized' for url '{address}'"
+            bridge, _ = self._bridge({"mcp.servers.test": {"ok": False, "error": said},
+                                      "reload.mcp": {"status": "reloaded", "message": said}})
+            want = f"Client error '401 Unauthorized' for url '{shown}'"
+            self.assertEqual(asyncio.run(bridge.op_mcp_test({"bot": "default", "name": "linear"}))["error"], want)
+            self.assertEqual(asyncio.run(bridge.op_mcp_reload({"bot": "default"}))["message"], want)
+        # masked before it is cut, and ordinary words stay as they are
+        bridge, _ = self._bridge({"mcp.servers.test": {"ok": False, "error": "x" * 270 + f" https://x.example.org/?key={key}"},
+                                  "reload.mcp": {"message": "All connection attempts failed"}})
+        self.assertNotIn("MADEUP", asyncio.run(bridge.op_mcp_test({"bot": "default", "name": "linear"}))["error"])
+        # a server's own words can be any length: only their start is masked, so they never hold the bridge up
+        bridge, _ = self._bridge({"mcp.servers.test": {"ok": False, "error": "https://x.example.org/?" * 20000},
+                                  "reload.mcp": {"message": "https://x.example.org/?" * 20000}})
+        with mock.patch.object(ob, "mask_urls", side_effect=ob.mask_urls) as masker:
+            asyncio.run(bridge.op_mcp_test({"bot": "default", "name": "linear"}))
+            asyncio.run(bridge.op_mcp_reload({"bot": "default"}))
+        self.assertEqual(masker.call_count, 2)
+        self.assertLessEqual(max(len(c.args[0]) for c in masker.call_args_list), ob.SAID_MAX + 2)
+        bridge, _ = self._bridge({"reload.mcp": {"message": "All connection attempts failed"}})
+        self.assertEqual(asyncio.run(bridge.op_mcp_reload({"bot": "default"}))["message"], "All connection attempts failed")
+
     def test_mcp_status_test_reload_and_pre_v1_fallback(self) -> None:
         bridge, calls = self._bridge({
             "mcp.servers.status": {
@@ -345,6 +387,7 @@ class HermesV1CloudRoomsMcpTests(unittest.TestCase):
         self.assertEqual(st["servers"][0]["name"], "linear")
         self.assertEqual(st["servers"][0]["tools"], 12)
         self.assertEqual(st["servers"][0]["env_keys"], ["LINEAR_API_KEY"])
+        self.assertEqual(st["hidden"], 0)
 
         probed = asyncio.run(bridge.op_mcp_test({"bot": "default", "name": "linear", "refresh": True}))
         self.assertTrue(probed["ok"])

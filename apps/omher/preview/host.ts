@@ -466,6 +466,8 @@ const OPS: Record<string, (p: Json) => unknown> = {
     const b = need(p);
     return {
       catalog: true,
+      read: true,
+      hidden: 0,
       apps: APP_CATALOG.map((e) => ({ ...e, asks: [...e.asks], state: APP_STATES[b.name]?.[e.name] ?? "available" })),
       skills: APP_SKILLS.map((x) => ({ ...x, state: b.name === "kami" ? x.state : "available" })),
     };

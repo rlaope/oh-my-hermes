@@ -16,6 +16,8 @@ export interface LoginStatus {
   last_refresh?: string | null;
   /** When the Claude login runs out (ISO time), when its status says. */
   login_expires_at?: string | null;
+  /** Read from the CLI's login file because it has no status command: the CLI was not asked. */
+  from_file?: boolean;
 }
 
 export type SignInEvent = { kind: "line"; text: string } | { kind: "exit"; code: number | null };
