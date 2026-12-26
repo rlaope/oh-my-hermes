@@ -40,6 +40,26 @@ class TerminalThemeCues(unittest.TestCase):
         ):
             self.assertEqual(terminal_theme_other_sense(message), other, message)
 
+    def test_an_everyday_korean_wish_gets_the_hint(self) -> None:
+        for message in (
+            "터미널 배경 이쁘게 해줘", "터미널 배경 그라데이션으로 바꿔줘", "터미널 배경 투명도 조정해줘", "터미널 테마 추천해줘",
+            "터미널 글자색 초록으로", "터미널 반투명하게 해봐", "터미널 색깔 바꾸고 싶은데", "터미널 그라데이션 배경 가능?",
+            "터미널 배경사진 빼줘", "터미널 바다 사진으로 해줘", "터미널 레트로 감성 ㄱㄱ", "터미널 꾸며줘",
+            "터미널 겨울 분위기 나게 해줘 크리스마스도 지났으니까", "터미널 테마 추천해서 적용해봐", "터미널 원래대로 돌려줘",
+        ):
+            self.assertIn("terminal-theme", awareness_route_hint_context(message), message)
+
+    def test_other_korean_about_a_terminal_gets_no_hint(self) -> None:
+        for message in (
+            "터미널 테스트 추가해줘", "터미널 색상 파싱 버그 고쳐줘", "터미널 테마 컴포넌트 리팩터링", "터미널에 로그 출력해줘",
+            "터미널 배경에서 서버 돌려줘", "터미널 아까 켠 서버 돌려줘", "터미널 배경으로 빌드 돌려줘", "터미널에서 배경색 검색해줘",
+            "터미널 테마 저장 API 만들어줘", "터미널 관련 README에서 테마라는 용어를 스킨으로 바꿔줘",
+            "터미널 업데이트 공지에 어두운 전망은 빼고 써줘", "터미널 핸들러에 테마라는 변수명 헷갈리니까 바꿔줘",
+            "터미널 명령어 발표 자료 배경은 흰색으로 만들어줘", "고속버스터미널 배경으로 소설 써줘", "공항 터미널 사진 찾아줘",
+            "run this in the terminal background and make a report at night", "turn my terminal background job off",
+        ):
+            self.assertNotIn("terminal-theme", awareness_route_hint_context(message), message)
+
     def test_the_skill_converts_a_picture_before_it_drops_its_profile(self) -> None:
         self.assertRegex(REFERENCE, r'`magick in -auto-orient -profile "SRGB" -strip scene\.jpg`')
 

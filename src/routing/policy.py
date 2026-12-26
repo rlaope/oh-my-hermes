@@ -2284,7 +2284,7 @@ EVERYDAY_SENSE_PHRASES: dict[str, tuple[tuple[str, ...], frozenset[str]]] = {
         frozenset(
             {
                 "apply", "calm", "change", "cosy", "cozy", "create", "design", "generate", "gradient", "image", "make",
-                "mood", "omher", "photo", "picture", "readable", "undo",
+                "mood", "omher", "photo", "picture", "readable", "turn", "undo",
             }
         ),
     ),

@@ -1,5 +1,5 @@
 {
-  "catalog_revision": "25967a06c20b57c37a9670132a8af2f787fadbcaf1a5fd5ff95ac9b685309947",
+  "catalog_revision": "c83004d82a6a7f0d454d218375fc6379f7c96b6ce39fa032db2d83f48f76e064",
   "files": {
     "omh-accessibility-audit/SKILL.md": "d5dfe3c5d4907485a754905ea9b576e21215be08e0425db08e678bdc474d94f4",
     "omh-accessibility-audit/references/a11y-rules.md": "615cc9eaa24ee36089d395b215cc25b2d9b0d2549f228a5f81df0553f45d2f75",
@@ -357,7 +357,7 @@
     "omh-tech-debt-audit/references/architecture-deepening.md": "165cf5a861097a2ae4cc5747f620dae4e90b67ae4fc029669d8d167ba51482c3",
     "omh-tech-debt-audit/references/debt-dimensions.md": "e2c1d0a86e59d6a9801c72932d0c9ebc816233ac1b6e09989f1c1b0b1b9ffe63",
     "omh-terminal-theme/SKILL.md": "8f0c35ac45cfc8daf29fc4fd141e0814952f67c4e4a2f696e892269783178915",
-    "omh-terminal-theme/references/theme-file.md": "592aecdd9bdfc3cc62b80d06992dec57c0cbf3da96c8937139467d2234f59d85",
+    "omh-terminal-theme/references/theme-file.md": "44141b02e418c0209f575c164ec747762f2aebd4799919cb348edc6e236e7605",
     "omh-terminal/SKILL.md": "5383be82661f3dfce5f154352174e1b228783d40f683f6ec21fde32d57fa98c4",
     "omh-toolbelt-readiness/SKILL.md": "2ab7a56e62b3c67f5fc22a32aa9cab976c2c7be1f49ce608f110b0c52d2de8be",
     "omh-verification-gate/SKILL.md": "a67e38a9c315fa57e24dcdcc8a9e94ac04d16b7d728cbebad157d65bcaae7ac4",
