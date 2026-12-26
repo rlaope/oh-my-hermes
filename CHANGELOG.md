@@ -9,9 +9,11 @@ All notable changes will be documented here.
   gave Hermes the same task a second time. Now it says that the delivery is unconfirmed,
   reads the chat when the link is back and shows the message once if Hermes has it.
   "Send again" on such a message reads the chat first.
-- **Agents keep what a script already loaded.** OMH told every agent that `execute_code`
-  forgets its variables between calls, so agents wrote files and read them again. Hermes
-  keeps them for the whole conversation. The wrong advice is gone.
+- **Scripts of an agent count right.** OMH shortened long command output for the model, and
+  did the same inside `execute_code` scripts: one that added up 1,000 printed numbers got
+  122 lines and a wrong sum, without an error. A script now gets everything Hermes returns.
+- **OMH no longer explains `execute_code`.** It told agents that variables are forgotten
+  between calls, which is false, and to read files again that Hermes had already verified.
 - `omh codegraph tests --changed` now finds tests that depend on a changed
   module through a package's `__init__.py`, even when they import a different
   submodule of that package.

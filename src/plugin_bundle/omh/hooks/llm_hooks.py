@@ -118,7 +118,7 @@ from ..status_board_reader import (
 _MAX_ASSISTANT_CLAIM_CHARS = 4000
 
 # The board re-entry card is one line, once per session. The memory is
-# process-local, the way `code_mode_guidance` remembers its one-shot line: the
+# process-local: the
 # awareness ledger keeps exactly one slot per session, and that slot is the
 # route-hint claim, so parking a second fact there would either replace the
 # route fingerprint or be replaced by it.

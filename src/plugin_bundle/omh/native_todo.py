@@ -152,7 +152,7 @@ _HELD_KINDS = {
 }
 _HELD_TEMPLATE_KIND = "code-story plan"
 # Which sessions have a held write nobody has been told about. Process
-# memory, the way `code_mode_guidance` keeps its one-shot line: the hooks
+# memory: the hooks
 # that write and read it run in the agent's process, and a restart only loses
 # one advisory line. Insertion-ordered and bounded, oldest out first, so a
 # long-lived gateway cannot grow it. Only the fact is kept: what the line

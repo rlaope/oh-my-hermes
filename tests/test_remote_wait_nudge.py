@@ -39,7 +39,6 @@ from _local_package import load_local_package
 from test_plugin_distribution import FakeHermesContext, load_installed_plugin
 
 load_local_package()
-from omh.plugin_bundle.omh.code_mode_guidance import CODE_MODE_GUIDANCE_TOOL
 from omh.plugin_bundle.omh.engagement_nudges import (
     DELEGATION_TOOLS,
     DIRECT_READ_TOOLS,
@@ -1062,7 +1061,7 @@ class PassDisjointnessTests(unittest.TestCase):
 
     def other_watched_tools(self) -> frozenset[str]:
         return frozenset(
-            {CODE_MODE_GUIDANCE_TOOL, TRUNCATED_READ_TOOL}
+            {TRUNCATED_READ_TOOL}
             | set(KANBAN_READBACK_TOOLS)
             | set(FILE_MUTATING_TOOLS)
             | set(DIRECT_READ_TOOLS)

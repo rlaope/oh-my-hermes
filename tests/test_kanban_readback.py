@@ -22,7 +22,6 @@ from _local_package import load_local_package
 load_local_package()
 from omh.evidence import labels
 from omh.plugin_bundle.omh import kanban_readback
-from omh.plugin_bundle.omh.code_mode_guidance import _reset_delivery_state
 from omh.plugin_bundle.omh.hooks.result_transforms import transform_tool_result
 from omh.plugin_bundle.omh.kanban_readback import (
     KANBAN_READBACK_KEY,
@@ -514,9 +513,6 @@ DIFF_RESULT = "\n".join(
 
 
 class ComposedTransformTest(unittest.TestCase):
-    def setUp(self) -> None:
-        _reset_delivery_state()
-
     def test_composed_seam_bounds_kanban_show(self) -> None:
         transformed = transform_tool_result(
             tool_name="kanban_show",

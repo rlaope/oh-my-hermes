@@ -1,32 +1,31 @@
 """Composed ``transform_tool_result`` seam, and the ``transform_llm_output``
 half of unarmed remote waits.
 
-This is the single registered entry for the hook; it chains the eight OMH
-result transforms in a fixed order:
+This is the single registered entry for the hook; it chains OMH's
+result transforms in a fixed order. A call made inside an ``execute_code``
+script passes untouched: code counts and parses that result.
 
-1. Code-mode discipline annotation — the first ``execute_code`` result of a
-   session gains a bounded guidance block under its own JSON key
-   (``code_mode_guidance.py``).
-2. Engagement nudges — a session that has changed several files without
+
+1. Engagement nudges — a session that has changed several files without
    declaring a plan, or searched repeatedly without routing a lane, gets a
    bounded, budgeted, self-latching nudge (``engagement_nudges.py``).
-3. Truncated-read recovery — a ``read_file`` refusal or ``unchanged`` stub for
+2. Truncated-read recovery — a ``read_file`` refusal or ``unchanged`` stub for
    a path whose earlier read was cut short gains a bounded note naming the
    lines that WERE returned and the offset that continues past them, because
    the host's refusal asserts the model already has content no read ever
    returned (``truncated_read_recovery.py``).
-4. Kanban readback bounding — a ``kanban_show`` / ``kanban_list`` /
+3. Kanban readback bounding — a ``kanban_show`` / ``kanban_list`` /
    ``kanban_attachments`` result is cut to a field and payload ceiling and
    prefixed with one evidence-vocabulary label line, so a worker's unbounded
    completion summary cannot flood the main session and a self-reported
    ``completed`` never reads as verified (``kanban_readback.py``).
-5. Unarmed remote waits — a ``terminal`` call that starts work on a remote
+4. Unarmed remote waits — a ``terminal`` call that starts work on a remote
    with no background process armed to wake the session, or one blocked at
    the human approval gate, gets a per-turn directive naming the two honest
    exits (``remote_wait_nudge.py``). The same pass reads, without changing
    them, ``delegate_task`` and ``cronjob_manage`` results, to record that a
    turn opened by a failed watcher armed its next wake another way.
-6. Shell round end -- a ``terminal`` / ``execute_code`` call that changed a
+5. Shell round end -- a ``terminal`` / ``execute_code`` call that changed a
    Python file, in a turn with no ``patch`` / ``write_file`` call, gets the
    round-end export, test and caller notes under its own JSON key, once per
    turn, when one of them names a line (``verify_hooks.annotate_shell_round_end``).
@@ -34,7 +33,7 @@ result transforms in a fixed order:
    ``post_api_request`` keeps the message's call ids.
    Hermes calls ``pre_verify`` only after those two tools, so without this a
    shell-only edit gets no round-end check.
-7. Full-width diff band padding — tool-result diffs get their painted lines
+6. Full-width diff band padding — tool-result diffs get their painted lines
    padded to a uniform band (``diff_presentation.py``), except Kanban readback
    tools: their serialized records must retain the bound and valid JSON even
    when a string contains Unicode line separators and diff-looking text.
@@ -52,17 +51,15 @@ watch ``read_file`` among their direct-read tools, and truncated-read recovery
 watches ``read_file`` alone, so one refused re-read can match both and leave
 with both keys. They compose rather than collide because each pass parses the
 string it is HANDED and re-serialises it, and each writes a key no other pass
-writes (``omh_guidance``, ``omh_engagement``, ``omh_truncated_read``,
+writes (``omh_engagement``, ``omh_truncated_read``,
 ``omh_readback``). In this order the nudge lands first, so the recovery pass
 parses the already-nudged object and adds its key beside the nudge; neither
 reads the other's key, so swapping the two would produce the same two keys in
 the other insertion order. The composed case is pinned in
-``tests/test_truncated_read_recovery.py``. Code-mode guidance still cannot
-meet either of them: it watches ``execute_code`` and nothing else, and
-neither can unarmed remote waits, which watches ``terminal`` and nothing
-else and writes ``omh_remote_wait``. ``read_file`` is the only tool two
-annotating passes share; the full picture is ``execute_code`` for code-mode
-guidance, ``{write_file, patch}`` plus ``{read_file, search_files,
+``tests/test_truncated_read_recovery.py``. Unarmed remote waits cannot meet
+either of them: it watches ``terminal`` and nothing else and writes
+``omh_remote_wait``. ``read_file`` is the only tool two annotating passes
+share; the full picture is ``{write_file, patch}`` plus ``{read_file, search_files,
 web_search, web_extract}`` plus the delegation tools for engagement nudges,
 ``read_file`` for truncated-read recovery, the ``kanban_*`` readback tools
 for kanban bounding, and ``terminal`` for unarmed remote waits. Engagement
@@ -73,11 +70,11 @@ waits that widens into ``terminal`` fails there rather than silently sharing
 a result.
 
 **The shell round end runs after unarmed remote waits.** It watches
-``terminal`` and ``execute_code``, so it can meet both code-mode guidance and
-unarmed remote waits on one result. It reads no field of the result (its
+``terminal`` and ``execute_code``, so it can meet unarmed remote waits on one
+result. It reads no field of the result (its
 evidence is the workspace on disk), parses the string it is handed, and
-writes its own key, ``omh_round_end``; running after them, it leaves both of
-them the host's own object. The composed case is pinned in
+writes its own key, ``omh_round_end``; running after it, it leaves it
+the host's own object. The composed case is pinned in
 ``tests/test_shell_round_end.py``.
 
 **Why unarmed remote waits runs before the shell round end.** It is the
@@ -95,7 +92,6 @@ from collections import Counter
 from typing import Any
 
 from ..card_contract import annotate_created
-from ..code_mode_guidance import annotate_execute_code_result
 from ..delegation_ledger import annotate_refused_continue
 from ..delegation_snapshot import appended, messenger_snapshot
 from ..engagement_nudges import annotate_engagement_nudge
@@ -109,6 +105,7 @@ from ..messenger_gate import GATED_PLATFORMS, session_room_key
 from ..messenger_judgement import judged_reply
 from ..next_prompt import BLOCK_ONLY_REPLY, without_next_prompt
 from ..output_compactor import compact_large_tool_output
+from ..persistent_worker import _inside_execute_code_sandbox
 from ..remote_wait_nudge import annotate_remote_wait, honest_stop_output
 from ..syntax_check import annotate_edit_syntax_error
 from ..truncated_read_recovery import annotate_truncated_read_recovery
@@ -142,6 +139,8 @@ def transform_tool_result(**kwargs: Any) -> str | None:
         record_local_tool_outcome(
             session_id, name, args, raw_result if isinstance(raw_result, str) else "", is_error=failed,
         )
+    if _inside_execute_code_sandbox():
+        return None
     out = _transform_tool_result(**kwargs)
     if not local:
         return out
@@ -160,13 +159,7 @@ def transform_tool_result(**kwargs: Any) -> str | None:
 
 def _transform_tool_result(**kwargs: Any) -> str | None:
     session_id = str(kwargs.get("session_id", "") or "")
-    annotated = annotate_execute_code_result(
-        tool_name=kwargs.get("tool_name"),
-        result=kwargs.get("result"),
-        session_id=session_id,
-    )
-    if annotated is not None:
-        kwargs = {**kwargs, "result": annotated}
+    annotated = None
     if kwargs.get("tool_name") == "delegate_task":
         refused = annotate_refused_continue(kwargs.get("args"), kwargs.get("result"), kwargs.get("hermes_home"))
         if refused is not None:

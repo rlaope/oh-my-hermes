@@ -70,8 +70,7 @@ is therefore correct here and ``raw_decode`` would be code for a case that
 cannot occur.
 
 Nothing here uses a broad ``except``. The house pattern for this seam's
-annotating passes is narrow handlers only (``code_mode_guidance``,
-``kanban_readback``); the one broad handler on this path
+annotating passes is narrow handlers only (``kanban_readback``); the one broad handler on this path
 (``engagement_nudges``) earns it by tallying the failure where a reader can
 find it, and this module has no such readout, so a broad catch would be the
 silent swallow the policy exists to prevent rather than a guarded one.
@@ -90,7 +89,7 @@ from .catch_log import TRUNCATED_READ, record_catch
 from .todo_store import MAX_TODO_SESSION_REF_CHARS
 
 TRUNCATED_READ_RECOVERY_SCHEMA_VERSION: Final = "omh_truncated_read/v1"
-# Its own JSON key, beside `omh_guidance`, `omh_engagement` and `omh_readback`:
+# Its own JSON key, beside `omh_engagement` and `omh_readback`:
 # a tool result that parses as a JSON object must keep parsing after this pass.
 TRUNCATED_READ_RECOVERY_KEY: Final = "omh_truncated_read"
 TRUNCATED_READ_TOOL: Final = "read_file"

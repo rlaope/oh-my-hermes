@@ -368,7 +368,7 @@ TODO_RECONCILIATION_RULE = (
 
 # How many turns of ONE plan record carry the whole reconciliation rule before
 # the line drops to its first clause. Every other injection in this bundle
-# latches, caps or decays -- code-mode once per session, engagement nudges at
+# latches, caps or decays -- engagement nudges at
 # two and then permanently, the board card once, the route hint per
 # fingerprint, the repeat streak after 300 s, dispatch outcomes after 24 h --
 # and the plan line was the one that fired on every turn for as long as a plan
