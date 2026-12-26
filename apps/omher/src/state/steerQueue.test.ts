@@ -370,6 +370,15 @@ describe("CLI receipt: steers left after the last tool batch", () => {
       const { users } = await lostThenRead(["go on", "go on"], [{ id: "u1", text: "go on", steered: true }]);
       expect(users().map(([, ...r]) => r).sort()).toEqual([["go on", false], ["go on", true]]);
     });
+    it("somebody else's same words from before it was typed never make it read as sent", async () => {
+      for (const steered of [true, undefined]) {
+        for (const [ago, unknown] of [[100, true], [6, true], [3, false]] as const) {
+          const { users, drafts } = await lostThenRead(["yes"], [{ id: "u1", text: "yes", steered, ts: T0 / 1000 - ago }]);
+          expect(users().some(([, , u]) => u), `${ago} s before`).toBe(unknown);
+          expect(drafts()).toEqual(unknown ? { kami: "yes" } : {});
+        }
+      }
+    });
     it("an older row with the same words, or other white space inside, is not it", async () => {
       for (const row of [{ id: "u1", text: "go on", ts: T0 / 1000 - 600 }, { id: "u1", text: "go  on" }]) {
         const { users } = await lostThenRead(["go on"], [row]);

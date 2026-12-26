@@ -10889,7 +10889,7 @@ class SecurePromptsAreRule121(unittest.TestCase):
             "With only a phone connected those three are declined at once",
             "A bot of another computer (rule 13) gets no card here",
             "never words a model wrote",
-            "A chat has at most 8 prompts open at once (`SECURE_MAX`)",
+            "A chat has at most 8 prompts open at once (`SECURE_MAX`), and a bot at most 32 over its chats other than the main one (`SECURE_BOT_MAX`)",
             "omher cannot tell whose answer was used; the card therefore says only that the prompt was answered",
         ):
             self.assertIn(snippet, text)
@@ -10899,6 +10899,7 @@ class SecurePromptsAreRule121(unittest.TestCase):
         self.assertEqual(ast.unparse(self._const("SECURE_PHONE_KINDS")),
                          "frozenset({'vault.save_login', 'vault.code'})")
         self.assertEqual(ast.literal_eval(self._const("SECURE_MAX")), 8)
+        self.assertEqual(ast.literal_eval(self._const("SECURE_BOT_MAX")), 32)
         self.assertIn("secure.respond", ast.literal_eval(self._const("PEER_REFUSED")))
         self.assertNotIn("secure.", ast.unparse(self._const("PEER_FORWARD")))
 

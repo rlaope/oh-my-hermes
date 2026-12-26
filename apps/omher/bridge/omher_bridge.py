@@ -19484,6 +19484,7 @@ SECURE_SEEN_MAX = 256
 # Open prompts per chat; one more is declined. Each holds an agent thread of Hermes for up to three minutes, and a person
 # types into one card at a time: 8 leaves room for a turn with its subagents and stops a loop from filling the chat.
 SECURE_MAX = 8
+SECURE_BOT_MAX = 32  # over all of a bot's chats but the main one, which can always ask
 _SECURE_HOST = re.compile(r"(?:[a-z0-9_-]{1,63}\.)*[a-z0-9_-]{1,63}\.?|\[[0-9a-f:.]{2,45}\]")
 _SECURE_ENV = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
 _SECURE_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -23399,8 +23400,9 @@ class Bridge:
             if chat is None:
                 return None if replay else await self._secure_decline(conn, rid)
         card = secure_card(kind, params)
-        why = ("unreadable" if card is None else "too many are open" if rid not in conn.secure
-               and sum(a.session == (chat.id if chat else None) for a in conn.secure.values()) >= SECURE_MAX
+        here = [a.session for a in conn.secure.values() if chat is None or a.session is not None]
+        full = here.count(chat.id if chat else None) >= SECURE_MAX or (chat is not None and len(here) >= SECURE_BOT_MAX)
+        why = ("unreadable" if card is None else "too many are open" if full and rid not in conn.secure
                else "no page can take it" if not replay and not self._secure_page(kind, recent=True) else "")
         if why:
             log.info("secure prompt %s declined: %s", kind, why)

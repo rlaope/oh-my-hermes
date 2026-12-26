@@ -1608,6 +1608,8 @@ function routeLevels(chat: Chat, said: { model: string; provider: string; reason
 const typedOf = (sent: string) =>
   sent.split("\n").filter((l) => !/^\[User attached image: [^\n\]]*\]$/.test(l.trim())).join("\n").trim();
 
+const STEER_CLOCKS_S = 5;
+
 /** Resolve each saved row at most once. Reserve stable identities before matching older bridges' text,
  *  or a new send with the same caption can take an older row's picture and read receipt. */
 function matchSends(items: ChatItem[], server: MessageItem[], byId: Map<string, MessageItem>): Map<MessageItem, MessageItem> {
@@ -1641,7 +1643,9 @@ function matchSends(items: ChatItem[], server: MessageItem[], byId: Map<string, 
     claim(i, closest);
   }
   // A steer whose answer was lost: Hermes may have saved it, as a steer or (unread at the turn's end) as the next prompt,
-  // and several waiting ones as one row joined by line breaks. Only a saved row that no other row here accounts for counts.
+  // and several waiting ones as one row joined by line breaks. Only a saved row that no other row here accounts for counts,
+  // and none saved before the steer was typed (but for the clocks of a phone and a computer): somebody else's same words
+  // must not make an undelivered message read as sent. Where that is in doubt it stays unknown, with its draft.
   for (const row of lost.length ? available : []) {
     const text = row.text.trim();
     const wire = (i: MessageItem) => (i.sent ?? i.text).trim();
@@ -1649,7 +1653,7 @@ function matchSends(items: ChatItem[], server: MessageItem[], byId: Map<string, 
       let b = a;
       let joined = wire(lost[a]);
       while (joined !== text && text.startsWith(`${joined}\n`) && b + 1 < lost.length) joined += `\n${wire(lost[++b])}`;
-      if (joined !== text || lost.slice(a, b + 1).some((i) => row.ts < i.ts - 120)) continue;
+      if (joined !== text || lost.slice(a, b + 1).some((i) => row.ts < i.ts - STEER_CLOCKS_S)) continue;
       for (const i of lost.splice(a, b - a + 1)) matched.set(i, row);
       break;
     }

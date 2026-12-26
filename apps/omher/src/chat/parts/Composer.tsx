@@ -567,7 +567,7 @@ export function Composer({
     const end = el ? el.selectionEnd : cur.length;
     const put = insertTranscript(cur, start, end, words);
     prefilledText.current = put.text;
-    if (el && !el.disabled) {
+    if (el && !el.readOnly) {
       el.focus();
       el.setSelectionRange(start, end);
       if (document.execCommand?.("insertText", false, put.insert) && el.value === put.text) return;

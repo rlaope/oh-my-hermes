@@ -432,6 +432,23 @@ class WhoCanAnswer(SecureCase):
                 await s.req("secure.respond", bot="kami", request_id="srq-0", kind="vault.code", value="1")
                 await self.raised(env, s, "srq-next", "vault.code")
 
+    async def test_a_bot_has_a_ceiling_over_its_chats_that_never_stops_the_main_one(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(ob, "SECURE_BOT_MAX", 3):
+            async with Env() as env:
+                s = await self.page(env)
+                await s.req("chat.open", bot="kami")
+                for name in ("a", "b"):
+                    (Path(folder) / name).mkdir()
+                    await s.req("folder.open", bot="kami", cwd=str(Path(folder) / name))
+                sent = self.gateway(env)
+                await self.raised(env, s, "srq-main", "vault.code")  # does not count
+                for n, chat in enumerate((0, 0, 1)):
+                    await self.raised(env, s, f"srq-{n}", "vault.code", sid=f"rt-folder-{chat}")
+                for chat in (0, 1):
+                    env.clients["kami"].events.put_nowait(ask(f"srq-over-{chat}", "vault.code", sid=f"rt-folder-{chat}"))
+                    await self.declined(sent, f"srq-over-{chat}")
+                await self.raised(env, s, "srq-main-2", "vault.code")
+
     async def test_a_prompt_of_no_chat_of_ours_is_declined(self):
         async with Env() as env:
             s = await self.page(env)
