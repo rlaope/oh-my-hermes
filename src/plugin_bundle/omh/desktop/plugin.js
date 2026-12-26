@@ -711,6 +711,7 @@ export const EN = {
   rvCancelled: 'Run cancelled',
   rvUnavailable: 'Run status unavailable',
   rvPassed: 'Work complete. Verification passed.',
+  rvReported: 'Work complete. OMH did not see every criterion pass itself.',
   rvUnverified: 'Work complete. Verification is incomplete.',
   rvUnmet: 'Work complete. Unmet criterion: {criterion}',
   rvUnobserved: 'Work complete. No verification recorded for {criterion}.',
@@ -728,6 +729,7 @@ export const EN = {
   pgGoal: 'Goal',
   pgVerdict: 'Verdict',
   pgVerdictVerified: 'verified',
+  pgVerdictReported: 'reported',
   pgVerdictUnverified: 'unverified',
   pgVerdictVerifyFailed: 'verify failed',
   rrInspect: "Inspect step",
@@ -735,7 +737,7 @@ export const EN = {
   rrRouting: "Execution details",
   rrSeen: "Observed {time}",
   rrStale: "Refresh failed · showing last observation",
-  rrProgress: "{done} of {total} criteria met",
+  rrProgress: "{done} of {total} criteria met ({observed} observed, {reported} reported)",
   rrList: "Steps",
   rrStage: "Step details",
   rrGap: "This step is no longer in this run.",
@@ -744,7 +746,6 @@ export const EN = {
   rrHold: "{name} · parked",
   rrNode: "{step} · {state}",
   pgCriteria: 'Criteria',
-  pgCriterionMet: 'met',
   pgCriterionObserved: 'met (observed)',
   pgCriterionReported: 'met (reported)',
   pgCriterionUnmet: 'unmet',
@@ -1065,6 +1066,7 @@ export const KO = {
   rvCancelled: '실행 취소됨',
   rvUnavailable: '실행 상태를 확인할 수 없습니다',
   rvPassed: '작업 완료 · 검증 통과',
+  rvReported: '작업 완료 · OMH가 모든 기준을 직접 확인하지는 않았습니다',
   rvUnverified: '작업 완료 · 검증 미완료',
   rvUnmet: '작업 완료 · 미충족 기준: {criterion}',
   rvUnobserved: '작업 완료 · 검증 기록 없음: {criterion}',
@@ -1082,6 +1084,7 @@ export const KO = {
   pgGoal: '목표',
   pgVerdict: '판정',
   pgVerdictVerified: '검증됨',
+  pgVerdictReported: '보고됨',
   pgVerdictUnverified: '검증 안 됨',
   pgVerdictVerifyFailed: '검증 실패',
   rrInspect: "단계 살펴보기",
@@ -1089,7 +1092,7 @@ export const KO = {
   rrRouting: "실행 정보",
   rrSeen: "{time} 확인",
   rrStale: "새로고침 실패 · 마지막 확인 결과",
-  rrProgress: "기준 {total}개 중 {done}개 충족",
+  rrProgress: "기준 {total}개 중 {done}개 충족 (관찰 {observed}, 보고 {reported})",
   rrList: "단계",
   rrStage: "단계 상세",
   rrGap: "더 이상 이 실행에 없는 단계입니다.",
@@ -1098,7 +1101,6 @@ export const KO = {
   rrHold: "{name} · 보류 중",
   rrNode: "{step} · {state}",
   pgCriteria: '기준',
-  pgCriterionMet: '충족',
   pgCriterionObserved: '충족 (관찰됨)',
   pgCriterionReported: '충족 (보고됨)',
   pgCriterionUnmet: '미충족',
@@ -1417,6 +1419,7 @@ export const ZH = {
   rvCancelled: '运行已取消',
   rvUnavailable: '无法获取运行状态',
   rvPassed: '工作已完成，验证通过。',
+  rvReported: '工作已完成。OMH 并未亲自确认每一项标准。',
   rvUnverified: '工作已完成，验证尚未完成。',
   rvUnmet: '工作已完成，未达标：{criterion}',
   rvUnobserved: '工作已完成，缺少验证记录：{criterion}',
@@ -1434,6 +1437,7 @@ export const ZH = {
   pgGoal: "目标",
   pgVerdict: "判定",
   pgVerdictVerified: "已验证",
+  pgVerdictReported: "已报告",
   pgVerdictUnverified: "未验证",
   pgVerdictVerifyFailed: "验证失败",
   rrInspect: "查看步骤",
@@ -1441,7 +1445,7 @@ export const ZH = {
   rrRouting: "执行详情",
   rrSeen: "{time} 观测",
   rrStale: "刷新失败 · 显示上次结果",
-  rrProgress: "已满足 {done}/{total} 项标准",
+  rrProgress: "已满足 {done}/{total} 项标准（已观察 {observed}，已报告 {reported}）",
   rrList: "步骤",
   rrStage: "步骤详情",
   rrGap: "此步骤已不在当前运行中。",
@@ -1450,7 +1454,6 @@ export const ZH = {
   rrHold: "{name} · 定时等待",
   rrNode: "{step} · {state}",
   pgCriteria: "标准",
-  pgCriterionMet: "满足",
   pgCriterionObserved: '满足（已观察）',
   pgCriterionReported: '满足（已报告）',
   pgCriterionUnmet: "未满足",
@@ -7381,8 +7384,8 @@ function RunList({ model, pending, line, notice, current, focused }) {
   ])
 }
 
-const VERDICT_TONES = { verified: 'ok', verify_failed: 'error' }
-const CRITERION_MARKS = { met: ['✓', 'ok', 'pgCriterionMet'], unmet: ['✕', 'error', 'pgCriterionUnmet'], unobserved: ['?', 'warn', 'pgCriterionUnobserved'] }
+const VERDICT_TONES = { verified: 'ok', reported: 'muted', verify_failed: 'error' }
+const CRITERION_MARKS = { met: ['✓', 'ok', 'pgCriterionReported'], unmet: ['✕', 'error', 'pgCriterionUnmet'], unobserved: ['?', 'warn', 'pgCriterionUnobserved'] }
 
 // A summary points to the record that justifies it. Only name a consequence
 // when the detail contains the whole active graph and a direct dependency.
@@ -7416,6 +7419,7 @@ export function runReview(detail) {
   if (run.state === 'paused') return result(t('rvPaused'), 'warn')
   if (run.state === 'done') {
     if (run.verdict === 'verified') return result(t('rvPassed'), 'ok')
+    if (run.verdict === 'reported') return result(t('rvReported'), 'muted')
     if (run.verdict === 'unverified' || run.verdict === 'inconclusive') {
       const criteria = rows(run.criteria)
       const gap = criteria.find(function (item) { return item.verdict === 'unmet' }) ||
@@ -7536,6 +7540,8 @@ function RunVerdict({ run }) {
   const criteria = rows(run.criteria)
   if (!verdict && !criteria.length) return null
   const reasons = verdictReasons(run.verdict_reasons, verdict)
+  const met = criteria.filter(function (item) { return item.verdict === 'met' })
+  const observed = met.filter(function (item) { return item.evidence === 'observed' }).length
   return [
     verdict
       ? div('omh-pane-page-sec omh-pane-page-verdict', [
@@ -7550,14 +7556,11 @@ function RunVerdict({ run }) {
       ? node('details', { className: 'omh-pane-criteria', open: run.state === 'done' && verdict !== 'verified' && !exceeds(criteria.length, 3) }, [
           node('summary', {}, [
             span('', t('pgCriteria'), 'caption'),
-            span('omh-pane-summary-meta', t('rrProgress', {
-              done: criteria.filter(function (item) { return item.verdict === 'met' }).length, total: criteria.length
-            }), 'count')
+            span('omh-pane-summary-meta', t('rrProgress', { done: met.length, total: criteria.length, observed, reported: met.length - observed }), 'count')
           ], 'cap'),
           ...criteria.map(function (item, index) {
             const mark = own(CRITERION_MARKS, item.verdict) ? CRITERION_MARKS[item.verdict] : ['○', 'muted', 'pgCriterionOpen']
-            const word = item.verdict === 'met' && item.evidence === 'observed' ? 'pgCriterionObserved'
-              : item.verdict === 'met' && item.evidence === 'reported' ? 'pgCriterionReported' : mark[2]
+            const word = item.verdict === 'met' && item.evidence === 'observed' ? 'pgCriterionObserved' : mark[2]
             return div('omh-pane-page-crit', [
               span(toneClass(mark[1]), mark[0], 'mark'),
               span('omh-pane-page-crit-id', safeText(item.id), 'id'),

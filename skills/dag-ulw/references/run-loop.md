@@ -208,7 +208,9 @@ Each verify node counts with its last attempt only. `verified` also needs every 
 accepted verify node whose handoff was read (the newest per criterion); otherwise the run is `unverified` with `criteria_unmet:<ids>` or `criteria_unobserved:<ids>`,
 so criteria an extend round added need a verify node that checks them. The result carries `criteria`
 (`total`, `met`, the `unmet` and `unobserved` ids, and each item with its status, `unchecked` before any
-read), and the status line and the done `say` add `2/3 criteria met`; `status` shows the same after
+read), and the status line and the done `say` add `2/3 criteria met (1 observed, 1 reported)`: `observed` is a
+`check` OMH recorded a pass for, `reported` the verify node's own word. A person reads a `verified` run with a
+reported criterion as `reported`, so never tell them it was verified. `status` shows the same after
 compaction. In the report, say how many were met and which were not met or could not be checked, in plain
 words: the status words are the tool's, not the person's.
 

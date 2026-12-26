@@ -36,6 +36,7 @@ from .dag_run import (
     criteria_view,
     derive,
     goal_verdict,
+    shown_verdict,
     node_role,
     parks_left,
     read_run,
@@ -269,7 +270,7 @@ def _summary(key: str, record: Mapping[str, Any], derived: Mapping[str, Mapping[
     view = criteria_view(record, derived)
     # Judged: some verify attempt's handoff was read for the criteria; before that a verdict says nothing.
     if view is not None and any(item["status"] in CRITERION_STATUSES for item in view["items"]):
-        entry["verdict"] = goal_verdict(record, derived)[0]
+        entry["verdict"] = shown_verdict(goal_verdict(record, derived)[0], view)
     return entry
 
 
@@ -457,13 +458,11 @@ def run_detail(omh_home: Path, hermes_home: Path, key: str, run: str, *, now: fl
     for item in (view or {}).get("items", []):
         criterion = {"id": item["id"], "text": _text(item["text"], GOAL_CHARS)}
         if item["status"] in CRITERION_STATUSES:
-            criterion["verdict"] = item["status"]
-            if "evidence" in item:
-                criterion["evidence"] = item["evidence"]
+            criterion.update(verdict=item["status"], evidence=item["evidence"])
         criteria.append(criterion)
     ids = [str(node["id"]) for node in record["nodes"]]
     layers, _stuck = dag_core.layer_of(ids, {str(node["id"]): node["depends_on"] for node in record["nodes"]})
     bound = bound_children(children, run)
     nodes = [_node(root, key, record, node, derived[str(node["id"])], layers.get(str(node["id"])),
                    bound.get(str(node["id"]), [])) for node in record["nodes"]]
-    return {"run": {**summary, "criteria": criteria, "verdict": verdict, "verdict_reasons": reasons}, "nodes": nodes}
+    return {"run": {**summary, "criteria": criteria, "verdict": shown_verdict(verdict, view), "verdict_reasons": reasons}, "nodes": nodes}

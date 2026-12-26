@@ -107,7 +107,8 @@ DEFINITION = SkillDefinition(
         "Completion is a claim: report the goal met only when `omh_dag` says `verdict: verified`, and first check "
         "each node against its SCOPE in both directions, nothing owed missing and nothing beyond it done. The reply "
         "states the result in plain words (the goal is confirmed; part is not, and which; a check could not run "
-        "here, and why; how many criteria were met; name a criterion by what it says, not its id); verified, "
+        "here, and why; how many criteria were met, and how many of those OMH only has from a helper's report; "
+        "name a criterion by what it says, not its id); verified, "
         "unverified, needs_repair, blocked, settle and node ids are record words, not reply wording.",
         "Goal loop: verify, repair, extend, verify. Use the profile repair cap (otherwise two). Set `max_repair_cycles` "
         "(2–10) at define only on explicit request. From cycle two, re-plan and name the changed `strategy` in "
@@ -444,7 +445,9 @@ Each verify node counts with its last attempt only. `verified` also needs every 
 accepted verify node whose handoff was read (the newest per criterion); otherwise the run is `unverified` with `criteria_unmet:<ids>` or `criteria_unobserved:<ids>`,
 so criteria an extend round added need a verify node that checks them. The result carries `criteria`
 (`total`, `met`, the `unmet` and `unobserved` ids, and each item with its status, `unchecked` before any
-read), and the status line and the done `say` add `2/3 criteria met`; `status` shows the same after
+read), and the status line and the done `say` add `2/3 criteria met (1 observed, 1 reported)`: `observed` is a
+`check` OMH recorded a pass for, `reported` the verify node's own word. A person reads a `verified` run with a
+reported criterion as `reported`, so never tell them it was verified. `status` shows the same after
 compaction. In the report, say how many were met and which were not met or could not be checked, in plain
 words: the status words are the tool's, not the person's.
 
