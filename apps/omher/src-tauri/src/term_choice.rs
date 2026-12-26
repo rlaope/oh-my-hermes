@@ -102,14 +102,10 @@ static IO: Mutex<()> = Mutex::new(());
 
 /// And in all of them: the app and each `omher theme` are processes of their own. The system lets go of the lock when
 /// its process ends, however it ends, so none is ever left behind.
-fn turn(home: &Path) -> Result<std::fs::File, String> {
-    let dir = layout::config_dir(home);
+fn turn(home: &Path) -> Result<impl Sized, String> {
+    let at = layout::config_dir(home).join(LOCK);
     let until = Instant::now() + TURN;
-    layout::ensure_dir_owner_only(home).map_err(|_| UNAVAILABLE)?;
-    let at = dir.join(LOCK);
-    if std::fs::symlink_metadata(&at).is_ok_and(|m| !m.is_file()) {
-        return Err(UNAVAILABLE.into());
-    }
+    layout::ensure_dir_owner_only(home).and_then(|_| layout::ensure_safe_target(home, &at)).map_err(|_| UNAVAILABLE)?;
     loop {
         if let Some(held) = run_mark::lock(&at) {
             return Ok(held);

@@ -160,7 +160,7 @@ omher --skill            # the full manual for agents: every command, its JSON f
 omher help               # short usage
 ```
 
-Exit codes: 0 ok, 1 read error, 2 usage error (`omher theme help` lists its two more). `ls` and `status` read only omher's own owner-only files under
+Exit codes: 0 ok, 1 read error, 2 usage error (`omher theme help` lists its three more). `ls` and `status` read only omher's own owner-only files under
 `~/.omher` (the TERMINALS status files, `peers.json`, `custom-agents.json`), and of a terminal only what its status
 file already holds for bots; never its output, a command or a dialog's text. Status files are kept on macOS and Linux
 only, so `ls` is empty on Windows. Typing into a terminal is not a command here: a bot asks through its

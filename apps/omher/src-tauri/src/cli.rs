@@ -46,12 +46,15 @@ omher status [--json]   counts by state (working, waiting, done, other),
 omher open <id|omher://terminal/<id>>
                         asks the OS to open that terminal in omher.
                         An id is 10 characters of a-z and 2-7.
-omher theme list | check <id> | preview <id> | apply <id> | undo  [--json]
+omher theme list | check <id> | preview <id> | undo  [--json]
+omher theme apply <id> [--allow-findings] [--json]
                         terminal themes in ~/.omher/term-themes/<id>/:
                         check says for each problem the field, its value and
                         one that passes; preview draws <id>/.preview.png;
                         apply shows a valid theme in the look omher is in,
-                        dark or light, and says which; undo takes the last
+                        dark or light, and says which. It refuses one that
+                        check does not pass; --allow-findings only when the
+                        person knows and wants it so. undo takes the last
                         apply back. Neither changes a theme's files.
 omher --skill           this text.
 omher --layout-skill    schema manual for customizing ~/.omher/layout.json.
@@ -59,7 +62,8 @@ omher help | --help     short usage.
 
 Exit codes: 0 ok, 1 read error, 2 usage error (unknown option, bad link id).
 theme also: 1 cannot write, or nothing to undo; 3 the theme has something to
-change; 4 its picture was not measured (convert it to PNG or JPEG).
+change; 4 its picture was not measured (convert it to PNG or JPEG); 5 apply
+refused a theme that check does not pass, and changed nothing.
 
 state: working, news (rang or done, not yet seen), waiting, done, ended.
 wait_kind: permission or question when a waiting CLI says, else null.

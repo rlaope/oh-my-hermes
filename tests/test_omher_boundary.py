@@ -4802,7 +4802,8 @@ class AnUncleanEndAsksWhatComesBack(unittest.TestCase):
 
     def test_only_the_lock_holder_reads_writes_or_removes_the_mark(self) -> None:
         self.assertIn('home.join(".omher").join("running.lock")', self.mark)
-        lock = self.mark.split("pub fn take_lock(home: &Path)", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("    lock(&path)", self.mark.split("pub fn take_lock(home: &Path)", 1)[1].split("\n}\n", 1)[0])
+        lock = self.mark.split("pub fn lock(path: &Path)", 1)[1].split("\n}\n", 1)[0]
         self.assertIn("libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB)", lock)
         self.assertIn("open.share_mode(0);", lock)
         launched = self.mark.split("pub fn launched(home: Option<PathBuf>)", 1)[1].split("\n}\n", 1)[0]
@@ -9528,6 +9529,7 @@ class ReadOnlyCommandLine(unittest.TestCase):
         rule = doc.split("The omher binary has a read-only command line for agents and scripts (`cli.rs`, `cli_main`)", 1)[1].split("\n", 1)[0]
         for part in ("`ls`, `status`, `open`, `theme`, `help`, `--help`, `--skill` or `--layout-skill`", "`layout::LAYOUT_GUIDE`", "never its last printed line, `last_request`", "never a shell string",
                      "writes nothing, and all of it uses no network, starts no app process, bridge, daemon or socket", "`theme_cli.rs`", "change only the choice file of rule 120",
+                     "unless `--allow-findings` is given", "a name that is no id reads nothing",
                      "`omher daemon`, `attach` and `kill`", 'Settings › Terminal "Local PTY daemon"'):
             self.assertIn(part, rule, part)
 
@@ -9566,7 +9568,7 @@ class ReadOnlyCommandLine(unittest.TestCase):
         self.assertNotIn("last_request", self.code)
 
     def test_theme_writes_only_its_drawing_and_the_choice(self) -> None:
-        for name in ("theme_cli.rs", "theme_check.rs", "theme_picture.rs", "theme_preview.rs", "veil.rs"):
+        for name in ("theme_cli.rs", "theme_check.rs", "theme_picture.rs", "srgb_profile.rs", "theme_preview.rs", "veil.rs"):
             code = (SHELL / name).read_text(encoding="utf-8").split("#[cfg(test)]\nmod tests", 1)[0]
             for banned in ("fs::", "OpenOptions", "Command", "TcpStream", "UdpSocket", "reqwest", "tauri::", "term_themes::save", "put_picture"):
                 self.assertNotIn(banned, code, f"{name}: {banned}")
@@ -10792,6 +10794,9 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         self.assertIn("layout::atomic_write_owner_only(home, &path(home), body.as_bytes())", choice)
         self.assertIn("term_themes::is_plain_dir(&layout::config_dir(home)).then(|| term_themes::read_plain(&path(home), MAX_FILE))", choice)
         self.assertNotIn("fs::", choice)
+        # one change at a time in every process, and no lock taken through a link
+        self.assertIn("layout::ensure_safe_target(home, &at)", choice)
+        self.assertIn("let _turn = turn(home)?;\n    let was = read(home);", choice)
         host = (self.omher / "src" / "sessions" / "theme-host.ts").read_text(encoding="utf-8")
         self.assertIn('typeof window === "undefined" || phonePage()) return null', host)
 

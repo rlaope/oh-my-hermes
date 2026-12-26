@@ -18,6 +18,10 @@ use std::path::Path;
 pub const FINDINGS: i32 = 3;
 /// The theme is valid, but its picture was not measured: this is not a pass.
 pub const NOT_MEASURED: i32 = 4;
+/// `apply` changed nothing: the theme is valid, but `check` does not pass it, and [`ALLOW`] was not given.
+pub const REFUSED: i32 = 5;
+/// Apply a theme that `check` does not pass all the same: the person heard what is hard to read, and wants it so.
+const ALLOW: &str = "--allow-findings";
 
 /// The drawing of `preview` in the theme's folder. A dot-file is no theme picture, and no change omher looks for.
 const PREVIEW: &str = ".preview.png";
@@ -25,13 +29,17 @@ const PREVIEW: &str = ".preview.png";
 pub const HELP: &str = "\
 usage: omher theme list [--json] | omher theme check <id> [--json]
        omher theme preview <id> [--json]
-       omher theme apply <id> [--json] | omher theme undo [--json]
+       omher theme apply <id> [--allow-findings] [--json]
+       omher theme undo [--json]
 A theme is the folder ~/.omher/term-themes/<id>/ with its theme.json.
 apply changes the look omher is in, dark or light, whatever the theme's kind,
-or the one it was in last when it is closed, and says which.
+or the one it was in last when it is closed, and says which. It refuses a theme
+that check does not pass, --allow-findings applies it all the same: only for a
+person who knows what is hard to read and wants it so.
 Exit codes: 0 ok, 1 cannot read or write, or nothing to undo, 2 usage error,
 3 the theme has something to change, 4 its picture was not measured (a WebP,
-or colours other than sRGB: convert it to PNG or JPEG).
+or colours other than sRGB: convert it to PNG or JPEG), 5 apply refused a theme
+that check does not pass, and changed nothing.
 ";
 
 fn slot_name(slot: Slot) -> &'static str {
@@ -53,7 +61,8 @@ pub fn run(args: &[&str], home: Option<&Path>, running: fn() -> Option<bool>, ou
         ["list"] => list(home),
         ["check", id] => check(home, id),
         ["preview", id] => preview(home, id),
-        ["apply", id] => apply(home, id, running()),
+        ["apply", id] if *id != ALLOW => apply(home, id, false, running()),
+        ["apply", id, flag] if *flag == ALLOW => apply(home, id, true, running()),
         ["undo"] => undo(home, running()),
         ["help"] | ["--help"] => {
             let _ = out.write_all(HELP.as_bytes());
@@ -101,8 +110,11 @@ fn list(home: &Path) -> Answer {
     (OK, Value::Array(items), text)
 }
 
-/// What the file says now at a field of a problem (`background.veil`).
+/// What the file says now at a field of a problem (`background.veil`). A name that is no id is no way to a file.
 fn found(home: &Path, id: &str, field: &str) -> Value {
+    if !term_themes::valid_id(id) {
+        return Value::Null;
+    }
     let file = term_themes::root(home).join(id).join("theme.json");
     let whole: Option<Value> = term_themes::read_plain(&file, term_themes::MAX_FILE).and_then(|b| serde_json::from_slice(&b).ok());
     whole.and_then(|v| v.pointer(&format!("/{}", field.replace('.', "/"))).cloned()).unwrap_or(Value::Null)
@@ -218,9 +230,29 @@ fn when(running: Option<bool>) -> &'static str {
     }
 }
 
-fn apply(home: &Path, id: &str, running: Option<bool>) -> Answer {
+/// `allow`: also a theme `check` does not pass.
+fn apply(home: &Path, id: &str, allow: bool, running: Option<bool>) -> Answer {
     let e = term_themes::check(home, id);
     let Some(theme) = &e.theme else { return not_valid(home, &e, ", nothing was changed") };
+    let (_, checked, _) = check(home, id);
+    let findings: Vec<Finding> = serde_json::from_value(checked["findings"].clone()).unwrap_or_default();
+    let mut open = String::new();
+    if let Some(why) = checked["not_measured"].as_str() {
+        open += &format!("Its picture was not measured, so nobody knows whether it reads: {why}.\n");
+    }
+    if !findings.is_empty() {
+        open += &format!("Hard to read or damaged, to change:\n{}", to_change(&findings));
+    }
+    let known = |mut said: Value| {
+        for key in ["valid", "measured", "not_measured", "findings"] {
+            said[key] = checked[key].clone();
+        }
+        said
+    };
+    if !open.is_empty() && !allow {
+        let text = format!("{id} was NOT applied, nothing was changed.\n{open}Change that and check again. Only when the person heard this and wants it so all the same: omher theme apply {id} {ALLOW}\n");
+        return (REFUSED, known(json!({"ok": false, "id": id, "override": ALLOW})), text);
+    }
     match term_choice::apply(home, theme) {
         Ok(look) => {
             let look = look.map(slot_name);
@@ -236,8 +268,11 @@ fn apply(home: &Path, id: &str, running: Option<bool>) -> Answer {
                 }
                 text += &format!("The {} look keeps its own theme.\n", if look == "dark" { "light" } else { "dark" });
             }
+            if !open.is_empty() {
+                text += &format!("Applied as you said, though check does not pass it. {}", open.replace("Hard to read or damaged, to change", "It stays hard to read or damaged"));
+            }
             text += "To go back: omher theme undo, or Undo in omher's Settings > Terminal.\n";
-            (OK, json!({"ok": true, "id": id, "kind": theme.kind, "look": look, "visible": running, "running": running, "undo": "omher theme undo"}), text)
+            (OK, known(json!({"ok": true, "id": id, "kind": theme.kind, "look": look, "visible": running, "running": running, "undo": "omher theme undo"})), text)
         }
         Err(why) => failed(&why),
     }
@@ -251,7 +286,14 @@ fn undo(home: &Path, running: Option<bool>) -> Answer {
             let place = look.map_or("omher".to_string(), |look| format!("the {look} look"));
             let back = was.as_deref().map_or("the theme before it".to_string(), |w| one_line(w.trim_start_matches("file:"), 80));
             let gone = one_line(id.trim_start_matches("file:"), 80);
-            (OK, json!({"ok": true, "undone": gone, "look": look, "now": was, "running": running}), format!("{gone} is taken back; {place} uses {back} again; {}.\n", when(running)))
+            // its folder may be gone or broken since: the page then shows omher's own
+            let lost = was.as_deref().and_then(|w| w.strip_prefix("file:")).is_some_and(|w| term_themes::check(home, w).theme.is_none());
+            let (shows, text) = if lost {
+                ("omher's own theme".to_string(), format!("{place} is set to {back} again, but {back} is not there any more or not valid, so omher shows its own theme"))
+            } else {
+                (back.clone(), format!("{place} uses {back} again"))
+            };
+            (OK, json!({"ok": true, "undone": gone, "look": look, "now": was, "shows": was.as_ref().map(|_| shows), "running": running}), format!("{gone} is taken back; {text}; {}.\n", when(running)))
         }
         Ok(None) => failed("nothing to undo: no theme was applied from outside, or the person picked or kept one since"),
         Err(why) => failed(&why),
@@ -316,7 +358,7 @@ mod tests {
     fn an_apply_says_which_look_it_changed() {
         let h = home("look");
         put(&h, "night", &night("night"));
-        let said = |running| apply(&h, "night", running);
+        let said = |running| apply(&h, "night", false, running);
         // omher never said its look: it takes the theme for the one it is in
         let (_, v, text) = said(Some(false));
         assert_eq!((&v["look"], &v["visible"]), (&Value::Null, &json!(false)));
@@ -397,6 +439,42 @@ mod tests {
     }
 
     #[test]
+    fn apply_refuses_what_check_did_not_pass_unless_told() {
+        let h = home("refuse");
+        put(&h, "night", &night("night"));
+        let mut dull = night("dull");
+        dull["colors"] = json!({"blue": "#1a2a6a"});
+        put(&h, "dull", &dull);
+        picture(&h, "webp", "a.webp", &fixture("night.webp"));
+        let (code, v) = json_of(&h, &["apply", "night"]);
+        assert_eq!((code, &v["ok"], &v["findings"], &v["measured"]), (OK, &json!(true), &json!([]), &json!(true)));
+        undo(&h, None);
+        let before = fs::read(term_choice::path(&h)).unwrap();
+        for (id, measured, say) in [("dull", true, "colors.blue is \"#1a2a6a\""), ("webp", false, "WebP")] {
+            let (code, v) = json_of(&h, &["apply", id]);
+            assert_eq!((code, &v["ok"], &v["valid"], &v["measured"], &v["override"]), (REFUSED, &json!(false), &json!(true), &json!(measured), &json!("--allow-findings")), "{v}");
+            assert_eq!(v["findings"][0]["field"], if measured { json!("colors.blue") } else { Value::Null });
+            assert_eq!(v["not_measured"].is_string(), !measured);
+            let (code, out, _) = call(&h, &["apply", id]);
+            assert!(code == REFUSED && out.contains("NOT applied") && out.contains(say) && out.contains("--allow-findings"), "{out}");
+            assert_eq!(out.contains("nobody knows whether it reads"), !measured, "{out}");
+            assert_eq!(fs::read(term_choice::path(&h)).unwrap(), before, "nothing changed");
+            // told to: applied, and still said
+            let (code, v) = json_of(&h, &["apply", id, "--allow-findings"]);
+            assert_eq!((code, &v["ok"], &v["measured"], v["findings"].as_array().unwrap().len()), (OK, &json!(true), &json!(measured), usize::from(measured)), "{v}");
+            assert_eq!(term_choice::read(&h).dark, Some(format!("file:{id}")));
+            undo(&h, None);
+            let (_, out, _) = call(&h, &["apply", id, "--allow-findings"]);
+            assert!(out.contains("Applied as you said") && out.contains(if measured { "stays hard to read" } else { "was not measured" }), "{out}");
+            undo(&h, None);
+        }
+        // the flag makes no theme of what is none
+        put(&h, "bad", &json!({"version": 1}));
+        assert_eq!(call(&h, &["apply", "bad", "--allow-findings"]).0, FINDINGS);
+        let _ = fs::remove_dir_all(&h);
+    }
+
+    #[test]
     fn a_selection_or_a_cursor_nobody_can_see_is_no_pass() {
         let h = home("marks");
         let mut v = night("blind");
@@ -421,6 +499,44 @@ mod tests {
         // left out: text keeps its colour in omher's own selection, which lets the background through
         put(&h, "own", &night("own"));
         assert!(json_of(&h, &["check", "own"]).1["selection"]["contrast"].as_f64().unwrap() >= 4.5);
+        let _ = fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn an_id_reads_nothing_outside_the_themes() {
+        let h = home("outside");
+        put(&h, "night", &night("night"));
+        fs::create_dir_all(h.join("secret")).unwrap();
+        fs::write(h.join("secret/theme.json"), r#"{"folder": "S3CRET", "id": "S3CRET"}"#).unwrap();
+        for id in ["../../secret".to_string(), h.join("secret").display().to_string()] {
+            for command in ["check", "preview", "apply"] {
+                let (code, out, err) = call(&h, &[command, &id, "--json"]);
+                assert!(code == FINDINGS && !out.contains("S3CRET") && !err.contains("S3CRET"), "{command} {id}: {out}");
+                assert!(out.contains("a name of a-z"), "{out}");
+            }
+        }
+        let _ = fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn an_undo_to_a_theme_that_is_gone_says_what_shows() {
+        let h = home("gone");
+        for id in ["a", "b"] {
+            put(&h, id, &night(id));
+        }
+        for (id, how) in [("a", "gone"), ("b", "")] {
+            assert_eq!(apply(&h, id, false, None).0, OK, "{how}");
+        }
+        fs::remove_dir_all(term_themes::root(&h).join("a")).unwrap();
+        let (code, v, text) = undo(&h, Some(true));
+        assert_eq!((code, &v["now"], &v["shows"]), (OK, &json!("file:a"), &json!("omher's own theme")));
+        assert!(text.contains("a is not there any more") && text.contains("shows its own theme") && !text.contains("uses a again"), "{text}");
+        // one that is there is what shows
+        put(&h, "a", &night("a"));
+        apply(&h, "b", false, None);
+        let (_, v, text) = undo(&h, Some(true));
+        assert_eq!(v["shows"], json!("a"));
+        assert!(text.contains("uses a again"), "{text}");
         let _ = fs::remove_dir_all(&h);
     }
 
@@ -462,7 +578,7 @@ mod tests {
             assert!(!out.contains('\x1b') && !err.contains('\x1b'));
         }
         assert!(!term_choice::path(&h).exists());
-        for args in [&["apply"][..], &["apply", "a", "b"], &["check"], &["undo", "x"], &["remove", "a"], &[]] {
+        for args in [&["apply"][..], &["apply", "a", "b"], &["check", "a", "--allow-findings"], &["undo", "--allow-findings"], &["apply", "--allow-findings"], &["check"], &["undo", "x"], &["remove", "a"], &[]] {
             assert_eq!(call(&h, args).0, USAGE, "{args:?}");
         }
         let _ = fs::remove_dir_all(&h);
