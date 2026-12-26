@@ -3639,6 +3639,264 @@ class HermesProfileSyncTests(SmallReleaseTests):
                 self.assertTrue((work_store / "manifest.json").is_file())
                 self.assertEqual(json.loads(stdout)["hermes_profiles"], [{"profile": "work", "status": "isolated_kept"}])
 
+    def _age_isolated_store(self, store: Path) -> Path:
+        from omh.hashutil import sha256_file, sha256_text
+
+        manifest_path = store / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        first = manifest["skills"][0]
+        skill_path = store / "skills" / first["path"]
+        stale_text = skill_path.read_text(encoding="utf-8") + "\n<!-- aged release 6.0.1 -->\n"
+        skill_path.write_text(stale_text, encoding="utf-8")
+        first["sha256"] = sha256_text(stale_text)
+        manifest["version"] = "6.0.1"
+        manifest["catalog_revision"] = "0" * 64
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        state_path = store / "runtime" / "state.json"
+        if state_path.is_file():
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            state["manifest_sha256"] = sha256_file(manifest_path)
+            state_path.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+        return skill_path
+
+    def test_update_refreshes_isolated_profile_own_store_skills_and_doctor_passes(self) -> None:
+        from omh.install.guidance_projection import catalog_revision
+
+        for output_json in (True, False):
+            with self.subTest(output_json=output_json), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                status, _, stderr = run_cli(self._base(root) + ["setup"])
+                self.assertEqual(status, 0, stderr)
+                turn_omh_on(self._base(root))
+                work, work_store = self._profile_naming_its_own_store(root, "work")
+                status, _, stderr = run_cli(["--omh-home", str(work_store), "--hermes-home", str(work), "setup"])
+                self.assertEqual(status, 0, stderr)
+                self._profile(root, "bot2")
+                status, _, stderr = run_cli(self._base(root) + ["apply", "--profile", "bot2"])
+                self.assertEqual(status, 0, stderr)
+                self._age_isolated_store(work_store)
+
+                # Confirm doctor detects stale skills in work's store before update.
+                _, doc_before, _ = run_cli(["--omh-home", str(work_store), "--hermes-home", str(work), "doctor", "--json"])
+                before_checks = {c["name"]: c for c in json.loads(doc_before)["checks"]}
+                self.assertFalse(before_checks["skill_freshness"]["ok"])
+
+                status, stdout, stderr = run_cli(
+                    self._base(root) + (["update", "--json"] if output_json else ["update"]),
+                    output_json=output_json,
+                )
+                self.assertEqual(status, 0, stderr)
+                work_manifest = json.loads((work_store / "manifest.json").read_text(encoding="utf-8"))
+                self.assertEqual(work_manifest["version"], __version__)
+                self.assertEqual(work_manifest["catalog_revision"], catalog_revision())
+
+                _, doc_after, doc_stderr = run_cli(
+                    ["--omh-home", str(work_store), "--hermes-home", str(work), "doctor", "--json"]
+                )
+                after_payload = json.loads(doc_after)
+                after_checks = {c["name"]: c for c in after_payload["checks"]}
+                self.assertTrue(after_checks["skill_freshness"]["ok"], doc_stderr)
+                self.assertTrue(after_checks["runtime_state"]["ok"], doc_stderr)
+
+                if output_json:
+                    rows = {row["profile"]: row for row in json.loads(stdout)["hermes_profiles"]}
+                    self.assertEqual(rows["work"]["status"], "refreshed")
+                    self.assertEqual(rows["bot2"]["status"], "refreshed")
+                    self.assertEqual(rows["work"]["own_store_skills"][0]["status"], "refreshed")
+                else:
+                    self.assertIn("work (refreshed)", stdout)
+                    self.assertIn("bot2 (refreshed)", stdout)
+
+    def test_managed_update_refreshes_isolated_profile_own_store_without_redirecting(self) -> None:
+        from omh.install.guidance_projection import catalog_revision
+
+        for env_store in (False, True):
+            with self.subTest(env_store=env_store), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                status, _, stderr = run_cli(self._base(root) + ["setup"])
+                self.assertEqual(status, 0, stderr)
+                turn_omh_on(self._base(root))
+                if env_store:
+                    work = self._profile(root, "work")
+                    work_store = root / ".omh-work"
+                else:
+                    work, work_store = self._profile_naming_its_own_store(root, "work")
+                status, _, stderr = run_cli(["--omh-home", str(work_store), "--hermes-home", str(work), "setup"])
+                self.assertEqual(status, 0, stderr)
+                own = (work_store / "skills").resolve().as_posix()
+                if env_store:
+                    (work / ".env").write_text(f"OMH_HOME={work_store.as_posix()}\n", encoding="utf-8")
+                    (work / "config.yaml").write_text(
+                        f"plugins:\n  enabled:\n    - omh\nskills:\n  external_dirs:\n    - {own}\n",
+                        encoding="utf-8",
+                    )
+                self._age_isolated_store(work_store)
+                current = root / "managed" / "current" / "skills"
+                current.mkdir(parents=True)
+                with self._managed_install(current):
+                    status, stdout, stderr = run_cli(self._base(root) + ["update", "--json"])
+                self.assertEqual(status, 0, stderr)
+                self.assertEqual(external_dirs((work / "config.yaml").read_text(encoding="utf-8")), [own])
+                work_manifest = json.loads((work_store / "manifest.json").read_text(encoding="utf-8"))
+                self.assertEqual(work_manifest["version"], __version__)
+                self.assertEqual(work_manifest["catalog_revision"], catalog_revision())
+                self.assertEqual(
+                    Path(work_manifest["skills_dir"]).resolve(),
+                    (work_store / "skills").resolve(),
+                )
+                row = json.loads(stdout)["hermes_profiles"][0]
+                self.assertEqual(row["status"], "refreshed")
+                self.assertEqual(row["own_store_skills"][0]["status"], "refreshed")
+
+    def test_update_preserves_isolated_store_skill_profile_when_primary_uses_full(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            status, _, stderr = run_cli(self._base(root) + ["setup", "--full"])
+            self.assertEqual(status, 0, stderr)
+            turn_omh_on(self._base(root))
+            work, work_store = self._profile_naming_its_own_store(root, "work")
+            status, _, stderr = run_cli(["--omh-home", str(work_store), "--hermes-home", str(work), "setup", "--core"])
+            self.assertEqual(status, 0, stderr)
+            self._age_isolated_store(work_store)
+
+            status, stdout, stderr = run_cli(self._base(root) + ["update", "--full", "--json"])
+            self.assertEqual(status, 0, stderr)
+            work_manifest = json.loads((work_store / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(work_manifest["skill_profile"], "core")
+            self.assertEqual(work_manifest["version"], __version__)
+            self.assertEqual(json.loads(stdout)["hermes_profiles"][0]["status"], "refreshed")
+
+    def test_update_refuses_locally_modified_isolated_store_without_claiming_refreshed(self) -> None:
+        from omh.install.self_update import PROFILE_REPAIR_EXIT_CODE
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            status, _, stderr = run_cli(self._base(root) + ["setup"])
+            self.assertEqual(status, 0, stderr)
+            turn_omh_on(self._base(root))
+            work, work_store = self._profile_naming_its_own_store(root, "work")
+            status, _, stderr = run_cli(["--omh-home", str(work_store), "--hermes-home", str(work), "setup"])
+            self.assertEqual(status, 0, stderr)
+            self._profile(root, "bot2")
+            status, _, stderr = run_cli(self._base(root) + ["apply", "--profile", "bot2"])
+            self.assertEqual(status, 0, stderr)
+            manifest = json.loads((work_store / "manifest.json").read_text(encoding="utf-8"))
+            modified = work_store / "skills" / manifest["skills"][0]["path"]
+            modified.write_text(modified.read_text(encoding="utf-8") + "\n# local edit\n", encoding="utf-8")
+            sentinel = work / "plugins" / "omh" / "hooks.py"
+            old_plugin_bytes = sentinel.read_bytes() if sentinel.is_file() else None
+            if sentinel.is_file():
+                sentinel.write_bytes(b"# pre-update plugin\n")
+                plugin_manifest = work / "plugins" / "omh" / PLUGIN_MANAGED_MANIFEST
+                if plugin_manifest.is_file():
+                    pm = json.loads(plugin_manifest.read_text(encoding="utf-8"))
+                    if "files" in pm and "hooks.py" in pm["files"]:
+                        pm["files"]["hooks.py"]["sha256"] = hashlib.sha256(b"# pre-update plugin\n").hexdigest()
+                        plugin_manifest.write_text(json.dumps(pm, indent=2) + "\n", encoding="utf-8")
+
+            status, stdout, stderr = run_cli(self._base(root) + ["update"], output_json=False)
+            self.assertEqual(status, PROFILE_REPAIR_EXIT_CODE, stderr)
+            self.assertNotIn("work (refreshed)", stdout)
+            self.assertNotIn("every skill load use the new OMH skills", stdout)
+            self.assertIn("work (failed)", stdout)
+            self.assertIn("bot2 (refreshed)", stdout)
+            if sentinel.is_file() and old_plugin_bytes is not None:
+                self.assertEqual(sentinel.read_bytes(), b"# pre-update plugin\n")
+
+            status, stdout, stderr = run_cli(self._base(root) + ["update", "--force", "--json"])
+            self.assertEqual(status, 0, stderr)
+            rows = {row["profile"]: row for row in json.loads(stdout)["hermes_profiles"]}
+            self.assertEqual(rows["work"]["status"], "refreshed")
+            self.assertEqual(rows["bot2"]["status"], "refreshed")
+
+    def test_update_dry_run_leaves_stale_isolated_store_untouched(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            status, _, stderr = run_cli(self._base(root) + ["setup"])
+            self.assertEqual(status, 0, stderr)
+            turn_omh_on(self._base(root))
+            work, work_store = self._profile_naming_its_own_store(root, "work")
+            status, _, stderr = run_cli(["--omh-home", str(work_store), "--hermes-home", str(work), "setup"])
+            self.assertEqual(status, 0, stderr)
+            skill_path = self._age_isolated_store(work_store)
+            manifest_before = (work_store / "manifest.json").read_bytes()
+            skill_before = skill_path.read_bytes()
+
+            status, stdout, stderr = run_cli(self._base(root) + ["update", "--dry-run", "--json"])
+            self.assertEqual(status, 0, stderr)
+            self.assertEqual((work_store / "manifest.json").read_bytes(), manifest_before)
+            self.assertEqual(skill_path.read_bytes(), skill_before)
+            row = json.loads(stdout)["hermes_profiles"][0]
+            self.assertEqual(row["own_store_skills"][0]["status"], "would_refresh")
+
+    def test_update_keeps_local_source_isolated_store_and_reports_honestly(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            status, _, stderr = run_cli(self._base(root) + ["setup"])
+            self.assertEqual(status, 0, stderr)
+            turn_omh_on(self._base(root))
+            local_source = root / "custom-skills"
+            custom_skill = local_source / "my-local-skill"
+            custom_skill.mkdir(parents=True)
+            custom_text = "---\nname: my-local-skill\ndescription: Custom local skill\n---\n\n# Local\n"
+            (custom_skill / "SKILL.md").write_text(custom_text, encoding="utf-8")
+            work, work_store = self._profile_naming_its_own_store(root, "work")
+            status, _, stderr = run_cli(
+                ["--omh-home", str(work_store), "--hermes-home", str(work), "setup", "--from-skills-dir", str(local_source)]
+            )
+            self.assertEqual(status, 0, stderr)
+            work_manifest_before = json.loads((work_store / "manifest.json").read_text(encoding="utf-8"))
+            installed_local = work_store / "skills" / work_manifest_before["skills"][0]["path"]
+            self.assertTrue(installed_local.is_file())
+            installed_before = installed_local.read_bytes()
+
+            status, stdout, stderr = run_cli(self._base(root) + ["update"], output_json=False)
+            self.assertEqual(status, 0, stderr)
+            self.assertEqual(installed_local.read_bytes(), installed_before)
+            self.assertNotIn("work (refreshed)", stdout)
+            self.assertNotIn("every skill load use the new OMH skills", stdout)
+            self.assertIn("work (plugin refreshed; skills stay on local source)", stdout)
+            self.assertIn("update --from-skills-dir", stdout)
+
+            status, stdout, stderr = run_cli(self._base(root) + ["update", "--json"])
+            self.assertEqual(status, 0, stderr)
+            row = json.loads(stdout)["hermes_profiles"][0]
+            self.assertEqual(row["status"], "own_store_local")
+            self.assertEqual(row["own_store_skills"][0]["status"], "local_source")
+
+    def test_update_deduplicates_shared_secondary_store_across_multiple_profiles(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            status, _, stderr = run_cli(self._base(root) + ["setup"])
+            self.assertEqual(status, 0, stderr)
+            turn_omh_on(self._base(root))
+            shared_store = root / "shared-secondary-omh"
+            for name in ("work1", "work2"):
+                prof = self._profile(root, name)
+                (prof / "config.yaml").write_text(
+                    f"plugins:\n  entries:\n    omh:\n      settings:\n        omh_home: {shared_store.as_posix()}\n",
+                    encoding="utf-8",
+                )
+                status, _, stderr = run_cli(["--omh-home", str(shared_store), "--hermes-home", str(prof), "setup"])
+                self.assertEqual(status, 0, stderr)
+            self._age_isolated_store(shared_store)
+
+            real_refresh = _setup_module._refresh_isolated_store
+            non_dry_calls: list[Path] = []
+
+            def spy(args: Any, own_paths: Any, *, dry_run: bool) -> dict[str, object]:
+                if not dry_run:
+                    non_dry_calls.append(own_paths.omh_home)
+                return real_refresh(args, own_paths, dry_run=dry_run)
+
+            with mock.patch.object(_setup_module, "_refresh_isolated_store", side_effect=spy):
+                status, stdout, stderr = run_cli(self._base(root) + ["update", "--json"])
+            self.assertEqual(status, 0, stderr)
+            self.assertEqual(len(non_dry_calls), 1)
+            rows = {row["profile"]: row for row in json.loads(stdout)["hermes_profiles"]}
+            self.assertEqual(rows["work1"]["status"], "refreshed")
+            self.assertEqual(rows["work2"]["status"], "refreshed")
+
     def test_apply_registers_primary_beside_a_user_authored_skills_dir(self) -> None:
         # Negative case: a secondary profile registering a personal (non-OMH) skills
         # directory must still receive the primary OMH skills registration beside it.
