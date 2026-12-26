@@ -6,6 +6,10 @@ import { TERM_DEFAULTS } from "./settings";
 import { solidBackground, termThemeById, type TermBackground, type TermLook } from "./themes";
 import type { Terminal } from "@xterm/xterm";
 
+// no canvas here: a picture decodes, or does not, and is one grey pixel
+const decode = vi.hoisted(() => vi.fn());
+vi.mock("./picture", async (real) => ({ ...(await real<object>()), decodePicture: decode, pixelsOf: () => [[90, 90, 90, 255]] }));
+
 const dark = termThemeById("omher-dark")!.theme;
 const light = termThemeById("omher-light")!.theme;
 const withBg = (background: TermBackground): TermLook => ({ ...TERM_DEFAULTS, background });
@@ -43,6 +47,31 @@ describe("no background", () => {
     // another picture in its place is another try
     backdropFor(dark, withBg({ ...image, picture: "b2" }));
     await vi.waitFor(() => expect(picture).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe("a picture behind the terminals", () => {
+  it("that could not be used is forgotten when the one before it comes back", async () => {
+    vi.stubGlobal("window", { __omherThemeHost: { picture: async () => new Uint8Array([0xff, 0xd8, 0xff]).buffer } });
+    const image = (picture: string): TermBackground => ({ type: "image", id: "mine", picture, file: "p.jpg", fit: "cover", soften: "none", veil: 0.8 });
+    const told = vi.fn();
+    const off = onBackdrop(told);
+    decode.mockResolvedValue({ naturalWidth: 8, naturalHeight: 8 });
+    backdropFor(dark, withBg(image("good")));
+    await vi.waitFor(() => expect(told).toHaveBeenCalledTimes(1));
+    const good = backdropFor(dark, withBg(image("good")))!.css;
+    decode.mockRejectedValueOnce(new Error("not a picture"));
+    expect(backdropFor(dark, withBg(image("broken")))!.css).toBe(good); // the old one stays
+    await vi.waitFor(() => expect(told).toHaveBeenCalledTimes(2));
+    expect(pictureFailed(image("broken"))).toBe(true);
+    expect(backdropFor(dark, withBg(image("good")))!.css).toBe(good);
+    expect(pictureFailed(image("good"))).toBe(false);
+    // the broken one again is another try
+    decode.mockRejectedValueOnce(new Error("not a picture"));
+    backdropFor(dark, withBg(image("broken")));
+    await vi.waitFor(() => expect(told).toHaveBeenCalledTimes(3));
+    expect(pictureFailed(image("broken"))).toBe(true);
+    off();
   });
 });
 

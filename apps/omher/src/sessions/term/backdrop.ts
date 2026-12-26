@@ -76,12 +76,12 @@ async function load({ id, soften }: Image, file: string, over: string): Promise<
     throw e;
   }
 }
+
 function picture(b: Image, over: string): Loaded | null {
   if (!b.picture || !themeHost()) return null;
   let slot = slots.get(b.id);
   const file = `${b.picture}/${b.soften}`;
-  // a picture that is not a JPEG is drawn again on another background, as it may be partly clear
-  const want = slot?.now?.file === file && slot.now.over === null ? slot.want : `${file}/${over}`;
+  const want = `${file}/${over}`;
   if (slot) slots.delete(b.id); // to the end: the last one asked for is the last to go
   else slot = { want: "", now: null, failed: false, loading: Promise.resolve() };
   slots.set(b.id, slot);
@@ -91,7 +91,11 @@ function picture(b: Image, over: string): Loaded | null {
     old.want = "";
     release(old.now);
   }
-  if (slot.want !== want) {
+  // a picture that is not a JPEG is drawn again on another background, as it may be partly clear
+  if (slot.now?.file === file && (slot.now.over ?? over) === over) {
+    slot.want = want; // whatever was asked for in between, and failed or is still on its way
+    slot.failed = false;
+  } else if (slot.want !== want) {
     const s = slot;
     s.want = want;
     s.failed = false;

@@ -392,7 +392,7 @@ pub struct Entry {
     pub stamp: String,
     /// which picture the theme's file is ("" without one): another value, another picture
     pub picture: String,
-    /// a picture in the folder that the theme does not use now, so Picture can go back to it
+    /// the last picture the theme used, when it uses none now and the file is still there: Picture goes back to it
     pub spare: Option<String>,
 }
 
@@ -488,18 +488,13 @@ fn picture_stamp(dir: &Path, file: &str) -> Result<String, Problem> {
     found
 }
 
-/// The picture files in `dir`, by name.
-fn pictures_in(dir: &Path) -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| valid_picture_name(n))
-        .collect();
-    names.sort();
-    names
+/// Beside `theme.json`, while the theme uses no picture: the name of the one it used last.
+const LAST: &str = ".last-picture";
+
+/// The last picture the theme in `dir` used, when it is still there.
+fn last_picture(dir: &Path) -> Option<String> {
+    let name = String::from_utf8(read_plain(&dir.join(LAST), 100)?).ok()?;
+    (valid_picture_name(&name) && fs::symlink_metadata(dir.join(&name)).is_ok_and(|m| m.is_file())).then_some(name)
 }
 
 /// The theme in folder `id`, checked, its picture too. Nothing holds up a change meanwhile: one that came between the
@@ -564,7 +559,7 @@ fn look_at(home: &Path, id: &str) -> Entry {
         },
         _ => None,
     };
-    entry.spare = if used.is_some() { None } else { pictures_in(&dir).into_iter().next() };
+    entry.spare = if used.is_some() { None } else { last_picture(&dir) };
     entry.theme = Some(theme);
     entry
 }
@@ -652,6 +647,7 @@ pub fn save(home: &Path, theme: &Value, base: Option<&str>, drop: Option<&str>) 
     let id = theme.get("id").and_then(Value::as_str).filter(|id| valid_id(id)).ok_or(UNAVAILABLE)?;
     let theme = validate(theme, id).map_err(|p| p.first().map(Problem::to_string).unwrap_or_default())?;
     let dir = root(home).join(id);
+    let mut was = None;
     match base {
         None => {
             if fs::symlink_metadata(&dir).is_ok() {
@@ -669,8 +665,13 @@ pub fn save(home: &Path, theme: &Value, base: Option<&str>, drop: Option<&str>) 
         }
         Some(base) => {
             folder(home, id).ok_or(UNAVAILABLE)?;
-            if stamp_of(read_plain(&dir.join("theme.json"), MAX_FILE).as_deref()) != base {
+            let bytes = read_plain(&dir.join("theme.json"), MAX_FILE);
+            if stamp_of(bytes.as_deref()) != base {
                 return Err(CHANGED.into());
+            }
+            let old = bytes.and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| validate(&v, id).ok());
+            if let Some(Theme { background: Background::Image { file, .. }, .. }) = old {
+                was = Some(file);
             }
         }
     }
@@ -681,6 +682,14 @@ pub fn save(home: &Path, theme: &Value, base: Option<&str>, drop: Option<&str>) 
         }
         _ => None,
     };
+    // before the theme: it says nothing while the theme uses a picture
+    if let (Some(was), None) = (&was, used) {
+        if drop == Some(was) {
+            let _ = fs::remove_file(dir.join(LAST));
+        } else {
+            layout::atomic_write_owner_only(home, &dir.join(LAST), was.as_bytes()).map_err(|_| UNAVAILABLE)?;
+        }
+    }
     let body = serde_json::to_string_pretty(&theme).map_err(|e| e.to_string())? + "\n";
     layout::atomic_write_owner_only(home, &dir.join("theme.json"), body.as_bytes()).map_err(|_| UNAVAILABLE)?;
     // the same file under another case, where the disk takes one for the other
@@ -827,6 +836,12 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join(name), bytes).unwrap();
         dir.join(name)
+    }
+    /// The picture files in a theme's folder, by name.
+    fn pictures_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir).unwrap().filter_map(|e| e.unwrap().file_name().into_string().ok()).filter(|n| valid_picture_name(n)).collect();
+        names.sort();
+        names
     }
     fn fields(p: &[Problem]) -> Vec<&str> {
         p.iter().map(|p| p.field.as_str()).collect()
@@ -1095,6 +1110,31 @@ mod tests {
         go(&minimal("mine"), Some(&b));
         assert!(dir.join(&b).exists());
         assert_eq!(pictures_in(&dir).len(), 3);
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn the_picture_to_go_back_to_is_the_last_one_in_use_or_none() {
+        let home = home("spare");
+        let dir = root(&home).join("mine");
+        let image = |file: &str| with(minimal("mine"), "background", json!({ "type": "image", "file": file }));
+        let gradient = with(minimal("mine"), "background", json!({ "type": "gradient", "from": "#000000", "to": "#ffffff" }));
+        save(&home, &minimal("mine"), None, None).unwrap();
+        let go = |theme: &Value, drop: Option<&str>| save(&home, theme, Some(&check(&home, "mine").stamp), drop).unwrap().spare;
+        write(&home, "mine", "a-old.jpg", &jpeg(5, 5));
+        write(&home, "mine", "z-last.jpg", &jpeg(6, 6));
+        // a picture nobody used is not offered
+        assert_eq!(check(&home, "mine").spare, None);
+        assert_eq!(go(&image("a-old.jpg"), None), None);
+        assert_eq!(go(&image("z-last.jpg"), None), None);
+        assert_eq!(go(&minimal("mine"), None).as_deref(), Some("z-last.jpg"));
+        assert_eq!(go(&gradient, None).as_deref(), Some("z-last.jpg")); // still, one more change on
+        fs::remove_file(dir.join("z-last.jpg")).unwrap();
+        assert_eq!(check(&home, "mine").spare, None); // gone, and no other in its place
+        // removed by the person: not offered, though a file placed by hand stays on the disk
+        go(&image("a-old.jpg"), None);
+        assert_eq!(go(&minimal("mine"), Some("a-old.jpg")), None);
+        assert!(dir.join("a-old.jpg").exists());
         fs::remove_dir_all(home).unwrap();
     }
 

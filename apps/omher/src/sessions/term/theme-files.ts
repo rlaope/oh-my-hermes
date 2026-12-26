@@ -62,7 +62,7 @@ export interface ThemeFile {
   theme: FileTheme | null;
   /** which picture that is: another value, another picture */
   picture: string;
-  /** a picture in the folder that the theme does not use now */
+  /** the last picture the theme used, when it uses none now and the file is still there */
   spare: string | null;
   /** what is wrong with the file as it is now */
   problems: FileProblem[];

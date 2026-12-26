@@ -42,7 +42,7 @@ async function shell(page: Page) {
     const keep = () => sessionStorage.setItem("__disk", JSON.stringify(w.__disk));
     w.__keep = () => (keep(), changed());
     let n = 0;
-    const pictures = (id: string) => Object.keys(w.__disk[id]).filter((f) => f !== "theme.json");
+    const last = (id: string) => (w.__disk[id][String(w.__disk[id][".last-picture"])] ? String(w.__disk[id][".last-picture"]) : null);
     const check = (id: string) => {
       const files = w.__disk[id];
       const e = { id, theme: null as null | { background: { type: string; file: string } }, problems: [] as unknown[], stamp: String(files["theme.json"]), picture: "", spare: null as string | null };
@@ -51,7 +51,7 @@ async function shell(page: Page) {
         const { type, file } = theme.background;
         if (type === "image" && !files[file]) e.problems.push({ field: "background.file", wrong: "missing", accepted: `the picture ${file} to the theme's folder` });
         else if (theme.fontSize > 24) e.problems.push({ field: "fontSize", wrong: "refused", accepted: "a number from 9 to 24" });
-        else [e.theme, e.picture, e.spare] = [theme, type === "image" ? `${file}${files[file].length}` : "", type === "image" ? null : (pictures(id)[0] ?? null)];
+        else [e.theme, e.picture, e.spare] = [theme, type === "image" ? `${file}${files[file].length}` : "", type === "image" ? null : last(id)];
       } catch {
         e.problems.push({ field: "theme.json", wrong: "refused", accepted: "valid JSON (line 1, column 9)" });
       }
@@ -96,6 +96,8 @@ async function shell(page: Page) {
         if (stamp === null && files) throw "exists";
         if (stamp !== null && files?.["theme.json"] !== stamp) throw "changed";
         const next = { ...files, "theme.json": JSON.stringify(theme) };
+        const was = files && (JSON.parse(files["theme.json"] as string).background as { file?: string }).file;
+        if (was && !theme.background.file) next[".last-picture"] = drop === was ? "" : was;
         if (drop && /^background-\d+\.jpg$/.test(drop)) delete next[drop]; // omher's own only
         w.__disk[theme.id] = next;
         keep();
@@ -115,7 +117,7 @@ async function shell(page: Page) {
 type Theme = { background: Record<string, unknown> } & Record<string, unknown>;
 const disk = (page: Page) => page.evaluate(() => (window as unknown as Win).__disk);
 const theme = async (page: Page, id: string) => JSON.parse((await disk(page))[id]["theme.json"] as string) as Theme;
-const pictures = async (page: Page, id: string) => Object.keys((await disk(page))[id] ?? {}).filter((f) => f !== "theme.json");
+const pictures = async (page: Page, id: string) => Object.keys((await disk(page))[id] ?? {}).filter((f) => /\.(png|jpg)$/.test(f));
 /** A file in a theme's folder written from outside, as an agent or an editor does. */
 const outside = (page: Page, id: string, text: string) =>
   page.evaluate(
@@ -614,6 +616,10 @@ test("a picture placed by hand stays in the folder when it is replaced or remove
   await expect.poll(() => pictures(page, "t")).toEqual(["dark.png"]);
   await expect(page.getByTestId("term-file-bad-t")).toHaveCount(0);
   await expect(page.getByTestId("term-theme-file:t")).toHaveAttribute("aria-checked", "true");
+  // Picture asks for one now: the file left in the folder is not what the person used last
+  await seg(page, "term-bg", "Picture").click();
+  await expect(page.getByTestId("term-bg-choose")).toHaveText("Choose picture…");
+  expect((await theme(page, "t")).background).toEqual({ type: "none" });
 });
 
 test("a light theme, softened pictures and a program's own background", async ({ page }) => {
