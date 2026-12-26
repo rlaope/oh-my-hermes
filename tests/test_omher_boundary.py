@@ -10629,6 +10629,7 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         "Opening the page starts, stops, resizes or closes no terminal on the computer.",
         "No answer or event gives a phone a link's address or token",
         "A phone can still have a bot run things on the computer: by asking in a chat, where a bot can also be asked to add an automation, and by allowing a command once or for the session.",
+        "A command, argument or first word that is not in that list is refused, one of a later Hermes too.",
         "Its only `/api/` routes are `/api/push/*`.",
         "114. Self-hosted RFC 8030/8291/8292 Web Push notifications",
         "No third-party webhook integrations (Slack, Discord, Telegram, ntfy, or generic webhooks) are present.",
@@ -10723,12 +10724,12 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         self.assertLess(handle_body.index("await self._phone_frame(frame)"), handle_body.index("self.ops.get(frame['op'])"))
         self.assertLess(handle_body.index("await self._phone_frame(frame)"), handle_body.index("fn = self._peer_op"))
         self.assertNotIn("PHONE_REFUSED", self.src)
-        slash = next(
-            n.value for n in ast.walk(self.tree)
-            if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "PHONE_SLASH" for t in n.targets)
-        )
-        self.assertFalse({"yolo", "approvals", "approve", "skills", "memory", "config", "model", "tools", "mcp", "login",
-                          "cron", "loop", "queue", "steer", "bg", "restart", "update"} & set(ast.literal_eval(slash.args[0])))
+        slash = next(n.value for n in ast.walk(self.tree) if isinstance(n, ast.AnnAssign) and n.target.id == "PHONE_SLASH")
+        rules = {k.value: {f.value: v for f, v in zip(rule.keys, rule.values)} for k, rule in zip(slash.keys, slash.values)}
+        self.assertEqual(set(rules), {"new", "clear", "stop", "status", "usage", "help", "undo", "context", "title", "btw",
+                                      "deny", "compress", "goal"})
+        self.assertEqual({n for n, r in rules.items() if "text" in r}, {"title", "btw", "deny", "compress", "goal"})
+        self.assertLessEqual({"gate", "draft", "resume", "wait", "add", "remove"}, ast.literal_eval(rules["goal"]["not_text"]))
 
     def test_the_computer_attaches_its_ssh_links_and_tells_no_phone(self) -> None:
         remote_rs = (SHELL / "remote_web.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]

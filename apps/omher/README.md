@@ -140,7 +140,10 @@ Cloudflare Tunnel or Tailscale, or on a trusted loopback/LAN bind).
   makes that connection.
 - **An allow list**: a phone may use only the commands and bridge ops that `remote/phone-allow.json` names, each group
   with its reason. Everything else is refused by the web server, by the app and by the bridge, a new op too. A phone
-  cannot allow a command for good, turn approvals off (`/yolo`, `/approvals`) or pick a folder. It can still have a bot
+  cannot allow a command for good, turn approvals off (`/yolo`, `/approvals`), give a goal a shell check
+  (`/goal gate`) or pick a folder. The slash commands it has are `/new`, `/clear`, `/stop`, `/status`, `/usage`, `/help`,
+  `/undo`, `/context`, `/title`, `/btw`, `/deny`, `/compress` and `/goal` with plain words, `status`, `pause` or `clear`;
+  a bot's skills work by name. Everything else, a new Hermes command too, is for the computer. It can still have a bot
   run things: by asking in a chat, where a bot can also be asked to add an automation, and by allowing a command once or
   for the session. Give the address and sign-in only to people you would let do that
   ([rule 113](../../docs/OMHER-BOUNDARY.md)).

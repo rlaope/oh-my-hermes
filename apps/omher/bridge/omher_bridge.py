@@ -123,19 +123,34 @@ def is_slash_confirm_reply(text: str) -> bool:
 
 
 # ---------------------------------------------------------------- what a phone may type (rule 113)
-# The slash commands a message from a phone may start with, by Hermes' own names, besides the bot's skills. Any other
-# one, a new one too, is refused: /yolo and /approvals turn approvals off, /approve always and an alias or plugin command
-# can do the same, and the rest change this computer's settings.
-PHONE_SLASH = frozenset({
-    "new", "clear", "retry", "undo", "title", "compress", "stop", "deny", "btw", "goal", "plan", "review", "refine",
-    "learn", "init", "moa", "agents", "status", "context", "usage", "insights", "diff", "help", "whoami", "version",
-    "bundles", "persistent", "dag",
-})
+# The slash commands a message from a phone may start with, by Hermes' own names, each with the arguments it may have.
+# None is the default; `forms` (a pattern) are the exact ones besides none; `text` lets one line of the person's words
+# follow, and is what the bot's Hermes must say of the command's arguments for that (its `args_hint`): a Hermes that
+# says something else has forms nobody read yet, so only the exact ones are left. `not_text` are first words its handler
+# takes as its own. A command, form or first word that is not here is refused, a later Hermes' too. Each handler was read
+# in Hermes 1.0.6 (a6a705983d); what the left-out ones do is in `tests/test_phone_guard.py`.
+PHONE_SLASH: dict[str, dict] = {
+    "new": {}, "clear": {}, "stop": {}, "status": {}, "usage": {}, "help": {},
+    "undo": {"hint": "[N]", "forms": r"[1-9]\d?"},
+    "context": {"hint": "[all]", "forms": "all"},
+    "title": {"hint": "[name]", "text": "[name]"},
+    "btw": {"hint": "<question>", "text": "<question>"},
+    "deny": {"hint": "[all] [reason]", "forms": "all", "text": "[all] [reason]", "not_text": {"all"}},
+    "compress": {"hint": "[here [N] | focus topic]", "forms": r"here(?: [1-9]\d{0,2})?", "not_text": {"here"},
+                 "text": "[here [N] | focus topic | --preview|--dry-run]"},
+    # sent as `/goal -- <text>`, Hermes' own form for words that are never a subcommand (`Bridge._phone_slash`)
+    "goal": {"hint": "[text | status | pause | clear]", "forms": "status|pause|clear", "text": "-- <text>", "not_text": {
+        "status", "show", "pause", "resume", "continue", "unpause", "clear", "stop", "done", "unwait", "subgoals", "add",
+        "remove", "wait", "gate", "draft"}},
+}
 # As Hermes' `MessageEvent._command_text`: attachment references before the text do not hide a command.
 _LEADING_REFS = re.compile(r"^(?:@(?:image|file|url):[^\n]+\n?)+", re.IGNORECASE)
 # Added to a phone's message that is only a word Hermes takes as "always allow" while a command waits for approval, so
 # it stays the person's words. Comes off again on read (`split_phone_note`).
 PHONE_NOTE = "[omher] Sent from a phone."
+# Put before a phone's `/skill words`: Hermes then reads the whole as a message, so no quick command, plugin command or
+# inline shell of that name can run, and the bot loads the skill itself as it does when asked in words.
+PHONE_SKILL_NOTE = "[omher] Sent from a phone, naming a skill of yours: load it and do what is asked."
 _ALWAYS_WORDS: set[str] = set()
 
 
@@ -154,8 +169,16 @@ def always_words() -> set[str]:
 
 
 def split_phone_note(text: str) -> str:
-    """A user row sent with the phone note, back as what the person typed."""
+    """A user row sent with a phone note, back as what the person typed."""
+    if isinstance(text, str) and text.startswith(PHONE_SKILL_NOTE):
+        return text[len(PHONE_SKILL_NOTE):].lstrip()
     return text[: -len(PHONE_NOTE)].rstrip() if isinstance(text, str) and text.endswith(PHONE_NOTE) else text
+
+
+def reads_as_handoff(text: str) -> bool:
+    """Whether Hermes could take *text* for a compaction summary with a message after it. `/retry` sends only that
+    message again, so one that starts with `/` would run as a command then."""
+    return any(m in text for m in (*_COMPACTION_MARKERS, "END OF CONTEXT SUMMARY"))
 
 
 def slash_command(text: str) -> tuple[str, str]:
@@ -20297,24 +20320,54 @@ class Bridge:
         text = p.get("text")
         if op in ("chat.send", "chat.steer", "chat.command", "rooms.send") and isinstance(text, str):
             await self._phone_slash(p, text)
+            if reads_as_handoff(text):
+                raise BridgeError("forbidden", "This message reads as Hermes' own summary of a chat. Leave its first lines out.")
+        if op == "chat.persistent":
+            if p.get("action") not in ("input", "status", "pause", "stop", "leave"):
+                raise BridgeError("forbidden", "Persistent Mode is started and resumed on the computer.")
+            p["phone"] = True  # what a phone types starts no run
         if op == "chat.send":
-            p["term_links"] = False  # a terminal's title, folder and last line stay on the computer
+            p["phone"] = True  # a terminal's title, folder and last line stay on the computer
             if isinstance(text, str) and " ".join(text.strip().lstrip("!").lower().split()) in always_words():
                 p["text"] = f"{text.rstrip()}\n\n{PHONE_NOTE}"
 
     async def _phone_slash(self, p: dict, text: str) -> None:
+        """Hold a message that starts with a slash command to `PHONE_SLASH`. Raises, or rewrites ``p["text"]``."""
         name, args = slash_command(text)
         if not name:
             return
-        if name not in PHONE_SLASH or (name == "usage" and args.strip()):  # `/usage reset` spends a saved limit reset
+        bot, refused = p.get("bot"), BridgeError("forbidden", f"/{name} is not available from a phone. Run it on the computer.")
+        rule = PHONE_SLASH.get(name)
+        if rule is None:
             try:
                 from hermes_cli.commands import resolve_command
                 known = resolve_command(name) is not None
             except Exception:
                 known = False
-            if known or name not in await self._skill_names(p.get("bot")):
-                raise BridgeError("forbidden", f"/{name} is not available from a phone. Run it on the computer.")
-        await self._phone_slash(p, args)  # `/goal /yolo`: a command that sends its text on as the next message
+            if known or name not in await self._skill_names(bot):
+                raise refused
+            p["text"] = f"{PHONE_SKILL_NOTE}\n\n{text.strip()}"
+            return
+        if p["op"] not in ("chat.send", "chat.command") or not text.lstrip().startswith("/"):
+            raise refused  # a room or a running turn takes words; a command behind an attachment is no command to a person
+        args = args.strip()
+        if not args or re.fullmatch(rule.get("forms", ""), args, re.IGNORECASE):
+            return
+        # as Hermes reads a command's arguments: a long dash is `--`
+        first = args.replace("\u2014", "--").replace("\u2013", "-").split()[0].lower()
+        if ("text" not in rule or len(args.splitlines()) != 1 or first[0] in "-/!$@" or first in rule.get("not_text", ())
+                or rule["text"] not in await self._command_hint(bot, name)):
+            raise BridgeError("forbidden", f"/{name} with these words is not available from a phone. Run it on the computer.")
+        if name == "goal":
+            p["text"] = f"/goal -- {args}"
+
+    async def _command_hint(self, bot, name: str) -> str:
+        """The arguments the bot's Hermes says *name* takes, here or on its own computer; "" when it does not say."""
+        if isinstance(bot, str) and ":" in bot:
+            rows = (await self._peer_op({"op": "commands.list", "bot": bot}) or {}).get("commands")
+        else:
+            rows = await asyncio.to_thread(read_commands, self._bot(bot)["path"])
+        return next((str(r.get("hint") or "") for r in rows or [] if isinstance(r, dict) and r.get("name") == name), "")
 
     async def _skill_names(self, bot) -> set[str]:
         """The bot's skills, as `skills.list` answers them, here or on its own computer."""
@@ -20327,7 +20380,8 @@ class Bridge:
     def _phone_reply(self, op: str, out) -> None:
         """Narrow *out*, an op's answer to a phone, and remember the helper sessions it names."""
         if op == "commands.list" and isinstance(out, dict):
-            out["commands"] = [c for c in out.get("commands") or [] if c.get("name") in PHONE_SLASH]
+            out["commands"] = [{**c, "hint": PHONE_SLASH[c["name"]].get("hint", "")} for c in out.get("commands") or []
+                               if c.get("name") in PHONE_SLASH]
         if op == "runs.node_session" and isinstance(out, dict) and isinstance(out.get("session"), dict):
             named = {str(i.get("ref")) for i in out["session"].get("items") or [] if isinstance(i, dict) and i.get("ref")}
             self._phone_refs |= named | ({out["session"]["ref"]} if out["session"].get("ref") else set())
@@ -22040,6 +22094,10 @@ class Bridge:
         text = p.get("text", "")
         if not isinstance(text, str) or (action == "input" and not text.strip()):
             raise BridgeError("bad_request", "Missing composer input")
+        if action == "input" and p.get("phone") is True:
+            if conn.persistent:
+                conn.persistent.hold("New user input")
+            return {"handled": False}
         if action == "leave":
             mode = conn.persistent
             if mode and mode.owner is not None and mode.owner is not ws:
@@ -22283,7 +22341,7 @@ class Bridge:
             text = f"{text.rstrip()}\n\n{reply_block(*ref)}"
         confirm_reply = (not command) and reply_to is None and not attachment_ids and is_slash_confirm_reply(text)
         if (chat is None and not command and not confirm_reply and "omher://terminal/" in text
-                and p.get("term_links") is not False):
+                and p.get("phone") is not True):
             blocks = await asyncio.to_thread(term_link_blocks, text, self.omher_home)
             if blocks:
                 text = f"{text.rstrip()}\n\n{blocks}"
@@ -22337,6 +22395,8 @@ class Bridge:
         kick = await self._goal_command(conn, main, chat, text) if goal else None
         if kick is not None:  # /goal ran through slash.exec: what goes now is the goal's first turn, if it has one
             text = kick
+            if p.get("phone") is True and slash_command(kick)[0]:
+                raise BridgeError("forbidden", "A goal that is a command is not available from a phone.")
         attachments = _take_staged_attachments(conn, main, attachment_ids)
         if asked is not None and attachments:
             asked["pictures"] = attachments  # the threads its turn opens get them with their task (`_split_effects`)
