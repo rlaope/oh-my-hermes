@@ -9,7 +9,12 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
 const APP = path.dirname(fileURLToPath(import.meta.url));
-const src = (p: string) => path.join(APP, "src", p);
+
+/** One spelling of a file path: `/` between folders, as Vite writes ids on Windows too. Vite's own normalizePath does this
+ *  only when it runs on Windows, where no test of this repository builds the page. */
+const slashed = (file: string) => path.posix.normalize(file.replace(/\\/g, "/"));
+/** The same for a comparison: Windows gives one drive as `D:` or `d:`. */
+const spelled = (file: string) => slashed(file).replace(/^[A-Z]:/, (d) => d.toLowerCase());
 
 /** A desktop module -> what the phone page loads in its place. */
 const INSTEAD: Record<string, string> = {
@@ -32,7 +37,13 @@ const INSTEAD: Record<string, string> = {
   "spaces/MoveToProjectMenu.tsx": "MoveToProjectMenu.tsx",
   "elsewhere/TurnFilesSummary.tsx": "TurnFilesSummary.tsx",
 };
-const instead = new Map(Object.entries(INSTEAD).map(([from, to]) => [src(from), src(`phone/without/${to}`)]));
+const instead = new Map(Object.entries(INSTEAD));
+/** The file the phone page loads for a desktop module, spelled as Vite spelled that one, or null. */
+const swapped = (file: string, app: string): string | null => {
+  const src = `${spelled(app)}/src/`, at = spelled(file);
+  const other = at.startsWith(src) ? instead.get(at.slice(src.length)) : undefined;
+  return other ? `${slashed(file).slice(0, src.length)}phone/without/${other}` : null;
+};
 
 /** Terminals and the screens that show them. Reaching one of these from the phone page is a build error. */
 const FORBIDDEN = [
@@ -44,19 +55,19 @@ const FORBIDDEN = [
   /\/src\/peers\/(?:AttachCard|ForwardAsk|RemoteMachines|UserDeviceSection|links)\.tsx?$/,
 ];
 
-const forbidden = (file: string) => FORBIDDEN.some((re) => re.test(file.split(path.sep).join("/")));
+const forbidden = (file: string) => FORBIDDEN.some((re) => re.test(slashed(file)));
 
-const phoneOnly = () => ({
+export const phoneOnly = (app = APP) => ({
   name: "omher-phone-only",
   enforce: "pre" as const,
   async resolveId(this: { resolve: (s: string, i?: string, o?: object) => Promise<{ id: string } | null> }, source: string, importer: string | undefined, options: object) {
-    if (!importer || !/^[./]/.test(source)) return null;
+    if (!importer || !/^(?:[./]|[a-z]:[\\/])/i.test(source)) return null;
     const found = await this.resolve(source, importer, { ...options, skipSelf: true });
     const file = found?.id.split("?")[0];
     if (!file) return null;
-    const other = instead.get(file);
+    const other = swapped(file, app);
     if (!other && forbidden(file)) throw new Error(`omher: the phone page must not load ${file}, which ${importer} imports (vite.phone.config.ts)`);
-    return other ?? null;
+    return other;
   },
   // the dev server's first page is the phone's, as remote/server.mjs gives it
   configureServer(server: { middlewares: { use: (fn: (req: { url?: string }, res: unknown, next: () => void) => void) => void } }) {
