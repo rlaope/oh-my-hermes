@@ -67,7 +67,8 @@ test("an open chat works again after the bridge comes back on a new port", async
   await page.keyboard.type("an earlier prompt");
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("timeline").getByTestId("bubble-user").last()).toContainText("an earlier prompt");
-  await expect(page.getByTestId("stop")).toHaveCount(0, { timeout: 15_000 });
+  await expect(page.getByTestId("stop")).toBeVisible();
+  await expect(page.getByTestId("stop")).toHaveCount(0, { timeout: 15_000 }); // else the next message joins this turn
   await page.keyboard.type("still there");
 
   // the bridge dies: the old port takes no connection, the chat says it is reconnecting
