@@ -5,16 +5,23 @@
 //! else: the theme used under omher's dark and light look, which of the two is on, and what each apply from outside
 //! replaced.
 use crate::layout;
+use crate::run_mark;
 use crate::term_themes::{self, Theme};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 const FILE: &str = "term-theme-choice.json";
+/// Held by whoever changes the choice, for as long as that takes. It stays there, empty.
+const LOCK: &str = "term-theme-choice.lock";
 const MAX_FILE: u64 = 16 * 1024;
-/// How many applies can be undone, the first of them always.
+/// How many applies can be undone, the first under each look always.
 const MAX_UNDO: usize = 20;
 const UNAVAILABLE: &str = "~/.omher/term-theme-choice.json cannot be written";
+/// How long a change waits for another one, which takes a few milliseconds.
+const TURN: Duration = Duration::from_secs(3);
+const BUSY: &str = "another omher is changing the terminal theme, and does not finish; try again";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -93,8 +100,30 @@ impl Choice {
 /// One change at a time in this process.
 static IO: Mutex<()> = Mutex::new(());
 
+/// And in all of them: the app and each `omher theme` are processes of their own. The system lets go of the lock when
+/// its process ends, however it ends, so none is ever left behind.
+fn turn(home: &Path) -> Result<std::fs::File, String> {
+    let dir = layout::config_dir(home);
+    let until = Instant::now() + TURN;
+    layout::ensure_dir_owner_only(home).map_err(|_| UNAVAILABLE)?;
+    let at = dir.join(LOCK);
+    if std::fs::symlink_metadata(&at).is_ok_and(|m| !m.is_file()) {
+        return Err(UNAVAILABLE.into());
+    }
+    loop {
+        if let Some(held) = run_mark::lock(&at) {
+            return Ok(held);
+        }
+        if Instant::now() >= until {
+            return Err(BUSY.into());
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 fn change<T>(home: &Path, f: impl FnOnce(&mut Choice) -> T) -> Result<(Choice, T), String> {
     let _io = IO.lock().unwrap();
+    let _turn = turn(home)?;
     let was = read(home);
     let mut now = was.clone();
     let out = f(&mut now);
@@ -119,7 +148,7 @@ pub fn act(home: &Path, act: Act) -> Result<Choice, String> {
     if !ids.iter().all(|id| is_id(id)) {
         return Err("not a theme id".into());
     }
-    if matches!(act, Act::Read { .. }) && load(home).is_none() {
+    if !matches!(act, Act::Pick { .. }) && load(home).is_none() {
         return Ok(read(home)); // nobody picked anything since this file is kept: nothing to say, and nothing to write
     }
     change(home, |c| match act {
@@ -158,7 +187,10 @@ pub fn apply(home: &Path, theme: &Theme) -> Result<Option<Slot>, String> {
         let was = c.slot(slot).replace(id.clone());
         if was.as_ref() != Some(&id) {
             if c.undo.len() == MAX_UNDO {
-                c.undo.remove(1); // the first is the person's own
+                // the first under each look has the person's own; another one goes
+                let first = |i: usize| !c.undo[..i].iter().any(|s| s.slot == c.undo[i].slot);
+                let at = (0..MAX_UNDO).find(|i| !first(*i)).unwrap_or(1);
+                c.undo.remove(at);
             }
             c.undo.push(Step { slot, id, was });
         }
@@ -169,6 +201,9 @@ pub fn apply(home: &Path, theme: &Theme) -> Result<Option<Slot>, String> {
 
 /// Take back the last apply; None when there is none.
 pub fn undo(home: &Path) -> Result<Option<Step>, String> {
+    if load(home).is_none() {
+        return Ok(None);
+    }
     change(home, Choice::back).map(|(_, step)| step)
 }
 
@@ -308,8 +343,9 @@ mod tests {
                 assert!(now.dark.unwrap().len() >= 4);
             }
         });
-        let left: Vec<_> = fs::read_dir(h.join(".omher")).unwrap().flatten().map(|e| e.file_name()).collect();
-        assert_eq!(left, [FILE]);
+        let mut left: Vec<_> = fs::read_dir(h.join(".omher")).unwrap().flatten().map(|e| e.file_name()).collect();
+        left.sort();
+        assert_eq!(left, [FILE, LOCK]);
         let _ = fs::remove_dir_all(&h);
     }
 
@@ -331,6 +367,64 @@ mod tests {
         }
         assert_eq!(read(&h).undo.len(), MAX_UNDO);
         while undo(&h).unwrap().is_some() {}
+        assert_eq!(read(&h).dark.as_deref(), Some("nord"));
+        let _ = fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn however_many_applies_each_look_goes_back_to_the_person_s_own() {
+        let h = home("both");
+        pick(&h, Slot::Dark, "nord");
+        page(&h, "nord", "github-light", Slot::Dark);
+        apply(&h, &theme("one", "dark")).unwrap();
+        page(&h, "file:one", "github-light", Slot::Light);
+        for i in 0..MAX_UNDO + 5 {
+            apply(&h, &theme(&format!("t{i}"), "dark")).unwrap();
+        }
+        assert_eq!(read(&h).undo.len(), MAX_UNDO);
+        while undo(&h).unwrap().is_some() {}
+        assert_eq!(picks(&read(&h)), (Some("nord"), Some("github-light")));
+        let _ = fs::remove_dir_all(&h);
+    }
+
+    /// This test's own program again, as another process: it writes one look, over and over, or takes the turn and dies.
+    fn another(home: &Path, what: &str) -> std::process::Child {
+        let me = std::env::current_exe().unwrap();
+        let args = ["--exact", "term_choice::tests::two_processes_lose_no_choice", "--nocapture"];
+        std::process::Command::new(me).args(args).env("OMHER_CHOICE_TEST", what).env("OMHER_CHOICE_HOME", home).stdout(std::process::Stdio::null()).spawn().unwrap()
+    }
+
+    #[test]
+    fn two_processes_lose_no_choice() {
+        if let (Ok(what), Some(h)) = (std::env::var("OMHER_CHOICE_TEST"), std::env::var_os("OMHER_CHOICE_HOME").map(PathBuf::from)) {
+            if what == "die" {
+                let _turn = turn(&h).unwrap();
+                std::process::abort();
+            }
+            let slot = if what == "dark" { Slot::Dark } else { Slot::Light };
+            for i in 0..60 {
+                let id = format!("{what}-{i}");
+                // two that write without a pause may keep each other waiting; what is said is then tried again
+                while let Err(e) = act(&h, Act::Pick { slot, id: id.clone(), mode: Slot::Dark }) {
+                    assert_eq!(e, BUSY);
+                }
+                assert_eq!(*read(&h).slot(slot), Some(id), "the other process wrote over it");
+            }
+            return;
+        }
+        let h = home("processes");
+        pick(&h, Slot::Dark, "nord");
+        for mut child in ["dark", "light"].map(|what| another(&h, what)) {
+            assert!(child.wait().unwrap().success(), "a choice was lost");
+        }
+        assert_eq!(picks(&read(&h)), (Some("dark-59"), Some("light-59")));
+        // one that died in its turn holds up nobody
+        assert!(!another(&h, "die").wait().unwrap().success());
+        assert_eq!(pick(&h, Slot::Dark, "nord").dark.as_deref(), Some("nord"));
+        // one that never ends its turn: said, and nothing written over it
+        let held = turn(&h).unwrap();
+        assert_eq!(apply(&h, &theme("rain", "dark")), Err(BUSY.into()));
+        drop(held);
         assert_eq!(read(&h).dark.as_deref(), Some("nord"));
         let _ = fs::remove_dir_all(&h);
     }
@@ -374,6 +468,11 @@ mod tests {
             fs::remove_file(path(&h)).unwrap();
             std::os::unix::fs::symlink(&other, path(&h)).unwrap();
             assert!(apply(&h, &theme("rain", "dark")).is_err());
+            // nor is the turn taken through a link
+            fs::remove_file(h.join(".omher").join(LOCK)).unwrap();
+            std::os::unix::fs::symlink(h.join("none"), h.join(".omher").join(LOCK)).unwrap();
+            assert!(apply(&h, &theme("rain", "dark")).is_err() && !h.join("none").exists());
+            fs::remove_file(h.join(".omher").join(LOCK)).unwrap();
             assert_eq!(fs::read_to_string(&other).unwrap(), "mine");
             // nor is anything read through a link in the folder's place
             fs::remove_file(path(&h)).unwrap();

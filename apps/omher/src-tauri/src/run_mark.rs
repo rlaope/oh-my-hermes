@@ -153,6 +153,10 @@ pub fn lock_path(home: &Path) -> PathBuf {
 pub fn take_lock(home: &Path) -> Option<std::fs::File> {
     let path = lock_path(home);
     std::fs::create_dir_all(path.parent()?).ok()?;
+    lock(&path)
+}
+/// The same with the file at `path`, whose folder is there.
+pub fn lock(path: &Path) -> Option<std::fs::File> {
     let mut open = std::fs::OpenOptions::new();
     open.read(true).write(true).create(true);
     #[cfg(unix)]
@@ -166,7 +170,7 @@ pub fn take_lock(home: &Path) -> Option<std::fs::File> {
         use std::os::windows::fs::OpenOptionsExt;
         open.share_mode(0);
     }
-    let f = open.open(&path).ok()?;
+    let f = open.open(path).ok()?;
     #[cfg(unix)]
     {
         use std::os::unix::io::AsRawFd;
