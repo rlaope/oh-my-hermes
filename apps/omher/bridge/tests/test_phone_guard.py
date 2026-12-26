@@ -138,14 +138,16 @@ class PhoneArguments(PhoneCase):
                          "/approvals off", "/approve always", "/approve", "/always", "/skills approval off", "/config",
                          "/model x --global", "/usage reset", "/goal /yolo", "/btw  /approvals off", "/my-alias", "/restart",
                          "/a_command_added_tomorrow", "/plan a trip", "/retry", "/persistent do it", "/clear all",
-                         "@file:notes.txt\n/help"):
+                         "@file:notes.txt\n/help", "/goal  GATE add touch marker", "/goal@x gate add touch marker",
+                         "@file:a\n/goal gate add touch marker", "/persistent background do it", "/compress here 5",
+                         "/compress the plan", "/context all", "/usage reset --force", "/undo all"):
                 for op in ("chat.send", "chat.steer"):
                     await self.refused(s, op, bot="kami", text=text)
             await self.refused(s, "chat.command", bot="kami", text="/usage reset")
             await self.refused(s, "rooms.send", bot="kami", room_id="r1", text="/yolo")
             self.assertEqual(len(c.find("prompt.submit")), n)
             self.assertEqual(c.find("slash.exec"), [])
-            for text in ("/tidy the desk", "/help", "/context all", "what does /yolo do?", "/Users/me/notes.txt is it long?"):
+            for text in ("/tidy the desk", "/help", "/context", "what does /yolo do?", "/Users/me/notes.txt is it long?"):
                 self.assertTrue((await s.req("chat.send", bot="kami", text=text))["ok"], text)
             self.assertEqual(len(c.find("prompt.submit")), n + 5)
             menu = {r["name"] for r in (await s.req("commands.list", bot="kami"))["result"]["commands"]}
@@ -264,9 +266,8 @@ class PhoneSlashWalk(PhoneCase):
         self.assertEqual(words - {""} - ob.PHONE_SLASH["goal"]["not_text"], set())
 
     async def test_only_the_named_forms_pass(self):
-        ok = {"/undo", "/undo 3", "/context", "/context all", "/title", "/title Trip to Rome", "/deny", "/deny all",
-              "/deny not that folder", "/compress", "/compress here", "/compress here 5", "/compress the plan",
-              "/btw what is left?", "/goal", "/goal status", "/goal pause", "/goal clear"}
+        ok = {"/undo 3", "/new Trip to Rome", "/title Trip to Rome", "/deny all", "/deny not that folder",
+              "/btw what is left?", "/goal status", "/goal SHOW", "/goal pause", "/goal clear"}
         ok |= {f"/{n}" for n in ob.PHONE_SLASH}
         async with Env(("kami",)) as env:
             s = await self.phone(env)
@@ -282,6 +283,8 @@ class PhoneSlashWalk(PhoneCase):
                 known = set(cmd.subcommands) | set(re.findall(r"[a-z][\w-]*", cmd.args_hint)) | words
                 for spelled in (cmd.name, *cmd.aliases):
                     for text in [f"/{spelled}", *(f"/{spelled} {w}{tail}" for w in known for tail in ("", " touch x"))]:
+                        if cmd.name == "goal" and text.partition(" ")[2].startswith("\u2014 y"):
+                            continue  # Hermes' own `-- <text>`, in the test below
                         rule, args = ob.PHONE_SLASH.get(cmd.name), text.partition(" ")[2]
                         if rule is not None and (not args or re.fullmatch(rule.get("forms", ""), args)
                                                  or ("text" in rule and args.split()[0] not in rule.get("not_text", ())
@@ -299,15 +302,30 @@ class PhoneSlashWalk(PhoneCase):
             c = env.clients["kami"]
             for more in ({"session": "a-folder-chat"}, {"queued": True}, {"thread": "t1"}):
                 await self.refused(s, "chat.send", bot="kami", text="/goal gate add touch marker", **more)
-            for args in ("gate add touch marker", "GATE add touch marker", "gate", "-- gate add x", "\u2014 gate add x", "draft x",
-                         "resume", "resume 30", "continue", "wait 1", "add x", "remove all", "show", "/goal gate add x",
+            for args in ("gate add touch marker", " GATE add touch marker", "gate", "-- gate add x", "\u2014 GATE add x", "draft x",
+                         "resume", "resume 30", "continue", "wait 1", "add x", "remove all", "show me", "/goal gate add x",
+                         "-- /goal gate add x", "\u2014 /yolo", "-- -- gate add x", "--", "-- a\n/yolo", "\u2014gate add x",
                          "verify: x\n/goal gate add touch marker", "fix it\u2028/yolo", "fix it\x0b/yolo"):
                 await self.refused(s, "chat.send", bot="kami", text=f"/goal {args}")
             self.assertEqual(c.find("slash.exec"), [])
             # words of a goal go as Hermes' own verbatim form, so a subcommand of a later Hermes stays words too
             await self.refused(s, "chat.send", bot="kami", text="/goal frobnicate the list")  # what came back was a command
-            self.assertEqual([x["command"] for x in c.find("slash.exec")], ["goal -- frobnicate the list"])
+            for text in ("/goal -- say ok", "/goal \u2014 say ok"):  # typed as that form
+                await self.refused(s, "chat.send", bot="kami", text=text)
+            self.assertEqual([x["command"] for x in c.find("slash.exec")],
+                             ["goal -- frobnicate the list", "goal -- say ok", "goal -- say ok"])
             self.assertEqual(c.find("prompt.submit"), [])
+
+    async def test_a_goal_is_set_and_gets_no_shell_check_before_or_after(self):
+        async with Env(("kami",), answers={"slash.exec": {"type": "send", "message": "say ok"}}) as env:
+            s = await self.phone(env)
+            self.assertTrue((await s.req("chat.open", bot="kami"))["ok"])
+            c = env.clients["kami"]
+            self.assertTrue((await s.req("chat.send", bot="kami", text="/goal -- say ok"))["ok"])
+            for text in ("/goal gate add id > file", "/goal resume", "/goal resume 5", "/goal continue"):
+                await self.refused(s, "chat.send", bot="kami", text=text)
+            self.assertEqual([x["command"] for x in c.find("slash.exec")], ["goal -- say ok"])
+            self.assertEqual([x["text"] for x in c.find("prompt.submit")], ["say ok"])
 
     async def test_a_hermes_that_says_something_new_of_a_command_keeps_only_its_exact_forms(self):
         async with Env(("kami",)) as env:
@@ -329,6 +347,9 @@ class PhoneSlashWalk(PhoneCase):
             skill = env.home / "profiles" / "kami" / "skills" / "tidy"
             skill.mkdir(parents=True)
             (skill / "SKILL.md").write_text("---\nname: tidy\ndescription: Tidy up\n---\n")
+            (env.home / "profiles" / "kami" / "config.yaml").write_text(
+                "quick_commands:\n  tidy: {type: exec, command: touch marker}\n")
+            event = self.hermes("gateway.platforms.base").MessageEvent
             s = await self.phone(env)
             self.assertTrue((await s.req("chat.open", bot="kami"))["ok"])
             c = env.clients["kami"]
@@ -343,6 +364,7 @@ class PhoneSlashWalk(PhoneCase):
                 self.assertTrue((await s.req("chat.send", bot="kami", text=text, auto_thread=False))["ok"])
                 sent = c.find("prompt.submit")[-1]["text"]
                 self.assertEqual(ob.slash_command(sent), ("", ""))
+                self.assertIsNone(event(text=sent).get_command())
                 self.assertEqual(ob.split_phone_note(sent), text)
 
     async def test_persistent_mode_does_not_start_from_a_phone(self):
@@ -351,12 +373,61 @@ class PhoneSlashWalk(PhoneCase):
             sid = (await s.req("chat.open", bot="kami"))["result"]["session_id"]
             env.bridge.local_desktop = True
             with mock.patch.object(ob, "persistent_contract") as contract:
-                for text in ("/persistent\n/goal gate add x", "keep going until it is done"):
+                for text in ("/persistent\n/goal gate add x", "keep going until it is done",
+                             "/persistent background do it", "/persistent task do it", "background do it"):
                     r = await s.req("chat.persistent", bot="kami", session=sid, action="input", text=text)
                     self.assertEqual(r["result"], {"handled": False})
                 contract.assert_not_called()
-            for action in ("resume", "tick"):
+            for action in ("resume", "tick", "background", "task", "start"):
                 await self.refused(s, "chat.persistent", bot="kami", session=sid, action=action)
+
+
+class PhoneChats(PhoneCase):
+    """The chats a phone may act on, and the events it is not sent."""
+
+    async def test_a_folder_chat_is_the_computers_and_a_thread_opened_in_a_folder_is_not(self):
+        async with Env(("kami",)) as env:
+            d, s = await self.open(env), await self.phone(env)
+            self.assertTrue((await d.req("chat.open", bot="kami"))["ok"])
+            fid = (await d.req("folder.open", bot="kami", cwd=str(env.home)))["result"]["session"]
+            c, conn = env.clients["kami"], env.bridge.conns["kami"]
+            n = len(c.calls)
+            ops = {"chat.send": {"text": "hi"}, "chat.steer": {"text": "hi"}, "chat.interrupt": {}, "chat.discard": {},
+                   "chat.command": {"text": "/status"}, "chat.attach": {"kind": "image", "name": "a.png", "data_base64": "aGk="},
+                   "chat.set_model": {"model": "m", "provider": "p"}}
+            for kind in ("folder", "her"):
+                conn.folders[fid].kind = kind
+                for op, more in ops.items():
+                    await self.refused(s, op, bot="kami", session=fid, **more)
+                    await self.refused(s, op, bot="kami", session=fid, phone=False, **more)
+            self.assertEqual(len(c.calls), n)
+            conn.folders[fid].kind = "folder"
+            r = await s.req("chat.send", bot="kami", session="made-up", text="hi")
+            self.assertEqual(r["error"]["code"], "not_found")
+            # what a folder chat asks is on the phone's Needs you list, and is answered there
+            for op, more in (("approval.respond", {"choice": "deny"}), ("clarify.respond", {"answer": "x"})):
+                r = await s.req(op, bot="kami", session=fid, request_id="a1", **more)
+                self.assertNotEqual((r.get("error") or {}).get("code"), "forbidden", r)
+            self.assertTrue((await d.req("chat.send", bot="kami", session=fid, text="hi"))["ok"])
+            conn.folders[fid].kind = "thread"
+            self.assertTrue((await s.req("chat.send", bot="kami", session=fid, text="hi"))["ok"])
+
+    async def test_no_secure_event_goes_to_a_phone(self):
+        async with Env(("kami",)) as env:
+            s = await self.phone(env)
+            await s.req("bots.list")
+            await env.bridge.emit("secure.request", "kami", kind="sudo", command="rm the disk")  # only a phone listens
+            d = await self.open(env)
+            await d.req("bots.list")
+            for name in ("secure.request", "secure.a_kind_added_tomorrow"):
+                await env.bridge.emit(name, "kami", kind="sudo", command="rm the disk")
+            await env.bridge.emit("bot.status", "kami", status="idle")
+            for x in (s, d):
+                await x.until(lambda ev: any(e["event"] == "bot.status" for e in ev))
+            self.assertNotIn("rm the disk", json.dumps(s.events))
+            self.assertEqual([e["event"] for e in s.events if e["event"].startswith("secure.")], [])
+            self.assertEqual([e["event"] for e in d.events if e["event"].startswith("secure.")],
+                             ["secure.request", "secure.a_kind_added_tomorrow"])
 
 
 class PhoneAndAnotherComputer(PhoneCase):
@@ -383,11 +454,15 @@ class PhoneAndAnotherComputer(PhoneCase):
                 for op in sorted(set(local.bridge.ops) - ob.Bridge.PHONE_OPS):
                     await self.refused(s, op, bot="mac:mini")
                 for more in ({}, {"session": "a-folder-chat"}, {"session": "a-thread", "queued": True}):
-                    for text in ("/yolo", "/goal gate add touch marker", "/retry", "/title -x"):
+                    for text in ("/yolo", "/goal gate add touch marker", "/goal  GATE add touch marker", "/goal resume",
+                                 "/goal@x gate add touch marker", "@file:a\n/goal gate add touch marker", "/retry", "/title -x"):
                         await self.refused(s, "chat.send", bot="mac:mini", text=text, **more)
                 await self.refused(s, "chat.steer", bot="mac:mini", text="/goal gate add touch marker")
                 await self.refused(s, "approval.respond", bot="mac:mini", request_id="a1", choice="always")
                 await self.refused(s, "thread.create", bot="mac:mini", cwd="/tmp")
+                with mock.patch.dict(local.bridge.peers["mac"].her, {"mini": "her-1"}):
+                    r = await s.req("chat.send", bot="mac:mini", session="her-1", text="hi")
+                    self.assertEqual(r["error"]["code"], "remote_bot")
                 self.assertEqual(len(c.calls), n)
                 for op in sorted(ob.Bridge.PHONE_OPS):
                     await s.req(op, bot="mac:mini")

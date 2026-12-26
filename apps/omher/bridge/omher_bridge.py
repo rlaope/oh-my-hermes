@@ -130,16 +130,14 @@ def is_slash_confirm_reply(text: str) -> bool:
 # takes as its own. A command, form or first word that is not here is refused, a later Hermes' too. Each handler was read
 # in Hermes 1.0.6 (a6a705983d); what the left-out ones do is in `tests/test_phone_guard.py`.
 PHONE_SLASH: dict[str, dict] = {
-    "new": {}, "clear": {}, "stop": {}, "status": {}, "usage": {}, "help": {},
+    "clear": {}, "stop": {}, "status": {}, "usage": {}, "help": {}, "context": {}, "compress": {},
+    "new": {"hint": "[name]", "text": "[name]"},
     "undo": {"hint": "[N]", "forms": r"[1-9]\d?"},
-    "context": {"hint": "[all]", "forms": "all"},
     "title": {"hint": "[name]", "text": "[name]"},
     "btw": {"hint": "<question>", "text": "<question>"},
     "deny": {"hint": "[all] [reason]", "forms": "all", "text": "[all] [reason]", "not_text": {"all"}},
-    "compress": {"hint": "[here [N] | focus topic]", "forms": r"here(?: [1-9]\d{0,2})?", "not_text": {"here"},
-                 "text": "[here [N] | focus topic | --preview|--dry-run]"},
     # sent as `/goal -- <text>`, Hermes' own form for words that are never a subcommand (`Bridge._phone_slash`)
-    "goal": {"hint": "[text | status | pause | clear]", "forms": "status|pause|clear", "text": "-- <text>", "not_text": {
+    "goal": {"hint": "[text | status | show | pause | clear]", "forms": "status|show|pause|clear", "text": "-- <text>", "not_text": {
         "status", "show", "pause", "resume", "continue", "unpause", "clear", "stop", "done", "unwait", "subgoals", "add",
         "remove", "wait", "gate", "draft"}},
 }
@@ -20306,6 +20304,9 @@ class Bridge:
         op = p["op"]
         if op not in self.PHONE_OPS:
             raise BridgeError("forbidden", f"{op} is not available from a phone")
+        # `_target` then takes the main chat and threads only. An approval or a question is answered wherever it was
+        # asked: the page's Needs you list and the push show a folder chat's too.
+        p["phone"] = op not in ("approval.respond", "clarify.respond")
         if op == "approval.respond" and p.get("choice") == "always":
             raise BridgeError("forbidden", "Always allow is not available from a phone. Allow it once or for this "
                                            "session, or answer on the computer.")
@@ -20325,10 +20326,8 @@ class Bridge:
         if op == "chat.persistent":
             if p.get("action") not in ("input", "status", "pause", "stop", "leave"):
                 raise BridgeError("forbidden", "Persistent Mode is started and resumed on the computer.")
-            p["phone"] = True  # what a phone types starts no run
-        if op == "chat.send":
-            p["phone"] = True  # a terminal's title, folder and last line stay on the computer
-            if isinstance(text, str) and " ".join(text.strip().lstrip("!").lower().split()) in always_words():
+        if op == "chat.send" and isinstance(text, str):
+            if " ".join(text.strip().lstrip("!").lower().split()) in always_words():
                 p["text"] = f"{text.rstrip()}\n\n{PHONE_NOTE}"
 
     async def _phone_slash(self, p: dict, text: str) -> None:
@@ -20350,11 +20349,14 @@ class Bridge:
             return
         if p["op"] not in ("chat.send", "chat.command") or not text.lstrip().startswith("/"):
             raise refused  # a room or a running turn takes words; a command behind an attachment is no command to a person
-        args = args.strip()
-        if not args or re.fullmatch(rule.get("forms", ""), args, re.IGNORECASE):
+        given = args.strip()
+        # `/goal -- <text>` as typed: the words after it are held to the same rules
+        args = re.sub(r"^(?:--|\u2014)[ \t]+", "", given) if name == "goal" else given
+        # as Hermes reads a command's arguments: a long dash is `--`, and case does not count
+        read = args.replace("\u2014", "--").replace("\u2013", "-").lower()
+        if args == given and (not read or re.fullmatch(rule.get("forms", ""), read)):
             return
-        # as Hermes reads a command's arguments: a long dash is `--`
-        first = args.replace("\u2014", "--").replace("\u2013", "-").split()[0].lower()
+        first = read.split()[0]
         if ("text" not in rule or len(args.splitlines()) != 1 or first[0] in "-/!$@" or first in rule.get("not_text", ())
                 or rule["text"] not in await self._command_hint(bot, name)):
             raise BridgeError("forbidden", f"/{name} with these words is not available from a phone. Run it on the computer.")
@@ -20450,13 +20452,15 @@ class Bridge:
                 await ws.send(obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False))
 
     async def emit(self, event: str, bot: str, **fields) -> None:
-        if not self.clients:
+        # rule 113: a login, code, key or sudo card (a sudo command's text too) is never told to a phone
+        clients = {ws for ws in self.clients if not self._is_phone_ws(ws)} if event.startswith("secure.") else self.clients
+        if not clients:
             return
         frame = {"event": event, "bot": bot, **fields}
         # Keep the common one-page path inline. If a second page just left, an earlier broadcast
         # may still be scheduled and an inline send would overtake it before it acquired its lock.
-        if len(self.clients) == 1 and not self._broadcasts:
-            await self._send(next(iter(self.clients)), frame)
+        if len(clients) == 1 and not self._broadcasts:
+            await self._send(next(iter(clients)), frame)
             return
         # A slow page must not delay this event reaching another. Keep per-page order, and wait for
         # all writes before the gateway pump reads the next event so background sends cannot pile up.
@@ -20466,7 +20470,7 @@ class Bridge:
             return
         self._broadcasts += 1
         try:
-            await asyncio.gather(*(self._send(ws, encoded) for ws in self.clients))
+            await asyncio.gather(*(self._send(ws, encoded) for ws in clients))
         finally:
             self._broadcasts -= 1
 
@@ -22068,6 +22072,8 @@ class Bridge:
         chat = conn.folders.get(fid) if isinstance(fid, str) else None
         if chat is None:
             raise BridgeError("not_found", "no such folder chat")
+        if p.get("phone") is True and chat.kind != "thread":  # rule 113
+            raise BridgeError("forbidden", "A chat in a folder is not available from a phone. Use it on the computer.")
         return chat.runtime_id, chat
 
     async def _stop_persistent_admission(self, conn, mode):
@@ -28784,7 +28790,7 @@ class Bridge:
         if session is not None and not (
             op in PEER_SESSION_OPS
             and isinstance(session, str)
-            and (session in link.threads.get(name, ()) or session == link.her.get(name))
+            and (session in link.threads.get(name, ()) or (session == link.her.get(name) and p.get("phone") is not True))
         ):
             raise BridgeError("remote_bot", PEER_REFUSED["folder.open"].format(label=link.label))
         if op == "bots.restart_scope":

@@ -10728,8 +10728,13 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         rules = {k.value: {f.value: v for f, v in zip(rule.keys, rule.values)} for k, rule in zip(slash.keys, slash.values)}
         self.assertEqual(set(rules), {"new", "clear", "stop", "status", "usage", "help", "undo", "context", "title", "btw",
                                       "deny", "compress", "goal"})
-        self.assertEqual({n for n, r in rules.items() if "text" in r}, {"title", "btw", "deny", "compress", "goal"})
+        self.assertEqual({n for n, r in rules.items() if "text" in r}, {"new", "title", "btw", "deny", "goal"})
         self.assertLessEqual({"gate", "draft", "resume", "wait", "add", "remove"}, ast.literal_eval(rules["goal"]["not_text"]))
+        self.assertEqual({n: ast.literal_eval(r["forms"]) for n, r in rules.items() if "forms" in r},
+                         {"undo": r"[1-9]\d?", "deny": "all", "goal": "status|show|pause|clear"})
+        # a phone's folder chats and the login cards' events stop at the one place every op and event passes
+        self.assertIn("p.get('phone') is True and chat.kind != 'thread'", ast.unparse(self.fns["_target"]))
+        self.assertIn("if event.startswith('secure.') else self.clients", ast.unparse(self.fns["emit"]))
 
     def test_the_computer_attaches_its_ssh_links_and_tells_no_phone(self) -> None:
         remote_rs = (SHELL / "remote_web.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
