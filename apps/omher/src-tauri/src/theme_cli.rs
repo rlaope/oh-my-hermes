@@ -33,6 +33,8 @@ usage: omher theme list [--json] | omher theme check <id> [--json]
        omher theme apply <id> [--allow-findings] [--json]
        omher theme undo [--json]
 A theme is the folder ~/.omher/term-themes/<id>/ with its theme.json.
+check measures text as omher draws it with Settings > Terminal > Minimum
+contrast at High, the default: moved to 4.5:1 on its cell. The cursor is not.
 apply changes the look omher is in, dark or light, whatever the theme's kind,
 or the one it was in last when it is closed, and says which. It refuses a theme
 that check does not pass, --allow-findings applies it all the same: only for a
@@ -155,6 +157,7 @@ fn told(id: &str, theme: &Theme, r: &Report, measured: bool) -> String {
     if let Some(v) = &r.visible {
         text += &format!("  background shows {}% (the file says {}%, at most {}%{})\n", v.shown, v.asked, v.most, v.every_colour.map_or(String::new(), |n| format!("; every colour reads up to {n}%")));
     }
+    text += &format!("  text as omher draws it, lifted to {}:1 on its cell (assumes {}); the cursor is not lifted\n", r.lift.to, r.lift.assumes);
     if !r.assumed.is_empty() {
         text += &format!("  left out, measured as omher's own: {}\n", r.assumed.join(", "));
     }
@@ -217,7 +220,7 @@ fn preview(home: &Path, id: &str) -> Answer {
     if let Err(why) = theme_preview::draw(theme, under.as_ref()).and_then(|png| layout::atomic_write_owner_only(home, &path, &png)) {
         return failed(&why);
     }
-    let note = "the letters are JetBrains Mono, not the theme's own font or size; omher also lifts colours that are hard to read";
+    let note = "the letters are JetBrains Mono, not the theme's own font or size; text is lifted as with Minimum contrast at High, omher's default";
     let (w, h) = theme_preview::SIZE;
     (OK, json!({"ok": true, "id": id, "path": path, "width": w, "height": h, "note": note}), format!("{}\n{w} x {h}; {note}.\n", path.display()))
 }
@@ -422,11 +425,11 @@ mod tests {
         assert_eq!(of("colour")["found"], json!("#000000"));
         // valid, but hard to read
         let mut dull = night("dull");
-        dull["colors"] = json!({"blue": "#1a2a6a"});
+        dull["colors"] = json!({"cursor": "#1a2a6a", "cursorAccent": "#ffffff"});
         put(&h, "dull", &dull);
         let (code, out, _) = call(&h, &["check", "dull"]);
         assert_eq!(code, FINDINGS);
-        assert!(out.contains("colors.blue is \"#1a2a6a\": reads at 1.") && out.contains("needs 3:1; try \"#"), "{out}");
+        assert!(out.contains("colors.cursor is \"#1a2a6a\": shows at 1.") && out.contains("needs 3:1; try \"#"), "{out}");
         let _ = fs::remove_dir_all(&h);
     }
 
@@ -468,17 +471,17 @@ mod tests {
         let h = home("refuse");
         put(&h, "night", &night("night"));
         let mut dull = night("dull");
-        dull["colors"] = json!({"blue": "#1a2a6a"});
+        dull["colors"] = json!({"cursor": "#1a2a6a", "cursorAccent": "#ffffff"});
         put(&h, "dull", &dull);
         picture(&h, "webp", "a.webp", &fixture("night.webp"));
         let (code, v) = json_of(&h, &["apply", "night"]);
         assert_eq!((code, &v["ok"], &v["findings"], &v["measured"]), (OK, &json!(true), &json!([]), &json!(true)));
         undo(&h, None);
         let before = fs::read(term_choice::path(&h)).unwrap();
-        for (id, measured, say) in [("dull", true, "colors.blue is \"#1a2a6a\""), ("webp", false, "WebP")] {
+        for (id, measured, say) in [("dull", true, "colors.cursor is \"#1a2a6a\""), ("webp", false, "WebP")] {
             let (code, v) = json_of(&h, &["apply", id]);
             assert_eq!((code, &v["ok"], &v["valid"], &v["measured"], &v["override"]), (REFUSED, &json!(false), &json!(true), &json!(measured), &json!("--allow-findings")), "{v}");
-            assert_eq!(v["findings"][0]["field"], if measured { json!("colors.blue") } else { Value::Null });
+            assert_eq!(v["findings"][0]["field"], if measured { json!("colors.cursor") } else { Value::Null });
             assert_eq!(v["not_measured"].is_string(), !measured);
             let (code, out, _) = call(&h, &["apply", id]);
             assert!(code == REFUSED && out.contains("NOT applied") && out.contains(say) && out.contains("--allow-findings"), "{out}");
@@ -511,8 +514,9 @@ mod tests {
             let list = said["findings"].as_array().unwrap();
             if turn == 0 {
                 let fields: Vec<_> = list.iter().map(|f| f["field"].as_str().unwrap()).collect();
-                assert_eq!((code, fields), (FINDINGS, vec!["colors.selectionForeground", "colors.cursor", "colors.cursorAccent"]));
-                assert_eq!((&said["selection"]["contrast"], &said["cursor"]["contrast"]), (&json!(1.0), &json!(1.0)));
+                assert_eq!((code, fields), (FINDINGS, vec!["colors.cursor", "colors.cursorAccent"]));
+                // white on white, when selected: the terminal makes the text grey by itself, which this counts
+                assert!(said["selection"]["contrast"].as_f64().unwrap() >= 4.5 && said["cursor"]["contrast"] == json!(1.0), "{said}");
             }
             let Some(f) = list.first() else {
                 assert!(code == OK && turn > 0);
@@ -523,7 +527,11 @@ mod tests {
         }
         // left out: text keeps its colour in omher's own selection, which lets the background through
         put(&h, "own", &night("own"));
-        assert!(json_of(&h, &["check", "own"]).1["selection"]["contrast"].as_f64().unwrap() >= 4.5);
+        let v = json_of(&h, &["check", "own"]).1;
+        assert!(v["selection"]["contrast"].as_f64().unwrap() >= 4.5);
+        // what the numbers take for granted is said
+        assert_eq!(v["lift"], json!({"to": 4.5, "assumes": "Settings > Terminal > Minimum contrast: High, omher's default"}));
+        assert!(call(&h, &["check", "own"]).1.contains("assumes Settings > Terminal > Minimum contrast: High"));
         let _ = fs::remove_dir_all(&h);
     }
 

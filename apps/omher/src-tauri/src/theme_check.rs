@@ -2,7 +2,7 @@
 //! sixteen colours read on the background's worst spot, how much of the background may show, and for each thing to
 //! change the field, what it is now and a value that passes. The numbers are the page's own (veil.rs).
 use crate::term_themes::{Background, Theme};
-use crate::veil::{self, blend, contrast, luminance, rgb, to_hex, worst, Rgb, Tones};
+use crate::veil::{self, blend, contrast, luminance, rgb, to_hex, Rgb, Tones};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -41,11 +41,16 @@ const OWN: [(&str, &str, &str); 20] = [
 /// omher's own selection, with how much of it covers what is behind; one a theme gives covers it whole.
 const OWN_SELECTION: [(&str, &str); 2] = [("dark", "#3e424e66"), ("light", "#c0c5d088")];
 
-/// What a program's coloured text needs on the worst spot, WCAG's for large text and signs. Over the background's mean
-/// colour omher lifts it further by itself (Settings › Terminal › Contrast).
+/// xterm moves text that reads worse than this on its cell until it does: the page asks for that by itself (look.ts;
+/// Settings › Terminal › Minimum contrast, `High`). What a person sees is the text after it, so that is measured. It
+/// knows one colour behind the cell, a picture's mean, and does nothing for the cursor, nor for the letter under it
+/// where the page draws without the GPU. themes.vectors.json has what both ways of drawing show.
+pub const LIFT: f64 = 4.5;
+/// What a program's coloured text and the cursor need on the worst spot, WCAG's for large text and signs.
 const COLOUR_CONTRAST: f64 = 3.0;
-/// Dim text is drawn at half strength and held to half (xterm's own rule for it).
-const DIM_CONTRAST: f64 = veil::BODY_CONTRAST / 2.0;
+/// Dim text is drawn at half strength, where text that just passes (4.5:1) reads at 1.8 to 2:1. It is faint on purpose:
+/// what is under this is fainter than the text's own colour explains.
+const DIM_CONTRAST: f64 = 1.8;
 /// The most a file may say (term_themes.rs).
 const MAX_VEIL: u32 = 95;
 
@@ -75,8 +80,15 @@ pub struct Finding {
     #[serde(rename = "try")]
     pub try_: Option<Value>,
 }
+/// What the numbers take for granted, as the setting is in the page and cannot be read from here.
+#[derive(Clone, Debug, Serialize)]
+pub struct Lift {
+    pub to: f64,
+    pub assumes: &'static str,
+}
 #[derive(Clone, Debug, Serialize)]
 pub struct Report {
+    pub lift: Lift,
     pub text: Reading,
     pub dim: Reading,
     pub ansi: Vec<(String, Reading)>,
@@ -94,11 +106,44 @@ pub struct Report {
 /// Colour `key` of the theme as it is drawn.
 pub fn colour(theme: &Theme, key: &str) -> Rgb {
     let own = OWN.iter().find(|(k, ..)| *k == key).map(|(_, dark, light)| if theme.kind == "light" { *light } else { *dark });
-    rgb(theme.colors.get(key).map(String::as_str).or(own).unwrap_or("#000000"))
+    // as the page: the letter under the cursor is the background, unless the theme says another colour
+    let given = theme.colors.get(key).or_else(|| if key == "cursorAccent" { theme.colors.get("background") } else { None });
+    rgb(given.map(String::as_str).or(own).unwrap_or("#000000"))
+}
+
+/// Text `c` as xterm draws it on `cell`: its own steps, a tenth of the way to black or white at a time.
+pub fn as_drawn(cell: Rgb, c: Rgb, need: f64) -> Rgb {
+    let moved = |darker: bool| {
+        let mut c = c;
+        while contrast(cell, c) < need && c.iter().any(|v| if darker { *v > 0.0 } else { *v < 255.0 }) {
+            c = c.map(|v| if darker { v - (v * 0.1).ceil() } else { (v + ((255.0 - v) * 0.1).ceil()).min(255.0) });
+        }
+        c
+    };
+    if contrast(cell, c) >= need {
+        return c;
+    }
+    let darker = luminance(c) < luminance(cell);
+    let first = moved(darker);
+    if contrast(cell, first) >= need {
+        return first;
+    }
+    let other = moved(!darker);
+    if contrast(cell, first) > contrast(cell, other) { first } else { other }
+}
+
+/// The colour xterm knows behind plain text: the theme's own, or the background's mean under the veil.
+pub fn cell_colour(bg: Rgb, tones: Option<&Tones>, veil: f64) -> Rgb {
+    tones.map_or(bg, |t| rgb(&to_hex(blend(t.mean, bg, veil))))
+}
+/// What fills a selected cell: always opaque, over the colour xterm knows.
+pub fn selected_cell(theme: &Theme, cell: Rgb) -> Rgb {
+    let (mark, covers) = selection(theme);
+    blend(cell, mark, covers).map(f64::round)
 }
 
 /// The selection's colour, and how much of it covers what is behind.
-pub fn selection(theme: &Theme) -> (Rgb, f64) {
+fn selection(theme: &Theme) -> (Rgb, f64) {
     if let Some(given) = theme.colors.get("selectionBackground") {
         return (rgb(given), 1.0);
     }
@@ -106,8 +151,13 @@ pub fn selection(theme: &Theme) -> (Rgb, f64) {
     (rgb(&own[..7]), f64::from(u8::from_str_radix(&own[7..], 16).unwrap_or(0)) / 255.0)
 }
 
-/// Dim text on the worst spot: the text at half strength over what is under it.
+/// Text on the worst spot, as it is drawn.
+fn worst(tones: &Tones, bg: Rgb, text: Rgb, veil: f64) -> f64 {
+    veil::worst(tones, bg, as_drawn(cell_colour(bg, Some(tones), veil), text, LIFT), veil)
+}
+/// Dim text on the worst spot, as it is drawn: at half strength over what is under it.
 fn worst_dim(tones: &Tones, bg: Rgb, text: Rgb, veil: f64) -> f64 {
+    let text = as_drawn(cell_colour(bg, Some(tones), veil), text, LIFT / 2.0);
     let spots = if luminance(text) >= luminance(bg) { &tones.bright } else { &tones.dark };
     let read = spots.map(|p| blend(p, bg, veil)).map(|under| contrast(blend(under, text, 0.5), under));
     read[0].min(read[1])
@@ -179,35 +229,31 @@ pub fn measure(theme: &Theme, tones: Option<&Tones>) -> Report {
             say(&format!("colors.{key}"), json!(to_hex(c)), format!("reads at {:.2}:1 on the worst spot, needs {COLOUR_CONTRAST}:1", reading(reads, 0.0).contrast), lifted(c, &|c| worst(under, bg, c, veil) >= COLOUR_CONTRAST));
         }
     }
-    // what marks a place: selected text, the cursor, and the letter under it
-    let (mark, covers) = selection(theme);
-    let selected = |c: Rgb, veil: f64| [under.bright, under.dark].concat().iter().map(|p| contrast(c, blend(blend(*p, bg, veil), mark, covers))).fold(f64::INFINITY, f64::min);
+    // what marks a place: selected text, which the lift always makes readable, the cursor, and the letter under it
+    let marked = selected_cell(theme, cell_colour(bg, tones, veil));
+    let letters = as_drawn(marked, theme.colors.get("selectionForeground").map_or(fg, |c| rgb(c)), LIFT);
+    let selection = reading(contrast(letters, marked), veil::BODY_CONTRAST);
     // toward white or black, whichever passes with less
     let either = |c: Rgb, passes: &dyn Fn(Rgb) -> bool| (0..=100).flat_map(|i| [WHITE, BLACK].map(|to| to_hex(blend(c, to, f64::from(i) / 100.0)))).find(|hex| passes(rgb(hex))).map(Value::from);
-    let letters = theme.colors.get("selectionForeground").map_or(fg, |c| rgb(c));
-    let reads = selected(letters, veil);
-    if reads < veil::BODY_CONTRAST {
-        say("colors.selectionForeground", json!(to_hex(letters)), format!("selected text reads at {:.2}:1 on the selection, needs 4.5:1", reading(reads, 0.0).contrast), either(letters, &|c| selected(c, veil) >= veil::BODY_CONTRAST));
-    }
-    let selection = reading(reads, veil::BODY_CONTRAST);
     let (block, letter) = (colour(theme, "cursor"), colour(theme, "cursorAccent"));
-    let seen = worst(under, bg, block, veil);
-    let shows = |c: Rgb| worst(under, bg, c, veil) >= COLOUR_CONTRAST;
+    let seen = veil::worst(under, bg, block, veil);
+    let shows = |c: Rgb| veil::worst(under, bg, c, veil) >= COLOUR_CONTRAST;
     if seen < COLOUR_CONTRAST {
         say("colors.cursor", json!(to_hex(block)), format!("shows at {:.2}:1 on the worst spot, needs {COLOUR_CONTRAST}:1", reading(seen, 0.0).contrast), lifted(block, &shows));
     }
     if contrast(letter, block) < COLOUR_CONTRAST {
         say("colors.cursorAccent", json!(to_hex(letter)), format!("the letter under the cursor reads at {:.2}:1, needs {COLOUR_CONTRAST}:1", reading(contrast(letter, block), 0.0).contrast), either(letter, &|c| contrast(c, block) >= COLOUR_CONTRAST));
     }
-    let every = |v: f64| worst(under, bg, block, v) >= COLOUR_CONTRAST && worst_dim(under, bg, fg, v) >= DIM_CONTRAST && ANSI.iter().filter(|k| held(k)).all(|k| worst(under, bg, colour(theme, k), v) >= COLOUR_CONTRAST);
+    let every = |v: f64| veil::worst(under, bg, block, v) >= COLOUR_CONTRAST && worst_dim(under, bg, fg, v) >= DIM_CONTRAST && ANSI.iter().filter(|k| held(k)).all(|k| worst(under, bg, colour(theme, k), v) >= COLOUR_CONTRAST);
     let visible = tones.zip(asked).map(|(t, asked)| {
         let floor = veil::floor(t, bg, fg);
         let clear = (0..=MAX_VEIL).map(|i| f64::from(i) / 100.0).find(|v| *v >= floor && every(*v));
         Visible { asked: percent(asked), shown: percent(veil), most: percent(floor), every_colour: clear.map(percent) }
     });
-    let assumed = OWN.iter().map(|(k, ..)| *k).filter(|k| !theme.colors.contains_key(*k)).map(str::to_string).collect();
+    let assumed = OWN.iter().map(|(k, ..)| *k).filter(|k| !theme.colors.contains_key(*k) && !(*k == "cursorAccent" && theme.colors.contains_key("background"))).map(str::to_string).collect();
     let (cursor, cursor_letter) = (reading(seen, COLOUR_CONTRAST), reading(contrast(letter, block), COLOUR_CONTRAST));
-    Report { text: reading(text, veil::BODY_CONTRAST), dim: reading(dim, DIM_CONTRAST), ansi, selection, cursor, cursor_letter, visible, findings, assumed }
+    let lift = Lift { to: LIFT, assumes: "Settings > Terminal > Minimum contrast: High, omher's default" };
+    Report { lift, text: reading(text, veil::BODY_CONTRAST), dim: reading(dim, DIM_CONTRAST), ansi, selection, cursor, cursor_letter, visible, findings, assumed }
 }
 
 fn percent(veil: f64) -> u32 {
@@ -264,10 +310,10 @@ mod tests {
     #[test]
     fn every_value_it_offers_passes() {
         for (background, change) in [
-            (json!({"type": "none"}), ("colors.foreground", json!("#30374a"))),
-            (json!({"type": "none"}), ("colors.blue", json!("#1a2a6a"))),
+            (json!({"type": "none"}), ("colors.cursor", json!("#30374a"))),
+            (json!({"type": "none"}), ("colors.cursorAccent", json!("#f0f4ff"))),
+            (json!({"type": "gradient", "from": "#000000", "to": "#5a78b0", "veil": 0.1}), ("colors.blue", json!("#1a2a6a"))),
             (json!({"type": "gradient", "from": "#ffffff", "to": "#ff9900", "veil": 0.1}), ("name", json!("Bright"))),
-            (json!({"type": "gradient", "from": "#6c48b5", "to": "#a84e73", "veil": 0.2}), ("colors.red", json!("#802020"))),
         ] {
             let mut v = full(background);
             set(&mut v, change.0, change.1);
@@ -318,6 +364,68 @@ mod tests {
         for (kind, c) in OWN_SELECTION {
             assert_eq!(v["own"][kind]["selectionBackground"], json!(c));
         }
+    }
+
+    #[test]
+    fn what_the_lift_makes_readable_is_no_finding_and_what_it_cannot_reach_is() {
+        let dull = |background: Value| {
+            let mut v = full(background);
+            set(&mut v, "colors.blue", json!("#1a2a6a"));
+            look(&v)
+        };
+        // on one colour the terminal draws the dull blue as a lighter one
+        let r = dull(json!({"type": "none"}));
+        assert!(r.findings.is_empty() && r.ansi.iter().all(|(k, c)| k == "black" || c.contrast >= 4.4), "{r:?}");
+        // it knows a gradient's mean alone: at the bright end the lighter one is lost all the same
+        let r = dull(json!({"type": "gradient", "from": "#000000", "to": "#5a78b0", "veil": 0.1}));
+        assert!(fields(&r).contains(&"colors.blue"), "{r:?}");
+    }
+
+    /// themes.vectors.json: every theme omher ships, a gradient on each side, and what the terminal drew of them
+    /// (e2e/term-lift.spec.ts reads it from the screen).
+    fn drawn() -> Vec<(Value, Value)> {
+        let rows: Vec<Value> = serde_json::from_str(include_str!("../../src/sessions/term/themes.vectors.json")).unwrap();
+        let file = |r: &Value| json!({"version": 1, "id": "t", "name": "T", "kind": r["kind"], "colors": r["colors"], "background": r.get("background").cloned().unwrap_or(json!({"type": "none"}))});
+        rows.into_iter().map(|r| (file(&r), r)).collect()
+    }
+
+    #[test]
+    fn text_is_judged_as_the_terminal_draws_it() {
+        for (v, row) in drawn() {
+            let (t, id) = (theme(&v), row["id"].as_str().unwrap());
+            let tones = match &t.background {
+                Background::Gradient { from, to, .. } => Some(veil::gradient_tones(rgb(from), rgb(to))),
+                _ => None,
+            };
+            let (text, cell) = (colour(&t, "foreground"), cell_colour(colour(&t, "background"), tones.as_ref(), veil_in_force(&t, tones.as_ref())));
+            let marked = selected_cell(&t, cell);
+            let same = |what: &str, c: Rgb| {
+                let seen = rgb(row["drawn"][what].as_str().unwrap());
+                assert!((0..3).all(|i| (seen[i] - c[i]).abs() <= 3.0), "{id}: {what} {c:?}, on the screen {seen:?}");
+            };
+            // a gradient is another colour under each letter, so what lets it through is compared without one
+            if tones.is_none() {
+                same("dim", blend(cell, as_drawn(cell, text, LIFT / 2.0), 0.5));
+            }
+            same("foreground", as_drawn(cell, text, LIFT));
+            ANSI.iter().for_each(|k| same(k, as_drawn(cell, colour(&t, k), LIFT)));
+            same("selection", marked);
+            same("selected", as_drawn(marked, t.colors.get("selectionForeground").map_or(text, |c| rgb(c)), LIFT));
+            same("cursor", colour(&t, "cursor"));
+            same("cursorLetter", colour(&t, "cursorAccent"));
+        }
+    }
+
+    #[test]
+    fn the_themes_omher_ships_pass_but_for_three_faint_cursors() {
+        let shipped: Vec<_> = drawn().into_iter().filter(|(v, r)| v["background"]["type"] == "none" && r["id"] != "all-white").collect();
+        assert!(shipped.len() > 30);
+        let found: Vec<_> = shipped.iter().flat_map(|(v, r)| look(v).findings.into_iter().map(|f| (r["id"].as_str().unwrap(), f.field))).collect();
+        // the cursor itself is drawn as the theme says, and these three stand out less than 3:1 on their background
+        let faint = ["rose-pine", "catppuccin-latte", "rose-pine-dawn"].map(|id| (id, "colors.cursor".to_string()));
+        assert_eq!(found.iter().filter(|(_, f)| f != "colors.cursorAccent").cloned().collect::<Vec<_>>(), faint);
+        // and so does the letter on it, where that is the background's colour
+        assert!(found.iter().all(|(id, _)| faint.iter().any(|(f, _)| f == id)), "{found:?}");
     }
 
     #[test]

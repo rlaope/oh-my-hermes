@@ -4,7 +4,7 @@
 //! the letters are JetBrains Mono whatever font the theme names. A program's colours are the theme's own, before omher
 //! lifts the ones that are hard to read (Settings > Terminal > Contrast).
 use crate::term_themes::{Background, Theme};
-use crate::theme_check::{colour, veil_in_force, ANSI};
+use crate::theme_check::{as_drawn, cell_colour, colour, selected_cell, veil_in_force, ANSI, LIFT};
 use crate::theme_picture::Under;
 use crate::veil::{blend, rgb, Rgb};
 use std::io::Cursor;
@@ -139,8 +139,9 @@ pub fn draw(theme: &Theme, under: Option<&Under>) -> Result<Vec<u8>, String> {
     let sheet = crate::theme_picture::read(SHEET, [0.0; 3]).map_err(|_| "the letters cannot be read")?;
     let letters: Vec<char> = LETTERS.chars().collect();
     let given = |key: &str| theme.colors.get(key).map(|c| rgb(c));
-    // as xterm: a selection a theme gives is opaque, omher's own lets the background through
-    let selection = crate::theme_check::selection(theme);
+    // as xterm: a selected cell is opaque, and text is lifted against the one colour it knows behind the cell
+    let plain = cell_colour(own, under.map(|u| &u.tones), veil);
+    let marked = selected_cell(theme, plain);
     let spot = |col: usize, row: usize| (PAD + col * CELL.0, PAD + row * CELL.1);
     let (cells, cursor) = cells();
     let last = SAMPLE_ROWS;
@@ -152,12 +153,14 @@ pub fn draw(theme: &Theme, under: Option<&Under>) -> Result<Vec<u8>, String> {
                 fill(x, y, CELL, &|_| colour(theme, ANSI[bg]));
             }
             if selected {
-                fill(x, y, CELL, &|under| blend(under, selection.0, selection.1));
+                fill(x, y, CELL, &|_| marked);
             }
             let mut ink = c.pen.fg.map_or(text, |n| colour(theme, ANSI[n + if c.pen.bold { 8 } else { 0 }]));
             if selected {
                 ink = given("selectionForeground").unwrap_or(ink);
             }
+            let cell = if selected { marked } else { c.pen.bg.map_or(plain, |n| colour(theme, ANSI[n])) };
+            ink = as_drawn(cell, ink, if c.pen.dim { LIFT / 2.0 } else { LIFT });
             let strength = if c.pen.dim { 0.5 } else { 1.0 };
             let at = letters.iter().position(|l| *l == c.letter).unwrap_or(0);
             for gy in 0..CELL.1 {
@@ -176,7 +179,7 @@ pub fn draw(theme: &Theme, under: Option<&Under>) -> Result<Vec<u8>, String> {
         Some("underline") => (CELL.1 - 2, (CELL.0, 2)),
         _ => (0, CELL),
     };
-    fill(x, y + shape.0, shape.1, &|_| given("cursor").unwrap_or(text));
+    fill(x, y + shape.0, shape.1, &|_| colour(theme, "cursor"));
 
     let mut file = Cursor::new(Vec::new());
     let mut encoder = png::Encoder::new(&mut file, w as u32, h as u32);
