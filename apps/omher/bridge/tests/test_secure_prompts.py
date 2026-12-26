@@ -1,0 +1,501 @@
+"""Hermes' secure prompts (OMHER-BOUNDARY rule 121): a card, one answer into the response frame, and no copy of it."""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from pathlib import Path
+import sys
+import tempfile
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
+
+import omher_bridge as ob  # noqa: E402
+from test_bridge import BridgeCase, Env, MAIN_RUNTIME, MAIN_STORED, Session  # noqa: E402
+from websockets.asyncio.client import connect  # noqa: E402
+
+CANARY = "c4nary-Pa55 w0rd-\ube44\ubc00"
+LOGIN = {"origin": "https://login.example.test:8443", "site": "login.example.test:8443"}
+PROMPTS = {
+    "vault.save_login": LOGIN,
+    "vault.code": {"site": "login.example.test", "hint": "the text message"},
+    "vault.unlock_prompt": {"backend": "bitwarden", "display_name": "Bitwarden"},
+    "secret": {"env_var": "DEMO_API_KEY", "prompt": "Paste your key", "metadata": {"skill_name": "demo", "help": "See the site"}},
+    "sudo": {"command": "sudo true"},
+}
+
+
+def typed(kind: str, text: str = CANARY) -> dict:
+    return {"identifier": "person@example.test", "password": text} if kind == "vault.save_login" else {"value": text}
+
+
+def ask(rid: str, kind: str, sid: str = MAIN_RUNTIME, **params) -> dict:
+    return {"jsonrpc": "2.0", "id": rid, "method": kind, "params": {"session_id": sid, **PROMPTS[kind], **params}}
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+class SecureCase(BridgeCase):
+    async def asyncSetUp(self):
+        for name, value in (("SECURE_POLL", 0.01), ("SECURE_CONFIRM", 0.2)):
+            patch = mock.patch.object(ob, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    async def page(self, env, *, phone=False, ready=True) -> Session:
+        headers = {"X-Omher-Client": "phone"} if phone else None
+        ws = await connect(env.url(), proxy=None, additional_headers=headers)
+        self.addAsyncCleanup(ws.close)
+        s = Session(ws)
+        self.addCleanup(s.task.cancel)
+        if ready:
+            self.assertTrue((await s.req("secure.ready"))["ok"])
+        return s
+
+    def gateway(self, env, *, settle: str | None = "resolved", fail=False) -> list[dict]:
+        """The bot's fake gateway takes response frames and, as Hermes does, says how the request ended."""
+        client, sent = env.clients["kami"], []
+
+        async def send_response(frame):
+            if fail:
+                raise OSError(f"broken pipe while writing {frame}")
+            sent.append(frame)
+            if settle and "result" in frame:
+                self.cancel(env, frame["id"], settle)
+
+        client.send_response = send_response
+        return sent
+
+    @staticmethod
+    def cancel(env, rid, reason, sid=MAIN_RUNTIME):
+        env.clients["kami"].push("request.cancel", {"id": rid, "method": "x", "reason": reason}, sid)
+
+    async def raised(self, env, s, rid, kind, **params) -> dict:
+        env.clients["kami"].events.put_nowait(ask(rid, kind, **params))
+        await s.until(lambda ev: any(e["event"] == "secure.request" and e["request_id"] == rid for e in ev))
+        return next(e for e in s.events if e["event"] == "secure.request" and e["request_id"] == rid)
+
+    async def declined(self, sent, rid):
+        for _ in range(300):
+            if any(f["id"] == rid for f in sent):
+                break
+            await asyncio.sleep(0.01)
+        self.assertEqual([f["error"]["code"] for f in sent if f["id"] == rid], [-32601])
+
+    @staticmethod
+    def expired(s, rid):
+        return [e["reason"] for e in s.events if e["event"] == "prompt.expired" and e["request_id"] == rid]
+
+
+class Answering(SecureCase):
+    async def test_each_prompt_is_drawn_and_its_value_becomes_the_response(self):
+        cards = {
+            "vault.save_login": {"origin": LOGIN["origin"], "host": LOGIN["site"], "left_s": 180.0},
+            "vault.code": {"host": "login.example.test", "words": "the text message", "left_s": 180.0},
+            "vault.unlock_prompt": {"name": "Bitwarden", "left_s": 120.0, "computer_only": True},
+            "secret": {"env_var": "DEMO_API_KEY", "skill": "demo", "words": "Paste your key\nSee the site",
+                       "left_s": 120.0, "computer_only": True},
+            "sudo": {"command": "sudo true", "left_s": 120.0, "computer_only": True},
+        }
+        self.assertEqual(set(cards), set(ob.SECURE_TIMEOUTS))
+        async with Env() as env:
+            env.bridge.clock = Clock()
+            s = await self.page(env)
+            await s.req("chat.open", bot="kami")
+            sent = self.gateway(env)
+            for kind, card in cards.items():
+                with self.subTest(kind=kind):
+                    rid = f"srq-{kind}"
+                    drawn = await self.raised(env, s, rid, kind)
+                    self.assertEqual(drawn, {"event": "secure.request", "bot": "kami", "request_id": rid, "kind": kind, **card})
+                    r = await s.req("secure.respond", bot="kami", request_id=rid, kind=kind, **typed(kind))
+                    self.assertEqual(r["result"], {"status": "taken"})
+                    frame = sent[-1]
+                    self.assertEqual((frame["id"], set(frame["result"])), (rid, {"value"}))
+                    value = frame["result"]["value"]
+                    if kind == "vault.save_login":
+                        self.assertEqual(json.loads(value), {"identifier": "person@example.test", "password": CANARY})
+                    else:
+                        self.assertEqual(value, CANARY)
+                    self.assertEqual(self.expired(s, rid), ["resolved"])
+            self.assertEqual(len(sent), len(cards))
+
+    async def test_a_decline_is_an_empty_value(self):
+        async with Env() as env:
+            s = await self.page(env)
+            await s.req("chat.open", bot="kami")
+            sent = self.gateway(env)
+            for kind in PROMPTS:
+                with self.subTest(kind=kind):
+                    await self.raised(env, s, f"srq-{kind}", kind)
+                    r = await s.req("secure.respond", bot="kami", request_id=f"srq-{kind}", kind=kind, decline=True)
+                    self.assertEqual(r["result"], {"status": "declined"})
+                    self.assertEqual(sent[-1]["result"], {"value": ""})
+
+    async def test_an_answer_is_taken_once(self):
+        async with Env() as env:
+            s, other = await self.page(env), await self.page(env)
+            await s.req("chat.open", bot="kami")
+            sent = self.gateway(env, settle=None)
+            await self.raised(env, s, "srq-1", "vault.code")
+            both = await asyncio.gather(
+                s.req("secure.respond", bot="kami", request_id="srq-1", kind="vault.code", value="111111"),
+                other.req("secure.respond", bot="kami", request_id="srq-1", kind="vault.code", value="222222"))
+            self.assertEqual(sorted(r["ok"] for r in both), [False, True])
+            self.assertEqual(next(r for r in both if not r["ok"])["error"]["code"], "busy")
+            self.assertEqual(next(r for r in both if r["ok"])["result"], {"status": "unconfirmed"})
+            again = await s.req("secure.respond", bot="kami", request_id="srq-1", kind="vault.code", value="333333")
+            self.assertEqual(again["error"]["code"], "not_open")
+            self.assertEqual(len(sent), 1)
+
+    async def test_only_the_bot_the_chat_and_the_kind_it_was_raised_for(self):
+        async with Env(profiles=("kami", "sena")) as env:
+            s = await self.page(env)
+            await s.req("chat.open", bot="kami")
+            await s.req("chat.open", bot="sena")
+            sent = self.gateway(env)
+            await self.raised(env, s, "srq-1", "vault.code")
+            good = {"bot": "kami", "request_id": "srq-1", "kind": "vault.code", "value": "123456"}
+            for wrong in ({"bot": "sena"}, {"bot": "ghost"}, {"bot": None}, {"bot": ["kami"]}, {"session": "stored-folder-0"},
+                          {"kind": "sudo"}, {"kind": None}, {"request_id": "srq-2"}, {"request_id": {}}):
+                with self.subTest(wrong=wrong):
+                    r = await s.req("secure.respond", **{**good, **wrong})
+                    self.assertEqual(r["error"]["code"], "not_open")
+            self.assertEqual(sent, [])
+            self.assertTrue((await s.req("secure.respond", **good))["ok"])
+
+    async def test_a_value_hermes_would_not_take_is_refused_and_the_card_stays_open(self):
+        async with Env() as env:
+            s = await self.page(env)
+            await s.req("chat.open", bot="kami")
+            sent = self.gateway(env)
+            await self.raised(env, s, "srq-1", "vault.save_login")
+            await self.raised(env, s, "srq-2", "secret")
+            for bad in ({}, {"identifier": "a"}, {"identifier": "", "password": "x"}, {"identifier": "a", "password": " "},
+                        {"identifier": "a", "password": "x\ny"}, {"identifier": "a", "password": "x" * 4097},
+                        {"identifier": "a", "password": 5}, {"identifier": "a", "password": "\ud800"}, {"decline": "yes"}):
+                with self.subTest(bad=bad):
+                    r = await s.req("secure.respond", bot="kami", request_id="srq-1", kind="vault.save_login", **bad)
+                    self.assertEqual(r["error"]["code"], "bad_value")
+            r = await s.req("secure.respond", bot="kami", request_id="srq-2", kind="secret", value="a\nEVIL=1")
+            self.assertEqual(r["error"]["code"], "bad_value")
+            self.assertEqual(sent, [])
+            r = await s.req("secure.respond", bot="kami", request_id="srq-1", kind="vault.save_login",
+                            identifier=" me ", password=" spaced ")
+            self.assertTrue(r["ok"])
+            self.assertEqual(json.loads(sent[0]["result"]["value"]), {"identifier": "me", "password": " spaced "})
+
+    async def test_a_folder_chats_prompt_is_drawn_and_answered_there(self):
+        with tempfile.TemporaryDirectory() as folder:
+            async with Env() as env:
+                s = await self.page(env)
+                fid = (await s.req("folder.open", bot="kami", cwd=folder))["result"]["session"]
+                sent = self.gateway(env)
+                drawn = await self.raised(env, s, "srq-1", "vault.code", sid="rt-folder-0")
+                self.assertEqual(drawn["session"], fid)
+                good = {"bot": "kami", "request_id": "srq-1", "kind": "vault.code", "value": "123456"}
+                self.assertEqual((await s.req("secure.respond", **good))["error"]["code"], "not_open")
+                self.assertTrue((await s.req("secure.respond", **good, session=fid))["ok"])
+                self.assertEqual(sent[0]["result"], {"value": "123456"})
+
+
+class Ending(SecureCase):
+    async def test_hermes_withdraws_it(self):
+        async with Env() as env:
+            s = await self.page(env)
+            await s.req("chat.open", bot="kami")
+            sent = self.gateway(env)
+            for reason, said in (("timeout", "timeout"), ("interrupted", "cancelled"), ("resolved", "resolved")):
+                await self.raised(env, s, f"srq-{reason}", "vault.code")
+                self.cancel(env, f"srq-{reason}", reason)
+                await s.until(lambda ev: self.expired(s, f"srq-{reason}"))
+                self.assertEqual(self.expired(s, f"srq-{reason}"), [said])
+                r = await s.req("secure.respond", bot="kami", request_id=f"srq-{reason}", kind="vault.code", value="1")
+                self.assertEqual(r["error"]["code"], "not_open")
+            self.assertEqual(sent, [])
+
+    async def test_the_deadline_closes_the_card_and_refuses_a_late_answer(self):
+        async with Env() as env:
+            clock = env.bridge.clock = Clock()
+            s = await self.page(env)
+            await s.req("chat.open", bot="kami")
+            sent = self.gateway(env)
+            with mock.patch.object(ob, "SECURE_POLL", 3600):
+                await self.raised(env, s, "srq-1", "sudo")
+                clock.now += 120
+                r = await s.req("secure.respond", bot="kami", request_id="srq-1", kind="sudo", value="x")
+                self.assertEqual(r["error"]["code"], "expired")
+            await self.raised(env, s, "srq-2", "vault.save_login")
+            clock.now += 179
+            await asyncio.sleep(0.05)
+            self.assertEqual(self.expired(s, "srq-2"), [])
+            clock.now += 1
+            await s.until(lambda ev: self.expired(s, "srq-2"))
+            self.assertEqual(self.expired(s, "srq-2"), ["timeout"])
+            self.assertEqual(sent, [])
+
+    async def test_an_answer_that_crosses_the_end_is_said_to_be_late(self):
+        async with Env() as env:
+            s = await self.page(env)
+            await s.req("chat.open", bot="kami")
+            self.gateway(env, settle="timeout")
+            await self.raised(env, s, "srq-1", "vault.code")
+            r = await s.req("secure.respond", bot="kami", request_id="srq-1", kind="vault.code", value="1")
+            self.assertEqual(r["error"]["code"], "expired")
+
+    async def test_a_failed_write_is_not_repeated_and_the_card_can_be_typed_again(self):
+        async with Env() as env:
+            s = await self.page(env)
+            await s.req("chat.open", bot="kami")
+            self.gateway(env, fail=True)
+            await self.raised(env, s, "srq-1", "vault.code")
+            r = await s.req("secure.respond", bot="kami", request_id="srq-1", kind="vault.code", value=CANARY)
+            self.assertEqual(r["error"], {"code": "not_sent", "message": "The answer did not reach Hermes."})
+            sent = self.gateway(env)
+            await asyncio.sleep(0.1)
+            self.assertEqual(sent, [])
+            self.assertTrue((await s.req("secure.respond", bot="kami", request_id="srq-1", kind="vault.code", value="2"))["ok"])
+            self.assertEqual([f["result"]["value"] for f in sent], ["2"])
+
+    async def test_a_lost_gateway_closes_the_card(self):
+        async with Env() as env:
+            s = await self.page(env)
+            await s.req("chat.open", bot="kami")
+            await self.raised(env, s, "srq-1", "vault.code")
+            conn = env.bridge.conns["kami"]
+            await env.bridge._drop(conn)
+            await s.until(lambda ev: self.expired(s, "srq-1"))
+            self.assertEqual((self.expired(s, "srq-1"), conn.secure), (["cancelled"], {}))
+
+
+class WhoCanAnswer(SecureCase):
+    async def test_declined_at_once_when_no_page_can_draw_it(self):
+        async with Env() as env:
+            s = await self.page(env, ready=False)  # an older page, or one that is not a secure context
+            await s.req("chat.open", bot="kami")
+            sent = self.gateway(env)
+            for kind in PROMPTS:
+                env.clients["kami"].events.put_nowait(ask(f"srq-{kind}", kind))
+                await self.declined(sent, f"srq-{kind}")
+            self.assertFalse([e for e in s.events if e["event"] == "secure.request"])
+            r = await s.req("secure.respond", bot="kami", request_id="srq-sudo", kind="sudo", value="x")
+            self.assertEqual(r["error"]["code"], "not_open")
+
+    async def test_a_phone_may_answer_a_login_and_a_code_only(self):
+        self.assertEqual(ob.SECURE_PHONE_KINDS, {"vault.save_login", "vault.code"})
+        async with Env() as env:
+            phone = await self.page(env, phone=True)
+            await phone.req("chat.open", bot="kami")
+            sent = self.gateway(env)
+            for kind in PROMPTS:
+                if kind not in ob.SECURE_PHONE_KINDS:  # no computer page is open: nobody could answer
+                    env.clients["kami"].events.put_nowait(ask(f"alone-{kind}", kind))
+                    await self.declined(sent, f"alone-{kind}")
+            sent.clear()
+            await self.page(env)
+            for kind in PROMPTS:
+                with self.subTest(kind=kind):
+                    await self.raised(env, phone, f"srq-{kind}", kind)
+                    for answer in (typed(kind), {"decline": True}):
+                        if kind in ob.SECURE_PHONE_KINDS and "decline" in answer:
+                            continue
+                        r = await phone.req("secure.respond", bot="kami", request_id=f"srq-{kind}", kind=kind, **answer)
+                        self.assertEqual(r["ok"], kind in ob.SECURE_PHONE_KINDS)
+                        if not r["ok"]:
+                            self.assertEqual(r["error"]["code"], "forbidden")
+            self.assertEqual({f["id"] for f in sent}, {"srq-vault.save_login", "srq-vault.code"})
+
+    async def test_a_page_that_never_said_it_is_ready_cannot_answer(self):
+        async with Env() as env:
+            s, old = await self.page(env), await self.page(env, ready=False)
+            await s.req("chat.open", bot="kami")
+            sent = self.gateway(env)
+            await self.raised(env, s, "srq-1", "vault.code")
+            r = await old.req("secure.respond", bot="kami", request_id="srq-1", kind="vault.code", value="1")
+            self.assertEqual(r["error"]["code"], "forbidden")
+            self.assertEqual(sent, [])
+
+    async def test_an_open_card_waits_for_a_reload_and_no_longer(self):
+        async with Env() as env:
+            clock = env.bridge.clock = Clock()
+            s = await self.page(env)
+            await s.req("chat.open", bot="kami")
+            sent = self.gateway(env)
+            await self.raised(env, s, "srq-1", "vault.code")
+            await s.ws.close()
+            await asyncio.sleep(0.05)
+            clock.now += ob.SECURE_GRACE - 1
+            await asyncio.sleep(0.05)
+            self.assertEqual(sent, [])
+            back = await self.page(env)
+            await asyncio.sleep(0.05)
+            clock.now += ob.SECURE_GRACE
+            await asyncio.sleep(0.05)
+            self.assertEqual(sent, [])
+            await back.ws.close()
+            await asyncio.sleep(0.05)
+            clock.now += ob.SECURE_GRACE
+            await self.declined(sent, "srq-1")
+            self.assertEqual(env.bridge.conns["kami"].secure, {})
+
+    async def test_a_prompt_of_no_chat_of_ours_is_declined(self):
+        async with Env() as env:
+            s = await self.page(env)
+            await s.req("chat.open", bot="kami")
+            sent = self.gateway(env)
+            for n, sid in enumerate(("rt-elsewhere", "", None)):
+                env.clients["kami"].events.put_nowait(ask(f"srq-{n}", "vault.code", sid=sid))
+                await self.declined(sent, f"srq-{n}")
+
+    async def test_read_only_never_takes_one(self):
+        async with Env() as env:
+            s = await self.page(env)
+            await s.req("chat.open", bot="kami")
+            sent = self.gateway(env)
+            env.bridge.read_only = True
+            env.clients["kami"].events.put_nowait(ask("srq-1", "vault.code"))
+            await self.declined(sent, "srq-1")
+
+    async def test_another_computers_bot_is_refused_here(self):
+        bridge = ob.Bridge(token="t")
+        self.assertIn("secure.respond", ob.PEER_REFUSED)
+        self.assertNotIn("secure.ready", ob.PEER_FORWARD)
+        link = ob.PeerLink("mac", "Mac mini", "demo@host.example", "ws://127.0.0.1:1/?token=" + "0" * 32)
+        with mock.patch.object(bridge, "emit", mock.AsyncMock()) as emit:
+            await bridge._peer_event(link, {"event": "secure.request", "bot": "kami", "request_id": "srq-1", "kind": "sudo"})
+            emit.assert_not_awaited()
+
+
+class Replay(SecureCase):
+    def snap(self, *asks):
+        return {"session_id": MAIN_RUNTIME, "stored_session_id": MAIN_STORED, "running": True, "execution_generation": 5,
+                "messages": [], "prompts": [], "open_requests": [{k: a[k] for k in ("id", "method", "params")} for a in asks]}
+
+    async def test_every_prompt_comes_back_after_a_reload_with_the_time_that_is_left(self):
+        asks = [ask(f"srq-{kind}", kind) for kind in PROMPTS]
+        async with Env() as env:
+            clock = env.bridge.clock = Clock()
+            s = await self.page(env)
+            await s.req("chat.open", bot="kami")
+            sent = self.gateway(env)
+            for kind in PROMPTS:
+                await self.raised(env, s, f"srq-{kind}", kind)
+            clock.now += 50
+            await s.ws.close()
+            env.clients["kami"].answers["session.resume"] = self.snap(*asks)
+            back = await self.page(env)
+            await back.req("chat.open", bot="kami")
+            await back.until(lambda ev: sum(e["event"] == "secure.request" for e in ev) == len(PROMPTS))
+            left = {e["kind"]: e["left_s"] for e in back.events if e["event"] == "secure.request"}
+            self.assertEqual(left, {k: t - 50 for k, t in ob.SECURE_TIMEOUTS.items()})
+            r = await back.req("secure.respond", bot="kami", request_id="srq-secret", kind="secret", value="v")
+            self.assertEqual((r["result"], len(sent)), ({"status": "taken"}, 1))
+
+    async def test_a_prompt_older_than_this_bridge_says_no_time(self):
+        async with Env(answers={"session.resume": self.snap(ask("srq-1", "vault.save_login"))}) as env:
+            s = await self.page(env)
+            await s.req("chat.open", bot="kami")
+            await s.until(lambda ev: any(e["event"] == "secure.request" for e in ev))
+            self.assertNotIn("left_s", next(e for e in s.events if e["event"] == "secure.request"))
+
+    async def test_a_prompt_that_ended_during_the_read_is_not_drawn(self):
+        async with Env(answers={"session.resume": self.snap(ask("srq-1", "vault.code"), ask("srq-2", "vault.code"))}) as env:
+            bridge = env.bridge
+            with mock.patch.object(bridge, "emit", mock.AsyncMock()) as emit:
+                reply = await bridge.op_chat_open({"bot": "kami"})
+                conn = bridge.conns["kami"]
+                await bridge._on_frame(conn, {"jsonrpc": "2.0", "method": "event", "params": {
+                    "type": "request.cancel", "session_id": MAIN_RUNTIME, "payload": {"id": "srq-1", "reason": "timeout"}}})
+                await reply.after()
+                drawn = [c.kwargs["request_id"] for c in emit.await_args_list if c.args[0] == "secure.request"]
+            self.assertEqual((drawn, set(conn.secure)), (["srq-2"], {"srq-2"}))
+
+
+class SiteLine(SecureCase):
+    def test_the_site_comes_from_the_origin_and_shows_its_ascii_name(self):
+        for origin, host, reads in (
+            ("https://example.com", "example.com", None),
+            ("http://127.0.0.1:8123", "127.0.0.1:8123", None),
+            ("https://[::1]:9", "[::1]:9", None),
+            ("https://EXAMPLE.com", "example.com", None),
+            ("https://\u0430pple.com", "xn--pple-43d.com", "\u0430pple.com"),
+            ("https://xn--pple-43d.com", "xn--pple-43d.com", "\u0430pple.com"),
+        ):
+            with self.subTest(origin=origin):
+                site = ob.secure_site(origin)
+                self.assertEqual((site["host"], site.get("reads_as")), (host, reads))
+                self.assertTrue(site["origin"].isascii())
+
+    def test_an_unreadable_site_has_no_card(self):
+        for origin in (None, 5, "", "example.com", "file:///etc", "javascript:alert(1)", "https://", "https://a@b.com",
+                       "https://a.com/login", "https://a.com?x", "https://a.com#x", "https://a b.com", "https://a.com\n",
+                       "https://a.com:99999", "https://a\u202eb.com", "https://" + "a" * 600):
+            with self.subTest(origin=origin):
+                self.assertIsNone(ob.secure_site(origin))
+        self.assertIsNone(ob.secure_card("vault.code", {"site": "a.com/x"}))
+        self.assertIsNone(ob.secure_card("vault.code", {"site": "Your bank"}))
+        self.assertIsNone(ob.secure_card("secret", {"env_var": "A=B", "prompt": "x"}))
+        self.assertIsNone(ob.secure_card("sudo", {"command": "x" * (ob.SECURE_COMMAND_MAX + 1)}))
+
+    def test_the_site_name_beside_the_origin_is_never_used(self):
+        card = ob.secure_card("vault.save_login", {"origin": "https://evil.test", "site": "bank.example"})
+        self.assertEqual(card, {"origin": "https://evil.test", "host": "evil.test"})
+
+    def test_written_words_are_one_bounded_plain_line(self):
+        card = ob.secure_card("secret", {"env_var": "K", "prompt": "a\n\u202eb\x1b[31m" + "x" * 900})
+        self.assertTrue(card["words"].startswith("a b [31m"))
+        self.assertEqual(len(card["words"]), 300)
+
+
+class NoCopies(SecureCase):
+    async def test_the_value_is_in_no_event_reply_log_or_file(self):
+        """The canary goes through every path: taken, refused, a write that fails, a late answer, a lost link."""
+        records: list[str] = []
+
+        class Keep(logging.Handler):
+            def emit(self, record):
+                records.append(self.format(record))
+
+        keep, root = Keep(logging.DEBUG), logging.getLogger()
+        self.addCleanup(root.setLevel, root.level)
+        self.addCleanup(root.removeHandler, keep)
+        root.setLevel(logging.INFO)  # as the bridge runs
+        root.addHandler(keep)
+        async with Env() as env:
+            s, watcher = await self.page(env), await self.page(env, phone=True)
+            await s.req("chat.open", bot="kami")
+            replies = []
+            for kind in PROMPTS:
+                for name, gateway, params in (
+                    ("taken", {}, typed(kind)),
+                    ("failed", {"fail": True}, typed(kind)),
+                    ("late", {"settle": "timeout"}, typed(kind)),
+                    ("quiet", {"settle": None}, typed(kind)),
+                    ("refused", {}, typed(kind, CANARY + "\n")),
+                    ("surrogate", {}, typed(kind, CANARY + "\ud800")),
+                    ("closed", {}, {**typed(kind), "session": "nope"}),
+                ):
+                    self.gateway(env, **gateway)
+                    rid = f"srq-{name}-{kind}"
+                    await self.raised(env, s, rid, kind)
+                    replies.append(await s.req("secure.respond", bot="kami", request_id=rid, kind=kind, **params))
+            replies.append(await s.req("secure.nope", **typed("sudo")))
+            replies.append(await s.req("secure.respond", **typed("sudo")))
+            await env.bridge._drop(env.bridge.conns["kami"])
+            await asyncio.sleep(0.05)
+            files = "".join(f.read_text(errors="replace") for f in env.home.rglob("*") if f.is_file())
+            kept = repr([vars(c) for c in env.bridge.conns.values()]) + repr(vars(env.bridge))
+            seen = json.dumps([s.events, watcher.events, replies], ensure_ascii=False) + "\n".join(records) + files + kept
+        self.assertEqual(sum(r["ok"] for r in replies), 2 * len(PROMPTS))
+        self.assertIn("secure.request", seen)
+        for piece in (CANARY, CANARY.encode("unicode_escape").decode(), "c4nary", "person@example.test"):
+            self.assertNotIn(piece, seen)

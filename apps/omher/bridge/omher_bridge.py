@@ -17645,6 +17645,8 @@ PEER_REFUSED = {
     # rule 75: routes live in the config of the computer whose gateway serves the bot
     "bots.routes": "Where a bot replies is set on the computer it runs on; {label}'s bots run on another one.",
     "bots.routes_set": "Where a bot replies is set on the computer it runs on; {label}'s bots run on another one.",
+    # rule 121: a login, code, key or password is taken only by the omher on the computer the bot runs on
+    "secure.respond": "A login, code, key or password for {label}'s bots is entered in omher on {label} itself.",
 }
 
 
@@ -19256,6 +19258,136 @@ def _clean_bg_waiting(row: dict) -> dict:
     return {k: v for k, v in row.items() if k != "bg_waiting"}
 
 
+# ---------------------------------------------------------------- secure prompts (BOUNDARY rule 121)
+# Hermes asks the person for a login, a one-time code, a manager's master password, a skill's key or the sudo password
+# with a server->client request; the value belongs in the JSON-RPC response and nowhere else. The page sends it with one
+# op (`secure.respond`) and the bridge writes it into that response: never into an event, a log line, an error text, a
+# file or a retry. An exception raised while a value is in hand is replaced, never logged or passed on: the text of
+# some (UnicodeEncodeError) holds the whole string.
+
+# method -> the seconds Hermes waits. The request does not carry them, so they are Hermes 1.0.6's own constants:
+# SAVE_LOGIN_TIMEOUT_S, CODE_TIMEOUT_S and UNLOCK_TIMEOUT_S (gateway/session_vault_prompt.py), SECRET_TIMEOUT_S
+# (gateway/session_secret_prompt.py) and SUDO_TIMEOUT_S (gateway/session_sudo_prompt.py).
+SECURE_TIMEOUTS = {"vault.save_login": 180.0, "vault.code": 180.0, "vault.unlock_prompt": 120.0,
+                   "secret": 120.0, "sudo": 120.0}
+SECURE_PHONE_KINDS = frozenset({"vault.save_login", "vault.code"})  # the others are taken on the computer only
+SECURE_VALUE_MAX = 4096
+SECURE_COMMAND_MAX = 64 * 1024  # a longer sudo command is declined, never shown cut
+SECURE_GRACE = 10.0    # how long an open card waits for a page that can answer it (a reload) before it is declined
+SECURE_POLL = 1.0      # how often an open card looks for such a page and at its deadline
+SECURE_CONFIRM = 5.0   # how long an answer waits for Hermes to say it took it
+SECURE_SEEN_MAX = 256
+_SECURE_HOST = re.compile(r"(?:[a-z0-9_-]{1,63}\.)*[a-z0-9_-]{1,63}\.?|\[[0-9a-f:.]{2,45}\]")
+_SECURE_ENV = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
+_SECURE_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def secure_site(origin) -> dict | None:
+    """The site line of a card from the origin Hermes read off the page: ``{origin, host}`` in ASCII (an international
+    name as punycode, which no look-alike letter can imitate) and, only for such a name, ``reads_as`` with its
+    letters. None for anything that is not a plain http(s) origin: a card that cannot say where is not shown."""
+    if not isinstance(origin, str) or len(origin) > 512 or _SECURE_CONTROL.search(origin):
+        return None
+    try:
+        parts = urlsplit(origin)
+        port, host = parts.port, parts.hostname
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or not host or "@" in parts.netloc:
+        return None
+    if parts.path not in ("", "/") or parts.query or parts.fragment:
+        return None
+    if ":" in host:
+        host = f"[{host}]"
+    elif not host.isascii():
+        try:
+            wire = host.encode("idna")
+            if wire.decode("idna") != host:  # a name this codec would turn into another one
+                return None
+            host = wire.decode("ascii")
+        except UnicodeError:
+            return None
+    if len(host) > 253 or not _SECURE_HOST.fullmatch(host):
+        return None
+    out = {"origin": f"{parts.scheme}://{host}{f':{port}' if port else ''}", "host": f"{host}{f':{port}' if port else ''}"}
+    if any(label.startswith("xn--") for label in host.split(".")):
+        try:
+            reads = host.encode("ascii").decode("idna")
+        except UnicodeError:
+            reads = ""
+        if reads and reads != host:
+            out["reads_as"] = reads
+    return out
+
+
+def secure_words(value, limit: int) -> str:
+    """Words a skill or the bot wrote, as one bounded plain line (the card labels them as such)."""
+    text = "".join(c if c.isprintable() else " " for c in value) if isinstance(value, str) else ""
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "\u2026"
+
+
+def secure_card(kind: str, params: dict) -> dict | None:
+    """What the page may draw of one request, or None when the card could not say truthfully what it asks for."""
+    if kind == "vault.save_login":
+        return secure_site(params.get("origin"))
+    if kind == "vault.code":
+        host = params.get("site")  # Hermes sends the page's origin without its scheme here
+        site = secure_site(f"https://{host}") if isinstance(host, str) and "/" not in host else None
+        if site is None:
+            return None
+        del site["origin"]
+        words = secure_words(params.get("hint"), 300)
+        return {**site, **({"words": words} if words else {})}
+    if kind == "vault.unlock_prompt":
+        name = secure_words(params.get("display_name"), 64)
+        return {"name": name} if name else None
+    if kind == "secret":
+        env = params.get("env_var")
+        if not isinstance(env, str) or not _SECURE_ENV.fullmatch(env):
+            return None
+        meta = params.get("metadata") if isinstance(params.get("metadata"), dict) else {}
+        words = [secure_words(params.get("prompt"), 300), secure_words(meta.get("required_for"), 300),
+                 secure_words(meta.get("help"), 500)]
+        skill = secure_words(meta.get("skill_name"), 64)
+        said = "\n".join(dict.fromkeys(w for w in words if w))
+        return {"env_var": env, **({"skill": skill} if skill else {}), **({"words": said} if said else {})}
+    command = params.get("command")
+    if not isinstance(command, str) or not command.strip() or len(command) > SECURE_COMMAND_MAX:
+        return None
+    return {"command": command}
+
+
+def secure_value(kind: str, p: dict) -> str | None:
+    """The one string Hermes reads as the answer, from what the person typed ("" declines); None when it is not one."""
+    if p.get("decline") is True:
+        return ""
+    fields = (p.get("identifier"), p.get("password")) if kind == "vault.save_login" else (p.get("value"),)
+    for text in fields:
+        if not isinstance(text, str) or not text.strip() or len(text) > SECURE_VALUE_MAX or _SECURE_CONTROL.search(text):
+            return None
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError:
+            return None
+    if kind == "vault.save_login":
+        return json.dumps({"identifier": fields[0].strip(), "password": fields[1]})
+    return fields[0]
+
+
+class SecureAsk:
+    """One open secure prompt of a connection: what it is, whose chat it was raised in and when. Never a value."""
+
+    def __init__(self, kind: str, session: str | None, asked_at: float | None):
+        self.kind, self.session, self.asked_at = kind, session, asked_at
+        self.sending = False
+        self.settled: asyncio.Future = asyncio.get_running_loop().create_future()
+
+    def end(self, reason: str) -> None:
+        if not self.settled.done():
+            self.settled.set_result(reason)
+
+
 class PromptReply:
     """A single reply in flight. The gateway can settle the prompt before answering its RPC."""
 
@@ -19607,6 +19739,7 @@ class Conn:
         self.clarify_batch: bool | None = None  # the gateway asks a multi-question clarify as one request
         self.device_bridge: bool | None = None  # rule 92: gateway supports client.capabilities {device} & device.* asks
         self.device_requests: dict[str, tuple[Any, str, str | None]] = {}  # rid -> (raw_jsonrpc_id, method, session_tag)
+        self.secure: dict[str, SecureAsk] = {}  # rule 121: open secure prompts by request id
         self.staged_attachments: dict[str, tuple[str, dict[str, str]]] = {}  # opaque attachment_id -> (session_id, {path, mime})
         self.watch_names: set[str] = set()  # names of the channel watches (collector jobs) that deliver into this Bot Chat
         # rule 59: pending admission id -> {found, bound, tries, shown}: the teammate's message it is, whether Hermes'
@@ -19792,6 +19925,8 @@ class Bridge:
         # drawn live before its sender's ack was seen, drawn again with that bot once the ack comes
         self.unproved: dict[str, tuple[str, str, dict]] = {}
         self.clients: set = set()
+        self.secure_pages: dict[object, bool] = {}  # rule 121: pages that said they can take a value -> is it a phone
+        self._secure_seen: dict[tuple[str, str], float] = {}  # (bot, request id) -> when its frame first came
         self._send_locks: dict[object, asyncio.Lock] = {}
         self._broadcasts = 0
         self.server = None
@@ -19824,6 +19959,7 @@ class Bridge:
             "subagents.roster": self.op_subagents_roster,
             "delegation.status": self.op_delegation_status, "delegation.pause": self.op_delegation_pause,
             "approval.respond": self.op_approval_respond, "clarify.respond": self.op_clarify_respond,
+            "secure.ready": self.op_secure_ready, "secure.respond": self.op_secure_respond,
             "device.declare": self.op_device_declare, "device.respond": self.op_device_respond,
             "elsewhere.list": self.op_elsewhere_list,
             "routines.list": self.op_routines_list, "models.options": self.op_models_options,
@@ -20064,6 +20200,7 @@ class Bridge:
             pass
         finally:
             self.clients.discard(ws)
+            self.secure_pages.pop(ws, None)
             for key in [k for k in self._node_subs if k[0] is ws]:
                 self._cancel_node_sub(key)
             for conn in self.conns.values():
@@ -20130,6 +20267,8 @@ class Bridge:
                 out = await self.op_chat_persistent(frame, ws)
             elif frame["op"] == "runs.node_session_sub":
                 out = await self.op_runs_node_session_sub(frame, ws)
+            elif frame["op"] == "secure.ready" or (frame["op"] == "secure.respond" and fn != self._peer_op):
+                out = await fn(frame, ws)
             else:
                 out = await fn(frame)
             after = None
@@ -20413,6 +20552,10 @@ class Bridge:
         conn.device_bridge = None
         dropped_device = list(conn.device_requests.items())
         conn.device_requests.clear()
+        dropped_secure = dict(conn.secure)
+        conn.secure.clear()
+        for ask in dropped_secure.values():
+            ask.end("lost")
         conn.staged_attachments.clear()
         if bg_watch is not None and bg_watch is not asyncio.current_task():
             bg_watch.cancel()
@@ -20436,6 +20579,11 @@ class Bridge:
             for rid, (_raw_id, _method, session_tag) in dropped_device:
                 await self.emit("device.expired", conn.name, request_id=rid, reason="disconnected",
                                 **({"session": session_tag} if session_tag else {}))
+                if not current_loss():
+                    return
+            for rid, ask in dropped_secure.items():  # Hermes hands a prompt it still waits on over again on the next read
+                await self.emit("prompt.expired", conn.name, request_id=rid, reason="cancelled",
+                                **({"session": ask.session} if ask.session else {}))
                 if not current_loss():
                     return
             for f in folders:
@@ -20627,6 +20775,8 @@ class Bridge:
             elif method in ("device.authorize", "device.exec", "device.cancel", "device.release"):
                 if isinstance(rid, (str, int)) and not isinstance(rid, bool):
                     await self._device_request(conn, frame)
+            elif method in SECURE_TIMEOUTS and isinstance(rid, str):
+                await self._secure_request(conn, frame)
             elif rid is None or type(rid) in (str, int, float):
                 # Hermes counts -32601 as this viewer declining, so another viewer can still answer.
                 await self._send_gateway_response(conn, {
@@ -20650,6 +20800,9 @@ class Bridge:
                 reason = str(payload.get("reason") or "cancelled")
                 await self.emit("device.expired", conn.name, request_id=rid, reason=reason,
                                 **({"session": session_tag} if session_tag else {}))
+                return
+            if rid and rid in conn.secure:
+                await self._secure_end(conn, rid, str(payload.get("reason") or ""))
                 return
         if typ == "sessions.changed":
             profiles = payload.get("profiles")
@@ -21569,6 +21722,18 @@ class Bridge:
                     await self._attach_main(conn, False)
         return conn.main_id
 
+    @staticmethod
+    def _open_asks(snap: dict) -> list[dict]:
+        """The asks of a session read that Hermes still waits on and omher has a card for, oldest first."""
+        return [x for x in (snap.get("open_requests") or []) if isinstance(x, dict) and isinstance(x.get("id"), str)
+                and (x.get("method") == "clarify" or x.get("method") in SECURE_TIMEOUTS)]
+
+    async def _replay_ask(self, conn: Conn, ask: dict) -> None:
+        if ask["method"] == "clarify":
+            await self._batch_clarify(conn, ask)
+        else:
+            await self._secure_request(conn, ask, replay=True)
+
     def _resume_prompts(self, conn: Conn, snap: dict, chat: FolderChat | None = None):
         """Track the snapshot before history reads yield. Live events and responses can retire an ask
         until its turn to be sent, including while another ask is being delivered."""
@@ -21577,8 +21742,7 @@ class Bridge:
         previous = t.generation
         prompts = {("prompt", str(x["prompt_id"])): x for x in (snap.get("prompts") or [])
                    if isinstance(x, dict) and x.get("prompt_id")}
-        prompts.update({("batch", x["id"]): x for x in (snap.get("open_requests") or [])
-                        if isinstance(x, dict) and x.get("method") == "clarify" and isinstance(x.get("id"), str)})
+        prompts.update({("batch", x["id"]): x for x in self._open_asks(snap)})
         pending = t.prompt_replay = {key: x.get("execution_generation", generation) for key, x in prompts.items()}
         admission = t.resume_admission = _started_admission(snap)
         if not pending:
@@ -21597,7 +21761,7 @@ class Bridge:
                 if (generation is not None or previous != t.generation) and gen is not None and t.generation != gen:
                     continue
                 if kind == "batch":
-                    await self._batch_clarify(conn, x)
+                    await self._replay_ask(conn, x)
                 else:
                     self._track_prompt(t, pid, gen)
                     if x.get("kind") == "clarify":
@@ -22993,6 +23157,125 @@ class Bridge:
         await self._reply_prompt(conn, main, chat, rid, send)
         return {}
 
+    # ------------------------------------------------------------ secure prompts (rule 121)
+
+    async def op_secure_ready(self, p, ws) -> dict:
+        """A page says it can take a value: it is a secure context and draws the cards. Until one has, every secure
+        prompt is declined at once, so a bot never waits on a card nobody sees (an older page, the push watcher and
+        another computer's omher never say it)."""
+        if ws in self.clients:
+            self.secure_pages[ws] = self._is_phone_ws(ws)
+        return {}
+
+    def _secure_page(self, kind: str) -> bool:
+        """Whether a connected page can answer this kind of prompt."""
+        return not self.read_only and any(not phone or kind in SECURE_PHONE_KINDS for phone in self.secure_pages.values())
+
+    async def _secure_decline(self, conn: Conn, rid: str) -> None:
+        # Hermes counts -32601 as this viewer declining, so another viewer can still answer.
+        with contextlib.suppress(Exception):
+            await self._send_gateway_response(conn, {
+                "jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "Method not found"}})
+
+    async def _secure_request(self, conn: Conn, frame: dict, *, replay: bool = False) -> None:
+        """One of Hermes' secure prompts, live or handed over again by a session read (``replay``): a card for the
+        chat it was raised in, or a decline. Only the main chat's and this bridge's own chats' prompts are shown."""
+        rid, kind = frame["id"], frame["method"]
+        params = frame.get("params") if isinstance(frame.get("params"), dict) else {}
+        sid, chat = params.get("session_id"), None
+        if not sid or sid not in conn.main_ids:
+            chat = next((f for f in conn.folders.values() if sid and sid in f.ids), None)
+            if chat is None:
+                return None if replay else await self._secure_decline(conn, rid)
+        card = secure_card(kind, params)
+        if card is None or (not replay and not self._secure_page(kind)):
+            log.info("secure prompt %s declined: %s", kind, "unreadable" if card is None else "no page can take it")
+            return await self._secure_decline(conn, rid)
+        if not replay:
+            self._secure_seen.setdefault((conn.name, rid), self.clock())
+            while len(self._secure_seen) > SECURE_SEEN_MAX:
+                self._secure_seen.pop(next(iter(self._secure_seen)))
+        asked_at = self._secure_seen.get((conn.name, rid))  # None: raised before this bridge started
+        ask = conn.secure.get(rid)
+        if ask is None:
+            ask = conn.secure[rid] = SecureAsk(kind, chat.id if chat else None, asked_at)
+            self._spawn(self._secure_guard(conn, rid, ask))
+        if ask.sending:
+            return
+        if chat is None and conn.persistent:
+            conn.persistent.hold("A decision needs your attention")
+        left = {} if asked_at is None else {"left_s": round(max(0.0, asked_at + SECURE_TIMEOUTS[kind] - self.clock()), 1)}
+        await self._chat_emit(conn, chat, "secure.request", request_id=rid, kind=kind, **card, **left,
+                              **({} if kind in SECURE_PHONE_KINDS else {"computer_only": True}))
+
+    async def _secure_guard(self, conn: Conn, rid: str, ask: SecureAsk) -> None:
+        """Ends an open card nobody can answer any more: no page that could for SECURE_GRACE, or past its deadline."""
+        unseen = None
+        while conn.secure.get(rid) is ask:
+            await asyncio.sleep(SECURE_POLL)
+            if conn.secure.get(rid) is not ask or ask.sending:
+                continue
+            if ask.asked_at is not None and self.clock() - ask.asked_at >= SECURE_TIMEOUTS[ask.kind]:
+                return await self._secure_end(conn, rid, "timeout")
+            if self._secure_page(ask.kind):
+                unseen = None
+                continue
+            unseen = self.clock() if unseen is None else unseen
+            if self.clock() - unseen >= SECURE_GRACE:
+                await self._secure_decline(conn, rid)
+                return await self._secure_end(conn, rid, "")
+
+    async def _secure_end(self, conn: Conn, rid: str, reason: str) -> None:
+        ask = conn.secure.pop(rid, None)
+        if ask is None:
+            return
+        reason = reason if reason in ("timeout", "resolved") else "cancelled"
+        chat = conn.folders.get(ask.session) if ask.session else None
+        (chat or conn).prompt_replay.pop(("batch", rid), None)
+        ask.end(reason)
+        await self.emit("prompt.expired", conn.name, request_id=rid, reason=reason,
+                        **({"session": ask.session} if ask.session else {}))
+
+    async def op_secure_respond(self, p, ws) -> dict:
+        """The person's answer to one secure prompt, written into Hermes' response frame and kept nowhere. It is taken
+        once, from a page that may answer that kind, for the bot and chat the prompt was raised in. It is never sent
+        again: when it did not get through, the person types it again. ``status``: ``taken`` or ``declined`` (Hermes
+        closed the prompt as answered), ``unconfirmed`` (written, but Hermes did not say so)."""
+        rid, bot, session = p.get("request_id"), p.get("bot"), p.get("session")
+        conn = self.conns.get(bot) if isinstance(bot, str) else None
+        ask = conn.secure.get(rid) if conn is not None and isinstance(rid, str) else None
+        if ask is None or ask.session != session or ask.kind != p.get("kind"):
+            raise BridgeError("not_open", "This request is no longer open in this chat.")
+        phone = self.secure_pages.get(ws)
+        if phone is None:
+            raise BridgeError("forbidden", "This page may not take a password.")
+        if (phone or self._is_phone_ws(ws)) and ask.kind not in SECURE_PHONE_KINDS:
+            raise BridgeError("forbidden", "Enter this on your computer.")
+        if ask.sending:
+            raise BridgeError("busy", "An answer to this request is already on its way.")
+        if ask.asked_at is not None and self.clock() - ask.asked_at >= SECURE_TIMEOUTS[ask.kind]:
+            raise BridgeError("expired", "The time to answer has run out.")
+        value = secure_value(ask.kind, p)
+        if value is None:
+            raise BridgeError("bad_value", "That cannot be used as an answer.")
+        ask.sending, declined = True, value == ""
+        try:
+            await self._send_gateway_response(conn, {"jsonrpc": "2.0", "id": rid, "result": {"value": value}})
+        except Exception:
+            ask.sending = False
+            raise BridgeError("not_sent", "The answer did not reach Hermes.") from None
+        finally:
+            del value
+        try:
+            reason = await asyncio.wait_for(asyncio.shield(ask.settled), SECURE_CONFIRM)
+        except TimeoutError:
+            reason = "lost"
+            if conn.secure.get(rid) is ask:
+                await self._secure_end(conn, rid, "resolved")
+        if reason in ("timeout", "cancelled"):
+            raise BridgeError("expired", "The request ended before the answer arrived.")
+        return {"status": "unconfirmed" if reason == "lost" else "declined" if declined else "taken"}
+
     # ------------------------------------------------------------ reverse user_device bridge (rule 92)
 
     async def _send_gateway_response(self, conn: Conn, frame: dict) -> None:
@@ -23355,8 +23638,7 @@ class Bridge:
                   "messages": chat_messages(snap.get("messages"), running=running) + waiting, "running": running,
                   "lost": lost}
         prompts = [x for x in (snap.get("prompts") or []) if isinstance(x, dict) and x.get("prompt_id")]
-        asks = [x for x in (snap.get("open_requests") or [])
-                if isinstance(x, dict) and x.get("method") == "clarify" and isinstance(x.get("id"), str)]
+        asks = self._open_asks(snap)
 
         async def replay():
             for x in prompts:
@@ -23364,7 +23646,7 @@ class Bridge:
                 self._track_prompt(chat, pid, x.get("execution_generation"))
                 await (self._emit_clarify if x.get("kind") == "clarify" else self._emit_approval)(conn, pid, x, chat)
             for x in asks:
-                await self._batch_clarify(conn, x)
+                await self._replay_ask(conn, x)
         return Reply(result, replay if prompts or asks else None)
 
     async def op_folder_close(self, p) -> dict:
@@ -23927,8 +24209,7 @@ class Bridge:
                 "lost": lost,
             }
             prompts = [x for x in (snap.get("prompts") or []) if isinstance(x, dict) and x.get("prompt_id")]
-            asks = [x for x in (snap.get("open_requests") or [])
-                    if isinstance(x, dict) and x.get("method") == "clarify" and isinstance(x.get("id"), str)]
+            asks = self._open_asks(snap)
 
             async def replay():
                 for x in prompts:
@@ -23936,7 +24217,7 @@ class Bridge:
                     self._track_prompt(chat, pid, x.get("execution_generation"))
                     await (self._emit_clarify if x.get("kind") == "clarify" else self._emit_approval)(conn, pid, x, chat)
                 for x in asks:
-                    await self._batch_clarify(conn, x)
+                    await self._replay_ask(conn, x)
             return Reply(result, replay if prompts or asks else None)
 
         return await self._coalesce_open(("her", bot_name), run,
@@ -28507,6 +28788,8 @@ class Bridge:
         if not isinstance(event, str) or not isinstance(bot, str) or not PEER_BOT.fullmatch(bot):
             return
         if event == "platforms.update":  # this computer says it itself when its own ask lands (rule 45)
+            return
+        if event == "secure.request":  # rule 121: entered on that computer; no card here, and nothing here answers it
             return
         known = link.threads.setdefault(bot, set())
         # Bot-created threads announce themselves with thread.split instead of thread.added. Learn the id before

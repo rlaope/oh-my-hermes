@@ -1839,7 +1839,8 @@ class DocPins(unittest.TestCase):
         # 118: TermChat, ordered term_queue, agents.catalog, VAD/tidy/browser-speech voice, stdlib telemetry, local cache.
         # 119: Spaces shows Hermes project threads alongside terminals, starts threads in project folder, moves via session.workspace.move.
         # 120: terminal themes as checked data files a person and an agent edit; pictures from the shell's dialog, never a path.
-        self.assertTrue(6 <= len(rules) <= 120, len(rules))
+        # 121: Hermes' secure prompts on a card in the chat; the value goes only into the response frame, never stored.
+        self.assertTrue(6 <= len(rules) <= 121, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -5182,7 +5183,7 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
         # rule 52: a peer bot's computer use would act on that computer's screen; rule 54: voice is for a bot here only;
         # rule 71: a bot's backup models are set on the computer it runs on; rule 73: its credential pool is read there;
         # rule 74: its Kanban items; rule 76: a bot is deleted there too; rule 75: its routes are read there; rule 78: and
-        # changed there
+        # changed there; rule 121: a login, code, key or password is entered on that computer
         self.assertEqual(re.findall(r'^    "([a-z._]+)":', refused, re.M),
                          ["folder.open", "folder.close", "folder.resume", "bots.restart", "computer.bot", "computer.toggle",
                           "voice.info", "voice.transcribe", "voice.speak",
@@ -5191,7 +5192,7 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
                           "voice.tts.start", "voice.tts.feed", "voice.tts.finish", "voice.tts.stop",
                           "fallback.get", "fallback.set", "accounts.pool",
                           "kanban.list", "kanban.show", "kanban.comment", "kanban.unblock", "bots.delete", "bots.routes",
-                          "bots.routes_set"])
+                          "bots.routes_set", "secure.respond"])
         forward = self.bridge.split("PEER_FORWARD = frozenset({", 1)[1].split("})", 1)[0]
         for op in ("folder.open", "folder.close", "folder.resume", "bots.restart", "accounts.list", "sessions.start", "usage.read"):
             self.assertNotIn(f'"{op}"', forward, op)
@@ -10794,3 +10795,53 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         resolve_body = ast.unparse(self.fns["_resolve_bot_project_cwd"])
         self.assertIn("conn.projects", resolve_body)
         self.assertIn("os.path.isdir", resolve_body)
+
+
+class SecurePromptsAreRule121(unittest.TestCase):
+    """Rule 121: a login, code, key or password goes from its card into Hermes' response frame and nowhere else."""
+
+    KINDS = {"vault.save_login": 180.0, "vault.code": 180.0, "vault.unlock_prompt": 120.0, "secret": 120.0, "sudo": 120.0}
+
+    def setUp(self) -> None:
+        self.src, self.tree, self.fns = _bridge_ast()
+
+    def _const(self, name: str) -> ast.expr:
+        return next(n.value for n in self.tree.body if isinstance(n, ast.Assign)
+                    and any(getattr(t, "id", "") == name for t in n.targets))
+
+    def test_the_rule_is_written(self) -> None:
+        text = _flat(DOC.read_text(encoding="utf-8"))
+        for snippet in (
+            "121. A bot that needs a login, a one-time code, a password manager's master password, a skill's key or the sudo password",
+            "through one bridge op, `secure.respond`, into the JSON-RPC response of that request and nowhere else",
+            "Nothing sends a value again",
+            "otherwise it declines at once with `-32601`",
+            "A phone (rule 113) may answer only `vault.save_login` and `vault.code`",
+            "A bot of another computer (rule 13) gets no card here",
+            "never words a model wrote",
+        ):
+            self.assertIn(snippet, text)
+
+    def test_the_kinds_their_time_and_what_a_phone_may_answer(self) -> None:
+        self.assertEqual(ast.literal_eval(self._const("SECURE_TIMEOUTS")), self.KINDS)
+        self.assertEqual(ast.unparse(self._const("SECURE_PHONE_KINDS")),
+                         "frozenset({'vault.save_login', 'vault.code'})")
+        self.assertIn("secure.respond", ast.literal_eval(self._const("PEER_REFUSED")))
+        self.assertNotIn("secure.", ast.unparse(self._const("PEER_FORWARD")))
+
+    def test_one_function_holds_the_value_and_only_writes_it_into_the_response(self) -> None:
+        users = {name for name, fn in self.fns.items()
+                 if any(isinstance(n, ast.Call) and getattr(n.func, "id", "") == "secure_value" for n in ast.walk(fn))}
+        self.assertEqual(users, {"op_secure_respond"})
+        for name in ("op_secure_respond", "secure_value"):
+            calls = {ast.unparse(n.func) for n in ast.walk(self.fns[name]) if isinstance(n, ast.Call)}
+            for banned in ("log.", "print", "self.emit", "self._chat_emit", "open", "self._call", "self._spawn"):
+                self.assertFalse([c for c in calls if c == banned or (banned.endswith(".") and c.startswith(banned))],
+                                 (name, banned))
+        respond = self.fns["op_secure_respond"]
+        reads = [n for n in ast.walk(respond) if isinstance(n, ast.Name) and n.id == "value" and isinstance(n.ctx, ast.Load)]
+        self.assertEqual(len(reads), 3)  # is it usable, is it a decline, and the response frame
+        body = ast.unparse(respond)
+        self.assertEqual(body.count("self._send_gateway_response("), 1)
+        self.assertIn("'result': {'value': value}", body)
+        self.assertIn("from None", body)
