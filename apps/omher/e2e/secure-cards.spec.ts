@@ -235,7 +235,7 @@ test("the password shows only while asked to, and Save leaves the focus on the r
   await expect(page.locator(".secure-done")).toBeFocused();
 });
 
-test("a shown password is hidden when the window loses the focus", async ({ page }) => {
+test("a shown password is hidden when the window loses the focus or the page goes to the background", async ({ page }) => {
   await start(page);
   await ask(page);
   const field = page.getByLabel("Password", { exact: true });
@@ -244,6 +244,18 @@ test("a shown password is hidden when the window loses the focus", async ({ page
   await expect(field).toHaveAttribute("type", "text");
   // what WebKit sends when another app comes to the front: no focusout (seen in the macOS app)
   await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await expect(field).toHaveAttribute("type", "password");
+  await expect(field).toHaveValue(CANARY);
+  // a phone's page sent to the background: hidden, with no blur
+  await page.getByTestId("secure-eye").click();
+  await expect(field).toHaveAttribute("type", "text");
+  const visible = (hidden: boolean) => page.evaluate((hidden) => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+  await visible(false);
+  await expect(field).toHaveAttribute("type", "text");
+  await visible(true);
   await expect(field).toHaveAttribute("type", "password");
   await expect(field).toHaveValue(CANARY);
 });
@@ -383,14 +395,6 @@ test("an Enter that commits Korean does not hand it over", async ({ page }) => {
   await expect(field).toHaveValue("한");
   await page.keyboard.press("Enter");
   await expect.poll(async () => (await answers(page)).map((a: any) => a.value)).toEqual(["한"]);
-});
-
-test("a phone page takes a login but not a computer's password", async ({ page }) => {
-  await page.addInitScript(() => Object.assign(window, { __OMHER_RELAY__: 1 }));
-  await start(page);
-  await ask(page, { kind: "sudo" });
-  await expect(page.getByTestId("secure-elsewhere")).toHaveText("Enter this on your computer. A phone cannot take it, and with only a phone connected the bot is told no at once.");
-  await expect(page.getByTestId("card-secure").locator("input, button")).toHaveCount(0);
 });
 
 test("a page that is not a secure context takes nothing", async ({ page }) => {

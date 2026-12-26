@@ -3,6 +3,7 @@ import { answerSlot, answerSoFar, activityText, askText, chatRoute, chatTarget, 
 import type { Away, BridgeEvent, ChatOpenResult } from "../lib/protocol";
 import { chatScrollKey, getScroll, saveScroll } from "../chat/parts/scrollMemory";
 import { setDraft } from "../app/drafts";
+import { threadKey } from "../threads/types";
 import type { BridgeStatus } from "../lib/bridge";
 
 // The recorded Hermes turn (real-turn-events.json), already converted to protocol events.
@@ -556,6 +557,22 @@ describe("unread", () => {
     expect(s.chats.friren.items.some((i) => i.kind === "routine")).toBe(true);
     s = reduce(s, { type: "select", bot: "friren" });
     expect(s.unread.friren).toBe(0);
+  });
+
+  it("counts the chat the person left for home or a room, until it is on the screen again", () => {
+    const say = (st: AppState, id: string) => run(st, [{ event: "message", bot: "kami", id, text: "done" }]);
+    const inChat = reduce(initialState(), { type: "select", bot: "kami" });
+    const home = say(reduce(inChat, { type: "ui.home" }), "h1");
+    expect(home.unread.kami).toBe(1);
+    expect(reduce(home, { type: "select", bot: "kami" }).unread.kami).toBe(0);
+    expect(reduce(home, { type: "ui.workspace" }).unread.kami).toBe(0); // home's own way back to the chat
+    const room = say(reduce(inChat, { type: "ui.rooms", roomId: "r1" }), "h2");
+    expect(room.unread.kami).toBe(1);
+    expect(reduce(room, { type: "ui.closeSettings" }).unread.kami).toBe(0);
+    const thread = reduce(reduce(inChat, { type: "ui.thread", bot: "kami", thread: "t1" }), { type: "ui.home" });
+    const told = run(thread, [{ event: "message", bot: threadKey("kami", "t1"), id: "h3", text: "done" }]);
+    expect(told.unread[threadKey("kami", "t1")]).toBe(1);
+    expect(reduce(told, { type: "ui.workspace" }).unread[threadKey("kami", "t1")]).toBe(0);
   });
 
   it("a routine run that went fine draws no line and no unread; a failed one does", () => {

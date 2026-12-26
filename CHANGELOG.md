@@ -9,6 +9,15 @@ All notable changes will be documented here.
   Hermes fills in, with an optional 2FA key, and turn 1Password or Bitwarden on or off,
   unlock and lock it. A changed site or username needs the password again. omher keeps no
   copy, and an unlock lasts until you lock it or the bot stops. Not on a phone.
+- **omher's remote address shows bots only.** Every browser there, on a phone or on a
+  computer, now gets a small page for bots and not the desktop page: chats and threads,
+  what needs your answer, Rooms to read and reply in, and settings.
+  - Terminals, coding agents, files, diffs, accounts and bot setup are in omher on the
+    computer. So are files a bot sent that are not a picture, video or sound, the `@`
+    file menu, making a room or changing its settings, and moving a thread to a project.
+  - Notifications no longer tell of account quotas or of a terminal that waits.
+  - The page can use only what one list in omher names. "Always allow", `/yolo`,
+    `/persistent` and a shell check in `/goal` are refused from there.
 - **omher shows every connection on one page.** Settings › Connections lists the
   messengers, apps, model providers, GitHub and GitLab accounts, password managers and
   plugin keys your bots use, with what needs you first. It only reads: it starts no bot
