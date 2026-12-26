@@ -15,7 +15,12 @@ from omh.wrapper.contract import build_chat_interaction_payload
 
 SKILL = "heretic"
 SIBLINGS = ("model-finetuning", "model-compression", "inference-serving", "model-optimization")
-TOOLKIT_PATHS = ("toolkit/README.md", "toolkit/scripts/marker_rate.py", "toolkit/scripts/pareto_pick.py")
+TOOLKIT_PATHS = (
+    "toolkit/README.md",
+    "toolkit/scripts/ablation_config.py",
+    "toolkit/scripts/marker_rate.py",
+    "toolkit/scripts/pareto_pick.py",
+)
 REPO = Path(__file__).resolve().parents[1]
 
 
@@ -101,6 +106,33 @@ class HereticToolkitWiringTests(unittest.TestCase):
         self.assertIn("toolkit/scripts/marker_rate.py", text)
         self.assertIn("toolkit/scripts/pareto_pick.py", text)
         self.assertIn("skill_view(name='omh-heretic', file_path='toolkit/README.md')", text)
+
+    def test_uncensor_runbook_is_registered_and_delivered(self) -> None:
+        from omh.skills.packaging import builtin_skill_reference_templates
+
+        mine = _definition(SKILL)
+        text = " ".join(mine.quality_bar)
+        self.assertIn("toolkit/scripts/ablation_config.py", text)
+        self.assertIn("references/uncensor-runbook.md", text)
+        self.assertIn("heretic-llm", " ".join(mine.safety_rules))
+        references = {
+            t.relative_path: t.content
+            for t in builtin_skill_reference_templates()
+            if t.skill_name == SKILL
+        }
+        runbook = references["references/uncensor-runbook.md"]
+        for phrase in (
+            "pip install -U heretic-llm",
+            "HERETIC_CONFIG_FILE=config.toml heretic",
+            "heretic.modifiers.ara.ARA",
+            "heretic.modifiers.abliteration.Abliteration",
+            "heretic --model",
+            "--evaluate-model",
+            "reproduce.json",
+            "Heretic 1.x configs are",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, runbook)
 
 
 class HereticRoutingTests(unittest.TestCase):

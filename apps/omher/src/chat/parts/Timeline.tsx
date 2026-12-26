@@ -339,7 +339,7 @@ const Transcript = memo(function Transcript({
             onEdit={it === lastUser && !it.error && !it.wait && !it.held ? onEditLast : undefined}
             editKeepsFiles={it === lastUser && keptFiles}
             heldWhy={it.held && chat?.stale ? t("sq.heldReread") : undefined}
-            onRetry={speak && (it.error || it.steerUnknown) && !it.files?.length ? () => void retryMessage(bot.name, it.id) : undefined}
+            onRetry={speak && (it.error || it.steerUnknown) && !(it.unsure && chat?.stale) && !it.files?.length ? () => void retryMessage(bot.name, it.id) : undefined}
             onQueueSend={queuedControls ? () => void queueSteer(it.id, bot.name) : undefined}
             onQueueEdit={queuedControls && !it.reply && !it.files?.length ? () => queueEdit(it.id, bot.name) : undefined}
             onQueueDrop={queuedControls ? () => queueDrop(it.id, bot.name) : undefined}

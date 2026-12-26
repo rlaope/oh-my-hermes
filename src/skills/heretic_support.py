@@ -7,6 +7,7 @@ SKILL_NAME = "heretic"
 TOOLKIT_DIR = "heretic_toolkit"
 TOOLKIT_RESOURCES = (
     "README.md",
+    "scripts/ablation_config.py",
     "scripts/marker_rate.py",
     "scripts/pareto_pick.py",
 )

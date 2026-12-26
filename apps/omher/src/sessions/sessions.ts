@@ -57,7 +57,7 @@ import { setDraft as setUnsent } from "../app/drafts";
 import { getHost, type ChatEvent, type ChatInput, type ConvState, type SessionHost } from "./host";
 import { localBot } from "../peers/peerKey";
 import { modeKnown, remoteOnly } from "../app/remote";
-import { folderKey, getStore, notifyEnabled, notifySessionEvent, notifySessionNote, onBridgeEvent, selectAsks, setChatRoute, setSessionKeyLookup, setTermAskOpen, type OutFile, type SentFile, type Store } from "../state/store";
+import { folderKey, getStore, notifyEnabled, notifySessionEvent, notifySessionNote, onBridgeEvent, selectAsks, sendFailed, setChatRoute, setSessionKeyLookup, setTermAskOpen, type OutFile, type SentFile, type Store } from "../state/store";
 import { aboutOf, ASK_AGENTS, cardAnswers, createAskDebounce, menuKeys, screenAsk, screenMenu, screenPicks, unseen, type ScreenAskKind, type ScreenMenu } from "./term/screenAsk";
 import { BOX_AGENTS, boxScreen, inputBox } from "./term/inputBox";
 import { cleanPrompt, createKeyHold, HOLD_MAX_MS, leavesDraft, passiveReport, type FreshFront, type KeyHold, type Look } from "./termDeliver";
@@ -968,7 +968,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     try {
       await input(id, { kind: "send", text: t, id: lid });
     } catch (e) {
-      st.dispatch({ type: "send.failed", bot: key, id: lid, error: errText(e) });
+      st.dispatch(sendFailed(key, lid, e));
     }
   };
 

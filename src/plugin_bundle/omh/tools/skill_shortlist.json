@@ -1840,12 +1840,11 @@
 "name":"heretic",
 "situation":"Model behavior to change without training",
 "terms":{
-"1":"budget damag defin found gate hedg held hold insid kl low person rank search slop stay styl task tone tool unmodifi verbosity",
-"2":"abliterat abliteration activation agree answer baselin beat behavior benchmark censorship chang contrast decensor everyth fewer free instead keep kept prompt pros purpl reduc refus remov reply say sorry steer suppression sycophantic trial uncensor user vector without",
-"3":"direction directional open run sycophancy",
-"4":"ablation edit refusal scor weight",
-"5":"heretic",
-"6":"model train"
+"1":"budget damag defin found gate hedg held hold insid install itself kl llm low rank search slop stay styl task tone unmodifi verbosity",
+"2":"abliterat abliteration activation agree answer baselin beat behavior benchmark censorship chang contrast decensor everyth fewer free instead keep kept person prompt pros purpl reduc refus remov reply say sorry steer suppression sycophantic trial uncensor user vector without",
+"3":"ablation direction directional open run sycophancy",
+"4":"edit refusal scor weight",
+"6":"heretic model train"
 }
 },
 {

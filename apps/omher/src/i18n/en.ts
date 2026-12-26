@@ -1858,6 +1858,7 @@ export const en = {
   "bub.replyTarget": "Reply target",
   "bub.retry": "Send again",
   "bub.notSent": "Not sent · {error}",
+  "bub.unsure": "Delivery unconfirmed · the bot may already have it",
   "bub.quoteTip": "Show the message this answers",
   "bub.quoteMore": "+{n} earlier",
   "bub.repliedTo": "Replied to {n} of your messages",

@@ -453,6 +453,7 @@ PORTABLE_REFERENCE_PATHS = frozenset({
     'biomedical-evidence/references/full-contract.md',
     'biomedical-evidence/references/procedure.md',
     'biomedical-evidence/references/execution-and-qa.md',
+    'heretic/references/uncensor-runbook.md',
     'molecular-docking/references/full-contract.md',
     'molecular-docking/references/procedure.md',
     'molecular-docking/references/execution-and-qa.md',
@@ -652,6 +653,7 @@ PORTABLE_SUPPORT_PATHS = frozenset({
     'inference-serving/toolkit/README.md',
     'inference-serving/toolkit/scripts/vram_kv_calc.py',
     'heretic/toolkit/README.md',
+    'heretic/toolkit/scripts/ablation_config.py',
     'heretic/toolkit/scripts/marker_rate.py',
     'heretic/toolkit/scripts/pareto_pick.py',
 })

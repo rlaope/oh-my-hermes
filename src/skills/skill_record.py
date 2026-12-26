@@ -69,6 +69,7 @@ from .review_methods import review_method_reference_templates
 from .geospatial_analysis_skill import geospatial_analysis_reference_templates
 from .sprite_forge_skill import sprite_forge_reference_templates
 from .biomedical_evidence_skill import biomedical_evidence_reference_templates
+from .heretic_references import heretic_reference_templates
 from .molecular_docking_skill import molecular_docking_reference_templates
 from .ai_job_search_skill import ai_job_search_reference_templates
 from .model_compression_skill import model_compression_reference_templates
@@ -308,6 +309,7 @@ REFERENCE_PRODUCERS: tuple[Callable[[], list[SkillReferenceTemplate]], ...] = (
     ai_job_search_reference_templates,
     idea_to_deploy_reference_templates,
     llm_app_dev_reference_templates,
+    heretic_reference_templates,
     _procedure_reference_templates,
     _full_contract_reference_templates,
     research_reference_templates,
