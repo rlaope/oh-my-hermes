@@ -10,7 +10,8 @@ import { askOpen, secureTitle, useStore, type SecureAnswer, type SecureFail, typ
 import { composing } from "../../lib/ime";
 import { t, type Key } from "../../i18n";
 import { useAskGate } from "./askGate";
-import { EXPIRED_LABEL, Line, useFocusRequest } from "./Cards.slot";
+import { EXPIRED_LABEL, Line, useFocusRequest } from "./cardParts";
+import { written } from "./written";
 
 const TEXT: Record<SecureKind, { fields: Key[]; go: Key; about: Key }> = {
   "vault.save_login": { fields: ["secure.user", "secure.password"], go: "secure.goLogin", about: "secure.aboutLogin" },
@@ -38,7 +39,14 @@ const KEEP_OUT = {
   "data-1p-ignore": "true", "data-lpignore": "true", "data-bwignore": "true", "data-form-type": "other",
 } as const;
 
-/** Whole seconds Hermes still waits; undefined when the bridge does not know. */
+/** This computer, or the one Hermes runs on: nobody else is on the way. A name that only starts like it is another host. */
+export const loopback = (host: string) => /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?$/.test(host);
+
+/** Open cards that went off the screen with something typed (another chat, a scroll away): they say so when they are back. */
+const cleared = new Set<string>();
+
+/** Whole seconds Hermes still waits, for the eye only: the card closes when the bridge says so, since this page's clock can
+ *  jump (sleep, a corrected time). Undefined when the bridge does not know. */
 function useLeft(until: number | undefined, open: boolean): number | undefined {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -60,34 +68,42 @@ export function SecureCard({ bot, item }: { bot: string; item: SecureItem }) {
   const open = askOpen([], item);
   const busy = !!item.sending;
   const left = useLeft(item.until, open);
-  const timeUp = left === 0;
   const elsewhere = ask.computer_only && phonePage() ? "secure.phone" : globalThis.isSecureContext ? null : "secure.insecure";
   const [filled, setFilled] = useState(false);
-  const [err, setErr] = useState<Key | null>(null);
+  const [err, setErr] = useState<Key | null>(() => (cleared.has(item.id) ? "secure.cleared" : null));
+  const [shown, setShown] = useState(false);
   // the card holds the keyboard: it stays (empty, read-only) when it ends then, or the rest of a password being typed
   // would land in the next field that takes the focus
   const [inside, setInside] = useState(false);
-  const [answered, setAnswered] = useState(false);
   const card = useRef<HTMLDivElement>(null);
   const line = useRef<HTMLDivElement>(null);
   const first = useRef<HTMLInputElement>(null);
   const second = useRef<HTMLInputElement>(null);
-  const gate = useAskGate({ id: item.id, command: ask.command ?? "", also: [ask.words, ask.name], open: open && !busy });
+  const typed = useRef(false);
+  const gate = useAskGate({ id: item.id, command: written(ask.command ?? ""), also: [ask.words, ask.name], open: open && !busy });
   useFocusRequest(bot, item.id, elsewhere ? card : first, open);
 
   const empty = () => {
     for (const el of [first.current, second.current]) if (el) el.value = "";
+    typed.current = false;
     setFilled(false);
+    setShown(false);
   };
+  useEffect(() => {
+    cleared.delete(item.id);
+    return () => {
+      if (typed.current) cleared.add(item.id);
+    };
+  }, [item.id]);
   const ended = !open && !busy;
-  const locked = !open || busy || timeUp;
+  const locked = !open || busy;
   useEffect(() => {
-    if (ended || timeUp) empty();
-  }, [ended, timeUp]);
-  const folded = ended && (!inside || answered);
+    if (ended) empty();
+  }, [ended]);
+  const folded = ended && (!inside || !!item.outcome);
   useEffect(() => {
-    if (folded && answered && inside) line.current?.focus({ preventScroll: true });
-  }, [folded, answered, inside]);
+    if (folded && inside) line.current?.focus({ preventScroll: true });
+  }, [folded, inside]);
 
   const title = secureTitle(ask);
   if (folded) {
@@ -101,11 +117,10 @@ export function SecureCard({ bot, item }: { bot: string; item: SecureItem }) {
 
   const hand = async (answer: SecureAnswer) => {
     setErr(null);
-    setAnswered(true);
+    // the button that was pressed is disabled while it is sent, which would drop the focus to the page
+    if (!(document.activeElement instanceof HTMLInputElement)) card.current?.focus({ preventScroll: true });
     const why = await s.respondSecure(item.request_id, answer, bot);
-    if (!why) return;
-    setAnswered(false);
-    setErr(FAIL[why]);
+    if (why) setErr(FAIL[why]);
   };
   const enter = () => {
     const a = first.current?.value ?? "";
@@ -127,7 +142,7 @@ export function SecureCard({ bot, item }: { bot: string; item: SecureItem }) {
   };
   const who = s.bots.find((b) => b.name === bot.split(":")[0])?.display_name ?? bot;
   const id = `secure-${item.request_id}`;
-  const plainHttp = ask.origin?.startsWith("http://") && !/^(localhost|127\.|\[::1\])/.test(ask.host ?? "");
+  const plainHttp = ask.origin?.startsWith("http://") && !loopback(ask.host ?? "");
 
   return (
     <div
@@ -144,7 +159,7 @@ export function SecureCard({ bot, item }: { bot: string; item: SecureItem }) {
     >
       <div className="secure-head">
         <div className="card-title" id={`${id}-title`}>{title}</div>
-        {left !== undefined && !timeUp && open && (
+        {!!left && open && (
           <span className="secure-left" role="timer" aria-label={t("secure.left", { time: clock(left) })} data-testid="secure-left">
             {clock(left)}
           </span>
@@ -177,28 +192,58 @@ export function SecureCard({ bot, item }: { bot: string; item: SecureItem }) {
         <div className="secure-fields">
           {text.fields.map((label, i) => {
             const plain = label === "secure.user" || label === "secure.codeField";
+            const eye = label === "secure.password";
             return (
-              <label key={label} className="secure-field">
-                <span>{t(label, { name: ask.name ?? "" })}</span>
+              <div
+                key={label}
+                className="secure-field"
+                onBlur={eye ? (e) => !e.currentTarget.contains(e.relatedTarget) && setShown(false) : undefined}
+              >
+                <label htmlFor={`${id}-${i}`}>{t(label, { name: ask.name ?? "" })}</label>
                 <input
                   ref={i === 0 ? first : second}
+                  id={`${id}-${i}`}
                   className="card-in"
-                  type={plain ? "text" : "password"}
+                  type={plain || (eye && shown) ? "text" : "password"}
                   autoComplete={label === "secure.user" ? "off" : "one-time-code"}
                   inputMode={label === "secure.codeField" ? "numeric" : undefined}
                   maxLength={4096}
                   readOnly={locked}
                   aria-invalid={err === "secure.errRefused" || undefined}
-                  onInput={() => setFilled(!!first.current?.value.trim() && (text.fields.length < 2 || !!second.current?.value.trim()))}
+                  onInput={() => {
+                    const [a, b] = [first.current?.value ?? "", second.current?.value ?? ""];
+                    typed.current = !!(a || b);
+                    setFilled(!!a.trim() && (text.fields.length < 2 || !!b.trim()));
+                    if (err === "secure.cleared") setErr(null);
+                  }}
                   onKeyDown={key}
                   {...KEEP_OUT}
                 />
-              </label>
+                {eye && (
+                  <button
+                    type="button"
+                    className="secure-eye"
+                    disabled={locked}
+                    aria-label={t(shown ? "secure.hidePw" : "secure.showPw")}
+                    onMouseDown={(e) => e.preventDefault()} // the field keeps the focus: leaving it hides the password
+                    onClick={(e) => {
+                      setShown(!shown);
+                      if (!e.currentTarget.parentElement!.contains(document.activeElement)) second.current?.focus();
+                    }}
+                    data-testid="secure-eye"
+                  >
+                    {t(shown ? "secure.hide" : "secure.show")}
+                  </button>
+                )}
+              </div>
             );
           })}
         </div>
       )}
-      <div className="secure-note" id={`${id}-about`}>{t(text.about, { bot: who, name: ask.name ?? ask.env_var ?? "" })}</div>
+      <div className="secure-note" id={`${id}-about`}>
+        {t(text.about, { bot: who, name: ask.name ?? ask.env_var ?? "" })}
+        {ask.kind === "vault.save_login" && <> {t("secure.aboutSite")}</>}
+      </div>
       <div className="card-acts ask-row" ref={gate.row} data-missed={gate.off}>
         {gate.moved}
         {!elsewhere && (
@@ -231,7 +276,7 @@ export function SecureCard({ bot, item }: { bot: string; item: SecureItem }) {
         )}
       </div>
       <div className="card-err" role="alert" data-testid="secure-err">
-        {timeUp || ended ? t(closed(ended ? item.expired : "timeout")) : err && t(err)}
+        {ended ? t(closed(item.expired)) : err && t(err)}
       </div>
     </div>
   );

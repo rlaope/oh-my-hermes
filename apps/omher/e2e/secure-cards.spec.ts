@@ -54,8 +54,28 @@ const kept = (page: Page) => page.evaluate(async () => {
     db.close();
     return [name, rows];
   }));
+  // what a window of this browser does not have by itself, and what hangs on it
+  const plain = document.createElement("iframe");
+  document.body.append(plain);
+  const own = new Set(Object.getOwnPropertyNames(plain.contentWindow!));
+  plain.remove();
+  const seen = new Set<unknown>();
+  const words = (v: unknown, depth: number): string => {
+    if (typeof v !== "object" || v === null) return typeof v === "function" ? "" : String(v);
+    if (seen.has(v) || depth > 6 || seen.size > 50_000 || v instanceof Node || v === window) return "";
+    seen.add(v);
+    if (v instanceof Map || v instanceof Set) return [...v].map((x) => words(x, depth + 1)).join(" ");
+    return Object.getOwnPropertyNames(v).map((k) => {
+      try {
+        return `${k} ${words((v as Record<string, unknown>)[k], depth + 1)}`;
+      } catch {
+        return k;
+      }
+    }).join(" ");
+  };
+  const globals = Object.getOwnPropertyNames(window).filter((k) => !own.has(k)).map((k) => `${k} ${words((window as any)[k], 0)}`);
   return JSON.stringify([
-    { ...localStorage }, { ...sessionStorage }, dbs, m.getStore().getState(), document.cookie, location.href, document.title,
+    globals, window.name, history.state, { ...localStorage }, { ...sessionStorage }, dbs, m.getStore().getState(), document.cookie, location.href, document.title,
     document.documentElement.outerHTML, [...document.querySelectorAll("input,textarea")].map((e) => (e as HTMLInputElement).value),
   ]);
 });
@@ -79,12 +99,12 @@ test("a login is typed with the keyboard, handed over once and left nowhere on t
   await expect(card.getByLabel("Username or email")).toBeFocused();
   await page.keyboard.type("person@example.test");
   await page.keyboard.press("Enter"); // the password is still empty: on to it, nothing sent
-  await expect(card.getByLabel("Password")).toBeFocused();
+  await expect(card.getByLabel("Password", { exact: true })).toBeFocused();
   expect(await answers(page)).toEqual([]);
   await page.keyboard.type(CANARY);
   await page.waitForTimeout(700); // the card is settled: a click or key that landed as it moved does not count
   await page.keyboard.press("Enter");
-  await expect(page.getByTestId("card-line").filter({ hasText: "Given to Hermes" })).toBeVisible();
+  await expect(page.getByTestId("card-line").filter({ hasText: /Answered · / })).toBeVisible();
   const sent = await answers(page);
   expect(sent).toHaveLength(1);
   expect(sent[0]).toEqual({ bot: "kami", request_id: sent[0].request_id, kind: "vault.save_login", identifier: "person@example.test", password: CANARY });
@@ -127,8 +147,112 @@ test("a link that drops with the answer on it sends nothing again, and the field
   await field.fill("123456");
   await page.waitForTimeout(700);
   await page.getByTestId("secure-enter").click();
-  await expect(page.getByTestId("card-line").filter({ hasText: "Given to Hermes" })).toBeVisible();
+  await expect(page.getByTestId("card-line").filter({ hasText: /Answered · / })).toBeVisible();
   expect(frames).toHaveLength(2);
+});
+
+test("an answer that got through as the link dropped is never called unanswered", async ({ page }) => {
+  let cut = false;
+  await page.routeWebSocket(new RegExp(`127\\.0\\.0\\.1:${MOCK}`), (ws) => {
+    const server = ws.connectToServer();
+    let mine = false;
+    ws.onMessage((m) => {
+      mine ||= !cut && String(m).includes('"secure.respond"');
+      server.send(m);
+    });
+    server.onMessage((m) => {
+      if (!mine) return ws.send(m);
+      if (cut) return;
+      cut = true; // the mock took it and says so; the page never hears that
+      void ws.close();
+      void server.close();
+    });
+  });
+  await start(page);
+  await ask(page, { kind: "vault.code" });
+  await page.getByLabel("One-time code").fill(CANARY);
+  await page.waitForTimeout(700);
+  await page.getByTestId("secure-enter").click();
+  await expect(page.getByTestId("card-line").filter({ hasText: "It is not known whether Hermes got it" })).toBeVisible();
+  await expect(page.getByText("Thanks, I have what I need.").first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId("card-line").filter({ hasText: "It is not known whether Hermes got it" })).toBeVisible();
+  await expect(page.getByText("Not answered")).toHaveCount(0);
+  expect(await answers(page)).toHaveLength(1);
+  expect(await kept(page)).not.toContain("c4nary");
+});
+
+test("a clock that jumps leaves the card answerable; only the bridge closes it", async ({ page }) => {
+  await start(page);
+  for (const go of ["secure-decline", "secure-enter"]) {
+    await ask(page, { kind: "vault.code" });
+    const field = page.getByLabel("One-time code");
+    await field.fill("123456");
+    await page.evaluate(() => {
+      const now = Date.now;
+      Date.now = () => now() + 600_000; // a night asleep, as this page counts it
+    });
+    await expect(page.getByTestId("secure-left")).toHaveCount(0);
+    await expect(field).toBeEditable();
+    await expect(field).toHaveValue("123456");
+    await page.waitForTimeout(700);
+    await page.getByTestId(go).click();
+    await expect(page.getByTestId("card-secure")).toHaveCount(0);
+  }
+  expect((await answers(page)).map((a: any) => a.value ?? a.decline)).toEqual([true, "123456"]);
+});
+
+test("the password shows only while asked to, and Save leaves the focus on the result", async ({ page }) => {
+  await start(page);
+  await ask(page);
+  const field = page.getByLabel("Password", { exact: true });
+  const eye = page.getByTestId("secure-eye");
+  await expect(page.getByTestId("card-secure")).toContainText("The site receives the password, and plugins installed in Hermes can use the saved login.");
+  await page.getByLabel("Username or email").fill("person@example.test");
+  await field.click();
+  await page.keyboard.type("c4nary");
+  await expect(field).toHaveAttribute("type", "password");
+  await eye.click();
+  await expect(field).toHaveAttribute("type", "text");
+  await expect(field).toBeFocused();
+  await expect(eye).toHaveAccessibleName("Hide password");
+  expect(await page.evaluate(() => document.documentElement.outerHTML)).not.toContain("c4nary");
+  await page.getByLabel("Username or email").click(); // leaving the field hides it
+  await expect(field).toHaveAttribute("type", "password");
+  await eye.focus();
+  await page.keyboard.press("Space");
+  await expect(field).toHaveAttribute("type", "text");
+  await expect(eye).toBeFocused();
+  await control(page, "mock.secure_fail", { code: "not_sent" });
+  await page.waitForTimeout(700);
+  await page.getByTestId("secure-enter").click();
+  await expect(page.getByRole("alert").filter({ hasText: "It did not reach Hermes" })).toBeVisible();
+  await expect(field).toHaveAttribute("type", "password");
+  await control(page, "mock.secure_fail", {});
+  await field.fill(CANARY);
+  await page.getByLabel("Username or email").fill("person@example.test");
+  await page.waitForTimeout(700);
+  await page.getByTestId("secure-enter").click();
+  await expect(page.locator(".secure-done")).toBeFocused();
+});
+
+test("typed text that went with the card is said to be cleared", async ({ page }) => {
+  await start(page);
+  await ask(page);
+  await page.getByLabel("Password", { exact: true }).fill(CANARY);
+  await page.getByTestId("bot-friren").click();
+  await expect(page.getByTestId("card-secure")).toHaveCount(0);
+  await page.getByTestId("bot-kami").click();
+  const said = page.getByRole("alert").filter({ hasText: "was cleared when this card left the screen" });
+  await expect(said).toBeVisible();
+  await expect(page.getByLabel("Password", { exact: true })).toHaveValue("");
+  expect(await kept(page)).not.toContain("c4nary");
+  await page.getByLabel("Password", { exact: true }).fill("x");
+  await expect(said).toHaveCount(0);
+  await page.getByLabel("Password", { exact: true }).fill("");
+  await page.getByTestId("bot-friren").click();
+  await page.getByTestId("bot-kami").click();
+  await expect(page.getByTestId("card-secure")).toBeVisible();
+  await expect(said).toHaveCount(0); // nothing was in it
 });
 
 test("a failure empties the field and says so in fixed words", async ({ page }) => {
@@ -161,22 +285,23 @@ test("Not now declines without a value", async ({ page }) => {
 test("it comes back after a reload, empty", async ({ page }) => {
   await start(page);
   await ask(page);
-  await page.getByLabel("Password").fill(CANARY);
+  await page.getByLabel("Password", { exact: true }).fill(CANARY);
   await page.reload();
   await expect(page.getByTestId("card-secure")).toBeVisible();
-  await expect(page.getByLabel("Password")).toHaveValue("");
+  await expect(page.getByLabel("Password", { exact: true })).toHaveValue("");
   expect(await kept(page)).not.toContain("c4nary");
 });
 
 test("one that runs out keeps the keyboard until the person leaves it", async ({ page }) => {
   await start(page);
   await ask(page, { left_s: 2 }, { timeout_ms: 2600 });
-  const field = page.getByLabel("Password");
+  const field = page.getByLabel("Password", { exact: true });
   await field.click();
   await page.keyboard.type("c4nary");
+  await page.getByTestId("secure-eye").click();
   await expect(page.getByRole("alert").filter({ hasText: "ask the bot again" })).toBeVisible({ timeout: 6000 });
   await expect(field).toHaveValue("");
-  await page.waitForTimeout(1200); // Hermes closed it too
+  await expect(field).toHaveAttribute("type", "password");
   await expect(field).toBeFocused();
   await page.keyboard.type("rest-of-it");
   await expect(field).toHaveValue("");

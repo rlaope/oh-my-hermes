@@ -96,6 +96,33 @@ describe("a secure prompt", () => {
     }
   });
 
+  it("says it is not known when the link drops on an answer, whichever is heard first, and reopens if Hermes still waits", async () => {
+    for (const dropFirst of [true, false]) {
+      let fail!: (e: unknown) => void;
+      const { store, emit, card, status } = await open(() => new Promise((_, rej) => (fail = rej)));
+      emit(LOGIN);
+      const answer = store.actions.respondSecure("srq-1", { value: CANARY }, "kami");
+      if (dropFirst) status("connecting");
+      fail({ code: "disconnected", message: "bridge connection lost" });
+      expect(await answer).toBe("lost");
+      if (!dropFirst) status("connecting");
+      expect(card()).toMatchObject({ outcome: "unconfirmed", sending: undefined });
+      expect(card().expired).toBeUndefined();
+      status("open");
+      emit({ event: "prompt.expired", bot: "kami", request_id: "srq-1", reason: "resolved" });
+      expect(card().expired).toBeUndefined();
+      emit(LOGIN);
+      expect(askOpen([], card())).toBe(true);
+    }
+  });
+
+  it("says it did not reach Hermes when the socket was already down", async () => {
+    const { store, emit, card } = await open(async () => { throw { code: "disconnected", message: "bridge is not connected", sent: false }; });
+    emit(LOGIN);
+    expect(await store.actions.respondSecure("srq-1", { value: CANARY }, "kami")).toBe("notSent");
+    expect(card().outcome).toBeUndefined();
+  });
+
   it("answers a thread's prompt in that thread", async () => {
     const { store, emit, sent } = await open();
     emit({ ...LOGIN, session: "t-1" } as BridgeEvent);

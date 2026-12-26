@@ -6211,10 +6211,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         dispatch({ type: "secure.settled", bot: b, request_id: requestId, outcome: status });
         return null;
       } catch (e) {
-        dispatch({ type: "secure.sending", bot: b, request_id: requestId, on: false });
         // only the code is read: whatever the error says is not shown
-        const code = (e as { code?: unknown } | null)?.code;
-        if (code === "not_sent") return "notSent";
+        const { code, sent } = (e ?? {}) as { code?: unknown; sent?: unknown };
+        // the link dropped after it was written: it may have arrived, so the card says that is not known, never "not answered"
+        if (code === "disconnected" && sent !== false) dispatch({ type: "secure.settled", bot: b, request_id: requestId, outcome: "unconfirmed" });
+        else dispatch({ type: "secure.sending", bot: b, request_id: requestId, on: false });
+        if (code === "not_sent" || sent === false) return "notSent";
         if (code === "bad_value" || code === "forbidden") return "refused";
         return code === "not_open" || code === "expired" ? "late" : "lost";
       }

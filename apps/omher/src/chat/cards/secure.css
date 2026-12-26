@@ -57,11 +57,12 @@
   gap: 7px;
 }
 .secure-field {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 3px;
 }
-.secure-field > span {
+.secure-field > label {
   font-size: 11.5px;
   font-weight: 500;
   color: var(--muted);
@@ -78,6 +79,29 @@
 }
 .secure-field .card-in:read-only {
   opacity: 0.6;
+}
+.secure-field .card-in:has(+ .secure-eye) {
+  padding-right: 64px;
+}
+.secure-eye {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.secure-eye:hover:not(:disabled) {
+  color: var(--ink);
+}
+.secure-eye:focus-visible {
+  outline: 0;
+  box-shadow: 0 0 0 1px var(--focus-ring);
+}
+.secure-eye:disabled {
+  opacity: 0.5;
 }
 .secure-note {
   font-size: 11.5px;
