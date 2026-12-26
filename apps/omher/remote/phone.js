@@ -1035,10 +1035,11 @@
     user_device_release: notHere("Releasing local device session", "로컬 기기 세션 해제", "ローカルデバイスセッションの解放", "释放本地设备会话"),
     user_device_revoke_all: notHere("Revoking local device grants", "로컬 기기 권한 전체 해제", "ローカルデバイス権限の一括取り消し", "撤销所有本地设备权限"),
     // The picture behind the terminals is this server's own (rule 120); the page offers no picture on a phone.
-    term_background_pick: notHere("Using a picture behind the terminal", "터미널 배경에 사진 사용", "ターミナルの背景に画像を使う操作", "使用图片作为终端背景"),
-    term_background_save: notHere("Using a picture behind the terminal", "터미널 배경에 사진 사용", "ターミナルの背景に画像を使う操作", "使用图片作为终端背景"),
-    term_background_read: notHere("Using a picture behind the terminal", "터미널 배경에 사진 사용", "ターミナルの背景に画像を使う操作", "使用图片作为终端背景"),
-    term_background_remove: notHere("Using a picture behind the terminal", "터미널 배경에 사진 사용", "ターミナルの背景に画像を使う操作", "使用图片作为终端背景"),
+    term_themes_read: notHere("Terminal themes kept as files", "파일로 저장한 터미널 테마", "ファイルに保存したターミナルのテーマ", "以文件保存的终端主题"),
+    term_theme_save: notHere("Terminal themes kept as files", "파일로 저장한 터미널 테마", "ファイルに保存したターミナルのテーマ", "以文件保存的终端主题"),
+    term_theme_picture: notHere("Terminal themes kept as files", "파일로 저장한 터미널 테마", "ファイルに保存したターミナルのテーマ", "以文件保存的终端主题"),
+    term_theme_pick_picture: notHere("Terminal themes kept as files", "파일로 저장한 터미널 테마", "ファイルに保存したターミナルのテーマ", "以文件保存的终端主题"),
+    term_theme_put_picture: notHere("Terminal themes kept as files", "파일로 저장한 터미널 테마", "ファイルに保存したターミナルのテーマ", "以文件保存的终端主题"),
     // Mobile remote web preview: authenticates against this server's loopback-only /api/preview/session reverse proxy.
     preview_proxy_start: async (args) => {
       const port = Number(args?.port);

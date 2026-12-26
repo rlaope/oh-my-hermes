@@ -54,11 +54,11 @@ mod shell_init;
 mod ssh_bench;
 mod tailscale;
 mod tasks;
-mod term_background;
 mod term_history;
 mod term_import;
 mod term_link;
 mod term_share;
+mod term_themes;
 mod this_host;
 mod tray;
 mod updates;
@@ -229,7 +229,7 @@ const LOCAL_HERMES_COMMANDS: [&str; 5] = ["install_engine", "open_hermes_auth", 
 /// except `bridge_url` (which the web server itself calls as phone 0) and `plugin:*` commands (handled by plugins),
 /// plus `daemon_ensure` and `set_agent_cli_enabled`. Enforced in Rust on phone-originated webview calls
 /// (`remote_web::is_phone_webview`), independent of phone.js, relay.mjs, and host.js.
-const PHONE_REFUSED_COMMANDS: [&str; 45] = [
+const PHONE_REFUSED_COMMANDS: [&str; 46] = [
     "open_external",
     "window_close",
     "window_prefs",
@@ -269,10 +269,11 @@ const PHONE_REFUSED_COMMANDS: [&str; 45] = [
     "user_device_cancel",
     "user_device_release",
     "user_device_revoke_all",
-    "term_background_pick",
-    "term_background_save",
-    "term_background_read",
-    "term_background_remove",
+    "term_themes_read",
+    "term_theme_save",
+    "term_theme_picture",
+    "term_theme_pick_picture",
+    "term_theme_put_picture",
     "daemon_ensure",
     "set_agent_cli_enabled",
 ];
@@ -1994,10 +1995,11 @@ pub fn run() {
             user_device::user_device_cancel,
             user_device::user_device_release,
             user_device::user_device_revoke_all,
-            term_background::term_background_pick,
-            term_background::term_background_save,
-            term_background::term_background_read,
-            term_background::term_background_remove
+            term_themes::term_themes_read,
+            term_themes::term_theme_save,
+            term_themes::term_theme_picture,
+            term_themes::term_theme_pick_picture,
+            term_themes::term_theme_put_picture
         ])))
         .on_page_load(|view, payload| {
             // A reload can discard the old document before its unmount handler has run.
@@ -2066,6 +2068,7 @@ pub fn run() {
             app.manage(cpu::Cpu::start(app.handle().clone()));
             // Shape by Asking: watch ~/.omher/layout.json for live edits (layout.rs)
             app.manage(layout::LayoutWatcher::start(app.handle().clone(), user_home().ok()));
+            app.manage(term_themes::Watcher::start(app.handle().clone(), user_home().ok()));
             // close = hide to the tray / menu bar, and the keep-awake assertion's worker (tray.rs, power.rs)
             app.manage(tray::TrayState::default());
             // a click on one of omher's notifications brings the window up and tells the page which note (note_click.rs)
@@ -2173,6 +2176,9 @@ pub(crate) fn quit_cleanup<R: tauri::Runtime>(handle: &AppHandle<R>) {
         dev.quit();
     }
     if let Some(watcher) = handle.try_state::<layout::LayoutWatcher>() {
+        watcher.quit();
+    }
+    if let Some(watcher) = handle.try_state::<term_themes::Watcher>() {
         watcher.quit();
     }
     if let Some(shell) = handle.try_state::<Shell>() {
