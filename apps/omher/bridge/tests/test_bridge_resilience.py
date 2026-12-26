@@ -14,7 +14,6 @@ class Resilience(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.env.tmp.cleanup)
         self.b = self.env.bridge
         self.addAsyncCleanup(self.b.close)
-        self.b._maybe_schedule_discord_emoji_sync = lambda bot: None
         self.c = await self.b._conn('kami')
         self.b.emit = mock.AsyncMock()
 

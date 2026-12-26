@@ -120,7 +120,7 @@ export function doing(tool: string | undefined, step: string | undefined): Doing
     const x = thing(p);
     return { key: isTestFile(x) ? "sub.do.check" : "sub.do.read", x };
   }
-  if (tl === "patch" || tl === "write_file" || tl === "edit_file") {
+  if (tl === "patch" || tl === "write_file" || tl === "edit_file" || tl === "lsp_rename") {
     const p = PATH.exec(` ${s}`)?.[1];
     return p ? { key: "sub.do.edit", x: thing(p) } : { key: "sub.do.editAny" };
   }

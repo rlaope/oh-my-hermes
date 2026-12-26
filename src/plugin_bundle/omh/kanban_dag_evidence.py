@@ -432,18 +432,23 @@ def _receipt_absent(path: Path | None) -> bool:
     return False
 
 
-def _is_current_dispatch(dispatch: str, *, board: str, task_id: str, kanban_run_id: str) -> bool:
+def _is_current_dispatch(
+    dispatch: str, *, board: str, task_id: str, kanban_run_id: str, hermes_home: str | Path | None = None
+) -> bool:
     """Whether this process works the dispatch the run was defined under, and the named task and run are that one's."""
     named = _kanban_dag_guard.dispatch_binding(
         board=board, db=os.environ.get("HERMES_KANBAN_DB", "").strip(), task_id=task_id, kanban_run_id=kanban_run_id)
-    return dispatch == named == _kanban_dag_guard.worker_binding()
+    return dispatch == named == _kanban_dag_guard.worker_binding(hermes_home=hermes_home)
 
 
-def _is_current_contract(omh_home: str | Path, *, board: str, task_id: str, checks_digest: str) -> bool:
+def _is_current_contract(
+    omh_home: str | Path, *, board: str, task_id: str, checks_digest: str, hermes_home: str | Path | None = None
+) -> bool:
     """Whether the contract registered for the card still exists and asks for the checks the receipt ran."""
     try:
+        home = Path(hermes_home) if hermes_home else runtime_paths.default_hermes_home()
         contract = _kanban_lifecycle.load_task_contract(
-            omh_home=omh_home, board=board, task_id=task_id, hermes_home=runtime_paths.default_hermes_home())
+            omh_home=omh_home, board=board, task_id=task_id, hermes_home=home)
     except (OSError, ValueError):  # no profile owns this session, so its board cannot be asked
         return False
     # `verify-task` requires a registered contract; a missing or unreadable binding must fail closed.
@@ -459,12 +464,15 @@ def _matching_lifecycle_receipt(
     kanban_run_id: str,
     check: str,
     workspace: str | Path | None,
+    hermes_home: str | Path | None = None,
 ) -> dict[str, Any] | None:
     """Reuse an OMH `kanban_verification_receipt/v1` that passed ``check`` for this dispatch, in this folder, at this commit."""
     wanted = normalize_check_id(check)
     if not board or not task_id or not kanban_run_id or not wanted or not workspace:
         return None
-    if not _is_current_dispatch(dispatch, board=board, task_id=task_id, kanban_run_id=kanban_run_id):
+    if not _is_current_dispatch(
+        dispatch, board=board, task_id=task_id, kanban_run_id=kanban_run_id, hermes_home=hermes_home
+    ):
         return None
     clean_head = _git_clean_head(workspace)
     if not clean_head:
@@ -477,7 +485,9 @@ def _matching_lifecycle_receipt(
     # The same command line in a subfolder, or in another checkout of this commit, can run other tests.
     if receipt["snapshot_mode"] != "clean_worktree" or receipt.get("workdir_ref") != lifecycle_workdir_ref(workspace):
         return None
-    if not _is_current_contract(omh_home, board=board, task_id=task_id, checks_digest=receipt["checks_digest"]):
+    if not _is_current_contract(
+        omh_home, board=board, task_id=task_id, checks_digest=receipt["checks_digest"], hermes_home=hermes_home
+    ):
         return None
     digest = lifecycle_command_digest(wanted)
     return receipt if any(entry.get("command_digest") == digest for entry in receipt["checks"]) else None
@@ -492,6 +502,7 @@ def verify_observed_criteria(
     board: str = "",
     task_id: str = "",
     kanban_run_id: str = "",
+    hermes_home: str | Path | None = None,
 ) -> tuple[str, list[str], dict[str, dict[str, str]]]:
     """Validate all opt-in observed criteria (`check` set) for one verify node attempt.
 
@@ -535,6 +546,7 @@ def verify_observed_criteria(
                 kanban_run_id=kanban_run_id,
                 check=wanted_check,
                 workspace=workspace,
+                hermes_home=hermes_home,
             )
             if reused:
                 summary[cid] = {

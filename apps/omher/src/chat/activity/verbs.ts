@@ -11,6 +11,7 @@ const VERBS: Record<string, { act: Key; live: Key }> = {
   web_extract: { act: "act.read", live: "live.reading" },
   write_file: { act: "act.edited", live: "live.editing" },
   patch: { act: "act.edited", live: "live.editing" },
+  lsp_rename: { act: "act.renamed", live: "live.renaming" },
   delegate_task: { act: "act.asked", live: "live.asking" },
   skill_view: { act: "act.usedSkill", live: "live.usingSkill" },
   skill_use: { act: "act.usedSkill", live: "live.usingSkill" },

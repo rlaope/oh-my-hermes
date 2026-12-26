@@ -458,6 +458,35 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         _commit_file(self.repo, "notes.txt", "later\n", "later work")
         self.assertEqual(self._observed(), ("criteria_evidence_missing", ["suite"], {}))
 
+    def test_lifecycle_reuse_forwards_explicit_hermes_home_when_env_differs(self) -> None:
+        self._commit_passing_fixture()
+        self._register_lifecycle_task()
+        self._define_reused_run()
+        minted = self._mint_lifecycle_receipt()
+        self.assertTrue(minted["ok"], minted)
+        settled = self._settle_reused()
+        self.assertEqual(settled["status"], "ok", settled.get("reason"))
+
+        record = dag_run.read_run(dag_run.record_path(self.home.omh, PARENT, "reused"))
+        assert record is not None
+        verify_node = next(item for item in record["nodes"] if item["id"] == "verify")
+        other_home = self.home.hermes.parent / "other-hermes"
+        other_home.mkdir(exist_ok=True)
+        with patch.dict(os.environ, {"HERMES_HOME": str(other_home)}):
+            reason, failing, summary = kanban_dag_evidence.verify_observed_criteria(
+                record,
+                verify_node,
+                omh_home=self.home.omh,
+                workspace=self.repo,
+                board="dev",
+                task_id="t_12345678",
+                kanban_run_id="42",
+                hermes_home=self.home.hermes,
+            )
+            self.assertEqual((reason, failing), ("", []))
+            self.assertEqual(summary["suite"]["source"], "kanban_lifecycle")
+            self.assertIsNone(self._complete())
+
     def test_refused_receipts_minted_by_verify_kanban_task_are_not_reused(self) -> None:
         self._register_lifecycle_task()
         self._define_reused_run()

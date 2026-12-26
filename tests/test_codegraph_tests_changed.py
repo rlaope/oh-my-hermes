@@ -235,6 +235,49 @@ class TestSelectionTests(unittest.TestCase):
         )
         self.assertNotIn("nothing in the graph imports", render_test_selection_text(empty))
 
+    def test_change_reaches_submodule_importers_through_package_init(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(root / "shop/__init__.py", "from .rates import TAX\n")
+            _write(root / "shop/rates.py", "TAX = 1\n")
+            _write(root / "shop/api.py", "def price(): return 5\n")
+            _write(root / "tests/test_api.py", "import shop.api\n")
+            _write(root / "tests/test_price.py", "from shop.api import price\n")
+            _write(root / "tests/test_rates.py", "from shop.rates import TAX\n")
+
+            payload = select_tests_for_changes(_graph(root), ["shop/rates.py"])
+
+        self.assertEqual(
+            payload["selected_tests"],
+            [
+                {"path": "tests/test_api.py", "distance": 2, "changed_paths": ["shop/rates.py"]},
+                {"path": "tests/test_price.py", "distance": 2, "changed_paths": ["shop/rates.py"]},
+                {"path": "tests/test_rates.py", "distance": 1, "changed_paths": ["shop/rates.py"]},
+            ],
+        )
+        self.assertEqual(payload["reached_source_files"], ["shop/__init__.py"])
+        self.assertEqual(payload["changed_paths"][0]["direct_importer_count"], 2)
+
+    def test_package_init_credit_follows_nested_imports_without_crossing_into_siblings(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(root / "settings.py", "TAX = 1\n")
+            _write(root / "shop/__init__.py", "from settings import TAX\n")
+            _write(root / "shop/catalog/__init__.py", "")
+            _write(root / "shop/catalog/items.py", "")
+            _write(root / "reports/__init__.py", "import shop.catalog.items\n")
+            _write(root / "reports/api.py", "")
+            _write(root / "shop_extra/api.py", "")
+            _write(root / "tests/test_reports.py", "import reports.api\n")
+            _write(root / "tests/test_unrelated.py", "import shop_extra.api\n")
+
+            payload = select_tests_for_changes(_graph(root), ["settings.py"])
+
+        self.assertEqual(
+            payload["selected_tests"],
+            [{"path": "tests/test_reports.py", "distance": 3, "changed_paths": ["settings.py"]}],
+        )
+
     def test_path_loaded_test_is_a_blind_spot_not_a_selection(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

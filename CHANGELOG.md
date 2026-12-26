@@ -4,6 +4,9 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- `omh codegraph tests --changed` now finds tests that depend on a changed
+  module through a package's `__init__.py`, even when they import a different
+  submodule of that package.
 - **An objective with a number, a target and a budget.** With `omh handover on`,
   "get the start time below a second" becomes a proposal: the number a command of
   your project prints today, the target, and the most tokens it may use. Nothing
@@ -51,6 +54,18 @@ All notable changes will be documented here.
   a second or two. A file with a mistake keeps the last look that worked, and
   Settings › Terminal says which field is wrong and what it accepts. Your own terminal
   settings and themes stay as they are.
+
+- **OMH finds the language server Hermes installed itself.** With a local model,
+  go to definition, find references and rename turn on by themselves when a Python
+  language server is there. OMH looked for one only on `PATH`, but Hermes keeps its
+  own copy in `<hermes_home>/lsp`, so the tools stayed off although the server was
+  installed. `omh doctor` and the impact check after an edit look there too.
+  `lsp_tools: false` still keeps the tools off.
+
+- **omher names a symbol rename.** The activity list shows "Renamed
+  `old → new`" in all four languages and groups renames with the other file edits,
+  instead of "lsp rename" and a file path. A rename that only asks what would
+  change ends with "(preview)".
 
 ## 7.0.0 - 2026-12-25
 

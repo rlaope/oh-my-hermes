@@ -132,11 +132,24 @@ The repo's own `omh codegraph` index is stdlib-`ast` and Python-only; for multi-
 
 | Command | Output |
 | --- | --- |
-| `omh codegraph build [--write]` | The full graph (`omh_codegraph/v1`: files, symbols, import edges); `--write` stores it at `.omh/codegraph/codegraph.json`. |
+| `omh codegraph build [--write] [--force]` | The full graph (`omh_codegraph/v1`: files, symbols, import edges); `--write` stores it at `.omh/codegraph/codegraph.json`. |
 | `omh codegraph summary` | Stats, entrypoint files, and warnings (`omh_codegraph_summary/v1`). |
 | `omh codegraph handoff --task <text> [--changed <paths...>]` | Structurally ranked focus files and task-matched symbols (`omh_codegraph_context/v1`). |
 | `omh codegraph uml` | An interface-level PlantUML diagram plus a render plan (`codebase_uml/v1`). |
 | `omh codegraph tests --changed <paths...>` | The test modules the recorded import edges reach from the changed files (`codegraph_test_selection/v1`). |
+
+### Build cache
+
+Every `omh codegraph` subcommand reads the same per-file parse cache at
+`<omh_home>/codegraph/<repo-hash>/entries.json`, keyed by repository-relative
+path and validated by `(size, mtime_ns)`, so unchanged Python files are not
+re-parsed and the repository itself stays clean. The cache is a speed-up only:
+a missing, corrupt or stale entry costs one parse, the graph's schema and
+content do not depend on it, and a changed `pyproject.toml` `package-dir`
+layout invalidates it. When a scan finds fewer than 20% of the files the
+previous cache indexed, the previous cache is kept and a `cache_guard` warning
+is recorded on the graph; pass `--force` to `omh codegraph build` to re-parse
+every file and accept the new tree.
 
 ### How focus files are ranked, and where they go
 
@@ -149,7 +162,12 @@ module the task's files depend on therefore outranks a file that only shares a
 word with the task. With no match and no changed path the restart is uniform,
 which ranks the repository's most-imported modules first. The order is
 deterministic: fixed damping (0.85), iteration cap, and tolerance, with equal
-ranks broken by path.
+ranks broken by path. In that unseeded case, paths under `tests/`, `test/` or
+`e2e/` (and `test_*.py` modules) are ordered after production paths, while a
+task that names a test module still ranks it first. `omh codegraph summary`
+applies the same order to its entrypoint list, listing production entrypoints
+before test entrypoints under the 20-entry cap (`entrypoint_file_count` still
+counts both). `omh codegraph tests --changed` is unaffected.
 
 A coding handoff built with a project root (`omh coding delegate --project-root`)
 reads `.omh/codegraph/codegraph.json` when it exists and attaches the ranked
@@ -174,9 +192,13 @@ module is a scanned file under a `tests/` (or `test/`) directory whose basename
 matches unittest's default `test*.py` pattern; a source module that merely
 starts with `test` is reached, never selected. Run a selected path by file:
 the rule does not check whether the suite's discovery enters that directory.
-A changed package `__init__.py` is credited with the importers of every
-scanned file under its own directory, because importing any of them executes
-the `__init__`; it is never given the "nothing imports this module" verdict.
+
+Importing a submodule runs its package's `__init__.py`. The selector credits
+each package initializer with the importers of the scanned files under its
+directory at every step of the walk. For example, if `shop/__init__.py`
+imports `shop.rates`, a test that imports `shop.api` is at distance 2 from
+`shop/rates.py` and distance 1 from `shop/__init__.py`. A changed initializer
+never gets the "nothing imports this module" verdict.
 
 Each `changed_paths` entry keeps the caller's spelling in `path` and puts the
 repo-relative `resolved_path` beside it; a symlink or a case-variant spelling

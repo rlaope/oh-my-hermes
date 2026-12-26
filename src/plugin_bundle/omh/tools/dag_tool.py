@@ -516,6 +516,7 @@ def _answer(args: Mapping[str, object], kwargs: Mapping[str, object],
                         board=os.environ.get("HERMES_KANBAN_BOARD", "").strip(),
                         task_id=os.environ.get("HERMES_KANBAN_TASK", "").strip(),
                         kanban_run_id=os.environ.get("HERMES_KANBAN_RUN_ID", "").strip(),
+                        hermes_home=hermes_home,
                     )
 
                 happened = dag_run.settle(
@@ -838,7 +839,7 @@ def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durab
             if configured:
                 # The configured ids frozen now: a later edit to the operator file cannot retarget the run.
                 record["registered_owners"] = sorted({*record.get("registered_owners", []), *configured})
-        if binding := worker_binding():
+        if binding := worker_binding(hermes_home=hermes_home):
             record["kanban_dispatch"] = binding
         workspace = _workspace_root(task)
         if not workspace and not backend and any(item.get("check") for item in dag_run.run_criteria(record)):
@@ -1735,6 +1736,7 @@ def _batch_settle(args: Mapping[str, object], record: dict[str, Any], path: Path
             board=os.environ.get("HERMES_KANBAN_BOARD", "").strip(),
             task_id=os.environ.get("HERMES_KANBAN_TASK", "").strip(),
             kanban_run_id=os.environ.get("HERMES_KANBAN_RUN_ID", "").strip(),
+            hermes_home=hermes_home,
         )
 
     settled = dag_run.settle_many(

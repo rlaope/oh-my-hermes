@@ -149,7 +149,7 @@ function ToolIcon({ name }: { name: string }) {
   if (name === "terminal") return <TerminalIcon size={15} />;
   if (name === "search_files" || name === "web_search") return <SearchIcon />;
   if (name === "skill_view" || name === "skill_use") return <OmhBookIcon size={14} />;
-  if (name === "read_file" || name === "web_extract" || name === "write_file" || name === "patch")
+  if (name === "read_file" || name === "web_extract" || name === "write_file" || name === "patch" || name === "lsp_rename")
     return (
       <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" aria-hidden>
         <path d="M3 1.5h6l4 4v9H3zM9 1.5v4h4M5.5 8.5h5m-5 2.5h4" />

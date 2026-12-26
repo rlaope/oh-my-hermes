@@ -6,6 +6,14 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+from .cache import (
+    NODE_DROP_GUARD_RATIO,
+    cache_entry_matches,
+    codegraph_cache_dir,
+    load_codegraph_cache,
+    save_codegraph_cache,
+    scan_looks_truncated,
+)
 from .schema import CLAIM_BOUNDARY, CODEGRAPH_SCHEMA_VERSION, resolve_repo_root, utc_now
 
 
@@ -24,19 +32,40 @@ EXCLUDED_DIR_NAMES = {
 EXCLUDED_RELATIVE_DIRS = {(".omh", "codegraph")}
 
 
-def build_codegraph(repo: str | Path, *, generated_at: str | None = None) -> dict[str, Any]:
+def build_codegraph(
+    repo: str | Path,
+    *,
+    generated_at: str | None = None,
+    force: bool = False,
+    use_cache: bool = True,
+) -> dict[str, Any]:
+    """Scan `repo` into an `omh_codegraph/v1` graph.
+
+    With `use_cache` (the default) a per-file cache under
+    `<omh_home>/codegraph/<repo-hash>/` lets unchanged files skip the parse;
+    `force` re-parses every file and lets a scan replace a cache the
+    node-drop guard would otherwise keep.
+    """
     repo_root = resolve_repo_root(repo)
     warnings: list[str] = []
     python_paths = list(_iter_python_files(repo_root, warnings))
     scripts, package_dirs = _read_pyproject_scripts(repo_root, warnings)
     module_to_paths = _module_to_paths(repo_root, python_paths, package_dirs)
     package_script_tags = _package_script_tags_by_path(repo_root, module_to_paths, scripts, package_dirs)
+    cache_dir = codegraph_cache_dir(repo_root) if use_cache else None
+    cached_entries = (
+        load_codegraph_cache(cache_dir, repo_root=repo_root, package_dirs=package_dirs)
+        if cache_dir is not None
+        else {}
+    )
+    fresh_entries: dict[str, dict[str, Any]] = {}
 
     files: list[dict[str, Any]] = []
     symbols: list[dict[str, Any]] = []
     edge_keys: set[tuple[str, str, str]] = set()
     parse_error_count = 0
     parsed_file_count = 0
+    reparsed_file_count = 0
 
     for path in python_paths:
         rel_path = _relative_path(repo_root, path)
@@ -50,23 +79,58 @@ def build_codegraph(repo: str | Path, *, generated_at: str | None = None) -> dic
             "entrypoint_tags": _entrypoint_tags(rel_path, package_script_tags.get(rel_path, [])),
         }
         try:
-            source = path.read_text(encoding="utf-8").removeprefix("\ufeff")
-            tree = ast.parse(source, filename=rel_path)
-        except (OSError, SyntaxError, UnicodeDecodeError) as exc:
+            stat_result: os.stat_result | None = path.stat()
+            stat_error = ""
+        except OSError as exc:
+            stat_result = None
+            stat_error = f"{type(exc).__name__}: {exc}"
+        cached = cached_entries.get(rel_path)
+        entry: dict[str, Any] | None = None
+        if (
+            stat_result is not None
+            and cached is not None
+            and not force
+            and cache_entry_matches(
+                cached,
+                size=stat_result.st_size,
+                mtime_ns=stat_result.st_mtime_ns,
+                primary_module=primary_module,
+            )
+        ):
+            imports = cached["imports"]
+            file_symbols = cached["symbols"]
+            error_message = ""
+            entry = cached
+        elif stat_result is None:
+            imports, file_symbols, error_message = [], [], stat_error
+        else:
+            imports, file_symbols, error_message = _scan_python_file(
+                path, rel_path=rel_path, primary_module=primary_module
+            )
+        if error_message:
             parse_error_count += 1
-            message = f"{type(exc).__name__}: {exc}"
-            record["parse_error"] = message
-            warnings.append(f"parse_error: {rel_path}: {message}")
+            record["parse_error"] = error_message
+            warnings.append(f"parse_error: {rel_path}: {error_message}")
             files.append(record)
             continue
 
         parsed_file_count += 1
-        imports = _extract_imports(tree, rel_path=rel_path, current_module=primary_module)
-        file_symbols = _extract_symbols(tree, rel_path=rel_path, module_name=primary_module)
         record["imports"] = imports
         record["defines"] = [symbol["qualified_name"] for symbol in file_symbols]
         files.append(record)
         symbols.extend(file_symbols)
+        if entry is None:
+            reparsed_file_count += 1
+            fresh_entries[rel_path] = {
+                "size": stat_result.st_size,
+                "mtime_ns": stat_result.st_mtime_ns,
+                "primary_module": primary_module,
+                "imports": imports,
+                "defines": record["defines"],
+                "symbols": file_symbols,
+            }
+        else:
+            fresh_entries[rel_path] = entry
 
         for qualified_name in record["defines"]:
             edge_keys.add((rel_path, qualified_name, "defines"))
@@ -76,6 +140,29 @@ def build_codegraph(repo: str | Path, *, generated_at: str | None = None) -> dic
             edge_keys.add((rel_path, _import_edge_target(item), "imports"))
             for internal_path in _resolve_internal_import(module, str(name) if name else None, module_to_paths):
                 edge_keys.add((rel_path, internal_path, "imports_internal"))
+
+    if cache_dir is not None:
+        if not force and scan_looks_truncated(
+            cached_file_count=len(cached_entries), scanned_file_count=len(files)
+        ):
+            warnings.append(
+                f"cache_guard: {len(files)} scanned files is under "
+                f"{int(len(cached_entries) * NODE_DROP_GUARD_RATIO)} of the {len(cached_entries)} the previous "
+                "codegraph cache indexed; the previous cache is kept (pass --force to accept this tree)"
+            )
+        else:
+            cache_dirty = (
+                force
+                or reparsed_file_count > 0
+                or len(fresh_entries) != len(cached_entries)
+            )
+            if cache_dirty:
+                try:
+                    save_codegraph_cache(
+                        cache_dir, repo_root=repo_root, package_dirs=package_dirs, entries=fresh_entries
+                    )
+                except OSError as exc:
+                    warnings.append(f"cache_write_error: {type(exc).__name__}: {exc}")
 
     edges = [
         {"from": source, "to": target, "kind": kind}
@@ -106,6 +193,20 @@ def build_codegraph(repo: str | Path, *, generated_at: str | None = None) -> dic
         "warnings": warnings,
         "claim_boundary": CLAIM_BOUNDARY,
     }
+
+
+def _scan_python_file(
+    path: Path, *, rel_path: str, primary_module: str
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str]:
+    """Parse one file into `(imports, symbols, error)`; the error is empty on success."""
+    try:
+        source = path.read_text(encoding="utf-8").removeprefix("\ufeff")
+        tree = ast.parse(source, filename=rel_path)
+    except (OSError, SyntaxError, UnicodeDecodeError) as exc:
+        return [], [], f"{type(exc).__name__}: {exc}"
+    imports = _extract_imports(tree, rel_path=rel_path, current_module=primary_module)
+    file_symbols = _extract_symbols(tree, rel_path=rel_path, module_name=primary_module)
+    return imports, file_symbols, ""
 
 
 def _iter_python_files(repo_root: Path, warnings: list[str]) -> list[Path]:
