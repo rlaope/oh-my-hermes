@@ -118,6 +118,49 @@ test("two pages: the newer pick counts, also for a page that was offline, and no
   await b.close();
 });
 
+test("a pick the bridge refuses is said to be not saved, and still goes with Submit", async ({ page }) => {
+  await page.routeWebSocket(`ws://127.0.0.1:${MOCK}/**`, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((raw) => {
+      const m = JSON.parse(String(raw));
+      if (m.op !== "clarify.save") return server.send(raw);
+      ws.send(JSON.stringify({ id: m.id, ok: false, error: { code: "forbidden", message: "not here" } }));
+    });
+  });
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 90_000 });
+  const card = page.getByTestId("timeline").getByTestId("card-interview");
+  await expect(card).toContainText("go to the bot when time runs out");
+  await card.getByRole("radio", { name: "Users" }).click();
+  await expect(card).toContainText("Some answers here are not saved.");
+  await expect(card).not.toContainText("go to the bot when time runs out");
+  if (process.env.QUESTION_SHOTS) await page.screenshot({ path: `${process.env.QUESTION_SHOTS}/not-saved.png` });
+  await card.getByRole("button", { name: "Submit" }).click();
+  await expect.poll(async () => (await mock("mock.calls")).calls.some((c: any) => c.op === "clarify.respond")).toBe(true);
+});
+
+test("the end passed while the link was down: Answer anyway is there, and it says what is not known", async ({ page }) => {
+  const link: { up: boolean; close: (() => void)[] } = { up: true, close: [] };
+  await page.routeWebSocket(`ws://127.0.0.1:${MOCK}/**`, (ws) => {
+    if (!link.up) return void ws.close();
+    ws.connectToServer();
+    link.close.push(() => void ws.close());
+  });
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 5_000 });
+  const timeline = page.getByTestId("timeline");
+  await timeline.getByTestId("card-interview").getByRole("radio", { name: "Users" }).click();
+  await page.waitForTimeout(800);
+  link.up = false;
+  link.close.forEach((f) => f());
+  await page.waitForTimeout(6_000);
+  link.up = true;
+  await timeline.getByRole("button", { name: "Answer anyway" }).click({ timeout: 20_000 });
+  await expect(timeline.getByTestId("card-late-form")).toContainText("It is not known which answers the bot already got.");
+});
+
 test("half-typed text is not sent when time runs out: the field opens again with it, and only new answers go", async ({ page }) => {
   const sent: any[] = [];
   page.on("websocket", (ws) => ws.on("framesent", (f) => {
