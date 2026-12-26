@@ -20,7 +20,6 @@ import { isRemote } from "../peers/peerKey";
 import { forBots, parseResume, RESUME_KEY, type ResumeSnap } from "../app/resume";
 import { getDraft, roomDraftKey, setDraft, takeRoomDraft } from "../app/drafts";
 import { modeIsKnown, modeKnown, phonePage, remoteOnly, serverMode } from "../app/remote";
-import { NARROW_QUERY } from "../app/narrow";
 import { openModelPicker } from "../lib/modelPickerEvent";
 import { moveInSidebar } from "./order";
 import { createViewUpdates } from "./viewUpdates";
@@ -5242,7 +5241,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // a computer attached since, or whose link just went down (rule 45): its bots' platforms now, not at the next
       // minute's poll
       if (state.bots.some((b) => b.host && (!before.has(b.name) || (b.status === "offline" && was.get(b.name) !== "offline"))))
-        void loadPlatforms();
+        if (!phonePage()) void loadPlatforms();
       const stale = Object.entries(state.chats).filter(([n, c]) => c.stale && c.loaded && names.has(n)).map(([n]) => n);
       // and the bots whose threads or oh-my-her chat it left unread (stale)
       const staleThreads = new Set<string>();
@@ -5763,7 +5762,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         if (ev.event === "routine.ran" || ev.event === "routines.update" || ev.event === "routine.added" || ev.event === "brief.ready")
           void loadAutomations();
         if (ev.event === "bots.update") void reloadBots();
-        if (ev.event === "platforms.update") void loadPlatforms();
+        if (ev.event === "platforms.update" && !phonePage()) void loadPlatforms();
         if (ev.event === "rooms.changed" && (!ev.room_ids || ev.room_ids.length === 0)) void actions.loadRooms(ev.bot, { quiet: true });
         const tev = threadEvent(ev);
         if (tev) {
@@ -5909,12 +5908,17 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         const first =
           state.selectedBot && bots.some((b) => b.name === state.selectedBot)
             ? state.selectedBot
+            : opts.startAtHome
+            ? undefined // a list is on the screen: no chat is open, so none is read
             : back?.bot && listed.includes(back.bot)
               ? back.bot
               : listed[0];
         void loadAutomations();
-        void loadPlatforms();
-        void actions.loadCloud({ quiet: true });
+        // a phone's page (src/phone) shows neither, and its bridge socket may not ask for them
+        if (!phonePage()) {
+          void loadPlatforms();
+          void actions.loadCloud({ quiet: true });
+        }
         // the panel and view come back as the bot is selected, before its chat and lists load: put back only once
         // those reads ended, a click on the panel in the meantime (the places chip, ⌘.) was undone by it
         const loading = first ? selectBot(first, false, true) : Promise.resolve();
@@ -6946,7 +6950,7 @@ export function getStore(): Store {
     hiddenBots: () => readList("omher.hidden"),
     threadCache: typeof localStorage !== "undefined" ? localThreadCache() : undefined,
     heldQueue: sessionHeldQueueStorage,
-    startAtHome: phonePage() && typeof window !== "undefined" && Boolean(window.matchMedia?.(NARROW_QUERY).matches),
+    startAtHome: phonePage(),
   }));
 }
 

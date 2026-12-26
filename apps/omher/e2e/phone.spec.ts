@@ -1,0 +1,167 @@
+// The phone's own page (vite.phone.config.ts, src/phone) over the mock bridge: four places, nothing of a terminal, every
+// control under a finger, nothing wider than the screen. The stand-in for remote/phone.js answers only the commands the
+// allow list (remote/phone-allow.json) names and fails the test's `refused` check for any other.
+import { expect, test, type Browser, type Page } from "@playwright/test";
+import fs from "node:fs";
+
+const PORT = Number(process.env.OMHER_PORT || 5307);
+const ORIGIN = `http://${process.env.OMHER_HOST || "127.0.0.1"}:${process.env.OMHER_PHONE_PORT || PORT + 2}`;
+const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const SHOTS = process.env.OMHER_PHONE_SHOTS;
+const ALLOW = JSON.parse(fs.readFileSync(new URL("../remote/phone-allow.json", import.meta.url), "utf8"));
+const COMMANDS: string[] = ALLOW.commands.flatMap((g: { names: string[] }) => g.names);
+const OPS: string[] = ALLOW.ops.flatMap((g: { names: string[] }) => g.names);
+
+async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
+  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
+  await new Promise<void>((res, rej) => {
+    ws.onopen = () => res();
+    ws.onerror = () => rej(new Error("mock websocket error"));
+  });
+  const reply = await new Promise<any>((res) => {
+    ws.onmessage = (m) => {
+      const msg = JSON.parse(String(m.data));
+      if (msg.id === "ph1") res(msg);
+    };
+    ws.send(JSON.stringify({ id: "ph1", op, ...params }));
+  });
+  ws.close();
+  expect(reply.ok, JSON.stringify(reply)).toBe(true);
+  return reply.result;
+}
+
+type Look = { width?: number; height?: number; lang?: string; theme?: string; storage?: Record<string, string>; path?: string };
+async function open(browser: Browser, o: Look = {}): Promise<Page & { ops: Set<string>; urls: string[] }> {
+  const context = await browser.newContext({
+    baseURL: ORIGIN,
+    viewport: { width: o.width ?? 390, height: o.height ?? 844 },
+    hasTouch: true,
+    isMobile: true,
+    deviceScaleFactor: 2,
+    storageState: {
+      cookies: [],
+      origins: [{ origin: ORIGIN, localStorage: Object.entries({
+        "omher.roster": JSON.stringify(["kami", "friren", "default", "omh-tui"]), "omher.lang": o.lang ?? "en", "omher.theme": o.theme ?? "light", ...o.storage,
+      }).map(([name, value]) => ({ name, value })) }],
+    },
+  });
+  const page = (await context.newPage()) as Page & { ops: Set<string>; urls: string[] };
+  page.ops = new Set();
+  page.urls = [];
+  page.on("request", (r) => page.urls.push(r.url()));
+  page.on("websocket", (ws) => ws.on("framesent", (f) => {
+    try {
+      const op = JSON.parse(String(f.payload)).op;
+      if (ws.url().includes(`:${MOCK}`) && op) page.ops.add(op);
+    } catch { /* not a request */ }
+  }));
+  await page.addInitScript(({ url, allowed }) => {
+    const w = window as any;
+    w.__OMHER_RELAY__ = "test";
+    w.__refused = [];
+    w.__TAURI_INTERNALS__ = {
+      transformCallback: () => 1,
+      invoke: (cmd: string) => {
+        if (cmd === "bridge_url") return Promise.resolve(url);
+        if (!allowed.includes(cmd)) {
+          w.__refused.push(cmd);
+          return Promise.reject(new Error(`${cmd} refused`));
+        }
+        return Promise.resolve(cmd === "bridge_status" ? { mode: "local" } : cmd === "peers_list" ? [] : null);
+      },
+    };
+  }, { url: `ws://127.0.0.1:${MOCK}/?token=e2e`, allowed: COMMANDS });
+  await page.goto(o.path ?? "/");
+  await expect(page.getByTestId("phone-bot-kami").or(page.getByTestId("header"))).toBeVisible();
+  return page;
+}
+const shot = async (page: Page, name: string) => {
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
+};
+
+/** Nothing is wider than the screen, and every control in view takes a 44px finger. */
+async function fits(page: Page, where: string) {
+  const bad = await page.evaluate(() => {
+    const out: string[] = [];
+    const w = document.documentElement.clientWidth;
+    if (document.documentElement.scrollWidth > w) out.push(`page ${document.documentElement.scrollWidth} > ${w}`);
+    for (const el of document.querySelectorAll<HTMLElement>(".ph-scroll, .thread, .ph-sheet, .main")) if (el.scrollWidth > el.clientWidth + 1 && !/hidden|clip/.test(getComputedStyle(el).overflowX)) out.push(`${el.className} ${el.scrollWidth} > ${el.clientWidth}: ${[...el.querySelectorAll("*")].filter((x) => x.getBoundingClientRect().right > el.getBoundingClientRect().right + 1).slice(0, 3).map((x) => x.className)}`);
+    const top = document.querySelector("dialog[open]") ?? document.body;
+    for (const el of top.querySelectorAll<HTMLElement>("button, input, textarea, summary, [role=switch]")) {
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height || r.bottom <= 0 || r.top >= innerHeight || el.closest("[inert], .md")) continue;
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      const mine = (x: number, y: number) => {
+        const hit = document.elementFromPoint(x, y);
+        return !!hit && (el.contains(hit) || !!hit.closest("label")?.contains(el));
+      };
+      if (!mine(cx, cy)) continue; // under a bar: reached by scrolling
+      const reach = (dx: number, dy: number) => {
+        let n = 0;
+        while (n < 23 && mine(cx + dx * (n + 1), cy + dy * (n + 1))) n++;
+        return n;
+      };
+      const wide = reach(-1, 0) + reach(1, 0) + 1, high = reach(0, -1) + reach(0, 1) + 1;
+      const clipped = cy < 24 || cy > innerHeight - 24;
+      if (wide < 43 || (high < 43 && !clipped)) out.push(`${el.dataset.testid || el.className || el.textContent} ${wide}x${high} box ${Math.round(r.width)}x${Math.round(r.height)} at ${Math.round(r.left)},${Math.round(r.top)}`);
+      if (!(el.getAttribute("aria-label") || el.textContent?.trim() || el.title || (el as HTMLInputElement).labels?.length || el.getAttribute("aria-labelledby"))) out.push(`no name: ${el.outerHTML.slice(0, 90)}`);
+    }
+    return out;
+  });
+  expect(bad, where).toEqual([]);
+}
+
+test.beforeEach(async () => void (await mock("mock.reset")));
+
+for (const [width, height, lang, theme] of [[390, 844, "en", "light"], [390, 844, "ko", "dark"], [320, 568, "ko", "light"], [320, 568, "en", "dark"], [844, 390, "en", "light"]] as const) {
+  test(`every place fits a ${width}x${height} screen (${lang}, ${theme})`, async ({ browser }) => {
+    await mock("thread.create", { bot: "kami", title: "Release notes" });
+    const { room_id } = await mock("rooms.create", { bot: "kami", name: "Release room", members: ["kami", "friren"] });
+    await mock("rooms.send", { bot: "kami", room_id, text: "Is the build ready?" });
+    const thread = (await mock("thread.list", { bot: "kami" })).threads[0]?.thread;
+    const page = await open(browser, { width, height, lang, theme });
+    await mock("mock.emit", { events: [
+      { event: "approval.request", bot: "kami", request_id: "a1", title: "Run shell command", command: "pnpm build && pnpm test --reporter=verbose", choices: ["once", "session", "deny"] },
+      { event: "clarify.request", bot: "friren", request_id: "q1", question: "Which branch should I deploy? main or next." },
+    ] });
+    await expect(page.getByTestId("phone-tab-needs").locator(".ph-n")).toHaveText("2");
+    const at = `${width}-${lang}-${theme}`;
+    await shot(page, `bots-${at}`);
+    await fits(page, "bots");
+    await page.getByTestId(`phone-room-${room_id}`).tap();
+    await expect(page.getByTestId("phone-room")).toContainText("Is the build ready?");
+    await shot(page, `room-${at}`);
+    await fits(page, "room");
+    await page.getByTestId("phone-back").tap();
+    await page.getByTestId("phone-bot-kami").tap();
+    await expect(page.getByTestId("composer")).toBeVisible();
+    await page.waitForTimeout(400);
+    await shot(page, `chat-${at}`);
+    await fits(page, "chat");
+      await page.getByTestId("phone-threads").tap();
+    await expect(page.getByTestId("phone-thread-main")).toBeVisible();
+    await shot(page, `threads-${at}`);
+    await fits(page, "threads");
+    if (thread) {
+      await page.getByTestId(`phone-thread-${thread}`).tap();
+      await expect(page.getByTestId("thread-chat")).toBeVisible();
+      await page.waitForTimeout(300);
+      await shot(page, `thread-${at}`);
+      await fits(page, "thread");
+      await page.getByTestId("phone-back").tap(); // the thread's Back is the bot's chat
+      await expect(page.getByTestId("header")).toBeVisible();
+    } else await page.getByTestId("phone-threads-close").tap();
+    await page.getByTestId("phone-back").tap();
+    await page.getByTestId("phone-tab-needs").tap();
+    await page.waitForTimeout(200);
+    await shot(page, `needs-${at}`);
+    await fits(page, "needs");
+    await page.getByTestId("phone-tab-settings").tap();
+    await shot(page, `settings-${at}`);
+    await fits(page, "settings");
+    expect(await page.evaluate(() => (window as any).__refused)).toEqual([]);
+    // what the dev server was asked for; the built chunks are checked in scripts/phone-build.test.mjs
+    expect(page.urls.filter((u) => /@xterm|\/src\/(?:main|app\/App|sessions\/(?:sessions|SessionView|SessionPlans|SessionsSection|TermMediaViewer|termShare|term\/(?:engine|TermMenu))|terminal\/(?:Panel|terms|host))\.tsx?/.test(u))).toEqual([]);
+    await page.context().close();
+  });
+}
