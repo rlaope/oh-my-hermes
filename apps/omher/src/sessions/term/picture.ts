@@ -1,6 +1,7 @@
 // Settings › Terminal › Background › Picture: the pixels. The picked file is drawn again at most 2560 px wide or high and
-// encoded as a JPEG, so the copy in the theme's folder carries nothing of the file but its picture (no EXIF, no place,
-// no name). Soften blurs a picture once, when it is loaded (backdrop.ts): nothing is blurred while a terminal draws.
+// encoded as a JPEG, so the copy in the theme's folder carries nothing of the file but its picture (no camera, date,
+// place or name; WebKit writes an EXIF block of its own with the colour space and size). Soften blurs a picture once,
+// when it is loaded (backdrop.ts): nothing is blurred while a terminal draws.
 import type { TermSoften } from "./theme-files";
 
 export async function decodePicture(url: string): Promise<HTMLImageElement> {
