@@ -5133,7 +5133,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const summary = tr("card.givenOfTotal", { given: String(given), n: String(total) });
       dispatch({ type: "clarify.resolved", bot: b, request_id: requestId, answer: summary, answers: answer });
     } catch (e) {
-      fail(e);
+      // Hermes had stopped waiting (the bridge closes the card): said in the person's language
+      if ((e as { code?: unknown } | null)?.code === "already_resolved") dispatch({ type: "error", message: tr("ask.noLongerOpen") });
+      else fail(e);
     }
   };
 

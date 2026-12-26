@@ -23350,7 +23350,13 @@ class Bridge:
             # An interview: lock every question (null = skipped); the last lock hands Hermes the whole set.
             got = answers if answers is not None else {qids[0]: answer}
             for qid in qids:
-                await self._call(conn, "clarify.lock", request_id=rid, question_id=qid, answer=got.get(qid))
+                locked = await self._call(conn, "clarify.lock", request_id=rid, question_id=qid, answer=got.get(qid))
+                if isinstance(locked, dict) and locked.get("status") == "expired":
+                    # Hermes stopped waiting before this answer arrived. That is a result, not an error, in its reply.
+                    if t.batches.pop(rid, None) is not None:  # else its request.cancel closed the card meanwhile
+                        t.prompt_replay.pop(("batch", rid), None)
+                        await self._emit_expired(conn, rid, "cancelled", chat)
+                    raise BridgeError("already_resolved", "This request is no longer pending.")
             t.prompt_replay.pop(("batch", rid), None)
             t.batches.pop(rid, None)
             t.asked.pop(rid, None)

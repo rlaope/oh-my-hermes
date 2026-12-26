@@ -1522,6 +1522,26 @@ class NeedsYou(BridgeCase):
             bad = await s.req("clarify.respond", bot="kami", request_id="x", answers={"q1": 3})
             self.assertEqual(bad["error"]["code"], "bad_request")
 
+    async def test_an_answer_hermes_no_longer_waits_for_is_refused_and_closes_the_card(self):
+        # Hermes 1.0.6 answers a lock after the wait's end with {"status": "expired"}, as a result
+        for cancel_first in (False, True):
+            async with Env(answers={"clarify.lock": {"status": "expired"}}) as env:
+                s = await self.open(env)
+                await s.req("chat.open", bot="kami")
+                c = env.clients["kami"]
+                self.ask(c)
+                await s.until(lambda ev: any(e["event"] == "clarify.request" for e in ev))
+                if cancel_first:
+                    def lock(_params, conn=env.bridge.conns["kami"]):
+                        conn.batches.pop("srq-abc123")  # its request.cancel was read while the lock was out
+                        return {"status": "expired"}
+                    c.answers["clarify.lock"] = lock
+                r = await s.req("clarify.respond", bot="kami", request_id="srq-abc123", answers={"q1": "Users"})
+                self.assertEqual(r["error"]["code"], "already_resolved")
+                self.assertEqual(len(c.find("clarify.lock")), 1)  # nothing is sent after the first refusal
+                self.assertEqual([e["reason"] for e in s.events if e["event"] == "prompt.expired"],
+                                 [] if cancel_first else ["cancelled"])
+
     async def test_a_single_question_batch_keeps_its_choices(self):
         async with Env() as env:
             s = await self.open(env)
