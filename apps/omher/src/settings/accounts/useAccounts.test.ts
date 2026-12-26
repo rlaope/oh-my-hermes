@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Account, AccountGroup, UsageWindow } from "../../lib/protocol";
+import type { LoginStatus } from "./native";
 
 const NOW = 1_800_000_000;
 const shown: { tag: string }[] = [];
@@ -22,9 +23,10 @@ vi.mock("../../state/store", () => ({
   useStore: () => ({ conn: "open" }),
 }));
 vi.mock("../../lib/notify", () => ({ showNote: async (n: { tag: string }) => void shown.push(n) }));
-vi.mock("./native", () => ({ accountHost: () => ({ clis: async () => ({ codex: true }), status: async () => null, version: async () => null }) }));
+vi.mock("./native", () => ({ accountHost: () => ({ clis: async () => ({ codex: true }), status: () => askStatus(), version: async () => null }) }));
 vi.mock("../../sessions/sessions", () => ({ getSessions: () => ({ getState: () => ({ list: sessions }) }) }));
 
+let askStatus: () => Promise<LoginStatus | null> = async () => null;
 const acc = (id: string): Account => ({
   id,
   label: "",
@@ -42,12 +44,33 @@ beforeEach(() => {
   notes.length = 0;
   sessions = [];
   notify = true;
+  askStatus = async () => null;
   disk.clear();
   // The notification assertions below check English text, including after module reloads.
   disk.set("omher.lang", "en");
   vi.useFakeTimers();
   vi.setSystemTime(NOW * 1000);
   vi.stubGlobal("localStorage", { getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, v: string) => void disk.set(k, v) });
+});
+
+describe("the CLI's word about a login", () => {
+  it("is absent while the CLI is still asked, and null once it gave none or nobody asks that CLI", async () => {
+    vi.resetModules();
+    const { accountGroups, accountStatuses, reloadAccounts } = await import("./useAccounts");
+    setAccounts(1);
+    groups = [...groups, { cli: "grok", installed: true, active: "default", accounts: [acc("default")] }];
+    let answer = (_: LoginStatus | null) => {};
+    askStatus = () => new Promise((r) => (answer = r));
+    const done = reloadAccounts();
+    await vi.waitFor(() => expect(accountGroups()).not.toBeNull());
+    expect(accountStatuses()).toEqual({});
+    answer(null);
+    await done;
+    expect(accountStatuses()).toEqual({ "codex:id0": null, "grok:default": null });
+    askStatus = async () => Promise.reject(new Error("no answer"));
+    await reloadAccounts();
+    expect(accountStatuses()["codex:id0"]).toBeNull();
+  });
 });
 
 describe("lapse notice across reloads", () => {

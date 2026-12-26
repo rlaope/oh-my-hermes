@@ -62,7 +62,7 @@ from http import HTTPStatus
 from itertools import chain
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 try:  # the folder chat record's lock (`folder-chats.lock`): fcntl on POSIX, msvcrt on Windows
     import fcntl
@@ -4131,9 +4131,10 @@ def mcp_server_names(path: Path, keys: tuple[str, ...] = ("enabled",)) -> dict |
     scalar is kept only when it is a top-level key equal to `mcp_servers`, a key directly under it (a server name), or
     the value of one of *keys* in one (`enabled`, and for the Apps page also the legacy `disabled`, each read by
     `mcp_switch` as Hermes reads it: True, False, or "?" for a value Hermes would not take; an empty one is left out),
-    and, when *keys* names `oauth.flow`, the `flow` under a server's `oauth` as `browser`, `device` or "?"; every other
-    scalar (a url, headers, env, auth: a credential
-    may sit there) is dropped as it passes, so no other value of the file is kept, returned or cached."""
+    and, when *keys* names `oauth.flow`, the `flow` under a server's `oauth` as `browser`, `device` or "?", and, when it
+    names `auth`, that value as `oauth` or "?" (anything else, never the value itself), and, when it names `url` or
+    `headers`, only that the server has one (True; an empty one is left out); every other scalar (env, args: a
+    credential may sit there) is dropped as it passes, so no other value of the file is kept, returned or cached."""
     try:
         out: dict[str, dict] = {}
         stack: list[list] = []  # one per open collection: [is_map, kept key or None, awaiting a key, was a key]
@@ -4152,6 +4153,8 @@ def mcp_server_names(path: Path, keys: tuple[str, ...] = ("enabled",)) -> dict |
                 as_key = bool(top and top[0] and top[2])
                 depth = len(stack)
                 servers = depth >= 2 and stack[0][1] == "mcp_servers" and stack[1][0]
+                if depth == 4 and servers and stack[1][1] is not None and stack[2][1] == "headers":
+                    out[stack[1][1]]["headers"] = True  # it holds something: an empty one is none, as in Hermes
                 if as_key and isinstance(ev, yaml.ScalarEvent):
                     if depth == 1:
                         top[1] = "mcp_servers" if ev.value == "mcp_servers" else None
@@ -4170,6 +4173,15 @@ def mcp_server_names(path: Path, keys: tuple[str, ...] = ("enabled",)) -> dict |
                 elif depth == 3 and servers and top[0] and top[1] in keys and stack[1][1] is not None:
                     # a scalar as Hermes reads it; a list, a mapping or an alias is a value Hermes would not take
                     got = mcp_switch(ev.value, ev.implicit[0], ruamel) if isinstance(ev, yaml.ScalarEvent) else "?"
+                    if top[1] == "auth":  # one word is kept, any other value may be a credential
+                        got = "oauth" if isinstance(ev, yaml.ScalarEvent) and ev.value == "oauth" else "?"
+                    if top[1] in ("auth", "url", "headers"):
+                        if isinstance(ev, yaml.ScalarEvent) and (not ev.value or (ev.implicit[0] and ev.value in _YAML_NULL)):
+                            got = None  # empty: Hermes reads the server as having none
+                        elif top[1] == "headers" and isinstance(ev, (yaml.MappingStartEvent, yaml.SequenceStartEvent)):
+                            got = None  # set above by the first thing in it
+                        elif top[1] != "auth":
+                            got = True  # that it is there, never what it says
                     if got is not None:
                         out[stack[1][1]][top[1]] = got
                 elif (depth == 4 and servers and top[0] and top[1] == "oauth.flow" and stack[2][1] == "oauth"
@@ -7208,10 +7220,10 @@ def reload_plugins(home: Path, root: Path):
 
 
 # ---------------------------------------------------------------- apps (Hermes' MCP catalog, BOUNDARY rule 41)
-# The Apps page reads Hermes' MCP catalog (the `optional-mcps/<name>/manifest.yaml` files Hermes ships), the names and
-# on/off switches of the bot's `mcp_servers`, whether Hermes keeps an OAuth token file for a server (a stat, the file is
+# The Apps page reads the bot's `mcp_servers` (names, on/off switches, whether the sign-in is OAuth), Hermes' MCP catalog
+# when it has one (the `optional-mcps/<name>/manifest.yaml` files; Hermes deleted it in a789234d31, December 2026), whether Hermes keeps an OAuth token file for a server (a stat, the file is
 # never opened) and the bot's integration skills. A press runs one of three fixed argvs, `hermes -p <bot> mcp
-# install|login|remove <name>`, with a name from the catalog it just read.
+# install|login|remove <name>`, with a name from the catalog (install) or the config (login, remove) it just read.
 
 # A catalog entry's name: Hermes' manifest grammar (`hermes_cli/mcp_catalog.py` `^[A-Za-z0-9_-]+$`) without a leading
 # `-`, so a name can never read as an option of `hermes mcp`.
@@ -7298,8 +7310,21 @@ def _token_stamp(profile_dir: Path, name: str) -> tuple[int, int] | None:
     return st.st_mtime_ns, st.st_size
 
 
-# What the Apps page reads of each server: its switches, and the `oauth.flow` Hermes' sign-in follows
-MCP_KEYS = ("enabled", "disabled", "oauth.flow")
+# What the Apps page reads of each server: its switches, whether its sign-in is OAuth, the `oauth.flow` it follows, and
+# whether it has an address and headers (that they are there, never what they say)
+MCP_KEYS = ("enabled", "disabled", "auth", "oauth.flow", "url", "headers")
+
+
+def configured_app(name: str, servers: dict) -> dict:
+    """The row of a server that is in the bot's config and in no catalog: added by hand, by `hermes mcp add`, or from a
+    catalog this Hermes no longer has. `custom` tells the page so; it has no description of its own. `login_cmd`: it has
+    an address and neither `auth` nor `headers`, the one kind without `auth: oauth` that Hermes' `mcp login` signs in to
+    (it sets OAuth up and saves `auth: oauth`). Nobody knows whether such a server wants a sign-in, so the page shows the
+    command and offers no Sign in."""
+    server = servers[name]
+    auth = {None: "none", "oauth": "oauth"}.get(server.get("auth"), "api_key")
+    return {"name": name, "description": "", "auth": auth, "asks": [], "terminal": False, "custom": True,
+            "login_cmd": auth == "none" and "url" in server and "headers" not in server}
 
 
 def _device_signin(servers: dict | None, name: str) -> bool:
@@ -7311,7 +7336,8 @@ def _device_signin(servers: dict | None, name: str) -> bool:
 def app_state(entry: dict, servers: dict | None, signed_in: bool) -> str:
     """One catalog entry for one bot: `unknown` when its config could not be read, `available` when its `mcp_servers`
     has no server by that name, `disabled` when that server is switched off, `unknown` when its switch holds a value
-    Hermes would not take, `needs_signin` for an OAuth entry with no token file, else `installed`."""
+    Hermes would not take, `needs_signin` for an OAuth entry with no token file, else `installed`: it is in the config,
+    which says nothing about a connection (a token file may hold a sign-in that ended). Only `mcp.status` tells that."""
     if servers is None:
         return "unknown"
     server = servers.get(entry["name"])
@@ -7372,32 +7398,119 @@ def read_app_skills(profile_dir: Path, root: Path | None = None, environ=None) -
 
 
 def read_apps(profile_dir: Path, root: Path | None = None, environ=None) -> dict:
-    """`apps.list`: Hermes' MCP catalog with each entry's state for this bot, and its integration skills. `catalog`
-    is False when this Hermes has no catalog folder."""
+    """`apps.list`: Hermes' MCP catalog with each entry's state for this bot, the bot's servers that are in no catalog, and
+    its integration skills. `catalog` is False when this Hermes has no catalog folder (1.0.6 has none), `read` is False
+    when the bot's config could not be read, `hidden` counts the servers left out for a name omher cannot use."""
     catalog = read_mcp_catalog(_hermes_dir("HERMES_OPTIONAL_MCPS", "optional-mcps", root, environ))
     servers = mcp_server_names(profile_dir / "config.yaml", MCP_KEYS)
+    known = {e["name"] for e in catalog or []}
+    own = [n for n in servers or {} if n not in known]
+    entries = (catalog or []) + [configured_app(n, servers) for n in own if MCP_SERVER_NAME.fullmatch(n)]
     apps = [{**e, "state": app_state(e, servers, _token_stamp(profile_dir, e["name"]) is not None),
-             "device": _device_signin(servers, e["name"])} for e in catalog or []]
-    return {"catalog": catalog is not None, "apps": apps, "skills": read_app_skills(profile_dir, root, environ)}
+             "device": _device_signin(servers, e["name"])} for e in entries]
+    return {"catalog": catalog is not None, "read": servers is not None, "hidden": len(catalog or []) + len(own) - len(entries),
+            "apps": apps, "skills": read_app_skills(profile_dir, root, environ)}
 
 
 def mcp_argv(hermes: str, bot: str, verb: str, name: str) -> list[str]:
-    """`hermes -p <bot> mcp install|login|remove <name>`: the profile and the catalog name are checked here, each one
+    """`hermes -p <bot> mcp install|login|remove <name>`: the profile and the server name are checked here, each one
     argv element; nothing else varies. `-p` always: without it Hermes follows its sticky `active_profile` file."""
     if verb not in MCP_VERBS:
         raise ValueError(f"not an mcp verb omher runs: {verb!r}")
     if not isinstance(bot, str) or not PROFILE_ID.fullmatch(bot):
         raise ValueError(f"not a profile id: {bot!r}")
     if not isinstance(name, str) or not MCP_NAME.fullmatch(name):
-        raise ValueError(f"not a catalog name: {name!r}")
+        raise ValueError(f"not an app name: {name!r}")
     return [hermes, "-p", bot, "mcp", verb, name]
+
+
+SAID_MAX = 4000                 # characters of Hermes' or a server's own words that are masked and may be shown
+_ADDRESS_END = "\"'`<>()[]{},.:;!"  # what may follow or surround an address without being part of it
+_ADDRESS_HOST = re.compile(r"(?:\[[0-9A-Fa-f:.]*\]?|[\w.-]*)(?::[0-9]{0,5})?")
+_BARE_HOST = re.compile(r"(?:localhost|(?:[0-9]{1,3}\.){3}[0-9]{1,3}|(?:[\w-]+\.)+[A-Za-z]{2,})(?::[0-9]{1,5})?")
+_ADDRESS_WORD = re.compile(r"[a-z]{1,10}|[A-Z][a-z]{1,9}|[A-Z]{1,4}|v?[0-9]{1,4}")
+_ADDRESS_LONG_WORDS = frozenset({"authorization", "authenticate", "organizations", "registration", "documentation", "oauth2"})
+_NO_WORD = re.compile(r"[^aeiouy]{5}|^[^aeiouy]+$", re.IGNORECASE)
+_ADDRESS_PAIR = re.compile(r"([?&;#])([^&;#=]*)(=?)([^&;#]*)")
+
+
+def _ordinary(part: str) -> bool:
+    """Whether one path part, value name or `#` part of an address reads as ordinary words (`mcp`, `v1`, `client_id`,
+    `oauth-protected-resource`) and not as a possible key: at most three short words or numbers. When in doubt, no."""
+    text = unquote(part)
+    words = [w for w in re.split(r"[-_.]", text) if w]
+    return len(text) <= 26 and len(words) <= 3 and sum(c.isdigit() for c in text) <= 8 and all(
+        w in _ADDRESS_LONG_WORDS or (_ADDRESS_WORD.fullmatch(w) and (len(w) <= 4 or not _NO_WORD.search(w))) for w in words)
+
+
+def _mask_pair(m: re.Match) -> str:
+    sep, name, eq, value = m.groups()
+    if not eq and sep != "#":
+        return sep + (SECRET_MASK if name else "")
+    return sep + (name if _ordinary(name) else SECRET_MASK) + eq + (SECRET_MASK if value else "")
+
+
+def _mask_rest(rest: str) -> str:
+    """An address after its `://`: `<user info>@<host>/<path>?<values>#<values>`."""
+    first = re.split(r"[/?#]", rest, maxsplit=1)[0]
+    path = re.split(r"[?#]", rest, maxsplit=1)[0]
+    user = ""
+    if "@" in first or (":" in first and "@" in (path if _ADDRESS_HOST.fullmatch(first) else rest)):
+        # up to the last `@`: a password may hold a `/`, a `?` or an `@` of its own
+        rest = rest[(path if "@" in path else rest).rindex("@") + 1:]
+        user = SECRET_MASK + "@"
+        path = re.split(r"[?#]", rest, maxsplit=1)[0]
+    host, *parts = path.split("/")
+    host = host if _ADDRESS_HOST.fullmatch(host) else SECRET_MASK
+    shown = "/".join([host, *(part if _ordinary(part) else SECRET_MASK for part in parts)])
+    return user + shown + _ADDRESS_PAIR.sub(_mask_pair, rest[len(path):])
+
+
+def _mask_address(word: str) -> str:
+    """One run of characters without a space, its address masked when it holds one, with or without its scheme."""
+    body = word.rstrip(_ADDRESS_END)
+    end = word[len(body):]
+    at = body.find("://")
+    if at >= 0:
+        scheme = len(body[:at].rstrip("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+.-"))
+        return _mask_address(body[:scheme]) + body[scheme:at + 3] + _mask_rest(body[at + 3:]) + end
+    user, _, host = body.rpartition("@")
+    if ":" in user and _BARE_HOST.fullmatch(re.split(r"[/?#]", host, maxsplit=1)[0]):
+        return _mask_rest(body) + end
+    first = re.split(r"[/?#]", body, maxsplit=1)[0]
+    start = max(first.rfind(c) for c in "\"'`<([{=,;") + 1
+    if len(first) < len(body) and _BARE_HOST.fullmatch(first[start:]):
+        return body[:start] + _mask_rest(body[start:]) + end
+    query = body.find("?")
+    if query >= 0 and "=" in body[query:]:
+        return body[:query] + _ADDRESS_PAIR.sub(_mask_pair, body[query:]) + end
+    return word
+
+
+def mask_urls(text: str) -> str:
+    """Each address in *text* without what may be a credential: the user info, every query and fragment value (a sign-in
+    address carries the server's own address, key and all, as its `resource`), and every path part and value name that
+    does not read as ordinary words. The host and the ordinary words stay, so an error still says what it is about. An
+    address broken over two lines is masked only up to the break."""
+    return re.sub(r"\S+", lambda m: _mask_address(m.group(0)), text)
+
+
+def said_text(text: str) -> str:
+    """Hermes' or a server's own words as the page may show them, addresses and secrets masked. Cut to SAID_MAX first,
+    since a server chooses how long its error is; the word at the cut is dropped whole, as half an address no longer
+    shows which part of it is a key."""
+    if len(text) > SAID_MAX:
+        words = text[:SAID_MAX].rsplit(None, 1)
+        text = (words[0] if len(words) == 2 else "") + " …"
+    return mask_secrets(mask_urls(text))
 
 
 def hermes_said(output: str) -> str:
     """Hermes' own words when a run did not work, without colour codes, trimmed: its error lines (`✗`, `Error:`) when
     it printed any; else its warning lines (`⚠`) and its last line, so an unmarked failure (a traceback's last line, a
     sign-in address it printed) is never hidden. Hermes' start-up notes about its own update (a `⚠` line naming an
-    update) say nothing about this run and are left out."""
+    update) say nothing about this run and are left out. Hermes can print an address that carries a key, so the text goes
+    through `said_text`."""
     lines = [ln.strip() for ln in _ANSI.sub("", output or "").splitlines() if ln.strip()]
     lines = [ln for ln in lines if not (ln.startswith("⚠") and re.search(r"\bupdate\b", ln, re.IGNORECASE))]
     pick = [ln for ln in lines if ln.startswith(("✗", "Error:"))]
@@ -7405,7 +7518,7 @@ def hermes_said(output: str) -> str:
         pick = [ln for ln in lines if ln.startswith("⚠")]
         if lines and (not pick or pick[-1] != lines[-1]):
             pick.append(lines[-1])
-    return _clip("\n".join(pick[-MCP_SAID_LINES:]), 800)
+    return _clip(said_text("\n".join(pick[-MCP_SAID_LINES:])), 800)
 
 
 MCP_OUTPUT_MAX = 256 * 1024     # bytes of a run's output read back
@@ -27047,7 +27160,7 @@ class Bridge:
     # ------------------------------------------------------------ apps (BOUNDARY rule 41)
     # Reads are files only (Hermes' MCP catalog, the bot's `mcp_servers` names and switches, a token file's stat).
     # A press runs `hermes -p <bot> mcp install|login|remove <name>`: one run at a time per bot, the name from the
-    # catalog just read, and the outcome read back from the files, never from Hermes' exit code alone.
+    # catalog (install) or the bot's config (login, remove) just read, and the outcome read back from the files, never from Hermes' exit code alone.
 
     async def op_apps_list(self, p) -> dict:
         bot = self._bot(p.get("bot"))
@@ -27067,28 +27180,34 @@ class Bridge:
     # `reload.mcp`. Explicitly NEVER exposes credential-write RPCs or any secret value (rule 41).
 
     async def op_mcp_status(self, p) -> dict:
-        """Live MCP runtime status + redacted server metadata via Hermes `mcp.servers.status` (rule 90)."""
+        """Live MCP runtime status + redacted server metadata via Hermes `mcp.servers.status` (rule 90). A server whose
+        name does not survive the cleaning (a space at its end, a character that draws nothing) is left out: cleaned, it
+        would read as another server and lend it its state. `apps.list` counts those in the config, `hidden` here those a
+        plugin brought."""
         bot = self._bot(p.get("bot"))
         conn = await self._conn(bot["name"])
         try:
             st = await self._call_optional_rpc(conn, "mcp.servers.status", profile=bot["name"])
         except BridgeError as e:
             if e.code == "unsupported":
-                return {"supported": False, "servers": [], "checked_at": None}
+                return {"supported": False, "servers": [], "hidden": 0, "checked_at": None}
             raise
         meta_by_name: dict[str, dict[str, Any]] = {}
         with contextlib.suppress(Exception):
             listed = await self._call_optional_rpc(conn, "mcp.servers.list", profile=bot["name"])
             for row in listed.get("servers") if isinstance(listed.get("servers"), list) else []:
-                if isinstance(row, dict) and isinstance(row.get("name"), str) and row["name"].strip():
-                    meta_by_name[row["name"].strip()] = row
+                if isinstance(row, dict) and isinstance(row.get("name"), str):
+                    meta_by_name[row["name"]] = row
         servers_out: list[dict[str, Any]] = []
+        hidden = 0
         raw_servers = st.get("servers") if isinstance(st.get("servers"), list) else []
         for row in raw_servers[:128]:
             if not isinstance(row, dict):
                 continue
-            sname = _platform_text(str(row.get("name") or ""), 128)
-            if not sname:
+            raw_name = str(row.get("name") or "")
+            sname = _platform_text(raw_name, 128)
+            if not sname or sname != raw_name:
+                hidden += bool(raw_name) and row.get("source") == "plugin"
                 continue
             meta = meta_by_name.get(sname) or {}
             raw_env = meta.get("env") if isinstance(meta.get("env"), list) else []
@@ -27123,6 +27242,7 @@ class Bridge:
         return {
             "supported": True,
             "servers": servers_out,
+            "hidden": hidden,
             "checked_at": int(checked) if isinstance(checked, int) and not isinstance(checked, bool) else None,
         }
 
@@ -27175,7 +27295,7 @@ class Bridge:
             "name": clean_name,
             "ok": bool(res.get("ok")),
             "tools": tools_out,
-            "error": _platform_text(mask_secrets(str(err)), 300) if isinstance(err, str) and err.strip() else None,
+            "error": _platform_text(said_text(err), 300) if isinstance(err, str) and err.strip() else None,
             "prompts": int(prompts) if isinstance(prompts, int) and not isinstance(prompts, bool) else None,
             "resources": int(resources) if isinstance(resources, int) and not isinstance(resources, bool) else None,
             "oauth_needed": bool(res.get("oauth_needed")),
@@ -27198,7 +27318,7 @@ class Bridge:
         return {
             "supported": True,
             "status": _platform_text(str(res.get("status") or "reloaded"), 40),
-            "message": _platform_text(mask_secrets(str(msg)), 240) if isinstance(msg, str) and msg.strip() else None,
+            "message": _platform_text(said_text(msg), 240) if isinstance(msg, str) and msg.strip() else None,
             "unavailable": [_platform_text(str(x), 128) for x in raw_unavail[:64] if isinstance(x, str) and x.strip()],
             "session_servers": [_platform_text(str(x), 128) for x in raw_servers[:64] if isinstance(x, str) and x.strip()],
         }
@@ -27209,13 +27329,16 @@ class Bridge:
         if not PROFILE_ID.fullmatch(name):
             raise BridgeError("bad_request", f"{name} is not a profile id Hermes accepts")
         if not isinstance(app, str) or not MCP_NAME.fullmatch(app):
-            raise BridgeError("bad_request", "need an app from Hermes' MCP catalog")
+            raise BridgeError("bad_request", "need an app's name")
         catalog = await asyncio.to_thread(read_mcp_catalog, _hermes_dir("HERMES_OPTIONAL_MCPS", "optional-mcps"))
         entry = next((e for e in catalog or [] if e["name"] == app), None)
-        if entry is None:
-            raise BridgeError("not_found", f"{app} is not in Hermes' MCP catalog")
         config = bot["path"] / "config.yaml"
         servers = await asyncio.to_thread(mcp_server_names, config, MCP_KEYS)
+        if entry is None and verb != "install" and app in (servers or {}):
+            entry = configured_app(app, servers)
+        if entry is None:
+            raise BridgeError("not_found", f"{app} is not in Hermes' MCP catalog" if verb == "install"
+                              else f"{bot['display_name']} has no {app}")
         if verb != "install" and (servers is None or app not in servers):
             raise BridgeError("not_found", f"{bot['display_name']} has no {app}")
         # Connect only what the page offers it for: Hermes' install replaces a server's whole block and turns it on,

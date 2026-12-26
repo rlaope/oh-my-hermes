@@ -162,6 +162,8 @@ pub struct LoginStatus {
     pub last_refresh: Option<String>,
     /// When the Claude login runs out (`loginExpiresAt`), kept only when it is a plain ISO-8601 time.
     pub login_expires_at: Option<String>,
+    /// Read from the login file of a CLI with no status command: the file is there, nobody asked about the sign-in.
+    pub from_file: bool,
 }
 
 /// The fields of `claude auth status --json` omher reads; serde skips every other one.
@@ -238,6 +240,7 @@ pub fn parse_claude_status(stdout: &str) -> Option<LoginStatus> {
         method: short(s.auth_method, 40),
         last_refresh: None,
         login_expires_at: if logged_in { iso_time(s.login_expires_at) } else { None },
+        from_file: false,
     })
 }
 
@@ -251,7 +254,7 @@ pub fn parse_codex_status(code: Option<i32>, stderr: &str) -> LoginStatus {
     } else {
         None
     };
-    LoginStatus { logged_in: code == Some(0) && method.is_some(), email: None, plan: None, method, last_refresh: None, login_expires_at: None }
+    LoginStatus { logged_in: code == Some(0) && method.is_some(), email: None, plan: None, method, last_refresh: None, login_expires_at: None, from_file: false }
 }
 
 /// The two fields of Codex's `auth.json` omher may read when the CLI has no status command. The `tokens`
@@ -282,7 +285,7 @@ pub fn codex_status_from_file(path: &Path) -> LoginStatus {
                 .filter(|m| m.len() <= 24 && m.bytes().all(|c| c.is_ascii_lowercase() || c == b'_'));
             let refresh = short(f.last_refresh, 40)
                 .filter(|r| r.bytes().all(|c| c.is_ascii_digit() || matches!(c, b'-' | b':' | b'.' | b'T' | b'Z' | b'+')));
-            LoginStatus { logged_in: method.is_some(), email: None, plan: None, method, last_refresh: refresh, login_expires_at: None }
+            LoginStatus { logged_in: method.is_some(), email: None, plan: None, method, last_refresh: refresh, login_expires_at: None, from_file: true }
         }
         Err(_) => LoginStatus::default(),
     }
@@ -809,7 +812,8 @@ mod tests {
                 plan: Some("max_20x".into()),
                 method: Some("claude.ai".into()),
                 last_refresh: None,
-                login_expires_at: Some("2026-12-07T05:24:39.079Z".into())
+                login_expires_at: Some("2026-12-07T05:24:39.079Z".into()),
+                from_file: false,
             }
         );
         let out = serde_json::to_string(&s).unwrap();
@@ -899,6 +903,8 @@ mod tests {
             (s.logged_in, s.method.as_deref(), s.last_refresh.as_deref()),
             (true, Some("chatgpt"), Some("2026-11-09T00:00:00Z"))
         );
+        // a login file, not an answer: the page says the sign-in was not checked
+        assert!(s.from_file && !parse_codex_status(Some(0), "Logged in using ChatGPT\n").from_file);
         assert!(!codex_status_from_file(&d.join("missing.json")).logged_in);
         std::fs::remove_dir_all(&d).unwrap();
     }

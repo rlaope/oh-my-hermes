@@ -1106,8 +1106,8 @@ RULES = (
     " shared lock; it writes nothing) the bridge does not look, as Hermes' own"
     " `ensure_gateway_runtime` does not.",
     # rule 41: the Apps page, through the bot's own `hermes mcp`
-    "41. omher connects a bot to an app of Hermes' MCP catalog only through that bot's own Hermes command, only when the"
-    " person presses a button on the Apps page:",
+    "41. omher adds a bot's app from Hermes' MCP catalog, signs in to it or removes it only through that bot's own Hermes"
+    " command, only when the person presses a button on the Apps page:",
     "This follows the owner's answer that omher may run a fixed Hermes command on a button press.",
     "each is a fixed argv with no shell and nothing on stdin, the Hermes root as `HERMES_HOME`, stopped after 300, 330"
     " and 60 seconds, one run at a time per bot.",
@@ -1121,7 +1121,10 @@ RULES = (
     " in a terminal, the page offers no Sign in for it and shows `hermes -p <bot> mcp login <name>` to run there, and"
     " the bridge refuses that sign-in.",
     "the name is checked against `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` (so it never reads as an option) and must be an"
-    " entry of the catalog the bridge has just read;",
+    " entry of the catalog the bridge has just read, or, for Sign in and Remove, a server in the bot's `mcp_servers`;",
+    "so a server in the config shows as added and not checked, and only the bot's gateway (rule 90) makes the page say"
+    " connected.",
+    "The page says Connected only for a server this status reports connected;",
     "whether Hermes keeps a sign-in for a server it learns from a stat of `<profile>/mcp-tokens/<name>.json`, a file it"
     " never opens.",
     "A state omher cannot read is shown as unknown, never as connected.",
@@ -5575,7 +5578,9 @@ class TasksReadOnly(unittest.TestCase):
         # the keys it keeps: `mcp_servers`, then of each server only the *keys* asked for (`enabled`; the Apps page of
         # rule 41 also the legacy `disabled`), each turned into True, False or "?" by mcp_switch as Hermes reads it
         # (`oauth` and its `flow` only when the caller asks for `oauth.flow`: the Apps page, never the Linear source)
-        self.assertEqual(sorted(set(re.findall(r'== "([a-z_]+)"', names))), ["flow", "mcp_servers", "oauth"])
+        self.assertEqual(sorted(set(re.findall(r'== "([a-z_]+)"', names))), ["auth", "flow", "headers", "mcp_servers", "oauth"])
+        # `auth` (the Apps page only): the word `oauth` or "?", never the value itself
+        self.assertIn('got = "oauth" if isinstance(ev, yaml.ScalarEvent) and ev.value == "oauth" else "?"', names)
         self.assertIn('got = mcp_switch(ev.value, ev.implicit[0], ruamel) if isinstance(ev, yaml.ScalarEvent) else "?"', names)
         switch = src.split("def mcp_switch(", 1)[1].split("\ndef ", 1)[0]
         for word in ("open(", "read", "log.", "_YAML_CACHE", "write"):
@@ -5585,7 +5590,9 @@ class TasksReadOnly(unittest.TestCase):
         # under `oauth` only its `flow` is kept, and only as one of Hermes' two words or "?"
         self.assertIn('top[1] = "oauth.flow" if ev.value == "flow" else None', names)
         self.assertIn('out[stack[1][1]]["oauth.flow"] = flow if flow in ("browser", "device") else "?"', names)
-        self.assertIn('MCP_KEYS = ("enabled", "disabled", "oauth.flow")', src)
+        self.assertIn('MCP_KEYS = ("enabled", "disabled", "auth", "oauth.flow", "url", "headers")', src)
+        # `url` and `headers` (the Apps page only): that a server has one, never what it says
+        self.assertIn('elif top[1] != "auth":\n                            got = True', names)
         self.assertIn('mcp_server_names(profile_dir / "config.yaml", MCP_KEYS)', src)
         body = src.split("def linear_server(", 1)[1].split("\ndef ", 1)[0].split('"""', 2)[2]
         # the keys, then of the Linear-named server only its `enabled`: no url, no values(), no items()
@@ -6816,6 +6823,7 @@ class AppsThroughTheBotsOwnHermes(unittest.TestCase):
         body = self._body("_apps_run")
         order = ["bot = self._bot(p.get('bot'))", "if not PROFILE_ID.fullmatch(name):", "MCP_NAME.fullmatch(app)",
                  "entry = next((e for e in catalog or [] if e['name'] == app), None)",
+                 "if entry is None and verb != 'install' and (app in (servers or {})):",
                  "if verb != 'install' and (servers is None or app not in servers):",
                  "if verb == 'login' and entry['auth'] != 'oauth':", "if name in self._apps_busy:",
                  "run_hermes_mcp, hermes, name, verb, app, self.home, MCP_TIMEOUT[verb]"]
@@ -6834,7 +6842,7 @@ class AppsThroughTheBotsOwnHermes(unittest.TestCase):
             self.assertIn(f'"apps.{verb}": self.op_apps_{verb}', self.src)
 
     def test_reads_are_files_only_and_nothing_is_written_reloaded_or_restarted(self) -> None:
-        for name in ("read_mcp_catalog", "mcp_token_file", "_token_stamp", "app_state", "read_app_skills",
+        for name in ("read_mcp_catalog", "configured_app", "mcp_token_file", "_token_stamp", "app_state", "read_app_skills",
                      "_shipped_skill", "read_apps", "_install_asks", "_hermes_dir", "hermes_said"):
             body = self._body(name)
             for word in ("write_text", "write_bytes", "unlink", "rename", "replace(", "mkdir", "os.remove", "dump(",
