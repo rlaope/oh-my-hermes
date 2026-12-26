@@ -27,6 +27,7 @@ from .localization import (
 )
 from .visual_qa_cues import contains_cue_phrase
 from ..plugin_bundle.omh.show_reel_cues import show_reel_request_admitted
+from ..plugin_bundle.omh.terminal_theme_cues import terminal_theme_korean_wish
 from ..plugin_bundle.omh.whole_request_cues import WHOLE_REQUEST_PHRASES, whole_request_skill
 from .missed_route import is_missed_route_feedback
 from .omh_help import is_omh_docs_question
@@ -735,6 +736,29 @@ _MOBILE_RELEASE_EXPLICIT_PHRASES = tuple(
         "data safety form",
         "required reason api",
         "required reason apis",
+    )
+)
+
+# `terminal-theme` holds back every token its phrases are built from, which left
+# "make my terminal feel like rainy Tokyo at night" tied with two skills that
+# take "make" and "terminal" as single words. The "terminal ..." phrases are
+# safe to boost because `everyday_sense_phrase_unanchored` has already dropped
+# this skill when no word that makes or shows a look stands beside them, or when
+# the message asks for something else (`terminal_theme_other_sense`).
+_TERMINAL_THEME_EXPLICIT_PHRASES = tuple(
+    normalized_phrase(phrase)
+    for phrase in (
+        "terminal-theme",
+        "terminal theme",
+        "omher theme",
+        "terminal background",
+        "terminal wallpaper",
+        "terminal colour scheme",
+        "terminal color scheme",
+        "make my terminal feel like",
+        "make my terminal look like",
+        "theme for my terminal",
+        "theme my terminal",
     )
 )
 
@@ -2064,6 +2088,17 @@ _SKILL_POLICIES.update(
             wrapper_guidance=(
                 "Name the capability family and the requested state, list the workflows it withholds and the core "
                 "skills it always retains, and state the command that reverses it. Never guess the family."
+            ),
+        ),
+        "terminal-theme": RecommendationPolicy(
+            next_action="make_terminal_theme",
+            evidence_boundary=(
+                "A written theme is not a readable one until `omher theme check` exits 0, and not a shown one until "
+                "`omher theme apply` says it is visible."
+            ),
+            wrapper_guidance=(
+                "On the computer where omher runs, write one theme folder, run `omher theme check`, `preview` and "
+                "`apply`, and end with how to undo it. Touch no other file of omher's."
             ),
         ),
         "mobile-pair": RecommendationPolicy(
@@ -3678,6 +3713,15 @@ _WHOLE_PHRASE_ONLY_TRIGGER_TOKENS = {
             "wallet",
         }
     ),
+    # `terminal-theme` is built from everyday words: "change the theme of our
+    # website" and "the terminal is slow" offered it as bare tokens. Only the
+    # complete phrases score.
+    "terminal-theme": frozenset(
+        {
+            "background", "color", "colour", "feel", "for", "like", "look", "make", "my", "scheme", "terminal", "theme",
+            "wallpaper", "만들어", "바꿔",
+        }
+    ),
     # `mobile-pair` is built from "pair", "phone", "connect", "link", "app"
     # and "mobile": "my phone will not pair with my headphones" offered it as
     # a bare-token clarify candidate. Only the complete phrases score, and
@@ -5225,6 +5269,9 @@ def _score_definition(
     if definition.name == "bot-template" and _bot_template_explicit_match(normalized_query):
         score += 30
         matched.add("direct:bot_template")
+    if definition.name == "terminal-theme" and _terminal_theme_explicit_match(normalized_query):
+        score += 30
+        matched.add("direct:terminal_theme")
     if definition.name == "heretic" and _heretic_explicit_match(normalized_query):
         score += 30
         matched.add("direct:heretic")
@@ -6160,6 +6207,12 @@ def _heretic_explicit_match(normalized_query: str) -> bool:
     if any(phrase_is_spoken(normalized_query, phrase) for phrase in _HERETIC_EXPLICIT_PHRASES):
         return True
     return heretic_korean_match(normalized_query)
+
+
+def _terminal_theme_explicit_match(normalized_query: str) -> bool:
+    if any(_explicit_phrase_match(normalized_query, phrase) for phrase in _TERMINAL_THEME_EXPLICIT_PHRASES):
+        return True
+    return terminal_theme_korean_wish(normalized_query)
 
 
 def _bot_template_explicit_match(normalized_query: str) -> bool:

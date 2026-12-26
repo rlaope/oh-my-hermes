@@ -90,6 +90,13 @@ All notable changes will be documented here.
   a second or two. A file with a mistake keeps the last look that worked, and
   Settings › Terminal says which field is wrong and what it accepts. Your own terminal
   settings and themes stay as they are.
+- **omher: ask an agent for a terminal theme.** `omher theme` checks a theme it wrote
+  (text, colours, selection and cursor: what is hard to read, and a value that is not),
+  draws it as a picture to look at, and shows it in the look omher is in, dark or light.
+  A theme that is hard to read, or whose picture could not be measured, is refused unless
+  `--allow-findings` says you want it so. Settings › Terminal says when a
+  theme was not picked there, with Undo; `omher theme undo` does the same. The new skill `omh-terminal-theme` tells
+  the agent how: "make my terminal feel like rainy Tokyo at night" is enough to ask.
 
 - **OMH finds the language server Hermes installed itself.** With a local model,
   go to definition, find references and rename turn on by themselves when a Python

@@ -58,7 +58,14 @@ mod term_history;
 mod term_import;
 mod term_link;
 mod term_share;
+mod srgb_profile;
+mod term_choice;
 mod term_themes;
+mod theme_check;
+mod theme_cli;
+mod theme_picture;
+mod theme_preview;
+mod veil;
 mod this_host;
 mod tray;
 mod updates;
@@ -229,7 +236,7 @@ const LOCAL_HERMES_COMMANDS: [&str; 5] = ["install_engine", "open_hermes_auth", 
 /// except `bridge_url` (which the web server itself calls as phone 0) and `plugin:*` commands (handled by plugins),
 /// plus `daemon_ensure` and `set_agent_cli_enabled`. Enforced in Rust on phone-originated webview calls
 /// (`remote_web::is_phone_webview`), independent of phone.js, relay.mjs, and host.js.
-const PHONE_REFUSED_COMMANDS: [&str; 46] = [
+const PHONE_REFUSED_COMMANDS: [&str; 47] = [
     "open_external",
     "window_close",
     "window_prefs",
@@ -274,6 +281,7 @@ const PHONE_REFUSED_COMMANDS: [&str; 46] = [
     "term_theme_picture",
     "term_theme_pick_picture",
     "term_theme_put_picture",
+    "term_theme_choice",
     "daemon_ensure",
     "set_agent_cli_enabled",
 ];
@@ -1795,7 +1803,7 @@ pub fn claude_hook_relay(args: &[std::ffi::OsString]) -> Option<i32> {
     Some(claude_hooks::relay_main())
 }
 
-/// `omher ls | status | open <link> | --skill | help | --help` (cli.rs, rule 80): the read-only command line for
+/// `omher ls | status | open <link> | theme … | --skill | help | --help` (cli.rs, rule 80): the read-only command line for
 /// agents and scripts. Any other first argument is None and the app starts as before. No app start-up happens.
 /// Cache `OMHER_REMOTE_RELAY` and `OMHER_REMOTE_COEXIST` before `main()` removes them from the process environment.
 pub fn cache_remote_web_mode() {
@@ -1999,7 +2007,8 @@ pub fn run() {
             term_themes::term_theme_save,
             term_themes::term_theme_picture,
             term_themes::term_theme_pick_picture,
-            term_themes::term_theme_put_picture
+            term_themes::term_theme_put_picture,
+            term_choice::term_theme_choice
         ])))
         .on_page_load(|view, payload| {
             // A reload can discard the old document before its unmount handler has run.

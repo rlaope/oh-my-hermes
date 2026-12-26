@@ -105,6 +105,14 @@ export function snapBlockGlyphs(addon: object): boolean {
 
 type Rects = { _bgFloat?: ArrayLike<number>; _updateRectangle?: (v: { attributes: Float32Array }, offset: number, fg: number, bg: number, ...at: number[]) => void; [SEEN]?: true };
 type GpuRects = { _renderer?: { _rectangleRenderer?: { value?: Rects } } };
+type GpuBlend = { _renderer?: { _gl?: WebGL2RenderingContext } };
+/** The GPU renderer blends a letter's opacity as if it were a colour too, so on a clear background it is counted twice:
+ *  half-strength text is laid over the gradient or picture as a quarter, and nearly gone on a light one. The opacity
+ *  adds up as it should with the usual pair for it. Without the add-on's field nothing changes. */
+export function trueOpacity(addon: object): void {
+  const gl = (addon as GpuBlend)._renderer?._gl;
+  if (typeof gl?.blendFuncSeparate === "function") gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+}
 const SEEN = Symbol("omher.seeThroughCells");
 /** xterm's cell words: the inverse bit of the foreground, and the bits that say where a colour comes from (0: default). */
 const INVERSE = 0x4000000;

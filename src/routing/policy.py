@@ -55,6 +55,7 @@ from ..plugin_bundle.omh.command_verb import DIRECT_CODING_EDIT_VERBS as _DIRECT
 from ..plugin_bundle.omh.command_verb import command_words as _command_words
 from ..plugin_bundle.omh.command_verb import commanded_words
 from ..plugin_bundle.omh.show_reel_cues import show_reel_request_admitted
+from ..plugin_bundle.omh.terminal_theme_cues import terminal_theme_other_sense
 from ..plugin_bundle.omh.domain_signals import canonical_domain_tokens, domain_tokens_are_locally_negated
 from ..plugin_bundle.omh.code_review_cues import (
     code_review_request_guard_applies as code_review_request_guard_applies,
@@ -2104,8 +2105,8 @@ _TOOLBELT_READINESS_TOKENS = _normalized_token_set(
 # The routing-precision controls fail when any one of those checks is removed.
 # Rows whose phrases carry anchor words of their own ("4-bit quantization",
 # "make the model smaller"): the anchor has to stand outside the spoken phrase,
-# or every such phrase would anchor itself.
-_ANCHOR_OUTSIDE_PHRASE_SKILLS = frozenset({"model-compression"})
+# or every such phrase would anchor itself. So has "omher theme".
+_ANCHOR_OUTSIDE_PHRASE_SKILLS = frozenset({"model-compression", "terminal-theme"})
 EVERYDAY_SENSE_PHRASES: dict[str, tuple[tuple[str, ...], frozenset[str]]] = {
     # "export this Figma frame as PNG" is a file export, not a frame to build.
     "frontend": (
@@ -2269,6 +2270,21 @@ EVERYDAY_SENSE_PHRASES: dict[str, tuple[tuple[str, ...], frozenset[str]]] = {
                 "hotfix", "listing", "phased", "provisioning", "rejected", "rejection", "release", "releases",
                 "publish", "publishing", "resubmit", "rollout", "sdk", "sdks", "ship", "shipping", "signing", "staged",
                 "submission", "submit", "testers", "testflight", "track", "upload", "version", "versioncode", "xcode",
+            }
+        ),
+    ),
+    # "rename the terminal theme prop in our React component" and "kill the
+    # terminal background process" are not a look for omher; each phrase keeps
+    # this route alone or beside a word that makes, shows or takes back a look.
+    # `dark`, `light`, `night` and `want` are no such words: a theme picker in
+    # an app has them too. Code, repairs, translation and other terminals'
+    # names drop the skill beside any word (`terminal_theme_other_sense`).
+    "terminal-theme": (
+        ("omher theme", "terminal theme", "terminal background", "terminal wallpaper", "terminal colour scheme", "terminal color scheme"),
+        frozenset(
+            {
+                "apply", "calm", "change", "cosy", "cozy", "create", "design", "generate", "gradient", "image", "make",
+                "mood", "omher", "photo", "picture", "readable", "turn", "undo",
             }
         ),
     ),
@@ -2471,6 +2487,10 @@ def everyday_sense_phrase_unanchored(skill: str, normalized_query: str) -> bool:
     if skill == "bot-template" and bot_template_phrase_spoken(normalized_query) and bot_template_code_sense(
         normalized_query
     ):
+        return True
+    # "make my terminal look like the old one, it broke": the wish's own words
+    # stand in a message about something else.
+    if skill == "terminal-theme" and terminal_theme_other_sense(normalized_query):
         return True
     phrases, anchors = entry
     spoken = tuple(phrase for phrase in phrases if phrase_is_spoken(normalized_query, phrase))

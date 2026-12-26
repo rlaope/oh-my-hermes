@@ -58,7 +58,8 @@ class ClaudeDescriptionProducerTests(unittest.TestCase):
         self.assertEqual(self.claude.keys(), self.portable.keys())
         # heretic and mobile-pair each add one skill (124 -> 126).
         # Three design skills folded into frontend and visual-qa (126 -> 123).
-        self.assertEqual(len(self.skills), 123)
+        # terminal-theme adds one skill (123 -> 124).
+        self.assertEqual(len(self.skills), 124)
         for relative, content in self.portable.items():
             if relative not in self.skills:
                 self.assertEqual(self.claude[relative], content, relative)

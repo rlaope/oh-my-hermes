@@ -148,17 +148,19 @@ Cloudflare Tunnel or Tailscale, or on a trusted loopback/LAN bind).
 
 The omher binary answers a few read-only commands, so an agent or a script can ask what runs without opening the
 window. They never start the app, the bridge or anything on the network, and write nothing
+but what `omher theme` is asked for: a drawing of a theme, and which theme is in use
 ([boundary rule 80](../../docs/OMHER-BOUNDARY.md)).
 
 ```sh
 omher ls [--json]        # TERMINALS sessions: link id, state, CLI, title, folder (--json adds wait_kind, written_at, stale)
 omher status [--json]    # counts by state, SSH peers, custom agents, whether the app runs
 omher open <link id>     # or omher://terminal/<id>: asks the OS to open that terminal in omher
+omher theme help         # terminal themes: list, check, preview, apply, undo
 omher --skill            # the full manual for agents: every command, its JSON fields and exit codes
 omher help               # short usage
 ```
 
-Exit codes: 0 ok, 1 read error, 2 usage error. `ls` and `status` read only omher's own owner-only files under
+Exit codes: 0 ok, 1 read error, 2 usage error (`omher theme help` lists its three more). `ls` and `status` read only omher's own owner-only files under
 `~/.omher` (the TERMINALS status files, `peers.json`, `custom-agents.json`), and of a terminal only what its status
 file already holds for bots; never its output, a command or a dialog's text. Status files are kept on macOS and Linux
 only, so `ls` is empty on Windows. Typing into a terminal is not a command here: a bot asks through its

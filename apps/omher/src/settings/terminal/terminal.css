@@ -415,6 +415,22 @@
   font-size: 12px;
   color: var(--danger);
 }
+/* a theme applied from outside: which one, and the way back */
+.tm-outside {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  overflow-wrap: anywhere;
+}
 /* a theme folder whose file has a problem: which one, then what is wrong */
 .tm-bad {
   display: flex;

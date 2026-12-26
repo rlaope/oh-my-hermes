@@ -24,6 +24,7 @@ type Win = {
   __draw(name: string): Promise<ArrayBuffer>;
   __keep(): void;
   __omherThemeHost?: unknown;
+  __apply: (id: string, tell: boolean, look?: "dark" | "light") => void;
 };
 
 test.use({ colorScheme: "dark" });
@@ -38,7 +39,8 @@ async function shell(page: Page) {
   await page.addInitScript(() => {
     const w = window as unknown as Win;
     w.__disk = JSON.parse(sessionStorage.getItem("__disk") ?? "{}") as Win["__disk"];
-    let changed = () => {};
+    const told = new Set<() => void>();
+    const changed = () => told.forEach((fn) => fn());
     const keep = () => sessionStorage.setItem("__disk", JSON.stringify(w.__disk));
     w.__keep = () => (keep(), changed());
     let n = 0;
@@ -88,13 +90,37 @@ async function shell(page: Page) {
       if (name === "busy") for (let i = 0; i < 4200; i++) ((x.fillStyle = `hsl(${r(360)} 90% ${15 + r(80)}%)`), x.fillRect(r(3200), r(1800), 20 + r(110), 20 + r(110)));
       return (await new Promise<Blob>((res) => c.toBlob((b) => res(b!), "image/png"))).arrayBuffer();
     });
+    type Choice = { version: 1; dark: string | null; light: string | null; mode: null; undo: { slot: "dark" | "light"; id: string; was: string | null }[] };
+    const choice = () => JSON.parse(sessionStorage.getItem("__choice") ?? '{"version":1,"dark":null,"light":null,"mode":null,"undo":[]}') as Choice;
+    w.__apply = (id, tell, look = "dark") => {
+      const c = choice();
+      c.undo.push({ slot: look, id: `file:${id}`, was: c[look] });
+      c[look] = `file:${id}`;
+      sessionStorage.setItem("__choice", JSON.stringify(c));
+      if (tell) changed();
+    };
     w.__omherThemeHost = {
       read: async () => Object.keys(w.__disk).sort().map(check),
-      onChange: (fn: () => void) => void (changed = fn),
+      onChange: (fn: () => void) => void told.add(fn),
+      // term_choice.rs: the choice, kept over a reload; `__apply` is `omher theme apply`
+      choice: async (act: { act: string; slot: "dark" | "light"; id: string; dark: string; light: string }) => {
+        const c = choice();
+        if (act.act === "read" && !sessionStorage.getItem("__choice")) return c;
+        if (act.act === "read") (c.dark ??= act.dark), (c.light ??= act.light), c.undo.forEach((u) => (u.was ??= act[u.slot]));
+        else if (act.act === "pick") (c[act.slot] = act.id), (c.undo = c.undo.filter((u) => u.slot !== act.slot));
+        else if (act.act === "keep") c.undo = [];
+        else {
+          const u = c.undo.pop();
+          if (u) c[u.slot] = u.was;
+        }
+        sessionStorage.setItem("__choice", JSON.stringify(c));
+        return c;
+      },
       save: async (theme: { id: string; background: { file?: string } }, stamp: string | null, drop: string | null) => {
         const files = w.__disk[theme.id];
         if (stamp === null && files) throw "exists";
         if (stamp !== null && files?.["theme.json"] !== stamp) throw "changed";
+        if (theme.background.file && !files?.[theme.background.file]) throw "background.file: missing";
         const next = { ...files, "theme.json": JSON.stringify(theme) };
         const was = files && (JSON.parse(files["theme.json"] as string).background as { file?: string }).file;
         if (was && !theme.background.file) next[".last-picture"] = drop === was ? "" : was;
@@ -622,6 +648,24 @@ test("a picture placed by hand stays in the folder when it is replaced or remove
   expect((await theme(page, "t")).background).toEqual({ type: "none" });
 });
 
+test("a last picture that broke since it was offered is said, with Choose beside it", async ({ page }) => {
+  await shell(page);
+  await openApp(page);
+  await newTerminal(page);
+  await choose(page, "dark");
+  await settings(page);
+  await seg(page, "term-bg", "None").click();
+  await expect.poll(async () => (await theme(page, "t")).background.type).toBe("none");
+  // gone, and the watcher has not looked yet
+  await page.evaluate(() => void delete (window as unknown as Win).__disk.t["dark.png"]);
+  await seg(page, "term-bg", "Picture").click();
+  await expect(page.getByTestId("term-bg-problem")).toBeVisible();
+  await expect(page.getByTestId("term-bg-choose")).toHaveText("Choose picture…");
+  await pick(page, "bright");
+  await expect.poll(async () => (await theme(page, "t")).background.type).toBe("image");
+  await expect(page.getByTestId("term-bg-problem")).toHaveCount(0);
+});
+
 test("a light theme, softened pictures and a program's own background", async ({ page }) => {
   await shell(page);
   await page.setViewportSize({ width: 1600, height: 900 });
@@ -650,4 +694,52 @@ test("a light theme, softened pictures and a program's own background", async ({
   await feed(page, `${CLEAR}\x1b]11;#203040\x07`);
   await page.waitForTimeout(300);
   expect(new Set((await pixels(page, cells.slice(0, 200))).map(String))).toEqual(new Set(["32,48,64"]));
+});
+
+test("a theme applied from outside shows at once and at the next start, and Settings says so with an Undo", async ({ page }) => {
+  await shell(page);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await openApp(page);
+  await newTerminal(page);
+  await expect.poll(async () => (await inForce(page)).image).toBe("none");
+  await outside(page, "rain", JSON.stringify({ version: 1, id: "rain", name: "Rainy night", kind: "dark", background: GRADIENT }));
+  await page.evaluate(() => (window as unknown as Win).__apply("rain", true));
+  await expect.poll(async () => (await inForce(page)).image).toContain("linear-gradient(135deg");
+  await settings(page);
+  await expect(page.getByTestId("term-outside")).toContainText("Rainy night was applied by an agent or a command, not from here.");
+  await expect(page.getByTestId("term-theme-file:rain")).toHaveAttribute("aria-checked", "true");
+  await page.screenshot({ path: join(SHOTS, "term-applied-outside.png"), animations: "disabled" });
+  await page.getByTestId("term-outside-undo").click();
+  await expect(page.getByTestId("term-outside")).toHaveCount(0);
+  await expect(page.getByTestId("term-theme-omher-dark")).toHaveAttribute("aria-checked", "true");
+
+  // while omher is closed
+  await page.evaluate(() => (window as unknown as Win).__apply("rain", false));
+  await page.reload();
+  await settings(page);
+  await expect(page.getByTestId("term-theme-file:rain")).toHaveAttribute("aria-checked", "true");
+  await page.getByTestId("term-outside-keep").click();
+  await expect(page.getByTestId("term-outside")).toHaveCount(0);
+  expect((await stored(page)).themeDark).toBe("file:rain");
+  // a pick of the person's own is what a later undo would go back to
+  await page.getByTestId("term-theme-omher-dark").click();
+  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("__choice")!).dark as string)).toBe("omher-dark");
+});
+
+test("a dark theme applied while omher is in its light look shows there, and Settings offers the Undo", async ({ page }) => {
+  await shell(page);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.emulateMedia({ colorScheme: "light" });
+  await openApp(page, { theme: "light" });
+  await newTerminal(page);
+  await outside(page, "rain", JSON.stringify({ version: 1, id: "rain", name: "Rainy night", kind: "dark", background: GRADIENT }));
+  await page.evaluate(() => (window as unknown as Win).__apply("rain", true, "light"));
+  await expect.poll(async () => (await inForce(page)).image).toContain("linear-gradient(135deg");
+  await page.screenshot({ path: join(SHOTS, "term-dark-in-light-look.png"), animations: "disabled" });
+  await settings(page);
+  await expect(page.getByTestId("term-outside")).toContainText("Rainy night was applied by an agent or a command, not from here.");
+  await expect(page.getByTestId("term-theme-file:rain")).toHaveAttribute("aria-checked", "true");
+  await page.getByTestId("term-outside-undo").click();
+  await expect(page.getByTestId("term-theme-omher-light")).toHaveAttribute("aria-checked", "true");
+  expect((await stored(page)).themeDark).not.toBe("file:rain");
 });
