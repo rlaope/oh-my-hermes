@@ -143,7 +143,7 @@ pub fn run(args: &[OsString], home: Option<&Path>, running: fn() -> Option<bool>
         ["ls"] | ["ls", "--json"] => ls(home, running, words.len() == 2, out, err),
         ["status"] | ["status", "--json"] => status(home, running, words.len() == 2, out, err),
         ["open", link] => open(link, opener, err),
-        ["theme", rest @ ..] => crate::theme_cli::run(rest, home, running, out, err),
+        ["theme", rest @ ..] => crate::theme_cli::run(rest, home, out, err),
         ["daemon", rest @ ..] => cmd_daemon(rest, home, out, err),
         ["attach", rest @ ..] => cmd_attach(rest, home, err),
         ["kill", rest @ ..] => cmd_kill(rest, home, out, err),

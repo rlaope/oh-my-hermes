@@ -4812,7 +4812,13 @@ class AnUncleanEndAsksWhatComesBack(unittest.TestCase):
         self.assertIn("open.share_mode(0);", lock)
         launched = self.mark.split("pub fn launched(home: Option<PathBuf>)", 1)[1].split("\n}\n", 1)[0]
         # without the lock: a clean end, and no Run, so nothing is written, cleared or written again later
-        self.assertLess(launched.index("take_lock(&h)"), launched.index("launch_in(&home"))
+        self.assertLess(launched.index("take_lock_at_start(&h)"), launched.index("launch_in(&home"))
+        self.assertIn("        take_lock(home)\n", self.mark.split("fn take_lock_at_start(home: &Path)", 1)[1].split("\n}\n", 1)[0])
+        # who only asks (rule 120) takes no exclusive lock and makes no file
+        held = self.mark.split("pub fn held(home: &Path)", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("libc::LOCK_SH | libc::LOCK_NB", held)
+        for never in ("LOCK_EX", ".create(", ".write("):
+            self.assertNotIn(never, held)
         self.assertIn("*LOCK.lock().unwrap_or_else(|e| e.into_inner()) = Some(lock);", launched)
         for f in ("pub fn ended_cleanly()", "pub fn running_again()"):
             self.assertIn("let Some(run) = run.as_mut()", self.mark.split(f, 1)[1].split("\n}\n", 1)[0], f)
@@ -10792,6 +10798,7 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
             "while it is missing or not valid nothing changes and nothing is written until a pick.",
             "An apply from outside changes the look omher is in, whatever the theme's kind: the one it said last when it is closed, and the one it says next when it never said one.",
             "Settings then says that the theme was not picked there, with Undo and Keep it, and a pick by the person ends the undo. No theme file is written by any of it.",
+            "Whether an omher runs to show it is asked of the run lock of rule 36 in the same home, never of the names of processes, and nothing is held or made by asking.",
         ):
             self.assertIn(_flat(snippet), text)
         shell = (self.omher / "src-tauri" / "src" / "term_themes.rs").read_text(encoding="utf-8")

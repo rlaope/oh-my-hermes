@@ -6,6 +6,7 @@ use crate::cli::{OK, READ_ERROR, USAGE};
 use crate::term_choice::{self, Slot, Step};
 use crate::term_share::one_line;
 use crate::layout;
+use crate::run_mark;
 use crate::term_themes::{self, Entry, Theme, Wrong};
 use crate::theme_check::{self, Finding, Report};
 use crate::theme_picture::{under, Unread};
@@ -50,7 +51,7 @@ fn slot_name(slot: Slot) -> &'static str {
 }
 
 /// `args`: what follows `theme`.
-pub fn run(args: &[&str], home: Option<&Path>, running: fn() -> Option<bool>, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+pub fn run(args: &[&str], home: Option<&Path>, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     let as_json = args.last() == Some(&"--json");
     let words = if as_json { &args[..args.len() - 1] } else { args };
     let Some(home) = home else {
@@ -61,9 +62,9 @@ pub fn run(args: &[&str], home: Option<&Path>, running: fn() -> Option<bool>, ou
         ["list"] => list(home),
         ["check", id] => check(home, id),
         ["preview", id] => preview(home, id),
-        ["apply", id] if *id != ALLOW => apply(home, id, false, running()),
-        ["apply", id, flag] if *flag == ALLOW => apply(home, id, true, running()),
-        ["undo"] => undo(home, running()),
+        ["apply", id] if *id != ALLOW => apply(home, id, false, run_mark::held(home)),
+        ["apply", id, flag] if *flag == ALLOW => apply(home, id, true, run_mark::held(home)),
+        ["undo"] => undo(home, run_mark::held(home)),
         ["help"] | ["--help"] => {
             let _ = out.write_all(HELP.as_bytes());
             return OK;
@@ -221,7 +222,7 @@ fn preview(home: &Path, id: &str) -> Answer {
     (OK, json!({"ok": true, "id": id, "path": path, "width": w, "height": h, "note": note}), format!("{}\n{w} x {h}; {note}.\n", path.display()))
 }
 
-/// When a change is seen, in the words of `apply` and `undo`.
+/// When a change is seen, in the words of `apply` and `undo`. `running`: an omher of this home; None when nobody can tell.
 fn when(running: Option<bool>) -> &'static str {
     match running {
         Some(true) => "omher shows it in about a second",
@@ -258,8 +259,8 @@ fn apply(home: &Path, id: &str, allow: bool, running: Option<bool>) -> Answer {
             let look = look.map(slot_name);
             let place = match (look, running) {
                 (Some(look), _) => format!("omher's {look} look now"),
-                (None, Some(true)) => "the look omher is in, dark or light".to_string(),
-                (None, _) => "the look omher is in at its next start, dark or light".to_string(),
+                (None, Some(false)) => "the look omher is in at its next start, dark or light".to_string(),
+                (None, _) => "the look omher is in, dark or light".to_string(),
             };
             let mut text = format!("{id} is the terminal theme for {place}; {}.\n", when(running));
             if let Some(look) = look {
@@ -322,7 +323,7 @@ mod tests {
     }
     fn call(home: &Path, args: &[&str]) -> (i32, String, String) {
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let code = run(args, Some(home), || Some(false), &mut out, &mut err);
+        let code = run(args, Some(home), &mut out, &mut err);
         (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
     }
     fn json_of(home: &Path, args: &[&str]) -> (i32, Value) {
@@ -380,6 +381,30 @@ mod tests {
         assert_eq!((&v["look"], &v["now"]), (&json!("light"), &json!("omher-light")));
         assert!(text.contains("the light look uses omher-light again"), "{text}");
         let _ = fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn only_an_omher_of_this_home_counts_as_running() {
+        let (h, other) = (home("running"), home("running-other"));
+        put(&h, "night", &night("night"));
+        // open with another home, as for a second user: this home's omher is closed
+        fs::create_dir_all(other.join(".omher")).unwrap();
+        let _elsewhere = run_mark::take_lock(&other).unwrap();
+        let (_, v) = json_of(&h, &["apply", "night"]);
+        assert_eq!((&v["running"], &v["visible"]), (&json!(false), &json!(false)));
+        let (_, out, _) = call(&h, &["undo"]);
+        assert!(out.contains("not running and shows it at its next start"), "{out}");
+        let _here = run_mark::take_lock(&h).unwrap();
+        assert_eq!(json_of(&h, &["apply", "night"]).1["visible"], json!(true));
+        let (_, out, _) = call(&h, &["undo"]);
+        assert!(out.contains("in about a second") && !out.contains("next start"), "{out}");
+        // when nobody can tell, the words hold for an open omher and a closed one
+        let (_, v, text) = apply(&h, "night", false, None);
+        assert_eq!(v["running"], Value::Null);
+        assert!(text.contains("for the look omher is in, dark or light; omher shows it in about a second, or at its next start"), "{text}");
+        for dir in [h, other] {
+            let _ = fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]
