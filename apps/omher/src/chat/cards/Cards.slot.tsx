@@ -494,12 +494,17 @@ function Interview({ bot, item, cardRef }: { bot: string; item: ClarifyItem; car
         ))}
       </ol>
       <div className="card-acts">
-        <button type="submit" className="card-btn primary" disabled={busy}>
+        <button type="submit" className="card-btn primary" disabled={busy || !given}>
           {t("card.submit")}
         </button>
+        {!given && (
+          <button type="button" className="card-btn soft" disabled={busy} onClick={() => void submit()} data-testid="iv-skip-all">
+            {t("card.skipAll")}
+          </button>
+        )}
         <span className="iv-count" data-testid="iv-count">
           {t("card.answered", { given, n: qs.length })}
-          {given < qs.length ? t("card.skipped", { n: qs.length - given }) : ""}
+          {given > 0 && given < qs.length ? t("card.skipped", { n: qs.length - given }) : ""}
         </span>
         {err && <span className="card-err">{t("card.notSent", { error: err })}</span>}
       </div>

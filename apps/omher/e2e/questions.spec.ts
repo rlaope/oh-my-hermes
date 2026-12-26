@@ -60,3 +60,50 @@ test("without a known end the card does not say that picks go to the bot", async
   await expect(card).toBeVisible();
   await expect(card.getByTestId("ask-end")).toHaveCount(0);
 });
+
+test("nothing answered is sent only as Skip all", async ({ page }) => {
+  const sent = saved(page);
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 90_000 });
+  const card = page.getByTestId("timeline").getByTestId("card-interview");
+  const submit = card.getByRole("button", { name: "Submit" });
+  await expect(submit).toBeDisabled();
+  await card.locator("input:not([type=radio]):not([type=checkbox])").last().press("Enter");
+  await card.getByText("Users", { exact: true }).click();
+  await expect(submit).toBeEnabled();
+  await expect(card.getByTestId("iv-skip-all")).toHaveCount(0);
+  await card.getByText("Users", { exact: true }).click(); // taken back
+  await card.getByTestId("iv-skip-all").click();
+  await expect.poll(() => sent.at(-1)).toMatchObject({ op: "clarify.respond", answers: { q1: null, q2: null, q3: null } });
+  expect(sent.filter((m) => m.op === "clarify.respond")).toHaveLength(1);
+});
+
+for (const theme of ["light", "dark"] as const)
+  for (const [lang, width] of [["en", 1280], ["ko", 1280], ["ko", 320]] as const)
+    test(`shots, ${theme} ${lang} ${width}`, async ({ page }) => {
+      const dir = process.env.QUESTION_SHOTS;
+      test.skip(!dir, "QUESTION_SHOTS names the folder");
+      await page.setViewportSize({ width, height: width === 320 ? 700 : 900 });
+      await page.emulateMedia({ colorScheme: theme });
+      await page.addInitScript(([l, phone]) => {
+        localStorage.setItem("omher.lang", l as string);
+        if (phone) Object.assign(window, { __OMHER_RELAY__: 1 });
+      }, [lang, width === 320] as const);
+      await page.goto("/");
+      const bot = page.getByTestId("bot-kami");
+      await expect(bot).toHaveCount(1);
+      await page.evaluate(async () => (await import(/* @vite-ignore */ "/src/state/store.ts" as string)).getStore().actions.selectBot("kami"));
+      await expect(bot).toHaveAttribute("aria-current", "true");
+      await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 90_000 });
+      const card = page.getByTestId("card-interview").first();
+      await expect(card).toBeVisible();
+      for (const step of ["open", "picked"]) {
+        if (step === "picked") await card.getByText("Developers", { exact: true }).click();
+        for (const part of width === 320 ? ["top", "end"] : ["top"]) {
+          await card.getByTestId(part === "top" ? "ask-end" : "iv-count").evaluate((e, p) => e.scrollIntoView({ block: p === "top" ? "center" : "nearest" }), part);
+          await page.screenshot({ path: `${dir}/${theme}-${lang}-${width}-${step}-${part}.png` });
+        }
+        expect(await card.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+      }
+    });

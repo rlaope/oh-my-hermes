@@ -202,7 +202,7 @@ test("interview: three questions in one card, answers go back in one clarify.res
   const card = page.getByTestId("timeline").getByTestId("card-interview");
   await expect(card).toBeFocused();
   await expect(card.getByTestId("iv-question")).toHaveCount(3);
-  await expect(card.getByTestId("iv-count")).toHaveText("0 of 3 answered · 3 will be skipped");
+  await expect(card.getByTestId("iv-count")).toHaveText("0 of 3 answered");
 
   // 1: single choice; picking another replaces it
   const q1 = card.getByRole("radiogroup", { name: "Who is the release note for?" });

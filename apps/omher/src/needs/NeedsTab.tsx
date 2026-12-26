@@ -270,10 +270,10 @@ function NeedCard({ ask, bot, now, onError }: { ask: NeedAsk; bot: Bot; now: num
             <>
               <span className="nd-count" data-testid="needs-count">
                 {t("card.answered", { given, n: qs.length })}
-                {given < qs.length ? t("card.skipped", { n: qs.length - given }) : ""}
+                {given > 0 && given < qs.length ? t("card.skipped", { n: qs.length - given }) : ""}
               </span>
               <button type="button" className="card-btn soft nd-now" disabled={busy} onClick={() => void send(stepAnswers(qs, draft))} data-testid="needs-send-now">
-                {t("nd.sendNow")}
+                {t(given ? "nd.sendNow" : "card.skipAll")}
               </button>
             </>
           )}

@@ -1778,6 +1778,7 @@ export const en = {
   "card.pickOne": "pick one",
   "card.submit": "Submit",
   "card.atEnd": "Your answers so far go to the bot when time runs out.",
+  "card.skipAll": "Skip all",
   "card.answered": "{given} of {n} answered",
   "card.givenOfTotal": "{given} of {n}",
   "card.skipped": " · {n} will be skipped",

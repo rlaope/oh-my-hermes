@@ -1775,6 +1775,7 @@ export const ko: Record<Key, string> = {
   "card.pickOne": "하나 선택",
   "card.submit": "보내기",
   "card.atEnd": "시간이 다 되면 지금까지 고른 답이 봇에게 전달돼요.",
+  "card.skipAll": "모두 건너뛰기",
   "card.answered": "{n}개 중 {given}개 답함",
   "card.givenOfTotal": "{n}개 중 {given}개",
   "card.skipped": " · {n}개는 건너뜀",
