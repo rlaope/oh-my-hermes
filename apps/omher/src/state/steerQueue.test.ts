@@ -326,6 +326,57 @@ describe("CLI receipt: steers left after the last tool batch", () => {
     expect(row).not.toHaveProperty("steerUnknown");
     expect(f.sends()).toEqual(["late reply"]);
   });
+  describe("a steer whose answer was lost with the link, once the chat is read again", () => {
+    type Saved = { id: string; text: string; steered?: boolean; ts?: number };
+    /** Steers `words`, drops the link, and reads the chat again with `saved` as Hermes' user rows. */
+    const lostThenRead = async (words: string[], saved: Saved[]) => {
+      const b = await busy();
+      b.f.setSteer("queued");
+      for (const w of words) await b.a.send(w);
+      const plain = b.f.bridge.request as (op: string, p: Record<string, unknown>) => Promise<unknown>;
+      let rows = saved;
+      b.f.bridge.request = (async (op: string, p: Record<string, unknown>) => {
+        const res = await plain(op, p);
+        return op === "chat.open" && p.bot === "kami" ? { ...(res as object), messages: rows.map((m) => ({ role: "user", ts: T0 / 1000, ...m })) } : res;
+      }) as typeof b.f.bridge.request;
+      const read = async () => {
+        b.f.status("closed");
+        b.f.status("connecting");
+        b.f.status("open");
+        for (let i = 0; i < 6; i++) await tick();
+      };
+      await read();
+      const users = () => b.chat().items.flatMap((i) => (i.kind === "user" ? [[i.id, i.text, !!i.steerUnknown]] : []));
+      return { ...b, users, drafts: () => heldDrafts(b.store.getState(), {}), again: (r: Saved[]) => ((rows = r), read()) };
+    };
+    it("is drawn once when Hermes saved it, and leaves the drafts", async () => {
+      const { f, users, drafts, again } = await lostThenRead(["also the docs"], []);
+      expect(users()).toEqual([[expect.stringMatching(/^local-/), "also the docs", true]]); // not saved: the person decides
+      expect(drafts()).toEqual({ kami: "also the docs" });
+      await again([{ id: "u1", text: "also the docs", steered: true }]);
+      expect(users()).toEqual([["u1", "also the docs", false]]);
+      expect(drafts()).toEqual({});
+      expect(f.sends()).toEqual([]);
+    });
+    it("several that Hermes saved as one row are that row; one it did not save stays", async () => {
+      const { users, drafts } = await lostThenRead(["one", "two", "three"], [{ id: "u1", text: "one\ntwo", steered: true }]);
+      expect(users().map(([, ...r]) => r)).toEqual([["one\ntwo", false], ["three", true]]);
+      expect(drafts()).toEqual({ kami: "three" });
+    });
+    it("one unread at the turn's end, which Hermes ran as the next prompt, counts too", async () => {
+      expect((await lostThenRead(["and then this"], [{ id: "u1", text: "and then this" }])).users()).toEqual([["u1", "and then this", false]]);
+    });
+    it("the same words twice, saved once: one of them stays unknown", async () => {
+      const { users } = await lostThenRead(["go on", "go on"], [{ id: "u1", text: "go on", steered: true }]);
+      expect(users().map(([, ...r]) => r).sort()).toEqual([["go on", false], ["go on", true]]);
+    });
+    it("an older row with the same words, or other white space inside, is not it", async () => {
+      for (const row of [{ id: "u1", text: "go on", ts: T0 / 1000 - 600 }, { id: "u1", text: "go  on" }]) {
+        const { users } = await lostThenRead(["go on"], [row]);
+        expect(users().filter(([, , unknown]) => unknown).map(([, text]) => text)).toEqual(["go on"]);
+      }
+    });
+  });
   it("accepted but unsettled steers survive an app reload as drafts", async () => {
     const { f, a, store } = await busy();
     f.setSteer("queued");
