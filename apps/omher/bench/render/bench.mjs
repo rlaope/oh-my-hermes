@@ -246,11 +246,13 @@ async function openTerminal(page, mode) {
       localStorage.removeItem("omher.sessions.recent");
       localStorage.removeItem("omher.sessions.open");
       localStorage.removeItem("omher.resume");
-      const kind = background === "picture" ? "image" : background;
-      localStorage.setItem("omher.term", JSON.stringify({ gpu, ...(kind === "none" ? {} : { background: { kind, image: "0".repeat(32) } }) }));
-      if (kind === "image")
-        window.__omherPictureHost = {
-          async read() {
+      localStorage.setItem("omher.term", JSON.stringify({ gpu, ...(background === "none" ? {} : { themeDark: "file:bench", themeLight: "file:bench" }) }));
+      const drawn = background === "picture" ? { type: "image", file: "p.jpg", fit: "cover", soften: "none", veil: 0.8 } : { type: "gradient", from: "#6c48b5", to: "#a84e73", angle: 135, veil: 0.8 };
+      if (background !== "none")
+        window.__omherThemeHost = {
+          read: async () => [{ id: "bench", theme: { version: 1, id: "bench", name: "Bench", kind: "dark", background: drawn }, problems: [], stamp: "1", picture: background === "picture" ? "1" : "", spare: null }],
+          onChange() {},
+          async picture() {
             const c = new OffscreenCanvas(2560, 1440);
             const x = c.getContext("2d");
             for (let i = 0; i < 3000; i++) ((x.fillStyle = `hsl(${(i * 47) % 360} 70% ${20 + ((i * 13) % 60)}%)`), x.fillRect((i * 397) % 2560, (i * 211) % 1440, 90, 90));
