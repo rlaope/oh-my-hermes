@@ -29,6 +29,9 @@ export const PHONE_REFUSED_BRIDGE_OPS = Object.freeze([
   "device.authorize",
   "device.exec",
   "connections.status",
+  // rule 123: saved logins and password managers are managed on the computer
+  "logins.list", "logins.add", "logins.update", "logins.remove",
+  "managers.set", "managers.unlock", "managers.lock",
 ]);
 const PHONE_REFUSED_BRIDGE_SET = new Set(PHONE_REFUSED_BRIDGE_OPS);
 

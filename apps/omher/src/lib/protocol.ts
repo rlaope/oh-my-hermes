@@ -542,6 +542,38 @@ export interface PluginRow {
   needs_env: string[];
 }
 
+/** One login saved for a site in a bot's own Hermes vault (rule 123). Of a 2FA key only that there is one. */
+export interface SavedLogin {
+  id: string;
+  origin: string;
+  /** As the network resolves it (punycode). */
+  host: string;
+  /** What `host` looks like when it is not plain ASCII. */
+  reads_as?: string;
+  label: string;
+  identifier: string;
+  has_otp: boolean;
+  revision: number;
+}
+export interface LoginManager {
+  id: string;
+  name: string;
+  installed: boolean;
+  enabled: boolean;
+  unlocked: boolean;
+  /** How many logins it offers; null when they were not read. */
+  items: number | null;
+}
+export interface LoginsAnswer {
+  bot: string;
+  /** Reading could start Chrome, so only the managers were read: ask the person, then send `browser_ok`. */
+  needs_browser: boolean;
+  rows: SavedLogin[];
+  /** Cards and addresses in the same vault. */
+  others: number;
+  managers: LoginManager[];
+}
+
 /** One MCP app of a bot: a catalog entry, or a server only its config has (`apps.list`, BOUNDARY rule 41). `state` comes from the bot's
  *  `mcp_servers` and whether Hermes keeps a sign-in for it; `unknown` when the bot's config could not be read. */
 export type ConnectionSource = "messengers" | "apps" | "models" | "plugins" | "managers";
@@ -1393,6 +1425,18 @@ export interface OpMap {
     params: { bot: string; request_id: string; answer?: string; answers?: ClarifyAnswers; session?: string };
     result: Record<string, never>;
   };
+  /** Rule 123: the logins and password managers of a running bot. It never starts the bot, and no answer holds a secret. */
+  "logins.list": { params: { bot: string; browser_ok?: boolean }; result: LoginsAnswer };
+  "logins.add": { params: { bot: string; address: string; identifier: string; password: string; otp?: string; label?: string }; result: Record<string, never> };
+  /** Only what changes. A changed address or username needs `password` too and drops the 2FA key; `otp: ""` removes it. */
+  "logins.update": {
+    params: { bot: string; login: string; revision: number; address?: string; identifier?: string; password?: string; otp?: string; label?: string };
+    result: Record<string, never>;
+  };
+  "logins.remove": { params: { bot: string; login: string }; result: { removed: boolean } };
+  "managers.set": { params: { bot: string; name: string; enabled: boolean }; result: Record<string, never> };
+  "managers.unlock": { params: { bot: string; name: string; password: string }; result: Record<string, never> };
+  "managers.lock": { params: { bot: string; name: string }; result: Record<string, never> };
   /** Rule 92: declare (or withdraw with mode "off" / null) this computer on Hermes v1.0.0 gateways. */
   "device.declare": {
     params: { bot?: string; device: DeviceDeclaration | null };
