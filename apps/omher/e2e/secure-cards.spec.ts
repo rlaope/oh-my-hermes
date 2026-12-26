@@ -174,7 +174,7 @@ test("one that runs out keeps the keyboard until the person leaves it", async ({
   const field = page.getByLabel("Password");
   await field.click();
   await page.keyboard.type("c4nary");
-  await expect(page.getByRole("alert").filter({ hasText: "Timed out" })).toBeVisible({ timeout: 6000 });
+  await expect(page.getByRole("alert").filter({ hasText: "ask the bot again" })).toBeVisible({ timeout: 6000 });
   await expect(field).toHaveValue("");
   await page.waitForTimeout(1200); // Hermes closed it too
   await expect(field).toBeFocused();
@@ -183,7 +183,7 @@ test("one that runs out keeps the keyboard until the person leaves it", async ({
   await expect(page.getByTestId("composer")).toHaveValue("");
   expect(await kept(page)).not.toContain("rest-of-it");
   await page.getByTestId("composer").click();
-  await expect(page.getByTestId("card-line").filter({ hasText: "Timed out" })).toBeVisible();
+  await expect(page.getByTestId("card-line").filter({ hasText: "Time ran out. If it is still needed, ask the bot again." })).toBeVisible();
   expect(await answers(page)).toEqual([]);
 });
 
@@ -207,7 +207,7 @@ test("a phone page takes a login but not a computer's password", async ({ page }
   await page.addInitScript(() => Object.assign(window, { __OMHER_RELAY__: 1 }));
   await start(page);
   await ask(page, { kind: "sudo" });
-  await expect(page.getByTestId("secure-elsewhere")).toHaveText("Enter this on your computer. A phone cannot take it.");
+  await expect(page.getByTestId("secure-elsewhere")).toHaveText("Enter this on your computer. A phone cannot take it, and with only a phone connected the bot is told no at once.");
   await expect(page.getByTestId("card-secure").locator("input, button")).toHaveCount(0);
 });
 

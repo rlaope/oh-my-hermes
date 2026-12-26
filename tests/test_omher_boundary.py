@@ -10863,6 +10863,7 @@ class SecurePromptsAreRule121(unittest.TestCase):
             "Nothing sends a value again",
             "otherwise it declines at once with `-32601`",
             "A phone (rule 113) may answer only `vault.save_login` and `vault.code`",
+            "With only a phone connected those three are declined at once",
             "A bot of another computer (rule 13) gets no card here",
             "never words a model wrote",
         ):

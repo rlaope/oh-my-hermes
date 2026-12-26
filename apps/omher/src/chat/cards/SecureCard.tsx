@@ -28,6 +28,9 @@ const DONE: Record<NonNullable<SecureItem["outcome"]>, { icon: string; text: Key
   unconfirmed: { icon: "–", text: "secure.unconfirmed" },
 };
 
+/** Why a card closed without an answer from here. One that ran out says what to do next. */
+const closed = (why: SecureItem["expired"]): Key => (why === "timeout" ? "secure.timedOut" : EXPIRED_LABEL[why ?? "cancelled"]);
+
 // A password manager would file a site's login under omher's own address. `one-time-code` is the one autocomplete value
 // browsers never offer to save; the rest is what 1Password, LastPass, Bitwarden and Dashlane read to stay away.
 const KEEP_OUT = {
@@ -88,7 +91,7 @@ export function SecureCard({ bot, item }: { bot: string; item: SecureItem }) {
 
   const title = secureTitle(ask);
   if (folded) {
-    const done = item.outcome ? DONE[item.outcome] : { icon: "–", text: EXPIRED_LABEL[item.expired ?? "cancelled"] };
+    const done = item.outcome ? DONE[item.outcome] : { icon: "–", text: closed(item.expired) };
     return (
       <div ref={line} tabIndex={-1} role="status" className="secure-done" onBlur={() => setInside(false)}>
         <Line icon={done.icon} text={t(done.text)} detail={title} testid="card-line" />
@@ -228,7 +231,7 @@ export function SecureCard({ bot, item }: { bot: string; item: SecureItem }) {
         )}
       </div>
       <div className="card-err" role="alert" data-testid="secure-err">
-        {timeUp || ended ? t(ended && item.expired ? EXPIRED_LABEL[item.expired] : "card.timedOut") : err && t(err)}
+        {timeUp || ended ? t(closed(ended ? item.expired : "timeout")) : err && t(err)}
       </div>
     </div>
   );
