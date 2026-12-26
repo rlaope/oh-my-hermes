@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Terminal } from "@xterm/xterm";
-import { applyLook, DARK_BG_MIN_CONTRAST, GPU_OPTIONS, LIGHT_BG_MIN_CONTRAST, seeThroughCells, snapBlockGlyphs, termContrast, termFont, termOptions } from "./look";
+import { applyLook, DARK_BG_MIN_CONTRAST, GPU_OPTIONS, LIGHT_BG_MIN_CONTRAST, seeThroughCells, snapBlockGlyphs, termContrast, termFont, termOptions, trueOpacity } from "./look";
 import { SAMPLE_COLS, SAMPLE_ROWS, SAMPLE_SELECT, SAMPLE_WIDE_COLS, termSample } from "./look-sample";
 import { TERM_DEFAULTS, type TermSettings } from "./settings";
 import { TERM_THEMES, termThemeById } from "./themes";
@@ -57,6 +57,15 @@ describe("a terminal's look", () => {
     // once per canvas; another xterm (no such fields) is left alone
     expect(snapBlockGlyphs(addon)).toBe(false);
     expect(snapBlockGlyphs({})).toBe(false);
+  });
+
+  it("the GPU renderer adds up a letter's opacity once", () => {
+    const set: number[][] = [];
+    const gl = { SRC_ALPHA: 770, ONE_MINUS_SRC_ALPHA: 771, ONE: 1, blendFuncSeparate: (...by: number[]) => void set.push(by) };
+    trueOpacity({ _renderer: { _gl: gl } });
+    expect(set).toEqual([[770, 771, 1, 771]]);
+    // another xterm, without the field, is left alone
+    for (const other of [{}, { _renderer: {} }, { _renderer: { _gl: {} } }]) expect(() => trueOpacity(other)).not.toThrow();
   });
 
   it("the GPU renderer fills no box behind a dim, italic or underlined cell while the terminal's background is clear", () => {
