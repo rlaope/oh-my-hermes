@@ -226,7 +226,8 @@ export function SecureCard({ bot, item }: { bot: string; item: SecureItem }) {
                       const [a, b] = [first.current?.value ?? "", second.current?.value ?? ""];
                       typed.current = !!(a || b);
                       setFilled(!!a.trim() && (text.fields.length < 2 || !!b.trim()));
-                      if (err === "secure.cleared") setErr(null);
+                      // someone may have typed on through a dropped link: what is here now can be the rest of a password
+                      if (err === "secure.cleared" && !typed.current) setErr(null);
                     }}
                     onKeyDown={key}
                     {...KEEP_OUT}

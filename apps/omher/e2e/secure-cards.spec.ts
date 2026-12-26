@@ -260,15 +260,16 @@ test("typed text that went with the card is said to be cleared", async ({ page }
   await expect(page.getByLabel("Password", { exact: true })).toHaveValue("");
   expect(await kept(page)).not.toContain("c4nary");
   await page.getByLabel("Password", { exact: true }).fill("x");
-  await expect(said).toHaveCount(0);
+  await expect(said).toBeVisible();
   await page.getByLabel("Password", { exact: true }).fill("");
+  await expect(said).toHaveCount(0);
   await page.getByTestId("bot-friren").click();
   await page.getByTestId("bot-kami").click();
   await expect(page.getByTestId("card-secure")).toBeVisible();
   await expect(said).toHaveCount(0); // nothing was in it
 });
 
-test("a link that drops on typed text says that it was cleared when the card is back", async ({ page }) => {
+test("a link that drops while typing goes on keeps saying that the first part was cleared", async ({ page }) => {
   const links: (() => void)[] = [];
   await page.routeWebSocket(new RegExp(`127\\.0\\.0\\.1:${MOCK}`), (ws) => {
     const server = ws.connectToServer();
@@ -280,12 +281,19 @@ test("a link that drops on typed text says that it was cleared when the card is 
   await start(page);
   await ask(page);
   const field = page.getByLabel("Password", { exact: true });
+  const said = page.getByRole("alert").filter({ hasText: "What you typed was cleared. Type it again." });
   await field.fill(CANARY);
   for (const cut of links) cut();
-  await expect(page.getByRole("alert").filter({ hasText: "What you typed was cleared. Type it again." })).toBeVisible({ timeout: 15_000 });
+  await expect(said).toBeVisible({ timeout: 15_000 });
   await expect(field).toBeEditable();
   await expect(field).toHaveValue("");
   expect(await kept(page)).not.toContain("c4nary");
+  await expect(field).toBeFocused();
+  await page.keyboard.type("rest"); // the person never looked up
+  await expect(field).toHaveValue("rest");
+  await expect(said).toBeVisible();
+  await field.fill("");
+  await expect(said).toHaveCount(0);
   expect(await answers(page)).toEqual([]);
 });
 
