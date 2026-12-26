@@ -25,6 +25,11 @@ All notable changes will be documented here.
   installed 7.0.0 runs `omh handover off` and then `omh handover on` once after the
   update.
 
+- **Commit in omher's Diff tab takes only the files the diff shows.** With every file
+  ticked it committed the whole folder as it was at that moment, so a file the bot
+  wrote after you opened the diff, such as a `.env`, went in unseen. The tab now also
+  lists the files inside a new folder one by one instead of the folder's name.
+
 - **`omh setup` asks nothing and ends by telling you whether your agent answers.**
   It asked up to seven questions. Now it uses safe defaults and sends your agent
   one message (one model call; `--skip-test` leaves it out), also with `--yes`,
