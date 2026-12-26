@@ -19481,7 +19481,7 @@ SECURE_GRACE = 10.0    # how long an open card waits for a page that can answer 
 SECURE_POLL = 1.0      # how often an open card looks for such a page and at its deadline
 SECURE_CONFIRM = 5.0   # how long an answer waits for Hermes to say it took it
 SECURE_SEEN_MAX = 256
-# Open prompts per bot; one more is declined. Each holds an agent thread of Hermes for up to three minutes, and a person
+# Open prompts per chat; one more is declined. Each holds an agent thread of Hermes for up to three minutes, and a person
 # types into one card at a time: 8 leaves room for a turn with its subagents and stops a loop from filling the chat.
 SECURE_MAX = 8
 _SECURE_HOST = re.compile(r"(?:[a-z0-9_-]{1,63}\.)*[a-z0-9_-]{1,63}\.?|\[[0-9a-f:.]{2,45}\]")
@@ -23399,7 +23399,8 @@ class Bridge:
             if chat is None:
                 return None if replay else await self._secure_decline(conn, rid)
         card = secure_card(kind, params)
-        why = ("unreadable" if card is None else "too many are open" if rid not in conn.secure and len(conn.secure) >= SECURE_MAX
+        why = ("unreadable" if card is None else "too many are open" if rid not in conn.secure
+               and sum(a.session == (chat.id if chat else None) for a in conn.secure.values()) >= SECURE_MAX
                else "no page can take it" if not replay and not self._secure_page(kind, recent=True) else "")
         if why:
             log.info("secure prompt %s declined: %s", kind, why)

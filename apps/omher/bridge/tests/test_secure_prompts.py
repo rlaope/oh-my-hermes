@@ -416,18 +416,21 @@ class WhoCanAnswer(SecureCase):
             env.clients["kami"].events.put_nowait(ask("srq-3", "sudo"))  # a phone that reloads could not answer it
             await self.declined(sent, "srq-3")
 
-    async def test_a_bot_has_only_so_many_open_at_once(self):
-        async with Env() as env:
-            s = await self.page(env)
-            await s.req("chat.open", bot="kami")
-            sent = self.gateway(env)
-            for n in range(ob.SECURE_MAX):
-                await self.raised(env, s, f"srq-{n}", "vault.code")
-            env.clients["kami"].events.put_nowait(ask("srq-over", "vault.code"))
-            await self.declined(sent, "srq-over")
-            self.assertEqual(len(env.bridge.conns["kami"].secure), ob.SECURE_MAX)
-            await s.req("secure.respond", bot="kami", request_id="srq-0", kind="vault.code", value="1")
-            await self.raised(env, s, "srq-next", "vault.code")
+    async def test_a_chat_has_only_so_many_open_at_once(self):
+        with tempfile.TemporaryDirectory() as folder:
+            async with Env() as env:
+                s = await self.page(env)
+                await s.req("chat.open", bot="kami")
+                await s.req("folder.open", bot="kami", cwd=folder)
+                sent = self.gateway(env)
+                for n in range(ob.SECURE_MAX):
+                    await self.raised(env, s, f"srq-{n}", "vault.code")
+                env.clients["kami"].events.put_nowait(ask("srq-over", "vault.code"))
+                await self.declined(sent, "srq-over")
+                self.assertEqual(len(env.bridge.conns["kami"].secure), ob.SECURE_MAX)
+                await self.raised(env, s, "srq-folder", "vault.code", sid="rt-folder-0")  # another chat of the bot still can ask
+                await s.req("secure.respond", bot="kami", request_id="srq-0", kind="vault.code", value="1")
+                await self.raised(env, s, "srq-next", "vault.code")
 
     async def test_a_prompt_of_no_chat_of_ours_is_declined(self):
         async with Env() as env:

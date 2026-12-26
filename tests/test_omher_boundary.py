@@ -10889,7 +10889,7 @@ class SecurePromptsAreRule121(unittest.TestCase):
             "With only a phone connected those three are declined at once",
             "A bot of another computer (rule 13) gets no card here",
             "never words a model wrote",
-            "A bot has at most 8 prompts open at once (`SECURE_MAX`)",
+            "A chat has at most 8 prompts open at once (`SECURE_MAX`)",
             "omher cannot tell whose answer was used; the card therefore says only that the prompt was answered",
         ):
             self.assertIn(snippet, text)
