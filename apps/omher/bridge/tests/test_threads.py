@@ -130,6 +130,11 @@ class ThreadClient(FakeClient):
             elif op == "reasoning" and set(payload) == {"effort"}:
                 self.thread_info[sid] = {**self.thread_info.get(sid, self.profile_info), "reasoning_effort": payload["effort"]}
                 out = {}
+            elif op == "workspace" and set(payload) == {"cwd"}:
+                if params["session_id"] in self.running:
+                    raise GatewayRPCError("session_busy", {"reason": "session_busy"})
+                row["cwd"] = payload["cwd"]
+                out = {"cwd": payload["cwd"]}
             elif op == "reset" and not payload:
                 row["messages"] = []
                 row["generation"] = row.get("generation", 0) + 1

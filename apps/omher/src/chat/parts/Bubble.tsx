@@ -151,7 +151,7 @@ export const Bubble = memo(function Bubble({
   speak,
   speakFallback,
 }: {
-  item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "autoSteer" | "waiting">
+  item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "unsure" | "autoSteer" | "waiting">
     | { kind: "progress"; text: string };
   streaming?: boolean;
   /** Interim text does not activate final reply actions, even if Hermes settles it without a final body. */
@@ -341,7 +341,7 @@ export const Bubble = memo(function Bubble({
             {t("ctl.dropped")}
           </div>
         )}
-        {item.error && <div className="msg-err">{t("bub.notSent", { error: item.error })}</div>}
+        {item.error && <div className="msg-err">{item.unsure ? t("bub.unsure") : t("bub.notSent", { error: item.error })}</div>}
         {onRetry && <button className="msg-retry" type="button" data-testid="bubble-retry" onClick={onRetry}>{t("bub.retry")}</button>}
         {onEdit && (
           <button type="button" className="msg-edit" onClick={onEdit} title={t("rw.tip")} data-testid="bubble-edit">

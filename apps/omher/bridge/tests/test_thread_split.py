@@ -249,7 +249,7 @@ class Effects(BridgeCase):
             c.push("message.start")
             c.push("message.complete", {"text": block({"title": "새 일", "task": "해 줘"}), "status": "complete"})
             await s.until(lambda ev: sum(e["event"] == "thread.split" for e in ev) == 3)
-            self.assertNotIn("attachments", to_threads(c)[-1])
+            self.assertIsNone(to_threads(c)[-1]["attachments"])
 
     async def test_open_line_blocks_make_two_threads_too(self):
         """The real model's layout (JSON on the opening fence line, close on the next) opens threads the same way."""
@@ -1647,7 +1647,7 @@ class SpacesProjectsAndMove(BridgeCase):
             splits = [e for e in s.events if e["event"] == "thread.split"]
             self.assertEqual(splits[0].get("cwd"), str(fit_dir))
 
-    async def test_thread_move_uses_session_workspace_move_and_refuses_unknown_sessions(self):
+    async def test_thread_move_is_a_workspace_mutation_and_refuses_unknown_sessions(self):
         async with ThreadEnv(HermesStore()) as env:
             s = await self.open(env)
             ok(await s.req("chat.open", bot="kami"))
@@ -1656,13 +1656,15 @@ class SpacesProjectsAndMove(BridgeCase):
             target_dir.mkdir()
             made = ok(await s.req("thread.create", bot="kami", title="Fix cart"))
             tid = made["thread"]
-            c.answers["session.workspace.move"] = {"cwd": str(target_dir), "branch": "main"}
             moved = ok(await s.req("thread.move", bot="kami", thread=tid, cwd=str(target_dir)))
             self.assertEqual(moved["thread"], tid)
             self.assertEqual(moved["cwd"], str(target_dir))
-            self.assertEqual(moved["branch"], "main")
-            move_calls = [params for method, params in c.calls if method == "session.workspace.move"]
-            self.assertEqual(move_calls, [{"session_key": tid, "cwd": str(target_dir)}])
+            self.assertEqual(env.store.rows[tid]["cwd"], str(target_dir))
+            self.assertEqual(c.find("session.workspace.move"), [])  # Hermes' gateway answers it with unknown_method
+            [call] = [p for p in c.find("session.mutate") if p["operation"] == "workspace"]
+            self.assertEqual((call["session_id"], call["payload"]), (f"rt-{tid}", {"cwd": str(target_dir)}))
+            self.assertIn("expected_revision", call)
+            self.assertIn("expected_generation", call)
             await s.until(lambda ev: any(e["event"] == "thread.moved" and e["thread"] == tid and e["cwd"] == str(target_dir) for e in ev))
 
             # Refuses unknown session id, main chat id, and non-existent folder.
@@ -1674,6 +1676,30 @@ class SpacesProjectsAndMove(BridgeCase):
                 with self.subTest(bad=bad):
                     res = await s.req("thread.move", **bad)
                     self.assertFalse(res["ok"])
+
+            # Hermes moves no thread while its turn runs: said in words, and the thread keeps its folder.
+            c.running.add(f"rt-{tid}")
+            busy = await s.req("thread.move", bot="kami", thread=tid, cwd=str(env.home))
+            self.assertEqual(busy["error"]["code"], "busy")
+            self.assertIn("when its turn ends", busy["error"]["message"])
+            self.assertEqual(env.store.rows[tid]["cwd"], str(target_dir))
+
+    async def test_a_thread_listed_but_not_opened_in_this_run_is_moved_too(self):
+        store = HermesStore()
+        async with ThreadEnv(store) as env:
+            s = await self.open(env)
+            ok(await s.req("chat.open", bot="kami"))
+            tid = ok(await s.req("thread.create", bot="kami", title="Fix cart"))["thread"]
+            ok(await s.req("chat.send", bot="kami", session=tid, text="hi"))  # saved: the next bridge lists it
+        async with ThreadEnv(store) as env:
+            s = await self.open(env)
+            ok(await s.req("chat.open", bot="kami"))
+            ok(await s.req("thread.list", bot="kami"))
+            self.assertNotIn(tid, env.bridge.conns["kami"].folders)
+            target_dir = env.home / "shop-site"
+            target_dir.mkdir()
+            ok(await s.req("thread.move", bot="kami", thread=tid, cwd=str(target_dir)))
+            self.assertEqual(store.rows[tid]["cwd"], str(target_dir))
 
 
 if __name__ == "__main__":

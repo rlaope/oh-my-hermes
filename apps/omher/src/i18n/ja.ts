@@ -1857,6 +1857,7 @@ export const ja: Record<Key, string> = {
   "bub.replyTarget": "返信先",
   "bub.retry": "再送信",
   "bub.notSent": "未送信 · {error}",
+  "bub.unsure": "送信を確認できませんでした · ボットにはすでに届いているかもしれません",
   "bub.quoteTip": "この返信の元のメッセージを表示",
   "bub.quoteMore": "以前の {n} 件",
   "bub.repliedTo": "あなたのメッセージ {n} 件に返信",

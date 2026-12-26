@@ -163,6 +163,19 @@ def _fake_site(site: Path, version: str) -> None:
     (info / "RECORD").write_text("omh/__init__.py,,\n", encoding="utf-8")
 
 
+def _as_homebrew_leaves_it(site: Path, target: Path) -> Path:
+    """A copy of an installed `omh` after Homebrew's `cleaner.rb`: no RECORD, no direct_url.json, INSTALLER says `brew`."""
+    target.mkdir(parents=True)
+    [info] = site.glob("oh_my_hermes-*.dist-info")
+    for part in (site / "omh", info):
+        shutil.copytree(part, target / part.name, ignore=shutil.ignore_patterns("__pycache__"))
+    kept = target / info.name
+    (kept / "RECORD").unlink()
+    (kept / "direct_url.json").unlink(missing_ok=True)
+    (kept / "INSTALLER").write_text("brew\n", encoding="utf-8")
+    return target
+
+
 def _venv_python(venv: Path) -> Path:
     return venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
@@ -252,6 +265,15 @@ class RecordedPackageSiteTests(unittest.TestCase):
         self.assertEqual(len(list((self.root / "hermes" / ".omh").rglob("cycle.json"))), 1)
         # The installer's tree gains no bytecode from Hermes' interpreter.
         self.assertEqual(list(site.rglob("*.pyc")), [])
+
+    def test_a_package_homebrew_installed_runs_the_package_backed_tools(self) -> None:
+        site = _as_homebrew_leaves_it(_InstalledPackage.get(), self.root / "libexec" / "site-packages")
+        self.record(site)
+        observed = self.host()
+        self.assertEqual(observed["site"]["status"], "added")
+        self.assertEqual(Path(observed["omh_file"]).resolve(), site / "omh" / "__init__.py")
+        self.assertEqual(observed["loop_start"]["status"], "ok", observed["loop_start"])
+        self.assertEqual(observed["loop_status"]["status"], "ok")
 
     def test_a_recorded_package_of_another_version_is_never_imported(self) -> None:
         site = _InstalledPackage.get()
@@ -353,6 +375,56 @@ class PackageSiteRecordTests(unittest.TestCase):
         # This test process imports `omh` from the checkout's `src/`, where no
         # oh-my-hermes metadata sits beside the package.
         self.assertIsNone(plugin_pack.package_site_record())
+
+    def test_only_homebrew_may_leave_out_the_record_file(self) -> None:
+        from omh.plugin_bundle.omh.package_site import installed_distribution_version
+
+        with TemporaryDirectory() as tmp:
+            site = Path(tmp).resolve()
+            _fake_site(site, "1.2.3")
+            self.assertEqual(installed_distribution_version(str(site)), "1.2.3")
+            [info] = site.glob("*.dist-info")
+            (info / "RECORD").unlink()
+            self.assertEqual(installed_distribution_version(str(site)), "")  # nobody says who installed it
+            for installer, version in (("pip\n", ""), ("uv\n", ""), ("brew\n", "1.2.3")):
+                with self.subTest(installer=installer):
+                    (info / "INSTALLER").write_text(installer, encoding="utf-8")
+                    self.assertEqual(installed_distribution_version(str(site)), version)
+            shutil.rmtree(site / "omh")  # metadata whose package lives elsewhere
+            self.assertEqual(installed_distribution_version(str(site)), "")
+
+    @unittest.skipIf(os.name == "nt", "the recorded package site is exercised on the POSIX lanes")
+    def test_an_install_homebrew_made_is_recorded_and_a_bundle_without_it_is_stale(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            site = _as_homebrew_leaves_it(_InstalledPackage.get(), root / "libexec" / "site-packages")
+            script = (
+                "import json, sys; sys.path.insert(0, sys.argv[1])\n"
+                "from pathlib import Path\n"
+                "from omh.install import plugin_pack as p\n"
+                "from omh.paths import resolve_paths\n"
+                "paths = resolve_paths(Path(sys.argv[2]) / '.omh', Path(sys.argv[2]))\n"
+                "p.install_plugin_bundle(paths)\n"
+                "fresh = p.inspect_plugin_bundle(paths, include_enforcement=False)\n"
+                "manifest = paths.hermes_plugin_dir / p.PLUGIN_MANAGED_MANIFEST\n"
+                "data = json.loads(manifest.read_text(encoding='utf-8'))\n"
+                "del data[p.PACKAGE_SITE_KEY]\n"
+                "manifest.write_text(json.dumps(data), encoding='utf-8')\n"
+                "old = p.inspect_plugin_bundle(paths, include_enforcement=False)\n"
+                "keys = ('plugin_package_site', 'plugin_package_site_current', 'errors')\n"
+                "print(json.dumps([{k: r.get(k) for k in keys} for r in (fresh, old)]))\n"
+            )
+            result = subprocess.run(
+                [sys.executable, "-I", "-c", script, str(site), str(root / "hermes")],
+                env={"PATH": os.environ.get("PATH", ""), "HOME": str(root / "home"), "TMPDIR": str(root)},
+                capture_output=True, text=True, timeout=300, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            fresh, old = json.loads(result.stdout.splitlines()[-1])
+            self.assertEqual(fresh["plugin_package_site"], {"path": str(site), "version": __version__})
+            self.assertTrue(fresh["plugin_package_site_current"])
+            # what every Homebrew install had written until now
+            self.assertFalse(old["plugin_package_site_current"])
 
     @unittest.skipIf(os.name == "nt", "the recorded package site is exercised on the POSIX lanes")
     def test_an_installed_wheel_records_its_own_site_packages(self) -> None:

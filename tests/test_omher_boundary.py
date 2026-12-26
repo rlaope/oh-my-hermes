@@ -1838,7 +1838,7 @@ class DocPins(unittest.TestCase):
         # 116: safe Git worktree create/remove with occupancy locks, and narrow sequential close without close_all.
         # 117: strictly read-only Workspace Files (flock-leased active-roots + secret block) and Extended Diff/PR.
         # 118: TermChat, ordered term_queue, agents.catalog, VAD/tidy/browser-speech voice, stdlib telemetry, local cache.
-        # 119: Spaces shows Hermes project threads alongside terminals, starts threads in project folder, moves via session.workspace.move.
+        # 119: Spaces shows Hermes project threads alongside terminals, starts threads in project folder, moves via session.mutate workspace.
         # 120: terminal themes as checked data files a person and an agent edit; pictures from the shell's dialog, never a path.
         # 121: Hermes' secure prompts on a card in the chat; the value goes only into the response frame, never stored.
         self.assertTrue(6 <= len(rules) <= 121, len(rules))
@@ -2793,7 +2793,10 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         self.assertNotIn("open(", body)
         for name in ("image.attach_bytes", "pdf.attach", "file.attach", "image.attach"):
             users = [f.name for f in fns.values() if any(isinstance(c, ast.Constant) and c.value == name for c in ast.walk(f))]
-            self.assertEqual(users, [] if name == "image.attach" else ["op_chat_attach"], name)
+            # `pdf.attach` knows no session of Hermes' gateway: a PDF goes as a file
+            self.assertEqual(users, [] if name in ("image.attach", "pdf.attach") else ["op_chat_attach"], name)
+        # every turn says which pictures it takes; without the field Hermes adds each one staged and never sent
+        self.assertIn("batch['attachments'] = attachments or None", ast.unparse(fns["_submit"]))
 
     def test_component_updates_are_fixed_local_metadata_reads(self) -> None:
         feeds = next(n.value for n in self.tree.body if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == "_COMPONENT_FEEDS")
@@ -9687,8 +9690,18 @@ class DiffShipRowIsRule93(unittest.TestCase):
         self.assertEqual(self.callers("_git_ship"), ["_ship_remote_url", "ship_commit", "ship_push"])
         self.assertEqual(self.body("_ship_remote_url"), "return _git_ship(['remote', 'get-url', remote], cwd, timeout=GIT_TIMEOUT)")
         commit = self.body("ship_commit")
-        self.assertIn("_git_ship(['add', '-A', '--', *add_spec], w['path'])", commit)
-        self.assertIn("argv = ['commit', '--cleanup=whitespace', '-F', '-', *([] if files is None else ['--only', '--', *spec])]", commit)
+        self.assertIn("_git_ship(['add', '-A', *(['--', '.'] if files is None else added)], w['path'])", commit)
+        self.assertIn("argv = ['commit', '--cleanup=whitespace', '-F', '-', *([] if files is None else ['--only', *named])]", commit)
+        self.assertIn("with _ship_names(add_spec) as added, _ship_names(spec) as named:", commit)
+        self.assertIn("status = _git(SHIP_STATUS, w['path'])", commit)
+        names = self.body("_ship_names")
+        self.assertIn("yield [f'--pathspec-from-file={tmp}', '--pathspec-file-nul']", names)
+        self.assertIn("os.unlink(tmp)", names)
+        self.assertEqual(self.callers("_ship_names"), ["ship_commit"])
+        # the Diff tab lists what a commit may take: each new file by name, never a folder that stands for later files
+        self.assertEqual(self.const("SHIP_STATUS"),
+                         ["status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=all"])
+        self.assertIn("status = _git(SHIP_STATUS, w['path'], GIT_TIMEOUT, hard)", self.body("read_diff"))
         self.assertIn("_git_ship(argv, w['path'], stdin_text=msg + '\\n')", commit)
         self.assertIn("if not isinstance(f, str) or f not in changed:", commit)
         push = self.body("ship_push")
@@ -9730,6 +9743,7 @@ class DiffShipRowIsRule93(unittest.TestCase):
         text = (ui / "elsewhere" / "DiffShip.tsx").read_text(encoding="utf-8")
         ship = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("//"))  # code, not comments
         self.assertEqual(sorted(set(re.findall(r"act\(\)\.(\w+)\(", ship))), ["shipCommit", "shipPr", "shipPush"])
+        self.assertIn("act().shipCommit(bot.name, path, message, files.filter((f) => picked.has(f)))", ship)
         for bad in ("invoke(", "bridge.request", "argv", "--force"):
             self.assertNotIn(bad, ship, bad)
         tab = (ui / "elsewhere" / "PanelTabs.tsx").read_text(encoding="utf-8")
@@ -10785,14 +10799,15 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
             "119. Spaces reads Hermes projects per bot profile through Hermes' read-only `projects.tree` (`projects.list` in `GUARDED_READ_OPS`)",
             "each bot lists only the projects Hermes assigns to its own profile.",
             "An `omher-thread` block accepts an optional `project` name validated strictly against the projects listed for that bot's profile",
-            "Moving a thread (`thread.move`, triggered only by an explicit person action \"Move to project…\") calls Hermes' own `session.workspace.move` strictly on a recorded thread of that bot",
+            "Moving a thread (`thread.move`, triggered only by an explicit person action \"Move to project…\") calls Hermes' own `session.mutate` with the `workspace` operation strictly on a recorded thread of that bot",
         ):
             self.assertIn(_flat(snippet), text)
         self.assertIn('"projects.list"', self.src)
         self.assertIn('"thread.move"', self.src)
         move_body = ast.unparse(self.fns["op_thread_move"])
         self.assertIn("self._thread_known(conn", move_body)
-        self.assertIn("session.workspace.move", move_body)
+        self.assertIn("self._mutate_session(conn, chat.runtime_id, chat, 'workspace', {'cwd': cwd})", move_body)
+        self.assertNotIn('"session.workspace.move"', self.src)  # Hermes' gateway refuses it
         resolve_body = ast.unparse(self.fns["_resolve_bot_project_cwd"])
         self.assertIn("conn.projects", resolve_body)
         self.assertIn("os.path.isdir", resolve_body)

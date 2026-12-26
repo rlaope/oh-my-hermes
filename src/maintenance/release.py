@@ -1198,7 +1198,10 @@ PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 41876
 # `award-bar-score` (4098) leave with their separators; apple-design's row names fewer owners and a
 # shorter action (-42), and frontend and visual-qa move +1 each. Measured from the producer. No headroom.
 # Merged: both moves together, 564614 - 10 - 11458 = 553146. Re-derived from the merged producer.
-FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 553146
+# 553146 -> 553391: heretic's capability row gains the actual Heretic 2.x run,
+# config-generator and held-out verification lines (+245); measured from the
+# producer, only that row moved. No headroom.
+FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 553391
 FULL_CAPABILITY_SKILL_ITEM_CHAR_LIMIT = 9000
 # 100000 -> 102070: the same three domain workflows each add one standalone
 # capability row, again measured on the merged tree; warranted growth for three
