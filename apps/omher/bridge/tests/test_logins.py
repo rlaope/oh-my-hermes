@@ -126,6 +126,15 @@ class Logins(unittest.IsolatedAsyncioTestCase):
         config.write_text("browser:\n  use_real_profile: false\n", encoding="utf-8")
         self.assertEqual((await self.ask("logins.list"))["needs_browser"], False)
 
+    async def test_a_managed_config_can_turn_the_browser_on(self):
+        managed = self.home.parent / "managed"
+        managed.mkdir()
+        with mock.patch.dict("os.environ", {"HERMES_MANAGED_DIR": str(managed)}):
+            self.assertEqual((await self.ask("logins.list"))["needs_browser"], False)
+            for text in ("browser:\n  use_real_profile: true\n", "browser: [\n"):
+                (managed / "config.yaml").write_text(text, encoding="utf-8")
+                self.assertEqual((await self.ask("logins.list"))["needs_browser"], True)
+
     async def test_who_may_ask(self):
         params = {"logins.add": {"address": "github.com", "identifier": "me", "password": PASSWORD},
                   "logins.update": {"login": ITEM, "revision": 3, "label": "x"}, "logins.remove": {"login": ITEM},
@@ -227,7 +236,6 @@ class Logins(unittest.IsolatedAsyncioTestCase):
         while not self.own.asked:
             await asyncio.sleep(0)
         self.assertEqual(await self.ask("managers.unlock", **ask), "busy")
-        self.assertEqual(await self.ask("managers.lock", name="onepassword"), {})
         first.cancel()
         await asyncio.sleep(0)
         self.assertEqual(await self.ask("managers.unlock", **ask), "busy")
@@ -240,6 +248,41 @@ class Logins(unittest.IsolatedAsyncioTestCase):
         self.bridge.gateway_probe.return_value = None
         self.assertEqual(await self.ask("managers.unlock", **ask), "bot_offline")
         self.assertEqual({c.kwargs.get("endpoint") for c in self.bridge.gateway_factory.call_args_list}, {"endpoint"})
+
+    async def test_a_lock_that_overtakes_an_unlock_is_still_a_lock(self):
+        gate = asyncio.Event()
+        order = []
+
+        async def unlock(method, *, _timeout=None, **params):  # it reaches Hermes only after the first Lock
+            await gate.wait()
+            order.append(method)
+            return {}
+
+        async def rpc(method, *, _timeout=None, **params):
+            order.append(method)
+            return self.client.answers[method]
+        for fails in (False, True):
+            order.clear()
+            gate.clear()
+            self.own.rpc, self.client.rpc = unlock, rpc
+            first = asyncio.ensure_future(self.ask("managers.unlock", name="onepassword", password=MASTER))
+            while self.bridge.gateway_factory.await_count < 1 + fails:
+                await asyncio.sleep(0)
+            lock = asyncio.ensure_future(self.ask("managers.lock", name="onepassword"))
+            while "vault.lock" not in order:
+                await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            self.assertFalse(lock.done())
+            if fails:
+                self.bridge._logins_busy[(BOT, "onepassword")].cancel()  # however it ends, the last word is Lock
+                with self.assertRaises(asyncio.CancelledError):
+                    await first
+            else:
+                gate.set()
+                self.assertEqual(await first, {})
+            self.assertEqual(await lock, {})
+            self.assertEqual(order[-1], "vault.lock")
+            self.assertEqual(order.count("vault.lock"), 2)
 
 
 if __name__ == "__main__":

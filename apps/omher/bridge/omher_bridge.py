@@ -19672,9 +19672,16 @@ def login_row(item: dict) -> dict:
 
 
 def may_start_browser(profile_dir: Path) -> bool:
-    """Whether Hermes' `vault.list` also reads the person's real browser profile, which can start Chrome. A config that
-    cannot be read counts as yes, so the person is asked."""
-    path = profile_dir / "config.yaml"
+    """Whether Hermes' `vault.list` also reads the person's real browser profile, which can start Chrome: said in the
+    bot's config, or in the one an administrator puts over it (HERMES_MANAGED_DIR, else /etc/hermes). Any of them saying
+    yes counts, as the gateway's environment may not be this one's."""
+    managed = os.environ.get("HERMES_MANAGED_DIR", "").strip()
+    return any(_real_browser(d) for d in (profile_dir, Path("/etc/hermes"), *([Path(managed)] if managed else [])))
+
+
+def _real_browser(folder: Path) -> bool:
+    """`browser.use_real_profile` in one folder's config.yaml. A file that cannot be read counts as yes: the person is asked."""
+    path = folder / "config.yaml"
     cfg = _load_yaml(path)
     if not cfg:
         try:
@@ -23797,6 +23804,10 @@ class Bridge:
         if p.get("name") not in LOGIN_MANAGERS:  # never without a name: Hermes would lock them all
             raise BridgeError("bad_request", "unknown password manager")
         await self._login_rpc(conn, "vault.lock", LOGIN_WRITE_TIMEOUT, name=p["name"])
+        # an unlock on its way may not have reached Hermes yet, and would open what was just locked: lock after it too
+        if pending := self._logins_busy.get((conn.name, p["name"])):
+            await asyncio.wait([pending])
+            await self._login_rpc(conn, "vault.lock", LOGIN_WRITE_TIMEOUT, name=p["name"])
         return {}
 
     # ------------------------------------------------------------ reverse user_device bridge (rule 92)
