@@ -1,7 +1,7 @@
 // The reads behind Settings › Connections. Every source of every bot is asked by itself and at once, so one that fails
 // or hangs holds back its own rows only; what was read stays, with its time, while a new read runs and when the page is
 // opened again. Reading starts with the page and with Check again, never by itself.
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { ConnectionsAnswer, ConnectionSource } from "../lib/protocol";
 import { BridgeClient } from "../lib/bridge";
 import { taskHost } from "../tasks/host";
@@ -16,18 +16,29 @@ const put = (next: Partial<Reads>) => {
 };
 const seconds = () => Math.floor(Date.now() / 1000);
 
+/** The latest ask of each source: an earlier one that ends later is dropped. */
+const asked = new Map<string, number>();
+const ask = (key: string): number => {
+  const n = (asked.get(key) ?? 0) + 1;
+  asked.set(key, n);
+  return n;
+};
+
 async function readBot(link: Promise<BridgeClient>, bot: string, source: ConnectionSource, fresh: boolean): Promise<void> {
   const key = readKey(bot, source);
+  const n = ask(key);
   const answer = await link
     .then((b) => b.request("connections.status", { bot, source, ...(fresh ? { fresh: true } : {}) }))
     .catch(() => ({ bot, source, why: "failed", checked_at: seconds(), rows: [] }) as ConnectionsAnswer);
+  if (asked.get(key) !== n) return;
   const last = answer.why && !answer.rows.length ? (snap.bots[key]?.last ?? null) : answer;
   put({ bots: { ...snap.bots, [key]: { busy: false, answer, last } } });
 }
 
 /** All the asks of one check go over one connection (a browser opens sockets one after another), each answered alone. */
-async function readBots(bots: readonly string[], fresh: boolean): Promise<void> {
-  const asks = bots.flatMap((bot) => SOURCES.map((source) => ({ bot, source }))).filter((a) => !snap.bots[readKey(a.bot, a.source)]?.busy);
+async function readBots(bots: readonly string[], fresh: boolean, again: boolean): Promise<void> {
+  const running = (a: { bot: string; source: ConnectionSource }) => !!snap.bots[readKey(a.bot, a.source)]?.busy;
+  const asks = bots.flatMap((bot) => SOURCES.map((source) => ({ bot, source }))).filter((a) => again || !running(a)).map((a) => ({ ...a, fresh: fresh || running(a) }));
   if (!asks.length) return;
   const busy = asks.map(({ bot, source }) => {
     const key = readKey(bot, source);
@@ -36,27 +47,33 @@ async function readBots(bots: readonly string[], fresh: boolean): Promise<void> 
   put({ bots: { ...snap.bots, ...Object.fromEntries(busy) } });
   const client = new BridgeClient();
   const link = client.connect().then(() => client);
-  await Promise.all(asks.map((a) => readBot(link, a.bot, a.source, fresh)));
+  await Promise.all(asks.map((a) => readBot(link, a.bot, a.source, a.fresh)));
   client.close();
 }
 
-async function readCode<K extends "github" | "gitlab">(what: K, ask: () => Promise<Reads[K]["value"]>): Promise<void> {
-  if (snap[what].busy) return;
+async function readCode<K extends "github" | "gitlab">(what: K, read: () => Promise<Reads[K]["value"]>): Promise<void> {
+  const n = ask(what);
   put({ [what]: { ...snap[what], busy: true } } as Partial<Reads>);
-  const value = await ask().catch(() => null);
+  const value = await read().catch(() => null);
+  if (asked.get(what) !== n) return;
   put({ [what]: { busy: false, at: seconds(), value } as CodeRead<unknown> } as Partial<Reads>);
 }
 
-export function readConnections(bots: readonly string[], fresh: boolean): void {
-  void readBots(bots, fresh);
-  void readCode("github", async () => taskHost().ghAccounts(fresh));
-  void readCode("gitlab", async () => taskHost().status("gitlab", fresh));
+/** `back`: the page is opened again, perhaps from the page where the person just signed in. A read still running from
+ *  before is asked again, and gh and glab are asked anew: omher cannot see a sign-in made in a terminal. */
+export function readConnections(bots: readonly string[], fresh: boolean, back = false): void {
+  void readBots(bots, fresh, fresh || back);
+  const anew = fresh || (back && snap.github.at > 0);
+  void readCode("github", async () => taskHost().ghAccounts(anew));
+  void readCode("gitlab", async () => taskHost().status("gitlab", anew));
 }
 
 export function useConnections(bots: readonly string[]): Reads {
   const names = bots.join("\n");
+  const opened = useRef(false);
   useEffect(() => {
-    readConnections(names ? names.split("\n") : [], false);
+    readConnections(names ? names.split("\n") : [], false, !opened.current);
+    opened.current = true;
   }, [names]);
   return useSyncExternalStore(
     (f) => {

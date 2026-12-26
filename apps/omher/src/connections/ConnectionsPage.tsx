@@ -11,7 +11,7 @@ import { BrandIcon } from "../ui/brandIcons";
 import { ModelIcon, PlugIcon, SourceIcon, MARKED } from "../ui";
 import { isOauthProvider } from "../settings/accounts/pool";
 import { useAccounts } from "../settings/accounts/useAccounts";
-import { found, groups, KIND_WORD, services, SOURCES, stateText, readKey, type Reads, type Service } from "./list";
+import { activeLogin, found, groups, KIND_WORD, services, SOURCES, stateText, readKey, type Reads, type Service } from "./list";
 import { decide, type Verdict } from "./status";
 import { readConnections, useConnections } from "./useConnections";
 import "./connections.css";
@@ -74,7 +74,7 @@ function ServiceRow({ s, users, onOpen }: { s: Service; users: string; onOpen: (
       <span className="svc-ic" aria-hidden="true">
         <Mark s={s} />
       </span>
-      <span className="svc-name" data-unread={!s.id || undefined}>
+      <span className="svc-name">
         <b>{s.name}</b>
         <span>{users}</span>
       </span>
@@ -198,6 +198,7 @@ export function ServiceView({ s, botName, link, busy, onAgain, onBack }: {
             </div>
             <p>{whyText(e.verdict)}</p>
             {e.verdict.limit && <p>{limitText(e.verdict)}</p>}
+            {e.verdict.optional && <p>{[t("cn.optional"), ...e.verdict.optional].join(" · ")}</p>}
             <p className="svc-when">
               {t("cn.checkedAt", { at: fullTime(e.at) })}
             </p>
@@ -343,7 +344,7 @@ export function ConnectionsPage() {
           <div className="st-grp svc-agents">
             <span>
               {(["claude", "codex"] as const)
-                .map((cli) => `${cli === "claude" ? "Claude Code" : "Codex"} · ${stateText(decide({ kind: "agent", login: accounts.status[cli] }))}`)
+                .map((cli) => `${cli === "claude" ? "Claude Code" : "Codex"} · ${stateText(decide({ kind: "agent", login: activeLogin(cli, accounts.groups, accounts.status) }))}`)
                 .join("   ")}
             </span>
             <button type="button" className="st-btn" onClick={() => s.openSettings("accounts")} data-testid="cn-accounts">

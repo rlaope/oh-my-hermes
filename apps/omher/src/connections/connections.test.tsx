@@ -2,16 +2,16 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { ConnectionsAnswer, ConnectionSource } from "../lib/protocol";
 import { limitText, ServiceList, ServiceView, whyText } from "./ConnectionsPage";
-import { found, groups, readKey, services, stateText, type Reads } from "./list";
+import { activeLogin, found, groups, readKey, services, stateText, type Reads } from "./list";
 import { decide, worst, type Fact } from "./status";
 
 const NOW = Date.parse("2026-12-27T12:00:00Z");
 const messenger = (status: string, reason = ""): Fact => ({ kind: "messenger", id: "discord", status, reason }) as Fact;
 const app = (o: object = {}): Fact => ({ kind: "app", id: "notion", config: "installed", live: "", live_why: "", needs_auth: false, disabled: false, ...o }) as Fact;
 const model = (o: object = {}): Fact => ({ kind: "model", id: "openrouter", ok: 0, exhausted: 0, dead: 0, unknown: 0, resets_at: null, ...o });
-const plugin = (o: object = {}): Fact => ({ kind: "plugin", id: "weather", enabled: true, missing: [], missing_n: 0, ...o });
+const plugin = (o: object = {}): Fact => ({ kind: "plugin", id: "weather", enabled: true, saved: 0, missing: [], missing_n: 0, optional: [], optional_n: 0, ...o });
 const manager = (o: object = {}): Fact => ({ kind: "manager", id: "onepassword", name: "1Password", enabled: true, unlocked: false, ...o });
-const gh = (state: string, login = "octocat"): Fact => ({ kind: "github", login, host: "github.com", state });
+const gh = (state: string, login = "octocat", why: "" | "refused" | "other" | "unreachable" = ""): Fact => ({ kind: "github", login, host: "github.com", state, why });
 const agent = (o: object | null | undefined): Fact =>
   ({ kind: "agent", login: o && { logged_in: true, email: null, plan: null, method: null, ...o } }) as Fact;
 
@@ -60,17 +60,22 @@ describe("the state of a service, cell by cell", () => {
 
     ["GitHub account confirmed", gh("success"), "connected", "cn.why.gh"],
     ["GitHub with no account", gh("", ""), "signin", "cn.why.noAccount"],
-    ["GitHub account gh could not confirm", gh("error"), "error", "cn.why.ghRefused"],
-    ["GitHub account gh got no answer for", gh("timeout"), "unchecked", "cn.why.timeout"],
+    ["GitHub account GitHub refused", gh("error", "octocat", "refused"), "signin", "cn.why.ghRefused"],
+    ["GitHub account GitHub answered otherwise", gh("error", "octocat", "other"), "error", "cn.why.ghOther"],
+    ["GitHub offline", gh("error", "octocat", "unreachable"), "unchecked", "cn.why.ghUnreachable"],
+    ["GitHub timed out", gh("timeout", "octocat", "unreachable"), "unchecked", "cn.why.ghUnreachable"],
+    ["GitHub failed without a why (an older shell)", gh("error"), "unchecked", "cn.why.ghUnreachable"],
     ["GitLab exit 0", { kind: "gitlab", signed_in: true }, "connected", "cn.why.glab"],
     ["GitLab any other exit", { kind: "gitlab", signed_in: false }, "unchecked", "cn.why.glabNo"],
 
-    ["manager unlocked", manager({ unlocked: true }), "connected", "cn.why.unlocked"],
+    ["manager unlocked", manager({ unlocked: true }), "unlocked", "cn.why.unlocked"],
     ["manager locked", manager(), "locked", "cn.why.locked"],
     ["manager turned off", manager({ enabled: false }), "off", "cn.why.off"],
     ["plugin key missing", plugin({ missing: ["WEATHER_KEY"], missing_n: 1 }), "signin", "cn.why.missing"],
     ["plugin key missing under a name omher does not show", plugin({ missing_n: 1 }), "signin", "cn.why.missingSome"],
-    ["plugin key saved", plugin(), "unchecked", "cn.why.keySaved"],
+    ["plugin key saved", plugin({ saved: 1 }), "unchecked", "cn.why.keySaved"],
+    ["plugin with only an optional key, not set", plugin({ optional: ["WEATHER_KEY"], optional_n: 1 }), "unchecked", "cn.why.noneNeeded"],
+    ["plugin with a needed key missing beside an optional one", plugin({ missing: ["A_KEY"], missing_n: 1, optional: ["B_KEY"], optional_n: 1 }), "signin", "cn.why.missing"],
     ["plugin turned off", plugin({ enabled: false, missing: ["WEATHER_KEY"], missing_n: 1 }), "off", "cn.why.off"],
 
     ["source of a bot that is off", { kind: "unread", why: "offline" }, "unchecked", "cn.why.offline"],
@@ -94,7 +99,9 @@ describe("the state of a service, cell by cell", () => {
   it("a saved key does not read as a fault, and a locked manager asks for nothing", () => {
     expect(stateText(decide(model({ ok: 1 })))).toBe("Key saved · not checked");
     expect(stateText(decide(model({ dead: 1, ok: 1 })))).toBe("Key saved · not checked");
-    expect(stateText(decide(plugin()))).toBe("Key saved · not checked");
+    expect(stateText(decide(plugin({ saved: 1 })))).toBe("Key saved · not checked");
+    expect(stateText(decide(plugin({ optional: ["B_KEY"], optional_n: 1 })))).toBe("Optional key not set");
+    expect(stateText(decide(manager({ unlocked: true })))).toBe("Unlocked");
     expect(stateText(decide(model({ dead: 1 })))).toBe("Sign-in needed");
     const got = groups(services(reads([answer("kami", "managers", [{ id: "onepassword", name: "1Password", enabled: true, unlocked: false }])]), ["kami"]));
     expect(got.map((g) => g.id)).toEqual(["managers"]);
@@ -166,7 +173,20 @@ describe("the list", () => {
   it("leaves out gh and glab when they are not installed, and says when gh could not be read", () => {
     expect(all.some((s) => s.id === "gitlab")).toBe(false);
     expect(services(reads([], { github: { busy: false, at: 5, value: null } }), [])[0].verdict).toMatchObject({ state: "unchecked", why: "cn.why.failed" });
+    expect(services(reads([], { github: { busy: false, at: 5, value: { installed: true, read: false, accounts: [] } } }), [])[0].verdict.state).toBe("unchecked");
+    expect(services(reads([], { github: { busy: false, at: 5, value: { installed: true, read: true, accounts: [] } } }), [])[0].verdict.state).toBe("signin");
     expect(services(reads([]), [])).toEqual([]);
+  });
+
+  it("reads Claude Code and Codex as the account new sessions start with", () => {
+    const st = (logged_in: boolean) => ({ logged_in, email: null, plan: null, method: null });
+    const group = (cli: "claude" | "codex", active: string | null) => ({ cli, installed: true, active, accounts: [] });
+    const status = { "claude:default": st(true), "codex:default": st(false), "codex:work": st(true) };
+    expect(activeLogin("claude", [group("claude", "default")], status)).toEqual(st(true));
+    expect(activeLogin("codex", [group("codex", "work")], status)).toEqual(st(true));
+    expect(activeLogin("codex", [group("codex", "default")], status)).toEqual(st(false));
+    expect(activeLogin("codex", [group("codex", null)], status)).toBeUndefined();
+    expect(activeLogin("codex", null, status)).toBeUndefined();
   });
 
   it("finds by name, bot, account and state", () => {
@@ -196,5 +216,9 @@ describe("the list", () => {
     expect(one).toContain("The bot is connected to it now.");
     expect(one).toContain("The bot is off.");
     expect(one).toContain("Checked ");
+    const weather = answer("kami", "plugins", [{ id: "weather", enabled: true, saved: 1, missing: [], missing_n: 0, optional: ["B_KEY"], optional_n: 1 }]);
+    const [plug] = services(reads([weather]), ["kami"]);
+    expect(groups([plug]).map((g) => g.id)).toEqual(["plugins"]);
+    expect(renderToStaticMarkup(<ServiceView s={plug} botName={(b) => b} link={null} busy={false} onAgain={() => {}} onBack={() => {}} />)).toContain("Optional key not set · B_KEY");
   });
 });

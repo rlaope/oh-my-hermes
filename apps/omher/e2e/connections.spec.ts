@@ -29,8 +29,8 @@ const SEED = {
   messengers: { ago: 180, rows: [{ id: "slack", status: "connected", reason: "" }, { id: "discord", status: "failed", reason: "discord_token_rejected" }] },
   apps: { ago: 180, rows: [app("notion", "connected"), app("linear", "failed", { needs_auth: true }), app("deepwiki", "failed"), app("old-tool", "", { config: "disabled" })] },
   models: { rows: [{ id: "openrouter", ok: 1, exhausted: 0, dead: 0, unknown: 0, resets_at: null }, { id: "anthropic", ok: 0, exhausted: 1, dead: 0, unknown: 0, resets_at: 1893456000 }] },
-  plugins: { rows: [{ id: "weather", enabled: true, missing: ["WEATHER_API_KEY"], missing_n: 1 }] },
-  managers: { rows: [{ id: "onepassword", name: "1Password", enabled: true, unlocked: true }] },
+  plugins: { rows: [{ id: "weather", enabled: true, saved: 0, missing: ["WEATHER_API_KEY"], missing_n: 1, optional: [], optional_n: 0 }] },
+  managers: { rows: [{ id: "onepassword", name: "1Password", enabled: true, unlocked: true }, { id: "bitwarden", name: "Bitwarden", enabled: true, unlocked: false }] },
 };
 const OFF = { why: "offline" };
 
@@ -102,6 +102,43 @@ test("Check again asks again for the picked bot, and an empty one says so", asyn
   await page.getByTestId("cn-bot").selectOption(names[0]);
   await page.getByTestId("cn-again").click();
   await expect.poll(async () => (await asked()).filter((c) => c.params.fresh).map((c) => c.params.bot)).toEqual(Array(5).fill(names[0]));
+});
+
+test("coming back from Accounts shows what changed there, Claude Code and Codex included", async ({ page }) => {
+  await page.addInitScript(() => {
+    const st = (logged_in: boolean) => ({ logged_in, email: null, plan: null, method: null });
+    const w = window as any;
+    w.__logins = { "claude:default": st(true), "codex:default": st(false), "codex:work": st(false) };
+    w.__omherAccountHost = {
+      canSignIn: true,
+      clis: async () => ({ claude: true, codex: true, pi: false, omp: false, grok: false, gemini: false }),
+      status: async (cli: string, account: string) => w.__logins[`${cli}:${account}`] ?? null,
+      signIn: async () => 1,
+      cancel: async () => {},
+    };
+    w.__omherTasks = { gh: { accounts: [{ host: "github.com", login: "octocat", active: true, state: "error", why: "unreachable", scopes: [] }] } };
+  });
+  const names = await open(page, { ...SEED, models: { hang: true } });
+  const agents = page.locator(".svc-agents");
+  await expect(agents).toContainText("Claude Code · Connected");
+  await expect(agents).toContainText("Codex · Sign-in needed");
+  const github = page.locator('[data-service="code:github:octocat@github.com"]');
+  await expect(github).toContainText("Not checked"); // offline is no fault
+  await expect(page.getByTestId("cn-g-needs")).not.toContainText("GitHub");
+  await expect(page.locator('[data-service="models:openrouter"]')).toHaveCount(0);
+
+  await page.getByTestId("cn-accounts").click();
+  await page.evaluate(() => {
+    const w = window as any;
+    w.__logins["codex:default"] = { logged_in: true, email: null, plan: null, method: null };
+    w.__omherTasks.gh.accounts[0] = { ...w.__omherTasks.gh.accounts[0], state: "success", why: "" };
+  });
+  await page.getByTestId("settings-page-accounts").waitFor();
+  await mock("mock.connections", { bots: { [names[0]]: SEED } });
+  await page.getByTestId("settings-nav-connections").click();
+  await expect(github).toContainText("Connected");
+  await expect(page.locator('[data-service="models:openrouter"]')).toBeVisible(); // the read that hung before is asked again
+  await expect(agents).toContainText("Codex · Connected");
 });
 
 test("only the open page is selected in the Settings list", async ({ page }) => {

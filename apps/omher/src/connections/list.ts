@@ -1,6 +1,7 @@
 // Settings › Connections: what the sources said, as one list of services. A service several bots use is one row, and a
 // row that needs the person is under "Needs attention" only.
-import type { ConnectionsAnswer, ConnectionSource } from "../lib/protocol";
+import type { AccountCli, AccountGroup, ConnectionsAnswer, ConnectionSource } from "../lib/protocol";
+import type { LoginStatus } from "../settings/accounts/native";
 import { t, type Key } from "../i18n";
 import { titleOf } from "../apps/tiers";
 import { apiProviderName } from "../sidebar/usageFormat";
@@ -117,10 +118,10 @@ export function services(reads: Reads, bots: readonly string[], nowMs = Date.now
     const accounts = github.value?.accounts ?? [];
     for (const a of accounts) {
       const name = a.host === "github.com" ? "GitHub" : `GitHub (${a.host})`;
-      add("code", `github:${a.login}@${a.host}`, name, "", { kind: "github", login: a.login, host: a.host, state: a.state }, github.at, a.login);
+      add("code", `github:${a.login}@${a.host}`, name, "", { kind: "github", login: a.login, host: a.host, state: a.state, why: a.why }, github.at, a.login);
     }
     if (!accounts.length) {
-      add("code", "github", "GitHub", "", github.value ? { kind: "github", login: "", host: "", state: "" } : { kind: "unread", why: "failed" }, github.at);
+      add("code", "github", "GitHub", "", github.value && github.value.read !== false ? { kind: "github", login: "", host: "", state: "" } : { kind: "unread", why: "failed" }, github.at);
     }
   }
   if (gitlab.at && (!gitlab.value || gitlab.value.installed)) {
@@ -158,9 +159,16 @@ export const STATE: Record<Verdict["state"], Key> = {
   error: "cn.s.error",
   unchecked: "cn.s.unchecked",
   locked: "cn.s.locked",
+  unlocked: "cn.s.unlocked",
   off: "cn.s.off",
 };
 export const stateText = (v: Verdict): string => t(v.word ?? STATE[v.state]);
+
+/** How Settings › Accounts holds the login new sessions of `cli` start with: its statuses are kept per account. */
+export function activeLogin(cli: AccountCli, groups: readonly AccountGroup[] | null, status: Record<string, LoginStatus | null>): LoginStatus | null | undefined {
+  const active = groups?.find((g) => g.cli === cli)?.active;
+  return active ? status[`${cli}:${active}`] : undefined;
+}
 
 /** Search: every word somewhere in the name, account, bots, kind or state. */
 export function found(s: Service, q: string, botName: (bot: string) => string): boolean {

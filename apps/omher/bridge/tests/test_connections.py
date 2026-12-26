@@ -30,7 +30,8 @@ VAULT = {"sources": [
     {"name": "bitwarden", "display_name": "Bitwarden", "enabled": True, "unlocked": False, "installed": False}]}
 PLUGINS = {"plugins": [
     {"name": "weather", "status": "enabled", "settings_schema": [
-        {"type": "secret", "env": "WEATHER_KEY", "has_value": False, "value": KEY}, {"type": "text", "key": "city"}]},
+        {"type": "secret", "env": "WEATHER_KEY", "has_value": False, "value": KEY, "required": True},
+        {"type": "secret", "env": "WEATHER_MAP_KEY", "has_value": False, "required": False}, {"type": "text", "key": "city"}]},
     {"name": "notes", "status": "disabled", "settings_schema": [{"type": "secret", "env": "NOTES_KEY", "has_value": True}]},
     {"name": "plain", "status": "enabled", "settings_schema": []}]}
 MCP = {"checked_at": 1, "servers": [
@@ -120,8 +121,9 @@ class Connections(unittest.TestCase):
         self.assertGreater(models["openrouter"]["resets_at"], got["models"]["checked_at"] + 7000)
         self.assertEqual(models["anthropic"]["dead"], 1)  # Hermes 1.0.6 says "signed out"
         self.assertEqual(got["plugins"]["rows"], [
-            {"id": "weather", "enabled": True, "missing": ["WEATHER_KEY"], "missing_n": 1},
-            {"id": "notes", "enabled": False, "missing": [], "missing_n": 0}])
+            {"id": "weather", "enabled": True, "saved": 0, "missing": ["WEATHER_KEY"], "missing_n": 1,
+             "optional": ["WEATHER_MAP_KEY"], "optional_n": 1},
+            {"id": "notes", "enabled": False, "saved": 1, "missing": [], "missing_n": 0, "optional": [], "optional_n": 0}])
         self.assertEqual(got["managers"]["rows"], [{"id": "onepassword", "name": "1Password", "enabled": True, "unlocked": False}])
         self.assertNotIn("vault.list", client.asked)
         self.assertNotIn("vault.unlock", client.asked)
@@ -163,6 +165,67 @@ class Connections(unittest.TestCase):
         with mock.patch.object(ob, "CONNECTIONS_FLOOR", 0):
             self.read("models", fresh=True)
         self.assertEqual(self.run_hermes_pool_list.call_count, 2)
+
+    def test_a_change_shows_at_once_and_a_failure_is_not_kept(self):
+        self.read("models")
+        self.read("models")
+        self.assertEqual(self.run_hermes_pool_list.call_count, 1)
+        home = self.bridge.home
+        for path in (home / "profiles" / BOT / "auth.json", home / "profiles" / BOT / ".env", home / "auth.json"):
+            path.write_text("{}", encoding="utf-8")  # a sign-in or a key, made anywhere
+            n = self.run_hermes_pool_list.call_count
+            self.read("models")
+            self.read("models")
+            self.assertEqual(self.run_hermes_pool_list.call_count, n + 1, path)
+        n = self.run_hermes_pool_list.call_count
+        self.assertEqual(self.read("plugins")["why"], "offline")
+        client = self.attach()  # the bot's gateway came up
+        self.read("models")
+        self.assertEqual(self.run_hermes_pool_list.call_count, n + 1)
+        self.assertEqual(self.read("plugins")["rows"][0]["missing"], ["WEATHER_KEY"])
+        client.answers["plugins.manage"] = {"plugins": [{"name": "weather", "status": "enabled", "settings_schema": [
+            {"type": "secret", "env": "WEATHER_KEY", "has_value": True}]}]}
+        self.assertEqual(self.read("plugins")["rows"][0]["missing"], [])  # what a gateway tells is never kept
+        self.run_hermes_pool_list.return_value = (1, "no")
+        with mock.patch.object(ob, "CONNECTIONS_FLOOR", 0):
+            self.assertEqual(self.read("models", fresh=True)["why"], "failed")
+        self.run_hermes_pool_list.return_value = (0, AUTH_LIST)
+        self.assertEqual(self.read("models")["why"], "")
+
+    def test_a_fresh_ask_gets_a_read_that_starts_after_it(self):
+        async def go():
+            client = self.attach()
+            gate, began = asyncio.Event(), []
+            real = client.rpc
+
+            async def rpc(method, **params):
+                began.append(len(client.answers["vault.sources"]["sources"]))
+                answer = await real(method, **params)
+                await gate.wait()
+                return answer
+            client.rpc = rpc
+            ask = {"bot": BOT, "source": "managers"}
+            first = asyncio.ensure_future(self.bridge.op_connections_status(ask))
+            while not began:
+                await asyncio.sleep(0)
+            client.answers["vault.sources"] = {"sources": []}  # what the person just changed
+            later = [asyncio.ensure_future(self.bridge.op_connections_status({**ask, "fresh": True})) for _ in range(2)]
+            joined = asyncio.ensure_future(self.bridge.op_connections_status(ask))
+            await asyncio.sleep(0.05)
+            gate.set()
+            return [len(a["rows"]) for a in await asyncio.gather(first, joined, *later)], len(began)
+        self.assertEqual(asyncio.run(go()), ([1, 1, 0, 0], 2))
+
+    def test_messengers_carry_the_time_of_the_real_read(self):
+        self.bridge.platforms.read_at = 1000.5
+        self.assertEqual(self.read("messengers")["checked_at"], 1000)
+        clock = [0.0]
+        states = ob.PlatformStates(self.bridge.home, find=lambda: "omh", run=lambda *_: None, clock=lambda: clock[0])
+        with mock.patch.object(ob.time, "time", return_value=50.0):
+            states.read()
+        with mock.patch.object(ob.time, "time", return_value=60.0):
+            states.read()
+        self.assertEqual(states.read_at, 50.0)
 
 
 if __name__ == "__main__":

@@ -4014,6 +4014,7 @@ class PlatformStates:
         self.home, self._find, self._run, self._clock = home, find, run, clock
         self._lock = threading.Lock()
         self._at: float | None = None
+        self.read_at = 0.0  # when `_answer` was read (epoch seconds), 0 before the first
         self._answer: dict = {"available": False, "bots": {}}
 
     def read(self, fresh: bool = False) -> dict:
@@ -4025,7 +4026,7 @@ class PlatformStates:
             omh = self._find()
             bots = platform_rows(self._run(omh, self.home, "platforms")) if omh else None
             self._answer = {"available": bots is not None, "bots": bots or {}}
-            self._at = now
+            self._at, self.read_at = now, time.time()
             return self._answer
 
 
@@ -8818,8 +8819,9 @@ def fallback_chain(profile_dir: Path) -> dict:
 # anything token-shaped before it leaves the bridge. Adding, resetting and removing run in the desktop shell
 # (hermes_auth.rs), never here.
 CONNECTION_SOURCES = ("messengers", "apps", "models", "plugins", "managers")  # `connections.status` (rule 122)
-CONNECTIONS_TTL = 60.0      # seconds one read of one source answers for
-CONNECTIONS_FLOOR = 2.0     # ... and with `fresh` (Check again)
+CONNECTIONS_KEPT = ("messengers", "models")  # the sources that start a process: only their answers are kept
+CONNECTIONS_TTL = 60.0      # ... for this long, while the bot's files and gateway stay as they were
+CONNECTIONS_FLOOR = 2.0     # ... and this long with `fresh` (Check again)
 CONNECTIONS_TIMEOUT = 12.0  # seconds one source may take; past it that source alone says it did not answer
 CONNECTIONS_SLOTS = 3       # `hermes auth list` runs at once, so "all bots" does not start one process per bot
 POOL_TIMEOUT = 10.0         # seconds `hermes auth list` may take
@@ -20139,8 +20141,10 @@ class Bridge:
         self._computer_busy = False             # a computer-use command (rule 52) runs now
         self._machines_busy = False             # a `hermes machines` change (rule 105) runs now
         self._machines_ok = False               # `hermes machines --help` worked once (Hermes 1.0.5+)
-        self._connections: dict[tuple[str, str], tuple[float, dict]] = {}  # rule 122: (bot, source) -> (read at, answer)
+        # rule 122: (bot, source) -> (read at, the bot's stamp then, answer)
+        self._connections: dict[tuple[str, str], tuple[float, tuple, dict]] = {}
         self._connections_busy: dict[tuple[str, str], asyncio.Task] = {}
+        self._connections_next: dict[tuple[str, str], asyncio.Task] = {}  # the read a `fresh` ask waits for meanwhile
         self._connections_slots = asyncio.Semaphore(CONNECTIONS_SLOTS)
         self._fallback_busy: set[str] = set()   # bots whose `hermes config set fallback_providers` (rule 71) runs now
         self._provider_ids: dict[tuple[str, int, str], str] = {}  # models.options: (bot, config_mtime_ns, slug) -> fallback_provider_id, clipped
@@ -27194,25 +27198,57 @@ class Bridge:
         source of each bot by itself, so one that fails or hangs says so alone. Only facts come back, never a verdict
         (src/connections/status.ts decides) and never Hermes' own words, a value or an account's label. Nothing here
         starts a gateway: what only a running one can tell comes from one omher is already attached to, else `why` is
-        `offline`. An answer is kept with its time for CONNECTIONS_TTL, asks that overlap share one read."""
+        `offline`. Asks that overlap share one read, but a `fresh` one gets a read that starts after it was asked. An
+        answer of CONNECTIONS_KEPT is kept with its time for CONNECTIONS_TTL, unless it could not say or the bot changed
+        since (`_connections_stamp`), so a sign-in or a new key shows at once, wherever it was made."""
         bot = self._profile_bot(p)
         source = p.get("source")
         if source not in CONNECTION_SOURCES:
             raise BridgeError("bad_request", "unknown source")
         key = (bot["name"], source)
+        fresh = p.get("fresh") is True
         kept = self._connections.get(key)
-        if kept and time.monotonic() - kept[0] < (CONNECTIONS_FLOOR if p.get("fresh") is True else CONNECTIONS_TTL):
-            return kept[1]
-        task = self._connections_busy.get(key)
-        if task is None or task.done():
-            task = self._connections_busy[key] = self._spawn(self._connections_read(bot, source, p.get("fresh") is True))
+        if kept and kept[1] != await asyncio.to_thread(self._connections_stamp, bot):
+            kept, fresh = None, True
+        if kept and time.monotonic() - kept[0] < (CONNECTIONS_FLOOR if fresh else CONNECTIONS_TTL):
+            return kept[2]
+        running = self._connections_busy.get(key)
+        if running is None or running.done():
+            task = self._connections_busy[key] = self._spawn(self._connections_read(bot, source, fresh))
+        elif not fresh:
+            task = running
+        else:
+            task = self._connections_next.get(key)
+            if task is None or task.done():
+                task = self._connections_next[key] = self._spawn(self._connections_after(running, bot, source))
         return await asyncio.shield(task)
+
+    async def _connections_after(self, running: asyncio.Task, bot: dict, source: str) -> dict:
+        """A read of its own once the running one ended: that one may have begun before what the person just did."""
+        await asyncio.wait({running})
+        key = (bot["name"], source)
+        self._connections_busy[key] = self._connections_next.pop(key)
+        return await self._connections_read(bot, source, True)
+
+    def _connections_stamp(self, bot: dict) -> tuple:
+        """What changes when a sign-in, a key, a plugin or an app of the bot does, or its gateway attaches: the times and
+        sizes of its settings files (never opened here) and the gateway's client."""
+        conn = self.conns.get(bot["name"])
+        stamp: list = [id(conn.client) if conn is not None and conn.connected else None]
+        for path in (home / name for home in (self.home, Path(bot["path"])) for name in ("config.yaml", "auth.json", ".env")):
+            try:
+                st = path.stat()
+                stamp.append((st.st_mtime_ns, st.st_size))
+            except OSError:
+                stamp.append(None)
+        return tuple(stamp)
 
     async def _connections_read(self, bot: dict, source: str, fresh: bool) -> dict:
         read = {"messengers": self._connections_messengers, "apps": self._connections_apps,
                 "models": self._connections_models, "plugins": self._connections_plugins,
                 "managers": self._connections_managers}[source]
         why, rows = "", []
+        stamp = await asyncio.to_thread(self._connections_stamp, bot)
         async with self._connections_slots if source == "models" else contextlib.nullcontext():
             try:
                 why, rows = await asyncio.wait_for(read(bot, fresh), CONNECTIONS_TIMEOUT)
@@ -27222,8 +27258,13 @@ class Bridge:
                 why = {"bot_offline": "offline", "unsupported": "unsupported", "no_hermes": "missing"}.get(e.code, "failed")
             except Exception:  # one source's failure is that source's row, its words stay here
                 why = "failed"
-        answer = {"bot": bot["name"], "source": source, "why": why, "checked_at": int(time.time()), "rows": rows}
-        self._connections[(bot["name"], source)] = (time.monotonic(), answer)
+        # one `omh hermes platforms` run answers for a while: its time is when it ran, not now
+        at = source == "messengers" and self.platforms.read_at or time.time()
+        answer = {"bot": bot["name"], "source": source, "why": why, "checked_at": int(at), "rows": rows}
+        if why or source not in CONNECTIONS_KEPT:
+            self._connections.pop((bot["name"], source), None)
+        else:
+            self._connections[(bot["name"], source)] = (time.monotonic(), stamp, answer)
         return answer
 
     def _attached(self, bot: dict) -> Conn:
@@ -27282,20 +27323,27 @@ class Bridge:
         return "", rows
 
     async def _connections_plugins(self, bot: dict, fresh: bool) -> tuple[str, list[dict]]:
-        """The bot's plugins that ask for a key: the names of the values still missing, never one that is set."""
+        """The bot's plugins that ask for a key: how many are set, and the names of those that are not, the ones it needs
+        and the ones it can do without (`required: false`) apart. Never a value."""
         res = await self._plugins(self._attached(bot), "list")
         rows = []
         for r in res.get("plugins") or []:
             if not isinstance(r, dict) or not r.get("name"):
                 continue
             schema = r.get("settings_schema") if isinstance(r.get("settings_schema"), list) else []
-            if not any(isinstance(f, dict) and f.get("type") == "secret" for f in schema):
+            keys = [f for f in schema if isinstance(f, dict) and f.get("type") == "secret"]
+            if not keys:
                 continue
-            name = _platform_text(str(r["name"]), 128)
-            row = plugin_row(r, {})
-            rows.append({"id": name, "enabled": row["enabled"],
-                         "missing": [k for k in row["needs_env"] if MCP_ENV_KEY.fullmatch(k)],
-                         "missing_n": len(row["needs_env"])})
+            unset = [f for f in keys if not f.get("has_value")]
+            missing = [f for f in unset if f.get("required") is not False]
+            optional = [f for f in unset if f.get("required") is False]
+
+            def names(fields: list[dict]) -> list[str]:
+                return [k for k in (str(f.get("env") or f.get("key")) for f in fields[:8]) if MCP_ENV_KEY.fullmatch(k)]
+
+            rows.append({"id": _platform_text(str(r["name"]), 128), "enabled": str(r.get("status") or "") == "enabled",
+                         "saved": len(keys) - len(unset), "missing": names(missing), "missing_n": len(missing),
+                         "optional": names(optional), "optional_n": len(optional)})
         return "", rows
 
     async def _connections_managers(self, bot: dict, fresh: bool) -> tuple[str, list[dict]]:

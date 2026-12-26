@@ -55,6 +55,7 @@ class PhoneBridgeGuardTests(unittest.TestCase):
     def test_phone_ws_refuses_all_phone_refused_ops(self) -> None:
         ws = _FakeWs([("X-Omher-Client", "phone")])
         self.assertTrue(self.bridge._is_phone_ws(ws))
+        self.assertIn("connections.status", self.bridge.PHONE_REFUSED_OPS)
         for op in sorted(self.bridge.PHONE_REFUSED_OPS):
             ws.sent.clear()
             asyncio.run(self.bridge._handle_frame(ws, json.dumps({"id": f"req-{op}", "op": op})))

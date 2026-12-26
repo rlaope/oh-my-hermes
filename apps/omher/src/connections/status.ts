@@ -10,6 +10,7 @@ import type {
   ConnectionWhy,
 } from "../lib/protocol";
 import type { Key } from "../i18n";
+import type { GhAccount } from "../tasks/types";
 import type { LoginStatus } from "../settings/accounts/native";
 
 export type ConnState = "connected" | "signin" | "expired" | "error" | "unchecked";
@@ -21,7 +22,7 @@ export type Fact =
   | ({ kind: "plugin" } & ConnectionPlugin)
   | ({ kind: "manager" } & ConnectionManager)
   /** One account of `gh auth status --json hosts`: its login ("" when gh has none) and gh's own state word. */
-  | { kind: "github"; login: string; host: string; state: string }
+  | { kind: "github"; login: string; host: string; state: string; why?: GhAccount["why"] }
   | { kind: "gitlab"; signed_in: boolean }
   /** Claude Code or Codex as Settings › Accounts holds it: undefined while asking, null when it was not asked or gave
    *  no answer. */
@@ -30,8 +31,9 @@ export type Fact =
   | { kind: "unread"; why: ConnectionWhy };
 
 export interface Verdict {
-  /** `off`: turned off by the person, so it has no state. `locked`: a password manager at rest, which is no fault. */
-  state: ConnState | "locked" | "off";
+  /** `off`: turned off by the person, so it has no state. `locked`: a password manager at rest, which is no fault;
+   *  `unlocked`: open to the bot, though Hermes says so of a service token it never tried. */
+  state: ConnState | "locked" | "unlocked" | "off";
   why: Key;
   /** The state in its own words, where the plain word would read as a fault. */
   word?: Key;
@@ -39,6 +41,8 @@ export interface Verdict {
   vars?: Record<string, string | number>;
   /** Every credential that still works is resting at its limit; `until` (seconds) when Hermes said. */
   limit?: { until: number | null };
+  /** Keys that are not set and that the plugin runs without, by name (some may have none to show). */
+  optional?: string[];
 }
 
 const UNREAD: Record<ConnectionWhy, Key> = {
@@ -87,21 +91,25 @@ export function decide(f: Fact, nowMs = Date.now()): Verdict {
       if (f.dead > 0) return is("unchecked", "cn.why.someSignedOut", { word: SAVED, vars: { n: f.dead, total: f.dead + usable }, ...limit });
       return is("unchecked", "cn.why.keySaved", { word: SAVED, ...limit });
     }
-    case "plugin":
+    case "plugin": {
       if (!f.enabled) return is("off", "cn.why.off");
+      const optional = f.optional_n > 0 ? { optional: f.optional } : undefined;
       if (f.missing_n > 0) {
         return f.missing.length
-          ? is("signin", "cn.why.missing", { vars: { names: f.missing.join(", ") } })
-          : is("signin", "cn.why.missingSome");
+          ? is("signin", "cn.why.missing", { vars: { names: f.missing.join(", ") }, ...optional })
+          : is("signin", "cn.why.missingSome", optional);
       }
-      return is("unchecked", "cn.why.keySaved", { word: SAVED });
+      if (f.saved > 0) return is("unchecked", "cn.why.keySaved", { word: SAVED, ...optional });
+      return is("unchecked", "cn.why.noneNeeded", { word: "cn.optional", ...optional });
+    }
     case "manager":
       if (!f.enabled) return is("off", "cn.why.off");
-      return f.unlocked ? is("connected", "cn.why.unlocked") : is("locked", "cn.why.locked");
+      return f.unlocked ? is("unlocked", "cn.why.unlocked") : is("locked", "cn.why.locked");
     case "github":
       if (!f.login) return is("signin", "cn.why.noAccount");
       if (f.state === "success") return is("connected", "cn.why.gh");
-      return f.state === "timeout" ? is("unchecked", "cn.why.timeout") : is("error", "cn.why.ghRefused");
+      if (f.why === "refused") return is("signin", "cn.why.ghRefused");
+      return f.why === "other" ? is("error", "cn.why.ghOther") : is("unchecked", "cn.why.ghUnreachable");
     case "gitlab":
       return f.signed_in ? is("connected", "cn.why.glab") : is("unchecked", "cn.why.glabNo");
     case "agent": {
@@ -117,7 +125,7 @@ export function decide(f: Fact, nowMs = Date.now()): Verdict {
 
 /** The states that ask something of the person: they lead the list, and only there. */
 export const NEEDS: ReadonlySet<Verdict["state"]> = new Set(["signin", "expired", "error"]);
-const RANK: Record<Verdict["state"], number> = { off: -1, connected: 0, locked: 1, unchecked: 2, signin: 3, expired: 4, error: 5 };
+const RANK: Record<Verdict["state"], number> = { off: -1, connected: 0, unlocked: 1, locked: 2, unchecked: 3, signin: 4, expired: 5, error: 6 };
 
 /** The verdict a service of several bots shows: the one that asks most. */
 export function worst(all: readonly Verdict[]): Verdict {

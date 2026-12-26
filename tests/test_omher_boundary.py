@@ -811,7 +811,7 @@ RULES = (
     " account it signs in gh's active one, as gh always does.",
     "omher never comments, closes, assigns, labels, merges or edits anything on GitHub, GitLab or Linear.",
     "The \"나\" scope adds only these gh argv: `auth status --json hosts` (of each account only its host, login, active,"
-    " state and scopes are read; never `--show-token`),",
+    " state, error and scopes are read, the error kept as one fixed word; never `--show-token`),",
     "`api graphql -f query=<one fixed query>`, whose text is a constant in the shell (`STATUS_QUERY`:",
     "it makes at most 27 search requests a minute per account, under GitHub's 30 (a search of more than 100 rows counts"
     " one per 100 it asks for), and a rate-limit answer shows \"try again soon\", not a failure.",
@@ -5799,10 +5799,11 @@ class GithubMeReadOnly(unittest.TestCase):
         self.assertIn('vec!["auth".into(), "status".into(), "--json".into(), "hosts".into()]', self.prod)
         self.assertIn("const SEARCHES_PER_MINUTE: usize = 27;", self.prod)
 
-    def test_auth_status_reads_five_fields(self) -> None:
+    def test_auth_status_reads_six_fields(self) -> None:
         row = self.prod.split("struct StatusRow {", 1)[1].split("\n}\n", 1)[0]
-        self.assertEqual(re.findall(r"^\s+(\w+): ", row, re.M), ["host", "login", "active", "state", "scopes"])
+        self.assertEqual(re.findall(r"^\s+(\w+): ", row, re.M), ["host", "login", "active", "state", "error", "scopes"])
         self.assertNotIn("token", row)
+        self.assertIn("pub why: &'static str,", self.prod)  # gh's own error text never leaves the parser
 
     def test_the_token_goes_only_into_one_calls_environment(self) -> None:
         # read fresh for each call, wiped on drop, never cached, logged or put in an error
@@ -5844,8 +5845,8 @@ class GithubMeReadOnly(unittest.TestCase):
         self.assertIn("for (k, v) in inherited {\n        cmd.env(k, v);\n    }\n    for k in unset {\n        cmd.env_remove(k);\n    }\n    for (k, v) in env {\n        cmd.env(k, v);\n    }", runner)
 
     def test_the_page_never_gets_a_token(self) -> None:
-        # what the page gets: accounts (host, login, active, state, scopes), items and errors; none has a token field
-        for shape, fields in (("pub struct GhAccount {", ["host", "login", "active", "state", "scopes"]), ("pub struct MeError {", ["kind", "line"]),
+        # what the page gets: accounts (host, login, active, state, one fixed word why, scopes), items and errors; none has a token field
+        for shape, fields in (("pub struct GhAccount {", ["host", "login", "active", "state", "why", "scopes"]), ("pub struct MeError {", ["kind", "line"]),
                               ("pub struct MePage {", ["items", "more"])):
             body = self.prod.split(shape, 1)[1].split("\n}\n", 1)[0]
             self.assertEqual(re.findall(r"pub (\w+): ", body), fields, shape)

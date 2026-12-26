@@ -572,12 +572,15 @@ export interface ConnectionModel {
   /** When the first resting one is tried again (seconds). */
   resets_at: number | null;
 }
-/** One plugin that asks for a key: the names of the values it still misses. */
+/** One plugin that asks for a key: how many are set, and the names of those that are not (`optional`: it runs without). */
 export interface ConnectionPlugin {
   id: string;
   enabled: boolean;
+  saved: number;
   missing: string[];
   missing_n: number;
+  optional: string[];
+  optional_n: number;
 }
 export interface ConnectionManager {
   id: string;
