@@ -25,7 +25,7 @@ const read = (): ResumeSnap | null => {
     return null;
   }
 };
-const write = (snap: ResumeSnap | null) => {
+const putSaved = (snap: ResumeSnap | null) => {
   try {
     if (snap) localStorage.setItem(RESUME_KEY, JSON.stringify(snap));
     else localStorage.removeItem(RESUME_KEY);
@@ -38,7 +38,7 @@ const write = (snap: ResumeSnap | null) => {
 export function openSaved(): void {
   const snap = read();
   const next = snap && withoutTerminals(snap);
-  write(next);
+  putSaved(next);
   if (next) loadDrafts(next.drafts);
 }
 
@@ -51,7 +51,7 @@ export function keepDrafts(bots: () => { selected: string | null; names: string[
     const { selected, names } = bots();
     if (!names.length) return; // the bot list is not in yet: whose text it is cannot be told, so nothing is dropped
     const drafts = Object.fromEntries(Object.entries(allDrafts()).map(([k, v]) => [k, saveDraft(v)]));
-    write(buildResume({ bot: selected, bots: names, view: "home", session: null, panelOpen: false, panelTab: "details", runsFull: false, runId: null, drafts, sessions: [], messages: () => undefined }, Date.now()));
+    putSaved(buildResume({ bot: selected, bots: names, view: "home", session: null, panelOpen: false, panelTab: "details", runsFull: false, runId: null, drafts, sessions: [], messages: () => undefined }, Date.now()));
   };
   const off = onDraftChange(() => {
     timer ??= setTimeout(save, 400);

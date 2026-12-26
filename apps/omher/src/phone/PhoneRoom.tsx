@@ -46,7 +46,7 @@ export function PhoneRoom({ id }: { id: string }) {
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
   }, [log]);
-  const write = (v: string) => {
+  const change = (v: string) => {
     setText(v);
     setDraft(key, v);
   };
@@ -56,7 +56,7 @@ export function PhoneRoom({ id }: { id: string }) {
     setSending(true);
     try {
       await s.roomsSend(host, id, words);
-      write("");
+      change("");
       setError(null);
       load();
     } catch (e) {
@@ -96,7 +96,7 @@ export function PhoneRoom({ id }: { id: string }) {
           void send();
         }}
       >
-        <textarea rows={1} value={text} placeholder={t("rooms.sendPh")} aria-label={t("rooms.sendPh")} onChange={(e) => write(e.target.value)} data-testid="phone-room-input" />
+        <textarea rows={1} value={text} placeholder={t("rooms.sendPh")} aria-label={t("rooms.sendPh")} onChange={(e) => change(e.target.value)} data-testid="phone-room-input" />
         <button type="submit" className="ph-b on" disabled={!text.trim() || sending || s.conn !== "open"} data-testid="phone-room-send">
           {t("rooms.send")}
         </button>

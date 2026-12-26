@@ -16,6 +16,7 @@ import { getDraft, MAX_LEN, onDraftChange, setDraft } from "../../app/drafts";
 import { t, tx } from "../../i18n";
 import { composing as imeComposing } from "../../lib/ime";
 import { useNarrow, usePhone } from "../../app/narrow";
+import { phonePage } from "../../app/remote";
 import { commandLike, suggestionKey } from "./nextPrompt";
 import { newer, older, onFirstLine, onLastLine, type Recall, type Step } from "./promptHistory";
 import { useVoiceMic } from "../voice/useVoiceMic";
@@ -468,6 +469,7 @@ export function Composer({
   useLayoutEffect(() => {
     // The bot list can arrive after the person has already started a sidebar search.
     if (document.activeElement?.matches('[data-testid="bot-search"]')) return;
+    if (phonePage() && !reply) return; // opening a chat to read it does not raise a phone's keyboard
     ref.current?.focus();
   }, [bot.name, reply?.session_id]);
 

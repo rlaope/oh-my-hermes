@@ -137,8 +137,11 @@ for (const [width, height, lang, theme] of [[390, 844, "en", "light"], [390, 844
     await expect(page.getByTestId("composer")).toBeVisible();
     await page.waitForTimeout(400);
     await shot(page, `chat-${at}`);
+    const name = await page.getByTestId("model-label").boundingBox();
+    if (name) expect(name.height, "the model's name is one line").toBeLessThan(30);
+    expect(await page.getByTestId("model-label").evaluate((e) => e.scrollWidth <= e.clientWidth), "the whole name shows").toBe(true);
     await fits(page, "chat");
-      await page.getByTestId("phone-threads").tap();
+    await page.getByTestId("phone-threads").tap();
     await expect(page.getByTestId("phone-thread-main")).toBeVisible();
     await shot(page, `threads-${at}`);
     await fits(page, "threads");
@@ -160,8 +163,84 @@ for (const [width, height, lang, theme] of [[390, 844, "en", "light"], [390, 844
     await shot(page, `settings-${at}`);
     await fits(page, "settings");
     expect(await page.evaluate(() => (window as any).__refused)).toEqual([]);
+    expect([...page.ops].filter((op) => !OPS.includes(op))).toEqual([]);
     // what the dev server was asked for; the built chunks are checked in scripts/phone-build.test.mjs
     expect(page.urls.filter((u) => /@xterm|\/src\/(?:main|app\/App|sessions\/(?:sessions|SessionView|SessionPlans|SessionsSection|TermMediaViewer|termShare|term\/(?:engine|TermMenu))|terminal\/(?:Panel|terms|host))\.tsx?/.test(u))).toEqual([]);
     await page.context().close();
   });
 }
+
+test("send words and a picture, answer from Needs you, and use only ops on the allow list", async ({ browser }) => {
+  const page = await open(browser);
+  await mock("mock.emit", { held: true, events: [{ event: "approval.request", bot: "friren", request_id: "a9", title: "Run shell command", command: "ls", choices: ["once", "deny"] }] });
+  await page.getByTestId("phone-tab-needs").tap();
+  await expect(page.getByText("ls", { exact: true })).toBeVisible();
+  await page.locator(".ph-needs").getByRole("button", { name: "Allow once" }).tap();
+  await expect(page.getByTestId("phone-tab-needs").locator(".ph-n")).toHaveCount(0);
+  await page.getByTestId("phone-tab-bots").tap();
+  await page.getByTestId("phone-bot-kami").tap();
+  const box = page.getByTestId("composer");
+  await expect(box).not.toBeFocused(); // opening a chat does not raise the keyboard
+  await page.locator("input[type=file]").first().setInputFiles({ name: "shot.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64") });
+  await box.fill("hello from a phone");
+  await page.getByRole("button", { name: /^Send/ }).tap();
+  await expect(page.locator(".thread")).toContainText("hello from a phone");
+  await expect.poll(() => [...page.ops]).toEqual(expect.arrayContaining(["approval.respond", "chat.attach", "chat.send"]));
+  expect([...page.ops].filter((op) => !OPS.includes(op))).toEqual([]);
+  expect(await page.evaluate(() => (window as any).__refused)).toEqual([]);
+  await page.context().close();
+});
+
+test("the phone's Back leaves a thread, then the chat, then stays in omher's list", async ({ browser }) => {
+  await mock("thread.create", { bot: "kami", title: "Release notes" });
+  const { thread } = (await mock("thread.list", { bot: "kami" })).threads[0];
+  const page = await open(browser);
+  await page.getByTestId("phone-bot-kami").tap();
+  await page.getByTestId("phone-threads").tap();
+  await page.goBack(); // the sheet
+  await expect(page.getByTestId("phone-thread-main")).toHaveCount(0);
+  await page.getByTestId("phone-threads").tap();
+  await page.getByTestId(`phone-thread-${thread}`).tap();
+  await expect(page.getByTestId("thread-chat")).toBeVisible();
+  await page.goBack();
+  await expect(page.getByTestId("header")).toBeVisible();
+  await page.goBack();
+  await expect(page.getByTestId("phone-bot-kami")).toBeVisible();
+  await page.context().close();
+});
+
+test("a phone with an older omher's saved state opens on the bot list and tells the computer nothing about its terminals", async ({ browser }) => {
+  const row = { id: "s1", agent: "claude", cwd: "~/work", startedAt: 1, view: "terminal", open: "terminal", linkId: "abcdef2345", running: true };
+  const resume = { v: 1, at: Date.now(), bot: "kami", view: "session", session: "s1", panelOpen: true, panelTab: "terminal", runsFull: false, runId: null, drafts: { kami: "half a thought" }, sessions: [row] };
+  const outbox = JSON.stringify([{ id: "1", text: "rm -rf build" }]);
+  const page = await open(browser, { path: "/?omherSession=abcdef2345", storage: { "omher.resume": JSON.stringify(resume), "omher.outbox.term": outbox } });
+  await expect(page.getByTestId("phone-bot-kami")).toBeVisible();
+  await expect(page.getByTestId("phone")).toHaveAttribute("data-view", "home");
+  const kept = await page.evaluate(() => ({ resume: JSON.parse(localStorage.getItem("omher.resume") ?? "null"), url: location.search }));
+  expect(kept.resume?.sessions ?? []).toEqual([]);
+  expect(kept.url).toBe("");
+  await page.getByTestId("phone-bot-kami").tap();
+  await expect(page.getByTestId("composer")).toHaveText("half a thought");
+  expect(await page.evaluate(() => (window as any).__refused)).toEqual([]);
+  await page.context().close();
+});
+
+test("a tapped notification opens its bot's chat, and its thread", async ({ browser }) => {
+  await mock("thread.create", { bot: "friren", title: "Deploy" });
+  const { thread } = (await mock("thread.list", { bot: "friren" })).threads[0];
+  const page = await open(browser, { path: "/?omherBot=friren" });
+  await expect(page.getByTestId("header")).toContainText(/friren/i);
+  await page.goto(`/?omherBot=friren&omherFolder=${encodeURIComponent(thread)}`);
+  await expect(page.getByTestId("thread-chat")).toBeVisible();
+  await page.context().close();
+});
+
+test("the message box stays above the on-screen keyboard", async ({ browser }) => {
+  const page = await open(browser, { width: 320, height: 568 });
+  await page.getByTestId("phone-bot-kami").tap();
+  await page.setViewportSize({ width: 320, height: 300 }); // Android resizes the page for its keyboard
+  const box = (await page.getByTestId("composer").boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(300);
+  await page.context().close();
+});

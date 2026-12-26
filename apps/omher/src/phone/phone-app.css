@@ -47,7 +47,8 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.phone h1.head-title,
+/* every title of the phone page in one face, a thread's as well */
+.window.phone.narrow .head-title,
 .ph-top h1 {
   margin: 0;
   font-family: var(--font);
@@ -78,6 +79,24 @@
   max-width: 100%;
   background: none;
 }
+/* the model's name keeps to one line; the level beside it is in the menu */
+.window.phone.narrow .composer .mp-l {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 479px) {
+  .window.phone.narrow .composer .mp > :is(.sep, .eff) {
+    display: none;
+  }
+  /* room for the name: the controls' own 44px boxes already keep them apart */
+  .window.phone.narrow :is(.composer-bar, .composer-left, .composer-right) {
+    gap: 2px;
+  }
+  .window.phone.narrow .composer-left .att-wrap {
+    margin: 0;
+  }
+}
 @media (max-width: 359px) {
   /* five controls and the model's mark take the card's own side padding too */
   .window.phone.narrow .composer-bar {
@@ -88,7 +107,7 @@
     gap: 0;
   }
   .window.phone.narrow .composer .mp-wrap {
-    margin: 0 0 0 -2px;
+    margin: 0;
   }
   /* the maker's mark alone: its menu names the model and the level */
   .window.phone.narrow .composer .mp > :is(.mp-l, .sep, .eff, svg:last-child) {
