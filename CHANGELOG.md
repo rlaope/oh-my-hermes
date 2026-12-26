@@ -39,6 +39,11 @@ All notable changes will be documented here.
     `provider subscription claude-code`.
   - A second `omh setup` keeps what you changed in `setup-profile.json`.
   - `omh --onboard` is gone: open `omh` and say "set up my models".
+- **omher: a gradient or your own picture behind the terminals.** Settings › Terminal ›
+  Background; it is off until you turn it on. Strength sets how much of the theme covers
+  it and never goes below what the text needs to be read. One picture runs across all
+  the panes of a split. omher keeps its own copy without details such as where a photo
+  was taken, and Remove deletes it. A phone's page has gradients only.
 
 ## 7.0.0 - 2026-12-25
 

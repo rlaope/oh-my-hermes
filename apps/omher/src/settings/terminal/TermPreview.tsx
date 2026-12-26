@@ -1,9 +1,10 @@
 // The terminal preview on Settings > Terminal: a real xterm (the one SESSIONS terminals are), made with the same
 // options, showing a fixed sample. It takes no typing; it is there to show a theme and the look options before a
 // person goes back to a session.
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { Terminal } from "@xterm/xterm";
 import type { FitAddon } from "@xterm/addon-fit";
+import { backdropVersion, onBackdrop } from "../../sessions/term/backdrop";
 import { applyLook, termOptions } from "../../sessions/term/look";
 import { termFontsReady } from "../../sessions/term/fonts";
 import { SAMPLE_COLS, SAMPLE_ROWS, SAMPLE_SELECT, SAMPLE_WIDE_COLS, termSample } from "../../sessions/term/look-sample";
@@ -19,6 +20,8 @@ const SHOW_CURSOR = "\x1b[?47l";
 export function TermPreview({ theme, settings }: { theme: TermTheme; settings: TermSettings }) {
   const host = useRef<HTMLDivElement>(null);
   const live = useRef<{ term: Terminal; fit: FitAddon } | null>(null);
+  // the background's picture came (it is loaded the first time a terminal asks for it)
+  const backdrop = useSyncExternalStore(onBackdrop, backdropVersion, backdropVersion);
   const now = useRef({ theme, settings });
   now.current = { theme, settings };
   /** Which sample is on screen: the one with the second pane (`true`), the narrow one, or none yet. */
@@ -97,7 +100,7 @@ export function TermPreview({ theme, settings }: { theme: TermTheme; settings: T
     look();
     layout();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [theme, settings]);
+  }, [theme, settings, backdrop]);
 
   return (
     <div className="term-pv" role="img" aria-label={t("term.preview")} data-testid="term-preview" data-theme-id={theme.id}>

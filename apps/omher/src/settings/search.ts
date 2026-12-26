@@ -127,6 +127,7 @@ export const SETTING_ROWS: Record<"accounts" | "bot" | "general" | "usage" | "me
   ],
   terminal: [
     { title: "term.theme", alias: "term.themeAlias" },
+    { title: "term.bg", alias: "term.bgAlias" },
     { title: "term.text", alias: "term.textAlias" },
     { title: "term.font", alias: "term.fontAlias" },
     { title: "term.fontSize", alias: "term.fontSizeAlias" },
