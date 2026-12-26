@@ -10876,7 +10876,8 @@ class SavedAnswersAreRule122(unittest.TestCase):
     def test_the_rule_is_written(self) -> None:
         text = _flat(DOC.read_text(encoding="utf-8"))
         for words in ("122. Answers a person picks on a bot's question card are kept one by one, before Submit, through one bridge op (`clarify.save`)",
-                      "It never submits the ask", "no pick leaves the bridge before Submit", "Picks are not written to disk or to a log"):
+                      "It never submits the ask", "no pick leaves the bridge before Submit", "Picks are not written to disk or to a log",
+                      "answers go only as an ordinary message of that chat (`answerLate`), on the person's press"):
             self.assertIn(words, text)
 
     def test_only_the_lock_helper_sends_a_pick_and_nothing_stores_one(self) -> None:

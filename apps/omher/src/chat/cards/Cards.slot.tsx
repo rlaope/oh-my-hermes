@@ -10,7 +10,7 @@ import { useEffect, useId, useImperativeHandle, useRef, useState, type KeyboardE
 import type { SlotProps } from "../../features";
 import type { ApprovalChoice, ApprovalJob, AskSubagent, ClarifyAnswers, ClarifyQuestion } from "../../lib/protocol";
 import { jobNames } from "../../lib/notify";
-import { approvalTitle, approvalTool, askOpen, keptJobs, terminalPreview, useStore, type ApprovalItem, type ClarifyItem } from "../../state/store";
+import { approvalTitle, approvalTool, askOpen, keptJobs, lateMessage, terminalPreview, useStore, type ApprovalItem, type ClarifyItem } from "../../state/store";
 import { answerOf, EMPTY, pickOf, pickText, type Pick } from "./answers";
 import { useAskGate } from "./askGate";
 import { clock, EXPIRED_LABEL, Line, useFocusRequest, useLeft } from "./cardParts";
@@ -541,6 +541,7 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
 
   const detail = interview ? t("card.questions", { n: item.questions!.length }) : item.question;
   if (item.answer !== undefined) return <Folded bot={bot} item={item} />;
+  if (item.expired === "timeout" && !busy && !bot.startsWith("agent:")) return <TimedOut bot={bot} item={item} detail={detail} />;
   if (item.expired && !busy) return <Line icon="–" text={t(EXPIRED_LABEL[item.expired])} detail={detail} testid="card-line" />;
   if (!open && !busy) return <Line icon="–" text={t("card.notAnswered")} detail={detail} testid="card-line" />;
   if (interview) return <Interview bot={bot} item={item} cardRef={formRef} />;
@@ -619,6 +620,71 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
         {err && <span className="card-err">{t("card.notSent", { error: err })}</span>}
       </div>
     </div>
+  );
+}
+
+/** A question whose time ran out. It can still be answered: the picks go to the bot as a message, only on a press. A
+ *  question that seems to ask for a secret is not offered, as a message stays in the chat. */
+function TimedOut({ bot, item, detail }: { bot: string; item: ClarifyItem; detail: string }) {
+  const s = useStore();
+  const [open, setOpen] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (open) form.current?.focus();
+  }, [open]);
+  const draft = item.draft ?? { picks: {}, done: [] };
+  const qs = (item.questions ?? [{ qid: "q", question: item.question, choices: item.choices, multi_select: item.multi }]).filter((q) => !asksSecret(q.question));
+  const line = <Line icon="–" text={t(item.late ? "card.lateSent" : EXPIRED_LABEL.timeout)} detail={detail} testid="card-line" />;
+  if (item.late || !qs.length) return line;
+  return (
+    <>
+      <div className="card-late">
+        {line}
+        <button type="button" className="card-late-b" aria-expanded={open} onClick={() => setOpen(!open)} data-testid="card-late">
+          {t(open ? "page.close" : "card.answerLate")}
+        </button>
+      </div>
+      {open && (
+        <form
+          ref={form}
+          tabIndex={-1}
+          className="card iv"
+          role="group"
+          aria-label={t("card.answerLate")}
+          data-testid="card-late-form"
+          onKeyDown={holdImeEnter}
+          onSubmit={(e) => {
+            e.preventDefault();
+            void s.answerLate(item.request_id, bot);
+          }}
+        >
+          <div className="ask-end">{t("card.lateNote")}</div>
+          <ol className="iv-list">
+            {qs.map((q, i) => (
+              <li key={q.qid} className="iv-q">
+                <div className="iv-text">
+                  {qs.length > 1 && <span className="iv-n">{i + 1}</span>}
+                  {q.question}
+                  {q.choices?.length ? <span className="iv-hint"> · {q.multi_select ? t("card.pickAny") : t("card.pickOne")}</span> : null}
+                </div>
+                <QuestionInput
+                  q={q}
+                  index={i}
+                  pick={draft.picks[q.qid] ?? EMPTY}
+                  disabled={false}
+                  onChange={(p) => s.draftClarify(item.request_id, { ...draft, picks: { ...draft.picks, [q.qid]: p } }, bot)}
+                />
+              </li>
+            ))}
+          </ol>
+          <div className="card-acts">
+            <button type="submit" className="card-btn primary" disabled={!lateMessage(item)}>
+              {t("card.sendLate")}
+            </button>
+          </div>
+        </form>
+      )}
+    </>
   );
 }
 

@@ -21,6 +21,7 @@ import { forBots, parseResume, RESUME_KEY, type ResumeSnap } from "../app/resume
 import { getDraft, roomDraftKey, setDraft, takeRoomDraft } from "../app/drafts";
 import { answerOf, pickOf } from "../chat/cards/answers";
 import { asksSecret } from "../chat/cards/asksSecret";
+import { plainChoice } from "../chat/cards/choices";
 import { modeIsKnown, modeKnown, phonePage, remoteOnly, serverMode } from "../app/remote";
 import { NARROW_QUERY } from "../app/narrow";
 import { openModelPicker } from "../lib/modelPickerEvent";
@@ -396,6 +397,8 @@ export type ClarifyItem = {
   saves?: "timeout" | "submit";
   /** When Hermes stops waiting (ms since epoch); absent when the bridge does not know, or there is no limit. */
   until?: number;
+  /** Time had run out, and the person sent their answers as a message. */
+  late?: boolean;
 };
 /** Rule 121: Hermes asks for a login, a code, a key or a password. What the person types is never here: it goes from
  *  the card's input to the bridge (`respondSecure`). */
@@ -2046,6 +2049,7 @@ export type Action =
   | { type: "secure.sending"; bot: string; request_id: string; on: boolean }
   | { type: "secure.settled"; bot: string; request_id: string; outcome: NonNullable<SecureItem["outcome"]> }
   | { type: "clarify.resolved"; bot: string; request_id: string; answer: string; answers?: ClarifyAnswers }
+  | { type: "clarify.late"; bot: string; request_id: string }
   | { type: "clarify.sending"; bot: string; request_id: string; on: boolean }
   | { type: "clarify.draft"; bot: string; request_id: string; draft: ClarifyDraft }
   | { type: "elsewhere"; bot: string; sessions: Away[] }
@@ -3246,6 +3250,9 @@ function reduceAction(state: AppState, a: Action): AppState {
           c.items.map((i) => (i.kind === "clarify" && i.request_id === a.request_id && i.answer === undefined ? { ...i, draft: a.draft } : i)),
         ),
       );
+    case "clarify.late":
+      return touchChat(state, a.bot, (c) =>
+        withItems(c, c.items.map((i) => (i.kind === "clarify" && i.request_id === a.request_id ? { ...i, late: true } : i))));
     case "clarify.sending":
       if (!state.chats[a.bot]) return state;
       return touchChat(state, a.bot, (c) =>
@@ -3980,6 +3987,25 @@ export function selectAsks(state: AppState): Ask[] {
   return out;
 }
 
+/** What the message box of a chat says while an ask is open: "kept" is a question the bridge keeps the picks of. Hermes
+ *  reads a message typed meanwhile only after such a question, never as its answer. */
+export function askingIn(state: AppState, key: string): boolean | "secure" | "kept" {
+  const open = selectAsks(state).filter((a) => a.bot === key).map((a) => a.item);
+  if (open.some((i) => i.kind === "secure")) return "secure";
+  return open.some((i) => i.kind === "clarify" && i.saves) ? "kept" : open.length > 0;
+}
+
+/** The message a late answer goes as: each question that has one, with the answer. "" when there is none. What was typed
+ *  for a question that seems to ask for a secret never goes into a message. */
+export function lateMessage(it: ClarifyItem): string {
+  const rows = askQuestions(it).flatMap((q) => {
+    const p = it.draft?.picks[q.key];
+    const all = asksSecret(q.question) || !p ? [] : [...p.chosen.map(plainChoice), ...(p.other.trim() ? [p.other.trim()] : [])];
+    return all.length ? [`- ${q.question.trim()}\n  → ${all.join(", ")}`] : [];
+  });
+  return rows.length ? `${tr("card.lateHead")}\n${rows.join("\n")}` : "";
+}
+
 /** Who an ask comes from, as the Needs-you list names it: the bot's name, or for a SESSIONS chat its route's
  *  label (the session's folder and agent, "web-app · Claude Code"). */
 export function askFrom(state: AppState, key: string): string {
@@ -4111,6 +4137,8 @@ export interface Actions {
   respondSecure(requestId: string, answer: SecureAnswer, bot?: string): Promise<SecureFail | null>;
   /** An interview's picks so far (shared by the chat card and the Needs-you panel). */
   draftClarify(requestId: string, draft: ClarifyDraft, bot: string): void;
+  /** Sends the picks of a question whose time ran out as an ordinary message of its chat, once, on the person's press. */
+  answerLate(requestId: string, bot: string): Promise<void>;
   loadElsewhere(bot?: string): Promise<void>;
   loadRoutines(bot?: string): Promise<void>;
   /** Re-read every bot's automations (files only; no gateway). */
@@ -6323,6 +6351,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         if (code === "bad_value" || code === "forbidden") return "refused";
         return code === "not_open" || code === "expired" ? "late" : "lost";
       }
+    },
+    async answerLate(requestId, bot) {
+      const it = openAsk(bot, requestId);
+      const text = it?.expired === "timeout" && !it.late && !bot.startsWith("agent:") ? lateMessage(it) : "";
+      if (!text) return;
+      dispatch({ type: "clarify.late", bot, request_id: requestId }); // before the send: a second press sends nothing
+      const route = chatRoute(bot);
+      await (route ? route.send(text) : sendMain(bot, text));
     },
     draftClarify(requestId, draft, bot) {
       const before = openAsk(bot, requestId)?.draft;

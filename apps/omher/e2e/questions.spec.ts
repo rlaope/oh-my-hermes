@@ -43,10 +43,11 @@ test("picks are saved as they are made and are back after a reload", async ({ pa
   await expect.poll(() => sent.map((m) => [m.op, m.question_id, m.answer])).toEqual([
     ["clarify.save", "q1", "Developers"], ["clarify.save", "q2", '["Fixes"]'], ["clarify.save", "q3", "the beta notes"],
   ]);
+  await expect(card.getByTestId("ask-left")).toHaveText(/^1:2[0-7] left$/); // so a new wait would show
   await page.reload();
   await expect(card.getByTestId("iv-count")).toHaveText("3 of 3 answered");
   const [m, s] = (await card.getByTestId("ask-left").innerText()).split(" ")[0].split(":").map(Number);
-  expect(m * 60 + s).toBeLessThan(90); // what is really left, not a new wait
+  expect(m * 60 + s).toBeLessThan(88); // what is really left, not a new wait
   await expect(card.locator("input:not([type=radio]):not([type=checkbox])").last()).toHaveValue("the beta notes");
   await card.getByText("Submit", { exact: true }).click();
   await expect.poll(() => sent.at(-1)).toMatchObject({ op: "clarify.respond", answers: { q1: "Developers", q2: '["Fixes"]', q3: "the beta notes" } });
@@ -79,6 +80,40 @@ test("nothing answered is sent only as Skip all", async ({ page }) => {
   expect(sent.filter((m) => m.op === "clarify.respond")).toHaveLength(1);
 });
 
+test("after the time ran out the answers can still go, as a message and only on a press", async ({ page }) => {
+  const sent: any[] = [];
+  page.on("websocket", (ws) => ws.on("framesent", (f) => {
+    const m = JSON.parse(String(f.payload));
+    if (m.op === "chat.send" || m.op === "clarify.respond") sent.push(m);
+  }));
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 4_000 });
+  const timeline = page.getByTestId("timeline");
+  const box = page.getByTestId("composer");
+  await expect(box).toHaveAttribute("placeholder", "Answer above. A message you type is read after the questions.");
+  await timeline.getByTestId("card-interview").getByText("Developers", { exact: true }).click();
+  const late = timeline.getByTestId("card-late");
+  await expect(late).toBeVisible({ timeout: 10_000 });
+  await expect(box).not.toHaveAttribute("placeholder", /Answer above/);
+  await expect(page.getByTestId("stop")).toHaveCount(0);
+  await late.press("Enter");
+  const form = timeline.getByTestId("card-late-form");
+  await expect(form).toBeFocused();
+  await expect(form).toContainText("The bot no longer waits.");
+  await expect(form.getByRole("radio", { name: "Developers" })).toBeChecked(); // what was picked is still there
+  await form.locator("input:not([type=radio]):not([type=checkbox])").last().fill("the beta notes");
+  await late.click(); // closed and opened again: nothing went
+  await late.click();
+  expect(sent).toEqual([]);
+  await form.getByRole("button", { name: "Send as a message" }).click();
+  await expect(timeline.getByTestId("card-line")).toContainText("Time ran out · answered later as a message");
+  await expect(late).toHaveCount(0);
+  await expect.poll(() => sent.map((m) => m.op)).toEqual(["chat.send"]);
+  expect(sent[0].text).toMatch(/^My answers to your questions:\n- .+\n  → Developers\n- .+\n  → the beta notes$/);
+  await expect(page.getByTestId("bubble-user").last()).toContainText("the beta notes");
+});
+
 for (const theme of ["light", "dark"] as const)
   for (const [lang, width] of [["en", 1280], ["ko", 1280], ["ko", 320]] as const)
     test(`shots, ${theme} ${lang} ${width}`, async ({ page }) => {
@@ -106,4 +141,21 @@ for (const theme of ["light", "dark"] as const)
         }
         expect(await card.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
       }
+      await mock("mock.reset");
+      await page.reload();
+      await expect(bot).toHaveCount(1);
+      await page.evaluate(async () => (await import(/* @vite-ignore */ "/src/state/store.ts" as string)).getStore().actions.selectBot("kami"));
+      await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 1_500 });
+      const late = page.getByTestId("card-late").first();
+      await expect(late).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByTestId("stop")).toHaveCount(0);
+      await page.screenshot({ path: `${dir}/${theme}-${lang}-${width}-late-closed.png` });
+      await late.click();
+      const form = page.getByTestId("card-late-form").first();
+      await form.getByText("Developers", { exact: true }).click();
+      for (const part of ["top", "end"]) {
+        await form.evaluate((e, p) => e.scrollIntoView({ block: p === "top" ? "start" : "end" }), part);
+        await page.screenshot({ path: `${dir}/${theme}-${lang}-${width}-late-${part}.png` });
+      }
+      expect(await form.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
     });

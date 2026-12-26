@@ -241,7 +241,7 @@ test("interview: three questions in one card, answers go back in one clarify.res
   expect(Math.abs(in3.x - chip2.x)).toBeLessThan(2);
   expect(Math.abs(in3.x + in3.width - (q2Box.x + q2Box.width))).toBeLessThan(2);
   // while the ask is open the composer points at it
-  await expect(page.getByTestId("composer")).toHaveAttribute("placeholder", "Answer above, or type to reply");
+  await expect(page.getByTestId("composer")).toHaveAttribute("placeholder", "Answer above. A message you type is read after the questions.");
   // 3: left blank -> skipped
   await expect(card.getByTestId("iv-count")).toHaveText("2 of 3 answered · 1 will be skipped");
   // Other… with text is selected like its siblings

@@ -14,6 +14,7 @@ async function open(answer: (op: string, params: Record<string, unknown>) => unk
   let anyH: ((ev: BridgeEvent) => void) | null = null;
   let statusH: ((s: BridgeStatus) => void) | null = null;
   const calls: { op: string; params: Record<string, unknown> }[] = [];
+  const sent: unknown[] = [];
   const bridge: BridgeLike = {
     connect: async () => statusH?.("open"),
     onAny: (h) => ((anyH = h), () => {}),
@@ -23,6 +24,7 @@ async function open(answer: (op: string, params: Record<string, unknown>) => unk
         calls.push({ op, params });
         return answer(op, params);
       }
+      if (op === "chat.send") sent.push(params.text);
       if (op === "hello") return { bridge: "mock", version: "0", hermes: { home: "/h" } };
       if (op === "bots.list")
         return { bots: [{ name: "kami", display_name: "kami", is_default: false, model: "m", provider: "p", description: "", status: "online", running: false }] };
@@ -37,7 +39,7 @@ async function open(answer: (op: string, params: Record<string, unknown>) => unk
   const emit = (ev: BridgeEvent) => anyH!(ev);
   emit({ event: "turn.start", bot: "kami" });
   const card = () => store.getState().chats.kami!.items.find((i): i is ClarifyItem => i.kind === "clarify")!;
-  return { store, emit, calls, card };
+  return { store, emit, calls, sent, card };
 }
 
 describe("a question Hermes no longer waits for", () => {
@@ -52,6 +54,48 @@ describe("a question Hermes no longer waits for", () => {
     expect(card().answer).toBeUndefined();
     expect(selectAsks(store.getState())).toEqual([]);
     expect(store.getState().lastError).toBe("this question is no longer open");
+  });
+});
+
+describe("an answer after the time ran out", () => {
+  const ask = {
+    event: "clarify.request", bot: "kami", request_id: "srq-1", question: "Who reads it?",
+    questions: [
+      { qid: "q0", question: "Who reads it?", choices: ["Users (Recommended)", "Team"] },
+      { qid: "q1", question: "Anything to leave out?" },
+      { qid: "q2", question: "What is your GitHub token?" },
+    ],
+  } as BridgeEvent;
+  const picks = { q0: { chosen: ["Users (Recommended)"], other: "" }, q1: { chosen: [], other: " the beta " }, q2: { chosen: [], other: "made-up" } };
+  const late = async (reason: string, draft = picks) => {
+    const h = await open();
+    h.emit(ask);
+    h.store.actions.draftClarify("srq-1", { picks: draft, done: [] }, "kami");
+    await h.store.actions.answerLate("srq-1", "kami"); // still open: that is what Submit is for
+    expect(h.sent).toEqual([]);
+    h.emit({ event: "prompt.expired", bot: "kami", request_id: "srq-1", reason } as BridgeEvent);
+    h.emit({ event: "turn.end", bot: "kami", outcome: "done" } as BridgeEvent);
+    return h;
+  };
+
+  it("goes as one ordinary message with question and answer, never what was typed for a secret", async () => {
+    const { store, sent, calls, card } = await late("timeout");
+    expect(sent).toEqual([]); // nothing goes by itself
+    await Promise.all([store.actions.answerLate("srq-1", "kami"), store.actions.answerLate("srq-1", "kami")]);
+    expect(sent).toEqual(["My answers to your questions:\n- Who reads it?\n  → Users\n- Anything to leave out?\n  → the beta"]);
+    expect(calls).toEqual([]);
+    expect(card()).toMatchObject({ expired: "timeout", late: true });
+    expect(card().answer).toBeUndefined();
+  });
+
+  it("is not offered with nothing to say, or for a question the bot took back", async () => {
+    const none = await late("timeout", { ...picks, q0: { chosen: [], other: "" }, q1: { chosen: [], other: " " } });
+    await none.store.actions.answerLate("srq-1", "kami");
+    expect(none.sent).toEqual([]);
+    expect(none.card().late).toBeUndefined();
+    const back = await late("cancelled");
+    await back.store.actions.answerLate("srq-1", "kami");
+    expect(back.sent).toEqual([]);
   });
 });
 

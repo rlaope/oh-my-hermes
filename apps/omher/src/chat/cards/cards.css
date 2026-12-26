@@ -968,3 +968,16 @@
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
+/* A question whose time ran out, and the way to answer it still. */
+.card-late {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+.card-late-b {
+  font-size: 12px;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
