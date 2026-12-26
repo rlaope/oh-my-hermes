@@ -68,7 +68,7 @@ export function rowSource(a: Account & { method?: string | null }): string {
 
 /** The line under the title: the person's own name for the login (when the title is the email or "This computer"),
  *  then source · plan, then that nobody asked the CLI about this sign-in. */
-export function rowSub(a: Account & { method?: string | null; plan?: string; signedIn?: boolean; checked?: boolean }): string {
+export function rowSub(a: Account & { method?: string | null; plan?: string; signedIn?: boolean; checked?: boolean | null }): string {
   const named = a.label && (a.email || a.id === "default") ? a.label : "";
   return [named, rowSource(a), a.in_cpa ? t("acc.alsoInCpa") : "", a.plan ?? "", a.signedIn && a.checked === false && !isCpa(a) ? t("acc.notChecked") : ""].filter(Boolean).join(" · ");
 }
@@ -107,13 +107,15 @@ export interface Row extends Account {
   plan: string;
   signedIn: boolean;
   /** The CLI itself was asked. False: only a login file on this computer says so, and it may hold an ended sign-in.
-   *  The login still counts for switching and new sessions; the row says it was not checked. */
-  checked: boolean;
+   *  The login still counts for switching and new sessions; the row says it was not checked. Null: the CLI is still
+   *  being asked, so the row says nothing about it yet. */
+  checked: boolean | null;
   method: string | null;
   /** When this login runs out (ISO time from Claude Code's status), or null when unknown. Codex logins have no expiry. */
   loginExpiresAt: string | null;
 }
 
+/** `st`: the CLI's answer, null when it gave none or nobody asks that CLI, undefined while it is still asked. */
 export function mergeRow(a: Account, st: LoginStatus | null | undefined, cli?: string): Row {
   const signedIn = st ? st.logged_in : a.state !== "login";
   const state = !signedIn ? "login" : a.state === "login" ? "ready" : a.state;
@@ -123,7 +125,7 @@ export function mergeRow(a: Account, st: LoginStatus | null | undefined, cli?: s
     email: (st?.logged_in && st.email) || a.email,
     plan: planName(st?.plan) || planName(a.usage?.plan),
     signedIn,
-    checked: !!st && !st.from_file,
+    checked: st === undefined ? null : !!st && !st.from_file,
     method: st?.method ?? null,
     loginExpiresAt: (cli === "claude" && st?.logged_in && st.login_expires_at) || null,
   };

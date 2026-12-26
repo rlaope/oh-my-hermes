@@ -105,7 +105,11 @@ describe("mergeRow + pill", () => {
     expect(mergeRow(acc("default", "active"), undefined).signedIn).toBe(true);
     // a login file alone: the login still counts (switching, new sessions), and the row says nobody asked the CLI
     const said = { logged_in: true, email: null, plan: null, method: "chatgpt" };
-    expect(mergeRow(acc("default", "active"), undefined).checked).toBe(false);
+    expect(mergeRow(acc("default", "active"), null).checked).toBe(false);
+    // no answer yet is not an answer: the row says nothing about it, and the login counts as before
+    const asking = mergeRow(acc("default", "active"), undefined);
+    expect([asking.checked, asking.signedIn, asking.state]).toEqual([null, true, "active"]);
+    expect(rowSub(asking)).not.toContain("not checked");
     expect(mergeRow(acc("default", "active"), said).checked).toBe(true);
     expect(mergeRow(acc("default", "active"), { ...said, from_file: true }).checked).toBe(false);
     expect(rowSub(mergeRow(acc("default", "active"), null))).toContain("sign-in not checked");
