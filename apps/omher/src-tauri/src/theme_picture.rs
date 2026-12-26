@@ -15,8 +15,8 @@ use std::path::Path;
 /// The longest side of a softened picture (picture.ts `SOFT_SIDE`).
 const SOFT_SIDE: usize = 1280;
 
-/// More than any channel ever differed between a changed picture here and in Chromium or WebKit (7 of 255:
-/// e2e/fixtures/term-pictures/page.json).
+/// Enough that no changed picture asked for a thinner veil here than in Chromium or WebKit
+/// (e2e/fixtures/term-pictures/page.json, held by `what_reads_here_reads_in_both_browsers`).
 const SLACK: f64 = 8.0;
 
 /// Why a picture was not read.
@@ -313,8 +313,9 @@ mod tests {
             let Ok(p) = read(&file(name), veil::rgb(BG)) else { continue };
             measured += 1;
             let p = p.drawn(soften);
-            for browser in ["chromium", "webkit"] {
-                let theirs = &row[browser];
+            for browser in ["chromium", "chromium-x64", "webkit"] {
+                // on x64 only where it differs: a softened picture that is partly clear
+                let Some(theirs) = row.get(browser) else { continue };
                 assert_eq!(serde_json::json!([p.w, p.h]), theirs["size"], "{name} {soften}");
                 if p.exact {
                     assert_eq!((p.tones().bright, p.tones().dark), (tones(theirs).bright, tones(theirs).dark), "{name} {soften} {browser}");
@@ -327,6 +328,7 @@ mod tests {
             }
         }
         assert_eq!(measured, 27);
+        assert_eq!(page().iter().filter(|r| r.get("chromium-x64").is_some()).count(), 2);
     }
 
     #[test]

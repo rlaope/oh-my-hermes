@@ -5,10 +5,18 @@ import { readFileSync } from "node:fs";
 import { openApp } from "./term-find-helpers";
 
 type Spots = [number, number, number][];
+interface Measured {
+  size: [number, number];
+  bright: Spots;
+  dark: Spots;
+}
 interface Row {
   file: string;
   soften: string;
-  chromium: { size: [number, number]; bright: Spots; dark: Spots };
+  chromium: Measured;
+  /** where it differs on an x64 processor: Chromium blends a partly clear pixel up to a step darker there, and the JPEG
+   *  of the softened picture makes two of it */
+  "chromium-x64"?: Measured;
 }
 const dir = new URL("./fixtures/term-pictures/", import.meta.url);
 const rows = JSON.parse(readFileSync(new URL("page.json", dir), "utf8")) as Row[];
@@ -37,9 +45,10 @@ test("the page measures a theme's picture as page.json says", async ({ page }) =
       },
       { bytes, id: `${row.file}-${row.soften}`, soften: row.soften },
     );
-    expect(got.size, row.file).toEqual(row.chromium.size);
-    // one more step than this and theme_picture.rs `SLACK` no longer covers it
+    const said = (process.arch === "x64" && row["chromium-x64"]) || row.chromium;
+    expect(got.size, row.file).toEqual(said.size);
+    // more than a step is something new: measure it, and see that theme_picture.rs `SLACK` still covers it
     const near = (a: Spots, b: Spots) => Math.max(...a.flat().map((v, i) => Math.abs(v - b.flat()[i])));
-    expect(Math.max(near(got.bright, row.chromium.bright), near(got.dark, row.chromium.dark)), `${row.file} ${row.soften}`).toBeLessThanOrEqual(1);
+    expect(Math.max(near(got.bright, said.bright), near(got.dark, said.dark)), `${row.file} ${row.soften}`).toBeLessThanOrEqual(1);
   }
 });
