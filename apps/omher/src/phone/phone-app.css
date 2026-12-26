@@ -397,6 +397,16 @@
 .ph-notice span {
   flex: 1;
 }
+/* the three lists have no Back: there the line is a row of its own, and covers nothing */
+.window.phone[data-view="home"]:has(> .ph-notice) {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.window.phone[data-view="home"] > .ph-notice {
+  margin-top: 8px;
+}
+.window.phone[data-view="home"] > .ph-notice ~ .main {
+  grid-row: 2;
+}
 
 /* ---- settings ---- */
 .ph-set {

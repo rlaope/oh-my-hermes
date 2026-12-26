@@ -353,6 +353,16 @@ test("a notification whose thread list fails says that the chat did not open", a
   await expect(page.getByTestId("phone-bot-friren")).toBeVisible(); // not Needs you, which would say that nothing waits
   await page.waitForTimeout(5500);
   await expect(page.getByTestId("phone-notice")).toBeVisible(); // a failure stays until it is closed
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    const [line, row] = [(await page.getByTestId("phone-notice").boundingBox())!, (await page.locator(".ph-list .ph-row").first().boundingBox())!];
+    expect(row.y, `the first bot at ${width}px`).toBeGreaterThanOrEqual(line.y + line.height);
+  }
+  await fits(page, "bots with a line");
+  await shot(page, "failed-list");
+  await page.getByTestId("phone-bot-friren").tap(); // it works now: the line is about an open that is past
+  await expect(page.getByTestId("header")).toBeVisible();
+  await expect(page.getByTestId("phone-notice")).toHaveCount(0);
   await page.context().close();
 });
 
@@ -484,6 +494,26 @@ test("words typed in a room while a message goes out stay, and a refused message
       await expect(again).toHaveValue(since ? `third\n${since}` : "third");
       await refused.context().close();
     }
+});
+
+test("a room message refused after the person left the room and came back is in the box, and a line says so", async ({ browser }) => {
+  const id = await roomOf();
+  for (const since of ["", "typed since"]) {
+    const page = await open(browser, { slow: ["rooms.send"], refuse: { "rooms.send": { ok: false, error: { code: "bad_request", message: "refused" } } } });
+    await page.getByTestId(`phone-room-${id}`).tap();
+    const box = page.getByTestId("phone-room-input");
+    await box.fill("third");
+    await page.getByTestId("phone-room-send").tap();
+    await expect.poll(() => page.late.kept.length).toBe(1);
+    await page.getByTestId("phone-back").tap();
+    await page.getByTestId(`phone-room-${id}`).tap();
+    await expect(box).toHaveValue("");
+    if (since) await box.fill(since);
+    page.late.letGo();
+    await expect(box).toHaveValue(since ? `third\n${since}` : "third");
+    await expect(page.getByTestId("phone-notice")).toContainText("The message was not sent");
+    await page.context().close();
+  }
 });
 
 test("a new room message leaves a person who reads further up where they are", async ({ browser }) => {

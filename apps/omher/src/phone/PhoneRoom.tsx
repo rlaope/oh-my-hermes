@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { getStore, pickRoomHost, useStore } from "../state/store";
 import { affectsRoom, createRoomRefresh, emptyRoomTimeline, isUserEvent, mergeRoomTimeline, readRoomDetail } from "../pages/roomLog";
 import { resolveRoomBot } from "../sidebar/RoomsSection";
 import { Markdown } from "../chat/parts/Markdown";
 import { Avatar } from "../ui";
-import { getDraft, roomDraftKey, setDraft } from "../app/drafts";
+import { getDraft, onDraftChange, roomDraftKey, setDraft } from "../app/drafts";
 import { t } from "../i18n";
 import { bridgeErrorText } from "../lib/bridge";
 import { ConnectionLine } from "./Connection";
+import { say } from "./PhoneNotice";
 
 /** A room on a phone: read it and reply. Who sits in it, how it answers and making one are set on the computer. */
 export function PhoneRoom({ id }: { id: string }) {
@@ -17,7 +18,13 @@ export function PhoneRoom({ id }: { id: string }) {
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const key = roomDraftKey(id);
-  const [text, setText] = useState(() => getDraft(key));
+  // the box is the saved draft itself: words a refused send puts back show even in a room that was left and opened again
+  const text = useSyncExternalStore(onDraftChange, () => getDraft(key));
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => void (here.current = false);
+  }, []);
   const cursor = useRef(0);
   const list = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true); // the newest message is on the screen, or the person has just sent one
@@ -49,20 +56,13 @@ export function PhoneRoom({ id }: { id: string }) {
   useLayoutEffect(() => {
     if (atEnd.current && list.current) list.current.scrollTop = list.current.scrollHeight;
   }, [log]);
-  const change = (v: string) => {
-    setText(v);
-    setDraft(key, v);
-  };
   const send = async () => {
     const words = text.trim();
     if (!host || !words || sending) return;
     setSending(true);
-    change("");
+    setDraft(key, "");
     let restored = false; // the store puts a refused message back itself when nothing was typed since
-    const onRestore = () => {
-      restored = true;
-      setText(getDraft(key));
-    };
+    const onRestore = () => void (restored = true);
     try {
       const res = await s.roomsSend(host, id, words, { onRestore });
       if (!res.accepted) throw new Error(t("botmsg.notSent"));
@@ -71,8 +71,9 @@ export function PhoneRoom({ id }: { id: string }) {
       load();
     } catch (e) {
       const since = getDraft(key); // typed while it went out
-      if (!restored) change(since ? `${words}\n${since}` : words);
-      setError(bridgeErrorText(e));
+      if (!restored) setDraft(key, since ? `${words}\n${since}` : words);
+      if (here.current) setError(bridgeErrorText(e));
+      else say("botmsg.notSent"); // the person left the room: its own error line is gone
     } finally {
       setSending(false);
     }
@@ -117,7 +118,7 @@ export function PhoneRoom({ id }: { id: string }) {
           void send();
         }}
       >
-        <textarea rows={1} value={text} placeholder={t("rooms.sendPh")} aria-label={t("rooms.sendPh")} onChange={(e) => change(e.target.value)} data-testid="phone-room-input" />
+        <textarea rows={1} value={text} placeholder={t("rooms.sendPh")} aria-label={t("rooms.sendPh")} onChange={(e) => setDraft(key, e.target.value)} data-testid="phone-room-input" />
         <button type="submit" className="ph-b on" disabled={!text.trim() || sending || s.conn !== "open"} data-testid="phone-room-send">
           {t("rooms.send")}
         </button>

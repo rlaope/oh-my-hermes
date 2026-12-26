@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { onPhoneNotice } from "../lib/notifyClick";
 import { onStorageFailure } from "../lib/storage";
 import { t, type Key } from "../i18n";
+import { useStore } from "../state/store";
 import { CloseIcon } from "../ui";
 
 const SAY = "omher-phone-say";
@@ -38,6 +39,11 @@ export function PhoneNotice() {
     const timer = setTimeout(() => setSaid(null), SAY_MS);
     return () => clearTimeout(timer);
   }, [said]);
+  // a chat that is open now: the line about one that did not open is past
+  const chat = useStore().ui.view === "chat";
+  useEffect(() => {
+    if (chat) setShown((prev) => prev.filter((k) => k !== "push.conversationOffline"));
+  }, [chat]);
   const key = said?.key ?? shown[0]; // the answer to the last tap comes first
   if (!key) return null;
   return (
