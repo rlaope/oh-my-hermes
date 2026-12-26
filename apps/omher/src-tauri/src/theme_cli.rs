@@ -235,25 +235,37 @@ fn when(running: Option<bool>) -> &'static str {
 }
 
 /// `allow`: also a theme `check` does not pass.
-fn apply(home: &Path, id: &str, allow: bool, running: Option<bool>) -> Answer {
-    let e = term_themes::check(home, id);
-    let Some(theme) = &e.theme else { return not_valid(home, &e, ", nothing was changed") };
-    let (_, checked, _) = check(home, id);
-    let findings: Vec<Finding> = serde_json::from_value(checked["findings"].clone()).unwrap_or_default();
+/// Why `check` ended with `code`, for the person who applies it; nothing when it passed.
+fn left_open(code: i32, checked: &Value, said: &str) -> String {
     let mut open = String::new();
+    if code == OK {
+        return open;
+    }
     if let Some(why) = checked["not_measured"].as_str() {
         open += &format!("Its picture was not measured, so nobody knows whether it reads: {why}.\n");
     }
+    let findings: Vec<Finding> = serde_json::from_value(checked["findings"].clone()).unwrap_or_default();
     if !findings.is_empty() {
         open += &format!("Hard to read or damaged, to change:\n{}", to_change(&findings));
     }
+    if open.is_empty() {
+        open += &format!("check ended with {code}: {}\n", one_line(said, 400));
+    }
+    open
+}
+
+fn apply(home: &Path, id: &str, allow: bool, running: Option<bool>) -> Answer {
+    let e = term_themes::check(home, id);
+    let Some(theme) = &e.theme else { return not_valid(home, &e, ", nothing was changed") };
+    let (code, checked, said) = check(home, id);
+    let open = left_open(code, &checked, &said);
     let known = |mut said: Value| {
         for key in ["valid", "measured", "not_measured", "findings"] {
             said[key] = checked[key].clone();
         }
         said
     };
-    if !open.is_empty() && !allow {
+    if code != OK && !allow {
         let text = format!("{id} was NOT applied, nothing was changed.\n{open}Change that and check again. Only when the person heard this and wants it so all the same: omher theme apply {id} {ALLOW}\n");
         return (REFUSED, known(json!({"ok": false, "id": id, "override": ALLOW})), text);
     }
@@ -272,7 +284,7 @@ fn apply(home: &Path, id: &str, allow: bool, running: Option<bool>) -> Answer {
                 }
                 text += &format!("The {} look keeps its own theme.\n", if look == "dark" { "light" } else { "dark" });
             }
-            if !open.is_empty() {
+            if code != OK {
                 text += &format!("Applied as you said, though check does not pass it. {}", open.replace("Hard to read or damaged, to change", "It stays hard to read or damaged"));
             }
             text += "To go back: omher theme undo, or Undo in omher's Settings > Terminal.\n";
@@ -496,6 +508,9 @@ mod tests {
             assert!(out.contains("Applied as you said") && out.contains(if measured { "stays hard to read" } else { "was not measured" }), "{out}");
             undo(&h, None);
         }
+        // whatever made check end with another code, and nothing to list of it
+        let why = left_open(1, &json!({"findings": []}), "cannot be read\n");
+        assert_eq!((why.as_str(), left_open(OK, &json!({}), "fine").as_str()), ("check ended with 1: cannot be read\n", ""));
         // the flag makes no theme of what is none
         put(&h, "bad", &json!({"version": 1}));
         assert_eq!(call(&h, &["apply", "bad", "--allow-findings"]).0, FINDINGS);
