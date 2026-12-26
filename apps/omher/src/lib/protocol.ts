@@ -2421,6 +2421,8 @@ export type BridgeEvent =
   /** omher accounts changed (added, removed, made active); the Accounts views re-read accounts.list. */
   | (EventBase & { event: "accounts.update" })
   | (EventBase & { event: "folder.closed"; reason?: string })
+  /** The bridge re-attached after a Hermes event replay gap; reload the chat for missed state. */
+  | (EventBase & { event: "chat.resync" })
   | (EventBase & {
       event: "routine.ran";
       routine_id: string;
