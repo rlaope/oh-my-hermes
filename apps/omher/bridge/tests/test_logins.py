@@ -187,7 +187,7 @@ class Logins(unittest.IsolatedAsyncioTestCase):
             {**same, "secret": {"identifier_type": "username", "identifier": "someone", "password": PASSWORD, "otp_secret": OTP}},
             {**same, "label": "Home"}, {**same, "secret": {"password": PASSWORD}}, {**same, "secret": {"otp_secret": ""}}])
         self.assertEqual(await self.ask("logins.update", login=ITEM, label="Home"), "bad_request")
-        for otp, ok in (("jbsw y3dp-ehpk 3pxp", True), ("otpauth://totp/x?secret=JBSWY3DPEHPK3PXP", True), ("123456", False),
+        for otp, ok in (("jbsw y3dp-ehpk 3pxp", True), ("otpauth://totp/x?secret=JBSWY3DPEHPK3PXP", True), ("123456", False), ("234567", False), ("JBSWY3DPEHPK3PX", False), ("JBSW" * 13, True),
                         ("otpauth://hotp/x?secret=JBSW", False)):
             self.assertEqual(await self.ask("logins.update", **ask, otp=otp), {} if ok else "bad_otp")
 

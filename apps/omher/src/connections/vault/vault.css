@@ -30,7 +30,7 @@
   gap: 11px;
   padding: 13px;
 }
-.vl-form > * + * {
+.vl-form > * + *:not(.acc-confirm) {
   border-top: 0; /* fields of one form, not rows of a group */
 }
 .vl-row > .vl-form,
@@ -112,13 +112,11 @@
   margin: 8px 0 0 2px;
 }
 .vl-said {
-  margin: 0 0 8px 2px;
+  flex: 1 1 100%;
+  margin: 0;
   color: var(--ok-text);
   font-size: 12px;
   overflow-wrap: anywhere;
-}
-.vl-said:empty {
-  margin: 0;
 }
 .vl-said.bad {
   color: var(--danger-text);
@@ -128,4 +126,25 @@
 }
 .vl .st-grp > .svc-none {
   margin: 0;
+}
+.vl-said:focus {
+  outline: 0;
+}
+.vl .st-grp:not(.vl-form) > .vl-said {
+  padding: 10px 13px;
+}
+.vl-field ~ .vl-warn,
+.vl-all {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.vl-field ~ .vl-warn:not(:empty) {
+  margin-top: 6px;
+}
+.vl-all {
+  color: var(--ink);
+}
+.vl .acc-switch[aria-disabled="true"] {
+  opacity: 0.6;
 }

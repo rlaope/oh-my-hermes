@@ -1,7 +1,7 @@
 // Settings › Connections › a bot's site logins and password managers (BOUNDARY rule 123). A password, master password or
 // 2FA key stays in its input until Save: it is read once, the input is emptied, and it goes to the bridge in that one
 // call. State here holds only whether the field has something. Nothing is sent again by itself.
-import { useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import type { LoginManager, LoginsAnswer, SavedLogin } from "../../lib/protocol";
 import { t, type Key } from "../../i18n";
 import { composing } from "../../lib/ime";
@@ -9,12 +9,58 @@ import { useStore, VaultFail } from "../../state/store";
 import { phonePage, serverLabel, useServerMode } from "../../app/remote";
 import { KEEP_OUT } from "../../chat/cards/SecureCard";
 import { rereadManagers } from "../useConnections";
-import { changes, failText, looksLike, managerText, PROGRAM, siteOf, stale, twin } from "./vault";
+import { changes, failed, looksLike, managerText, PROGRAM, siteOf, twin, unread } from "./vault";
 import "../../settings/accounts/accounts.css";
 import "./vault.css";
 
-type Open = { on: "add" } | { on: "edit" | "remove"; row: SavedLogin } | { on: "unlock"; m: LoginManager } | null;
-type Said = { text: string; bad: boolean } | null;
+type Open = { on: "add" } | { on: "edit" | "remove"; id: string } | { on: "unlock"; id: string } | null;
+/** What was typed over a login's address and username; undefined is untouched, and follows the list. Never a secret. */
+type Draft = { address?: string; who?: string };
+type Typed = { address?: string; identifier?: string; password?: string; otp?: string };
+/** Where a result is said: in the form or row it is about, or where the row was. */
+type Place = "add" | `row:${string}` | `m:${string}` | `gone:${number}`;
+type Said = { at: Place; text: string; bad: boolean } | null;
+
+/** `cleared`: what was emptied. `refused`: better words for a refusal. `not`: what the fresh list says against a success. */
+type More = { cleared?: string; refused?: string; manager?: boolean; not?: (got: LoginsAnswer) => string };
+
+/** Off for now, without dropping the focus as `disabled` does. */
+const off = (busy: boolean) => ({ "aria-disabled": busy || undefined });
+
+/** The end of a form: what came of it, or the question before what was typed is dropped, and its buttons. */
+function FormEnd({ result, asking, onKeep, onDrop, children }: { result: ReactNode; asking: boolean; onKeep: () => void; onDrop: () => void; children: ReactNode }) {
+  if (!asking)
+    return (
+      <>
+        {result}
+        <div className="vl-acts">{children}</div>
+      </>
+    );
+  return (
+    <div className="acc-confirm" role="alertdialog" aria-label={t("vl.dropAsk")} data-testid="vl-drop">
+      <span>{t("vl.dropAsk")}</span>
+      <button type="button" className="st-btn" onClick={onKeep} data-testid="vl-keep">
+        {t("vl.keep")}
+      </button>
+      <button type="button" className="st-btn danger" onClick={onDrop} data-testid="vl-drop-yes">
+        {t("vl.drop")}
+      </button>
+    </div>
+  );
+}
+interface FormProps {
+  bot: string;
+  busy: boolean;
+  end: { result: ReactNode; asking: boolean; onKeep: () => void; onDrop: () => void };
+  /** Whether the form holds something the person typed. */
+  filled: RefObject<boolean>;
+  onClose: () => void;
+}
+const useFilled = (ref: RefObject<boolean>, now: boolean) =>
+  useEffect(() => {
+    ref.current = now;
+    return () => void (ref.current = false);
+  }, [now]);
 
 function SecretField({ id, label, input, hint, onFill, disabled }: {
   id: string;
@@ -56,29 +102,30 @@ function SecretField({ id, label, input, hint, onFill, disabled }: {
 }
 
 /** Add a login, or change one. An empty password on a change leaves the saved one as it is. */
-function LoginForm({ bot, row, rows, busy, onSave, onClose }: {
-  bot: string;
+function LoginForm({ bot, row, rows, busy, end, filled, draft, onDraft, onSave, onClose }: FormProps & {
   row?: SavedLogin;
   rows: readonly SavedLogin[];
-  busy: boolean;
-  onSave: (typed: { address?: string; identifier?: string; password?: string; otp?: string }) => void;
-  onClose: () => void;
+  draft: Draft;
+  onDraft: (d: Draft) => void;
+  onSave: (typed: Typed) => void;
 }) {
-  const [address, setAddress] = useState(row?.origin ?? "");
-  const [who, setWho] = useState(row?.identifier ?? "");
+  const address = draft.address ?? row?.origin ?? "";
+  const who = draft.who ?? row?.identifier ?? "";
   const [hasPw, setHasPw] = useState(false);
   const [hasOtp, setHasOtp] = useState(false);
   const [drop, setDrop] = useState(false);
   const pw = useRef<HTMLInputElement>(null);
   const otp = useRef<HTMLInputElement>(null);
-  const site = siteOf(address);
-  const like = site && looksLike(address, site.host);
   const { out, moved } = row ? changes(row, address, who) : { out: { address, identifier: who }, moved: true };
-  const ready = !!site && !!who.trim() && (hasPw || !moved) && (moved || hasPw || hasOtp || drop);
+  // the address it was saved with is right as it is
+  const origin = row && !("address" in out) ? row.origin : siteOf(address)?.origin;
+  const like = origin && looksLike(address, origin);
+  const ready = !!origin && !!who.trim() && (hasPw || !moved) && (moved || hasPw || hasOtp || drop);
   const same = twin(rows, address, who, row?.id);
+  useFilled(filled, hasPw || hasOtp || drop || (row ? moved : !!(address.trim() || who.trim())));
   const save = (e: FormEvent) => {
     e.preventDefault();
-    if (!ready || busy) return;
+    if (!ready || busy || end.asking) return;
     const password = pw.current?.value ?? "";
     const key = otp.current?.value ?? "";
     for (const el of [pw.current, otp.current]) if (el) el.value = "";
@@ -90,53 +137,45 @@ function LoginForm({ bot, row, rows, busy, onSave, onClose }: {
     <form className="st-grp vl-form" onSubmit={save} aria-label={t(row ? "vl.edit" : "vl.add")} data-testid="vl-form">
       <div className="vl-field">
         <label htmlFor="vl-address">{t("vl.address")}</label>
-        <input id="vl-address" value={address} onChange={(e) => setAddress(e.target.value)} autoFocus dir="ltr" inputMode="url" autoComplete="off" maxLength={2048} readOnly={busy} aria-invalid={(!!address.trim() && !site) || undefined} aria-describedby="vl-address-hint" data-testid="vl-address" {...KEEP_OUT} />
+        <input id="vl-address" value={address} onChange={(e) => onDraft({ ...draft, address: e.target.value })} autoFocus dir="ltr" inputMode="url" autoComplete="off" maxLength={2048} readOnly={busy} aria-invalid={(!!address.trim() && !origin) || undefined} aria-describedby="vl-address-hint" data-testid="vl-address" {...KEEP_OUT} />
         <p id="vl-address-hint" aria-live="polite" data-testid="vl-site">
-          {!address.trim() ? t("vl.addressHint") : site ? t("vl.savedFor", { site: site.origin }) : t("vl.badAddress")}
+          {!address.trim() ? t("vl.addressHint") : origin ? t("vl.savedFor", { site: origin }) : t("vl.badAddress")}
           {like && <b className="vl-warn">{t("secure.readsAs", { name: like })}</b>}
         </p>
       </div>
       <div className="vl-field">
         <label htmlFor="vl-user">{t("secure.user")}</label>
-        <input id="vl-user" value={who} onChange={(e) => setWho(e.target.value)} dir="ltr" autoComplete="off" maxLength={254} readOnly={busy} data-testid="vl-user" {...KEEP_OUT} />
+        <input id="vl-user" value={who} onChange={(e) => onDraft({ ...draft, who: e.target.value })} dir="ltr" autoComplete="off" maxLength={254} readOnly={busy} data-testid="vl-user" {...KEEP_OUT} />
         {same && <p className="vl-warn" role="status" data-testid="vl-twin">{t("vl.twin", { site: same.host, user: same.identifier })}</p>}
       </div>
       <SecretField id="vl-password" label={t("secure.password")} input={pw} disabled={busy} onFill={setHasPw} hint={row ? t(moved ? "vl.pwAgain" : "vl.pwKeep") : undefined} />
-      <SecretField
-        id="vl-otp"
-        label={t("vl.otp")}
-        input={otp}
-        disabled={busy || drop}
-        onFill={setHasOtp}
-        hint={
-          <>
-            {t("vl.otpHint")}
-            {row?.has_otp && <> {t(moved ? "vl.otpGoes" : "vl.otpKeep")}</>}
-          </>
-        }
-      />
+      <div>
+        <SecretField id="vl-otp" label={t("vl.otp")} input={otp} disabled={busy || drop} onFill={setHasOtp} hint={`${t("vl.otpHint")}${row?.has_otp && !moved ? ` ${t("vl.otpKeep")}` : ""}`} />
+        <p className="vl-warn" role="status" data-testid="vl-otp-goes">{row?.has_otp && moved && !hasOtp ? t("vl.otpGoes") : ""}</p>
+      </div>
       {row?.has_otp && !moved && (
         <label className="vl-check">
           <input type="checkbox" checked={drop} disabled={busy || hasOtp} onChange={(e) => setDrop(e.target.checked)} data-testid="vl-otp-drop" />
           {t("vl.otpRemove")}
         </label>
       )}
-      <div className="vl-acts">
-        <button type="submit" className="st-btn primary" disabled={!ready || busy} data-testid="vl-save">
+      <FormEnd {...end}>
+        <button type="submit" className="st-btn primary" disabled={!ready && !busy} {...off(busy)} data-testid="vl-save">
           {t(busy ? "vl.saving" : "vl.save", { bot })}
         </button>
-        <button type="button" className="st-btn" disabled={busy} onClick={onClose}>
+        <button type="button" className="st-btn" {...off(busy)} onClick={() => !busy && onClose()} data-testid="vl-cancel">
           {t("page.cancel")}
         </button>
-      </div>
+      </FormEnd>
     </form>
   );
 }
 
-function UnlockForm({ bot, m, busy, onUnlock, onClose }: { bot: string; m: LoginManager; busy: boolean; onUnlock: (password: string) => void; onClose: () => void }) {
-  const [filled, setFilled] = useState(false);
+function UnlockForm({ bot, m, busy, end, filled, onUnlock, onClose }: FormProps & { m: LoginManager; onUnlock: (password: string) => void }) {
+  const [has, setHas] = useState(false);
   const pw = useRef<HTMLInputElement>(null);
   useEffect(() => pw.current?.focus(), []);
+  useFilled(filled, has);
   return (
     <form
       className="vl-form"
@@ -145,21 +184,22 @@ function UnlockForm({ bot, m, busy, onUnlock, onClose }: { bot: string; m: Login
       onSubmit={(e) => {
         e.preventDefault();
         const typed = pw.current?.value ?? "";
-        if (!typed.trim() || busy) return;
+        if (!typed.trim() || busy || end.asking) return;
         pw.current!.value = "";
-        setFilled(false);
+        setHas(false);
         onUnlock(typed);
       }}
     >
-      <SecretField id="vl-master" label={t("secure.master", { name: m.name })} input={pw} disabled={busy} onFill={setFilled} hint={t("vl.m.until", { bot })} />
-      <div className="vl-acts">
-        <button type="submit" className="st-btn primary" disabled={!filled || busy} data-testid="vl-unlock-go">
+      <p className="vl-all" data-testid="vl-all">{t("vl.m.all", { bot, name: m.name })}</p>
+      <SecretField id="vl-master" label={t("secure.master", { name: m.name })} input={pw} disabled={busy} onFill={setHas} hint={t("vl.m.until", { bot })} />
+      <FormEnd {...end}>
+        <button type="submit" className="st-btn primary" disabled={!has && !busy} {...off(busy)} data-testid="vl-unlock-go">
           {t(busy ? "vl.m.unlocking" : "secure.goUnlock")}
         </button>
-        <button type="button" className="st-btn" disabled={busy} onClick={onClose}>
+        <button type="button" className="st-btn" {...off(busy)} onClick={() => !busy && onClose()}>
           {t("page.cancel")}
         </button>
-      </div>
+      </FormEnd>
     </form>
   );
 }
@@ -171,14 +211,19 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
   const [fail, setFail] = useState<string | null>(null);
   const [reading, setReading] = useState(true);
   const [open, setOpen] = useState<Open>(null);
+  const [draft, setDraft] = useState<Draft>({});
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<Said>(null);
+  const [asking, setAsking] = useState<(() => void) | null>(null); // what waits for "drop what you typed?"
   const root = useRef<HTMLDivElement>(null);
   const yes = useRef(false); // the person's yes to a read that can start Chrome: for this opening of the view only
   const latest = useRef(0);
   const from = useRef<HTMLElement | null>(null);
+  const filled = useRef(false);
   const blocked: Key | null = phonePage() ? "vl.phone" : globalThis.isSecureContext ? null : "secure.insecure";
+  const rows = data?.rows ?? [];
 
+  /** The list as Hermes has it now. One that could not be read leaves the last one, and an open form, as they are. */
   const read = async (): Promise<LoginsAnswer | null> => {
     const n = ++latest.current;
     setReading(true);
@@ -200,53 +245,169 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
     return () => void latest.current++;
   }, [bot]);
 
-  const show = (next: Open) => {
-    from.current = document.activeElement as HTMLElement | null;
-    setSaid(null);
-    setOpen(next);
+  const close = () => {
+    setOpen(null);
+    setDraft({});
+    setAsking(null);
   };
-  const close = () => setOpen(null);
+  /** Do `then` now, or after the person agreed to drop what the open form holds. */
+  const leave = (then: () => void) => {
+    if (busy) return;
+    if (open && filled.current) setAsking(() => then);
+    else then();
+  };
+  const show = (next: Open) => {
+    const at = document.activeElement as HTMLElement | null;
+    leave(() => {
+      from.current = at;
+      setSaid(null);
+      setDraft({});
+      setAsking(null);
+      setOpen(next);
+    });
+  };
+  /** The login being edited is gone: what was typed over it goes on as a new one. */
+  const orphan = (row: SavedLogin) => {
+    setDraft((d) => ({ address: d.address ?? row.origin, who: d.who ?? row.identifier }));
+    setOpen({ on: "add" });
+  };
+  const last = useRef<readonly SavedLogin[]>([]);
   useEffect(() => {
-    const at = from.current;
-    if (open || busy || !at) return;
-    from.current = null;
-    // the button it was opened from; Add was drawn anew, and a row that is gone leaves the way back
-    const again = at.dataset.testid === "vl-add" ? "vl-add" : "vl-back";
-    (at.isConnected ? at : root.current?.querySelector<HTMLElement>(`[data-testid=${again}]`))?.focus();
-  }, [open, busy]);
-  /** One change, then the list as Hermes has it now. */
-  const act = async (work: () => Promise<unknown>, done: Key, vars: Record<string, string>, manager = false) => {
+    if (!data) return;
+    const was = last.current;
+    last.current = data.rows;
+    if (!open || open.on === "add") return;
+    if (open.on === "unlock") {
+      const m = data.managers.find((x) => x.id === open.id);
+      if (!m?.enabled || m.unlocked) close();
+      return;
+    }
+    if (data.rows.some((r) => r.id === open.id)) return;
+    const row = was.find((r) => r.id === open.id);
+    if (open.on === "edit" && filled.current && row) {
+      orphan(row);
+      setSaid((x) => x ?? { at: "add", text: t("vl.now.gone"), bad: true });
+    } else close();
+  }, [data]);
+
+  useEffect(() => {
+    if (busy) return;
+    const view = root.current;
+    const line = view?.querySelector<HTMLElement>("[data-testid=vl-said]");
+    const at = document.activeElement;
+    const lost = !at || at === document.body || at.matches(":disabled");
+    if (!open && from.current) {
+      // the button it was opened from; Add was drawn anew, and where a row is gone its line is left
+      const opener = from.current;
+      from.current = null;
+      const add = opener.dataset.testid === "vl-add" ? view?.querySelector<HTMLElement>("[data-testid=vl-add]") : null;
+      (opener.isConnected ? opener : (add ?? line ?? view?.querySelector<HTMLElement>("[data-testid=vl-back]")))?.focus();
+    } else if (asking) {
+      view?.querySelector<HTMLElement>("[data-testid=vl-keep]")?.focus();
+    } else if (open && lost) {
+      view?.querySelector<HTMLElement>("form input[type=password], [role=alertdialog] button")?.focus();
+    }
+    line?.scrollIntoView({ block: "nearest" });
+  }, [open, busy, said, asking]);
+
+  /** One change, sent once, then the list as Hermes has it now. The form stays until the change is known to be done.
+   *  `done` closes it and says where the result stands; `now` says what the fresh list tells about a change that met
+   *  another one or got no answer. */
+  const act = async <R,>(
+    at: Place,
+    work: () => Promise<R>,
+    done: (r: R) => { at?: Place; text: string },
+    now: (got: LoginsAnswer, kind: "changed" | "unknown") => { at?: Place; text: string },
+    { cleared = "", refused, manager = false, not }: More = {},
+  ): Promise<void> => {
+    if (busy) return;
+    const say = (where: Place, bad: boolean, ...text: string[]) => setSaid({ at: where, bad, text: text.filter(Boolean).join(" ") });
     setBusy(true);
     setSaid(null);
     try {
-      await work();
+      const ok = done(await work());
       close();
-      setSaid({ text: t(done, vars), bad: false });
-      if (manager) void rereadManagers(bot);
-      return await read();
+      say(ok.at ?? at, false, ok.text);
+      const got = await read();
+      if (!got) say(ok.at ?? at, false, ok.text, t("vl.now.unread"));
+      else if (not?.(got)) say(ok.at ?? at, true, not(got));
     } catch (e) {
       const code = e instanceof VaultFail ? e.code : "failed";
-      const typed = open?.on === "add" || open?.on === "edit" || open?.on === "unlock";
-      setSaid({ text: `${t(open?.on === "unlock" && code === "refused" ? "vl.e.unlock" : failText(code), { bot: botName })}${typed ? ` ${t("vl.e.cleared")}` : ""}`, bad: true });
-      if (stale(code)) {
-        close();
-        await read();
-      } else {
-        // the button that was pressed was disabled while it was sent, which dropped the focus to the page
-        requestAnimationFrame(() => root.current?.contains(document.activeElement) || root.current?.querySelector<HTMLElement>("form input[type=password], [role=alertdialog] button")?.focus());
+      const { kind, text } = failed(code);
+      const first = code === "refused" && refused ? refused : t(text, { bot: botName });
+      say(at, true, first, cleared);
+      if (kind !== "nothing") {
+        const got = await read();
+        const then = got && now(got, kind);
+        say(then?.at ?? at, true, first, then ? then.text : t("vl.now.unread"), cleared);
       }
-      return null;
     } finally {
+      if (manager) void rereadManagers(bot);
       setBusy(false);
     }
   };
-  const lock = async (m: LoginManager) => {
-    const now = await act(() => s.vault("managers.lock", { bot, name: m.id }), "vl.m.didLock", { name: m.name }, true);
-    if (now?.managers.find((x) => x.id === m.id)?.unlocked) setSaid({ text: t("vl.m.kept", { name: m.name }), bad: true });
-  };
 
-  const ask = open?.on === "remove" ? open.row : null;
-  const rows = data?.rows ?? [];
+  const wiped = (x: Typed) => (x.password || x.otp ? t("vl.e.cleared") : "");
+  const add = (x: Typed) => {
+    const before = new Set(rows.map((r) => r.id));
+    const origin = siteOf(x.address ?? "")?.origin;
+    const who = (x.identifier ?? "").trim();
+    void act(
+      "add",
+      () => s.vault("logins.add", { bot, address: "", identifier: "", password: "", ...x }),
+      () => ({ text: t("vl.didSave", { bot: botName }) }),
+      (got) => ({ text: t(got.rows.some((r) => !before.has(r.id) && r.origin === origin && r.identifier === who) ? "vl.now.has" : "vl.now.hasNot", { site: origin ?? "", user: who }) }),
+      { cleared: wiped(x) },
+    );
+  };
+  const update = (row: SavedLogin, x: Typed) =>
+    void act(
+      `row:${row.id}`,
+      () => s.vault("logins.update", { bot, login: row.id, revision: row.revision, ...x }),
+      () => ({ text: t(row.has_otp && !x.otp && (x.address !== undefined || x.identifier !== undefined) ? "vl.didSaveNoOtp" : "vl.didSave", { bot: botName }) }),
+      (got, kind) => {
+        const fresh = got.rows.find((r) => r.id === row.id);
+        if (!fresh) {
+          orphan(row);
+          return { at: "add", text: t("vl.now.gone") };
+        }
+        if (kind === "changed") return { text: t("vl.now.shows", { site: fresh.host, user: fresh.identifier }) };
+        return { text: t(fresh.revision === row.revision ? "vl.now.same" : "vl.now.other", { site: fresh.host, user: fresh.identifier }) };
+      },
+      { cleared: wiped(x) },
+    );
+  const remove = (row: SavedLogin, index: number) =>
+    void act(
+      `row:${row.id}`,
+      () => s.vault("logins.remove", { bot, login: row.id }),
+      (r) => ({ at: `gone:${index}`, text: t(r.removed ? "vl.didRemove" : "vl.already", { site: row.host }) }),
+      (got) => {
+        if (got.rows.some((r) => r.id === row.id)) return { text: t("vl.now.still", { site: row.host }) };
+        close();
+        return { at: `gone:${index}`, text: t("vl.now.noMore", { site: row.host }) };
+      },
+    );
+  const manager = (m: LoginManager, work: () => Promise<unknown>, done: Key, more: More = {}) =>
+    void act(`m:${m.id}`, work, () => ({ text: t(done, { name: m.name, bot: botName }) }), () => ({ text: t("vl.now.row") }), { ...more, manager: true });
+
+  const say = (at: Place): ReactNode =>
+    said?.at === at && (
+      <p className={said.bad ? "vl-said bad" : "vl-said"} tabIndex={-1} data-testid="vl-said">
+        {said.text}
+      </p>
+    );
+  const end = (at: Place) => ({
+    result: say(at),
+    asking: !!asking,
+    onKeep: () => setAsking(null),
+    onDrop: () => {
+      const then = asking;
+      filled.current = false;
+      close();
+      then?.();
+    },
+  });
+
   return (
     <div
       ref={root}
@@ -256,17 +417,18 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
         if (e.key !== "Escape" || composing(e)) return;
         e.preventDefault();
         e.stopPropagation();
-        if (busy) return;
-        if (open) close();
-        else onBack();
+        if (asking) setAsking(null);
+        else leave(open ? close : onBack);
       }}
     >
+      <p className="vh" role="alert">{said?.bad ? said.text : ""}</p>
+      <p className="vh" role="status">{said && !said.bad ? said.text : ""}</p>
       <div className="svc-dhead">
-        <button type="button" className="st-btn" onClick={onBack} autoFocus data-testid="vl-back">
+        <button type="button" className="st-btn" {...off(busy)} onClick={() => leave(onBack)} autoFocus data-testid="vl-back">
           {t("cn.back")}
         </button>
         {blocked !== "vl.phone" && (
-          <button type="button" className="st-btn" aria-disabled={reading || busy} onClick={() => !reading && !busy && void read()} data-testid="vl-again">
+          <button type="button" className="st-btn" {...off(reading || busy)} onClick={() => !reading && !busy && void read()} data-testid="vl-again">
             {t(reading ? "cn.checking" : "cn.again")}
           </button>
         )}
@@ -276,21 +438,18 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
       </div>
       {server.mode === "remote" && <p className="st-note">{t("secure.on", { server: serverLabel(server) })}</p>}
       {blocked && <p className="st-grp svc-none" data-testid="vl-blocked">{t(blocked)}</p>}
-      <p className={said?.bad ? "vl-said bad" : "vl-said"} role={said?.bad ? "alert" : "status"} data-testid="vl-said">
-        {said?.text}
-      </p>
       {fail && !reading && (
-        <div className="st-grp svc-none" data-testid="vl-fail">
-          <p>{t(fail === "unknown" || fail === "timeout" || fail === "refused" ? "vl.e.failed" : failText(fail), { bot: botName })}</p>
+        <div className="st-grp svc-none" role="alert" data-testid="vl-fail">
+          <p>{[t(unread(fail), { bot: botName }), data ? t("vl.before") : ""].filter(Boolean).join(" ")}</p>
           {fail === "bot_offline" && (
-            <button type="button" className="st-btn" onClick={() => s.openSettings(`bot:${bot}`)}>
+            <button type="button" className="st-btn" onClick={() => leave(() => s.openSettings(`bot:${bot}`))}>
               {t("cn.go.bot", { bot: botName })}
             </button>
           )}
         </div>
       )}
-      {!fail && !data && reading && <p className="st-grp svc-none" role="status">{t("vl.reading")}</p>}
-      {!fail && data && (
+      {!data && reading && blocked !== "vl.phone" && <p className="st-grp svc-none" role="status">{t("vl.reading")}</p>}
+      {data && (
         <>
           <h3 className="st-gh">{t("vl.logins")}</h3>
           {data.needs_browser ? (
@@ -299,8 +458,9 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
               <button
                 type="button"
                 className="st-btn"
-                disabled={reading}
+                {...off(reading || busy)}
                 onClick={() => {
+                  if (reading || busy) return;
                   yes.current = true;
                   void read();
                 }}
@@ -312,99 +472,119 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
           ) : (
             <>
               <div className="st-grp" data-testid="vl-rows">
-                {rows.map((r) => (
-                  <div key={r.id} className="vl-row" data-testid="vl-row">
-                    <span className="svc-name">
-                      <b dir="ltr">{r.origin.startsWith("http://") ? r.origin : r.host}</b>
-                      {r.reads_as && <span className="vl-warn">{t("secure.readsAs", { name: r.reads_as })}</span>}
-                      <span>{[r.identifier, r.label !== r.host ? r.label : "", r.has_otp ? t("vl.has2fa") : ""].filter(Boolean).join(" · ")}</span>
-                    </span>
-                    {!blocked && (
-                      <span className="vl-acts">
-                        <button type="button" className="st-btn" disabled={busy} aria-label={`${t("vl.edit")}: ${r.host}, ${r.identifier}`} onClick={() => show({ on: "edit", row: r })} data-testid="vl-edit">
-                          {t("vl.edit")}
-                        </button>
-                        <button type="button" className="st-btn" disabled={busy} aria-label={`${t("vl.remove")}: ${r.host}, ${r.identifier}`} onClick={() => show({ on: "remove", row: r })} data-testid="vl-remove">
-                          {t("vl.remove")}
-                        </button>
-                      </span>
-                    )}
-                    {open?.on === "edit" && open.row.id === r.id && (
-                      <LoginForm
-                        bot={botName}
-                        row={r}
-                        rows={rows}
-                        busy={busy}
-                        onClose={close}
-                        onSave={(typed) => void act(() => s.vault("logins.update", { bot, login: r.id, revision: open.row.revision, ...typed }), "vl.didSave", { bot: botName })}
-                      />
-                    )}
-                    {ask?.id === r.id && (
-                      <div className="acc-confirm" role="alertdialog" aria-label={t("vl.remove")} data-testid="vl-confirm">
-                        <span>{t("vl.removeAsk", { site: r.host, user: r.identifier, bot: botName })}</span>
-                        <button type="button" className="st-btn danger" disabled={busy} onClick={() => void act(() => s.vault("logins.remove", { bot, login: r.id }), "vl.didRemove", { site: r.host })} data-testid="vl-remove-yes">
-                          {t("vl.remove")}
-                        </button>
-                        <button type="button" className="st-btn" disabled={busy} onClick={close} autoFocus>
-                          {t("page.cancel")}
-                        </button>
+                {rows.map((r, i) => {
+                  const at: Place = `row:${r.id}`;
+                  const mine = open && open.on !== "add" && open.on !== "unlock" && open.id === r.id ? open.on : null;
+                  return (
+                    <Fragment key={r.id}>
+                      {say(`gone:${i}`)}
+                      <div className="vl-row" data-testid="vl-row">
+                        <span className="svc-name">
+                          <b dir="ltr">{r.origin.startsWith("http://") ? r.origin : r.host}</b>
+                          {r.reads_as && <span className="vl-warn">{t("secure.readsAs", { name: r.reads_as })}</span>}
+                          <span>{[r.identifier, r.label !== r.host ? r.label : "", r.has_otp ? t("vl.has2fa") : ""].filter(Boolean).join(" · ")}</span>
+                        </span>
+                        {!blocked && (
+                          <span className="vl-acts">
+                            <button type="button" className="st-btn" {...off(busy)} aria-label={`${t("vl.edit")}: ${r.host}, ${r.identifier}`} onClick={() => mine !== "edit" && show({ on: "edit", id: r.id })} data-testid="vl-edit">
+                              {t("vl.edit")}
+                            </button>
+                            <button type="button" className="st-btn" {...off(busy)} aria-label={`${t("vl.remove")}: ${r.host}, ${r.identifier}`} onClick={() => mine !== "remove" && show({ on: "remove", id: r.id })} data-testid="vl-remove">
+                              {t("vl.remove")}
+                            </button>
+                          </span>
+                        )}
+                        {mine === "edit" ? (
+                          <LoginForm bot={botName} row={r} rows={rows} busy={busy} end={end(at)} filled={filled} draft={draft} onDraft={setDraft} onClose={close} onSave={(x) => update(r, x)} />
+                        ) : (
+                          say(at)
+                        )}
+                        {mine === "remove" && (
+                          <div className="acc-confirm" role="alertdialog" aria-label={t("vl.remove")} data-testid="vl-confirm">
+                            <span>{t("vl.removeAsk", { site: r.host, user: r.identifier, bot: botName })}</span>
+                            <button type="button" className="st-btn danger" {...off(busy)} onClick={() => remove(r, i)} data-testid="vl-remove-yes">
+                              {t("vl.remove")}
+                            </button>
+                            <button type="button" className="st-btn" {...off(busy)} onClick={() => !busy && close()} autoFocus>
+                              {t("page.cancel")}
+                            </button>
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
-                ))}
+                    </Fragment>
+                  );
+                })}
+                {said?.at.startsWith("gone:") && Number(said.at.slice(5)) >= rows.length && say(said.at)}
                 {!rows.length && <p className="svc-none" data-testid="vl-none">{t("vl.none", { bot: botName })}</p>}
               </div>
               {!blocked &&
                 (open?.on === "add" ? (
-                  <LoginForm bot={botName} rows={rows} busy={busy} onClose={close} onSave={(typed) => void act(() => s.vault("logins.add", { bot, address: "", identifier: "", password: "", ...typed }), "vl.didSave", { bot: botName })} />
+                  <LoginForm bot={botName} rows={rows} busy={busy} end={end("add")} filled={filled} draft={draft} onDraft={setDraft} onClose={close} onSave={add} />
                 ) : (
-                  <button type="button" className="st-btn vl-add" disabled={busy} onClick={() => show({ on: "add" })} data-testid="vl-add">
-                    {t("vl.add")}
-                  </button>
+                  <div className="vl-acts vl-add">
+                    <button type="button" className="st-btn" {...off(busy)} onClick={() => show({ on: "add" })} data-testid="vl-add">
+                      {t("vl.add")}
+                    </button>
+                    {say("add")}
+                  </div>
                 ))}
-              {data.others > 0 && <p className="st-note">{t("vl.others", { n: data.others })}</p>}
+              {data.others > 0 && <p className="st-note">{t("vl.others", { n: data.others, bot: botName })}</p>}
             </>
           )}
           <p className="st-note" data-testid="vl-about">{t("vl.about", { bot: botName })}</p>
           <h3 className="st-gh">{t("cn.g.managers")}</h3>
           <div className="st-grp">
-            {data.managers.map((m) => (
-              <div key={m.id} className="vl-row" data-testid="vl-manager" data-manager={m.id}>
-                <span className="svc-name">
-                  <b>{m.name}</b>
-                  <span>{t(managerText(m), { cmd: PROGRAM[m.id] ?? m.id, n: m.items ?? 0, bot: botName })}</span>
-                  {m.installed && m.enabled && m.unlocked && <span>{t("vl.m.until", { bot: botName })}</span>}
-                </span>
-                {m.installed && !blocked && (
-                  <span className="vl-acts">
-                    {m.enabled && (m.unlocked ? (
-                      <button type="button" className="st-btn" disabled={busy} aria-label={`${t("vl.m.lock")}: ${m.name}`} onClick={() => void lock(m)} data-testid="vl-lock">
-                        {t("vl.m.lock")}
-                      </button>
-                    ) : (
-                      <button type="button" className="st-btn" disabled={busy} aria-label={t("secure.unlock", { name: m.name })} onClick={() => show({ on: "unlock", m })} data-testid="vl-unlock">
-                        {t("secure.goUnlock")}
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={m.enabled}
-                      aria-label={t("vl.m.use", { bot: botName, name: m.name })}
-                      className="acc-switch"
-                      disabled={busy}
-                      onClick={() => void act(() => s.vault("managers.set", { bot, name: m.id, enabled: !m.enabled }), m.enabled ? "vl.m.didOff" : "vl.m.didOn", { bot: botName, name: m.name }, true)}
-                      data-testid="vl-manager-on"
-                    >
-                      <span />
-                    </button>
+            {data.managers.map((m) => {
+              const at: Place = `m:${m.id}`;
+              const unlocking = open?.on === "unlock" && open.id === m.id;
+              // one button for both, so the focus stays on it when the state turns
+              const lock = () => (m.unlocked ? leave(() => manager(m, () => s.vault("managers.lock", { bot, name: m.id }), "vl.m.didLock", { not: (got) => (got.managers.find((x) => x.id === m.id)?.unlocked ? t("vl.m.kept", { name: m.name, bot: botName }) : "") })) : !unlocking && show({ on: "unlock", id: m.id }));
+              return (
+                <div key={m.id} className="vl-row" data-testid="vl-manager" data-manager={m.id}>
+                  <span className="svc-name">
+                    <b>{m.name}</b>
+                    <span>{t(managerText(m), { cmd: PROGRAM[m.id] ?? m.id, name: m.name, n: m.items ?? 0, bot: botName })}</span>
+                    {m.installed && m.enabled && m.unlocked && <span>{t("vl.m.until", { bot: botName })}</span>}
                   </span>
-                )}
-                {open?.on === "unlock" && open.m.id === m.id && (
-                  <UnlockForm bot={botName} m={m} busy={busy} onClose={close} onUnlock={(password) => void act(() => s.vault("managers.unlock", { bot, name: m.id, password }), "vl.m.didUnlock", { name: m.name }, true)} />
-                )}
-              </div>
-            ))}
+                  {m.installed && !blocked && (
+                    <span className="vl-acts">
+                      {m.enabled && (
+                        <button type="button" className="st-btn" {...off(busy)} aria-label={m.unlocked ? `${t("vl.m.lock")}: ${m.name}` : t("secure.unlock", { name: m.name })} onClick={lock} data-testid={m.unlocked ? "vl-lock" : "vl-unlock"}>
+                          {t(m.unlocked ? "vl.m.lock" : "secure.goUnlock")}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={m.enabled}
+                        aria-label={t("vl.m.use", { bot: botName, name: m.name })}
+                        className="acc-switch"
+                        {...off(busy)}
+                        onClick={() => leave(() => manager(m, () => s.vault("managers.set", { bot, name: m.id, enabled: !m.enabled }), m.enabled ? "vl.m.didOff" : "vl.m.didOn"))}
+                        data-testid="vl-manager-on"
+                      >
+                        <span />
+                      </button>
+                    </span>
+                  )}
+                  {unlocking ? (
+                    <UnlockForm
+                      bot={botName}
+                      m={m}
+                      busy={busy}
+                      end={end(at)}
+                      filled={filled}
+                      onClose={close}
+                      onUnlock={(password) =>
+                        manager(m, () => s.vault("managers.unlock", { bot, name: m.id, password }), "vl.m.didUnlock", { cleared: t("vl.e.clearedOne"), refused: t("vl.e.unlock", { name: m.name }) })
+                      }
+                    />
+                  ) : (
+                    say(at)
+                  )}
+                </div>
+              );
+            })}
             {!data.managers.length && <p className="svc-none">{t("cn.why.unsupported")}</p>}
           </div>
         </>

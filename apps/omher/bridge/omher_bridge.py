@@ -19702,7 +19702,7 @@ LOGINS_TIMEOUT = 90.0         # `vault.list` may run `op` and `bw` (30 s each) a
 LOGIN_WRITE_TIMEOUT = 20.0
 MANAGER_UNLOCK_TIMEOUT = 45.0  # past the 30 s Hermes gives the manager's own program, so none is left running
 _LOGIN_LOCAL = re.compile(r"localhost|127(?:\.\d{1,3}){3}|\[::1\]")
-_LOGIN_OTP = re.compile(r"(?i:otpauth://totp/\S+)|[A-Za-z2-7][A-Za-z2-7\s-]*=*")
+_LOGIN_OTP = re.compile(r"(?i:otpauth://totp/\S+)|(?:[A-Za-z2-7][\s-]*){16,}=*")  # 16 letters: a six-digit code is not a key
 _LOGIN_PHONE = re.compile(r"(?:\(\s*)?\+?[\d\s().-]+")
 
 

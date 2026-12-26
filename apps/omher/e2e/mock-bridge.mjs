@@ -1942,6 +1942,19 @@ const vault = (p, op) => {
   if (v.fail?.[op]) throw new OpError(v.fail[op], "It failed.");
   return v;
 };
+/** `after: {op: code}`: the change is made, then its answer is this failure. */
+const vaultLater = () => {
+  for (const op of ["logins.add", "logins.update", "logins.remove", "managers.set", "managers.unlock", "managers.lock"]) {
+    const run = OPS[op];
+    OPS[op] = async (p) => {
+      const v = vaults[p.bot];
+      if (v?.slow) await new Promise((r) => setTimeout(r, v.slow));
+      const out = await run(p);
+      if (v?.after?.[op]) throw new OpError(v.after[op], "It failed.");
+      return out;
+    };
+  }
+};
 const vaultRow = (p, row) => {
   const u = p.address === undefined ? new URL(row.origin) : new URL(p.address.includes("://") ? p.address : `https://${p.address}`);
   return { ...row, origin: u.origin, host: u.host, label: u.host, identifier: (p.identifier ?? row.identifier).trim() };
@@ -4507,6 +4520,7 @@ const OPS = {
     return { request_id };
   },
 };
+vaultLater();
 
 function handleFrame(sock, text) {
   let msg;

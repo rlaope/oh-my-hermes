@@ -29,34 +29,37 @@ export const twin = (rows: readonly SavedLogin[], address: string, who: string, 
   return rows.find((r) => r.id !== not && r.origin === origin && r.identifier.toLowerCase() === who.trim().toLowerCase());
 };
 
-/** What an edit changes. `moved`: it is a login for somewhere else, so its password is typed again. */
+/** What an edit changes. The address as it was saved is no change, also one omher would not take today (http on another
+ *  computer). `moved`: it is a login for somewhere else, so its password is typed again. */
 export function changes(row: SavedLogin, address: string, who: string) {
-  const origin = siteOf(address)?.origin;
-  const out = { ...(origin !== row.origin ? { address } : {}), ...(who.trim() !== row.identifier ? { identifier: who } : {}) };
+  const kept = address.trim() === row.origin || siteOf(address)?.origin === row.origin;
+  const out = { ...(kept ? {} : { address }), ...(who.trim() === row.identifier ? {} : { identifier: who }) };
   return { out, moved: Object.keys(out).length > 0 };
 }
 
-const FAIL: Record<string, Key> = {
+/** The failures after which nothing was done, and what to say. */
+const NOTHING: Record<string, Key> = {
   not_sent: "vl.e.notSent",
-  unknown: "vl.e.unknown",
-  timeout: "vl.e.unknown",
-  changed: "vl.e.changed",
-  not_found: "vl.e.changed",
   refused: "vl.e.refused",
+  real_home_guarded: "vl.e.refused",
   bad_address: "vl.badAddress",
   bad_username: "vl.e.user",
   needs_password: "vl.e.password",
   bad_otp: "vl.e.otp",
   busy: "vl.e.busy",
-  off: "vl.e.changed",
-  not_installed: "vl.e.changed",
-  bot_offline: "vl.offline",
+  bot_offline: "vl.e.botOff",
   forbidden: "vl.phone",
   unsupported: "cn.why.unsupported",
 };
-export const failText = (code: string): Key => FAIL[code] ?? "vl.e.failed";
-/** After these the list may be another one than the page shows. */
-export const stale = (code: string) => ["unknown", "timeout", "changed", "not_found", "off", "not_installed", "bot_offline"].includes(code);
+const CHANGED = ["changed", "not_found", "off", "not_installed"];
+
+/** What a failed change means: nothing was done; it met another one; or, for every other word, nobody knows. */
+export const failed = (code: string): { kind: "nothing" | "changed" | "unknown"; text: Key } =>
+  Object.hasOwn(NOTHING, code) ? { kind: "nothing", text: NOTHING[code] } : CHANGED.includes(code) ? { kind: "changed", text: "vl.e.changed" } : { kind: "unknown", text: "vl.e.unknown" };
+
+/** Why the list could not be read. */
+export const unread = (code: string): Key =>
+  code === "bot_offline" ? "vl.offline" : code === "forbidden" ? "vl.phone" : code === "unsupported" ? "cn.why.unsupported" : "vl.e.failed";
 
 /** The program each manager's own maker ships, which Hermes calls. */
 export const PROGRAM: Record<string, string> = { onepassword: "op", bitwarden: "bw" };

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { LoginManager, SavedLogin } from "../../lib/protocol";
 import { en } from "../../i18n/en";
 import { createStore, type BridgeLike } from "../../state/store";
-import { changes, failText, looksLike, managerText, siteOf, twin } from "./vault";
+import { changes, failed, looksLike, managerText, siteOf, twin, unread } from "./vault";
 
 const row: SavedLogin = { id: "vault_1", origin: "https://github.com", host: "github.com", label: "github.com", identifier: "me@example.com", has_otp: true, revision: 2 };
 
@@ -32,6 +32,12 @@ describe("an edit", () => {
     expect(changes(row, "gitlab.com", "me@example.com")).toEqual({ out: { address: "gitlab.com" }, moved: true });
     expect(changes(row, "github.com", "you")).toEqual({ out: { identifier: "you" }, moved: true });
   });
+  it("leaves an address omher would not take today alone while nobody changes it", () => {
+    const nas = { ...row, origin: "http://nas.example", host: "nas.example" };
+    expect(changes(nas, "http://nas.example", "me@example.com")).toEqual({ out: {}, moved: false });
+    expect(changes(nas, "http://nas.example", "you").out).toEqual({ identifier: "you" });
+    expect(changes(nas, "http://nas2.example", "me@example.com").moved).toBe(true);
+  });
   it("finds another login for the same site and username, not itself", () => {
     expect(twin([row], "github.com/x", "ME@example.com")).toBe(row);
     expect(twin([row], "github.com", "me@example.com", row.id)).toBeUndefined();
@@ -42,7 +48,11 @@ describe("an edit", () => {
 it("a manager's line, and a failure's words, for every state and code", () => {
   const m = (o: Partial<LoginManager>): LoginManager => ({ id: "onepassword", name: "1Password", installed: true, enabled: true, unlocked: true, items: 3, ...o });
   expect([m({ installed: false }), m({ enabled: false }), m({ unlocked: false }), m({ items: null }), m({})].map(managerText)).toEqual(["vl.m.missing", "vl.m.off", "vl.m.locked", "vl.m.open", "vl.m.openN"]);
-  for (const code of ["not_sent", "unknown", "changed", "bad_otp", "something new"]) expect(en[failText(code)]).toBeTruthy();
+  expect(["not_sent", "refused", "bad_otp", "bot_offline", "busy"].map((c) => failed(c).kind)).toEqual(Array(5).fill("nothing"));
+  expect(["changed", "not_found", "off", "not_installed"].map((c) => failed(c).kind)).toEqual(Array(4).fill("changed"));
+  // a word nobody planned for never says that nothing was saved
+  for (const code of ["unknown", "timeout", "gateway_error", "toString", ""]) expect(failed(code)).toEqual({ kind: "unknown", text: "vl.e.unknown" });
+  for (const code of ["bot_offline", "timeout", "something new"]) expect(en[unread(code)]).toContain("logins");
 });
 
 it("a call is sent once, and a failure keeps its code but none of its words", async () => {
